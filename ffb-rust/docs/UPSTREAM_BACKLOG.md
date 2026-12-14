@@ -150,7 +150,18 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   `ServerRevision::at(..)`; `--server-revision` on `ffb-parity` and `tape_replay`; `revision` in
   a tape's `meta.json`. No switch yet. Done: the 3.2.0 profile runs the smoke green on the cert24
   jar, and the 791 tapes still replay to their ends.
-- [ ] **U1.4** waits only for the user to have seen U1.2's table (shown 2026-12-13). U1.2's
+- [~] **U1.4** (12-14) the three jars are built: `D:/ffb_star/bin/ffb-ai-u14-{head,0909,1121}.jar`
+  = upstream `25e2eec3e` (3.6.1) / `b53c68235` (09-09, 3.4.0) / `e078d7989` (11-21, 3.4.0), each
+  with hooks 0001/0002/0003/0005 (0004 already upstream) and our `ffb-ai` from `b82657816`;
+  branches `u14-head` / `u14-0909` / `u14-1121` in `D:/ffb_scratch/u14_*`. Upstream's own tests
+  green on all three (`-Pmockito5`, Java 21; head common 369 / server 294 / statetest 369).
+  Harness carried: `resendTrimmedPath` (bb2025 StepInitMoving cuts a path at the first rolled
+  square since `2986325bc`), the new apothecary-choice command, re-roll sources /
+  RE_ROLL_MODIFIER_CHOICE, team-checked dialog answers. One-game smokes finish both halves with
+  no exception on each (red against Rust as expected: version differences). Not done:
+  ReplayFollow offers no CLIENT_RE_ROLL_MODIFIER_CHOICE candidate yet. Left: the re-follow of
+  the 791 + 39 with each jar, step-overs off, and the table. Notes `D:/ffb_scratch/u14_build_notes.md`.
+  Was: waits only for the user to have seen U1.2's table (shown 2026-12-13). U1.2's
   finding: the replays were played by two FUMBBL builds, about master 09-09 (691 games) and 11-21
   (89), neither 3.2.0 nor the head. Middle oracle points are inside the approved plan (U1.6,
   review section 4: a jar each, no Rust code), so the measurement re-follows with three jars: the
