@@ -170,6 +170,12 @@ pub const SWITCHES: &[Switch] = &[
     // the chosen thrown player against a duplicate CLIENT_THROW_TEAM_MATE (a PICKED_UP player is
     // skipped); the end state at 0909 is 948263e57.
     Switch { name: "TTM_DUPLICATE_GUARD", commit: "948263e57ce534f28b536a359ede28c285103c23", date: "2026-07-26" },
+    // ── §U1.5 acceptance-driven groups (u15f, 07-28) ──
+    // player loss count (85d65415b, master 07-28 20:43; property from 3dc9070dc, 07-18): bb2025
+    // StepPlayerLoss counts SkillMechanic.countAdvancements(player): gained non-STAT_DECREASE
+    // skills without Hatred / Team Captain (doesNotCountAsAdvancement), minus one for
+    // canSaveReRolls.
+    Switch { name: "PLAYER_LOSS_SKILL_MECHANIC_COUNT", commit: "85d65415b5112060daea973a1270c8dcd77add46", date: "2026-07-28" },
     // g6-12 bomb n160 + n185/n186: StepEndBomb restores the original bomber's base (end state
     // 9de75bfba: bb2025 keeps the active flag, bb2020 re-activates).
     Switch { name: "BOMB_END_RESTORES_BOMBER_BASE", commit: "9de75bfba2ec1cb003e0efc23184b5c11d46a7e3", date: "2026-08-02" },
@@ -343,6 +349,8 @@ pub mod sw {
     pub const CONCESSION_CLEARS_SPP: usize = index_of("CONCESSION_CLEARS_SPP");
     /// bb2025 EndGame / StepInitEndGame: the conceded-game touchdowns are assigned.
     pub const ASSIGN_TOUCHDOWNS: usize = index_of("ASSIGN_TOUCHDOWNS");
+    /// bb2025 StepPlayerLoss: advancements counted by SkillMechanic.countAdvancements.
+    pub const PLAYER_LOSS_SKILL_MECHANIC_COUNT: usize = index_of("PLAYER_LOSS_SKILL_MECHANIC_COUNT");
     /// bb2025 StepApothecary / StepApothecaryMultiple: Getting Even only with enableGettingEven.
     pub const ENABLE_GETTING_EVEN_OPTION: usize = index_of("ENABLE_GETTING_EVEN_OPTION");
     /// bb2025 Grab / Sidestep: no Grab during a blitz unless grabCancelsSidestepDuringBlitz.
@@ -553,7 +561,7 @@ mod tests {
                   sw::WEATHER_MAGE_STAYS, sw::STAND_UP_CONFUSION,
                   sw::CHAINSAW_KICKBACK_KNOCKS_DOWN, sw::JUMP_UP_BEFORE_FOUL_APPEARANCE,
                   sw::TTM_OUT_OF_BOUNDS_ENDS_TURN, sw::PASS_BLOCK_KEEPS_OLD_PLAYER_STATE,
-                  sw::CONCESSION_CLEARS_SPP, sw::ASSIGN_TOUCHDOWNS] {
+                  sw::CONCESSION_CLEARS_SPP, sw::ASSIGN_TOUCHDOWNS, sw::PLAYER_LOSS_SKILL_MECHANIC_COUNT] {
             assert!(!ServerRevision::base().is_on(s) && at("0909").is_on(s) && at("1121").is_on(s));
         }
     }

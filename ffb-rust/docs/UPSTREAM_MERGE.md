@@ -450,3 +450,83 @@ Both groups rest on upstream's re-roll service layer, which Rust does not have:
 `UtilServerReRoll`, `DialogReRollModifierChoiceParameter` and the rest of `OfferedSkillService`
 (`d47bab219`, deferred from group 2). That is a port of its own; no row of groups 4 or 5 is
 ticked.
+
+## U1.5 acceptance-driven groups (u15f, 2026-12-14)
+
+Method: run the 88 acceptance tapes (`U14_FIXED_BY_BUILD.txt`) through Rust `tape_replay` at
+each tape's meta revision, dump both engines' state at the first stop (Java: the matching
+`ffb-ai-u14-*-f2.jar` TapeReplay, `FFB_TAPE_DUMP_AT`), group the stops, and port the largest
+class that maps to an upstream behaviour. Every port is one `ServerRevision` switch at the
+commit's master date (first-parent of `b53c68235`); 3.2.0 stays byte-identical, and every
+3.2.0 unit test that the newer behaviour would change is pinned to `ServerRevision::base()`.
+All switches are on at 0909 and 1121 (`acceptance_driven_switches_by_oracle_point`).
+
+| # | switch | upstream (master date) | Java (oracle side) | Rust | unit test |
+|---|---|---|---|---|---|
+| 1 | APOTHECARY_MULTIPLE_UPDATES_STATS | `55ffd9303` (04-14) | bb2025 StepApothecaryMultiple | `step/bb2025/mutliblock/step_apothecary_multiple.rs` | in file |
+| 1 | FOUL_CLEARS_DEFENDER | `c7d5669ea` via `61fbce103` (06-19) | bb2025 StepEndFouling | `step/bb2025/foul/step_end_fouling.rs` | in file |
+| 1 | PV_BLITZ_ENDS_ACTIVATION | `778143d60` via `762e8ab06` (06-19) | bb2025 StepEndBlocking (Projectile Vomit blitz) | `step/bb2025/block/step_end_blocking.rs` | in file |
+| 1 | TEAM_CAPTAIN_SAVES_LEADER | `87b9fb036` (07-07) | bb2025 RollMechanic.useTeamReRoll | `step/util_server_re_roll.rs` | in file |
+| 1 | LEADER_MARKED_USED_ON_PITCH | `ea244a6d7` (07-19) | bb2025 StepMasterChef | `step/bb2025/start/step_master_chef.rs` | in file |
+| 1 | GETTING_EVEN_NOT_FOR_STARS | `c512d46f4` (07-20) | bb2025 StepGettingEven | `step/bb2025/shared/step_getting_even.rs` | in file |
+| 1 | END_MOVING_CLEARS_DEFENDER | `9519cdc3f` (08-23) | bb2025 StepEndMoving | `step/bb2025/move_/step_end_moving.rs` | in file |
+| 2 | GRAB_SIDESTEP_BLITZ_OPTION | `53edd9e15` + `ff9c4c237` via `da065677a` (06-19) | GameOptionId grabCancelsSidestepDuringBlitz; bb2025 GrabBehaviour / SidestepBehaviour | `skill_behaviour/bb2025/grab_behaviour.rs`, `sidestep_behaviour.rs`, game options | both files |
+| 3 | ENABLE_GETTING_EVEN_OPTION | `ee5cf6c52` (07-18) | option enableGettingEven; bb2025 StepApothecary / StepApothecaryMultiple | `step/bb2025/shared/step_apothecary.rs`, `mutliblock/step_apothecary_multiple.rs` | both files |
+| 4 | WEATHER_MAGE_STAYS | `2a460b85d` (04-06) | mixed StepWeatherMage, bb2025 StepEndTurn (no restore) | `step/mixed/inducements/step_weather_mage.rs`, `step/bb2025/step_end_turn.rs` | in file |
+| 5 | STAND_UP_CONFUSION | `8d971ca81` (04-06) | a failed Bone Head / Really Stupid / Animal Savagery while standing up: Prone and Confused | `step/action/common/mod.rs` (`cancel_negatrait_player_action`), `skill_behaviour/bb2025/animal_savagery_behaviour.rs` | both files |
+| 6 | CHAINSAW_KICKBACK_KNOCKS_DOWN | `aacc69585` (07-22) | bb2025 StepBlockChainsaw / mixed StepFoulChainsaw backfire without `requiresArmourBreak` | `step/bb2025/block/step_block_chainsaw.rs`, `step/mixed/foul/step_foul_chainsaw.rs` | both files |
+| 7 | JUMP_UP_BEFORE_FOUL_APPEARANCE | `ef74589d0` (07-19) | generator bb2025/Block: JUMP_UP, FOUL_APPEARANCE, DUMP_OFF, no STAND_UP; bb2025 FoulAppearanceBehaviour keeps the stand-up | `step/generator/bb2025/block.rs` (BlockParams.server_revision), `skill_behaviour/bb2025/foul_appearance_behaviour.rs` | both files |
+| 8 | TTM_OUT_OF_BOUNDS_ENDS_TURN | `9dbc01c1f` (07-23) | bb2025 StepRightStuff: a falling / boxed thrown player ends the turn with or without the ball | `step/bb2025/ttm/step_right_stuff.rs` | in file |
+| 9 | PASS_BLOCK_KEEPS_OLD_PLAYER_STATE | `f6129738a` via `9dbf0e1a5` (06-19) | mixed StepPassBlock saves and restores the thrower's oldPlayerState around the window | `step/mixed/pass/step_pass_block.rs` | in file |
+| 10 | CONCESSION_CLEARS_SPP | `d0c1610be` (07-19) | bb2025 StepInitEndGame.adjustScore -> PlayerResult.clearSpp for the conceding team | `step/bb2025/end/step_init_end_game.rs`, `PlayerResult::clear_spp` | in file |
+| 11 | ASSIGN_TOUCHDOWNS | `ed017f81c` (07-18) | bb2025 StepInitEndGame publishes TOUCHDOWNS = max(0, 2 - winner) and TEAM_ID; generator bb2025/EndGame adds ASSIGN_TOUCHDOWNS; bb2025 StepAssignTouchdowns = bb2020's without the legal-concession cap | `step/bb2025/end/step_init_end_game.rs`, `step/generator/bb2025/end_game.rs` (EndGameParams.server_revision, `sequences::end_game_sequence_at`), `step/bb2020/end/step_assign_touchdowns.rs` | all three |
+| 12 | PLAYER_LOSS_SKILL_MECHANIC_COUNT | `85d65415b` (07-28; property `3dc9070dc`, 07-18) | bb2025 StepPlayerLoss :63-64 `mechanic.countAdvancements(player) >= 3`; bb2025 SkillMechanic.countAdvancements :84-101 (gained skills as a set, no STAT_DECREASE, no Hatred / Team Captain, minus one for canSaveReRolls) | `step/bb2025/end/step_player_loss.rs` (`count_advancements_by_mechanic`) | both in file |
+
+Fixes found on the way (Java 3.2.0 truth, no switch):
+
+- mixed StepFoulChainsaw (3.2.0 `mixed/foul/StepFoulChainsaw.java:150-152`) sets
+  `requiresArmourBreak = true` on the backfire; Rust had dropped it.
+- StepAssignTouchdowns (`bb2020/end/StepAssignTouchdowns.java:68-75`) reads the coach's pick
+  from CLIENT_PLAYER_CHOICE in mode ASSIGN_TOUCHDOWN; Rust took only the agents' SelectPlayer,
+  so a GUI client's or a tape's pick was dropped and the step asked again.
+
+Notes:
+
+- GRAB_SIDESTEP_BLITZ_OPTION was first dated 05-22 (the commit date); it landed on master via
+  `da065677a` on 06-19 19:34, so it sits between PV_BLITZ_ENDS_ACTIVATION (18:49) and
+  FOUL_CLEARS_DEFENDER (19:44) in merge order.
+- PASS_BLOCK_KEEPS_OLD_PLAYER_STATE: upstream also writes the saved state to the step's JSON
+  (`IServerJsonOption.PLAYER_STATE_OLD`, StepPassBlock `toJsonValue` / `initFrom`). Rust does
+  not: `json_fields` sees the rules, not the revision, and the 3.2.0 JSON must stay as it is.
+  Open gap for save games and step-stack dumps at a newer revision.
+- The generator checker drops `if ..is_on(sw::..) { .. }` blocks, so the JUMP_UP block names
+  the switch in its `if`. check_step_parameters lists the two new bb2025 INIT_END_GAME
+  publishes under UPSTREAM_CLASS_KEYS.
+
+- PLAYER_LOSS_SKILL_MECHANIC_COUNT names Hatred and Team Captain in the step: the 3.2.0 skill
+  tables have no `doesNotCountAsAdvancement`, and adding it would change the 3.2.0 property
+  check. The bb2025 `SkillMechanic::calculate_player_level` (GUI only) still reads "Rookie".
+- The four "die past the end of the tape" stops (1963991, 1964342, 1964535, 1964851) were all
+  concessions: the assign-touchdown pick (CLIENT_PLAYER_CHOICE) and then a defection roll Java
+  no longer makes for a player whose third "advancement" is Hatred.
+
+Acceptance (OK of 88): 33 after group 1, 39 after group 2, 50 after groups 3-6, 56 after
+groups 7-11, **60** after group 12 and the CLIENT_PLAYER_CHOICE fix (merged with `u15`, squig
+rage in).
+
+First stops left (28), from the state dump at each stop:
+
+| first stop | tapes | owner / upstream |
+|---|---|---|
+| team re-roll flags and counts (`used` v `available`, one re-roll more in Rust): Leader / Brilliant Coaching / mascot at 1121 | 9 (1966039, 1966098, 1966123, 1966131, 1966142, 1966165, 1966058, 1966068, 1966076) | group 4, re-roll dialogs (other agent) |
+| used Break Tackle / Fury / Unchannelled of the acting player | 4 (1966074, 1966136, 1966143, 1966148) | group 5, optional roll modifiers (other agent) |
+| one kick-off / scatter coordinate (same square, one axis differs) | 4 (1966067, 1966069, 1966087, 1966109) | not identified (1121) |
+| TTM with Bullseye (The Ballista): thrown player lands in Reserve in Rust, Prone on the pitch in Java | 2 (1965146, 1965900) | not identified |
+| an acting player Rust keeps at selectBlitzTarget | 1 (1966062) | not identified |
+| Rust ends the turn (betweenTurns) where Java is at selectBlitzTarget | 1 (1964012) | not identified |
+| single fields: turn-data flag (1963722), a number (1963966, 1964567, 1964661, 1965221), a coordinate (1964135), prone v reserve (1966002) | 7 | not identified |
+
+Checks at the end (merged with `u15`): generator ports 77 equal / 0 differ; step parameters 107
+differ (baseline); skill behaviours 0 differ; skill properties 0/0; tracker missing 0 / found 0.
+`cargo test --workspace` green. Base gate (`--mask 0x1F --n 3`, 10 matchups, in-repo jar): 30/30
+on parity, reports, events and stack (seeds 1206820-1206935).
