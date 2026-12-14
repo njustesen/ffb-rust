@@ -9,6 +9,9 @@
 
 pub(crate) mod framework;
 pub mod driver;
+/// Upstream after 3.2.0 (§U1.5 END_TURN_COMMAND_VALIDATOR / BLOCK_COMMAND_VALIDATOR).
+pub mod end_turn_command_validator;
+pub mod block_command_validator;
 pub mod bb2016;
 pub mod bb2020;
 pub mod bb2025;

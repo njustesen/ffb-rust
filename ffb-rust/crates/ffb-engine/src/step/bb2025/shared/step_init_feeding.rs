@@ -1,4 +1,4 @@
-use ffb_model::enums::{ApothecaryMode, PlayerType};
+use ffb_model::enums::ApothecaryMode;
 use ffb_model::enums::{PlayerState, PS_KNOCKED_OUT, PS_RESERVE};
 use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
@@ -80,6 +80,28 @@ impl Step for StepInitFeeding {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Upstream 44dd0f5b7 (§U1.5 FEEDING_VICTIM_SERVICE) CLIENT_PLAYER_CHOICE FEED :105-122: a
+        // named victim must be one findVictims offers, else the command is UNHANDLED (nothing
+        // changes); no victim declines. 3.2.0 (below) took any team-mate, or any opponent with an
+        // unused canBiteOpponents.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::FEEDING_VICTIM_SERVICE) {
+            if let Action::SelectPlayer { player_id } = action {
+                if player_id.is_empty() {
+                    self.feed_on_player_choice = Some(false);
+                } else {
+                    if game.player(player_id).is_none() || !find_victims(game).contains(player_id) {
+                        return StepOutcome::cont();
+                    }
+                    self.feed_on_player_choice = Some(true);
+                    let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
+                    if game.team_home.has_player(&acting_id) != game.team_home.has_player(player_id.as_str()) {
+                        mark_property_used(game, &acting_id, NamedProperties::CAN_BITE_OPPONENTS);
+                    }
+                    game.defender_id = Some(player_id.clone());
+                }
+            }
+            return self.execute_step(game, rng);
+        }
         if let Action::SelectPlayer { player_id } = action {
             let provided = !player_id.is_empty();
             self.feed_on_player_choice = Some(provided);
@@ -147,15 +169,9 @@ impl StepInitFeeding {
                 .unwrap_or(FieldCoordinate::new(0, 0));
             let acting_team = if game.home_playing { game.team_home.clone() } else { game.team_away.clone() };
 
-            let mut all_victims: Vec<String> = UtilPlayer::find_adjacent_players_to_feed_on(game, &acting_team, acting_coord)
-                .into_iter()
-                .map(|id| id.clone())
-                .collect();
-
-            if acting_player_has_unused_property(game, &acting_id, NamedProperties::CAN_BITE_OPPONENTS) {
-                let opponents = find_opponents_to_feed_on(game, &acting_team, acting_coord);
-                all_victims.extend(opponents);
-            }
+            // 3.2.0 :151-155 built this list inline; upstream 44dd0f5b7 moved it, unchanged, into
+            // FeedingVictimService (`findVictims`), so both revisions read it from there.
+            let all_victims = find_victims(game);
 
             if !all_victims.is_empty() {
                 // Java: UtilServerDialog.showDialog(DialogPlayerChoiceParameter(FEED, victims,…)).
@@ -271,19 +287,13 @@ impl StepInitFeeding {
     }
 }
 
-fn find_opponents_to_feed_on(game: &Game, acting_team: &ffb_model::model::team::Team, coord: FieldCoordinate) -> Vec<String> {
-    let mut result = Vec::new();
-    for adj in game.field_model.adjacent_on_pitch(coord) {
-        if let Some(id) = game.field_model.player_at(adj) {
-            if acting_team.has_player(id) { continue; }
-            if let Some(player) = game.player(id) {
-                if player.player_type != PlayerType::Star && player.strength_with_modifiers() <= 3 {
-                    result.push(id.to_string());
-                }
-            }
-        }
-    }
-    result
+/// Upstream 44dd0f5b7 `findVictims(game, actingPlayer)` (StepInitFeeding :197-202).
+fn find_victims(game: &Game) -> Vec<String> {
+    let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
+    let team = if game.home_playing { &game.team_home } else { &game.team_away };
+    let coordinate = game.field_model.player_coordinate(&acting_id).unwrap_or(FieldCoordinate::new(0, 0));
+    crate::util::feeding_victim_service::FeedingVictimService::new().find_victims(game, team, coordinate,
+        acting_player_has_unused_property(game, &acting_id, NamedProperties::CAN_BITE_OPPONENTS))
 }
 
 fn acting_player_has_unused_property(game: &Game, acting_id: &str, property: &str) -> bool {
@@ -306,7 +316,7 @@ fn mark_property_used(game: &mut Game, acting_id: &str, property: &str) {
 mod tests {
     use super::*;
     use crate::step::framework::{StepAction, test_team};
-    use ffb_model::enums::{PlayerGender, PS_STANDING, Rules};
+    use ffb_model::enums::{PlayerGender, PlayerType, PS_STANDING, Rules};
     use ffb_model::model::player::Player;
     use ffb_model::report::report_id::ReportId;
     use ffb_model::types::FieldCoordinate;
@@ -545,6 +555,52 @@ mod tests {
         let (base25, confused25) = run(Rules::Bb2025);
         assert_ne!(base25, PS_RESERVE, "bb2025 leaves the vampire on the pitch");
         assert!(confused25, "bb2025 confuses it instead");
+    }
+
+    /// A hungry home vampire at (5,5); a team-mate without Bloodlust-feed role at (6,5) is not
+    /// a victim (findAdjacentPlayersToFeedOn needs a thrall), an away lineman at (8,8) is far.
+    fn feed_game(revision: ffb_model::model::server_revision::ServerRevision) -> Game {
+        let mut game = make_game();
+        game.server_revision = revision;
+        add_player(&mut game, "vamp", FieldCoordinate::new(5, 5), true);
+        add_player(&mut game, "far", FieldCoordinate::new(9, 9), true);
+        game.home_playing = true;
+        game.acting_player.player_id = Some("vamp".into());
+        game.acting_player.suffering_blood_lust = true;
+        game
+    }
+
+    fn feed_step() -> StepInitFeeding {
+        let mut step = StepInitFeeding::new();
+        step.goto_label_on_end = Some("lbl".into());
+        step.feeding_allowed = Some(true);
+        step
+    }
+
+    /// 3.2.0 bb2025 StepInitFeeding :106-120: any team-mate named in the FEED choice is bitten,
+    /// adjacent or not.
+    #[test]
+    fn base_a_feed_choice_takes_any_team_mate() {
+        let mut game = feed_game(ffb_model::model::server_revision::ServerRevision::base());
+        let mut step = feed_step();
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "far".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.defender_id.as_deref(), Some("far"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))));
+    }
+
+    /// Upstream 44dd0f5b7 StepInitFeeding :105-122: a victim not in FeedingVictimService.findVictims
+    /// leaves the command unhandled; an empty choice declines.
+    #[test]
+    fn feeding_victim_service_refuses_a_victim_not_offered() {
+        let mut game = feed_game(ffb_model::model::server_revision::ServerRevision::at("1121").unwrap());
+        let mut step = feed_step();
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "far".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(game.defender_id.is_none());
+        assert_eq!(step.feed_on_player_choice, None);
+        let out = step.handle_command(&Action::SelectPlayer { player_id: String::new() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.feed_on_player_choice, Some(false));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
     }
 
     /// Java StepInitFeeding.toJsonValue (:218-225) / initFrom (:228-236).

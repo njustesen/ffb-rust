@@ -4,6 +4,8 @@ pub mod roll_mechanic;
 pub mod setup_mechanic;
 pub mod state_mechanic;
 pub mod spp_calc;
+/// Upstream after 3.2.0 (§U1.5 PASS_RANGE_GUARD).
+pub mod pass_range_service;
 
 pub mod bb2016;
 pub mod bb2020;

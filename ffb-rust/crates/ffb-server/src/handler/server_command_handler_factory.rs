@@ -1057,6 +1057,8 @@ impl ServerCommandHandlerFactory {
             _ => None,
         };
         let is_acting_player_command = matches!(client_command, AnyClientCommand::ClientActingPlayer(_));
+        let is_end_turn_command = matches!(client_command, AnyClientCommand::ClientEndTurn(_));
+        let is_apothecary_answer = is_apothecary_answer(&client_command);
         let decoded = decode_command(client_command, side);
 
         let mut gc = self.game_cache.lock().unwrap();
@@ -1077,6 +1079,10 @@ impl ServerCommandHandlerFactory {
             // Java: only the steps that list CLIENT_ACTING_PLAYER take it; every other step (a
             // re-roll, skill or apothecary dialog, ...) returns UNHANDLED_COMMAND and waits on.
             log::debug!("game {game_id}: CLIENT_ACTING_PLAYER unhandled while {waiting_step:?} waits");
+            return;
+        }
+        if end_turn_rejected_by_validator(is_end_turn_command, end_turn_mode, waiting_step, gs.get_game()) {
+            log::debug!("game {game_id}: end turn for {end_turn_mode:?} ignored (EndTurnCommandValidator, {waiting_step:?})");
             return;
         }
         if stale_end_turn(end_turn_mode, waiting_step, gs.get_game()) {
@@ -1112,8 +1118,13 @@ impl ServerCommandHandlerFactory {
         // Java: a step returns UNHANDLED_COMMAND for a command it does not wait for and nothing
         // happens. CLIENT_START_GAME is only waited for by StepInitStartGame, which raises no prompt.
         let prompt = gs.driver.as_ref().and_then(|d| d.current_prompt()).cloned();
-        if !pushback_reaches_step(waiting_step, &action)
-            && !command_reaches_step(gs.get_game(), prompt.as_ref(), side, &action) {
+        let reaches = match apothecary_answer_reaches_step(gs.get_game(), waiting_step, is_apothecary_answer) {
+            Some(true) => true,
+            Some(false) => command_from_addressee(gs.get_game(), prompt.as_ref(), side),
+            None => pushback_reaches_step(waiting_step, &action)
+                || command_reaches_step(gs.get_game(), prompt.as_ref(), side, &action),
+        };
+        if !reaches {
             log::debug!("game {game_id}: {action:?} from {side:?} ignored: the prompt {prompt:?} is the other coach's");
             return;
         }
@@ -1801,6 +1812,27 @@ fn stale_end_turn(
         && mode != game.turn_mode
 }
 
+/// Upstream EndTurnCommandValidator (§U1.5 END_TURN_COMMAND_VALIDATOR, `546c2fbcc`, 0909 on):
+/// StepSetup / StepApplyKickoffResult / StepSwarming of every edition take a CLIENT_END_TURN only
+/// in their expected turn modes and when the command's own mode (if any) is the game's
+/// (`isExpectedTurnMode && matchesTurnMode`; the sender test is `command_reaches_step`). Before
+/// the switch (3.2.0: `checkCommandIsFromCurrentPlayer` alone, StepSwarming no test) nothing is
+/// rejected here.
+fn end_turn_rejected_by_validator(
+    is_end_turn: bool,
+    end_turn_mode: Option<ffb_model::enums::TurnMode>,
+    waiting_step: Option<ffb_engine::step::StepId>,
+    game: Option<&ffb_model::model::game::Game>,
+) -> bool {
+    use ffb_engine::step::end_turn_command_validator::EndTurnCommandValidator;
+    let (true, Some(game), Some(step)) = (is_end_turn, game, waiting_step) else { return false };
+    if !game.server_revision.is_on(ffb_model::model::server_revision::sw::END_TURN_COMMAND_VALIDATOR) {
+        return false;
+    }
+    EndTurnCommandValidator::expected_turn_modes(step, game.rules)
+        .is_some_and(|expected| !EndTurnCommandValidator::new().is_valid(game, end_turn_mode, expected))
+}
+
 /// GUI audit item 10: Java's steps take a command only from the coach it is meant for
 /// (`UtilServerSteps.checkCommandIsFromCurrentPlayer` / `...FromPassivePlayer` /
 /// `...FromHomePlayer` / `...FromAwayPlayer`, used by about 60 step classes) and answer
@@ -1860,6 +1892,34 @@ pub fn command_reaches_step(game: Option<&ffb_model::model::game::Game>, prompt:
 /// command 512: Java pushes, Rust dropped the command as the other coach's).
 pub fn pushback_reaches_step(waiting_step: Option<ffb_engine::step::StepId>, action: &Action) -> bool {
     waiting_step == Some(ffb_engine::step::StepId::Pushback) && matches!(action, Action::Pushback { .. })
+}
+
+/// The answers bb2025 StepApothecary / StepApothecaryMultiple take: CLIENT_USE_APOTHECARY,
+/// CLIENT_USE_APOTHECARIES, CLIENT_USE_INDUCEMENT, CLIENT_USE_RE_ROLL,
+/// CLIENT_USE_RE_ROLL_FOR_TARGET and CLIENT_USE_SKILL.
+pub fn is_apothecary_answer(command: &AnyClientCommand) -> bool {
+    matches!(command,
+        AnyClientCommand::ClientUseApothecary(_) | AnyClientCommand::ClientUseApothecaries(_)
+        | AnyClientCommand::ClientUseInducement(_) | AnyClientCommand::ClientUseReRoll(_)
+        | AnyClientCommand::ClientUseReRollForTarget(_) | AnyClientCommand::ClientUseSkill(_))
+}
+
+/// Who an apothecary answer may come from while bb2025 StepApothecary / StepApothecaryMultiple
+/// waits. 3.2.0 (bb2025 shared/StepApothecary.java:150-240, mutliblock/StepApothecaryMultiple
+/// :145-290) checks no sender: `Some(true)`, either coach. From §U1.5 APOTHECARY_SENDER
+/// (d5f4b457b + d39d36616 + 22a925262, master 2026-12-05: `checkCommandIsFromPlayerTeam(...,
+/// injuredPlayer())` / `isFromHandledTeam`) only the injured team's coach, the prompt's
+/// addressee: `Some(false)`. Any other step, edition or command: `None`, the usual routing.
+pub fn apothecary_answer_reaches_step(game: Option<&ffb_model::model::game::Game>,
+                                      waiting_step: Option<ffb_engine::step::StepId>,
+                                      is_apothecary_answer: bool) -> Option<bool> {
+    use ffb_engine::step::StepId as S;
+    let game = game?;
+    if !is_apothecary_answer || game.rules != ffb_model::enums::Rules::Bb2025
+        || !matches!(waiting_step, Some(S::Apothecary | S::ApothecaryMultiple)) {
+        return None;
+    }
+    Some(!game.server_revision.is_on(ffb_model::model::server_revision::sw::APOTHECARY_SENDER))
 }
 
 pub fn command_from_addressee(game: Option<&ffb_model::model::game::Game>, prompt: Option<&ffb_model::prompts::AgentPrompt>, side: TeamSide) -> bool {
@@ -2994,6 +3054,75 @@ mod tests {
         assert!(!stale_end_turn(Some(TurnMode::Blitz), Some(StepId::Setup), Some(&game)));
         game.rules = Rules::Bb2016;
         assert!(!stale_end_turn(Some(TurnMode::Blitz), sel, Some(&game)));
+    }
+
+    /// 3.2.0 StepSetup (bb2016 :112-116 etc.) and StepSwarming (mixed :69-72) take any
+    /// CLIENT_END_TURN from the current coach: nothing is rejected at the base.
+    #[test]
+    fn base_setup_and_swarming_take_any_end_turn() {
+        use ffb_model::enums::{Rules, TurnMode};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_engine::step::StepId;
+        let mut game = ffb_model::model::game::Game::new(Default::default(), Default::default(), Rules::Bb2016);
+        game.server_revision = ServerRevision::base();
+        game.turn_mode = TurnMode::Kickoff;
+        for step in [StepId::Setup, StepId::Swarming, StepId::ApplyKickoffResult] {
+            assert!(!end_turn_rejected_by_validator(true, Some(TurnMode::Setup), Some(step), Some(&game)), "{step:?}");
+        }
+    }
+
+    /// Upstream 0909 EndTurnCommandValidator (546c2fbcc) as StepSetup (SETUP), bb2016
+    /// StepApplyKickoffResult :162 (PERFECT_DEFENCE/HIGH_KICK/QUICK_SNAP) and StepSwarming (SWARMING)
+    /// call it: a game in another mode, or a command naming another mode, is ignored; only
+    /// CLIENT_END_TURN is checked, and only in those steps.
+    #[test]
+    fn the_end_turn_command_validator_checks_the_turn_modes() {
+        use ffb_model::enums::{Rules, TurnMode};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_engine::step::StepId;
+        let mut game = ffb_model::model::game::Game::new(Default::default(), Default::default(), Rules::Bb2016);
+        game.server_revision = ServerRevision::at("0909").unwrap();
+        game.turn_mode = TurnMode::Setup;
+        let setup = Some(StepId::Setup);
+        assert!(!end_turn_rejected_by_validator(true, Some(TurnMode::Setup), setup, Some(&game)));
+        assert!(!end_turn_rejected_by_validator(true, None, setup, Some(&game)));
+        assert!(end_turn_rejected_by_validator(true, Some(TurnMode::Kickoff), setup, Some(&game)));
+        assert!(!end_turn_rejected_by_validator(false, Some(TurnMode::Kickoff), setup, Some(&game)), "not an end turn");
+        assert!(!end_turn_rejected_by_validator(true, Some(TurnMode::Kickoff), Some(StepId::InitSelecting), Some(&game)));
+        game.turn_mode = TurnMode::Kickoff;
+        assert!(end_turn_rejected_by_validator(true, None, setup, Some(&game)), "the game is past its setup");
+        assert!(end_turn_rejected_by_validator(true, None, Some(StepId::Swarming), Some(&game)));
+        game.turn_mode = TurnMode::PerfectDefence;
+        assert!(!end_turn_rejected_by_validator(true, None, Some(StepId::ApplyKickoffResult), Some(&game)));
+        game.rules = Rules::Bb2025;
+        assert!(end_turn_rejected_by_validator(true, None, Some(StepId::ApplyKickoffResult), Some(&game)),
+            "bb2025 :185 expects SOLID_DEFENCE, not PERFECT_DEFENCE");
+    }
+
+    /// 3.2.0 bb2025 StepApothecary / StepApothecaryMultiple take apothecary, inducement and
+    /// regeneration re-roll answers with no sender check (either coach); from APOTHECARY_SENDER
+    /// (d5f4b457b / d39d36616 / 22a925262) only the injured team's coach (the addressee).
+    #[test]
+    fn apothecary_answers_follow_the_sender_switch() {
+        use ffb_model::enums::Rules;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_engine::step::StepId;
+        let mut game = ffb_model::model::game::Game::new(Default::default(), Default::default(), Rules::Bb2025);
+        let apo = Some(StepId::Apothecary);
+        game.server_revision = ServerRevision::base();
+        assert_eq!(apothecary_answer_reaches_step(Some(&game), apo, true), Some(true));
+        assert_eq!(apothecary_answer_reaches_step(Some(&game), Some(StepId::ApothecaryMultiple), true), Some(true));
+        assert_eq!(apothecary_answer_reaches_step(Some(&game), apo, false), None, "another command");
+        assert_eq!(apothecary_answer_reaches_step(Some(&game), Some(StepId::BlockRoll), true), None);
+        game.server_revision = ServerRevision::at("1121").unwrap();
+        assert_eq!(apothecary_answer_reaches_step(Some(&game), apo, true), Some(true), "1121 predates the checks");
+        game.server_revision = ServerRevision::at("u14head").unwrap();
+        assert_eq!(apothecary_answer_reaches_step(Some(&game), apo, true), Some(false));
+        game.rules = Rules::Bb2020;
+        assert_eq!(apothecary_answer_reaches_step(Some(&game), apo, true), None);
+        assert!(is_apothecary_answer(&wire(serde_json::json!({
+            "netCommandId": "clientUseApothecary", "playerId": "p", "apothecaryUsed": true}))));
+        assert!(!is_apothecary_answer(&wire(serde_json::json!({"netCommandId": "clientEndTurn"}))));
     }
 
     /// Java StepDoubleStrength :81-89 and AbstractStepMultiple (LORD_OF_CHAOS) take
