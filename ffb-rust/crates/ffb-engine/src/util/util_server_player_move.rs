@@ -54,6 +54,64 @@ impl UtilServerPlayerMove {
         if home_command { from } else { from.transform() }
     }
 
+    /// Upstream (after 3.2.0, §U1.5 TRIM_UNSAFE_MOVE_STACK) `trimUnsafeMoveStack(gameState,
+    /// coordinateFrom, moveStack, jumping)` as it stands at 0909 (2986325bc + 8ae0f7c65,
+    /// UtilServerPlayerMove.java:212-262): the first square must be adjacent, or with `jumping` a
+    /// valid jump (`JumpMechanic.isValidJump`), else the path is emptied; every later square that
+    /// would need a roll (not adjacent, a dodge, a rush) is cut together with the rest.
+    pub fn trim_unsafe_move_stack(game: &Game, coordinate_from: Option<FieldCoordinate>,
+                                  move_stack: &[FieldCoordinate], jumping: bool) -> Vec<FieldCoordinate> {
+        let Some(from) = coordinate_from.filter(|_| !move_stack.is_empty()) else { return move_stack.to_vec() };
+        let Some(player) = game.acting_player.player_id.as_deref().and_then(|id| game.player(id)) else {
+            return move_stack.to_vec();
+        };
+        let first = move_stack[0];
+        if jumping {
+            if !crate::mechanic::jump_mechanic_for(game.rules).is_valid_jump(game, player, from, first) {
+                return Vec::new();
+            }
+        } else if from.distance_in_steps(first) != 1 {
+            return Vec::new();
+        }
+        let mut previous = first;
+        let mut simulated_current_move = game.acting_player.current_move + if jumping { 2 } else { 1 };
+        for (i, &coordinate) in move_stack.iter().enumerate().skip(1) {
+            if Self::step_requires_roll(game, player, previous, coordinate, simulated_current_move) {
+                return move_stack[..i].to_vec();
+            }
+            simulated_current_move += 1;
+            previous = coordinate;
+        }
+        move_stack.to_vec()
+    }
+
+    /// Upstream 0909 `stepRequiresRoll` (UtilServerPlayerMove.java:265-277): not adjacent, or a
+    /// dodge out of `from` (tackle zones at that square, unless ignoreTacklezonesWhenMoving), or a
+    /// rush.
+    fn step_requires_roll(game: &Game, player: &ffb_model::model::Player, from: FieldCoordinate, to: FieldCoordinate,
+                          simulated_current_move: i32) -> bool {
+        if from.distance_in_steps(to) != 1 {
+            return true;
+        }
+        let other_team = UtilPlayer::find_other_team(game, &player.id);
+        let dodging = !player.has_skill_property(NamedProperties::IGNORE_TACKLEZONES_WHEN_MOVING)
+            && !UtilPlayer::find_adjacent_players_with_tacklezones(game, other_team, from, false).is_empty();
+        dodging || Self::simulated_go_for_it(game, player, simulated_current_move)
+    }
+
+    /// Upstream 0909 `simulatedGoForIt` (:279-289); the head tests `isPassBlock()`, a later
+    /// pass-block change (DUMP_OFF_PASS_BLOCK), so this is 0909's `== PASS_BLOCK`.
+    fn simulated_go_for_it(game: &Game, player: &ffb_model::model::Player, simulated_current_move: i32) -> bool {
+        if game.turn_mode == TurnMode::KickoffReturn || game.turn_mode == TurnMode::PassBlock {
+            return false;
+        }
+        let ap = &game.acting_player;
+        if ap.standing_up && !ap.acted() && !player.has_skill_property(NamedProperties::CAN_STAND_UP_FOR_FREE) {
+            return 3 >= player.movement_with_modifiers();
+        }
+        simulated_current_move >= player.movement_with_modifiers()
+    }
+
     /// Java: UtilServerPlayerMove.isValidMove(GameState, coordinateFrom, homeCommand)
     ///
     /// Checks that the acting player is at coordinateFrom. Drops the command if not
@@ -570,5 +628,52 @@ mod tests {
         UtilServerPlayerMove::add_move_square(&mut game, true, FieldCoordinate::new(12, 7));
         let square = game.field_model.get_move_square(FieldCoordinate::new(12, 7)).unwrap();
         assert_eq!(square.minimum_roll_dodge, 4, "bb2016 AG3 leap: 7 - 3");
+    }
+
+    fn mover_game() -> Game {
+        let mut game = make_game();
+        game.rules = Rules::Bb2025;
+        add_player(&mut game, true, "m", FieldCoordinate::new(5, 5));
+        game.acting_player.set_player("m".into(), PlayerAction::Move);
+        game
+    }
+
+    fn c(x: i32, y: i32) -> FieldCoordinate { FieldCoordinate::new(x, y) }
+
+    /// Upstream 0909 trimUnsafeMoveStack (UtilServerPlayerMove.java:236-262): a roll-free path is
+    /// kept whole; a non-adjacent first square without a flagged jump empties the path; a jump
+    /// to a square that is no valid jump empties it too.
+    #[test]
+    fn trim_keeps_a_roll_free_path_and_empties_a_bad_first_square() {
+        let game = mover_game();
+        let path = vec![c(6, 5), c(7, 5), c(8, 5)];
+        assert_eq!(UtilServerPlayerMove::trim_unsafe_move_stack(&game, Some(c(5, 5)), &path, false), path);
+        assert!(UtilServerPlayerMove::trim_unsafe_move_stack(&game, Some(c(5, 5)), &[c(7, 5), c(8, 5)], false).is_empty());
+        assert!(UtilServerPlayerMove::trim_unsafe_move_stack(&game, Some(c(5, 5)), &[c(6, 5)], true).is_empty(),
+            "a distance-1 square is no jump (JumpMechanic.isValidJump)");
+        assert_eq!(UtilServerPlayerMove::trim_unsafe_move_stack(&game, None, &path, false), path, "no start: unchanged");
+    }
+
+    /// stepRequiresRoll (:265-277): the path is cut before the first later square that leaves a
+    /// tackle zone (a dodge) or is not adjacent; the first square itself may need a roll.
+    #[test]
+    fn trim_cuts_before_a_later_dodge() {
+        let mut game = mover_game();
+        add_player(&mut game, false, "o", c(7, 6));
+        let path = vec![c(6, 5), c(7, 5), c(8, 5)];
+        assert_eq!(UtilServerPlayerMove::trim_unsafe_move_stack(&game, Some(c(5, 5)), &path, false), vec![c(6, 5)]);
+        assert_eq!(UtilServerPlayerMove::trim_unsafe_move_stack(&game, Some(c(5, 5)), &[c(6, 5), c(8, 5)], false), vec![c(6, 5)]);
+    }
+
+    /// simulatedGoForIt (:279-289): a later square reached with the movement used up is a rush
+    /// and cut; in KICKOFF_RETURN no square is a rush.
+    #[test]
+    fn trim_cuts_before_a_rush() {
+        let mut game = mover_game();
+        game.acting_player.current_move = 4;
+        let path = vec![c(6, 5), c(7, 5), c(8, 5)];
+        assert_eq!(UtilServerPlayerMove::trim_unsafe_move_stack(&game, Some(c(5, 5)), &path, false), vec![c(6, 5), c(7, 5)]);
+        game.turn_mode = ffb_model::enums::TurnMode::KickoffReturn;
+        assert_eq!(UtilServerPlayerMove::trim_unsafe_move_stack(&game, Some(c(5, 5)), &path, false), path);
     }
 }

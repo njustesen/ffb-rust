@@ -312,6 +312,33 @@ impl Step for StepInitPassing {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         match action {
+            Action::Pass { coord } if game.server_revision.is_on(ffb_model::model::server_revision::sw::PASS_RANGE_GUARD) => {
+                // Upstream 0909 (1a45f7b3e) mixed StepInitPassing CLIENT_PASS :126-150: the thrower
+                // is worked out first, and the command changes the model only when
+                // `passRangeService.isInRange(game, thrower, passCoordinate, throwerAction)`
+                // (:189-192); an out-of-range target is ignored (UNHANDLED, no executeStep).
+                let defender_id = match game.field_model.target_selection_state.as_ref() {
+                    Some(ts) => ts.selected_player_id.clone(),
+                    None => game.defender_id.clone(),
+                };
+                let (thrower_id, thrower_action) = if defender_id.is_some()
+                    && game.defender_action == Some(ffb_model::enums::PlayerAction::DumpOff)
+                {
+                    (defender_id, game.defender_action)
+                } else {
+                    (game.acting_player.player_id.clone(), game.acting_player.player_action)
+                };
+                if !crate::mechanic::pass_range_service::PassRangeService::new()
+                    .is_in_range(game, thrower_id.as_deref(), Some(*coord), thrower_action)
+                {
+                    return StepOutcome::cont();
+                }
+                game.pass_coordinate = Some(*coord);
+                self.catcher_id = game.field_model.player_at(*coord).cloned();
+                game.thrower_id = thrower_id;
+                game.thrower_action = thrower_action;
+                self.execute_step(game)
+            }
             Action::Pass { coord } => {
                 // Java: CLIENT_PASS
                 game.pass_coordinate = Some(*coord);
@@ -700,6 +727,54 @@ mod tests {
         let mut rng = GameRng::new(0);
         let out = step.start(&mut game, &mut rng);
         assert_eq!(out.action, StepAction::NextStep, "a Quick/Short pass is unaffected by a Blizzard");
+    }
+
+    /// 3.2.0 mixed StepInitPassing.java:120-141: CLIENT_PASS sets the pass coordinate and the
+    /// thrower whatever the range, then executeStep.
+    #[test]
+    fn base_an_out_of_range_pass_command_changes_the_model() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut step = StepInitPassing::new();
+        step.goto_label_on_end = "end".into();
+        let mut game = make_game();
+        game.server_revision = ServerRevision::base();
+        add_field_player(&mut game, "p1", 8, 11);
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Pass);
+        let out = step.handle_command(&Action::Pass { coord: FieldCoordinate::new(25, 2) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.pass_coordinate, Some(FieldCoordinate::new(25, 2)));
+        assert_eq!(game.thrower_id.as_deref(), Some("p1"));
+        assert_eq!(out.action, StepAction::GotoLabel);
+    }
+
+    /// Upstream 0909 (1a45f7b3e) StepInitPassing.java:126-150 + :189-192: an out-of-range
+    /// CLIENT_PASS (not a Hail Mary) is ignored and the model is not touched; an in-range one is
+    /// taken as before.
+    #[test]
+    fn pass_range_guard_ignores_an_out_of_range_pass_command() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut step = StepInitPassing::new();
+        step.goto_label_on_end = "end".into();
+        let mut game = make_game();
+        game.server_revision = ServerRevision::at("0909").unwrap();
+        add_field_player(&mut game, "p1", 8, 11);
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Pass);
+        let out = step.handle_command(&Action::Pass { coord: FieldCoordinate::new(25, 2) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.pass_coordinate, None);
+        assert_eq!(game.thrower_id, None);
+        assert!(out.published.is_empty());
+        let out = step.handle_command(&Action::Pass { coord: FieldCoordinate::new(9, 11) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.thrower_id.as_deref(), Some("p1"));
+        // a Hail Mary is in range anywhere
+        let mut step = StepInitPassing::new();
+        step.goto_label_on_end = "end".into();
+        game.thrower_id = None;
+        game.acting_player.player_action = Some(PlayerAction::HailMaryPass);
+        step.handle_command(&Action::Pass { coord: FieldCoordinate::new(25, 2) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.pass_coordinate, Some(FieldCoordinate::new(25, 2)));
     }
 
     #[test]

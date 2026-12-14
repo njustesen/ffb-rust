@@ -39,6 +39,10 @@ pub struct StepInitMoving {
     pub end_turn: bool,
     /// Java: fEndPlayerAction
     pub end_player_action: bool,
+    /// Upstream 0909 (§U1.5 TRIM_UNSAFE_MOVE_STACK, e9cb1348a): Java's `fMoveStack` set to an
+    /// EMPTY array by the trim (non-null, nothing provided), which executeStep :404-407 answers
+    /// with GOTO_LABEL fGotoLabelOnEnd. Rust's `move_stack` cannot tell empty from null.
+    pub move_stack_emptied: bool,
 }
 
 impl StepInitMoving {
@@ -50,6 +54,24 @@ impl StepInitMoving {
             ball_and_chain_rr_setting: None,
             end_turn: false,
             end_player_action: false,
+            move_stack_emptied: false,
+        }
+    }
+
+    /// Upstream 0909 (2986325bc) StepInitMoving CLIENT_MOVE / CLIENT_BLITZ_MOVE :157-176: the
+    /// path the command delivers while no move stack is held is
+    /// `trimUnsafeMoveStack(gameState, moveStart, path, actingPlayer.isJumping())`. 3.2.0 takes it
+    /// whole.
+    fn take_path(&mut self, game: &Game, move_start: Option<FieldCoordinate>, path: &[FieldCoordinate]) {
+        if !self.move_stack.is_empty() {
+            return;
+        }
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::TRIM_UNSAFE_MOVE_STACK) {
+            self.move_stack = crate::util::util_server_player_move::UtilServerPlayerMove::trim_unsafe_move_stack(
+                game, move_start, path, game.acting_player.jumping);
+            self.move_stack_emptied = self.move_stack.is_empty();
+        } else {
+            self.move_stack = path.to_vec();
         }
     }
 }
@@ -88,6 +110,11 @@ impl Step for StepInitMoving {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Upstream dbf7c0891 (§U1.5 BLOCK_COMMAND_VALIDATOR) :187: CLIENT_BLOCK naming the acting
+        // player is unhandled.
+        if crate::step::block_command_validator::BlockCommandValidator::refuses(game, action) {
+            return StepOutcome::cont();
+        }
         // Java CLIENT_MOVE :172 `ballAndChainRrSetting = moveCommand.getBallAndChainRrSetting()`,
         // then the ordinary move (the server bridge checked isValidMove, so the path is non-empty).
         if let Action::MoveWithBallAndChainRr { path, setting } = action {
@@ -171,9 +198,7 @@ impl Step for StepInitMoving {
                 // `StepGoForIt`'s only other reader gates on `jumping` too.
                 let move_start = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
-                if self.move_stack.is_empty() {
-                    self.move_stack = path.clone();
-                }
+                self.take_path(game, move_start, path);
                 let out = self.execute_step(game, rng);
                 return match move_start {
                     Some(c) => out.publish(StepParameter::MoveStart(c)),
@@ -188,9 +213,7 @@ impl Step for StepInitMoving {
             Action::BlitzMove { path } if !path.is_empty() => {
                 let move_start = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
-                if self.move_stack.is_empty() {
-                    self.move_stack = path.clone();
-                }
+                self.take_path(game, move_start, path);
                 let out = self.execute_step(game, rng);
                 return match move_start {
                     Some(c) => out.publish(StepParameter::MoveStart(c)),
@@ -335,10 +358,14 @@ impl Step for StepInitMoving {
             // The same Java arm :219-231 for the GUI's command: guard THROW_TEAM_MATE_MOVE ||
             // KICK_TEAM_MATE_MOVE, publish THROWN_PLAYER_ID, dispatch by `isKicked()`.
             Action::ThrowTeamMateCommand { thrown_player_id, kicked, .. } => {
+                let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+                // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :229-234: also the action must be
+                // available this turn.
                 if matches!(player_action,
                     Some(PlayerAction::ThrowTeamMateMove) | Some(PlayerAction::KickTeamMateMove))
+                    && crate::util::turn_action_limit_service::TurnActionLimitService::allows(
+                        game, game.acting_player.player_id.as_deref(), Some(ttm_action))
                 {
-                    let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
                     return self.dispatch_player_action(ttm_action)
                         .publish(StepParameter::ThrownPlayerId(thrown_player_id.clone()));
                 }
@@ -428,6 +455,11 @@ impl Step for StepInitMoving {
             //         case PUNT: commandStatus = dispatchPlayerAction(PUNT);
             //     }
             Action::ChangePlayerAction { player_id, player_action: new_action, jumping } => {
+                // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :251-255: SKIP_STEP when the action
+                // is not available this turn.
+                if !crate::util::turn_action_limit_service::TurnActionLimitService::allows(game, Some(player_id), Some(*new_action)) {
+                    return StepOutcome::cont();
+                }
                 crate::step::util_server_steps::change_player_action(game, player_id, *new_action, *jumping);
                 match game.acting_player.player_action {
                     Some(PlayerAction::PutridRegurgitationBlitz) => {
@@ -651,6 +683,12 @@ impl StepInitMoving {
                 ],
                 clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new()
             };
+        }
+        // Upstream 0909 (e9cb1348a) executeStep :404-407: `else if (fMoveStack != null)` -- the
+        // trim emptied the path, so go to the end of the move sequence (the player acts on).
+        if self.move_stack_emptied {
+            self.move_stack_emptied = false;
+            return StepOutcome::goto(&self.goto_label_on_end.clone());
         }
         // Java's `StepInitMoving.executeStep` has NO blood-lust branch at all: with an empty
         // MOVE_STACK it sets no next action, so the step PARKS and the client is asked
@@ -1270,6 +1308,39 @@ mod tests {
         game.acting_player.player_id = Some(pid.clone());
         game.acting_player.player_action = Some(action);
         (game, pid)
+    }
+
+    /// 3.2.0 bb2025 StepInitMoving CLIENT_MOVE :167-175: the path is taken whole, a first square
+    /// two away included (the move goes there).
+    #[test]
+    fn base_a_move_path_is_taken_whole() {
+        let (mut game, _) = acting_mover(PlayerAction::Move);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(&Action::Move { path: vec![FieldCoordinate::new(14, 7), FieldCoordinate::new(15, 7)] },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CoordinateTo(c) if *c == FieldCoordinate::new(14, 7))));
+    }
+
+    /// Upstream 0909 StepInitMoving :167-176 + trimUnsafeMoveStack + e9cb1348a executeStep
+    /// :404-407: a first square two away (no flagged jump) empties the path and the step goes to
+    /// its end label; a roll-free path is still moved.
+    #[test]
+    fn trim_unsafe_move_stack_ends_the_move_on_an_emptied_path() {
+        let (mut game, _) = acting_mover(PlayerAction::Move);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(&Action::Move { path: vec![FieldCoordinate::new(14, 7), FieldCoordinate::new(15, 7)] },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("end"));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CoordinateTo(_))));
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(&Action::Move { path: vec![FieldCoordinate::new(13, 7), FieldCoordinate::new(14, 7)] },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(step.move_stack, vec![FieldCoordinate::new(14, 7)]);
     }
 
     #[test]

@@ -34,6 +34,10 @@ pub mod util_server_setup;
 pub mod util_server_start_game;
 pub mod util_server_timer;
 pub mod weather_calc;
+/// Upstream after 3.2.0 (§U1.5 TURN_ACTION_LIMIT / FEEDING_VICTIM_SERVICE).
+pub mod turn_action_limit_service;
+pub mod feeding_victim_service;
+pub mod offered_skill_service;
 
 pub use server_util_block::ServerUtilBlock;
 pub use util_server_player_move::UtilServerPlayerMove;

@@ -168,7 +168,17 @@ impl Step for StepSwoop {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
-            Action::UseSkill { use_skill, .. } => {
+            Action::UseSkill { skill_id, use_skill } => {
+                // Upstream 1a1594a2e (§U1.5 SWOOP_ANSWER) `isSkillChoiceAllowed` :209-216: the
+                // answer counts once (usingSwoop still null) and only for a skill the shown dialog
+                // offers (OfferedSkillService); otherwise the command is unhandled. Its third
+                // check, checkCommandIsFromCurrentPlayer, is the sender's and lives in ffb-server.
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::SWOOP_ANSWER)
+                    && (self.using_swoop.is_some()
+                        || !crate::util::offered_skill_service::OfferedSkillService::new().is_offered(game, Some(*skill_id)))
+                {
+                    return StepOutcome::cont();
+                }
                 // Java: CLIENT_USE_SKILL -> usingSwoop = isSkillUsed -> EXECUTE_STEP
                 self.using_swoop = Some(*use_skill);
             }
@@ -607,9 +617,36 @@ mod tests {
         assert_eq!(out.action, StepAction::Continue);
     }
 
+    /// Upstream 1a1594a2e StepSwoop :79-85 + `isSkillChoiceAllowed` :209-216: with the Swoop
+    /// dialog up, an answer naming another skill is unhandled, the Swoop answer is taken, and a
+    /// second answer is unhandled (usingSwoop is set).
+    #[test]
+    fn swoop_answer_is_taken_once_and_only_for_the_offered_skill() {
+        use ffb_model::enums::SkillId;
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::newest();
+        add_player(&mut game, "p1");
+        game.team_home.players[0].starting_skills = vec![ffb_model::model::skill_def::SkillWithValue::new(SkillId::Swoop)];
+        let mut step = StepSwoop::new("fall".into());
+        step.thrown_player_id = Some("p1".into());
+        step.thrown_player_coordinate = Some(FieldCoordinate { x: 3, y: 3 });
+        assert_eq!(step.start(&mut game, &mut GameRng::new(0)).action, StepAction::Continue);
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Dodge, use_skill: true }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(step.using_swoop, None);
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Swoop, use_skill: false }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(step.using_swoop, Some(false));
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Swoop, use_skill: true }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(step.using_swoop, Some(false));
+    }
+
+    /// 3.2.0 StepSwoop :79-82 takes any CLIENT_USE_SKILL, dialog or not.
     #[test]
     fn use_skill_false_stores_decision() {
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         add_player(&mut game, "p1");
         let mut step = StepSwoop::new("fall".into());
         step.thrown_player_id = Some("p1".into());
@@ -622,6 +659,7 @@ mod tests {
     #[test]
     fn use_skill_false_publishes_using_swoop_false() {
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         add_player(&mut game, "p1");
         let mut step = StepSwoop::new("fall".into());
         step.thrown_player_id = Some("p1".into());
