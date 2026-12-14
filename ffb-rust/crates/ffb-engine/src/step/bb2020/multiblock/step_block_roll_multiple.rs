@@ -114,8 +114,6 @@ pub struct StepBlockRollMultiple {
     pub first_run: bool,
     /// Java: state.attackerTeamSelects (init true)
     pub attacker_team_selects: bool,
-    /// Next roll to emit an evaluation sequence for (see next_step's push_self iteration).
-    eval_index: usize,
     /// Java: state.reRollSource — stored as name.
     pub re_roll_source: Option<String>,
     /// Java: state.selectedTarget
@@ -132,7 +130,6 @@ impl StepBlockRollMultiple {
             block_rolls: Vec::new(),
             first_run: true,
             attacker_team_selects: true,
-            eval_index: 0,
             re_roll_source: None,
             selected_target: None,
             player_id_for_single_use_re_roll: None,
@@ -260,8 +257,8 @@ impl StepBlockRollMultiple {
                             let atk_coord = game.field_model.player_coordinates.get(&acting_player_id).copied();
                             let def_coord = game.field_model.player_coordinates.get(&defender.id).copied();
                             let block_strength_defender = match (def_coord, atk_coord) {
-                                (Some(dc), Some(ac)) => crate::util::server_util_player::ServerUtilPlayer::find_block_strength_for(
-                                    game, dc, defender_strength, ac, true),
+                                (Some(_), Some(_)) => crate::util::server_util_player::ServerUtilPlayer::find_block_strength_of(
+                                    game, &defender.id, defender_strength, &acting_player_id, true),
                                 _ => defender_strength,
                             };
                             let same_team = game.team_home.has_player(&acting_player_id)
@@ -490,28 +487,22 @@ impl StepBlockRollMultiple {
     /// Java: nextStep() — reverse rolls, push evaluation sequence for each. `rules` picks the
     /// edition's sequence (bb2020 games are routed to this file too).
     fn next_step(&mut self, _rules: ffb_model::enums::Rules) -> StepOutcome {
-        // Java: Collections.reverse(state.blockRolls); state.blockRolls.forEach(generate...)
-        // — each generate call PUSHES its evaluation sequence and THEN publishes that roll's
-        // parameters, so the publish is scoped to the just-pushed sequence (it stops at that
-        // sequence's ConsumeParameter). The Rust driver applies pushes before publishes PER
-        // OUTCOME, so batching both rolls starved the second sequence: both rolls' publishes
-        // stopped at the FIRST sequence's ConsumeParameter and its BlockChoice ended up with
-        // the SECOND roll's result while the second BlockChoice got nothing and parked
-        // prompt-less (dark_elf bb2020 seed 5, Horkon's first Multiple Block). Emit ONE roll
-        // per pass and push_self to resume — the reverse+LIFO in Java makes the ORIGINAL roll
-        // order the evaluation order, which this iteration preserves directly.
-        if let Some(roll) = self.block_rolls.get(self.eval_index).cloned() {
-            self.eval_index += 1;
+        // Java bb2020 :373-378: Collections.reverse(state.blockRolls);
+        // state.blockRolls.forEach(generateBlockEvaluationSequence); NEXT_STEP. Each generate
+        // call PUSHES its evaluation sequence and THEN publishes that roll's parameters
+        // (:405-414), scoped to the just-pushed sequence. StepOutcome::ordered keeps that
+        // interleaving, so every sequence is on the stack at once and this step ends, as in
+        // Java (the old one-roll-per-pass + push_self left this step between the sequences).
+        self.block_rolls.reverse();
+        let mut outcome = StepOutcome::next();
+        for roll in self.block_rolls.clone() {
             let (seq, params) = generate_block_evaluation_sequence(&roll, &self.parameter_to_consume);
-            let mut outcome = StepOutcome::next();
-            outcome.push_self = true;
-            outcome = outcome.push_seq(seq);
+            outcome = outcome.then_push(seq);
             for p in params {
-                outcome = outcome.publish(p);
+                outcome = outcome.then_publish(p);
             }
-            return outcome;
         }
-        StepOutcome::next()
+        outcome
     }
 }
 

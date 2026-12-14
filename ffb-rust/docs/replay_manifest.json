@@ -4,7 +4,7 @@
   "bb2020_u31": {
     "what": "U3.1: 300 BB2020 FUMBBL replays, downloaded once 2026-12-13/14 (10 s apart), games 2026-03-05 .. 2026-04-12",
     "corpus": ["D:/ffb_replays/bb2020_u31"],
-    "java": {"tool": "D:/ffb_star/bin/ffb-ai-cert24.jar", "out": "D:/ffb_replay_parity/u31_java"},
+    "java": {"tool": "D:/ffb_star/bin/ffb-ai-u32r.jar", "out": "D:/ffb_replay_parity/u31_java_u32r"},
     "rust": {"tool": "D:/ffb_replay_parity/bin/ffb-replay-u31.exe", "out": "D:/ffb_replay_parity/u31_rust"},
     "ids": [
       1874872, 1874875, 1874881, 1874882, 1874887, 1874900, 1874901, 1874907, 1874909, 1874910,

@@ -224,6 +224,14 @@ public class ParityRunner {
         return jsonArray(new ArrayList<>(set));
     }
 
+    /** A team id as home / away, a player id as its jersey, anything else as it is. */
+    private static String leafName(Game game, String s) {
+        if (s.equals(game.getTeamHome().getId())) return "home";
+        if (s.equals(game.getTeamAway().getId())) return "away";
+        String j = jersey(game, s);
+        return j != null ? j : s;
+    }
+
     /** A dialog's JSON flattened to "<path>=<value>" leaves (legal_set::json_leaves). */
     private static void jsonLeaves(Game game, String path, com.eclipsesource.json.JsonValue v, List<String> out) {
         if (v == null || v.isNull()) return;
@@ -231,23 +239,17 @@ public class ParityRunner {
             com.eclipsesource.json.JsonObject o = v.asObject();
             for (String k : o.names()) {
                 if (path.isEmpty() && "dialogId".equals(k)) continue;
-                jsonLeaves(game, path.isEmpty() ? k : path + "." + k, o.get(k), out);
+                // A map keyed by player (DialogReRollForTargetsParameter's minimumRolls) names the
+                // player by jersey too (legal_set::json_leaves): the two engines' ids differ.
+                String key = leafName(game, k);
+                jsonLeaves(game, path.isEmpty() ? key : path + "." + key, o.get(k), out);
             }
         } else if (v.isArray()) {
             for (com.eclipsesource.json.JsonValue e : v.asArray()) {
                 jsonLeaves(game, path + "[]", e, out);
             }
         } else if (v.isString()) {
-            String s = v.asString();
-            if (s.equals(game.getTeamHome().getId())) {
-                s = "home";
-            } else if (s.equals(game.getTeamAway().getId())) {
-                s = "away";
-            } else {
-                String j = jersey(game, s);
-                if (j != null) s = j;
-            }
-            out.add(path + "=" + s);
+            out.add(path + "=" + leafName(game, v.asString()));
         } else {
             out.add(path + "=" + v.toString());
         }

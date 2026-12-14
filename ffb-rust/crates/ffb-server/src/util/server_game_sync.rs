@@ -917,6 +917,16 @@ fn send_zap_changes(game_state: &mut GameState, before: &mut Game, after: &Game,
                 continue;
             }
             *old = player.clone();
+            // The client's handler puts the ZappedPlayer into (or takes it out of) the team
+            // (ClientCommandHandlerZapPlayer / UnzapPlayer: `team.addPlayer`); Rust keeps the
+            // ZappedPlayer beside the team (`Game::zapped_players`, what the team JSON writes as
+            // `playerKind: zappedPlayer`), so the clients' copy takes that entry too. Without it
+            // every zap and unzap read as a playerArray change no model change covers, and the
+            // whole game was sent (FUMBBL bb2020 1875186, 1875006).
+            before.zapped_players.retain(|z| z.original_player.id != player.id);
+            if let Some(z) = after.zapped_players.iter().find(|z| z.original_player.id == player.id) {
+                before.zapped_players.push(z.clone());
+            }
             let text = if player.zapped {
                 ffb_protocol::commands::server_command_zap_player::ServerCommandZapPlayer::new(
                     after_team.id.clone(), player.id.clone()).to_json_value().to_string()
@@ -1297,6 +1307,43 @@ mod tests {
         send_zap_changes(&mut gs, &mut before, &back, &sm);
         let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("sent")).unwrap();
         assert_eq!(sent["netCommandId"], json!("serverUnzapPlayer"));
+    }
+
+    /// Client ClientCommandHandlerZapPlayer / UnzapPlayer (`team.addPlayer(zappedPlayer)` /
+    /// `team.addPlayer(originalPlayer)`): after the command the clients' team holds the
+    /// ZappedPlayer (and then the roster player again), so the step's model sync has nothing left
+    /// on the team to cover. The clients' copy only took the player and kept the old ZappedPlayer
+    /// list, so every zap and unzap read as `playerArray (order)` and the whole game was sent
+    /// (FUMBBL bb2020 1875186 cmd 493, 1875006).
+    #[test]
+    fn after_a_zap_and_an_unzap_the_team_diffs_without_the_whole_game() {
+        use ffb_model::enums::Rules;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::team::Team;
+        use ffb_model::model::zapped_player::ZappedPlayer;
+        use ffb_model::model::zapped_position::ZappedPosition;
+        use ffb_model::model::ClientMode;
+        let mut home = Team::default();
+        home.id = "h".into();
+        home.players.push(Player { id: "h1".into(), nr: 1, strength: 3, ..Default::default() });
+        home.players.push(Player { id: "h2".into(), nr: 2, strength: 3, ..Default::default() });
+        let mut before = Game::new(home, Team { id: "a".into(), ..Default::default() }, Rules::Bb2020);
+        before.options.init_from(&json!({"gameOptionArray": [
+            {"gameOptionId": "rulesVersion", "gameOptionValue": "BB2020"}]})).unwrap();
+        let mut after = before.clone();
+        let original = after.team_home.players[0].clone();
+        after.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020("pos".into(), "frog".into())));
+        let mut sm = SessionManager::new();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.add_session(1, 9, "Home".into(), ClientMode::PLAYER, true, vec![], tx);
+        let sm = Mutex::new(sm);
+        let mut gs = GameState::new(9);
+        send_zap_changes(&mut gs, &mut before, &after, &sm);
+        assert!(diff(&before, &after).is_ok(), "the zap is covered by serverZapPlayer");
+        let mut back = after.clone();
+        assert!(back.unzap_player("h1"));
+        send_zap_changes(&mut gs, &mut before, &back, &sm);
+        assert!(diff(&before, &back).is_ok(), "the unzap is covered by serverUnzapPlayer");
     }
 
     #[test]

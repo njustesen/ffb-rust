@@ -66,6 +66,14 @@ U1.4 (the Java merge on a branch, separate jar; head plus ~09-09 and ~11-21 orac
   repository; U1.7 the Swing client moves to the same upstream commit as the server; U1.4 → U1.5
   go when the measurement shows the head jar removes named limits. The speed backlog after U8.1
   is asked, not started.
+- 2026-12-14 (Claude) **cert25 stopped, cert26 next.** cert25 (738d92360) is the first cert
+  with the U6.2 ACTIONS compare; its star suite showed 92 reds in 3,289 (dialogs and legal choices,
+  nine groups A-I, all fixed and merged: Dump-Off defender dialog in the harness, Lord of Chaos
+  single re-roll, Black Ink one-target dialog, Unstoppable Momentum once, reRolledAction names,
+  bb2016 Hail Mary Pass dialog, bb2016 StepEndTurn events, bb2025 multi-block Pro index and
+  Hatred). Running the other suites on a build known to be wrong costs hours and proves nothing,
+  so the chain was stopped; cert26 is frozen from the head with these fixes. The 1,000-game BC set
+  keeps running on cert25's binaries as a bug finder; its reds are re-run on the cert26 build.
 - Standing, from §R: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; `ffb-ai` (MCTS, simulation, strategy) is out of scope; the
   server hosts BB2025 only, as Java's.
@@ -224,7 +232,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   whistle share and stop classes before and after; which K vanish; which replays now stop
   earlier (played by a server older than the head: the case for a middle oracle point). Then go
   or no-go for U1.5 with the user.
-- [ ] **U1.5 Port to Rust, mechanic by mechanic,** in U1.2's order. Each behaviour change is one
+- [~] **U1.5 Port to Rust, mechanic by mechanic,** in U1.2's order. Each behaviour change is one
   `ServerRevision` switch; a change upstream ships as a `GameOptionId` is ported as that option.
   Per change: the Java class at both commits, a Rust unit test per side (the new side red
   first), the port. Per group: the smoke at both oracle points; the four source checkers
@@ -241,11 +249,47 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     acceptance replays: a group is done when its targets reach the whistle on the follower at
     their build's profile. Started 12-14 ~16:50 with groups 1-5 (agent, own worktree); the
     rest follows as memory frees (2-3 agents at a time).
+  - **Decided (12-14 ~17:40): U1.5 integrates on branch `u15`,** not cert13, until cert25 is
+    frozen: `Game::new` defaults to the NEWEST revision, so a switch merged into cert13 would
+    reach cert25's BC set and ffb-server games, whose oracle is 3.2.0. cert25 freezes cert13
+    without U1.5; u15 merges into cert13 after the freeze, and U8.1 certifies the result.
+  - Group 1 **I'll Carry You** done (20 rows, switch `ILL_CARRY_YOU`, end state identical at
+    0909 / 1121 / head; new StepIllCarryYou, StepPlaceCarriedPlayer, CarriedPlayer, two
+    generators, `StepOutcome.ordered`; 25 older tests pinned to the base revision; gate 30/30;
+    checkers 0 differ; tracker 0/0). On `u15`. Acceptance tapes 0/88 so far: 84 fail on the
+    unknown step `dwarfenWisdom` (group 12), 4 on the prayer "Blessing of Nuffle" (group
+    prayers) -- they measure after those groups. Groups 2-5 and 6-12: agents running.
+  - 12-14 ~18:00 on `u15`: **bomb** done (5 switches at 0909: RecheckExplodeSkill, Ball & Chain
+    no armour roll, send-to-box turn of the bombardier, end restores the bomber's base, turnover
+    when down); **dwarfen grit** partial (switch DWARFEN_GRIT; the 07-06 modification-aware
+    injury types and the DropPlayerContext routing left). Gate 30/30 on the merged tree. Next
+    agent: dwarfen wisdom + prayers first (they unblock the acceptance tapes), then the
+    acceptance table, then grit, pass block, catch, pastries, jump.
+  - 12-14 ~18:20 on `u15`: **command validation** done (9 switches, 0909 to head:
+    PASS_RANGE_GUARD, TTM_DUPLICATE_GUARD, END_TURN_COMMAND_VALIDATOR, TRIM_UNSAFE_MOVE_STACK,
+    TURN_ACTION_LIMIT, FEEDING_VICTIM_SERVICE, APOTHECARY_SENDER, SWOOP_ANSWER,
+    BLOCK_COMMAND_VALIDATOR); gate 30/30, u15 tests green. Merge note: SWITCHES must stay sorted
+    by master date (a revision turns on the first N); the merge re-sorted three bomb rows. Open
+    from it: at TRIM_UNSAFE_MOVE_STACK an emptied path reaches Rust's StepInitMoving as an empty
+    MOVE_STACK and Rust waits for a new path, where Java ends the move -- to be checked when the
+    acceptance tapes run. Groups 3-5 (squig rage, re-roll dialogs incl. the rest of
+    OfferedSkillService, optional roll modifiers): agent started.
+  - 12-14 ~19:00 on `u15`: **dwarfen wisdom** (DWARFEN_WISDOM 0909, DWARFEN_WISDOM_REACTIVATE
+    1121) and **prayers** (PRAYER_BLESSING_OF_NUFFLE, PRAYER_ROLL_NOT_HARD_CODED,
+    PRAYER_COST_ZERO_SKIPS(+_BB2020), THROW_A_ROCK_SINGLE_INJURY) done; gate 30/30. The 88
+    acceptance tapes now load: **1/88 to the whistle** (1965242). First stops: Leader not
+    marked used after the setups (StepMasterChef, row n155, group "leader / team captain")
+    **50**; jump flag 5; acting player left at turn start 5; die count 6; player results 5;
+    Break Tackle / Fury / Unchannelled 3; defender id kept 4; turn data 2; Getting Even 2;
+    single fields 5 (tape ids in `UPSTREAM_MERGE.md`). From here U1.5 is acceptance-driven:
+    the next group is the one that unblocks the most tapes (leader / team captain first).
 - [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
-- [!] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
+- [ ] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
   the Swing client move to the same upstream commit? `gui_check` green on the resulting pair.
+  Decided 12-14 (Claude, autonomy grant; see Decisions): yes, the Swing client moves to the same
+  upstream commit as the server. Not started; waits for U1.5.
 - [ ] **U1.8 Baseline on the head oracle.** On a frozen pair: the four game suites, options and
   the views at the fixed sizes; the 3.2.0 profile's mirror and skill suites as the regression
   check. Reds worked as usual.
@@ -288,11 +332,11 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U3 — BB2020 and BB2016 replays
 
-- [ ] **U3.1 Download about 300 BB2020 replays,** once, with the existing downloader, at least
+- [x] **U3.1 Download about 300 BB2020 replays,** once, with the existing downloader, at least
   10 s apart, sequential, from the last months BB2020 was live. The list is frozen in
   `docs/replay_manifest.json`; `scripts/replay_parity_check.py` at model level. Independent of
   the merge; may run during U1.
-- [ ] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
+- [~] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
   buckets. Their servers are older than 3.2.0, so a backward switch is added per bucket worth it
   (review section 4), never up front.
   - 12-14 ~16:30 (merged; U3.1 + U3.2 agent): the 300 frozen as set `bb2020_u31`
@@ -306,6 +350,15 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     Frenzy dice decoration) and the parser handler. Stop buckets (64): Blood Lust no-sync 7,
     prayer + Intensive Training drift 7, Weather Mage info dialog 6, B&C double injury 6, carried
     B&C 4, kick-off prayer 4, ~22 singletons; no backward switch yet (the drift buckets are 7 + 2).
+  - 12-14 ~19:30 (merged): the 5 Rust reds fixed -- penalty shootout waits for both coaches'
+    confirms (mixed StepPenaltyShootout :46-64, :118-119); Frenzy second block decorates the
+    dice for an unused add-block-die skill (bb2020 StepEndBlocking :267-277, bb2025 :275-285);
+    bb2020 High Kick never skips (handleHighKick :360-376); zapped frogs unzapped at a
+    touchdown (already merged from the U5.1 agent, kept); the server sends the zapped-player list
+    with a zap. **Rust 300/300 tapes OK.** U3.1 closed: the parser handles serverRemovePlayer,
+    `replay_parity_check.py --set bb2020_u31` DONE (300/300 both sides, states and actions
+    identical). Gate 12/12. Left of U3.2: the 64 follower stop buckets (follower gaps and 9
+    drift replays), worked with U1.6 / U2.2.
 - [x] **U3.3 bb2016 tapes.** The 92 on disk (9 in the 2,224, 83 in `sample_strata`). Expect the
   GUI-command split to be missing in bb2016 steps as it was in bb2020 (StepInitSelecting's
   DeclarePlayer arm, `Action::Pushback`).
@@ -341,7 +394,19 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   - Merge note: U6.2 had also shown the Side Step / Stand Firm / Grab dialog from StepPushback;
     with U3.3 showing it from the behaviour (where Java does) it was counted twice, so the
     StepPushback copy was removed.
-- [ ] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
+- [~] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
+  - 12-14 ~22:55: `replay_suite.py section <edition> <n> --seed S` (per-entry path + edition,
+    per-section verdict line, `--manifest`). Decided sizes: bb2020 30 of the 300 (`bb2020_u31`),
+    bb2016 20 of the 92 (`bb2016_92h` ids; 91 eligible: one is already in the bb2025 sample,
+    which was drawn from a directory that mixes editions), seed 2412. Drawn into a draft
+    manifest (D:/ffb_scratch/u34_replay_suite.json) and recorded on the cert26 pair; it replaces
+    docs/replay_suite.json after cert26's replay suite has run (the chain reads that file).
+  - 12-14 ~23:25 recorded (D:/ffb_scratch/u34_rec, 2 workers, 14 min): bb2020 22 whistles + 8
+    stops, bb2016 20 stops (median ~40 syncs, the 2011-era limits U3.3 named), 0 tape failures,
+    29,118 commands each side; re-check 50/50 GREEN. The follower also ends a replay with
+    `STOP sync N after ...` (bb2020 1875345): the suite's parser now reads it (checked: the
+    recorded bb2025 run parses identically, 100/100). Left: swap the manifest in after cert26's
+    replay suite; the 28 new stops stay UNLABELLED until U2.2 / U3.2 bucket them.
 
 ## U4 — One census over all evidence
 
@@ -397,7 +462,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U5 — Off-policy sets
 
-- [ ] **U5.1 The BC set to done** (what R9.1 leaves open): no `unencoded` decision; the
+- [~] **U5.1 The BC set to done** (what R9.1 leaves open): no `unencoded` decision; the
   folded-path `turn_started` red fixed with a Java-derived test; reports, events and the stack in
   the tape verdict (`scripts/bc_set.py`, `tape_replay`, Java `TapeReplay`); the two unchecked
   kinds of decision checked or listed; the `bc` line inside ALL GREEN; then the 1,000 games.
@@ -431,6 +496,46 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     gate). Gate 12/12 incl. goblin / chaos_dwarf ACTIONS; bc8 re-verdict 19/20 with s1198790
     SAME (s1198747 is the live-tape drift both engines share). U5.1's compare reds are all
     closed; next: bc10 `--reverdict` on the rebuilt binaries, then the 1,000.
+  - (U1.5, 12-14 ~23:00) **acceptance 77/88**: the 1121 bb2025 dodge rework (switch
+    OPTIONAL_DODGE_MODIFIERS 10-23: optional Break Tackle, the modifier-choice dialog and
+    `clientReRollModifierChoice`, the Diving Tackle look-ahead, the dodge preview) and
+    BROKEN_SHOULDER (11-15, a bb2025 SeriousInjury of its own) merged into u15 and cert13; base
+    gate 30/30, workspace tests green. Left 11: kick-off 1, TTM Bullseye 2, selectBlitzTarget 1,
+    singles 7 (agent). Not ported, no tape needs them: the same modifier choice on the other 1121
+    rolls (jump, pick-up, intercept, catch, Right Stuff), DUMP_OFF_PASS_BLOCK, optional Consummate
+    Professional.
+  - (U1.5, 12-14 ~22:00) **acceptance 67/88**: the re-roll service layer (switches
+    EXPLICIT_TEAM_RE_ROLL_SOURCES 11-04, APOTHECARY_CHOICE_FROM_DIALOG 10-27; on at 1121) merged
+    into u15 and cert13 (cert13 now carries u15: merged 12-14 ~21:20, before the cert26 freeze;
+    every U1.5 change is behind a switch, base gate 30/30). Next: the dodge rework (group 5,
+    6 tapes, agent), Broken Shoulder (1), kick-off/scatter axis (4), TTM Bullseye (2), singles.
+  - (U1.5, 12-14 ~21:10, on u15 68a8f6316) **acceptance 60/88** after the acceptance-driven
+    groups 1-12 (19 switches: Leader / Team Captain, apothecary multiple, foul / end-moving
+    defender, Getting Even, Grab-Sidestep option, Weather Mage, stand-up confusion, chainsaw
+    kickback, Jump Up order, TTM out of bounds, pass block state, concession SPP, assign
+    touchdowns, player-loss count) and squig rage; gate 30/30 at base. Two 3.2.0 Rust bugs fixed
+    on the way (StepFoulChainsaw requiresArmourBreak, StepAssignTouchdowns GUI pick). Left (28):
+    re-roll dialog layer 9 + Break Tackle / Fury / Unchannelled 4 (both need upstream's
+    ReRollService, a port of its own), kick-off/scatter axis 4, TTM Bullseye 2, singles 9.
+  - 12-14 ~19:05: bc10 re-verdict (full compare) 93/100; the 7 reds were two Rust bugs, fixed
+    and merged: a waiting Swarming step is also the stack top (Java `pushCurrentStepOnStack`,
+    bb2025 StepSwarming :164 / :196, bb2020 / bb2016 SwarmingBehaviour), and Fireball against
+    Iron Hard Skin (InjuryTypeFireball :37-38 via `specialEffectArmourModifiers`). Re-verdict on
+    the fix: **bc10 100/100 GREEN** with states, reports and events SAME. Gate 10 cells +
+    snotling ×2 ok. The 1,000-game set runs on cert25's frozen binaries.
+  - 12-14 ~23:30 (merged into cert13): the 1,000-game set's 7 reds in its first ~230 games all
+    fixed, each repro SAME: StepPickMeUp events, multi-block ordered push and the server's 3.2.0
+    revision default (earlier), StepEndBlocking clears the target selection before the move-on
+    decorations (bb2025 :400-404), StepEndBlocking keeps BLOCKED players through end turn /
+    action (:217-225), `clientSwoop` encoded by the BC client, the stack digest names a step by
+    its Java constant (`multiblockfork`). The cert26 star / skill reds were fixed in the same
+    round: a skill re-roll alone raises the re-roll dialog with an empty bank (UtilServerReRoll
+    :43-53, bb2020 RollMechanic :255-266), the modifying skill rides on the dialog (bb2020 GFI,
+    jump, pass, Hail Mary), Working in Tandem needs a marking partner, block strength counts the
+    attacker's own assists on a shared square (`findBlockStrength` on players), a saved fumble
+    offers the re-roll as no fumble (StepPass :236/:249/:252). Each with a Java-cited test (the
+    agent argued fail-without-fix from the asserted values, not by a fix-off run). The set keeps
+    running on cert25 as a bug finder; its certificate run is on the next frozen pair.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.

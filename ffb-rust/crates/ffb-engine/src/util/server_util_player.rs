@@ -39,15 +39,47 @@ impl ServerUtilPlayer {
         defender_coord: FieldCoordinate,
         is_multi_block: bool,
     ) -> i32 {
+        let attacker_id = game.field_model.player_at(attacker_coord).cloned();
+        let defender_id = game.field_model.player_at(defender_coord).cloned();
+        Self::find_block_strength_core(game, attacker_id.as_ref(), attacker_strength,
+            defender_id.as_ref(), defender_coord, is_multi_block)
+    }
+
+    /// Java `ServerUtilPlayer.findBlockStrength(game, attacker, attackerStrength, defender,
+    /// isMultiBlock)` (:17-73) with the PLAYERS, as Java takes them: on a square two players share
+    /// the coordinate overloads resolve to whichever one the field model returns first, which need
+    /// not be the attacker (cert26 star wood_elf v vampire bb2020 1210928: Gretchen stood on the
+    /// Treeman's square and the heuristic's block weight read her team as the attacker's).
+    pub fn find_block_strength_of(
+        game: &Game,
+        attacker_id: &str,
+        attacker_strength: i32,
+        defender_id: &str,
+        is_multi_block: bool,
+    ) -> i32 {
+        let Some(defender_coord) = game.field_model.player_coordinate(defender_id) else {
+            return attacker_strength;
+        };
+        let a = attacker_id.to_string();
+        let d = defender_id.to_string();
+        Self::find_block_strength_core(game, Some(&a), attacker_strength, Some(&d), defender_coord, is_multi_block)
+    }
+
+    fn find_block_strength_core(
+        game: &Game,
+        attacker_id: Option<&String>,
+        attacker_strength: i32,
+        defender_id: Option<&String>,
+        defender_coord: FieldCoordinate,
+        is_multi_block: bool,
+    ) -> i32 {
         let mut block_strength = attacker_strength;
 
-        let attacker_id = game.field_model.player_at(attacker_coord);
         let att_team_home = attacker_id.map(|aid| game.team_home.has_player(aid)).unwrap_or(false);
         let att_team_away = attacker_id.map(|aid| game.team_away.has_player(aid)).unwrap_or(false);
         if !att_team_home && !att_team_away {
             return block_strength;
         }
-        let defender_id = game.field_model.player_at(defender_coord);
         let mut def_team_home = defender_id.map(|did| game.team_home.has_player(did)).unwrap_or(false);
         // Java ServerUtilPlayer.findBlockStrength same-team clauses (a Ball & Chain player's
         // compulsory block on a TEAM-MATE):
@@ -273,6 +305,28 @@ mod tests {
         let st = ServerUtilPlayer::find_block_strength(
             &game, FieldCoordinate::new(5, 5), 3, FieldCoordinate::new(6, 5));
         assert_eq!(st, 4, "the helper is unmarked: the hidden opponent is not on the square for Java");
+    }
+
+    /// Java ServerUtilPlayer.findBlockStrength(game, attacker, attackerStrength, defender, ...)
+    /// (:17-73) takes the PLAYERS: an opponent who arrived later on the attacker's square (an
+    /// Incorporeal Gretchen on the Treeman's) does not become the attacker. The coordinate overload
+    /// read `player_at(attacker square)` -- the opponent -- and the heuristic's block weight came
+    /// out wrong (cert26 star wood elf v vampire bb2020 1210928, step 91: Block over Blitz).
+    #[test]
+    fn the_player_overload_counts_for_the_attacker_on_a_shared_square() {
+        let mut game = make_game();
+        game.team_home.players.push(make_player("att", 1));
+        game.team_home.players.push(make_player("helper", 2));
+        game.team_away.players.push(make_player("def", 3));
+        game.team_away.players.push(make_player("ghost", 4));
+        for (id, x, y) in [("att", 5, 5), ("ghost", 5, 5), ("def", 6, 5), ("helper", 7, 6)] {
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, y));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+        }
+        assert_eq!(ServerUtilPlayer::find_block_strength_of(&game, "att", 3, "def", false), 4,
+            "the attacker's unmarked team-mate assists");
+        assert_ne!(ServerUtilPlayer::find_block_strength(&game, FieldCoordinate::new(5, 5), 3,
+            FieldCoordinate::new(6, 5)), 4, "the square resolves to the later arrival, not the attacker");
     }
 
     #[test]

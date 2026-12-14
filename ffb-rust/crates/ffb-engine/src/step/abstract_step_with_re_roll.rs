@@ -106,8 +106,10 @@ pub fn get_unused_reroll_source(game: &Game, rerolled_action: &str) -> Option<Re
     find_skill_reroll_source_in(game, rerolled_action, &[], None)
 }
 
-/// Java `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction, ignoreSkills)` with no
-/// turn-mode guard: upstream `ReRollService.findReRollSkill` (1121 ReRollService.java:38-43).
+/// Java `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction, ignoreSkills)`
+/// (UtilCards.java:160-168) called directly, with no turn-mode guard: what
+/// `UtilServerReRoll.askForReRollIfAvailable(gameState, actingPlayer, ...)` (:43-53) reads, and
+/// upstream `ReRollService.findReRollSkill` (1121 ReRollService.java:38-43).
 pub fn get_unused_reroll_source_ignoring(
     game: &Game,
     rerolled_action: &str,

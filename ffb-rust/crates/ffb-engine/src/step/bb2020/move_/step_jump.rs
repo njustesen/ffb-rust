@@ -9,7 +9,7 @@ use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::abstract_step_with_re_roll::ReRollState;
 use crate::step::abstract_step_with_re_roll::find_skill_reroll_source;
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available_ignoring, use_reroll};
+use crate::step::util_server_re_roll::use_reroll;
 use ffb_mechanics::modifiers::jump_modifier_factory::JumpModifierFactory;
 use ffb_mechanics::modifiers::jump_context::JumpContext;
 use crate::util::util_server_player_move::UtilServerPlayerMove;
@@ -435,13 +435,12 @@ impl StepJump {
                     status = self.leap(game, rng, events);
                 } else {
                     let ignore: Vec<ffb_model::enums::SkillId> = bounding_leap.into_iter().collect();
-                    if let Some(prompt) = ask_for_reroll_if_available_ignoring(game, "JUMP", minimum_roll, false, &ignore) {
-                        // Java askForReRollIfAvailable(..., modificationSkill = the after-roll skill).
-                        if let Some(skill) = after_roll_skill {
-                            let acting = game.acting_player.player_id.clone();
-                            crate::step::util_server_re_roll::show_re_roll_properties_dialog(
-                                game, acting.as_deref(), "JUMP", minimum_roll, false, None, Some(skill), Vec::new());
-                        }
+                    // Java bb2020 StepJump :297 askForReRollIfAvailable(gameState, actingPlayer, JUMP,
+                    // minimumRoll, false, ignoreModifiersAfterRollSkill, ignoreSkills): the after-roll
+                    // skill is the bb2020 dialog's modificationSkill (and shows it on its own).
+                    if let Some(prompt) = crate::step::util_server_re_roll::ask_for_reroll_if_available_modifying(
+                        game, "JUMP", minimum_roll, false, after_roll_skill, &ignore)
+                    {
                         self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
                         status = LeapStatus::WaitingForReRoll(prompt);
                     }

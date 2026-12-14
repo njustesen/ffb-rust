@@ -51,6 +51,15 @@ impl StepPickMeUp {
     }
 
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Every roll of this run carries its event, on whichever outcome the run ends with: the
+        // re-shown dialog (players still left, Java :103-112) as well as NEXT_STEP. BC set cert25
+        // seed 1202044: a partial pick dropped its rolls' events (rust 15, java reports 16).
+        let mut events: Vec<GameEvent> = vec![];
+        let out = self.execute_step_inner(game, rng, &mut events);
+        events.into_iter().fold(out, |o, ev| o.with_event(ev))
+    }
+
+    fn execute_step_inner(&mut self, game: &mut Game, rng: &mut GameRng, events: &mut Vec<GameEvent>) -> StepOutcome {
         if self.first_run {
             // Java: if (checkTouchdown || (turnHome==8 && turnAway==8)) → NEXT_STEP
             let last_turn = game.turn_data_home.turn_nr == 8 && game.turn_data_away.turn_nr == 8;
@@ -97,7 +106,6 @@ impl StepPickMeUp {
             // Java: UtilServerDialog.hideDialog(getGameState()) (runs before the roll on re-entry too)
             crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
             // Java: for each selected player: roll D6; success → STANDING; add report
-            let mut events: Vec<GameEvent> = vec![];
             for id in self.player_ids_selected.drain(..).collect::<Vec<_>>() {
                 let roll = rng.d6();
                 let success = Self::interpret_pick_me_up(roll);
@@ -115,9 +123,7 @@ impl StepPickMeUp {
             }
 
             if self.player_ids.is_empty() {
-                let mut out = StepOutcome::next();
-                for ev in events { out = out.with_event(ev); }
-                return out;
+                return StepOutcome::next();
             }
         }
 
@@ -383,6 +389,26 @@ mod tests {
         );
         assert!(game.report_list.has_report(ReportId::PICK_ME_UP),
             "should add a PICK_ME_UP report for each roll");
+    }
+
+    #[test]
+    fn a_partial_pick_keeps_its_roll_events_when_the_dialog_is_shown_again() {
+        // Java StepPickMeUp.executeStep :95-112: the selected players roll (one report each),
+        // then, with players left, the dialog is shown again. Each roll's report must have its
+        // event on that outcome too (BC set cert25 seed 1202044: rust events 15, java reports 16).
+        let mut step = StepPickMeUp::new();
+        step.player_ids = vec!["p1".into(), "p2".into()];
+        step.first_run = false;
+        let mut game = make_game();
+        let mut rng = GameRng::new(7);
+        let out = step.handle_command(
+            &Action::PlayerChoice { player_id: None, player_ids: vec!["p1".into()], mode: "PICK_ME_UP".into() },
+            &mut game,
+            &mut rng,
+        );
+        assert_eq!(out.action, StepAction::Continue, "p2 is left: the dialog is shown again");
+        let rolls = out.events.iter().filter(|e| matches!(e, GameEvent::PickMeUpRoll { .. })).count();
+        assert_eq!(rolls, 1, "the roll of p1 carries its event");
     }
 
     #[test]

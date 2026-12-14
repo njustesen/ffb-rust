@@ -291,12 +291,14 @@ impl RollMechanicTrait for RollMechanic {
             let target = if double_target_strength { 2 * defender_strength } else { defender_strength };
             strength = strength.max(target);
         }
-        if let (Some(&atk_coord), Some(&def_coord)) = (
-            game.field_model.player_coordinates.get(&attacker.id),
-            game.field_model.player_coordinates.get(&defender.id),
-        ) {
-            strength = crate::util::server_util_player::ServerUtilPlayer::find_block_strength_for(
-                game, atk_coord, strength, def_coord, is_multi_block,
+        // Java :280 ServerUtilPlayer.findBlockStrength(game, attacker, strength, defender, ...) by
+        // PLAYER: a square two players share (Gretchen on the Treeman's) must not swap the attacker
+        // (cert26 star wood elf v vampire bb2020 1210928: 3 block dice in Rust, 2 in Java).
+        if game.field_model.player_coordinates.contains_key(&attacker.id)
+            && game.field_model.player_coordinates.contains_key(&defender.id)
+        {
+            strength = crate::util::server_util_player::ServerUtilPlayer::find_block_strength_of(
+                game, &attacker.id, strength, &defender.id, is_multi_block,
             );
         }
         strength

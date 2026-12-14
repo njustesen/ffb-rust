@@ -22,7 +22,7 @@ use crate::model::step_modifier::RerollHookState;
 use crate::skill_behaviour::dispatch;
 use crate::step::framework::{Step, StepCommandStatus, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use crate::step::util_server_re_roll::use_reroll;
 
 pub struct PassBehaviour;
 
@@ -327,21 +327,10 @@ impl StepHailMaryPassState {
                 self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
                 saved_fumble_arm = true;
             } else {
-                let mut prompt = ask_for_reroll_if_available(game, REROLLED_ACTION_PASS, self.minimum_roll, false);
-                if prompt.is_none() && modification.is_some() {
-                    let team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
-                    prompt = Some(ffb_model::prompts::AgentPrompt::ReRollOffer {
-                        source: ReRollSource::new("TRR"),
-                        action: REROLLED_ACTION_PASS.to_owned(),
-                        re_roll_skill: None, team_re_roll_option: true,
-                        team_id,
-                    });
-                }
-                if prompt.is_some() && modification.is_some() {
-                    let acting = game.acting_player.player_id.clone();
-                    crate::step::util_server_re_roll::show_re_roll_properties_dialog(
-                        game, acting.as_deref(), REROLLED_ACTION_PASS, self.minimum_roll, false, None, modification, Vec::new());
-                }
+                // The bb2020 DialogReRollParameter carries the modification skill and is shown for
+                // it alone (bb2020 RollMechanic :256-264), with the real teamReRollOption.
+                let prompt = crate::step::util_server_re_roll::ask_for_reroll_if_available_modifying(
+                    game, REROLLED_ACTION_PASS, self.minimum_roll, false, modification, &[]);
                 if let Some(prompt) = prompt {
                     self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
                     self.re_roll_source = Some("TRR".into());

@@ -30,6 +30,16 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-14 ~20:35 (R8.1): the 2,224 replays at model level are 2,224 / 2,224
+identical** (states and actions, 1,128,000+ records, 0 errors; Java = frozen cert24 jar, Rust =
+frozen `ffb-replay-r61.exe`; four lanes `D:/ffb_scratch/replay8/lane.cmd`, logs
+`D:/ffb_replay_parity/rust8_p*.log`). The first pass showed 29 DIFF lines, all "0 java lines":
+the Rust checker ran beside the Java parser and reached those replays first; re-checked against
+the finished Java output (`rust8_r*`) all 29 are identical. Lane fix for next time: start the
+Rust checker after the Java part is done. R9.1's 1,000-game set and cert25 run on the frozen
+cert25 binaries; cert25's star suite, the first with the U6.2 ACTIONS compare, has dialog /
+legal-choice reds (being fixed; the next cert carries the fixes).
+
 **Update 2026-12-13 ~18:45: R6.1 closed; R8.1 running (cert24); R9.1 being built.**
 - R6.1: last full run 440/791 to the whistle, tapes 1,582/1,582; stops classified in
   `docs/REPLAY_STOPS_BB2025.md` (223 named K + 124 tail in classes T1-T4; no Rust fix among them).
@@ -4145,7 +4155,7 @@ traced to the Java method, line by line.
 
 ## R8 — Final certification
 
-- [ ] **R8.1** When I judge the port ready (user, 2026-12-13: "use your own judgement, considering
+- [~] **R8.1** When I judge the port ready (user, 2026-12-13: "use your own judgement, considering
   what makes sense at the time"; the user's go is no longer needed), inside a compute window, on
   one frozen exe + jar and at the fixed sizes: mirror
   330 x 2, cross 4,012 x 2, star 4,012 x 2, skill squads x 10, the options suite, the view
@@ -4173,7 +4183,7 @@ traced to the Java method, line by line.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
-- [ ] **R9.1 A new parity set driven by the BC model.** Not an option on the existing suites:
+- [~] **R9.1 A new parity set driven by the BC model.** Not an option on the existing suites:
   its own set, more expensive and run occasionally (a milestone run I start when it makes sense,
   user 2026-12-13, like the
   other suites). Each game: two teams sampled from the FUMBBL replays (the home and away team need

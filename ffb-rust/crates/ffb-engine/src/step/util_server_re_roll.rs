@@ -13,7 +13,6 @@
 use ffb_model::enums::ReRollSource;
 use ffb_model::model::game::Game;
 use ffb_model::prompts::AgentPrompt;
-use crate::step::abstract_step_with_re_roll::find_skill_reroll_source;
 use ffb_model::util::rng::GameRng;
 
 /// Java: `UtilServerReRoll.askForReRollIfAvailable(gameState, actingPlayer, reRolledAction,
@@ -49,8 +48,11 @@ pub fn ask_for_reroll_if_available(
     //   Skill reRollSkill = reRollSource != null ? reRollSource.getSkill(game) : null;
     //   return askForReRollIfAvailable(gameState, actingPlayer.getPlayer(), …, reRollSkill);
     // The action-keyed skill lookup belongs to THIS overload only — it reads the ACTING player.
+    // (UtilCards.getUnusedRerollSource has no turn-mode guard, unlike the step's
+    // findSkillReRollSource.)
     let acting = game.acting_player.player_id.clone();
-    let reroll_skill = find_skill_reroll_source(game, rerolled_action);
+    let reroll_skill = crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(
+        game, rerolled_action, &[]);
     ask_for_reroll_if_available_inner(
         game, acting.as_deref(), rerolled_action, minimum_roll, fumble, reroll_skill)
 }
@@ -66,7 +68,7 @@ pub fn ask_for_reroll_if_available_ignoring(
     ignore: &[ffb_model::enums::SkillId],
 ) -> Option<AgentPrompt> {
     let acting = game.acting_player.player_id.clone();
-    let reroll_skill = crate::step::abstract_step_with_re_roll::find_skill_reroll_source_ignoring(
+    let reroll_skill = crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(
         game, rerolled_action, ignore);
     ask_for_reroll_if_available_inner(
         game, acting.as_deref(), rerolled_action, minimum_roll, fumble, reroll_skill)
@@ -152,6 +154,59 @@ pub fn ask_for_reroll_if_available_full(
     default_value_key: Option<&str>,
     messages: Option<Vec<Option<String>>>,
 ) -> Option<AgentPrompt> {
+    ask_core(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill, None,
+        menu_property, default_value_key, messages)
+}
+
+/// Java `UtilServerReRoll.askForReRollIfAvailable(gameState, actingPlayer, reRolledAction,
+/// minimumRoll, fumble, modifyingSkill, ignoreSkills)` (UtilServerReRoll.java:43-53): the
+/// ACTING-PLAYER overload with a `modificationSkill` (bb2020 StepGoForIt :261-262 passes the
+/// rush-modifier-ignoring skill, bb2020 StepJump / PassBehaviour theirs). The skill reaches the
+/// dialog and, in bb2016 / bb2020, makes it shown on its own (`dialogShown = ... ||
+/// modificationSkill != null`, bb2020 RollMechanic.java:256-257).
+pub fn ask_for_reroll_if_available_modifying(
+    game: &mut Game,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    modification_skill: Option<ffb_model::enums::SkillId>,
+    ignore: &[ffb_model::enums::SkillId],
+) -> Option<AgentPrompt> {
+    let acting = game.acting_player.player_id.clone();
+    let reroll_skill = crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(
+        game, rerolled_action, ignore);
+    ask_core(game, acting.as_deref(), rerolled_action, minimum_roll, fumble, reroll_skill,
+        modification_skill, None, None, None)
+}
+
+/// Java's PLAYER overload with a `modificationSkill` and no `reRollSkill`
+/// (`askForReRollIfAvailable(gameState, player, action, min, fumble, modificationSkill, null)`,
+/// bb2020 StepPass).
+pub fn ask_for_reroll_if_available_for_modifying(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    modification_skill: Option<ffb_model::enums::SkillId>,
+) -> Option<AgentPrompt> {
+    ask_core(game, player_id, rerolled_action, minimum_roll, fumble, None, modification_skill,
+        None, None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ask_core(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    reroll_skill: Option<ReRollSource>,
+    modification_skill: Option<ffb_model::enums::SkillId>,
+    menu_property: Option<&str>,
+    default_value_key: Option<&str>,
+    messages: Option<Vec<Option<String>>>,
+) -> Option<AgentPrompt> {
     let mut prompt = re_roll_offer(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill.clone());
     // Java `reRollSkill`: the caller-supplied (action-keyed) skill, resolved to its Skill.
     let dialog_re_roll_skill = reroll_skill.as_ref().and_then(|src| {
@@ -163,10 +218,18 @@ pub fn ask_for_reroll_if_available_full(
         // question there too; it is raised with `team_re_roll_option: false`, which every agent
         // declines draw-free as ParityRunner's `reRollSourceFor` does -- unless the coverage bias
         // takes the listed Pro.
-        let pro_option = show_re_roll_dialog_full(
+        // Java bb2016 / bb2020 `dialogShown = teamReRollOption || proOption || singleUseReRollOption
+        // || reRollSkill != null || modificationSkill != null` (bb2020 RollMechanic.java:256-257):
+        // a dialog offering only Lord of Chaos's single-use re-roll is a question too, answered
+        // like the Pro-only one (cert25 star: Java asked, Rust went on). So is a dialog shown only
+        // for its action-keyed `reRollSkill` (bb2020 ThrowTeamMateBehaviour :96-97 with Morg 'n'
+        // Thorg's The Ballista, teamReRollOption false: cert26 star ogre v chaos_chaosogre
+        // 1209790) or its `modificationSkill`: Java waits for the coach, whose ParityRunner
+        // answers `sendUseReRoll(action, null)` draw-free; Rust went on without a question.
+        let dialog_shown = show_re_roll_dialog_full_modifying(
             game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill,
-            menu_property, default_value_key, messages);
-        if prompt.is_none() && pro_option {
+            modification_skill, menu_property, default_value_key, messages);
+        if prompt.is_none() && dialog_shown {
             let acting_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
             prompt = Some(AgentPrompt::ReRollOffer {
                 source: ReRollSource::new("TRR"),
@@ -178,7 +241,7 @@ pub fn ask_for_reroll_if_available_full(
         }
     } else if prompt.is_some() {
         show_re_roll_properties_dialog_full(
-            game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill, None,
+            game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill, modification_skill,
             messages.unwrap_or_default(), menu_property, default_value_key);
     }
     prompt
@@ -478,7 +541,8 @@ pub fn ask_for_re_roll_modifier_choice(
 /// DialogReRollParameter(playerId, action, minimumRoll, teamReRollOption, proOption, fumble,
 /// reRollSkill, singleUse ? LORD_OF_CHAOS : null, modificationSkill, ...),
 /// !actingTeam.hasPlayer(player))`. Rust showed no dialog in these editions (R3.2g; the GUI saw
-/// no re-roll question either). Returns Java's `proOption` for the offer.
+/// no re-roll question either). Returns whether the dialog offers Pro or Lord of Chaos's single
+/// use (`proOption || singleUseReRollOption`), the options that make it a question of its own.
 pub fn show_re_roll_dialog(
     game: &mut Game,
     player_id: Option<&str>,
@@ -504,6 +568,25 @@ pub fn show_re_roll_dialog_full(
     default_value_key: Option<&str>,
     messages: Option<Vec<Option<String>>>,
 ) -> bool {
+    show_re_roll_dialog_full_modifying(game, player_id, rerolled_action, minimum_roll, fumble,
+        re_roll_skill, None, menu_property, default_value_key, messages)
+}
+
+/// [`show_re_roll_dialog_full`] with Java's `modificationSkill` (DialogReRollParameter's
+/// `modifyingSkill`, bb2020 RollMechanic.java:262-263). Returns Java's `dialogShown`.
+#[allow(clippy::too_many_arguments)]
+pub fn show_re_roll_dialog_full_modifying(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    re_roll_skill: Option<ffb_model::enums::SkillId>,
+    modification_skill: Option<ffb_model::enums::SkillId>,
+    menu_property: Option<&str>,
+    default_value_key: Option<&str>,
+    messages: Option<Vec<Option<String>>>,
+) -> bool {
     use ffb_model::model::property::named_properties::NamedProperties;
     if game.rules == ffb_model::enums::Rules::Bb2025 || minimum_roll < 0 {
         return false;
@@ -522,7 +605,11 @@ pub fn show_re_roll_dialog_full(
             .filter(|id| !player.used_skills.contains(id))
             .find(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
     });
-    if !(team_option || pro_option || single_use || re_roll_skill.is_some()) {
+    // Java `dialogShown = teamReRollOption || proOption || singleUseReRollOption || reRollSkill !=
+    // null || modificationSkill != null` (bb2020 RollMechanic.java:256-257).
+    let dialog_shown = team_option || pro_option || single_use || re_roll_skill.is_some()
+        || modification_skill.is_some();
+    if !dialog_shown {
         return false;
     }
     let parameter = ffb_model::dialog::dialog_re_roll_parameter::DialogReRollParameter {
@@ -534,6 +621,7 @@ pub fn show_re_roll_dialog_full(
         fumble,
         single_use_re_roll_source: single_use.then(|| ReRollSource::new("Lord of Chaos")),
         re_roll_skill,
+        modifying_skill: modification_skill,
         menu_property: menu_property.map(str::to_owned),
         default_value_key: default_value_key.map(str::to_owned),
         messages,
@@ -544,7 +632,7 @@ pub fn show_re_roll_dialog_full(
         ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRoll(parameter),
         !on_acting_team,
     );
-    pro_option
+    dialog_shown
 }
 
 /// Java (bb2025 StepPuntDirection / StepPuntDistance): when
@@ -1729,6 +1817,38 @@ mod mascot_tests {
         assert!(!use_reroll(&mut g2, &ReRollSource::new("Lord of Chaos"), "dodger", &mut rng(&[])));
     }
 
+    /// Java bb2020 RollMechanic.java:246 `singleUseReRollOption = isSingleUseReRollAvailable` and
+    /// :256-257 `dialogShown = teamReRollOption || proOption || singleUseReRollOption || ...`: with
+    /// the bank empty, Lord of Chaos's single use alone shows the DialogReRollParameter (naming
+    /// LORD_OF_CHAOS, :263) and the step waits (cert25 star: Lord Borak's team, 16 bb2020 cells,
+    /// e.g. elf_vs_chaos seed 1200621).
+    #[test]
+    fn a_lord_of_chaos_single_use_alone_raises_the_re_roll_dialog() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerState, PS_STANDING, TurnMode};
+        let mut g = game(0);
+        g.rules = Rules::Bb2020;
+        g.home_playing = true;
+        g.set_turn_mode(TurnMode::Regular);
+        g.team_home.players.push(ffb_model::model::player::Player {
+            id: "dodger".into(), name: "dodger".into(), nr: 1, ..Default::default()
+        });
+        g.field_model.set_player_state("dodger", PlayerState::new(PS_STANDING));
+        g.acting_player.player_id = Some("dodger".into());
+        assert!(ask_for_reroll_if_available_for(&mut g, Some("dodger"), "DODGE", 4, false).is_none(),
+            "nothing to offer without the single use");
+        g.turn_data_home.single_use_rerolls = 1;
+        let offer = ask_for_reroll_if_available_for(&mut g, Some("dodger"), "DODGE", 4, false);
+        assert!(matches!(offer, Some(AgentPrompt::ReRollOffer { team_re_roll_option: false, .. })), "{offer:?}");
+        match &g.dialog_parameter {
+            Some(DialogParameter::ReRoll(p)) => {
+                assert!(!p.team_re_roll_option);
+                assert_eq!(p.single_use_re_roll_source.as_ref().map(|s| s.name.as_str()), Some("Lord of Chaos"));
+            }
+            other => panic!("expected DialogReRollParameter, got {other:?}"),
+        }
+    }
+
     /// bb2025 askForReRollIfAvailable :255-282: a Team Mascot with uses left raises the offer
     /// (and lists MASCOT) with no team re-roll in the bank.
     #[test]
@@ -2257,10 +2377,68 @@ mod tests {
             }
             other => panic!("expected a ReRollOffer carrying Mesmerizing Dance, got {:?}", other),
         }
-        // Another action-keyed skill is NOT handed to the agent as a dialog skill.
+        // Another action-keyed skill is NOT handed to the agent as a dialog skill. Java still SHOWS
+        // the dialog (UtilServerReRoll :43-53 reads getUnusedRerollSource; bb2020 RollMechanic
+        // :256 `dialogShown = ... || reRollSkill != null`), with teamReRollOption false, which
+        // the harness answers null without a draw.
         add_player_with_skill(&mut game, "dodger", SkillId::Dodge);
         game.acting_player.player_id = Some("dodger".into());
-        assert!(ask_for_reroll_if_available(&mut game, "DODGE", 3, false).is_none());
+        match ask_for_reroll_if_available(&mut game, "DODGE", 3, false) {
+            Some(AgentPrompt::ReRollOffer { re_roll_skill, team_re_roll_option, .. }) => {
+                assert_ne!(re_roll_skill, Some(SkillId::Dodge));
+                assert!(!team_re_roll_option);
+            }
+            other => panic!("expected the skill-only dialog, got {other:?}"),
+        }
+    }
+
+    /// Java UtilServerReRoll :43-53 (the acting-player overload reads
+    /// UtilCards.getUnusedRerollSource) + bb2020 RollMechanic :255-266: `dialogShown` includes
+    /// `reRollSkill != null`, so an unused The Ballista raises the re-roll dialog with an empty bank
+    /// (teamReRollOption false) -- cert26 star ogre v chaos bb2020 1209790, Java's dialog that Rust
+    /// never raised.
+    #[test]
+    fn an_unused_skill_re_roll_raises_the_dialog_with_an_empty_bank() {
+        let mut game = make_game();
+        game.rules = Rules::Bb2020;
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::Regular);
+        game.turn_data_home.rerolls = 0;
+        add_player_with_skill(&mut game, "thrower", SkillId::TheBallista);
+        game.acting_player.player_id = Some("thrower".into());
+        match ask_for_reroll_if_available(&mut game, "THROW_TEAM_MATE", 2, false) {
+            Some(AgentPrompt::ReRollOffer { team_re_roll_option, .. }) => assert!(!team_re_roll_option),
+            other => panic!("expected the re-roll dialog, got {other:?}"),
+        }
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRoll(d)) =>
+                assert_eq!(d.re_roll_skill, Some(SkillId::TheBallista)),
+            other => panic!("expected a DialogReRollParameter, got {other:?}"),
+        }
+    }
+
+    /// Java bb2020 RollMechanic :256 `dialogShown = ... || modificationSkill != null` and :260
+    /// `new DialogReRollParameter(..., modificationSkill, ...)`: a modifying skill alone raises the
+    /// dialog and the dialog names it -- cert26 star khorne v dark elf bb2020 1208970 (GFI with
+    /// Swift As The Breeze; bb2020 StepGoForIt :257-262).
+    #[test]
+    fn a_modifying_skill_alone_raises_the_dialog_and_is_named() {
+        let mut game = make_game();
+        game.rules = Rules::Bb2020;
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::Regular);
+        game.turn_data_home.rerolls = 0;
+        add_player_with_skill(&mut game, "runner", SkillId::Block);
+        game.acting_player.player_id = Some("runner".into());
+        assert!(ask_for_reroll_if_available_modifying(&mut game, "GFI", 2, false, None, &[]).is_none());
+        let prompt = ask_for_reroll_if_available_modifying(&mut game, "GFI", 2, false,
+            Some(SkillId::SwiftAsTheBreeze), &[]);
+        assert!(matches!(prompt, Some(AgentPrompt::ReRollOffer { team_re_roll_option: false, .. })), "{prompt:?}");
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRoll(d)) =>
+                assert_eq!(d.modifying_skill, Some(SkillId::SwiftAsTheBreeze)),
+            other => panic!("expected a DialogReRollParameter, got {other:?}"),
+        }
     }
 
     #[test]

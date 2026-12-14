@@ -1304,8 +1304,12 @@ impl Features {
         if let Some(v) = self.block_memo.borrow().get(&k) {
             return *v;
         }
-        let v = crate::util::server_util_player::ServerUtilPlayer::find_block_strength(
-            g, att_c, att_str, def_c,
+        // By PLAYER, as Java's ActivationDriver.blockWeight calls ServerUtilPlayer.findBlockStrength
+        // (game, att, attStr, def, false): a coordinate can hold two players (cert26 star wood_elf
+        // v vampire bb2020 1210928).
+        let _ = (att_c, def_c);
+        let v = crate::util::server_util_player::ServerUtilPlayer::find_block_strength_of(
+            g, att, att_str, def, false,
         );
         self.block_memo.borrow_mut().insert(k, v);
         v

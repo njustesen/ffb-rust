@@ -22,6 +22,14 @@ The replays are read from --replay-dir (default D:/ffb_replays/fumbbl_night_2026
 --jar / --rust run a frozen pair (cert_chain.ps1 -suites replay) instead of the in-repo jar and
 target-fix's tape_replay.
 
+UPSTREAM_BACKLOG U3.4: a bb2020 and a bb2016 section, each a seeded sample of its own corpus:
+  replay_suite.py section <edition> <n> --seed S (--replay-dir D | --ids-dir D)
+draws n replays of that edition (from the .ffbr files of D, or the ids named by the
+sub-directories of D, each found under D:/ffb_replays/*/) and puts them in the manifest with
+their own path and edition, replacing that edition's section; an entry with no edition is
+bb2025. --manifest M works on another manifest file (to record a section without touching the
+one a running certification reads).
+
 UPSTREAM_BACKLOG U2.4: the suite is a fixed, seeded random sample, not hand-picked (`sample`);
 a known-limit stop is checked by its signature (the follower's "(step .. turnMode .. dialog ..
 acting ..)" at the stop), not only by its sync; the commands both tapes replayed are counted.
@@ -46,7 +54,10 @@ JAR = os.path.join(REPO, 'ffb-java', 'ffb', 'ffb-ai', 'target', 'ffb-ai-jar-with
 RUST = os.path.join(os.path.dirname(REPO), 'target-fix', 'release', 'tape_replay.exe')
 JAVA = ['java', '--add-opens', 'java.base/java.util=ALL-UNNAMED', '-cp', JAR]
 
-LINE = re.compile(r'^(\d+) EQUAL sync \d+ \| (?:END game finished at sync (\d+)|NO_MATCH sync (\d+)(?: \(([^)]*)\))?)')
+# U3.4: the follower also ends a replay with `STOP sync N after <reason> | ...` (a bb2020 replay
+# whose command syncs differ); its reason is the stop's signature.
+LINE = re.compile(r'^(\d+) EQUAL sync \d+ \| (?:END game finished at sync (\d+)|(?:NO_MATCH|STOP) sync (\d+)'
+                  r'(?: \(([^)]*)\)| (?!\()([^|]*?)\s*(?:\||$))?)')
 TAPE = re.compile(r'^(OK|DIVERGED|ERROR|FAIL)\S*\s+\S*?[\\/](\d+)\s')
 COMMANDS = re.compile(r'\b(\d+) commands\b')
 
@@ -58,6 +69,7 @@ def arg(name, default):
 
 
 # A frozen pair for a certification (cert_chain.ps1 -suites replay).
+MANIFEST = arg('--manifest', MANIFEST)
 JAR = arg('--jar', JAR)
 RUST = arg('--rust', RUST)
 JAVA = ['java', '--add-opens', 'java.base/java.util=ALL-UNNAMED', '-cp', JAR]
@@ -74,7 +86,8 @@ def follow_results(log):
     for line in open(log, encoding='utf-8', errors='replace'):
         m = LINE.match(line)
         if m:
-            out[m.group(1)] = ('whistle', int(m.group(2)), None) if m.group(2) else ('stop', int(m.group(3)), m.group(4))
+            out[m.group(1)] = ('whistle', int(m.group(2)), None) if m.group(2) else \
+                ('stop', int(m.group(3)), m.group(4) if m.group(4) is not None else m.group(5))
     return out
 
 
@@ -117,10 +130,46 @@ def sample(n, seed):
     return 0
 
 
+def section(edition, n, seed):
+    """U3.4: a seeded sample of one edition's corpus, stored with each replay's own path."""
+    manifest = load_manifest()
+    taken = {e['id'] for e in manifest['replays'] if e.get('edition', 'bb2025') != edition}
+    if arg('--ids-dir', None):
+        ids_dir = arg('--ids-dir', None)
+        ids = sorted(os.path.basename(p.rstrip('/\\')) for p in glob.glob(os.path.join(ids_dir, '*', '')))
+        paths = {}
+        for d in sorted(glob.glob('D:/ffb_replays/*/')):
+            for i in ids:
+                p = os.path.join(d, i + '.ffbr')
+                if i not in paths and os.path.exists(p):
+                    paths[i] = p.replace('\\', '/')
+        source = 'the ids of %s' % ids_dir
+    else:
+        replay_dir = arg('--replay-dir', None)
+        if not replay_dir:
+            sys.exit('section needs --replay-dir or --ids-dir')
+        paths = {os.path.basename(p)[:-5]: p.replace('\\', '/') for p in glob.glob(os.path.join(replay_dir, '*.ffbr'))}
+        source = replay_dir
+    corpus = sorted(i for i in paths if i not in taken)
+    ids = sorted(random.Random(seed).sample(corpus, n), key=int)
+    keep = [e for e in manifest['replays'] if e.get('edition', 'bb2025') != edition]
+    manifest['replays'] = keep + [{'id': i, 'edition': edition, 'path': paths[i], 'end': 'UNRUN', 'sync': 0}
+                                  for i in ids]
+    manifest.setdefault('sections', {})[edition] = {
+        'seed': seed, 'n': n, 'corpus': len(corpus), 'source': source,
+        'about': 'U3.4: %d %s replays drawn by random.Random(%d).sample from %d (%s)'
+                 % (n, edition, seed, len(corpus), source)}
+    with open(MANIFEST, 'w', encoding='utf-8') as f:
+        json.dump(manifest, f, indent=1)
+        f.write('\n')
+    print('wrote', MANIFEST, '(%s: %d of %d, seed %d)' % (edition, n, len(corpus), seed))
+    return 0
+
+
 def run(outdir, workers, build):
     manifest = load_manifest()
     replay_dir = arg('--replay-dir', manifest.get('replay_dir', 'D:/ffb_replays/fumbbl_night_20261122'))
-    replays = [os.path.join(replay_dir, e['id'] + '.ffbr') for e in manifest['replays']]
+    replays = [e.get('path') or os.path.join(replay_dir, e['id'] + '.ffbr') for e in manifest['replays']]
     os.makedirs(outdir, exist_ok=True)
     t0 = time.time()
     if build:
@@ -201,6 +250,15 @@ def check(outdir):
              'regressions %d, improvements %d, tape failures %d, missing %d'
              % (len(green), n, whistles, n - whistles, len(regress), len(improve), len(bad_tape), len(missing)),
              'commands compared: java %d, rust %d' % (counts.get('java', 0), counts.get('rust', 0))]
+    editions = sorted({e.get('edition', 'bb2025') for e in manifest['replays']})
+    if len(editions) > 1:
+        # U3.4: one line per section
+        ok = {g.split()[0] for g in green}  # a whistle row is "<id> whistle at N (...)"
+        for ed in editions:
+            rows = [e for e in manifest['replays'] if e.get('edition', 'bb2025') == ed]
+            lines.append('  %s: %d/%d as the manifest (%d to the whistle)'
+                         % (ed, sum(1 for e in rows if e['id'] in ok), len(rows),
+                            sum(1 for e in rows if e['end'] == 'whistle')))
     for title, rows in (('REGRESSION', regress), ('IMPROVEMENT', improve), ('TAPE', bad_tape), ('MISSING', missing)):
         for r in rows:
             lines.append('  %s %s' % (title, r))
@@ -248,4 +306,6 @@ if __name__ == '__main__':
         sys.exit(write(out))
     if mode == 'sample':
         sys.exit(sample(int(out), int(arg('--seed', '2412'))))
+    if mode == 'section':
+        sys.exit(section(out, int(sys.argv[3]), int(arg('--seed', '2412'))))
     sys.exit(__doc__)

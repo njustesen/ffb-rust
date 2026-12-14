@@ -144,6 +144,27 @@ impl StepHailMaryPassState {
                 if has_pass && !self.pass_skill_used {
                     self.pass_skill_used = true;
                     self.re_roll_source = Some("Pass".into()); // pre-set, cleared on decline
+                    // Java bb2016 PassBehaviour.java:112-115: showDialog(new
+                    // DialogSkillUseParameter(throwerId, skill, 2), actingTeam.hasPlayer(thrower)).
+                    // Rust raised the prompt without the dialog (cert25 star dwarf_vs_vampire bb2016
+                    // seed 1203890, U6.2 ACTIONS).
+                    let acting_team_has = if game.home_playing {
+                        game.team_home.has_player(&thrower_id)
+                    } else {
+                        game.team_away.has_player(&thrower_id)
+                    };
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                            ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                                player_id: Some(thrower_id.clone()),
+                                skill: Some(SkillId::Pass),
+                                minimum_roll: 2,
+                                ..Default::default()
+                            },
+                        ),
+                        acting_team_has,
+                    );
                     let prompt = AgentPrompt::SkillUse {
                         player_id: thrower_id.clone(),
                         skill_id: SkillId::Pass as u16,

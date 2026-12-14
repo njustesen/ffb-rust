@@ -79,6 +79,12 @@ pub struct StepEndTurn {
     half_started_early: bool,
     /// The StateMechanic events of that early start, attached when the step leaves.
     early_half_events: Vec<GameEvent>,
+    /// The early start's events (its StateMechanic events and `StartHalf`) went out with a pass
+    /// that stopped at a secret-weapon dialog: the pass that wrote `ReportStartHalf`.
+    half_events_sent: bool,
+    /// The `TurnEnd` event went out with a pass that stopped at a secret-weapon dialog: the pass
+    /// that wrote `ReportTurnEnd` (bb2016 writes it before the argue / bribes dialogs).
+    turn_end_sent: bool,
     /// The team whose coach the open secret-weapon dialog asks (Java reads the command's sender).
     dialog_team_home: Option<bool>,
     /// The prompt of the dialog this step waits on.
@@ -112,6 +118,8 @@ impl StepEndTurn {
             is_home_turn_ending: None,
             half_started_early: false,
             early_half_events: Vec::new(),
+            half_events_sent: false,
+            turn_end_sent: false,
             dialog_team_home: None,
             prompt: None,
             secret_weapons_reported: false,
@@ -340,6 +348,28 @@ impl StepEndTurn {
             heat_exhaustions,
             unzapped_players,
         ));
+    }
+
+    /// The events of the reports this step has written by the time it stops at a secret-weapon
+    /// dialog, once each. Java bb2016 StepEndTurn starts the new half (:320, `ReportStartHalf`)
+    /// and adds `ReportTurnEnd` (:352) inside the `!fNextSequencePushed` block, before the argue /
+    /// bribes dialogs (:371-398) wait; the events follow their reports into the same pass instead
+    /// of the pass after the answer (cert25 star, bb2016 norse_vs_chaos seed 1201589 i=83).
+    fn events_of_written_reports(&mut self, game: &Game) -> Vec<GameEvent> {
+        let mut out = Vec::new();
+        if self.half_started_early && !self.half_events_sent {
+            self.half_events_sent = true;
+            out.append(&mut self.early_half_events);
+            out.push(GameEvent::StartHalf { half: game.half });
+        }
+        if self.ko_recovery_done && !self.turn_end_sent {
+            if let Some(is_home) = self.is_home_turn_ending {
+                self.turn_end_sent = true;
+                let team_id = Self::team_id_of(game, is_home);
+                out.push(GameEvent::TurnEnd { team_id, turn_nr: self.turn_nr });
+            }
+        }
+        out
     }
 
     fn report_secret_weapons_used(&mut self, game: &mut Game, rng: &mut GameRng) {
@@ -1018,6 +1048,7 @@ impl StepEndTurn {
             let prompt = self.prompt.clone().expect("a waiting gate leaves its prompt");
             let mut out = StepOutcome::cont().with_prompt(prompt);
             for ev in pending_events { out = out.with_event(ev); }
+            for ev in self.events_of_written_reports(game) { out = out.with_event(ev); }
             for seq in next_sequences { out = out.push_seq(seq); }
             return out;
         }
@@ -1065,7 +1096,7 @@ impl StepEndTurn {
             // last_defender_id, AND per-turn flags for both teams' TurnData.
             // Coverage: report the turn that just ended, before start_turn() clears the state it
             // describes. `is_home_turn_ending` was captured at entry, before the active-team flip.
-            if let Some(is_home) = self.is_home_turn_ending {
+            if let Some(is_home) = self.is_home_turn_ending.filter(|_| !self.turn_end_sent) {
                 let team_id = if is_home { game.team_home.id.clone() } else { game.team_away.id.clone() };
                 self.pending_turn_end = Some(GameEvent::TurnEnd { team_id, turn_nr: self.turn_nr });
             }
@@ -1084,7 +1115,7 @@ impl StepEndTurn {
                 // out here.
                 let ended_half = if self.half_started_early { game.half - 1 } else { game.half };
                 let overtime = ended_half == 2 && draw_with_overtime(game);
-                if !(ended_half > 2 || (ended_half == 2 && !overtime)) {
+                if !(ended_half > 2 || (ended_half == 2 && !overtime)) && !self.half_events_sent {
                     // Java: if (game.getHalf() == 1 || (half == 2 && drawWithOvertime))
                     //   stateMechanic.startHalf(this, game.getHalf() + 1)
                     // — increments game.half and resets both teams' turn counters. Without it
@@ -1254,6 +1285,8 @@ impl Step for StepEndTurn {
         unsaved_put(obj, "koRecoveryDone", &self.ko_recovery_done);
         unsaved_put(obj, "halfStartedEarly", &self.half_started_early);
         unsaved_put(obj, "earlyHalfEvents", &self.early_half_events);
+        unsaved_put(obj, "halfEventsSent", &self.half_events_sent);
+        unsaved_put(obj, "turnEndSent", &self.turn_end_sent);
         unsaved_put(obj, "dialogTeamHome", &self.dialog_team_home);
         unsaved_put(obj, "prompt", &self.prompt);
         unsaved_put(obj, "secretWeaponsReported", &self.secret_weapons_reported);
@@ -1271,6 +1304,8 @@ impl Step for StepEndTurn {
         self.ko_recovery_done = unsaved_get(obj, "koRecoveryDone").unwrap_or(false);
         self.half_started_early = unsaved_get(obj, "halfStartedEarly").unwrap_or(false);
         self.early_half_events = unsaved_get(obj, "earlyHalfEvents").unwrap_or_default();
+        self.half_events_sent = unsaved_get(obj, "halfEventsSent").unwrap_or(false);
+        self.turn_end_sent = unsaved_get(obj, "turnEndSent").unwrap_or(false);
         self.dialog_team_home = unsaved_get(obj, "dialogTeamHome").unwrap_or(None);
         self.prompt = unsaved_get(obj, "prompt").unwrap_or(None);
         self.secret_weapons_reported = unsaved_get(obj, "secretWeaponsReported").unwrap_or(false);
@@ -1484,6 +1519,42 @@ mod tests {
             &Action::ArgueTheCall { player_ids: vec!["sw_home".into()] }, &mut game, &mut rng);
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.pushes.is_empty(), "the final pass pushes nothing more");
+    }
+
+    /// Java bb2016/StepEndTurn:320 `stateMechanic.startHalf(this, half + 1)` (ReportStartHalf) and
+    /// :352 `addReport(new ReportTurnEnd(..))` run inside the `!fNextSequencePushed` block, before
+    /// the argue-the-call dialogs (:387/:395) wait. Their events go out with that first pass, once,
+    /// not with the pass after the last answer (cert25 star, bb2016 norse_vs_chaos seed 1201589:
+    /// the reports at i=83, the events at i=84).
+    #[test]
+    fn the_start_half_and_turn_end_events_go_out_with_their_reports_before_the_argue() {
+        use ffb_model::prompts::AgentPrompt;
+        let mut game = touchdown_with_a_secret_weapon_per_team(Rules::Bb2016);
+        // The end of half 1, no touchdown: the ball is off the scorer.
+        game.field_model.ball_coordinate = None;
+        game.field_model.ball_in_play = false;
+        game.turn_data_home.turn_nr = 8;
+        game.turn_data_away.turn_nr = 8;
+        let mut step = StepEndTurn::new();
+        let mut rng = GameRng::new(0);
+        let count = |evs: &[GameEvent]| (
+            evs.iter().filter(|e| matches!(e, GameEvent::StartHalf { half: 2 })).count(),
+            evs.iter().filter(|e| matches!(e, GameEvent::TurnEnd { .. })).count());
+
+        let out = step.start(&mut game, &mut rng);
+        assert!(matches!(out.prompt, Some(AgentPrompt::ArgueTheCall { .. })), "got {:?}", out.prompt);
+        let reports: Vec<String> = game.report_list.get_reports().iter()
+            .filter_map(|r| r.to_json()).map(|j| j["reportId"].as_str().unwrap_or("").to_string()).collect();
+        assert!(reports.contains(&"startHalf".to_string()) && reports.contains(&"turnEnd".to_string()));
+        assert_eq!(count(&out.events), (1, 1), "the events of the reports already written");
+
+        let out = step.handle_command(
+            &Action::ArgueTheCall { player_ids: vec!["sw_away".into()] }, &mut game, &mut rng);
+        assert_eq!(count(&out.events), (0, 0));
+        let out = step.handle_command(
+            &Action::ArgueTheCall { player_ids: vec!["sw_home".into()] }, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(count(&out.events), (0, 0), "not a second time at the exit");
     }
 
     /// Java bb2016/StepEndTurn:306-318 + :410-412: the end of half 2 (no overtime) only sets

@@ -153,12 +153,11 @@ pub fn build_reroll_prompt(
     //   state.blockTargets, reRolledAction(), state.minimumRolls, state.reRollAvailableAgainst,
     //   state.proReRollAvailable, state.teamReRollAvailable, skill, state.singleUseReRollSource,
     //   state.consummateAvailable)
-    let java_re_rolled_action = match re_rolled_action {
-        // Java ReRolledAction(Dauntless.class / FoulAppearance.class): named after the skill.
-        "DAUNTLESS" => "Dauntless",
-        "FOUL_APPEARANCE" => "Foul Appearance",
-        other => other,
-    };
+    // Java ReRolledActions.DAUNTLESS / FOUL_APPEARANCE are `new ReRolledAction(Dauntless.class)`
+    // (ReRolledActions.java:27/:29), whose name is the class name (ReRolledAction.java:20-23,
+    // `skill.getName()`): the dialog JSON carries "com.fumbbl.ffb.skill.common.Dauntless".
+    let java_re_rolled_action =
+        ffb_model::model::re_rolled_actions::java_name(re_rolled_action).unwrap_or(re_rolled_action);
     crate::util::util_server_dialog::UtilServerDialog::show_dialog(
         game,
         ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollForTargets(
@@ -359,6 +358,23 @@ mod tests {
                 assert_eq!(re_rolled_action, "DAUNTLESS");
             }
             other => panic!("expected ReRollForTargets prompt, got {other:?}"),
+        }
+    }
+
+    /// Java `new ReRolledAction(Dauntless.class)` (ReRolledActions.java:27) is named
+    /// `Dauntless.class.getName()` (ReRolledAction.java:20-23); DialogReRollForTargetsParameter
+    /// .toJsonValue writes that name (cert25 star, ogre_vs_undead bb2020 seed 1200573 record 195:
+    /// Java "com.fumbbl.ffb.skill.common.Dauntless", Rust "Dauntless").
+    #[test]
+    fn the_dialog_names_the_re_rolled_skill_by_its_java_class() {
+        let mut game = make_game_with_acting(ffb_model::enums::Rules::Bb2025);
+        game.turn_data_home.rerolls = 1;
+        let targets = vec!["t1".to_string()];
+        for (engine, java) in [("DAUNTLESS", "com.fumbbl.ffb.skill.common.Dauntless"),
+                               ("FOUL_APPEARANCE", "com.fumbbl.ffb.skill.common.FoulAppearance")] {
+            build_reroll_prompt(&mut game, "p1", engine, &targets, &HashMap::new(), &targets).unwrap();
+            let json = game.dialog_parameter.as_ref().unwrap().to_json_value(game.rules).unwrap();
+            assert_eq!(json["reRolledAction"], serde_json::json!(java));
         }
     }
 
