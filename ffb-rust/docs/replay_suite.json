@@ -1,7 +1,7 @@
 {
  "about": "R6.1f replay suite: 100 FUMBBL bb2025 replays (follow40 + follow60), the sync the Java follower ends at and the expected end (whistle or known limit K1-K8, docs/FINISH_BACKLOG.md R6.1). Checked by scripts/replay_suite.py.",
  "replay_dir": "D:/ffb_replays/fumbbl_night_20261122",
- "recorded": "2026-12-12, harness b96c29709",
+ "recorded": "2026-12-14, cert13 after the U3.3 / R9.1 merges + D20 fix (run D:/ffb_scratch/replay_suite_d22b: 0 regressions, 14 improvements, 0 tape failures)",
  "replays": [
   {
    "id": "1963617",
@@ -30,8 +30,8 @@
   },
   {
    "id": "1963744",
-   "end": "K1",
-   "sync": 163
+   "end": "whistle",
+   "sync": 3017
   },
   {
    "id": "1963763",
@@ -40,8 +40,8 @@
   },
   {
    "id": "1963805",
-   "end": "K1",
-   "sync": 2144
+   "end": "whistle",
+   "sync": 3132
   },
   {
    "id": "1963807",
@@ -85,8 +85,8 @@
   },
   {
    "id": "1964011",
-   "end": "K2",
-   "sync": 671
+   "end": "whistle",
+   "sync": 2512
   },
   {
    "id": "1964053",
@@ -155,8 +155,8 @@
   },
   {
    "id": "1964366",
-   "end": "K2",
-   "sync": 1720
+   "end": "whistle",
+   "sync": 2924
   },
   {
    "id": "1964394",
@@ -185,8 +185,8 @@
   },
   {
    "id": "1964527",
-   "end": "K1",
-   "sync": 114
+   "end": "UNCLASSIFIED (carry from sync 910)",
+   "sync": 953
   },
   {
    "id": "1964565",
@@ -195,13 +195,13 @@
   },
   {
    "id": "1964574",
-   "end": "K1",
-   "sync": 785
+   "end": "whistle",
+   "sync": 3065
   },
   {
    "id": "1964620",
-   "end": "K1",
-   "sync": 2615
+   "end": "whistle",
+   "sync": 2800
   },
   {
    "id": "1964635",
@@ -215,8 +215,8 @@
   },
   {
    "id": "1964702",
-   "end": "K1",
-   "sync": 662
+   "end": "whistle",
+   "sync": 2705
   },
   {
    "id": "1964711",
@@ -300,8 +300,8 @@
   },
   {
    "id": "1965136",
-   "end": "K1",
-   "sync": 2042
+   "end": "whistle",
+   "sync": 4015
   },
   {
    "id": "1965145",
@@ -335,8 +335,8 @@
   },
   {
    "id": "1965299",
-   "end": "K2",
-   "sync": 98
+   "end": "whistle",
+   "sync": 2712
   },
   {
    "id": "1965328",
@@ -450,8 +450,8 @@
   },
   {
    "id": "1965904",
-   "end": "K1",
-   "sync": 115
+   "end": "whistle",
+   "sync": 2666
   },
   {
    "id": "1965906",
@@ -485,8 +485,8 @@
   },
   {
    "id": "1966075",
-   "end": "K6",
-   "sync": 2285
+   "end": "whistle",
+   "sync": 3134
   },
   {
    "id": "1966096",
@@ -495,13 +495,13 @@
   },
   {
    "id": "1966117",
-   "end": "K7",
-   "sync": 665
+   "end": "whistle",
+   "sync": 2654
   },
   {
    "id": "1966155",
    "end": "K8",
-   "sync": 1299
+   "sync": 2542
   }
  ]
 }
