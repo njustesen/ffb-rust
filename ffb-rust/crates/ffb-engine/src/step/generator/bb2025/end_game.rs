@@ -3,9 +3,17 @@
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::sequence::{Sequence, SequenceStep, labels};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct EndGameParams {
     pub admin_mode: bool,
+    /// The game's server revision (switch ASSIGN_TOUCHDOWNS); the default is 3.2.0.
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
+}
+
+impl Default for EndGameParams {
+    fn default() -> Self {
+        Self { admin_mode: false, server_revision: ffb_model::model::server_revision::ServerRevision::base() }
+    }
 }
 
 pub struct EndGame;
@@ -20,6 +28,11 @@ impl EndGame {
             StepParameter::GotoLabelOnEnd(labels::END_GAME.into()),
             StepParameter::AdminMode(params.admin_mode),
         ]);
+        // ASSIGN_TOUCHDOWNS from switch ASSIGN_TOUCHDOWNS (upstream ed017f81c, 0909
+        // generator/bb2025/EndGame.java:27); 3.2.0 has no such step here.
+        if params.server_revision.is_on(ffb_model::model::server_revision::sw::ASSIGN_TOUCHDOWNS) {
+            seq.add(StepId::AssignTouchdowns, vec![]);
+        }
         // 2 PENALTY_SHOOTOUT
         seq.add(StepId::PenaltyShootout, vec![]);
         // 3 MVP
@@ -66,7 +79,7 @@ mod tests {
 
     #[test]
     fn admin_mode_param_set_in_first_step() {
-        let steps = EndGame::build_sequence(&EndGameParams { admin_mode: true });
+        let steps = EndGame::build_sequence(&EndGameParams { admin_mode: true, ..Default::default() });
         let init = &steps[0];
         assert!(init.params.iter().any(|p| matches!(p, StepParameter::AdminMode(true))));
     }
@@ -75,6 +88,18 @@ mod tests {
     fn contains_mvp_step() {
         let steps = EndGame::build_sequence(&EndGameParams::default());
         assert!(steps.iter().any(|s| s.step_id == StepId::Mvp));
+    }
+
+    /// 0909 generator/bb2025/EndGame.java:26-27: ASSIGN_TOUCHDOWNS right after INIT_END_GAME.
+    #[test]
+    fn assign_touchdowns_follows_init_end_game_only_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let base = EndGame::build_sequence(&EndGameParams::default());
+        assert!(!base.iter().any(|s| s.step_id == StepId::AssignTouchdowns));
+        let newer = EndGame::build_sequence(&EndGameParams {
+            admin_mode: false, server_revision: ServerRevision::at("0909").unwrap() });
+        assert_eq!(newer.len(), 8);
+        assert_eq!(newer[1].step_id, StepId::AssignTouchdowns);
     }
 
     #[test]

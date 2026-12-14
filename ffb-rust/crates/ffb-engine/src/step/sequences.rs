@@ -236,6 +236,13 @@ pub fn end_game_sequence(admin_mode: bool) -> Vec<SequenceStep> {
 /// hand-written list this replaced left it out, so a bb2020 concession never awarded the
 /// winning team its touchdowns (orc bb2020 seed 1006018: Java "is awarded a touchdown").
 pub fn end_game_sequence_for(rules: ffb_model::enums::Rules, admin_mode: bool) -> Vec<SequenceStep> {
+    end_game_sequence_at(rules, admin_mode, ffb_model::model::server_revision::ServerRevision::base())
+}
+
+/// `end_game_sequence_for` at the game's server revision (bb2025 EndGame gains
+/// ASSIGN_TOUCHDOWNS from switch ASSIGN_TOUCHDOWNS, §U1.5).
+pub fn end_game_sequence_at(rules: ffb_model::enums::Rules, admin_mode: bool,
+                            server_revision: ffb_model::model::server_revision::ServerRevision) -> Vec<SequenceStep> {
     use crate::step::generator::{bb2016, bb2020, bb2025};
     match rules {
         ffb_model::enums::Rules::Bb2016 =>
@@ -243,7 +250,7 @@ pub fn end_game_sequence_for(rules: ffb_model::enums::Rules, admin_mode: bool) -
         ffb_model::enums::Rules::Bb2020 =>
             bb2020::end_game::EndGame::build_sequence(&bb2020::end_game::EndGameParams { admin_mode }),
         ffb_model::enums::Rules::Bb2025 | ffb_model::enums::Rules::Common =>
-            bb2025::end_game::EndGame::build_sequence(&bb2025::end_game::EndGameParams { admin_mode }),
+            bb2025::end_game::EndGame::build_sequence(&bb2025::end_game::EndGameParams { admin_mode, server_revision }),
     }
 }
 

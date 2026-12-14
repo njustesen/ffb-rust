@@ -258,7 +258,12 @@ impl StepRightStuff {
         let is_falling = player_state.base() == PS_FALLING;
         let is_box = player_coord.map(|c| c.is_box_coordinate()).unwrap_or(false);
         if is_falling || is_box {
-            let end_turn = self.thrown_player_has_ball.unwrap_or(false);
+            // 3.2.0 :173 publishes END_TURN(fThrownPlayerHasBall) (overriding the END_TURN true
+            // StepInitScatterPlayer published for a team-mate thrown into the crowd); from
+            // TTM_OUT_OF_BOUNDS_ENDS_TURN (upstream 9dbc01c1f, 0909 :173) it is always true.
+            let end_turn = game.server_revision
+                .is_on(ffb_model::model::server_revision::sw::TTM_OUT_OF_BOUNDS_ENDS_TURN)
+                || self.thrown_player_has_ball.unwrap_or(false);
             return StepOutcome::next()
                 .publish(StepParameter::EndTurn(end_turn))
                 .publish(StepParameter::ThrownPlayerCoordinate(None));
@@ -610,6 +615,32 @@ mod tests {
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerCoordinate(None))));
         // `StepRightStuff.java:173-177` returns before the state is restored: no THROWN_PLAYER_STATE.
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerState(_))));
+    }
+
+    /// 3.2.0 StepRightStuff.java:173: a falling / boxed thrown player publishes
+    /// END_TURN(fThrownPlayerHasBall); 0909 (upstream 9dbc01c1f, switch
+    /// TTM_OUT_OF_BOUNDS_ENDS_TURN) publishes END_TURN true.
+    #[test]
+    fn a_ballless_falling_player_ends_the_turn_only_from_the_switch_on() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PS_FALLING, PS_STANDING, PlayerState};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::FieldCoordinate;
+        for (rev, end_turn) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            let mut p = Player::default();
+            p.id = "p1".into();
+            game.team_home.players.push(p);
+            game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_state("p1", PlayerState::new(PS_FALLING));
+            let mut step = StepRightStuff::new("success".into());
+            step.thrown_player_id = Some("p1".into());
+            step.thrown_player_has_ball = Some(false);
+            step.old_player_state = Some(PlayerState::new(PS_STANDING));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(e) if *e == end_turn)), "{rev:?}");
+        }
     }
 
     /// `StepRightStuff.java:179-180`: `setPlayerState(thrownPlayer, oldPlayerState);

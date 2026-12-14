@@ -68,7 +68,10 @@ impl StepAssignTouchdowns {
         }
 
         // Java: if (game.isConcededLegally()) { touchdowns = Math.min(touchdowns, 1); }
-        if game.conceded_legally {
+        // The bb2025 StepAssignTouchdowns (upstream ed017f81c, switch ASSIGN_TOUCHDOWNS, the only
+        // way bb2025 reaches this step) drops the cap: 0909 bb2025/end/StepAssignTouchdowns.java:
+        // 97-103 is this file with lines bb2020 :103-105 removed.
+        if game.conceded_legally && game.rules != ffb_model::enums::Rules::Bb2025 {
             self.touchdowns = self.touchdowns.min(1);
         }
 
@@ -302,6 +305,23 @@ mod tests {
         // conceded legally → min(5,1) = 1, no players → touchdowns=0 → NEXT_STEP
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// 0909 bb2025/end/StepAssignTouchdowns.java has no `isConcededLegally` cap (bb2020 :103-105):
+    /// with two touchdowns and a legal concession bb2025 still asks for a scorer after the first.
+    #[test]
+    fn bb2025_assigns_every_touchdown_after_a_legal_concession() {
+        for (rules, asks_again) in [(Rules::Bb2020, false), (Rules::Bb2025, true)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.conceded_legally = true;
+            game.team_home.players.push(make_bare_player("p1"));
+            let mut step = StepAssignTouchdowns::new();
+            step.winning_team_id = Some(game.team_home.id.clone());
+            step.touchdowns = 2;
+            step.player_id = Some("p1".into());
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action == StepAction::Continue, asks_again, "{rules:?}");
+        }
     }
 
     #[test]

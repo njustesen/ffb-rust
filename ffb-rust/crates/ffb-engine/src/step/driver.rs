@@ -2151,9 +2151,9 @@ impl DriverGameState {
     }
 
     pub fn push_end_game_sequence(&mut self, admin_mode: bool) {
-        use crate::step::sequences::end_game_sequence_for;
         let rules = self.game.rules;
-        self.push_sequence(end_game_sequence_for(rules, admin_mode));
+        let revision = self.game.server_revision;
+        self.push_sequence(crate::step::sequences::end_game_sequence_at(rules, admin_mode, revision));
     }
 
     fn apply_effects(&mut self, entry: &mut DriverStepEntry, outcome: &mut StepOutcome) {
@@ -3209,6 +3209,8 @@ mod tests {
     #[test]
     fn push_end_game_sequence_pushes_seven_steps_and_drives_to_finished() {
         let mut gs = new_game(2);
+        // 3.2.0 bb2025 EndGame: seven steps (ASSIGN_TOUCHDOWNS joins from the switch of that name).
+        gs.game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         gs.clear_step_stack();
         gs.push_end_game_sequence(true);
         assert_eq!(gs.stack.len(), 7);

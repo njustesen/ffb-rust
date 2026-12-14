@@ -1297,8 +1297,8 @@ impl StepEndTurn {
             // Java bb2025/StepEndTurn:533-535: `if (fEndGame) endGenerator.pushSequence(...)` --
             // the end of the game's last half pushes EndGame here, after the choices.
             if self.end_game {
-                outcome = outcome.push_seq(crate::step::sequences::end_game_sequence_for(
-                    game.rules, game.admin_mode));
+                outcome = outcome.push_seq(crate::step::sequences::end_game_sequence_at(
+                    game.rules, game.admin_mode, game.server_revision));
             }
             // Java bb2025/StepEndTurn:537-539.
             if !self.end_game && game.is_turn_time_enabled() {
@@ -1370,7 +1370,7 @@ impl StepEndTurn {
             game.step_sound = Some(ffb_model::model::SoundId::WHISTLE);
             // :396 mechanic.touchdownEndsGame(game) (half == 3 && OVERTIME_GOLDEN_GOAL).
             if crate::mechanic::game_mechanic_for(game.rules).touchdown_ends_game(game) {
-                pushes.push(end_game_sequence_for(game.rules, game.admin_mode));
+                pushes.push(crate::step::sequences::end_game_sequence_at(game.rules, game.admin_mode, game.server_revision));
             } else {
                 pushes.push(kickoff_seq(game, false));
                 self.remove_used_secret_weapons = true;
@@ -1693,6 +1693,7 @@ mod tests {
     #[test]
     fn the_end_of_the_game_pushes_end_game_in_the_tail() {
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.half = 2;
         game.turn_data_home.turn_nr = 8;
         game.turn_data_away.turn_nr = 8;

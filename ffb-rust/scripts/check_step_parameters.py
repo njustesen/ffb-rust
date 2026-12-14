@@ -78,6 +78,9 @@ RUST_ONLY |= set(UPSTREAM_KEYS)
 UPSTREAM_CLASS_KEYS = {
     ("StepInitBomb", "publish", "SKIP"): "BOMB_RECHECK_EXPLODE_SKILL",
     ("StepSteadyFooting", "accept", "REVERT_END_TURN"): "BOMB_TURNOVER_WHEN_DOWN",
+    # §U1.5 acceptance-driven: bb2025 StepInitEndGame feeds the new bb2025 ASSIGN_TOUCHDOWNS.
+    ("StepInitEndGame", "publish", "TOUCHDOWNS"): "ASSIGN_TOUCHDOWNS",
+    ("StepInitEndGame", "publish", "TEAM_ID"): "ASSIGN_TOUCHDOWNS",
 }
 
 

@@ -59,6 +59,22 @@ pub struct PlayerResult {
 }
 
 impl PlayerResult {
+    /// Java `PlayerResult.clearSpp()` (upstream d0c1610be, 0909 PlayerResult.java:386-398): the
+    /// SPP-earning tallies of a conceding team's player go to zero.
+    pub fn clear_spp(&mut self) {
+        self.touchdowns = 0;
+        self.casualties = 0;
+        self.casualties_with_additional_spp = 0;
+        self.catches_with_additional_spp = 0;
+        self.landings = 0;
+        self.completions = 0;
+        self.completions_with_additional_spp = 0;
+        self.player_awards = 0;
+        self.deflections = 0;
+        self.interceptions = 0;
+        self.current_spps = 0;
+    }
+
     /// Java: `PlayerResult.initFrom(IFactorySource, JsonValue)` on a `new PlayerResult(teamResult)`.
     /// Returns the result's player id (`fPlayer = team.getPlayerById(playerId)`; the caller keys
     /// the map by `getPlayer().getId()`, which NPEs for a player the team does not hold -> `Err`).

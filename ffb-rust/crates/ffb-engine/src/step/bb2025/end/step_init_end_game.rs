@@ -67,19 +67,44 @@ impl StepInitEndGame {
         // Adjust scores for illegal concession: winner gets at least 2, loser gets 0.
         // Java: adjustScore(winnerResult, concedingResult) sets concedingResult.setScore(0)
         // unconditionally and winnerResult.setScore(Math.max(score, 2)).
+        // From CONCESSION_CLEARS_SPP (upstream d0c1610be, 0909 StepInitEndGame.java:104):
+        // `concedingResult.playerResults().forEach(PlayerResult::clearSpp)`.
+        let clear_spp = game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::CONCESSION_CLEARS_SPP);
+        // From ASSIGN_TOUCHDOWNS (upstream ed017f81c, 0909 StepInitEndGame.java:84-91,98-100):
+        // publish TOUCHDOWNS = max(0, 2 - winner score) and TEAM_ID (winner) before the score
+        // adjustment, for the StepAssignTouchdowns the EndGame generator now runs next.
+        let assign = game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::ASSIGN_TOUCHDOWNS);
+        let mut published: Vec<StepParameter> = Vec::new();
+        if assign && game.game_result.home.conceded {
+            published.push(StepParameter::Touchdowns((2 - game.game_result.away.score).max(0)));
+            published.push(StepParameter::TeamId(game.team_away.id.clone()));
+        } else if assign && game.game_result.away.conceded {
+            published.push(StepParameter::Touchdowns((2 - game.game_result.home.score).max(0)));
+            published.push(StepParameter::TeamId(game.team_home.id.clone()));
+        }
         if game.game_result.home.conceded {
             let away_score = game.game_result.away.score;
             game.game_result.away.score = away_score.max(2);
             game.game_result.home.score = 0; // always 0 — Java: concedingResult.setScore(0)
+            if clear_spp {
+                game.game_result.home.player_results.values_mut().for_each(|r| r.clear_spp());
+            }
         } else if game.game_result.away.conceded {
             let home_score = game.game_result.home.score;
             game.game_result.home.score = home_score.max(2);
             game.game_result.away.score = 0; // always 0 — Java: concedingResult.setScore(0)
+            if clear_spp {
+                game.game_result.away.player_results.values_mut().for_each(|r| r.clear_spp());
+            }
         }
         game.set_turn_mode(TurnMode::EndGame);
         game.concession_possible = false;
         game.admin_mode = self.admin_mode;
-        StepOutcome::next()
+        let mut out = StepOutcome::next();
+        for p in published { out = out.publish(p); }
+        out
     }
 }
 
@@ -155,6 +180,46 @@ mod tests {
         step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.game_result.away.score, 0);
         assert_eq!(game.game_result.home.score, 3);
+    }
+
+    /// 3.2.0 StepInitEndGame.adjustScore only zeroes the conceding score; 0909 (upstream
+    /// d0c1610be, switch CONCESSION_CLEARS_SPP) :104 also clears every conceding player's SPP
+    /// tallies (PlayerResult.clearSpp); the winner keeps theirs.
+    #[test]
+    fn a_concession_clears_the_conceding_players_spp_only_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, cleared) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.game_result.away.conceded = true;
+            game.game_result.away.player_result_mut("a1").touchdowns = 1;
+            game.game_result.away.player_result_mut("a1").completions = 2;
+            game.game_result.home.player_result_mut("h1").casualties = 1;
+            let mut step = StepInitEndGame::new("end".into());
+            step.start(&mut game, &mut GameRng::new(0));
+            let a1 = game.game_result.away.player_result("a1").unwrap();
+            assert_eq!((a1.touchdowns, a1.completions) == (0, 0), cleared, "{rev:?}");
+            assert_eq!(game.game_result.home.player_result("h1").unwrap().casualties, 1);
+        }
+    }
+
+    /// 0909 StepInitEndGame.java:84-91,98-100 (upstream ed017f81c, switch ASSIGN_TOUCHDOWNS):
+    /// a concession publishes TOUCHDOWNS = max(0, 2 - winner score) and the winner's TEAM_ID;
+    /// 3.2.0 publishes nothing.
+    #[test]
+    fn a_concession_publishes_the_touchdowns_to_assign_only_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, publishes) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.game_result.home.conceded = true;
+            game.game_result.away.score = 1;
+            let away_id = game.team_away.id.clone();
+            let out = StepInitEndGame::new("end".into()).start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::Touchdowns(1))), publishes);
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::TeamId(id) if *id == away_id)), publishes);
+            assert_eq!(game.game_result.away.score, 2);
+        }
     }
 
     /// set_parameter: GotoLabelOnEnd and AdminMode are accepted.

@@ -89,10 +89,6 @@ pub const SWITCHES: &[Switch] = &[
     // apothecary n30 (55ffd9303, master 04-14): bb2025 StepApothecaryMultiple applies every
     // injury result with updateStats = true (casualty / SPP player results recorded).
     Switch { name: "APOTHECARY_MULTIPLE_UPDATES_STATS", commit: "55ffd9303daf6050ed6006c09318d9afc8a98d15", date: "2026-04-14" },
-    // grab (53edd9e15 + ff9c4c237, master 05-22): game option grabCancelsSidestepDuringBlitz
-    // (default false); bb2025 GrabBehaviour does not grab during a blitz and SidestepBehaviour
-    // ignores a Grab cancel during a blitz unless the option is on.
-    Switch { name: "GRAB_SIDESTEP_BLITZ_OPTION", commit: "53edd9e15a171b76e1ad102af389749ddd7e7160", date: "2026-05-22" },
     // ── §U1.5 groups wisdom-prayers-grit, rows at their master date ──
     // wisdom n58/n59/n60/n68/n84 (PR #251, merged dd87f2817, master 06-09): bb2025 kick-off
     // StepDwarfenWisdom x2 after the two SETUPs; Josef Bugman bought as an infamous-staff
@@ -100,13 +96,23 @@ pub const SWITCHES: &[Switch] = &[
     // cddbe82fd (reserves set PRONE during the re-setup).
     Switch { name: "DWARFEN_WISDOM", commit: "cddbe82fdc69ebc15518fa309ee1ec94f4780ae3", date: "2026-06-09" },
     // ── end §U1.5 groups wisdom-prayers-grit (06-09) ──
-    // ── §U1.5 acceptance-driven groups (u15f, 06-19) ──
-    // foul n69 (c7d5669ea, master 06-19): bb2025 StepEndFouling clears game.defenderId.
-    Switch { name: "FOUL_CLEARS_DEFENDER", commit: "c7d5669ea7b31eefea1a5f5bf0312864c6425ed4", date: "2026-06-19" },
-    // projectile vomit n77 (778143d60, master 06-19, K2): bb2025 StepEndBlocking: a Projectile
-    // Vomit blitz does not move on (canMoveOn excludes usingVomit). n73 (476352626, Hit and Run
-    // after PV) is net zero at 0909: regularBlock already excludes usingVomit.
+    // ── §U1.5 acceptance-driven groups (u15f, 06-19), in master merge order ──
+    // projectile vomit n77 (778143d60, PR #256 merged 762e8ab06, master 06-19 18:49, K2): bb2025
+    // StepEndBlocking: a Projectile Vomit blitz does not move on (canMoveOn excludes usingVomit).
+    // n73 (476352626, Hit and Run after PV) is net zero at 0909: regularBlock already excludes
+    // usingVomit.
     Switch { name: "PV_BLITZ_ENDS_ACTIVATION", commit: "778143d605a02431567e27c31338d878cd7eae9c", date: "2026-06-19" },
+    // grab (53edd9e15 + ff9c4c237, PR #254 merged da065677a, master 06-19 19:34): game option
+    // grabCancelsSidestepDuringBlitz (default false); bb2025 GrabBehaviour does not grab during a
+    // blitz and SidestepBehaviour ignores a Grab cancel during a blitz unless the option is on.
+    Switch { name: "GRAB_SIDESTEP_BLITZ_OPTION", commit: "53edd9e15a171b76e1ad102af389749ddd7e7160", date: "2026-06-19" },
+    // foul n69 (c7d5669ea, PR #253 merged 61fbce103, master 06-19 19:44): bb2025 StepEndFouling
+    // clears game.defenderId.
+    Switch { name: "FOUL_CLEARS_DEFENDER", commit: "c7d5669ea7b31eefea1a5f5bf0312864c6425ed4", date: "2026-06-19" },
+    // pass block (f6129738a, PR #243 merged 9dbf0e1a5, master 06-19 20:00): mixed StepPassBlock
+    // saves the thrower's ActingPlayer.oldPlayerState when the window opens and restores it when
+    // it closes.
+    Switch { name: "PASS_BLOCK_KEEPS_OLD_PLAYER_STATE", commit: "f6129738af325c050f0ee6284486901bd750c02f", date: "2026-06-19" },
     // g6-12 dwarfen grit n54 + n120/n121: the bb2025 skill Dwarfen Grit (Josef Bugman), a
     // defender-side armour re-roll after a broken armour roll of any modification-aware injury
     // type (end state c4f069a34, master 07-06; first shipped dd6d5323f, master 06-11).
@@ -124,6 +130,10 @@ pub const SWITCHES: &[Switch] = &[
     // are equivalent.
     Switch { name: "PASS_RANGE_GUARD", commit: "1a45f7b3ecc9dc7a48189a8e3847e9e14b79d216", date: "2026-07-18" },
     // ── §U1.5 acceptance-driven groups (u15f, 07-18) ──
+    // assign touchdowns (PR #279 merged ed017f81c, master 07-18 11:53): bb2025 EndGame runs
+    // ASSIGN_TOUCHDOWNS after INIT_END_GAME, which publishes TOUCHDOWNS = max(0, 2 - winner score)
+    // and TEAM_ID (winner) on a concession; the winning coach picks who scores them.
+    Switch { name: "ASSIGN_TOUCHDOWNS", commit: "ed017f81c562da5acac135e8e9890d8f459e918b", date: "2026-07-18" },
     // getting even option (484de8a27 DISABLE_GETTING_EVEN, inverted by ee5cf6c52, master 07-18):
     // game option enableGettingEven (default true); bb2025 StepApothecary / StepApothecaryMultiple
     // only offer Getting Even when it is on.
@@ -142,6 +152,9 @@ pub const SWITCHES: &[Switch] = &[
     // FOUL_APPEARANCE and drops STAND_UP; a failed Foul Appearance no longer knocks a
     // standing-up blocker Prone.
     Switch { name: "JUMP_UP_BEFORE_FOUL_APPEARANCE", commit: "ef74589d0b067646edbb9845b5c216b4fc7ddeef", date: "2026-07-19" },
+    // concession spp (d0c1610be, master 07-19 22:33): bb2025 StepInitEndGame clears the SPP
+    // tallies of every player of a conceding team (PlayerResult.clearSpp).
+    Switch { name: "CONCESSION_CLEARS_SPP", commit: "d0c1610be58731642288043047f6c95d7c3c104e", date: "2026-07-19" },
     // getting even n144 (c090a6396, 07-18) + n159 (c512d46f4, 07-20): bb2025 StepGettingEven
     // skips stars, mercenaries and infamous staff (end state c512d46f4, shipped at 0909).
     Switch { name: "GETTING_EVEN_NOT_FOR_STARS", commit: "c512d46f4d0cf49916a888e92c768dae98422ec9", date: "2026-07-20" },
@@ -150,6 +163,9 @@ pub const SWITCHES: &[Switch] = &[
     // chainsaw kickback (aacc69585, master 07-22): the bb2025 block / foul chainsaw kickback no
     // longer needs an armour break to knock the chainsaw player down (requiresArmourBreak false).
     Switch { name: "CHAINSAW_KICKBACK_KNOCKS_DOWN", commit: "aacc6958558e378c6bfa26e621906c3098f237f4", date: "2026-07-22" },
+    // ttm to crowd (9dbc01c1f, master 07-23): bb2025 StepRightStuff publishes END_TURN true for a
+    // thrown player who fell or left the pitch (was: END_TURN = thrown player had the ball).
+    Switch { name: "TTM_OUT_OF_BOUNDS_ENDS_TURN", commit: "9dbc01c1f8b380f47116e38d0d19cbaa68967f62", date: "2026-07-23" },
     // "command validation" n170 + n173 (master 07-25 / 07-26): bb2025 StepInitThrowTeamMate keeps
     // the chosen thrown player against a duplicate CLIENT_THROW_TEAM_MATE (a PICKED_UP player is
     // skipped); the end state at 0909 is 948263e57.
@@ -312,6 +328,14 @@ pub mod sw {
     pub const CHAINSAW_KICKBACK_KNOCKS_DOWN: usize = index_of("CHAINSAW_KICKBACK_KNOCKS_DOWN");
     /// bb2025 Block generator / FoulAppearanceBehaviour: Jump Up before Foul Appearance.
     pub const JUMP_UP_BEFORE_FOUL_APPEARANCE: usize = index_of("JUMP_UP_BEFORE_FOUL_APPEARANCE");
+    /// bb2025 StepRightStuff: a thrown player out of bounds / falling always ends the turn.
+    pub const TTM_OUT_OF_BOUNDS_ENDS_TURN: usize = index_of("TTM_OUT_OF_BOUNDS_ENDS_TURN");
+    /// mixed StepPassBlock: the thrower's oldPlayerState survives the pass-block window.
+    pub const PASS_BLOCK_KEEPS_OLD_PLAYER_STATE: usize = index_of("PASS_BLOCK_KEEPS_OLD_PLAYER_STATE");
+    /// bb2025 StepInitEndGame: a conceding team's players lose their SPP tallies.
+    pub const CONCESSION_CLEARS_SPP: usize = index_of("CONCESSION_CLEARS_SPP");
+    /// bb2025 EndGame / StepInitEndGame: the conceded-game touchdowns are assigned.
+    pub const ASSIGN_TOUCHDOWNS: usize = index_of("ASSIGN_TOUCHDOWNS");
     /// bb2025 StepApothecary / StepApothecaryMultiple: Getting Even only with enableGettingEven.
     pub const ENABLE_GETTING_EVEN_OPTION: usize = index_of("ENABLE_GETTING_EVEN_OPTION");
     /// bb2025 Grab / Sidestep: no Grab during a blitz unless grabCancelsSidestepDuringBlitz.
@@ -520,7 +544,9 @@ mod tests {
                   sw::TEAM_CAPTAIN_SAVES_LEADER, sw::LEADER_MARKED_USED_ON_PITCH, sw::GETTING_EVEN_NOT_FOR_STARS,
                   sw::END_MOVING_CLEARS_DEFENDER, sw::GRAB_SIDESTEP_BLITZ_OPTION, sw::ENABLE_GETTING_EVEN_OPTION,
                   sw::WEATHER_MAGE_STAYS, sw::STAND_UP_CONFUSION,
-                  sw::CHAINSAW_KICKBACK_KNOCKS_DOWN, sw::JUMP_UP_BEFORE_FOUL_APPEARANCE] {
+                  sw::CHAINSAW_KICKBACK_KNOCKS_DOWN, sw::JUMP_UP_BEFORE_FOUL_APPEARANCE,
+                  sw::TTM_OUT_OF_BOUNDS_ENDS_TURN, sw::PASS_BLOCK_KEEPS_OLD_PLAYER_STATE,
+                  sw::CONCESSION_CLEARS_SPP, sw::ASSIGN_TOUCHDOWNS] {
             assert!(!ServerRevision::base().is_on(s) && at("0909").is_on(s) && at("1121").is_on(s));
         }
     }

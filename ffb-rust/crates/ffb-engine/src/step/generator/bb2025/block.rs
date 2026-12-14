@@ -99,7 +99,7 @@ impl Block {
         // JUMP_UP, FOUL_APPEARANCE, DUMP_OFF and no STAND_UP.
         let jump_up_first = params.server_revision
             .is_on(ffb_model::model::server_revision::sw::JUMP_UP_BEFORE_FOUL_APPEARANCE);
-        if jump_up_first {
+        if params.server_revision.is_on(ffb_model::model::server_revision::sw::JUMP_UP_BEFORE_FOUL_APPEARANCE) {
             seq.add(StepId::JumpUp, vec![
                 StepParameter::GotoLabelOnFailure(fl.into()),
             ]);
