@@ -78,6 +78,10 @@ pub const SWITCHES: &[Switch] = &[
     // ── end §U1.5 groups wisdom-prayers-grit (04-04) ──
     // g6-12 bomb n28: a Ball & Chain player hit by a bomb skips the armour roll (bb2020, bb2025).
     Switch { name: "BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL", commit: "f668dfbff851f822acfd903a90ba8e900f24b61b", date: "2026-04-07" },
+    // ── §U1.5 acceptance-driven groups (u15f, 04-14) ──
+    // apothecary n30 (55ffd9303, master 04-14): bb2025 StepApothecaryMultiple applies every
+    // injury result with updateStats = true (casualty / SPP player results recorded).
+    Switch { name: "APOTHECARY_MULTIPLE_UPDATES_STATS", commit: "55ffd9303daf6050ed6006c09318d9afc8a98d15", date: "2026-04-14" },
     // ── §U1.5 groups wisdom-prayers-grit, rows at their master date ──
     // wisdom n58/n59/n60/n68/n84 (PR #251, merged dd87f2817, master 06-09): bb2025 kick-off
     // StepDwarfenWisdom x2 after the two SETUPs; Josef Bugman bought as an infamous-staff
@@ -85,10 +89,23 @@ pub const SWITCHES: &[Switch] = &[
     // cddbe82fd (reserves set PRONE during the re-setup).
     Switch { name: "DWARFEN_WISDOM", commit: "cddbe82fdc69ebc15518fa309ee1ec94f4780ae3", date: "2026-06-09" },
     // ── end §U1.5 groups wisdom-prayers-grit (06-09) ──
+    // ── §U1.5 acceptance-driven groups (u15f, 06-19) ──
+    // foul n69 (c7d5669ea, master 06-19): bb2025 StepEndFouling clears game.defenderId.
+    Switch { name: "FOUL_CLEARS_DEFENDER", commit: "c7d5669ea7b31eefea1a5f5bf0312864c6425ed4", date: "2026-06-19" },
+    // projectile vomit n77 (778143d60, master 06-19, K2): bb2025 StepEndBlocking: a Projectile
+    // Vomit blitz does not move on (canMoveOn excludes usingVomit). n73 (476352626, Hit and Run
+    // after PV) is net zero at 0909: regularBlock already excludes usingVomit.
+    Switch { name: "PV_BLITZ_ENDS_ACTIVATION", commit: "778143d605a02431567e27c31338d878cd7eae9c", date: "2026-06-19" },
     // g6-12 dwarfen grit n54 + n120/n121: the bb2025 skill Dwarfen Grit (Josef Bugman), a
     // defender-side armour re-roll after a broken armour roll of any modification-aware injury
     // type (end state c4f069a34, master 07-06; first shipped dd6d5323f, master 06-11).
     Switch { name: "DWARFEN_GRIT", commit: "c4f069a348c5a7e5a81e74734be1cc3f83784a0a", date: "2026-07-06" },
+    // ── §U1.5 acceptance-driven groups (u15f, 07-07) ──
+    // leader / team captain n71 (5f87cd7f6) + n76 (87b9fb036), both master 07-07: bb2025
+    // RollMechanic.useTeamReRoll reports and consumes findUsedTeamReRollSource (the selected
+    // one-drive source, else Leader, else the first one-drive, else Leader, else TEAM_RE_ROLL);
+    // a re-roll the Team Captain saves consumes nothing, the Leader included.
+    Switch { name: "TEAM_CAPTAIN_SAVES_LEADER", commit: "87b9fb036250f4d139e2fc5861f5b6a4275d5a4d", date: "2026-07-07" },
     // ── §U1.5 groups 1-5 (ill carry you, command validation, squig rage, re-roll dialogs,
     //    optional roll modifiers), at its master date inside the g6-12 rows ──────────────────
     // "command validation" n137 (master 07-18): mixed StepInitPassing ignores a CLIENT_PASS to an
@@ -100,6 +117,14 @@ pub const SWITCHES: &[Switch] = &[
     // to the head. The WIP flips between (ONCE_PER_TURN / ONCE_PER_HALF, the skill toggle) never
     // reached an oracle point. Last commit of the group: 17ae749fd (master 07-19).
     Switch { name: "ILL_CARRY_YOU", commit: "17ae749fd94f331d5f6882ef2313fd30daf31abf", date: "2026-07-19" },
+    // ── §U1.5 acceptance-driven groups (u15f) ──
+    // leader n90 (581341a53, master 06-21) + n155 (ea244a6d7, master 07-19): bb2025
+    // StepMasterChef.setLeaders marks every unused Leader used at the half's start and registers
+    // only those on the pitch (end state ea244a6d7, shipped at 0909).
+    Switch { name: "LEADER_MARKED_USED_ON_PITCH", commit: "ea244a6d78e08c9a21ec781aadd442ccbcd17182", date: "2026-07-19" },
+    // getting even n144 (c090a6396, 07-18) + n159 (c512d46f4, 07-20): bb2025 StepGettingEven
+    // skips stars, mercenaries and infamous staff (end state c512d46f4, shipped at 0909).
+    Switch { name: "GETTING_EVEN_NOT_FOR_STARS", commit: "c512d46f4d0cf49916a888e92c768dae98422ec9", date: "2026-07-20" },
     // g6-12 bomb n161: a bomb turn sends to the box at the bombardier team's turn number.
     Switch { name: "BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER", commit: "54217e7bbca0621578ccc91f2e3d9aa63edc3c49", date: "2026-07-20" },
     // "command validation" n170 + n173 (master 07-25 / 07-26): bb2025 StepInitThrowTeamMate keeps
@@ -113,6 +138,10 @@ pub const SWITCHES: &[Switch] = &[
     // down (DropPlayerFromBombCommand), Steady Footing in the SpecialEffect sequence does not
     // revert it (end state 769f5eae1, master 08-06).
     Switch { name: "BOMB_TURNOVER_WHEN_DOWN", commit: "769f5eae16cd9c488b4fc38153bb96ab4ac219f5", date: "2026-08-06" },
+    // ── §U1.5 acceptance-driven groups (u15f, 08-23) ──
+    // foul appearance n206 (9519cdc3f, master 08-23): bb2025 StepEndMoving clears game.defenderId
+    // at every move end (a Shadowing defender no longer reaches the next sequence).
+    Switch { name: "END_MOVING_CLEARS_DEFENDER", commit: "9519cdc3f1e2d73c88962fbc2a864f3a6479d08b", date: "2026-08-23" },
     // "command validation" n209 + n221 (master 09-04): EndTurnCommandValidator in StepSetup,
     // StepApplyKickoffResult, StepDwarfenWisdom and StepSwarming of the three editions; the end
     // state is 546c2fbcc (expected turn modes per step).
@@ -239,6 +268,22 @@ pub mod sw {
     /// bb2025 ThrowARock generator without its own APOTHECARY + CATCH_SCATTER_THROW_IN.
     pub const THROW_A_ROCK_SINGLE_INJURY: usize = index_of("THROW_A_ROCK_SINGLE_INJURY");
     // ── end §U1.5 groups wisdom-prayers-grit ──
+    // ── §U1.5 acceptance-driven groups (u15f) ──
+    /// bb2025 StepMasterChef: unused Leaders marked used, only on-pitch ones registered.
+    pub const LEADER_MARKED_USED_ON_PITCH: usize = index_of("LEADER_MARKED_USED_ON_PITCH");
+    /// bb2025 RollMechanic.useTeamReRoll: findUsedTeamReRollSource; a saved re-roll keeps Leader.
+    pub const TEAM_CAPTAIN_SAVES_LEADER: usize = index_of("TEAM_CAPTAIN_SAVES_LEADER");
+    /// bb2025 StepEndFouling clears the defender.
+    pub const FOUL_CLEARS_DEFENDER: usize = index_of("FOUL_CLEARS_DEFENDER");
+    /// bb2025 StepEndMoving clears the defender.
+    pub const END_MOVING_CLEARS_DEFENDER: usize = index_of("END_MOVING_CLEARS_DEFENDER");
+    /// bb2025 StepGettingEven: no roll for stars, mercenaries and infamous staff.
+    pub const GETTING_EVEN_NOT_FOR_STARS: usize = index_of("GETTING_EVEN_NOT_FOR_STARS");
+    /// bb2025 StepApothecaryMultiple: injuries applied with updateStats = true.
+    pub const APOTHECARY_MULTIPLE_UPDATES_STATS: usize = index_of("APOTHECARY_MULTIPLE_UPDATES_STATS");
+    /// bb2025 StepEndBlocking: a Projectile Vomit blitz does not move on.
+    pub const PV_BLITZ_ENDS_ACTIVATION: usize = index_of("PV_BLITZ_ENDS_ACTIVATION");
+    // ── end §U1.5 acceptance-driven groups ──
 }
 
 thread_local! {
@@ -431,6 +476,16 @@ mod tests {
         // 44a4a49ff alone: the debug roll 8 is live.
         let window = at("44a4a49ff");
         assert!(window.is_on(sw::PRAYER_BLESSING_OF_NUFFLE) && !window.is_on(sw::PRAYER_ROLL_NOT_HARD_CODED));
+    }
+
+    #[test]
+    fn acceptance_driven_switches_by_oracle_point() {
+        let at = |t| ServerRevision::at(t).unwrap();
+        for s in [sw::APOTHECARY_MULTIPLE_UPDATES_STATS, sw::FOUL_CLEARS_DEFENDER, sw::PV_BLITZ_ENDS_ACTIVATION,
+                  sw::TEAM_CAPTAIN_SAVES_LEADER, sw::LEADER_MARKED_USED_ON_PITCH, sw::GETTING_EVEN_NOT_FOR_STARS,
+                  sw::END_MOVING_CLEARS_DEFENDER] {
+            assert!(!ServerRevision::base().is_on(s) && at("0909").is_on(s) && at("1121").is_on(s));
+        }
     }
 
     #[test]

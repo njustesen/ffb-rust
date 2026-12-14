@@ -236,6 +236,11 @@ impl StepEndMoving {
     }
 
     fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // From END_MOVING_CLEARS_DEFENDER (upstream 9519cdc3f, 0909 StepEndMoving.java:198-199):
+        // "steps like shadowing may leave a defender behind" -> game.setDefenderId(null).
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::END_MOVING_CLEARS_DEFENDER) {
+            game.defender_id = None;
+        }
         // Java: UtilServerDialog.hideDialog(gameState)
         crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
 
@@ -566,6 +571,21 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         // No move stack, no block defender → falls through to EndPlayerAction sequence push
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// 0909 StepEndMoving.executeStep :198-199 (upstream 9519cdc3f, switch
+    /// END_MOVING_CLEARS_DEFENDER): a defender left behind (Shadowing) is cleared at the move's
+    /// end; 3.2.0 StepEndMoving.executeStep has no such line and keeps it.
+    #[test]
+    fn a_stale_defender_is_cleared_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, kept) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.defender_id = Some("shadow".into());
+            StepEndMoving::new().start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.defender_id.is_some(), kept, "{rev:?}");
+        }
     }
 
     #[test]

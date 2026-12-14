@@ -728,7 +728,11 @@ impl StepEndBlocking {
             }
         }
 
-        let can_move_on = !self.using_stab && !self.using_chainsaw && !self.using_breathe_fire;
+        // From PV_BLITZ_ENDS_ACTIVATION (upstream 778143d60, 0909 StepEndBlocking.java:388):
+        // `canMoveOn = !fUsingStab && !usingChainsaw && !usingVomit && !usingBreatheFire`.
+        let vomit_ends = self.using_vomit
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::PV_BLITZ_ENDS_ACTIVATION);
+        let can_move_on = !self.using_stab && !self.using_chainsaw && !vomit_ends && !self.using_breathe_fire;
         let next_move_possible = UtilPlayer::is_next_move_possible(game, false);
 
         if std::env::var_os("FFB_TRACE").is_some() {
@@ -915,6 +919,34 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(out.pushes.len(), 1);
         assert_eq!(out.pushes[0][0].step_id, StepId::RemoveTargetSelectionState);
+    }
+
+    /// 3.2.0 StepEndBlocking :388 `canMoveOn = !fUsingStab && !usingChainsaw && !usingBreatheFire`:
+    /// a Projectile Vomit blitz with move left goes on with a Move sequence (BLITZ_MOVE). 0909
+    /// :388 (upstream 778143d60, switch PV_BLITZ_ENDS_ACTIVATION) adds `!usingVomit`: the
+    /// activation ends (EndPlayerAction).
+    #[test]
+    fn a_vomit_blitz_moves_on_only_before_the_switch() {
+        use ffb_model::enums::{PlayerState, PS_MOVING};
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, moves_on) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.home_playing = true;
+            game.team_home.players.push(ffb_model::model::player::Player {
+                id: "a1".into(), name: "a1".into(), nr: 1, position_id: "lineman".into(),
+                movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default()
+            });
+            game.field_model.set_player_coordinate("a1", ffb_model::types::FieldCoordinate::new(10, 7));
+            game.field_model.set_player_state("a1", PlayerState::new(PS_MOVING).change_active(true));
+            game.acting_player.player_id = Some("a1".into());
+            game.acting_player.player_action = Some(PlayerAction::Blitz);
+            let mut step = StepEndBlocking::new();
+            step.using_vomit = true;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let ends = out.pushes.iter().any(|s| s.iter().any(|st| st.step_id == StepId::RemoveTargetSelectionState));
+            assert_eq!(!ends, moves_on, "{rev:?}: {:?}", out.pushes.iter().map(|s| s.iter().map(|st| st.step_id).collect::<Vec<_>>()).collect::<Vec<_>>());
+        }
     }
 
     #[test]

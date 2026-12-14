@@ -383,6 +383,11 @@ impl StepApothecaryMultiple {
         // send-to-box reason / turn / half -- the state hash's PlayerResult, khemri_sk bb2025 seed
         // 1002432); in a double attacker down with no failed regeneration and both results
         // RESERVE, the first one is.
+        // From APOTHECARY_MULTIPLE_UPDATES_STATS (upstream 55ffd9303, 0909
+        // StepApothecaryMultiple.java:431-461): every applyTo passes updateStats = true; 3.2.0
+        // (:431-460) passes false.
+        let update_stats = game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::APOTHECARY_MULTIPLE_UPDATES_STATS);
         {
             let acting_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
             let total = self.injury_results.len() + self.regenerated_results.len();
@@ -390,13 +395,13 @@ impl StepApothecaryMultiple {
             let regenerated = std::mem::take(&mut self.regenerated_results);
             if !java_double {
                 for r in &regenerated {
-                    r.apply_to_with_stats(game, false);
+                    r.apply_to_with_stats(game, update_stats);
                 }
             } else if self.injury_results.is_empty()
                 && regenerated.iter().all(|r| r.injury_context().injury.is_some_and(|s| s.base() == ffb_model::enums::PS_RESERVE))
             {
                 if let Some(r) = regenerated.first() {
-                    r.apply_to_with_stats(game, false);
+                    r.apply_to_with_stats(game, update_stats);
                 }
             }
         }
@@ -404,7 +409,7 @@ impl StepApothecaryMultiple {
         // statistics, casualty SPPs and the blood spot.
         for r in &self.injury_results {
             if applied(r.injury_context().apothecary_status) {
-                r.apply_to_with_stats(game, false);
+                r.apply_to_with_stats(game, update_stats);
             }
         }
         // Java walks `regenerationFailedResults` for Getting Even and Raise Dead after applying.
@@ -443,7 +448,7 @@ impl StepApothecaryMultiple {
                         .any(|rf| rf.injury_context().defender_id == r.injury_context().defender_id
                             && rf.injury_context().injury == r.injury_context().injury);
                     if is_regen_failed {
-                        r.apply_to_with_stats(game, false);
+                        r.apply_to_with_stats(game, update_stats);
                     }
                 }
             }
@@ -1166,6 +1171,32 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(step.injury_results.is_empty());
+    }
+
+    /// 3.2.0 StepApothecaryMultiple :454-460 `injuryResult.applyTo(this, false)`: an applied
+    /// multi-block injury records no statistics (no suffered counter, no blood spot); 0909 :457-461
+    /// (upstream 55ffd9303, switch APOTHECARY_MULTIPLE_UPDATES_STATS) passes true, so
+    /// InjuryResult.applyTo records them.
+    #[test]
+    fn an_applied_injury_updates_the_stats_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, recorded) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.team_home.players.push(ffb_model::model::player::Player {
+                id: "home_1".into(), nr: 1, name: "p1".into(), position_id: "lineman".into(),
+                movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default()
+            });
+            game.field_model.set_player_coordinate("home_1", FieldCoordinate::new(5, 7));
+            let mut step = StepApothecaryMultiple::default();
+            step.team_id = Some("home".to_string());
+            let mut ir = make_injury("home_1", ApothecaryMode::HitPlayer, ApothecaryStatus::NoApothecary);
+            ir.injury_context_mut().injury = Some(PlayerState::new(PS_KNOCKED_OUT));
+            ir.injury_context_mut().suffered_injury = Some(PlayerState::new(PS_KNOCKED_OUT));
+            step.injury_results.push(ir);
+            step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(!game.field_model.bloodspots.is_empty(), recorded, "{rev:?}");
+        }
     }
 
     #[test]

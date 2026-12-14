@@ -555,6 +555,24 @@ impl Player {
         has
     }
 
+    /// Java `Player.hasUnusedSkillProperty(property)` (Player.java:360-366): a skill (temporary
+    /// ones included) that is not used and has the property, or a temporary property grant.
+    pub fn has_unused_skill_property_in(&self, rules: crate::enums::Rules, property: &str) -> bool {
+        self.all_skill_ids()
+            .filter(|id| !self.used_skills.contains(id))
+            .any(|id| id.properties_for(rules).contains(&property))
+            || self.temporary_properties.iter().any(|(_, p)| p == property)
+    }
+
+    /// Java `RosterPlayer.markUsed(ISkillProperty, Game)` (upstream `ea244a6d7`, RosterPlayer.java
+    /// :861-869 at 0909): the first of `getSkills()` with the property is marked used
+    /// (`markUsed(skill, game)`, a no-op when it already is). Returns the skill marked.
+    pub fn mark_used_property(&mut self, rules: crate::enums::Rules, property: &str) -> Option<SkillId> {
+        let skill = self.get_skills().into_iter().find(|id| id.properties_for(rules).contains(&property))?;
+        self.used_skills.insert(skill);
+        Some(skill)
+    }
+
     /// 1:1 translation of `UtilCards.hasUncanceledSkillWithProperty(Player, ISkillProperty)`:
     ///
     /// ```java
