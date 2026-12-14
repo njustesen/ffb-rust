@@ -312,6 +312,10 @@ public final class ReplayFollower {
      * state (122875 sync 15: 8331429 moved (16,4) -> (16,2), coordinate only). For each such
      * move in the sync with no state change of that player, the state this engine re-sends, as
      * the follower's items spell it. Newer servers send it themselves: nothing is added then.
+     * Only a CLIENT_SETUP_PLAYER's sync (one player moved) is setupPlayer's: a loaded formation
+     * (UtilServerSetup.loadTeamSetup :42 -> TeamSetup.applyTo :113) sets the state WITHOUT
+     * force, so no unchanged state is sent and nothing is added for it (1965727 sync 18: a
+     * setupLoad moved the team, the six resends were never matched and stopped it at 2671).
      */
     static List<String> setupResends(ServerCommandModelSync sync, Game game) {
         List<String> out = new ArrayList<>();
@@ -323,6 +327,15 @@ public final class ReplayFollower {
             return out;
         }
         JsonArray changes = list.asObject().get("modelChangeArray").asArray();
+        int moved = 0;
+        for (JsonValue mc : changes) {
+            if (mc.isObject() && "fieldModelSetPlayerCoordinate".equals(mc.asObject().getString("modelChangeId", ""))) {
+                moved++;
+            }
+        }
+        if (moved != 1) {
+            return out;
+        }
         java.util.Set<String> stated = new java.util.HashSet<>();
         for (JsonValue mc : changes) {
             if (mc.isObject() && "fieldModelSetPlayerState".equals(mc.asObject().getString("modelChangeId", ""))) {
