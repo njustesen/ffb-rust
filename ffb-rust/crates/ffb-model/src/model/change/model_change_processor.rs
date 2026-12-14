@@ -405,7 +405,8 @@ fn java_prayer_enhancements(enum_name: &str) -> JavaEnhancements {
         "KNUCKLE_DUSTERS" => skills(SkillId::MightyBlow, None),
         "BAD_HABITS" => skills(SkillId::Loner, Some("2")),
         "GREASY_CLEATS" => JavaEnhancements { modifiers: vec![MA_DECREMENTER], ..Default::default() },
-        "BLESSED_STATUE_OF_NUFFLE" => skills(SkillId::Pro, None),
+        // BLESSING_OF_NUFFLE: the bb2025 rename (§U1.5 PRAYER_BLESSING_OF_NUFFLE), same enhancements.
+        "BLESSED_STATUE_OF_NUFFLE" | "BLESSING_OF_NUFFLE" => skills(SkillId::Pro, None),
         _ => JavaEnhancements::default(),
     }
 }
@@ -1364,8 +1365,8 @@ mod tests {
         apply(&mut g, "gameSetTurnMode", None, json!("kickoff")).unwrap();
         assert_eq!(g.turn_mode, TurnMode::Kickoff);
         assert_eq!(g.last_turn_mode, Some(TurnMode::Setup));
-        // an unknown (newer-server) mode is null in Java
-        apply(&mut g, "gameSetTurnMode", None, json!("dwarfenWisdom")).unwrap();
+        // an unknown (newer-server) mode is null in Java (dwarfenWisdom is ported since §U1.5)
+        apply(&mut g, "gameSetTurnMode", None, json!("aNewerServerMode")).unwrap();
         assert!(g.turn_mode_null);
         assert_eq!(g.last_turn_mode, Some(TurnMode::Kickoff));
         assert_eq!(g.to_json_value().unwrap()["turnMode"], json!(null));

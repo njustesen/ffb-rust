@@ -87,6 +87,11 @@ impl Step for StepInitBlocking {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Upstream dbf7c0891 (§U1.5 BLOCK_COMMAND_VALIDATOR) :137: CLIENT_BLOCK naming the
+        // acting player is unhandled.
+        if crate::step::block_command_validator::BlockCommandValidator::refuses(game, action) {
+            return StepOutcome::cont();
+        }
         match action {
             Action::EndTurn => {
                 self.end_turn = true;
@@ -118,6 +123,11 @@ impl Step for StepInitBlocking {
             // Java CLIENT_ACTING_PLAYER :166-175: with a player id `changePlayerAction(id,
             // action, isJumping())`, without one `fEndPlayerAction = true`; EXECUTE_STEP both ways.
             Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :171-176: SKIP_STEP when the
+                // action is not available this turn.
+                if !crate::util::turn_action_limit_service::TurnActionLimitService::allows(game, Some(player_id), Some(*player_action)) {
+                    return StepOutcome::cont();
+                }
                 crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
             }
             Action::EndPlayerAction => {
@@ -536,6 +546,45 @@ mod tests {
             &Action::ChangePlayerAction { player_id: "p1".into(), player_action: PlayerAction::Move, jumping: false },
             &mut game, &mut GameRng::new(0));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
+    }
+
+    /// 3.2.0 StepInitBlocking CLIENT_ACTING_PLAYER :166-170 switches to a Blitz even with the
+    /// turn's Blitz used; upstream 49b73d029 :171-176 skips the command
+    /// (TurnActionLimitService).
+    #[test]
+    fn turn_action_limit_skips_a_used_action_switch() {
+        for (revision, switched) in [(ffb_model::model::server_revision::ServerRevision::base(), true),
+                                     (ffb_model::model::server_revision::ServerRevision::at("1121").unwrap(), false)] {
+            let mut step = StepInitBlocking::new("end".into());
+            let mut game = make_game();
+            game.server_revision = revision;
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(PlayerAction::Block);
+            game.turn_data_mut().blitz_used = true;
+            step.handle_command(
+                &Action::ChangePlayerAction { player_id: "p1".into(), player_action: PlayerAction::Blitz, jumping: false },
+                &mut game, &mut GameRng::new(0));
+            assert_eq!(game.acting_player.player_action == Some(PlayerAction::Blitz), switched);
+        }
+    }
+
+    /// 3.2.0 StepInitBlocking CLIENT_BLOCK :136 takes a block naming the acting player; upstream
+    /// dbf7c0891 (BlockCommandValidator) leaves it unhandled.
+    #[test]
+    fn block_command_validator_refuses_a_self_block() {
+        for (revision, taken) in [(ffb_model::model::server_revision::ServerRevision::base(), true),
+                                  (ffb_model::model::server_revision::ServerRevision::newest(), false)] {
+            let mut step = StepInitBlocking::new("end".into());
+            let mut game = make_game();
+            game.server_revision = revision;
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(PlayerAction::Block);
+            let out = step.handle_command(&Action::Block { defender_id: "p1".into() }, &mut game, &mut GameRng::new(0));
+            assert_eq!(step.block_defender_id.as_deref() == Some("p1"), taken);
+            if !taken {
+                assert_eq!(out.action, StepAction::Continue);
+            }
+        }
     }
 
     /// Java `StepInitBlocking:220` calls `game.setDefenderId(defender.getId())`, so every later

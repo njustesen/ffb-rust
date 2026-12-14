@@ -283,7 +283,7 @@ impl StepEndSelecting {
                 end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: self.check_forgo,
-                            rules: game.rules,
+                            rules: game.rules, revision: game.server_revision,
             };
             let seq = EndPlayerAction::build_sequence(&params);
             return StepOutcome::next().push_seq(seq);
@@ -386,7 +386,7 @@ impl StepEndSelecting {
             end_player_action: true,
             end_turn: false,
             check_forgo: false,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         };
         // Select params used by special-skill cases (Treacherous, RaidingParty, etc.).
         // Java: new Select.SequenceParams(getGameState(), true, blockTargets)
@@ -477,10 +477,11 @@ impl StepEndSelecting {
                         using_breathe_fire: self.using_breathe_fire,
                         using_chomp: self.using_chomp,
                         rules: game.rules,
+                        server_revision: game.server_revision,
                         ..Default::default()
                     }
                 } else {
-                    BlockParams { rules: game.rules, ..Default::default() }
+                    BlockParams { rules: game.rules, server_revision: game.server_revision, ..Default::default() }
                 };
                 let seq = Block::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)
@@ -614,6 +615,20 @@ impl StepEndSelecting {
                 StepOutcome::next()
                     .push_seq(select_seq)
                     .push_seq(treacherous_seq)
+            }
+
+            // ── SQUIG_RAGE (upstream d97d0232f StepEndSelecting :410-414, §U1.5) ──
+            PlayerAction::SquigRage => {
+                // Java: selectGenerator.pushSequence(selectParams);
+                //       squigRageGenerator.pushSequence(new SquigRage.SequenceParams(getGameState(), END_SELECTING))
+                let select_seq = Select::build_sequence(&select_params);
+                let squig_seq = crate::step::generator::bb2025::squig_rage::SquigRage::build_sequence(
+                    &crate::step::generator::bb2025::squig_rage::SquigRageParams {
+                        failure_label: labels::END_SELECTING.into(),
+                    });
+                StepOutcome::next()
+                    .push_seq(select_seq)
+                    .push_seq(squig_seq)
             }
 
             // ── RAIDING_PARTY ─────────────────────────────────────────────────
@@ -770,7 +785,7 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        { let mut g = Game::new(home, away, Rules::Bb2025); g.server_revision = ffb_model::model::server_revision::ServerRevision::base(); g }
     }
 
     #[test]
@@ -812,7 +827,7 @@ mod tests {
     #[test]
     fn ending_the_action_clears_the_multi_block_targets() {
         for rules in [Rules::Bb2025, Rules::Bb2020] {
-            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            let mut game = { let mut g = Game::new(test_team("home", 0), test_team("away", 0), rules); g.server_revision = ffb_model::model::server_revision::ServerRevision::base(); g };
             game.field_model.multi_block_targets.push("away_01".into());
             game.field_model.set_player_state(
                 "away_01",

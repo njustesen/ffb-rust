@@ -1,4 +1,6 @@
 use ffb_model::enums::PlayerAction;
+use crate::util::turn_action_limit_service::TurnActionLimitService;
+use ffb_mechanics::bb2025::squig_rage_service::SquigRageService;
 use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
 use ffb_model::model::property::named_properties::NamedProperties;
@@ -140,6 +142,11 @@ impl Step for StepInitSelecting {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Upstream dbf7c0891 (§U1.5 BLOCK_COMMAND_VALIDATOR) :284: CLIENT_BLOCK naming the acting
+        // player is unhandled.
+        if crate::step::block_command_validator::BlockCommandValidator::refuses(game, action) {
+            return StepOutcome::cont();
+        }
         // A blitz's first client command arrives here, on the second pass. Java rolled Blood Lust
         // earlier in the blitz chain, so its `MOVE_STACK null` had no delivered path to throw away,
         // and the debt Rust records for that discard (`ActingPlayer::blood_lust_discards_move_stack`,
@@ -187,6 +194,22 @@ impl Step for StepInitSelecting {
 }
 
 impl StepInitSelecting {
+    /// Upstream 0909 (2986325bc) StepInitSelecting CLIENT_MOVE / CLIENT_BLITZ_MOVE :211-235:
+    /// MOVE_STACK is `trimUnsafeMoveStack(gameState, moveStart, fetchMoveStack(..),
+    /// actingPlayer.isJumping())`; 3.2.0 publishes the path whole. An emptied path travels as an
+    /// empty MOVE_STACK: Java's empty-but-not-null array (StepInitMoving :404-407 then ends the
+    /// move sequence) has no Rust twin across the sequence parameters, so Rust's StepInitMoving
+    /// waits for a new path at once where Java passes END_MOVING first.
+    fn trimmed_path(game: &Game, from: Option<ffb_model::types::FieldCoordinate>,
+                    path: &[ffb_model::types::FieldCoordinate]) -> Vec<ffb_model::types::FieldCoordinate> {
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::TRIM_UNSAFE_MOVE_STACK) {
+            crate::util::util_server_player_move::UtilServerPlayerMove::trim_unsafe_move_stack(
+                game, from, path, game.acting_player.jumping)
+        } else {
+            path.to_vec()
+        }
+    }
+
     /// Java StepInitSelecting CLIENT_BLOCK (`StepInitSelecting.java:229-246`):
     /// ```java
     /// publishParameter(BLOCK_DEFENDER_ID, defenderId); publishParameter(USING_STAB, ...);
@@ -232,6 +255,19 @@ impl StepInitSelecting {
         if !selectable {
             return self.skip_inactive_selection(game);
         }
+        // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :117-120: part of the same gate.
+        if !TurnActionLimitService::allows(game, Some(player_id), Some(pa)) {
+            return self.skip_inactive_selection(game);
+        }
+        // Upstream d97d0232f (§U1.5 SQUIG_RAGE) :145: a Squig Rage player has to roll first (the
+        // SQUIG_RAGE action), everybody else must not declare it.
+        if Self::squig_rage(game) {
+            let requires_roll = game.player(player_id)
+                .is_some_and(|p| SquigRageService::new().requires_roll(game, p));
+            if requires_roll != (pa == PlayerAction::SquigRage) {
+                return self.skip_inactive_selection(game);
+            }
+        }
         // :119-121
         if pa.is_standing_up() {
             game.acting_player.standing_up = true;
@@ -276,6 +312,11 @@ impl StepInitSelecting {
             return StepOutcome::next();
         }
         Self::parked_move_prompt(game)
+    }
+
+    /// The upstream Squig Rage arms (§U1.5 SQUIG_RAGE) are live: bb2025 at or after the switch.
+    fn squig_rage(game: &Game) -> bool {
+        crate::step::bb2025::shared::declared_action_change::applies(game)
     }
 
     /// The prompt of a step parked on a declaration. Java shows no dialog here; the agents see a
@@ -356,6 +397,13 @@ impl StepInitSelecting {
                     } else {
                         old_state
                     };
+                    // Upstream 47f456de4 (§U1.5 SQUIG_RAGE) :200-203: the player has been
+                    // activated by rolling for Squig Rage, so the activation is used anyway.
+                    let old_state = if Self::squig_rage(game) && SquigRageService::new().has_rolled(game) {
+                        old_state.change_active(false)
+                    } else {
+                        old_state
+                    };
                     game.field_model.set_player_state(&player_id, old_state);
                 }
                 if let Some(skill) = avoid_dodge_skill {
@@ -369,6 +417,18 @@ impl StepInitSelecting {
                 if let Some(skill) = avoid_dodge_skill.filter(|_| unmoved) {
                     Self::remove_avoid_dodging(game, &player_id, skill);
                 }
+            }
+        }
+        // §U1.5 ILL_CARRY_YOU (0909 :153-154, :180-182 / :191-193 / :198-200): every ending branch
+        // first puts a carried partner back (`usingCarryPartner`).
+        if game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+            && game.field_model.carried_player.is_some()
+        {
+            let carry_skill = game.player(&player_id)
+                .and_then(|p| p.skill_id_with_property_in(game.rules, NamedProperties::CAN_CARRY_PARTNER));
+            if let Some(skill) = carry_skill {
+                crate::util::util_server_game::UtilServerGame::undo_pick_up_partner(game, skill);
             }
         }
         // Java `getGameState().resetStalling()` on every ending branch.
@@ -441,6 +501,17 @@ impl StepInitSelecting {
             return self.execute_step(game, _rng);
         }
 
+        // §U1.5 SQUIG_RAGE: after the Squig Rage roll the Select sequence comes back here with
+        // the player still activated (awaiting a declaration, or on the BLOCK the rage forced).
+        // Java's start only waits (the coach declares next, :136-139 blocks everybody else); the
+        // Rust-only gate below must not retire him. Only the GUI path gets here: no agent declares
+        // SQUIG_RAGE.
+        if Self::squig_rage(game) && game.acting_player.player_id.is_some()
+            && SquigRageService::new().has_rolled(game)
+            && !SquigRageService::new().has_acted_apart_from_roll(game)
+        {
+            return Self::parked_move_prompt(game);
+        }
         if !acted {
             match game.acting_player.player_action {
                 Some(PlayerAction::PassMove) => {
@@ -527,6 +598,25 @@ impl StepInitSelecting {
                     defender_id.clone(), game, rng);
             }
             Action::DeclarePlayer { player_id, player_action, jumping } => {
+                // Upstream d97d0232f / 846e1a8c0 (§U1.5 SQUIG_RAGE) :124-139, ahead of the gate.
+                if Self::squig_rage(game) {
+                    use crate::step::bb2025::shared::declared_action_change::DeclaredActionChange;
+                    // a block forced by Squig Rage has to be performed
+                    if SquigRageService::new().is_block_forced(&game.acting_player) {
+                        return self.skip_inactive_selection(game);
+                    }
+                    // after rolling for Squig Rage the declared action may be changed until the
+                    // player does anything else
+                    if DeclaredActionChange::is_requested(game, Some(player_id), Some(*player_action)) {
+                        DeclaredActionChange::withdraw(game);
+                        return self.execute_step(game, rng);
+                    }
+                    // after rolling for Squig Rage the player stays activated until they declare
+                    // an action or end the activation
+                    if SquigRageService::new().is_activation_blocked(game, Some(player_id)) {
+                        return self.skip_inactive_selection(game);
+                    }
+                }
                 return self.declare_player(player_id, *player_action, *jumping, game, rng);
             }
             // Java CLIENT_THROW_TEAM_MATE (:290-311) for a parked THROW_TEAM_MATE_MOVE: unless the
@@ -534,8 +624,16 @@ impl StepInitSelecting {
             // THROWN_PLAYER_ID and IS_KICKED_PLAYER, changePlayerAction to THROW_TEAM_MATE /
             // KICK_TEAM_MATE and dispatch it (FUMBBL 1964184 tape command 177).
             Action::ThrowTeamMateCommand { thrown_player_id, target_coordinate, kicked } => {
-                if game.acting_player.player_id.is_some() && (!game.turn_data().ttm_used || *kicked) {
-                    let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+                let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+                // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :320-322: TurnActionLimitService
+                // replaces `!ttmUsed || kicked` (a kick is now limited by ktmUsed).
+                let available = if TurnActionLimitService::applies(game) {
+                    TurnActionLimitService::new().is_action_available(
+                        game, game.acting_player.player_id.as_deref(), Some(ttm_action))
+                } else {
+                    !game.turn_data().ttm_used || *kicked
+                };
+                if game.acting_player.player_id.is_some() && available {
                     let target = target_coordinate.map(|c| if game.home_playing { c } else { c.transform() });
                     if let Some(pid) = game.acting_player.player_id.clone() {
                         util_server_steps::change_player_action(game, &pid, ttm_action, false);
@@ -623,6 +721,11 @@ impl StepInitSelecting {
                 return Self::parked_move_prompt(game);
             }
             Action::EndTurn => {
+                // Upstream d97d0232f (§U1.5 SQUIG_RAGE) :371-373: a block forced by Squig Rage has
+                // to be performed before the turn can be ended.
+                if Self::squig_rage(game) && SquigRageService::new().is_block_forced(&game.acting_player) {
+                    return StepOutcome::cont();
+                }
                 self.end_turn = true;
             }
             // Java: CLIENT_ACTING_PLAYER(null, null, false) — the DESELECT. The agents send it
@@ -632,6 +735,11 @@ impl StepInitSelecting {
             // Without this arm the command fell through and the MultiBlockTargets window
             // re-prompted forever (dark_elf bb2020 seed 2 i=6).
             Action::EndPlayerAction => {
+                // Upstream d97d0232f (§U1.5 SQUIG_RAGE) :124-128 (a null player is neither a
+                // withdrawal nor a blocked activation).
+                if Self::squig_rage(game) && SquigRageService::new().is_block_forced(&game.acting_player) {
+                    return self.skip_inactive_selection(game);
+                }
                 return self.deselect(game, rng);
             }
             // Java :103-106 CLIENT_CONFIRM, "confirms ending target select action like blitz or
@@ -641,6 +749,11 @@ impl StepInitSelecting {
                 game.dialog_parameter,
                 Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(_))
             ) => {
+                // Upstream d97d0232f (§U1.5 SQUIG_RAGE) :113-116: a block forced by Squig Rage
+                // has to be performed.
+                if Self::squig_rage(game) && SquigRageService::new().is_block_forced(&game.acting_player) {
+                    return StepOutcome::cont();
+                }
                 self.end_player_action = true;
                 return self.execute_step(game, rng);
             }
@@ -654,6 +767,16 @@ impl StepInitSelecting {
                 let selectable = game.is_active_team_player(player_id)
                     && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active());
                 if !selectable {
+                    return self.skip_inactive_selection(game);
+                }
+                // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :117-120: the declared action must
+                // be available this turn (TurnActionLimitService), else SKIP_STEP. The bridged
+                // Treacherous declaration is the client's CLIENT_ACTING_PLAYER(PASS_MOVE).
+                let declared = match *player_action {
+                    PlayerActionChoice::Treacherous => PlayerAction::PassMove,
+                    pac => pac_to_player_action(pac),
+                };
+                if !TurnActionLimitService::allows(game, Some(player_id), Some(declared)) {
                     return self.skip_inactive_selection(game);
                 }
                 // A fired MOVE-form ball declaration acts as the immediate Pass / HandOff; only the
@@ -1079,8 +1202,9 @@ impl StepInitSelecting {
                 let from = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
                 self.dispatch_player_action = Some(PlayerAction::Move);
+                let path = Self::trimmed_path(game, from, path);
                 let mut out = self.execute_step(game, rng)
-                    .publish(StepParameter::MoveStack(path.clone()));
+                    .publish(StepParameter::MoveStack(path));
                 if let Some(c) = from {
                     out = out.publish(StepParameter::MoveStart(c));
                 }
@@ -1094,8 +1218,9 @@ impl StepInitSelecting {
                 let from = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
                 self.dispatch_player_action = Some(PlayerAction::BlitzMove);
+                let path = Self::trimmed_path(game, from, path);
                 let mut out = self.execute_step(game, rng)
-                    .publish(StepParameter::MoveStack(path.clone()));
+                    .publish(StepParameter::MoveStack(path));
                 if let Some(c) = from {
                     out = out.publish(StepParameter::MoveStart(c));
                 }
@@ -1128,6 +1253,16 @@ impl StepInitSelecting {
                     // mirrored square — (19,6) became (6,6), 15 squares out of range, and the
                     // turn ended with no roll (renegades bb2020 seed 85 i=142).
                     let target = *coord;
+                    // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :282-287: the pass action
+                    // (a Hail Mary pass or bomb keeps its own) must be available, else the command
+                    // is unhandled and the step keeps waiting.
+                    let pass_action = match game.acting_player.player_action {
+                        Some(pa @ (PlayerAction::HailMaryPass | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb)) => pa,
+                        _ => PlayerAction::Pass,
+                    };
+                    if !TurnActionLimitService::allows(game, Some(&pid), Some(pass_action)) {
+                        return self.skip_inactive_selection(game);
+                    }
                     let dispatch = match game.acting_player.player_action {
                         Some(pa @ (PlayerAction::HailMaryPass
                             | PlayerAction::ThrowBomb
@@ -1165,6 +1300,10 @@ impl StepInitSelecting {
             // declaration (ActivatePlayer.block_defender_id).
             Action::HandOff { receiver_id } => {
                 if let Some(pid) = game.acting_player.player_id.clone() {
+                    // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :308-309.
+                    if !TurnActionLimitService::allows(game, Some(&pid), Some(PlayerAction::HandOver)) {
+                        return self.skip_inactive_selection(game);
+                    }
                     let catcher_coordinate = game.field_model.player_coordinate(receiver_id);
                     util_server_steps::change_player_action(game, &pid, PlayerAction::HandOver, false);
                     self.dispatch_player_action = Some(PlayerAction::HandOver);
@@ -1176,6 +1315,21 @@ impl StepInitSelecting {
                     return out;
                 }
                 return self.execute_step(game, rng);
+            }
+            // §U1.5 ILL_CARRY_YOU (0909 bb2025/shared/StepInitSelecting.java:435-443): using the
+            // canCarryPartner skill pushes a fresh Select (UPDATE_PERSISTENCE) and the IllCarryYou
+            // sequence on top of it, then NEXT_STEP. (The property sits only on I'll Carry You,
+            // the last arm of Java's chain, so no earlier arm can take it.)
+            Action::UseSkill { skill_id, use_skill: true } if Self::is_carry_partner_skill(game, *skill_id) => {
+                use crate::step::generator::bb2025::select::{Select, SelectParams};
+                let select = Select::build_sequence(&SelectParams {
+                    update_persistence: true, rules: game.rules, ..Default::default() });
+                let icy = crate::step::generator::bb2025::ill_carry_you::IllCarryYou::build_sequence();
+                return StepOutcome::next().push_seq(select).push_seq(icy);
+            }
+            // 0909 :449-452: declining it ends the player action.
+            Action::UseSkill { skill_id, use_skill: false } if Self::is_carry_partner_skill(game, *skill_id) => {
+                return StepOutcome::next().publish(StepParameter::EndPlayerAction(true));
             }
             // Java: CLIENT_USE_SKILL — selected skills that are resolved immediately (SKIP_STEP).
             Action::UseSkill { skill_id, use_skill: true } => {
@@ -1441,7 +1595,26 @@ impl StepInitSelecting {
         }
     }
 
+    /// `skill.hasSkillProperty(canCarryPartner)`, live only in a bb2025 game whose revision has
+    /// §U1.5 ILL_CARRY_YOU (the skill does not exist before it).
+    fn is_carry_partner_skill(game: &Game, skill_id: ffb_model::enums::SkillId) -> bool {
+        game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+            && skill_id.properties_for(game.rules).contains(&NamedProperties::CAN_CARRY_PARTNER)
+    }
+
     fn check_for_staller(game: &mut Game) {
+        // §U1.5 ILL_CARRY_YOU (0909 bb2025/shared/StepInitSelecting.java:144): right before
+        // `checkForStaller()` -- the one call site Rust's folded activations all stand for --
+        // Java records the pick-up partners adjacent at selection.
+        if game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+        {
+            if let Some(pid) = game.acting_player.player_id.clone() {
+                let partners = ffb_model::util::util_player::UtilPlayer::find_pick_up_partners(game, &pid);
+                game.acting_player.set_initial_adjacent_partner_ids(&partners);
+            }
+        }
         // BB2025 ONLY, and the gate is a CLASS split, not a condition: Java's
         // `bb2025/shared/StepInitSelecting` is the only StepInitSelecting with a `checkForStaller`
         // at all — grep `bb2020/shared/StepInitSelecting.java` and `bb2016/move/StepInitSelecting.java`

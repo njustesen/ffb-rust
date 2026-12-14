@@ -119,7 +119,7 @@ impl StepPrayer {
         // Java: `prayerFactory.forRoll(roll)` then `handlerFactory.forPrayer(...)`; the bb2025
         // PrayerFactory has one table (rolls 1..=16).
         let mut factory = PrayerFactory::new();
-        factory.initialize();
+        factory.initialize_at(game.server_revision);
         let handler = factory
             .for_roll(self.roll)
             .and_then(|prayer| prayer_handler_factory::for_prayer(&format!("{prayer:?}")));

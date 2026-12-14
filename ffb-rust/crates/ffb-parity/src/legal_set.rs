@@ -152,6 +152,7 @@ pub fn prompt_answers_a_dialog(prompt: &AgentPrompt) -> bool {
         | AgentPrompt::ThrowTeamMateTarget { .. } | AgentPrompt::PuntTarget { .. }
         | AgentPrompt::SwoopTarget { .. } | AgentPrompt::HitAndRun { .. }
         | AgentPrompt::FuriousOutburstSquare { .. } | AgentPrompt::RaidingParty { .. }
+        | AgentPrompt::PlaceCarriedPlayer { .. }
         | AgentPrompt::BlastinTarget { .. } | AgentPrompt::TricksterMove { .. }
         | AgentPrompt::PlaceBallSquare { .. } | AgentPrompt::KickoffEventPlacement { .. }
         | AgentPrompt::BombRethrow { .. }

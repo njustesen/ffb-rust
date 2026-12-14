@@ -143,7 +143,7 @@ impl StepInitInducement {
         } else if usages.contains(&Usage::THROW_ROCK) {
             // Java: ThrowARock.pushSequence(new ThrowARock.SequenceParams(gameState, fHomeTeam)); leaveStep(false)
             let seq = crate::step::generator::bb2025::throw_a_rock::ThrowARock::build_sequence(
-                &crate::step::generator::bb2025::throw_a_rock::ThrowARockParams { home_team: self.home_team });
+                &crate::step::generator::bb2025::throw_a_rock::ThrowARockParams { home_team: self.home_team, server_revision: game.server_revision });
             self.leave_step(phase, false).push_seq(seq)
         } else {
             self.leave_step(phase, true)

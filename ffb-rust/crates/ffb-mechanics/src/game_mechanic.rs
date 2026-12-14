@@ -14,6 +14,16 @@ pub trait GameMechanic: Mechanic {
     fn declare_gaze_action_at_start(&self) -> bool;
     fn is_kick_team_mate_action_allowed(&self, turn_mode: TurnMode) -> bool;
     fn is_block_action_allowed(&self, turn_mode: TurnMode) -> bool;
+    /// Upstream `isActivationWithoutDeclaredAction(PlayerAction)` (head GameMechanic.java:62-66,
+    /// §U1.5 SQUIG_RAGE): whether the action activates the player before an actual action is
+    /// declared; such a player keeps their base state until an action is declared.
+    fn is_activation_without_declared_action(&self, _player_action: Option<ffb_model::enums::PlayerAction>) -> bool { false }
+    /// Upstream `remainsProneWhenDeactivated(ActingPlayer)` (:68-72): the acting player was
+    /// activated while prone but never stood up. `game` carries Java's ActingPlayer.getGame().
+    fn remains_prone_when_deactivated(&self, _game: &Game) -> bool { false }
+    /// Upstream `actionForChangingDeclaredAction(ActingPlayer)` (:74-78): the activation without a
+    /// declared action the acting player returns to when changing their declared action.
+    fn action_for_changing_declared_action(&self, _game: &Game) -> Option<ffb_model::enums::PlayerAction> { None }
     fn zapped_player_stats(&self) -> Box<dyn PlayerStats>;
     fn touchdown_ends_game(&self, game: &Game) -> bool;
     /// `shuffle_rng`: java.util.Collections' shared Random (`game.collections_rng`), which the

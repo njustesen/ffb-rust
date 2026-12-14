@@ -128,6 +128,7 @@ impl StepResolveBomb {
                 special_effect_key: "BOMB".into(),
                 player_id,
                 roll_for_effect,
+                server_revision: game.server_revision,
             });
             outcome = outcome.push_seq(seq);
         }

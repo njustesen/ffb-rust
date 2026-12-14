@@ -224,7 +224,7 @@ impl StepLookIntoMyEyes {
                 end_player_action,
                 end_turn,
                 check_forgo: false,
-                            rules: game.rules,
+                            rules: game.rules, revision: game.server_revision,
             });
             let mut out = StepOutcome::next().push_seq(seq);
             if clear_stack {

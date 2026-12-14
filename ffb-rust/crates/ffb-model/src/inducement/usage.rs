@@ -29,6 +29,12 @@ pub enum Usage {
     STEAL_REROLL,
     THROW_ROCK,
     UNSPECIFIC,
+    // Upstream after 3.2.0 (§U1.5 DWARFEN_WISDOM, 0909 Usage.java:7-9; appended so no 3.2.0
+    // ordinal moves). Only the josefBugman / bugmansXXXXXX / dwarfenWisdom types of the switch
+    // carry them.
+    ADD_TO_KO_RECOVERY,
+    BUGMAN,
+    RESETUP_D3_PLAYERS,
 }
 
 impl Usage {
@@ -60,6 +66,9 @@ impl Usage {
             "STEAL_REROLL" => Some(Usage::STEAL_REROLL),
             "THROW_ROCK" => Some(Usage::THROW_ROCK),
             "UNSPECIFIC" => Some(Usage::UNSPECIFIC),
+            "ADD_TO_KO_RECOVERY" => Some(Usage::ADD_TO_KO_RECOVERY),
+            "BUGMAN" => Some(Usage::BUGMAN),
+            "RESETUP_D3_PLAYERS" => Some(Usage::RESETUP_D3_PLAYERS),
             _ => None,
         }
     }
@@ -77,12 +86,16 @@ impl Usage {
 
     /// Java: `Usage.EXCLUDE_FROM_RESULT` — usages excluded from match result reporting.
     pub fn exclude_from_result() -> &'static [Usage] {
-        &[Usage::LONER, Usage::STAR, Usage::STAFF, Usage::REROLL_ARGUE, Usage::REROLL_ONES_ON_KOS]
+        // 0909 adds ADD_TO_KO_RECOVERY and RESETUP_D3_PLAYERS (Usage.java:11-19); no 3.2.0 type
+        // carries them, so the base is unchanged.
+        &[Usage::LONER, Usage::STAR, Usage::STAFF, Usage::REROLL_ARGUE, Usage::REROLL_ONES_ON_KOS,
+          Usage::ADD_TO_KO_RECOVERY, Usage::RESETUP_D3_PLAYERS]
     }
 
     /// Java: `Usage.EXCLUDE_FROM_COUNT` — usages excluded from total inducement count.
     pub fn exclude_from_count() -> &'static [Usage] {
-        &[Usage::REROLL_ARGUE, Usage::REROLL_ONES_ON_KOS, Usage::THROW_ROCK]
+        &[Usage::REROLL_ARGUE, Usage::REROLL_ONES_ON_KOS, Usage::THROW_ROCK,
+          Usage::ADD_TO_KO_RECOVERY, Usage::RESETUP_D3_PLAYERS]
     }
 }
 

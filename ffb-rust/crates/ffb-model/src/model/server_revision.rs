@@ -26,9 +26,31 @@ pub struct Switch {
     pub name: &'static str,
     /// The upstream commit (full hash) that changed the behaviour.
     pub commit: &'static str,
-    /// The commit's date, `YYYY-MM-DD` (upstream order is commit order; dates only resolve tags).
+    /// The date the commit reached upstream `master`, `YYYY-MM-DD` (`on_master` in
+    /// `docs/upstream/upstream_delta.csv`). Branch work reaches master by merges, so the master
+    /// date, not the author date, decides which [`ORACLE_POINTS`] contain the switch.
     pub date: &'static str,
 }
+
+/// An upstream commit we hold a Java jar for (`docs/UPSTREAM_BACKLOG.md` U1.4): a revision tag
+/// naming it turns on every switch that reached master on or before its date. Checked per
+/// switch with `git merge-base --is-ancestor <switch> <oracle>` when the switch is added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OraclePoint {
+    /// Short name (`0909`, `1121`, `head`).
+    pub name: &'static str,
+    /// The upstream commit, full hash.
+    pub commit: &'static str,
+    /// Its date on master, `YYYY-MM-DD`.
+    pub date: &'static str,
+}
+
+/// The oracle points after the base (U1.4 jars `D:/ffb_star/bin/ffb-ai-u14-{0909,1121,head}-f2.jar`).
+pub const ORACLE_POINTS: &[OraclePoint] = &[
+    OraclePoint { name: "0909", commit: "b53c6823548fa69a09f0b24d8b942b687cec41d7", date: "2026-09-09" },
+    OraclePoint { name: "1121", commit: "e078d7989ff16f5369e128e3d8a8583393dfa9fd", date: "2026-11-21" },
+    OraclePoint { name: "u14head", commit: "25e2eec3ed1e8c49489ca6eff661d3532225498f", date: "2026-12-13" },
+];
 
 /// The upstream commit our Java engine derives from (`docs/UPSTREAM_MERGE.md`, U1.1).
 pub const BASE_COMMIT: &str = "1888d61294e7a0fe0efd3bf0154c413a2a91c6a7";
@@ -36,9 +58,336 @@ pub const BASE_COMMIT: &str = "1888d61294e7a0fe0efd3bf0154c413a2a91c6a7";
 pub const BASE_VERSION: &str = "3.2.0";
 pub const BASE_DATE: &str = "2026-03-31";
 
-/// Every switch, oldest first. Index `i` is turned on by any revision with more than `i` switches.
-/// Empty until U1.5 ports the first upstream behaviour change.
-pub const SWITCHES: &[Switch] = &[];
+/// Every switch, ordered by master date (ties: upstream commit order). Index `i` is turned on by
+/// any revision with more than `i` switches. Name an index with [`sw`], which looks it up by name,
+/// so blocks of switches added by separate ports merge by inserting rows at their date.
+pub const SWITCHES: &[Switch] = &[
+    // ── §U1.5 groups 6-12 (bomb, dwarfen grit, pass block, catch, bretonnian pastries, jump,
+    //    dwarfen wisdom); rows at their master date, each tagged "g6-12" ─────────────────────
+    // ── §U1.5 groups wisdom-prayers-grit (04-01) ──
+    // prayers n16: bb2025 prayer 8 renamed BLESSING_OF_NUFFLE ("Blessing of Nuffle"), its handler
+    // a RandomSelectionPrayerHandler (one random player gains Pro, no dialog); StepPrayers also
+    // gets a debug hard-coded roll 8 in front of every draw (removed again by n24).
+    Switch { name: "PRAYER_BLESSING_OF_NUFFLE", commit: "44a4a49ff9bed119d4280c8707db550750b8651a", date: "2026-04-01" },
+    // ── end §U1.5 groups wisdom-prayers-grit (04-01) ──
+    // g6-12 bomb n17: bb2025 Bomb sequence re-asks Kaboom! after a bounce onto a player.
+    Switch { name: "BOMB_RECHECK_EXPLODE_SKILL", commit: "b7649000c8d08e379001e3e2a6262bb7a775ebe1", date: "2026-04-02" },
+    // ── §U1.5 groups wisdom-prayers-grit (04-04) ──
+    // prayers n24: the hard-coded prayer roll 8 of n16 removed (random bb2025 prayers again).
+    Switch { name: "PRAYER_ROLL_NOT_HARD_CODED", commit: "c94dc4f2b8ae556bae013e4b9ade794966f5b222", date: "2026-04-04" },
+    // ── end §U1.5 groups wisdom-prayers-grit (04-04) ──
+    // ── §U1.5 acceptance-driven groups (u15f, 04-06) ──
+    // weather mage (2a460b85d, master 04-06): bb2025 StepWeatherMage sets the weather for good;
+    // bb2025 StepEndTurn no longer calls GameState.restoreWeather.
+    Switch { name: "WEATHER_MAGE_STAYS", commit: "2a460b85d1460914294720d7161dec630820f68d", date: "2026-04-06" },
+    // stand-up confusion (8d971ca81, master 04-06): a bb2025 Bone Head / Really Stupid / Animal
+    // Savagery failure while standing up leaves the player Prone AND confused.
+    Switch { name: "STAND_UP_CONFUSION", commit: "8d971ca8194f8ead3b2fb6e44e4270e448c9be8c", date: "2026-04-06" },
+    // g6-12 bomb n28: a Ball & Chain player hit by a bomb skips the armour roll (bb2020, bb2025).
+    Switch { name: "BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL", commit: "f668dfbff851f822acfd903a90ba8e900f24b61b", date: "2026-04-07" },
+    // ── §U1.5 acceptance-driven groups (u15f, 04-14) ──
+    // apothecary n30 (55ffd9303, master 04-14): bb2025 StepApothecaryMultiple applies every
+    // injury result with updateStats = true (casualty / SPP player results recorded).
+    Switch { name: "APOTHECARY_MULTIPLE_UPDATES_STATS", commit: "55ffd9303daf6050ed6006c09318d9afc8a98d15", date: "2026-04-14" },
+    // ── §U1.5 groups wisdom-prayers-grit, rows at their master date ──
+    // wisdom n58/n59/n60/n68/n84 (PR #251, merged dd87f2817, master 06-09): bb2025 kick-off
+    // StepDwarfenWisdom x2 after the two SETUPs; Josef Bugman bought as an infamous-staff
+    // inducement is replaced by Bugman's XXXXXX + Dwarfen Wisdom (StepBuyInducements). End state
+    // cddbe82fd (reserves set PRONE during the re-setup).
+    Switch { name: "DWARFEN_WISDOM", commit: "cddbe82fdc69ebc15518fa309ee1ec94f4780ae3", date: "2026-06-09" },
+    // ── end §U1.5 groups wisdom-prayers-grit (06-09) ──
+    // ── §U1.5 acceptance-driven groups (u15f, 06-19), in master merge order ──
+    // projectile vomit n77 (778143d60, PR #256 merged 762e8ab06, master 06-19 18:49, K2): bb2025
+    // StepEndBlocking: a Projectile Vomit blitz does not move on (canMoveOn excludes usingVomit).
+    // n73 (476352626, Hit and Run after PV) is net zero at 0909: regularBlock already excludes
+    // usingVomit.
+    Switch { name: "PV_BLITZ_ENDS_ACTIVATION", commit: "778143d605a02431567e27c31338d878cd7eae9c", date: "2026-06-19" },
+    // grab (53edd9e15 + ff9c4c237, PR #254 merged da065677a, master 06-19 19:34): game option
+    // grabCancelsSidestepDuringBlitz (default false); bb2025 GrabBehaviour does not grab during a
+    // blitz and SidestepBehaviour ignores a Grab cancel during a blitz unless the option is on.
+    Switch { name: "GRAB_SIDESTEP_BLITZ_OPTION", commit: "53edd9e15a171b76e1ad102af389749ddd7e7160", date: "2026-06-19" },
+    // foul n69 (c7d5669ea, PR #253 merged 61fbce103, master 06-19 19:44): bb2025 StepEndFouling
+    // clears game.defenderId.
+    Switch { name: "FOUL_CLEARS_DEFENDER", commit: "c7d5669ea7b31eefea1a5f5bf0312864c6425ed4", date: "2026-06-19" },
+    // pass block (f6129738a, PR #243 merged 9dbf0e1a5, master 06-19 20:00): mixed StepPassBlock
+    // saves the thrower's ActingPlayer.oldPlayerState when the window opens and restores it when
+    // it closes.
+    Switch { name: "PASS_BLOCK_KEEPS_OLD_PLAYER_STATE", commit: "f6129738af325c050f0ee6284486901bd750c02f", date: "2026-06-19" },
+    // g6-12 dwarfen grit n54 + n120/n121: the bb2025 skill Dwarfen Grit (Josef Bugman), a
+    // defender-side armour re-roll after a broken armour roll of any modification-aware injury
+    // type (end state c4f069a34, master 07-06; first shipped dd6d5323f, master 06-11).
+    Switch { name: "DWARFEN_GRIT", commit: "c4f069a348c5a7e5a81e74734be1cc3f83784a0a", date: "2026-07-06" },
+    // ── §U1.5 acceptance-driven groups (u15f, 07-07) ──
+    // leader / team captain n71 (5f87cd7f6) + n76 (87b9fb036), both master 07-07: bb2025
+    // RollMechanic.useTeamReRoll reports and consumes findUsedTeamReRollSource (the selected
+    // one-drive source, else Leader, else the first one-drive, else Leader, else TEAM_RE_ROLL);
+    // a re-roll the Team Captain saves consumes nothing, the Leader included.
+    Switch { name: "TEAM_CAPTAIN_SAVES_LEADER", commit: "87b9fb036250f4d139e2fc5861f5b6a4275d5a4d", date: "2026-07-07" },
+    // ── §U1.5 groups 1-5 (ill carry you, command validation, squig rage, re-roll dialogs,
+    //    optional roll modifiers), at its master date inside the g6-12 rows ──────────────────
+    // "command validation" n137 (master 07-18): mixed StepInitPassing ignores a CLIENT_PASS to an
+    // out-of-range target (PassRangeService); the refactors n138-n143 that follow it the same day
+    // are equivalent.
+    Switch { name: "PASS_RANGE_GUARD", commit: "1a45f7b3ecc9dc7a48189a8e3847e9e14b79d216", date: "2026-07-18" },
+    // ── §U1.5 acceptance-driven groups (u15f, 07-18) ──
+    // assign touchdowns (PR #279 merged ed017f81c, master 07-18 11:53): bb2025 EndGame runs
+    // ASSIGN_TOUCHDOWNS after INIT_END_GAME, which publishes TOUCHDOWNS = max(0, 2 - winner score)
+    // and TEAM_ID (winner) on a concession; the winning coach picks who scores them.
+    Switch { name: "ASSIGN_TOUCHDOWNS", commit: "ed017f81c562da5acac135e8e9890d8f459e918b", date: "2026-07-18" },
+    // getting even option (484de8a27 DISABLE_GETTING_EVEN, inverted by ee5cf6c52, master 07-18):
+    // game option enableGettingEven (default true); bb2025 StepApothecary / StepApothecaryMultiple
+    // only offer Getting Even when it is on.
+    Switch { name: "ENABLE_GETTING_EVEN_OPTION", commit: "ee5cf6c52dc0ec09708ef16746020d6c183ec5e8", date: "2026-07-18" },
+    // "ill carry you" (delta.csv n38-n154): the bb2025 trait I'll Carry You (Grak &
+    // Crumbleberry) as it ships at the 0909 oracle point; the ICY files are unchanged from 0909
+    // to the head. The WIP flips between (ONCE_PER_TURN / ONCE_PER_HALF, the skill toggle) never
+    // reached an oracle point. Last commit of the group: 17ae749fd (master 07-19).
+    Switch { name: "ILL_CARRY_YOU", commit: "17ae749fd94f331d5f6882ef2313fd30daf31abf", date: "2026-07-19" },
+    // ── §U1.5 acceptance-driven groups (u15f) ──
+    // leader n90 (581341a53, master 06-21) + n155 (ea244a6d7, master 07-19): bb2025
+    // StepMasterChef.setLeaders marks every unused Leader used at the half's start and registers
+    // only those on the pitch (end state ea244a6d7, shipped at 0909).
+    Switch { name: "LEADER_MARKED_USED_ON_PITCH", commit: "ea244a6d78e08c9a21ec781aadd442ccbcd17182", date: "2026-07-19" },
+    // jump up / foul appearance (ef74589d0, master 07-19 16:15): bb2025 Block runs JUMP_UP before
+    // FOUL_APPEARANCE and drops STAND_UP; a failed Foul Appearance no longer knocks a
+    // standing-up blocker Prone.
+    Switch { name: "JUMP_UP_BEFORE_FOUL_APPEARANCE", commit: "ef74589d0b067646edbb9845b5c216b4fc7ddeef", date: "2026-07-19" },
+    // concession spp (d0c1610be, master 07-19 22:33): bb2025 StepInitEndGame clears the SPP
+    // tallies of every player of a conceding team (PlayerResult.clearSpp).
+    Switch { name: "CONCESSION_CLEARS_SPP", commit: "d0c1610be58731642288043047f6c95d7c3c104e", date: "2026-07-19" },
+    // getting even n144 (c090a6396, 07-18) + n159 (c512d46f4, 07-20): bb2025 StepGettingEven
+    // skips stars, mercenaries and infamous staff (end state c512d46f4, shipped at 0909).
+    Switch { name: "GETTING_EVEN_NOT_FOR_STARS", commit: "c512d46f4d0cf49916a888e92c768dae98422ec9", date: "2026-07-20" },
+    // g6-12 bomb n161: a bomb turn sends to the box at the bombardier team's turn number.
+    Switch { name: "BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER", commit: "54217e7bbca0621578ccc91f2e3d9aa63edc3c49", date: "2026-07-20" },
+    // chainsaw kickback (aacc69585, master 07-22): the bb2025 block / foul chainsaw kickback no
+    // longer needs an armour break to knock the chainsaw player down (requiresArmourBreak false).
+    Switch { name: "CHAINSAW_KICKBACK_KNOCKS_DOWN", commit: "aacc6958558e378c6bfa26e621906c3098f237f4", date: "2026-07-22" },
+    // ttm to crowd (9dbc01c1f, master 07-23): bb2025 StepRightStuff publishes END_TURN true for a
+    // thrown player who fell or left the pitch (was: END_TURN = thrown player had the ball).
+    Switch { name: "TTM_OUT_OF_BOUNDS_ENDS_TURN", commit: "9dbc01c1f8b380f47116e38d0d19cbaa68967f62", date: "2026-07-23" },
+    // "command validation" n170 + n173 (master 07-25 / 07-26): bb2025 StepInitThrowTeamMate keeps
+    // the chosen thrown player against a duplicate CLIENT_THROW_TEAM_MATE (a PICKED_UP player is
+    // skipped); the end state at 0909 is 948263e57.
+    Switch { name: "TTM_DUPLICATE_GUARD", commit: "948263e57ce534f28b536a359ede28c285103c23", date: "2026-07-26" },
+    // ── §U1.5 acceptance-driven groups (u15f, 07-28) ──
+    // player loss count (85d65415b, master 07-28 20:43; property from 3dc9070dc, 07-18): bb2025
+    // StepPlayerLoss counts SkillMechanic.countAdvancements(player): gained non-STAT_DECREASE
+    // skills without Hatred / Team Captain (doesNotCountAsAdvancement), minus one for
+    // canSaveReRolls.
+    Switch { name: "PLAYER_LOSS_SKILL_MECHANIC_COUNT", commit: "85d65415b5112060daea973a1270c8dcd77add46", date: "2026-07-28" },
+    // g6-12 bomb n160 + n185/n186: StepEndBomb restores the original bomber's base (end state
+    // 9de75bfba: bb2025 keeps the active flag, bb2020 re-activates).
+    Switch { name: "BOMB_END_RESTORES_BOMBER_BASE", commit: "9de75bfba2ec1cb003e0efc23184b5c11d46a7e3", date: "2026-08-02" },
+    // g6-12 bomb n179-n181: a bb2025 bomb hit raises the turnover only when the player goes
+    // down (DropPlayerFromBombCommand), Steady Footing in the SpecialEffect sequence does not
+    // revert it (end state 769f5eae1, master 08-06).
+    Switch { name: "BOMB_TURNOVER_WHEN_DOWN", commit: "769f5eae16cd9c488b4fc38153bb96ab4ac219f5", date: "2026-08-06" },
+    // ── §U1.5 acceptance-driven groups (u15f, 08-23) ──
+    // foul appearance n206 (9519cdc3f, master 08-23): bb2025 StepEndMoving clears game.defenderId
+    // at every move end (a Shadowing defender no longer reaches the next sequence).
+    Switch { name: "END_MOVING_CLEARS_DEFENDER", commit: "9519cdc3f1e2d73c88962fbc2a864f3a6479d08b", date: "2026-08-23" },
+    // "command validation" n209 + n221 (master 09-04): EndTurnCommandValidator in StepSetup,
+    // StepApplyKickoffResult, StepDwarfenWisdom and StepSwarming of the three editions; the end
+    // state is 546c2fbcc (expected turn modes per step).
+    Switch { name: "END_TURN_COMMAND_VALIDATOR", commit: "546c2fbcc2e88c1fc495b07687701be93633a129", date: "2026-09-04" },
+    // "command validation" n218 + n228 + n229 (master 09-06): bb2025 StepInitMoving /
+    // StepInitSelecting trim a client move path (UtilServerPlayerMove.trimUnsafeMoveStack, with
+    // the first square's jump validation) and StepInitMoving ends the move on an emptied path.
+    Switch { name: "TRIM_UNSAFE_MOVE_STACK", commit: "e9cb1348a35dda6137a229578a73086e78017872", date: "2026-09-06" },
+    // ── §U1.5 groups wisdom-prayers-grit (10-25) ──
+    // prayers n284: bb2025 StepPrayers grants no underdog prayers at INDUCEMENT_PRAYERS_COST 0
+    // (3.2.0 divides by zero).
+    Switch { name: "PRAYER_COST_ZERO_SKIPS", commit: "5a4bee139e88cb81b94081e643bddaa3c00bde33", date: "2026-10-25" },
+    // wisdom n286: StepDwarfenWisdom.leave reactivates the eligible players not chosen for the
+    // re-setup (in 1121 and the head, not in 0909).
+    Switch { name: "DWARFEN_WISDOM_REACTIVATE", commit: "edddf92a10835510257d9a11b9c070a8f6a25e19", date: "2026-10-25" },
+    // prayers n287: the same for bb2020 StepPrayers.
+    Switch { name: "PRAYER_COST_ZERO_SKIPS_BB2020", commit: "5ba9f662ba105b1db41da82b524006ad2633753f", date: "2026-10-25" },
+    // ── end §U1.5 groups wisdom-prayers-grit (10-25) ──
+    // "command validation" n288 (refactor row, master 10-27): bb2025 TurnActionLimitService checks
+    // a declared or switched once-per-turn action in StepInitSelecting and the init steps of
+    // moving, blocking, fouling, punting and throwing team-mates.
+    Switch { name: "TURN_ACTION_LIMIT", commit: "49b73d029cfb6e4172b39c3ad4152825fca7cf9d", date: "2026-10-27" },
+    // "command validation" n342 (master 11-14): bb2025 StepInitFeeding takes only an offered bite
+    // victim (FeedingVictimService).
+    Switch { name: "FEEDING_VICTIM_SERVICE", commit: "44dd0f5b7b8168c2e697aff9ccafcc0acab65a28", date: "2026-11-14" },
+    // ── §U1.5 groups wisdom-prayers-grit (11-14, after n342) ──
+    // prayers n343: the bb2025 ThrowARock generator no longer pushes APOTHECARY(DEFENDER) +
+    // CATCH_SCATTER_THROW_IN (the surrounding inducement sequence has them).
+    Switch { name: "THROW_A_ROCK_SINGLE_INJURY", commit: "73a2da6420a74b1603ad7faf5b5e3d58e5db1274", date: "2026-11-14" },
+    // ── end §U1.5 groups wisdom-prayers-grit (11-14) ──
+    // "command validation" n382 + n383 + n386 (master 12-05): bb2025 StepApothecary /
+    // StepApothecaryMultiple take apothecary, inducement and regeneration re-roll answers only
+    // from the injured team's coach; end state 22a925262.
+    Switch { name: "APOTHECARY_SENDER", commit: "22a925262293efc7cf9f99381b7dd2740122b0d4", date: "2026-12-05" },
+    // "command validation" n402 (master 12-09): bb2025 StepSwoop takes the skill answer once, for
+    // an offered skill, from the active coach.
+    Switch { name: "SWOOP_ANSWER", commit: "1a1594a2e7754498b3103902a09fde3c1ca8c0af", date: "2026-12-09" },
+    // "command validation" n416 (master 12-12): BlockCommandValidator in StepInitSelecting /
+    // StepInitMoving / StepInitBlocking of the three editions ignores a block of the acting player.
+    Switch { name: "BLOCK_COMMAND_VALIDATOR", commit: "dbf7c089136c3702f0e46e75694444061e689e1a", date: "2026-12-12" },
+    // "squig rage" n351-n420 (master 12-02 .. 12-13; ships only at the head 25e2eec3e): the traits
+    // Squig Rage / Squig Restraint, the SQUIG_RAGE activation (StepSquigRage, StepEndSquigRage),
+    // DeclaredActionChange and the GameMechanic hooks. End-state commit 9946dfdfd (n420).
+    Switch { name: "SQUIG_RAGE", commit: "9946dfdfd6f026468778d786fe52ecdd7f70e7c2", date: "2026-12-13" },
+    // ── end §U1.5 groups 1-5 / groups 6-12 / groups wisdom-prayers-grit (rows of all blocks
+    //    interleave by master date) ──
+];
+
+/// The index of the switch called `name` (compile-time; an unknown name fails the build).
+pub const fn index_of(name: &str) -> usize {
+    let mut i = 0;
+    while i < SWITCHES.len() {
+        let a = SWITCHES[i].name.as_bytes();
+        let b = name.as_bytes();
+        if a.len() == b.len() {
+            let mut j = 0;
+            while j < a.len() && a[j] == b[j] {
+                j += 1;
+            }
+            if j == a.len() {
+                return i;
+            }
+        }
+        i += 1;
+    }
+    panic!("unknown server revision switch")
+}
+
+/// Indices into [`SWITCHES`], for `game.server_revision.is_on(sw::X)`.
+pub mod sw {
+    use super::index_of;
+    // ── §U1.5 groups 6-12 ──
+    // bomb
+    /// bb2025 Bomb sequence: RECHECK_EXPLODE_SKILL after the bounce; StepInitBomb publishes SKIP.
+    pub const BOMB_RECHECK_EXPLODE_SKILL: usize = index_of("BOMB_RECHECK_EXPLODE_SKILL");
+    /// Bomb injury types: a placedProneCausesInjuryRoll defender skips the armour roll.
+    pub const BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL: usize = index_of("BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL");
+    /// UtilServerInjury: sendToBoxTurn of the original bombardier's team in a bomb turn.
+    pub const BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER: usize = index_of("BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER");
+    /// StepEndBomb (bb2020, bb2025): the original bomber's base restored on hand-back.
+    pub const BOMB_END_RESTORES_BOMBER_BASE: usize = index_of("BOMB_END_RESTORES_BOMBER_BASE");
+    /// bb2025 bomb turnover raised by DropPlayerFromBombCommand; SpecialEffect's Steady Footing
+    /// gets REVERT_END_TURN = false.
+    pub const BOMB_TURNOVER_WHEN_DOWN: usize = index_of("BOMB_TURNOVER_WHEN_DOWN");
+    // dwarfen grit
+    /// The skill Dwarfen Grit (bb2025) and its defender-side DwarfenGritModification.
+    pub const DWARFEN_GRIT: usize = index_of("DWARFEN_GRIT");
+    // ── end §U1.5 groups 6-12 ──
+    // ── §U1.5 groups 1-5 ──
+    /// I'll Carry You (bb2025): the skill, StepIllCarryYou / StepPlaceCarriedPlayer, the carried
+    /// player on the game state, the EndPlayerAction head (PLACE_CARRIED_PLAYER, APOTHECARY
+    /// CROWD_PUSH, CATCH_SCATTER_THROW_IN), IS_CARRIED_PLAYER on the scatter-player steps and the
+    /// acting player's initial adjacent partners.
+    pub const ILL_CARRY_YOU: usize = index_of("ILL_CARRY_YOU");
+    /// Command validation (group 2): mixed StepInitPassing ignores an out-of-range CLIENT_PASS.
+    pub const PASS_RANGE_GUARD: usize = index_of("PASS_RANGE_GUARD");
+    /// bb2025 StepInitThrowTeamMate: a duplicate thrown-player command is ignored.
+    pub const TTM_DUPLICATE_GUARD: usize = index_of("TTM_DUPLICATE_GUARD");
+    /// CLIENT_END_TURN checked against the step's expected turn modes and the command's own.
+    pub const END_TURN_COMMAND_VALIDATOR: usize = index_of("END_TURN_COMMAND_VALIDATOR");
+    /// bb2025 move paths trimmed at the first later square that needs a roll.
+    pub const TRIM_UNSAFE_MOVE_STACK: usize = index_of("TRIM_UNSAFE_MOVE_STACK");
+    /// bb2025 once-per-turn actions checked when declared or switched.
+    pub const TURN_ACTION_LIMIT: usize = index_of("TURN_ACTION_LIMIT");
+    /// bb2025 StepInitFeeding takes only an offered victim.
+    pub const FEEDING_VICTIM_SERVICE: usize = index_of("FEEDING_VICTIM_SERVICE");
+    /// bb2025 apothecary answers only from the injured team's coach.
+    pub const APOTHECARY_SENDER: usize = index_of("APOTHECARY_SENDER");
+    /// bb2025 StepSwoop takes one offered skill answer from the active coach.
+    pub const SWOOP_ANSWER: usize = index_of("SWOOP_ANSWER");
+    /// A block naming the acting player as defender is ignored (all editions).
+    pub const BLOCK_COMMAND_VALIDATOR: usize = index_of("BLOCK_COMMAND_VALIDATOR");
+    /// Squig Rage / Squig Restraint (bb2025): the roll-before-declaring activation and every hook
+    /// that serves it (DeclaredActionChange, forced block, GameMechanic, followup, dice decoration).
+    pub const SQUIG_RAGE: usize = index_of("SQUIG_RAGE");
+    // ── end §U1.5 groups 1-5 ──
+    // ── §U1.5 groups wisdom-prayers-grit ──
+    /// bb2025 StepDwarfenWisdom in the kick-off sequence; the josefBugman / dwarfenWisdom
+    /// inducement types and their replacement at the end of StepBuyInducements.
+    pub const DWARFEN_WISDOM: usize = index_of("DWARFEN_WISDOM");
+    /// StepDwarfenWisdom.leave reactivates the locked, unchosen players.
+    pub const DWARFEN_WISDOM_REACTIVATE: usize = index_of("DWARFEN_WISDOM_REACTIVATE");
+    /// bb2025 prayer 8 Blessing of Nuffle (renamed, random selection) + the debug roll 8.
+    pub const PRAYER_BLESSING_OF_NUFFLE: usize = index_of("PRAYER_BLESSING_OF_NUFFLE");
+    /// bb2025 StepPrayers without the hard-coded roll 8.
+    pub const PRAYER_ROLL_NOT_HARD_CODED: usize = index_of("PRAYER_ROLL_NOT_HARD_CODED");
+    /// bb2025 StepPrayers: INDUCEMENT_PRAYERS_COST 0 grants no underdog prayers.
+    pub const PRAYER_COST_ZERO_SKIPS: usize = index_of("PRAYER_COST_ZERO_SKIPS");
+    /// bb2020 StepPrayers: INDUCEMENT_PRAYERS_COST 0 grants no prayers.
+    pub const PRAYER_COST_ZERO_SKIPS_BB2020: usize = index_of("PRAYER_COST_ZERO_SKIPS_BB2020");
+    /// bb2025 ThrowARock generator without its own APOTHECARY + CATCH_SCATTER_THROW_IN.
+    pub const THROW_A_ROCK_SINGLE_INJURY: usize = index_of("THROW_A_ROCK_SINGLE_INJURY");
+    // ── end §U1.5 groups wisdom-prayers-grit ──
+    // ── §U1.5 acceptance-driven groups (u15f) ──
+    /// bb2025 StepMasterChef: unused Leaders marked used, only on-pitch ones registered.
+    pub const LEADER_MARKED_USED_ON_PITCH: usize = index_of("LEADER_MARKED_USED_ON_PITCH");
+    /// bb2025 RollMechanic.useTeamReRoll: findUsedTeamReRollSource; a saved re-roll keeps Leader.
+    pub const TEAM_CAPTAIN_SAVES_LEADER: usize = index_of("TEAM_CAPTAIN_SAVES_LEADER");
+    /// bb2025 StepEndFouling clears the defender.
+    pub const FOUL_CLEARS_DEFENDER: usize = index_of("FOUL_CLEARS_DEFENDER");
+    /// bb2025 StepEndMoving clears the defender.
+    pub const END_MOVING_CLEARS_DEFENDER: usize = index_of("END_MOVING_CLEARS_DEFENDER");
+    /// bb2025 StepGettingEven: no roll for stars, mercenaries and infamous staff.
+    pub const GETTING_EVEN_NOT_FOR_STARS: usize = index_of("GETTING_EVEN_NOT_FOR_STARS");
+    /// bb2025 StepApothecaryMultiple: injuries applied with updateStats = true.
+    pub const APOTHECARY_MULTIPLE_UPDATES_STATS: usize = index_of("APOTHECARY_MULTIPLE_UPDATES_STATS");
+    /// bb2025 StepWeatherMage / StepEndTurn: a Weather Mage's weather is not restored.
+    pub const WEATHER_MAGE_STAYS: usize = index_of("WEATHER_MAGE_STAYS");
+    /// bb2025 Bone Head / Really Stupid / Animal Savagery: a standing-up failure is also confused.
+    pub const STAND_UP_CONFUSION: usize = index_of("STAND_UP_CONFUSION");
+    /// bb2025 StepBlockChainsaw / StepFoulChainsaw: the kickback knocks down without an armour break.
+    pub const CHAINSAW_KICKBACK_KNOCKS_DOWN: usize = index_of("CHAINSAW_KICKBACK_KNOCKS_DOWN");
+    /// bb2025 Block generator / FoulAppearanceBehaviour: Jump Up before Foul Appearance.
+    pub const JUMP_UP_BEFORE_FOUL_APPEARANCE: usize = index_of("JUMP_UP_BEFORE_FOUL_APPEARANCE");
+    /// bb2025 StepRightStuff: a thrown player out of bounds / falling always ends the turn.
+    pub const TTM_OUT_OF_BOUNDS_ENDS_TURN: usize = index_of("TTM_OUT_OF_BOUNDS_ENDS_TURN");
+    /// mixed StepPassBlock: the thrower's oldPlayerState survives the pass-block window.
+    pub const PASS_BLOCK_KEEPS_OLD_PLAYER_STATE: usize = index_of("PASS_BLOCK_KEEPS_OLD_PLAYER_STATE");
+    /// bb2025 StepInitEndGame: a conceding team's players lose their SPP tallies.
+    pub const CONCESSION_CLEARS_SPP: usize = index_of("CONCESSION_CLEARS_SPP");
+    /// bb2025 EndGame / StepInitEndGame: the conceded-game touchdowns are assigned.
+    pub const ASSIGN_TOUCHDOWNS: usize = index_of("ASSIGN_TOUCHDOWNS");
+    /// bb2025 StepPlayerLoss: advancements counted by SkillMechanic.countAdvancements.
+    pub const PLAYER_LOSS_SKILL_MECHANIC_COUNT: usize = index_of("PLAYER_LOSS_SKILL_MECHANIC_COUNT");
+    /// bb2025 StepApothecary / StepApothecaryMultiple: Getting Even only with enableGettingEven.
+    pub const ENABLE_GETTING_EVEN_OPTION: usize = index_of("ENABLE_GETTING_EVEN_OPTION");
+    /// bb2025 Grab / Sidestep: no Grab during a blitz unless grabCancelsSidestepDuringBlitz.
+    pub const GRAB_SIDESTEP_BLITZ_OPTION: usize = index_of("GRAB_SIDESTEP_BLITZ_OPTION");
+    /// bb2025 StepEndBlocking: a Projectile Vomit blitz does not move on.
+    pub const PV_BLITZ_ENDS_ACTIVATION: usize = index_of("PV_BLITZ_ENDS_ACTIVATION");
+    // ── end §U1.5 acceptance-driven groups ──
+}
+
+thread_local! {
+    static LOADING: std::cell::Cell<Option<ServerRevision>> = const { std::cell::Cell::new(None) };
+}
+
+/// The revision model data is LOADED at: which classes exist in the Java jar that wrote it. A
+/// skill introduced upstream after 3.2.0 is unknown to the 3.2.0 jar (`SkillFactory.forName` ->
+/// null) and known from its switch on, so `SkillFactory::for_name_in` asks this. Unset: the 3.2.0
+/// base, the jar every corpus and suite before §U1.5 was recorded on. A loader that knows its
+/// revision (a tape's `meta.json`) sets it for the load with [`LoadingRevision::set`].
+pub fn loading_revision() -> ServerRevision {
+    LOADING.with(|c| c.get()).unwrap_or_else(ServerRevision::base)
+}
+
+/// Scope guard for [`loading_revision`]; the previous value comes back on drop.
+pub struct LoadingRevision(Option<ServerRevision>);
+
+impl LoadingRevision {
+    pub fn set(revision: ServerRevision) -> Self {
+        LoadingRevision(LOADING.with(|c| c.replace(Some(revision))))
+    }
+}
+
+impl Drop for LoadingRevision {
+    fn drop(&mut self) {
+        let prev = self.0;
+        LOADING.with(|c| c.set(prev));
+    }
+}
 
 /// The upstream server a game behaves as: the number of [`SWITCHES`] that are on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -74,17 +423,29 @@ impl ServerRevision {
             if t < BASE_DATE {
                 return Err(format!("server revision {t}: before the base {BASE_VERSION} ({BASE_DATE}); no backward switch exists"));
             }
-            return Ok(Self { switches_on: SWITCHES.iter().take_while(|s| s.date <= t).count() as u16 });
+            return Ok(Self::on_master_by(t));
+        }
+        if let Some(o) = ORACLE_POINTS.iter().find(|o| o.name == t) {
+            return Ok(Self::on_master_by(o.date));
         }
         if t.len() >= 7 && t.chars().all(|c| c.is_ascii_hexdigit()) {
             if BASE_COMMIT.starts_with(t) {
                 return Ok(Self::base());
             }
+            // An oracle point's commit (a tape's `meta.json` "revision" is its short hash).
+            if let Some(o) = ORACLE_POINTS.iter().find(|o| o.commit.starts_with(t)) {
+                return Ok(Self::on_master_by(o.date));
+            }
             if let Some(i) = SWITCHES.iter().position(|s| s.commit.starts_with(t)) {
                 return Ok(Self { switches_on: i as u16 + 1 });
             }
         }
-        Err(format!("unknown server revision {t:?} (head, base, {BASE_VERSION}, a switch's commit, or YYYY-MM-DD)"))
+        Err(format!("unknown server revision {t:?} (head, base, {BASE_VERSION}, an oracle point 0909/1121/u14head or its commit, a switch's commit, or YYYY-MM-DD)"))
+    }
+
+    /// Every switch that reached master on or before `date` (`YYYY-MM-DD`).
+    fn on_master_by(date: &str) -> Self {
+        Self { switches_on: SWITCHES.iter().take_while(|s| s.date <= date).count() as u16 }
     }
 
     /// Whether switch `index` (a position in [`SWITCHES`]) is on.
@@ -131,6 +492,24 @@ mod tests {
     }
 
     #[test]
+    fn oracle_points_resolve_by_name_and_commit_to_their_master_date() {
+        for o in ORACLE_POINTS {
+            let by_date = ServerRevision::at(o.date).unwrap();
+            assert_eq!(ServerRevision::at(o.name), Ok(by_date), "{o:?}");
+            assert_eq!(ServerRevision::at(&o.commit[..9]), Ok(by_date), "{o:?}");
+            assert_eq!(ServerRevision::at(o.commit), Ok(by_date), "{o:?}");
+            assert!(o.commit.len() == 40 && is_date(o.date) && o.date > BASE_DATE);
+        }
+        // the U1.4 tapes name their jar's short hash in meta.json
+        assert!(ServerRevision::at("e078d7989").is_ok());
+        assert!(ServerRevision::at("b53c68235").is_ok());
+        assert!(ServerRevision::at("25e2eec3e").is_ok());
+        for w in ORACLE_POINTS.windows(2) {
+            assert!(w[0].date < w[1].date);
+        }
+    }
+
+    #[test]
     fn a_date_before_the_base_or_an_unknown_tag_is_refused() {
         assert!(ServerRevision::at("2025-11-01").is_err());
         assert!(ServerRevision::at("3.1.9").is_err());
@@ -153,6 +532,37 @@ mod tests {
         }
         for s in SWITCHES {
             assert!(is_date(s.date) && s.date >= BASE_DATE && s.commit.len() == 40, "{s:?}");
+        }
+    }
+
+    /// §U1.5 groups wisdom-prayers-grit, per oracle point: 0909 has Dwarfen Wisdom and the
+    /// Blessing of Nuffle without the hard-coded roll, not the 10-25 / 11-14 rows; 1121 has all.
+    #[test]
+    fn wisdom_and_prayer_switches_by_oracle_point() {
+        let at = |t| ServerRevision::at(t).unwrap();
+        for s in [sw::DWARFEN_WISDOM, sw::PRAYER_BLESSING_OF_NUFFLE, sw::PRAYER_ROLL_NOT_HARD_CODED] {
+            assert!(!ServerRevision::base().is_on(s) && at("0909").is_on(s) && at("1121").is_on(s));
+        }
+        for s in [sw::DWARFEN_WISDOM_REACTIVATE, sw::PRAYER_COST_ZERO_SKIPS, sw::PRAYER_COST_ZERO_SKIPS_BB2020,
+                  sw::THROW_A_ROCK_SINGLE_INJURY] {
+            assert!(!at("0909").is_on(s) && at("1121").is_on(s));
+        }
+        // 44a4a49ff alone: the debug roll 8 is live.
+        let window = at("44a4a49ff");
+        assert!(window.is_on(sw::PRAYER_BLESSING_OF_NUFFLE) && !window.is_on(sw::PRAYER_ROLL_NOT_HARD_CODED));
+    }
+
+    #[test]
+    fn acceptance_driven_switches_by_oracle_point() {
+        let at = |t| ServerRevision::at(t).unwrap();
+        for s in [sw::APOTHECARY_MULTIPLE_UPDATES_STATS, sw::FOUL_CLEARS_DEFENDER, sw::PV_BLITZ_ENDS_ACTIVATION,
+                  sw::TEAM_CAPTAIN_SAVES_LEADER, sw::LEADER_MARKED_USED_ON_PITCH, sw::GETTING_EVEN_NOT_FOR_STARS,
+                  sw::END_MOVING_CLEARS_DEFENDER, sw::GRAB_SIDESTEP_BLITZ_OPTION, sw::ENABLE_GETTING_EVEN_OPTION,
+                  sw::WEATHER_MAGE_STAYS, sw::STAND_UP_CONFUSION,
+                  sw::CHAINSAW_KICKBACK_KNOCKS_DOWN, sw::JUMP_UP_BEFORE_FOUL_APPEARANCE,
+                  sw::TTM_OUT_OF_BOUNDS_ENDS_TURN, sw::PASS_BLOCK_KEEPS_OLD_PLAYER_STATE,
+                  sw::CONCESSION_CLEARS_SPP, sw::ASSIGN_TOUCHDOWNS, sw::PLAYER_LOSS_SKILL_MECHANIC_COUNT] {
+            assert!(!ServerRevision::base().is_on(s) && at("0909").is_on(s) && at("1121").is_on(s));
         }
     }
 

@@ -22,6 +22,8 @@ fn confusion_message_for(skill_id: ffb_model::enums::SkillId) -> &'static str {
         SkillId::BoneHead | SkillId::ReallyStupid => "is distracted",
         SkillId::TakeRoot => "takes root",
         SkillId::AnimalSavagery => "tries to lash out against a team mate",
+        // upstream bb2025 SquigRage.getConfusionMessage (§U1.5 SQUIG_RAGE)
+        SkillId::SquigRage => "flies into a rage",
         _ => "is confused",
     }
 }

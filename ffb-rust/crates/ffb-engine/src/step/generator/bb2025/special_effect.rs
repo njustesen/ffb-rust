@@ -10,6 +10,8 @@ pub struct SpecialEffectParams {
     pub special_effect_key: String,
     pub player_id: String,
     pub roll_for_effect: bool,
+    /// The game's upstream server revision (`game.server_revision`, §U1.5).
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
 }
 
 pub struct SpecialEffect;
@@ -27,9 +29,15 @@ impl SpecialEffect {
             StepParameter::GotoLabelOnFailure(labels::END_SPECIAL_EFFECT.into()),
         ]);
         // 2 STEADY_FOOTING (goto END_SPECIAL_EFFECT on success)
-        seq.add(StepId::SteadyFooting, vec![
+        let mut steady_footing = vec![
             StepParameter::GotoLabelOnSuccess(labels::END_SPECIAL_EFFECT.into()),
-        ]);
+        ];
+        // §U1.5 BOMB_TURNOVER_WHEN_DOWN (upstream 769f5eae1, 0909 `SpecialEffect.java:28-29`):
+        // `from(StepParameterKey.REVERT_END_TURN, false)`.
+        if params.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_TURNOVER_WHEN_DOWN) {
+            steady_footing.push(StepParameter::RevertEndTurn(false));
+        }
+        seq.add(StepId::SteadyFooting, steady_footing);
         // 3 PLACE_BALL
         seq.add(StepId::PlaceBall, vec![]);
         // 4 APOTHECARY (SPECIAL_EFFECT)
@@ -51,10 +59,23 @@ impl Default for SpecialEffect {
 mod tests {
     use super::*;
 
+    use ffb_model::model::server_revision::ServerRevision;
+
     #[test]
     fn special_effect_has_5_steps() {
-        let steps = SpecialEffect::build_sequence(&SpecialEffectParams::default());
+        let steps = SpecialEffect::build_sequence(&SpecialEffectParams { server_revision: ServerRevision::base(), ..Default::default() });
         assert_eq!(steps.len(), 5);
+        assert!(!steps[1].params.iter().any(|p| matches!(p, StepParameter::RevertEndTurn(_))));
+    }
+
+    /// §U1.5 BOMB_TURNOVER_WHEN_DOWN: 0909 `bb2025/SpecialEffect.java:28-29` (upstream
+    /// 769f5eae1) gives STEADY_FOOTING `REVERT_END_TURN = false`; 3.2.0 :28 does not.
+    #[test]
+    fn from_the_switch_steady_footing_does_not_revert_the_turnover() {
+        let steps = SpecialEffect::build_sequence(&SpecialEffectParams {
+            server_revision: ServerRevision::at("0909").unwrap(), ..Default::default() });
+        assert_eq!(steps[1].step_id, StepId::SteadyFooting);
+        assert!(steps[1].params.iter().any(|p| matches!(p, StepParameter::RevertEndTurn(false))));
     }
 
     #[test]
@@ -71,6 +92,7 @@ mod tests {
             special_effect_key: "LIGHTNING".into(),
             player_id: "p1".into(),
             roll_for_effect: true,
+            ..Default::default()
         };
         let steps = SpecialEffect::build_sequence(&params);
         let has_key = steps[0].params.iter().any(|p| {
@@ -85,6 +107,7 @@ mod tests {
             special_effect_key: "ZAP".into(),
             player_id: "player42".into(),
             roll_for_effect: false,
+            ..Default::default()
         };
         let steps = SpecialEffect::build_sequence(&params);
         let has_pid = steps[0].params.iter().any(|p| {

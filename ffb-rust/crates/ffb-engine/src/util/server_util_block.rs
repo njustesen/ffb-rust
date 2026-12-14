@@ -53,7 +53,11 @@ impl ServerUtilBlock {
         let can_block_same_team = acting_player_id.as_deref()
             .and_then(|id| game.player(id))
             .map(|p| p.has_skill_property(NamedProperties::CAN_BLOCK_SAME_TEAM_PLAYER))
-            .unwrap_or(false);
+            .unwrap_or(false)
+            // Upstream e38ee4ad1 (§U1.5 SQUIG_RAGE) :42-44: a block forced by Squig Rage has to
+            // target an opponent, even for players that may block team-mates otherwise.
+            && !(game.server_revision.is_on(ffb_model::model::server_revision::sw::SQUIG_RAGE)
+                && ffb_mechanics::bb2025::squig_rage_service::SquigRageService::new().is_block_action_forced_by_squig_rage(game));
         let has_blocked = game.acting_player.has_blocked;
 
         // Java :48 `game.getTurnMode().forceDiceDecorationUpdate()` (TRICKSTER): a server-side

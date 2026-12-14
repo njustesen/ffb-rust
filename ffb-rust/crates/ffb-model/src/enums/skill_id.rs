@@ -192,6 +192,10 @@ pub enum SkillId {
     GoredByTheBull,
     HalflingLuck,
     IllBeBack,
+    /// Java `skill.bb2025.special.IllCarryYou` -- upstream after 3.2.0 (switch ILL_CARRY_YOU,
+    /// `server_revision.rs`); unknown to the 3.2.0 jar, so `SkillFactory::for_name_in` resolves it
+    /// only at a loading revision with the switch on.
+    IllCarryYou,
     Indomitable,
     Kaboom,
     KeenPlayer,
@@ -219,6 +223,17 @@ pub enum SkillId {
     UnstoppableMomentum,
     ViciousVines,
     WatchOut,
+    // ── §U1.5 groups 6-12: upstream skills after 3.2.0 ──
+    /// Java `skill.bb2025.special.DwarfenGrit` -- upstream after 3.2.0 (switch DWARFEN_GRIT,
+    /// 0909 `DwarfenGrit.java`: super("Dwarfen Grit", TRAIT, ONCE_PER_GAME)); Josef Bugman.
+    DwarfenGrit,
+    // ── §U1.5 groups 1-5 (squig rage) ──
+    /// Java `skill.bb2025.SquigRage` -- upstream d97d0232f (switch SQUIG_RAGE; head 9946dfdfd:
+    /// super("Squig Rage", TRAIT, true), a negative trait).
+    SquigRage,
+    /// Java `skill.bb2025.SquigRestraint` -- upstream 47f456de4 (switch SQUIG_RAGE):
+    /// super("Squig Restraint", TRAIT).
+    SquigRestraint,
 }
 
 impl SkillId {
@@ -247,6 +262,10 @@ impl SkillId {
             // applied by bb2020 StepSelectGazeTarget only (the bb2025 Zoat has no enhancements
             // and never reaches that step).
             SkillId::ExcuseMeAreYouAZoat => Some(&[SkillId::HypnoticGaze]),
+            // Java bb2025/special/IllCarryYou ctor (0909): withSkills({BreakTackle, Dodge}) (a
+            // HashSet; the two grant disjoint properties, so the order is immaterial); applied by
+            // StepIllCarryYou.pickUpPartner, removed by StepPlaceCarriedPlayer.leave.
+            SkillId::IllCarryYou => Some(&[SkillId::BreakTackle, SkillId::Dodge]),
             _ => None,
         }
     }
@@ -426,6 +445,7 @@ impl SkillId {
             SkillId::GoredByTheBull => "GoredByTheBull",
             SkillId::HalflingLuck => "HalflingLuck",
             SkillId::IllBeBack => "IllBeBack",
+            SkillId::IllCarryYou => "IllCarryYou",
             SkillId::Indomitable => "Indomitable",
             SkillId::Kaboom => "Kaboom",
             SkillId::KeenPlayer => "KeenPlayer",
@@ -453,6 +473,9 @@ impl SkillId {
             SkillId::UnstoppableMomentum => "UnstoppableMomentum",
             SkillId::ViciousVines => "ViciousVines",
             SkillId::WatchOut => "WatchOut",
+            SkillId::DwarfenGrit => "DwarfenGrit",
+            SkillId::SquigRage => "SquigRage",
+            SkillId::SquigRestraint => "SquigRestraint",
         }
     }
 
@@ -462,7 +485,9 @@ impl SkillId {
     pub fn is_negative_trait_in(self, rules: crate::enums::Rules) -> bool {
         rules != crate::enums::Rules::Bb2016
             && matches!(self, SkillId::BoneHead | SkillId::ReallyStupid | SkillId::AnimalSavagery
-                | SkillId::BloodLust | SkillId::TakeRoot | SkillId::UnchannelledFury)
+                | SkillId::BloodLust | SkillId::TakeRoot | SkillId::UnchannelledFury
+                // upstream bb2025 SquigRage (§U1.5 SQUIG_RAGE): super("Squig Rage", TRAIT, true)
+                | SkillId::SquigRage)
     }
 
     /// Java: Skill.getSkillUsageType() of the EDITION's class. `usage_type()` holds one value per
@@ -500,12 +525,16 @@ impl SkillId {
             SkillId::GhostlyFlames | SkillId::ThenIStartedBlastin => OncePerHalf,
             // OncePerHalf (bb2025): Leader, BlastinSolvesEverything, MesmerisingDance, SlashingNails
             SkillId::Leader | SkillId::BlastinSolvesEverything | SkillId::MesmerisingDance | SkillId::SlashingNails => OncePerHalf,
+            // Java bb2025/special/IllCarryYou (0909, n113 df95fda5f): ONCE_PER_HALF
+            SkillId::IllCarryYou => OncePerHalf,
             // OncePerHalf (mixed): CatchOfTheDay, FuriousOutburst, ThinkingMansTroll,
             // ViciousVines, WatchOut
             SkillId::CatchOfTheDay | SkillId::FuriousOutburst | SkillId::ThinkingMansTroll |
             SkillId::ViciousVines | SkillId::WatchOut => OncePerHalf,
             // FrenziedRush/PutridRegurgitation: bb2020=OncePerGame, bb2025=OncePerHalf — use bb2025
             SkillId::FrenziedRush | SkillId::PutridRegurgitation => OncePerHalf,
+            // Java bb2025/special/DwarfenGrit (0909, §U1.5 DWARFEN_GRIT): ONCE_PER_GAME
+            SkillId::DwarfenGrit => OncePerGame,
 
             // OncePerTurn (bb2025): Dodge, Pro, LoneFouler, SureFeet
             SkillId::Dodge | SkillId::Pro | SkillId::LoneFouler | SkillId::SureFeet => OncePerTurn,
@@ -920,6 +949,8 @@ impl SkillId {
                 Rules::Bb2020 | Rules::Bb2025 => (SkillCategory::Trait, "Hypnotic Gaze"),
             },
             SkillId::IllBeBack => (SkillCategory::Trait, "I'll be back!"),
+            // Java bb2025/special/IllCarryYou (0909): super("I'll Carry You", TRAIT, ONCE_PER_HALF)
+            SkillId::IllCarryYou => (SkillCategory::Trait, "I'll Carry You"),
             SkillId::Incorporeal => (SkillCategory::Trait, "Incorporeal"),
             SkillId::Indomitable => (SkillCategory::Trait, "Indomitable"),
             SkillId::Insignificant => (SkillCategory::Trait, "Insignificant"),
@@ -1094,6 +1125,11 @@ impl SkillId {
             SkillId::ViciousVines => (SkillCategory::Trait, "Vicious Vines"),
             SkillId::ViolentInnovator => (SkillCategory::Devious, "Violent Innovator"),
             SkillId::WatchOut => (SkillCategory::Trait, "Watch Out!"),
+            // Java bb2025/special/DwarfenGrit (0909): super("Dwarfen Grit", TRAIT, ONCE_PER_GAME)
+            SkillId::DwarfenGrit => (SkillCategory::Trait, "Dwarfen Grit"),
+            // upstream bb2025/SquigRage, SquigRestraint (§U1.5 SQUIG_RAGE)
+            SkillId::SquigRage => (SkillCategory::Trait, "Squig Rage"),
+            SkillId::SquigRestraint => (SkillCategory::Trait, "Squig Restraint"),
             SkillId::WeepingDagger => (SkillCategory::Extraordinary, "Weeping Dagger"),
             SkillId::WhirlingDervish => (SkillCategory::Trait, "Whirling Dervish"),
             SkillId::WildAnimal => (SkillCategory::Extraordinary, "Wild Animal"),
@@ -1592,6 +1628,12 @@ impl SkillId {
             SkillId::HalflingLuck => &["canRerollSingleDieOncePerPeriod"],
             // Java: mixed/special/IllBeBack.postConstruct registers ignoreFirstSecretWeaponSentOff
             SkillId::IllBeBack => &["ignoreFirstSecretWeaponSentOff"],
+            // Java bb2025/special/IllCarryYou.postConstruct (0909): registerProperty(canCarryPartner)
+            SkillId::IllCarryYou => &["canCarryPartner"],
+            // upstream bb2025/SquigRage.postConstruct: requiresRageRollBeforeDeclaringAction
+            SkillId::SquigRage => &["requiresRageRollBeforeDeclaringAction"],
+            // upstream bb2025/SquigRestraint.postConstruct: preventsRageRollOfNearbyTeamMates
+            SkillId::SquigRestraint => &["preventsRageRollOfNearbyTeamMates"],
             // Java: mixed/special/KickEmWhileTheyReDown.postConstruct registers canUseChainsawOnDownedOpponents
             SkillId::KickEmWhileTheyReDown => &["canUseChainsawOnDownedOpponents"],
             // Java: mixed/special/LookIntoMyEyes.postConstruct registers canStealBallFromOpponent

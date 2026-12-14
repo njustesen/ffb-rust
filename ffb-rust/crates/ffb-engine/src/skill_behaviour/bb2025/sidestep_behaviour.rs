@@ -64,6 +64,20 @@ impl StepModifierTrait for SidestepStepModifier {
         } else {
             None
         };
+        // From GRAB_SIDESTEP_BLITZ_OPTION (upstream 53edd9e15, 0909 SidestepBehaviour.java:49-52):
+        // if (!blitzGrabEnabled && actingPlayer.getPlayerAction().isBlitzing()
+        //     && cancellingSkill instanceof Grab) cancellingSkill = null;
+        let cancelling_skill = if is_main_defender
+            && cancelling_skill == Some(SkillId::Grab)
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::GRAB_SIDESTEP_BLITZ_OPTION)
+            && game.acting_player.player_action.is_some_and(|a| a.is_blitzing())
+            && !ffb_model::option::util_game_option::is_option_enabled(
+                game, ffb_model::option::game_option_id::GRAB_CANCELS_SIDESTEP_DURING_BLITZ)
+        {
+            None
+        } else {
+            cancelling_skill
+        };
 
         // Java: boolean attackerHasConflictingSkill = cancellingSkill != null && cancellingSkill.conflictsWithAnySkill(actingPlayer.getPlayer())
         // i.e. the attacker ALSO holds a property the cancelling skill (Grab) conflicts with --
@@ -366,6 +380,38 @@ mod tests {
         let result = m.handle_execute_step(&mut game, &mut GameRng::new(0), &mut hs);
         assert!(!result, "Grab cancels Sidestep: the hook must not fire");
         assert_eq!(hs.pending_skill_use, None, "no Sidestep dialog against a Grab attacker");
+    }
+
+    /// Upstream 53edd9e15 (0909 SidestepBehaviour.java:49-52): during a blitz, without
+    /// GRAB_CANCELS_SIDESTEP_DURING_BLITZ, a Grab no longer cancels Sidestep. At 3.2.0 it does.
+    #[test]
+    fn a_blitzing_grab_cancels_sidestep_only_before_the_switch_or_with_the_option() {
+        use ffb_model::enums::{Direction, PlayerAction};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::PushbackSquare;
+        let run = |rev: ServerRevision, option: bool| {
+            let mut game = make_game();
+            game.server_revision = rev;
+            if option {
+                game.options.set(ffb_model::option::game_option_id::GRAB_CANCELS_SIDESTEP_DURING_BLITZ, "true");
+            }
+            game.team_home.players.push(player_with_skills("att", vec![SkillId::Grab]));
+            game.acting_player.player_id = Some("att".into());
+            game.acting_player.player_action = Some(PlayerAction::Blitz);
+            game.field_model.set_player_coordinate("att", FieldCoordinate::new(10, 8));
+            game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+            game.team_away.players.push(player_with_skills("def1", vec![SkillId::Sidestep]));
+            game.defender_id = Some("def1".into());
+            game.field_model.set_player_coordinate("def1", FieldCoordinate::new(10, 7));
+            game.field_model.set_player_state("def1", PlayerState::new(PS_STANDING));
+            let mut hs = default_hook_state("def1", true);
+            hs.starting_pushback_square =
+                Some(PushbackSquare::new(FieldCoordinate::new(10, 7), Direction::North, true));
+            SidestepStepModifier.handle_execute_step(&mut game, &mut GameRng::new(0), &mut hs)
+        };
+        assert!(!run(ServerRevision::base(), false), "3.2.0: Grab cancels Sidestep in a blitz");
+        assert!(run(ServerRevision::at("0909").unwrap(), false), "0909: Sidestep stands in a blitz");
+        assert!(!run(ServerRevision::at("0909").unwrap(), true), "0909 with the option: Grab cancels it");
     }
 
     /// ...but a Frenzy attacker's Grab is void (`forceSecondBlock` conflicts), so Sidestep stands.

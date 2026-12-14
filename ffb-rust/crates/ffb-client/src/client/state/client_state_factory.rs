@@ -104,6 +104,14 @@ impl ClientStateFactory {
             Some(ClientStateId::WaitForOpponent)
         } else {
             match game.turn_mode {
+                // Upstream (after 3.2.0, §U1.5 ILL_CARRY_YOU): 0909 ClientStateFactory has no case
+                // for PLACE_CARRIED_PLAYER, so the switch falls through with no state.
+                TurnMode::PlaceCarriedPlayer => None,
+                // Upstream (after 3.2.0, §U1.5 DWARFEN_WISDOM): 0909 ClientStateFactory :355-361
+                // DWARFEN_WISDOM -> ClientStateId.DWARFEN_WISDOM when home plays, else
+                // WAIT_FOR_SETUP. The upstream ClientStateDwarfenWisdom is not ported to the Rust
+                // client: no state for the playing coach.
+                TurnMode::DwarfenWisdom => if game.home_playing { None } else { Some(ClientStateId::WaitForSetup) },
                 TurnMode::HitAndRun => Some(if game.home_playing {
                     ClientStateId::HitAndRun
                 } else {

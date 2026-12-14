@@ -349,6 +349,17 @@ impl GameOptionFactory {
                 );
                 Box::new(o)
             }
+            // Upstream 0909 GameOptionFactory.java:192-197 (§U1.5 DWARFEN_WISDOM).
+            INDUCEMENT_JOSEF_BUGMAN_COST => {
+                let mut o = GameOptionInt::new(name);
+                o.set_default(100000).set_message("Josef Bugman can be purchased for $1 gps.");
+                Box::new(o)
+            }
+            INDUCEMENT_JOSEF_BUGMAN_MAX => {
+                let mut o = GameOptionInt::new(name);
+                o.set_default(1).set_message("Coaches may purchase up to $1 Josef Bugman inducement(s).");
+                Box::new(o)
+            }
             INDUCEMENT_STARS_MAX => {
                 let mut o = GameOptionInt::new(name);
                 o.set_default(2).set_message("Coaches may purchase up to $1 star(s).");
@@ -765,6 +776,21 @@ impl GameOptionFactory {
                     .set_message_false("Animal Savagery lash out does not end activation");
                 Box::new(o)
             }
+            // Upstream 0909 GameOptionFactory.java:407-410 (§U1.5 ILL_CARRY_YOU).
+            CARRIED_PLAYER_BOUNCES_FROM_CARRIER => {
+                let mut o = GameOptionBoolean::new(name);
+                o.set_default(false)
+                    .set_message_false("Carried players are placed by the coach when the carrier falls or no adjacent square is available")
+                    .set_message_true("Carried players bounce from the carrier's square when the carrier falls or no adjacent square is available");
+                Box::new(o)
+            }
+            // Upstream 0909 GameOptionFactory.java:431-433 (ee5cf6c52; §U1.5 ENABLE_GETTING_EVEN_OPTION).
+            ENABLE_GETTING_EVEN => {
+                let mut o = GameOptionBoolean::new(name);
+                o.set_default(true)
+                    .set_message_false("Getting Even has been disabled");
+                Box::new(o)
+            }
             ALLOW_SPECIAL_ACTIONS_FROM_PRONE => {
                 let mut o = GameOptionBoolean::new(name);
                 o.set_default(false)
@@ -784,6 +810,14 @@ impl GameOptionFactory {
                 o.set_default(false)
                     .set_message_true("Kick use is decided after the roll")
                     .set_message_false("Kick use has to be decided before the roll");
+                Box::new(o)
+            }
+            // Upstream 0909 GameOptionFactory.java (53edd9e15; §U1.5 GRAB_SIDESTEP_BLITZ_OPTION).
+            GRAB_CANCELS_SIDESTEP_DURING_BLITZ => {
+                let mut o = GameOptionBoolean::new(name);
+                o.set_default(false)
+                    .set_message_true("Grab can cancel Sidestep during Blitz actions")
+                    .set_message_false("Grab can not be used during Blitz actions");
                 Box::new(o)
             }
             BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER => {

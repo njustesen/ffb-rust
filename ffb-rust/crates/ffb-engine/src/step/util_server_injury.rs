@@ -138,6 +138,21 @@ struct InjuryTypeFlags {
     should_play_fall_sound: bool,
 }
 
+/// The TurnData whose turn number a KO / casualty / reserve is sent to the box at.
+/// 3.2.0 `UtilServerInjury.java:137`: `game.getTurnData()`. §U1.5
+/// BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER (upstream 54217e7bb, 0909 `UtilServerInjury.java:141-153`):
+/// during a bomb turn with an original bombardier (PassState), the TurnData of the bombardier's
+/// team (home if the home team has him, else away).
+fn send_to_box_turn_data(game: &Game) -> &ffb_model::model::turn_data::TurnData {
+    if game.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER)
+        && game.turn_mode.is_bomb_turn() {
+        if let Some(orig) = game.original_bombardier.as_deref().filter(|s| !s.is_empty()) {
+            return if game.team_home.has_player(orig) { &game.turn_data_home } else { &game.turn_data_away };
+        }
+    }
+    game.turn_data()
+}
+
 /// Port of `UtilServerInjury.evaluateInjuryContext()` (Java lines 103–161).
 ///
 /// Interprets the injury context after dice have been rolled:
@@ -225,7 +240,7 @@ fn evaluate_injury_context(
 
     // Java lines 136–141: send-to-box turn/half/reason
     if ctx.is_knocked_out() || ctx.is_casualty() || ctx.is_reserve() {
-        ctx.send_to_box_turn = game.turn_data().turn_nr;
+        ctx.send_to_box_turn = send_to_box_turn_data(game).turn_nr;
         ctx.send_to_box_half = game.half;
         ctx.send_to_box_reason = flags.send_to_box_reason;
     }
@@ -862,6 +877,35 @@ pub(crate) fn raise_player(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// §U1.5 BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER. A KO during a bomb turn (an intercepted bomb
+    /// thrown on by the away team in a home turn: turn mode BOMB_AWAY, the original bombardier
+    /// home). 3.2.0 `UtilServerInjury.java:137`: `game.getTurnData().getTurnNr()` (the playing
+    /// team's). 0909 `UtilServerInjury.java:141-153` (upstream 54217e7bb): the bombardier team's.
+    #[test]
+    fn a_bomb_turn_sends_to_the_box_at_the_bombardier_teams_turn() {
+        use ffb_model::enums::{PS_KNOCKED_OUT, TurnMode};
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        add_player(&mut game, "d1", PS_STANDING);
+        game.home_playing = false;
+        game.turn_data_home.turn_nr = 5;
+        game.turn_data_away.turn_nr = 4;
+        game.set_turn_mode(TurnMode::BombAway);
+        game.original_bombardier = Some("d1".into()); // d1 is home
+        let flags = InjuryTypeFlags {
+            stun_is_ko: false, can_use_apo: false,
+            send_to_box_reason: None, should_play_fall_sound: false,
+        };
+        for (rev, want) in [(ServerRevision::base(), 4), (ServerRevision::at("0909").unwrap(), 5)] {
+            game.server_revision = rev;
+            let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+            ctx.defender_id = Some("d1".into());
+            ctx.injury = Some(PlayerState::new(PS_KNOCKED_OUT));
+            evaluate_injury_context(&flags, "d1", &mut ctx, &game);
+            assert_eq!(ctx.send_to_box_turn, want, "{rev:?}");
+        }
+    }
 
     /// Java `UtilServerInjury.evaluateInjuryContext` calls
     /// `rollMechanic.interpretSeriousInjuryRoll(game, injuryContext)` — the EDITION mechanic.

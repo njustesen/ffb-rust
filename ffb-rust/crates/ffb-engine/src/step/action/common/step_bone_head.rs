@@ -238,6 +238,8 @@ mod tests {
     fn failed_roll_standing_up_makes_player_prone() {
         let seed = seed_for_d6(1);
         let (mut game, player_id) = make_game_with_bone_head_player();
+        // 3.2.0 behaviour; STAND_UP_CONFUSION (0909) adds confused, see action::common tests.
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.acting_player.standing_up = true;
         let mut step = StepBoneHead::new();
         step.goto_label_on_failure = "FAIL".into();

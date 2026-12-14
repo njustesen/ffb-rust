@@ -326,7 +326,7 @@ impl StepEndBlocking {
                 end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: false,
-                            rules: game.rules,
+                            rules: game.rules, revision: game.server_revision,
             });
             return StepOutcome::next().push_seq(seq);
         }
@@ -880,7 +880,7 @@ impl StepEndBlocking {
             end_player_action: true,
             end_turn: false,
             check_forgo: false,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         });
         StepOutcome::next().push_seq(seq)
     }

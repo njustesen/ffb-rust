@@ -41,7 +41,15 @@ impl InjuryTypeServer for InjuryTypeBombWithModifierForSpp {
 
         // Java rolls armour UNCONDITIONALLY and recomputes armorBroken (see the non-ForSpp twin
         // for the full note) — the old skip-armour-roll translation matched an earlier Java version.
-        do_armor_roll(game, rng, &mut self.ctx, defender_id);
+        // §U1.5 BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL (upstream f668dfbff, 0909
+        // `AbstractInjuryTypeBombWithModifier.armourRoll` :35-43): a placedProneCausesInjuryRoll
+        // defender's armour counts as broken without dice. 3.2.0 always rolls.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL)
+            && game.player(defender_id).is_some_and(|d| d.has_skill_property(NamedProperties::PLACED_PRONE_CAUSES_INJURY_ROLL)) {
+            self.ctx.armor_broken = true;
+        } else {
+            do_armor_roll(game, rng, &mut self.ctx, defender_id);
+        }
 
         let mut added_special_armor_modifier = false;
         if !self.ctx.armor_broken {

@@ -161,6 +161,8 @@ impl StepSpecialEffect {
             .unwrap_or(ffb_model::types::FieldCoordinate::new(0, 0));
 
         let mut suppress_end_turn = false;
+        let turnover_when_down = game.server_revision.is_on(
+            ffb_model::model::server_revision::sw::BOMB_TURNOVER_WHEN_DOWN);
 
         match effect {
             // Bug fix: the bb2025 Java `StepSpecialEffect.executeStep()` has NO `if
@@ -283,10 +285,18 @@ impl StepSpecialEffect {
                 // new DropPlayerFromBombCommand(player.getId(), SPECIAL_EFFECT, true, isActive,
                 // suppressEndTurn)`. Bug fix: this deferred command was previously dropped
                 // entirely.
+                let mut command = DropPlayerFromBombCommand::new(
+                    player_id.clone(), ApothecaryMode::SpecialEffect, true, is_active, suppress_end_turn,
+                );
+                // §U1.5 BOMB_TURNOVER_WHEN_DOWN (upstream 53afba75b..769f5eae1, 0909
+                // `StepSpecialEffect.java:177, 213-225`): the command carries
+                // `causesTurnover(game, player, isStanding, suppressEndTurn)`.
+                if turnover_when_down {
+                    command = command.with_causes_turnover(
+                        causes_turnover(game, &player_id, is_standing, suppress_end_turn));
+                }
                 let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> = vec![
-                    std::sync::Arc::new(DropPlayerFromBombCommand::new(
-                        player_id.clone(), ApothecaryMode::SpecialEffect, true, is_active, suppress_end_turn,
-                    )),
+                    std::sync::Arc::new(command),
                 ];
                 let ctx = SteadyFootingContext::from_injury_result_with_commands(ir, commands);
                 outcome = outcome.publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
@@ -306,12 +316,30 @@ impl StepSpecialEffect {
                 TurnMode::BombAway | TurnMode::BombAwayBlitz => game.team_away.has_player(&player_id),
                 _ => game.active_team().has_player(&player_id),
             };
-            if effect != SpecialEffect::FIREBALL && acting_team_has_player && !suppress_end_turn {
+            // §U1.5 BOMB_TURNOVER_WHEN_DOWN (0909 `StepSpecialEffect.java:196-200`): `&&
+            // (fSpecialEffect != SpecialEffect.BOMB)` -- the bomb's turnover is published by
+            // DropPlayerFromBombCommand once the player fails to stay on his feet.
+            let bomb_turnover_deferred = turnover_when_down && effect == SpecialEffect::BOMB;
+            if effect != SpecialEffect::FIREBALL && !bomb_turnover_deferred && acting_team_has_player && !suppress_end_turn {
                 outcome = outcome.publish(StepParameter::EndTurn(true));
             }
         }
 
         outcome
+    }
+}
+
+/// §U1.5 BOMB_TURNOVER_WHEN_DOWN: upstream 0909 `StepSpecialEffect.causesTurnover`
+/// (:213-225): not standing or suppressed -> false; else whether the acting team (the bomb
+/// team in a BOMB_HOME / BOMB_AWAY turn) has the player.
+fn causes_turnover(game: &Game, player_id: &str, is_standing: bool, suppress_end_turn: bool) -> bool {
+    if !is_standing || suppress_end_turn {
+        return false;
+    }
+    match game.turn_mode {
+        TurnMode::BombHome => game.team_home.has_player(player_id),
+        TurnMode::BombAway => game.team_away.has_player(player_id),
+        _ => if game.home_playing { game.team_home.has_player(player_id) } else { game.team_away.has_player(player_id) },
     }
 }
 
@@ -576,6 +604,7 @@ mod tests {
         // When originalBombardier == player and BOMBER_PLACED_PRONE_IGNORES_TURNOVER is disabled,
         // suppressEndTurn should become false → EndTurn should be published for a standing acting-team player
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.home_playing = true;
         game.set_turn_mode(TurnMode::BombHome);
         add_home_player(&mut game, "bomb1");
@@ -589,6 +618,34 @@ mod tests {
         // suppressEndTurn=false AND player is standing AND acting team has player → should publish EndTurn
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))),
             "when original bombardier is hit and option disabled, EndTurn should be published");
+    }
+
+    /// §U1.5 BOMB_TURNOVER_WHEN_DOWN. 0909 `StepSpecialEffect.java:177, 196-200, 213-225`
+    /// (upstream 53afba75b, 1c09490d2, 769f5eae1): a bomb hit on a standing acting-team player no
+    /// longer publishes END_TURN from the step; the DropPlayerFromBombCommand carries
+    /// `causesTurnover = true` and raises it only if the player goes down. 3.2.0 publishes
+    /// END_TURN here (the test above).
+    #[test]
+    fn from_the_switch_the_bomb_turnover_moves_into_the_drop_command() {
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::BombHome);
+        add_home_player(&mut game, "bomb1");
+        let mut step = StepSpecialEffect::new("fail".into());
+        step.player_id = Some("bomb1".into());
+        step.special_effect = Some(SpecialEffect::BOMB);
+        step.original_bombardier = Some("bomb1".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(_))));
+        let ctx = out.published.iter().find_map(|p| match p {
+            StepParameter::SteadyFootingContext(ctx) => Some(ctx.as_ref()),
+            _ => None,
+        }).unwrap();
+        assert_eq!(ctx.deferred_commands.len(), 1);
+        assert!(causes_turnover(&game, "bomb1", true, false));
+        assert!(!causes_turnover(&game, "bomb1", false, false));
+        assert!(!causes_turnover(&game, "bomb1", true, true));
     }
 
     /// Java bb2025 StepSpecialEffect.toJsonValue (:212-219) / initFrom (:222-230).

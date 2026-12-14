@@ -49,7 +49,37 @@ impl StepMasterChef {
     /// Java private setLeaders(Team) (:53-57): every player of the team with the
     /// grantsTeamReRollWhenOnPitch property is registered, `getGameState().addLeader(player)`,
     /// wherever he is (the pitch is checked later, by GameState.hasLeader).
+    ///
+    /// From `LEADER_MARKED_USED_ON_PITCH` (0909 StepMasterChef.java:55-65, upstream `581341a53` +
+    /// `ea244a6d7`): only players with the UNUSED property pass; each is marked used
+    /// (`player.markUsed(grantsTeamReRollWhenOnPitch, game)`, :59) and registered only when its
+    /// coordinate is on the pitch, not a box one (:60-63).
     fn set_leaders(game: &mut Game, home: bool) {
+        use ffb_model::model::property::named_properties::NamedProperties;
+        use ffb_model::model::server_revision::sw;
+        if game.server_revision.is_on(sw::LEADER_MARKED_USED_ON_PITCH) {
+            let rules = game.rules;
+            let property = NamedProperties::GRANTS_TEAM_RE_ROLL_WHEN_ON_PITCH;
+            let ids: Vec<String> = {
+                let team = if home { &game.team_home } else { &game.team_away };
+                team.players.iter()
+                    .filter(|p| p.has_unused_skill_property_in(rules, property))
+                    .map(|p| p.id.clone())
+                    .collect()
+            };
+            for id in ids {
+                if let Some(p) = game.player_mut(&id) {
+                    p.mark_used_property(rules, property);
+                }
+                let on_pitch = game.field_model.player_coordinate(&id)
+                    .map(|c| !c.is_box_coordinate())
+                    .unwrap_or(false);
+                if on_pitch {
+                    game.add_leader(&id);
+                }
+            }
+            return;
+        }
         let team = if home { &game.team_home } else { &game.team_away };
         let leaders: Vec<String> = team.players.iter()
             .filter(|p| p.has_skill_property(ffb_model::model::property::named_properties::NamedProperties::GRANTS_TEAM_RE_ROLL_WHEN_ON_PITCH))
@@ -283,10 +313,46 @@ mod tests {
     #[test]
     fn first_turn_of_half_registers_both_teams_leaders() {
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         add_leader_player(&mut game, true, "hl");
         add_leader_player(&mut game, false, "al");
         StepMasterChef::new().start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.active_leaders, vec!["al".to_string(), "hl".to_string()]);
+        // 3.2.0 :53-57 marks nothing used.
+        assert!(game.team_home.players.iter().all(|p| p.used_skills.is_empty()));
+    }
+
+    /// 0909 StepMasterChef.setLeaders :55-65 (upstream 581341a53 + ea244a6d7), from the switch
+    /// LEADER_MARKED_USED_ON_PITCH: every Leader whose skill is unused is marked used (:59), on
+    /// the pitch or not; only the one on the pitch (:60-63) is registered; an already used Leader
+    /// (:58 hasUnusedSkillProperty) is neither marked nor registered.
+    #[test]
+    fn from_the_switch_unused_leaders_are_marked_used_and_only_on_pitch_ones_register() {
+        use ffb_model::types::FieldCoordinate;
+        use ffb_model::model::server_revision::{sw, ServerRevision};
+        use ffb_model::model::skill_def::SkillId;
+        let mut game = make_game();
+        game.server_revision = ServerRevision::at("0909").unwrap();
+        assert!(game.server_revision.is_on(sw::LEADER_MARKED_USED_ON_PITCH));
+        add_leader_player(&mut game, true, "on");
+        add_leader_player(&mut game, true, "box");
+        add_leader_player(&mut game, false, "used");
+        game.field_model.set_player_coordinate("on", FieldCoordinate { x: 5, y: 5 });
+        game.field_model.set_player_coordinate("used", FieldCoordinate { x: 15, y: 5 });
+        game.team_away.players.iter_mut().find(|p| p.id == "used").unwrap().used_skills.insert(SkillId::Leader);
+        StepMasterChef::new().start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.active_leaders, vec!["on".to_string()]);
+        for id in ["on", "box"] {
+            assert!(game.team_home.players.iter().find(|p| p.id == id).unwrap().used_skills.contains(&SkillId::Leader), "{id}");
+        }
+        // The base, same set-up: all three registered, none marked.
+        let mut base = make_game();
+        base.server_revision = ServerRevision::base();
+        add_leader_player(&mut base, true, "on");
+        add_leader_player(&mut base, true, "box");
+        StepMasterChef::new().start(&mut base, &mut GameRng::new(0));
+        assert_eq!(base.active_leaders, vec!["box".to_string(), "on".to_string()]);
+        assert!(base.team_home.players.iter().all(|p| p.used_skills.is_empty()));
     }
 
     /// The guard :45: after the half's first turn nothing is registered.

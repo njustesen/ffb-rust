@@ -91,6 +91,19 @@ impl StepGettingEven {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let player_id = self.player_id.clone();
 
+        // From GETTING_EVEN_NOT_FOR_STARS (upstream c090a6396 + c512d46f4, 0909
+        // StepGettingEven.executeStep :77-82): a STAR, MERCENARY or INFAMOUS_STAFF player does not
+        // roll; NEXT_STEP.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::GETTING_EVEN_NOT_FOR_STARS) {
+            use ffb_model::enums::PlayerType;
+            let exempt = player_id.as_deref().and_then(|id| game.player(id)).is_some_and(|p| {
+                matches!(p.player_type, PlayerType::Star | PlayerType::Mercenary | PlayerType::InfamousStaff)
+            });
+            if exempt {
+                return StepOutcome::next();
+            }
+        }
+
         // Java: boolean rerolled = ReRolledActions.GETTING_EVEN == getReRolledAction();
         let rerolled = self.re_rolled_action.as_deref() == Some(RE_ROLLED_ACTION_GETTING_EVEN);
         let mut do_roll = true;
@@ -182,6 +195,36 @@ mod tests {
             id: "p1".into(), nr: 1, ..Default::default()
         });
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// 0909 StepGettingEven.executeStep :77-82 (upstream c090a6396 + c512d46f4, switch
+    /// GETTING_EVEN_NOT_FOR_STARS): a STAR / MERCENARY / INFAMOUS_STAFF player takes NEXT_STEP
+    /// with no roll; a regular player still rolls (one die, one report). 3.2.0 :73-101 rolls for
+    /// every player.
+    #[test]
+    fn stars_mercenaries_and_staff_do_not_roll_from_the_switch_on() {
+        use ffb_model::enums::PlayerType;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::report::report_id::ReportId;
+        for (player_type, rev, rolls) in [
+            (PlayerType::Star, ServerRevision::base(), true),
+            (PlayerType::Star, ServerRevision::at("0909").unwrap(), false),
+            (PlayerType::Mercenary, ServerRevision::at("0909").unwrap(), false),
+            (PlayerType::InfamousStaff, ServerRevision::at("0909").unwrap(), false),
+            (PlayerType::Regular, ServerRevision::at("0909").unwrap(), true),
+        ] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.team_home.players[0].player_type = player_type;
+            let mut step = StepGettingEven::new();
+            step.player_id = Some("p1".into());
+            step.keyword_name = Some("Lineman".into());
+            let out = step.start(&mut game, &mut GameRng::new(3));
+            if !rolls {
+                assert_eq!(out.action, StepAction::NextStep);
+            }
+            assert_eq!(game.report_list.has_report(ReportId::GETTING_EVEN_ROLL), rolls, "{player_type:?} {rev:?}");
+        }
     }
 
     /// Java `initFrom` (:113-119) is the inverse of `toJsonValue` (:103-108).

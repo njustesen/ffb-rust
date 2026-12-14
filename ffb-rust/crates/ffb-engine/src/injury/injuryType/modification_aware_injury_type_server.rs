@@ -109,13 +109,15 @@ pub fn modification_aware_handle_injury<T: ModificationAwareInjuryType>(
 
     // Java lines 36-41: the injury modification comes from the ATTACKER's unused skills;
     // when there is no attacker (a chainsaw kickback / vomit self-hit), from the DEFENDER's.
-    let modification = if let Some(aid) = attacker_id {
+    // 0909 :37-41 adds `.filter(mod -> !mod.appliesToDefender())` (a no-op at 3.2.0, where no
+    // modification applies to the defender).
+    let mut modification = if let Some(aid) = attacker_id {
         crate::injury::modification::unused_injury_modification(game, aid, this.java_class_name())
     } else if this.is_chainsaw() || this.is_vomit_like() {
         crate::injury::modification::unused_injury_modification(game, defender_id, this.java_class_name())
     } else {
         None
-    };
+    }.filter(|m| !m.applies_to_defender());
     if std::env::var_os("FFB_MOD_PROBE").is_some() {
         eprintln!("INJPROBE type={} attacker={:?} defender={} rng={} mod={:?} used={:?} attacker_state={:?}",
             this.java_class_name(), attacker_id, defender_id, rng.call_count,
@@ -131,9 +133,10 @@ pub fn modification_aware_handle_injury<T: ModificationAwareInjuryType>(
     // single-armour-die reroll); the alternate is fully resolved NOW (armour re-evaluation with
     // roll=false + its own injury roll) so StepHandleDropPlayerContext can offer the coach the
     // choice between the two finished outcomes.
+    let mut modified = false;
     if let Some(m) = &modification {
         let type_name = this.java_class_name();
-        let modified = {
+        modified = {
             // modify_armour needs &mut InjuryContext — take it through the trait accessor.
             let ctx = this.injury_context_mut();
             m.modify_armour(game, rng, ctx, type_name)
@@ -144,6 +147,21 @@ pub fn modification_aware_handle_injury<T: ModificationAwareInjuryType>(
                 modified, ctx.armor_broken, ctx.armor_roll,
                 ctx.armor_modifiers.iter().map(|m| m.name.clone()).collect::<Vec<_>>());
         }
+    }
+    // §U1.5 DWARFEN_GRIT, 0909 :52-62: when the attacker's modification did not fire and the
+    // armour broke, the DEFENDER's unused modification that appliesToDefender (Dwarfen Grit) may.
+    if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+        && !modified && this.injury_context().armor_broken
+    {
+        let defender_modification = crate::injury::modification::unused_injury_modification(
+            game, defender_id, this.java_class_name()).filter(|m| m.applies_to_defender());
+        if let Some(m) = defender_modification {
+            let type_name = this.java_class_name();
+            modified = m.modify_armour(game, rng, this.injury_context_mut(), type_name);
+            modification = Some(m);
+        }
+    }
+    if modification.is_some() {
         if modified {
             // Swap the alternate context into `self` so the same armour_roll/injury_roll
             // implementations run against it (Java passes the context explicitly).
@@ -327,6 +345,35 @@ mod tests {
         assert_eq!(t.ctx.defender_id.as_deref(), Some("def1"));
         assert_eq!(t.ctx.attacker_id.as_deref(), Some("atk1"));
     }
+    /// §U1.5 DWARFEN_GRIT, 0909 `ModificationAwareInjuryTypeServer.java:52-62`: when the armour
+    /// of a defender with an unused Dwarfen Grit breaks (and no attacker modification fired), the
+    /// defender's DwarfenGritModification re-rolls the armour into a ModifiedInjuryContext. 3.2.0
+    /// (`ModificationAwareInjuryTypeServer.java:45-55`) only asks the attacker's skills.
+    #[test]
+    fn a_broken_armour_offers_the_defenders_dwarfen_grit_from_the_switch_on() {
+        use crate::injury::injuryType::injury_type_block::{InjuryTypeBlock, BlockMode};
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = make_game();
+        game.team_away.players.push(Player {
+            id: "bugman".into(), name: "bugman".into(), nr: 1, position_id: "star".into(),
+            movement: 5, strength: 3, agility: 3, passing: 4, armour: 2,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::DwarfenGrit, value: None }],
+            ..Default::default()
+        });
+        for (rev, offered) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            game.server_revision = rev;
+            let mut t = InjuryTypeBlock::new(BlockMode::Regular, true);
+            t.handle_injury(&game, &mut GameRng::new(1), None, "bugman", coord(), None, None, ApothecaryMode::Defender);
+            assert!(t.injury_context().armor_broken, "AV 2 always breaks");
+            let m = t.injury_context().modified_injury_context.as_ref();
+            assert_eq!(m.is_some(), offered, "{rev:?}");
+            if offered {
+                assert_eq!(m.and_then(|m| m.used_skill_id), Some(SkillId::DwarfenGrit));
+            }
+        }
+    }
+
     #[test]
     fn sets_defender_coordinate() {
         let mut t = NeverBrokenType { ctx: InjuryContext::new(ApothecaryMode::Defender) };

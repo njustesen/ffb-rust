@@ -309,7 +309,10 @@ impl StepBlockChainsaw {
             label: if self.goto_label_on_failure.is_empty() { None } else { Some(self.goto_label_on_failure.clone()) },
             player_id: Some(attacker_id.to_owned()),
             apothecary_mode: Some(ApothecaryMode::Attacker),
-            requires_armour_break: true,
+            // From CHAINSAW_KICKBACK_KNOCKS_DOWN (upstream aacc69585, 0909 StepBlockChainsaw.java
+            // :190): requiresArmourBreak false -- the kickback always knocks the player down.
+            requires_armour_break: !game.server_revision
+                .is_on(ffb_model::model::server_revision::sw::CHAINSAW_KICKBACK_KNOCKS_DOWN),
             already_dropped: false,
             modified_injury_ends_turn: modified_injury_causes_turnover,
             end_turn_without_knockdown,
@@ -468,6 +471,33 @@ mod tests {
             }
         }
         panic!("no seed produces d6<2 (only 1 fails)");
+    }
+
+    /// 3.2.0 StepBlockChainsaw.java:190 builds the kickback context with requiresArmourBreak
+    /// true; 0909 (upstream aacc69585, switch CHAINSAW_KICKBACK_KNOCKS_DOWN) passes false.
+    #[test]
+    fn the_kickback_needs_an_armour_break_only_before_the_switch() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let seed = (0..200u64).find(|&s| GameRng::new(s).d6() < 2).expect("a failing seed");
+        for (rev, requires) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let mut g = make_game();
+            g.server_revision = rev;
+            add_player_with_skill(&mut g, "home", "atk1", Some(SkillId::Chainsaw));
+            add_player_with_skill(&mut g, "away", "def1", None);
+            g.acting_player.player_id = Some("atk1".into());
+            g.defender_id = Some("def1".into());
+            let mut step = StepBlockChainsaw::new("success".into(), "failure".into());
+            step.using_chainsaw = true;
+            let out = step.start(&mut g, &mut GameRng::new(seed));
+            let dpc = out.published.iter().find_map(|p| match p {
+                StepParameter::SteadyFootingContext(c) => match &c.inner {
+                    crate::drop_player_context::SteadyFootingInner::DropPlayer(d) => Some(d.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }).expect("kickback context");
+            assert_eq!(dpc.requires_armour_break, requires, "{rev:?}");
+        }
     }
 
     /// Java: `boolean grantsSpp = UtilCards.hasSkillWithProperty(actingPlayer.getPlayer(),

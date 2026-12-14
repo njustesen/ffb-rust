@@ -89,6 +89,11 @@ impl Step for StepInitMoving {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Upstream dbf7c0891 (§U1.5 BLOCK_COMMAND_VALIDATOR): CLIENT_BLOCK naming the acting
+        // player is unhandled.
+        if crate::step::block_command_validator::BlockCommandValidator::refuses(game, action) {
+            return StepOutcome::cont();
+        }
         // Java bb2020 CLIENT_MOVE :169 `ballAndChainRrSetting = moveCommand.getBallAndChainRrSetting()`,
         // then the ordinary move.
         if let Action::MoveWithBallAndChainRr { path, setting } = action {
@@ -602,7 +607,7 @@ impl StepInitMoving {
                     StepParameter::CoordinateFrom(Some(coordinate_from)),
                     StepParameter::CoordinateTo(coordinate_to),
                 ],
-                clear_stack: false, push_self: false, cleanup_to_label: None
+                clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new()
             };
         }
         // Java's `StepInitMoving.executeStep` has NO blood-lust branch at all: with an empty

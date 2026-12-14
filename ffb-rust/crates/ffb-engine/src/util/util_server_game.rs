@@ -283,6 +283,28 @@ impl UtilServerGame {
             game.report_list.add(ReportSkillWasted::new(Some(pid.clone()), Some(skill_id)));
         }
     }
+
+    /// Upstream `UtilServerGame.undoPickUpPartner(GameState, ActingPlayer, Skill)` (0909
+    /// UtilServerGame.java:237-250; §U1.5 ILL_CARRY_YOU): put the carried partner back where it
+    /// was picked up (with the ball if it had it), drop the carrier's enhancements, forget the carry.
+    pub fn undo_pick_up_partner(game: &mut Game, skill: SkillId) {
+        let Some(carried) = game.field_model.carried_player.clone() else { return };
+        let carrier = game.acting_player.player_id.clone();
+        if let Some(old) = carried.get_old_coordinate() {
+            game.field_model.set_player_coordinate(carried.get_player_id(), old);
+        }
+        game.field_model.set_player_state(carried.get_player_id(), carried.get_old_state());
+        if carried.has_ball() {
+            game.field_model.ball_coordinate = carried.get_old_coordinate();
+            game.field_model.ball_moving = false;
+        }
+        // FieldModel.removeSkillEnhancements(carrier, skill) = player.removeEnhancements(skill.getName())
+        let name = skill.category_and_name_for(game.rules).1;
+        if let Some(p) = carrier.as_deref().and_then(|id| game.player_mut(id)) {
+            p.remove_enhancements(name);
+        }
+        game.field_model.carried_player = None;
+    }
 }
 
 impl Default for UtilServerGame {

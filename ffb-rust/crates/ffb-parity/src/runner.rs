@@ -813,6 +813,8 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     std::fs::create_dir_all(dir).ok();
 
     let rules = edition_to_rules(edition);
+    // §U1.5: data of this game is read (skill names) and written (JSON) as of its revision.
+    let _loading_revision = ffb_model::model::server_revision::LoadingRevision::set(server_revision_from_env());
     let home = make_team(home_roster, "home", edition);
     let away = make_team(away_roster, "away", edition);
 

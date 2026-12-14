@@ -168,6 +168,11 @@ pub enum ReportId {
     PUNT_DISTANCE_ROLL,
     SWOOP_DIRECTION_ROLL,
     SWOOP_DISTANCE_ROLL,
+    /// Upstream (§U1.5 dwarfen wisdom, `6de4a3ebb`): `ReportId.DWARFEN_WISDOM_ROLL`, not in 3.2.0.
+    DWARFEN_WISDOM_ROLL,
+    /// Upstream d97d0232f (§U1.5 SQUIG_RAGE): SQUIG_RAGE("squigRage"), written only by the
+    /// switch-gated bb2025 StepSquigRage.
+    SQUIG_RAGE,
 }
 
 impl ReportId {
@@ -337,6 +342,8 @@ impl ReportId {
         ReportId::PUNT_DISTANCE_ROLL,
         ReportId::SWOOP_DIRECTION_ROLL,
         ReportId::SWOOP_DISTANCE_ROLL,
+        ReportId::DWARFEN_WISDOM_ROLL,
+        ReportId::SQUIG_RAGE,
     ];
 
     /// Java `ReportId.valueOf(name)`: the constant whose NAME (not wire name) is `name`.
@@ -512,6 +519,8 @@ impl ReportId {
             ReportId::PUNT_DISTANCE_ROLL => "puntDistanceRoll",
             ReportId::SWOOP_DIRECTION_ROLL => "swoopDirectionRoll",
             ReportId::SWOOP_DISTANCE_ROLL => "swoopDistanceRoll",
+            ReportId::DWARFEN_WISDOM_ROLL => "dwarfenWisdomRoll",
+            ReportId::SQUIG_RAGE => "squigRage",
         }
     }
 
@@ -681,6 +690,8 @@ impl ReportId {
             "puntDistanceRoll" => Some(ReportId::PUNT_DISTANCE_ROLL),
             "swoopDirectionRoll" => Some(ReportId::SWOOP_DIRECTION_ROLL),
             "swoopDistanceRoll" => Some(ReportId::SWOOP_DISTANCE_ROLL),
+            "dwarfenWisdomRoll" => Some(ReportId::DWARFEN_WISDOM_ROLL),
+            "squigRage" => Some(ReportId::SQUIG_RAGE),
             _ => None,
         }
     }

@@ -54,7 +54,12 @@ impl InjuryContextModification for SavageMaulingModification {
         }
         // same team + not animal savagery + not stunned + has tacklezones
         let same_team = !self.different_teams(game, ctx);
-        let not_savagery = ctx.apothecary_mode != ApothecaryMode::AnimalSavagery;
+        // Upstream 4c566ffa4 / 47f456de4 (§U1.5 SQUIG_RAGE) bb2025 SavageMaulingModification
+        // `!isLashOut(injuryContext)`: Squig Rage joins Animal Savagery. Only the switch-gated bb2025
+        // StepSquigRage writes ApothecaryMode::SquigRage, so the bb2020 copy (unchanged at the
+        // head) never sees it.
+        let not_savagery = ctx.apothecary_mode != ApothecaryMode::AnimalSavagery
+            && ctx.apothecary_mode != ApothecaryMode::SquigRage;
         let not_stunned = ctx.injury.map(|s| !s.is_stunned()).unwrap_or(true);
         same_team && not_savagery && not_stunned && self.acting_player_has_tacklezones(game)
     }

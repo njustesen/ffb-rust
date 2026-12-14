@@ -68,7 +68,10 @@ impl StepAssignTouchdowns {
         }
 
         // Java: if (game.isConcededLegally()) { touchdowns = Math.min(touchdowns, 1); }
-        if game.conceded_legally {
+        // The bb2025 StepAssignTouchdowns (upstream ed017f81c, switch ASSIGN_TOUCHDOWNS, the only
+        // way bb2025 reaches this step) drops the cap: 0909 bb2025/end/StepAssignTouchdowns.java:
+        // 97-103 is this file with lines bb2020 :103-105 removed.
+        if game.conceded_legally && game.rules != ffb_model::enums::Rules::Bb2025 {
             self.touchdowns = self.touchdowns.min(1);
         }
 
@@ -204,6 +207,16 @@ impl Step for StepAssignTouchdowns {
         if let Action::SelectPlayer { player_id } = action {
             self.player_id = Some(player_id.clone());
         }
+        // Java :68-75: the wire form, CLIENT_PLAYER_CHOICE with PlayerChoiceMode.ASSIGN_TOUCHDOWN
+        // (a GUI client or a replayed tape); its playerId is the first of playerIds. Before this
+        // arm the coach's pick was dropped and the step asked again (tape 1964851).
+        if let Action::PlayerChoice { mode, player_id, .. } = action {
+            if mode == "ASSIGN_TOUCHDOWN" {
+                if let Some(pid) = player_id {
+                    self.player_id = Some(pid.clone());
+                }
+            }
+        }
         self.execute_step(game, rng)
     }
 
@@ -304,6 +317,23 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
     }
 
+    /// 0909 bb2025/end/StepAssignTouchdowns.java has no `isConcededLegally` cap (bb2020 :103-105):
+    /// with two touchdowns and a legal concession bb2025 still asks for a scorer after the first.
+    #[test]
+    fn bb2025_assigns_every_touchdown_after_a_legal_concession() {
+        for (rules, asks_again) in [(Rules::Bb2020, false), (Rules::Bb2025, true)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.conceded_legally = true;
+            game.team_home.players.push(make_bare_player("p1"));
+            let mut step = StepAssignTouchdowns::new();
+            step.winning_team_id = Some(game.team_home.id.clone());
+            step.touchdowns = 2;
+            step.player_id = Some("p1".into());
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action == StepAction::Continue, asks_again, "{rules:?}");
+        }
+    }
+
     #[test]
     fn select_player_action_sets_player_id() {
         let mut game = make_game();
@@ -382,6 +412,23 @@ mod tests {
         let out = step.handle_command(&Action::SelectPlayer { player_id: "p2".into() }, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(game.game_result.home.player_results.get("p2").map(|r| r.touchdowns), Some(1));
+    }
+
+    /// Java :68-75: CLIENT_PLAYER_CHOICE in mode ASSIGN_TOUCHDOWN sets playerId; another mode's
+    /// choice awards nothing.
+    #[test]
+    fn the_client_player_choice_command_awards_the_touchdown() {
+        for (mode, awarded) in [("ASSIGN_TOUCHDOWN", Some(1)), ("MVP", None)] {
+            let mut game = make_game();
+            game.team_home.players.push(make_bare_player("p1"));
+            let mut step = StepAssignTouchdowns::new();
+            step.winning_team_id = Some(game.team_home.id.clone());
+            step.touchdowns = 1;
+            step.start(&mut game, &mut GameRng::new(0));
+            step.handle_command(&Action::PlayerChoice { player_id: Some("p1".into()), mode: mode.into(),
+                player_ids: vec!["p1".into()] }, &mut game, &mut GameRng::new(0));
+            assert_eq!(game.game_result.home.player_results.get("p1").map(|r| r.touchdowns), awarded, "{mode}");
+        }
     }
 
     #[test]

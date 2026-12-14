@@ -188,7 +188,7 @@ impl StepEndPassing {
                 end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: false,
-                            rules: game.rules,
+                            rules: game.rules, revision: game.server_revision,
             });
             return StepOutcome::next().push_seq(seq);
         }
@@ -260,6 +260,7 @@ impl StepEndPassing {
                 catcher_id: catcher_for_bomb,
                 pass_fumble: self.pass_fumble,
                 dont_drop_fumble: self.dont_drop_fumble,
+                server_revision: game.server_revision,
             });
             let mut outcome = StepOutcome::next().push_seq(seq);
             if self.bomb_out_of_bounds {
@@ -389,7 +390,7 @@ impl StepEndPassing {
                 end_player_action: self.end_player_action,
                 end_turn: self.end_turn,
                 check_forgo: false,
-                            rules: game.rules,
+                            rules: game.rules, revision: game.server_revision,
             });
             return StepOutcome::next().push_seq(seq);
         }
@@ -483,7 +484,7 @@ impl StepEndPassing {
                 end_player_action: self.end_player_action,
                 end_turn: self.end_turn,
                 check_forgo: false,
-                            rules: game.rules,
+                            rules: game.rules, revision: game.server_revision,
             });
             return StepOutcome::next().push_seq(seq);
         }
@@ -518,7 +519,7 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        { let mut g = Game::new(home, away, Rules::Bb2025); g.server_revision = ffb_model::model::server_revision::ServerRevision::base(); g }
     }
 
     // ── set_parameter ─────────────────────────────────────────────────────────

@@ -216,7 +216,14 @@ impl StepFoulChainsaw {
             }
 
             let label = self.goto_label_on_failure.clone();
+            // Java 3.2.0 mixed/foul/StepFoulChainsaw.java:150-152: `new DropPlayerContext(...,
+            // ApothecaryMode.ATTACKER, true)` -- requiresArmourBreak true (Rust had dropped it, a
+            // 3.2.0 bug). From CHAINSAW_KICKBACK_KNOCKS_DOWN (upstream aacc69585) the bb2025 copy
+            // passes false (0909 bb2025/foul/StepFoulChainsaw.java:151); bb2020 keeps true.
+            let requires_armour_break = game.rules != ffb_model::enums::Rules::Bb2025
+                || !game.server_revision.is_on(ffb_model::model::server_revision::sw::CHAINSAW_KICKBACK_KNOCKS_DOWN);
             let dpc = DropPlayerContext {
+                requires_armour_break,
                 injury_result: Some(Box::new(injury_result)),
                 end_turn: causes_turn_over,
                 eligible_for_safe_pair_of_hands: true,
@@ -456,6 +463,33 @@ mod tests {
             }
         }
         panic!("no failing seed found");
+    }
+
+    /// 3.2.0 mixed/foul/StepFoulChainsaw.java:150-152: the backfire needs an armour break
+    /// (requiresArmourBreak true) in both bb2020 and bb2025. 0909 (upstream aacc69585, switch
+    /// CHAINSAW_KICKBACK_KNOCKS_DOWN) splits the class: bb2025 passes false
+    /// (bb2025/foul/StepFoulChainsaw.java:151), bb2020 keeps true.
+    #[test]
+    fn the_foul_backfire_needs_an_armour_break_except_bb2025_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let seed = failing_chainsaw_roll_seed();
+        for (rules, rev, requires) in [
+            (Rules::Bb2025, ServerRevision::base(), true),
+            (Rules::Bb2025, ServerRevision::at("0909").unwrap(), false),
+            (Rules::Bb2020, ServerRevision::at("0909").unwrap(), true),
+        ] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.server_revision = rev;
+            add_player(&mut game, "home", "atk", Some(SkillId::Chainsaw));
+            game.acting_player.player_id = Some("atk".into());
+            let mut step = StepFoulChainsaw::new("fail".into());
+            step.using_chainsaw = true;
+            let out = step.start(&mut game, &mut GameRng::new(seed));
+            let dpc = out.published.iter().find_map(|p| {
+                if let StepParameter::DropPlayerContext(ctx) = p { Some(ctx.clone()) } else { None }
+            }).expect("DROP_PLAYER_CONTEXT must be published on backfire");
+            assert_eq!(dpc.requires_armour_break, requires, "{rules:?} {rev:?}");
+        }
     }
 
     /// Regression test: Java independently publishes END_TURN=true (in addition to whatever

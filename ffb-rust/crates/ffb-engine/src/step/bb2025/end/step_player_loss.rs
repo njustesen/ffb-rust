@@ -37,6 +37,26 @@ impl StepPlayerLoss {
             .count() as i32 - offset
     }
 
+    /// From switch PLAYER_LOSS_SKILL_MECHANIC_COUNT (upstream 85d65415b, 0909
+    /// `mechanics/bb2025/SkillMechanic.countAdvancements(Player)` :84-101): the player's
+    /// non-temporary skills that the position does not have (SkillDisplayInfo.Category.PLAYER),
+    /// as a set, without STAT_DECREASE skills and without the `doesNotCountAsAdvancement` ones
+    /// (0909: bb2025 Hatred and Team Captain, upstream 3dc9070dc; the property is not in the
+    /// 3.2.0 skill tables, so it is named here), minus one when one of them `canSaveReRolls`
+    /// (the Pro a Team Captain grants).
+    fn count_advancements_by_mechanic(gained: &[ffb_model::enums::SkillId], rules: ffb_model::enums::Rules) -> i32 {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::property::named_properties::NamedProperties;
+        let mut set: Vec<SkillId> = Vec::new();
+        for s in gained {
+            if s.category_and_name_for(rules).0 != ffb_model::enums::SkillCategory::StatDecrease && !set.contains(s) {
+                set.push(*s);
+            }
+        }
+        let offset = if set.iter().any(|s| s.properties_for(rules).contains(&NamedProperties::CAN_SAVE_RE_ROLLS)) { 1 } else { 0 };
+        set.iter().filter(|s| !matches!(s, SkillId::Hatred | SkillId::TeamCaptain)).count() as i32 - offset
+    }
+
     fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: `team = null; if (home conceded && !legally) team = home; if (away conceded &&
         // !legally) team = away;` -- two independent ifs, so the away team wins when both hold.
@@ -55,6 +75,8 @@ impl StepPlayerLoss {
         // `player.getSkills()` is the position's skills plus the learned ones (no temporary skills);
         // a JSON-decoded player has them all in `extra_skills`.
         let rules = game.rules;
+        let by_mechanic = game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::PLAYER_LOSS_SKILL_MECHANIC_COUNT);
         let player_ids: Vec<String> = {
             let team = if home_team { &game.team_home } else { &game.team_away };
             let results = &game.game_result.team_result(home_team).player_results;
@@ -71,6 +93,11 @@ impl StepPlayerLoss {
                         .and_then(|r| r.serious_injury)
                         .map(|si| si.is_dead())
                         .unwrap_or(false);
+                    if by_mechanic {
+                        // 0909 StepPlayerLoss :63-64: mechanic.countAdvancements(player) >= 3.
+                        let gained: Vec<_> = all.iter().copied().filter(|s| !position.contains(s)).collect();
+                        return Self::count_advancements_by_mechanic(&gained, rules) >= 3 && !dead;
+                    }
                     Self::count_advancements(&all, rules) - Self::count_advancements(&position, rules) >= 3 && !dead
                 })
                 .map(|p| p.id.clone())
@@ -176,6 +203,36 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!game.game_result.home.player_results["h1"].defecting);
+    }
+
+    /// 3.2.0 StepPlayerLoss.countAdvancements counts a gained Hatred; 0909 (upstream 85d65415b,
+    /// switch PLAYER_LOSS_SKILL_MECHANIC_COUNT) SkillMechanic.countAdvancements :84-101 skips it
+    /// (doesNotCountAsAdvancement), so Block + Dodge + Hatred is three advancements only at 3.2.0.
+    #[test]
+    fn a_gained_hatred_counts_as_an_advancement_only_before_the_switch() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, rolled) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.game_result.home.conceded = true;
+            let mut p = make_player_with_extra_skills("h1", 2);
+            p.extra_skills.push(SkillWithValue::new(SkillId::Hatred));
+            game.team_home.players.push(p);
+            game.game_result.home.player_results.insert("h1".into(), PlayerResult::default());
+            StepPlayerLoss.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.report_list.has_report(ffb_model::report::report_id::ReportId::DEFECTING_PLAYERS), rolled, "{rev:?}");
+        }
+    }
+
+    /// 0909 SkillMechanic.countAdvancements :93-96: Team Captain is not an advancement and its
+    /// canSaveReRolls takes one more off (the Pro it grants).
+    #[test]
+    fn team_captain_and_its_pro_are_not_advancements_by_the_mechanic() {
+        use ffb_model::enums::SkillId as S;
+        assert_eq!(StepPlayerLoss::count_advancements_by_mechanic(
+            &[S::TeamCaptain, S::Pro, S::Block, S::Dodge], Rules::Bb2025), 2);
+        assert_eq!(StepPlayerLoss::count_advancements_by_mechanic(
+            &[S::Block, S::Dodge, S::Guard, S::Block], Rules::Bb2025), 3);
     }
 
     /// Players with fewer than 3 extra skills are not at risk.

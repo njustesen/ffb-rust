@@ -12,6 +12,10 @@ A Rust file that builds its activation block with `ActivationSequenceBuilder` (t
 package, like Java's) is reported as `builder` and compared only when the Java class uses the
 builder too (then the builder call counts as one statement).
 
+The Java side is the 3.2.0 base. A Rust `if` whose condition asks a ServerRevision switch
+(`...is_on(...sw::NAME)`, §U1.5) is upstream code the base does not have, so that block is
+dropped before the comparison: the check stays the 3.2.0 shape.
+
 Exit code 1 if any pair differs.
 """
 import re
@@ -89,6 +93,20 @@ def java_statements(path):
     return out
 
 
+def strip_switch_blocks(text):
+    """Drop every `if <cond> { .. }` whose condition calls `is_on(..sw::..)` (an upstream
+    ServerRevision switch, §U1.5): the 3.2.0 Java has none of it."""
+    while True:
+        m = re.search(r"\bif\s[^{;]*\bis_on\s*\([^)]*\bsw::\w+[^{;]*\{", text)
+        if not m:
+            return text
+        depth, i = 1, m.end()
+        while i < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        text = text[:m.start()] + text[i:]
+
+
 def inline_helpers(text):
     """A private `fn add_x(seq: &mut Sequence, ..) { .. }` called as `Self::add_x(..)` is put
     where it is called, so the statements come out in execution order."""
@@ -113,7 +131,7 @@ def rust_statements(path):
     cut = re.search(r"^#\[cfg\(test\)\]\s*\n\s*mod \w+", text, flags=re.M)
     if cut:
         text = text[:cut.start()]
-    text = inline_helpers(strip_comments(text))
+    text = inline_helpers(strip_switch_blocks(strip_comments(text)))
     # Only `build_sequence` is the Java `pushSequence`; other public builders are Rust's own.
     bs = re.search(r"\bfn (?:build_sequence|add_to)\s*\([^{]*\{", text)
     if bs:

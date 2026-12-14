@@ -137,3 +137,396 @@ of the upstream clone `D:/ffb_upstream` (worktree `D:/ffb_scratch/u14_head`):
 
 Not compiled yet. Next: build the head jar under its own name (`ffb-ai-head.jar`, never the
 in-repo or cert jar), the harness (`ffb-ai`) compiled against it, then the measurement.
+
+## U1.5 groups 6-12
+
+Bomb, dwarfen grit, pass block, catch, bretonnian pastries, jump, dwarfen wisdom (agent, own
+worktree, 12-14). Switches in their own block of `server_revision.rs` (`SWITCHES` rows and `sw`
+consts marked "§U1.5 groups 6-12"). One switch per behaviour as it stands at the oracle point
+that ships it; all of these ship by 0909 (`b53c68235`), so `ServerRevision::at("0909")` and later
+turn them on, 3.2.0 (the default) keeps them off.
+
+### Bomb (10 rows)
+
+| switch (master date) | rows | 3.2.0 / 0909 Java | Rust | tests (base side / switch side) |
+|---|---|---|---|---|
+| `BOMB_RECHECK_EXPLODE_SKILL` (04-02) | n17 | 0909 `bb2025/special/StepRecheckExplodeSkill.java` (new), `generator/bb2025/Bomb.java` RECHECK_EXPLODE_SKILL after the bounce, `StepInitBomb.java` publishes SKIP=false on a bounce onto a player | new `step/bb2025/special/step_recheck_explode_skill.rs` (StepId::RecheckExplodeSkill, StepParameter::Skip), `generator/bb2025/bomb.rs`, `step_init_bomb.rs` | `bomb.rs` 5-step base / `from_the_recheck_switch_bomb_rechecks_kaboom_after_the_bounce`; `step_init_bomb.rs` `a_bomb_caught_on_the_bounce_..._no_skip` / `from_the_recheck_switch_..._publishes_skip_false`; 6 step tests |
+| `BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL` (04-07) | n28 | 3.2.0 `InjuryTypeBombWithModifier.java:36-37` always rolls; 0909 `AbstractInjuryTypeBombWithModifier.java:35-43` skips for placedProneCausesInjuryRoll | `injury_type_bomb_with_modifier{,_for_spp}.rs` | `ball_and_chain_skips_the_armour_roll_from_the_switch_on` (both sides in one test) |
+| `BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER` (07-20) | n161 | `UtilServerInjury.evaluateInjuryContext` sendToBoxTurn | `util_server_injury.rs::send_to_box_turn_data` | `a_bomb_turn_sends_to_the_box_at_the_bombardier_teams_turn` |
+| `BOMB_END_RESTORES_BOMBER_BASE` (08-02) | n160, n186 (n185 reverted by n186) | mixed `StepEndBomb` (bb2020: base + active; bb2025 copy: base only) | `step/mixed/special/step_end_bomb.rs` | `the_intercepted_bombers_base_is_restored_from_the_switch_on` |
+| `BOMB_TURNOVER_WHEN_DOWN` (08-06) | n179, n180, n181 | 0909 `DropPlayerFromBombCommand.java:47-53`, `bb2025/StepSpecialEffect.java:177,196-200,213-225`, `generator/bb2025/SpecialEffect.java:28-29`, `bb2025/StepSteadyFooting.java:81-83,223-225` | `drop_player_from_bomb_command.rs` (`causes_turnover`), bb2025 `step_special_effect.rs` (`causes_turnover`, BOMB out of the end-turn check), `generator/bb2025/special_effect.rs` (REVERT_END_TURN=false), bb2025 `step_steady_footing.rs` (`revert_end_turn`) | `from_the_switch_a_downed_acting_team_player_raises_the_turnover`, `from_the_switch_the_bomb_turnover_moves_into_the_drop_command` (base: `bomb_original_bombardier_is_same_as_player_and_option_disabled_suppresses_end_turn`, pinned to base), `from_the_switch_steady_footing_does_not_revert_the_turnover`, `from_the_switch_revert_end_turn_false_keeps_the_turnover` |
+
+n128 (bomb injuries modification-aware + bomb victims in a DropPlayerContext) is ported with the
+dwarfen grit group: it only matters through a defender-side modification (Dwarfen Grit) and
+needs the SpecialEffect sequence's HANDLE_DROP_PLAYER_CONTEXT of n127.
+
+### Dwarfen grit (10 rows) -- started, NOT done
+
+| switch (master date) | rows | 0909 Java | Rust | tests |
+|---|---|---|---|---|
+| `DWARFEN_GRIT` (07-06, end state `c4f069a34`) | n54, n121 (n120's validity set superseded by n121's validForAllInjuryTypes) | `skill/bb2025/special/DwarfenGrit.java`, `injury/modification/bb2025/DwarfenGritModification.java`, `InjuryContextModification.isValidType` / `appliesToDefender`, `ModificationAwareInjuryTypeServer.java:36-63` (defender branch), `bb2025/shared/StepHandleDropPlayerContext.java:134-140` (dialog to the defender) | `SkillId::DwarfenGrit` + `SkillFactory::UPSTREAM_SKILL_NAMES` (same shape as groups 1-5, resolved at the loading revision; `LoadingRevision::set` in runner.rs / tape.rs, identical lines to groups 1-5), `injury/modification/bb2025/dwarfen_grit_modification.rs`, `applies_to_defender` on the trait, `modification_aware_injury_type_server.rs`, bb2025 `step_handle_drop_player_context.rs` | `dwarfen_grit_resolves_only_from_its_switch_on`, `only_a_rolled_broken_armour_is_re_rolled`, `a_broken_armour_offers_the_defenders_dwarfen_grit_from_the_switch_on`, `a_dwarfen_grit_re_roll_asks_the_defenders_coach_from_the_switch_on` |
+
+Left for this group (one more switch, master 07-06): n120 / n122 / n123 / n124 / n125 / n127 /
+n128 / n129 / n130 -- InjuryTypeDropDodge(ForSpp), DropGFI, DropJump, KegHit, TTMLanding,
+TTMHitPlayer(ForSpp), Fireball, BombWithModifier(ForSpp), Sabotaged made modification-aware
+(same dice without a Dwarfen Grit), and the bb2025 routing through a DropPlayerContext +
+HANDLE_DROP_PLAYER_CONTEXT: StepRightStuff (RightStuffCommand replaced), StepInitScatterPlayer
+(DropPlayerCommand replaced), StepSpecialEffect fireball + bomb, StepDropFallingPlayers'
+attacker injury; generators ThrowTeamMate, ScatterPlayer, SpecialEffect, Block, BlitzBlock gain
+HANDLE_DROP_PLAYER_CONTEXT after STEADY_FOOTING (step and model-change order change on every
+attacker-down block at 0909). Until then Dwarfen Grit fires only for injury types that were
+modification-aware at 3.2.0 (Block, Foul, Chainsaw, Stab, ...). Related rows of other groups the
+full grit behaviour needs: n119 (bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT, "drop player
+context") and n204 (dialog to `fAttackerId`, "injury modifier prompt").
+
+### Both groups: notes
+
+Bomb, not ported: 0909 StepInitBomb's `outOfBounds` JSON field (Rust's `json_fields` has no game
+access; no behaviour). Checkers: `check_generator_ports.py` drops `is_on(..sw::..)` blocks (the
+other U1.5 agent's change, taken over verbatim); `check_step_parameters.py` gains
+`UPSTREAM_CLASS_KEYS` for keys a switch adds to one class only (SKIP on StepInitBomb,
+REVERT_END_TURN on StepSteadyFooting). Merged with branch `u15` (groups 1-5): the ILL_CARRY_YOU
+row sits at its master date (07-19) between DWARFEN_GRIT and BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER.
+
+## U1.5 groups 1-5 (started 2026-12-14)
+
+Switches in `crates/ffb-model/src/model/server_revision.rs`, block "§U1.5 groups 1-5". 3.2.0
+stays the default of parity and tapes; every switch-gated statement is dead at the base.
+
+### Group 1: I'll Carry You (20 rows)
+
+One switch, **`ILL_CARRY_YOU`** (`17ae749fd`, 2026-07-19 on master): the WIP rows between the
+first commit and 0909 flip ONCE_PER_TURN / ONCE_PER_HALF and back; no oracle ran them, so they are
+ticked with this switch. The mechanic is identical at 0909, 1121 and the head (`git diff
+b53c68235 25e2eec3e` on StepIllCarryYou, StepPlaceCarriedPlayer, the IllCarryYou and
+CarriedPlayerScatter generators, the skill and CarriedPlayer is empty; the one bb2025
+EndPlayerAction change between them is Steady Footing, `d2e1502ec`, another group).
+
+| behaviour (Java at 0909 `b53c68235`) | Rust | 3.2.0 side |
+|---|---|---|
+| skill `IllCarryYou` (ffb-common skill/bb2025/IllCarryYou.java), property `canCarryPartner` | `SkillId::IllCarryYou`; the name resolves only while the loaded data's revision has the switch (`skill_factory.rs` UPSTREAM_SKILL_NAMES, `LoadingRevision`) | no such skill: name unknown, as 3.2.0 |
+| `CarriedPlayer` model, `FieldModel` observer | `model/carried_player.rs`, `FieldModel.carried_player` | field stays `None` |
+| `ActingPlayer.initialAdjacentPartnerIds` (ActingPlayer.java:513-526, JSON :567/:614) | `acting_player.rs`; JSON key written/read only under the switch | key absent |
+| StepInitSelecting :144 (partners at selection), :153-200 (undo on deselect), :435-452 (CLIENT_USE_SKILL) | `bb2025/shared/step_init_selecting.rs` gated arms | 3.2.0 StepInitSelecting |
+| StepInitMoving :318-325 | `bb2025/move_/step_init_moving.rs` | 3.2.0 StepInitMoving |
+| StepSelectBlitzTarget :154-160, :236-239 | `bb2025/step_select_blitz_target.rs` | 3.2.0 file |
+| StepIllCarryYou (whole class) | `step/bb2025/step_ill_carry_you.rs` (new) | step absent |
+| StepPlaceCarriedPlayer (whole class) | `step/bb2025/step_place_carried_player.rs` (new); `StepOutcome.ordered` keeps Java's interleaved pushSequence / publishParameter order (scatterCarriedPlayer) | step absent |
+| generators IllCarryYou, CarriedPlayerScatter | `generator/bb2025/ill_carry_you.rs`, `carried_player_scatter.rs` | absent |
+| generator bb2025 EndPlayerAction :25-27 (PLACE_CARRIED_PLAYER, APOTHECARY CROWD_PUSH, CATCH_SCATTER_THROW_IN first) | `generator/bb2025/end_player_action.rs`, `EndPlayerActionParams.revision` | 3.2.0 EndPlayerAction (11 steps) |
+| StepInit/End/DispatchScatterPlayer IS_CARRIED_PLAYER | `bb2025/ttm/*` gated | key never published |
+| UtilServerGame.undoPickUpPartner :237-250 | `util/util_server_game.rs` | unused |
+| game option `carriedPlayerBouncesFromCarrier` (default false) | `CARRIED_PLAYER_BOUNCES_FROM_CARRIER` | option only (Java default) |
+| TurnMode PLACE_CARRIED_PLAYER, PlayerChoiceMode / SkillUse ILL_CARRY_YOU | enums | unused |
+
+Tests: base side and switch side per step (step_ill_carry_you 7, step_place_carried_player 7,
+generators 2, end_player_action `ill_carry_you_prepends_place_carried_player` base 11 v 0909 14,
+skill_factory `ill_carry_you_resolves_only_from_its_switch_on`, carried_player 3, server_revision
+`oracle_points_resolve_by_name_and_commit_to_their_master_date`).
+
+`Game::new` runs the NEWEST revision (U1.3), so the existing unit tests of the steps that push
+the bb2025 EndPlayerAction (end blocking / fouling / passing ×2 / punt / selecting / furious
+outburst / end TTM / end bomb, 9 files) now pin their test game to `ServerRevision::base()`:
+they assert the 3.2.0 sequence they cite. The next groups will meet the same: a test asserting
+3.2.0 behaviour pins the base.
+
+Checkers: `check_generator_ports.py` now drops a Rust `if ..is_on(..sw::..) {..}` block before
+comparing (the in-repo Java is 3.2.0): 77 equal, 0 differ. `check_step_parameters.py`:
+IS_CARRIED_PLAYER listed as an upstream key (`UPSTREAM_KEYS`), no new row. Skill behaviours 0
+differ; skill properties 0/0. Tracker: 0 `○` / 0 `~` (missing 0, found 0).
+
+Harness: `ffb-parity` (`runner.rs`) and `tape.rs` set `LoadingRevision` from the game's revision
+while they read the data, so a 0909 game reads `I'll Carry You` and the partner ids.
+
+Acceptance replays: the 88 rows of `docs/upstream/U14_FIXED_BY_BUILD.txt` were replayed with the
+Rust `tape_replay` at each tape's own meta revision (`b53c68235` / `e078d7989` now resolve as
+oracle points): **0 / 88 OK**, and none gets past loading its init state: 84 stop on `unknown
+step id dwarfenWisdom` (the 0909/1121 stack holds StepDwarfenWisdom, U1.5 group 12) and 4 on
+`prayer "Blessing of Nuffle" unknown in Bb2025` (an upstream prayer). Nothing in them is an
+I'll Carry You stop; they measure the later groups. The group is accepted by its unit tests and
+the base gate.
+Base revision unchanged: the 10-matchup strict gate (`--mask 0x1F --n 3`, bb2025 human / vampire
+/ ogre / dwarf:elf, bb2020 and bb2016 human / vampire / ogre, in-repo jar) is 30/30 on parity,
+reports, events and stack (seeds 1199934-1199968); `cargo test --workspace` green. Smoke at the
+0909 / 1121 oracle points: not run for this group; a game there still meets every later group's
+change (the tapes above stop on Dwarfen Wisdom before the first turn).
+
+Not ported here (protocol, U1.7): the model change `actingPlayerSetInitialAdjacentPartnerIds` to
+the Swing client, and a `ClientCommand` for the PLACE_CARRIED_PLAYER square (the Rust action is
+`Action::PlaceCarriedPlayerSquare`).
+
+## U1.5 groups 2-5 (started 2026-12-14)
+
+Same switch block as group 1. Every switch here only refuses a client command (or trims a
+malformed move path), so a legal game at any revision plays the same; the switch side is
+reached only by commands a normal client does not send.
+
+### Group 2: command validation (14 rows, plus TurnActionLimitService and OfferedSkillService)
+
+Engine steps do not see the sender: sender checks (`checkCommandIsFrom…`) live in the ffb-server
+bridge (`server_command_handler_factory.rs`), which tapes and parity do not use.
+
+| switch (end-state commit, master) | first oracle point | rows | Java 3.2.0 → upstream | Rust |
+|---|---|---|---|---|
+| `PASS_RANGE_GUARD` (`1a45f7b3e`, 07-18) | 0909 | n137 | mixed StepInitPassing CLIENT_PASS sets the model unconditionally → `PassRangeService.isInRange` first, else ignored | `mechanic/pass_range_service.rs` (new); `mixed/pass/step_init_passing.rs` guarded `Action::Pass` arm |
+| `TTM_DUPLICATE_GUARD` (`948263e57`, 07-26) | 0909 | n170, n173 | bb2025 StepInitThrowTeamMate re-takes the thrown player on every CLIENT_THROW_TEAM_MATE → a known thrown player keeps; a PICKED_UP one is SKIP_STEP | `bb2025/ttm/step_init_throw_team_mate.rs` guarded arm |
+| `END_TURN_COMMAND_VALIDATOR` (`546c2fbcc`, 09-04) | 0909 | n209, n221 | StepSetup / StepApplyKickoffResult / StepSwarming take any CLIENT_END_TURN → `EndTurnCommandValidator` (expected turn modes per step; the command's mode must match) | `step/end_turn_command_validator.rs` (new); bridge `end_turn_rejected_by_validator` (the turn mode rides on the wire command only). StepDwarfenWisdom is group 12 |
+| `TRIM_UNSAFE_MOVE_STACK` (`e9cb1348a`, 09-06) | 0909 | n218, n228, n229 | bb2025 StepInitMoving / StepInitSelecting take a CLIENT_MOVE / CLIENT_BLITZ_MOVE path whole → `trimUnsafeMoveStack` (first square adjacent or a valid flagged jump, cut before the first later dodge / rush / non-adjacent square); StepInitMoving goes to its end label on an emptied stack | `UtilServerPlayerMove::trim_unsafe_move_stack` (0909 form: `turnMode == PASS_BLOCK`, the head's `isPassBlock()` is the dump-off group); `StepInitMoving.move_stack_emptied`; StepInitSelecting `trimmed_path` |
+| `TURN_ACTION_LIMIT` (`49b73d029`, 10-27) | 1121 | n288 | no server check of once-per-turn actions → `TurnActionLimitService.isActionAvailable` in bb2025 StepInitSelecting (CLIENT_ACTING_PLAYER, CLIENT_PASS, CLIENT_HAND_OVER, CLIENT_THROW_TEAM_MATE replacing `!ttmUsed \|\| kicked`) and the CLIENT_ACTING_PLAYER arms of StepInitMoving / Blocking / Fouling / Punt / ThrowTeamMate (SKIP_STEP), StepInitMoving CLIENT_THROW_TEAM_MATE | `util/turn_action_limit_service.rs` (new) |
+| `FEEDING_VICTIM_SERVICE` (`44dd0f5b7`, 11-14) | 1121 | n342 | bb2025 StepInitFeeding bites any named team-mate / opponent → only a victim of `FeedingVictimService.findVictims`, else unhandled | `util/feeding_victim_service.rs` (new; the offer list uses it at every revision, it is 3.2.0's inline list moved) |
+| `APOTHECARY_SENDER` (`22a925262`, 12-05) | u14head | n382, n383, n386 | bb2025 StepApothecary / StepApothecaryMultiple take apothecary, inducement and regeneration re-roll / skill answers from either coach → only the injured team's coach | bridge `apothecary_answer_reaches_step`: base lets either coach through (the bridge's addressee filter was a deviation there), the switch keeps the addressee |
+| `SWOOP_ANSWER` (`1a1594a2e`, 12-09) | u14head | n402 | bb2025 StepSwoop takes any CLIENT_USE_SKILL → once, for an offered skill (`OfferedSkillService`), from the current player | `bb2025/ttm/step_swoop.rs`; `util/offered_skill_service.rs` (new, `isOffered` + `offeringPlayerId`). The current-player part is the bridge's addressee filter |
+| `BLOCK_COMMAND_VALIDATOR` (`dbf7c0891`, 12-12) | u14head | n416 | CLIENT_BLOCK naming the acting player is taken → ignored (`BlockCommandValidator`) in StepInitSelecting / StepInitMoving / StepInitBlocking of the three editions | `step/block_command_validator.rs` (new), a `refuses` check heading the 9 steps' `handle_command` (Block / BlockKind / Stab) |
+
+Tests (base side and switch side each): `step_init_passing` 2, `step_init_throw_team_mate` 2,
+server `base_setup_and_swarming_take_any_end_turn` / `the_end_turn_command_validator_checks_the_turn_modes`,
+`end_turn_command_validator` 2, `util_server_player_move` trim 3, bb2025 `step_init_moving`
+`base_a_move_path_is_taken_whole` / `trim_unsafe_move_stack_ends_the_move_on_an_emptied_path`,
+`turn_action_limit_service` 3, bb2025 `step_init_blocking` `turn_action_limit_skips_a_used_action_switch` /
+`block_command_validator_refuses_a_self_block`, bb2025 `step_init_feeding`
+`base_a_feed_choice_takes_any_team_mate` / `feeding_victim_service_refuses_a_victim_not_offered`,
+server `apothecary_answers_follow_the_sender_switch`, `offered_skill_service` 1, bb2025 `step_swoop`
+`swoop_answer_is_taken_once_and_only_for_the_offered_skill` (two older StepSwoop tests that answer
+without a dialog pin the base), `block_command_validator` 1, `pass_range_service` 2.
+
+Not ported in this group: n271 `d47bab219` (refactor row, master 10-23), the OfferedSkillService
+checks in AbstractStepWithReRoll (all editions), StepCatchScatterThrowIn (bb2020 + bb2025) and the
+bb2025 JumpUp / Jump / Dodge / PickUp / Catch modifier choices, with `hasUnused` and
+`isOfferedModifierOption`. They read DialogReRollModifierChoiceParameter, which arrives with the
+optional roll modifier group (5), so they belong with it; the service itself (`isOffered`,
+`offeringPlayerId`) is in, for StepSwoop.
+
+Checkers: generator ports 77 equal / 0 differ; step parameters no new row; skill behaviours 0
+differ; skill properties 0/0; tracker 0 `○` / 0 `~` (missing 0, found 0). Base revision
+unchanged: the 10-matchup strict gate (`--mask 0x1F --n 3`, in-repo jar) is 30/30 on parity,
+reports, events and stack (seeds 1200026-1200055); `cargo test --workspace` green.
+
+Groups 3-5 (squig rage, re-roll dialogs, optional roll modifiers): see the section "U1.5 groups squig rage, re-roll dialogs, optional roll modifiers" below.
+
+## U1.5 groups wisdom, prayers, grit, pass block, catch, pastries, jump (2026-12-14)
+
+Agent `u15d`, own worktree. Switches in `server_revision.rs`, rows marked "§U1.5 groups
+wisdom-prayers-grit", interleaved by master date with the other blocks (merged with `u15` at
+`6387f61a9`: END_TURN_COMMAND_VALIDATOR and TRIM_UNSAFE_MOVE_STACK sit before the 10-25 rows,
+FEEDING_VICTIM_SERVICE (n342) before THROW_A_ROCK_SINGLE_INJURY (n343) on 11-14). `sw` consts
+in their own block. Test `wisdom_and_prayer_switches_by_oracle_point` pins each to its oracle
+point.
+
+### Dwarfen wisdom (rows n58, n59, n60, n68, n84, n286)
+
+| switch (end-state commit, master) | first oracle | Java 3.2.0 → upstream | Rust | tests |
+|---|---|---|---|---|
+| `DWARFEN_WISDOM` (`cddbe82fd`, 06-09; PR #251 merged `dd87f2817`) | 0909 | no such step / inducements → bb2025 `kickoff/StepDwarfenWisdom.java` (0909, whole class), `generator/bb2025/Kickoff.java:34-35` (two DWARFEN_WISDOM after the SETUPs, HANDLE_RECEIVING_TEAM false/true), `InducementCollection` josefBugman / bugmansXXXXXX (ADD_TO_KO_RECOVERY) / dwarfenWisdom (RESETUP_D3_PLAYERS), `StepBuyInducements` replaces a bought Josef Bugman, TurnMode / PlayerChoiceMode DWARFEN_WISDOM, `ReportDwarfenWisdomRoll`, options `inducementJosefBugmanCost/Max` | new `step/bb2025/kickoff/step_dwarfen_wisdom.rs` (StepId::DwarfenWisdom, factory id `dwarfenWisdom`), `sequences::apply_dwarfen_wisdom` (driver opening kickoff, StepBuyInducements leave, bb2025 StepEndTurn kickoff), `inducement_collection.rs::new_at`, `step_buy_inducements.rs::replace_bugman_inducement`, `usage.rs`, `turn.rs`, `player_choice_mode.rs`, `report_dwarfen_wisdom_roll.rs`, `game_option_*`; ffb-server placement mode `DwarfenWisdom` + BY_MODE; client state mapping (ClientStateFactory 0909 :355-361) | `step_dwarfen_wisdom` 6 (no inducement → NEXT_STEP no die; declined dialog; full re-setup flow 0909 v 1121; validDwarfenWisdom; JSON; end turn v validator), `dwarfen_wisdom_follows_the_setups_from_its_switch_on` (base none / 0909 two / bb2020 none), `a_bought_josef_bugman_is_replaced_from_the_dwarfen_wisdom_switch_on`, inducement collection, report JSON |
+| `DWARFEN_WISDOM_REACTIVATE` (`edddf92a1`, 10-25) | 1121 | `leave` :273-276 reactivates the eligible, unchosen, locked players | `step_dwarfen_wisdom.rs::leave` | `the_re_setup_reactivates_locked_players_only_from_its_switch` |
+
+With u15's `END_TURN_COMMAND_VALIDATOR`: StepDwarfenWisdom's CLIENT_END_TURN is the sender test only
+before it (`cddbe82fd` :116, any turn mode) and `EndTurnCommandValidator(DWARFEN_WISDOM)` from it
+(`546c2fbcc` :117); `EndTurnCommandValidator::expected_turn_modes` lists the step, and the step
+applies the same test for engine-only callers (`an_end_turn_outside_the_re_setup_is_ignored_from_the_validator_switch`).
+Not ported: `ClientStateDwarfenWisdom` (the GUI client maps the mode to WaitForSetup / none);
+`setPlayerCoordinates` from the end-turn command (no Rust step applies it; the bridge sends the
+placements as setup commands); Bugman's XXXXXX's KO recovery in bb2025 StepEndTurn (`f25ace7e0`,
+inducements row n82, other group): the ADD_TO_KO_RECOVERY usage exists, nothing reads it yet.
+
+### Prayers (rows n16, n24, n284, n287, n343)
+
+| switch (commit, master) | first oracle | Java 3.2.0 → upstream | Rust | tests |
+|---|---|---|---|---|
+| `PRAYER_BLESSING_OF_NUFFLE` (`44a4a49ff`, 04-01) | 0909 | bb2025 prayer 8 BLESSED_STATUE_OF_NUFFLE (dialog) → BLESSING_OF_NUFFLE "Blessing of Nuffle" (`RandomSelectionPrayerHandler`, one random player gains Pro), plus a hard-coded roll 8 in StepPrayers | `prayer.rs` BLESSING_OF_NUFFLE + `Prayer::ALL` (VALUES keeps the 3.2.0 16), `prayers.rs::new_at` (table at the loading revision, data/prayers/bb2025_prayers.json unchanged), `prayer_factory` `initialize_at`, `BlessingOfNuffleHandler` in `blessed_statue_of_nuffle_handler.rs`, both handler factories, model change Pro | `roll_8_follows_the_blessing_of_nuffle_switch`, prayer factory at LoadingRevision 0909, `blessing_tests`, handler factory count |
+| `PRAYER_ROLL_NOT_HARD_CODED` (`c94dc4f2b`, 04-04) | 0909 | the debug roll 8 removed | `step_prayers.rs` `hard_coded_roll_8` only between the two switches | `the_hard_coded_roll_8_lives_between_its_two_commits` |
+| `PRAYER_COST_ZERO_SKIPS` (`5a4bee139`, 10-25) | 1121 | bb2025 StepPrayers divides by INDUCEMENT_PRAYERS_COST → 0 prayers at cost 0 | bb2025 `start/step_prayers.rs` | `a_zero_prayer_cost_grants_nothing_from_its_switch_on` |
+| `PRAYER_COST_ZERO_SKIPS_BB2020` (`5ba9f662b`, 10-25) | 1121 | the same, bb2020 StepPrayers :65 | `bb2020/step_prayers.rs` | bb2020 twin test |
+| `THROW_A_ROCK_SINGLE_INJURY` (`73a2da642`, 11-14) | 1121 | generator bb2025 ThrowARock pushes APOTHECARY(DEFENDER) + CATCH_SCATTER_THROW_IN → ends at PLACE_BALL | `generator/bb2025/throw_a_rock.rs` (`ThrowARockParams.server_revision`) | base 6 steps / 1121 4 steps |
+
+### Dwarfen grit, pass block, catch, bretonnian pastries, jump: not done
+
+Dwarfen grit stays as the g6-12 record above describes (the skill and the modification-aware
+defender branch are in; the remaining injury types and the DropPlayerContext routing are not).
+Pass block, catch, pastries and jump are not started.
+
+### Acceptance replays (88 tapes of `U14_FIXED_BY_BUILD.txt`, merged tree)
+
+Rust `tape_replay` at each tape's meta revision: **1 / 88 OK** (1965242, 0909, 1245 commands to
+the whistle; before: 0 / 88, all stopping while loading on `dwarfenWisdom` / "Blessing of
+Nuffle"). Every tape now loads and plays; the first stop of each failing one, classified by
+dumping the Java oracle's state (the matching `ffb-ai-u14-*-f2.jar`, TapeReplay
+`FFB_TAPE_DUMP_AT`) and Rust's at the stopping command and diffing:
+
+| first stop | tapes | upstream (group) |
+|---|---|---|
+| Leader skill not marked used after the setups (bb2025 StepMasterChef marks every unused Leader used) | 50 (12 of 1121, 38 of 0909), all at the first kick-off | `ea244a6d7` n155, "leader / team captain re-roll" |
+| an acting player Rust keeps at a turn start where Java has none (Really Stupid / Projectile Vomit / TTM big guys) | 5 (1966087, 1963770, 1965310, 1965407, 1965795) | not identified |
+| acting player's used Break Tackle / Fury / Unchannelled differ | 3 (1966074, 1966143, 1966148) | optional roll modifiers (group 5) likely |
+| a defender id Rust keeps during selectBlitzTarget / betweenTurns | 4 (1966131, 1964371, 1963780, 1965634) | not identified |
+| move tracks: the jump flag of a square (`001` v `000`) | 5 (1964442, 1964529, 1965137, 1965611, 1965897) | jump (this record's group, not done) |
+| one die more or fewer at an equal or near state | 6 (1965471, 1965767, 1966058, 1963945, 1964661, 1965221) | not identified |
+| player results (completions, casualties, SPP, turns played) | 5 (1963991, 1964342, 1964851, 1963722, 1966068) | not identified |
+| turn-data flags | 2 (1964000, 1964507) | not identified |
+| a temporary "Getting Even" enhancement only in Rust | 2 (1965288, 1965529) | not identified |
+| other single fields (weather 1963849, prone v standing 1963977, prone v reserve 1966002, ball square 1966067, kick-off numbers 1966069) | 5 | not identified |
+
+The Leader row alone unblocks 50 of the 87; it is not in this record's groups.
+
+### Checks
+
+Checkers equal to `u15` (`6387f61a9`): generator ports 77 equal / 0 differ; step parameters
+249 lines, no new row; skill behaviours 0 differ; skill properties 0/0; tracker 0 `○` / 0 `~`.
+`cargo test --workspace` green on the merged tree. Base gate on the merged tree (`--mask 0x1F
+--n 3`, 10 matchups, in-repo jar): 30/30 on parity, reports, events and stack (seeds
+1200092-1200121). ffb-model tests that used `dwarfenWisdom` as the example of an unknown newer
+server name now use another name; ReportId has 165 constants.
+
+## U1.5 groups squig rage, re-roll dialogs, optional roll modifiers (started 2026-12-14)
+
+### Group 3: squig rage (14 rows)
+
+One switch, **`SQUIG_RAGE`** (end state `9946dfdfd`, 2026-12-13 on master; first commit
+`d97d0232f` 11-18). Oracle point: **u14head** only (`d97d0232f` is not an ancestor of 1121
+`e078d7989`); 1121 and 0909 have neither skill. The rows between d97d0232f and the end state
+(47f456de4 shared-code split, 846e1a8c0 / 55c538e13 / 51da3975b / 798d53405 declared-action
+change, a68cef3e7 Ball & Chain follow-up, e38ee4ad1 dice decorations, e3198551a stalling,
+4c566ffa4 Old Pro / Savage Mauling) are one feature never shipped in between, so they share the
+switch. Java references below are the head files (`D:/ffb_scratch/u14_head`).
+
+| behaviour (head Java) | Rust | 3.2.0 side |
+|---|---|---|
+| skills `SquigRage` (TRAIT, `requiresRageRollBeforeDeclaringAction`), `SquigRestraint` (TRAIT, `preventsRageRollOfNearbyTeamMates`), ffb-common skill/bb2025 | `SkillId::SquigRage` / `SquigRestraint`, `UPSTREAM_SKILL_NAMES` (resolved at the loading revision), named properties; client confusion text "flies into a rage" | names unknown |
+| `util/bb2025/SquigRageService` (whole class) | `ffb-mechanics/src/bb2025/squig_rage_service.rs` (new; needs `GameMechanic.isBlockActionAllowed`), `find_standing_players` (UtilPlayer.findStandingPlayers :217-223) | unused |
+| `GameMechanic` hooks `isActivationWithoutDeclaredAction`, `remainsProneWhenDeactivated`, `actionForChangingDeclaredAction` (bb2025 overrides) | `game_mechanic.rs` trait defaults + `bb2025/game_mechanic.rs` | defaults false / None |
+| `PlayerAction.SQUIG_RAGE` (forceDispatch), `PlayerChoiceMode.SQUIG_RAGE` (texts :79-81, :184-186, :288-290), `ApothecaryMode.SQUIG_RAGE`, `ReRolledActions.SQUIG_RAGE`, `ReportId.SQUIG_RAGE` + `ReportSquigRage` | enums; `report/bb2025/report_squig_rage.rs` (registered by hand in `report_factory::init_from`) | unused |
+| `ActingPlayer.awaitingActionDeclaration` (JSON key) | `acting_player.rs`; key written only when the loading revision has the switch; `has_acted_ignoring` | key absent; state hash unchanged |
+| `UtilActingPlayer.changeActingPlayer` :44-46, :53-56, :86-105 | `util_server_steps.rs` `retire_old_acting_player` / `change_player_action_to_none` (`squig_rage_retired_base`, `squig_rage_deactivate_undeclared`), `change_acting_player` (keep the base / MOVING on declaring / restore on withdrawing) | every activation MOVING |
+| `UtilServerGame.changeActingPlayer` :87-90 (`declaredAfterActivation` report) | `change_player_action` | — |
+| `StepSquigRage` (whole class) | `step/bb2025/step_squig_rage.rs` (new) | step absent |
+| `StepEndSquigRage` (whole class) | `step/bb2025/step_end_squig_rage.rs` (new) | step absent |
+| generator bb2025 `SquigRage`; StepEndSelecting :410-414 | `generator/bb2025/squig_rage.rs`; `step_end_selecting.rs` SQUIG_RAGE arm | arm unreachable (no such action) |
+| bb2025 StepInitSelecting :113-116, :124-139, :145, :200-203, :371-373 | `bb2025/shared/step_init_selecting.rs` gated arms (DeclarePlayer / EndPlayerAction / CONFIRM / EndTurn / deselect), and a gated park in `start_after_blitz_continuation` so the Rust-only acted gate does not retire a player who only rolled | 3.2.0 StepInitSelecting |
+| `DeclaredActionChange` (whole class) | `bb2025/shared/declared_action_change.rs` (new; `applies`, `has_acted_apart_from_roll`) | absent |
+| bb2025 StepSelectBlitzTarget :179-188, :248-252, :269; StepSelectBlitzTargetEnd :85-89 | `bb2025/step_select_blitz_target.rs`, `mixed/blitz/step_select_blitz_target_end.rs` (`has_acted_apart_from_roll` is 3.2.0 `hasActed()` off the switch and in bb2020) | 3.2.0 hasActed |
+| bb2025 StepInitFuriousOutburst :82-91, StepThenIStartedBlastin :87-95, StepInitPunt :88-94 | `mixed/step_init_furious_outburst.rs`, `bb2025/step_then_i_started_blastin.rs`, `bb2025/punt/step_init_punt.rs` | unchanged |
+| bb2025 StepFollowup :165-166 / :217-220 (Ball & Chain forced block) | `bb2025/block/step_followup.rs` | unchanged |
+| ServerUtilBlock.updateDiceDecorations :42-44 | `util/server_util_block.rs` | unchanged |
+| bb2025 StallingExtension `rollsForSquigRage` (:57, :63-66) | `bb2025/shared/stalling_extension.rs` | unchanged |
+| bb2025 OldProModification / SavageMaulingModification `isLashOut` (4c566ffa4) | `injury/modification/old_pro_modification.rs`, `savage_mauling_modification.rs` (only the gated step writes the mode) | mode never written |
+
+Tests (base side / switch side): `step_squig_rage` 8 (no roll off the action, success, team
+re-roll offer, forced block, team-mate choice + knock-down, skip = distracted, alone = distracted,
+JSON), `step_end_squig_rage` 3, generator 1, `declared_action_change` 4 (incl.
+`acted_apart_from_roll_follows_the_switch`, base and switch), `util_server_steps`
+`squig_rage_activation_keeps_the_base_until_an_action_is_declared` (base: MOVING) /
+`an_undeclared_squig_rage_activation_is_used_up_on_deselect`, `stalling_extension`
+`squig_rage_carrier_is_not_stalling_from_the_switch_on` (base and switch), `skill_factory`
+`squig_rage_and_restraint_resolve_only_from_their_switch_on` (1121 v head), `report_squig_rage`
+round trip, `squig_rage_service` 4, StepId count 196+2+1+2.
+
+Agents: no roster carries the trait, and the agents' folded `ActivatePlayer` path is left without
+the `requiresRoll` gate (it would need an agent-side SQUIG_RAGE declaration first). The GUI path
+(`DeclarePlayer` = CLIENT_ACTING_PLAYER) has the full gate. The team-mate dialog is answered by
+`Action::PlayerChoice{mode: "SQUIG_RAGE"}` or the generic `SelectPlayer` ("" = skip).
+
+Protocol for U1.7 (not ported): ModelChangeId `ACTING_PLAYER_SET_AWAITING_ACTION_DECLARATION`,
+the `awaitingActionDeclaration` key on the client's ActingPlayer, `PlayerAction.SQUIG_RAGE` /
+`PlayerChoiceMode.SQUIG_RAGE` / `ReportSquigRage` on the wire, and the client side
+(SquigRageMessage, bb2025 SelectLogicModule / BlockLogicModule, ClientStateSelect, popup menu
+keys, PlayerIconFactory).
+
+Checkers: generator ports 77 equal / 0 differ (the 3.2.0 jar has no SquigRage generator); step
+parameters no new row (the two new steps have no 3.2.0 class); skill behaviours 0 differ; skill
+properties 0/0; tracker 0 `○` / 0 `~` (missing 0, found 0).
+
+Merged with `u15` (wisdom-prayers-grit block; StepId, PlayerChoiceMode and ReportId keep both
+additions, DWARFEN_WISDOM before SQUIG_RAGE by master date; ReportId 166 constants; SWITCHES
+date-sorted, SQUIG_RAGE last on 12-13). On the merged tree: checkers unchanged (generator ports
+77/0, step parameters 107 rows as before, skill behaviours 0 differ, skill properties 0/0, tracker
+missing 0 / found 0); `cargo test --workspace` green; base gate (`--mask 0x1F --n 3`, 10 matchups,
+in-repo jar) 30/30 on parity, reports, events and stack (seeds 1200158-1200202, shared allocator).
+
+### Groups 4 (re-roll dialogs) and 5 (optional roll modifiers): not started
+
+Both groups rest on upstream's re-roll service layer, which Rust does not have:
+`ReRollService` / `ReRollRequest` / `ReRollSourceComposer` / `OfferedReRollSourceService`
+(introduced `10cf6f3fe`, 2026-08-01, and extended after), with the reworked bb2025
+`RollMechanic` (~400 changed lines), `StepJump`, `StepMoveDodge`, `StepPickUp`,
+`UtilServerReRoll`, `DialogReRollModifierChoiceParameter` and the rest of `OfferedSkillService`
+(`d47bab219`, deferred from group 2). That is a port of its own; no row of groups 4 or 5 is
+ticked.
+
+## U1.5 acceptance-driven groups (u15f, 2026-12-14)
+
+Method: run the 88 acceptance tapes (`U14_FIXED_BY_BUILD.txt`) through Rust `tape_replay` at
+each tape's meta revision, dump both engines' state at the first stop (Java: the matching
+`ffb-ai-u14-*-f2.jar` TapeReplay, `FFB_TAPE_DUMP_AT`), group the stops, and port the largest
+class that maps to an upstream behaviour. Every port is one `ServerRevision` switch at the
+commit's master date (first-parent of `b53c68235`); 3.2.0 stays byte-identical, and every
+3.2.0 unit test that the newer behaviour would change is pinned to `ServerRevision::base()`.
+All switches are on at 0909 and 1121 (`acceptance_driven_switches_by_oracle_point`).
+
+| # | switch | upstream (master date) | Java (oracle side) | Rust | unit test |
+|---|---|---|---|---|---|
+| 1 | APOTHECARY_MULTIPLE_UPDATES_STATS | `55ffd9303` (04-14) | bb2025 StepApothecaryMultiple | `step/bb2025/mutliblock/step_apothecary_multiple.rs` | in file |
+| 1 | FOUL_CLEARS_DEFENDER | `c7d5669ea` via `61fbce103` (06-19) | bb2025 StepEndFouling | `step/bb2025/foul/step_end_fouling.rs` | in file |
+| 1 | PV_BLITZ_ENDS_ACTIVATION | `778143d60` via `762e8ab06` (06-19) | bb2025 StepEndBlocking (Projectile Vomit blitz) | `step/bb2025/block/step_end_blocking.rs` | in file |
+| 1 | TEAM_CAPTAIN_SAVES_LEADER | `87b9fb036` (07-07) | bb2025 RollMechanic.useTeamReRoll | `step/util_server_re_roll.rs` | in file |
+| 1 | LEADER_MARKED_USED_ON_PITCH | `ea244a6d7` (07-19) | bb2025 StepMasterChef | `step/bb2025/start/step_master_chef.rs` | in file |
+| 1 | GETTING_EVEN_NOT_FOR_STARS | `c512d46f4` (07-20) | bb2025 StepGettingEven | `step/bb2025/shared/step_getting_even.rs` | in file |
+| 1 | END_MOVING_CLEARS_DEFENDER | `9519cdc3f` (08-23) | bb2025 StepEndMoving | `step/bb2025/move_/step_end_moving.rs` | in file |
+| 2 | GRAB_SIDESTEP_BLITZ_OPTION | `53edd9e15` + `ff9c4c237` via `da065677a` (06-19) | GameOptionId grabCancelsSidestepDuringBlitz; bb2025 GrabBehaviour / SidestepBehaviour | `skill_behaviour/bb2025/grab_behaviour.rs`, `sidestep_behaviour.rs`, game options | both files |
+| 3 | ENABLE_GETTING_EVEN_OPTION | `ee5cf6c52` (07-18) | option enableGettingEven; bb2025 StepApothecary / StepApothecaryMultiple | `step/bb2025/shared/step_apothecary.rs`, `mutliblock/step_apothecary_multiple.rs` | both files |
+| 4 | WEATHER_MAGE_STAYS | `2a460b85d` (04-06) | mixed StepWeatherMage, bb2025 StepEndTurn (no restore) | `step/mixed/inducements/step_weather_mage.rs`, `step/bb2025/step_end_turn.rs` | in file |
+| 5 | STAND_UP_CONFUSION | `8d971ca81` (04-06) | a failed Bone Head / Really Stupid / Animal Savagery while standing up: Prone and Confused | `step/action/common/mod.rs` (`cancel_negatrait_player_action`), `skill_behaviour/bb2025/animal_savagery_behaviour.rs` | both files |
+| 6 | CHAINSAW_KICKBACK_KNOCKS_DOWN | `aacc69585` (07-22) | bb2025 StepBlockChainsaw / mixed StepFoulChainsaw backfire without `requiresArmourBreak` | `step/bb2025/block/step_block_chainsaw.rs`, `step/mixed/foul/step_foul_chainsaw.rs` | both files |
+| 7 | JUMP_UP_BEFORE_FOUL_APPEARANCE | `ef74589d0` (07-19) | generator bb2025/Block: JUMP_UP, FOUL_APPEARANCE, DUMP_OFF, no STAND_UP; bb2025 FoulAppearanceBehaviour keeps the stand-up | `step/generator/bb2025/block.rs` (BlockParams.server_revision), `skill_behaviour/bb2025/foul_appearance_behaviour.rs` | both files |
+| 8 | TTM_OUT_OF_BOUNDS_ENDS_TURN | `9dbc01c1f` (07-23) | bb2025 StepRightStuff: a falling / boxed thrown player ends the turn with or without the ball | `step/bb2025/ttm/step_right_stuff.rs` | in file |
+| 9 | PASS_BLOCK_KEEPS_OLD_PLAYER_STATE | `f6129738a` via `9dbf0e1a5` (06-19) | mixed StepPassBlock saves and restores the thrower's oldPlayerState around the window | `step/mixed/pass/step_pass_block.rs` | in file |
+| 10 | CONCESSION_CLEARS_SPP | `d0c1610be` (07-19) | bb2025 StepInitEndGame.adjustScore -> PlayerResult.clearSpp for the conceding team | `step/bb2025/end/step_init_end_game.rs`, `PlayerResult::clear_spp` | in file |
+| 11 | ASSIGN_TOUCHDOWNS | `ed017f81c` (07-18) | bb2025 StepInitEndGame publishes TOUCHDOWNS = max(0, 2 - winner) and TEAM_ID; generator bb2025/EndGame adds ASSIGN_TOUCHDOWNS; bb2025 StepAssignTouchdowns = bb2020's without the legal-concession cap | `step/bb2025/end/step_init_end_game.rs`, `step/generator/bb2025/end_game.rs` (EndGameParams.server_revision, `sequences::end_game_sequence_at`), `step/bb2020/end/step_assign_touchdowns.rs` | all three |
+| 12 | PLAYER_LOSS_SKILL_MECHANIC_COUNT | `85d65415b` (07-28; property `3dc9070dc`, 07-18) | bb2025 StepPlayerLoss :63-64 `mechanic.countAdvancements(player) >= 3`; bb2025 SkillMechanic.countAdvancements :84-101 (gained skills as a set, no STAT_DECREASE, no Hatred / Team Captain, minus one for canSaveReRolls) | `step/bb2025/end/step_player_loss.rs` (`count_advancements_by_mechanic`) | both in file |
+
+Fixes found on the way (Java 3.2.0 truth, no switch):
+
+- mixed StepFoulChainsaw (3.2.0 `mixed/foul/StepFoulChainsaw.java:150-152`) sets
+  `requiresArmourBreak = true` on the backfire; Rust had dropped it.
+- StepAssignTouchdowns (`bb2020/end/StepAssignTouchdowns.java:68-75`) reads the coach's pick
+  from CLIENT_PLAYER_CHOICE in mode ASSIGN_TOUCHDOWN; Rust took only the agents' SelectPlayer,
+  so a GUI client's or a tape's pick was dropped and the step asked again.
+
+Notes:
+
+- GRAB_SIDESTEP_BLITZ_OPTION was first dated 05-22 (the commit date); it landed on master via
+  `da065677a` on 06-19 19:34, so it sits between PV_BLITZ_ENDS_ACTIVATION (18:49) and
+  FOUL_CLEARS_DEFENDER (19:44) in merge order.
+- PASS_BLOCK_KEEPS_OLD_PLAYER_STATE: upstream also writes the saved state to the step's JSON
+  (`IServerJsonOption.PLAYER_STATE_OLD`, StepPassBlock `toJsonValue` / `initFrom`). Rust does
+  not: `json_fields` sees the rules, not the revision, and the 3.2.0 JSON must stay as it is.
+  Open gap for save games and step-stack dumps at a newer revision.
+- The generator checker drops `if ..is_on(sw::..) { .. }` blocks, so the JUMP_UP block names
+  the switch in its `if`. check_step_parameters lists the two new bb2025 INIT_END_GAME
+  publishes under UPSTREAM_CLASS_KEYS.
+
+- PLAYER_LOSS_SKILL_MECHANIC_COUNT names Hatred and Team Captain in the step: the 3.2.0 skill
+  tables have no `doesNotCountAsAdvancement`, and adding it would change the 3.2.0 property
+  check. The bb2025 `SkillMechanic::calculate_player_level` (GUI only) still reads "Rookie".
+- The four "die past the end of the tape" stops (1963991, 1964342, 1964535, 1964851) were all
+  concessions: the assign-touchdown pick (CLIENT_PLAYER_CHOICE) and then a defection roll Java
+  no longer makes for a player whose third "advancement" is Hatred.
+
+Acceptance (OK of 88): 33 after group 1, 39 after group 2, 50 after groups 3-6, 56 after
+groups 7-11, **60** after group 12 and the CLIENT_PLAYER_CHOICE fix (merged with `u15`, squig
+rage in).
+
+First stops left (28), from the state dump at each stop:
+
+| first stop | tapes | owner / upstream |
+|---|---|---|
+| team re-roll flags and counts (`used` v `available`, one re-roll more in Rust): Leader / Brilliant Coaching / mascot at 1121 | 9 (1966039, 1966098, 1966123, 1966131, 1966142, 1966165, 1966058, 1966068, 1966076) | group 4, re-roll dialogs (other agent) |
+| used Break Tackle / Fury / Unchannelled of the acting player | 4 (1966074, 1966136, 1966143, 1966148) | group 5, optional roll modifiers (other agent) |
+| one kick-off / scatter coordinate (same square, one axis differs) | 4 (1966067, 1966069, 1966087, 1966109) | not identified (1121) |
+| TTM with Bullseye (The Ballista): thrown player lands in Reserve in Rust, Prone on the pitch in Java | 2 (1965146, 1965900) | not identified |
+| an acting player Rust keeps at selectBlitzTarget | 1 (1966062) | not identified |
+| Rust ends the turn (betweenTurns) where Java is at selectBlitzTarget | 1 (1964012) | not identified |
+| single fields: turn-data flag (1963722), a number (1963966, 1964567, 1964661, 1965221), a coordinate (1964135), prone v reserve (1966002) | 7 | not identified |
+
+Checks at the end (merged with `u15`): generator ports 77 equal / 0 differ; step parameters 107
+differ (baseline); skill behaviours 0 differ; skill properties 0/0; tracker missing 0 / found 0.
+`cargo test --workspace` green. Base gate (`--mask 0x1F --n 3`, 10 matchups, in-repo jar): 30/30
+on parity, reports, events and stack (seeds 1206820-1206935).

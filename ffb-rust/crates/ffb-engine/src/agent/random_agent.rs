@@ -1879,6 +1879,17 @@ impl Agent for RandomAgent {
                     Action::FuriousOutburstSquare { coord: squares[idx] }
                 }
             }
+            // §U1.5 ILL_CARRY_YOU: StepPlaceCarriedPlayer always offers at least two squares.
+            Some(AgentPrompt::PlaceCarriedPlayer { squares, .. }) => {
+                let mut squares = squares.clone();
+                squares.sort_by_key(|c| (c.x, c.y));
+                if squares.is_empty() {
+                    Action::EndTurn
+                } else {
+                    let idx = self.pick_action(squares.len());
+                    Action::PlaceCarriedPlayerSquare { coord: squares[idx] }
+                }
+            }
             Some(AgentPrompt::RaidingParty { player_id, squares }) => {
                 let mut squares = squares.clone();
                 squares.sort_by_key(|c| (c.x, c.y));
@@ -2319,6 +2330,8 @@ pub fn player_action_to_pac(pa: &PlayerAction) -> PlayerActionChoice {
         | PlayerAction::ThenIStartedBlastin | PlayerAction::TheFlashingBlade
         | PlayerAction::ViciousVines | PlayerAction::Chomp
         | PlayerAction::Incorporeal | PlayerAction::Forgo => PlayerActionChoice::Move,
+        // §U1.5 SQUIG_RAGE: the activation roll, no action of its own (only the GUI declares it).
+        PlayerAction::SquigRage => PlayerActionChoice::Move,
     }
 }
 

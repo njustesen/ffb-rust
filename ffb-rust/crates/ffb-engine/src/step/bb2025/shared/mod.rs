@@ -1,6 +1,7 @@
 /// BB2025 shared/common step implementations.
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.shared`.
 pub mod stalling_extension;
+pub mod declared_action_change;
 pub mod step_apothecary;
 pub mod step_blood_lust;
 pub mod step_catch_scatter_throw_in;

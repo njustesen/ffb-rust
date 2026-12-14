@@ -1046,6 +1046,35 @@ fn use_team_re_roll(
         let mut events = Vec::new();
         let rr_saved = game.rules == ffb_model::enums::Rules::Bb2025
             && check_team_captain(game, rng, &mut events);
+        if game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::TEAM_CAPTAIN_SAVES_LEADER)
+        {
+            // 0909 bb2025 RollMechanic.useTeamReRoll (upstream 5f87cd7f6 + 87b9fb036):
+            //   rrSaved = checkTeamCaptain(..);
+            //   usedReRollSource = findUsedTeamReRollSource(turnData, reRollSource);
+            //   if (!rrSaved) updateTurnDataAfterReRollUsage(turnData, usedReRollSource);
+            //   addReport(new ReportReRoll(playerId, usedReRollSource, successful, 0));
+            //   successful = checkForLoner(..)
+            let selected = match re_roll_source.name.as_str() {
+                "TRR" => "Team ReRoll",
+                "BRILLIANT_COACHING" => "Brilliant Coaching ReRoll",
+                other => other,
+            };
+            let td = game.turn_data_mut();
+            let used = find_used_team_re_roll_source(td, selected);
+            if !rr_saved {
+                update_turn_data_after_re_roll_usage(td, used);
+            }
+            game.report_list.add(ffb_model::report::report_re_roll::ReportReRoll::new(
+                Some(player_id.to_string()),
+                ReRollSource::new(used),
+                false,
+                0,
+            ));
+            let (success, event) = loner_roll(game, player_id, rng);
+            events.extend(event);
+            return (success, events);
+        }
         let rr_actually_used = !rr_saved;
         let td = game.turn_data_mut();
         // Java `RollMechanic.useTeamReRoll` (all three editions) NEVER re-checks the bank: reaching
@@ -1118,6 +1147,60 @@ fn use_team_re_roll(
         }
     }
 
+}
+
+/// 0909 bb2025 `RollMechanic.isSpecialReRollSourceAvailable` (upstream 87b9fb036): a one-drive
+/// source with re-rolls left.
+fn is_special_re_roll_source_available(td: &ffb_model::model::turn_data::TurnData, source: &str) -> bool {
+    match source {
+        "Brilliant Coaching ReRoll" => td.rerolls_brilliant_coaching_one_drive > 0,
+        "Pump up the Crowd" => td.rerolls_pump_up_the_crowd_one_drive > 0,
+        "Star of the Show" => td.reroll_show_star_one_drive > 0,
+        _ => false,
+    }
+}
+
+/// 0909 bb2025 `RollMechanic.findUsedTeamReRollSource` (upstream 87b9fb036): the selected
+/// one-drive source if it has re-rolls left; LEADER if selected and available; else the first
+/// one-drive source with re-rolls left (`firstAvailableSpecialReRollSource`: Brilliant Coaching,
+/// Pump up the Crowd, Star of the Show); else LEADER if available; else TEAM_RE_ROLL.
+fn find_used_team_re_roll_source(td: &ffb_model::model::turn_data::TurnData, selected: &str) -> &'static str {
+    let leader_available = td.leader_state == ffb_model::enums::LeaderState::Available;
+    for special in ["Brilliant Coaching ReRoll", "Pump up the Crowd", "Star of the Show"] {
+        if special == selected && is_special_re_roll_source_available(td, special) {
+            return special;
+        }
+    }
+    if selected == "Leader" && leader_available {
+        return "Leader";
+    }
+    for special in ["Brilliant Coaching ReRoll", "Pump up the Crowd", "Star of the Show"] {
+        if is_special_re_roll_source_available(td, special) {
+            return special;
+        }
+    }
+    if leader_available {
+        return "Leader";
+    }
+    "Team ReRoll"
+}
+
+/// 0909 bb2025 `RollMechanic.updateTurnDataAfterReRollUsage(turnData, usedReRollSource)`
+/// (upstream 87b9fb036): the bank loses one; a one-drive source with re-rolls left loses one,
+/// else a used LEADER that is available becomes USED.
+fn update_turn_data_after_re_roll_usage(td: &mut ffb_model::model::turn_data::TurnData, used: &str) {
+    td.rerolls -= 1;
+    if is_special_re_roll_source_available(td, used) {
+        match used {
+            "Brilliant Coaching ReRoll" => td.rerolls_brilliant_coaching_one_drive -= 1,
+            "Pump up the Crowd" => td.rerolls_pump_up_the_crowd_one_drive -= 1,
+            _ => td.reroll_show_star_one_drive -= 1,
+        }
+        return;
+    }
+    if used == "Leader" && td.leader_state == ffb_model::enums::LeaderState::Available {
+        td.leader_state = ffb_model::enums::LeaderState::Used;
+    }
 }
 
 /// Java `RollMechanic.useReRoll` past the team re-roll: the Pro branch (a source whose skill is
@@ -2019,6 +2102,74 @@ mod tests {
         use_reroll(&mut game, &ReRollSource::new("TRR"), "cap", &mut GameRng::new(1));
         assert!(!game.report_list.has_report(ReportId::TEAM_CAPTAIN_ROLL));
         assert_eq!(game.turn_data_home.rerolls, 1);
+    }
+
+    /// A Team Captain on the pitch saves a team re-roll (d6 = 6) while the Leader re-roll is
+    /// available. 3.2.0 bb2025 `RollMechanic.useTeamReRoll` :432-450 / `updateTurnDataAfterReRollUsage`
+    /// :464-488: no bank decrement, but the Leader branch still sets LeaderState.USED and reports
+    /// LEADER. 0909 (switch TEAM_CAPTAIN_SAVES_LEADER, upstream 5f87cd7f6 + 87b9fb036):
+    /// `findUsedTeamReRollSource` names LEADER for the report, and `updateTurnDataAfterReRollUsage`
+    /// runs only `if (!rrSaved)`, so the Leader stays AVAILABLE. Without a save (d6 < 6) both
+    /// spend the bank and use the Leader.
+    #[test]
+    fn a_saved_team_re_roll_keeps_the_leader_from_the_switch_on() {
+        use ffb_model::enums::LeaderState;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::report::report_id::ReportId;
+        use ffb_model::util::rng::GENERAL_DICE_CATEGORY;
+        let run = |rev: ServerRevision, captain_die: i32| {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+            game.server_revision = rev;
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 2;
+            game.turn_data_home.leader_state = LeaderState::Available;
+            add_player_with_skill(&mut game, "cap", SkillId::TeamCaptain);
+            let mut rng = GameRng::new(0);
+            rng.add_test_roll(GENERAL_DICE_CATEGORY, captain_die);
+            use_reroll(&mut game, &ReRollSource::new("TRR"), "cap", &mut rng);
+            let reported = game.report_list.get_reports().iter()
+                .filter_map(|r| r.to_json())
+                .filter(|j| j["reportId"] == ReportId::RE_ROLL.get_name())
+                .map(|j| j["reRollSource"].as_str().unwrap_or_default().to_string())
+                .collect::<Vec<_>>();
+            (game.turn_data_home.rerolls, game.turn_data_home.leader_state, reported)
+        };
+        let base = ServerRevision::base();
+        let o909 = ServerRevision::at("0909").unwrap();
+        assert_eq!(run(base, 6), (2, LeaderState::Used, vec!["Leader".to_string()]));
+        assert_eq!(run(o909, 6), (2, LeaderState::Available, vec!["Leader".to_string()]));
+        assert_eq!(run(base, 3), (1, LeaderState::Used, vec!["Leader".to_string()]));
+        assert_eq!(run(o909, 3), (1, LeaderState::Used, vec!["Leader".to_string()]));
+    }
+
+    /// 0909 `findUsedTeamReRollSource` falls back to TEAM_RE_ROLL when no one-drive source and no
+    /// Leader is left: a failed Team Mascot's fallback (source MASCOT_TRR, 3.2.0 reports that
+    /// source, :447) is reported as the team re-roll from the switch on.
+    #[test]
+    fn a_mascot_fallback_reports_the_team_re_roll_from_the_switch_on() {
+        use ffb_model::inducement::inducement::Inducement;
+        use ffb_model::inducement::usage::Usage;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::report::report_id::ReportId;
+        use ffb_model::util::rng::GENERAL_DICE_CATEGORY;
+        let run = |rev: ServerRevision| {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+            game.server_revision = rev;
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 2;
+            game.turn_data_home.inducement_set.add_inducement(Inducement::new("teamMascot", 1, vec![Usage::CONDITIONAL_REROLL]));
+            let mut rng = GameRng::new(0);
+            rng.add_test_roll(GENERAL_DICE_CATEGORY, 1); // the mascot fails
+            use_reroll(&mut game, &ReRollSource::new("Mascot TRR"), "p1", &mut rng);
+            let last = game.report_list.get_reports().iter()
+                .filter_map(|r| r.to_json())
+                .filter(|j| j["reportId"] == ReportId::RE_ROLL.get_name())
+                .map(|j| j["reRollSource"].as_str().unwrap_or_default().to_string())
+                .last();
+            (game.turn_data_home.rerolls, last)
+        };
+        assert_eq!(run(ServerRevision::base()), (1, Some("Mascot TRR".to_string())));
+        assert_eq!(run(ServerRevision::at("0909").unwrap()), (1, Some("Team ReRoll".to_string())));
     }
 
     /// Java `useTeamReRoll` has no bank check — availability gates the OFFER, never the spend

@@ -74,6 +74,8 @@ impl PrayerHandlerFactory {
                 };
                 self.add(Box::new(BadHabitsHandler::new()));
                 self.add(Box::new(BlessedStatueOfNuffleHandler::new()));
+                // §U1.5 PRAYER_BLESSING_OF_NUFFLE: the same Java class after the rename.
+                self.add(Box::new(crate::inducements::bb2025::prayers::blessed_statue_of_nuffle_handler::BlessingOfNuffleHandler::new()));
                 self.add(Box::new(DazzlingCatchingHandler::new()));
                 self.add(Box::new(FanInteractionHandler::new()));
                 self.add(Box::new(FoulingFrenzyHandler::new()));
@@ -208,8 +210,8 @@ fn prayer_display_name_by_name(rules: ffb_model::enums::Rules, name: &str) -> Op
                 .map(|p| p.get_name().to_string())
         }
         Rules::Bb2025 => {
-            let table = ffb_model::inducement::bb2025::prayers::Prayers::new();
-            table.get_all_prayers().values()
+            let all = ffb_model::inducement::bb2025::prayer::Prayer::ALL;
+            all.iter()
                 .find(|p| p.get_name() == name || p.name() == name)
                 .map(|p| p.get_name().to_string())
         }
@@ -231,8 +233,8 @@ fn prayer_duration_by_name(
                 .map(|p| p.get_duration())
         }
         Rules::Bb2025 => {
-            let table = ffb_model::inducement::bb2025::prayers::Prayers::new();
-            table.get_all_prayers().values()
+            let all = ffb_model::inducement::bb2025::prayer::Prayer::ALL;
+            all.iter()
                 .find(|p| p.get_name() == name || p.name() == name)
                 .map(|p| p.get_duration())
         }
@@ -286,7 +288,8 @@ mod tests {
     fn initialize_bb2025_registers_sixteen_handlers() {
         let mut f = PrayerHandlerFactory::new();
         f.initialize(Rules::Bb2025);
-        assert_eq!(f.len(), 16);
+        // 16 + the §U1.5 Blessing of Nuffle variant of BlessedStatueOfNuffleHandler.
+        assert_eq!(f.len(), 16 + 1);
     }
 
     #[test]

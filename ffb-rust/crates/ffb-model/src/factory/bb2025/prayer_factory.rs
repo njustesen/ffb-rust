@@ -20,6 +20,11 @@ impl PrayerFactory {
         self.prayers = Prayers::new().get_all_prayers().clone();
     }
 
+    /// `initialize` for a game at `revision` (§U1.5 PRAYER_BLESSING_OF_NUFFLE: roll 8's prayer).
+    pub fn initialize_at(&mut self, revision: crate::model::server_revision::ServerRevision) {
+        self.prayers = Prayers::new_at(revision).get_all_prayers().clone();
+    }
+
     /// Java: intensivePrayer().
     pub fn intensive_prayer(&self) -> Prayer {
         Prayer::INTENSIVE_TRAINING
@@ -44,6 +49,7 @@ impl PrayerFactory {
             Prayer::THROW_A_ROCK,
             Prayer::UNDER_SCRUTINY,
             Prayer::INTENSIVE_TRAINING,
+            Prayer::BLESSING_OF_NUFFLE,
         ]
         .into_iter()
         .find(|p| p.name() == enum_name)

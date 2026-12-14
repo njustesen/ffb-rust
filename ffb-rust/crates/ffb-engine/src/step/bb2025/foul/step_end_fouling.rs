@@ -92,6 +92,11 @@ impl StepEndFouling {
         let is_on_pitch = player_id.as_deref()
             .and_then(|id| game.field_model.player_coordinate(id))
             .is_some();
+        // From FOUL_CLEARS_DEFENDER (upstream c7d5669ea, 0909 StepEndFouling.java:91):
+        // game.setDefenderId(null), after the factory lookup and before the Blood Lust branch.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::FOUL_CLEARS_DEFENDER) {
+            game.defender_id = None;
+        }
 
         let suffering_blood_lust = game.acting_player.suffering_blood_lust;
         if suffering_blood_lust {
@@ -145,7 +150,7 @@ impl StepEndFouling {
             end_player_action: true,
             end_turn: self.end_turn,
             check_forgo: self.check_forgo,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         };
         StepOutcome::next().push_seq(EndPlayerAction::build_sequence(&params))
     }
@@ -162,7 +167,7 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        { let mut g = Game::new(home, away, Rules::Bb2025); g.server_revision = ffb_model::model::server_revision::ServerRevision::base(); g }
     }
 
     /// Java `initFrom` (:123-131) is the inverse of `toJsonValue` (:113-120).
@@ -182,6 +187,20 @@ mod tests {
         assert_eq!(obj, again);
         assert!(back.end_turn && back.end_player_action && back.check_forgo);
         assert_eq!(back.bloodlust_action, Some(PlayerAction::Move));
+    }
+
+    /// 0909 StepEndFouling.executeStep :91 (upstream c7d5669ea, switch FOUL_CLEARS_DEFENDER): the
+    /// fouled defender is cleared at the end of a foul; 3.2.0 :86-133 keeps it.
+    #[test]
+    fn the_fouled_defender_is_cleared_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, kept) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.defender_id = Some("fouled".into());
+            StepEndFouling::new().start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.defender_id.is_some(), kept, "{rev:?}");
+        }
     }
 
     #[test]

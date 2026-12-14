@@ -139,6 +139,16 @@ mod ruleset_tests {
         assert_eq!(for_name_in(Rules::Bb2025, &options, "Necessary Violence"), Ok(None));
         // newer-server prayer: unknown (the harness drops it before decoding)
         assert_eq!(for_name_in(Rules::Bb2025, &options, "Blessing of Nuffle"), Ok(None));
+        // ... known under a data revision with §U1.5 PRAYER_BLESSING_OF_NUFFLE (44a4a49ff
+        // Prayer.java :93), where the 3.2.0 name is gone.
+        {
+            use crate::model::server_revision::{LoadingRevision, ServerRevision};
+            let _g = LoadingRevision::set(ServerRevision::at("0909").unwrap());
+            assert_eq!(for_name_in(Rules::Bb2025, &options, "Blessing of Nuffle"), Ok(Some("BLESSING_OF_NUFFLE")));
+            assert_eq!(for_name_in(Rules::Bb2025, &options, "Blessed Statue of Nuffle"), Ok(None));
+            assert_eq!(display_name_in(Rules::Bb2025, "BLESSING_OF_NUFFLE"), Some("Blessing of Nuffle"));
+        }
+        assert_eq!(for_name_in(Rules::Bb2025, &options, "Blessed Statue of Nuffle"), Ok(Some("BLESSED_STATUE_OF_NUFFLE")));
         assert!(for_name_in(Rules::Bb2016, &options, "Iron Man").is_err());
         assert_eq!(display_name_in(Rules::Bb2025, "MOLES_UNDER_THE_PITCH"), Some("Moles under the Pitch"));
     }

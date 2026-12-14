@@ -18,6 +18,22 @@ pub fn apply_ask_for_kick_after_roll(seq: &mut [SequenceStep], game: &ffb_model:
     }
 }
 
+/// §U1.5 `DWARFEN_WISDOM`: upstream bb2025 `Kickoff.java` (0909 :35-36, `6de4a3ebb`) adds
+/// `DWARFEN_WISDOM(HANDLE_RECEIVING_TEAM=false)`, `DWARFEN_WISDOM(true)` after the two SETUPs and
+/// before the SWARMING pair. 3.2.0 has no such step; a bb2025 game at the base keeps its sequence.
+pub fn apply_dwarfen_wisdom(seq: &mut Vec<SequenceStep>, game: &ffb_model::model::game::Game) {
+    if game.rules != ffb_model::enums::Rules::Bb2025
+        || !game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_WISDOM)
+    {
+        return;
+    }
+    // After the last SETUP (the receiving team's), i.e. where Java's generator lists them.
+    if let Some(at) = seq.iter().rposition(|s| s.step_id == StepId::Setup) {
+        seq.insert(at + 1, SequenceStep::with_params(StepId::DwarfenWisdom, vec![StepParameter::HandleReceivingTeam(true)]));
+        seq.insert(at + 1, SequenceStep::with_params(StepId::DwarfenWisdom, vec![StepParameter::HandleReceivingTeam(false)]));
+    }
+}
+
 pub fn start_game_sequence() -> Vec<SequenceStep> {
     start_game_sequence_for(ffb_model::enums::Rules::Bb2025)
 }
@@ -220,6 +236,13 @@ pub fn end_game_sequence(admin_mode: bool) -> Vec<SequenceStep> {
 /// hand-written list this replaced left it out, so a bb2020 concession never awarded the
 /// winning team its touchdowns (orc bb2020 seed 1006018: Java "is awarded a touchdown").
 pub fn end_game_sequence_for(rules: ffb_model::enums::Rules, admin_mode: bool) -> Vec<SequenceStep> {
+    end_game_sequence_at(rules, admin_mode, ffb_model::model::server_revision::ServerRevision::base())
+}
+
+/// `end_game_sequence_for` at the game's server revision (bb2025 EndGame gains
+/// ASSIGN_TOUCHDOWNS from switch ASSIGN_TOUCHDOWNS, §U1.5).
+pub fn end_game_sequence_at(rules: ffb_model::enums::Rules, admin_mode: bool,
+                            server_revision: ffb_model::model::server_revision::ServerRevision) -> Vec<SequenceStep> {
     use crate::step::generator::{bb2016, bb2020, bb2025};
     match rules {
         ffb_model::enums::Rules::Bb2016 =>
@@ -227,7 +250,7 @@ pub fn end_game_sequence_for(rules: ffb_model::enums::Rules, admin_mode: bool) -
         ffb_model::enums::Rules::Bb2020 =>
             bb2020::end_game::EndGame::build_sequence(&bb2020::end_game::EndGameParams { admin_mode }),
         ffb_model::enums::Rules::Bb2025 | ffb_model::enums::Rules::Common =>
-            bb2025::end_game::EndGame::build_sequence(&bb2025::end_game::EndGameParams { admin_mode }),
+            bb2025::end_game::EndGame::build_sequence(&bb2025::end_game::EndGameParams { admin_mode, server_revision }),
     }
 }
 
@@ -414,6 +437,32 @@ mod tests {
             let has = |id: StepId| seq.iter().any(|s| s.step_id == id);
             assert_eq!(has(StepId::KickoffScatterRollAskAfter), expect_ask_after, "{rules:?} {enabled}");
             assert_eq!(has(StepId::KickoffScatterRoll), !expect_ask_after, "{rules:?} {enabled}");
+        }
+    }
+
+    /// §U1.5 DWARFEN_WISDOM: 3.2.0 bb2025 `Kickoff.java:32-36` runs SETUP, SETUP, SWARMING x2;
+    /// 0909 `Kickoff.java:32-38` puts DWARFEN_WISDOM(false), DWARFEN_WISDOM(true) between them.
+    /// Other editions' generators never list it.
+    #[test]
+    fn dwarfen_wisdom_follows_the_setups_from_its_switch_on() {
+        use super::*;
+        use ffb_model::enums::Rules;
+        use ffb_model::model::{game::Game, team::Team, server_revision::ServerRevision};
+        for (rules, rev, expect) in [(Rules::Bb2025, "3.2.0", false), (Rules::Bb2025, "0909", true), (Rules::Bb2020, "0909", false)] {
+            let mut game = Game::new(Team::default(), Team::default(), rules);
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            for mut seq in [opening_kickoff_sequence_for(rules), h2_kickoff_sequence_for(rules)] {
+                apply_dwarfen_wisdom(&mut seq, &game);
+                let ids: Vec<StepId> = seq.iter().map(|s| s.step_id).collect();
+                assert_eq!(ids.contains(&StepId::DwarfenWisdom), expect, "{rules:?} {rev}");
+                if expect {
+                    let at = ids.iter().position(|i| *i == StepId::DwarfenWisdom).unwrap();
+                    assert_eq!(&ids[at - 2..at + 3], &[StepId::Setup, StepId::Setup, StepId::DwarfenWisdom,
+                        StepId::DwarfenWisdom, StepId::Swarming]);
+                    assert!(seq[at].params.iter().any(|p| matches!(p, StepParameter::HandleReceivingTeam(false))));
+                    assert!(seq[at + 1].params.iter().any(|p| matches!(p, StepParameter::HandleReceivingTeam(true))));
+                }
+            }
         }
     }
 

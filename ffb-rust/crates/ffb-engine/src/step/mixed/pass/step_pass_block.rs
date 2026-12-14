@@ -47,6 +47,11 @@ pub struct StepPassBlock {
     /// Java `fOldPlayerStates` as its JSON writes it (:298-308): one id per opposing-team player
     /// in roster order, 0 where none was saved; `None` until the window opens.
     pub old_player_state_ids: Option<Vec<u32>>,
+    /// Java `fOldActingPlayerState` (0909, upstream f6129738a, switch
+    /// PASS_BLOCK_KEEPS_OLD_PLAYER_STATE): the thrower's ActingPlayer.oldPlayerState, saved when
+    /// the window opens and restored when it closes. Its JSON key (PLAYER_STATE_OLD) is not
+    /// written: `json_fields` only sees the rules, and 3.2.0 has no such key.
+    pub old_acting_player_state: Option<ffb_model::enums::PlayerState>,
 }
 
 impl StepPassBlock {
@@ -159,6 +164,10 @@ impl StepPassBlock {
                     }
                     None => game.acting_player.clear_player_id(),
                 }
+                // 0909 StepPassBlock.java:191: actingPlayer.setOldPlayerState(fOldActingPlayerState).
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::PASS_BLOCK_KEEPS_OLD_PLAYER_STATE) {
+                    game.acting_player.old_player_state = self.old_acting_player_state;
+                }
                 game.acting_player.player_action = game.thrower_action;
                 game.acting_player.has_passed = true;
                 if resume.current_move >= 0 {
@@ -213,6 +222,10 @@ impl StepPassBlock {
 
             game.set_turn_mode(TurnMode::PassBlock);
             game.home_playing = !game.home_playing;
+            // 0909 StepPassBlock.java:234: fOldActingPlayerState = actingPlayer.getOldPlayerState().
+            if game.server_revision.is_on(ffb_model::model::server_revision::sw::PASS_BLOCK_KEEPS_OLD_PLAYER_STATE) {
+                self.old_acting_player_state = game.acting_player.old_player_state;
+            }
             // Java: game.getActingPlayer().setPlayerId(null) — NOT changeActingPlayer, but
             // setPlayerId itself resets the activation (action, hasPassed, currentMove, used
             // skills ...); the client sees no acting player during the window.
@@ -573,6 +586,30 @@ mod tests {
         assert_eq!(game.acting_player.strength, thrower_strength);
         assert!(game.field_model.player_state("plain1").unwrap().is_active(),
             "saved (active) state restored for non-blocker defenders");
+    }
+
+    /// 3.2.0 StepPassBlock: the window's setPlayerId(null) loses the thrower's oldPlayerState for
+    /// good. 0909 (upstream f6129738a, switch PASS_BLOCK_KEEPS_OLD_PLAYER_STATE) :234 saves it and
+    /// :191 restores it with the thrower.
+    #[test]
+    fn the_thrower_s_old_state_survives_the_window_only_from_the_switch_on() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::model::server_revision::ServerRevision;
+        let old = PlayerState::new(PS_STANDING).change_active(true);
+        for (rev, kept) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = game_with_on_the_ball_defender();
+            game.server_revision = rev;
+            game.acting_player.set_player("p1".into(), PlayerAction::Pass);
+            game.acting_player.old_player_state = Some(old);
+            let mut step = StepPassBlock::new();
+            step.set_parameter(&StepParameter::GotoLabelOnEnd("endPassing".into()));
+            let mut rng = GameRng::new(0);
+            step.start(&mut game, &mut rng);
+            step.set_parameter(&StepParameter::EndTurn(true));
+            step.start(&mut game, &mut rng);
+            assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
+            assert_eq!(game.acting_player.old_player_state, if kept { Some(old) } else { None }, "{rev:?}");
+        }
     }
 
     /// The fresh instance inside the ordinary pass sequence must NOT consume

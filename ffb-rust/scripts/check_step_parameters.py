@@ -69,6 +69,19 @@ KNOWN = {
 }
 # Rust-only transport of state that Java keeps in a shared object or a field of another class.
 RUST_ONLY = {"HOOK_STATE"}
+# Keys an upstream ServerRevision switch adds (§U1.5): the 3.2.0 Java read here has no such key.
+# key -> switch.
+UPSTREAM_KEYS = {"IS_CARRIED_PLAYER": "ILL_CARRY_YOU"}
+RUST_ONLY |= set(UPSTREAM_KEYS)
+# §U1.5 groups 6-12: keys a switch adds to ONE class (3.2.0 has the key elsewhere, so it cannot
+# join UPSTREAM_KEYS). (Java class, kind, key) -> switch.
+UPSTREAM_CLASS_KEYS = {
+    ("StepInitBomb", "publish", "SKIP"): "BOMB_RECHECK_EXPLODE_SKILL",
+    ("StepSteadyFooting", "accept", "REVERT_END_TURN"): "BOMB_TURNOVER_WHEN_DOWN",
+    # §U1.5 acceptance-driven: bb2025 StepInitEndGame feeds the new bb2025 ASSIGN_TOUCHDOWNS.
+    ("StepInitEndGame", "publish", "TOUCHDOWNS"): "ASSIGN_TOUCHDOWNS",
+    ("StepInitEndGame", "publish", "TEAM_ID"): "ASSIGN_TOUCHDOWNS",
+}
 
 
 def snake(name):
@@ -289,9 +302,10 @@ def main():
             if j - r - known:
                 rows.append(f"   {kind:7} only in Java: {', '.join(sorted(j - r - known))}")
                 totals[kind + " only in Java"] += len(j - r - known)
-            if r - j and not a.java_only:
-                rows.append(f"   {kind:7} only in Rust: {', '.join(sorted(r - j))}")
-                totals[kind + " only in Rust"] += len(r - j)
+            rust_only = {k for k in r - j if (cls, kind, k) not in UPSTREAM_CLASS_KEYS}
+            if rust_only and not a.java_only:
+                rows.append(f"   {kind:7} only in Rust: {', '.join(sorted(rust_only))}")
+                totals[kind + " only in Rust"] += len(rust_only)
         if (not a.kind or a.kind == "dice") and java_rolls(jf) and not rust_rolls(rf):
             if ("%s" % rel.split("/")[-1][:-5], "dice", "") not in KNOWN:
                 rows.append("   dice    Java rolls in this class (DiceRoller / handleInjury / dropPlayer); Rust never uses its rng")

@@ -78,6 +78,11 @@ impl Step for StepInitFouling {
             // Java CLIENT_ACTING_PLAYER :101-110: with a player id `changePlayerAction(id,
             // action, isJumping())`, without one `fEndPlayerAction = true`; EXECUTE_STEP.
             Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT): SKIP_STEP when the action is not
+                // available this turn.
+                if !crate::util::turn_action_limit_service::TurnActionLimitService::allows(game, Some(player_id), Some(*player_action)) {
+                    return StepOutcome::cont();
+                }
                 crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
             }
             Action::EndPlayerAction => {

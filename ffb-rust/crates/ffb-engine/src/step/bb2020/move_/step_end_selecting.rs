@@ -259,7 +259,7 @@ impl StepEndSelecting {
                 end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: false,
-                            rules: game.rules,
+                            rules: game.rules, revision: game.server_revision,
             };
             let seq = EndPlayerAction::build_sequence(&params);
             return StepOutcome::next().push_seq(seq);
@@ -360,7 +360,7 @@ impl StepEndSelecting {
             end_player_action: true,
             end_turn: false,
             check_forgo: false,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         };
         // Select params used by special-skill cases (Treacherous, RaidingParty, etc.).
         // Java: new Select.SequenceParams(getGameState(), true, blockTargets)

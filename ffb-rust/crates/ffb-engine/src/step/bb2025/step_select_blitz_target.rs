@@ -130,6 +130,18 @@ impl Step for StepSelectBlitzTarget {
             ) => {
                 self.confirmed = true;
             }
+            // Upstream 47f456de4 / 798d53405 (§U1.5 SQUIG_RAGE) :179-188 CLIENT_ACTING_PLAYER: after
+            // rolling for Squig Rage the blitz may be changed into a different action before
+            // selecting a target. Any other CLIENT_ACTING_PLAYER stays unhandled.
+            Action::DeclarePlayer { player_id, player_action, .. }
+                if crate::step::bb2025::shared::declared_action_change::applies(game) =>
+            {
+                use crate::step::bb2025::shared::declared_action_change::DeclaredActionChange;
+                if DeclaredActionChange::is_requested(game, Some(player_id), Some(*player_action)) {
+                    if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }
+                    return DeclaredActionChange::return_to_action_selection(game);
+                }
+            }
             _ => {}
         }
         self.execute_step(game)
@@ -191,6 +203,14 @@ impl StepSelectBlitzTarget {
             return Some(gen::catch_of_the_day::CatchOfTheDay::build_sequence(&gen::catch_of_the_day::CatchOfTheDayParams {
                 failure_label: goto_label_on_end.into(), rules }));
         }
+        // §U1.5 ILL_CARRY_YOU (0909 bb2025/StepSelectBlitzTarget.java:154-160): this step back on
+        // the stack under the IllCarryYou sequence.
+        if props.contains(&NamedProperties::CAN_CARRY_PARTNER)
+            && rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+        {
+            return Some(gen::ill_carry_you::IllCarryYou::build_sequence());
+        }
         None
     }
 
@@ -209,7 +229,7 @@ impl StepSelectBlitzTarget {
                 end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: self.check_forgo,
-                rules: game.rules,
+                rules: game.rules, revision: game.server_revision,
             });
             return StepOutcome::next().with_clear_stack().push_seq(seq);
         }
@@ -268,9 +288,18 @@ impl StepSelectBlitzTarget {
                 })
             }
             Some(selected) if selected == acting_id => {
+                use crate::step::bb2025::shared::declared_action_change as dac;
+                // Upstream 51da3975b / 798d53405 (§U1.5 SQUIG_RAGE) :248-252: after rolling for
+                // Squig Rage clicking the player returns to the action selection, as the player
+                // stays activated.
+                if dac::applies(game) && dac::DeclaredActionChange::can_change(game) {
+                    if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }
+                    return dac::DeclaredActionChange::return_to_action_selection(game);
+                }
                 // Java :224-225: a player who has already acted is asked to confirm first
                 // (DialogConfirmEndActionParameter); CLIENT_CONFIRM then sets `confirmed`.
-                if game.acting_player.acted() && !self.confirmed {
+                // Upstream 47f456de4 :252: hasActedApartFromRoll (3.2.0 hasActed).
+                if dac::has_acted_apart_from_roll(game) && !self.confirmed {
                     let team_id = game.active_team().id.clone();
                     let parameter = ffb_model::dialog::dialog_confirm_end_action_parameter::DialogConfirmEndActionParameter {
                         team_id: Some(team_id.clone()),
@@ -282,6 +311,17 @@ impl StepSelectBlitzTarget {
                         false,
                     );
                     return StepOutcome::cont().with_prompt(AgentPrompt::ConfirmEndAction { team_id });
+                }
+                // §U1.5 ILL_CARRY_YOU (0909 :236-239): a carried partner is put back first.
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+                    && game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.field_model.carried_player.is_some()
+                {
+                    let carry_skill = game.player(&acting_id)
+                        .and_then(|p| p.skill_id_with_property_in(game.rules, NamedProperties::CAN_CARRY_PARTNER));
+                    if let Some(skill) = carry_skill {
+                        crate::util::util_server_game::UtilServerGame::undo_pick_up_partner(game, skill);
+                    }
                 }
                 // Java :227-229: selecting the acting player himself cancels the selection.
                 if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }
@@ -303,7 +343,8 @@ impl StepSelectBlitzTarget {
                 // Java: new TargetSelectionState(selectedPlayerId); commit() when the acting
                 // player hasActed(); then .select().
                 let mut ts = TargetSelectionState::new(selected.clone());
-                if game.acting_player.acted() {
+                // Upstream 47f456de4 (§U1.5 SQUIG_RAGE) :269: hasActedApartFromRoll (3.2.0 hasActed).
+                if crate::step::bb2025::shared::declared_action_change::has_acted_apart_from_roll(game) {
                     ts.commit();
                 }
                 ts.select();

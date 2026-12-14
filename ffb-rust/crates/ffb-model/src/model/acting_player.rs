@@ -123,6 +123,16 @@ pub struct ActingPlayer {
     /// they may fire once per activation and reset for the next. Skills tracked across the
     /// whole turn live on `Player.used_skills` instead.
     pub used_skills: HashSet<SkillId>,
+    /// Upstream `ActingPlayer.initialAdjacentPartnerIds` (a `HashSet<String>`; after 3.2.0, §U1.5
+    /// ILL_CARRY_YOU): the I'll Carry You partners adjacent when the player was selected. Kept in
+    /// insertion order; Java reads it with `contains` only (the JSON array order is not state).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_adjacent_partner_ids: Vec<PlayerId>,
+    /// Upstream `ActingPlayer.awaitingActionDeclaration` (d97d0232f, §U1.5 SQUIG_RAGE): a Squig
+    /// Rage player has rolled and now waits for the coach to declare the real action. Reset by
+    /// `setPlayerId`; set by StepEndSquigRage and DeclaredActionChange.withdraw.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_action_declaration: bool,
 }
 
 impl ActingPlayer {
@@ -197,6 +207,10 @@ impl ActingPlayer {
             // Java setPlayerId: skillsGrantedBy.clear() — the granted-skill ledger is
             // per-activation; UtilActingPlayer's deselect cleanup reads it BEFORE this reset.
             self.skills_granted_by.clear();
+            // Upstream setPlayerId (0909 ActingPlayer.java:101): initialAdjacentPartnerIds.clear().
+            self.initial_adjacent_partner_ids.clear();
+            // Upstream setPlayerId (head ActingPlayer.java:103): awaitingActionDeclaration = false.
+            self.awaiting_action_declaration = false;
         }
         // Java setPlayerAction: always (re)assign the action.
         self.player_action = Some(action);
@@ -284,6 +298,29 @@ impl ActingPlayer {
         self.standing_up && self.current_move == 3
     }
 
+    /// Upstream `hasActedIgnoring(Skill)` (head ActingPlayer.java:489-509): `hasActed()` where a use
+    /// of `ignored` does not count.
+    pub fn has_acted_ignoring(&self, ignored: SkillId) -> bool {
+        self.has_triggered_effect
+            || self.has_moved
+            || self.has_fouled
+            || self.has_blocked
+            || self.has_passed
+            || self.forgone
+            || self.used_skills.iter().any(|s| *s != ignored)
+    }
+
+    /// Upstream `isAwaitingActionDeclaration()` (head ActingPlayer.java:188).
+    pub fn is_awaiting_action_declaration(&self) -> bool {
+        self.awaiting_action_declaration
+    }
+
+    /// Upstream `setAwaitingActionDeclaration(boolean)` (head ActingPlayer.java:192-198). Java also
+    /// notifies ACTING_PLAYER_SET_AWAITING_ACTION_DECLARATION (a protocol addition, §U1.7).
+    pub fn set_awaiting_action_declaration(&mut self, awaiting: bool) {
+        self.awaiting_action_declaration = awaiting;
+    }
+
     /// Java: `isMustCompleteAction()`.
     pub fn is_must_complete_action(&self) -> bool {
         self.must_complete_action
@@ -302,6 +339,29 @@ impl ActingPlayer {
     /// Java: `setFumblerooskiePending(boolean)`.
     pub fn set_fumblerooskie_pending(&mut self, fumblerooskie_pending: bool) {
         self.fumblerooskie_pending = fumblerooskie_pending;
+    }
+
+    /// Upstream `isInitialAdjacentPartner(String)` (0909 ActingPlayer.java:513).
+    pub fn is_initial_adjacent_partner(&self, player_id: &str) -> bool {
+        self.initial_adjacent_partner_ids.iter().any(|p| p == player_id)
+    }
+
+    /// Upstream `getInitialAdjacentPartnerIds()` (0909 ActingPlayer.java:517).
+    pub fn get_initial_adjacent_partner_ids(&self) -> &[PlayerId] {
+        &self.initial_adjacent_partner_ids
+    }
+
+    /// Upstream `setInitialAdjacentPartnerIds(String[])` (0909 ActingPlayer.java:521-527): replaces
+    /// the set (a set: a repeated id is kept once). Java also notifies
+    /// ACTING_PLAYER_SET_INITIAL_ADJACENT_PARTNER_IDS; the Rust model changes come from the
+    /// snapshot diff, so only a changed set reaches the client.
+    pub fn set_initial_adjacent_partner_ids(&mut self, player_ids: &[PlayerId]) {
+        self.initial_adjacent_partner_ids.clear();
+        for id in player_ids {
+            if !self.initial_adjacent_partner_ids.contains(id) {
+                self.initial_adjacent_partner_ids.push(id.clone());
+            }
+        }
     }
 
     /// Java: `addGrantedSkill(Skill skill, Player<?> player)` — records that `player_id`
@@ -359,6 +419,18 @@ impl ActingPlayer {
         o.insert("mustCompleteAction".into(), Value::Bool(self.must_complete_action));
         o.insert("fellFromRush".into(), Value::Bool(self.fell_from_rush));
         o.insert("hasTriggeredEffect".into(), Value::Bool(self.has_triggered_effect));
+        // Upstream 0909 ActingPlayer.toJsonValue: INITIAL_ADJACENT_PARTNER_IDS, written from the
+        // ILL_CARRY_YOU switch on (the 3.2.0 jar has no such key).
+        if crate::model::server_revision::loading_revision().is_on(crate::model::server_revision::sw::ILL_CARRY_YOU) {
+            let ids = self.initial_adjacent_partner_ids.iter().map(|p| Value::String(p.clone())).collect();
+            o.insert("initialAdjacentPartnerIds".into(), Value::Array(ids));
+        }
+        // Upstream head ActingPlayer.toJsonValue :679: AWAITING_ACTION_DECLARATION, written from
+        // the SQUIG_RAGE switch on (unknown to the 3.2.0 jar). Java writes it before
+        // INITIAL_ADJACENT_PARTNER_IDS; key order is not state.
+        if crate::model::server_revision::loading_revision().is_on(crate::model::server_revision::sw::SQUIG_RAGE) {
+            o.insert("awaitingActionDeclaration".into(), Value::Bool(self.awaiting_action_declaration));
+        }
         Ok(Value::Object(o))
     }
 
@@ -429,6 +501,19 @@ impl ActingPlayer {
         }
         if j::is_defined_in(o, "hasTriggeredEffect") {
             self.has_triggered_effect = j::get_boolean(o, "hasTriggeredEffect")?;
+        }
+        // Upstream head ActingPlayer.initFrom :727-729.
+        if j::is_defined_in(o, "awaitingActionDeclaration") {
+            self.awaiting_action_declaration = j::get_boolean(o, "awaitingActionDeclaration")?;
+        }
+        // Upstream 0909 ActingPlayer.initFrom :614-617.
+        if j::is_defined_in(o, "initialAdjacentPartnerIds") {
+            let ids = j::get_array(o, "initialAdjacentPartnerIds")?.cloned().unwrap_or_default();
+            let ids = ids
+                .iter()
+                .map(|p| p.as_str().map(str::to_string).ok_or_else(|| format!("initialAdjacentPartnerIds: element {p}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            self.set_initial_adjacent_partner_ids(&ids);
         }
         Ok(())
     }
