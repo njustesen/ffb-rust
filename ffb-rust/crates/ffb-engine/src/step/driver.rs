@@ -1474,6 +1474,12 @@ impl DriverGameState {
         game.stalling = effects["stalling"].as_bool().unwrap_or(false);
         game.active_shadowers = effects["playerIds"].as_array()
             .map(|a| a.iter().filter_map(get_str).collect()).unwrap_or_default();
+        // ActiveEffects.initFrom :103-105: LEADERS, the registered leaders (GameState.hasLeader).
+        game.active_leaders.clear();
+        for id in effects["leaders"].as_array().map(|a| a.iter().filter_map(get_str).collect::<Vec<String>>())
+            .unwrap_or_default() {
+            game.add_leader(&id);
+        }
     }
 
     /// The rest of Java `GameState.toJsonValue` (:475, :496-510): GAME_STATUS, PLAYER_IDS (the
@@ -1522,7 +1528,8 @@ impl DriverGameState {
         }
         obj.insert("prayerState".into(), g.prayer_state.to_json_value());
         // Java ActiveEffects.toJsonValue (:111-120). Rust counts the Cheering Fans assists per
-        // team; Java keeps one team id per assist (home first here). Rust tracks no Leader set.
+        // team; Java keeps one team id per assist (home first here). Leaders: Java's HashSet,
+        // here sorted.
         let mut assists: Vec<String> = Vec::new();
         for _ in 0..g.home_additional_assists { assists.push(g.team_home.id.clone()); }
         for _ in 0..g.away_additional_assists { assists.push(g.team_away.id.clone()); }
@@ -1532,7 +1539,7 @@ impl DriverGameState {
             "teamIdsAdditionalAssist": assists,
             "stalling": g.stalling,
             "playerIds": g.active_shadowers,
-            "leaders": Vec::<String>::new(),
+            "leaders": g.active_leaders,
         }));
     }
 

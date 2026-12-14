@@ -30,8 +30,9 @@ impl Default for StateMechanic {
 }
 
 impl StateMechanicTrait for StateMechanic {
-    /// Java: updateLeaderReRollsForTeam.
-    /// BB2025 uses gameState.hasLeader(team); we approximate with team_has_leader_on_field.
+    /// Java: updateLeaderReRollsForTeam (:37-53).
+    /// BB2025 asks `step.getGameState().hasLeader(team)` (:39): the leader registry StepMasterChef
+    /// fills, not the skill (mixed StateMechanic's teamHasLeaderOnField).
     /// Returns Some(new_state) when state transitions occur; caller adds ReportLeader.
     fn update_leader_re_rolls_for_team(
         &self,
@@ -39,7 +40,7 @@ impl StateMechanicTrait for StateMechanic {
         home_team: bool,
     ) -> Option<LeaderState> {
         let team = if home_team { game.team_home.clone() } else { game.team_away.clone() };
-        let has_leader = self.team_has_leader_on_field(&team, &game.field_model);
+        let has_leader = game.has_leader(home_team);
         let turn_data: &mut TurnData = if home_team {
             &mut game.turn_data_home
         } else {
@@ -164,9 +165,8 @@ impl StateMechanicTrait for StateMechanic {
 impl StateMechanic {
     fn reset_leader_state(&self, game: &mut Game) {
         if game.half <= 2 {
-            // Java: gameState.resetLeaders() → activeEffects.clearLeaders()
-            // Rust: we don't use the leader registry — check is done on-the-fly via team_has_leader_on_field.
-            // Resetting leader_state is the equivalent of clearing the reroll grant.
+            // Java resetLeaderState (:85-92): gameState.resetLeaders() → activeEffects.clearLeaders()
+            game.reset_leaders();
             game.turn_data_home.leader_state = LeaderState::None;
             game.turn_data_away.leader_state = LeaderState::None;
         }
@@ -332,6 +332,61 @@ mod tests {
         g.turn_data_home.rerolls = 0;
         m.update_leader_re_rolls_for_team(&mut g, true);
         assert_eq!(g.turn_data_home.rerolls, 0); // max(0-1, 0) = 0
+    }
+
+    /// A home player with Leader standing on the pitch at (5, 5).
+    fn make_leader_on_pitch(game: &mut Game) {
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::{SkillId, SkillWithValue};
+        use ffb_model::enums::PS_STANDING;
+        let mut p = Player { id: "ldr".into(), name: "ldr".into(), nr: 2, ..Default::default() };
+        p.extra_skills.push(SkillWithValue { skill_id: SkillId::Leader, value: None });
+        game.team_home.players.push(p);
+        game.field_model.set_player_coordinate("ldr", ffb_model::types::FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("ldr", ffb_model::enums::PlayerState::new(PS_STANDING));
+    }
+
+    /// U2.3 (replay 1964306, segment k4): bb2025 StateMechanic.updateLeaderReRollsForTeam :39
+    /// asks GameState.hasLeader(team) (:454-461), which counts only players in
+    /// activeEffects.leaders. A Leader on the pitch who was never registered (StepMasterChef
+    /// registers at a half's first turn) grants no re-roll. Rust read the skill instead and gave
+    /// one (mixed StateMechanic's teamHasLeaderOnField, BB2016 / BB2020 only).
+    #[test]
+    fn update_leader_unregistered_leader_on_pitch_grants_nothing() {
+        let m = StateMechanic::new();
+        let mut g = make_game();
+        make_leader_on_pitch(&mut g);
+        g.turn_data_home.rerolls = 2;
+        let result = m.update_leader_re_rolls_for_team(&mut g, true);
+        assert!(result.is_none());
+        assert_eq!(g.turn_data_home.leader_state, LeaderState::None);
+        assert_eq!(g.turn_data_home.rerolls, 2);
+    }
+
+    /// The same Leader, registered (GameState.addLeader): :40-43 NONE -> AVAILABLE, one re-roll.
+    #[test]
+    fn update_leader_registered_leader_on_pitch_grants_re_roll() {
+        let m = StateMechanic::new();
+        let mut g = make_game();
+        make_leader_on_pitch(&mut g);
+        g.add_leader("ldr");
+        g.turn_data_home.rerolls = 2;
+        let result = m.update_leader_re_rolls_for_team(&mut g, true);
+        assert_eq!(result, Some(LeaderState::Available));
+        assert_eq!(g.turn_data_home.rerolls, 3);
+    }
+
+    /// startHalf -> resetLeaderState (:85-92): at half <= 2 gameState.resetLeaders() clears the
+    /// registry; at half 3 it stays.
+    #[test]
+    fn start_half_clears_leader_registry_up_to_half_2() {
+        let m = StateMechanic::new();
+        let mut g = make_game();
+        g.add_leader("ldr");
+        m.start_half(&mut g, 3);
+        assert_eq!(g.active_leaders, vec!["ldr".to_string()]);
+        m.start_half(&mut g, 2);
+        assert!(g.active_leaders.is_empty());
     }
 
     fn make_pump_up_player(game: &mut Game, home: bool) {
