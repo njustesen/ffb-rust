@@ -4272,7 +4272,9 @@ traced to the Java method, line by line.
         command (`gui_declaration`, parked), so the live game takes the tape's path
         (s1192625: the folded GAZE_MOVE kept move squares Java clears).
   *Left before the 1,000:*
-  - a clean run of 20 and of 100 on the round-3 harness (12-14: bc7, 20 new seeds, 19 GREEN; the one red, s1197958, was the kick-off PlaceBallSquare with no client command, now CLIENT_FIELD_COORDINATE + test, merged into cert13 with rounds 2-3);
+  - a clean run of 20 and of 100 on the round-3 harness (12-14 11:30: bc8 on the merged cert13
+    head, 20 new seeds, 19 GREEN; s1198747 red: Java's TapeReplay diverges before command 268
+    after 107 dice while Rust's replay matches the live game -- agent on it. Before that, bc7, 20 new seeds, 19 GREEN; the one red, s1197958, was the kick-off PlaceBallSquare with no client command, now CLIENT_FIELD_COORDINATE + test, merged into cert13 with rounds 2-3);
   - reports and events in the verdict.
 
 ---
