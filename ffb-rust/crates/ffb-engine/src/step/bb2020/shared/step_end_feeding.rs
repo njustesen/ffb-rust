@@ -85,6 +85,14 @@ impl StepEndFeeding {
         crate::step::util_server_steps::mark_skills_tracked_outside_of_activation_and_remove_effects(game);
 
         if self.end_turn {
+            if game.turn_mode != TurnMode::PassBlock {
+                // Java :88-89: every end turn but PASS_BLOCK first calls
+                // changePlayerAction(null, null, false) → clear the acting player, restoring
+                // its MOVING base (STANDING+inactive when acted, PRONE when standing up) — in
+                // REGULAR, KICKOFF_RETURN and BLITZ (a kick-off Blitz! whose activations run
+                // out) alike.
+                crate::step::util_server_steps::change_player_action_to_none(game);
+            }
             match game.turn_mode {
                 TurnMode::PassBlock => {
                     // Java: EndTurn.pushSequence(new EndTurn.SequenceParams(getGameState(), false))
@@ -92,10 +100,6 @@ impl StepEndFeeding {
                     return StepOutcome::next().push_seq(seq);
                 }
                 TurnMode::Regular => {
-                    // Java: changePlayerAction(null, null, false) → clear acting player,
-                    // restoring its MOVING base (STANDING+inactive when acted, PRONE when
-                    // standing up) — full null-path semantics, not just the id clear.
-                    crate::step::util_server_steps::change_player_action_to_none(game);
                     // Java: Inducement(EndOfOpponentTurn, !home)
                     // Java: Inducement(EndOfOwnTurn, home)
                     // Java: push PickMeUp step
@@ -233,6 +237,37 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         let seq_opponent = &out.pushes[0];
         assert!(seq_opponent.iter().all(|s| !s.params.iter().any(|p| matches!(p, StepParameter::CheckForgo(true)))));
+    }
+
+    /// Java bb2020 `StepEndFeeding.executeStep` :84-89: an end turn outside PASS_BLOCK calls
+    /// `UtilServerSteps.changePlayerAction(this, null, null, false)` whatever the turn mode, so a
+    /// kick-off Blitz! (TurnMode.BLITZ) whose activations ran out (StepInitFeeding :160-176)
+    /// clears the acting player too (U3.2, replay 1874882: the last blitzer stayed acting).
+    #[test]
+    fn end_turn_in_a_blitz_turn_clears_the_acting_player() {
+        for mode in [TurnMode::Blitz, TurnMode::KickoffReturn] {
+            let mut game = make_game();
+            game.set_turn_mode(mode);
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::Move);
+            let mut step = StepEndFeeding::new();
+            step.end_turn = true;
+            step.start(&mut game, &mut GameRng::new(0));
+            assert!(game.acting_player.player_id.is_none(), "{:?}", mode);
+            assert!(game.acting_player.player_action.is_none(), "{:?}", mode);
+        }
+    }
+
+    /// Java :85-87: PASS_BLOCK pushes the EndTurn sequence and leaves the acting player alone.
+    #[test]
+    fn end_turn_in_pass_block_keeps_the_acting_player() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::PassBlock);
+        game.acting_player.player_id = Some("p1".into());
+        let mut step = StepEndFeeding::new();
+        step.end_turn = true;
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
     }
 
     #[test]

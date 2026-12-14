@@ -252,8 +252,14 @@ impl StepInitSelecting {
         }
         // :136-137
         util_server_steps::change_player_action(game, player_id, pa, jumping);
-        // :139 EXECUTE_STEP
-        if self.dispatch_player_action.is_some() {
+        // :139 EXECUTE_STEP. executeStep's first two branches (:422-427: an enforced timeout or
+        // fEndTurn ends the turn, fEndPlayerAction the action) come before the dispatch; the
+        // no-dispatch tail below is only its last branch (:441-447). FUMBBL bb2020 1874948 cmd
+        // 1096: a timeout enforced on the opponent's CLIENT_ILLEGAL_PROCEDURE ends the turn at
+        // the next declaration.
+        if self.dispatch_player_action.is_some() || game.timeout_enforced || self.end_turn
+            || self.end_player_action
+        {
             return self.execute_step(game, rng);
         }
         // :441-447 no dispatch: prepareStandingUp() (:451-474), NEXT_STEP only for these three.
@@ -2047,6 +2053,23 @@ mod tests {
         assert_eq!(out.goto_label.as_deref(), Some("end_label"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(_))));
+    }
+
+    /// Java bb2020 StepInitSelecting CLIENT_ACTING_PLAYER ends in EXECUTE_STEP (:139), and
+    /// executeStep's first branch (:422-424) ends the turn when a timeout was enforced
+    /// (AbstractStep.handleIllegalProcedure :287-300 on the opponent's CLIENT_ILLEGAL_PROCEDURE).
+    /// FUMBBL bb2020 1874948 cmd 1096: Rust parked the MOVE and the away turn went on.
+    #[test]
+    fn a_declaration_after_an_enforced_timeout_ends_the_turn() {
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", ffb_model::types::FieldCoordinate::new(10, 7));
+        game.timeout_enforced = true;
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: PlayerAction::Move, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.goto_label.as_deref(), Some("end_label"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))), "{:?}", out.published);
     }
 
     /// A blitzer "p1" that has chosen its target and not moved yet.
