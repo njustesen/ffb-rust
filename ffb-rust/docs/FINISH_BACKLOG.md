@@ -4165,6 +4165,11 @@ traced to the Java method, line by line.
     **Decided:** the engine changed after cert24 (U6.2, U6.3, U3.3, Getting Even), so R8.1's
     certificate is a fresh frozen pair (cert25) once the §U items that change Rust are in; cert24
     stands as the record of 0c25b915b.
+    **Decided 12-14 13:20 (which §U items):** cert25 is the certificate on the 3.2.0 oracle, so it
+    waits for the items that change Rust or the suites on that oracle -- U3.2 (bb2020 tape fixes),
+    U5.1 (BC verdict), U4.2 (census denominators), U2.4's first recorded run -- and NOT for U1.5:
+    U1.5 moves the oracle to the upstream head, whose certificate is U8.1. cert25 runs the new
+    `bias` and `replay` suites too (U5.2, U2.4), and freezes `tape_replay` with the pair.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
