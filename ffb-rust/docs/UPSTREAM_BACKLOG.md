@@ -358,6 +358,14 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     argue-the-call / bribes / star dialogs, Java before (:302-413 v :428-471) -- agent porting
     it with the vampire + negatrait gates. bc10 (running on the older binaries) gets
     `--reverdict` after the rebuild; then the 1,000.
+  - 12-14 ~16:00: StepEndTurn push order ported in all three editions (bb2025 :302-424,
+    bb2020 :299-419, bb2016 :187-367; 2 tests each), merged. Re-verdict bc9 20/20, bc8 18/20:
+    6 of 7 evidence seeds SAME; s1198790 now stops on a hidden report difference (turnEnd
+    `unzapArray` written as ids, Java the full player); s1198747 is a live-tape divergence in
+    both engines. Gate 18/22 ok; the 4 reds (goblin / chaos_dwarf, bb2025 + bb2020) are ACTIONS
+    only, pre-existing on the base exe: Rust dialogs lack Java fields (Ball & Chain TRR
+    defaultValueKey/menuProperty, Breathe Fire messageArray, Shadowing descriptions). Agent on
+    both; both must be green before cert25.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
