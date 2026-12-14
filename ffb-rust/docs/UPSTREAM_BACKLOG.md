@@ -233,6 +233,14 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   changes: `CommandFixtureDump` fixtures regenerated, the round-trip test green. Data:
   `check_skill_names.py`, `gen_java_parity_data.py`. Done: every behaviour row of U1.2 is ticked
   with its commit.
+  - **Decided (12-14):** a switch is cut per behaviour as it stands at each oracle point
+    (3.2.0, ~09-09, ~11-21, head), not per intermediate commit: WIP commits between two oracle
+    points (e.g. I'll Carry You's ONCE_PER_TURN / ONCE_PER_HALF flips n97-n113) are ticked with
+    the switch of the point that ships their end state, because no oracle and no replay ever ran
+    the intermediate state. The rows of `docs/upstream/U14_FIXED_BY_BUILD.txt` are the
+    acceptance replays: a group is done when its targets reach the whistle on the follower at
+    their build's profile. Started 12-14 ~16:50 with groups 1-5 (agent, own worktree); the
+    rest follows as memory frees (2-3 agents at a time).
 - [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
