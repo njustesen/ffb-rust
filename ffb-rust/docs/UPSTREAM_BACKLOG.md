@@ -266,6 +266,15 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     MOVE_STACK and Rust waits for a new path, where Java ends the move -- to be checked when the
     acceptance tapes run. Groups 3-5 (squig rage, re-roll dialogs incl. the rest of
     OfferedSkillService, optional roll modifiers): agent started.
+  - 12-14 ~19:00 on `u15`: **dwarfen wisdom** (DWARFEN_WISDOM 0909, DWARFEN_WISDOM_REACTIVATE
+    1121) and **prayers** (PRAYER_BLESSING_OF_NUFFLE, PRAYER_ROLL_NOT_HARD_CODED,
+    PRAYER_COST_ZERO_SKIPS(+_BB2020), THROW_A_ROCK_SINGLE_INJURY) done; gate 30/30. The 88
+    acceptance tapes now load: **1/88 to the whistle** (1965242). First stops: Leader not
+    marked used after the setups (StepMasterChef, row n155, group "leader / team captain")
+    **50**; jump flag 5; acting player left at turn start 5; die count 6; player results 5;
+    Break Tackle / Fury / Unchannelled 3; defender id kept 4; turn data 2; Getting Even 2;
+    single fields 5 (tape ids in `UPSTREAM_MERGE.md`). From here U1.5 is acceptance-driven:
+    the next group is the one that unblocks the most tapes (leader / team captain first).
 - [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
