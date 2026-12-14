@@ -237,7 +237,12 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   the `#[serde(skip)]` server flags) gets the Java lines it stands for in a doc comment and a
   test, or is replaced by Java's mechanism. With it: one written list of where the folded agent
   path and the parked GUI path may differ, and a test per difference.
-- [~] **U6.4** (2026-12-13, read from code, no run yet) JD-011: in bb2025 `Foul` the sequence
+- [x] **U6.4** closed 2026-12-14: SD-002 / SD-003 done (below); JD-011 traced as far as any game
+  reaches it today (`JAVA_DEFECTS.md` JD-011 "Traced": the referee receives the result, nothing
+  consumes it; the hang needs the apothecary-dialog branch, which none of the three recorded cells
+  reaches on the current agents; mirrored either way). The harness's `FFB_SERVER_DEBUG` crash is
+  fixed and `FFB_SERVER_TRACE=1` added for the next time a game reaches it.
+  History: (2026-12-13, read from code, no run yet) JD-011: in bb2025 `Foul` the sequence
   is FOUL, HANDLE_DROP_PLAYER_CONTEXT, APOTHECARY(DEFENDER), REFEREE (`generator/bb2025/Foul.java:30-33`).
   `StepHandleDropPlayerContext.executeStep` publishes INJURY_RESULT once (:157) to the whole stack;
   nothing consumes it (`StepStack.publishStepParameter` :75-89 stops only on `consume`), and the
