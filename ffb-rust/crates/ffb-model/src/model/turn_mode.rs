@@ -16,6 +16,8 @@ pub enum TurnMode {
     SELECT_BLOCK_KIND, BETWEEN_TURNS,
     TRICKSTER,
     RAIDING_PARTY, HIT_AND_RUN, THEN_I_STARTED_BLASTIN,
+    /// Upstream after 3.2.0 (§U1.5 ILL_CARRY_YOU): bb2025 StepPlaceCarriedPlayer waits for the square.
+    PLACE_CARRIED_PLAYER,
 }
 
 impl TurnMode {
@@ -53,6 +55,7 @@ impl TurnMode {
             TurnMode::RAIDING_PARTY => "raidingParty",
             TurnMode::HIT_AND_RUN => "hitAndRun",
             TurnMode::THEN_I_STARTED_BLASTIN => "thenIStartedBlastin",
+            TurnMode::PLACE_CARRIED_PLAYER => "placeCarriedPlayer",
         }
     }
 
@@ -93,7 +96,7 @@ impl TurnMode {
             Self::BOMB_HOME_BLITZ, Self::BOMB_AWAY_BLITZ, Self::ILLEGAL_SUBSTITUTION,
             Self::SELECT_BLITZ_TARGET, Self::SELECT_GAZE_TARGET, Self::SAFE_PAIR_OF_HANDS,
             Self::SELECT_BLOCK_KIND, Self::BETWEEN_TURNS, Self::TRICKSTER, Self::RAIDING_PARTY,
-            Self::HIT_AND_RUN, Self::THEN_I_STARTED_BLASTIN,
+            Self::HIT_AND_RUN, Self::THEN_I_STARTED_BLASTIN, Self::PLACE_CARRIED_PLAYER,
         ]
     }
 }

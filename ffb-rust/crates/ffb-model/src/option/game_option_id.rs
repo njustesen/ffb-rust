@@ -138,6 +138,8 @@ pub const OVERTIME_KICK_OFF_RESULTS: &str = "overtimeKickOffResults";
 pub const ENABLE_TACKLEZONE_OVERLAYS: &str = "enableTacklezoneOverlays";
 pub const BOMB_BOUNCES_ON_EMPTY_SQUARES: &str = "bombBouncesOnEmptySquares";
 pub const ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION: &str = "animalSavageryLashOutEndsActivation";
+/// Upstream after 3.2.0 (0909 GameOptionId.java:93; §U1.5 ILL_CARRY_YOU).
+pub const CARRIED_PLAYER_BOUNCES_FROM_CARRIER: &str = "carriedPlayerBouncesFromCarrier";
 
 pub const PITCH_URL: &str = "pitchUrl";
 
@@ -283,6 +285,7 @@ pub enum GameOptionId {
     ENABLE_TACKLEZONE_OVERLAYS,
     BOMB_BOUNCES_ON_EMPTY_SQUARES,
     ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION,
+    CARRIED_PLAYER_BOUNCES_FROM_CARRIER,
 
     PITCH_URL,
 }
@@ -417,6 +420,7 @@ impl GameOptionId {
             Self::ENABLE_TACKLEZONE_OVERLAYS => ENABLE_TACKLEZONE_OVERLAYS,
             Self::BOMB_BOUNCES_ON_EMPTY_SQUARES => BOMB_BOUNCES_ON_EMPTY_SQUARES,
             Self::ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION => ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION,
+            Self::CARRIED_PLAYER_BOUNCES_FROM_CARRIER => CARRIED_PLAYER_BOUNCES_FROM_CARRIER,
             Self::PITCH_URL => PITCH_URL,
         }
     }
@@ -503,7 +507,8 @@ impl GameOptionId {
             Self::SNEAKY_GIT_CAN_MOVE_AFTER_FOUL, Self::BOMB_USES_MB, Self::CATCH_WORKS_FOR_BOMBS,
             Self::ONLY_ONE_BRIBE_PER_SEND_OFF, Self::OVERTIME_GOLDEN_GOAL, Self::OVERTIME_KICK_OFF_RESULTS,
             Self::ENABLE_TACKLEZONE_OVERLAYS, Self::BOMB_BOUNCES_ON_EMPTY_SQUARES,
-            Self::ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION, Self::PITCH_URL,
+            Self::ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION, Self::CARRIED_PLAYER_BOUNCES_FROM_CARRIER,
+            Self::PITCH_URL,
         ]
     }
 }
@@ -539,7 +544,8 @@ mod tests {
 
     #[test]
     fn values_has_127_variants() {
-        assert_eq!(GameOptionId::values().len(), 127);
+        // 127 at 3.2.0, plus the upstream options ported since (§U1.5): CARRIED_PLAYER_BOUNCES_FROM_CARRIER.
+        assert_eq!(GameOptionId::values().len(), 127 + 1);
     }
 
     #[test]

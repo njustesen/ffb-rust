@@ -57,7 +57,7 @@ impl StepSelectBlitzTargetEnd {
                     end_player_action: true,
                     end_turn: self.end_turn,
                     check_forgo: false,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
                 });
             return StepOutcome::next().push_seq(seq);
         }

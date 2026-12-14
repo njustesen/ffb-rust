@@ -49,6 +49,9 @@ impl NamedProperties {
     pub const CAN_AVOID_DODGING: &'static str = "canAvoidDodging";
     pub const CAN_AVOID_FALLING_DOWN: &'static str = "canAvoidFallingDown";
     pub const CAN_BE_GAINED_BY_GETTING_EVEN: &'static str = "canBeGainedByGettingEven";
+    /// Java NamedProperties.canCarryPartner ("Can Carry Partner"), upstream after 3.2.0 (§U1.5
+    /// switch ILL_CARRY_YOU; registered by bb2025 IllCarryYou).
+    pub const CAN_CARRY_PARTNER: &'static str = "canCarryPartner";
     pub const CAN_BE_KICKED: &'static str = "canBeKicked";
     pub const CAN_BE_THROWN: &'static str = "canBeThrown";
     pub const CAN_BE_THROWN_IF_STRENGTH_IS_3_OR_LESS: &'static str = "canBeThrownIfStrengthIs3orLess";

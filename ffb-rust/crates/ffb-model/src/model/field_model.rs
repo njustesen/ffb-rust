@@ -103,6 +103,12 @@ pub struct FieldModel {
     /// engine never writes; carried for the replay JSON (BACKLOG §O).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub track_numbers: Vec<TrackNumber>,
+
+    /// Upstream `GameState.getCarriedPlayer()` (server ActiveEffects, after 3.2.0; §U1.5
+    /// ILL_CARRY_YOU). Kept here so `set_player_coordinate` can run the carrier observer inline;
+    /// see `carried_player.rs`. Not part of the client model or the state hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried_player: Option<crate::model::carried_player::CarriedPlayer>,
 }
 
 impl FieldModel {
@@ -136,6 +142,7 @@ impl FieldModel {
             field_markers: Vec::new(),
             bloodspots: Vec::new(),
             track_numbers: Vec::new(),
+            carried_player: None,
         }
     }
 
@@ -185,6 +192,11 @@ impl FieldModel {
             self.coordinate_arrival.insert(id.to_owned(), self.arrival_counter);
         }
         self.player_coordinates.insert(id.to_owned(), coord);
+        // Upstream bb2025 CarriedPlayerCoordinateObserver (FIELD_MODEL_SET_PLAYER_COORDINATE; Java
+        // notifies only a changed coordinate, and an unchanged one would set the same value).
+        if let Some(carried) = self.carried_player.as_mut() {
+            carried.observe_coordinate(id, Some(coord));
+        }
         // Java: FIELD_MODEL_SET_PLAYER_COORDINATE -> ChompRemovalObserver: a box coordinate
         // removes the player's chomps, any other re-checks adjacency (updateChomps).
         if changed && !self.chomped.is_empty() {

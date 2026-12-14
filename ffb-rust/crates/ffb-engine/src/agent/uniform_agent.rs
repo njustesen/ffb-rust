@@ -433,6 +433,13 @@ impl Agent for UniformAgent {
                 let idx = self.pick(squares.len());
                 Action::FuriousOutburstSquare { coord: squares[idx] }
             }
+            Some(AgentPrompt::PlaceCarriedPlayer { squares, .. }) => {
+                let mut squares = squares.clone();
+                squares.sort_by_key(|c| (c.x, c.y));
+                if squares.is_empty() { return Action::EndTurn; }
+                let idx = self.pick(squares.len());
+                Action::PlaceCarriedPlayerSquare { coord: squares[idx] }
+            }
             Some(AgentPrompt::RaidingParty { squares, .. }) => {
                 let mut squares = squares.clone();
                 squares.sort_by_key(|c| (c.x, c.y));

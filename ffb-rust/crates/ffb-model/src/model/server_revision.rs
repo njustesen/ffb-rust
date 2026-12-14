@@ -26,9 +26,31 @@ pub struct Switch {
     pub name: &'static str,
     /// The upstream commit (full hash) that changed the behaviour.
     pub commit: &'static str,
-    /// The commit's date, `YYYY-MM-DD` (upstream order is commit order; dates only resolve tags).
+    /// The date the commit reached upstream `master`, `YYYY-MM-DD` (`on_master` in
+    /// `docs/upstream/upstream_delta.csv`). Branch work reaches master by merges, so the master
+    /// date, not the author date, decides which [`ORACLE_POINTS`] contain the switch.
     pub date: &'static str,
 }
+
+/// An upstream commit we hold a Java jar for (`docs/UPSTREAM_BACKLOG.md` U1.4): a revision tag
+/// naming it turns on every switch that reached master on or before its date. Checked per
+/// switch with `git merge-base --is-ancestor <switch> <oracle>` when the switch is added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OraclePoint {
+    /// Short name (`0909`, `1121`, `head`).
+    pub name: &'static str,
+    /// The upstream commit, full hash.
+    pub commit: &'static str,
+    /// Its date on master, `YYYY-MM-DD`.
+    pub date: &'static str,
+}
+
+/// The oracle points after the base (U1.4 jars `D:/ffb_star/bin/ffb-ai-u14-{0909,1121,head}-f2.jar`).
+pub const ORACLE_POINTS: &[OraclePoint] = &[
+    OraclePoint { name: "0909", commit: "b53c6823548fa69a09f0b24d8b942b687cec41d7", date: "2026-09-09" },
+    OraclePoint { name: "1121", commit: "e078d7989ff16f5369e128e3d8a8583393dfa9fd", date: "2026-11-21" },
+    OraclePoint { name: "u14head", commit: "25e2eec3ed1e8c49489ca6eff661d3532225498f", date: "2026-12-13" },
+];
 
 /// The upstream commit our Java engine derives from (`docs/UPSTREAM_MERGE.md`, U1.1).
 pub const BASE_COMMIT: &str = "1888d61294e7a0fe0efd3bf0154c413a2a91c6a7";
@@ -36,9 +58,80 @@ pub const BASE_COMMIT: &str = "1888d61294e7a0fe0efd3bf0154c413a2a91c6a7";
 pub const BASE_VERSION: &str = "3.2.0";
 pub const BASE_DATE: &str = "2026-03-31";
 
-/// Every switch, oldest first. Index `i` is turned on by any revision with more than `i` switches.
-/// Empty until U1.5 ports the first upstream behaviour change.
-pub const SWITCHES: &[Switch] = &[];
+/// Every switch, ordered by master date (ties: upstream commit order). Index `i` is turned on by
+/// any revision with more than `i` switches. Name an index with [`sw`], which looks it up by name,
+/// so blocks of switches added by separate ports merge by inserting rows at their date.
+pub const SWITCHES: &[Switch] = &[
+    // ── §U1.5 groups 1-5 (ill carry you, command validation, squig rage, re-roll dialogs,
+    //    optional roll modifiers) ──────────────────────────────────────────────────────────
+    // "ill carry you" (delta.csv n38-n154): the bb2025 trait I'll Carry You (Grak &
+    // Crumbleberry) as it ships at the 0909 oracle point; the ICY files are unchanged from 0909
+    // to the head. The WIP flips between (ONCE_PER_TURN / ONCE_PER_HALF, the skill toggle) never
+    // reached an oracle point. Last commit of the group: 17ae749fd (master 07-19).
+    Switch { name: "ILL_CARRY_YOU", commit: "17ae749fd94f331d5f6882ef2313fd30daf31abf", date: "2026-07-19" },
+    // ── end §U1.5 groups 1-5 ──
+];
+
+/// The index of the switch called `name` (compile-time; an unknown name fails the build).
+pub const fn index_of(name: &str) -> usize {
+    let mut i = 0;
+    while i < SWITCHES.len() {
+        let a = SWITCHES[i].name.as_bytes();
+        let b = name.as_bytes();
+        if a.len() == b.len() {
+            let mut j = 0;
+            while j < a.len() && a[j] == b[j] {
+                j += 1;
+            }
+            if j == a.len() {
+                return i;
+            }
+        }
+        i += 1;
+    }
+    panic!("unknown server revision switch")
+}
+
+/// Indices into [`SWITCHES`], for `game.server_revision.is_on(sw::X)`.
+pub mod sw {
+    use super::index_of;
+    // ── §U1.5 groups 1-5 ──
+    /// I'll Carry You (bb2025): the skill, StepIllCarryYou / StepPlaceCarriedPlayer, the carried
+    /// player on the game state, the EndPlayerAction head (PLACE_CARRIED_PLAYER, APOTHECARY
+    /// CROWD_PUSH, CATCH_SCATTER_THROW_IN), IS_CARRIED_PLAYER on the scatter-player steps and the
+    /// acting player's initial adjacent partners.
+    pub const ILL_CARRY_YOU: usize = index_of("ILL_CARRY_YOU");
+    // ── end §U1.5 groups 1-5 ──
+}
+
+thread_local! {
+    static LOADING: std::cell::Cell<Option<ServerRevision>> = const { std::cell::Cell::new(None) };
+}
+
+/// The revision model data is LOADED at: which classes exist in the Java jar that wrote it. A
+/// skill introduced upstream after 3.2.0 is unknown to the 3.2.0 jar (`SkillFactory.forName` ->
+/// null) and known from its switch on, so `SkillFactory::for_name_in` asks this. Unset: the 3.2.0
+/// base, the jar every corpus and suite before §U1.5 was recorded on. A loader that knows its
+/// revision (a tape's `meta.json`) sets it for the load with [`LoadingRevision::set`].
+pub fn loading_revision() -> ServerRevision {
+    LOADING.with(|c| c.get()).unwrap_or_else(ServerRevision::base)
+}
+
+/// Scope guard for [`loading_revision`]; the previous value comes back on drop.
+pub struct LoadingRevision(Option<ServerRevision>);
+
+impl LoadingRevision {
+    pub fn set(revision: ServerRevision) -> Self {
+        LoadingRevision(LOADING.with(|c| c.replace(Some(revision))))
+    }
+}
+
+impl Drop for LoadingRevision {
+    fn drop(&mut self) {
+        let prev = self.0;
+        LOADING.with(|c| c.set(prev));
+    }
+}
 
 /// The upstream server a game behaves as: the number of [`SWITCHES`] that are on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -74,17 +167,29 @@ impl ServerRevision {
             if t < BASE_DATE {
                 return Err(format!("server revision {t}: before the base {BASE_VERSION} ({BASE_DATE}); no backward switch exists"));
             }
-            return Ok(Self { switches_on: SWITCHES.iter().take_while(|s| s.date <= t).count() as u16 });
+            return Ok(Self::on_master_by(t));
+        }
+        if let Some(o) = ORACLE_POINTS.iter().find(|o| o.name == t) {
+            return Ok(Self::on_master_by(o.date));
         }
         if t.len() >= 7 && t.chars().all(|c| c.is_ascii_hexdigit()) {
             if BASE_COMMIT.starts_with(t) {
                 return Ok(Self::base());
             }
+            // An oracle point's commit (a tape's `meta.json` "revision" is its short hash).
+            if let Some(o) = ORACLE_POINTS.iter().find(|o| o.commit.starts_with(t)) {
+                return Ok(Self::on_master_by(o.date));
+            }
             if let Some(i) = SWITCHES.iter().position(|s| s.commit.starts_with(t)) {
                 return Ok(Self { switches_on: i as u16 + 1 });
             }
         }
-        Err(format!("unknown server revision {t:?} (head, base, {BASE_VERSION}, a switch's commit, or YYYY-MM-DD)"))
+        Err(format!("unknown server revision {t:?} (head, base, {BASE_VERSION}, an oracle point 0909/1121/u14head or its commit, a switch's commit, or YYYY-MM-DD)"))
+    }
+
+    /// Every switch that reached master on or before `date` (`YYYY-MM-DD`).
+    fn on_master_by(date: &str) -> Self {
+        Self { switches_on: SWITCHES.iter().take_while(|s| s.date <= date).count() as u16 }
     }
 
     /// Whether switch `index` (a position in [`SWITCHES`]) is on.
@@ -128,6 +233,24 @@ mod tests {
         assert_eq!(ServerRevision::at("head"), Ok(ServerRevision::newest()));
         assert_eq!(ServerRevision::at(BASE_DATE), Ok(ServerRevision { switches_on: SWITCHES.iter().take_while(|s| s.date <= BASE_DATE).count() as u16 }));
         assert_eq!(ServerRevision::at("2026-12-13"), Ok(ServerRevision::newest()));
+    }
+
+    #[test]
+    fn oracle_points_resolve_by_name_and_commit_to_their_master_date() {
+        for o in ORACLE_POINTS {
+            let by_date = ServerRevision::at(o.date).unwrap();
+            assert_eq!(ServerRevision::at(o.name), Ok(by_date), "{o:?}");
+            assert_eq!(ServerRevision::at(&o.commit[..9]), Ok(by_date), "{o:?}");
+            assert_eq!(ServerRevision::at(o.commit), Ok(by_date), "{o:?}");
+            assert!(o.commit.len() == 40 && is_date(o.date) && o.date > BASE_DATE);
+        }
+        // the U1.4 tapes name their jar's short hash in meta.json
+        assert!(ServerRevision::at("e078d7989").is_ok());
+        assert!(ServerRevision::at("b53c68235").is_ok());
+        assert!(ServerRevision::at("25e2eec3e").is_ok());
+        for w in ORACLE_POINTS.windows(2) {
+            assert!(w[0].date < w[1].date);
+        }
     }
 
     #[test]

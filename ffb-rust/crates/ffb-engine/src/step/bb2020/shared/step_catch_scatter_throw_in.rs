@@ -443,7 +443,7 @@ impl StepCatchScatterThrowIn {
                 pushes: vec![],
                 published,
                 prompt: None,
-                clear_stack: false, push_self: false, cleanup_to_label: None
+                clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new()
             };
         }
 
@@ -484,7 +484,7 @@ impl StepCatchScatterThrowIn {
                 pushes: vec![],
                 published,
                 prompt: None,
-                clear_stack: false, push_self: false, cleanup_to_label: None
+                clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new()
             };
         }
 

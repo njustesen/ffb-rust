@@ -194,9 +194,15 @@ impl StepDispatchScatterPlayer {
             .push_seq(seq)
             .publish(StepParameter::UsingBullseye(self.using_bullseye));
         outcome = outcome.publish(StepParameter::IsKickedPlayer(self.is_kicked_player));
-        outcome.publish(StepParameter::OldDefenderState(
+        outcome = outcome.publish(StepParameter::OldDefenderState(
             self.old_player_state.unwrap_or(PlayerState(0)),
-        ))
+        ));
+        // §U1.5 ILL_CARRY_YOU (0909 StepDispatchScatterPlayer.java:131): a thrown player is not
+        // a carried one.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU) {
+            outcome = outcome.publish(StepParameter::IsCarriedPlayer(false));
+        }
+        outcome
     }
 }
 

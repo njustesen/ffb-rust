@@ -191,6 +191,14 @@ impl StepSelectBlitzTarget {
             return Some(gen::catch_of_the_day::CatchOfTheDay::build_sequence(&gen::catch_of_the_day::CatchOfTheDayParams {
                 failure_label: goto_label_on_end.into(), rules }));
         }
+        // §U1.5 ILL_CARRY_YOU (0909 bb2025/StepSelectBlitzTarget.java:154-160): this step back on
+        // the stack under the IllCarryYou sequence.
+        if props.contains(&NamedProperties::CAN_CARRY_PARTNER)
+            && rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+        {
+            return Some(gen::ill_carry_you::IllCarryYou::build_sequence());
+        }
         None
     }
 
@@ -209,7 +217,7 @@ impl StepSelectBlitzTarget {
                 end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: self.check_forgo,
-                rules: game.rules,
+                rules: game.rules, revision: game.server_revision,
             });
             return StepOutcome::next().with_clear_stack().push_seq(seq);
         }
@@ -282,6 +290,17 @@ impl StepSelectBlitzTarget {
                         false,
                     );
                     return StepOutcome::cont().with_prompt(AgentPrompt::ConfirmEndAction { team_id });
+                }
+                // §U1.5 ILL_CARRY_YOU (0909 :236-239): a carried partner is put back first.
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+                    && game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.field_model.carried_player.is_some()
+                {
+                    let carry_skill = game.player(&acting_id)
+                        .and_then(|p| p.skill_id_with_property_in(game.rules, NamedProperties::CAN_CARRY_PARTNER));
+                    if let Some(skill) = carry_skill {
+                        crate::util::util_server_game::UtilServerGame::undo_pick_up_partner(game, skill);
+                    }
                 }
                 // Java :227-229: selecting the acting player himself cancels the selection.
                 if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }

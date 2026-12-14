@@ -23,6 +23,8 @@ pub enum SkillUse {
     DISTRACT_OPPONENT, BULLSEYE, SAVED_FUMBLE_BALL, SAVED_FUMBLE_BOMB,
     GAIN_CLAWS_FOR_BLITZ, RE_ROLL_PUNT_DIRECTION, RE_ROLL_PUNT_DISTANCE,
     AVOID_DODGING, GRANT_SKILL_TO_TEAM_MATE,
+    /// Upstream after 3.2.0 (§U1.5 ILL_CARRY_YOU; 0909 SkillUse.java:77).
+    ILL_CARRY_YOU,
 }
 
 impl SkillUse {
@@ -97,6 +99,7 @@ impl SkillUse {
             SkillUse::RE_ROLL_PUNT_DISTANCE => "reRollPuntDistance",
             SkillUse::AVOID_DODGING => "avoidDodging",
             SkillUse::GRANT_SKILL_TO_TEAM_MATE => "grantSkillToTeamMate",
+            SkillUse::ILL_CARRY_YOU => "illCarryYou",
         }
     }
 
@@ -171,6 +174,7 @@ impl SkillUse {
             SkillUse::RE_ROLL_PUNT_DISTANCE => "to re-roll the punt distance",
             SkillUse::AVOID_DODGING => "to avoid dodge rolls",
             SkillUse::GRANT_SKILL_TO_TEAM_MATE => "to grant a team-mate a skill for this turn",
+            SkillUse::ILL_CARRY_YOU => "to pick up %g team-mate",
         }
     }
     pub fn for_name(name: &str) -> Option<Self> {
@@ -211,7 +215,7 @@ impl SkillUse {
             Self::NO_TACKLEZONE, Self::FORCE_FOLLOW_UP, Self::EYE_GOUGED, Self::DISTRACT_OPPONENT,
             Self::BULLSEYE, Self::SAVED_FUMBLE_BALL, Self::SAVED_FUMBLE_BOMB,
             Self::GAIN_CLAWS_FOR_BLITZ, Self::RE_ROLL_PUNT_DIRECTION, Self::RE_ROLL_PUNT_DISTANCE,
-            Self::AVOID_DODGING, Self::GRANT_SKILL_TO_TEAM_MATE,
+            Self::AVOID_DODGING, Self::GRANT_SKILL_TO_TEAM_MATE, Self::ILL_CARRY_YOU,
         ]
     }
 }

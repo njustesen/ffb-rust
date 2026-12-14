@@ -509,6 +509,16 @@ impl Step for StepInitMoving {
                     // with the jump squares (the DeclareJump arm does the same).
                     game.acting_player.set_jumps_without_modifiers(true);
                     crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(game, true);
+                } else if game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+                    && skill_id.properties_for(game.rules).contains(&NamedProperties::CAN_CARRY_PARTNER)
+                {
+                    // §U1.5 ILL_CARRY_YOU (0909 bb2025/move/StepInitMoving.java:318-325): push a
+                    // fresh Move sequence and the IllCarryYou sequence on top, NEXT_STEP.
+                    use crate::step::generator::bb2025::move_::{Move, MoveParams};
+                    let mv = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+                    let icy = crate::step::generator::bb2025::ill_carry_you::IllCarryYou::build_sequence();
+                    return StepOutcome::next().push_seq(mv).push_seq(icy);
                 }
             }
 
@@ -639,7 +649,7 @@ impl StepInitMoving {
                     StepParameter::CoordinateFrom(Some(coordinate_from)),
                     StepParameter::CoordinateTo(coordinate_to),
                 ],
-                clear_stack: false, push_self: false, cleanup_to_label: None
+                clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new()
             };
         }
         // Java's `StepInitMoving.executeStep` has NO blood-lust branch at all: with an empty

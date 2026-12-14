@@ -15,6 +15,9 @@ pub struct EndPlayerActionParams {
     /// games, but the two Java sequences differ (see `build_sequence`), so BB2020 has to be routed
     /// to its own. Defaults to BB2025 — every live call site should pass `game.rules`.
     pub rules: ffb_model::enums::Rules,
+    /// The game's server revision (`game.server_revision`): upstream switches change this
+    /// sequence (§U1.5). Defaults to the 3.2.0 base.
+    pub revision: ffb_model::model::server_revision::ServerRevision,
 }
 
 impl Default for EndPlayerActionParams {
@@ -25,6 +28,7 @@ impl Default for EndPlayerActionParams {
             end_turn: false,
             check_forgo: false,
             rules: ffb_model::enums::Rules::Bb2025,
+            revision: ffb_model::model::server_revision::ServerRevision::base(),
         }
     }
 }
@@ -75,6 +79,14 @@ impl EndPlayerAction {
 
         let mut seq = Sequence::new();
         let fl = labels::END_FEEDING;
+
+        // §U1.5 ILL_CARRY_YOU (0909 generator/bb2025/EndPlayerAction.java:25-27): place the carried
+        // partner first, then its crowd-push injury and the ball.
+        if params.revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU) {
+            seq.add(StepId::PlaceCarriedPlayer, vec![]);
+            seq.add(StepId::Apothecary, vec![StepParameter::ApothecaryMode(ApothecaryMode::CrowdPush)]);
+            seq.add(StepId::CatchScatterThrowIn, vec![]);
+        }
 
         // 1 REMOVE_TARGET_SELECTION_STATE
         seq.add(StepId::RemoveTargetSelectionState, vec![]);
@@ -186,6 +198,25 @@ mod tests {
         assert_eq!(bb2025.len(), 11);
         assert!(bb2025.iter().any(|s| s.step_id == StepId::StallingPlayer));
         assert!(!bb2025.iter().any(|s| s.step_id == StepId::CheckStalling));
+    }
+
+    /// 0909 generator/bb2025/EndPlayerAction.java:25-27: with ILL_CARRY_YOU the sequence opens
+    /// with PLACE_CARRIED_PLAYER, APOTHECARY(CROWD_PUSH), CATCH_SCATTER_THROW_IN; the 3.2.0 base
+    /// keeps its 11 steps.
+    #[test]
+    fn ill_carry_you_prepends_place_carried_player() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let base = EndPlayerAction::build_sequence(&EndPlayerActionParams::default());
+        assert_eq!(base.len(), 11);
+        assert!(!base.iter().any(|s| s.step_id == StepId::PlaceCarriedPlayer));
+        let on = EndPlayerAction::build_sequence(&EndPlayerActionParams {
+            revision: ServerRevision::at("0909").unwrap(), ..Default::default() });
+        assert_eq!(on.len(), 14);
+        assert_eq!(on[0].step_id, StepId::PlaceCarriedPlayer);
+        assert_eq!(on[1].step_id, StepId::Apothecary);
+        assert!(on[1].params.iter().any(|p| matches!(p, StepParameter::ApothecaryMode(ApothecaryMode::CrowdPush))));
+        assert_eq!(on[2].step_id, StepId::CatchScatterThrowIn);
+        assert_eq!(on[3].step_id, StepId::RemoveTargetSelectionState);
     }
 
     #[test]

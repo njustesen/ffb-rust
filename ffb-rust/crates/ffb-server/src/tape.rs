@@ -246,9 +246,13 @@ pub async fn replay_at(dir: &Path, force: Option<&str>) -> Result<ReplayOutcome,
     let dice_at_init = meta["diceAtInit"].as_u64().unwrap_or(0);
     let game_id = init["game"]["gameId"].as_i64().ok_or("init.json: no game.gameId")?;
     let revision = tape_revision(&meta, force)?;
-
     let mut gs = crate::game_state::GameState::new(game_id);
-    gs.init_from(&init_text)?;
+    {
+        // §U1.5: the tape's init data is read (skill names, JSON keys) as of its revision. Scoped
+        // to this synchronous block: the guard is thread-local.
+        let _loading_revision = ffb_model::model::server_revision::LoadingRevision::set(revision);
+        gs.init_from(&init_text)?;
+    }
     if let Some(game) = gs.get_game_mut() {
         game.server_revision = revision;
     }

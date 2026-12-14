@@ -137,6 +137,9 @@ pub enum Action {
     /// Java: `ClientCommandFieldCoordinate` answering StepFirstMove/SecondMoveFuriousOutburst's
     /// MoveSquare wait (the star teleports next to her stab target, then away again).
     FuriousOutburstSquare { coord: FieldCoordinate },
+    /// Upstream (after 3.2.0, §U1.5 ILL_CARRY_YOU): `ClientCommandFieldCoordinate` answering
+    /// StepPlaceCarriedPlayer's square wait (real board coordinates).
+    PlaceCarriedPlayerSquare { coord: FieldCoordinate },
     /// Move to one adjacent square before a block resolves (Trickster skill).
     TricksterMove { coord: FieldCoordinate },
     /// Java `ClientCommandFieldCoordinate` answering StepPlaceBall's Safe Pair of Hands square

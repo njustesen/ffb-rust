@@ -64,6 +64,9 @@ pub struct StepInitScatterPlayer {
     /// Java: the `scatterResult` FIELD — kept across the SWOOP_DISTANCE re-roll wait, so a
     /// declined offer lands on the first roll.
     swoop_result: Option<ScatterResult>,
+    /// Upstream (after 3.2.0, §U1.5 ILL_CARRY_YOU): isCarriedPlayer -- the I'll Carry You partner
+    /// scattering off its carrier (0909 StepInitScatterPlayer.java:83).
+    is_carried_player: bool,
 }
 
 impl StepInitScatterPlayer {
@@ -82,6 +85,7 @@ impl StepInitScatterPlayer {
             re_rolled_action: None,
             re_roll_source: None,
             swoop_result: None,
+            is_carried_player: false,
         }
     }
 
@@ -263,7 +267,8 @@ impl StepInitScatterPlayer {
             } else {
                 game.team_home.has_player(&hit_player_id)
             };
-            let lethal_spp = vs_opponent && game.player(thrown_player_id)
+            // 0909 :312 `lethalSpp = !isCarriedPlayer && ...` (always false without ILL_CARRY_YOU).
+            let lethal_spp = vs_opponent && !self.is_carried_player && game.player(thrown_player_id)
                 .map(|p| p.has_unused_skill_with_property(NamedProperties::GRANTS_SPP_WHEN_HITTING_OPPONENT_ON_TTM))
                 .unwrap_or(false);
             // violentSpp: thrower (actingPlayer) has grantsSppFromSpecialActionsCas
@@ -410,6 +415,10 @@ impl StepInitScatterPlayer {
         if let Some(old_state) = self.old_player_state {
             outcome = outcome.publish(StepParameter::OldDefenderState(old_state));
         }
+        // 0909 :369 publishParameter(IS_CARRIED_PLAYER, isCarriedPlayer).
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU) {
+            outcome = outcome.publish(StepParameter::IsCarriedPlayer(self.is_carried_player));
+        }
 
         // Java (bb2020): `if (playerLandedUpon != null) publishParameters(UtilServerInjury.dropPlayer(
         //   this, playerLandedUpon, ApothecaryMode.HIT_PLAYER, true));` — published LAST, so a Ball
@@ -511,6 +520,10 @@ impl Step for StepInitScatterPlayer {
             sr.insert("outOfBounds".into(), (!r.in_bounds).into());
             obj.insert("scatterResult".into(), serde_json::Value::Object(sr));
         }
+        // 0909 :392 IS_CARRIED_PLAYER, in data of a revision that has it only.
+        if ffb_model::model::server_revision::loading_revision().is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU) {
+            obj.insert("isCarriedPlayer".into(), self.is_carried_player.into());
+        }
     }
 
     /// Java bb2025 `StepInitScatterPlayer.initFrom` (:387-405). The Rust-only `reported` flag of
@@ -535,6 +548,7 @@ impl Step for StepInitScatterPlayer {
             let sr = JsonIn(sr);
             sr.coordinate("fieldCoordinate").map(|c| ScatterResult::new(c, !sr.bool("outOfBounds")))
         });
+        self.is_carried_player = j.bool("isCarriedPlayer");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -569,6 +583,8 @@ impl Step for StepInitScatterPlayer {
             StepParameter::UsingBullseye(v)          => { self.using_bullseye = *v; true }
             StepParameter::UsingSwoop(v)             => { self.using_swoop = *v; true }
             StepParameter::OldDefenderState(v)       => { self.old_player_state = Some(*v); true }
+            // 0909 :132-134 / :171-173; only ever published with ILL_CARRY_YOU on.
+            StepParameter::IsCarriedPlayer(v)        => { self.is_carried_player = *v; true }
             // bb2020 Java init(): CRASH_LANDING, PASS_DEVIATES
             _ => false,
         }

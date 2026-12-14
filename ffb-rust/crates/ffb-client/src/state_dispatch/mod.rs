@@ -33,7 +33,8 @@ pub fn current_state(game: &Game, our_team_id: &str) -> ClientStateId {
 
         TurnMode::KickoffReturn => ClientStateId::KickoffReturn,
 
-        TurnMode::Regular | TurnMode::BetweenTurns => {
+        // Upstream (§U1.5 ILL_CARRY_YOU): the carrier's coach picks a square mid-turn.
+        TurnMode::Regular | TurnMode::BetweenTurns | TurnMode::PlaceCarriedPlayer => {
             if is_our_turn {
                 ClientStateId::SelectPlayer
             } else {

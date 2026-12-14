@@ -159,7 +159,7 @@ impl StepEndKickTeamMate {
             use crate::step::generator::bb2025::end_player_action::EndPlayerActionParams;
             EndPlayerAction::build_sequence(&EndPlayerActionParams {
                 feeding_allowed: true, end_player_action: true, end_turn: self.end_turn,
-                check_forgo: false, rules: game.rules,
+                check_forgo: false, rules: game.rules, revision: game.server_revision,
             })
         }
     }

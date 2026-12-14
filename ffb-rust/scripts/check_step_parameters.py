@@ -69,6 +69,10 @@ KNOWN = {
 }
 # Rust-only transport of state that Java keeps in a shared object or a field of another class.
 RUST_ONLY = {"HOOK_STATE"}
+# Keys an upstream ServerRevision switch adds (§U1.5): the 3.2.0 Java read here has no such key.
+# key -> switch.
+UPSTREAM_KEYS = {"IS_CARRIED_PLAYER": "ILL_CARRY_YOU"}
+RUST_ONLY |= set(UPSTREAM_KEYS)
 
 
 def snake(name):
