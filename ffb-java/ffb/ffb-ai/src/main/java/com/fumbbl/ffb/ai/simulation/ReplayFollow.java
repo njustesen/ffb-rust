@@ -74,6 +74,16 @@ final class ReplayFollow {
         addSync(sync, java.util.Collections.emptyList());
     }
 
+    static final String OLD_PLAYER_STATE = "\"actingPlayerSetOldPlayerState\"";
+
+    /**
+     * Drift D22: the 2011-era protocol has no actingPlayerSetOldPlayerState (bookkeeping
+     * ActingPlayer.setOldPlayerState keeps for the client; 1105882 sync 62, 1204175 sync 38: the
+     * only difference at the activation). A replay none of whose syncs carries one is compared
+     * without this engine's; any replay that has one keeps the comparison.
+     */
+    boolean replaySendsOldPlayerState;
+
     /**
      * {@code noOps}: replay items that set a value the replay's game already had (drift D19,
      * computed by ReplayFollower from the game before the sync): this engine's model sends no
@@ -94,6 +104,7 @@ final class ReplayFollow {
             markerSyncs++;
             return; // player markers only
         }
+        replaySendsOldPlayerState |= text.contains(OLD_PLAYER_STATE);
         List<String> syncItems = items(text);
         for (String noOp : noOps) {
             syncItems.remove(noOp);
@@ -1039,7 +1050,11 @@ final class ReplayFollow {
             }
             String t = text(sync);
             if (stop == null && t != null) {
-                javaItems.addAll(items(t));
+                for (String item : items(t)) {
+                    if (replaySendsOldPlayerState || !item.contains(OLD_PLAYER_STATE)) {
+                        javaItems.add(item); // drift D22
+                    }
+                }
             }
         }
 
