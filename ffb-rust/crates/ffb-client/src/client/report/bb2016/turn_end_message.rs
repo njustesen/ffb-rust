@@ -49,8 +49,8 @@ impl ReportMessage for TurnEndMessage {
                 status_report.println_indent(indent + 1, " is unaffected.");
             }
         }
-        for player_id in report.get_unzapped_players() {
-            let player = game.player(player_id);
+        for unzapped in report.get_unzapped_players() {
+            let player = game.player(unzapped["playerId"].as_str().unwrap_or_default());
             print_player(status_report, game, indent, true, player);
             status_report.println_indent(indent, " recovers from Zap! spell effect.");
         }
