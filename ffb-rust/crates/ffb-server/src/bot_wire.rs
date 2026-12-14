@@ -195,6 +195,11 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
                     "thrownPlayerId": player_id, "kicked": kicked})),
             }
         }
+        // Java CLIENT_SWOOP (SwoopLogicModule.sendSwoop -> ClientCommandSwoop(actingPlayerId,
+        // targetCoordinate)): the square in the coach's view; StepSwoop un-mirrors the away
+        // coach's square itself, so it goes as the agent gave it (R9.1 bc RED s1207309).
+        Action::Swoop { coord: c } => one(json!({"netCommandId": "clientSwoop",
+            "actingPlayerId": acting, "targetCoordinate": c.to_json_value()})),
         Action::UseProReRollForBlock { die_index } => one(json!({"netCommandId": "clientUseProReRollForBlock", "proIndex": die_index})),
         Action::UseBrawler { target_id } => one(json!({"netCommandId": "clientUseBrawler", "playerId": target_id})),
         Action::UseInducement { inducement_type, card_id, player_ids } => {
@@ -459,6 +464,8 @@ mod tests {
             Action::Acknowledge,
             Action::ArgueTheCall { player_ids: vec!["h1".into()] },
             Action::UseProReRollForBlock { die_index: 1 },
+            // ClientCommandSwoop (actingPlayerId, targetCoordinate): bc RED s1207309.
+            Action::Swoop { coord: FieldCoordinate::new(12, 7) },
             Action::UseSingleBlockDieReRoll { re_roll_source: "Lord of Chaos".into(), die_index: 1 },
             Action::WizardSpell { spell: ffb_engine::action::WizardSpellChoice::Fireball, coord: FieldCoordinate::new(12, 4) },
             Action::SelectSkill { skill_id: ffb_model::enums::SkillId::Fend },

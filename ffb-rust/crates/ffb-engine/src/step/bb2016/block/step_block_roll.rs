@@ -133,7 +133,8 @@ impl StepBlockRoll {
                             let atk_coord = game.field_model.player_coordinates.get(&acting_id).copied();
                             let def_coord = game.field_model.player_coordinates.get(&def_id).copied();
                             let block_strength_defender = match (def_coord, atk_coord) {
-                                (Some(dc), Some(ac)) => ServerUtilPlayer::find_block_strength(game, dc, defender_strength, ac),
+                                (Some(_), Some(_)) => ServerUtilPlayer::find_block_strength_of(
+                                    game, &def_id, defender_strength, &acting_id, false),
                                 _ => defender_strength,
                             };
                             (block_strength_attacker, block_strength_defender)
