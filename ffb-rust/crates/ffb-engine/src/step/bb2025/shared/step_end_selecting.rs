@@ -477,10 +477,11 @@ impl StepEndSelecting {
                         using_breathe_fire: self.using_breathe_fire,
                         using_chomp: self.using_chomp,
                         rules: game.rules,
+                        server_revision: game.server_revision,
                         ..Default::default()
                     }
                 } else {
-                    BlockParams { rules: game.rules, ..Default::default() }
+                    BlockParams { rules: game.rules, server_revision: game.server_revision, ..Default::default() }
                 };
                 let seq = Block::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)

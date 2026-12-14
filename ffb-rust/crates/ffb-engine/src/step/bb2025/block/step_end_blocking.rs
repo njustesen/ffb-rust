@@ -460,6 +460,7 @@ impl StepEndBlocking {
                     using_stab: self.using_stab,
                     ask_for_block_kind,
                     rules: game.rules,
+                    server_revision: game.server_revision,
                     ..Default::default()
                 });
                 return StepOutcome::next()
@@ -600,6 +601,7 @@ impl StepEndBlocking {
             let seq = Block::build_sequence(&BlockParams {
                 publish_defender: true,
                 rules: game.rules,
+                server_revision: game.server_revision,
                 ..Default::default()
             });
             return StepOutcome::next().push_seq(seq);
@@ -812,6 +814,7 @@ impl StepEndBlocking {
                 using_chainsaw: self.using_chainsaw,
                 publish_defender: true,
                 rules: game.rules,
+                server_revision: game.server_revision,
                 ..Default::default()
             });
             ServerUtilBlock::update_dice_decorations(game);
@@ -847,6 +850,7 @@ impl StepEndBlocking {
                     using_chainsaw: true,
                     publish_defender: true,
                     rules: game.rules,
+                    server_revision: game.server_revision,
                     ..Default::default()
                 });
                 return StepOutcome::next().push_seq(seq);

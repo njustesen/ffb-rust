@@ -1123,9 +1123,12 @@ impl StepEndTurn {
             }
             // Java bb2020/bb2025 StepEndTurn: `getGameState().restoreWeather(fNewHalf || fTouchdown)`
             // before the fainting / KO-recovery block (a Weather Mage's weather lasts one turn, or
-            // until the end of the drive). bb2016's StepEndTurn has no such call.
-            crate::step::mixed::inducements::step_weather_mage::restore_weather(
-                game, self.new_half || touchdown);
+            // until the end of the drive). bb2016's StepEndTurn has no such call. From
+            // WEATHER_MAGE_STAYS (upstream 2a460b85d, 0909 bb2025 StepEndTurn) the call is gone.
+            if !crate::step::mixed::inducements::step_weather_mage::weather_mage_weather_stays(game) {
+                crate::step::mixed::inducements::step_weather_mage::restore_weather(
+                    game, self.new_half || touchdown);
+            }
             // Java StepEndTurn:489-495: `getFaintingCount` (the KO-recovery / fainting dice) and
             // `ReportTurnEnd` come BEFORE `deactivateEffectsAndPrayers` and
             // `removeReRollsLastingForDrive`; Rust ran them after, so the lost-re-roll reports

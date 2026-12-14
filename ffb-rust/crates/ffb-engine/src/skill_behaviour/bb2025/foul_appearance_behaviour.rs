@@ -305,7 +305,11 @@ pub fn fail_fa(game: &mut Game, hs: &mut StepFoulAppearanceHookState, ed: FoulAp
 
     // Java: if (actingPlayer.isStandingUp() && (BLITZ_MOVE || blockAction || GAZE_MOVE || kickingDowned))
     //         setPlayerState(player, state.changeBase(PRONE).changeActive(false))
-    if game.acting_player.standing_up {
+    // From JUMP_UP_BEFORE_FOUL_APPEARANCE (upstream ef74589d0) the bb2025 handleFailure has no
+    // such revert (0909 bb2025/FoulAppearanceBehaviour.java:93-95); bb2020 keeps it.
+    let bb2025_no_revert = game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::JUMP_UP_BEFORE_FOUL_APPEARANCE);
+    if game.acting_player.standing_up && !bb2025_no_revert {
         let set_prone = player_action.map(|pa|
             pa == PlayerAction::BlitzMove
             || pa.is_block_action()
@@ -397,6 +401,38 @@ mod tests {
             let sb = reg.get(SkillId::FoulAppearance).expect("registered");
             let hook = sb.get_step_modifiers().iter().find(|m| m.applies_to(StepId::FoulAppearance)).expect("hook");
             assert!(hook.type_name().contains(module), "{rules:?}: {}", hook.type_name());
+        }
+    }
+
+    /// 3.2.0 bb2025 FoulAppearanceBehaviour.java:95-103: a failure puts a standing-up blocker
+    /// back Prone. 0909 (upstream ef74589d0, switch JUMP_UP_BEFORE_FOUL_APPEARANCE) drops that
+    /// branch for bb2025; bb2020 keeps it.
+    #[test]
+    fn a_failed_foul_appearance_reverts_the_stand_up_only_before_the_switch_in_bb2025() {
+        use ffb_model::enums::{PlayerState, Rules, PS_STANDING};
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rules, rev, prone) in [
+            (Rules::Bb2025, ServerRevision::base(), true),
+            (Rules::Bb2025, ServerRevision::at("0909").unwrap(), false),
+            (Rules::Bb2020, ServerRevision::at("0909").unwrap(), true),
+        ] {
+            let mut game = Game::new(crate::step::framework::test_team("home", 0),
+                crate::step::framework::test_team("away", 0), rules);
+            game.server_revision = rev;
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(PlayerAction::Block);
+            game.acting_player.standing_up = true;
+            game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING).change_active(true));
+            let mut hs = StepFoulAppearanceHookState {
+                goto_label_on_failure: "END".into(),
+                re_roll_state: crate::step::abstract_step_with_re_roll::ReRollState::new(),
+                roll: 1,
+                outcome: None,
+            };
+            let ed = if rules == Rules::Bb2025 { FoulAppearanceEdition::BB2025 } else { FoulAppearanceEdition::BB2020 };
+            fail_fa(&mut game, &mut hs, ed);
+            let base = game.field_model.player_state("p1").unwrap().base();
+            assert_eq!(base == PS_PRONE, prone, "{rules:?} {rev:?}");
         }
     }
 }

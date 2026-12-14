@@ -304,6 +304,8 @@ mod tests {
     fn failed_with_standing_up_blitz_move_sets_player_prone() {
         use ffb_model::enums::{PlayerAction, PS_PRONE, PS_STANDING};
         let mut game = make_game();
+        // 3.2.0 behaviour (JUMP_UP_BEFORE_FOUL_APPEARANCE removes the bb2025 revert at 0909).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.set_turn_mode(TurnMode::Regular);
         game.home_playing = true;
         game.turn_data_home.rerolls = 0;

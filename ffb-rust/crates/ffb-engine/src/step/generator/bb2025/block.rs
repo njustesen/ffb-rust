@@ -21,6 +21,10 @@ pub struct BlockParams {
     /// `bb2025/Block.java:43` adds PICK_UP between TRICKSTER and CATCH_SCATTER_THROW_IN and
     /// `bb2020/Block.java` does not.
     pub rules: Rules,
+    /// The game's upstream server revision (`game.server_revision`, §U1.5): from
+    /// JUMP_UP_BEFORE_FOUL_APPEARANCE the sequence runs JUMP_UP before FOUL_APPEARANCE and has
+    /// no STAND_UP.
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
 }
 
 impl Default for BlockParams {
@@ -35,6 +39,7 @@ impl Default for BlockParams {
             ask_for_block_kind: false,
             publish_defender: false,
             rules: Rules::Bb2025,
+            server_revision: ffb_model::model::server_revision::ServerRevision::base(),
         }
     }
 }
@@ -90,20 +95,31 @@ impl Block {
             .with_eventual_defender(params.block_defender_id.clone())
             .add_to(&mut seq);
 
+        // From JUMP_UP_BEFORE_FOUL_APPEARANCE (upstream ef74589d0, 0909 bb2025/Block.java:36-38):
+        // JUMP_UP, FOUL_APPEARANCE, DUMP_OFF and no STAND_UP.
+        let jump_up_first = params.server_revision
+            .is_on(ffb_model::model::server_revision::sw::JUMP_UP_BEFORE_FOUL_APPEARANCE);
+        if jump_up_first {
+            seq.add(StepId::JumpUp, vec![
+                StepParameter::GotoLabelOnFailure(fl.into()),
+            ]);
+        }
         // 3 FOUL_APPEARANCE
         seq.add(StepId::FoulAppearance, vec![
             StepParameter::GotoLabelOnFailure(fl.into()),
         ]);
         // 4 DUMP_OFF
         seq.add(StepId::DumpOff, vec![]);
-        // 5 JUMP_UP
-        seq.add(StepId::JumpUp, vec![
-            StepParameter::GotoLabelOnFailure(fl.into()),
-        ]);
-        // 6 STAND_UP
-        seq.add(StepId::StandUp, vec![
-            StepParameter::GotoLabelOnFailure(fl.into()),
-        ]);
+        if !jump_up_first {
+            // 5 JUMP_UP
+            seq.add(StepId::JumpUp, vec![
+                StepParameter::GotoLabelOnFailure(fl.into()),
+            ]);
+            // 6 STAND_UP
+            seq.add(StepId::StandUp, vec![
+                StepParameter::GotoLabelOnFailure(fl.into()),
+            ]);
+        }
         // 7 BLOCK_STATISTICS
         seq.add(StepId::BlockStatistics, vec![]);
         // 8 DAUNTLESS
@@ -266,6 +282,24 @@ mod tests {
     fn block_sequence_starts_with_init_blocking() {
         let steps = Block::build_sequence(&BlockParams::default());
         assert_eq!(steps[0].step_id, StepId::InitBlocking);
+    }
+
+    /// 3.2.0 bb2025/Block.java:36-39: FOUL_APPEARANCE, DUMP_OFF, JUMP_UP, STAND_UP. 0909
+    /// (upstream ef74589d0, switch JUMP_UP_BEFORE_FOUL_APPEARANCE) :36-38: JUMP_UP,
+    /// FOUL_APPEARANCE, DUMP_OFF, no STAND_UP.
+    #[test]
+    fn jump_up_moves_before_foul_appearance_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let order = |rev: ServerRevision| -> Vec<StepId> {
+            Block::build_sequence(&BlockParams { server_revision: rev, ..Default::default() })
+                .into_iter().map(|s| s.step_id)
+                .filter(|id| matches!(id, StepId::JumpUp | StepId::FoulAppearance | StepId::DumpOff | StepId::StandUp))
+                .collect()
+        };
+        assert_eq!(order(ServerRevision::base()),
+            vec![StepId::FoulAppearance, StepId::DumpOff, StepId::JumpUp, StepId::StandUp]);
+        assert_eq!(order(ServerRevision::at("0909").unwrap()),
+            vec![StepId::JumpUp, StepId::FoulAppearance, StepId::DumpOff]);
     }
 
     #[test]

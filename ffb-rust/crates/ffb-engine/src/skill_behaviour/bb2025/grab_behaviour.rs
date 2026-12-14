@@ -107,9 +107,18 @@ impl StepModifierTrait for GrabStepModifier {
             .map(|a| a == ffb_model::enums::PlayerAction::MultipleBlock)
             .unwrap_or(false);
 
+        // From GRAB_SIDESTEP_BLITZ_OPTION (upstream 53edd9e15, 0909 GrabBehaviour.java:56-57):
+        // blitzGrabEnabled = isOptionEnabled(GRAB_CANCELS_SIDESTEP_DURING_BLITZ);
+        // grabAllowed = !actingPlayer.getPlayerAction().isBlitzing() || blitzGrabEnabled.
+        let grab_allowed = !game.server_revision.is_on(ffb_model::model::server_revision::sw::GRAB_SIDESTEP_BLITZ_OPTION)
+            || !game.acting_player.player_action.is_some_and(|a| a.is_blitzing())
+            || ffb_model::option::util_game_option::is_option_enabled(
+                game, ffb_model::option::game_option_id::GRAB_CANCELS_SIDESTEP_DURING_BLITZ);
+
         // Java: main condition
         if (state.grabbing.is_none() || state.grabbing == Some(true))
             && state.free_square_around_defender
+            && grab_allowed
             && (is_adjacent || is_vicious_vines)
             && !has_cancelling
             && !attacker_conflicts
@@ -254,6 +263,39 @@ mod tests {
             Some(sq), 0, true, vec![],
             HashMap::new(), HashMap::new(), None,
         )
+    }
+
+    /// Upstream 53edd9e15 (0909 GrabBehaviour.java:56-61): `grabAllowed = !isBlitzing() ||
+    /// isOptionEnabled(GRAB_CANCELS_SIDESTEP_DURING_BLITZ)` (factory default false). The new term
+    /// only narrows the condition: BLITZ is not `isBlockAction()` (PlayerAction.java:119-121) and
+    /// `grabOutsideBlock` is a bb2016-only property, so a bb2025 blitz never grabs, at 3.2.0, from
+    /// the switch on, or with the option set. The behaviour change of the row is on the Sidestep
+    /// side (sidestep_behaviour.rs).
+    #[test]
+    fn a_blitz_never_grabs_at_either_revision() {
+        let run = |rev: ffb_model::model::server_revision::ServerRevision, option: bool| {
+            let mut game = make_game();
+            game.server_revision = rev;
+            if option {
+                game.options.set(ffb_model::option::game_option_id::GRAB_CANCELS_SIDESTEP_DURING_BLITZ, "true");
+            }
+            game.team_home.players.push(player_with_skills("att", vec![SkillId::Grab]));
+            game.acting_player.player_id = Some("att".into());
+            game.acting_player.player_action = Some(PlayerAction::Blitz);
+            let def_coord = FieldCoordinate::new(5, 6);
+            game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+            game.defender_id = Some("def".into());
+            game.team_away.players.push(player_with_skills("def", vec![]));
+            game.field_model.set_player_coordinate("def", def_coord);
+            game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+            let mut hs = default_hook_state_with_sq("def", PushbackSquare::new(def_coord, Direction::North, true));
+            hs.pushback_squares = vec![PushbackSquare::new(FieldCoordinate::new(4, 6), Direction::Northwest, true)];
+            GrabStepModifier.handle_execute_step(&mut game, &mut GameRng::new(0), &mut hs)
+        };
+        use ffb_model::model::server_revision::ServerRevision;
+        assert!(!run(ServerRevision::base(), false), "3.2.0: BLITZ is not a block action");
+        assert!(!run(ServerRevision::at("0909").unwrap(), false), "0909: grabAllowed false as well");
+        assert!(!run(ServerRevision::at("0909").unwrap(), true), "0909 + option: still not a block action");
     }
 
     #[test]

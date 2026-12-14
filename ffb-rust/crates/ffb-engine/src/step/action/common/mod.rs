@@ -77,7 +77,16 @@ pub fn cancel_negatrait_player_action(game: &mut Game, player_id: &str) {
             // confused, which the state hash cannot see but Black Ink / gaze eligibility can
             // (isDistracted): a stood-up-and-failed Prone Skrorg Snowpelt stopped being a Black
             // Ink target (star tier: Kiroth Krakeneye, elf vs imperial_nobility bb2025 seed 1).
-            state.change_base(PS_PRONE).change_active(false)
+            // From STAND_UP_CONFUSION (upstream 8d971ca81, 0909 BoneHeadBehaviour.java:147-149,
+            // ReallyStupidBehaviour.java:164-166): `changeBase(PRONE).changeConfused(true)
+            // .changeActive(false)`.
+            let prone = state.change_base(PS_PRONE);
+            let prone = if game.server_revision.is_on(ffb_model::model::server_revision::sw::STAND_UP_CONFUSION) {
+                prone.change_confused(true)
+            } else {
+                prone
+            };
+            prone.change_active(false)
         } else {
             // Java: changeConfused(true).changeActive(false)
             state.change_confused(true).change_active(false)
@@ -116,10 +125,24 @@ mod tests {
         // `if (actingPlayer.isStandingUp()) changeBase(PRONE).changeActive(false)` — no
         // changeConfused anywhere on that branch (no Java site combines PRONE with confused).
         let (mut game, pid) = make_game(true);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         cancel_negatrait_player_action(&mut game, &pid);
         let state = game.field_model.player_state(&pid).unwrap();
         assert_eq!(state.base(), PS_PRONE);
         assert!(!state.is_confused(), "bb2025 standing-up failure is Prone, not confused");
+        assert!(!state.is_active());
+    }
+
+    /// 0909 BoneHeadBehaviour.java:147-149 / ReallyStupidBehaviour.java:164-166 (upstream
+    /// 8d971ca81, switch STAND_UP_CONFUSION): the standing-up failure is Prone AND confused.
+    #[test]
+    fn standing_up_failure_is_prone_and_confused_from_the_switch_on() {
+        let (mut game, pid) = make_game(true);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+        cancel_negatrait_player_action(&mut game, &pid);
+        let state = game.field_model.player_state(&pid).unwrap();
+        assert_eq!(state.base(), PS_PRONE);
+        assert!(state.is_confused());
         assert!(!state.is_active());
     }
 

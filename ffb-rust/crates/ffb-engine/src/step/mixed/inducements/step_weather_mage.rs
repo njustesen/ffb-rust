@@ -163,14 +163,32 @@ pub const DIALOG_TITLE: &str = "Weather Mage";
 /// Java `StepWeatherMage.replaceWeather(weather, modifier, effect)`: `GameState.replaceWeather`
 /// plus the result report, whose old weather is the one `replaceWeather` returns (the weather
 /// before the FIRST mage of the drive).
+///
+/// From WEATHER_MAGE_STAYS (upstream 2a460b85d, 0909 bb2025 `inducements/StepWeatherMage.java`
+/// :57-58 and :99-100) the bb2025 step sets the weather directly and reports the current weather
+/// as the old one: nothing is remembered, nothing restored (bb2025 StepEndTurn drops
+/// `restoreWeather`). bb2020 keeps the mixed class (renamed `bb2020/inducements`).
 fn replace_weather_with_report(game: &mut Game, weather: Weather, modifier: i32, effect: WeatherMageEffect) {
-    let old = replace_weather(game, weather);
+    let old = if weather_mage_weather_stays(game) {
+        let old = game.field_model.weather;
+        game.field_model.weather = weather;
+        old
+    } else {
+        replace_weather(game, weather)
+    };
     game.report_list.add(ReportWeatherMageResult::new(
         modifier,
         Some(weather.name().to_string()),
         Some(effect),
         Some(old.name().to_string()),
     ));
+}
+
+/// bb2025 from WEATHER_MAGE_STAYS (upstream 2a460b85d): a Weather Mage's weather stays until a
+/// new Changing Weather kick-off result.
+pub fn weather_mage_weather_stays(game: &Game) -> bool {
+    game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::WEATHER_MAGE_STAYS)
 }
 
 /// Java `GameState.replaceWeather(Weather)`: remember the original weather once, skip the next
@@ -379,6 +397,29 @@ mod tests {
         restore_weather(&mut game, true);
         assert_eq!(game.field_model.weather, Weather::Nice);
         assert!(game.old_weather.is_none() && !game.skip_restore_weather);
+    }
+
+    /// 3.2.0 mixed StepWeatherMage :56 `replaceWeather` remembers the old weather for
+    /// `GameState.restoreWeather`; 0909 bb2025 `inducements/StepWeatherMage.java:57-58` (upstream
+    /// 2a460b85d, switch WEATHER_MAGE_STAYS) sets it directly and remembers nothing. bb2020 keeps
+    /// the old class at every revision.
+    #[test]
+    fn a_bb2025_mage_remembers_no_weather_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let at0909 = || ServerRevision::at("0909").unwrap();
+        for (rules, rev, remembered) in [(Rules::Bb2025, ServerRevision::base(), true),
+                                         (Rules::Bb2025, at0909(), false),
+                                         (Rules::Bb2020, at0909(), true)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.server_revision = rev;
+            game.field_model.weather = Weather::Nice;
+            let mut step = StepWeatherMage::new();
+            step.handle_command(&Action::SelectWeather { weather: Weather::Blizzard }, &mut game, &mut GameRng::new(0));
+            assert_eq!(game.field_model.weather, Weather::Blizzard);
+            assert_eq!(game.old_weather.is_some(), remembered, "{rules:?} {rev:?}");
+            let report = game.report_list.get_reports().last().unwrap().to_json().unwrap();
+            assert_eq!(report["oldWeather"], Weather::Nice.name(), "{report}");
+        }
     }
 
     /// Java: the chosen weather's report carries the modifier the dialog listed for it.

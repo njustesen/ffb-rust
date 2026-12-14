@@ -253,9 +253,14 @@ impl StepAnimalSavageryHookState {
                 AnimalSavageryCancelActionCommand.execute(game, rng);
                 if let Some(state) = game.field_model.player_state(&acting_player_id) {
                     // Java: standing up -> PRONE + inactive; else STANDING + inactive + CONFUSED (the
-                    // confused bit only on the standing branch).
+                    // confused bit only on the standing branch). From STAND_UP_CONFUSION (upstream
+                    // 8d971ca81, 0909 :171-173) the standing-up branch is confused as well.
+                    let confused_standing_up = game.server_revision
+                        .is_on(ffb_model::model::server_revision::sw::STAND_UP_CONFUSION);
                     let new_state = if game.acting_player.standing_up {
-                        state.change_base(PS_PRONE).change_active(false)
+                        let prone = state.change_base(PS_PRONE);
+                        let prone = if confused_standing_up { prone.change_confused(true) } else { prone };
+                        prone.change_active(false)
                     } else {
                         state.change_base(PS_STANDING).change_active(false).change_confused(true)
                     };
@@ -688,5 +693,36 @@ mod registration_tests {
         let reg = crate::skill_behaviour::registry::registry_for(ffb_model::enums::Rules::Bb2025);
         let name = reg.get(SkillId::AnimalSavagery).expect("registered").get_step_modifiers()[0].type_name();
         assert!(name.contains("::bb2025::animal_savagery_behaviour::"), "{name}");
+    }
+
+    /// 3.2.0 AnimalSavageryBehaviour :171-173: with no one to lash out at, a player who was
+    /// standing up goes back Prone, not confused; 0909 (upstream 8d971ca81, switch
+    /// STAND_UP_CONFUSION) adds `changeConfused(true)`.
+    #[test]
+    fn a_standing_up_savage_with_no_target_is_confused_from_the_switch_on() {
+        use crate::step::mixed::shared::step_animal_savagery::{AnimalSavageryState, StepAnimalSavageryHookState};
+        use ffb_model::enums::{PlayerState, Rules, PS_PRONE};
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, confused) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = Game::new(crate::step::framework::test_team("home", 0),
+                crate::step::framework::test_team("away", 0), Rules::Bb2025);
+            game.server_revision = rev;
+            game.home_playing = true;
+            game.team_home.players.push(ffb_model::model::player::Player { id: "p1".into(), ..Default::default() });
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.standing_up = true;
+            game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE).change_active(true));
+            // Java: `else if (state.attackOpponent != null) status = FAILURE` -- no lash-out target.
+            let mut hs = StepAnimalSavageryHookState {
+                state: AnimalSavageryState { attack_opponent: Some(false), ..Default::default() },
+                re_rolled_action: None, re_roll_source: None, outcome: None,
+            };
+            hs.execute_hook(&mut game, &mut GameRng::new(0), true);
+            let state = game.field_model.player_state("p1").unwrap();
+            assert_eq!(state.base(), PS_PRONE, "{rev:?}");
+            assert_eq!(state.is_confused(), confused, "{rev:?}");
+            assert!(!state.is_active());
+        }
     }
 }

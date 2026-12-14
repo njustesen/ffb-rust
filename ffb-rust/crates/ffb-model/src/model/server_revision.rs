@@ -76,12 +76,23 @@ pub const SWITCHES: &[Switch] = &[
     // prayers n24: the hard-coded prayer roll 8 of n16 removed (random bb2025 prayers again).
     Switch { name: "PRAYER_ROLL_NOT_HARD_CODED", commit: "c94dc4f2b8ae556bae013e4b9ade794966f5b222", date: "2026-04-04" },
     // ── end §U1.5 groups wisdom-prayers-grit (04-04) ──
+    // ── §U1.5 acceptance-driven groups (u15f, 04-06) ──
+    // weather mage (2a460b85d, master 04-06): bb2025 StepWeatherMage sets the weather for good;
+    // bb2025 StepEndTurn no longer calls GameState.restoreWeather.
+    Switch { name: "WEATHER_MAGE_STAYS", commit: "2a460b85d1460914294720d7161dec630820f68d", date: "2026-04-06" },
+    // stand-up confusion (8d971ca81, master 04-06): a bb2025 Bone Head / Really Stupid / Animal
+    // Savagery failure while standing up leaves the player Prone AND confused.
+    Switch { name: "STAND_UP_CONFUSION", commit: "8d971ca8194f8ead3b2fb6e44e4270e448c9be8c", date: "2026-04-06" },
     // g6-12 bomb n28: a Ball & Chain player hit by a bomb skips the armour roll (bb2020, bb2025).
     Switch { name: "BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL", commit: "f668dfbff851f822acfd903a90ba8e900f24b61b", date: "2026-04-07" },
     // ── §U1.5 acceptance-driven groups (u15f, 04-14) ──
     // apothecary n30 (55ffd9303, master 04-14): bb2025 StepApothecaryMultiple applies every
     // injury result with updateStats = true (casualty / SPP player results recorded).
     Switch { name: "APOTHECARY_MULTIPLE_UPDATES_STATS", commit: "55ffd9303daf6050ed6006c09318d9afc8a98d15", date: "2026-04-14" },
+    // grab (53edd9e15 + ff9c4c237, master 05-22): game option grabCancelsSidestepDuringBlitz
+    // (default false); bb2025 GrabBehaviour does not grab during a blitz and SidestepBehaviour
+    // ignores a Grab cancel during a blitz unless the option is on.
+    Switch { name: "GRAB_SIDESTEP_BLITZ_OPTION", commit: "53edd9e15a171b76e1ad102af389749ddd7e7160", date: "2026-05-22" },
     // ── §U1.5 groups wisdom-prayers-grit, rows at their master date ──
     // wisdom n58/n59/n60/n68/n84 (PR #251, merged dd87f2817, master 06-09): bb2025 kick-off
     // StepDwarfenWisdom x2 after the two SETUPs; Josef Bugman bought as an infamous-staff
@@ -112,6 +123,11 @@ pub const SWITCHES: &[Switch] = &[
     // out-of-range target (PassRangeService); the refactors n138-n143 that follow it the same day
     // are equivalent.
     Switch { name: "PASS_RANGE_GUARD", commit: "1a45f7b3ecc9dc7a48189a8e3847e9e14b79d216", date: "2026-07-18" },
+    // ── §U1.5 acceptance-driven groups (u15f, 07-18) ──
+    // getting even option (484de8a27 DISABLE_GETTING_EVEN, inverted by ee5cf6c52, master 07-18):
+    // game option enableGettingEven (default true); bb2025 StepApothecary / StepApothecaryMultiple
+    // only offer Getting Even when it is on.
+    Switch { name: "ENABLE_GETTING_EVEN_OPTION", commit: "ee5cf6c52dc0ec09708ef16746020d6c183ec5e8", date: "2026-07-18" },
     // "ill carry you" (delta.csv n38-n154): the bb2025 trait I'll Carry You (Grak &
     // Crumbleberry) as it ships at the 0909 oracle point; the ICY files are unchanged from 0909
     // to the head. The WIP flips between (ONCE_PER_TURN / ONCE_PER_HALF, the skill toggle) never
@@ -122,11 +138,18 @@ pub const SWITCHES: &[Switch] = &[
     // StepMasterChef.setLeaders marks every unused Leader used at the half's start and registers
     // only those on the pitch (end state ea244a6d7, shipped at 0909).
     Switch { name: "LEADER_MARKED_USED_ON_PITCH", commit: "ea244a6d78e08c9a21ec781aadd442ccbcd17182", date: "2026-07-19" },
+    // jump up / foul appearance (ef74589d0, master 07-19 16:15): bb2025 Block runs JUMP_UP before
+    // FOUL_APPEARANCE and drops STAND_UP; a failed Foul Appearance no longer knocks a
+    // standing-up blocker Prone.
+    Switch { name: "JUMP_UP_BEFORE_FOUL_APPEARANCE", commit: "ef74589d0b067646edbb9845b5c216b4fc7ddeef", date: "2026-07-19" },
     // getting even n144 (c090a6396, 07-18) + n159 (c512d46f4, 07-20): bb2025 StepGettingEven
     // skips stars, mercenaries and infamous staff (end state c512d46f4, shipped at 0909).
     Switch { name: "GETTING_EVEN_NOT_FOR_STARS", commit: "c512d46f4d0cf49916a888e92c768dae98422ec9", date: "2026-07-20" },
     // g6-12 bomb n161: a bomb turn sends to the box at the bombardier team's turn number.
     Switch { name: "BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER", commit: "54217e7bbca0621578ccc91f2e3d9aa63edc3c49", date: "2026-07-20" },
+    // chainsaw kickback (aacc69585, master 07-22): the bb2025 block / foul chainsaw kickback no
+    // longer needs an armour break to knock the chainsaw player down (requiresArmourBreak false).
+    Switch { name: "CHAINSAW_KICKBACK_KNOCKS_DOWN", commit: "aacc6958558e378c6bfa26e621906c3098f237f4", date: "2026-07-22" },
     // "command validation" n170 + n173 (master 07-25 / 07-26): bb2025 StepInitThrowTeamMate keeps
     // the chosen thrown player against a duplicate CLIENT_THROW_TEAM_MATE (a PICKED_UP player is
     // skipped); the end state at 0909 is 948263e57.
@@ -281,6 +304,18 @@ pub mod sw {
     pub const GETTING_EVEN_NOT_FOR_STARS: usize = index_of("GETTING_EVEN_NOT_FOR_STARS");
     /// bb2025 StepApothecaryMultiple: injuries applied with updateStats = true.
     pub const APOTHECARY_MULTIPLE_UPDATES_STATS: usize = index_of("APOTHECARY_MULTIPLE_UPDATES_STATS");
+    /// bb2025 StepWeatherMage / StepEndTurn: a Weather Mage's weather is not restored.
+    pub const WEATHER_MAGE_STAYS: usize = index_of("WEATHER_MAGE_STAYS");
+    /// bb2025 Bone Head / Really Stupid / Animal Savagery: a standing-up failure is also confused.
+    pub const STAND_UP_CONFUSION: usize = index_of("STAND_UP_CONFUSION");
+    /// bb2025 StepBlockChainsaw / StepFoulChainsaw: the kickback knocks down without an armour break.
+    pub const CHAINSAW_KICKBACK_KNOCKS_DOWN: usize = index_of("CHAINSAW_KICKBACK_KNOCKS_DOWN");
+    /// bb2025 Block generator / FoulAppearanceBehaviour: Jump Up before Foul Appearance.
+    pub const JUMP_UP_BEFORE_FOUL_APPEARANCE: usize = index_of("JUMP_UP_BEFORE_FOUL_APPEARANCE");
+    /// bb2025 StepApothecary / StepApothecaryMultiple: Getting Even only with enableGettingEven.
+    pub const ENABLE_GETTING_EVEN_OPTION: usize = index_of("ENABLE_GETTING_EVEN_OPTION");
+    /// bb2025 Grab / Sidestep: no Grab during a blitz unless grabCancelsSidestepDuringBlitz.
+    pub const GRAB_SIDESTEP_BLITZ_OPTION: usize = index_of("GRAB_SIDESTEP_BLITZ_OPTION");
     /// bb2025 StepEndBlocking: a Projectile Vomit blitz does not move on.
     pub const PV_BLITZ_ENDS_ACTIVATION: usize = index_of("PV_BLITZ_ENDS_ACTIVATION");
     // ── end §U1.5 acceptance-driven groups ──
@@ -483,7 +518,9 @@ mod tests {
         let at = |t| ServerRevision::at(t).unwrap();
         for s in [sw::APOTHECARY_MULTIPLE_UPDATES_STATS, sw::FOUL_CLEARS_DEFENDER, sw::PV_BLITZ_ENDS_ACTIVATION,
                   sw::TEAM_CAPTAIN_SAVES_LEADER, sw::LEADER_MARKED_USED_ON_PITCH, sw::GETTING_EVEN_NOT_FOR_STARS,
-                  sw::END_MOVING_CLEARS_DEFENDER] {
+                  sw::END_MOVING_CLEARS_DEFENDER, sw::GRAB_SIDESTEP_BLITZ_OPTION, sw::ENABLE_GETTING_EVEN_OPTION,
+                  sw::WEATHER_MAGE_STAYS, sw::STAND_UP_CONFUSION,
+                  sw::CHAINSAW_KICKBACK_KNOCKS_DOWN, sw::JUMP_UP_BEFORE_FOUL_APPEARANCE] {
             assert!(!ServerRevision::base().is_on(s) && at("0909").is_on(s) && at("1121").is_on(s));
         }
     }

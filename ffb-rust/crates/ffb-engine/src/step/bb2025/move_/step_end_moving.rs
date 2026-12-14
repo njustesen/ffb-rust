@@ -228,7 +228,7 @@ impl StepEndMoving {
             // fallback for a dispatch with no command id. It can be stale: a Shadowing roll just
             // before leaves the shadower there (FUMBBL 1963651).
             let defender = self.block_defender_id.clone().or_else(|| game.defender_id.clone());
-            if let Some(seq) = self.push_sequence_for_player_action(dispatch_action, game.rules, defender) {
+            if let Some(seq) = self.push_sequence_for_player_action(dispatch_action, game.rules, defender, game.server_revision) {
                 return StepOutcome::next().push_seq(seq);
             }
         }
@@ -308,6 +308,7 @@ impl StepEndMoving {
                 using_chainsaw: self.using_chainsaw,
                 ask_for_block_kind,
                 rules: game.rules,
+                server_revision: game.server_revision,
                 ..Default::default()
             });
             return StepOutcome::next().push_seq(seq);
@@ -327,7 +328,7 @@ impl StepEndMoving {
                     || action == PlayerAction::HandOver)
                     && !has_ball;
                 if !action.is_moving() && !pass_or_handover_no_ball {
-                    if let Some(seq) = self.push_sequence_for_player_action(action, game.rules, game.defender_id.clone()) {
+                    if let Some(seq) = self.push_sequence_for_player_action(action, game.rules, game.defender_id.clone(), game.server_revision) {
                         return StepOutcome::next().push_seq(seq);
                     }
                 }
@@ -421,6 +422,7 @@ impl StepEndMoving {
         action: PlayerAction,
         rules: ffb_model::enums::Rules,
         block_defender_id: Option<String>,
+        revision: ffb_model::model::server_revision::ServerRevision,
     ) -> Option<Vec<crate::step::framework::SequenceStep>> {
         match action {
             // Java: VICIOUS_VINES | BLOCK → Block sequence
@@ -432,6 +434,7 @@ impl StepEndMoving {
                     // shared BB2025 generator's Default is BB2025. Measured parity-neutral across
                     // 3000 BB2020 games with and without; kept because it is what Java does.
                     rules,
+                    server_revision: revision,
                     ..Default::default()
                 }))
             }
@@ -1120,7 +1123,8 @@ mod tests {
 
         let pick_ups_before_block_roll = |action: PlayerAction, rules: Rules| {
             let steps = StepEndMoving::default()
-                .push_sequence_for_player_action(action, rules, Some("def".into()))
+                .push_sequence_for_player_action(action, rules, Some("def".into()),
+                    ffb_model::model::server_revision::ServerRevision::base())
                 .expect("sequence must be built");
             let block_roll = steps.iter().position(|s| s.step_id == StepId::BlockRoll)
                 .expect("every block sequence must contain BLOCK_ROLL");
@@ -1152,7 +1156,8 @@ mod tests {
 
         let hooks = |action: PlayerAction, rules: Rules| {
             let steps = StepEndMoving::default()
-                .push_sequence_for_player_action(action, rules, None)
+                .push_sequence_for_player_action(action, rules, None,
+                    ffb_model::model::server_revision::ServerRevision::base())
                 .expect("sequence must be built");
             (
                 steps.iter().filter(|s| s.step_id == StepId::CloudBurster).count(),

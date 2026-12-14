@@ -476,6 +476,14 @@ impl StepApothecaryMultiple {
             if !ctx.injury.map(|s| s.is_si()).unwrap_or(false) {
                 continue;
             }
+            // From ENABLE_GETTING_EVEN_OPTION (upstream 484de8a27 / ee5cf6c52, 0909
+            // StepApothecaryMultiple.java:474-475): `&& isOptionEnabled(game, ENABLE_GETTING_EVEN)`.
+            if game.server_revision.is_on(ffb_model::model::server_revision::sw::ENABLE_GETTING_EVEN_OPTION)
+                && !ffb_model::option::util_game_option::is_option_enabled(
+                    game, ffb_model::option::game_option_id::ENABLE_GETTING_EVEN)
+            {
+                continue;
+            }
             let keywords = apo::getting_even_keywords(game, attacker_id, defender_id);
             if !keywords.is_empty() {
                 self.getting_even_results.push(defender_id.to_string());
@@ -1197,6 +1205,43 @@ mod tests {
             step.start(&mut game, &mut GameRng::new(0));
             assert_eq!(!game.field_model.bloodspots.is_empty(), recorded, "{rev:?}");
         }
+    }
+
+    /// Upstream 484de8a27 / ee5cf6c52 (0909 StepApothecaryMultiple.java:474-475): an SI joins
+    /// gettingEvenResults only with `isOptionEnabled(ENABLE_GETTING_EVEN)` (factory default true).
+    #[test]
+    fn a_disabled_getting_even_option_collects_nothing_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let run = |rev: ServerRevision, enabled: Option<&str>| {
+            let mut game = make_game();
+            game.server_revision = rev;
+            if let Some(v) = enabled {
+                game.options.set(ffb_model::option::game_option_id::ENABLE_GETTING_EVEN, v);
+            }
+            game.team_home.players.push(ffb_model::model::player::Player {
+                id: "home_1".into(), nr: 1, name: "p1".into(), position_id: "lineman".into(),
+                movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default()
+            });
+            game.team_away.players.push(ffb_model::model::player::Player {
+                id: "a1".into(), nr: 1, keywords: vec!["goblin".into()], ..Default::default()
+            });
+            game.field_model.set_player_coordinate("home_1", FieldCoordinate::new(5, 7));
+            let mut step = StepApothecaryMultiple::default();
+            step.team_id = Some("home".to_string());
+            let mut ir = make_injury("home_1", ApothecaryMode::HitPlayer, ApothecaryStatus::NoApothecary);
+            ir.injury_context_mut().attacker_id = Some("a1".into());
+            ir.injury_context_mut().injury = Some(PlayerState::new(PS_SERIOUS_INJURY));
+            ir.injury_context_mut().suffered_injury = Some(PlayerState::new(PS_SERIOUS_INJURY));
+            step.injury_results.push(ir);
+            // One keyword: GETTING_EVEN is pushed right away (the result leaves the list).
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            !step.getting_even_results.is_empty()
+                || out.pushes.iter().flatten().any(|s| s.step_id == StepId::GettingEven)
+        };
+        let at0909 = || ServerRevision::at("0909").unwrap();
+        assert!(run(ServerRevision::base(), Some("false")), "3.2.0 reads no option");
+        assert!(run(at0909(), None), "0909: the factory default is true");
+        assert!(!run(at0909(), Some("false")), "0909: disabled, no Getting Even");
     }
 
     #[test]
