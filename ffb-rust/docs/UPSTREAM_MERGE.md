@@ -632,10 +632,11 @@ First stops left (11), the same stops as before this item:
 | first stop | tapes | owner / upstream |
 |---|---|---|
 | one kick-off / scatter coordinate (same square, one axis differs) | 1 (1966067) | not identified (1121); the other three of this class ran to the end with the dodge rework |
-| TTM with Bullseye (The Ballista): thrown player lands in Reserve in Rust, Prone on the pitch in Java | 2 (1965146, 1965900) | not identified |
+| TTM with Bullseye (The Ballista): thrown player lands in Reserve in Rust, Prone on the pitch in Java | 2 (1965146, 1965900) | not identified. Both tapes: Bullseye (`clientUseSkill` Bullseye) onto a square held by an opposing player, who then answers Steady Footing (`clientUseSkill` "Steady Footing", home coach); Java then rolls 18-20 more dice and ends the action (thrown player bounces and is Stunned / Prone, the landed-on player is down), Rust rolls 8 / 6 and stays in the TTM with the thrown player off the pitch. Upstream candidates between 3.2.0 and 0909 touching these steps: `6285f48f7` (07-22, StepSteadyFooting fails for a prone/stunned player), `974f223f7` (PR #287, 07-18, TTM to crowd ends the turn), `0c87c4d36` (PR #291, 08-06) |
 | Rust ends the turn (betweenTurns) where Java is at selectBlitzTarget | 1 (1964012) | not identified |
 | single fields: turn-data flag (1963722), a number (1963966, 1964567, 1964661, 1965221), a coordinate (1964135), prone v reserve (1966002) | 7 | not identified |
 
 Checks: generator ports 77 equal / 0 differ; step parameters 107 differ (baseline); skill
 behaviours 0 differ; skill properties 0/0; tracker missing 0 / found 0. `cargo test --workspace`
-green.
+green. Merged with `u15` (already up to date). Base gate (`--mask 0x1F --n 3`, 10 matchups,
+in-repo jar): 30/30 on parity, reports, events and stack (seeds 1216782-1216979).
