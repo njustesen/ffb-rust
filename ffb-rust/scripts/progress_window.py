@@ -146,6 +146,11 @@ def read_suite_progress(pattern):
                 done += 1
                 red += line.startswith(("BAD ", "bc RED"))
                 continue
+            # replay suite (replay_suite.py verdict.txt): one VERDICT line for the whole suite
+            if line.startswith("VERDICT "):
+                done += 1
+                red += not line.startswith("VERDICT GREEN")
+                continue
             # replay follower (refollow_set.py <set>_w*.log): one "<id> EQUAL|DIFF sync ..." line
             # per replay; red = not followed to the final whistle (a stop, not a failure)
             if FOLLOW_RE.match(line):
@@ -513,13 +518,13 @@ def main():
             x, y, w = panel(rx, top, col_w, suites_h, st.get("suites_title", "Parity suites"))
             for i, row in enumerate(shown):
                 yy = y + i * 20
-                screen.blit(font.render(fit(font, str(row.get("name", "")), 90), True, TEXT), (x, yy))
+                screen.blit(font.render(fit(font, str(row.get("name", "")), 150), True, TEXT), (x, yy))
                 live = data.get("live", {}).get(row.get("glob")) if row.get("glob") else None
                 if live is not None:
                     # live: a bar of verdicts over the suite's size, reds in red, minutes idle
                     done, red, newest = live
                     want = max(1, int(row.get("want", 1)))
-                    bx, bw = x + 100, w - 100 - 190
+                    bx, bw = x + 158, w - 158 - 150
                     pygame.draw.rect(screen, BAR, (bx, yy + 4, bw, 12), border_radius=4)
                     pygame.draw.rect(screen, GREEN, (bx, yy + 4, int(bw * min(done, want) / want), 12), border_radius=4)
                     if red:
@@ -562,7 +567,13 @@ def main():
         # far each got (green = final whistle, amber = the share of its syncs reached); the 40-set
         # regression check as a line of text under it
         ry = top + (suites_h + 12 if suites else (162 if suites is None else 56))
-        x, y, w = panel(rx, ry, col_w, 150, "FUMBBL replays (R6.1)")
+        # the R6.1 strip is history (the 12-12 full run); live run rows take its place when the
+        # column is too short for both (certification 108 + questions >= 70 below it)
+        show_r61 = ry + 162 + 108 + 70 <= top + ph
+        if show_r61:
+            x, y, w = panel(rx, ry, col_w, 150, "FUMBBL replays (R6.1)")
+        else:
+            x, y, w = rx + 14, -10000, col_w - 28  # drawn off screen
         full_pts = data.get("whistle_full", [])
         full_now = data.get("full", {})
         shown = full_now if len(full_now) >= FULL_SET else data.get("full_last", {})
@@ -610,7 +621,7 @@ def main():
         screen.blit(font.render(fit(font, t, w), True, RED if fbad else DIM), (x, y + 84))
 
         # certification
-        cy = ry + 162
+        cy = ry + 162 if show_r61 else ry
         x, y, w = panel(rx, cy, col_w, 96, "Certification")
         for i, line in enumerate(wrap(font, st.get("cert", "cert14 is the published certification"), w, 2)):
             screen.blit(font.render(line, True, TEXT), (x, y + i * 22))

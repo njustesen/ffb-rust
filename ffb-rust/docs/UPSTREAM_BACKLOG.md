@@ -232,7 +232,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   whistle share and stop classes before and after; which K vanish; which replays now stop
   earlier (played by a server older than the head: the case for a middle oracle point). Then go
   or no-go for U1.5 with the user.
-- [ ] **U1.5 Port to Rust, mechanic by mechanic,** in U1.2's order. Each behaviour change is one
+- [~] **U1.5 Port to Rust, mechanic by mechanic,** in U1.2's order. Each behaviour change is one
   `ServerRevision` switch; a change upstream ships as a `GameOptionId` is ported as that option.
   Per change: the Java class at both commits, a Rust unit test per side (the new side red
   first), the port. Per group: the smoke at both oracle points; the four source checkers
@@ -286,8 +286,10 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 - [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
-- [!] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
+- [ ] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
   the Swing client move to the same upstream commit? `gui_check` green on the resulting pair.
+  Decided 12-14 (Claude, autonomy grant; see Decisions): yes, the Swing client moves to the same
+  upstream commit as the server. Not started; waits for U1.5.
 - [ ] **U1.8 Baseline on the head oracle.** On a frozen pair: the four game suites, options and
   the views at the fixed sizes; the 3.2.0 profile's mirror and skill suites as the regression
   check. Reds worked as usual.
@@ -334,7 +336,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   10 s apart, sequential, from the last months BB2020 was live. The list is frozen in
   `docs/replay_manifest.json`; `scripts/replay_parity_check.py` at model level. Independent of
   the merge; may run during U1.
-- [ ] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
+- [~] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
   buckets. Their servers are older than 3.2.0, so a backward switch is added per bucket worth it
   (review section 4), never up front.
   - 12-14 ~16:30 (merged; U3.1 + U3.2 agent): the 300 frozen as set `bb2020_u31`
@@ -448,7 +450,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U5 — Off-policy sets
 
-- [ ] **U5.1 The BC set to done** (what R9.1 leaves open): no `unencoded` decision; the
+- [~] **U5.1 The BC set to done** (what R9.1 leaves open): no `unencoded` decision; the
   folded-path `turn_started` red fixed with a Java-derived test; reports, events and the stack in
   the tape verdict (`scripts/bc_set.py`, `tape_replay`, Java `TapeReplay`); the two unchecked
   kinds of decision checked or listed; the `bc` line inside ALL GREEN; then the 1,000 games.

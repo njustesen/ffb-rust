@@ -4155,7 +4155,7 @@ traced to the Java method, line by line.
 
 ## R8 — Final certification
 
-- [ ] **R8.1** When I judge the port ready (user, 2026-12-13: "use your own judgement, considering
+- [~] **R8.1** When I judge the port ready (user, 2026-12-13: "use your own judgement, considering
   what makes sense at the time"; the user's go is no longer needed), inside a compute window, on
   one frozen exe + jar and at the fixed sizes: mirror
   330 x 2, cross 4,012 x 2, star 4,012 x 2, skill squads x 10, the options suite, the view
@@ -4183,7 +4183,7 @@ traced to the Java method, line by line.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
-- [ ] **R9.1 A new parity set driven by the BC model.** Not an option on the existing suites:
+- [~] **R9.1 A new parity set driven by the BC model.** Not an option on the existing suites:
   its own set, more expensive and run occasionally (a milestone run I start when it makes sense,
   user 2026-12-13, like the
   other suites). Each game: two teams sampled from the FUMBBL replays (the home and away team need
