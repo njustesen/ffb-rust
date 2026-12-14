@@ -203,8 +203,16 @@ impl UtilServerPlayerMove {
             // Java: minimumRollDodge = mechanic.minimumRollJump(player, jumpModifiers)
             // Java: if (!actingPlayer.isJumpsWithoutModifiers()) jumpModifiers = findModifiers(...)
             let without_modifiers = game.acting_player.jumps_without_modifiers;
+            // Java AgilityMechanic.minimumRollJump: bb2016 (mechanics/bb2016/AgilityMechanic)
+            // starts from agilityRollBase(AG) = 7 - min(AG, 6); bb2020/bb2025 from AG itself
+            // (FUMBBL 1964257 tape command 207: an AG3 Very Long Legs leaper is 3+, not 2+).
+            let jump_base = |agility: i32| if game.rules == ffb_model::enums::Rules::Bb2016 {
+                7 - agility.min(6)
+            } else {
+                agility
+            };
             if let Some(player) = game.player(&acting_id).filter(|_| without_modifiers) {
-                minimum_roll_dodge = player.agility_with_modifiers().max(2);
+                minimum_roll_dodge = jump_base(player.agility_with_modifiers()).max(2);
             } else if let Some(player) = game.player(&acting_id) {
                 let ctx = JumpContext::new(game, player, player_coord, coordinate);
                 let factory = JumpModifierFactory::for_rules(game.rules);
@@ -215,7 +223,7 @@ impl UtilServerPlayerMove {
                 let total: i32 = mods.iter().map(|m| m.get_modifier())
                     .chain(skill_mods.iter().map(|m| m.get_modifier()))
                     .sum();
-                minimum_roll_dodge = (player.agility_with_modifiers() + total).max(2);
+                minimum_roll_dodge = (jump_base(player.agility_with_modifiers()) + total).max(2);
             }
             // Java: goForIt for jump — standing-up players without canStandUpForFree
             //       compare 3 + distance, others currentMove + distance, vs movement.
@@ -542,5 +550,25 @@ mod tests {
         UtilServerPlayerMove::add_move_square(&mut game, true, FieldCoordinate::new(12, 7));
         let square = game.field_model.get_move_square(FieldCoordinate::new(12, 7)).unwrap();
         assert_eq!(square.minimum_roll_gfi, 2, "5 moved + 2 > MA 6: a rush");
+    }
+
+    /// Java mechanics/bb2016/AgilityMechanic.minimumRollJump: max(2, agilityRollBase(AG) +
+    /// modifiers), agilityRollBase = 7 - min(AG, 6); bb2016 Leap squares ignore tackle zones, so
+    /// an AG3 leaper with no modifier needs 4+. Rust used AG as the base in every edition (3+;
+    /// with Very Long Legs 2+ where Java has 3+ -- FUMBBL 1964257 tape command 207).
+    #[test]
+    fn a_bb2016_leap_square_starts_from_seven_minus_agility() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::SkillWithValue;
+        let mut game = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2016);
+        let coord = FieldCoordinate::new(10, 7);
+        add_player(&mut game, true, "p1", coord); // AG 3
+        game.team_home.players.iter_mut().find(|p| p.id == "p1").unwrap()
+            .starting_skills.push(SkillWithValue::new(SkillId::Leap));
+        game.acting_player.player_id = Some("p1".to_string());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        UtilServerPlayerMove::add_move_square(&mut game, true, FieldCoordinate::new(12, 7));
+        let square = game.field_model.get_move_square(FieldCoordinate::new(12, 7)).unwrap();
+        assert_eq!(square.minimum_roll_dodge, 4, "bb2016 AG3 leap: 7 - 3");
     }
 }

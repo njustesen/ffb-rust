@@ -173,9 +173,22 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   Harness carried: `resendTrimmedPath` (bb2025 StepInitMoving cuts a path at the first rolled
   square since `2986325bc`), the new apothecary-choice command, re-roll sources /
   RE_ROLL_MODIFIER_CHOICE, team-checked dialog answers. One-game smokes finish both halves with
-  no exception on each (red against Rust as expected: version differences). Not done:
-  ReplayFollow offers no CLIENT_RE_ROLL_MODIFIER_CHOICE candidate yet. Left: the re-follow of
-  the 791 + 39 with each jar, step-overs off, and the table. Notes `D:/ffb_scratch/u14_build_notes.md`.
+  no exception on each (red against Rust as expected: version differences).
+  - 12-14 ~10:10, the follower adapted to each engine (agent; commits u14-head `7b1a8f982`,
+    u14-1121 `1a8ac76eb`, u14-0909 `c277f285d`; jars `ffb-ai-u14-{head,1121,0909}-f2.jar`). The
+    first head re-follow (789/791 stops, median sync 186 v 2,560) measured the follower, not the
+    engine. Follower drifts: D22 per-step move-square refresh (e5bfba150), D25 Diving-Tackle-aware
+    dodge preview (beeff0090), the trimmed path sent as further CLIENT_MOVEs (2986325bc), a
+    CLIENT_RE_ROLL_MODIFIER_CHOICE candidate per option + D21 no-option dialog as the old
+    reRollProperties (33cf474b3), D23 LEADER as TRR, D24 menuProperty, DRIVE_BONUS candidates,
+    `continueUnaskedDialog` (loose-ball catch re-roll, Stumble dodge, non-tripping Diving Tackle).
+    20-replay sample (baseline 14 whistles, median 2,530): head 0 -> 4 whistles (median 115 ->
+    1,150), 1121 0 -> 7 (115 -> 1,704), 0909 10 -> 10 (2,376). Real version stops named:
+    actingPlayerSetInitialAdjacentPartnerIds (April/May replays, before 1fdee7ea4), Team Captain
+    (head, 5f36d8db7), Steady Footing acting-player only (head, d2e1502ec), Break Tackle offered
+    as a choice (head, 1121), 0909's mid-rework dodge dialog, Swoop (all). Left: the re-follow of
+    the 791 + 39 with the -f2 jars (`D:/ffb_scratch/u14f_refollow.cmd`, sets `u14f<J>_25/_20`)
+    and the table. Notes `D:/ffb_scratch/u14_build_notes.md`.
   Was: waits only for the user to have seen U1.2's table (shown 2026-12-13). U1.2's
   finding: the replays were played by two FUMBBL builds, about master 09-09 (691 games) and 11-21
   (89), neither 3.2.0 nor the head. Middle oracle points are inside the approved plan (U1.6,
@@ -229,9 +242,41 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 - [ ] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
   buckets. Their servers are older than 3.2.0, so a backward switch is added per bucket worth it
   (review section 4), never up front.
-- [ ] **U3.3 bb2016 tapes.** The 92 on disk (9 in the 2,224, 83 in `sample_strata`). Expect the
+- [x] **U3.3 bb2016 tapes.** The 92 on disk (9 in the 2,224, 83 in `sample_strata`). Expect the
   GUI-command split to be missing in bb2016 steps as it was in bb2020 (StepInitSelecting's
   DeclarePlayer arm, `Action::Pushback`).
+  - Tapes done (12-14, agent worktree): the 8 red tapes are OK. All **92/92** `bb2016_92` tapes
+    and all **92/92** of the deeper `bb2016_92h` set (follower drift D17-D22; cert13 diverges on
+    40 of them) replay OK on the new `tape_replay`. Ported from the Java bb2016 classes, each with a
+    Java-cited unit test:
+    - GUI arms: StepInitSelecting gets DeclarePlayer (:110-121, the server's `gui_declaration`
+      sends it for bb2016), BlockKind (:152-160), FoulWithChainsaw and ThrowTeamMateCommand
+      (:208-227). StepInitMoving gets ChangePlayerAction, ThrowTeamMateCommand and BlockKind.
+      StepInitBlocking gets BlockKind and ChangePlayerAction. StepInitFouling gets
+      FoulWithChainsaw, ChangePlayerAction and EndPlayerAction. StepInitThrowTeamMate gets
+      ThrowTeamMateCommand and ChangePlayerAction. StepEndMoving now redirects the GUI forms
+      (BlockKind, FoulWithChainsaw, ThrowTeamMateCommand).
+    - CLIENT_PASS keeps a declared THROW_BOMB or HAIL_MARY_BOMB (:185-191).
+    - Dialogs that name the answering coach (`bot::addressee`): Side Step, Stand Firm and Grab
+      skill use; Tentacles, Shadowing and Diving Tackle player choice; Followup choice and Fend
+      (:140-141, :163); StepPushback's hideDialog (:143). The pushback squares go on the field
+      before the hooks (:150-175).
+    - Skill re-rolls (Dodge, Sure Feet, Sure Hands) are offered in any turn mode
+      (`UtilCards.getUnusedRerollSource`, no turn-mode guard), so a Blitz kick-off dodge works.
+    - StepEndBlocking sets goingForIt before the multiple-block branch (:120-125).
+    - bb2016 leap squares use 7 - AG (AgilityMechanic.minimumRollJump).
+    - The zap makes the bb2016 frog (5/1/4/0/4, GameMechanic.zappedPlayerStats), and an injured
+      frog is BADLY_HURT with no casualty roll (bb2016 RollMechanic :44-46).
+  - Follower stops (decided 12-14, recorded): after D17-D22 the 92 stop at a median sync of 46
+    (SETUP 13, KICKOFF kick 21, select 8, block die 7, receive 7). They are the 2011-era server's
+    protocol and rules (a kickOffResult dialog, Leader / Cheering Fans re-roll timing, "" written
+    for null): named limits of the old replays, not drifts to add. Every tape the follower writes
+    replays OK in both engines, which is what U3.3 certifies.
+  - Also found and ported: bb2020/bb2025 `interpretCasualtyRollAndAddModifiers` returns
+    BADLY_HURT for a ZappedPlayer (bb2020 RollMechanic :110-112, bb2025 :145-147); a test each.
+  - Merge note: U6.2 had also shown the Side Step / Stand Firm / Grab dialog from StepPushback;
+    with U3.3 showing it from the behaviour (where Java does) it was counted twice, so the
+    StepPushback copy was removed.
 - [ ] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
 
 ## U4 — One census over all evidence

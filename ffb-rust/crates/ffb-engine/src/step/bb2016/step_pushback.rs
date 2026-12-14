@@ -196,18 +196,34 @@ impl Step for StepPushback {
 impl StepPushback {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let mut do_push = false;
+        // Java bb2016 StepPushback :143 UtilServerDialog.hideDialog(getGameState()): a Side Step
+        // / Stand Firm / Grab dialog does not outlive the choice (FUMBBL 1964239 tape command
+        // 166: the defender's stale dialog handed the attacker's follow-up to the other coach).
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         // Parameters published from inside a skill behaviour hook (Java `step.publishParameter(...)`).
         let mut hook_published: Vec<StepParameter> = Vec::new();
 
         // Java: if (!state.pushbackStack.isEmpty())
         if !self.pushback_stack.is_empty() {
             if let Some(&(_, chosen_coord)) = self.pushback_stack.last() {
-                let matching = game.field_model.pushback_squares.iter_mut()
-                    .find(|sq| !sq.locked && sq.coordinate == chosen_coord);
-                if let Some(sq) = matching {
-                    sq.selected = true;
-                    sq.locked = true;
-                    self.starting_pushback_square = Some(*sq);
+                // Java bb2016 StepPushback :150-161: every unlocked square leaves the field; the
+                // chosen one comes back selected and locked.
+                let mut chosen = None;
+                game.field_model.pushback_squares.retain(|sq| {
+                    if sq.locked {
+                        return true;
+                    }
+                    if sq.coordinate == chosen_coord {
+                        let mut sq = *sq;
+                        sq.selected = true;
+                        sq.locked = true;
+                        chosen = Some(sq);
+                    }
+                    false
+                });
+                if let Some(sq) = chosen {
+                    game.field_model.add_pushback_square(sq);
+                    self.starting_pushback_square = Some(sq);
                 }
                 // Java: doPush = (fieldModel.getPlayer(lastPushback.getCoordinate()) == null)
                 do_push = game.field_model.player_at(chosen_coord).is_none();
@@ -235,6 +251,13 @@ impl StepPushback {
                 let pushback_squares = UtilServerPushback::find_pushback_squares_standard(
                     starting_sq, &occupied, home_choice,
                 );
+                // Java bb2016 :175 `fieldModel.add(state.pushbackSquares)` BEFORE the skill hooks
+                // (:185; a set by coordinate), so the squares are on the field while a Stand Firm /
+                // Side Step / Grab question is open (FUMBBL tape 1964239 command 152).
+                for sq in &pushback_squares {
+                    game.field_model.add_pushback_square(*sq);
+                }
+                let computed_pushback_squares = pushback_squares.clone();
 
                 let adjacent_squares = game.field_model.adjacent_on_pitch(defender_coord);
                 let free_square_around_defender = adjacent_squares.iter()
@@ -272,22 +295,9 @@ impl StepPushback {
                 // against the Trollslayer blitz must PROMPT — the heuristic spends 2 draws on it).
                 if let Some((ref pid, skill_id)) = hook_state.pending_skill_use {
                     self.pending_skill_use = Some((pid.clone(), skill_id));
-                    // The behaviour's `UtilServerDialog.showDialog(new DialogSkillUseParameter(id,
-                    // skill, 0), stopTimer)`: SideStepBehaviour :55-56 and StandFirmBehaviour :63-64
-                    // (the defender's coach, timer stopped), GrabBehaviour :66-67 (the attacker's,
-                    // not stopped). U6.2 found bb2016 never putting it on the game.
-                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-                        game,
-                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
-                            ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
-                                player_id: Some(pid.clone()),
-                                skill: Some(skill_id),
-                                minimum_roll: 0,
-                                ..Default::default()
-                            },
-                        ),
-                        skill_id != ffb_model::enums::SkillId::Grab,
-                    );
+                    // The dialog itself is shown by the behaviour, as in Java (SideStepBehaviour
+                    // :55-56, StandFirmBehaviour :63-64, GrabBehaviour :66-67); showing it here
+                    // too counted it twice.
                     return StepOutcome::cont().with_prompt(
                         ffb_model::prompts::AgentPrompt::SkillUse {
                             player_id: pid.clone(),
@@ -382,8 +392,15 @@ impl StepPushback {
                     // Java: fieldModel.add(state.pushbackSquares) — the client renders the choice and
                     // answers with CLIENT_PUSHBACK. Emit AgentPrompt::Pushback so the agent can reply
                     // (bare cont() waited forever — bb2016 block-sequence stall). Same bridge as bb2025.
-                    game.field_model.pushback_squares.clear();
-                    game.field_model.pushback_squares.extend(final_pushback_squares);
+                    // The squares added before the hooks stay unless a hook replaced them (Java's
+                    // Side Step / Grab behaviours swap them in the field model); the locked squares
+                    // of an earlier chain push always stay.
+                    if final_pushback_squares != computed_pushback_squares {
+                        game.field_model.pushback_squares.retain(|sq| sq.locked);
+                        for sq in final_pushback_squares {
+                            game.field_model.add_pushback_square(sq);
+                        }
+                    }
                     let squares: Vec<FieldCoordinate> = game.field_model.pushback_squares.iter()
                         .filter(|sq| !sq.locked)
                         .map(|sq| sq.coordinate)
@@ -472,6 +489,46 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2016)
+    }
+
+    /// Java bb2016 StepPushback :173-175 adds the regular squares to the field model before
+    /// executeStepHooks (:185), and SideStepBehaviour :55-56 shows its DialogSkillUseParameter:
+    /// both are there while the question is open; the re-run after the answer adds nothing twice
+    /// (the field's squares are a set by coordinate). FUMBBL tape 1964239 command 152.
+    #[test]
+    fn the_squares_and_the_dialog_are_up_while_side_step_is_asked() {
+        use crate::action::Action;
+        use ffb_model::enums::{PlayerState, SkillId};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut step = StepPushback::new();
+        let coord = FieldCoordinate::new(10, 7);
+        step.starting_pushback_square = Some(PushbackSquare::new(coord, Direction::North, true));
+        let mut game = make_game();
+        game.team_away.players.push(Player {
+            id: "def1".into(), name: "def1".into(), nr: 2, position_id: "lineman".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::SideStep, value: None }],
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("def1", coord);
+        game.field_model.set_player_state("def1", PlayerState::new(PS_STANDING));
+        game.defender_id = Some("def1".into());
+        game.home_playing = true;
+        step.old_defender_state = Some(PlayerState::new(PS_STANDING));
+
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })),
+            "Side Step is asked: {:?}", out.prompt);
+        assert_eq!(game.field_model.pushback_squares.len(), 3);
+        assert!(game.dialog_parameter.is_some(), "Java shows the DialogSkillUseParameter");
+
+        step.handle_command(&Action::UseSkill { skill_id: SkillId::SideStep, use_skill: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(game.field_model.pushback_squares.len(), 3);
+        // Java :143 hideDialog: the declined Side Step dialog is gone; the square choice that
+        // follows carries no dialog (FUMBBL 1964239 tape command 166 read the stale one).
+        assert!(game.dialog_parameter.is_none(), "{:?}", game.dialog_parameter);
     }
 
     #[test]

@@ -85,6 +85,20 @@ impl StepModifierTrait for SideStepStepModifier {
             // Park the offer exactly like StandFirm (dwarf ITER1) and the bb2025 twin (Estelle);
             // StepPushback raises the prompt and files the answer into `side_stepping`.
             if !state.side_stepping.contains_key(&defender_id) {
+                // Java bb2016 SideStepBehaviour :55-56: showDialog(new DialogSkillUseParameter(
+                // defender, skill, 0), true) - the GUI's question.
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                        ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                            player_id: Some(defender_id.clone()),
+                            skill: Some(SkillId::SideStep),
+                            minimum_roll: 0,
+                            ..Default::default()
+                        },
+                    ),
+                    true,
+                );
                 state.pending_skill_use = Some((defender_id.clone(), SkillId::SideStep));
                 return true;
             }

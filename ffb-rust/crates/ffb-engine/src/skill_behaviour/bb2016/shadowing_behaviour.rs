@@ -62,6 +62,8 @@ impl StepShadowingState {
     /// the escape succeeds, so a failed escape that is not (or cannot be) re-rolled means the
     /// shadower follows.
     pub(crate) fn execute_hook(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java bb2016 ShadowingBehaviour :47 UtilServerDialog.hideDialog(gameState).
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         let mut do_next_step = true;
         let do_shadowing = !self.using_diving_tackle
             && game.turn_mode != TurnMode::KickoffReturn
@@ -87,6 +89,40 @@ impl StepShadowingState {
                 }
             }
             if !shadowers.is_empty() {
+                // Java :57-77: the opposing team chooses; each shadower is described by its MA
+                // against the acting player's; showDialog(new DialogPlayerChoiceParameter(teamId,
+                // SHADOWING, shadowers, descriptions, 1), !actingTeam.getId().equals(teamId)).
+                let (team_id, acting_team_id) = if game.home_playing {
+                    (game.team_away.id.clone(), game.team_home.id.clone())
+                } else {
+                    (game.team_home.id.clone(), game.team_away.id.clone())
+                };
+                let actor_ma = game.player(&actor_id).map_or(0, |p| p.movement_with_modifiers());
+                let descriptions: Vec<String> = shadowers.iter().map(|id| {
+                    let diff = game.player(id).map_or(0, |p| p.movement_with_modifiers()) - actor_ma;
+                    if diff > 0 {
+                        format!("({diff} MA advantage)")
+                    } else if diff == 0 {
+                        "(equal MA)".to_string()
+                    } else {
+                        format!("({} MA disadavantage)", diff.abs())
+                    }
+                }).collect();
+                let stop_timer = acting_team_id != team_id;
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+                        ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                            team_id: Some(team_id),
+                            player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::SHADOWING.get_name().to_string()),
+                            player_ids: shadowers.clone(),
+                            descriptions,
+                            max_selects: 1,
+                            min_selects: 0,
+                        },
+                    ),
+                    stop_timer,
+                );
                 return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::PlayerChoice {
                     eligible_players: shadowers,
                     reason: "SHADOWING".into(),

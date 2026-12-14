@@ -1677,6 +1677,13 @@ pub fn gui_declaration(
         return None;
     }
     let (player_id, player_action, jumping) = command?;
+    // Java bb2016 StepInitSelecting :110-121: every CLIENT_ACTING_PLAYER naming a player is
+    // `changePlayerAction(id, action, isJumping())` and executeStep (:267-294); there is no
+    // target selection and no forceDispatch action, so every declaration parks (or goes to
+    // NEXT_STEP for the stand-up / remove-confusion ones, decided by the step).
+    if rules == ffb_model::enums::Rules::Bb2016 {
+        return Some(Action::DeclarePlayer { player_id, player_action, jumping });
+    }
     if player_action == PA::BlitzMove && no_target_selected {
         return None;
     }
@@ -2705,6 +2712,16 @@ mod tests {
         assert!(gui_declaration(cmd(PlayerAction::GazeMove), Some(StepId::InitSelecting), true, Rules::Bb2020).is_none());
         assert!(gui_declaration(cmd(PlayerAction::GazeMove), Some(StepId::InitSelecting), false, Rules::Bb2020).is_some());
         assert!(gui_declaration(cmd(PlayerAction::Block), Some(StepId::InitSelecting), true, Rules::Bb2020).is_some());
+        // Java bb2016 StepInitSelecting :110-121: no target selection, no forceDispatch action;
+        // every declaration naming a player is changePlayerAction + executeStep in the step
+        // (BLITZ_MOVE with no target selection and STAND_UP included). FUMBBL 1964209 command 35.
+        for pa in [PlayerAction::Move, PlayerAction::BlitzMove, PlayerAction::StandUp, PlayerAction::Block,
+                   PlayerAction::Pass, PlayerAction::FoulMove] {
+            assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true, Rules::Bb2016),
+                Some(Action::DeclarePlayer { player_action, .. }) if player_action == pa), "{pa:?}");
+        }
+        assert!(gui_declaration(cmd(PlayerAction::Move), Some(StepId::InitMoving), true, Rules::Bb2016).is_none());
+        assert!(gui_declaration(None, Some(StepId::InitSelecting), true, Rules::Bb2016).is_none());
         let wisdom = decode(
             serde_json::json!({"netCommandId": "clientUseTeamMatesWisdom"}), TeamSide::Home);
         assert!(matches!(wisdom, Ok(Action::UseTeamMatesWisdom)), "{wisdom:?}");

@@ -172,7 +172,10 @@ impl StepSpecialEffect {
         if effect == SpecialEffect::ZAP {
             // Java: ZappedPlayer.init(rosterPlayer, game) + team.addPlayer(zappedPlayer)
             if let Some(player) = game.player(&player_id).cloned() {
-                let position = ffb_model::model::zapped_position::ZappedPosition::new_bb2020(
+                // Java ZappedPosition :40 reads GameMechanic.zappedPlayerStats(): the bb2016
+                // frog is MA5 ST1 AG4 PA0 AV4 (mechanics/bb2016/GameMechanic :69-95), not the
+                // bb2020 AG2+ AV5+ (FUMBBL 1964239 tape command 542).
+                let position = ffb_model::model::zapped_position::ZappedPosition::new_bb2016(
                     player.position_id.clone(), player.name.clone(),
                 );
                 game.add_zapped_player(ffb_model::model::zapped_player::ZappedPlayer::new(player, position));
@@ -292,6 +295,16 @@ mod tests {
         step.set_parameter(&StepParameter::SpecialEffectKey(key.into()));
         let out = step.start(&mut game, &mut GameRng::new(1));
         (out, game)
+    }
+
+    /// Java ZappedPosition :40 + mechanics/bb2016/GameMechanic.zappedPlayerStats :69-95: a
+    /// bb2016 zap makes a MA5 ST1 AG4 PA0 AV4 frog (FUMBBL 1964239 tape command 542).
+    #[test]
+    fn a_bb2016_zap_makes_the_bb2016_frog() {
+        let (_out, game) = effect_outcome("zap");
+        let frog = game.player("p1").expect("the zapped player");
+        assert_eq!((frog.movement_with_modifiers(), frog.strength_with_modifiers(),
+            frog.agility_with_modifiers(), frog.armour_with_modifiers()), (5, 1, 4, 4));
     }
 
     /// Java bb2016: LIGHTNING, FIREBALL and BOMB each publish INJURY_RESULT (and dropPlayer's

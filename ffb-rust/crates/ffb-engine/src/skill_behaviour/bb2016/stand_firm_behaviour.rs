@@ -113,6 +113,20 @@ impl StepModifierTrait for StandFirmStepModifier {
         // offer exactly like the bb2020 twin (dark_elf ITER2); StepPushback raises the prompt and
         // files the answer into `standing_firm`.
         if !state.standing_firm.contains_key(&defender_id) {
+            // Java bb2016 StandFirmBehaviour :63-64: showDialog(new DialogSkillUseParameter(
+            // defender, skill, 0), true) - the GUI's question.
+            crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                        ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                            player_id: Some(defender_id.clone()),
+                            skill: Some(SkillId::StandFirm),
+                            minimum_roll: 0,
+                            ..Default::default()
+                        },
+                    ),
+                    true,
+                );
             state.pending_skill_use = Some((defender_id.clone(), SkillId::StandFirm));
             return true;
         }

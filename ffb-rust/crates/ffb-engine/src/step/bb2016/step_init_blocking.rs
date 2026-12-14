@@ -209,6 +209,25 @@ impl Step for StepInitBlocking {
                     self.wait_for_another_target(game)
                 }
             }
+            // Java bb2016 StepInitBlocking CLIENT_BLOCK (:104-112) as the GUI sends it with a flag
+            // set: the defender (unless it is the multi-block defender) and `isUsingStab()`;
+            // bb2016 reads no other flag.
+            Action::BlockKind { defender_id, using_stab, .. } => {
+                let is_multi = self.multi_block_defender_id.as_deref() == Some(defender_id.as_str());
+                if !is_multi {
+                    self.block_defender_id = Some(defender_id.clone());
+                    self.using_stab = *using_stab;
+                    self.execute_step(game)
+                } else {
+                    self.wait_for_another_target(game)
+                }
+            }
+            // Java bb2016 StepInitBlocking CLIENT_ACTING_PLAYER (:120-129) with a player id:
+            // changePlayerAction(id, action, isJumping()), EXECUTE_STEP.
+            Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
+                self.execute_step(game)
+            }
             _ => StepOutcome::next(),
         }
     }
@@ -306,6 +325,41 @@ mod tests {
         assert!(matches!(outcome.action, StepAction::NextStep));
         assert_eq!(game.field_model.player_state("def").unwrap().base(), PS_BLOCKED);
         assert_eq!(game.defender_id.as_deref(), Some("def"));
+    }
+
+    /// Java bb2016 StepInitBlocking CLIENT_BLOCK (:104-112): a GUI block with a flag set (here
+    /// Chainsaw, FUMBBL 1964214 tape command 60) takes the defender and `isUsingStab()` alone.
+    #[test]
+    fn a_gui_block_with_a_flag_takes_the_defender_and_the_stab_flag() {
+        use crate::action::Action;
+        for stab in [false, true] {
+            let mut step = StepInitBlocking::new();
+            step.set_parameter(&StepParameter::GotoLabelOnEnd("end".into()));
+            let mut game = make_game();
+            add_player(&mut game, "def");
+            let out = step.handle_command(&Action::BlockKind {
+                defender_id: "def".into(), using_stab: stab, using_chainsaw: !stab,
+                using_vomit: false, using_breathe_fire: false, using_chomp: false,
+            }, &mut game, &mut GameRng::new(0));
+            assert!(matches!(out.action, StepAction::NextStep));
+            assert_eq!(step.block_defender_id.as_deref(), Some("def"));
+            assert_eq!(step.using_stab, stab);
+        }
+    }
+
+    /// Java bb2016 StepInitBlocking CLIENT_ACTING_PLAYER (:120-129): a player id runs
+    /// changePlayerAction(id, action, isJumping()).
+    #[test]
+    fn a_gui_acting_player_command_changes_the_action() {
+        use crate::action::Action;
+        let mut step = StepInitBlocking::new();
+        let mut game = make_game();
+        add_player(&mut game, "att");
+        game.acting_player.set_player("att".into(), PlayerAction::Blitz);
+        step.handle_command(&Action::ChangePlayerAction {
+            player_id: "att".into(), player_action: PlayerAction::Block, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Block));
     }
 
     /// Java bb2016 StepInitBlocking CLIENT_BLOCK: `fMultiBlockDefenderId == null ||

@@ -157,11 +157,16 @@ impl RollMechanicTrait for RollMechanic {
 
     fn interpret_casualty_roll_and_add_modifiers(
         &self,
-        _game: &Game,
+        game: &Game,
         ctx: &mut InjuryContext,
         defender: &Player,
         _is_decay_roll: bool,
     ) -> Option<PlayerState> {
+        // Java bb2025 RollMechanic :145-147: `if (player instanceof ZappedPlayer) return
+        // BADLY_HURT` -- the casualty dice are already rolled, no modifiers are added.
+        if game.is_zapped_player(&defender.id) {
+            return Some(PlayerState::new(PS_BADLY_HURT));
+        }
         let roll = ctx.casualty_roll?;
         let modifiers = ffb_mechanics::modifiers::CasualtyModifierFactory::new().find_modifiers(defender);
         ctx.add_casualty_modifiers(modifiers);
@@ -322,6 +327,29 @@ mod tests {
         g.turn_data_home.rerolls = 3;
         let p = Player::default();
         assert!(!m.is_mascot_available(&g, &p), "no Team Mascot inducement → no mascot re-roll");
+    }
+
+    /// Java bb2025 RollMechanic.interpretCasualtyRollAndAddModifiers :145-147: a ZappedPlayer
+    /// is BADLY_HURT whatever the casualty roll, and no casualty modifier is added.
+    #[test]
+    fn a_frog_casualty_is_always_badly_hurt() {
+        use ffb_model::model::zapped_player::ZappedPlayer;
+        use ffb_model::model::zapped_position::ZappedPosition;
+        use ffb_model::enums::ApothecaryMode;
+        let mut game = make_game();
+        let original = Player { id: "f".into(), name: "f".into(), ..Default::default() };
+        game.team_home.players.push(original.clone());
+        game.add_zapped_player(ZappedPlayer::new(original.clone(), ZappedPosition::new_bb2020("pos".into(), "frog".into())));
+        let m = RollMechanic::new();
+        let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+        ctx.casualty_roll = Some([16, 6]);
+        assert_eq!(m.interpret_casualty_roll_and_add_modifiers(&game, &mut ctx, &original, false).map(|s| s.base()),
+            Some(PS_BADLY_HURT));
+        assert_eq!(ctx.casualty_modifier_sum(), 0);
+        // Not zapped: a 16 is dead.
+        game.remove_zapped_player("f");
+        assert_eq!(m.interpret_casualty_roll_and_add_modifiers(&game, &mut ctx, &original, false).map(|s| s.base()),
+            Some(PS_RIP));
     }
 
     #[test]

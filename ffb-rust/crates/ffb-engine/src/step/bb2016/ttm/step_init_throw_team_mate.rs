@@ -166,6 +166,28 @@ impl Step for StepInitThrowTeamMate {
                 }
                 self.execute_step(game)
             }
+            // Java bb2016 StepInitThrowTeamMate CLIENT_THROW_TEAM_MATE (:101-113) as the GUI sends
+            // it: with a target and a thrown player already chosen the target is taken (un-mirrored
+            // for the away team); otherwise the command's thrown player is taken and the target
+            // cleared.
+            Action::ThrowTeamMateCommand { thrown_player_id, target_coordinate, .. } => {
+                match target_coordinate {
+                    Some(c) if self.thrown_player_id.is_some() => {
+                        self.target_coordinate = Some(if game.home_playing { *c } else { c.transform() });
+                    }
+                    _ => {
+                        self.thrown_player_id = thrown_player_id.clone();
+                        self.target_coordinate = None;
+                    }
+                }
+                self.execute_step(game)
+            }
+            // Java bb2016 StepInitThrowTeamMate CLIENT_ACTING_PLAYER (:114-123) with a player id:
+            // changePlayerAction(id, action, isJumping()), then EXECUTE_STEP.
+            Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
+                self.execute_step(game)
+            }
             // Java CLIENT_ACTING_PLAYER with no player id: fEndPlayerAction = true, EXECUTE_STEP
             // (same mapping as the bb2025 StepInitThrowTeamMate). It was missing, so a deselect
             // while the step waited for a target fell to `next()` and skipped the end-action goto.
@@ -359,6 +381,47 @@ mod tests {
             assert_eq!(game.pass_coordinate, Some(expected),
                 "home_playing={home_playing}: target must be {} transformed", if home_playing {"NOT"} else {"IS"});
         }
+    }
+
+    /// Java bb2016 StepInitThrowTeamMate CLIENT_THROW_TEAM_MATE (:101-113) as the GUI sends it:
+    /// the first command names the thrown player (target null), the second the target, which is
+    /// un-mirrored for the away team (:105-106) and becomes the pass coordinate (:150-151).
+    /// FUMBBL 1964239 tape commands 193-194.
+    #[test]
+    fn the_gui_throw_team_mate_pair_picks_then_targets() {
+        let coord = FieldCoordinate::new(7, 5);
+        for (home_playing, expected) in [(true, coord), (false, coord.transform())] {
+            let mut step = StepInitThrowTeamMate::new();
+            let mut game = make_game();
+            add_player(&mut game, "p1");
+            game.home_playing = home_playing;
+            let mut rng = GameRng::new(0);
+            let out = step.handle_command(&Action::ThrowTeamMateCommand {
+                thrown_player_id: Some("p1".into()), target_coordinate: None, kicked: false,
+            }, &mut game, &mut rng);
+            assert!(matches!(out.action, StepAction::Continue));
+            assert_eq!(step.thrown_player_id.as_deref(), Some("p1"));
+            assert_eq!(game.defender_id.as_deref(), Some("p1"));
+            step.handle_command(&Action::ThrowTeamMateCommand {
+                thrown_player_id: None, target_coordinate: Some(coord), kicked: false,
+            }, &mut game, &mut rng);
+            assert_eq!(step.thrown_player_id.as_deref(), Some("p1"));
+            assert_eq!(game.pass_coordinate, Some(expected));
+        }
+    }
+
+    /// Java bb2016 StepInitThrowTeamMate CLIENT_ACTING_PLAYER (:114-123): a player id runs
+    /// changePlayerAction(id, action, isJumping()).
+    #[test]
+    fn a_gui_acting_player_command_changes_the_action() {
+        let mut step = StepInitThrowTeamMate::new();
+        let mut game = make_game();
+        add_player(&mut game, "thrower");
+        game.acting_player.set_player("thrower".into(), PlayerAction::ThrowTeamMateMove);
+        step.handle_command(&Action::ChangePlayerAction {
+            player_id: "thrower".into(), player_action: PlayerAction::Move, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
     }
 
     #[test]

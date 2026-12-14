@@ -124,8 +124,19 @@ impl Step for StepInitFouling {
                 self.end_turn = true;
                 self.execute_step(game)
             }
-            Action::Foul { target_id } => {
+            // FoulWithChainsaw: the GUI's CLIENT_FOUL with Chainsaw set; bb2016 :91-96 reads no flag.
+            Action::Foul { target_id } | Action::FoulWithChainsaw { target_id } => {
                 self.foul_defender_id = Some(target_id.clone());
+                self.execute_step(game)
+            }
+            // Java bb2016 StepInitFouling CLIENT_ACTING_PLAYER (:98-107): a player id runs
+            // changePlayerAction(id, action, isJumping()), none sets fEndPlayerAction; EXECUTE_STEP.
+            Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
+                self.execute_step(game)
+            }
+            Action::EndPlayerAction => {
+                self.end_player_action = true;
                 self.execute_step(game)
             }
             _ => StepOutcome::next(),
@@ -176,6 +187,33 @@ mod tests {
         assert_eq!(back.goto_label_on_end, "END_FOULING");
         assert_eq!(back.foul_defender_id.as_deref(), Some("def"));
         assert!(back.end_turn && back.end_player_action);
+    }
+
+    /// Java bb2016 StepInitFouling CLIENT_FOUL (:91-96) reads the defender only (a GUI foul
+    /// with Chainsaw set is the same command); CLIENT_ACTING_PLAYER (:98-107) changes the action
+    /// for a player id and ends the player action for none.
+    #[test]
+    fn the_gui_commands_reach_the_fouling_step() {
+        use ffb_model::enums::PlayerAction;
+        let mut step = StepInitFouling::new();
+        let mut game = make_game();
+        step.handle_command(&Action::FoulWithChainsaw { target_id: "def".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.foul_defender_id.as_deref(), Some("def"));
+
+        let mut step = StepInitFouling::new();
+        let mut game = make_game();
+        add_player(&mut game, "att");
+        game.acting_player.set_player("att".into(), PlayerAction::Foul);
+        step.handle_command(&Action::ChangePlayerAction {
+            player_id: "att".into(), player_action: PlayerAction::FoulMove, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::FoulMove));
+
+        let mut step = StepInitFouling::new();
+        step.goto_label_on_end = "end".into();
+        let out = step.handle_command(&Action::EndPlayerAction, &mut make_game(), &mut GameRng::new(0));
+        assert!(matches!(out.action, StepAction::GotoLabel));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
     }
 
     fn add_player(game: &mut Game, id: &str) {
