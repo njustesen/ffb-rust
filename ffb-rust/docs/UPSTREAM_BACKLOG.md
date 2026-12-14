@@ -482,6 +482,14 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     gate). Gate 12/12 incl. goblin / chaos_dwarf ACTIONS; bc8 re-verdict 19/20 with s1198790
     SAME (s1198747 is the live-tape drift both engines share). U5.1's compare reds are all
     closed; next: bc10 `--reverdict` on the rebuilt binaries, then the 1,000.
+  - (U1.5, 12-14 ~21:10, on u15 68a8f6316) **acceptance 60/88** after the acceptance-driven
+    groups 1-12 (19 switches: Leader / Team Captain, apothecary multiple, foul / end-moving
+    defender, Getting Even, Grab-Sidestep option, Weather Mage, stand-up confusion, chainsaw
+    kickback, Jump Up order, TTM out of bounds, pass block state, concession SPP, assign
+    touchdowns, player-loss count) and squig rage; gate 30/30 at base. Two 3.2.0 Rust bugs fixed
+    on the way (StepFoulChainsaw requiresArmourBreak, StepAssignTouchdowns GUI pick). Left (28):
+    re-roll dialog layer 9 + Break Tackle / Fury / Unchannelled 4 (both need upstream's
+    ReRollService, a port of its own), kick-off/scatter axis 4, TTM Bullseye 2, singles 9.
   - 12-14 ~19:05: bc10 re-verdict (full compare) 93/100; the 7 reds were two Rust bugs, fixed
     and merged: a waiting Swarming step is also the stack top (Java `pushCurrentStepOnStack`,
     bb2025 StepSwarming :164 / :196, bb2020 / bb2016 SwarmingBehaviour), and Fireball against
