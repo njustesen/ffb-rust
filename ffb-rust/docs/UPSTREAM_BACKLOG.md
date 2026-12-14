@@ -17,6 +17,18 @@ of R9.1 is still open then moves to U5.1. The speed backlog (`FINISH_BACKLOG.md`
 
 ## RESUME HERE
 
+2026-12-14 ~08:30 (after the 00:30 Windows-Update reboot; user 12-14: "work autonomously until
+the parity backlog is cleared", decisions recorded under Decisions): done U0.4, U1.3, U6.1, U6.4.
+Running (all resumable): cert24 view-star (`D:/ffb_scratch/cert24/view24_star_6w.cmd`, 6 workers,
+root `D:/ffb_view_cert24_star`); R9.1 `bc7` (20 games, R9.1 worktree); U3.1 download (resume:
+`fetch_fumbbl_night.py --start-id <lowest id in manifest - 1> --rules BB2020 --max-kept <300 - on
+disk> --delay 10`); U3.3 bb2016 follow (`D:/ffb_scratch/refollow_set.py bb2016_92 4 --no-build`,
+jar `D:/ffb_scratch/ffb-ai-u33.jar`); cert24 `ffb-server` build from 0c25b915b in `ffb-gate-wt`
+→ `D:/ffb_star/bin/ffb-server-cert24.exe` → `D:/ffb_scratch/cert24/gui_check_all.cmd`; agents:
+U1.4 oracle jars (`D:/ffb_scratch/u14_*`, notes `u14_build_notes.md`), U6.3 and U6.2 in their own
+worktrees. After view-star: `cert_tally.py cert24`, README table (U0.3), census (U4.1), replay
+lanes (`D:/ffb_scratch/replay8/lane.cmd 0 2` / `1 3`), U1.4 re-follow with the three jars.
+
 2026-12-13 ~23:30: U0.1, U0.2, U1.1, U1.2, U1.3, U6.1 done. Running: cert24 star views (8
 workers; the rest of cert24 GREEN under the strict tally), replay lanes A/B (rust8), R9.1 (agent:
 clean 20-game bc run, then bc4), U3.1 BB2020 download (D:/ffb_replays/bb2020_u31, from id 1876000).
@@ -35,6 +47,12 @@ U1.4 (the Java merge on a branch, separate jar; head plus ~09-09 and ~11-21 orac
   followed (design: review section 4).
 - 2026-12-13 **Suites, replay runs and cert chains run on Claude's judgement; the machine is free
   24/7.** Fixed suite sizes, no seed sweeps and "never to look for work" stay.
+- 2026-12-14 **Autonomy until the parity backlog is cleared** ("work autonomously until the
+  parity backlog is cleared"; "work as efficiently as possible to close tasks"). The `[!]`
+  questions are decided by Claude for correctness, each reversible: U0.4 `ml/` in this
+  repository; U1.7 the Swing client moves to the same upstream commit as the server; U1.4 → U1.5
+  go when the measurement shows the head jar removes named limits. The speed backlog after U8.1
+  is asked, not started.
 - Standing, from §R: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; `ffb-ai` (MCTS, simulation, strategy) is out of scope; the
   server hosts BB2025 only, as Java's.
