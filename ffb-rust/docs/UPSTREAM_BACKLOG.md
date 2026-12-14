@@ -66,6 +66,14 @@ U1.4 (the Java merge on a branch, separate jar; head plus ~09-09 and ~11-21 orac
   repository; U1.7 the Swing client moves to the same upstream commit as the server; U1.4 → U1.5
   go when the measurement shows the head jar removes named limits. The speed backlog after U8.1
   is asked, not started.
+- 2026-12-14 (Claude) **cert25 stopped, cert26 next.** cert25 (738d92360) is the first cert
+  with the U6.2 ACTIONS compare; its star suite showed 92 reds in 3,289 (dialogs and legal choices,
+  nine groups A-I, all fixed and merged: Dump-Off defender dialog in the harness, Lord of Chaos
+  single re-roll, Black Ink one-target dialog, Unstoppable Momentum once, reRolledAction names,
+  bb2016 Hail Mary Pass dialog, bb2016 StepEndTurn events, bb2025 multi-block Pro index and
+  Hatred). Running the other suites on a build known to be wrong costs hours and proves nothing,
+  so the chain was stopped; cert26 is frozen from the head with these fixes. The 1,000-game BC set
+  keeps running on cert25's binaries as a bug finder; its reds are re-run on the cert26 build.
 - Standing, from §R: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; `ffb-ai` (MCTS, simulation, strategy) is out of scope; the
   server hosts BB2025 only, as Java's.
