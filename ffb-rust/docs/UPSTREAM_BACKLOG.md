@@ -424,6 +424,13 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     only, pre-existing on the base exe: Rust dialogs lack Java fields (Ball & Chain TRR
     defaultValueKey/menuProperty, Breathe Fire messageArray, Shadowing descriptions). Agent on
     both; both must be green before cert25.
+  - 12-14 ~17:00 (merged): turnEnd `unzapArray` writes the whole player (`ReportTurnEnd`
+    :126-130); bb2016 / bb2020 `StepEndTurn` now unzap at all (they never did). Re-roll dialogs
+    carry `menuProperty` / `defaultValueKey` / `messageArray` (`UtilServerReRoll` :69-89; Ball &
+    Chain, Breathe Fire); Always Hungry's escape re-roll names the thrown player (found by the
+    gate). Gate 12/12 incl. goblin / chaos_dwarf ACTIONS; bc8 re-verdict 19/20 with s1198790
+    SAME (s1198747 is the live-tape drift both engines share). U5.1's compare reds are all
+    closed; next: bc10 `--reverdict` on the rebuilt binaries, then the 1,000.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
