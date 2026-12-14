@@ -4154,6 +4154,17 @@ traced to the Java method, line by line.
   GUI. R4.1 allow-list empty. The human two-window game: `docs/HUMAN_GAME.md` +
   `scripts/play_two.py` (user plays it 2026-12-14 afternoon on another computer). Manifest, README, HISTORY written from that run; pushed; merged to
   main.
+  - 12-14 progress: cert24 all suites green incl. the three views (README table, U0.3).
+    gui_check on cert24 12/16; the 4 reds fixed (agent, merged 12-14 ~10:40): games game03 was an
+    engine bug (StepGettingEven passed "Getting Even" for the re-rolled action, the client NPE'd;
+    now GETTING_EVEN as Java :91-92, test); resume and admin ran without a DB (gui_check now
+    refuses them without an override; resume kills the server first, else the server deletes the
+    test game on the last socket close as Java does); generated game02's ignored command is Java's
+    silent drop of a command before the opponent joins (now counted as a Java ignore). Each re-ran
+    green. `D:/ffb_scratch/cert24/gui_check_all.cmd` now starts MariaDB and passes the override.
+    **Decided:** the engine changed after cert24 (U6.2, U6.3, U3.3, Getting Even), so R8.1's
+    certificate is a fresh frozen pair (cert25) once the §U items that change Rust are in; cert24
+    stands as the record of 0c25b915b.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
