@@ -342,10 +342,25 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     player, Piling On / Weeping Dagger carriers), because squads are how the skill suite fields
     a skill and each new squad runs at the suite's fixed 10 seeds. The hand-drafted parity
     teams (`data/teams`) stay as drafted.
-- [ ] **U4.3** A mechanic with no cell at all (bb2025 `trapDoor`, `throwAtPlayer`,
+- [x] **U4.3** A mechanic with no cell at all (bb2025 `trapDoor`, `throwAtPlayer`,
   `skillWasted`, `passBlock`, Look Into My Eyes; bb2020 `passBlock`, Weeping Dagger, the
   Incorporeal dodge; whatever U4.1 still shows) gets an options-suite cell with coverage bias,
   inside the suite's size.
+  - Done 12-14 ~16:15 (merged): 11 new options cells (`options_gate.py COVERAGE_CELLS`, 10
+    seeds each: purchase ×3 editions with cash + bias, buyRookies, buy+sameStar ×3, bb2016
+    cards, lookIntoMyEyes, pileDriver ×2, allowKtmReroll on a KTM squad, prayers ×2,
+    stabMultipleBlock), all ok; two squads (`bb2016 ogre_ktm_sk`, `bb2020 dark_elf_stabmb_sk`,
+    118 squads in the tally from cert25); bias-gated agent rules both sides (Look Into My Eyes,
+    Bribes; bb2016 KTM sent as KickTeamMate, never fielded before). 11 Rust engine fixes, each
+    with a Java-cited test (bb2016 buy/kick dialogs, bb2020 multi-block dialogs, Shadowing
+    descriptions, doubleHiredStaff report, Piling On dialog, Intensive Training conflicts, Belt
+    of Invulnerability armour modifiers, bb2016 KTM dice, bb2016 diving catch dialog, prayer
+    roll order = Java HashMap order, bb2020 stab double report). Gate 10/10.
+    Left as reached-but-not-fielded (class b in `NEVER_REACHED.md`, no further cell at the
+    fixed size): Look Into My Eyes (Boa never next to the carrier), ReportStabInjury (1 game of
+    20), star rows (Count Luthor, Skrull, Gretchen), bb2016 animosity, passBlock. Java-proved
+    unreachable: bb2020 pilingOn (`eligible()` false), bb2020 weepingDaggerRoll. The cells
+    re-run on the final build in cert25's options suite.
 
 ## U5 — Off-policy sets
 
