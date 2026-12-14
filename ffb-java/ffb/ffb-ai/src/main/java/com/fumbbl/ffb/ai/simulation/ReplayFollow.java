@@ -3644,7 +3644,8 @@ final class ReplayFollow {
                 }
                 content |= !reports.isEmpty();
                 v = new JsonObject().add("reports", reports);
-            } else if ("animation".equals(key) && v.isObject() && "kick".equals(v.asObject().getString("animationType", ""))) {
+            } else if ("animation".equals(key) && v.isObject() && v.asObject().get("animationType") != null
+                && v.asObject().get("animationType").isString() && "kick".equals(v.asObject().get("animationType").asString())) {
                 // drift D21: the kick animation's start is the kicker's square, display only.
                 // StepKickoffAnimation :81-85 draws it from a fixed square (2,8) / (27,8) when no
                 // kicking player was named (bb2016 names none); the 2011-era servers drew it from
