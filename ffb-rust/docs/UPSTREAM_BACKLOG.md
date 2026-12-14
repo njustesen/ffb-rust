@@ -189,6 +189,11 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     as a choice (head, 1121), 0909's mid-rework dodge dialog, Swoop (all). Left: the re-follow of
     the 791 + 39 with the -f2 jars (`D:/ffb_scratch/u14f_refollow.cmd`, sets `u14f<J>_25/_20`)
     and the table. Notes `D:/ffb_scratch/u14_build_notes.md`.
+  - Table, head row (12-14 ~13:00, -f2 jar, step-overs off): 791 BB2025: whistles 440 (current
+    jar, `stops25`) -> **130** on the head, median stop sync 2,558 -> 941; 526 replays stop
+    earlier, 143 later, 122 same. bb2020 39: 2 -> 2 whistles, 8 later, 0 earlier. As U1.2
+    predicted (the replays were played on ~09-09 / ~11-21 servers, not the head). The 11-21 and
+    09-09 rows follow from the running re-follow.
   Was: waits only for the user to have seen U1.2's table (shown 2026-12-13). U1.2's
   finding: the replays were played by two FUMBBL builds, about master 09-09 (691 games) and 11-21
   (89), neither 3.2.0 nor the head. Middle oracle points are inside the approved plan (U1.6,
