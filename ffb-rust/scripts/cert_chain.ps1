@@ -7,6 +7,8 @@
 #   starrest the 3023 star gates cert6 did not reach (../starjobs_cert6/rest_r1-3.txt, tags r1-r3)
 #   skill    121 gates = 110 _sk + 6 _st squads + 5 seed hunts (scripts/sksweep.py, SKSWEEP_DIRS,
 #            star_hires.json, seed_hunts.json; resumable via results.txt)
+#   replay   docs/replay_suite.json (100 seeded-random BB2025 replays, scripts/replay_suite.py;
+#            needs D:/ffb_star/bin/tape_replay-<name>.exe frozen with the pair; U2.4)
 #   bias     330 cells   (the mirror job files with --coverage-bias 1; U5.2; logs ../bias_<name>)
 #   options  107 cells x 10 = 1,070 games (scripts/options_gate.py, one game option per cell;
 #            R3.8; resumable via D:/ffb_options/<name>/summary.txt; not in the default list)
@@ -65,12 +67,24 @@ foreach ($suite in $suites) {
     # option, or set, per cell on a squad that fields its skill) x 10 fresh seeds, one cell after
     # the other; resumable; verdicts in D:/ffb_options/<name>/summary.txt (cert_tally.py).
     "options" { $scratch = "D:\ffb_options\$name" }
+    # UPSTREAM_BACKLOG U2.4: the replay suite (docs/replay_suite.json, a seeded random sample of
+    # the BB2025 corpus) on the frozen jar and a frozen tape_replay (D:/ffb_star/bin/
+    # tape_replay-<name>.exe, copied with the pair); verdict D:/ffb_replay_suite/<name>/verdict.txt.
+    "replay" { $scratch = "D:\ffb_replay_suite\$name" }
     default { throw "unknown suite $suite" }
   }
   $procs = @()
   # A resumed chain (next evening) must clear the previous window's 07:00 STOP_SWEEP first, or
   # every worker sees it before its first gate and exits -- the suite then "finishes" unjudged.
-  if ($suite -ne "skill" -and $suite -ne "options") { Remove-Item (Join-Path $scratch "STOP_SWEEP") -ErrorAction SilentlyContinue }
+  $single = @("skill", "options", "replay") -contains $suite   # one python process, no job files
+  if (-not $single) { Remove-Item (Join-Path $scratch "STOP_SWEEP") -ErrorAction SilentlyContinue }
+  if ($suite -eq "replay") {
+    $tr = "D:/ffb_star/bin/tape_replay-$name.exe"
+    if (-not (Test-Path $tr)) { throw "frozen tape_replay for $name missing: $tr" }
+    $procs += Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @(
+      "-I","$repo\scripts\replay_suite.py","run","D:/ffb_replay_suite/$name","--workers",$maxRun,
+      "--jar",$env:PARITY_CP,"--rust",$tr)
+  }
   if ($suite -eq "options") {
     $procs += Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @(
       "-I","$repo\scripts\options_gate.py","--exe",$exe,"--jar",$env:PARITY_CP,
@@ -96,7 +110,7 @@ foreach ($suite in $suites) {
         $procs += $p; $running += $p; $next++
         "[" + (Get-Date) + "]   $suite $tag started"
       }
-    } elseif ($suite -ne "skill" -and $suite -ne "options") {
+    } elseif (-not $single) {
       New-Item -ItemType Directory -Force -Path $scratch | Out-Null
       Set-Content (Join-Path $scratch "STOP_SWEEP") "07:00 budget window closed"
     } else {

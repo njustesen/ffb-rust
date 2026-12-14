@@ -237,6 +237,15 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 - [ ] **U2.4 The `replay` suite rebuilt:** a fixed, seeded random BB2025 sample (not hand-picked)
   that runs in under an hour, in `cert_chain.ps1`. It checks the stop signature of a known-limit
   replay, not only the sync number, and reports commands compared.
+  - 12-14 ~13:15: `replay_suite.py sample 100 --seed 2412` drew the suite from the 2,178 in
+    `fumbbl_night_20261122` (old hand-picked follow40+follow60 manifest in git history); `write`
+    stores each stop's signature (the follower's step / turnMode / dialog / acting player), and
+    `check` fails a stop at the right sync with another signature; `check` prints the commands
+    both tapes replayed (d22b re-checked: 100/100, 110,375 commands each side) and writes
+    `<dir>/verdict.txt`; `--jar` / `--rust` run a frozen pair; `cert_chain.ps1 -suites replay`
+    (needs `tape_replay-<name>.exe` frozen with the pair) and `cert_tally.py` (from cert25).
+    First run recording: `D:/ffb_scratch/replay_suite_u24` (3 workers), then `write` + labels.
+    The suite moves to the head oracle with U2.1.
 
 ## U3 — BB2020 and BB2016 replays
 

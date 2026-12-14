@@ -1,507 +1,512 @@
 {
- "about": "R6.1f replay suite: 100 FUMBBL bb2025 replays (follow40 + follow60), the sync the Java follower ends at and the expected end (whistle or known limit K1-K8, docs/FINISH_BACKLOG.md R6.1). Checked by scripts/replay_suite.py.",
+ "about": "U2.4 replay suite: 100 FUMBBL bb2025 replays drawn by random.Random(2412).sample from the 2178 in D:/ffb_replays/fumbbl_night_20261122; each with the sync the Java follower ends at, the expected end (whistle or a stop label) and, for a stop, its signature. Checked by scripts/replay_suite.py.",
  "replay_dir": "D:/ffb_replays/fumbbl_night_20261122",
- "recorded": "2026-12-14, cert13 after the U3.3 / R9.1 merges + D20 fix (run D:/ffb_scratch/replay_suite_d22b: 0 regressions, 14 improvements, 0 tape failures)",
+ "sample": {
+  "seed": 2412,
+  "n": 100,
+  "corpus": 2178
+ },
+ "recorded": "not yet: run `replay_suite.py run <dir>` then `write <dir>`",
  "replays": [
   {
-   "id": "1963617",
-   "end": "whistle",
-   "sync": 2833
+   "id": "1963650",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963638",
-   "end": "whistle",
-   "sync": 3004
+   "id": "1963673",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963679",
-   "end": "whistle",
-   "sync": 3132
+   "id": "1963689",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963680",
-   "end": "K5",
-   "sync": 2059
+   "id": "1963718",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963724",
-   "end": "whistle",
-   "sync": 2998
+   "id": "1963725",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963744",
-   "end": "whistle",
-   "sync": 3017
+   "id": "1963737",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963763",
-   "end": "whistle",
-   "sync": 1346
+   "id": "1963761",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963805",
-   "end": "whistle",
-   "sync": 3132
+   "id": "1963845",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963807",
-   "end": "whistle",
-   "sync": 2720
+   "id": "1963847",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963846",
-   "end": "K4",
-   "sync": 495
+   "id": "1963873",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963863",
-   "end": "whistle",
-   "sync": 2643
+   "id": "1963875",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963884",
-   "end": "whistle",
-   "sync": 2854
+   "id": "1963882",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963933",
-   "end": "whistle",
-   "sync": 2782
+   "id": "1963899",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963936",
-   "end": "whistle",
-   "sync": 3014
+   "id": "1963901",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963973",
-   "end": "whistle",
-   "sync": 3095
+   "id": "1963914",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1963990",
-   "end": "whistle",
-   "sync": 3086
+   "id": "1963921",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964011",
-   "end": "whistle",
-   "sync": 2512
+   "id": "1963977",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964053",
-   "end": "whistle",
-   "sync": 2459
+   "id": "1964002",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964057",
-   "end": "whistle",
-   "sync": 2997
+   "id": "1964014",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964095",
-   "end": "whistle",
-   "sync": 2887
+   "id": "1964064",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964114",
-   "end": "whistle",
-   "sync": 4081
+   "id": "1964089",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964140",
-   "end": "whistle",
-   "sync": 2207
+   "id": "1964172",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964179",
-   "end": "whistle",
-   "sync": 3147
+   "id": "1964174",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964184",
-   "end": "whistle",
-   "sync": 2727
+   "id": "1964178",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964229",
-   "end": "whistle",
-   "sync": 2688
+   "id": "1964191",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964247",
-   "end": "whistle",
-   "sync": 3024
+   "id": "1964203",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964274",
-   "end": "whistle",
-   "sync": 2804
+   "id": "1964204",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964308",
-   "end": "whistle",
-   "sync": 2735
+   "id": "1964242",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964313",
-   "end": "whistle",
-   "sync": 3278
+   "id": "1964268",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964352",
-   "end": "whistle",
-   "sync": 2727
+   "id": "1964287",
+   "end": "UNRUN",
+   "sync": 0
+  },
+  {
+   "id": "1964306",
+   "end": "UNRUN",
+   "sync": 0
+  },
+  {
+   "id": "1964319",
+   "end": "UNRUN",
+   "sync": 0
+  },
+  {
+   "id": "1964334",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
    "id": "1964366",
-   "end": "whistle",
-   "sync": 2924
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964394",
-   "end": "whistle",
-   "sync": 2485
+   "id": "1964374",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964429",
-   "end": "whistle",
-   "sync": 2807
+   "id": "1964414",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964436",
-   "end": "whistle",
-   "sync": 2962
+   "id": "1964503",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964479",
-   "end": "whistle",
-   "sync": 3117
+   "id": "1964511",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964498",
-   "end": "whistle",
-   "sync": 3174
+   "id": "1964512",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964527",
-   "end": "UNCLASSIFIED (carry from sync 910)",
-   "sync": 953
+   "id": "1964516",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964565",
-   "end": "whistle",
-   "sync": 2613
+   "id": "1964530",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964574",
-   "end": "whistle",
-   "sync": 3065
+   "id": "1964564",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964620",
-   "end": "whistle",
-   "sync": 2800
+   "id": "1964601",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964635",
-   "end": "whistle",
-   "sync": 3191
+   "id": "1964683",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964672",
-   "end": "whistle",
-   "sync": 3219
+   "id": "1964704",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964702",
-   "end": "whistle",
-   "sync": 2705
+   "id": "1964727",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964711",
-   "end": "whistle",
-   "sync": 2829
+   "id": "1964747",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964753",
-   "end": "whistle",
-   "sync": 2947
+   "id": "1964786",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964763",
-   "end": "K3",
-   "sync": 225
+   "id": "1964798",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964804",
-   "end": "whistle",
-   "sync": 3431
+   "id": "1964838",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964834",
-   "end": "whistle",
-   "sync": 3265
+   "id": "1964868",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964843",
-   "end": "whistle",
-   "sync": 2315
+   "id": "1964890",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964885",
-   "end": "whistle",
-   "sync": 2619
+   "id": "1964906",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964896",
-   "end": "whistle",
-   "sync": 540
+   "id": "1964939",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964930",
-   "end": "whistle",
-   "sync": 2942
+   "id": "1964972",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964957",
-   "end": "whistle",
-   "sync": 2977
+   "id": "1964986",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1964968",
-   "end": "whistle",
-   "sync": 2287
+   "id": "1964989",
+   "end": "UNRUN",
+   "sync": 0
+  },
+  {
+   "id": "1964995",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
    "id": "1965012",
-   "end": "whistle",
-   "sync": 2802
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965025",
-   "end": "whistle",
-   "sync": 2652
+   "id": "1965057",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965056",
-   "end": "whistle",
-   "sync": 2384
+   "id": "1965069",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965086",
-   "end": "whistle",
-   "sync": 2623
+   "id": "1965099",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965097",
-   "end": "whistle",
-   "sync": 2964
+   "id": "1965109",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965136",
-   "end": "whistle",
-   "sync": 4015
+   "id": "1965113",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965145",
-   "end": "whistle",
-   "sync": 2651
+   "id": "1965163",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965177",
-   "end": "whistle",
-   "sync": 2886
+   "id": "1965185",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965205",
-   "end": "whistle",
-   "sync": 2955
+   "id": "1965192",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965218",
-   "end": "whistle",
-   "sync": 2602
+   "id": "1965211",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965258",
-   "end": "whistle",
-   "sync": 3053
+   "id": "1965221",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965266",
-   "end": "whistle",
-   "sync": 1436
+   "id": "1965235",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965299",
-   "end": "whistle",
-   "sync": 2712
+   "id": "1965255",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965328",
-   "end": "whistle",
-   "sync": 3450
+   "id": "1965257",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965342",
-   "end": "whistle",
-   "sync": 698
+   "id": "1965339",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965383",
-   "end": "whistle",
-   "sync": 2396
+   "id": "1965362",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965389",
-   "end": "whistle",
-   "sync": 2798
+   "id": "1965457",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965425",
-   "end": "whistle",
-   "sync": 2986
+   "id": "1965498",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965452",
-   "end": "whistle",
-   "sync": 2773
+   "id": "1965577",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965467",
-   "end": "whistle",
-   "sync": 3399
+   "id": "1965580",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965511",
-   "end": "whistle",
-   "sync": 3276
+   "id": "1965660",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965516",
-   "end": "whistle",
-   "sync": 2582
+   "id": "1965666",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965552",
-   "end": "whistle",
-   "sync": 2783
+   "id": "1965720",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965586",
-   "end": "whistle",
-   "sync": 3038
+   "id": "1965725",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965603",
-   "end": "whistle",
-   "sync": 2944
+   "id": "1965735",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965646",
-   "end": "whistle",
-   "sync": 3069
+   "id": "1965770",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965652",
-   "end": "whistle",
-   "sync": 2553
-  },
-  {
-   "id": "1965689",
-   "end": "whistle",
-   "sync": 684
-  },
-  {
-   "id": "1965711",
-   "end": "whistle",
-   "sync": 2861
-  },
-  {
-   "id": "1965727",
-   "end": "whistle",
-   "sync": 2714
-  },
-  {
-   "id": "1965769",
-   "end": "K3",
-   "sync": 2007
-  },
-  {
-   "id": "1965773",
-   "end": "whistle",
-   "sync": 2899
-  },
-  {
-   "id": "1965813",
-   "end": "whistle",
-   "sync": 3081
-  },
-  {
-   "id": "1965838",
-   "end": "whistle",
-   "sync": 2918
+   "id": "1965788",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
    "id": "1965858",
-   "end": "whistle",
-   "sync": 2410
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965904",
-   "end": "whistle",
-   "sync": 2666
+   "id": "1965890",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965906",
-   "end": "whistle",
-   "sync": 764
+   "id": "1965892",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965950",
-   "end": "whistle",
-   "sync": 3023
+   "id": "1965899",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965971",
-   "end": "whistle",
-   "sync": 2301
+   "id": "1965949",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1965989",
-   "end": "K2",
-   "sync": 652
+   "id": "1965954",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1966029",
-   "end": "whistle",
-   "sync": 2775
+   "id": "1965998",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1966030",
-   "end": "whistle",
-   "sync": 2248
+   "id": "1966004",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1966075",
-   "end": "whistle",
-   "sync": 3134
+   "id": "1966009",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1966096",
-   "end": "whistle",
-   "sync": 3381
+   "id": "1966087",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1966117",
-   "end": "whistle",
-   "sync": 2654
+   "id": "1966108",
+   "end": "UNRUN",
+   "sync": 0
   },
   {
-   "id": "1966155",
-   "end": "K8",
-   "sync": 2542
+   "id": "1966112",
+   "end": "UNRUN",
+   "sync": 0
+  },
+  {
+   "id": "1966127",
+   "end": "UNRUN",
+   "sync": 0
+  },
+  {
+   "id": "1966150",
+   "end": "UNRUN",
+   "sync": 0
+  },
+  {
+   "id": "1966158",
+   "end": "UNRUN",
+   "sync": 0
   }
  ]
 }

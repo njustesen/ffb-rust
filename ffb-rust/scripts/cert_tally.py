@@ -131,6 +131,14 @@ def main():
     m = re.search(r"^CELLS (\d+)$", cells, re.M)
     ok &= tally("option", [options] if os.path.exists(options) else [], "PARITY:", None,
                 int(m.group(1)) if m else 0)
+    # U2.4: the replay suite (scripts/replay_suite.py run on the frozen pair) is part of a
+    # certification from cert25 on; one judged line, its VERDICT.
+    c = re.match(r"cert(\d+)$", name)
+    verdict = os.path.join("D:/ffb_replay_suite", name, "verdict.txt")
+    if not c or int(c.group(1)) >= 25 or os.path.exists(verdict):
+        ok &= tally("replay", [verdict] if os.path.exists(verdict) else [], "VERDICT", re.compile(r"VERDICT GREEN"), 1)
+        if os.path.exists(verdict):
+            print("       " + open(verdict, encoding="utf-8").readline().strip())
     # §Q1.4: the client view is part of the certification. scripts/view_suite.py writes one
     # `OK`/`BAD` line per job to <root>/summary.txt; roots D:/ffb_view_<name>_<suite>
     # (mirror = one root per heur scale: _mirror0, _mirror1.0, _mirror1e6, 110 jobs each).
