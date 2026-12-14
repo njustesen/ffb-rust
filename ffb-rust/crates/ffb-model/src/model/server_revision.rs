@@ -64,13 +64,13 @@ pub const BASE_DATE: &str = "2026-03-31";
 pub const SWITCHES: &[Switch] = &[
     // ── §U1.5 groups 6-12 (bomb, dwarfen grit, pass block, catch, bretonnian pastries, jump,
     //    dwarfen wisdom); rows at their master date, each tagged "g6-12" ─────────────────────
-    // g6-12 bomb n17: bb2025 Bomb sequence re-asks Kaboom! after a bounce onto a player.
     // ── §U1.5 groups wisdom-prayers-grit (04-01) ──
     // prayers n16: bb2025 prayer 8 renamed BLESSING_OF_NUFFLE ("Blessing of Nuffle"), its handler
     // a RandomSelectionPrayerHandler (one random player gains Pro, no dialog); StepPrayers also
     // gets a debug hard-coded roll 8 in front of every draw (removed again by n24).
     Switch { name: "PRAYER_BLESSING_OF_NUFFLE", commit: "44a4a49ff9bed119d4280c8707db550750b8651a", date: "2026-04-01" },
     // ── end §U1.5 groups wisdom-prayers-grit (04-01) ──
+    // g6-12 bomb n17: bb2025 Bomb sequence re-asks Kaboom! after a bounce onto a player.
     Switch { name: "BOMB_RECHECK_EXPLODE_SKILL", commit: "b7649000c8d08e379001e3e2a6262bb7a775ebe1", date: "2026-04-02" },
     // ── §U1.5 groups wisdom-prayers-grit (04-04) ──
     // prayers n24: the hard-coded prayer roll 8 of n16 removed (random bb2025 prayers again).
@@ -91,14 +91,21 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "DWARFEN_GRIT", commit: "c4f069a348c5a7e5a81e74734be1cc3f83784a0a", date: "2026-07-06" },
     // ── §U1.5 groups 1-5 (ill carry you, command validation, squig rage, re-roll dialogs,
     //    optional roll modifiers), at its master date inside the g6-12 rows ──────────────────
+    // "command validation" n137 (master 07-18): mixed StepInitPassing ignores a CLIENT_PASS to an
+    // out-of-range target (PassRangeService); the refactors n138-n143 that follow it the same day
+    // are equivalent.
+    Switch { name: "PASS_RANGE_GUARD", commit: "1a45f7b3ecc9dc7a48189a8e3847e9e14b79d216", date: "2026-07-18" },
     // "ill carry you" (delta.csv n38-n154): the bb2025 trait I'll Carry You (Grak &
     // Crumbleberry) as it ships at the 0909 oracle point; the ICY files are unchanged from 0909
     // to the head. The WIP flips between (ONCE_PER_TURN / ONCE_PER_HALF, the skill toggle) never
     // reached an oracle point. Last commit of the group: 17ae749fd (master 07-19).
     Switch { name: "ILL_CARRY_YOU", commit: "17ae749fd94f331d5f6882ef2313fd30daf31abf", date: "2026-07-19" },
-    // ── end §U1.5 groups 1-5 ──
     // g6-12 bomb n161: a bomb turn sends to the box at the bombardier team's turn number.
     Switch { name: "BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER", commit: "54217e7bbca0621578ccc91f2e3d9aa63edc3c49", date: "2026-07-20" },
+    // "command validation" n170 + n173 (master 07-25 / 07-26): bb2025 StepInitThrowTeamMate keeps
+    // the chosen thrown player against a duplicate CLIENT_THROW_TEAM_MATE (a PICKED_UP player is
+    // skipped); the end state at 0909 is 948263e57.
+    Switch { name: "TTM_DUPLICATE_GUARD", commit: "948263e57ce534f28b536a359ede28c285103c23", date: "2026-07-26" },
     // g6-12 bomb n160 + n185/n186: StepEndBomb restores the original bomber's base (end state
     // 9de75bfba: bb2025 keeps the active flag, bb2020 re-activates).
     Switch { name: "BOMB_END_RESTORES_BOMBER_BASE", commit: "9de75bfba2ec1cb003e0efc23184b5c11d46a7e3", date: "2026-08-02" },
@@ -106,8 +113,15 @@ pub const SWITCHES: &[Switch] = &[
     // down (DropPlayerFromBombCommand), Steady Footing in the SpecialEffect sequence does not
     // revert it (end state 769f5eae1, master 08-06).
     Switch { name: "BOMB_TURNOVER_WHEN_DOWN", commit: "769f5eae16cd9c488b4fc38153bb96ab4ac219f5", date: "2026-08-06" },
-    // ── end §U1.5 groups 6-12 ──
-    // ── §U1.5 groups wisdom-prayers-grit (after 0909) ──
+    // "command validation" n209 + n221 (master 09-04): EndTurnCommandValidator in StepSetup,
+    // StepApplyKickoffResult, StepDwarfenWisdom and StepSwarming of the three editions; the end
+    // state is 546c2fbcc (expected turn modes per step).
+    Switch { name: "END_TURN_COMMAND_VALIDATOR", commit: "546c2fbcc2e88c1fc495b07687701be93633a129", date: "2026-09-04" },
+    // "command validation" n218 + n228 + n229 (master 09-06): bb2025 StepInitMoving /
+    // StepInitSelecting trim a client move path (UtilServerPlayerMove.trimUnsafeMoveStack, with
+    // the first square's jump validation) and StepInitMoving ends the move on an emptied path.
+    Switch { name: "TRIM_UNSAFE_MOVE_STACK", commit: "e9cb1348a35dda6137a229578a73086e78017872", date: "2026-09-06" },
+    // ── §U1.5 groups wisdom-prayers-grit (10-25) ──
     // prayers n284: bb2025 StepPrayers grants no underdog prayers at INDUCEMENT_PRAYERS_COST 0
     // (3.2.0 divides by zero).
     Switch { name: "PRAYER_COST_ZERO_SKIPS", commit: "5a4bee139e88cb81b94081e643bddaa3c00bde33", date: "2026-10-25" },
@@ -116,10 +130,31 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "DWARFEN_WISDOM_REACTIVATE", commit: "edddf92a10835510257d9a11b9c070a8f6a25e19", date: "2026-10-25" },
     // prayers n287: the same for bb2020 StepPrayers.
     Switch { name: "PRAYER_COST_ZERO_SKIPS_BB2020", commit: "5ba9f662ba105b1db41da82b524006ad2633753f", date: "2026-10-25" },
+    // ── end §U1.5 groups wisdom-prayers-grit (10-25) ──
+    // "command validation" n288 (refactor row, master 10-27): bb2025 TurnActionLimitService checks
+    // a declared or switched once-per-turn action in StepInitSelecting and the init steps of
+    // moving, blocking, fouling, punting and throwing team-mates.
+    Switch { name: "TURN_ACTION_LIMIT", commit: "49b73d029cfb6e4172b39c3ad4152825fca7cf9d", date: "2026-10-27" },
+    // "command validation" n342 (master 11-14): bb2025 StepInitFeeding takes only an offered bite
+    // victim (FeedingVictimService).
+    Switch { name: "FEEDING_VICTIM_SERVICE", commit: "44dd0f5b7b8168c2e697aff9ccafcc0acab65a28", date: "2026-11-14" },
+    // ── §U1.5 groups wisdom-prayers-grit (11-14, after n342) ──
     // prayers n343: the bb2025 ThrowARock generator no longer pushes APOTHECARY(DEFENDER) +
     // CATCH_SCATTER_THROW_IN (the surrounding inducement sequence has them).
     Switch { name: "THROW_A_ROCK_SINGLE_INJURY", commit: "73a2da6420a74b1603ad7faf5b5e3d58e5db1274", date: "2026-11-14" },
-    // ── end §U1.5 groups wisdom-prayers-grit ──
+    // ── end §U1.5 groups wisdom-prayers-grit (11-14) ──
+    // "command validation" n382 + n383 + n386 (master 12-05): bb2025 StepApothecary /
+    // StepApothecaryMultiple take apothecary, inducement and regeneration re-roll answers only
+    // from the injured team's coach; end state 22a925262.
+    Switch { name: "APOTHECARY_SENDER", commit: "22a925262293efc7cf9f99381b7dd2740122b0d4", date: "2026-12-05" },
+    // "command validation" n402 (master 12-09): bb2025 StepSwoop takes the skill answer once, for
+    // an offered skill, from the active coach.
+    Switch { name: "SWOOP_ANSWER", commit: "1a1594a2e7754498b3103902a09fde3c1ca8c0af", date: "2026-12-09" },
+    // "command validation" n416 (master 12-12): BlockCommandValidator in StepInitSelecting /
+    // StepInitMoving / StepInitBlocking of the three editions ignores a block of the acting player.
+    Switch { name: "BLOCK_COMMAND_VALIDATOR", commit: "dbf7c089136c3702f0e46e75694444061e689e1a", date: "2026-12-12" },
+    // ── end §U1.5 groups 1-5 / groups 6-12 / groups wisdom-prayers-grit (rows of all blocks
+    //    interleave by master date) ──
 ];
 
 /// The index of the switch called `name` (compile-time; an unknown name fails the build).
@@ -168,6 +203,24 @@ pub mod sw {
     /// CROWD_PUSH, CATCH_SCATTER_THROW_IN), IS_CARRIED_PLAYER on the scatter-player steps and the
     /// acting player's initial adjacent partners.
     pub const ILL_CARRY_YOU: usize = index_of("ILL_CARRY_YOU");
+    /// Command validation (group 2): mixed StepInitPassing ignores an out-of-range CLIENT_PASS.
+    pub const PASS_RANGE_GUARD: usize = index_of("PASS_RANGE_GUARD");
+    /// bb2025 StepInitThrowTeamMate: a duplicate thrown-player command is ignored.
+    pub const TTM_DUPLICATE_GUARD: usize = index_of("TTM_DUPLICATE_GUARD");
+    /// CLIENT_END_TURN checked against the step's expected turn modes and the command's own.
+    pub const END_TURN_COMMAND_VALIDATOR: usize = index_of("END_TURN_COMMAND_VALIDATOR");
+    /// bb2025 move paths trimmed at the first later square that needs a roll.
+    pub const TRIM_UNSAFE_MOVE_STACK: usize = index_of("TRIM_UNSAFE_MOVE_STACK");
+    /// bb2025 once-per-turn actions checked when declared or switched.
+    pub const TURN_ACTION_LIMIT: usize = index_of("TURN_ACTION_LIMIT");
+    /// bb2025 StepInitFeeding takes only an offered victim.
+    pub const FEEDING_VICTIM_SERVICE: usize = index_of("FEEDING_VICTIM_SERVICE");
+    /// bb2025 apothecary answers only from the injured team's coach.
+    pub const APOTHECARY_SENDER: usize = index_of("APOTHECARY_SENDER");
+    /// bb2025 StepSwoop takes one offered skill answer from the active coach.
+    pub const SWOOP_ANSWER: usize = index_of("SWOOP_ANSWER");
+    /// A block naming the acting player as defender is ignored (all editions).
+    pub const BLOCK_COMMAND_VALIDATOR: usize = index_of("BLOCK_COMMAND_VALIDATOR");
     // ── end §U1.5 groups 1-5 ──
     // ── §U1.5 groups wisdom-prayers-grit ──
     /// bb2025 StepDwarfenWisdom in the kick-off sequence; the josefBugman / dwarfenWisdom

@@ -153,6 +153,30 @@ impl Step for StepInitThrowTeamMate {
             //     if (target != null && StringTool.isProvided(thrownPlayerId)) {
             //         targetCoordinate = game.isHomePlaying() ? target : target.transform();
             //     } else { thrownPlayerId = command.getThrownPlayerId(); targetCoordinate = null; }
+            // Upstream 0909 (7cbcc32a2 + 948263e57) CLIENT_THROW_TEAM_MATE :104-120: the square
+            // with a known thrown player executes; else a command naming a player takes it unless
+            // that player is already PICKED_UP (SKIP_STEP, a duplicate); a command with neither is
+            // left UNHANDLED. Only an executed command runs executeStep.
+            Action::ThrowTeamMateCommand { thrown_player_id, target_coordinate, .. }
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::TTM_DUPLICATE_GUARD) =>
+            {
+                let known = self.thrown_player_id.as_deref().is_some_and(|id| !id.is_empty());
+                match (target_coordinate, thrown_player_id.as_deref().filter(|id| !id.is_empty())) {
+                    (Some(coord), _) if known => {
+                        self.target_coordinate = Some(if game.home_playing { *coord } else { coord.transform() });
+                    }
+                    (_, Some(id)) => {
+                        let picked_up = game.field_model.player_state(id)
+                            .is_some_and(|s| s.base() == PS_PICKED_UP);
+                        if picked_up {
+                            return StepOutcome::cont();
+                        }
+                        self.thrown_player_id = Some(id.to_string());
+                        self.target_coordinate = None;
+                    }
+                    _ => return StepOutcome::cont(),
+                }
+            }
             Action::ThrowTeamMateCommand { thrown_player_id, target_coordinate, .. } => {
                 match target_coordinate {
                     Some(coord) if self.thrown_player_id.as_deref().is_some_and(|id| !id.is_empty()) => {
@@ -166,6 +190,11 @@ impl Step for StepInitThrowTeamMate {
             }
             // Java CLIENT_ACTING_PLAYER :114-123.
             Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT): SKIP_STEP when the action is not
+                // available this turn.
+                if !crate::util::turn_action_limit_service::TurnActionLimitService::allows(game, Some(player_id), Some(*player_action)) {
+                    return StepOutcome::cont();
+                }
                 crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
             }
             Action::EndPlayerAction => {
@@ -337,6 +366,62 @@ mod tests {
             &mut game, &mut GameRng::new(0));
         assert_eq!(step.thrown_player_id.as_deref(), Some("p1"), "the square does not replace the player");
         assert_eq!(step.target_coordinate, Some(coord.transform()));
+    }
+
+    fn ttm_game(revision: ffb_model::model::server_revision::ServerRevision) -> Game {
+        use ffb_model::model::Player;
+        let mut game = make_game();
+        game.server_revision = revision;
+        game.team_home.players.push(Player { id: "thrower".into(), movement: 6, strength: 5, ..Player::default() });
+        game.team_home.players.push(Player { id: "mate".into(), movement: 6, strength: 2, ..Player::default() });
+        game.field_model.set_player_coordinate("thrower", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_coordinate("mate", FieldCoordinate::new(11, 7));
+        game.field_model.set_player_state("thrower", PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_state("mate", PlayerState::new(PS_STANDING));
+        game.home_playing = true;
+        game.acting_player.set_player("thrower".into(), PlayerAction::ThrowTeamMateMove);
+        game
+    }
+
+    fn pick(step: &mut StepInitThrowTeamMate, game: &mut Game) -> StepOutcome {
+        step.handle_command(
+            &Action::ThrowTeamMateCommand { thrown_player_id: Some("mate".into()), target_coordinate: None, kicked: false },
+            game, &mut GameRng::new(0))
+    }
+
+    /// 3.2.0 StepInitThrowTeamMate.java:104-110: a second command naming the thrown player (a
+    /// double click) runs executeStep again on the PICKED_UP player: its "old" state published is
+    /// PICKED_UP.
+    #[test]
+    fn base_a_duplicate_thrown_player_command_picks_up_again() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = ttm_game(ServerRevision::base());
+        let mut step = StepInitThrowTeamMate::new("end".into());
+        pick(&mut step, &mut game);
+        let out = pick(&mut step, &mut game);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::OldDefenderState(s) if s.base() == PS_PICKED_UP)));
+    }
+
+    /// Upstream 0909 (948263e57) StepInitThrowTeamMate.java:109-118: the duplicate names a
+    /// PICKED_UP player and is skipped; a command with neither a player nor a usable square is
+    /// unhandled.
+    #[test]
+    fn ttm_duplicate_guard_skips_a_picked_up_player() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = ttm_game(ServerRevision::at("0909").unwrap());
+        let mut step = StepInitThrowTeamMate::new("end".into());
+        let first = pick(&mut step, &mut game);
+        assert!(first.published.iter().any(|p| matches!(p, StepParameter::OldDefenderState(s) if s.base() == PS_STANDING)));
+        let out = pick(&mut step, &mut game);
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(out.published.is_empty() && out.prompt.is_none());
+        assert_eq!(step.thrown_player_id.as_deref(), Some("mate"));
+        let mut fresh = StepInitThrowTeamMate::new("end".into());
+        let out = fresh.handle_command(
+            &Action::ThrowTeamMateCommand { thrown_player_id: None, target_coordinate: Some(FieldCoordinate::new(15, 7)), kicked: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(fresh.target_coordinate, None);
     }
 
     /// Java :114-118 CLIENT_ACTING_PLAYER with a player: changePlayerAction(id, THROW_TEAM_MATE_MOVE)

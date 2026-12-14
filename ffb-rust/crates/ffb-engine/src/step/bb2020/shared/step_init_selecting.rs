@@ -139,6 +139,11 @@ impl Step for StepInitSelecting {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Upstream dbf7c0891 (§U1.5 BLOCK_COMMAND_VALIDATOR): CLIENT_BLOCK naming the acting
+        // player is unhandled.
+        if crate::step::block_command_validator::BlockCommandValidator::refuses(game, action) {
+            return StepOutcome::cont();
+        }
         // A blitz's first client command arrives here, on the second pass. Java rolled Blood Lust
         // earlier in the blitz chain, so its `MOVE_STACK null` had no delivered path to throw away,
         // and the debt Rust records for that discard (`ActingPlayer::blood_lust_discards_move_stack`,

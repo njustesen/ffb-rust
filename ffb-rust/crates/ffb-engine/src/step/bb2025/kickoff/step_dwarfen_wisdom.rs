@@ -290,8 +290,13 @@ impl Step for StepDwarfenWisdom {
                 self.selected_inducement_type = None;
                 self.confirmed = true;
             }
-            // CLIENT_END_TURN, valid only in TurnMode DWARFEN_WISDOM (EndTurnCommandValidator).
-            Action::EndTurn | Action::ConfirmSetup if game.turn_mode == TurnMode::DwarfenWisdom => {
+            // CLIENT_END_TURN. cddbe82fd :116: the sender test only (any turn mode); from
+            // END_TURN_COMMAND_VALIDATOR (546c2fbcc, :117) valid only in TurnMode DWARFEN_WISDOM
+            // (the ffb-server bridge applies the same validator before the step sees it).
+            Action::EndTurn | Action::ConfirmSetup
+                if !game.server_revision.is_on(sw::END_TURN_COMMAND_VALIDATOR)
+                    || game.turn_mode == TurnMode::DwarfenWisdom =>
+            {
                 self.end_turn = true;
             }
             // CLIENT_SETUP_PLAYER: place, SKIP_STEP (no executeStep).
@@ -444,6 +449,20 @@ mod tests {
         assert!(!step.valid_dwarfen_wisdom(vec!["h2".into()]));
         step.allowed_amount = 0;
         assert!(!step.valid_dwarfen_wisdom(vec!["h1".into()]));
+    }
+
+    /// CLIENT_END_TURN outside TurnMode DWARFEN_WISDOM: cddbe82fd :116 takes it (sender test only,
+    /// endTurn set); from END_TURN_COMMAND_VALIDATOR (546c2fbcc :117) it is ignored.
+    #[test]
+    fn an_end_turn_outside_the_re_setup_is_ignored_from_the_validator_switch() {
+        for (rev, taken) in [("2026-09-03", true), ("0909", false)] {
+            let mut g = game(rev, true);
+            let mut rng = GameRng::new(7);
+            let mut step = StepDwarfenWisdom::new();
+            step.start(&mut g, &mut rng); // the use-inducement dialog, TurnMode KICKOFF
+            step.handle_command(&Action::EndTurn, &mut g, &mut rng);
+            assert_eq!(step.end_turn, taken, "{rev}");
+        }
     }
 
     /// Java `toJsonValue` / `initFrom` keys (the U1.4 tapes carry the step on the kick-off stack).

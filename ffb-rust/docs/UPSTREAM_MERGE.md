@@ -254,3 +254,51 @@ change (the tapes above stop on Dwarfen Wisdom before the first turn).
 Not ported here (protocol, U1.7): the model change `actingPlayerSetInitialAdjacentPartnerIds` to
 the Swing client, and a `ClientCommand` for the PLACE_CARRIED_PLAYER square (the Rust action is
 `Action::PlaceCarriedPlayerSquare`).
+
+## U1.5 groups 2-5 (started 2026-12-14)
+
+Same switch block as group 1. Every switch here only refuses a client command (or trims a
+malformed move path), so a legal game at any revision plays the same; the switch side is
+reached only by commands a normal client does not send.
+
+### Group 2: command validation (14 rows, plus TurnActionLimitService and OfferedSkillService)
+
+Engine steps do not see the sender: sender checks (`checkCommandIsFrom…`) live in the ffb-server
+bridge (`server_command_handler_factory.rs`), which tapes and parity do not use.
+
+| switch (end-state commit, master) | first oracle point | rows | Java 3.2.0 → upstream | Rust |
+|---|---|---|---|---|
+| `PASS_RANGE_GUARD` (`1a45f7b3e`, 07-18) | 0909 | n137 | mixed StepInitPassing CLIENT_PASS sets the model unconditionally → `PassRangeService.isInRange` first, else ignored | `mechanic/pass_range_service.rs` (new); `mixed/pass/step_init_passing.rs` guarded `Action::Pass` arm |
+| `TTM_DUPLICATE_GUARD` (`948263e57`, 07-26) | 0909 | n170, n173 | bb2025 StepInitThrowTeamMate re-takes the thrown player on every CLIENT_THROW_TEAM_MATE → a known thrown player keeps; a PICKED_UP one is SKIP_STEP | `bb2025/ttm/step_init_throw_team_mate.rs` guarded arm |
+| `END_TURN_COMMAND_VALIDATOR` (`546c2fbcc`, 09-04) | 0909 | n209, n221 | StepSetup / StepApplyKickoffResult / StepSwarming take any CLIENT_END_TURN → `EndTurnCommandValidator` (expected turn modes per step; the command's mode must match) | `step/end_turn_command_validator.rs` (new); bridge `end_turn_rejected_by_validator` (the turn mode rides on the wire command only). StepDwarfenWisdom is group 12 |
+| `TRIM_UNSAFE_MOVE_STACK` (`e9cb1348a`, 09-06) | 0909 | n218, n228, n229 | bb2025 StepInitMoving / StepInitSelecting take a CLIENT_MOVE / CLIENT_BLITZ_MOVE path whole → `trimUnsafeMoveStack` (first square adjacent or a valid flagged jump, cut before the first later dodge / rush / non-adjacent square); StepInitMoving goes to its end label on an emptied stack | `UtilServerPlayerMove::trim_unsafe_move_stack` (0909 form: `turnMode == PASS_BLOCK`, the head's `isPassBlock()` is the dump-off group); `StepInitMoving.move_stack_emptied`; StepInitSelecting `trimmed_path` |
+| `TURN_ACTION_LIMIT` (`49b73d029`, 10-27) | 1121 | n288 | no server check of once-per-turn actions → `TurnActionLimitService.isActionAvailable` in bb2025 StepInitSelecting (CLIENT_ACTING_PLAYER, CLIENT_PASS, CLIENT_HAND_OVER, CLIENT_THROW_TEAM_MATE replacing `!ttmUsed \|\| kicked`) and the CLIENT_ACTING_PLAYER arms of StepInitMoving / Blocking / Fouling / Punt / ThrowTeamMate (SKIP_STEP), StepInitMoving CLIENT_THROW_TEAM_MATE | `util/turn_action_limit_service.rs` (new) |
+| `FEEDING_VICTIM_SERVICE` (`44dd0f5b7`, 11-14) | 1121 | n342 | bb2025 StepInitFeeding bites any named team-mate / opponent → only a victim of `FeedingVictimService.findVictims`, else unhandled | `util/feeding_victim_service.rs` (new; the offer list uses it at every revision, it is 3.2.0's inline list moved) |
+| `APOTHECARY_SENDER` (`22a925262`, 12-05) | u14head | n382, n383, n386 | bb2025 StepApothecary / StepApothecaryMultiple take apothecary, inducement and regeneration re-roll / skill answers from either coach → only the injured team's coach | bridge `apothecary_answer_reaches_step`: base lets either coach through (the bridge's addressee filter was a deviation there), the switch keeps the addressee |
+| `SWOOP_ANSWER` (`1a1594a2e`, 12-09) | u14head | n402 | bb2025 StepSwoop takes any CLIENT_USE_SKILL → once, for an offered skill (`OfferedSkillService`), from the current player | `bb2025/ttm/step_swoop.rs`; `util/offered_skill_service.rs` (new, `isOffered` + `offeringPlayerId`). The current-player part is the bridge's addressee filter |
+| `BLOCK_COMMAND_VALIDATOR` (`dbf7c0891`, 12-12) | u14head | n416 | CLIENT_BLOCK naming the acting player is taken → ignored (`BlockCommandValidator`) in StepInitSelecting / StepInitMoving / StepInitBlocking of the three editions | `step/block_command_validator.rs` (new), a `refuses` check heading the 9 steps' `handle_command` (Block / BlockKind / Stab) |
+
+Tests (base side and switch side each): `step_init_passing` 2, `step_init_throw_team_mate` 2,
+server `base_setup_and_swarming_take_any_end_turn` / `the_end_turn_command_validator_checks_the_turn_modes`,
+`end_turn_command_validator` 2, `util_server_player_move` trim 3, bb2025 `step_init_moving`
+`base_a_move_path_is_taken_whole` / `trim_unsafe_move_stack_ends_the_move_on_an_emptied_path`,
+`turn_action_limit_service` 3, bb2025 `step_init_blocking` `turn_action_limit_skips_a_used_action_switch` /
+`block_command_validator_refuses_a_self_block`, bb2025 `step_init_feeding`
+`base_a_feed_choice_takes_any_team_mate` / `feeding_victim_service_refuses_a_victim_not_offered`,
+server `apothecary_answers_follow_the_sender_switch`, `offered_skill_service` 1, bb2025 `step_swoop`
+`swoop_answer_is_taken_once_and_only_for_the_offered_skill` (two older StepSwoop tests that answer
+without a dialog pin the base), `block_command_validator` 1, `pass_range_service` 2.
+
+Not ported in this group: n271 `d47bab219` (refactor row, master 10-23), the OfferedSkillService
+checks in AbstractStepWithReRoll (all editions), StepCatchScatterThrowIn (bb2020 + bb2025) and the
+bb2025 JumpUp / Jump / Dodge / PickUp / Catch modifier choices, with `hasUnused` and
+`isOfferedModifierOption`. They read DialogReRollModifierChoiceParameter, which arrives with the
+optional roll modifier group (5), so they belong with it; the service itself (`isOffered`,
+`offeringPlayerId`) is in, for StepSwoop.
+
+Checkers: generator ports 77 equal / 0 differ; step parameters no new row; skill behaviours 0
+differ; skill properties 0/0; tracker 0 `○` / 0 `~` (missing 0, found 0). Base revision
+unchanged: the 10-matchup strict gate (`--mask 0x1F --n 3`, in-repo jar) is 30/30 on parity,
+reports, events and stack (seeds 1200026-1200055); `cargo test --workspace` green.
+
+Groups 3-5 (squig rage, re-roll dialogs, optional roll modifiers) are not started.

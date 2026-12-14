@@ -1,4 +1,5 @@
 use ffb_model::enums::PlayerAction;
+use crate::util::turn_action_limit_service::TurnActionLimitService;
 use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
 use ffb_model::model::property::named_properties::NamedProperties;
@@ -140,6 +141,11 @@ impl Step for StepInitSelecting {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Upstream dbf7c0891 (§U1.5 BLOCK_COMMAND_VALIDATOR) :284: CLIENT_BLOCK naming the acting
+        // player is unhandled.
+        if crate::step::block_command_validator::BlockCommandValidator::refuses(game, action) {
+            return StepOutcome::cont();
+        }
         // A blitz's first client command arrives here, on the second pass. Java rolled Blood Lust
         // earlier in the blitz chain, so its `MOVE_STACK null` had no delivered path to throw away,
         // and the debt Rust records for that discard (`ActingPlayer::blood_lust_discards_move_stack`,
@@ -187,6 +193,22 @@ impl Step for StepInitSelecting {
 }
 
 impl StepInitSelecting {
+    /// Upstream 0909 (2986325bc) StepInitSelecting CLIENT_MOVE / CLIENT_BLITZ_MOVE :211-235:
+    /// MOVE_STACK is `trimUnsafeMoveStack(gameState, moveStart, fetchMoveStack(..),
+    /// actingPlayer.isJumping())`; 3.2.0 publishes the path whole. An emptied path travels as an
+    /// empty MOVE_STACK: Java's empty-but-not-null array (StepInitMoving :404-407 then ends the
+    /// move sequence) has no Rust twin across the sequence parameters, so Rust's StepInitMoving
+    /// waits for a new path at once where Java passes END_MOVING first.
+    fn trimmed_path(game: &Game, from: Option<ffb_model::types::FieldCoordinate>,
+                    path: &[ffb_model::types::FieldCoordinate]) -> Vec<ffb_model::types::FieldCoordinate> {
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::TRIM_UNSAFE_MOVE_STACK) {
+            crate::util::util_server_player_move::UtilServerPlayerMove::trim_unsafe_move_stack(
+                game, from, path, game.acting_player.jumping)
+        } else {
+            path.to_vec()
+        }
+    }
+
     /// Java StepInitSelecting CLIENT_BLOCK (`StepInitSelecting.java:229-246`):
     /// ```java
     /// publishParameter(BLOCK_DEFENDER_ID, defenderId); publishParameter(USING_STAB, ...);
@@ -230,6 +252,10 @@ impl StepInitSelecting {
         let selectable = game.is_active_team_player(player_id)
             && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active());
         if !selectable {
+            return self.skip_inactive_selection(game);
+        }
+        // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :117-120: part of the same gate.
+        if !TurnActionLimitService::allows(game, Some(player_id), Some(pa)) {
             return self.skip_inactive_selection(game);
         }
         // :119-121
@@ -546,8 +572,16 @@ impl StepInitSelecting {
             // THROWN_PLAYER_ID and IS_KICKED_PLAYER, changePlayerAction to THROW_TEAM_MATE /
             // KICK_TEAM_MATE and dispatch it (FUMBBL 1964184 tape command 177).
             Action::ThrowTeamMateCommand { thrown_player_id, target_coordinate, kicked } => {
-                if game.acting_player.player_id.is_some() && (!game.turn_data().ttm_used || *kicked) {
-                    let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+                let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+                // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :320-322: TurnActionLimitService
+                // replaces `!ttmUsed || kicked` (a kick is now limited by ktmUsed).
+                let available = if TurnActionLimitService::applies(game) {
+                    TurnActionLimitService::new().is_action_available(
+                        game, game.acting_player.player_id.as_deref(), Some(ttm_action))
+                } else {
+                    !game.turn_data().ttm_used || *kicked
+                };
+                if game.acting_player.player_id.is_some() && available {
                     let target = target_coordinate.map(|c| if game.home_playing { c } else { c.transform() });
                     if let Some(pid) = game.acting_player.player_id.clone() {
                         util_server_steps::change_player_action(game, &pid, ttm_action, false);
@@ -666,6 +700,16 @@ impl StepInitSelecting {
                 let selectable = game.is_active_team_player(player_id)
                     && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active());
                 if !selectable {
+                    return self.skip_inactive_selection(game);
+                }
+                // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :117-120: the declared action must
+                // be available this turn (TurnActionLimitService), else SKIP_STEP. The bridged
+                // Treacherous declaration is the client's CLIENT_ACTING_PLAYER(PASS_MOVE).
+                let declared = match *player_action {
+                    PlayerActionChoice::Treacherous => PlayerAction::PassMove,
+                    pac => pac_to_player_action(pac),
+                };
+                if !TurnActionLimitService::allows(game, Some(player_id), Some(declared)) {
                     return self.skip_inactive_selection(game);
                 }
                 // A fired MOVE-form ball declaration acts as the immediate Pass / HandOff; only the
@@ -1091,8 +1135,9 @@ impl StepInitSelecting {
                 let from = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
                 self.dispatch_player_action = Some(PlayerAction::Move);
+                let path = Self::trimmed_path(game, from, path);
                 let mut out = self.execute_step(game, rng)
-                    .publish(StepParameter::MoveStack(path.clone()));
+                    .publish(StepParameter::MoveStack(path));
                 if let Some(c) = from {
                     out = out.publish(StepParameter::MoveStart(c));
                 }
@@ -1106,8 +1151,9 @@ impl StepInitSelecting {
                 let from = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
                 self.dispatch_player_action = Some(PlayerAction::BlitzMove);
+                let path = Self::trimmed_path(game, from, path);
                 let mut out = self.execute_step(game, rng)
-                    .publish(StepParameter::MoveStack(path.clone()));
+                    .publish(StepParameter::MoveStack(path));
                 if let Some(c) = from {
                     out = out.publish(StepParameter::MoveStart(c));
                 }
@@ -1140,6 +1186,16 @@ impl StepInitSelecting {
                     // mirrored square — (19,6) became (6,6), 15 squares out of range, and the
                     // turn ended with no roll (renegades bb2020 seed 85 i=142).
                     let target = *coord;
+                    // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :282-287: the pass action
+                    // (a Hail Mary pass or bomb keeps its own) must be available, else the command
+                    // is unhandled and the step keeps waiting.
+                    let pass_action = match game.acting_player.player_action {
+                        Some(pa @ (PlayerAction::HailMaryPass | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb)) => pa,
+                        _ => PlayerAction::Pass,
+                    };
+                    if !TurnActionLimitService::allows(game, Some(&pid), Some(pass_action)) {
+                        return self.skip_inactive_selection(game);
+                    }
                     let dispatch = match game.acting_player.player_action {
                         Some(pa @ (PlayerAction::HailMaryPass
                             | PlayerAction::ThrowBomb
@@ -1177,6 +1233,10 @@ impl StepInitSelecting {
             // declaration (ActivatePlayer.block_defender_id).
             Action::HandOff { receiver_id } => {
                 if let Some(pid) = game.acting_player.player_id.clone() {
+                    // Upstream 49b73d029 (§U1.5 TURN_ACTION_LIMIT) :308-309.
+                    if !TurnActionLimitService::allows(game, Some(&pid), Some(PlayerAction::HandOver)) {
+                        return self.skip_inactive_selection(game);
+                    }
                     let catcher_coordinate = game.field_model.player_coordinate(receiver_id);
                     util_server_steps::change_player_action(game, &pid, PlayerAction::HandOver, false);
                     self.dispatch_player_action = Some(PlayerAction::HandOver);

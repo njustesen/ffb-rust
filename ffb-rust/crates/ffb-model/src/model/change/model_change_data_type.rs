@@ -227,7 +227,7 @@ mod tests {
         assert!(matches!(decode(ModelChangeDataType::PlayerState, json!(257)).unwrap(), ModelChangeValue::PlayerState(PlayerState(257))));
         assert!(matches!(decode(ModelChangeDataType::TurnMode, json!("REGULAR")).unwrap(), ModelChangeValue::TurnMode(TurnMode::Regular)));
         // a newer-server turn mode: forName null
-        assert!(matches!(decode(ModelChangeDataType::TurnMode, json!("dwarfenWisdom")).unwrap(), ModelChangeValue::Null));
+        assert!(matches!(decode(ModelChangeDataType::TurnMode, json!("aNewerServerMode")).unwrap(), ModelChangeValue::Null));
         assert!(matches!(decode(ModelChangeDataType::LeaderState, json!("used")).unwrap(), ModelChangeValue::LeaderState(LeaderState::Used)));
         assert!(matches!(decode(ModelChangeDataType::Skill, json!("Block")).unwrap(), ModelChangeValue::Skill(SkillId::Block)));
         assert!(matches!(decode(ModelChangeDataType::Skill, json!("No Such Skill")).unwrap(), ModelChangeValue::Null));

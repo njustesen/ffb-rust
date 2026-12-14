@@ -1365,8 +1365,8 @@ mod tests {
         apply(&mut g, "gameSetTurnMode", None, json!("kickoff")).unwrap();
         assert_eq!(g.turn_mode, TurnMode::Kickoff);
         assert_eq!(g.last_turn_mode, Some(TurnMode::Setup));
-        // an unknown (newer-server) mode is null in Java
-        apply(&mut g, "gameSetTurnMode", None, json!("dwarfenWisdom")).unwrap();
+        // an unknown (newer-server) mode is null in Java (dwarfenWisdom is ported since §U1.5)
+        apply(&mut g, "gameSetTurnMode", None, json!("aNewerServerMode")).unwrap();
         assert!(g.turn_mode_null);
         assert_eq!(g.last_turn_mode, Some(TurnMode::Kickoff));
         assert_eq!(g.to_json_value().unwrap()["turnMode"], json!(null));

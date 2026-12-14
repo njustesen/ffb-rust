@@ -64,7 +64,8 @@ mod tests {
     fn for_name_takes_the_enum_constant_name() {
         assert_eq!(ReportId::value_of("JUMP_ROLL"), Some(ReportId::JUMP_ROLL));
         assert_eq!(ReportId::value_of("leapRoll"), None);
-        assert_eq!(ReportId::ALL.len(), 164);
+        // 164 at 3.2.0 + DWARFEN_WISDOM_ROLL (§U1.5, upstream 0909)
+        assert_eq!(ReportId::ALL.len(), 165);
         assert!(for_name(Rules::Bb2025, "NO_SUCH_REPORT", &serde_json::json!({})).is_err());
     }
 
