@@ -194,6 +194,11 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     earlier, 143 later, 122 same. bb2020 39: 2 -> 2 whistles, 8 later, 0 earlier. As U1.2
     predicted (the replays were played on ~09-09 / ~11-21 servers, not the head). The 11-21 and
     09-09 rows follow from the running re-follow.
+  - 11-21 row (12-14 ~15:00): 233 whistles of 791, median stop 1,585. By build bucket (U1.2's
+    `replay_builds_bb2025.csv`), whistles current jar / head / 11-21: **NEW (89 games played on
+    the 11-21 server) 29 / 21 / 34**; OLD (691, ~09-09 server) 410 / 109 / 199; A 0/0/0, B
+    1/0/0, STR 0/0/0. The jar matching the server beats the 3.2.0 jar on its own games; the OLD
+    bucket waits for the 09-09 row.
   Was: waits only for the user to have seen U1.2's table (shown 2026-12-13). U1.2's
   finding: the replays were played by two FUMBBL builds, about master 09-09 (691 games) and 11-21
   (89), neither 3.2.0 nor the head. Middle oracle points are inside the approved plan (U1.6,
