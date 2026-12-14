@@ -33,6 +33,15 @@ if (-not $exe) { $exe = Join-Path $repo "target\release\ffb-parity.exe" }
 $log  = Join-Path $scratch ("sweep_" + $tag + ".log")
 $stop = Join-Path $scratch "STOP_SWEEP"
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null  # a missing dir silently loses verdicts
+# A verdict line is written with retries: cert26's mirror lost one line (khemri_fumbbl bb2016 @0,
+# its cell log green) to a single Add-Content that failed while another process had the log open.
+# A line that still cannot be written goes to <log>.lost, which cert_tally.py reads too.
+function Write-Verdict([string]$path, [string]$text) {
+  for ($i = 0; $i -lt 40; $i++) {
+    try { Add-Content -Path $path -Value $text -ErrorAction Stop; return } catch { Start-Sleep -Milliseconds 250 }
+  }
+  Add-Content -Path ($path + ".lost") -Value $text
+}
 # FINISH_BACKLOG S1: one persistent Java parity server for this worker (started by the first
 # cell, reused by the rest, exits 10 min after the last); ~3x faster per cell than a JVM each.
 $env:FFB_JAVA_SERVE_DIR = Join-Path $scratch ("jvm_" + $tag)
@@ -41,7 +50,7 @@ $env:FFB_JAVA_SERVE_DIR = Join-Path $scratch ("jvm_" + $tag)
 $judged = @(); if (Test-Path $log) { $judged = @(Get-Content $log | Where-Object { $_ -notmatch 'NO VERDICT' }) }
 foreach ($line in (Get-Content $jobfile)) {
   $t = $line.Trim(); if (-not $t) { continue }
-  if (Test-Path $stop) { Add-Content $log ("[" + $tag + "] STOPPED"); exit 0 }
+  if (Test-Path $stop) { Write-Verdict $log ("[" + $tag + "] STOPPED"); exit 0 }
   $f = $t -split '\s+'; $ed = $f[0]; $race = $f[1]; $sc = $f[2]
   $key = "$race $ed @$sc "
   if (@($judged | Where-Object { $_.StartsWith($key) }).Count -gt 0) { continue }
@@ -59,7 +68,7 @@ foreach ($line in (Get-Content $jobfile)) {
       if ($gs -match '^\d+-\d+$') { break }
       Start-Sleep -Milliseconds 500
     }
-    if ($gs -notmatch '^\d+-\d+$') { ($key + "  0m  NO VERDICT seed allocation failed") | Add-Content $log; continue }
+    if ($gs -notmatch '^\d+-\d+$') { Write-Verdict $log ($key + "  0m  NO VERDICT seed allocation failed"); continue }
   }
   $t0 = Get-Date
   $gargs = @("--home",$race,"--away",$race,"--edition",$ed,"--tier","3",
@@ -93,6 +102,6 @@ foreach ($line in (Get-Content $jobfile)) {
   if ($stk) { $v = $v + '  ' + $stk }
   if ($unhandled -gt 0) { $v = $v + "  unhandled=" + $unhandled }
   $v = $v + "  seeds=" + $gs
-  Add-Content $log ("{0,-34} {1,5}m  {2}" -f ("$race $ed @$sc"), [math]::Round(((Get-Date)-$t0).TotalMinutes,1), $v)
+  Write-Verdict $log ("{0,-34} {1,5}m  {2}" -f ("$race $ed @$sc"), [math]::Round(((Get-Date)-$t0).TotalMinutes,1), $v)
 }
-Add-Content $log ("[" + $tag + "] shard done")
+Write-Verdict $log ("[" + $tag + "] shard done")
