@@ -251,6 +251,12 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     checkers 0 differ; tracker 0/0). On `u15`. Acceptance tapes 0/88 so far: 84 fail on the
     unknown step `dwarfenWisdom` (group 12), 4 on the prayer "Blessing of Nuffle" (group
     prayers) -- they measure after those groups. Groups 2-5 and 6-12: agents running.
+  - 12-14 ~18:00 on `u15`: **bomb** done (5 switches at 0909: RecheckExplodeSkill, Ball & Chain
+    no armour roll, send-to-box turn of the bombardier, end restores the bomber's base, turnover
+    when down); **dwarfen grit** partial (switch DWARFEN_GRIT; the 07-06 modification-aware
+    injury types and the DropPlayerContext routing left). Gate 30/30 on the merged tree. Next
+    agent: dwarfen wisdom + prayers first (they unblock the acceptance tapes), then the
+    acceptance table, then grit, pass block, catch, pastries, jump.
 - [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
