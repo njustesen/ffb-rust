@@ -20,9 +20,22 @@ pub enum Prayer {
     THROW_A_ROCK,
     UNDER_SCRUTINY,
     INTENSIVE_TRAINING,
+    /// Upstream after 3.2.0 (§U1.5 PRAYER_BLESSING_OF_NUFFLE, 44a4a49ff): the constant
+    /// BLESSED_STATUE_OF_NUFFLE renamed. Java keeps it in slot 8; appended here so the 3.2.0
+    /// ordinals stay. `Prayers` maps roll 8 to it from its switch on.
+    BLESSING_OF_NUFFLE,
 }
 
 impl Prayer {
+    /// Every variant, 3.2.0's [`Prayer::VALUES`] followed by the upstream rename.
+    pub const ALL: [Prayer; 17] = [
+        Prayer::TREACHEROUS_TRAPDOOR, Prayer::FRIENDS_WITH_THE_REF, Prayer::STILETTO, Prayer::IRON_MAN,
+        Prayer::KNUCKLE_DUSTERS, Prayer::BAD_HABITS, Prayer::GREASY_CLEATS, Prayer::BLESSED_STATUE_OF_NUFFLE,
+        Prayer::MOLES_UNDER_THE_PITCH, Prayer::PERFECT_PASSING, Prayer::DAZZLING_CATCHING, Prayer::FAN_INTERACTION,
+        Prayer::FOULING_FRENZY, Prayer::THROW_A_ROCK, Prayer::UNDER_SCRUTINY, Prayer::INTENSIVE_TRAINING,
+        Prayer::BLESSING_OF_NUFFLE,
+    ];
+
     /// Java: `Prayer.values()`, in declaration order.
     pub const VALUES: [Prayer; 16] = [
         Prayer::TREACHEROUS_TRAPDOOR, Prayer::FRIENDS_WITH_THE_REF, Prayer::STILETTO, Prayer::IRON_MAN,
@@ -50,6 +63,7 @@ impl Prayer {
             Prayer::THROW_A_ROCK => "Throw a Rock",
             Prayer::UNDER_SCRUTINY => "Under Scrutiny",
             Prayer::INTENSIVE_TRAINING => "Intensive Training",
+            Prayer::BLESSING_OF_NUFFLE => "Blessing of Nuffle",
         }
     }
 
@@ -82,6 +96,8 @@ impl Prayer {
             }
             Prayer::UNDER_SCRUTINY => "Fouls by opposing players are always spotted if armour is broken",
             Prayer::INTENSIVE_TRAINING => "One random player available to play this game gains a chosen Primary skill",
+            // 44a4a49ff Prayer.java :93-94 (the description unchanged by the rename).
+            Prayer::BLESSING_OF_NUFFLE => "One chosen player available to play this game gains Pro",
         }
     }
 
@@ -100,6 +116,7 @@ impl Prayer {
                 | Prayer::BAD_HABITS
                 | Prayer::GREASY_CLEATS
                 | Prayer::BLESSED_STATUE_OF_NUFFLE
+                | Prayer::BLESSING_OF_NUFFLE
                 | Prayer::INTENSIVE_TRAINING
         )
     }
@@ -117,7 +134,7 @@ impl Prayer {
             Prayer::KNUCKLE_DUSTERS => " gains Mighty Blow (+1)",
             Prayer::BAD_HABITS => " gains Loner (2+)",
             Prayer::GREASY_CLEATS => " loses 1 MA",
-            Prayer::BLESSED_STATUE_OF_NUFFLE => " gains Pro",
+            Prayer::BLESSED_STATUE_OF_NUFFLE | Prayer::BLESSING_OF_NUFFLE => " gains Pro",
             _ => "",
         }
     }
@@ -144,6 +161,7 @@ impl Prayer {
             "THROW_A_ROCK" => Some(Prayer::THROW_A_ROCK),
             "UNDER_SCRUTINY" => Some(Prayer::UNDER_SCRUTINY),
             "INTENSIVE_TRAINING" => Some(Prayer::INTENSIVE_TRAINING),
+            "BLESSING_OF_NUFFLE" => Some(Prayer::BLESSING_OF_NUFFLE),
             _ => None,
         }
     }
@@ -167,6 +185,7 @@ impl Prayer {
             Prayer::THROW_A_ROCK => "THROW_A_ROCK",
             Prayer::UNDER_SCRUTINY => "UNDER_SCRUTINY",
             Prayer::INTENSIVE_TRAINING => "INTENSIVE_TRAINING",
+            Prayer::BLESSING_OF_NUFFLE => "BLESSING_OF_NUFFLE",
         }
     }
 }

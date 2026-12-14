@@ -78,6 +78,13 @@ impl StepPrayers {
         };
 
         let mut prayer_amount = (self.tv_home - self.tv_away).unsigned_abs() as i32 / prayer_cost;
+        // §U1.5 PRAYER_COST_ZERO_SKIPS (upstream 5ba9f662b, bb2020 StepPrayers :65-66):
+        // `prayerAmount = prayerCost > 0 ? |tvAway - tvHome| / prayerCost : 0`.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::PRAYER_COST_ZERO_SKIPS_BB2020)
+            && game.options.get_int(game_option_id::INDUCEMENT_PRAYERS_COST).is_some_and(|c| c <= 0)
+        {
+            prayer_amount = 0;
+        }
 
         if max_prayers > 0 {
             prayer_amount = prayer_amount.min(max_prayers);
@@ -299,6 +306,23 @@ mod tests {
         step.tv_away = 1_050_000; // 1 prayer at 50_000 cost
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.pushes[0].len(), 1);
+    }
+
+    /// 5ba9f662b bb2020 StepPrayers :65-66: INDUCEMENT_PRAYERS_COST 0 means no prayers (the 3.2.0
+    /// Rust port keeps its fallback to the default cost at the base).
+    #[test]
+    fn a_zero_prayer_cost_grants_nothing_from_its_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, prayers) in [("3.2.0", true), ("1121", false)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.options.set("inducementPrayersCost", "0");
+            let mut step = StepPrayers::new();
+            step.tv_home = 1_000_000;
+            step.tv_away = 1_050_000;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(!out.pushes.is_empty(), prayers, "{rev}");
+        }
     }
 
     #[test]

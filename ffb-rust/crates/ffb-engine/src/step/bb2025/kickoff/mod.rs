@@ -2,6 +2,7 @@
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.kickoff`.
 pub mod step_apply_kickoff_result;
 pub mod step_blitz_turn;
+pub mod step_dwarfen_wisdom;
 pub mod step_init_kickoff;
 pub mod step_kickoff;
 pub mod step_kickoff_result_roll;

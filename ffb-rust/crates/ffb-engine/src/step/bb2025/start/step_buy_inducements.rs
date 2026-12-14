@@ -57,8 +57,10 @@ use crate::step::generator::sequence::SequenceStep;
 use crate::step::game::start::util_minimum_inducement_cost::minimum_inducement_cost;
 
 /// Java `game.getFactory(INDUCEMENT_TYPE).allTypes()` for BB2025: the base collection plus the
-/// bb2025 sub-types, sorted by name.
-fn bb2025_inducement_types() -> Vec<ffb_model::inducement::inducement_collection::InducementTypeEntry> {
+/// bb2025 sub-types, sorted by name -- as the game's server revision has them (§U1.5
+/// `DWARFEN_WISDOM`: josefBugman / dwarfenWisdom, Bugman's XXXXXX reworked).
+fn bb2025_inducement_types(game: &Game) -> Vec<ffb_model::inducement::inducement_collection::InducementTypeEntry> {
+    let _loading = ffb_model::model::server_revision::LoadingRevision::set(game.server_revision);
     ffb_model::factory::inducement_type_factory::all_types_in(ffb_model::enums::Rules::Bb2025)
 }
 
@@ -88,6 +90,17 @@ pub fn grant_special_rule_inducements(game: &mut Game) {
         game.report_list.add(ReportBriberyAndCorruptionReRoll::new(
             Some(game.team_away.id.clone()), "ADDED".into()));
     }
+    // §U1.5 DWARFEN_WISDOM (0909 StepBuyInducements.java:659-665, 713-725): bb2025 no longer
+    // grants Bugman's XXXXXX for a canReRollOnesOnKORecovery player; a bought Josef Bugman
+    // (Usage.BUGMAN) is replaced by Bugman's XXXXXX (ADD_TO_KO_RECOVERY) and Dwarfen Wisdom
+    // (RESETUP_D3_PLAYERS), one each. (bb2020's StepBuyCardsAndInducements keeps the grant.)
+    if game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_WISDOM)
+    {
+        replace_bugman_inducement(&mut game.turn_data_home);
+        replace_bugman_inducement(&mut game.turn_data_away);
+        return;
+    }
     // Java: allTypes filtered by Usage.REROLL_ONES_ON_KOS → "bugmansXXXXXX".
     let prop = NamedProperties::CAN_RE_ROLL_ONES_ON_KO_RECOVERY;
     if game.team_home.players.iter().any(|p| p.has_skill_property(prop)) {
@@ -97,6 +110,19 @@ pub fn grant_special_rule_inducements(game: &mut Game) {
     if game.team_away.players.iter().any(|p| p.has_skill_property(prop)) {
         game.turn_data_away.inducement_set.add_inducement(
             InducementModel::new("bugmansXXXXXX", 1, vec![Usage::REROLL_ONES_ON_KOS]));
+    }
+}
+
+/// Upstream 0909 `StepBuyInducements.replaceBugmanInducement` (:713-725): the first inducement
+/// with Usage.BUGMAN is removed and Bugman's XXXXXX + Dwarfen Wisdom (value 1 each) added.
+fn replace_bugman_inducement(turn_data: &mut TurnData) {
+    let source = turn_data.inducement_set.for_usage(Usage::BUGMAN).map(|s| s.to_string());
+    if let Some(source) = source {
+        turn_data.inducement_set.remove_inducement(&source);
+        turn_data.inducement_set.add_inducement(
+            InducementModel::new("bugmansXXXXXX", 1, vec![Usage::ADD_TO_KO_RECOVERY]));
+        turn_data.inducement_set.add_inducement(
+            InducementModel::new("dwarfenWisdom", 1, vec![Usage::RESETUP_D3_PLAYERS]));
     }
 }
 
@@ -310,7 +336,7 @@ impl StepBuyInducements {
         // not `card`, priced by that option (as `inducementCosts` charges it). Stars, mercenaries
         // and (R3.4d) infamous staff are position choices the dialog reads off the roster
         // (`offered_players`, `offered_staff`).
-        let full: Vec<(String, i32)> = bb2025_inducement_types().into_iter()
+        let full: Vec<(String, i32)> = bb2025_inducement_types(game).into_iter()
             .filter(|t| t.id != "card" && t.availability(team, &game.options) > 0)
             .filter_map(|t| t.actual_cost_id(team).map(|cost_id| (t.id.clone(), get_int_option(game, cost_id))))
             .collect();
@@ -362,7 +388,7 @@ impl StepBuyInducements {
                       mercenary_skills: &[Option<SkillId>], staff_position_ids: &[String]) -> Vec<GameEvent> {
         // Java `handleTeamInducements`: the command's InducementSet (one Inducement per type, the
         // last one for a repeated type, as `addInducement` keys by type).
-        let types = bb2025_inducement_types();
+        let types = bb2025_inducement_types(game);
         let mut inducement_set = ffb_model::model::inducement_set::InducementSet::new();
         for purchase in purchases {
             if let Some(t) = types.iter().find(|t| t.id == purchase.id) {
@@ -626,6 +652,7 @@ impl StepBuyInducements {
         // `sequences::opening_kickoff_sequence_for`).
         let mut seq_kickoff = crate::step::sequences::opening_kickoff_sequence_for(game.rules);
         crate::step::sequences::apply_ask_for_kick_after_roll(&mut seq_kickoff, game);
+        crate::step::sequences::apply_dwarfen_wisdom(&mut seq_kickoff, game);
         let (first_home, second_home) = if new_tv_home > new_tv_away { (true, false) } else { (false, true) };
         let seq_first = Inducement::build_sequence(&InducementParams {
             inducement_phase: InducementPhase::AfterInducementsPurchased,
@@ -786,6 +813,26 @@ mod tests {
         game.game_result.home.petty_cash_from_tv_diff = petty_home;
         game.game_result.away.petty_cash_from_tv_diff = petty_away;
         game
+    }
+
+    /// 0909 StepBuyInducements.leaveStep :659-665 + replaceBugmanInducement :713-725: a bought
+    /// josefBugman (Usage.BUGMAN) becomes bugmansXXXXXX (ADD_TO_KO_RECOVERY) + dwarfenWisdom
+    /// (RESETUP_D3_PLAYERS); a set without one is untouched. At 3.2.0 (:640-660) the josefBugman
+    /// type does not exist and nothing is replaced.
+    #[test]
+    fn a_bought_josef_bugman_is_replaced_from_the_dwarfen_wisdom_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, replaced) in [("3.2.0", false), ("0909", true)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.turn_data_home.inducement_set.add_inducement(InducementModel::new("josefBugman", 1, vec![Usage::BUGMAN]));
+            grant_special_rule_inducements(&mut game);
+            let home = &game.turn_data_home.inducement_set;
+            assert_eq!(home.for_usage(Usage::BUGMAN).is_none(), replaced, "{rev}");
+            assert_eq!(home.for_usage(Usage::RESETUP_D3_PLAYERS).is_some(), replaced, "{rev}");
+            assert_eq!(home.for_usage(Usage::ADD_TO_KO_RECOVERY).is_some(), replaced, "{rev}");
+            assert!(game.turn_data_away.inducement_set.for_usage(Usage::RESETUP_D3_PLAYERS).is_none());
+        }
     }
 
     #[test]
@@ -1272,7 +1319,10 @@ mod tests {
         let out = answer(&mut step, &mut game, true, vec![]);
         let kickoff = &out.pushes[0];
         assert_eq!(kickoff[0].step_id, StepId::CoinChoice);
-        assert_eq!(kickoff.len(), crate::step::sequences::opening_kickoff_sequence_for(Rules::Bb2025).len());
+        // From DWARFEN_WISDOM (0909) the two StepDwarfenWisdom follow the setups.
+        let mut expected = crate::step::sequences::opening_kickoff_sequence_for(Rules::Bb2025);
+        crate::step::sequences::apply_dwarfen_wisdom(&mut expected, &game);
+        assert_eq!(kickoff.len(), expected.len());
     }
     #[test]
     fn leave_step_pushes_kickoff_inducements_riotous_and_prayers_sequences() {

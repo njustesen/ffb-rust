@@ -39,7 +39,7 @@ impl EndTurnCommandValidator {
     /// StepSetup (bb2016 :115, bb2020 :107, bb2025 :73) SETUP; StepApplyKickoffResult bb2016 :162
     /// PERFECT_DEFENCE / HIGH_KICK / QUICK_SNAP, bb2020 :195 and bb2025 :185 SOLID_DEFENCE /
     /// HIGH_KICK / QUICK_SNAP; StepSwarming (mixed :72, bb2025 :80) SWARMING; bb2025
-    /// StepDwarfenWisdom :117 DWARFEN_WISDOM (that step is upstream's, not in this port yet).
+    /// StepDwarfenWisdom :117 DWARFEN_WISDOM (the step exists from switch DWARFEN_WISDOM on).
     /// `None`: the step does not use the validator (its CLIENT_END_TURN is unchanged).
     pub fn expected_turn_modes(step: StepId, rules: Rules) -> Option<&'static [TurnMode]> {
         match step {
@@ -49,6 +49,7 @@ impl EndTurnCommandValidator {
                 _ => &[TurnMode::SolidDefence, TurnMode::HighKick, TurnMode::QuickSnap],
             }),
             StepId::Swarming => Some(&[TurnMode::Swarming]),
+            StepId::DwarfenWisdom => Some(&[TurnMode::DwarfenWisdom]),
             _ => None,
         }
     }
@@ -86,6 +87,7 @@ mod tests {
         assert!(EndTurnCommandValidator::expected_turn_modes(StepId::ApplyKickoffResult, Rules::Bb2016).unwrap().contains(&TurnMode::PerfectDefence));
         assert!(EndTurnCommandValidator::expected_turn_modes(StepId::ApplyKickoffResult, Rules::Bb2025).unwrap().contains(&TurnMode::SolidDefence));
         assert_eq!(EndTurnCommandValidator::expected_turn_modes(StepId::Swarming, Rules::Bb2020), Some(&[TurnMode::Swarming][..]));
+        assert_eq!(EndTurnCommandValidator::expected_turn_modes(StepId::DwarfenWisdom, Rules::Bb2025), Some(&[TurnMode::DwarfenWisdom][..]));
         assert_eq!(EndTurnCommandValidator::expected_turn_modes(StepId::InitSelecting, Rules::Bb2025), None);
     }
 }

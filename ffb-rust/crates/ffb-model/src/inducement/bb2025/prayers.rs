@@ -8,7 +8,14 @@ pub struct Prayers {
 }
 
 impl Prayers {
+    /// The table of the data's revision (`loading_revision()`, the base when unset).
     pub fn new() -> Self {
+        Self::new_at(crate::model::server_revision::loading_revision())
+    }
+
+    /// Java bb2025 `Prayers` at `revision`: roll 8 is BLESSING_OF_NUFFLE from §U1.5
+    /// PRAYER_BLESSING_OF_NUFFLE on (44a4a49ff Prayers.java :15), BLESSED_STATUE_OF_NUFFLE before.
+    pub fn new_at(revision: crate::model::server_revision::ServerRevision) -> Self {
         let mut all = HashMap::new();
         all.insert(1, Prayer::TREACHEROUS_TRAPDOOR);
         all.insert(2, Prayer::FRIENDS_WITH_THE_REF);
@@ -17,7 +24,11 @@ impl Prayers {
         all.insert(5, Prayer::KNUCKLE_DUSTERS);
         all.insert(6, Prayer::BAD_HABITS);
         all.insert(7, Prayer::GREASY_CLEATS);
-        all.insert(8, Prayer::BLESSED_STATUE_OF_NUFFLE);
+        if revision.is_on(crate::model::server_revision::sw::PRAYER_BLESSING_OF_NUFFLE) {
+            all.insert(8, Prayer::BLESSING_OF_NUFFLE);
+        } else {
+            all.insert(8, Prayer::BLESSED_STATUE_OF_NUFFLE);
+        }
         all.insert(9, Prayer::MOLES_UNDER_THE_PITCH);
         all.insert(10, Prayer::PERFECT_PASSING);
         all.insert(11, Prayer::DAZZLING_CATCHING);
@@ -57,5 +68,17 @@ mod tests {
     fn test_roll_8_is_blessing_of_nuffle() {
         let prayers = Prayers::new();
         assert_eq!(prayers.get_prayer(8), Some(Prayer::BLESSED_STATUE_OF_NUFFLE));
+    }
+
+    /// 3.2.0 Prayers.java :15 `put(8, BLESSED_STATUE_OF_NUFFLE)`; 44a4a49ff :15
+    /// `put(8, BLESSING_OF_NUFFLE)`.
+    #[test]
+    fn roll_8_follows_the_blessing_of_nuffle_switch() {
+        use crate::model::server_revision::ServerRevision;
+        assert_eq!(Prayers::new_at(ServerRevision::base()).get_prayer(8), Some(Prayer::BLESSED_STATUE_OF_NUFFLE));
+        let up = Prayers::new_at(ServerRevision::at("0909").unwrap());
+        assert_eq!(up.get_prayer(8), Some(Prayer::BLESSING_OF_NUFFLE));
+        assert_eq!(up.get_prayer(8).unwrap().get_name(), "Blessing of Nuffle");
+        assert_eq!(up.get_all_prayers().len(), 16);
     }
 }

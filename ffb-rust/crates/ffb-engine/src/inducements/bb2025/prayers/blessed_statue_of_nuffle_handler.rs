@@ -62,6 +62,66 @@ impl PrayerHandler for BlessedStatueOfNuffleHandler {
     }
 }
 
+/// The same Java class from §U1.5 PRAYER_BLESSING_OF_NUFFLE on (44a4a49ff
+/// BlessedStatueOfNuffleHandler.java :9-29): `extends RandomSelectionPrayerHandler`, handles
+/// `Prayer.BLESSING_OF_NUFFLE`, `affectedPlayers` 1, the bb2025 `PlayerSelector`, animation
+/// PRAYER_BLESSED_STATUE_OF_NUFFLE -- one random player gains Pro, no dialog. Only that revision's
+/// `Prayers` table (roll 8) names this prayer, so both handlers can be registered.
+pub const BLESSING_PRAYER_NAME: &str = "BLESSING_OF_NUFFLE";
+/// Java `affectedPlayers(GameState)` (44a4a49ff :17-19).
+pub const BLESSING_AFFECTED_PLAYERS: i32 = 1;
+
+pub struct BlessingOfNuffleHandler;
+
+impl BlessingOfNuffleHandler {
+    pub fn new() -> Self { Self }
+}
+
+impl Default for BlessingOfNuffleHandler {
+    fn default() -> Self { Self::new() }
+}
+
+impl PrayerHandler for BlessingOfNuffleHandler {
+    fn handled_prayer_name(&self) -> &'static str { BLESSING_PRAYER_NAME }
+    fn animation_type(&self) -> AnimationType { AnimationType::PRAYER_BLESSED_STATUE_OF_NUFFLE }
+    fn get_name(&self) -> &'static str { "BlessedStatueOfNuffleHandler" }
+
+    /// Java `RandomSelectionPrayerHandler.initEffect` (addedSkills() empty, as for Stiletto).
+    fn init_effect(&self, prayer_state: &mut PrayerState, game: &mut Game, rng: &mut GameRng, team_id: &str) -> bool {
+        crate::inducements::mixed::prayers::random_selection_prayer_handler::init_effect_random_selection(
+            prayer_state, game, rng, team_id, BLESSING_PRAYER_NAME, BLESSING_AFFECTED_PLAYERS, &PlayerSelector::new(), &[])
+    }
+
+    fn remove_effect_internal(&self, _prayer_state: &mut PrayerState, game: &mut Game, team_id: &str) {
+        crate::inducements::mixed::prayers::random_selection_prayer_handler::remove_effect_internal_random_selection(
+            game, team_id, BLESSING_PRAYER_NAME, &PlayerSelector::new());
+    }
+}
+
+#[cfg(test)]
+mod blessing_tests {
+    use super::*;
+    use ffb_model::enums::{Rules, PS_RESERVE, PlayerState};
+    use ffb_model::model::player::Player;
+    use crate::step::framework::test_team;
+
+    /// 44a4a49ff: roll 8 picks one random own reserve player and grants Pro, without a dialog.
+    #[test]
+    fn blessing_of_nuffle_grants_pro_to_a_random_player_without_a_dialog() {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.team_home.players.push(Player { id: "h1".into(), name: "h1".into(), nr: 1, position_id: "pos".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default() });
+        game.field_model.set_player_state("h1", PlayerState::new(PS_RESERVE));
+        let h = BlessingOfNuffleHandler;
+        assert!(h.handles_prayer("BLESSING_OF_NUFFLE"));
+        assert!(!h.handles_prayer("BLESSED_STATUE_OF_NUFFLE"));
+        assert_eq!(h.dialog_choice_mode(), None);
+        assert!(h.init_effect(&mut PrayerState::new(), &mut game, &mut GameRng::new(0), "home"));
+        assert!(game.dialog_parameter.is_none());
+        assert!(game.field_model.has_prayer_enhancement("h1", "BLESSING_OF_NUFFLE"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

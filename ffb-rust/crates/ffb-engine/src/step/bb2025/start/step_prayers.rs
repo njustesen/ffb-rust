@@ -55,7 +55,14 @@ impl StepPrayers {
             .get_int(game_option_id::INDUCEMENT_PRAYERS_COST)
             .unwrap_or(DEFAULT_PRAYERS_COST);
         let cost = if prayers_cost > 0 { prayers_cost } else { DEFAULT_PRAYERS_COST };
-        let additional_prayer_amount_raw = (self.tv_away - self.tv_home).abs() / cost;
+        let mut additional_prayer_amount_raw = (self.tv_away - self.tv_home).abs() / cost;
+        // §U1.5 PRAYER_COST_ZERO_SKIPS (upstream 5a4bee139, bb2025 StepPrayers :75-76):
+        // `additionalPrayerAmount = prayerCost > 0 ? |tvAway - tvHome| / prayerCost : 0`.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::PRAYER_COST_ZERO_SKIPS)
+            && game.options.get_int(game_option_id::INDUCEMENT_PRAYERS_COST).is_some_and(|c| c <= 0)
+        {
+            additional_prayer_amount_raw = 0;
+        }
 
         // Java: addPrayersToUnderdog = game option INDUCEMENT_PRAYERS_AVAILABLE_FOR_UNDERDOG (default true)
         // Same defect as above: the key is `inducementPrayersAvailableForUnderdog`
@@ -116,6 +123,11 @@ impl StepPrayers {
             let away_id = game.team_away.id.clone();
 
             let mut seq: Vec<SequenceStep> = Vec::new();
+            let hard_coded_roll_8 = {
+                use ffb_model::model::server_revision::sw;
+                game.server_revision.is_on(sw::PRAYER_BLESSING_OF_NUFFLE)
+                    && !game.server_revision.is_on(sw::PRAYER_ROLL_NOT_HARD_CODED)
+            };
 
             // Java: addPrayerSequences(sequence, game.getTeamHome(), prayersTotalHome, new ArrayList<>(availablePrayerRolls))
             add_prayer_sequence_entries(
@@ -124,6 +136,7 @@ impl StepPrayers {
                 prayers_total_home,
                 available_prayer_rolls.clone(),
                 &mut game.collections_rng.lock(),
+                hard_coded_roll_8,
             );
             // Java: addPrayerSequences(sequence, game.getTeamAway(), prayersTotalAway, new ArrayList<>(availablePrayerRolls))
             add_prayer_sequence_entries(
@@ -132,6 +145,7 @@ impl StepPrayers {
                 prayers_total_away,
                 available_prayer_rolls.clone(),
                 &mut game.collections_rng.lock(),
+                hard_coded_roll_8,
             );
 
             let out = StepOutcome::next().push_seq(seq);
@@ -158,6 +172,7 @@ fn add_prayer_sequence_entries(
     prayer_amount: i32,
     mut available_rolls: Vec<i32>,
     collections_rng: &mut ffb_model::util::java_random::JavaRandom,
+    hard_coded_roll_8: bool,
 ) {
     for _ in 0..prayer_amount {
         if available_rolls.is_empty() { break; }
@@ -165,6 +180,11 @@ fn add_prayer_sequence_entries(
         // Random, NOT the game dice (§Q2.8: bought prayers drew game dice in Rust; human vs
         // halfling bb2025 seed 1 rolled prayer 13 where Java rolled 6).
         ffb_model::util::java_random::collections_shuffle(&mut available_rolls, collections_rng);
+        // §U1.5 44a4a49ff..c94dc4f2b (StepPrayers :119): `availablePrayerRolls.add(0, 8)`, a
+        // debug hard-coded roll 8 in front of every draw.
+        if hard_coded_roll_8 {
+            available_rolls.insert(0, 8);
+        }
         // Java: int roll = availablePrayerRolls.remove(0)
         let roll = available_rolls.remove(0);
         // Java: sequence.add(StepId.PRAYER, StepParameter.from(PRAYER_ROLL, roll), StepParameter.from(TEAM_ID, team.getId()))
@@ -312,6 +332,36 @@ mod tests {
         for entry in &out.pushes[0] {
             assert_eq!(entry.step_id, StepId::Prayer);
             assert_eq!(prayer_team_from_entry(entry), game.team_home.id.as_str());
+        }
+    }
+
+    /// 5a4bee139 StepPrayers :75-76: INDUCEMENT_PRAYERS_COST 0 grants no underdog prayers; the
+    /// 3.2.0 Rust port keeps its (pre-existing) fallback to the default cost at the base.
+    #[test]
+    fn a_zero_prayer_cost_grants_nothing_from_its_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, expect) in [("3.2.0", 4), ("1121", 0)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.options.set(game_option_id::INDUCEMENT_PRAYERS_COST, "0");
+            let mut step = StepPrayers { tv_home: 800_000, tv_away: 1_000_000, ..StepPrayers::new() };
+            let out = step.start(&mut game, &mut GameRng::new(1));
+            assert_eq!(out.pushes.iter().flatten().filter(|e| e.step_id == StepId::Prayer).count(), expect, "{rev}");
+        }
+    }
+
+    /// 44a4a49ff StepPrayers :119 `availablePrayerRolls.add(0, 8)` (removed by c94dc4f2b): every
+    /// draw is roll 8 between the two commits; at 3.2.0 and from c94dc4f2b on it is the shuffle.
+    #[test]
+    fn the_hard_coded_roll_8_lives_between_its_two_commits() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, forced) in [("3.2.0", false), ("2026-04-01", true), ("2026-04-04", false), ("0909", false)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            let mut step = StepPrayers { tv_home: 800_000, tv_away: 1_000_000, ..StepPrayers::new() };
+            let out = step.start(&mut game, &mut GameRng::new(1));
+            let rolls: Vec<i32> = out.pushes[0].iter().map(prayer_roll_from_entry).collect();
+            assert_eq!(rolls.iter().all(|r| *r == 8), forced, "{rev}: {rolls:?}");
         }
     }
 

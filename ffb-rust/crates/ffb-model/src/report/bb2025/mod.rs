@@ -14,6 +14,7 @@ pub mod report_saboteur_roll;
 pub mod report_squig_rage;
 pub mod report_steady_footing_roll;
 pub mod report_swarming_roll;
+pub mod report_dwarfen_wisdom_roll;
 pub mod report_swoop_direction;
 pub mod report_swoop_player;
 pub mod report_team_captain_roll;

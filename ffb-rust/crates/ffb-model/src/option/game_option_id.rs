@@ -140,6 +140,9 @@ pub const BOMB_BOUNCES_ON_EMPTY_SQUARES: &str = "bombBouncesOnEmptySquares";
 pub const ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION: &str = "animalSavageryLashOutEndsActivation";
 /// Upstream after 3.2.0 (0909 GameOptionId.java:93; §U1.5 ILL_CARRY_YOU).
 pub const CARRIED_PLAYER_BOUNCES_FROM_CARRIER: &str = "carriedPlayerBouncesFromCarrier";
+/// Upstream after 3.2.0 (0909 GameOptionId.java:79; §U1.5 DWARFEN_WISDOM): the josefBugman type.
+pub const INDUCEMENT_JOSEF_BUGMAN_COST: &str = "inducementJosefBugmanCost";
+pub const INDUCEMENT_JOSEF_BUGMAN_MAX: &str = "inducementJosefBugmanMax";
 
 pub const PITCH_URL: &str = "pitchUrl";
 
@@ -286,6 +289,8 @@ pub enum GameOptionId {
     BOMB_BOUNCES_ON_EMPTY_SQUARES,
     ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION,
     CARRIED_PLAYER_BOUNCES_FROM_CARRIER,
+    INDUCEMENT_JOSEF_BUGMAN_COST,
+    INDUCEMENT_JOSEF_BUGMAN_MAX,
 
     PITCH_URL,
 }
@@ -421,6 +426,8 @@ impl GameOptionId {
             Self::BOMB_BOUNCES_ON_EMPTY_SQUARES => BOMB_BOUNCES_ON_EMPTY_SQUARES,
             Self::ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION => ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION,
             Self::CARRIED_PLAYER_BOUNCES_FROM_CARRIER => CARRIED_PLAYER_BOUNCES_FROM_CARRIER,
+            Self::INDUCEMENT_JOSEF_BUGMAN_COST => INDUCEMENT_JOSEF_BUGMAN_COST,
+            Self::INDUCEMENT_JOSEF_BUGMAN_MAX => INDUCEMENT_JOSEF_BUGMAN_MAX,
             Self::PITCH_URL => PITCH_URL,
         }
     }
@@ -508,6 +515,7 @@ impl GameOptionId {
             Self::ONLY_ONE_BRIBE_PER_SEND_OFF, Self::OVERTIME_GOLDEN_GOAL, Self::OVERTIME_KICK_OFF_RESULTS,
             Self::ENABLE_TACKLEZONE_OVERLAYS, Self::BOMB_BOUNCES_ON_EMPTY_SQUARES,
             Self::ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION, Self::CARRIED_PLAYER_BOUNCES_FROM_CARRIER,
+            Self::INDUCEMENT_JOSEF_BUGMAN_COST, Self::INDUCEMENT_JOSEF_BUGMAN_MAX,
             Self::PITCH_URL,
         ]
     }
@@ -544,8 +552,9 @@ mod tests {
 
     #[test]
     fn values_has_127_variants() {
-        // 127 at 3.2.0, plus the upstream options ported since (§U1.5): CARRIED_PLAYER_BOUNCES_FROM_CARRIER.
-        assert_eq!(GameOptionId::values().len(), 127 + 1);
+        // 127 at 3.2.0, plus the upstream options ported since (§U1.5): CARRIED_PLAYER_BOUNCES_FROM_CARRIER,
+        // INDUCEMENT_JOSEF_BUGMAN_COST / _MAX.
+        assert_eq!(GameOptionId::values().len(), 127 + 3);
     }
 
     #[test]

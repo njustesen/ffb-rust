@@ -349,6 +349,17 @@ impl GameOptionFactory {
                 );
                 Box::new(o)
             }
+            // Upstream 0909 GameOptionFactory.java:192-197 (§U1.5 DWARFEN_WISDOM).
+            INDUCEMENT_JOSEF_BUGMAN_COST => {
+                let mut o = GameOptionInt::new(name);
+                o.set_default(100000).set_message("Josef Bugman can be purchased for $1 gps.");
+                Box::new(o)
+            }
+            INDUCEMENT_JOSEF_BUGMAN_MAX => {
+                let mut o = GameOptionInt::new(name);
+                o.set_default(1).set_message("Coaches may purchase up to $1 Josef Bugman inducement(s).");
+                Box::new(o)
+            }
             INDUCEMENT_STARS_MAX => {
                 let mut o = GameOptionInt::new(name);
                 o.set_default(2).set_message("Coaches may purchase up to $1 star(s).");

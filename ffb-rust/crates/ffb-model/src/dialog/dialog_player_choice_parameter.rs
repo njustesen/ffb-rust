@@ -123,7 +123,7 @@ mod json_tests {
 
     #[test]
     fn unknown_mode_is_null_and_ids_are_filtered() {
-        assert_eq!(round_trip(Rules::Bb2025, json!({"dialogId": "playerChoice", "teamId": "t1", "playerChoiceMode": "dwarfenWisdom", "playerIds": ["p1", "", null], "descriptions": ["x", ""]})).unwrap(), json!({"dialogId": "playerChoice", "teamId": "t1", "playerChoiceMode": null, "maxSelects": 0, "minSelects": 0, "playerIds": ["p1"], "descriptions": ["x"]}));
+        assert_eq!(round_trip(Rules::Bb2025, json!({"dialogId": "playerChoice", "teamId": "t1", "playerChoiceMode": "aNewerServerMode", "playerIds": ["p1", "", null], "descriptions": ["x", ""]})).unwrap(), json!({"dialogId": "playerChoice", "teamId": "t1", "playerChoiceMode": null, "maxSelects": 0, "minSelects": 0, "playerIds": ["p1"], "descriptions": ["x"]}));
     }
 
     #[test]

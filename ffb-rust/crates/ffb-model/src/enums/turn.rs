@@ -38,6 +38,9 @@ pub enum TurnMode {
     ThenIStartedBlastin,
     /// Upstream after 3.2.0 (0909 TurnMode.java:24; §U1.5 ILL_CARRY_YOU): StepPlaceCarriedPlayer.
     PlaceCarriedPlayer,
+    /// Upstream after 3.2.0 (0909 TurnMode.java:11, after SOLID_DEFENCE; §U1.5 DWARFEN_WISDOM):
+    /// bb2025 StepDwarfenWisdom's re-setup. Appended here so no 3.2.0 ordinal moves.
+    DwarfenWisdom,
 }
 
 impl TurnMode {
@@ -76,6 +79,7 @@ impl TurnMode {
             TurnMode::HitAndRun => "hitAndRun",
             TurnMode::ThenIStartedBlastin => "thenIStartedBlastin",
             TurnMode::PlaceCarriedPlayer => "placeCarriedPlayer",
+            TurnMode::DwarfenWisdom => "dwarfenWisdom",
         }
     }
 
@@ -119,6 +123,7 @@ impl TurnMode {
             TurnMode::HitAndRun,
             TurnMode::ThenIStartedBlastin,
             TurnMode::PlaceCarriedPlayer,
+            TurnMode::DwarfenWisdom,
         ]
     }
 

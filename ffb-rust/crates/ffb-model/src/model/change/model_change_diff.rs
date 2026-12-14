@@ -240,7 +240,7 @@ fn enhancement_candidates(work: &Game, after: &Game, player_id: &str, source: &s
     // handlers send fieldModelAddPrayer.
     let prayers: Vec<&'static str> = match rules {
         Rules::Bb2020 => crate::inducement::bb2020::prayer::Prayer::VALUES.iter().filter(|p| p.get_name() == source).map(|p| p.name()).collect(),
-        Rules::Bb2025 => crate::inducement::bb2025::prayer::Prayer::VALUES.iter().filter(|p| p.get_name() == source).map(|p| p.name()).collect(),
+        Rules::Bb2025 => crate::inducement::bb2025::prayer::Prayer::ALL.iter().filter(|p| p.get_name() == source).map(|p| p.name()).collect(),
         _ => Vec::new(),
     };
     for p in prayers {
