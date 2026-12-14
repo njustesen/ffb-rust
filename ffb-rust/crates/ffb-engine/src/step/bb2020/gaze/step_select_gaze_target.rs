@@ -426,7 +426,7 @@ mod tests {
     fn selecting_self_with_has_acted_returns_continue() {
         let mut game = make_game();
         game.acting_player.player_id = Some("actor".into());
-        game.acting_player.has_acted = true;
+        game.acting_player.has_triggered_effect = true;
         let mut step = StepSelectGazeTarget::new();
         step.selected_player_id = Some("actor".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
@@ -438,7 +438,6 @@ mod tests {
     fn selecting_self_without_has_acted_returns_goto() {
         let mut game = make_game();
         game.acting_player.player_id = Some("actor".into());
-        game.acting_player.has_acted = false;
         let mut step = StepSelectGazeTarget::new();
         step.goto_label_on_end = "END".into();
         step.selected_player_id = Some("actor".into());
@@ -492,7 +491,6 @@ mod tests {
         let mut game = make_game();
         game.home_playing = true;
         game.acting_player.player_id = Some("home_p1".into());
-        game.acting_player.has_acted = false;
 
         let pid = "away_p1".to_string();
         game.team_away.players.push(Player {
@@ -525,7 +523,7 @@ mod tests {
         let mut game = make_game();
         game.home_playing = true;
         game.acting_player.player_id = Some("home_p1".into());
-        game.acting_player.has_acted = true;
+        game.acting_player.has_triggered_effect = true;
 
         let pid = "away_p2".to_string();
         game.team_away.players.push(Player {
@@ -626,7 +624,7 @@ mod tests {
     fn handle_acknowledge_sets_confirmed() {
         let mut game = make_game();
         game.acting_player.player_id = Some("actor".into());
-        game.acting_player.has_acted = true;
+        game.acting_player.has_triggered_effect = true;
         let mut step = StepSelectGazeTarget::new();
         step.selected_player_id = Some("actor".into());
         // First call without confirm → Continue

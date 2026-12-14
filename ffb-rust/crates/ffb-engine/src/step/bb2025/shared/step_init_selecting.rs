@@ -374,6 +374,30 @@ impl StepInitSelecting {
     }
 
     /// The rest of `start` once the post-BLITZ_SELECT continuation does not apply.
+    ///
+    /// **The `acted` gate (Rust-only, U6.3).** Java's `start` (:446-452) only queues the DB update
+    /// and WAITS; what happens next is the client's choice. Its parity client decides it in
+    /// `ParityRunner.java` INIT_SELECTING (:777-779): no acting player -> phase 1, pick the next
+    /// player; an acting player -> phase 2 (:1204-1220), continue him with his concrete command.
+    /// Java's own engine clears the acting player when an activation ends
+    /// (`StepEndFeeding.java` :102/:125 `changePlayerAction(null)`, mirrored by Rust's
+    /// `step_end_feeding.rs`), so phase 2 means "the Select sequence was pushed mid-activation"
+    /// (StepEndFouling :97-102, StepSelectBlitzTargetEnd, the skill steps that hand back MOVE).
+    /// The Rust agents answer every park with one folded `ActivatePlayer`, so this `start`
+    /// raises the phase-1 / phase-2 choice itself: a player who has not acted
+    /// (`has_moved || has_fouled || has_blocked || has_passed || hasTriggeredEffect || forgone`,
+    /// Java `ActingPlayer.hasActed()` :461-464 without its used-skill term) is continued by the
+    /// arms below, and one who has acted is retired (recorded in `acted_player_ids`, cleared)
+    /// and the next activation is asked for, as the parity client's phase 1 does. The two
+    /// mid-activation continuations where the player HAS acted are taken first: the blitz above
+    /// (`target_selection_state` set) and the move after a foul (`move_after_foul`, or
+    /// `has_fouled` with MOVE). The gate runs on the GUI path too (`start` comes before any
+    /// command): a Select sequence pushed for a player who has acted, outside those two
+    /// continuations, retires him where Java's GUI coach could still move him; listed in
+    /// `docs/HEURISTIC_AGENT.md`, "Folded agent path vs parked GUI path". Pinned by
+    /// `the_acted_gate_retires_a_player_who_has_acted`,
+    /// `the_acted_gate_continues_an_unacted_move`,
+    /// `the_move_after_foul_continuation_keeps_an_unfouled_player_acting`.
     fn start_after_blitz_continuation(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let acted = game.acting_player.has_moved
             || game.acting_player.has_fouled
@@ -2891,7 +2915,7 @@ mod tests {
         out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(a)) if *a == pa))
     }
 
-    /// Java bb2025 StepEndFouling :95-101 pushes the Select sequence with MOVE for a
+    /// Java bb2025 StepEndFouling :97-102 pushes the Select sequence with MOVE for a
     /// canMoveAfterFoul player whether or not he fouled (a deselect at StepInitFouling ends the
     /// foul with no victim); Java's StepInitSelecting keeps him acting. Rust's `acted` gate
     /// (has_moved) handed the activation away (FUMBBL 1963638 tape command 243).
@@ -2907,6 +2931,65 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
+        assert!(dispatches(&out, PlayerAction::Move), "{:?}", out.published);
+        assert!(!game.acting_player.move_after_foul, "consumed by the start it was set for");
+    }
+
+    /// The `acted` gate (see `start_after_blitz_continuation`): an acting player who has acted
+    /// (here `has_blocked`, Java `hasActed()` :461-464) at a Select sequence's start is retired, as
+    /// the parity client's phase 1 (`ParityRunner.java` :777-779) picks the next player once
+    /// Java's `StepEndFeeding` (:125) has cleared him: recorded, cleared, ActivatePlayer asked.
+    #[test]
+    fn the_acted_gate_retires_a_player_who_has_acted() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+        crate::step::util_server_steps::change_player_action(&mut game, "p1", PlayerAction::Block, false);
+        game.acting_player.has_blocked = true;
+        let out = StepInitSelecting::new("end".into()).start(&mut game, &mut GameRng::new(0));
+        assert!(game.acting_player.player_id.is_none());
+        assert!(game.turn_data().acted_player_ids.contains(&"p1".to_string()));
+        assert!(matches!(out.prompt, Some(AgentPrompt::ActivatePlayer { .. })));
+        assert!(out.published.is_empty(), "Java's start publishes nothing");
+    }
+
+    /// `Game::folded_blitz_target` (Rust-only, U6.3): Java's StepSelectBlitzTarget sets only the
+    /// TargetSelectionState (bb2025 `StepSelectBlitzTarget.java`, no `setDefenderId`), and the
+    /// defender reaches the blitz through the client's CLIENT_BLOCK at this step (:229-246,
+    /// `BLOCK_DEFENDER_ID` + dispatch BLITZ because `targetSelectionState != null`). The channel
+    /// carries the selected target to that dispatch for the agents' folded path, is taken by it
+    /// (once), and names the same player the CLIENT_BLOCK does (the Java client blocks only the
+    /// selected target, `BlitzLogicModule`).
+    #[test]
+    fn the_blitz_dispatch_takes_the_folded_target_once() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+        crate::step::util_server_steps::change_player_action(&mut game, "p1", PlayerAction::BlitzMove, false);
+        let mut ts = ffb_model::model::target_selection_state::TargetSelectionState::new("a1".to_string());
+        ts.select();
+        game.field_model.target_selection_state = Some(ts);
+        game.folded_blitz_target = Some("a1".into());
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::Block { defender_id: "a1".into() }, &mut game, &mut GameRng::new(0));
+        assert!(dispatches(&out, PlayerAction::Blitz), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "a1")));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d != "a1")));
+        assert!(game.folded_blitz_target.is_none(), "taken by the dispatch");
+        assert_eq!(game.defender_id, None, "Java sets no game defender before StepInitBlocking");
+    }
+
+    /// The `acted` gate's other side: a MOVE player who has not acted (Java `hasActed()` false) is
+    /// continued, as the parity client's phase 2 (`ParityRunner.java` :1204-1220) sends his move;
+    /// the dispatch is the one Java's CLIENT_MOVE arm (:195-205) sets.
+    #[test]
+    fn the_acted_gate_continues_an_unacted_move() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+        crate::step::util_server_steps::change_player_action(&mut game, "p1", PlayerAction::Move, false);
+        let out = StepInitSelecting::new("end".into()).start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
         assert!(dispatches(&out, PlayerAction::Move), "{:?}", out.published);
     }
 

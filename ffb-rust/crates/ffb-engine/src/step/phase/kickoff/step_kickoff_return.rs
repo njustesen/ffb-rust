@@ -420,8 +420,8 @@ mod tests {
         assert_eq!(out.pushes.len(), 1);
 
         let mut g = game_with_mover(Rules::Bb2025);
-        g.acting_player.has_moved = true;          // hasActed() == true; stored has_acted stays false
-        assert!(!g.acting_player.has_acted);
+        g.acting_player.has_moved = true;          // hasActed() == true
+        assert!(g.acting_player.acted());
         let mut step = StepKickoffReturn::new();
         step.window_open = true;
         step.end_player_action = true;

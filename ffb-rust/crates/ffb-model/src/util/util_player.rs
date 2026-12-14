@@ -1014,7 +1014,6 @@ mod tests {
         // deliberately leaves `standing_up` set -- mirroring Java's StepStandUp.
         game.acting_player.standing_up = true;
         game.acting_player.has_moved = true;
-        game.acting_player.has_acted = false; // the bare field stays false; `acted()` is computed
 
         // Below MA: no rush yet.
         game.acting_player.current_move = 5;

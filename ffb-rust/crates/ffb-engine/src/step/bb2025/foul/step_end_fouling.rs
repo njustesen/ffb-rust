@@ -305,5 +305,41 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(out.pushes.iter().all(|seq| seq.first().map(|s| s.step_id) != Some(StepId::InitSelecting)),
             "a bb2025 Sneaky Git must not be handed a post-foul Select");
+        assert!(!game.acting_player.move_after_foul, "no Select continuation, no mark");
+    }
+
+    /// `ActingPlayer::move_after_foul` (Rust-only, U6.3) marks the step-stack position Java's
+    /// `StepEndFouling.java` :97-102 creates: the Select sequence pushed for a canMoveAfterFoul
+    /// player, with `changePlayerAction(MOVE)` and `setStandingUp(false)`, whether or not he
+    /// fouled. Set exactly on that branch, never on the EndPlayerAction one.
+    #[test]
+    fn move_after_foul_marks_the_select_continuation() {
+        use ffb_model::enums::PlayerState;
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        let mut p = Player::default();
+        p.id = "p1".into();
+        p.movement = 6;
+        p.starting_skills.push(SkillWithValue::new(SkillId::QuickFoul));
+        game.team_home.players.push(p);
+        game.field_model.set_player_state("p1", PlayerState(0x101));
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+        game.acting_player.set_player("p1".into(), PlayerAction::Foul);
+        game.acting_player.standing_up = true;
+        let out = StepEndFouling::new().start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitSelecting);
+        assert!(game.acting_player.move_after_foul);
+        assert!(!game.acting_player.has_fouled, "fouled or not (FUMBBL 1963638 command 243)");
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
+        assert!(!game.acting_player.standing_up);
+
+        // :102-105 the else branch (end_turn): EndPlayerAction, no mark.
+        let mut game2 = game.clone();
+        game2.acting_player.move_after_foul = false;
+        let mut step = StepEndFouling::new();
+        step.end_turn = true;
+        step.start(&mut game2, &mut GameRng::new(0));
+        assert!(!game2.acting_player.move_after_foul);
     }
 }

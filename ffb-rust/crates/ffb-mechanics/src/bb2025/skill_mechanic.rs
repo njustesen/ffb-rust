@@ -40,13 +40,11 @@ impl SkillMechanicTrait for SkillMechanic {
     fn eligible_for_pro(&self, game: &Game, player: &Player, original_bombardier: Option<&str>) -> bool {
         let player_state = game.field_model.player_state(&player.id).unwrap_or_default();
         let acting = &game.acting_player;
-        // Java: `!isStandingUp() || hasActedIgnoringNegativeTraits()` — the latter is computed
-        // from the sub-flags (moved/fouled/blocked/passed + non-negative-trait used skills), NOT
-        // the stored has_acted field, which stays false for a blitzer that moved and blocked
-        // (dark_elf bb2020 seed 5 i=49: a stood-up Helmut's blitz-block never offered Old Pro).
-        (!acting.standing_up
-            || acting.has_moved || acting.has_fouled || acting.has_blocked || acting.has_passed
-            || acting.has_acted)
+        // Java: `!isStandingUp() || hasActedIgnoringNegativeTraits()` — computed from the
+        // sub-flags (moved/fouled/blocked/passed) AND the activation's used non-negative-trait
+        // skills (`ActingPlayer.java` :466-469). The used-skill part was missing (a Rust-only
+        // stored `has_acted`, never set, stood in its place; U6.3).
+        (!acting.standing_up || acting.has_acted_ignoring_negative_traits(game.rules))
             && !player_state.is_prone_or_stunned()
             && !player_state.is_stunned()
             && acting.player_id.as_deref() == Some(&player.id)
@@ -107,6 +105,41 @@ mod tests {
     use super::*;
     use ffb_model::enums::{PlayerState, PS_STANDING, PS_PRONE, TurnMode};
     use crate::skill_mechanic::SkillMechanic as SkillTrait;
+
+    fn pro_game() -> Game {
+        let team = |id: &str| ffb_model::model::Team {
+            id: id.into(), name: id.into(), race: "human".into(), roster_id: "human".into(), coach: "c".into(),
+            rerolls: 0, apothecaries: 0, bribes: 0, master_chefs: 0, prayers_to_nuffle: 0,
+            bloodweiser_kegs: 0, riotous_rookies: 0, cheerleaders: 0, assistant_coaches: 0,
+            fan_factor: 0, dedicated_fans: 0, team_value: 0, treasury: 0,
+            special_rules: vec![], players: vec![],
+            vampire_lord: false, roster: None, base_icon_path: None, logo_url: None,
+            necromancer: false,
+        };
+        let mut game = Game::new(team("home"), team("away"), ffb_model::enums::Rules::Bb2025);
+        game.turn_mode = TurnMode::Regular;
+        game.field_model.set_player_state("p1", PlayerState(PS_STANDING));
+        game.acting_player.set_player("p1".into(), ffb_model::enums::PlayerAction::Move);
+        game.acting_player.set_standing_up(true);
+        game
+    }
+
+    /// Java `bb2025/SkillMechanic.java :33-40`: `(!isStandingUp() || hasActedIgnoringNegativeTraits()) && ...`, where
+    /// `hasActedIgnoringNegativeTraits` (`ActingPlayer.java` :466-469) also counts a used skill that
+    /// is not a negative trait. A stood-up player whose only act so far is such a skill is eligible;
+    /// one whose only used skill is a negative trait is not (U6.3: the used-skill part was missing).
+    #[test]
+    fn eligible_for_pro_counts_a_used_non_negative_skill_of_a_stood_up_player() {
+        use ffb_model::enums::SkillId;
+        let mut p = Player::default();
+        p.id = "p1".into();
+        let mut game = pro_game();
+        assert!(!SkillMechanic.eligible_for_pro(&game, &p, None), "stood up, nothing done yet");
+        game.acting_player.used_skills.insert(SkillId::BoneHead);
+        assert!(!SkillMechanic.eligible_for_pro(&game, &p, None), "a negative trait does not count");
+        game.acting_player.used_skills.insert(SkillId::Dodge);
+        assert!(SkillMechanic.eligible_for_pro(&game, &p, None), "a used Dodge does");
+    }
 
     #[test]
     fn allows_cancelling_guard_false_on_blitz() {

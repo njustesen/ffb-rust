@@ -317,7 +317,7 @@ impl MoveLogicModule {
         mechanic: &dyn JumpMechanicTrait,
         position: FieldCoordinate,
     ) -> bool {
-        acting_player.has_acted
+        acting_player.acted()
             || mechanic.can_jump(game, player, position)
             || player.has_skill_property(NamedProperties::CAN_GAZE_DURING_MOVE)
             || logic_module::is_special_ability_available(game, acting_player)
@@ -428,7 +428,7 @@ impl LogicModule for MoveLogicModule {
             context.add_action(ClientAction::FUMBLEROOSKIE);
         }
         if logic_module::is_end_player_action_available(game) {
-            if acting_player.has_acted {
+            if acting_player.acted() {
                 context.add_influence(Influences::HAS_ACTED);
             }
             context.add_action(ClientAction::END_MOVE);

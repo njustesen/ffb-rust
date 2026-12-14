@@ -265,7 +265,6 @@ impl StepInitFeeding {
         }
 
         game.acting_player.has_fed = true;
-        game.acting_player.has_acted = true;
         outcome
             .publish(StepParameter::EndPlayerAction(self.end_player_action))
             .publish(StepParameter::EndTurn(self.end_turn))
@@ -389,6 +388,24 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+    }
+
+    /// Java :192-193 `if (doNextStep) actingPlayer.setHasFed(true)` -- only `hasFed`; Java's
+    /// `hasActed()` (`ActingPlayer.java` :461-464) does not read it. The port also set a Rust-only
+    /// stored `has_acted` (U6.3 removed it), which made `acted()` true for a vampire that had
+    /// otherwise done nothing.
+    #[test]
+    fn feeding_marks_has_fed_and_nothing_else() {
+        let mut step = StepInitFeeding::new();
+        step.goto_label_on_end = Some("lbl".into());
+        step.feeding_allowed = Some(false);
+        let mut game = make_game();
+        add_player(&mut game, "vamp", FieldCoordinate::new(5, 5), true);
+        game.acting_player.player_id = Some("vamp".into());
+        game.acting_player.suffering_blood_lust = true;
+        let _ = step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.acting_player.has_fed);
+        assert!(!game.acting_player.acted(), "Java hasActed() is false: nothing moved, blocked or used");
     }
 
     #[test]

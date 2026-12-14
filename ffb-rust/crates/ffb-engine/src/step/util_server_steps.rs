@@ -609,7 +609,6 @@ mod tests {
         game.acting_player.set_player("home_01".into(), PlayerAction::Blitz);
         game.acting_player.has_moved = true;   // moved during the blitz
         game.acting_player.has_blocked = true; // blocked during the blitz
-        game.acting_player.has_acted = false;  // stale stored flag (the bug's trigger)
         game.acting_player.old_player_state = Some(ffb_model::enums::PlayerState::new(PS_PRONE)); // was_prone
         game.field_model.set_player_coordinate("home_01", FieldCoordinate::new(12, 7));
         game.field_model.set_player_state("home_01", ffb_model::enums::PlayerState::new(PS_MOVING));

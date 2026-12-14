@@ -865,6 +865,23 @@ mod tests {
             "with the debt settled the move is processed exactly as any other");
     }
 
+    /// `ActingPlayer::took_square` (Rust-only, U6.3) stands for Java's pop of `fMoveStack[0]`
+    /// that ends in `actingPlayer.setHasMoved(true)` (`bb2025/move/StepInitMoving.java` :340-355): it
+    /// is set exactly where that pop publishes COORDINATE_TO, and not before.
+    #[test]
+    fn a_square_pop_marks_took_square() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("h1".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        assert!(!game.acting_player.took_square);
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(
+            &Action::Move { path: vec![ffb_model::types::FieldCoordinate::new(11, 8)] },
+            &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CoordinateTo(_))));
+        assert!(game.acting_player.took_square && game.acting_player.has_moved);
+    }
+
     /// The debt is owed against the activation's FIRST command, whatever it is: Java's
     /// `MOVE_STACK, null` discards a stack if one is there and is a no-op otherwise. A blitzer
     /// whose first command is a BLOCK keeps its post-block movement (bb2025 seed 17 i=3, where
@@ -900,7 +917,6 @@ mod tests {
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(true))));
     }
 
-    #[test]
     /// Java parity (chaos bb2025 seed 46 @0 i=75): deselecting a prone mover that stood up but
     /// never took a square must NOT count the stand-up as having acted — the harness deselects
     /// at phase 2 in Java, before StepStandUp runs, so hasActed() is false and the player
@@ -931,6 +947,7 @@ mod tests {
         assert!(game.acting_player.has_moved, "a stood-up player who took squares HAS acted");
     }
 
+    #[test]
     fn end_player_action_goes_to_label_with_end_player_action() {
         let mut game = make_game();
         let mut step = StepInitMoving::new("end".into());

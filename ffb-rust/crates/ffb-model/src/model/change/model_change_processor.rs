@@ -212,8 +212,6 @@ fn java_set_acting_player_id(game: &mut Game, player_id: Option<String>) {
     ap.has_triggered_effect = false;
     ap.forgone = false;
     // Rust-only per-activation fields, reset like the engine's set_player does.
-    ap.defender_id = None;
-    ap.has_acted = false;
     ap.took_square = false;
     ap.blood_lust_discards_move_stack = false;
     ap.move_after_foul = false;

@@ -252,7 +252,6 @@ impl StepInitFeeding {
         }
 
         game.acting_player.has_fed = true;
-        game.acting_player.has_acted = true;
         outcome
             .publish(StepParameter::EndPlayerAction(self.end_player_action))
             .publish(StepParameter::EndTurn(self.end_turn))

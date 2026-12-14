@@ -357,7 +357,7 @@ mod tests {
         step.end_player_action = true;
         let mut game = make_game();
         add_player(&mut game, "att", PS_STANDING);
-        game.acting_player.has_acted = true;
+        game.acting_player.has_triggered_effect = true;
         let mut rng = GameRng::new(0);
         step.start(&mut game, &mut rng);
         assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::SKILL_WASTED));
@@ -369,7 +369,6 @@ mod tests {
         step.end_player_action = true;
         let mut game = make_game();
         add_player(&mut game, "att", PS_STANDING);
-        game.acting_player.has_acted = false;
         let mut rng = GameRng::new(0);
         step.start(&mut game, &mut rng);
         assert!(!game.report_list.has_report(ffb_model::report::report_id::ReportId::SKILL_WASTED));

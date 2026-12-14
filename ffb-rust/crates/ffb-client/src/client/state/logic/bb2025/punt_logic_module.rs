@@ -97,7 +97,7 @@ impl PuntLogicModule {
     /// JumpMechanic mechanic, Game game, FieldCoordinate position)` — see module doc comment
     /// regarding the dropped unused parameters.
     pub fn action_available(&self, game: &Game, player: &Player, acting_player: &ActingPlayer) -> bool {
-        acting_player.has_acted
+        acting_player.acted()
             || (acting_player.player_action == Some(PlayerAction::PuntMove) && UtilPlayer::has_ball(game, &player.id))
             || acting_player.player_action == Some(PlayerAction::Punt)
     }
@@ -211,7 +211,7 @@ impl LogicModule for PuntLogicModule {
             action_context.add_action(ClientAction::AUTO_GAZE_ZOAT);
         }
         action_context.add_action(ClientAction::END_MOVE);
-        if acting_player.has_acted {
+        if acting_player.acted() {
             action_context.add_influence(Influences::HAS_ACTED);
         }
         if logic_module::is_incorporeal_available_ap(game, acting_player) {
@@ -321,7 +321,7 @@ mod tests {
         let mut player = Player::default();
         player.id = "p1".to_string();
         let mut ap = ActingPlayer::new();
-        ap.has_acted = true;
+        ap.has_triggered_effect = true;
         assert!(module.action_available(&game, &player, &ap));
     }
 

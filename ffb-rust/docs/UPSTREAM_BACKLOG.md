@@ -261,7 +261,24 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   action. Needs the legal set enumerated on both sides in one vocabulary, so a jar rebuild:
   after cert24's runs end.) The legal-action set compared at each decision (`comparator.rs:221-224`; it is
   logged already).
-- [ ] **U6.3 Rust-only state.** Every field and gate on the engine path with no Java counterpart
+- [x] **U6.3** done 2026-12-14 (commit "U6.3"): 18 Rust-only fields and gates documented with the
+  Java lines they stand for and a unit test each (`took_square`, `move_after_foul`,
+  `blood_lust_discards_move_stack`, `folded_blitz_target`, the `acted` gate in
+  `StepInitSelecting.start`, and the 13 `#[serde(skip)]` server channels on `Game`; zap/unzap is
+  no flag but a diff of Java's own `Player.zapped`); 7 replaced by Java's mechanism (the stored
+  `ActingPlayer.has_acted` by the computed `acted()` = Java `hasActed()`, and the write-only or
+  never-written `ActingPlayer.defender_id`, `blitz_blocked`, `temporary_claws`,
+  `temporary_frenzy`, `ignore_tackle_zones`, `fury_of_blood_god_blocks` removed); 4 bugs fixed
+  with tests: StepInitFouling set the Rust-only acting-player defender instead of Java's
+  `game.setDefenderId` (a GUI CLIENT_FOUL reached StepFoul with a stale defender; both editions),
+  `eligibleForPro` lacked `hasActedIgnoringNegativeTraits`' used-skill term (bb2020, bb2025),
+  StepInitFeeding set the stored `has_acted` Java has no counterpart for (all editions), and the
+  `ffb-client` logic modules read that never-set field in place of `hasActed()`. A stray
+  `#[test]` left `end_player_action_goes_to_label_with_end_player_action` unrun in both
+  `step_init_moving.rs`. The 12 folded-vs-parked differences are listed, each with its tests, in
+  `docs/HEURISTIC_AGENT.md` "Folded agent path vs parked GUI path". Not run: smoke (engine-path
+  behaviour changed only in the four fixes above).
+  Item as written: **Rust-only state.** Every field and gate on the engine path with no Java counterpart
   (`move_after_foul`, `blood_lust_discards_move_stack`, `folded_blitz_target`, the `acted` gate,
   the `#[serde(skip)]` server flags) gets the Java lines it stands for in a doc comment and a
   test, or is replaced by Java's mechanism. With it: one written list of where the folded agent

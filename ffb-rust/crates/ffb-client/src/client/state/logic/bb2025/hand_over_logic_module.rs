@@ -183,7 +183,7 @@ impl LogicModule for HandOverLogicModule {
         }
 
         action_context.add_action(ClientAction::END_MOVE);
-        if acting_player.has_acted {
+        if acting_player.acted() {
             action_context.add_influence(Influences::HAS_ACTED);
         }
 

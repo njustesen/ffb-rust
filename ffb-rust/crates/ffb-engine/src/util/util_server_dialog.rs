@@ -78,6 +78,22 @@ mod tests {
         Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025)
     }
 
+    /// `Game::dialog_set_count` (Rust-only, not state) counts Java's GAME_SET_DIALOG_PARAMETER
+    /// notifications: `Game.setDialogParameter` (`Game.java` :451-457) returns early only for null
+    /// over null and otherwise notifies, also for the same question asked again; `showDialog`
+    /// sets a parameter, `hideDialog` sets null (`UtilServerDialog.java` :13-27).
+    #[test]
+    fn dialog_set_count_counts_java_dialog_parameter_notifications() {
+        let mut game = empty_game();
+        UtilServerDialog::show_dialog(&mut game, p(DialogId::RE_ROLL), false);
+        UtilServerDialog::show_dialog(&mut game, p(DialogId::RE_ROLL), false);
+        assert_eq!(game.dialog_set_count, 2, "the same question again notifies again");
+        UtilServerDialog::hide_dialog(&mut game);
+        assert_eq!(game.dialog_set_count, 3, "non-null -> null notifies");
+        UtilServerDialog::hide_dialog(&mut game);
+        assert_eq!(game.dialog_set_count, 3, "null -> null returns early");
+    }
+
     #[test]
     fn show_dialog_sets_dialog_id() {
         let mut game = empty_game();

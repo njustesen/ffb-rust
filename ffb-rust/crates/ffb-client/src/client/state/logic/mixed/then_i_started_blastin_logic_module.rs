@@ -170,7 +170,7 @@ impl ThenIStartedBlastinLogicModule {
     /// java: `protected boolean isEndPlayerActionAvailable()` — a genuine override (see module
     /// doc comment); distinct from `logic_module::is_end_player_action_available`.
     fn is_end_player_action_available(&self, acting_player: &ActingPlayer) -> bool {
-        !acting_player.has_acted
+        !acting_player.acted()
     }
 }
 
@@ -191,7 +191,7 @@ impl LogicModule for ThenIStartedBlastinLogicModule {
     fn action_context(&self, _game: &Game, acting_player: &ActingPlayer) -> ActionContext {
         let mut action_context = ActionContext::new();
         if self.is_end_player_action_available(acting_player) {
-            if acting_player.has_acted {
+            if acting_player.acted() {
                 action_context.add_influence(Influences::HAS_ACTED);
             }
             action_context.add_action(ClientAction::END_MOVE);
@@ -309,7 +309,7 @@ mod tests {
         let module = ThenIStartedBlastinLogicModule::new();
         let game = make_game();
         let mut ap = ActingPlayer::new();
-        ap.has_acted = true;
+        ap.has_triggered_effect = true;
         let ctx = module.action_context(&game, &ap);
         assert!(ctx.get_actions().is_empty());
     }

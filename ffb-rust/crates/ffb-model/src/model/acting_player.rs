@@ -8,13 +8,23 @@ use crate::model::player::PlayerId;
 pub struct ActingPlayer {
     pub player_id: Option<PlayerId>,
     pub player_action: Option<PlayerAction>,
-    /// For Block/Blitz: the target defender chosen at activation time.
-    pub defender_id: Option<PlayerId>,
     pub current_move: i32,
     pub goes_for_it: bool,
     pub standing_up: bool,
-    /// Rust-only bridge flag (no Java field): true once this activation POPPED a move square.
-    /// Java gets the same fact from step ORDER — its phase-2 deselect runs before JumpUp/StandUp.
+    /// Rust-only bridge flag (no Java field): true once this activation POPPED a move square
+    /// (`StepInitMoving`'s pop of `fMoveStack[0]` that ends in `setHasMoved(true)`:
+    /// `bb2025/move/StepInitMoving.java` :340-355, bb2020 :319-334).
+    ///
+    /// Java gets the same fact from STEP ORDER. Its client (and `ParityRunner.java` :1204-1220,
+    /// phase 2) delivers or withholds the first move path at `StepInitSelecting`, BEFORE the
+    /// Select sequence's `JUMP_UP` / `STAND_UP` steps run; a deselect there
+    /// (`bb2025/shared/StepInitSelecting.java` :144-189) finds `hasMoved()` false, and
+    /// `UtilActingPlayer.changeActingPlayer` puts a prone stand-up back PRONE. Rust asks for the
+    /// path one step later, after `StepStandUp` has marked `has_moved`, so the deselect in
+    /// `StepInitMoving` uses this flag to undo exactly that mark when no square was ever taken.
+    /// Reset per activation in `set_player`. Pinned by `step_init_moving.rs`
+    /// `deselect_before_any_square_unmarks_the_standup_move` and
+    /// `a_square_pop_marks_took_square` (both editions).
     pub took_square: bool,
     /// Java: ActingPlayer.fOldPlayerState — the player's PlayerState captured at the moment of
     /// activation (UtilActingPlayer.changeActingPlayer), STICKY (set once per activation, reset on
@@ -36,19 +46,8 @@ pub struct ActingPlayer {
     /// cleared by `setPlayerId`; read by `justStoodUp()`. Not part of Java's `toJsonValue`.
     #[serde(default)]
     pub was_prone: bool,
-    pub has_acted: bool,
     pub has_fouled: bool,
     pub held_in_place: bool,
-    /// For Blitz/StandUpBlitz activations: true once the block step has been executed.
-    pub blitz_blocked: bool,
-    /// SlashingNails: player temporarily gains Claws for this blitz activation.
-    pub temporary_claws: bool,
-    /// FrenziedRush: player temporarily gains Frenzy for this blitz activation.
-    pub temporary_frenzy: bool,
-    /// Incorporeal: player ignores tackle zones when moving this activation (no dodge rolls).
-    pub ignore_tackle_zones: bool,
-    /// FuryOfTheBloodGod: extra block actions remaining (0 = not active).
-    pub fury_of_blood_god_blocks: u8,
     /// Java: fHasMoved — true once the player has taken at least one move step.
     pub has_moved: bool,
     /// Java: fHasBlocked — true once the player has executed a block (StepBlockStatistics).
@@ -65,10 +64,20 @@ pub struct ActingPlayer {
     /// the roll fails there is no stack to discard yet; this flag defers the discard to the first
     /// path that arrives. Reset with the rest of the per-activation state in `set_player`.
     pub blood_lust_discards_move_stack: bool,
-    /// Rust-only bridge flag (no Java field): bb2025 StepEndFouling (:95-101) pushed the Select
-    /// sequence with MOVE for a canMoveAfterFoul player, fouled or not. Java's StepInitSelecting
-    /// simply waits with him acting; the Rust-only  gate there would hand the activation
-    /// away, so it continues the MOVE instead while this is set (FUMBBL 1963638 command 243).
+    /// Rust-only bridge flag (no Java field) for a STEP-STACK position: bb2025
+    /// `StepEndFouling.java` :97-102 (`!fEndTurn && isOnPitch && canMoveAfterFoul &&
+    /// isNextMovePossible`) pushes the Select sequence, `changePlayerAction(MOVE)` and
+    /// `setStandingUp(false)`, fouled or not. Java's `StepInitSelecting.start` (:446-452) then
+    /// only waits, with him still acting, for the client's CLIENT_MOVE. Rust's `start` has a
+    /// gate Java does not (`StepInitSelecting::start_after_blitz_continuation`, the `acted`
+    /// gate) that hands an activation which has acted to the next player; this flag tells it
+    /// that the Select sequence it runs in is StepEndFouling's, so it continues the MOVE as Java
+    /// does (FUMBBL 1963638 command 243: a deselect before the foul, `has_fouled` false). Set
+    /// and consumed within one `apply` (StepEndFouling's push is followed at once by that
+    /// `start`), so it is never set at a decision and needs no reload carry. Reset per
+    /// activation in `set_player`. Pinned by `step_end_fouling.rs`
+    /// `move_after_foul_marks_the_select_continuation` and `step_init_selecting.rs`
+    /// `the_move_after_foul_continuation_keeps_an_unfouled_player_acting`.
     pub move_after_foul: bool,
     /// Java: forgone — player chose to forgo their action (e.g. held by Take Root or flagged as stalling).
     pub forgone: bool,
@@ -120,13 +129,10 @@ impl ActingPlayer {
     /// Java `ActingPlayer.hasActed()`:
     ///   `hasMoved() || hasFouled() || hasBlocked() || hasPassed() || hasTriggeredEffect
     ///    || !fUsedSkills.isEmpty() || isForgone()`
-    /// Java computes this on the fly from the sub-flags; Rust also carries a stored `has_acted`
-    /// flag that some steps (e.g. Hypnotic Gaze) set directly to represent `hasTriggeredEffect`,
-    /// so OR it in as well. Callers mirroring Java's `hasActed()` (e.g. changeActingPlayer's
-    /// MOVING-state restore) MUST use this, not the bare stored field — a blitzer that moved and
-    /// blocked has `has_moved`/`has_blocked` set but the stored `has_acted` stays false, so the
-    /// bare field wrongly reported "did not act" and dropped a saved (Steady Footing) attacker
-    /// back to PRONE instead of STANDING (high_elf seed 31 i=14).
+    /// Java computes this on the fly from the sub-flags (`ActingPlayer.java` :461-464), and so
+    /// does Rust: there is no stored "has acted" field (U6.3 removed the Rust-only `has_acted`,
+    /// which no engine step ever set and which the client logic modules read in place of this
+    /// getter).
     pub fn acted(&self) -> bool {
         self.has_moved
             || self.has_fouled
@@ -135,7 +141,6 @@ impl ActingPlayer {
             || self.has_triggered_effect
             || !self.used_skills.is_empty()
             || self.forgone
-            || self.has_acted
     }
 
     /// Java `ActingPlayer.setPlayer(Player)` → `setPlayerId(id)` followed by `setPlayerAction(action)`.
@@ -149,7 +154,6 @@ impl ActingPlayer {
         if !same_id {
             // Java setPlayerId field reset (only the fields modelled in Rust).
             self.player_id = Some(id);
-            self.defender_id = None;
             self.current_move = 0;
             self.goes_for_it = false;
             self.dodging = false;
@@ -158,7 +162,6 @@ impl ActingPlayer {
             self.has_passed = false;
             self.has_moved = false;
             self.has_fed = false;
-            self.has_acted = false;
             self.standing_up = false;
             self.took_square = false;
             // Java UtilActingPlayer.changeActingPlayer resets oldPlayerState on a genuine player
