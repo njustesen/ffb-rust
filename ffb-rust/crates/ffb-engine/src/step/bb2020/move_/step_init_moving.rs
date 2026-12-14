@@ -253,8 +253,11 @@ impl Step for StepInitMoving {
                 if player_action == Some(PlayerAction::FoulMove) && !has_fouled {
                     // the target travels as the block's does (StepEndMoving hands it to the Foul
                     // sequence; Java reads it from the CLIENT_FOUL command)
+                    // and so does the command's chainsaw flag (bb2020 StepInitFouling :97)
                     return self.dispatch_player_action(PlayerAction::Foul)
-                        .publish(StepParameter::BlockDefenderId(target_id.clone()));
+                        .publish(StepParameter::BlockDefenderId(target_id.clone()))
+                        .publish(StepParameter::UsingChainsaw(
+                            matches!(action, Action::FoulWithChainsaw { .. })));
                 }
             }
 
@@ -1177,6 +1180,9 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Foul)))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "def1")));
+        // the flag travels with the target into the foul sequence (StepInitFouling :97;
+        // 1875006: without it StepFoulChainsaw rolled no chainsaw die)
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true))));
     }
 
     /// Java bb2020 StepInitMoving :215-225: CLIENT_THROW_TEAM_MATE during THROW_TEAM_MATE_MOVE /

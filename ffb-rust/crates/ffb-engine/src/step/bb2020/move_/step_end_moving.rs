@@ -141,6 +141,7 @@ impl Step for StepEndMoving {
         // (CLIENT_FOUL with usingChainsaw set decodes to FoulWithChainsaw; Java :130 takes both)
         if let Action::Foul { target_id } | Action::FoulWithChainsaw { target_id } = action {
             self.block_defender_id = Some(target_id.clone());
+            self.using_chainsaw = matches!(action, Action::FoulWithChainsaw { .. });
         }
         match action {
             Action::Block { .. }
@@ -418,7 +419,15 @@ impl StepEndMoving {
             // time (found 2026-11-29: every model foul made from the move prompt ended this way).
             // `rules` as for BlitzBlock above (the edition-gated default).
             PlayerAction::Foul | PlayerAction::FoulMove => {
-                Some(Foul::build_sequence(&FoulParams { fouled_defender_id: block_defender_id, rules, ..Default::default() }))
+                // Java :129-135 replays the CLIENT_FOUL into the foul sequence, where bb2020
+                // StepInitFouling :97 reads its usingChainsaw; here the flag travels with the
+                // target (from the command, or published by StepInitMoving with the dispatch;
+                // FUMBBL bb2020 1875006 cmd 155).
+                Some(Foul::build_sequence(&FoulParams {
+                    fouled_defender_id: block_defender_id,
+                    using_chainsaw: self.using_chainsaw,
+                    rules,
+                }))
             }
             // Java: HAND_OVER | HAND_OVER_MOVE | PASS | PASS_MOVE | HAIL_MARY_PASS → Pass
             PlayerAction::HandOver
@@ -724,6 +733,10 @@ mod tests {
         let init = out.pushes.iter().flatten().find(|s| s.step_id == StepId::InitFouling).expect("InitFouling pushed");
         assert!(init.params.iter().any(|p| matches!(p, StepParameter::FoulDefenderId(d) if d == "def1")),
                 "InitFouling must get the foul's target: {:?}", init.params);
+        // Java replays the command into StepInitFouling, which reads usingChainsaw (:97); without
+        // it StepFoulChainsaw rolled no chainsaw die (1875006: one die short).
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true))),
+                "InitFouling must get the command's chainsaw flag: {:?}", init.params);
     }
 
     #[test]

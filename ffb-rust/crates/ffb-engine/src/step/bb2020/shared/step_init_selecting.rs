@@ -421,13 +421,18 @@ impl StepInitSelecting {
                         }
                     }
                 }
-                // Post-Black-Ink continuation: the acting player still carries MOVE and Java's
-                // phase 2 simply moves them (sendMoveAction). Re-dispatch the MOVE so
-                // EndSelecting pushes the Move sequence and the agent gets the ordinary Move
-                // prompt — clearing here handed the activation to a different player.
+                // Post-Black-Ink / skipped-Raiding-Party continuation: the acting player still
+                // carries MOVE. Java start() (:411-417) does not execute, so the step WAITS with
+                // the acting player in place: the coach's CLIENT_MOVE dispatches MOVE (:177-185)
+                // and a second CLIENT_USE_SKILL Raiding Party dispatches RAIDING_PARTY again
+                // (:338-341). Dispatching MOVE here sent that second use to StepInitMoving, which
+                // drops it (FUMBBL bb2020 1875173 cmd 108). Clearing here handed the activation
+                // to a different player, so the wait is a move prompt, as the gaze's above.
                 Some(PlayerAction::Move) => {
-                    self.dispatch_player_action = Some(PlayerAction::Move);
-                    return self.execute_step(game, _rng);
+                    if let Some(player_id) = game.acting_player.player_id.clone() {
+                        let squares = crate::legal_actions::legal_move_targets(game, &player_id);
+                        return StepOutcome::cont().with_prompt(AgentPrompt::Move { player_id, squares });
+                    }
                 }
                 // Post-BLITZ_SELECT continuation. StepSelectBlitzTargetEnd sets the acting action
                 // back to BLITZ_MOVE and pushes the Select sequence, which lands here with the
@@ -1867,6 +1872,28 @@ mod tests {
         assert_eq!(step2.dispatch_player_action, Some(PlayerAction::Treacherous));
         assert!(step2.force_goto_on_dispatch);
         let _ = out2;
+    }
+
+    /// Java bb2020 StepInitSelecting start() (:411-417) does not execute: after a Raiding Party
+    /// the coach skipped (StepRaidingParty :103-110, SKIP_STEP back into the Select sequence,
+    /// EndSelecting :364-369) the step waits with the MOVE player in place, and a second
+    /// CLIENT_USE_SKILL Raiding Party dispatches RAIDING_PARTY again (:338-341). Rust dispatched
+    /// MOVE at once, so the second use reached StepInitMoving and was dropped (FUMBBL bb2020
+    /// 1875173 cmd 108).
+    #[test]
+    fn a_skipped_raiding_party_waits_for_the_coach_with_the_move_player() {
+        use ffb_model::enums::SkillId;
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(step.dispatch_player_action, None, "the step must wait, not dispatch MOVE");
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
+        let _ = step.handle_command(&Action::UseSkill { skill_id: SkillId::RaidingParty, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.dispatch_player_action, Some(PlayerAction::RaidingParty));
     }
 
     /// Java `StepInitSelecting:177` CLIENT_MOVE: the FIRST move command of a `*_MOVE` activation
