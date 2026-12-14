@@ -30,6 +30,16 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-14 ~20:35 (R8.1): the 2,224 replays at model level are 2,224 / 2,224
+identical** (states and actions, 1,128,000+ records, 0 errors; Java = frozen cert24 jar, Rust =
+frozen `ffb-replay-r61.exe`; four lanes `D:/ffb_scratch/replay8/lane.cmd`, logs
+`D:/ffb_replay_parity/rust8_p*.log`). The first pass showed 29 DIFF lines, all "0 java lines":
+the Rust checker ran beside the Java parser and reached those replays first; re-checked against
+the finished Java output (`rust8_r*`) all 29 are identical. Lane fix for next time: start the
+Rust checker after the Java part is done. R9.1's 1,000-game set and cert25 run on the frozen
+cert25 binaries; cert25's star suite, the first with the U6.2 ACTIONS compare, has dialog /
+legal-choice reds (being fixed; the next cert carries the fixes).
+
 **Update 2026-12-13 ~18:45: R6.1 closed; R8.1 running (cert24); R9.1 being built.**
 - R6.1: last full run 440/791 to the whistle, tapes 1,582/1,582; stops classified in
   `docs/REPLAY_STOPS_BB2025.md` (223 named K + 124 tail in classes T1-T4; no Rust fix among them).
