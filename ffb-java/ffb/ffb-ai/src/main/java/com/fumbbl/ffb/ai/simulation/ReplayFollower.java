@@ -213,9 +213,10 @@ public final class ReplayFollower {
                 expected = FumbblReplayParser.canonicalGameJson(game);
             } else {
                 List<String> noOps = coinChoiceSync != null ? ballNoOps(sync, game) : null;
+                List<String> resends = coinChoiceSync != null ? setupResends(sync, game) : null;
                 sync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
                 if (noOps != null) {
-                    follow.addSync(sync, noOps);
+                    follow.addSync(sync, noOps, resends);
                 }
                 continue;
             }
@@ -302,6 +303,58 @@ public final class ReplayFollower {
         diff("", JsonValue.readFrom(expected), JsonValue.readFrom(actual), paths);
         return "DIFF sync " + cut + " " + paths.size() + " paths: "
             + String.join(" ", paths.subList(0, Math.min(12, paths.size())));
+    }
+
+    /**
+     * Drift D20: during setup, UtilServerSetup.setupPlayer :149 sets a player moved to a field
+     * square STANDING and active with force=true, which notifies even an unchanged state
+     * (FieldModel.setPlayerState :318-326). The 2011-era servers sent nothing for an unchanged
+     * state (122875 sync 15: 8331429 moved (16,4) -> (16,2), coordinate only). For each such
+     * move in the sync with no state change of that player, the state this engine re-sends, as
+     * the follower's items spell it. Newer servers send it themselves: nothing is added then.
+     */
+    static List<String> setupResends(ServerCommandModelSync sync, Game game) {
+        List<String> out = new ArrayList<>();
+        if (game.getTurnMode() != com.fumbbl.ffb.TurnMode.SETUP) {
+            return out;
+        }
+        JsonValue list = sync.toJsonValue().get("modelChangeList");
+        if (list == null || !list.isObject() || list.asObject().get("modelChangeArray") == null) {
+            return out;
+        }
+        JsonArray changes = list.asObject().get("modelChangeArray").asArray();
+        java.util.Set<String> stated = new java.util.HashSet<>();
+        for (JsonValue mc : changes) {
+            if (mc.isObject() && "fieldModelSetPlayerState".equals(mc.asObject().getString("modelChangeId", ""))) {
+                stated.add(mc.asObject().getString("modelChangeKey", ""));
+            }
+        }
+        for (JsonValue mc : changes) {
+            if (!mc.isObject() || !"fieldModelSetPlayerCoordinate".equals(mc.asObject().getString("modelChangeId", ""))) {
+                continue;
+            }
+            String id = mc.asObject().getString("modelChangeKey", "");
+            JsonValue v = mc.asObject().get("modelChangeValue");
+            if (stated.contains(id) || v == null || !v.isArray() || v.asArray().size() != 2) {
+                continue;
+            }
+            com.fumbbl.ffb.FieldCoordinate to = new com.fumbbl.ffb.FieldCoordinate(v.asArray().get(0).asInt(), v.asArray().get(1).asInt());
+            com.fumbbl.ffb.model.Player<?> player = game.getPlayerById(id);
+            if (player == null || to.isBoxCoordinate()) {
+                continue;
+            }
+            com.fumbbl.ffb.PlayerState state = game.getFieldModel().getPlayerState(player);
+            if (state == null) {
+                continue;
+            }
+            com.fumbbl.ffb.PlayerState forced = state.changeBase(com.fumbbl.ffb.PlayerState.STANDING).changeActive(true);
+            if (forced.getId() == state.getId()) {
+                out.add("{\"modelChangeId\":\"fieldModelSetPlayerState\",\"modelChangeKey\":\"" + id
+                    + "\",\"modelChangeValue\":" + state.getId() + "}");
+                stated.add(id);
+            }
+        }
+        return out;
     }
 
     /**

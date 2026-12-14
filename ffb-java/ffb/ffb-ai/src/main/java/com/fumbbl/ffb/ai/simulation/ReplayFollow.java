@@ -80,6 +80,15 @@ final class ReplayFollow {
      * change for an equal set (FieldModel.setBallCoordinate :527-529), the 2011-era servers did.
      */
     void addSync(ServerCommandModelSync sync, List<String> noOps) {
+        addSync(sync, noOps, java.util.Collections.emptyList());
+    }
+
+    /**
+     * {@code resends}: items this engine sends that the replay's server did not, because they
+     * re-send an unchanged value (drift D20, computed by ReplayFollower from the game before the
+     * sync): UtilServerSetup.setupPlayer :149 forces the state of a player set up on the field.
+     */
+    void addSync(ServerCommandModelSync sync, List<String> noOps, List<String> resends) {
         String text = text(sync);
         if (text == null) {
             markerSyncs++;
@@ -89,6 +98,7 @@ final class ReplayFollow {
         for (String noOp : noOps) {
             syncItems.remove(noOp);
         }
+        syncItems.addAll(0, resends);
         // D8, the bit itself: the newer server's confusion of a player gone down PRONE, which this
         // engine never sets, is cleared again when he is next activated (StepInitActivation
         // recoverTacklezones); this engine has nothing to clear and sends no change
