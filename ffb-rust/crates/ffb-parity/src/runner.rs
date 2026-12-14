@@ -751,6 +751,16 @@ impl Driver {
     }
 }
 
+/// §U1.3: the server revision a parity game behaves as, from `FFB_SERVER_REVISION` (set by
+/// `--server-revision`, validated there). Unset: the 3.2.0 base, the revision of the in-repo jar,
+/// so a parity run compares like with like until an oracle jar for a later revision exists.
+pub fn server_revision_from_env() -> ffb_model::model::server_revision::ServerRevision {
+    use ffb_model::model::server_revision::ServerRevision;
+    std::env::var("FFB_SERVER_REVISION").ok()
+        .and_then(|t| ServerRevision::at(&t).ok())
+        .unwrap_or_else(ServerRevision::base)
+}
+
 /// R3.5d: the hands `FFB_CARDS=<home cards>;<away cards>` names (each comma-separated, in that
 /// order; the part after `;` may be missing). Names resolve by the ruleset's `CardFactory.forName`
 /// (case-insensitive, canonical spelling); unknown names and rulesets without cards give nothing.
@@ -844,6 +854,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         for name in away_hand {
             game.turn_data_away.inducement_set.add_available_card(name.as_str());
         }
+        game.server_revision = server_revision_from_env();
     });
     // ONE shared agent for both teams, mirroring ParityRunner's single-object shape.
     // `new_parity` seeds both decision and action RNGs to match Java's decisionRng and actionRng
@@ -858,6 +869,8 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let initial_hash = engine.initial_state_hash().to_string();
     let mut lines: Vec<LogLine> = Vec::new();
     let mut all_events: Vec<GameEvent> = Vec::new();
+    // U6.1: the step index of each event, the one its reports get from collect_reports.
+    let mut all_event_steps: Vec<u64> = Vec::new();
     // The report stream (see `rust_reports_path_for`): every report the engine has added so far,
     // as JSON, tagged with the step index it was produced under. `game.report_list` is append-only
     // for the life of a game (nothing clears it mid-game), so the tail after each `apply` is exactly
@@ -877,6 +890,11 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         *seen = reports.len();
     };
     collect_reports(&engine, 0, &mut report_lines, &mut reports_seen);
+    // U6.1: the pregame's events under i=0 with its reports (otherwise the first apply returns
+    // them under its own index).
+    let pregame_events = engine.take_all_events();
+    all_event_steps.extend(std::iter::repeat(0).take(pregame_events.len()));
+    all_events.extend(pregame_events);
     lines.push(LogLine::GameStart {
         i: 0,
         home: home_roster.to_string(),
@@ -1073,7 +1091,9 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
                     }
                     let home = engine.game.home_playing;
                     engine.concede_game(ffb_model::model::ConcedeGameStatus::CONFIRMED, home);
-                    all_events.extend(engine.take_events());
+                    let evs = engine.take_all_events();
+                    all_event_steps.extend(std::iter::repeat(step_index.saturating_sub(1)).take(evs.len()));
+                    all_events.extend(evs);
                     collect_reports(&engine, step_index.saturating_sub(1), &mut report_lines, &mut reports_seen);
                     continue;
                 }
@@ -1149,7 +1169,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         }
 
         match engine.apply(side, action) {
-            Ok(evs) => all_events.extend(evs),
+            Ok(evs) => { all_event_steps.extend(std::iter::repeat(step_index).take(evs.len())); all_events.extend(evs) }
             Err(e) => {
                 log::warn!("engine error at seed {seed}: {e}");
                 end_reason = "engine_error";
@@ -1279,9 +1299,14 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let events_path = rust_events_path_for(seed, edition, home_roster, away_roster);
     if let Ok(mut f) = std::fs::File::create(&events_path) {
         use std::io::Write;
-        for ev in &all_events {
-            if let Ok(line) = serde_json::to_string(ev) {
-                let _ = writeln!(f, "{}", line);
+        for (k, ev) in all_events.iter().enumerate() {
+            // U6.1: "i" = the step index its reports carry (rust_reports.jsonl), for the per-step
+            // event check.
+            if let Ok(mut v) = serde_json::to_value(ev) {
+                if let (Some(o), Some(i)) = (v.as_object_mut(), all_event_steps.get(k)) {
+                    o.insert("i".to_string(), serde_json::json!(i));
+                }
+                let _ = writeln!(f, "{}", v);
             }
         }
     }

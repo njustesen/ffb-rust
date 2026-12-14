@@ -1556,6 +1556,14 @@ impl DriverGameState {
 
     pub fn apply(&mut self, _side: TeamSide, action: Action) -> Result<Vec<GameEvent>, String> {
         self.apply_action(action);
+        Ok(self.take_all_events())
+    }
+
+    /// The events since the last call: those the steps emitted and those bridged from the new
+    /// reports. `apply` returns them; a harness that runs the engine without `apply` (the
+    /// pregame, a concession) takes them here, so they are not returned by the next `apply` under
+    /// its step (UPSTREAM_BACKLOG U6.1).
+    pub fn take_all_events(&mut self) -> Vec<GameEvent> {
         let mut evs = self.take_events();
         // Dedup against what the steps emitted by hand. The ~20 hand-built `GameEvent::SkillUse`
         // sites that predated the bridge are gone (FINISH_BACKLOG R2.2b): with the report stream
@@ -1575,7 +1583,7 @@ impl DriverGameState {
                 evs.push(ev);
             }
         }
-        Ok(evs)
+        evs
     }
 
     /// Turn newly-added `ReportSkillUse` / `ReportReRoll` entries into coverage `GameEvent`s.

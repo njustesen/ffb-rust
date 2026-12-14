@@ -55,6 +55,12 @@ import java.util.logging.Logger;
  */
 public final class ReplayFollower {
 
+    /**
+     * UPSTREAM_BACKLOG U1.3: the upstream server this jar's engine is (docs/UPSTREAM_MERGE.md:
+     * base 1888d612, version 3.2.0). U1.4's merged jar names the merged head here.
+     */
+    static final String ORACLE_REVISION = "3.2.0";
+
     /** {@code --follow}: after the start, follow the replay (R6.1c / R6.1d, {@link ReplayFollow}). */
     static boolean FOLLOW;
 
@@ -247,6 +253,9 @@ public final class ReplayFollower {
         meta.add("away", String.valueOf(followed.getTeamAway().getCoach()));
         meta.add("replay", file.getName());
         meta.add("cutSync", cut);
+        // UPSTREAM_BACKLOG U1.3: the server revision (oracle point) this jar's engine is; Rust's
+        // tape_replay replays the tape at it (crates/ffb-model/src/model/server_revision.rs).
+        meta.add("revision", ORACLE_REVISION);
         write(new File(outDir, "meta.json"), meta.toString());
         write(new File(outDir, "dice.tape"), "");
         JsonObject end = new JsonObject();

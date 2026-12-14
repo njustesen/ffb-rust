@@ -11,7 +11,7 @@
 //! games over three editions) whose names say the same thing. A kind whose count differs from a
 //! same-named report is listed in `NOT_PAIRED` with the reason, so a new kind is a decision, not
 //! an accident.
-use crate::log_format::{java_reports_path_for, rust_events_path_for};
+use crate::log_format::{java_reports_path_for, rust_events_path_for, rust_reports_path_for};
 use std::collections::HashMap;
 
 /// (GameEvent `type`, Java `reportId`).
@@ -112,6 +112,49 @@ pub const NOT_PAIRED: &[(&str, &str)] = &[
 pub struct EventCompare {
     /// (event kind, rust events, java reports) for every pair whose counts differ.
     pub differ: Vec<(&'static str, usize, usize)>,
+    /// UPSTREAM_BACKLOG U6.1: the first step whose paired events differ from the Rust reports of
+    /// that step, as (step index, event kind, rust events, rust reports). The Rust reports stand
+    /// for Java's here: the REPORTS line proves them equal in order and payload; Java's own `i`
+    /// is one higher on about half the reports, so it cannot anchor a step. `None` when equal, or
+    /// when the event file has no `i` (written before U6.1).
+    pub step_differ: Option<(u64, &'static str, usize, usize)>,
+}
+
+impl EventCompare {
+    pub fn is_clean(&self) -> bool {
+        self.differ.is_empty() && self.step_differ.is_none()
+    }
+}
+
+fn steps(path: &str, key: &str) -> Option<Vec<(u64, String)>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut out = Vec::new();
+    for l in text.lines().filter(|l| !l.trim().is_empty()) {
+        let v: serde_json::Value = serde_json::from_str(l).ok()?;
+        let (Some(k), Some(i)) = (v.get(key).and_then(|x| x.as_str()), v.get("i").and_then(|x| x.as_u64())) else {
+            return None;
+        };
+        out.push((i, k.to_string()));
+    }
+    Some(out)
+}
+
+/// Per step, the count of every pair's events against its reports; the first difference in step
+/// order, then pair order. Kinds that are not paired are ignored on both sides.
+pub fn compare_steps(events: &[(u64, String)], reports: &[(u64, String)]) -> Option<(u64, &'static str, usize, usize)> {
+    use std::collections::BTreeMap;
+    let mut tally: BTreeMap<(u64, usize), (usize, usize)> = BTreeMap::new();
+    for (i, k) in events {
+        if let Some(p) = PAIRS.iter().position(|(e, _)| e.split('|').any(|x| x == k)) {
+            tally.entry((*i, p)).or_default().0 += 1;
+        }
+    }
+    for (i, k) in reports {
+        if let Some(p) = PAIRS.iter().position(|(_, r)| r == k) {
+            tally.entry((*i, p)).or_default().1 += 1;
+        }
+    }
+    tally.into_iter().find(|(_, (a, b))| a != b).map(|((i, p), (a, b))| (i, PAIRS[p].0, a, b))
 }
 
 fn count(path: &str, key: &str) -> Option<HashMap<String, usize>> {
@@ -131,7 +174,12 @@ fn count(path: &str, key: &str) -> Option<HashMap<String, usize>> {
 pub fn compare_events(seed: u64, edition: &str, home: &str, away: &str) -> Option<EventCompare> {
     let events = count(&rust_events_path_for(seed, edition, home, away), "type")?;
     let reports = count(&java_reports_path_for(seed, edition, home, away), "reportId")?;
-    Some(compare_counts(&events, &reports))
+    let mut c = compare_counts(&events, &reports);
+    if let (Some(ev), Some(rr)) = (steps(&rust_events_path_for(seed, edition, home, away), "type"),
+                                   steps(&rust_reports_path_for(seed, edition, home, away), "reportId")) {
+        c.step_differ = compare_steps(&ev, &rr);
+    }
+    Some(c)
 }
 
 /// An event entry may name several kinds joined by `|`; their counts are summed (one Java report
@@ -142,7 +190,7 @@ pub fn compare_counts(events: &HashMap<String, usize>, reports: &HashMap<String,
                        reports.get(*r).copied().unwrap_or(0)))
         .filter(|(_, a, b)| a != b)
         .collect();
-    EventCompare { differ }
+    EventCompare { differ, step_differ: None }
 }
 
 #[cfg(test)]
@@ -170,6 +218,19 @@ mod tests {
                 assert!(!NOT_PAIRED.iter().any(|(n, _)| *n == k), "{k}");
             }
         }
+    }
+
+    fn s(v: &[(u64, &str)]) -> Vec<(u64, String)> {
+        v.iter().map(|(i, k)| (*i, k.to_string())).collect()
+    }
+
+    #[test]
+    fn an_event_in_the_wrong_step_is_a_step_difference() {
+        let reports = s(&[(3, "goForItRoll"), (3, "pushback"), (4, "pickUpRoll")]);
+        assert_eq!(compare_steps(&s(&[(3, "goForItRoll"), (4, "pickupRoll")]), &reports), None);
+        // Same counts over the game, one roll a step late: found, at the first step.
+        assert_eq!(compare_steps(&s(&[(4, "goForItRoll"), (4, "pickupRoll")]), &reports),
+                   Some((3, "goForItRoll", 0, 1)));
     }
 
     #[test]

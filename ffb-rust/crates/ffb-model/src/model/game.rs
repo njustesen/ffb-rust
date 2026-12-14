@@ -77,6 +77,10 @@ pub struct Game {
     /// flag OFF, i.e. the Java behaviour, so a parity run is byte-comparable unless a caller
     /// deliberately turns a correction on.
     pub defect_fixes: crate::model::java_defect_fixes::JavaDefectFixes,
+    /// Which upstream Java server this game behaves as (backlog §U1.3,
+    /// `model/server_revision.rs`). Default: the newest merged upstream. Not hashed.
+    #[serde(default)]
+    pub server_revision: crate::model::server_revision::ServerRevision,
     /// Java: `PassState.interceptorId` (`step/mixed/pass/state/PassState.java:15`).
     ///
     /// Shares `interceptor_chosen`'s lifetime and its reason for existing: the Cloud Burster
@@ -321,6 +325,7 @@ impl Game {
             original_bombardier: None,
             interceptor_chosen: false,
             defect_fixes: Default::default(),
+            server_revision: Default::default(),
             pass_interceptor_id: None,
             pass_old_turn_mode: None,
             throw_two_bombs: None,

@@ -77,10 +77,12 @@ impl TapeRecorder {
     }
 
     /// `init.json` and `meta.json`, once the engine has started.
-    pub fn write_init(&self, seed: u64, dice_at_init: u64, home: &str, away: &str, init: &serde_json::Value)
-        -> std::io::Result<()> {
+    /// §U1.3: `revision` is the game's server revision tag, so a replay runs at the same one.
+    pub fn write_init(&self, seed: u64, dice_at_init: u64, home: &str, away: &str, revision: &str,
+                      init: &serde_json::Value) -> std::io::Result<()> {
         std::fs::write(self.dir.join("init.json"), init.to_string())?;
-        let meta = serde_json::json!({"seed": seed, "diceAtInit": dice_at_init, "home": home, "away": away});
+        let meta = serde_json::json!({"seed": seed, "diceAtInit": dice_at_init, "home": home, "away": away,
+                                      "revision": revision});
         std::fs::write(self.dir.join("meta.json"), meta.to_string())
     }
 
@@ -213,7 +215,24 @@ pub struct ReplayOutcome {
 /// commands go through): the game from `init.json`, the dice from `dice.tape`, each command from
 /// the coach's session. Before every command the replay's state hash and dice count must be the
 /// recorded ones; the first difference is the error, named by command.
+/// §U1.3: the server revision a tape is replayed at -- `force` (`tape_replay --server-revision`),
+/// else the tape's `meta.json` `"revision"`, else the 3.2.0 base (every tape before §U1.3 was
+/// recorded on a 3.2.0 jar). An unknown tag is an error, never a silent fallback.
+pub fn tape_revision(meta: &serde_json::Value, force: Option<&str>)
+                     -> Result<ffb_model::model::server_revision::ServerRevision, String> {
+    use ffb_model::model::server_revision::ServerRevision;
+    match force.or(meta["revision"].as_str()) {
+        Some(tag) => ServerRevision::at(tag),
+        None => Ok(ServerRevision::base()),
+    }
+}
+
 pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
+    replay_at(dir, None).await
+}
+
+/// As [`replay`], at the revision `force` names (see [`tape_revision`]).
+pub async fn replay_at(dir: &Path, force: Option<&str>) -> Result<ReplayOutcome, String> {
     use crate::handler::server_command_handler_factory::ServerCommandHandlerFactory;
     use crate::model::received_command::ReceivedCommand;
     use ffb_model::model::ClientMode;
@@ -226,9 +245,13 @@ pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
     let seed = meta["seed"].as_u64().ok_or("meta.json: no seed")?;
     let dice_at_init = meta["diceAtInit"].as_u64().unwrap_or(0);
     let game_id = init["game"]["gameId"].as_i64().ok_or("init.json: no game.gameId")?;
+    let revision = tape_revision(&meta, force)?;
 
     let mut gs = crate::game_state::GameState::new(game_id);
     gs.init_from(&init_text)?;
+    if let Some(game) = gs.get_game_mut() {
+        game.server_revision = revision;
+    }
     let (source, divergence) = TapeSource::load(&dir.join("dice.tape"), dice_at_init).map_err(|e| e.to_string())?;
     if let Some(driver) = gs.driver.as_mut() {
         // The live game's shuffle stream (DriverGameState::from_game seeds it from the seed).
@@ -373,6 +396,17 @@ mod tests {
 
     /// UtilServerTimer.syncTime :36-38: the timer's event makes a timeout possible; an event the
     /// replayer does not know is an error, never skipped.
+    #[test]
+    fn a_tape_names_its_revision_or_is_the_base() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let old = serde_json::json!({"seed": 1});
+        assert_eq!(tape_revision(&old, None), Ok(ServerRevision::base()));
+        let named = serde_json::json!({"seed": 1, "revision": "head"});
+        assert_eq!(tape_revision(&named, None), Ok(ServerRevision::newest()));
+        assert_eq!(tape_revision(&named, Some("3.2.0")), Ok(ServerRevision::base()));
+        assert!(tape_revision(&serde_json::json!({"revision": "2020-01-01"}), None).is_err());
+    }
+
     #[test]
     fn the_timer_event_makes_a_timeout_possible() {
         let mut game = ffb_model::model::Game::new(ffb_model::model::team::Team::default(),

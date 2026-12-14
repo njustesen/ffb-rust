@@ -140,7 +140,7 @@ const MAX_SEEDS_PER_RUN: u64 = 1000;
 /// default 100-seed batch.
 const USAGE: &str = "ffb-parity --seeds S-E (or a count N = seeds 1..N) [--home R] [--away R] [--edition bb2016|bb2020|bb2025] \
 [--tier N] [--agent random|heuristic|...] [--heur-scale X] [--heur-classes C] [--classes-home C] [--classes-away C] \
-[--home-star ID] [--away-star ID] [--coverage-bias X] [--mode M] [--mode-away M] [--heuristic X] [--heuristic-away X] \
+[--home-star ID] [--away-star ID] [--coverage-bias X] [--server-revision TAG] [--mode M] [--mode-away M] [--heuristic X] [--heuristic-away X] \
 [--multimove N] [--out DIR] [--no-abort] [--reuse-java] [--verbose] [--visualize] [--quiet] [--network] [--coverage] \
 [--uniform] [--all-rosters] [--all-editions] [--bench] [--bench-hash] [--bench-log] [--bench-write] [--bench-harness] \
 | ffb-parity --coverage-merge DIR";
@@ -248,6 +248,15 @@ impl ParityArgs {
                 // Java child (HeuristicDriver.COVERAGE_BIAS) reads the identical string.
                 "--coverage-bias" if i + 1 < raw.len() => {
                     std::env::set_var("FFB_COVERAGE_BIAS", raw[i + 1].trim()); i += 1;
+                }
+                // §U1.3: the upstream server revision of the Rust game (default the 3.2.0 base,
+                // the in-repo jar's). Via the environment, read by runner::server_revision_from_env.
+                "--server-revision" if i + 1 < raw.len() => {
+                    if let Err(e) = ffb_model::model::server_revision::ServerRevision::at(&raw[i + 1]) {
+                        eprintln!("ffb-parity: {e}");
+                        std::process::exit(2);
+                    }
+                    std::env::set_var("FFB_SERVER_REVISION", raw[i + 1].trim()); i += 1;
                 }
                 "--away-star" if i + 1 < raw.len() => { std::env::set_var("FFB_AWAY_STAR", &raw[i + 1]); i += 1; }
                 "--away" if i + 1 < raw.len() => { away = raw[i + 1].clone(); i += 1; }
@@ -834,11 +843,11 @@ fn main() {
 
         match event_compare::compare_events(seed, &args.edition, &args.home, &args.away) {
             None => events_skipped += 1,
-            Some(ec) if ec.differ.is_empty() => events_ok += 1,
+            Some(ec) if ec.is_clean() => events_ok += 1,
             Some(ec) => {
                 events_differ += 1;
-                eprintln!("EVENTS DIFF seed={seed} ({} vs {}): (event kind, rust events, java reports) {:?}",
-                    args.home, args.away, ec.differ);
+                eprintln!("EVENTS DIFF seed={seed} ({} vs {}): (event kind, rust events, java reports) {:?}; first step (i, kind, events, reports) {:?}",
+                    args.home, args.away, ec.differ, ec.step_differ);
             }
         }
 

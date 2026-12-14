@@ -632,10 +632,11 @@ impl ServerCommandHandlerJoinApproved {
                     Some(Ok((recorder, recording))) => {
                         gs.start_joined_game_with_source(seed, Some(recording));
                         let dice = gs.driver.as_ref().map_or(0, |d| d.rng.call_count);
-                        let (home, away) = gs.get_game()
-                            .map(|g| (g.team_home.coach.clone(), g.team_away.coach.clone())).unwrap_or_default();
+                        let (home, away, revision) = gs.get_game()
+                            .map(|g| (g.team_home.coach.clone(), g.team_away.coach.clone(), g.server_revision.tag()))
+                            .unwrap_or_default();
                         if let Some(init) = gs.to_json_value() {
-                            if let Err(e) = recorder.write_init(seed, dice, &home, &away, &init) {
+                            if let Err(e) = recorder.write_init(seed, dice, &home, &away, &revision, &init) {
                                 log::error!("game {game_id}: tape init: {e}");
                             }
                         }
