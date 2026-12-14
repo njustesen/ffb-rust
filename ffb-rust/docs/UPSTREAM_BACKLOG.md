@@ -482,6 +482,11 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     gate). Gate 12/12 incl. goblin / chaos_dwarf ACTIONS; bc8 re-verdict 19/20 with s1198790
     SAME (s1198747 is the live-tape drift both engines share). U5.1's compare reds are all
     closed; next: bc10 `--reverdict` on the rebuilt binaries, then the 1,000.
+  - (U1.5, 12-14 ~22:00) **acceptance 67/88**: the re-roll service layer (switches
+    EXPLICIT_TEAM_RE_ROLL_SOURCES 11-04, APOTHECARY_CHOICE_FROM_DIALOG 10-27; on at 1121) merged
+    into u15 and cert13 (cert13 now carries u15: merged 12-14 ~21:20, before the cert26 freeze;
+    every U1.5 change is behind a switch, base gate 30/30). Next: the dodge rework (group 5,
+    6 tapes, agent), Broken Shoulder (1), kick-off/scatter axis (4), TTM Bullseye (2), singles.
   - (U1.5, 12-14 ~21:10, on u15 68a8f6316) **acceptance 60/88** after the acceptance-driven
     groups 1-12 (19 switches: Leader / Team Captain, apothecary multiple, foul / end-moving
     defender, Getting Even, Grab-Sidestep option, Weather Mage, stand-up confusion, chainsaw
