@@ -163,10 +163,14 @@ pub fn ask_for_reroll_if_available_full(
         // question there too; it is raised with `team_re_roll_option: false`, which every agent
         // declines draw-free as ParityRunner's `reRollSourceFor` does -- unless the coverage bias
         // takes the listed Pro.
-        let pro_option = show_re_roll_dialog_full(
+        // Java bb2016 / bb2020 `dialogShown = teamReRollOption || proOption || singleUseReRollOption
+        // || reRollSkill != null || modificationSkill != null` (bb2020 RollMechanic.java:256-257):
+        // a dialog offering only Lord of Chaos's single-use re-roll is a question too, answered
+        // like the Pro-only one (cert25 star: Java asked, Rust went on).
+        let pro_or_single_use = show_re_roll_dialog_full(
             game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill,
             menu_property, default_value_key, messages);
-        if prompt.is_none() && pro_option {
+        if prompt.is_none() && pro_or_single_use {
             let acting_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
             prompt = Some(AgentPrompt::ReRollOffer {
                 source: ReRollSource::new("TRR"),
@@ -379,7 +383,8 @@ pub fn show_re_roll_properties_dialog_full(
 /// DialogReRollParameter(playerId, action, minimumRoll, teamReRollOption, proOption, fumble,
 /// reRollSkill, singleUse ? LORD_OF_CHAOS : null, modificationSkill, ...),
 /// !actingTeam.hasPlayer(player))`. Rust showed no dialog in these editions (R3.2g; the GUI saw
-/// no re-roll question either). Returns Java's `proOption` for the offer.
+/// no re-roll question either). Returns whether the dialog offers Pro or Lord of Chaos's single
+/// use (`proOption || singleUseReRollOption`), the options that make it a question of its own.
 pub fn show_re_roll_dialog(
     game: &mut Game,
     player_id: Option<&str>,
@@ -445,7 +450,9 @@ pub fn show_re_roll_dialog_full(
         ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRoll(parameter),
         !on_acting_team,
     );
-    pro_option
+    // The options the coach can take from this dialog alone: Pro and Lord of Chaos's single use
+    // (an action-keyed skill is offered through its own step path, see `re_roll_offer`).
+    pro_option || single_use
 }
 
 /// Java (bb2025 StepPuntDirection / StepPuntDistance): when
@@ -1370,6 +1377,38 @@ mod mascot_tests {
             id: "dodger".into(), name: "dodger".into(), nr: 1, ..Default::default()
         });
         assert!(!use_reroll(&mut g2, &ReRollSource::new("Lord of Chaos"), "dodger", &mut rng(&[])));
+    }
+
+    /// Java bb2020 RollMechanic.java:246 `singleUseReRollOption = isSingleUseReRollAvailable` and
+    /// :256-257 `dialogShown = teamReRollOption || proOption || singleUseReRollOption || ...`: with
+    /// the bank empty, Lord of Chaos's single use alone shows the DialogReRollParameter (naming
+    /// LORD_OF_CHAOS, :263) and the step waits (cert25 star: Lord Borak's team, 16 bb2020 cells,
+    /// e.g. elf_vs_chaos seed 1200621).
+    #[test]
+    fn a_lord_of_chaos_single_use_alone_raises_the_re_roll_dialog() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerState, PS_STANDING, TurnMode};
+        let mut g = game(0);
+        g.rules = Rules::Bb2020;
+        g.home_playing = true;
+        g.set_turn_mode(TurnMode::Regular);
+        g.team_home.players.push(ffb_model::model::player::Player {
+            id: "dodger".into(), name: "dodger".into(), nr: 1, ..Default::default()
+        });
+        g.field_model.set_player_state("dodger", PlayerState::new(PS_STANDING));
+        g.acting_player.player_id = Some("dodger".into());
+        assert!(ask_for_reroll_if_available_for(&mut g, Some("dodger"), "DODGE", 4, false).is_none(),
+            "nothing to offer without the single use");
+        g.turn_data_home.single_use_rerolls = 1;
+        let offer = ask_for_reroll_if_available_for(&mut g, Some("dodger"), "DODGE", 4, false);
+        assert!(matches!(offer, Some(AgentPrompt::ReRollOffer { team_re_roll_option: false, .. })), "{offer:?}");
+        match &g.dialog_parameter {
+            Some(DialogParameter::ReRoll(p)) => {
+                assert!(!p.team_re_roll_option);
+                assert_eq!(p.single_use_re_roll_source.as_ref().map(|s| s.name.as_str()), Some("Lord of Chaos"));
+            }
+            other => panic!("expected DialogReRollParameter, got {other:?}"),
+        }
     }
 
     /// bb2025 askForReRollIfAvailable :255-282: a Team Mascot with uses left raises the offer

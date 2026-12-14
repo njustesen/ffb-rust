@@ -318,6 +318,28 @@ mod tests {
         assert_eq!(step.re_rolled_action.as_deref(), Some("PASS"));
     }
 
+    /// Java bb2016 PassBehaviour.java:109-115 (StepHailMaryPass hook): the Pass offer is
+    /// `showDialog(new DialogSkillUseParameter(throwerId, skill, 2), actingTeam.hasPlayer(thrower))`
+    /// (cert25 star dwarf_vs_vampire bb2016 seed 1203890: Java asked skillUse Pass, minimumRoll 2).
+    #[test]
+    fn fumble_with_pass_skill_shows_the_skill_use_dialog() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let seed = seed_for_d6(1);
+        let (mut game, tid) = make_thrower_game(PlayerAction::HailMaryPass, vec![SkillId::Pass]);
+        let mut step = StepHailMaryPass::new();
+        step.goto_label_on_failure = "fail".into();
+        step.start(&mut game, &mut GameRng::new(seed));
+        match &game.dialog_parameter {
+            Some(DialogParameter::SkillUse(p)) => {
+                assert_eq!(p.player_id.as_deref(), Some(tid.as_str()));
+                assert_eq!(p.skill, Some(SkillId::Pass));
+                assert_eq!(p.minimum_roll, 2);
+                assert!(!p.show_never_use);
+            }
+            other => panic!("expected DialogSkillUseParameter, got {other:?}"),
+        }
+    }
+
     #[test]
     fn fumble_decline_pass_skill_goto_failure() {
         let seed = seed_for_d6(1);

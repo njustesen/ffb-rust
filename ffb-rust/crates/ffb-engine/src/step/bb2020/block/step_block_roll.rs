@@ -594,7 +594,8 @@ impl StepBlockRoll {
         let Some(player) = game.player(pid) else { return false };
         let blitzing = game.acting_player.player_action.map(|a| a.is_blitzing()).unwrap_or(false);
         let unused = |property: &str| player.all_skill_ids()
-            .any(|id| id.properties().contains(&property) && !player.used_skills.contains(&id));
+            .any(|id| id.properties().contains(&property)
+                && !crate::step::util_server_steps::acting_skill_used(game, pid, id));
         let factory = ffb_model::factory::block_result_factory::BlockResultFactory;
         let results: Vec<Option<BlockResult>> = self.block_roll.iter().map(|r| factory.for_roll(*r)).collect();
 
@@ -629,8 +630,12 @@ impl StepBlockRoll {
         let source = self.re_roll_source.as_deref().map(canon_source);
         let blitzing = game.acting_player.player_action.map(|a| a.is_blitzing()).unwrap_or(false);
         let skill_with = |property: &str| player.all_skill_ids().find(|id| id.properties().contains(&property));
+        // Java `UtilCards.hasUnusedSkillWithProperty(actingPlayer, ..)`: `ActingPlayer.isSkillUsed`,
+        // the activation's marks too (Unstoppable Momentum, marked at :223, is used for the
+        // activation only).
         let unused = |property: &str| player.all_skill_ids()
-            .any(|id| id.properties().contains(&property) && !player.used_skills.contains(&id));
+            .any(|id| id.properties().contains(&property)
+                && !crate::step::util_server_steps::acting_skill_used(game, &pid, id));
         let source_of = |property: &str| skill_with(property)
             .map(|id| id.category_and_name_for(game.rules).1.to_string());
         let single_die_source = source_of(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
@@ -1504,6 +1509,32 @@ mod tests {
                 assert_eq!(p.choosing_team_id.as_deref(), Some(game.team_home.id.as_str())),
             other => panic!("expected the block roll dialog, got {other:?}"),
         }
+    }
+
+    /// Java bb2020 StepBlockRoll:223 marks Unstoppable Momentum used on the ACTING player
+    /// (`actingPlayer.markSkillUsed(canRerollSingleBlockDieDuringBlitz)`), and :334-335
+    /// `singleBlockDieOption` reads `UtilCards.hasUnusedSkillWithProperty(actingPlayer, ..)`, i.e.
+    /// `ActingPlayer.isSkillUsed`: the dialog after the re-roll lists no skill (cert25 star,
+    /// chaos_chaostroll_vs_orc bb2020 seed 1202817 record 145).
+    #[test]
+    fn a_used_unstoppable_momentum_is_not_offered_again() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::PlayerAction;
+        let mut game = skill_game(Rules::Bb2020, &[SkillId::UnstoppableMomentum]);
+        game.acting_player.player_action = Some(PlayerAction::Blitz);
+        let mut step = preset(vec![1, 1]);
+        step.nr_of_dice = 2;
+        step.show_block_roll_dialog(&mut game, false);
+        let skills = |game: &Game| match &game.dialog_parameter {
+            Some(DialogParameter::BlockRollPartialReRoll(p)) => p.re_roll_explicit_die_skills.len(),
+            other => panic!("expected the block roll dialog, got {other:?}"),
+        };
+        assert_eq!(skills(&game), 1, "offered before its use");
+        game.acting_player.used_skills.insert(SkillId::UnstoppableMomentum);
+        step.re_roll_source = Some("Unstoppable Momentum".into());
+        step.re_rolled_dice_indexes = vec![0];
+        step.show_block_roll_dialog(&mut game, false);
+        assert_eq!(skills(&game), 0, "used for the activation");
     }
 
     /// BACKLOG §M: Java bb2025 `showBlockRollDialog` maps MULTI_BLOCK_DICE to Savage Blow and the

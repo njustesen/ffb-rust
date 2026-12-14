@@ -177,8 +177,17 @@ impl StepBlockRollMultiple {
             let brawler_available = game.player(&acting_player_id)
                 .map(|p| p.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_BOTH_DOWN))
                 .unwrap_or(false);
+            // Java bb2025 StepBlockRollMultiple.evaluateHatredAvailability (:378-398): Hatred is
+            // listed only when `game.getDefender()`'s position keywords meet the skill's values
+            // (`hatredPresent`, :385-388), as the single-block step's twin checks. Rust listed it
+            // for any Hatred carrier (cert25 star necromantic_vs_ogre bb2025 seed 1204899, U6.2
+            // ACTIONS: `Single Skull=Hatred` Java never offered).
             let hatred_available = game.player(&acting_player_id)
-                .map(|p| p.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_SKULL))
+                .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_REROLL_SINGLE_SKULL)
+                    .map(|hatred| p.skill_value_excluding_temporary_ones(hatred).unwrap_or_default().to_lowercase()))
+                .map(|hated| game.defender_id.as_deref().and_then(|d| game.player(d))
+                    .map(|def| def.keywords.iter().any(|k| !hated.is_empty() && hated.contains(&k.to_lowercase())))
+                    .unwrap_or(false))
                 .unwrap_or(false);
             let single_die_source: Option<ReRollSource> = game.player(&acting_player_id)
                 .filter(|p| p.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
@@ -620,6 +629,13 @@ impl Step for StepBlockRollMultiple {
                     .or_else(|| self.block_rolls.iter().position(|r| r.needs_selection()));
                 if let Some(i) = idx {
                     self.block_rolls[i].set_selected_index(*die_index as i32);
+                    // Java bb2025 StepBlockRollMultiple.java:167-168 `setSelectedIndex(command
+                    // .getSelectedIndex())` and `setProIndex(command.getProIndex())`: a plain die
+                    // pick is the command with no Pro die, proIndex -1 (ParityRunner
+                    // RE_ROLL_BLOCK_FOR_TARGETS_PROPERTIES / OPPONENT_BLOCK_SELECTION_PROPERTIES, the
+                    // client). Rust left Java's int default 0 (cert25 star chaos_vs_dwarf bb2025
+                    // seed 1202193, U6.2 ACTIONS); the bb2020 twin already sets it.
+                    self.block_rolls[i].set_pro_index(-1);
                     // Java: state.selectedTarget = command.getTargetId()
                     self.selected_target = self.block_rolls[i].target_id.clone();
                 }
@@ -1001,6 +1017,85 @@ mod tests {
         assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::RE_ROLL),
             "useTeamReRoll reports the source");
         assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::BLOCK_ROLL));
+    }
+
+    /// Java bb2025 StepBlockRollMultiple.evaluateHatredAvailability (:378-398): Hatred joins a
+    /// roll's sources only when `game.getDefender()` carries a keyword the skill hates (:385-388);
+    /// a Hatred carrier blocking anyone else is offered nothing (cert25 star necromantic_vs_ogre
+    /// bb2025 seed 1204899).
+    #[test]
+    fn hatred_is_listed_only_against_a_hated_keyword() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+        for (keyword, listed) in [("Lineman", false), ("Undead", true)] {
+          let mut skull_seen = false;
+          for seed in 0..64u64 {
+            let mut game = make_game();
+            game.home_playing = true;
+            add_player(&mut game, true, "att", 7);
+            add_player(&mut game, false, "d1", 3);
+            add_player(&mut game, false, "d2", 3);
+            game.team_home.players[0].starting_skills =
+                vec![SkillWithValue { skill_id: SkillId::Hatred, value: Some("Undead".into()) }];
+            for p in game.team_away.players.iter_mut() {
+                p.keywords = vec![keyword.into()];
+            }
+            for (id, x, y) in [("att", 5, 5), ("d1", 6, 5), ("d2", 6, 6)] {
+                game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, y));
+                game.field_model.set_player_state(id, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
+            }
+            game.acting_player.player_id = Some("att".into());
+            game.defender_id = Some("d1".into());
+            let mut step = StepBlockRollMultiple::new();
+            step.set_parameter(&StepParameter::BlockTargets(vec!["d1".into(), "d2".into()]));
+            step.start(&mut game, &mut GameRng::new(seed));
+            let any_skull = step.block_rolls.iter()
+                .any(|r| r.get_block_roll().iter().any(|&v| block_result_for_roll(v) == BlockResult::Skull));
+            if !any_skull {
+                continue;
+            }
+            skull_seen = true;
+            let any_hatred = step.block_rolls.iter()
+                .any(|r| r.re_roll_sources.iter().any(|s| s.name == "Hatred"));
+            assert_eq!(any_hatred, listed, "{keyword} seed {seed}");
+            break;
+          }
+          assert!(skull_seen, "{keyword}: some seed rolls a skull");
+        }
+    }
+
+    /// Java bb2025 StepBlockRollMultiple.handleCommand :164-170: the die pick sets the target's
+    /// selectedIndex AND its proIndex from the command, -1 for a pick without a Pro die
+    /// (ParityRunner's ClientCommandBlockOrReRollChoiceForTarget(target, die, -1, null)); the
+    /// other target keeps Java's int default 0 (cert25 star chaos_vs_dwarf bb2025 seed 1202193).
+    #[test]
+    fn a_die_pick_sets_the_selected_index_and_no_pro_die() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.home_playing = true;
+        add_player(&mut game, true, "att", 7);
+        add_player(&mut game, false, "d1", 3);
+        add_player(&mut game, false, "d2", 3);
+        for (id, x, y) in [("att", 5, 5), ("d1", 6, 5), ("d2", 6, 6)] {
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, y));
+            game.field_model.set_player_state(id, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
+        }
+        game.acting_player.player_id = Some("att".into());
+        let mut step = StepBlockRollMultiple::new();
+        step.set_parameter(&StepParameter::BlockTargets(vec!["d1".into(), "d2".into()]));
+        let mut rng = GameRng::new(0);
+        step.start(&mut game, &mut rng);
+        step.handle_command(&Action::BlockChoice { die_index: 0, target_id: Some("d1".into()) }, &mut game, &mut rng);
+        let roll = |id: &str| step.block_rolls.iter().find(|r| r.target_id.as_deref() == Some(id)).cloned();
+        if let Some(d1) = roll("d1") {
+            assert_eq!(d1.get_selected_index(), 0);
+            assert_eq!(d1.get_pro_index(), -1, "the pick carries no Pro die");
+        }
+        if let Some(d2) = roll("d2") {
+            assert_eq!(d2.get_pro_index(), 0, "Java's int default");
+        }
+        assert!(roll("d1").is_some() || roll("d2").is_some(), "the step still holds a roll");
     }
 
     /// Java bb2025 StepBlockRollMultiple.toJsonValue (:512-519) with State.toJsonValue (:539-550);

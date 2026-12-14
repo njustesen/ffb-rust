@@ -154,12 +154,11 @@ impl StepBlackInk {
                 true,
                 skill_use,
             ));
-            if eligibles.len() == 1 {
-                self.player_id = Some(eligibles[0].clone());
-            } else {
-                // More than one target: Java shows DialogPlayerChoiceParameter(BLACK_INK, …).
-                // Surface it as a PlayerChoice prompt; the harness contract answers with the
-                // MANDATORY min-(x,y) pick (ANIMAL_SAVAGERY rule) on both sides.
+            {
+                // Java bb2025 StepBlackInk.java:165-168 shows DialogPlayerChoiceParameter(BLACK_INK, …)
+                // for ANY non-empty list -- one target too (Rust picked a lone target itself;
+                // cert25 star, U6.2 ACTIONS). The harness contract answers with the MANDATORY
+                // min-(x,y) pick (ANIMAL_SAVAGERY rule) on both sides.
                 // Java: UtilServerDialog.showDialog(getGameState(), new DialogPlayerChoiceParameter(
                 //   game.getActingTeam().getId(), PlayerChoiceMode.BLACK_INK, eligiblePlayers, null, 1), false)
                 let dialog_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
@@ -328,8 +327,13 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
     }
 
+    /// Java bb2025 StepBlackInk.java:157-168: a non-empty target list -- even ONE target --
+    /// shows DialogPlayerChoiceParameter(BLACK_INK, targets, max 1) and waits; the chosen
+    /// target is confused at :175-180. (cert25 star elf_vs_imperial_nobility bb2025 seed
+    /// 1201154: Java asked with playerIds=[A8], Rust picked A8 itself.)
     #[test]
     fn confuses_auto_selected_target() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
         let (mut game, actor_id) = make_game_with_black_ink();
         let target_id = "opp1".to_string();
         game.team_away.players.push(make_player(&target_id, None));
@@ -339,6 +343,12 @@ mod tests {
 
         let mut step = StepBlackInk::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue, "one target still asks");
+        assert!(matches!(&game.dialog_parameter,
+            Some(DialogParameter::PlayerChoice(p)) if p.player_ids == vec![target_id.clone()] && p.max_selects == 1));
+        assert!(!game.field_model.player_state(&target_id).unwrap().is_confused());
+        let out = step.handle_command(&Action::SelectPlayer { player_id: target_id.clone() },
+            &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
 
         let state = game.field_model.player_state(&target_id).unwrap();
@@ -433,6 +443,8 @@ mod tests {
 
         let mut step = StepBlackInk::new();
         step.start(&mut game, &mut GameRng::new(0));
+        step.handle_command(&Action::SelectPlayer { player_id: target_id.clone() },
+            &mut game, &mut GameRng::new(0));
 
         assert!(
             !game.field_model.move_squares.is_empty(),

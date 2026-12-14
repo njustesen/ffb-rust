@@ -15,7 +15,8 @@
 //!   in both engines), the dialog id and its fields as the client receives them
 //!   (`IDialogParameter.toJsonValue()`), flattened to `"<path>=<value>"` leaves: the dice, the
 //!   re-roll sources offered, the players to choose from, the skill asked about, and so on. Player
-//!   ids become jerseys and team ids `home` / `away`, so the two engines' naming does not matter.
+//!   ids become jerseys and team ids `home` / `away`, as values and as object keys (a map keyed by
+//!   player, e.g. `minimumRolls`), so the two engines' naming does not matter.
 //!   Dialogs whose JSON the two engines do not yet write alike are listed in `NULL_DIALOGS` and
 //!   logged with `actions: null` on both sides (counted, not compared beyond their id).
 //!
@@ -74,19 +75,23 @@ pub fn activation_set(game: &Game, eligible: &[(String, Vec<PlayerAction>)]) -> 
 /// Strings naming a player become its jersey, the teams' ids `home` / `away`. The root's
 /// `dialogId` is the decision's kind and is left out.
 pub fn json_leaves(game: &Game, v: &Value) -> Vec<String> {
+    /// A team id as `home` / `away`, a player id as its jersey, anything else as it is.
+    fn name(game: &Game, s: &str) -> String {
+        if s == game.team_home.id {
+            "home".to_string()
+        } else if s == game.team_away.id {
+            "away".to_string()
+        } else {
+            jersey(game, s).unwrap_or_else(|| s.to_string())
+        }
+    }
     fn walk(game: &Game, path: &str, v: &Value, out: &mut Vec<String>) {
         match v {
             Value::Null => {}
             Value::Bool(b) => out.push(format!("{path}={b}")),
             Value::Number(n) => out.push(format!("{path}={n}")),
             Value::String(s) => {
-                let s = if s == &game.team_home.id {
-                    "home".to_string()
-                } else if s == &game.team_away.id {
-                    "away".to_string()
-                } else {
-                    jersey(game, s).unwrap_or_else(|| s.clone())
-                };
+                let s = name(game, s);
                 out.push(format!("{path}={s}"));
             }
             Value::Array(a) => {
@@ -99,7 +104,10 @@ pub fn json_leaves(game: &Game, v: &Value) -> Vec<String> {
                     if path.is_empty() && k == "dialogId" {
                         continue;
                     }
-                    let p = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+                    // A map keyed by player (DialogReRollForTargetsParameter's minimumRolls) names
+                    // the player by jersey too: the two engines' player ids differ.
+                    let k = name(game, k);
+                    let p = if path.is_empty() { k } else { format!("{path}.{k}") };
                     walk(game, &p, e, out);
                 }
             }
@@ -134,6 +142,9 @@ pub struct DecisionLog {
 /// client sends unasked: see each variant's doc in `agent_prompt.rs`); at them a dialog on the
 /// game is one the engine left there after it was answered (Java's server clears a dialog only
 /// where a step calls `hideDialog`), which ParityRunner has cleared when it answered it.
+/// `DumpOffTarget` is not one of them: it is the wait on the DEFENDER_ACTION dialog StepDumpOff
+/// showed (DumpOffBehaviour bb2016 :69, bb2020 :86, bb2025), which ParityRunner's loop hands to
+/// `handleDialog` (its DEFENDER_ACTION arm sends the Dump-Off pass) and so logs.
 pub fn prompt_answers_a_dialog(prompt: &AgentPrompt) -> bool {
     !matches!(prompt,
         AgentPrompt::ActivatePlayer { .. } | AgentPrompt::Move { .. } | AgentPrompt::BlockTarget { .. }
@@ -143,7 +154,7 @@ pub fn prompt_answers_a_dialog(prompt: &AgentPrompt) -> bool {
         | AgentPrompt::FuriousOutburstSquare { .. } | AgentPrompt::RaidingParty { .. }
         | AgentPrompt::BlastinTarget { .. } | AgentPrompt::TricksterMove { .. }
         | AgentPrompt::PlaceBallSquare { .. } | AgentPrompt::KickoffEventPlacement { .. }
-        | AgentPrompt::BombRethrow { .. } | AgentPrompt::DumpOffTarget { .. }
+        | AgentPrompt::BombRethrow { .. }
         | AgentPrompt::BlitzBlockSkill { .. } | AgentPrompt::BlockKind { .. }
         | AgentPrompt::MultiBlockTargets { .. } | AgentPrompt::TeamSetup { .. }
         | AgentPrompt::KickBall | AgentPrompt::IllegalSubstitution { .. })
@@ -234,6 +245,17 @@ mod tests {
         ]);
     }
 
+    /// DialogReRollForTargetsParameter.toJsonValue writes `minimumRolls` as an object keyed by
+    /// player id (ffb-common/.../dialog/DialogReRollForTargetsParameter.java); the key is a
+    /// jersey on both sides (cert25 star, ogre_vs_dwarf bb2025 seed 1201139: Java
+    /// "teamDwarfParity25Away11", Rust "away_11").
+    #[test]
+    fn a_map_keyed_by_player_names_the_jersey() {
+        let g = game(Rules::Bb2025);
+        let v = serde_json::json!({ "minimumRolls": { "away_08": 2, "home_03": 5, "other": 1 } });
+        assert_eq!(json_leaves(&g, &v), vec!["minimumRolls.A8=2", "minimumRolls.H3=5", "minimumRolls.other=1"]);
+    }
+
     /// `UtilServerDialog.showDialog` puts the parameter on the game; Java's
     /// `DialogWithoutParameter.toJsonValue` writes the id alone (COIN_CHOICE), an empty set.
     #[test]
@@ -272,5 +294,18 @@ mod tests {
         assert_eq!(log.lines.iter().map(|l| l.0).collect::<Vec<_>>(), vec![1]);
         log.observe(3, &g, Some(&AgentPrompt::CoinChoice { is_home: true }));
         assert_eq!(log.lines.iter().map(|l| l.0).collect::<Vec<_>>(), vec![1, 3]);
+    }
+
+    /// The Dump-Off throw waits on the DEFENDER_ACTION dialog StepDumpOff showed (bb2020
+    /// DumpOffBehaviour.java:86 `showDialog(new DialogDefenderActionParameter())`); ParityRunner's
+    /// loop hands it to handleDialog (its DEFENDER_ACTION arm sends the pass), so it is a decision
+    /// (cert25 star, khemri_vs_dark_elf bb2020 seed 1200741 record 186).
+    #[test]
+    fn the_dump_off_throw_answers_the_defender_action_dialog() {
+        let mut g = game(Rules::Bb2020);
+        let mut log = DecisionLog::default();
+        g.dialog_parameter = Some(DialogParameter::DefenderAction(Default::default()));
+        log.observe(7, &g, Some(&AgentPrompt::DumpOffTarget { thrower_id: "away_03".into() }));
+        assert_eq!(log.lines, vec![(7, "defenderAction".to_string(), Some(vec![]))]);
     }
 }
