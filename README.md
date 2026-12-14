@@ -127,19 +127,19 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 | Mirror matches: every roster against itself, 3 editions | **330 / 330** identical |
 | Cross matches: roster against roster, 3 editions | **4,012 / 4,012** identical |
 | Star-player matches | **4,012 / 4,012** identical |
-| Skill squads: every skill each edition resolves | **121 / 121** squads, **410 / 411** skills fired (bb2016 Multiple Block is fielded but never used) |
-| Real games: FUMBBL replays processed from their model changes | **2,224 / 2,224** identical (1.14 M records) |
-| Client view: what the GUI shows, step by step | identical on every suite above |
+| Skill squads: every skill each edition resolves | **116 / 116** squads identical |
+| Game options: one game per option value | **113 / 113** identical |
+| Real games: FUMBBL replays processed from their model changes | **2,224 / 2,224** identical (1.14 M records; earlier build, cert24's re-run in progress) |
+| Client view: what the GUI shows, step by step | identical on every match suite above (**330**, **4,012**, **4,012**) |
 | Java GUI client on the Rust server | plays whole games |
-| Unit tests | 15,000+ passing |
+| Unit tests | 16,395 passing |
 
-The match, skill and client-view rows are certification cert14 (frozen 2026-12-02, tallied
-2026-12-03): every suite on one frozen build, recorded in
-[cert_manifest.json](ffb-rust/docs/cert_manifest.json). A few of these games end where stock Java
-throws an exception (JD-002, JD-001). Rust ports the defect and stops at the same state, and every
-step up to the stop is identical, so they count as matches. The defects are tested apart from
-parity, see below. cert14 does not yet include the per-edition step and sequence dispatch of
-2026-12-02/03; cert15 certifies that build.
+The match, skill, option and client-view rows are certification cert24 (frozen exe and jar
+`*-cert24`, head `0c25b915b`, tallied 2026-12-14 with `scripts/cert_tally.py cert24`: ALL SUITES
+GREEN): every suite on one frozen build. Since cert15 every edition dispatches its own steps and
+sequences as Java does. A few of these games end where stock Java throws an exception (JD-002,
+JD-001). Rust ports the defect and stops at the same state, and every step up to the stop is
+identical, so they count as matches. The defects are tested apart from parity, see below.
 See [docs/HISTORY.md](ffb-rust/docs/HISTORY.md) for how each number was reached.
 
 ## Java defects

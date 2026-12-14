@@ -212,7 +212,12 @@ public final class ReplayFollower {
                 expectedWaiting = game.isWaitingForOpponent();
                 expected = FumbblReplayParser.canonicalGameJson(game);
             } else {
+                List<String> noOps = coinChoiceSync != null ? ballNoOps(sync, game) : null;
                 sync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
+                if (noOps != null) {
+                    follow.addSync(sync, noOps);
+                }
+                continue;
             }
             if (coinChoiceSync != null) {
                 follow.addSync(sync);
@@ -297,6 +302,40 @@ public final class ReplayFollower {
         diff("", JsonValue.readFrom(expected), JsonValue.readFrom(actual), paths);
         return "DIFF sync " + cut + " " + paths.size() + " paths: "
             + String.join(" ", paths.subList(0, Math.min(12, paths.size())));
+    }
+
+    /**
+     * Drift D19: the sync's ball-coordinate changes that set the ball where the replay's game
+     * already has it (before the sync is applied), as the follower's items spell them. This
+     * engine sends nothing for an equal set (FieldModel.setBallCoordinate :527-529); the 2011-era
+     * servers sent the change anyway (122875 sync 3: the ball set to null while null).
+     */
+    static List<String> ballNoOps(ServerCommandModelSync sync, Game game) {
+        List<String> out = new ArrayList<>();
+        JsonValue list = sync.toJsonValue().get("modelChangeList");
+        if (list == null || !list.isObject() || list.asObject().get("modelChangeArray") == null) {
+            return out;
+        }
+        com.fumbbl.ffb.FieldCoordinate ball = game.getFieldModel().getBallCoordinate();
+        for (JsonValue mc : list.asObject().get("modelChangeArray").asArray()) {
+            if (!mc.isObject() || !"fieldModelSetBallCoordinate".equals(mc.asObject().getString("modelChangeId", ""))) {
+                continue;
+            }
+            JsonValue v = mc.asObject().get("modelChangeValue");
+            boolean same;
+            if (v == null || v.isNull()) {
+                same = ball == null;
+            } else if (v.isArray() && v.asArray().size() == 2 && ball != null) {
+                same = v.asArray().get(0).asInt() == ball.getX() && v.asArray().get(1).asInt() == ball.getY();
+            } else {
+                same = false;
+            }
+            if (same) {
+                out.add(mc.toString());
+            }
+            break; // only the first: a later one in the same sync follows a real move
+        }
+        return out;
     }
 
     /**

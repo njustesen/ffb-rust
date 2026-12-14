@@ -71,12 +71,24 @@ final class ReplayFollow {
     }
 
     void addSync(ServerCommandModelSync sync) {
+        addSync(sync, java.util.Collections.emptyList());
+    }
+
+    /**
+     * {@code noOps}: replay items that set a value the replay's game already had (drift D19,
+     * computed by ReplayFollower from the game before the sync): this engine's model sends no
+     * change for an equal set (FieldModel.setBallCoordinate :527-529), the 2011-era servers did.
+     */
+    void addSync(ServerCommandModelSync sync, List<String> noOps) {
         String text = text(sync);
         if (text == null) {
             markerSyncs++;
             return; // player markers only
         }
         List<String> syncItems = items(text);
+        for (String noOp : noOps) {
+            syncItems.remove(noOp);
+        }
         // D8, the bit itself: the newer server's confusion of a player gone down PRONE, which this
         // engine never sets, is cleared again when he is next activated (StepInitActivation
         // recoverTacklezones); this engine has nothing to clear and sends no change
@@ -3569,6 +3581,18 @@ final class ReplayFollow {
                     String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
                     if (passBlockEnd && "actingPlayerSetOldPlayerState".equals(id)) {
                         continue; // drift D9
+                    }
+                    if ("gameSetLastTurnMode".equals(id)) {
+                        // drift D18: derived, Game.setTurnMode :183-186 sets it from the turn mode
+                        // it replaces (its own gameSetTurnMode is compared); the 2011-era protocol
+                        // has no such change.
+                        continue;
+                    }
+                    if ("gameSetWaitingForOpponent".equals(id)) {
+                        // drift D17 (ReplayFollower's start gate): turn-timer bookkeeping
+                        // (UtilServerDialog.showDialog :16-18 / hideDialog :25); no rule reads it,
+                        // and the 2011-era servers set it around dialogs 3.2.0 shows without it.
+                        continue;
                     }
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
                         && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !impossibleSquare(id, mc)

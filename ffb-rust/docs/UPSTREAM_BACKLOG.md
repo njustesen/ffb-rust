@@ -101,7 +101,9 @@ Before any further certificate.
   Item as written: **`raiseDead` 50 / 49.** The cert21 census counts 50 in Java and 49 in Rust for bb2025
   (`docs/COVERAGE_CENSUS.md:131`). Find the game, root-cause it, close with a unit test or with
   the proof that the census counted wrongly.
-- [~] **U0.3** 2026-12-13: headers of `PARITY_STATE_HASH.md` (R2.1's parts listed) and
+- [x] **U0.3** done 2026-12-14: the README certification table is cert24's (`cert_tally.py
+  cert24`: mirror 330, cross 4012, star 4012, skill 116, options 113, views 330/4012/4012, ALL
+  SUITES GREEN). Before, 2026-12-13: headers of `PARITY_STATE_HASH.md` (R2.1's parts listed) and
   `HEURISTIC_AGENT.md` (implemented) rewritten; the follower's second D12 (`ReplayFollower`
   reRollModifierChoice) renumbered D3. **Left:** the README certification table, when cert24's
   view-c and view-s are tallied.
