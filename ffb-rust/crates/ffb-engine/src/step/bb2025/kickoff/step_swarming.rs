@@ -284,8 +284,11 @@ impl StepSwarming {
         // Java pushes itself back on the stack and waits for the coach to place swarmers
         // (CLIENT_SETUP_PLAYER) and end the turn (CLIENT_END_TURN). §Q2.5b: every edition now
         // waits the same way, asking the agent (`AgentPrompt::SwarmingPlacement`);
-        // ParityRunner.placeSwarmers answers with the same rule.
-        StepOutcome::cont().with_prompt(self.placement_prompt(game))
+        // ParityRunner.placeSwarmers answers with the same rule. The `pushCurrentStepOnStack()`
+        // (StepSwarming.java:164, bb2020 SwarmingBehaviour.java:111, bb2016 :122) leaves the
+        // waiting step on the stack as well (`push_self` on a wait); `leave()` pops it
+        // (StepSwarming.java:196), which the driver does when this step stops being current.
+        StepOutcome::cont().with_prompt(self.placement_prompt(game)).push_self()
     }
 
     /// How many swarmers may be placed: Java bb2025 `rolledAmount`, bb2016/bb2020 `allowedAmount`.
@@ -423,6 +426,9 @@ mod tests {
         assert!((1..=3).contains(&step.rolled_amount), "a d3 must be spent");
         assert_eq!(game.turn_mode, TurnMode::Swarming);
         assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SwarmingPlacement { .. })));
+        // StepSwarming.java:164: `pushCurrentStepOnStack()` before the dialog -- the waiting step
+        // is also the stack top (bc10 s1199224 line 31).
+        assert!(out.push_self && out.action == StepAction::Continue);
         let reserve = game.team_home.players.iter()
             .find(|p| game.field_model.player_state(&p.id).map(|s| s.base()) == Some(ffb_model::enums::PS_RESERVE))
             .map(|p| p.id.clone())

@@ -256,6 +256,8 @@ mod tests {
         assert!(matches!(out.prompt,
             Some(ffb_model::prompts::AgentPrompt::SwarmingPlacement { amount, .. }) if amount == step.rolled_amount));
         assert_eq!(game.report_list.get_reports().len(), 1);
+        // bb2016 SwarmingBehaviour.java:122 pushCurrentStepOnStack() before the dialog.
+        assert!(out.push_self && out.action == StepAction::Continue);
     }
 
     /// Java bb2020 SwarmingBehaviour: `allowedAmount = min(swarmers already on the pitch, d3)`.
@@ -295,7 +297,12 @@ mod tests {
                 assert_eq!(game.turn_mode, TurnMode::Swarming);
                 assert!(matches!(out.prompt,
                     Some(ffb_model::prompts::AgentPrompt::SwarmingPlacement { amount: 1, .. })));
+                // SwarmingBehaviour.java:111 pushCurrentStepOnStack(): the waiting step is also
+                // the stack top.
+                assert!(out.push_self && out.action == StepAction::Continue);
             } else {
+                // :111 pushed, :117 leave() popped (:147): nothing of the step stays.
+                assert!(!out.push_self);
                 assert_eq!(out.action, StepAction::NextStep);
                 assert_eq!(game.turn_mode, TurnMode::Kickoff);
                 assert_eq!(game.kicking_swarmers, 0);

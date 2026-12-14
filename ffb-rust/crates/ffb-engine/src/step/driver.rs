@@ -363,12 +363,20 @@ pub struct DriverStepEntry {
     /// Set when the step re-inserted itself under a sequence it pushed (`push_self`, Java
     /// `pushCurrentStepOnStack()` + NEXT_STEP): its Java step result then reads NEXT_STEP.
     pub re_pushed: bool,
+    /// Set on the CURRENT step while it waits for a command after Java `pushCurrentStepOnStack()`
+    /// WITHOUT a NEXT_STEP (`push_self` with `Continue`): the same Java instance is then both the
+    /// current step and the top of the stack. Only the Swarming step does this (bb2025
+    /// StepSwarming.java:164, bb2020 SwarmingBehaviour.java:111, bb2016 SwarmingBehaviour.java:122);
+    /// its `leave()` pops that copy before NEXT_STEP (StepSwarming.java:196, :147, :82), so the
+    /// copy lives exactly as long as the step stays current. The digest and the game-state JSON
+    /// list the copy on top of the stack.
+    pub self_on_stack: bool,
 }
 
 impl DriverStepEntry {
-    pub fn new(step: Box<dyn Step>) -> Self { DriverStepEntry { step, label: None, re_pushed: false } }
+    pub fn new(step: Box<dyn Step>) -> Self { DriverStepEntry { step, label: None, re_pushed: false, self_on_stack: false } }
     pub fn labelled(step: Box<dyn Step>, label: impl Into<String>) -> Self {
-        DriverStepEntry { step, label: Some(label.into()), re_pushed: false }
+        DriverStepEntry { step, label: Some(label.into()), re_pushed: false, self_on_stack: false }
     }
     pub fn id(&self) -> StepId { self.step.id() }
 
@@ -409,14 +417,14 @@ impl DriverStepEntry {
         let next_action = obj.get("stepResult").and_then(|r| r.get("nextAction")).and_then(|v| v.as_str());
         let re_pushed = next_action == Some("nextStep") && step.default_next_action() != "nextStep";
         step.init_json_fields(rules, obj);
-        Ok(DriverStepEntry { step, label, re_pushed })
+        Ok(DriverStepEntry { step, label, re_pushed, self_on_stack: false })
     }
 }
 
 fn seq_step_to_driver_entry(s: SequenceStep, rules: Rules) -> DriverStepEntry {
     let mut step = make_step_for(s.step_id, rules);
     for param in &s.params { step.init_parameter(param); }
-    DriverStepEntry { step, label: s.label, re_pushed: false }
+    DriverStepEntry { step, label: s.label, re_pushed: false, self_on_stack: false }
 }
 
 /// Edition-aware `make_step`. BB2016 has its own step classes for a handful of steps whose
@@ -1317,7 +1325,12 @@ impl DriverGameState {
     /// Pass, blitz-turn and prayer state, active effects and the rest follow (R5.4d).
     pub fn to_json_value(&self) -> serde_json::Value {
         let rules = self.game.rules;
-        let steps: Vec<serde_json::Value> = self.stack.steps.iter().rev().map(|e| e.to_json_value(rules, false)).collect();
+        let mut steps: Vec<serde_json::Value> = self.stack.steps.iter().rev().map(|e| e.to_json_value(rules, false)).collect();
+        // A waiting step that Java also pushed on the stack (`self_on_stack`): the same instance
+        // is the stack top, so it serialises exactly as the current step.
+        if let Some(current) = self.current.as_ref().filter(|c| c.self_on_stack) {
+            steps.insert(0, current.to_json_value(rules, true));
+        }
         let mut obj = serde_json::Map::new();
         obj.insert("stepStack".into(), serde_json::json!({ "steps": steps }));
         if let Some(current) = &self.current {
@@ -1422,15 +1435,24 @@ impl DriverGameState {
     /// Java `StepStack.initFrom` (top first in `steps`) and `stepFactory.forJsonValue` for the
     /// current step.
     fn read_steps_json(rules: Rules, json: &serde_json::Value) -> Result<(DriverStepStack, Option<DriverStepEntry>), String> {
-        let steps = json["stepStack"]["steps"].as_array().cloned().unwrap_or_default();
+        let mut steps = json["stepStack"]["steps"].as_array().cloned().unwrap_or_default();
+        let mut current = match json.get("currentStep") {
+            Some(step) if !step.is_null() => Some(DriverStepEntry::from_json(rules, step)?),
+            _ => None,
+        };
+        // The Swarming wait (`self_on_stack`): Java wrote the current step a second time as the
+        // stack top. Java's initFrom makes it a second instance, which `leave()` pops unseen
+        // (StepSwarming.java:196); here it is the flag again.
+        if let Some(c) = current.as_mut() {
+            if c.step.id() == StepId::Swarming && steps.first() == json.get("currentStep") {
+                steps.remove(0);
+                c.self_on_stack = true;
+            }
+        }
         let mut stack = DriverStepStack::new_with_rules(rules);
         for step in steps.iter().rev() {
             stack.push(DriverStepEntry::from_json(rules, step)?);
         }
-        let current = match json.get("currentStep") {
-            Some(step) if !step.is_null() => Some(DriverStepEntry::from_json(rules, step)?),
-            _ => None,
-        };
         Ok((stack, current))
     }
 
@@ -1552,6 +1574,11 @@ impl DriverGameState {
             e.label.as_deref().map(|l| norm(&crate::step::generator::sequence::labels::to_java(l)))
                 .unwrap_or_else(|| "-".to_string()));
         let mut s = self.current.as_ref().map(entry).unwrap_or_else(|| "-".to_string());
+        // Java's stack top is the current step itself while it waits after pushCurrentStepOnStack.
+        if let Some(c) = self.current.as_ref().filter(|c| c.self_on_stack) {
+            s.push(';');
+            s.push_str(&entry(c));
+        }
         for e in self.stack.steps.iter().rev() {
             s.push(';');
             s.push_str(&entry(e));
@@ -2214,6 +2241,23 @@ impl DriverGameState {
         self.stack.insert(insert_at, entry);
     }
 
+    /// Java `pushCurrentStepOnStack()` with no NEXT_STEP and nothing pushed above it (`push_self`
+    /// on a `Continue` outcome without `pushes`): the step stays current, waiting, and is ALSO
+    /// the stack top (`self_on_stack`); true when this outcome is that wait. (A `Continue` that
+    /// pushes a sequence over itself, StepKickoffReturn, keeps the `apply_push_self` path.) Any
+    /// non-`Continue` outcome ends the step's turn as current: its Java `leave()` popped the copy
+    /// (StepSwarming.java:196), so the flag goes with it.
+    fn waits_with_self_on_stack(entry: &mut DriverStepEntry, outcome: &StepOutcome, pushed_len: usize) -> bool {
+        if matches!(outcome.action, StepAction::Continue) {
+            let waits = outcome.push_self && pushed_len == 0;
+            if waits { entry.self_on_stack = true; }
+            waits
+        } else {
+            entry.self_on_stack = false;
+            false
+        }
+    }
+
     /// Whether a step is waiting for a command (Java: the current step can handle one). After the
     /// game has ended nothing waits, and Java's commands then fall on no step at all.
     pub fn has_waiting_step(&self) -> bool {
@@ -2275,7 +2319,9 @@ impl DriverGameState {
         let pushed_len: usize = outcome.pushes.iter().map(|s| s.len()).sum();
         self.apply_effects(&mut entry, &mut outcome);
         self.pending_prompt = None;
-        if outcome.push_self {
+        if Self::waits_with_self_on_stack(&mut entry, &outcome, pushed_len) {
+            self.dispatch(entry, action, outcome);
+        } else if outcome.push_self {
             self.apply_push_self(entry, pushed_len);
             self.waiting_for_command = false;
         } else {
@@ -2373,7 +2419,9 @@ impl DriverGameState {
                     // from every other dispatch path.
                     let pushed_len: usize = o.pushes.iter().map(|s| s.len()).sum();
                     self.apply_effects(&mut entry, &mut o);
-                    if o.push_self {
+                    if Self::waits_with_self_on_stack(&mut entry, &o, pushed_len) {
+                        self.dispatch(entry, cmd, o);
+                    } else if o.push_self {
                         self.apply_push_self(entry, pushed_len);
                         self.waiting_for_command = false;
                     } else {
@@ -2417,7 +2465,9 @@ impl DriverGameState {
             }
             let pushed_len: usize = outcome.pushes.iter().map(|s| s.len()).sum();
             self.apply_effects(&mut entry, &mut outcome);
-            if outcome.push_self {
+            if Self::waits_with_self_on_stack(&mut entry, &outcome, pushed_len) {
+                self.dispatch_after_start(entry, outcome);
+            } else if outcome.push_self {
                 self.apply_push_self(entry, pushed_len);
                 self.waiting_for_command = false;
             } else {
@@ -2796,6 +2846,49 @@ mod tests {
         gs.stack.push(DriverStepEntry::labelled(Box::new(NoOpStep(StepId::EndSelecting)), "END_SELECTING"));
         gs.stack.push(DriverStepEntry::new(Box::new(NoOpStep(StepId::StandUp))));
         assert_eq!(gs.step_stack_digest(), "initselecting:-;standup:-;endselecting:endselecting");
+    }
+
+    /// bc10 s1199224 tape line 31: Java StepSwarming `pushCurrentStepOnStack()`s and waits
+    /// (StepSwarming.java:164-169), so the waiting step is ALSO the stack top -- the digest reads
+    /// "swarming;swarming;..." and GameState.toJsonValue writes it on the stack too; `leave()`
+    /// pops that copy before NEXT_STEP (:196). A step that waits with `push_self` mirrors it.
+    #[test]
+    fn a_step_waiting_after_pushing_itself_is_also_the_stack_top() {
+        struct PushSelfWait;
+        impl Step for PushSelfWait {
+            fn id(&self) -> StepId { StepId::Swarming }
+            fn start(&mut self, _g: &mut Game, _r: &mut GameRng) -> StepOutcome { StepOutcome::cont().push_self() }
+            fn handle_command(&mut self, action: &Action, _g: &mut Game, _r: &mut GameRng) -> StepOutcome {
+                // A placement keeps waiting (no push); the end of the turn leaves.
+                if matches!(action, Action::ConfirmSetup) { StepOutcome::next() } else { StepOutcome::cont() }
+            }
+        }
+        struct Wait;
+        impl Step for Wait {
+            fn id(&self) -> StepId { StepId::InitSelecting }
+            fn start(&mut self, _g: &mut Game, _r: &mut GameRng) -> StepOutcome { StepOutcome::cont() }
+            fn handle_command(&mut self, _a: &Action, _g: &mut Game, _r: &mut GameRng) -> StepOutcome { StepOutcome::cont() }
+        }
+        let mut gs = new_game(1);
+        gs.stack.clear();
+        gs.current = None;
+        gs.stack.push(DriverStepEntry::new(Box::new(Wait)));
+        gs.stack.push(DriverStepEntry::new(Box::new(NoOpStep(StepId::MasterChef))));
+        gs.stack.push(DriverStepEntry::new(Box::new(PushSelfWait)));
+        gs.drive();
+        assert_eq!(gs.step_stack_digest(), "swarming:-;swarming:-;masterchef:-;initselecting:-");
+        let json = gs.to_json_value();
+        assert_eq!(json["stepStack"]["steps"][0], json["currentStep"], "the stack top is the current step");
+        // Java initFrom reads the copy back as the stack top; the digest is unchanged.
+        let loaded = DriverGameState::from_json(&json, 1).expect("load");
+        assert_eq!(loaded.step_stack_digest(), gs.step_stack_digest());
+        let reloaded = loaded.to_json_value();
+        assert_eq!(reloaded["stepStack"]["steps"].as_array().unwrap().len(), 3);
+        assert_eq!(reloaded["stepStack"]["steps"][0], reloaded["currentStep"]);
+        gs.apply_action(Action::PlacePlayer { player_id: "x".into(), coord: ffb_model::types::FieldCoordinate::new(1, 1) });
+        assert_eq!(gs.step_stack_digest(), "swarming:-;swarming:-;masterchef:-;initselecting:-", "still waiting");
+        gs.apply_action(Action::ConfirmSetup);
+        assert_eq!(gs.step_stack_digest(), "initselecting:-", "leave() popped the copy");
     }
 
     /// U5.1 (bc9 s1198824, tape line 34): ParityRunner.stepStackDigest prints `getLabel()`, the

@@ -229,8 +229,11 @@ impl StepSwarmingState {
         // Java pushes itself back on the stack and waits for the coach to place swarmers
         // (CLIENT_SETUP_PLAYER) and end the turn (CLIENT_END_TURN). §Q2.5b: every edition now
         // waits the same way, asking the agent (`AgentPrompt::SwarmingPlacement`);
-        // ParityRunner.placeSwarmers answers with the same rule.
-        StepOutcome::cont().with_prompt(self.placement_prompt(game))
+        // ParityRunner.placeSwarmers answers with the same rule. The `pushCurrentStepOnStack()`
+        // (bb2020 SwarmingBehaviour.java:111, bb2016 :122) leaves the waiting step on the stack as
+        // well (`push_self` on a wait); `leave()` pops it (bb2020 :147, bb2016 :82), which the
+        // driver does when the step stops being current.
+        StepOutcome::cont().with_prompt(self.placement_prompt(game)).push_self()
     }
 
     /// How many swarmers may be placed: Java bb2025 `rolledAmount`, bb2016/bb2020 `allowedAmount`.
