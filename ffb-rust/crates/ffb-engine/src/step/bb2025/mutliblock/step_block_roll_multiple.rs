@@ -117,8 +117,6 @@ pub struct StepBlockRollMultiple {
     pub first_run: bool,
     /// Java: state.attackerTeamSelects (init true)
     pub attacker_team_selects: bool,
-    /// Next roll to emit an evaluation sequence for (see next_step's push_self iteration).
-    eval_index: usize,
     /// Java: state.reRollSource — stored as name.
     pub re_roll_source: Option<String>,
     /// Java: state.selectedTarget
@@ -135,7 +133,6 @@ impl StepBlockRollMultiple {
             block_rolls: Vec::new(),
             first_run: true,
             attacker_team_selects: true,
-            eval_index: 0,
             re_roll_source: None,
             selected_target: None,
             player_id_for_single_use_re_roll: None,
@@ -477,28 +474,24 @@ impl StepBlockRollMultiple {
     /// Java: nextStep() — reverse rolls, push evaluation sequence for each. `rules` picks the
     /// edition's sequence (bb2020 games are routed to this file too).
     fn next_step(&mut self, _rules: ffb_model::enums::Rules) -> StepOutcome {
-        // Java: Collections.reverse(state.blockRolls); state.blockRolls.forEach(generate...)
-        // — each generate call PUSHES its evaluation sequence and THEN publishes that roll's
-        // parameters, so the publish is scoped to the just-pushed sequence (it stops at that
-        // sequence's ConsumeParameter). The Rust driver applies pushes before publishes PER
-        // OUTCOME, so batching both rolls starved the second sequence: both rolls' publishes
-        // stopped at the FIRST sequence's ConsumeParameter and its BlockChoice ended up with
-        // the SECOND roll's result while the second BlockChoice got nothing and parked
-        // prompt-less (dark_elf bb2020 seed 5, Horkon's first Multiple Block). Emit ONE roll
-        // per pass and push_self to resume — the reverse+LIFO in Java makes the ORIGINAL roll
-        // order the evaluation order, which this iteration preserves directly.
-        if let Some(roll) = self.block_rolls.get(self.eval_index).cloned() {
-            self.eval_index += 1;
+        // Java bb2025 :449-454 / bb2020 :373-378: Collections.reverse(state.blockRolls);
+        // state.blockRolls.forEach(generateBlockEvaluationSequence); NEXT_STEP. Each generate
+        // call PUSHES its evaluation sequence and THEN publishes that roll's parameters
+        // (bb2025 :482-493), so each publish is scoped to the just-pushed sequence (it stops at
+        // that sequence's ConsumeParameter). StepOutcome::ordered keeps that interleaving, so
+        // every sequence is on the stack at once and this step ends, as in Java. (The old
+        // one-roll-per-pass + push_self kept this step on the stack between the sequences:
+        // BC set cert25 seed 1206237, stack differs at line 59.)
+        self.block_rolls.reverse();
+        let mut outcome = StepOutcome::next();
+        for roll in self.block_rolls.clone() {
             let (seq, params) = generate_block_evaluation_sequence(&roll, &self.parameter_to_consume);
-            let mut outcome = StepOutcome::next();
-            outcome.push_self = true;
-            outcome = outcome.push_seq(seq);
+            outcome = outcome.then_push(seq);
             for p in params {
-                outcome = outcome.publish(p);
+                outcome = outcome.then_publish(p);
             }
-            return outcome;
         }
-        StepOutcome::next()
+        outcome
     }
 }
 
@@ -566,7 +559,7 @@ impl Step for StepBlockRollMultiple {
     /// :539-550: BLOCK_ROLLS as BlockRollProperties JSON, PLAYER_ID = selectedTarget, FIRST_RUN,
     /// RE_ROLL_SOURCE, ATTACKER_SELECTS, PLAYER_ID_SINGLE_USE_RE_ROLL), then STEP_PARAMETER_KEYS
     /// (StepParameterKey names; Java's HashSet order is not reproducible, Rust writes declaration
-    /// order). `eval_index` is Rust-only (Java pushes every evaluation sequence at once).
+    /// order).
     fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         use serde_json::Value;
         use ffb_model::model::re_roll_sources;
@@ -963,7 +956,17 @@ mod tests {
         assert_ne!(first, second);
         let out = step.handle_command(&Action::BlockChoice { die_index: 0, target_id: Some(second) }, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep, "both dice chosen: evaluation sequences follow");
-        assert!(!out.pushes.is_empty());
+        // Java nextStep :449-454 + generateBlockEvaluationSequence :482-493: one push per target,
+        // each followed by that roll's publishes, all at once; the step itself ends (no re-push).
+        use crate::step::framework::OrderedEffect;
+        assert!(!out.push_self, "the step ends: Java pushes every sequence in one nextStep");
+        let kinds: Vec<char> = out.ordered.iter()
+            .map(|e| match e { OrderedEffect::Push(_) => 'S', OrderedEffect::Publish(_) => 'p' }).collect();
+        assert_eq!(kinds.iter().filter(|k| **k == 'S').count(), 2, "one sequence per target: {kinds:?}");
+        assert_eq!(kinds[0], 'S', "a push first, then its publishes: {kinds:?}");
+        let second_push = kinds.iter().skip(1).position(|k| *k == 'S').expect("second push") + 1;
+        assert!(second_push > 1 && kinds[1..second_push].iter().all(|k| *k == 'p'),
+            "the first roll's publishes come before the second push: {kinds:?}");
     }
 
     /// Java bb2025 StepBlockRollMultiple.init :111-116: each roll takes the target's
