@@ -257,6 +257,15 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     injury types and the DropPlayerContext routing left). Gate 30/30 on the merged tree. Next
     agent: dwarfen wisdom + prayers first (they unblock the acceptance tapes), then the
     acceptance table, then grit, pass block, catch, pastries, jump.
+  - 12-14 ~18:20 on `u15`: **command validation** done (9 switches, 0909 to head:
+    PASS_RANGE_GUARD, TTM_DUPLICATE_GUARD, END_TURN_COMMAND_VALIDATOR, TRIM_UNSAFE_MOVE_STACK,
+    TURN_ACTION_LIMIT, FEEDING_VICTIM_SERVICE, APOTHECARY_SENDER, SWOOP_ANSWER,
+    BLOCK_COMMAND_VALIDATOR); gate 30/30, u15 tests green. Merge note: SWITCHES must stay sorted
+    by master date (a revision turns on the first N); the merge re-sorted three bomb rows. Open
+    from it: at TRIM_UNSAFE_MOVE_STACK an emptied path reaches Rust's StepInitMoving as an empty
+    MOVE_STACK and Rust waits for a new path, where Java ends the move -- to be checked when the
+    acceptance tapes run. Groups 3-5 (squig rage, re-roll dialogs incl. the rest of
+    OfferedSkillService, optional roll modifiers): agent started.
 - [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
