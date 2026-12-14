@@ -17,6 +17,19 @@ of R9.1 is still open then moves to U5.1. The speed backlog (`FINISH_BACKLOG.md`
 
 ## RESUME HERE
 
+2026-12-14 ~09:10: done since 08:30: U0.3 (cert24 ALL SUITES GREEN incl. views; README table),
+U6.3 (merged, 4 engine bugs, gate 10/10, pushed), R9.1 bc7 19/20 (the red = missing
+clientFieldCoordinate encoding, fixed). U3.3 follower drifts D17-D21 committed (2011-era server
+differences); bb2016 92 re-follow on `D:/ffb_scratch/ffb-ai-u33f.jar` (`refollow_set.py bb2016_92f
+2 --no-build`). Running (resumable): replay lanes (`D:/ffb_scratch/replay8/lane.cmd 0 2` / `1 3`);
+U1.4 chain `D:/ffb_scratch/u14_refollow.cmd` (head done: it measures the follower, median stop sync
+186 vs 2,560, so an agent adapts ReplayFollow in the three `D:/ffb_scratch/u14_*` trees to
+`-f2` jars); U3.1 download paused until ~09:31 by `D:/ffb_scratch/bb2020_dl_resume.cmd` (112/300
+on disk; FUMBBL stopped answering 08:29); agents: U3.3 bb2016 GUI arms (8 Rust tapes), U6.2,
+R8.1 gui_check's 4 FAILs (games goblin v human, resume, admin, one generated game). Next: replay
+suite manifest rewrite (`replay_suite.py write`, 12 new whistles) after a run on the D21 jar;
+census (U4.1, R8.1).
+
 2026-12-14 ~08:30 (after the 00:30 Windows-Update reboot; user 12-14: "work autonomously until
 the parity backlog is cleared", decisions recorded under Decisions): done U0.4, U1.3, U6.1, U6.4.
 Running (all resumable): cert24 view-star (`D:/ffb_scratch/cert24/view24_star_6w.cmd`, 6 workers,
