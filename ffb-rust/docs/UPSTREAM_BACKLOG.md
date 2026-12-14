@@ -307,7 +307,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   folded-path `turn_started` red fixed with a Java-derived test; reports, events and the stack in
   the tape verdict (`scripts/bc_set.py`, `tape_replay`, Java `TapeReplay`); the two unchecked
   kinds of decision checked or listed; the `bc` line inside ALL GREEN; then the 1,000 games.
-- [ ] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
+- [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
   - Done 12-14 ~12:50: `sweep_worker.ps1 -bias <x>`; `cert_chain.ps1 -suites bias` (mirror job
