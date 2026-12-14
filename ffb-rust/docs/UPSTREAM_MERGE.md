@@ -530,3 +530,65 @@ Checks at the end (merged with `u15`): generator ports 77 equal / 0 differ; step
 differ (baseline); skill behaviours 0 differ; skill properties 0/0; tracker missing 0 / found 0.
 `cargo test --workspace` green. Base gate (`--mask 0x1F --n 3`, 10 matchups, in-repo jar): 30/30
 on parity, reports, events and stack (seeds 1206820-1206935).
+
+## U1.5 re-roll service layer (u15g, 2026-12-14)
+
+Same method as the acceptance-driven groups (88 tapes of `U14_FIXED_BY_BUILD.txt`, 60 OK before).
+Upstream's service classes (`ReRollService`, `ReRollRequest`, `OfferedReRollSourceService`) only
+build dialogs and check what a client may answer; what changes the game state at 1121 is the
+bb2025 `RollMechanic.useReRoll` rework, and that is what was ported, as one change set.
+
+| # | switch | upstream (master date) | Java 3.2.0 side | Java oracle side (1121) | Rust | unit tests |
+|---|---|---|---|---|---|---|
+| 4 | EXPLICIT_TEAM_RE_ROLL_SOURCES | `666d08759`, `5ef01d4d1`, `e9f17d18a`, `b6fedf466` (rows n321-n325), PR #349 `29c205e32` (11-04) | bb2025 `RollMechanic.java:289-330` (useReRoll by source name), `:432-488` (useTeamReRoll, findUsedTeamReRollSource: first special source, then Leader) | bb2025 `RollMechanic.java:289-320` (ReRollSourceComposer compositions), `:336-353` useProReRoll, `:367-389` useTeamReRolls (an unavailable part fails, nothing spent), `:397-404` regularReRolls, `:434-447` useTeamReRoll, `:463-477` findUsedTeamReRollSource (TEAM_RE_ROLL: Leader, then a regular re-roll, a drive bonus re-roll last; DRIVE_BONUS_RE_ROLL: the first of BC / PUTC / SotS), `:491-495`; `ReRollSources.java:39-42` (DRIVE_BONUS_RE_ROLL "Drive Bonus ReRoll", MASCOT_DRIVE_BONUS, PRO_DRIVE_BONUS, PRO_MASCOT_DRIVE_BONUS) | `step/util_server_re_roll.rs` (`decompose`, `use_pro_re_roll`, `use_team_re_rolls`, `regular_re_rolls`, `find_used_team_re_roll_source_by_selection`), `ffb-model/src/model/re_roll_sources.rs` (`UPSTREAM_SOURCES`, outside the 3.2.0 registry), `ffb-server` `upstream_source_at_revision` (an upstream source is a decline below the switch, as `ReRollSources.forName` gives null) | `a_team_re_roll_spends_the_leader_before_a_drive_bonus_re_roll_from_the_switch_on`, `a_drive_bonus_re_roll_spends_the_one_drive_re_roll_from_the_switch_on`, `a_team_re_roll_from_an_empty_bank_fails_from_the_switch_on` (v `a_team_reroll_spend_at_bank_zero_still_consumes_and_goes_negative` at base), `a_drive_bonus_source_is_a_decline_below_the_switch` (server) |
+| 4b | APOTHECARY_CHOICE_FROM_DIALOG | `aa579730e` + `a02ae611c`, PR #325 `294f6a58e` (10-27, after TURN_ACTION_LIMIT) | `ClientCommandApothecaryChoice` carries playerState / seriousInjury; bb2025 `StepApothecary` takes them | `ClientCommandApothecaryChoice.java` (`choiceNewInjury` only); bb2025 `StepApothecary.java:136-148, 545-554`, `StepApothecaryMultiple.java:225-239, 654-660`: the old or new injury of the shown DialogApothecaryChoiceParameter, for the dialog's player only | `ffb-protocol` `ClientCommandApothecaryChoice.choice_new_injury` (read when present, written only when set), `ffb-server` `apothecary_choice_from_dialog` | `an_apothecary_choice_takes_the_dialogs_injury_from_the_switch_on` (server) |
+
+Notes:
+
+- 4b was found on the way: 1966039 sent the 1121 `clientApothecaryChoice` (`choiceNewInjury`), which
+  Rust failed to decode (no `playerState`) and dropped.
+- Five 3.2.0 unit tests spent a team re-roll for a player that is not on the acting team (or with
+  no player at all); 1121 refuses that (`isTeamReRollAvailable`). They are pinned to
+  `ServerRevision::base()`: `util_server_re_roll` (`make_game`, the Loner test, the bb2016 latch
+  test, the empty-bank test), bb2025 `step_block_roll::trr_reroll_produces_fresh_set_of_dice`,
+  bb2025 `step_stand_up::accept_reroll_then_success_returns_next_step`.
+- Not ported: the 1121 dialogs and offers (`OfferedReRollSourceService`, the DRIVE_BONUS / LEADER
+  re-roll properties, `ReRollRequest`), and the pass-block team re-roll (`e8b09ee60`,
+  `findReRollTeam`); no acceptance tape needs them.
+
+Acceptance (OK of 88): **67** after group 4 (65 with EXPLICIT_TEAM_RE_ROLL_SOURCES, 67 with
+APOTHECARY_CHOICE_FROM_DIALOG). Of the 9 group-4 tapes, 8 now run to the end; 1966068 runs past
+its re-roll stop and stops later on a bb2025 serious injury name (below), and 1966165 / 1966123
+now stop on group 5.
+
+Group 5 (optional roll modifiers) is not ported. It is the whole 1121 bb2025 `StepMoveDodge`
+(15 commits from `02ec68aa9` to `43a845f6c`, master 10-23 / 10-24, one unit-port behind one switch):
+Break Tackle's modifiers become optional (`BreakTackle.java` 1121 `isSkillSelected`), a failed
+or Diving-Tackle-threatened dodge offers the minimal rescuing modifier sets
+(`DodgeModifierSelectionService`, `AgilityModifierSelectionService`,
+`OptionalRollModifierService`) in DialogReRollModifierChoiceParameter together with the re-roll,
+the coach answers with the new `clientReRollModifierChoice` (playerId, skillArray,
+reRolledAction), the step commits the skills (`commitModifierSkills`, ReportSkillUse
+ADD_DODGE_MODIFIER) and re-evaluates the same die; the Dodge skill re-roll is no longer used
+automatically when options exist; new step parameters SELECTED_DODGE_MODIFIER_SKILLS and
+MODIFIER_CHOICE_OFFERED; and the move-square preview (`AgilityMechanic.minimumRollDodgePreview`)
+counts optional every-turn bonuses and a Diving Tackle. 17 of the 88 tapes send
+`clientReRollModifierChoice` (all Break Tackle on a Dodge).
+
+First stops left (21):
+
+| first stop | tapes | owner / upstream |
+|---|---|---|
+| optional dodge modifiers: `clientReRollModifierChoice` (Break Tackle), or the dodge preview in the field markers (Java needs 2 more: Diving Tackle, or 1 less: Break Tackle) | 6 (1966074, 1966136, 1966143, 1966148, 1966165, 1966123) | group 5, 1121 bb2025 StepMoveDodge (`02ec68aa9`..`43a845f6c`, 10-23) |
+| bb2025 serious injury "Broken Shoulder (-ST)" where Rust rolls "Dislocated Shoulder (-ST)" | 1 (1966068) | `1c7a152b2` via PR #364 `33cf26ae5` (11-15): bb2025 `SeriousInjury.BROKEN_SHOULDER`, `RollMechanic.java:101`. Rust's `SeriousInjuryKind::BrokenShoulder` is a bb2016 stand-in today, so the port needs its own variant |
+| one kick-off / scatter coordinate (same square, one axis differs) | 4 (1966067, 1966069, 1966087, 1966109) | not identified (1121) |
+| TTM with Bullseye (The Ballista): thrown player lands in Reserve in Rust, Prone on the pitch in Java | 2 (1965146, 1965900) | not identified |
+| Rust ends the turn (betweenTurns) where Java is at selectBlitzTarget | 1 (1964012) | not identified |
+| single fields: turn-data flag (1963722), a number (1963966, 1964567, 1964661, 1965221), a coordinate (1964135), prone v reserve (1966002) | 7 | not identified |
+
+(1966062, an acting player Rust kept at selectBlitzTarget, runs to the end since group 4.)
+
+Checks (merged with `u15`): generator ports 77 equal / 0 differ; step parameters 107 differ
+(baseline); skill behaviours 0 differ; skill properties 0/0; tracker missing 0 / found 0.
+`cargo test --workspace` green. Base gate (`--mask 0x1F --n 3`, 10 matchups, in-repo jar): 30/30
+on parity, reports, events and stack (seeds 1209677-1209864).

@@ -873,6 +873,20 @@ pub fn use_reroll_with_events(
     let re_roll_source = chosen.as_ref().unwrap_or(re_roll_source);
     let name = re_roll_source.name.clone();
     let mut events = Vec::new();
+    // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES: 1121 bb2025 RollMechanic.useReRoll (:289-320) takes the
+    // source apart with ReRollSourceComposer first; anything else is a skill re-roll.
+    if game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::EXPLICIT_TEAM_RE_ROLL_SOURCES)
+    {
+        if let Some(composition) = decompose(&name) {
+            return if composition.pro {
+                use_pro_re_roll(game, composition, player_id, rng)
+            } else {
+                use_team_re_rolls(game, composition, player_id, rng)
+            };
+        }
+        return use_pro_or_skill_re_roll(game, re_roll_source, player_id, rng, None);
+    }
     // Java RollMechanic.useReRoll: `teamReRoll = TEAM_RE_ROLL == reRollSource` ("TRR" is Rust's
     // tag for TEAM_RE_ROLL). A step that keeps the client's source spells it as Java names it,
     // "Team ReRoll" (bb2025 StepBlockRollMultiple :157-171, :258: a Multiple Block's team
@@ -1203,6 +1217,165 @@ fn update_turn_data_after_re_roll_usage(td: &mut ffb_model::model::turn_data::Tu
     }
 }
 
+// ── §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (1121 bb2025 RollMechanic, ReRollSourceComposer) ──
+
+/// Java `ReRollSources.TEAM_RE_ROLL` / `DRIVE_BONUS_RE_ROLL` by name.
+const TEAM_RE_ROLL: &str = "Team ReRoll";
+const DRIVE_BONUS_RE_ROLL: &str = "Drive Bonus ReRoll";
+
+/// 1121 `ReRollSourceComposition`: whether the source rolls Pro, uses the mascot, and which team
+/// re-roll (TEAM_RE_ROLL, DRIVE_BONUS_RE_ROLL or none) backs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ReRollSourceComposition {
+    pro: bool,
+    mascot: bool,
+    team_re_roll_source: Option<&'static str>,
+}
+
+/// 1121 `ReRollSourceComposer.decompose` (`ReRollSourceComposer.java:17-40`, the COMPOSITIONS
+/// map): the parts of a composed source, None for every other source. Rust spells
+/// TEAM_RE_ROLL "TRR".
+fn decompose(name: &str) -> Option<ReRollSourceComposition> {
+    let c = |pro, mascot, team_re_roll_source| Some(ReRollSourceComposition { pro, mascot, team_re_roll_source });
+    match name {
+        "TRR" | TEAM_RE_ROLL => c(false, false, Some(TEAM_RE_ROLL)),
+        DRIVE_BONUS_RE_ROLL => c(false, false, Some(DRIVE_BONUS_RE_ROLL)),
+        "Team Mascot" => c(false, true, None),
+        "Mascot TRR" => c(false, true, Some(TEAM_RE_ROLL)),
+        "Mascot Drive Bonus" => c(false, true, Some(DRIVE_BONUS_RE_ROLL)),
+        "Pro" => c(true, false, None),
+        "Pro TRR" => c(true, false, Some(TEAM_RE_ROLL)),
+        "Pro Drive Bonus" => c(true, false, Some(DRIVE_BONUS_RE_ROLL)),
+        "Pro Mascot" => c(true, true, None),
+        "Pro Mascot TRR" => c(true, true, Some(TEAM_RE_ROLL)),
+        "Pro Mascot Drive Bonus" => c(true, true, Some(DRIVE_BONUS_RE_ROLL)),
+        _ => None,
+    }
+}
+
+/// 1121 bb2025 `RollMechanic.useProReRoll` (:336-353): no Pro or Pro used -> false; else mark Pro
+/// used (usedPro, `markSkillUsed` for a tracked skill), roll it, and when it fails and the source
+/// has a fallback that grants a re-roll, roll Pro again.
+fn use_pro_re_roll(game: &mut Game, composition: ReRollSourceComposition, player_id: &str, rng: &mut GameRng)
+    -> (bool, Vec<ffb_model::events::GameEvent>)
+{
+    use ffb_model::model::property::named_properties::NamedProperties;
+    let mut events = Vec::new();
+    let state = game.field_model.player_state(player_id).unwrap_or_default();
+    let pro_skill = game.player(player_id)
+        .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_REROLL_ONCE_PER_TURN));
+    let Some(pro_skill) = pro_skill else { return (false, events) };
+    if state.has_used_pro() {
+        return (false, events);
+    }
+    game.field_model.set_player_state(player_id, state.change_used_pro(true));
+    mark_tracked_skill_used(game, player_id, pro_skill);
+    let mut successful = pro_roll(game, player_id, rng);
+    let has_fallback = composition.mascot || composition.team_re_roll_source.is_some();
+    if !successful && has_fallback {
+        let (granted, team_events) = use_team_re_rolls(game, composition, player_id, rng);
+        events.extend(team_events);
+        if granted {
+            successful = pro_roll(game, player_id, rng);
+        }
+    }
+    (successful, events)
+}
+
+/// 1121 bb2025 `RollMechanic.markSkillUsed` (:322-331): only a skill tracked outside the
+/// activation, on the acting player when the roller is the acting player, else on the player.
+fn mark_tracked_skill_used(game: &mut Game, player_id: &str, skill: ffb_model::enums::SkillId) {
+    if skill.usage_type_for(game.rules).track_outside_activation() {
+        crate::step::util_server_steps::mark_skill_used(game, player_id, skill);
+    }
+}
+
+/// 1121 bb2025 `RollMechanic.useTeamReRolls` (:367-389): the mascot (when the source has it and
+/// it is available), then the team re-roll part; a part that is not available counts as failed.
+fn use_team_re_rolls(game: &mut Game, composition: ReRollSourceComposition, player_id: &str, rng: &mut GameRng)
+    -> (bool, Vec<ffb_model::events::GameEvent>)
+{
+    let mut events = Vec::new();
+    let mechanic = crate::mechanic::roll_mechanic_for(game.rules);
+    let (team_available, mascot_available) = match game.player(player_id) {
+        Some(player) => (
+            composition.team_re_roll_source.is_some_and(|source|
+                mechanic.is_team_re_roll_available(game, player)
+                    && find_used_team_re_roll_source_by_selection(game.turn_data(), source).is_some()),
+            mechanic.is_mascot_available(game, player),
+        ),
+        None => (false, false),
+    };
+    if composition.mascot && mascot_available {
+        let mascot_type = game.turn_data().inducement_set
+            .for_usage(ffb_model::inducement::usage::Usage::CONDITIONAL_REROLL)
+            .map(|s| s.to_string()).unwrap_or_default();
+        let mascot_roll = rng.d6();
+        let successful = mascot_roll >= MASCOT_MINIMUM_ROLL;
+        use_mascot(game, rng, &mut events, mascot_roll, successful, !successful && team_available, &mascot_type);
+        if successful {
+            let (ok, event) = loner_roll(game, player_id, rng);
+            events.extend(event);
+            return (ok, events);
+        }
+    }
+    if !team_available {
+        return (false, events);
+    }
+    let source = composition.team_re_roll_source.unwrap_or(TEAM_RE_ROLL);
+    // 1121 `useTeamReRoll` (:434-449): Team Captain first, then the source actually spent.
+    let rr_saved = check_team_captain(game, rng, &mut events);
+    let td = game.turn_data_mut();
+    let used = find_used_team_re_roll_source_by_selection(td, source).unwrap_or(TEAM_RE_ROLL);
+    if !rr_saved {
+        update_turn_data_after_re_roll_usage(td, used);
+    }
+    game.report_list.add(ffb_model::report::report_re_roll::ReportReRoll::new(
+        Some(player_id.to_string()), ReRollSource::new(used), false, 0));
+    let (ok, event) = loner_roll(game, player_id, rng);
+    events.extend(event);
+    (ok, events)
+}
+
+/// 1121 bb2025 `RollMechanic.regularReRolls` (:396-404): the bank without the drive bonus
+/// re-rolls and an available Leader.
+fn regular_re_rolls(td: &ffb_model::model::turn_data::TurnData) -> i32 {
+    let mut re_rolls = td.rerolls - td.rerolls_brilliant_coaching_one_drive
+        - td.rerolls_pump_up_the_crowd_one_drive - td.reroll_show_star_one_drive;
+    if td.leader_state == ffb_model::enums::LeaderState::Available {
+        re_rolls -= 1;
+    }
+    re_rolls
+}
+
+/// 1121 bb2025 `RollMechanic.findDriveBonusReRollSource` (:490-495): the first drive bonus source
+/// with re-rolls left (Brilliant Coaching, Pump up the Crowd, Star of the Show).
+fn find_drive_bonus_re_roll_source(td: &ffb_model::model::turn_data::TurnData) -> Option<&'static str> {
+    ["Brilliant Coaching ReRoll", "Pump up the Crowd", "Star of the Show"].into_iter()
+        .find(|source| is_special_re_roll_source_available(td, source))
+}
+
+/// 1121 bb2025 `RollMechanic.findUsedTeamReRollSource` (:461-477): DRIVE_BONUS_RE_ROLL -> the
+/// first drive bonus source; TEAM_RE_ROLL -> Leader, else a regular re-roll, else a drive bonus
+/// source; any other selection -> none.
+fn find_used_team_re_roll_source_by_selection(td: &ffb_model::model::turn_data::TurnData, selected: &str)
+    -> Option<&'static str>
+{
+    if selected == DRIVE_BONUS_RE_ROLL {
+        return find_drive_bonus_re_roll_source(td);
+    }
+    if selected != TEAM_RE_ROLL {
+        return None;
+    }
+    if td.leader_state == ffb_model::enums::LeaderState::Available {
+        return Some("Leader");
+    }
+    if regular_re_rolls(td) > 0 {
+        return Some(TEAM_RE_ROLL);
+    }
+    find_drive_bonus_re_roll_source(td)
+}
+
 /// Java `RollMechanic.useReRoll` past the team re-roll: the Pro branch (a source whose skill is
 /// Pro: PRO, and in bb2025 PRO_TRR / PRO_MASCOT / PRO_MASCOT_TRR, whose superior is PRO), then
 /// any other skill source.
@@ -1326,13 +1499,15 @@ mod mascot_tests {
     use ffb_model::report::report_id::ReportId;
     use ffb_model::util::rng::GENERAL_DICE_CATEGORY;
 
-    /// A bb2025 game, home acting, one Team Mascot use and `rerolls` team re-rolls.
+    /// A bb2025 game, home acting, one Team Mascot use and `rerolls` team re-rolls, at the 3.2.0
+    /// base (these tests cite the 3.2.0 RollMechanic; §U1.5's 1121 side has its own below).
     fn game(rerolls: i32) -> Game {
         let mut g = Game::new(
             crate::step::framework::test_team("home", 0),
             crate::step::framework::test_team("away", 0),
             Rules::Bb2025,
         );
+        g.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         g.home_playing = true;
         g.turn_data_home.rerolls = rerolls;
         g.turn_data_home.inducement_set.add_inducement(Inducement::new("teamMascot", 1, vec![Usage::CONDITIONAL_REROLL]));
@@ -1689,11 +1864,27 @@ mod tests {
             crate::step::framework::test_team("away", 0),
             Rules::Bb2025,
         );
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.turn_data_mut().rerolls = 0;
         let mut rng = ffb_model::util::rng::GameRng::new(0);
         let consumed = use_reroll(&mut game, &ReRollSource::new("TRR"), "nobody", &mut rng);
         assert!(consumed, "the spend is unconditional once the offer was made");
         assert_eq!(game.turn_data_mut().rerolls, -1, "the counter goes negative, as Java's does");
+    }
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES, the other side of the test above: 1121
+    /// `useTeamReRolls` (bb2025 `RollMechanic.java:371-372, 385-387`) spends only an available
+    /// team re-roll (`isTeamReRollAvailable` needs a re-roll in the bank); from an empty bank the
+    /// re-roll fails and nothing is spent.
+    #[test]
+    fn a_team_re_roll_from_an_empty_bank_fails_from_the_switch_on() {
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("1121").unwrap();
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 0;
+        add_player_with_skill(&mut game, "p", SkillId::Block);
+        assert!(!use_reroll(&mut game, &ReRollSource::new("TRR"), "p", &mut GameRng::new(0)));
+        assert_eq!(game.turn_data_home.rerolls, 0);
     }
 
     /// Java bb2016 `RollMechanic.minimumLonerRoll` returns a FIXED 4 (the LRB6 Loner has no
@@ -1735,8 +1926,12 @@ mod tests {
     use ffb_model::types::FieldCoordinate;
     use std::collections::HashSet;
 
+    /// A bb2025 game at the 3.2.0 base: the tests below cite the 3.2.0 RollMechanic (from the
+    /// switch EXPLICIT_TEAM_RE_ROLL_SOURCES on, an unavailable team re-roll is not spent).
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        game
     }
 
     /// Java's `RollMechanic.isTeamReRollAvailable` opens with `actingTeam.hasPlayer(pPlayer)`: a
@@ -1810,6 +2005,7 @@ mod tests {
                 ..Default::default()
             });
             let mut game = Game::new(home, test_team("away", 0), Rules::Bb2025);
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
             game.turn_data_home.rerolls = 3;
             game
         };
@@ -1850,6 +2046,7 @@ mod tests {
             (Rules::Bb2025, false),
         ] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
             game.turn_data_home.rerolls = 3;
             assert!(use_reroll(&mut game, &src, "nobody", &mut GameRng::new(0)));
             assert_eq!(game.turn_data_home.rerolls, 2, "{rules:?} always spends from the bank");
@@ -2170,6 +2367,72 @@ mod tests {
         };
         assert_eq!(run(ServerRevision::base()), (1, Some("Mascot TRR".to_string())));
         assert_eq!(run(ServerRevision::at("0909").unwrap()), (1, Some("Team ReRoll".to_string())));
+    }
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES. A bb2025 game with 3 re-rolls, one of them a
+    /// Brilliant Coaching one-drive re-roll, and the Leader available; the step spends TEAM_RE_ROLL.
+    /// 3.2.0 (and 0909) `findUsedTeamReRollSource` (3.2.0 bb2025 `RollMechanic.java:452-462`, 0909
+    /// :455-470): the first available special source, Brilliant Coaching, before the Leader. 1121
+    /// (`RollMechanic.java:461-477`): TEAM_RE_ROLL takes the Leader first, then a regular re-roll
+    /// (`regularReRolls` :396-404), a drive bonus re-roll only when nothing else is left
+    /// (FUMBBL 1966039).
+    fn spent_source(rev: ffb_model::model::server_revision::ServerRevision, bc: i32, leader: bool, source: &str)
+        -> (i32, i32, ffb_model::enums::LeaderState, Vec<String>, bool)
+    {
+        use ffb_model::enums::LeaderState;
+        use ffb_model::report::report_id::ReportId;
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.server_revision = rev;
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 3;
+        game.turn_data_home.rerolls_brilliant_coaching_one_drive = bc;
+        game.turn_data_home.leader_state = if leader { LeaderState::Available } else { LeaderState::None };
+        add_player_with_skill(&mut game, "p", SkillId::Block);
+        let ok = use_reroll(&mut game, &ReRollSource::new(source), "p", &mut GameRng::new(0));
+        let reported = game.report_list.get_reports().iter()
+            .filter_map(|r| r.to_json())
+            .filter(|j| j["reportId"] == ReportId::RE_ROLL.get_name())
+            .map(|j| j["reRollSource"].as_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>();
+        (game.turn_data_home.rerolls, game.turn_data_home.rerolls_brilliant_coaching_one_drive,
+            game.turn_data_home.leader_state, reported, ok)
+    }
+
+    #[test]
+    fn a_team_re_roll_spends_the_leader_before_a_drive_bonus_re_roll_from_the_switch_on() {
+        use ffb_model::enums::LeaderState;
+        use ffb_model::model::server_revision::ServerRevision;
+        let s = |v: &str| vec![v.to_string()];
+        let base = ServerRevision::base();
+        let o1121 = ServerRevision::at("1121").unwrap();
+        assert_eq!(spent_source(base.clone(), 1, true, "TRR"),
+            (2, 0, LeaderState::Available, s("Brilliant Coaching ReRoll"), true));
+        assert_eq!(spent_source(ServerRevision::at("0909").unwrap(), 1, true, "TRR"),
+            (2, 0, LeaderState::Available, s("Brilliant Coaching ReRoll"), true));
+        assert_eq!(spent_source(o1121.clone(), 1, true, "TRR"), (2, 1, LeaderState::Used, s("Leader"), true));
+        // No Leader: a regular re-roll (3 - 1 BC = 2 left) before the drive bonus one.
+        assert_eq!(spent_source(o1121.clone(), 1, false, "TRR"), (2, 1, LeaderState::None, s("Team ReRoll"), true));
+        // Only the drive bonus re-roll left: TEAM_RE_ROLL falls back to it.
+        assert_eq!(spent_source(o1121, 3, false, "TRR"), (2, 2, LeaderState::None, s("Brilliant Coaching ReRoll"), true));
+    }
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES: DRIVE_BONUS_RE_ROLL ("Drive Bonus ReRoll") spends the
+    /// first drive bonus source (1121 `RollMechanic.java:463-465`, `findDriveBonusReRollSource`
+    /// :490-495), and a source that is not available counts as a failed re-roll with nothing spent
+    /// (`useTeamReRolls` :379-381). 3.2.0 has no such source: ReRollSources.forName gives null, a
+    /// decline at the command (`upstream_source_at_revision` in the server bridge), and named to
+    /// the 3.2.0 useReRoll it is no branch (3.2.0 `RollMechanic.java:289-330`): nothing.
+    #[test]
+    fn a_drive_bonus_re_roll_spends_the_one_drive_re_roll_from_the_switch_on() {
+        use ffb_model::enums::LeaderState;
+        use ffb_model::model::server_revision::ServerRevision;
+        let o1121 = ServerRevision::at("1121").unwrap();
+        assert_eq!(spent_source(o1121.clone(), 1, true, "Drive Bonus ReRoll"),
+            (2, 0, LeaderState::Available, vec!["Brilliant Coaching ReRoll".to_string()], true));
+        assert_eq!(spent_source(o1121, 0, false, "Drive Bonus ReRoll"),
+            (3, 0, LeaderState::None, vec![], false));
+        assert_eq!(spent_source(ServerRevision::base(), 1, true, "Drive Bonus ReRoll"),
+            (3, 1, LeaderState::Available, vec![], false));
     }
 
     /// Java `useTeamReRoll` has no bank check — availability gates the OFFER, never the spend

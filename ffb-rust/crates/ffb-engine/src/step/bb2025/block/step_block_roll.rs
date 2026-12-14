@@ -1485,6 +1485,9 @@ mod tests {
         step.re_rolled_action = Some("BLOCK".into());
         step.re_roll_source = Some("TRR".into());
         let mut game = make_game();
+        // 3.2.0 RollMechanic.useTeamReRoll spends without asking who rolled; from §U1.5
+        // EXPLICIT_TEAM_RE_ROLL_SOURCES `isTeamReRollAvailable` needs the roller on the acting team.
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.home_playing = true;
         game.turn_data_mut().rerolls = 1;
         let mut rng = GameRng::new(42);

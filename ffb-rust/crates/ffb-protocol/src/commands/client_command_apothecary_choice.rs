@@ -16,6 +16,11 @@ pub struct ClientCommandApothecaryChoice {
     pub old_player_state: Option<PlayerState>,
     /// Java: `fSeriousInjury`
     pub serious_injury: Option<SeriousInjuryKind>,
+    /// Upstream `choiceNewInjury` (§U1.5 APOTHECARY_CHOICE_FROM_DIALOG, aa579730e / a02ae611c,
+    /// merged 294f6a58e 2026-10-27; 1121 `ClientCommandApothecaryChoice.java:15-16`): the client
+    /// names only old or new, the server takes the injury from its dialog. Not part of the 3.2.0
+    /// wire format; read when present, written only when set.
+    pub choice_new_injury: Option<bool>,
 }
 
 impl Default for ClientCommandApothecaryChoice {
@@ -26,6 +31,7 @@ impl Default for ClientCommandApothecaryChoice {
             player_state: None,
             old_player_state: None,
             serious_injury: None,
+            choice_new_injury: None,
         }
     }
 }
@@ -68,6 +74,9 @@ impl ClientCommandApothecaryChoice {
         for key in ["playerState", "seriousInjury", "playerStateOld"] {
             map.entry(key.to_string()).or_insert(serde_json::Value::Null);
         }
+        if let Some(choice_new_injury) = self.choice_new_injury {
+            map.insert("choiceNewInjury".to_string(), serde_json::json!(choice_new_injury));
+        }
         serde_json::Value::Object(map)
     }
 
@@ -82,6 +91,7 @@ impl ClientCommandApothecaryChoice {
             // Java :69: the SeriousInjury of that name.
             serious_injury: json.get("seriousInjury").and_then(|v| v.as_str())
                 .and_then(|s| SeriousInjuryKind::from_java_name(s).or_else(|| SeriousInjuryKind::from_name(s))),
+            choice_new_injury: json.get("choiceNewInjury").and_then(|v| v.as_bool()),
         }
     }
 }

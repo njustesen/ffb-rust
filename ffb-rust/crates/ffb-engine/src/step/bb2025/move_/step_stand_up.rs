@@ -561,6 +561,9 @@ mod tests {
     #[test]
     fn accept_reroll_then_success_returns_next_step() {
         let mut game = make_game();
+        // No acting player id: 3.2.0 RollMechanic.useTeamReRoll spends anyway; from §U1.5
+        // EXPLICIT_TEAM_RE_ROLL_SOURCES the roller must be on the acting team.
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.set_turn_mode(TurnMode::Regular);
         game.home_playing = true;
         game.turn_data_home.rerolls = 1;
