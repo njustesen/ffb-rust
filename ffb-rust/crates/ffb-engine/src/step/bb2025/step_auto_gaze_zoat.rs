@@ -379,7 +379,6 @@ mod tests {
         let mut game = make_game();
         add_zoat(&mut game, "zoat", FieldCoordinate::new(5, 5));
         game.field_model.set_player_state("zoat", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING));
-        game.acting_player.has_acted = false;
 
         let mut step = StepAutoGazeZoat::new();
         step.old_player_state = Some(ffb_model::enums::PlayerState::new(ffb_model::enums::PS_PRONE));
@@ -402,7 +401,6 @@ mod tests {
         add_zoat(&mut game, "zoat", FieldCoordinate::new(5, 5));
         game.acting_player.player_id = Some("zoat".into());
         game.field_model.set_player_state("zoat", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING));
-        game.acting_player.has_acted = false;
         game.acting_player.has_moved = true;
 
         let mut step = StepAutoGazeZoat::new();

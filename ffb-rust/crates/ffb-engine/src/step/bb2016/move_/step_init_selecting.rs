@@ -814,7 +814,6 @@ mod tests {
             game.acting_player.player_id = Some("p1".into());
             game.acting_player.player_action = Some(PlayerAction::Blitz);
             game.acting_player.standing_up = true;
-            game.acting_player.has_acted = false;
             game.acting_player.current_move = 0;
             game.acting_player.goes_for_it = false;
             (game, StepInitSelecting::new("end".into()))

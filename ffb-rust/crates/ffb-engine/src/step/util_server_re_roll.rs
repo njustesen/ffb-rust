@@ -1159,6 +1159,21 @@ mod mascot_tests {
         g.turn_data_home.inducement_set.get("teamMascot").map(|i| i.get_uses()).unwrap_or(-1)
     }
 
+    /// `Game::command_re_roll_source` (Rust-only, not state) stands for the step field Java's
+    /// `AbstractStepWithReRoll.handleCommand` CLIENT_USE_SKILL arm (:61-67) sets
+    /// (`setReRollSource(skill.getRerollSource(SINGLE_DIE))`) before re-running the step: the
+    /// source `RollMechanic.useReRoll` then spends. Rust steps record "TRR" at the offer, so the
+    /// command's source must win over the step's, and is spent once.
+    #[test]
+    fn the_command_re_roll_source_wins_over_the_steps_and_is_taken() {
+        let mut g = game(2);
+        g.command_re_roll_source = Some(ReRollSource::new("Brilliant Coaching ReRoll"));
+        let ok = use_reroll(&mut g, &ReRollSource::new("TRR"), "p1", &mut GameRng::new(0));
+        assert!(!ok, "the command's source re-rolls nothing (see the test below)");
+        assert_eq!(g.turn_data_home.rerolls, 2, "the step's TRR is not spent");
+        assert!(g.command_re_roll_source.is_none(), "taken by the one use");
+    }
+
     /// bb2025 RollMechanic.useReRoll :294-401: BRILLIANT_COACHING named as the source is neither
     /// TEAM_RE_ROLL nor a mascot nor a skill, so no branch runs and `successful` stays false: no
     /// die, nothing spent, no report (FUMBBL replay 1965389 cmd 92).

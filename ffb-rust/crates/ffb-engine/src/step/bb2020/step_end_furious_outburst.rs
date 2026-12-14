@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn marks_blitz_used_when_has_acted() {
         let mut game = make_game();
-        game.acting_player.has_acted = true;
+        game.acting_player.has_triggered_effect = true;
         let mut step = StepEndFuriousOutburst::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.turn_data().blitz_used);
@@ -242,7 +242,6 @@ mod tests {
     #[test]
     fn marks_blitz_used_from_the_computed_acted_predicate_not_the_bare_flag() {
         let mut game = make_game();
-        game.acting_player.has_acted = false;
         game.acting_player.has_blocked = true;
         assert!(game.acting_player.acted(), "the stab makes the COMPUTED predicate true");
         let mut step = StepEndFuriousOutburst::new();
@@ -254,7 +253,6 @@ mod tests {
     #[test]
     fn does_not_mark_blitz_used_when_not_acted() {
         let mut game = make_game();
-        game.acting_player.has_acted = false;
         assert!(!game.acting_player.acted(), "no sub-flag may be set either");
         let mut step = StepEndFuriousOutburst::new();
         step.start(&mut game, &mut GameRng::new(0));

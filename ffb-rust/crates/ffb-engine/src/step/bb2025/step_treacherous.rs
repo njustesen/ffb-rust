@@ -246,7 +246,6 @@ mod tests {
         game.home_playing = true;
         game.acting_player.player_id = Some(pid.clone());
         game.acting_player.player_action = Some(PlayerAction::Move);
-        game.acting_player.has_acted = false;
         game.field_model.set_player_state(&pid, PlayerState::new(PS_STANDING).change_active(true));
         game.field_model.set_player_coordinate(&pid, FieldCoordinate::new(10, 7));
         (game, pid)

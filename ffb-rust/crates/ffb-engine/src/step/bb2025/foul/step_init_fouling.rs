@@ -143,7 +143,8 @@ impl StepInitFouling {
             return StepOutcome::cont();
         }
 
-        game.acting_player.defender_id = Some(foul_defender_id.clone());
+        // Java :141 `game.setDefenderId(fFoulDefenderId)` (StepFoul reads `game.getDefender()`).
+        game.defender_id = Some(foul_defender_id.clone());
         game.acting_player.has_fouled = true;
         game.turn_data_mut().turn_started = true;
         game.concession_possible = false;
@@ -313,6 +314,22 @@ mod tests {
         let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(id) if id == "defender3")));
+    }
+
+    /// Java `bb2025/foul/StepInitFouling.java` :141: `game.setDefenderId(fFoulDefenderId)` -- the
+    /// GAME's defender, which StepFoul reads (`game.getDefender()`). The port set a Rust-only
+    /// `ActingPlayer.defender_id` instead (U6.3), so a GUI foul (CLIENT_FOUL, which declares no
+    /// defender beforehand) reached StepFoul with whatever defender an earlier step had left.
+    #[test]
+    fn the_foul_sets_the_games_defender() {
+        let mut game = make_game();
+        game.team_home.players.push(bare_player("fouler4"));
+        game.team_away.players.push(bare_player("defender4"));
+        game.acting_player.player_id = Some("fouler4".into());
+        game.defender_id = Some("stale".into());
+        let mut step = StepInitFouling::new("end".into());
+        step.handle_command(&Action::Foul { target_id: "defender4".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.defender_id.as_deref(), Some("defender4"));
     }
 
     /// Java StepInitFouling.toJsonValue (:160-168) / initFrom (:171-180).

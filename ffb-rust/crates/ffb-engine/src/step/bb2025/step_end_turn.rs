@@ -1930,6 +1930,26 @@ mod tests {
         assert_eq!(game.turn_data_home.turn_nr, 3);
     }
 
+    /// `Game::server_sounds` (Rust-only, not state): Java :386-389 sends TOUCHDOWN through the
+    /// server's communication from inside the step (`sendSound(gameState, SoundId.TOUCHDOWN)`),
+    /// apart from the step's own WHISTLE (:390 `getResult().setSound`). Raised on the touchdown
+    /// branch only.
+    #[test]
+    fn a_touchdown_sends_the_touchdown_sound_apart_from_the_steps_sound() {
+        let mut game = make_game();
+        game.turn_mode = TurnMode::Regular;
+        StepEndTurn::new().start(&mut game, &mut GameRng::new(0));
+        assert!(game.server_sounds.is_empty(), "no touchdown, no server sound");
+
+        let mut game = make_game();
+        game.turn_mode = TurnMode::Regular;
+        let mut step = StepEndTurn::new();
+        step.touchdown = Some(true);
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.server_sounds, vec![ffb_model::model::SoundId::TOUCHDOWN]);
+        assert_eq!(game.step_sound, Some(ffb_model::model::SoundId::WHISTLE));
+    }
+
     /// R5.6d. Java StepEndTurn :541 updateFumbblGame (:777-785): a non-test game's regular turn
     /// end asks for FumbblRequestUpdateGamestate (the server sends it in FUMBBL mode); a test game
     /// never does.

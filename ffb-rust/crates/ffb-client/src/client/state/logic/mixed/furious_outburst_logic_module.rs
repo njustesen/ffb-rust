@@ -87,7 +87,7 @@ impl LogicModule for FuriousOutburstLogicModule {
     fn action_context(&self, _game: &Game, acting_player: &ActingPlayer) -> ActionContext {
         let mut action_context = ActionContext::new();
         action_context.add_action(ClientAction::END_MOVE);
-        if acting_player.has_acted {
+        if acting_player.acted() {
             action_context.add_influence(Influences::HAS_ACTED);
         }
         action_context
@@ -177,7 +177,7 @@ mod tests {
         let module = FuriousOutburstLogicModule::new();
         let game = make_game();
         let mut ap = ActingPlayer::new();
-        ap.has_acted = true;
+        ap.has_triggered_effect = true;
         let ctx = module.action_context(&game, &ap);
         assert!(ctx.get_actions().contains(&ClientAction::END_MOVE));
         assert!(ctx.get_influences().contains(&Influences::HAS_ACTED));

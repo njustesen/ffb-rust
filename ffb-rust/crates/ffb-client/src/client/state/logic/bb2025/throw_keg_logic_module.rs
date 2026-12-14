@@ -116,7 +116,7 @@ impl ThrowKegLogicModule {
 
     /// java: `public boolean isEndPlayerActionAvailable()`.
     pub fn is_end_player_action_available(&self, game: &Game) -> bool {
-        !game.acting_player.has_acted
+        !game.acting_player.acted()
     }
 }
 
@@ -374,7 +374,7 @@ mod tests {
     fn is_end_player_action_available_false_when_acted() {
         let module = ThrowKegLogicModule::new();
         let mut game = make_game();
-        game.acting_player.has_acted = true;
+        game.acting_player.has_triggered_effect = true;
         assert!(!module.is_end_player_action_available(&game));
     }
 

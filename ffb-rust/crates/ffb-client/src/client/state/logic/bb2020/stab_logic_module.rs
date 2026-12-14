@@ -156,9 +156,9 @@ impl LogicModule for StabLogicModule {
         if acting_player.suffering_blood_lust {
             action_context.add_action(ClientAction::MOVE);
         }
-        if !action_context.get_actions().is_empty() || acting_player.has_acted {
+        if !action_context.get_actions().is_empty() || acting_player.acted() {
             action_context.add_action(ClientAction::END_MOVE);
-            if acting_player.has_acted {
+            if acting_player.acted() {
                 action_context.add_influence(Influences::HAS_ACTED);
             }
         }

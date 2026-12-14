@@ -141,9 +141,9 @@ impl LogicModule for BlockLogicModule {
         if abstract_block_logic_module::is_suffering_blood_lust(acting_player) {
             action_context.add_action(ClientAction::MOVE);
         }
-        if !action_context.get_actions().is_empty() || acting_player.has_acted {
+        if !action_context.get_actions().is_empty() || acting_player.acted() {
             action_context.add_action(ClientAction::END_MOVE);
-            if acting_player.has_acted {
+            if acting_player.acted() {
                 action_context.add_influence(Influences::HAS_ACTED);
             }
         }

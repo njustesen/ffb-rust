@@ -126,7 +126,7 @@ pub trait LogicModule {
 
     /// java: `public boolean playerActivationUsed()`
     fn player_activation_used(&self, client: &FantasyFootballClient) -> bool {
-        client.game().map(|game| game.acting_player.has_acted).unwrap_or(false)
+        client.game().map(|game| game.acting_player.acted()).unwrap_or(false)
     }
 
     /// java: `public FieldCoordinate getCoordinate(Player<?> player)`
@@ -239,7 +239,7 @@ pub fn is_hypnotic_gaze_action_available(game: &Game, declare_at_start: bool, pl
 
 /// java: `isTreacherousAvailable(ActingPlayer actingPlayer)`
 pub fn is_treacherous_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
-    if acting_player.has_acted {
+    if acting_player.acted() {
         return false;
     }
     match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
@@ -264,7 +264,7 @@ pub fn is_treacherous_available(game: &Game, player: &Player) -> bool {
 
 /// java: `isCatchOfTheDayAvailable(ActingPlayer actingPlayer)`
 pub fn is_catch_of_the_day_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
-    if acting_player.has_acted {
+    if acting_player.acted() {
         return false;
     }
     match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
@@ -290,7 +290,7 @@ pub fn is_catch_of_the_day_available(game: &Game, player: &Player) -> bool {
 
 /// java: `isWisdomAvailable(ActingPlayer actingPlayer)`
 pub fn is_wisdom_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
-    if acting_player.has_acted {
+    if acting_player.acted() {
         return false;
     }
     match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
@@ -306,7 +306,7 @@ pub fn is_wisdom_available(game: &Game, player: &Player) -> bool {
 
 /// java: `isBlackInkAvailable(ActingPlayer player)`
 pub fn is_black_ink_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
-    if acting_player.has_acted || acting_player.standing_up {
+    if acting_player.acted() || acting_player.standing_up {
         return false;
     }
     match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
@@ -338,7 +338,7 @@ pub fn is_black_ink_available(game: &Game, player: &Player) -> bool {
 
 /// java: `isRaidingPartyAvailable(ActingPlayer player)`
 pub fn is_raiding_party_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
-    if acting_player.has_acted {
+    if acting_player.acted() {
         return false;
     }
     match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
@@ -393,7 +393,7 @@ pub fn is_raiding_party_available(game: &Game, player: &Player) -> bool {
 /// old state to compare against.
 pub fn is_look_into_my_eyes_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
     let had_tackle_zone = false; // java: gap — see doc comment above.
-    if acting_player.has_acted || !had_tackle_zone {
+    if acting_player.acted() || !had_tackle_zone {
         return false;
     }
     match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
@@ -419,7 +419,7 @@ pub fn is_look_into_my_eyes_available(game: &Game, player: &Player) -> bool {
 
 /// java: `isBalefulHexAvailable(ActingPlayer player)`
 pub fn is_baleful_hex_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
-    if acting_player.has_acted {
+    if acting_player.acted() {
         return false;
     }
     match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
@@ -448,7 +448,7 @@ pub fn is_baleful_hex_available(game: &Game, player: &Player) -> bool {
 
 /// java: `isThenIStartedBlastinAvailable(ActingPlayer player)`
 pub fn is_then_i_started_blastin_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
-    if acting_player.has_acted {
+    if acting_player.acted() {
         return false;
     }
     match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
@@ -836,7 +836,7 @@ pub fn is_end_player_action_available(game: &Game) -> bool {
         Some(p) => p,
         None => return false,
     };
-    !acting_player.has_acted
+    !acting_player.acted()
         || !player.has_skill_property(NamedProperties::FORCE_FULL_MOVEMENT)
         || acting_player.current_move >= player.movement_with_modifiers()
 }
@@ -910,7 +910,7 @@ pub fn is_slashing_nails_available(player: &Player) -> bool {
 
 /// java: `protected boolean isZoatGazeAvailable(ActingPlayer actingPlayer)`
 pub fn is_zoat_gaze_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
-    if acting_player.has_acted || acting_player.standing_up {
+    if acting_player.acted() || acting_player.standing_up {
         return false;
     }
     match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
@@ -1267,8 +1267,26 @@ mod tests {
         let mut game = make_game();
         add_player(&mut game, true, "p1", FieldCoordinate::new(1, 1));
         game.acting_player.player_id = Some("p1".to_string());
-        game.acting_player.has_acted = false;
         assert!(is_end_player_action_available(&game));
+    }
+
+    /// Java `LogicModule.isEndPlayerActionAvailable` (:555-561) reads `actingPlayer.hasActed()`,
+    /// the getter computed from the sub-flags (`ActingPlayer.java` :461-464). The port read a
+    /// Rust-only stored `has_acted` that nothing sets on the client (the acting player arrives
+    /// as Java's JSON, which has no such key), so a Ball & Chain player who had moved part of
+    /// his MA was offered END_PLAYER_ACTION (U6.3).
+    #[test]
+    fn is_end_player_action_unavailable_for_a_part_moved_ball_and_chain() {
+        let mut game = make_game();
+        add_player(&mut game, true, "p1", FieldCoordinate::new(1, 1));
+        if let Some(p) = game.team_home.player_mut("p1") {
+            p.add_skill(SkillId::BallAndChain);
+            p.movement = 6;
+        }
+        game.acting_player.player_id = Some("p1".to_string());
+        game.acting_player.has_moved = true;
+        game.acting_player.current_move = 1;
+        assert!(!is_end_player_action_available(&game));
     }
 
     #[test]

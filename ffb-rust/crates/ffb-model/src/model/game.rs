@@ -159,7 +159,8 @@ pub struct Game {
     /// Java `server.getCommunication().sendSound(gameState, sound)` from inside a step (bb2025
     /// StepEndTurn :389, the TOUCHDOWN on a touchdown): its own `serverSound`, apart from the
     /// step's sound. The server sends and clears these before the step's model sync. Not game
-    /// state: never hashed, not in the game's JSON.
+    /// state: never hashed, not in the game's JSON. Pinned by `step_end_turn.rs`
+    /// `a_touchdown_sends_the_touchdown_sound_apart_from_the_steps_sound`.
     #[serde(skip)]
     pub server_sounds: Vec<crate::model::SoundId>,
     /// Java `gameState.updatePlayerMarkings()` (InjuryResult :172 on a serious injury, the
@@ -176,6 +177,13 @@ pub struct Game {
     /// BlitzBlock sequence when StepInitSelecting dispatches the blitz with no CLIENT_BLOCK (Java's
     /// client sends that command with the defender). Not game state: Java's game has no defender
     /// until the block (a FUMBBL replay tape: Rust carried it as defenderId, Java did not).
+    ///
+    /// Java lines it stands for (U6.3): the TargetSelectionState's selected player
+    /// (`StepSelectBlitzTarget`, `StepSelectBlitzTargetEnd`, which set no defender) arriving at
+    /// `bb2025/shared/StepInitSelecting.java` :229-246 as CLIENT_BLOCK's `BLOCK_DEFENDER_ID`, the
+    /// Java client allowing only that player (`BlitzLogicModule`). Taken once by the BLITZ
+    /// dispatch (`step_init_selecting.rs` `the_blitz_dispatch_takes_the_folded_target_once`), set
+    /// by `step_select_blitz_target.rs` (both editions) and `step_select_blitz_target_end.rs`.
     #[serde(skip)]
     pub folded_blitz_target: Option<String>,
     /// Java `server.getMode() == ServerMode.FUMBBL`, as the steps read it (StepInitStartGame
@@ -264,7 +272,8 @@ pub struct Game {
     /// CLIENT_USE_SKILL arm: `setReRollSource(skill.getRerollSource(SINGLE_DIE))`). Rust steps
     /// record "TRR" when they raise the offer, so the driver sets this for the duration of ONE
     /// `handle_command` call and `use_reroll` spends it in place of the step's recorded source.
-    /// Always `None` outside that call. BACKLOG §M phase 2b(a).
+    /// Always `None` outside that call. BACKLOG §M phase 2b(a). Pinned by `util_server_re_roll.rs`
+    /// `the_command_re_roll_source_wins_over_the_steps_and_is_taken`.
     #[serde(skip)]
     pub command_re_roll_source: Option<crate::enums::ReRollSource>,
 
@@ -278,6 +287,8 @@ pub struct Game {
     /// non-null set, and a set to null from non-null). The server's model-change diff re-sends the
     /// dialog when this moved even if the parameter's content did not -- a client sees a NEW
     /// dialog for the same question asked again (e.g. Shadowing on the next square). Not state.
+    /// Java `Game.setDialogParameter` :451-457; pinned by `util_server_dialog.rs`
+    /// `dialog_set_count_counts_java_dialog_parameter_notifications`.
     #[serde(skip)]
     pub dialog_set_count: u64,
 }

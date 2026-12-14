@@ -285,7 +285,6 @@ impl StepInitFeeding {
         }
 
         game.acting_player.has_fed = true;
-        game.acting_player.has_acted = true;
         outcome
             .publish(StepParameter::EndPlayerAction(self.end_player_action))
             .publish(StepParameter::EndTurn(self.end_turn))
@@ -509,7 +508,7 @@ mod tests {
         game.set_turn_mode(TurnMode::Blitz);
         game.acting_player.player_id = Some("vamp".into());
         game.acting_player.suffering_blood_lust = true;
-        game.acting_player.has_acted = true;
+        game.acting_player.has_triggered_effect = true;
         // No victims → feed_on_player_choice = Some(false) → bites spectator → end_turn
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
@@ -530,7 +529,7 @@ mod tests {
         game.blitz_turn_state = Some(BlitzTurnState::new(1, 3));
         game.set_turn_mode(TurnMode::Blitz);
         game.acting_player.player_id = Some("p1".into());
-        game.acting_player.has_acted = true;
+        game.acting_player.has_triggered_effect = true;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(game.blitz_turn_state.as_ref().unwrap().get_amount(), 1);
@@ -584,7 +583,7 @@ mod tests {
         game.set_turn_mode(TurnMode::Blitz);
         game.acting_player.player_id = Some("vamp".into());
         game.acting_player.suffering_blood_lust = true;
-        game.acting_player.has_acted = true;
+        game.acting_player.has_triggered_effect = true;
         let _ = step.start(&mut game, &mut GameRng::new(0));
         assert!(game.report_list.has_report(ReportId::KICKOFF_SEQUENCE_ACTIVATIONS_COUNT));
     }

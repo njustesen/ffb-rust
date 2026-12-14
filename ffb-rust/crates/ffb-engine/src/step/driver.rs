@@ -1346,8 +1346,9 @@ impl DriverGameState {
         game.command_re_roll_source = self.game.command_re_roll_source.take();
         // ActingPlayer fields Java's `toJsonValue` (:521-549) does not write either (strength,
         // dodging, hasJumped, wasProne, forgone, jumping), and the Rust-only bridge fields for
-        // facts Java takes from its step order (took_square, blood_lust_discards_move_stack,
-        // defender_id, has_acted, the blitz temporaries): carried across, as the dice roller is.
+        // facts Java takes from its step order (took_square, blood_lust_discards_move_stack):
+        // carried across, as the dice roller is. `move_after_foul` is set and consumed inside one
+        // apply, so it is never set here.
         let (old, new) = (&self.game.acting_player, &mut game.acting_player);
         new.strength = old.strength;
         new.dodging = old.dodging;
@@ -1355,14 +1356,7 @@ impl DriverGameState {
         new.was_prone = old.was_prone;
         new.forgone = old.forgone;
         new.jumping = old.jumping;
-        new.defender_id = old.defender_id.clone();
         new.took_square = old.took_square;
-        new.has_acted = old.has_acted;
-        new.blitz_blocked = old.blitz_blocked;
-        new.temporary_claws = old.temporary_claws;
-        new.temporary_frenzy = old.temporary_frenzy;
-        new.ignore_tackle_zones = old.ignore_tackle_zones;
-        new.fury_of_blood_god_blocks = old.fury_of_blood_god_blocks;
         new.blood_lust_discards_move_stack = old.blood_lust_discards_move_stack;
         // Java keeps one RosterPlayer.fSkills list; a JSON-loaded Rust player holds it all as
         // `extra_skills`, while an engine-built one splits off the position's `starting_skills`
@@ -2462,11 +2456,11 @@ impl DriverGameState {
             })
             .unwrap_or_else(|| "-".into());
         eprintln!(
-            "RSTATE step={step:?} prompt={pr} mode={:?} home={} tH={} tA={} ball={:?} moving={} inplay={} ap={} act={:?} acted={} has_acted={} moved={} cm={} pl=[{}]",
+            "RSTATE step={step:?} prompt={pr} mode={:?} home={} tH={} tA={} ball={:?} moving={} inplay={} ap={} act={:?} acted={} moved={} cm={} pl=[{}]",
             g.turn_mode, g.home_playing, g.turn_data_home.turn_nr, g.turn_data_away.turn_nr,
             g.field_model.ball_coordinate, g.field_model.ball_moving, g.field_model.ball_in_play,
             ap.player_id.as_deref().map(jersey).unwrap_or_else(|| "null".into()),
-            ap.player_action, ap.acted(), ap.has_acted, ap.has_moved, ap.current_move,
+            ap.player_action, ap.acted(), ap.has_moved, ap.current_move,
             pl.join(",")
         );
     }

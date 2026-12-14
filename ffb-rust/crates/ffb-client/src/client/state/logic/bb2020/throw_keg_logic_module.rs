@@ -100,7 +100,7 @@ impl ThrowKegLogicModule {
 
     /// java: `public boolean isEndPlayerActionAvailable()`.
     pub fn is_end_player_action_available(&self, client: &FantasyFootballClient) -> bool {
-        client.game().map(|g| !g.acting_player.has_acted).unwrap_or(false)
+        client.game().map(|g| !g.acting_player.acted()).unwrap_or(false)
     }
 }
 
@@ -187,7 +187,7 @@ impl LogicModule for ThrowKegLogicModule {
     /// java: `protected ActionContext actionContext(ActingPlayer actingPlayer)`.
     fn action_context(&self, game: &Game, acting_player: &ActingPlayer) -> ActionContext {
         let mut action_context = ActionContext::new();
-        if !acting_player.has_acted {
+        if !acting_player.acted() {
             action_context.add_action(ClientAction::END_MOVE);
         }
         if logic_module::is_treacherous_available_ap(game, acting_player) {

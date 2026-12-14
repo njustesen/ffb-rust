@@ -304,12 +304,10 @@ impl StepInitBlocking {
         }
 
         // Java `StepInitBlocking:220`: game.setDefenderId(defender.getId()).
-        // This line was missing: only the Rust-only `actingPlayer.defenderId` mirror was set (Java's
-        // ActingPlayer has no such field), so `game.defenderId` kept whatever the previous step left
-        // there. Every later step that reads the game's defender - notably `StepBlockChoice`, which
-        // restores OLD_DEFENDER_STATE onto `game.getDefender()` - then acted on the wrong player.
+        // Java `game.setDefenderId(defender.getId())`. Every later step that reads the game's
+        // defender - notably `StepBlockChoice`, which restores OLD_DEFENDER_STATE onto
+        // `game.getDefender()` - depends on it (Java's ActingPlayer has no defender field).
         game.defender_id = Some(defender_id.clone());
-        game.acting_player.defender_id = Some(defender_id.clone());
 
         // Java: actingPlayer.setStrength(actingPlayer.getPlayer().getStrengthWithModifiers())
         if let Some(player) = game.acting_player.player_id.as_deref()

@@ -110,7 +110,7 @@ impl PassBlockLogicModule {
             }
         }
         if acting_player.player_id.as_deref() == Some(player.id.as_str()) {
-            if !acting_player.has_acted {
+            if !acting_player.acted() {
                 action_context.add_action(ClientAction::END_MOVE);
             } else {
                 let mechanic = on_the_ball_mechanic_for(game.rules);
