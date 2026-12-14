@@ -666,8 +666,10 @@ impl StepPass {
                 // reroll block precedes handleFailedPass/handleSafePass, so a Pass-skill
                 // re-roll can roll the fumble away entirely before Safe Pass is consulted
                 // (amazon seed 34 i=45: roll 1 → auto Pass re-roll 5 → ACCURATE → catch).
+                // The dialog's `fumble` is Java bb2016 StepPass :236 `PassResult.FUMBLE ==
+                // state.result`: false for a saved fumble.
                 if let Some(out) = self.failed_pass_offers(
-                    game, already_rerolled, true, passing_dist, &pass_modifiers, is_bomb, &roll_event,
+                    game, already_rerolled, false, passing_dist, &pass_modifiers, is_bomb, &roll_event,
                     java_returned_before_report)
                 {
                     return out;

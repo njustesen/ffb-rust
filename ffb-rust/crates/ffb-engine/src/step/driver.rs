@@ -1579,8 +1579,10 @@ impl DriverGameState {
     pub fn step_stack_digest(&self) -> String {
         let norm = |s: &str| s.replace('_', "").to_lowercase();
         // Java prints the IStepLabel value (`getLabel()`): RETRY_DODGE is "dodgeAgain" there.
+        // ParityRunner.stepStackDigest prints `getId().name()`, the Java constant: MULTI_BLOCK_FORK
+        // for Rust's MultipleBlockFork, whose Debug name read "multipleblockfork" (R9.1 bc s1207358).
         let entry = |e: &DriverStepEntry| format!("{}:{}",
-            norm(&format!("{:?}", e.step.id())),
+            norm(&crate::factory::step_id_factory::StepIdFactory::java_constant(e.step.id())),
             e.label.as_deref().map(|l| norm(&crate::step::generator::sequence::labels::to_java(l)))
                 .unwrap_or_else(|| "-".to_string()));
         let mut s = self.current.as_ref().map(entry).unwrap_or_else(|| "-".to_string());
@@ -2874,6 +2876,17 @@ mod tests {
         gs.stack.push(DriverStepEntry::labelled(Box::new(NoOpStep(StepId::EndSelecting)), "END_SELECTING"));
         gs.stack.push(DriverStepEntry::new(Box::new(NoOpStep(StepId::StandUp))));
         assert_eq!(gs.step_stack_digest(), "initselecting:-;standup:-;endselecting:endselecting");
+    }
+
+    /// ParityRunner.stepStackDigest (:3212-3223) prints `getId().name()`: StepId.MULTI_BLOCK_FORK
+    /// (StepId.java:132) is "multiblockfork", not the Rust variant's "multipleblockfork" (R9.1 bc
+    /// s1207358 STATES differ at line 243).
+    #[test]
+    fn step_stack_digest_names_a_step_by_its_java_constant() {
+        let mut gs = new_game(1);
+        gs.stack.clear();
+        gs.current = Some(DriverStepEntry::new(Box::new(NoOpStep(StepId::MultipleBlockFork))));
+        assert_eq!(gs.step_stack_digest(), "multiblockfork:-");
     }
 
     /// bc10 s1199224 tape line 31: Java StepSwarming `pushCurrentStepOnStack()`s and waits

@@ -777,14 +777,12 @@ impl StepBlockRoll {
             return false;
         }
         let Some(def_id) = game.defender_id.as_deref() else { return false };
-        let Some(def_coord) = game.field_model.player_coordinate(def_id) else { return false };
-        let def_home = game.team_home.players.iter().any(|p| p.id == def_id);
-        let opponents = if def_home { &game.team_away.players } else { &game.team_home.players };
-        opponents.iter()
-            .filter(|p| p.all_skill_ids().any(|id| id == tandem))
-            .filter(|p| game.field_model.player_coordinate(&p.id)
-                .map(|c| c.is_adjacent(def_coord)).unwrap_or(false))
-            .count() > 1
+        // Java UtilPlayer.partnerMarksDefender (:689-693) ->
+        // findAdjacentOpposingPlayersWithSkill (:61-78): only adjacent opponents WITH TACKLE
+        // ZONES count (findAdjacentPlayersWithTacklezones + `opponentState.hasTacklezones()`).
+        // Rust counted a prone or stunned partner too and offered Working in Tandem where Java
+        // does not (cert26 star vampire v dark_elf bb2025 1211438, the Swift Twins).
+        ffb_model::util::util_player::UtilPlayer::partner_marks_defender(game, def_id, tandem)
     }
 
     /// The TRR half of Java's block dialog, as an agent prompt. The source is `"TRR"` because
@@ -984,6 +982,34 @@ mod tests {
             ..Default::default()
         });
         game.field_model.set_player_coordinate(id, coord);
+    }
+
+    /// Java UtilPlayer.isAttackerWorkingInTandem -> partnerMarksDefender (:689-693) ->
+    /// findAdjacentOpposingPlayersWithSkill (:61-78): a partner counts only with tackle zones, so a
+    /// PRONE Working in Tandem partner offers no single-die re-roll (cert26 star vampire v dark elf
+    /// bb2025 1211438: Rust's blockRollProperties named Working in Tandem, Java's did not).
+    #[test]
+    fn a_prone_working_in_tandem_partner_does_not_mark_the_defender() {
+        use ffb_model::enums::{PlayerState, PS_PRONE, PS_STANDING};
+        let mut game = make_game();
+        game.home_playing = true;
+        for (id, x) in [("att", 5), ("partner", 7)] {
+            add_player_with_skill(&mut game, id, SkillId::WorkingInTandem);
+            game.team_home.players.last_mut().unwrap().starting_skills[0].value = Some("Block".into());
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, 5));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+        }
+        let mut def = game.team_home.players[0].clone();
+        def.id = "def".into();
+        def.starting_skills.clear();
+        game.team_away.players.push(def);
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 5));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        game.defender_id = Some("def".into());
+        let att = game.player("att").unwrap().clone();
+        assert!(StepBlockRoll::is_attacker_working_in_tandem(&game, &att), "a standing partner marks the defender");
+        game.field_model.set_player_state("partner", PlayerState::new(PS_PRONE));
+        assert!(!StepBlockRoll::is_attacker_working_in_tandem(&game, &att), "a prone partner has no tackle zone");
     }
 
     // ── start() with no block_result ─────────────────────────────────────────

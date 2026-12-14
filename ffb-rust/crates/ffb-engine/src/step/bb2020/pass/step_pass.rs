@@ -14,7 +14,7 @@ use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
 // minimumRoll, fumble, modificationSkill, null)` -- the PLAYER overload with reRollSkill = null, so
 // an action-keyed skill source is NOT offered on a pass (star tier: Morg's The Ballista registers a
 // PASS source; Rust offered it after a fumble and the heuristic spent draws Java never did).
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
+use crate::step::util_server_re_roll::use_reroll;
 
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.pass.StepPass.
 /// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.pass.StepPass` with its
@@ -429,7 +429,7 @@ impl StepPass {
             // BLOCKER had rolled it (its team's TRR, the blocker's skill sources). Rust asked for
             // the thrower and offered nothing (dark_elf bb2020 seed 8 i=19: Java's RE_ROLL dialog
             // spent two draws Rust never did). bb2016 passes `game.getThrower()`.
-            let mut prompt = {
+            let prompt = {
                 // Java StepPass (bb2020 + bb2025) calls the PLAYER overload with
                 // `reRollSkill = null` -- `askForReRollIfAvailable(gameState, thrower, PASS, min,
                 // fumble, modificationSkill, null)` -- so no action-keyed skill source is looked up.
@@ -437,17 +437,13 @@ impl StepPass {
                 // (`UtilCards.getRerollSource`, REGULAR usage only). The acting-player overload
                 // found Morg 'n' Thorg's ONCE-PER-GAME The Ballista and raised a re-roll dialog
                 // Java never shows (high_elf v black_orc bb2025 seed 2: two draws, rr=0).
+                // Java bb2020 StepPass :248-249 `askForReRollIfAvailable(..., PASS, minimumRoll,
+                // fumble, modificationSkill, null)`: the bb2020 DialogReRollParameter carries the
+                // modification skill and is shown for it alone (bb2020 RollMechanic :256-264).
                 let acting = game.acting_player.player_id.clone();
-                ask_for_reroll_if_available_for(
-                    game, acting.as_deref(), "PASS", self.minimum_roll, fumble)
+                crate::step::util_server_re_roll::ask_for_reroll_if_available_for_modifying(
+                    game, acting.as_deref(), "PASS", self.minimum_roll, fumble, modifying)
             };
-            if prompt.is_some() && modifying.is_some() {
-                // Java: the same DialogReRollPropertiesParameter, carrying `modificationSkill`
-                // (`askForReRollIfAvailable(…, PASS, minimumRoll, fumble, modificationSkill, null)`).
-                let acting = game.acting_player.player_id.clone();
-                crate::step::util_server_re_roll::show_re_roll_properties_dialog(
-                    game, acting.as_deref(), "PASS", self.minimum_roll, fumble, None, modifying, Vec::new());
-            }
             if let Some(prompt) = prompt {
                 self.re_rolled_action = Some("PASS".into());
                 self.re_roll_source = Some("TRR".into());
@@ -831,8 +827,11 @@ impl StepPass {
                 // reroll block precedes handleFailedPass/handleSafePass, so a Pass-skill
                 // re-roll can roll the fumble away entirely before Safe Pass is consulted
                 // (amazon seed 34 i=45: roll 1 → auto Pass re-roll 5 → ACCURATE → catch).
+                // The dialog's `fumble` is Java :249 `PassResult.FUMBLE == state.getResult()`:
+                // FALSE for a saved fumble (cert26 skill bb2020 dark_elf_league_fumbbl_sk seed
+                // 1215964: Rust's reRoll dialog said fumble=true).
                 if let Some(out) = self.failed_pass_offers(
-                    game, already_rerolled, true, passing_dist, &pass_modifiers, is_bomb, &roll_event,
+                    game, already_rerolled, false, passing_dist, &pass_modifiers, is_bomb, &roll_event,
                     java_returned_before_report)
                 {
                     return out;
@@ -1131,6 +1130,39 @@ mod tests {
         assert!(out.prompt.is_none(), "bb2020 Java shows no Safe Pass dialog");
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::DontDropFumble(true))));
         assert!(game.acting_player.used_skills.is_empty(), "bb2020 Java does not markSkillUsed here");
+    }
+
+    /// Java bb2020 StepPass :248-249 `askForReRollIfAvailable(..., minimumRoll,
+    /// PassResult.FUMBLE == state.getResult(), modificationSkill, null)`: a SAVED_FUMBLE offers
+    /// the team re-roll with `fumble = false` (cert26 skill bb2020 dark_elf_league_fumbbl_sk
+    /// seed 1215964: Rust's dialog said fumble=true).
+    #[test]
+    fn a_saved_fumble_offers_the_re_roll_as_no_fumble() {
+        let mut home = test_team("home", 0);
+        let away = test_team("away", 0);
+        let mut thrower = ffb_model::model::player::Player::default();
+        thrower.id = "t1".into();
+        thrower.passing = 3;
+        thrower.add_skill(ffb_model::enums::SkillId::SafePass);
+        home.players.push(thrower);
+        let mut game = Game::new(home, away, Rules::Bb2020);
+        game.home_playing = true;
+        game.set_turn_mode(ffb_model::enums::TurnMode::Regular);
+        game.turn_data_home.rerolls = 2;
+        game.thrower_id = Some("t1".into());
+        game.thrower_action = Some(PlayerAction::Pass);
+        game.field_model.set_player_coordinate("t1", FieldCoordinate::new(1, 7));
+        game.pass_coordinate = Some(FieldCoordinate::new(4, 7));
+        game.acting_player.set_player("t1".into(), PlayerAction::Pass);
+        let mut step = make_step();
+        step.roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.prompt.is_some(), "the team re-roll is offered: {:?}", out.action);
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRoll(d)) =>
+                assert!(!d.fumble, "a saved fumble is not a FUMBLE"),
+            other => panic!("expected a DialogReRollParameter, got {other:?}"),
+        }
     }
 
     /// Java bb2020 `handleFailedPass`: the saved fumble of a THROW_BOMB removes the bomb and

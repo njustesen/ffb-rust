@@ -164,8 +164,8 @@ impl ServerUtilBlock {
                                 .map(|p| p.strength_with_modifiers())
                                 .unwrap_or(1);
                             // Java findNrOfBlockDice :149-150: findBlockStrength(..., usingMultiBlock).
-                            let def_str = ServerUtilPlayer::find_block_strength_for(
-                                game, target_coord, def_base_str, coord, is_multi_block,
+                            let def_str = ServerUtilPlayer::find_block_strength_of(
+                                game, target_id, def_base_str, acting_id_str, is_multi_block,
                             );
                             Self::find_nr_of_block_dice(att_str, def_str, false, is_multi_block, game.rules, add_block_die)
                         } else {
@@ -182,14 +182,14 @@ impl ServerUtilBlock {
                         continue;
                     }
                     if let Some(target_coord) = game.field_model.player_coordinate(target_id) {
-                        let att_str = ServerUtilPlayer::find_block_strength_for(
-                            game, coord, attacker_base_str, target_coord, is_multi_block,
+                        let att_str = ServerUtilPlayer::find_block_strength_of(
+                            game, acting_id_str, attacker_base_str, target_id, is_multi_block,
                         );
                         let def_base_str = game.player(target_id)
                             .map(|p| p.strength_with_modifiers())
                             .unwrap_or(1);
-                        let def_str = ServerUtilPlayer::find_block_strength_for(
-                            game, target_coord, def_base_str, coord, is_multi_block,
+                        let def_str = ServerUtilPlayer::find_block_strength_of(
+                            game, target_id, def_base_str, acting_id_str, is_multi_block,
                         );
                         let nr_of_dice = Self::find_nr_of_block_dice(att_str, def_str, true, is_multi_block, game.rules, false);
                         game.field_model.add_dice_decoration(DiceDecoration::with_kind(target_coord, nr_of_dice, None));
@@ -249,7 +249,13 @@ impl ServerUtilBlock {
                 }
             }
         }
-        let mut strength = ServerUtilPlayer::find_block_strength_for(game, attacker_coord, strength, defender_coord, using_multi_block);
+        // By PLAYER (Java findBlockStrength(game, attacker, ...)): the acting player, not whoever
+        // the attacker's square resolves to.
+        let _ = (attacker_coord, defender_coord);
+        let mut strength = match game.acting_player.player_id.as_deref() {
+            Some(aid) => ServerUtilPlayer::find_block_strength_of(game, aid, strength, defender_id, using_multi_block),
+            None => strength,
+        };
         if game.rules == Rules::Bb2025 {
             let targets = &game.field_model.multi_block_targets;
             let additional = if game.home_playing { game.home_additional_assists } else { game.away_additional_assists };
@@ -328,10 +334,13 @@ impl ServerUtilBlock {
         let coords = game.acting_player.player_id.as_deref()
             .and_then(|aid| game.field_model.player_coordinate(aid))
             .zip(defender_id.and_then(|did| game.field_model.player_coordinate(did)));
-        let (attacker_str, defender_str) = if let Some((ac, dc)) = coords {
+        // By PLAYER, as Java's findBlockStrength takes them (a shared square must not swap them;
+        // cert26 star wood elf v vampire bb2020 1210928).
+        let (attacker_str, defender_str) = if let (Some(_), Some(aid), Some(did)) =
+            (coords, game.acting_player.player_id.as_deref(), defender_id) {
             (
-                ServerUtilPlayer::find_block_strength(game, ac, attacker_str, dc),
-                ServerUtilPlayer::find_block_strength(game, dc, defender_str, ac),
+                ServerUtilPlayer::find_block_strength_of(game, aid, attacker_str, did, false),
+                ServerUtilPlayer::find_block_strength_of(game, did, defender_str, aid, false),
             )
         } else {
             (attacker_str, defender_str)

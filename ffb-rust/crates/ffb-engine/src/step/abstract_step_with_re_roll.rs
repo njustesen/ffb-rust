@@ -106,6 +106,17 @@ pub fn get_unused_reroll_source(game: &Game, rerolled_action: &str) -> Option<Re
     find_skill_reroll_source_in(game, rerolled_action, &[], None)
 }
 
+/// Java `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction, ignoreSkills)`
+/// (UtilCards.java:160-168) called directly, with no turn-mode guard: what
+/// `UtilServerReRoll.askForReRollIfAvailable(gameState, actingPlayer, ...)` (:43-53) reads.
+pub fn get_unused_reroll_source_ignoring(
+    game: &Game,
+    rerolled_action: &str,
+    ignore: &[ffb_model::enums::SkillId],
+) -> Option<ReRollSource> {
+    find_skill_reroll_source_in(game, rerolled_action, ignore, None)
+}
+
 /// Java: `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction, ignoreSkills)` -- the
 /// overload `StepJump` uses so that an unused Bounding Leap is NOT offered as the jump re-roll
 /// (`askForReRollIfAvailable(..., ignoreSkills = {Bounding Leap})`).

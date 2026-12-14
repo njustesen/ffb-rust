@@ -8,7 +8,7 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use crate::step::util_server_re_roll::use_reroll;
 use ffb_mechanics::modifiers::go_for_it_modifier_factory::GoForItModifierFactory;
 use ffb_mechanics::modifiers::go_for_it_context::GoForItContext;
 
@@ -360,15 +360,22 @@ impl StepGoForIt {
             }
 
             // No skill re-roll — offer TRR
-            if let Some(prompt) = ask_for_reroll_if_available(game, "GFI", minimum_roll, false) {
-                // Java askForReRollIfAvailable(..., modificationSkill = skill): the re-roll dialog also
-                // offers the modifier-ignoring skill, which is answered with the SAME roll -- so the
-                // roll is reset only when the re-roll is accepted.
-                if let Some(skill) = ignore_modifier_skill {
-                    let acting = game.acting_player.player_id.clone();
-                    crate::step::util_server_re_roll::show_re_roll_properties_dialog(
-                        game, acting.as_deref(), "GFI", minimum_roll, false, None, Some(skill), Vec::new());
-                }
+            // Java bb2020 StepGoForIt :257-262: `ignore` = the skill of the unused RUSH re-roll
+            // source (one exists here only outside a REGULAR turn), then
+            // `askForReRollIfAvailable(gameState, actingPlayer, RUSH, minimumRoll, false, skill,
+            // ignore)` -- `skill` (the rush-modifier-ignoring one) is the dialog's
+            // modificationSkill, and on its own makes the dialog shown (bb2020 RollMechanic
+            // :256-257; cert26 star khorne v dark_elf 1208970, Jordell's Swift As The Breeze).
+            // The modifier-ignoring skill is answered with the SAME roll -- so the roll is reset
+            // only when the re-roll is accepted.
+            let ignore: Vec<ffb_model::enums::SkillId> =
+                crate::step::abstract_step_with_re_roll::get_unused_reroll_source(game, "GFI")
+                    .and_then(|src| player_id.as_deref().and_then(|id| game.player(id))
+                        .and_then(|p| p.all_skill_ids().find(|s| format!("{s:?}") == src.name)))
+                    .into_iter().collect();
+            if let Some(prompt) = crate::step::util_server_re_roll::ask_for_reroll_if_available_modifying(
+                game, "GFI", minimum_roll, false, ignore_modifier_skill, &ignore)
+            {
                 self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
                 return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
             }

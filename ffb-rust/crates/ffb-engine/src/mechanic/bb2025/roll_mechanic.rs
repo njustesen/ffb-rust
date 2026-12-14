@@ -288,12 +288,13 @@ impl RollMechanicTrait for RollMechanic {
             strength += 1;
         }
 
-        if let (Some(&attacker_coord), Some(&defender_coord)) = (
-            game.field_model.player_coordinates.get(&attacker.id),
-            game.field_model.player_coordinates.get(&defender.id),
-        ) {
-            strength = crate::util::server_util_player::ServerUtilPlayer::find_block_strength_for(
-                game, attacker_coord, strength, defender_coord, is_multi_block,
+        // Java findBlockStrength(game, attacker, strength, defender, ...) by PLAYER (a shared square
+        // must not swap the attacker; cert26 star wood elf v vampire bb2020 1210928).
+        if game.field_model.player_coordinates.contains_key(&attacker.id)
+            && game.field_model.player_coordinates.contains_key(&defender.id)
+        {
+            strength = crate::util::server_util_player::ServerUtilPlayer::find_block_strength_of(
+                game, &attacker.id, strength, &defender.id, is_multi_block,
             );
         }
 
