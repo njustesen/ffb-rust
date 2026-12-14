@@ -882,6 +882,9 @@ impl StepEndTurn {
 
         // Events collected during this pass, attached to the final outcome.
         let mut pending_events: Vec<GameEvent> = Vec::new();
+        // The sequences the `!fNextSequencePushed` block pushes on this pass (Java pushes them onto
+        // the stack at once; Rust hands them to the driver with whatever outcome this pass returns).
+        let mut next_sequences: Vec<Vec<SequenceStep>> = Vec::new();
         // Java `if (!fWithinSecretWeaponHandling) { ... }`: once a secret-weapon dialog has been
         // answered, only the argue / bribes gates below run again.
         if !self.within_secret_weapon_handling {
@@ -950,6 +953,9 @@ impl StepEndTurn {
 
         UtilServerGame::mark_played_and_secret_weapons(game);
 
+        // Java bb2020/StepEndTurn:296: `fEndGame = false;` on every pass outside the secret-weapon
+        // handling; the `!fNextSequencePushed` block below sets it again.
+        self.end_game = false;
         // Once a bb2016 half has been started early (see `half_started_early`) the turn counters
         // are reset, so re-checking on a re-entered pass would forget that the half ended.
         if !self.half_started_early {
@@ -1063,6 +1069,10 @@ impl StepEndTurn {
                 let sm = crate::mechanic::state_mechanic_for(game.rules);
                 sm.reset_special_skill_at_end_of_drive(game);
             }
+            // Java bb2020/StepEndTurn:366-408: the next sequence (Kickoff, EndGame or Inducement)
+            // is pushed HERE, once, before the argue-the-call / bribes dialogs (:421-464) -- while
+            // one of them waits, the kickoff already sits on the stack.
+            next_sequences = self.push_next_sequence(game);
             // Java bb2020/StepEndTurn:410-413, the close of the `!fNextSequencePushed` block.
             if game.is_turn_time_enabled() {
                 UtilServerTimer::stop_turn_timer(game, now_millis());
@@ -1113,6 +1123,7 @@ impl StepEndTurn {
             let prompt = self.prompt.clone().expect("a waiting gate leaves its prompt");
             let mut out = StepOutcome::cont().with_prompt(prompt);
             for ev in pending_events { out = out.with_event(ev); }
+            for seq in next_sequences { out = out.push_seq(seq); }
             return out;
         }
 
@@ -1246,39 +1257,16 @@ impl StepEndTurn {
             // (bb2025's StepEndTurn has no such call).
             crate::util::util_server_game::UtilServerGame::update_player_state_dependent_properties(game);
 
-            // Java: endGenerator.pushSequence / kickoffGenerator
-            use ffb_model::enums::InducementPhase;
-            use crate::step::sequences::{inducement_sequence, h2_kickoff_sequence_for, end_game_sequence_for};
-            // BB2016 shares this StepEndTurn (make_step_for(bb2016) does not override EndTurn), but its
-            // ApplyKickoffResult (bb2016-routed) GOTOs GotoLabelOnEnd=END_KICKOFF / GotoLabelOnBlitz=
-            // BLITZ_TURN on a turn>8 Riot or a Blitz! result. The hand-rolled `h2_kickoff_sequence`
-            // adds a bare ApplyKickoffResult with NO goto params and no labelled END_KICKOFF/BLITZ_TURN
-            // targets, so under bb2016 those gotos hit an EMPTY label → the step stack drains and the
-            // game ends abnormally (amazon bb2016 seed20: half-2 post-score kickoff rolled Blitz! →
-            // Rust bailed after ~136 activations vs Java's ~291). Use the full `Kickoff` generator for
-            // bb2016 (the same one the bb2016 opening kickoff uses via StepSpectators — it threads the
-            // goto params and includes the labelled steps); bb2025's own ApplyKickoffResult never GOTOs
-            // those labels, so it keeps the lighter shared sequence unchanged. Coin/receive toss is
-            // game-start only → with_coin_choice=false.
-            let kickoff_seq = |game: &Game| {
-                let mut seq = h2_kickoff_sequence_for(game.rules);
-                crate::step::sequences::apply_ask_for_kick_after_roll(&mut seq, game);
-                seq
-            };
             let mut outcome = StepOutcome::next();
             for ev in pending_events { outcome = outcome.with_event(ev); }
-            // Java fEndGame: the end-game sequence is pushed below.
-            let mut end_game = false;
+            for seq in next_sequences { outcome = outcome.push_seq(seq); }
             if self.new_half {
-                // Java: half > 2 → end_game; half > 1 → overtime check or end_game; else → H2 kickoff
+                // Java :495-505: `if (game.getHalf() == 1 || (half == 2 && drawWithOvertime))
+                // stateMechanic.startHalf(this, half + 1)` -- the Kickoff was pushed in the
+                // `!fNextSequencePushed` block (`push_next_sequence`), the half starts here.
                 let ended_half = if self.half_started_early { game.half - 1 } else { game.half };
-                // §Q3.1 Java: half > 2 -> endGame; half 2 -> OVERTIME && drawn ? startHalf(3) +
-                // Kickoff(withCoinChoice = true) : endGame; half 1 -> startHalf(2) + Kickoff(false).
                 let overtime = ended_half == 2 && draw_with_overtime(game);
-                if ended_half > 2 || (ended_half == 2 && !overtime) {
-                    end_game = true;
-                    outcome = outcome.push_seq(end_game_sequence_for(game.rules, game.admin_mode));
-                } else {
+                if !(ended_half > 2 || (ended_half == 2 && !overtime)) {
                     // Java: if (game.getHalf() == 1 || (half == 2 && drawWithOvertime))
                     //   stateMechanic.startHalf(this, game.getHalf() + 1)
                     // — increments game.half and resets both teams' turn counters. Without it
@@ -1301,39 +1289,16 @@ impl StepEndTurn {
                         // enters InitKickoff in TurnMode::Setup, so it must be emitted here.
                         outcome = outcome.with_event(GameEvent::StartHalf { half: game.half });
                     }
-                    // End of first half → push H2 kickoff sequence. Overtime: Java
-                    // Kickoff.SequenceParams(gameState, withCoinChoice = true) -- COIN_CHOICE and
-                    // RECEIVE_CHOICE first, then the same kickoff.
-                    if overtime {
-                        let seq = {
-                            let mut seq = kickoff_seq(game);
-                            seq.insert(0, crate::step::framework::SequenceStep::new(StepId::ReceiveChoice));
-                            seq.insert(0, crate::step::framework::SequenceStep::new(StepId::CoinChoice));
-                            seq
-                        };
-                        outcome = outcome.push_seq(seq);
-                    } else {
-                        outcome = outcome.push_seq(kickoff_seq(game));
-                    }
                 }
-            } else if touchdown {
-                // Java: mechanic.touchdownEndsGame(game) (bb2016: half == 3; bb2020/bb2025: half == 3
-                // && OVERTIME_GOLDEN_GOAL). The old "both teams at turn 8" stand-in was not Java's rule.
-                let td_ends_game = crate::mechanic::game_mechanic_for(game.rules).touchdown_ends_game(game);
-                if td_ends_game {
-                    end_game = true;
-                    outcome = outcome.push_seq(end_game_sequence_for(game.rules, game.admin_mode));
-                } else {
-                    outcome = outcome.push_seq(kickoff_seq(game));
-                }
-            } else if game.turn_mode != TurnMode::Regular {
-                // Non-regular turn end (blitz turn etc.) → kickoff
-                outcome = outcome.push_seq(kickoff_seq(game));
-            } else {
-                outcome = outcome.push_seq(inducement_sequence(InducementPhase::StartOfOwnTurn, game.home_playing));
+            }
+            // Java bb2020/StepEndTurn:517-519: `if (fEndGame) endGenerator.pushSequence(...)` --
+            // the end of the game's last half pushes EndGame here, after the choices.
+            if self.end_game {
+                outcome = outcome.push_seq(crate::step::sequences::end_game_sequence_for(
+                    game.rules, game.admin_mode));
             }
             // Java bb2020/StepEndTurn:521-523.
-            if !end_game && game.is_turn_time_enabled() {
+            if !self.end_game && game.is_turn_time_enabled() {
                 UtilServerTimer::start_turn_timer(game, now_millis());
             }
             // Java :525 updateFumbblGame(gameState, fNewHalf, fTouchdown) (:776-784): the server
@@ -1346,7 +1311,68 @@ impl StepEndTurn {
 
         // In the stub, all_choices_done is always true so we never reach here.
         // Kept for correctness if dialogs are later wired in.
-        StepOutcome::cont()
+        let mut out = StepOutcome::cont();
+        for seq in next_sequences { out = out.push_seq(seq); }
+        out
+    }
+
+    /// Java bb2020/StepEndTurn:366-408, inside `if (!fNextSequencePushed)`: sets `fEndGame` and
+    /// `fRemoveUsedSecretWeapons` and pushes the next sequence -- Kickoff (a new half that is not
+    /// the last, a touchdown that does not end the game, a non-REGULAR turn end), EndGame (a
+    /// touchdown that ends the game) or the START_OF_OWN_TURN Inducement sequence. The end of the
+    /// last half only sets `fEndGame`; its EndGame is pushed in the tail (:517-519). Java pushes
+    /// the sequence before the argue-the-call / bribes dialogs (:421-464), so it lies on the stack
+    /// while they wait; the returned sequences go out with this pass's outcome. (The sounds and
+    /// UtilBox.refreshBoxes of these arms are not ported in this edition's step.)
+    fn push_next_sequence(&mut self, game: &mut Game) -> Vec<Vec<SequenceStep>> {
+        use ffb_model::enums::InducementPhase;
+        use crate::step::sequences::{inducement_sequence, h2_kickoff_sequence_for, end_game_sequence_for};
+        let kickoff_seq = |game: &Game, with_coin_choice: bool| {
+            let mut seq = h2_kickoff_sequence_for(game.rules);
+            crate::step::sequences::apply_ask_for_kick_after_roll(&mut seq, game);
+            // Java Kickoff.SequenceParams(gameState, withCoinChoice = true): COIN_CHOICE and
+            // RECEIVE_CHOICE first, then the same kickoff.
+            if with_coin_choice {
+                seq.insert(0, SequenceStep::new(StepId::ReceiveChoice));
+                seq.insert(0, SequenceStep::new(StepId::CoinChoice));
+            }
+            seq
+        };
+        let touchdown = self.touchdown.unwrap_or(false);
+        let mut pushes = Vec::new();
+        if self.new_half {
+            // :367-381 half > 2 -> fEndGame; half > 1 -> OVERTIME && drawn ? Kickoff(true) :
+            // fEndGame; else Kickoff(false).
+            if game.half > 2 {
+                self.end_game = true;
+            } else if game.half > 1 {
+                if draw_with_overtime(game) {
+                    pushes.push(kickoff_seq(game, true));
+                    self.remove_used_secret_weapons = true;
+                } else {
+                    self.end_game = true;
+                }
+            } else {
+                pushes.push(kickoff_seq(game, false));
+                self.remove_used_secret_weapons = true;
+            }
+        } else if touchdown {
+            // :392 mechanic.touchdownEndsGame(game) (half == 3 && OVERTIME_GOLDEN_GOAL).
+            if crate::mechanic::game_mechanic_for(game.rules).touchdown_ends_game(game) {
+                pushes.push(end_game_sequence_for(game.rules, game.admin_mode));
+            } else {
+                pushes.push(kickoff_seq(game, false));
+                self.remove_used_secret_weapons = true;
+            }
+        } else if game.turn_mode != TurnMode::Regular {
+            // :398-402
+            pushes.push(kickoff_seq(game, false));
+            self.remove_used_secret_weapons = true;
+        } else {
+            // :403-407
+            pushes.push(inducement_sequence(InducementPhase::StartOfOwnTurn, game.home_playing));
+        }
+        pushes
     }
 }
 
@@ -1563,6 +1589,91 @@ mod tests {
         game.turn_data_home.turn_nr = 1;
         game.turn_data_away.turn_nr = 1;
         game
+    }
+
+    /// A mid-half home touchdown (turn 3) with a played Secret Weapon on each side.
+    fn touchdown_with_a_secret_weapon_per_team(rules: Rules) -> Game {
+        use ffb_model::enums::SkillId;
+        let mut game = make_game();
+        game.rules = rules;
+        game.half = 1;
+        game.turn_data_home.turn_nr = 3;
+        game.turn_data_away.turn_nr = 3;
+        game.team_home.players.push(make_player("scorer"));
+        let ball_coord = FieldCoordinate::new(FIELD_WIDTH - 1, 7);
+        game.field_model.set_player_coordinate("scorer", ball_coord);
+        game.field_model.set_player_state("scorer", PlayerState::new(PS_STANDING));
+        game.field_model.ball_coordinate = Some(ball_coord);
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = false;
+        for (id, home, x) in [("sw_home", true, 5), ("sw_away", false, 20)] {
+            let mut p = make_player(id);
+            p.starting_skills = vec![SkillWithValue { skill_id: SkillId::SecretWeapon, value: None }];
+            if home { game.team_home.players.push(p) } else { game.team_away.players.push(p) }
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, 3));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+        }
+        game
+    }
+
+    fn step_ids(seq: &[SequenceStep]) -> Vec<StepId> {
+        seq.iter().map(|s| s.step_id).collect()
+    }
+
+    /// Java bb2020/StepEndTurn:299-408: the `!fNextSequencePushed` block pushes the Kickoff after
+    /// a touchdown (:395) BEFORE the argue-the-call dialogs (:421-445). While the away coach's
+    /// dialog waits (:427, CONTINUE), InitKickoff .. EndKickoff already lie on the stack below
+    /// the step. Each answer re-enters executeStep (handleCommand :191-196, :221-222);
+    /// `fNextSequencePushed` (:299-301) keeps the block from running again, so the Kickoff is
+    /// pushed exactly once across the two dialogs and the final pass (:527 NEXT_STEP).
+    #[test]
+    fn the_kickoff_is_pushed_once_before_the_argue_the_call_dialogs() {
+        use ffb_model::prompts::AgentPrompt;
+        let mut game = touchdown_with_a_secret_weapon_per_team(Rules::Bb2020);
+        let mut step = StepEndTurn::new();
+        let mut rng = GameRng::new(0);
+
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        let away = game.team_away.id.clone();
+        assert!(matches!(&out.prompt, Some(AgentPrompt::ArgueTheCall { team_id, .. }) if *team_id == away),
+            "the away coach is asked first, got {:?}", out.prompt);
+        assert_eq!(out.pushes.len(), 1, "the Kickoff is pushed while the argue dialog waits");
+        let ids = step_ids(&out.pushes[0]);
+        assert_eq!(ids.first(), Some(&StepId::InitKickoff));
+        assert!(ids.contains(&StepId::EndKickoff));
+        assert!(step.next_sequence_pushed);
+        assert!(step.remove_used_secret_weapons, "Java :396 fRemoveUsedSecretWeapons");
+
+        let out = step.handle_command(
+            &Action::ArgueTheCall { player_ids: vec!["sw_away".into()] }, &mut game, &mut rng);
+        let home = game.team_home.id.clone();
+        assert!(matches!(&out.prompt, Some(AgentPrompt::ArgueTheCall { team_id, .. }) if *team_id == home),
+            "then the home coach, got {:?}", out.prompt);
+        assert!(out.pushes.is_empty(), "re-entry does not push a second Kickoff");
+
+        let out = step.handle_command(
+            &Action::ArgueTheCall { player_ids: vec!["sw_home".into()] }, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.pushes.is_empty(), "the final pass pushes nothing more");
+    }
+
+    /// Java bb2020/StepEndTurn:366-377 + :517-519: the end of half 2 (no overtime) only sets
+    /// `fEndGame` in the block; EndGame is pushed in the tail, once.
+    #[test]
+    fn the_end_of_the_game_pushes_end_game_in_the_tail() {
+        let mut game = make_game();
+        game.rules = Rules::Bb2020;
+        game.half = 2;
+        game.turn_data_home.turn_nr = 8;
+        game.turn_data_away.turn_nr = 8;
+        let mut step = StepEndTurn::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(step.end_game);
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(step_ids(&out.pushes[0]),
+            step_ids(&crate::step::sequences::end_game_sequence_for(Rules::Bb2020, game.admin_mode)));
     }
 
     /// Java `removeReRollsLastingForDrive` zeroes the one-drive counters and subtracts their sum
