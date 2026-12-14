@@ -338,6 +338,21 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   folded-path `turn_started` red fixed with a Java-derived test; reports, events and the stack in
   the tape verdict (`scripts/bc_set.py`, `tape_replay`, Java `TapeReplay`); the two unchecked
   kinds of decision checked or listed; the `bc` line inside ALL GREEN; then the 1,000 games.
+  - 12-14 ~14:40 (agent, merged): (1) the model's last decisions without a command now encode
+    (multi-block re-roll, weather, pick-up choice, punt / punt to crowd, the bb2025 Diving Catch
+    declaration); test `the_last_model_decisions_are_client_commands`; the rest the model never
+    emits. (2) the folded `turn_started` red was fixed in round 3 (d1c45d6b1). (3) the tape
+    verdict compares STATES (hash, dice, stack digest per line), REPORTS and EVENTS between the
+    Java and Rust replays (`tape_replay --compare`, `TapeReplay` writes `java_states.txt` /
+    `java_reports.jsonl`, `bc_set.py --reverdict`); it found and fixed three Rust differences
+    (stack labels named as Java's IStepLabel; the server path dropping `driver.apply` events;
+    BreatheFire / Chainsaw / ProjectileVomit / Chomp declarations parking in StepInitSelecting).
+    (4) `check:false` lines are checked between the two replays. (5) `cert_tally.py` counts a bc
+    game green only with `compare="SAME ..."`. Re-verdict: bc9 19/20, bc8 13/20; every RED
+    compare is one Rust difference: bb2025 StepEndTurn pushes the next sequence after the
+    argue-the-call / bribes / star dialogs, Java before (:302-413 v :428-471) -- agent porting
+    it with the vampire + negatrait gates. bc10 (running on the older binaries) gets
+    `--reverdict` after the rebuild; then the 1,000.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
