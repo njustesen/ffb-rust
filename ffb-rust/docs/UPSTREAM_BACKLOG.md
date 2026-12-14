@@ -544,6 +544,15 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     offers the re-roll as no fumble (StepPass :236/:249/:252). Each with a Java-cited test (the
     agent argued fail-without-fix from the asserted values, not by a fix-off run). The set keeps
     running on cert25 as a bug finder; its certificate run is on the next frozen pair.
+  - 12-15 ~00:40 (merged): 6 more reds to game ~280. Four (s1216808, s1218251, s1221438,
+    s1223761) are GREEN on the head already. Two were live-only (both replays agreed, the live
+    server differed) -- bugs in the BC bot path of `ffb-server/src/bot.rs`: a Kick / Throw
+    Team-Mate declaration was folded live (rolled Bone Head at once) where Java parks it
+    (bb2025 StepInitSelecting :132-138), and a parked Punt reached StepInitSelecting as the bot's
+    own action instead of the server's reading of its command (PUNT is forceDispatch,
+    PlayerAction :123-125). Fix: TTM / KTM park live; `server_view` hands the engine what the
+    server decodes from the taped command; 2 tests. s1198747 (bc8) was a tape recorded before
+    0f8bb09b0; a fresh game is GREEN. All three repros GREEN.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
