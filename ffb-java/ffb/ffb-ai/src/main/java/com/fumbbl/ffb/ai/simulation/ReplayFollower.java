@@ -64,6 +64,22 @@ public final class ReplayFollower {
     /** {@code --follow}: after the start, follow the replay (R6.1c / R6.1d, {@link ReplayFollow}). */
     static boolean FOLLOW;
 
+    /**
+     * {@code --recut} (UPSTREAM_BACKLOG U2.3; with {@code --follow}): after the follow stops, the
+     * replay is followed again from its next kick-off, and so on to its end, so a limit costs a
+     * drive, not the rest of the game. Each segment starts as R6.1b starts the game: the game
+     * from the replay's syncs up to the end of the drive (the bb2025 StepEndTurn sync that
+     * reports turnEnd and leaves the game in SETUP), the edition's Kickoff pushed onto an empty
+     * stack (bb2025 StepEndTurn :376-405 pushes it onto a stack that holds nothing else). Its tape
+     * is written to {@code <outRoot>/<id>_k<N>} (N: the game's N-th kick-off, the coin choice's
+     * being 1) and reported on a {@code RECUT <id>_k<N> ...} line after the replay's line.
+     * Off by default: the suites keep the single follow.
+     */
+    static boolean RECUT;
+
+    /** The RECUT lines of the replay at hand, printed after its line. */
+    static final StringBuilder RECUT_LINES = new StringBuilder();
+
     private ReplayFollower() {
     }
 
@@ -82,9 +98,14 @@ public final class ReplayFollower {
                 FOLLOW = true;
                 continue;
             }
+            if ("--recut".equals(args[i])) {
+                RECUT = true;
+                continue;
+            }
             File file = new File(args[i]);
             String id = file.getName().replaceFirst("\\.ffbr$", "");
             String verdict;
+            RECUT_LINES.setLength(0);
             try {
                 verdict = start(server, file, new File(outRoot, id));
             } catch (Exception | LinkageError e) {
@@ -92,6 +113,10 @@ public final class ReplayFollower {
                 e.printStackTrace();
             }
             System.out.println(id + " " + verdict);
+            // U2.3: the re-cut segments, after the replay's own line (which still ends with the
+            // first stop); "RECUT " lines start with no replay id, so the stop parsers skip them.
+            System.out.print(RECUT_LINES);
+            System.out.flush();
             failed |= !verdict.startsWith("EQUAL");
         }
         System.exit(failed ? 1 : 0);
@@ -155,6 +180,14 @@ public final class ReplayFollower {
         ReplayFollow follow = new ReplayFollow(server);
         follow.outDir = outDir;
         follow.homeTeamId = game.getTeamHome().getId();
+        boolean recut = FOLLOW && RECUT;
+        // U2.3: every sync given to the follow ({cmd index, sync, noOps, resends}), the follow's
+        // sync index -> cmd index, and the drive ends that may start a kick-off ({cmd index, game}).
+        List<Object[]> fed = new ArrayList<>();
+        List<Integer> followIdx = new ArrayList<>();
+        List<Object[]> driveEnds = new ArrayList<>();
+        // U2.3: each team's Leader state in the current half as the replay reports it (trackLeaders).
+        java.util.Map<String, com.fumbbl.ffb.LeaderState> leaderStates = new java.util.HashMap<>();
         outDir.mkdirs();
         for (int i = startIdx; i < commandArray.size(); i++) {
             JsonObject cmdObj = commandArray.get(i).asObject();
@@ -200,6 +233,9 @@ public final class ReplayFollower {
                 }
                 break; // the followed part ends before it
             }
+            if (recut) {
+                trackLeaders(sync, game, leaderStates);
+            }
             if (coinChoiceSync == null && opensCoinChoice(sync)) {
                 coinChoiceSync = sync;
                 cut = i;
@@ -216,12 +252,15 @@ public final class ReplayFollower {
                 List<String> resends = coinChoiceSync != null ? setupResends(sync, game) : null;
                 sync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
                 if (noOps != null) {
-                    follow.addSync(sync, noOps, resends);
+                    feed(follow, fed, followIdx, i, sync, noOps, resends);
+                    if (recut && endsDrive(sync, game)) {
+                        driveEnds.add(new Object[]{i, game.toJsonValue(), new java.util.HashMap<>(leaderStates)});
+                    }
                 }
                 continue;
             }
             if (coinChoiceSync != null) {
-                follow.addSync(sync);
+                feed(follow, fed, followIdx, i, sync, java.util.Collections.emptyList(), java.util.Collections.emptyList());
             }
         }
         if (coinChoiceSync == null) {
@@ -252,25 +291,7 @@ public final class ReplayFollower {
         String startStop = first.stop;
 
         // The tape.
-        outDir.mkdirs();
-        write(new File(outDir, "init.json"), gameState.toJsonValue(false, 0).toString());
-        JsonObject meta = new JsonObject();
-        meta.add("seed", 0L);
-        meta.add("diceAtInit", 0L);
-        meta.add("home", String.valueOf(followed.getTeamHome().getCoach()));
-        meta.add("away", String.valueOf(followed.getTeamAway().getCoach()));
-        meta.add("replay", file.getName());
-        meta.add("cutSync", cut);
-        // UPSTREAM_BACKLOG U1.3: the server revision (oracle point) this jar's engine is; Rust's
-        // tape_replay replays the tape at it (crates/ffb-model/src/model/server_revision.rs).
-        meta.add("revision", ORACLE_REVISION);
-        write(new File(outDir, "meta.json"), meta.toString());
-        write(new File(outDir, "dice.tape"), "");
-        JsonObject end = new JsonObject();
-        end.add("end", true);
-        end.add("hash", ParityRunner.stateHash(followed));
-        end.add("dice", 0L);
-        write(new File(outDir, "commands.jsonl"), end + "\n");
+        writeStartTape(outDir, gameState, file, cut, null);
 
         // The gate: the replay's game after the coin-choice sync.
         // gameTime is the server's wall clock (UtilServerTimer.syncTime :33, now - started), not
@@ -294,6 +315,11 @@ public final class ReplayFollower {
                 String followed_ = startStop != null ? "STOP start: " + startStop : follow.follow(gameState);
                 verdict += " | " + followed_ + " | decisions " + follow.decisions + " " + follow.chosen
                     + " | " + follow.syncs.size() + " replay syncs";
+                if (recut && !followed_.startsWith("END")) {
+                    String id = file.getName().replaceFirst("\\.ffbr$", "");
+                    recut(server, file, outDir.getParentFile(), id, game.getRules(), follow.homeTeamId, fed,
+                        followIdx, kickoffs(driveEnds, fed), stopIndex(follow, followIdx, cut));
+                }
             }
             return verdict;
         }
@@ -303,6 +329,241 @@ public final class ReplayFollower {
         diff("", JsonValue.readFrom(expected), JsonValue.readFrom(actual), paths);
         return "DIFF sync " + cut + " " + paths.size() + " paths: "
             + String.join(" ", paths.subList(0, Math.min(12, paths.size())));
+    }
+
+    /**
+     * The R6.1a tape of a started game: {@code init.json} (the GameState JSON, the kick-off already
+     * started), {@code meta.json}, an empty {@code dice.tape} and an end-only {@code commands.jsonl}
+     * (a follow overwrites the last two with the followed part).
+     */
+    private static void writeStartTape(File outDir, GameState gameState, File file, int cut, String segment)
+            throws java.io.IOException {
+        Game followed = gameState.getGame();
+        outDir.mkdirs();
+        write(new File(outDir, "init.json"), gameState.toJsonValue(false, 0).toString());
+        JsonObject meta = new JsonObject();
+        meta.add("seed", 0L);
+        meta.add("diceAtInit", 0L);
+        meta.add("home", String.valueOf(followed.getTeamHome().getCoach()));
+        meta.add("away", String.valueOf(followed.getTeamAway().getCoach()));
+        meta.add("replay", file.getName());
+        meta.add("cutSync", cut);
+        if (segment != null) {
+            meta.add("segment", segment);
+        }
+        // UPSTREAM_BACKLOG U1.3: the server revision (oracle point) this jar's engine is; Rust's
+        // tape_replay replays the tape at it (crates/ffb-model/src/model/server_revision.rs).
+        meta.add("revision", ORACLE_REVISION);
+        write(new File(outDir, "meta.json"), meta.toString());
+        write(new File(outDir, "dice.tape"), "");
+        JsonObject end = new JsonObject();
+        end.add("end", true);
+        end.add("hash", ParityRunner.stateHash(followed));
+        end.add("dice", 0L);
+        write(new File(outDir, "commands.jsonl"), end + "\n");
+    }
+
+    /** A sync given to a follow; its cmd index recorded when the follow kept it (not markers only). */
+    private static void feed(ReplayFollow follow, List<Object[]> fed, List<Integer> followIdx, int cmdIdx,
+                             ServerCommandModelSync sync, List<String> noOps, List<String> resends) {
+        fed.add(new Object[]{cmdIdx, sync, noOps, resends});
+        int before = follow.syncs.size();
+        follow.addSync(sync, noOps, resends);
+        if (follow.syncs.size() > before) {
+            followIdx.add(cmdIdx);
+        }
+    }
+
+    /**
+     * U2.3: a sync that ends a drive. bb2025 StepEndTurn reports turnEnd (:494-496) once the next
+     * sequence is pushed; after a touchdown or at a new half it has set TurnMode.SETUP (:334,
+     * :349) and pushed the Kickoff onto a stack that holds nothing else (:376, :382, :399, :405),
+     * or EndGame (:397, :534; kickoffs() tells these apart). A turn's end within a drive leaves
+     * REGULAR (:352), the kick-off's end REGULAR (:345).
+     */
+    static boolean endsDrive(ServerCommandModelSync sync, Game game) {
+        return game.getTurnMode() == com.fumbbl.ffb.TurnMode.SETUP && game.getFinished() == null
+            && sync.getReportList() != null && sync.getReportList().hasReport(com.fumbbl.ffb.report.ReportId.TURN_END);
+    }
+
+    /**
+     * The drive ends after which the game kicks off: the replay sets TurnMode.KICKOFF before its
+     * next turnEnd report or the game's end. {cmd index, game JSON, with coin choice}: the coin
+     * choice is the overtime's (bb2025 StepEndTurn :376, Kickoff(true)).
+     */
+    static List<Object[]> kickoffs(List<Object[]> driveEnds, List<Object[]> fed) {
+        List<Object[]> out = new ArrayList<>();
+        for (Object[] end : driveEnds) {
+            int at = (Integer) end[0];
+            boolean coinChoice = false;
+            Boolean kicks = null;
+            for (Object[] rec : fed) {
+                if ((Integer) rec[0] <= at) {
+                    continue;
+                }
+                ServerCommandModelSync sync = (ServerCommandModelSync) rec[1];
+                coinChoice |= opensCoinChoice(sync);
+                for (ModelChange change : sync.getModelChanges().getChanges()) {
+                    if (change.getChangeId() == ModelChangeId.GAME_SET_TURN_MODE
+                        && change.getValue() == com.fumbbl.ffb.TurnMode.KICKOFF) {
+                        kicks = true;
+                    } else if (change.getChangeId() == ModelChangeId.GAME_SET_FINISHED && change.getValue() != null) {
+                        kicks = false;
+                    }
+                }
+                if (kicks == null && sync.getReportList() != null
+                    && sync.getReportList().hasReport(com.fumbbl.ffb.report.ReportId.TURN_END)) {
+                    kicks = false;
+                }
+                if (kicks != null) {
+                    break;
+                }
+            }
+            if (Boolean.TRUE.equals(kicks)) {
+                out.add(new Object[]{at, end[1], coinChoice, end[2]});
+            }
+        }
+        return out;
+    }
+
+    /**
+     * U2.3: the Leader state no model change carries, followed through the replay's reports.
+     * TurnData.setLeaderState sends no change; what shows is bb2025 StateMechanic
+     * .updateLeaderReRollsForTeam's ReportLeader (:43, :49: the new state) and RollMechanic
+     * .useTeamReRoll's ReportReRoll with source LEADER (:441-443: the state becomes USED). A new
+     * half resets it (StateMechanic.resetLeaderState :85-92, in startHalf, which sets the half).
+     */
+    static void trackLeaders(ServerCommandModelSync sync, Game game,
+                             java.util.Map<String, com.fumbbl.ffb.LeaderState> states) {
+        for (ModelChange change : sync.getModelChanges().getChanges()) {
+            if (change.getChangeId() == ModelChangeId.GAME_SET_HALF) {
+                states.clear();
+            }
+        }
+        if (sync.getReportList() == null) {
+            return;
+        }
+        for (com.fumbbl.ffb.report.IReport report : sync.getReportList().getReports()) {
+            if (report instanceof com.fumbbl.ffb.report.ReportLeader) {
+                com.fumbbl.ffb.report.ReportLeader leader = (com.fumbbl.ffb.report.ReportLeader) report;
+                states.put(leader.getTeamId(), leader.getLeaderState());
+            } else if (report instanceof com.fumbbl.ffb.report.ReportReRoll) {
+                com.fumbbl.ffb.report.ReportReRoll reRoll = (com.fumbbl.ffb.report.ReportReRoll) report;
+                com.fumbbl.ffb.model.Player<?> player = reRoll.getPlayerId() != null ? game.getPlayerById(reRoll.getPlayerId()) : null;
+                if (player != null && reRoll.getReRollSource() != null
+                    && com.fumbbl.ffb.ReRollSources.LEADER.getName().equals(reRoll.getReRollSource().getName())) {
+                    states.put(game.findTeam(player).getId(), com.fumbbl.ffb.LeaderState.USED);
+                }
+            }
+        }
+    }
+
+    /**
+     * U2.3: a segment's GameState gets the leaders the real game registered at the half's first
+     * turn (bb2025 StepMasterChef :45-48, setLeaders :53-57: every player with
+     * grantsTeamReRollWhenOnPitch; GameState.hasLeader :454-461 reads them), and each team's
+     * Leader state as the replay last reported it in this half (trackLeaders; none reported:
+     * NONE, as resetLeaderState left it). The re-roll count is the model's, synced.
+     */
+    static void restoreLeaders(GameState gameState, java.util.Map<String, com.fumbbl.ffb.LeaderState> states) {
+        Game game = gameState.getGame();
+        if (game.getOptions().getRulesVersion() != com.fumbbl.ffb.RulesCollection.Rules.BB2025) {
+            return; // the mixed StateMechanic reads the skill (teamHasLeaderOnField), no registry
+        }
+        for (boolean home : new boolean[]{true, false}) {
+            Team team = home ? game.getTeamHome() : game.getTeamAway();
+            for (com.fumbbl.ffb.model.Player<?> player : team.getPlayers()) {
+                if (player.hasSkillProperty(com.fumbbl.ffb.model.property.NamedProperties.grantsTeamReRollWhenOnPitch)) {
+                    gameState.addLeader(player);
+                }
+            }
+            com.fumbbl.ffb.LeaderState state = states.get(team.getId());
+            (home ? game.getTurnDataHome() : game.getTurnDataAway())
+                .setLeaderState(state != null ? state : com.fumbbl.ffb.LeaderState.NONE);
+        }
+    }
+
+    /** The cmd index of the replay sync the follow stopped at (the cut's, if it never started). */
+    private static int stopIndex(ReplayFollow follow, List<Integer> followIdx, int cut) {
+        if (follow.real == null) {
+            return cut;
+        }
+        return follow.real.r < followIdx.size() ? followIdx.get(follow.real.r) : Integer.MAX_VALUE;
+    }
+
+    /**
+     * U2.3: after a stop at cmd index {@code stopIdx}, follow again from each next kick-off; one
+     * segment per drive reached, to the replay's end. Every segment is a fresh follow given the
+     * same syncs as the first (so its sync numbers are the first follow's) and started at the
+     * first sync after the drive's end.
+     */
+    private static void recut(HeadlessFantasyFootballServer server, File file, File outRoot, String id,
+                              com.fumbbl.ffb.model.GameRules rules, String homeTeamId, List<Object[]> fed,
+                              List<Integer> followIdx, List<Object[]> kickoffs, int stopIdx) {
+        int from = stopIdx;
+        for (int k = 0; k < kickoffs.size(); k++) {
+            Object[] kickoff = kickoffs.get(k);
+            int at = (Integer) kickoff[0];
+            if (at < from) {
+                continue;
+            }
+            String name = id + "_k" + (k + 2);
+            String verdict;
+            int stop;
+            try {
+                ReplayFollow seg = new ReplayFollow(server);
+                seg.outDir = new File(outRoot, name);
+                seg.homeTeamId = homeTeamId;
+                List<Integer> segIdx = new ArrayList<>();
+                List<Object[]> segFed = new ArrayList<>();
+                for (Object[] rec : fed) {
+                    @SuppressWarnings("unchecked")
+                    List<String> noOps = (List<String>) rec[2];
+                    @SuppressWarnings("unchecked")
+                    List<String> resends = (List<String>) rec[3];
+                    feed(seg, segFed, segIdx, (Integer) rec[0], (ServerCommandModelSync) rec[1], noOps, resends);
+                }
+                int r0 = 0;
+                while (r0 < segIdx.size() && segIdx.get(r0) <= at) {
+                    r0++;
+                }
+                JsonObject stateJson = new JsonObject();
+                stateJson.add("game", (JsonValue) kickoff[1]);
+                GameState gameState = new GameState(server);
+                gameState.initFrom(rules, stateJson);
+                gameState.setStatus(GameStatus.ACTIVE);
+                Game followed = gameState.getGame();
+                restorePrayerState(gameState);
+                @SuppressWarnings("unchecked")
+                java.util.Map<String, com.fumbbl.ffb.LeaderState> leaders =
+                    (java.util.Map<String, com.fumbbl.ffb.LeaderState>) kickoff[3];
+                restoreLeaders(gameState, leaders);
+                UtilSkillBehaviours.registerBehaviours(followed, server.getDebugLog());
+                server.setCoaches(followed.getTeamHome().getCoach(), followed.getTeamAway().getCoach());
+                SequenceGeneratorFactory seqFactory = followed.getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);
+                ((Kickoff) seqFactory.forName(SequenceGenerator.Type.Kickoff.name()))
+                    .pushSequence(new Kickoff.SequenceParams(gameState, (Boolean) kickoff[2]));
+                ReplayFollow.Attempt first = seg.begin(r0);
+                gameState.startNextStep();
+                HeadlessFantasyFootballServer.SYNC_LISTENER = null;
+                first.settle();
+                writeStartTape(seg.outDir, gameState, file, at, name);
+                String followed_ = first.stop != null ? "STOP start: " + first.stop : seg.follow(gameState);
+                verdict = followed_ + " | decisions " + seg.decisions + " " + seg.chosen + " | from sync " + r0
+                    + " of " + seg.syncs.size() + " replay syncs";
+                stop = followed_.startsWith("END") ? Integer.MAX_VALUE : stopIndex(seg, segIdx, at);
+            } catch (Exception | LinkageError e) {
+                verdict = "ERROR " + e;
+                e.printStackTrace();
+                stop = at + 1;
+            }
+            RECUT_LINES.append("RECUT ").append(name).append(" cutSync ").append(at).append(" | ").append(verdict)
+                .append('\n');
+            if (stop == Integer.MAX_VALUE) {
+                return;
+            }
+            from = Math.max(stop, at + 1);
+        }
     }
 
     /**

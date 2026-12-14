@@ -249,6 +249,13 @@ pub struct Game {
     /// Java: GameState.activeEffects.shadowers — list of player IDs that have shadowed
     /// this move (may contain duplicates; count per ID = shadowingCount for that player).
     pub active_shadowers: Vec<String>,
+    /// Java: GameState.activeEffects `leaders` (ActiveEffects :22, a set of player ids): the
+    /// players bb2025 StepMasterChef registers at a half's first turn (setLeaders :53-57,
+    /// GameState.addLeader :450-452), cleared by StateMechanic.resetLeaderState (:88,
+    /// GameState.resetLeaders :463-465), read by GameState.hasLeader (:454-461). Kept sorted
+    /// without duplicates (Java's is a HashSet).
+    #[serde(default)]
+    pub active_leaders: Vec<String>,
     /// Java: GameState.getGame().getDialogParameter().getId() — which dialog is currently shown.
     /// Set by UtilServerDialog.showDialog(), cleared by hideDialog().
     pub dialog_id: Option<DialogId>,
@@ -380,6 +387,7 @@ impl Game {
             collections_rng: CollectionsRng::default(),
             kicking_swarmers: 0,
             active_shadowers: Vec::new(),
+            active_leaders: Vec::new(),
             dialog_id: None,
             dialog_parameter: None,
             report_list: ReportList::new(),
@@ -435,6 +443,29 @@ impl Game {
     /// Java: GameState.addShadower(playerId) — record that a player shadowed this move.
     pub fn add_shadower(&mut self, player_id: &str) {
         self.active_shadowers.push(player_id.to_owned());
+    }
+
+    /// Java: GameState.addLeader(leader) (:450-452) → ActiveEffects.addLeader (a set add).
+    pub fn add_leader(&mut self, player_id: &str) {
+        if let Err(at) = self.active_leaders.binary_search_by(|id| id.as_str().cmp(player_id)) {
+            self.active_leaders.insert(at, player_id.to_owned());
+        }
+    }
+
+    /// Java: GameState.resetLeaders() (:463-465) → ActiveEffects.clearLeaders.
+    pub fn reset_leaders(&mut self) {
+        self.active_leaders.clear();
+    }
+
+    /// Java: GameState.hasLeader(team) (:454-461): a player of the team on the pitch (a
+    /// coordinate, not a box one) whose id is a registered leader. The registry, not the skill:
+    /// a Leader never registered (a game loaded mid-half from a state without it) grants nothing.
+    pub fn has_leader(&self, home: bool) -> bool {
+        let team = if home { &self.team_home } else { &self.team_away };
+        team.players.iter().any(|p| {
+            self.field_model.player_coordinate(&p.id).map(|c| !c.is_box_coordinate()).unwrap_or(false)
+                && self.active_leaders.iter().any(|id| *id == p.id)
+        })
     }
 
     /// Java `Game.setTurnMode(turnMode)`: a no-op for the current mode; otherwise the old

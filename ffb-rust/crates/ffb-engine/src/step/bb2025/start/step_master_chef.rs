@@ -39,13 +39,25 @@ impl StepMasterChef {
         if game.half < 3 && first_turn_of_half {
             // Java: UtilServerGame.handleChefRolls(this, game)
             events.extend(self.handle_chef_rolls(game, rng));
-            // Java: setLeaders(game.getTeamHome()); setLeaders(game.getTeamAway());
-            // setLeaders finds players with grantsTeamReRollWhenOnPitch property and registers
-            // them via gameState.addLeader(player). Rust has no registry: the state mechanic
-            // reads the property live (mechanic/state_mechanic.rs), which agrees with the registry
-            // because no player gains or loses Leader mid-half.
+            // Java: setLeaders(game.getTeamHome()); setLeaders(game.getTeamAway()) (:47-48).
+            Self::set_leaders(game, true);
+            Self::set_leaders(game, false);
         }
         StepOutcome::next().with_events(events)
+    }
+
+    /// Java private setLeaders(Team) (:53-57): every player of the team with the
+    /// grantsTeamReRollWhenOnPitch property is registered, `getGameState().addLeader(player)`,
+    /// wherever he is (the pitch is checked later, by GameState.hasLeader).
+    fn set_leaders(game: &mut Game, home: bool) {
+        let team = if home { &game.team_home } else { &game.team_away };
+        let leaders: Vec<String> = team.players.iter()
+            .filter(|p| p.has_skill_property(ffb_model::model::property::named_properties::NamedProperties::GRANTS_TEAM_RE_ROLL_WHEN_ON_PITCH))
+            .map(|p| p.id.clone())
+            .collect();
+        for id in leaders {
+            game.add_leader(&id);
+        }
     }
 
     // ── Java UtilServerGame.handleChefRolls ────────────────────────────────────
@@ -255,6 +267,36 @@ mod tests {
         assert!(out.events.is_empty(), "guard must require BOTH turn_nr == 0, not either");
         assert_eq!(game.turn_data_home.rerolls, 3);
         assert_eq!(game.turn_data_away.rerolls, 3);
+    }
+
+    fn add_leader_player(game: &mut Game, home: bool, id: &str) {
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::{SkillId, SkillWithValue};
+        let mut p = Player { id: id.into(), name: id.into(), nr: 9, ..Default::default() };
+        p.extra_skills.push(SkillWithValue { skill_id: SkillId::Leader, value: None });
+        if home { game.team_home.players.push(p); } else { game.team_away.players.push(p); }
+    }
+
+    /// Java StepMasterChef.executeStep :45-48 / setLeaders :53-57: at a half's first turn every
+    /// player with grantsTeamReRollWhenOnPitch of both teams is registered
+    /// (GameState.addLeader), on the pitch or not.
+    #[test]
+    fn first_turn_of_half_registers_both_teams_leaders() {
+        let mut game = make_game();
+        add_leader_player(&mut game, true, "hl");
+        add_leader_player(&mut game, false, "al");
+        StepMasterChef::new().start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.active_leaders, vec!["al".to_string(), "hl".to_string()]);
+    }
+
+    /// The guard :45: after the half's first turn nothing is registered.
+    #[test]
+    fn later_turn_registers_no_leader() {
+        let mut game = make_game();
+        add_leader_player(&mut game, true, "hl");
+        game.turn_data_home.turn_nr = 3;
+        StepMasterChef::new().start(&mut game, &mut GameRng::new(0));
+        assert!(game.active_leaders.is_empty());
     }
 
     #[test]

@@ -1207,7 +1207,15 @@ final class ReplayFollow {
 
     /** The attempt the kick-off is started under: its first sync is the replay's coin-choice sync. */
     Attempt begin() {
-        real = new Attempt(0);
+        return begin(0);
+    }
+
+    /**
+     * UPSTREAM_BACKLOG U2.3: the attempt a re-cut segment's kick-off is started under; its first
+     * sync is replay sync {@code r}, the first after the drive's end (ReplayFollower.recut).
+     */
+    Attempt begin(int r) {
+        real = new Attempt(r);
         real.record = true;
         server.getFortuna().setDelegate(real);
         HeadlessFantasyFootballServer.SYNC_LISTENER = real::onSync;
