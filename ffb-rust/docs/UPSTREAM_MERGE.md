@@ -676,4 +676,6 @@ left.
 
 Checks after each group: generator ports 77 equal / 0 differ; step parameters 107 differ
 (baseline); skill behaviours 0 differ (5 no Rust file); skill properties 0/0; tracker missing 0 /
-found 0.
+found 0. Merged with `u15` (abda8f64a). `cargo test --workspace` green. Base gate (`--mask 0x1F
+--n 3`, 10 matchups, in-repo jar): 30/30 on parity, reports, events and stack (seeds
+1224487-1224564).
