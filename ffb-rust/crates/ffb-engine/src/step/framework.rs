@@ -324,6 +324,12 @@ pub enum StepParameter {
     // ── skill / re-roll parameters ────────────────────────────────────────────
     ReRollUsed(bool),
     UsingBreakTackle(bool),
+    /// Upstream `StepParameterKey.SELECTED_DODGE_MODIFIER_SKILLS` (after 3.2.0, §U1.5
+    /// OPTIONAL_DODGE_MODIFIERS): the optional dodge modifier skills chosen in StepMoveDodge.
+    SelectedDodgeModifierSkills(Vec<ffb_model::enums::SkillId>),
+    /// Upstream `StepParameterKey.MODIFIER_CHOICE_OFFERED` (after 3.2.0, §U1.5
+    /// OPTIONAL_DODGE_MODIFIERS): StepMoveDodge already offered its modifier choice for this die.
+    ModifierChoiceOffered(bool),
     UsingBreatheFire(bool),
     UsingBullseye(bool),
     UsingChomp(bool),

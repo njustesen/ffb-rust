@@ -195,6 +195,16 @@ pub const SWITCHES: &[Switch] = &[
     // StepInitSelecting trim a client move path (UtilServerPlayerMove.trimUnsafeMoveStack, with
     // the first square's jump validation) and StepInitMoving ends the move on an emptied path.
     Switch { name: "TRIM_UNSAFE_MOVE_STACK", commit: "e9cb1348a35dda6137a229578a73086e78017872", date: "2026-09-06" },
+    // ── §U1.5 dodge rework (u15h) ──
+    // n226 02ec68aa9 .. n281 43a845f6c (PR #323, merged 33cf474b3 on master 10-23; the pass-block
+    // turn mode n281 10-24): bb2025 optional dodge modifiers. Break Tackle is applied only when the
+    // coach selects it; StepMoveDodge rolls plain and offers the minimal modifier combinations
+    // together with the re-roll in a reRollModifierChoice dialog (CLIENT_RE_ROLL_MODIFIER_CHOICE),
+    // also when a Diving Tackle could still make the dodge fail; the Dodge skill re-roll is not
+    // automatic while options exist; DivingTackleBehaviour without the Break Tackle forcing; the
+    // move-square minimumRollDodge is the preview with every-turn bonuses and a pending Diving
+    // Tackle. End state 3dd1b7256 / d47bab219 as merged.
+    Switch { name: "OPTIONAL_DODGE_MODIFIERS", commit: "33cf474b3dca27fceb2040efc801e46b6741bb9e", date: "2026-10-23" },
     // ── §U1.5 groups wisdom-prayers-grit (10-25) ──
     // prayers n284: bb2025 StepPrayers grants no underdog prayers at INDUCEMENT_PRAYERS_COST 0
     // (3.2.0 divides by zero).
@@ -230,6 +240,9 @@ pub const SWITCHES: &[Switch] = &[
     // CATCH_SCATTER_THROW_IN (the surrounding inducement sequence has them).
     Switch { name: "THROW_A_ROCK_SINGLE_INJURY", commit: "73a2da6420a74b1603ad7faf5b5e3d58e5db1274", date: "2026-11-14" },
     // ── end §U1.5 groups wisdom-prayers-grit (11-14) ──
+    // u15h (master 11-15, PR #364 33cf26ae5): bb2025 SeriousInjury.BROKEN_SHOULDER, rolled on the
+    // SI table's 6 in place of DISLOCATED_SHOULDER (kept as a legacy value).
+    Switch { name: "BROKEN_SHOULDER", commit: "1c7a152b2e7e429c3ccb91e66776fe9a152a5df9", date: "2026-11-15" },
     // "command validation" n382 + n383 + n386 (master 12-05): bb2025 StepApothecary /
     // StepApothecaryMultiple take apothecary, inducement and regeneration re-roll answers only
     // from the injured team's coach; end state 22a925262.
@@ -302,6 +315,10 @@ pub mod sw {
     pub const END_TURN_COMMAND_VALIDATOR: usize = index_of("END_TURN_COMMAND_VALIDATOR");
     /// bb2025 move paths trimmed at the first later square that needs a roll.
     pub const TRIM_UNSAFE_MOVE_STACK: usize = index_of("TRIM_UNSAFE_MOVE_STACK");
+    /// bb2025 optional dodge modifiers (Break Tackle on selection), the reRollModifierChoice
+    /// dialog in StepMoveDodge, DivingTackleBehaviour without Break Tackle forcing, and the
+    /// minimumRollDodgePreview of the move squares.
+    pub const OPTIONAL_DODGE_MODIFIERS: usize = index_of("OPTIONAL_DODGE_MODIFIERS");
     /// bb2025 once-per-turn actions checked when declared or switched.
     pub const TURN_ACTION_LIMIT: usize = index_of("TURN_ACTION_LIMIT");
     /// bb2025 StepInitFeeding takes only an offered victim.
@@ -333,6 +350,8 @@ pub mod sw {
     /// bb2025 ThrowARock generator without its own APOTHECARY + CATCH_SCATTER_THROW_IN.
     pub const THROW_A_ROCK_SINGLE_INJURY: usize = index_of("THROW_A_ROCK_SINGLE_INJURY");
     // ── end §U1.5 groups wisdom-prayers-grit ──
+    /// bb2025 SeriousInjury.BROKEN_SHOULDER on the SI table's 6 (u15h).
+    pub const BROKEN_SHOULDER: usize = index_of("BROKEN_SHOULDER");
     // ── §U1.5 acceptance-driven groups (u15f) ──
     /// bb2025 StepMasterChef: unused Leaders marked used, only on-pitch ones registered.
     pub const LEADER_MARKED_USED_ON_PITCH: usize = index_of("LEADER_MARKED_USED_ON_PITCH");
@@ -593,6 +612,16 @@ mod tests {
         for s in [sw::EXPLICIT_TEAM_RE_ROLL_SOURCES, sw::APOTHECARY_CHOICE_FROM_DIALOG] {
             assert!(!ServerRevision::base().is_on(s) && !at("0909").is_on(s) && at("1121").is_on(s));
         }
+    }
+
+    /// §U1.5 dodge rework (u15h): PR #323 (master 10-23) is in 1121, not in 0909.
+    #[test]
+    fn dodge_rework_switch_by_oracle_point() {
+        let at = |t| ServerRevision::at(t).unwrap();
+        let s = sw::OPTIONAL_DODGE_MODIFIERS;
+        assert!(!ServerRevision::base().is_on(s) && !at("0909").is_on(s) && at("1121").is_on(s));
+        let s = sw::BROKEN_SHOULDER;
+        assert!(!ServerRevision::base().is_on(s) && !at("0909").is_on(s) && at("1121").is_on(s));
     }
 
     #[test]

@@ -326,6 +326,44 @@ pub fn show_re_roll_properties_dialog_full(
         return;
     }
     let Some(player) = player_id.and_then(|pid| game.player(pid)) else { return };
+    let on_acting_team = if game.home_playing {
+        game.team_home.has_player(&player.id)
+    } else {
+        game.team_away.has_player(&player.id)
+    };
+    let properties = re_roll_properties(game, &player.id, rerolled_action);
+    let re_roll_skill = re_roll_skill.or_else(|| {
+        player.all_skill_ids()
+            .filter(|id| !player.used_skills.contains(id))
+            .find(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
+    });
+    let parameter = ffb_model::dialog::dialog_re_roll_properties_parameter::DialogReRollPropertiesParameter {
+        player_id: Some(player.id.clone()),
+        re_rolled_action: java_re_rolled_action_name(game.rules, rerolled_action).map(str::to_owned),
+        minimum_roll,
+        fumble,
+        re_roll_skill,
+        modifying_skill: modification_skill,
+        re_roll_properties: properties,
+        // Java `if (messages != null) this.messages.addAll(messages)`.
+        messages,
+        menu_property: menu_property.map(str::to_owned),
+        default_value_key: default_value_key.map(str::to_owned),
+    };
+    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+        game,
+        ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollProperties(parameter),
+        !on_acting_team,
+    );
+}
+
+/// The re-roll properties of bb2025 `RollMechanic.askForReRollIfAvailable` (3.2.0 :255-282; 1121
+/// `findReRollOptions` :681-692): MASCOT, TRR (acting team only), the additional (drive bonus /
+/// leader) property, LONER, PRO unless the action is passive.
+fn re_roll_properties(game: &Game, player_id: &str, rerolled_action: &str) -> Vec<Option<ffb_model::enums::ReRollProperty>> {
+    use ffb_model::enums::ReRollProperty;
+    use ffb_model::model::property::named_properties::NamedProperties;
+    let Some(player) = game.player(player_id) else { return Vec::new() };
     let mechanic = crate::mechanic::roll_mechanic_for(game.rules);
     let on_acting_team = if game.home_playing {
         game.team_home.has_player(&player.id)
@@ -352,29 +390,90 @@ pub fn show_re_roll_properties_dialog_full(
     {
         properties.push(Some(ReRollProperty::Pro));
     }
+    properties
+}
+
+/// Upstream bb2025 re-roll request with a `ReRollModifierChoiceDialogParameterFactory` (after 3.2.0,
+/// §U1.5 OPTIONAL_DODGE_MODIFIERS; 1121 `ReRollService.askForReRollIfAvailable` :18-36 for the
+/// acting player, `RollMechanic.askForReRollIfAvailable(ReRollRequest)` :266-287,
+/// `findReRollOptions` :681-703, `ReRollModifierChoiceDialogParameterFactory.create` :41-63).
+/// Shows the reRollModifierChoice dialog and returns the agent prompt when it is shown (Java
+/// `true`): `team_re_roll_option` tells the agents whether a re-roll is on offer at all; without
+/// one only the modifier options are (an agent declines them with `UseReRoll(false)`).
+#[allow(clippy::too_many_arguments)]
+pub fn ask_for_re_roll_modifier_choice(
+    game: &mut Game,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    re_roll_skill: Option<ffb_model::enums::SkillId>,
+    ignore_skills: &[ffb_model::enums::SkillId],
+    messages: Option<Vec<String>>,
+    roll: i32,
+    options: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+    combinations: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+    re_roll_allowed: bool,
+) -> Option<AgentPrompt> {
+    use ffb_model::enums::ReRollProperty;
+    use ffb_model::model::property::named_properties::NamedProperties;
+    let player_id = game.acting_player.player_id.clone()?;
+    // ReRollService :27-29: no explicit skill → the acting player's unused source for the action.
     let re_roll_skill = re_roll_skill.or_else(|| {
-        player.all_skill_ids()
-            .filter(|id| !player.used_skills.contains(id))
-            .find(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
+        crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore_skills)
+            .and_then(|src| game.player(&player_id)
+                .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name)))
     });
-    let parameter = ffb_model::dialog::dialog_re_roll_properties_parameter::DialogReRollPropertiesParameter {
-        player_id: Some(player.id.clone()),
+    if minimum_roll < 0 {
+        return None;
+    }
+    let player = game.player(&player_id)?;
+    // findReRollOptions :694-700
+    let re_roll_skill = re_roll_skill.or_else(|| player.all_skill_ids()
+        .filter(|id| !player.used_skills.contains(id))
+        .find(|id| id.properties_for(game.rules).contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)));
+    let on_acting_team = if game.home_playing { game.team_home.has_player(&player_id) } else { game.team_away.has_player(&player_id) };
+    let mut properties: Vec<Option<ReRollProperty>> = Vec::new();
+    let mut dialog_skill = None;
+    if re_roll_allowed {
+        dialog_skill = re_roll_skill;
+        properties = re_roll_properties(game, &player_id, rerolled_action);
+        if dialog_skill.is_some_and(|s| s.usage_type_for(game.rules).is_usable_every_turn()) {
+            // TEAM_RE_ROLL_PROPERTIES: TRR, MASCOT, DRIVE_BONUS, LEADER, LONER
+            properties.retain(|p| matches!(p, Some(ReRollProperty::Pro)));
+        }
+    }
+    let actual_re_roll = properties.iter()
+        .any(|p| matches!(p, Some(ReRollProperty::Trr | ReRollProperty::Mascot | ReRollProperty::Pro)));
+    let can_re_roll = dialog_skill.is_some() || actual_re_roll;
+    if options.is_empty() && !can_re_roll {
+        return None;
+    }
+    let parameter = ffb_model::dialog::dialog_re_roll_modifier_choice_parameter::DialogReRollModifierChoiceParameter {
+        player_id: Some(player_id.clone()),
+        default_value_key: None,
         re_rolled_action: java_re_rolled_action_name(game.rules, rerolled_action).map(str::to_owned),
         minimum_roll,
-        fumble,
-        re_roll_skill,
-        modifying_skill: modification_skill,
+        roll,
+        fumble: false,
+        re_roll_skill: dialog_skill,
+        menu_property: None,
+        messages: messages.unwrap_or_default().into_iter().map(Some).collect(),
         re_roll_properties: properties,
-        // Java `if (messages != null) this.messages.addAll(messages)`.
-        messages,
-        menu_property: menu_property.map(str::to_owned),
-        default_value_key: default_value_key.map(str::to_owned),
+        modifier_options: options,
+        modifier_combinations: combinations,
     };
     crate::util::util_server_dialog::UtilServerDialog::show_dialog(
         game,
-        ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollProperties(parameter),
+        ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollModifierChoice(parameter),
         !on_acting_team,
     );
+    let acting_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+    Some(AgentPrompt::ReRollOffer {
+        source: ReRollSource::new("TRR"),
+        action: rerolled_action.to_owned(),
+        team_id: acting_team_id,
+        re_roll_skill: dialog_skill,
+        team_re_roll_option: actual_re_roll,
+    })
 }
 
 /// Java bb2016 / bb2020 `RollMechanic.askForReRollIfAvailable` (bb2016 :219-249, bb2020

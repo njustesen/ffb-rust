@@ -75,6 +75,23 @@ pub struct StepMoveDodge {
     /// Java `dodgeModifiers` (a HashSet, :103) as the names the last `dodge()` pass ended with --
     /// the set the ReportDodgeRoll carries. Only the step JSON reads it (ROLL_MODIFIERS).
     pub roll_modifier_names: Vec<String>,
+    /// Upstream `selectedModifierSkills` (after 3.2.0, §U1.5 OPTIONAL_DODGE_MODIFIERS; 1121
+    /// StepMoveDodge.java:111): the optional dodge modifier skills committed for this dodge.
+    pub selected_modifier_skills: Vec<ffb_model::enums::SkillId>,
+    /// Upstream `modifierChoiceOffered` (1121 :118): the modifier choice was offered for this die.
+    pub modifier_choice_offered: bool,
+    /// Upstream `chosenModifierSkills` (1121 :120, transient): the accepted command's skills.
+    pub chosen_modifier_skills: Option<Vec<ffb_model::enums::SkillId>>,
+    /// Upstream `dodgeModifiers` as the 1121 selection service computes it (the look-ahead
+    /// extends the last pass's set with Diving Tackle).
+    dodge_modifiers_1121: Vec<crate::util::dodge_modifier_selection_service::DodgeModifierEntry>,
+    /// What the last 1121 rescue dialog offered (Rust-only): its re-roll skill and whether a team
+    /// re-roll (TRR / Mascot / Pro) was on it. A bare `UseReRoll(true)` from an agent or the
+    /// "Team ReRoll" source spends the offered one.
+    offered_re_roll_skill: Option<ffb_model::enums::SkillId>,
+    offered_team_re_roll: bool,
+    /// Parameters the 1121 pass publishes, in Java's order.
+    pending_publish: Vec<StepParameter>,
 }
 
 impl StepMoveDodge {
@@ -98,6 +115,13 @@ impl StepMoveDodge {
             last_minimum_roll: 0,
             publish_using_modifying_skill: false,
             roll_modifier_names: Vec::new(),
+            selected_modifier_skills: Vec::new(),
+            modifier_choice_offered: false,
+            chosen_modifier_skills: None,
+            dodge_modifiers_1121: Vec::new(),
+            offered_re_roll_skill: None,
+            offered_team_re_roll: false,
+            pending_publish: Vec::new(),
         }
     }
 }
@@ -109,7 +133,7 @@ impl Step for StepMoveDodge {
     /// USING_MODIFYING_SKILL and USING_MODIFIER_IGNORING_SKILL are Booleans, absent while null.
     /// ROLL_MODIFIERS is Java's `dodgeModifiers` field (the last dodge pass's modifier names), in
     /// Java's HashSet iteration order (`RollModifier.hashCode` is its name's).
-    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         use crate::step::step_json;
         self.re_roll_state.json_fields(obj);
         obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
@@ -133,6 +157,17 @@ impl Step for StepMoveDodge {
         obj.insert("armBarPlayerId".into(), self.arm_bar_player_id.as_deref().into());
         obj.insert("armBarChoice".into(), self.arm_bar_choice.into());
         obj.insert("dtRerollAsked".into(), self.dt_reroll_asked.into());
+        // 1121 StepMoveDodge.java:612-617 (SELECTED_DODGE_MODIFIER_SKILLS, MODIFIER_CHOICE_OFFERED);
+        // absent at 3.2.0, written only when set.
+        if !self.selected_modifier_skills.is_empty() {
+            obj.insert("selectedDodgeModifierSkills".into(), serde_json::Value::Array(
+                self.selected_modifier_skills.iter()
+                    .filter_map(|k| ffb_model::factory::skill_factory::SkillFactory::to_json_value_in(rules, Some(*k)).ok())
+                    .collect()));
+        }
+        if self.modifier_choice_offered {
+            obj.insert("modifierChoiceOffered".into(), true.into());
+        }
     }
 
     /// Java `bb2025.move.StepMoveDodge.initFrom` (:605-630): AbstractStepWithReRoll's keys,
@@ -142,7 +177,7 @@ impl Step for StepMoveDodge {
     /// ROLL_MODIFIERS back into `roll_modifier_names`.
     /// R5.4c gap: `last_minimum_roll` (Rust's stand-in for re-evaluating Java's `dodgeModifiers`
     /// on re-entry) needs the player's agility and is not rebuilt here.
-    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
         let j = crate::step::step_json::JsonIn(obj);
         self.re_roll_state.init_json(obj);
         self.roll_modifier_names = j.strings("rollModifiers").unwrap_or_default();
@@ -158,6 +193,10 @@ impl Step for StepMoveDodge {
         self.arm_bar_player_id = j.opt_str("armBarPlayerId");
         self.arm_bar_choice = j.bool("armBarChoice");
         self.dt_reroll_asked = j.bool("dtRerollAsked");
+        self.selected_modifier_skills = obj.get("selectedDodgeModifierSkills").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| ffb_model::factory::skill_factory::SkillFactory::from_json_value_in(rules, Some(v)).ok().flatten()).collect())
+            .unwrap_or_default();
+        self.modifier_choice_offered = j.bool("modifierChoiceOffered");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -165,6 +204,9 @@ impl Step for StepMoveDodge {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        if Self::optional_dodge_modifiers(game) {
+            return self.handle_command_1121(action, game, rng);
+        }
         match action {
             Action::UseReRoll { use_reroll: false } => {
                 self.re_roll_state.re_roll_source = None;
@@ -258,6 +300,9 @@ impl Step for StepMoveDodge {
             StepParameter::UsingBreakTackle(v) => { self.using_break_tackle = *v; true }
             StepParameter::ReRollUsed(v) => { self.re_roll_used = *v; true }
             StepParameter::UsingModifyingSkill(v) => { self.using_modifying_skill = Some(*v); true }
+            // 1121 StepMoveDodge.java:166-174
+            StepParameter::SelectedDodgeModifierSkills(v) => { self.selected_modifier_skills = v.clone(); true }
+            StepParameter::ModifierChoiceOffered(v) => { self.modifier_choice_offered = *v; true }
             _ => false,
         }
     }
@@ -270,6 +315,14 @@ impl StepMoveDodge {
     /// produced. A re-entry that rolls again overwrites the pending die, which is what Java's
     /// second `publishParameter` does to the steps on the stack.
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        if Self::optional_dodge_modifiers(game) {
+            self.pending_publish.clear();
+            let mut out = self.execute_step_1121(game, rng);
+            for p in std::mem::take(&mut self.pending_publish) {
+                out = out.publish(p);
+            }
+            return out;
+        }
         let mut out = self.execute_step_inner(game, rng);
         if let Some(roll) = self.dodge_roll_to_publish.take() {
             out = out.publish(StepParameter::DodgeRoll(roll));
@@ -1017,6 +1070,419 @@ impl StepMoveDodge {
     }
 }
 
+/// Java `ActionStatus` as the 1121 `dodge()` / `offerRescue()` return it.
+enum DodgeStatus {
+    Success,
+    Failure,
+    Waiting(ffb_model::prompts::AgentPrompt),
+}
+
+/// Upstream 1121 `StepMoveDodge.PENDING_DIVING_TACKLE_EXPLANATION` (:100).
+const PENDING_DIVING_TACKLE_EXPLANATION: &str =
+    "Diving Tackle can still be declared, the listed rolls include its modifier.";
+
+/// §U1.5 OPTIONAL_DODGE_MODIFIERS: upstream's bb2025 StepMoveDodge rework (02ec68aa9 .. 43a845f6c,
+/// master 2026-10-23/24; 1121 `ffb-server/.../step/bb2025/move/StepMoveDodge.java`). Optional
+/// modifiers (Break Tackle, Swift As The Breeze) are offered with the re-roll in one
+/// reRollModifierChoice dialog, a successful dodge looks ahead at a Diving Tackle, the Dodge skill
+/// re-roll is used on its own only when no option exists (and no stalling roll is at stake).
+impl StepMoveDodge {
+    fn optional_dodge_modifiers(game: &Game) -> bool {
+        game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS)
+    }
+
+    fn is_dodge(&self) -> bool {
+        self.re_roll_state.re_rolled_action.as_ref().map(|a| a.name == "DODGE").unwrap_or(false)
+    }
+
+    fn set_re_rolled_dodge(&mut self) {
+        self.re_roll_state.re_rolled_action =
+            Some(ffb_model::model::re_rolled_action::ReRolledAction::new("DODGE"));
+    }
+
+    fn from_to(&self) -> (FieldCoordinate, FieldCoordinate) {
+        let from = self.coordinate_from.unwrap_or(FieldCoordinate::new(0, 0));
+        (from, self.coordinate_to.unwrap_or(from))
+    }
+
+    /// 1121 `handleCommand` (:186-228) after AbstractStepWithReRoll's CLIENT_USE_RE_ROLL arm
+    /// (`setReRolledAction(command action); setReRollSource(command source)`, EXECUTE_STEP).
+    fn handle_command_1121(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        use crate::util::offered_skill_service::OfferedSkillService;
+        use crate::util::dodge_modifier_selection_service as dms;
+        use ffb_model::model::property::named_properties::NamedProperties;
+        match action {
+            Action::UseReRoll { use_reroll } => {
+                self.set_re_rolled_dodge();
+                self.re_roll_state.re_roll_source = if *use_reroll {
+                    // The source the command names (driver: skill / Mascot / Pro); a bare accept
+                    // is the offered team re-roll, else the offered re-roll skill.
+                    Some(game.command_re_roll_source.clone().unwrap_or_else(|| {
+                        match (self.offered_team_re_roll, self.offered_re_roll_skill) {
+                            (false, Some(skill)) => ReRollSource::new(format!("{:?}", skill)),
+                            _ => ReRollSource::new("TRR"),
+                        }
+                    }))
+                } else {
+                    None
+                };
+                self.execute_step(game, rng)
+            }
+            Action::ReRollModifierChoice { player_id, skills, re_rolled_action } => {
+                if self.accept_modifier_choice(game, player_id.as_deref(), skills, re_rolled_action.as_deref()) {
+                    self.execute_step(game, rng)
+                } else {
+                    StepOutcome::cont()
+                }
+            }
+            // :195-212: a canRerollDodge skill (the Dodge button) counts only when it was offered
+            // and is still unused; a modifier-ignoring skill is not a command of its own.
+            Action::UseSkill { skill_id, .. } => {
+                if dms::is_modifier_ignoring_skill(game, *skill_id)
+                    || !skill_id.properties_for(game.rules).contains(&NamedProperties::CAN_REROLL_DODGE)
+                {
+                    return StepOutcome::cont();
+                }
+                let source = crate::step::abstract_step_with_re_roll::skill_reroll_source(*skill_id, game.rules, "DODGE");
+                let service = OfferedSkillService::new();
+                let acting = game.acting_player.player_id.clone();
+                if source.is_some() && !self.re_roll_used && service.is_offered(game, Some(*skill_id))
+                    && service.has_unused(game, acting.as_deref(), Some(*skill_id))
+                {
+                    self.set_re_rolled_dodge();
+                    self.re_roll_state.re_roll_source = skill_id.reroll_sources_for(game.rules).iter()
+                        .find(|(action, _)| *action == "DODGE")
+                        .map(|(_, priority)| ReRollSource::with_priority(format!("{:?}", skill_id), *priority));
+                    return self.execute_step(game, rng);
+                }
+                StepOutcome::cont()
+            }
+            // :213-221 CLIENT_PLAYER_CHOICE (ARM_BAR).
+            Action::SelectPlayer { player_id } => {
+                self.arm_bar_player_id = Some(player_id.clone());
+                self.arm_bar_choice = true;
+                self.execute_step(game, rng)
+            }
+            Action::PlayerChoice { player_id, .. } => {
+                self.arm_bar_player_id = Some(player_id.clone().unwrap_or_default());
+                self.arm_bar_choice = true;
+                self.execute_step(game, rng)
+            }
+            _ => StepOutcome::cont(),
+        }
+    }
+
+    /// 1121 `acceptModifierChoice` (:237-254).
+    fn accept_modifier_choice(
+        &mut self,
+        game: &Game,
+        player_id: Option<&str>,
+        skills: &[ffb_model::enums::SkillId],
+        re_rolled_action: Option<&str>,
+    ) -> bool {
+        use crate::util::offered_skill_service::OfferedSkillService;
+        use crate::util::dodge_modifier_selection_service as dms;
+        let Some(acting_id) = game.acting_player.player_id.clone() else { return false };
+        let dodge_name = crate::step::util_server_re_roll::java_re_rolled_action_name(game.rules, "DODGE");
+        let is_dodge = re_rolled_action.is_some_and(|a| Some(a) == dodge_name || a == "DODGE");
+        let service = OfferedSkillService::new();
+        if !is_dodge || player_id != Some(acting_id.as_str())
+            || !service.is_offered_modifier_option(game, Some(&acting_id), dodge_name.unwrap_or("Dodge"),
+                self.dodge_roll, skills)
+        {
+            return false;
+        }
+        let mut chosen: Vec<ffb_model::enums::SkillId> = Vec::new();
+        for s in skills {
+            if !chosen.contains(s) {
+                chosen.push(*s);
+            }
+        }
+        let (from, to) = self.from_to();
+        let available = dms::available_skills(game, &game.acting_player, from, to);
+        if chosen.iter().any(|s| !available.contains(s) || !service.has_unused(game, Some(&acting_id), Some(*s))) {
+            return false;
+        }
+        self.chosen_modifier_skills = Some(chosen);
+        true
+    }
+
+    /// 1121 `executeStep` (:260-296).
+    fn execute_step_1121(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        if !game.acting_player.dodging {
+            return StepOutcome::next();
+        }
+        if let Some(skills) = self.chosen_modifier_skills.take() {
+            self.commit_modifier_skills(game, &skills);
+            let status = self.dodge_1121(game, rng, false);
+            return self.handle_status(game, status);
+        }
+        if self.is_dodge() && !(self.modifier_choice_offered && self.re_roll_state.re_roll_source.is_none()) {
+            match self.re_roll_state.re_roll_source.clone() {
+                None => return self.fail_dodge(game),
+                Some(_) if self.arm_bar_choice => return self.fail_dodge(game),
+                Some(source) => {
+                    let pid = game.acting_player.player_id.clone().unwrap_or_default();
+                    if !use_reroll(game, &source, &pid, rng) {
+                        if self.modifier_choice_offered {
+                            // the loner roll failed, keep evaluating the die that was already rolled
+                            self.re_roll_state.re_roll_source = None;
+                        } else {
+                            return self.fail_dodge(game);
+                        }
+                    } else {
+                        self.re_roll_used = true;
+                    }
+                }
+            }
+        }
+        let re_rolled = self.is_dodge() && self.re_roll_state.re_roll_source.is_some();
+        let do_roll = re_rolled || (self.using_diving_tackle.is_none() && !self.modifier_choice_offered);
+        let status = self.dodge_1121(game, rng, do_roll);
+        self.handle_status(game, status)
+    }
+
+    /// 1121 `handleStatus` (:298-321).
+    fn handle_status(&mut self, game: &mut Game, status: DodgeStatus) -> StepOutcome {
+        match status {
+            DodgeStatus::Success => {
+                let re_rolled = self.is_dodge() && self.re_roll_state.re_roll_source.is_some();
+                self.pending_publish.push(StepParameter::ReRollUsed(self.re_roll_used || re_rolled));
+                StepOutcome::next()
+            }
+            DodgeStatus::Failure => {
+                if game.options.is_enabled("standFirmNoDropOnFailedDodge") {
+                    self.pending_publish.push(StepParameter::EndPlayerAction(true));
+                    StepOutcome::next()
+                } else {
+                    self.fail_dodge(game)
+                }
+            }
+            DodgeStatus::Waiting(prompt) => StepOutcome::cont().with_prompt(prompt),
+        }
+    }
+
+    /// 1121 `dodge(pDoRoll)` (:356-390).
+    fn dodge_1121(&mut self, game: &mut Game, rng: &mut GameRng, do_roll: bool) -> DodgeStatus {
+        use crate::util::dodge_modifier_selection_service as dms;
+        if do_roll {
+            self.dodge_roll = rng.d6();
+            self.pending_publish.push(StepParameter::DodgeRoll(self.dodge_roll));
+            // a fresh die may be improved by the very same skills again
+            self.set_modifier_choice_offered(false);
+        }
+        let dt_modifiers = if self.using_diving_tackle == Some(true) {
+            vec![dms::DodgeModifierEntry::diving_tackle()]
+        } else {
+            Vec::new()
+        };
+        let (from, to) = self.from_to();
+        let acting = game.acting_player.clone();
+        // a selected skill ignoring every modifier leaves none of them, not even Diving Tackle
+        self.dodge_modifiers_1121 = dms::modifiers(game, &acting, from, to, &self.selected_modifier_skills, &dt_modifiers);
+        let minimum_roll = dms::minimum_roll_dodge(game, &acting, &self.dodge_modifiers_1121);
+        let successful = DiceInterpreter::is_skill_roll_successful(self.dodge_roll, minimum_roll);
+        let names: Vec<String> = self.dodge_modifiers_1121.iter().map(|m| m.name.clone()).collect();
+        self.roll_modifier_names = names.clone();
+        if do_roll {
+            let re_rolled = self.is_dodge() && self.re_roll_state.re_roll_source.is_some();
+            game.report_list.add(ffb_model::report::mixed::report_dodge_roll::ReportDodgeRoll::new(
+                acting.player_id.clone(), successful, self.dodge_roll, minimum_roll, re_rolled, names, None));
+        }
+        if successful {
+            return self.diving_tackle_look_ahead(game, rng);
+        }
+        let extra = self.dodge_modifiers_1121.clone();
+        self.offer_rescue(game, rng, &extra, minimum_roll, false)
+    }
+
+    /// 1121 `divingTackleLookAhead` (:397-421).
+    fn diving_tackle_look_ahead(&mut self, game: &mut Game, rng: &mut GameRng) -> DodgeStatus {
+        use crate::util::dodge_modifier_selection_service as dms;
+        if self.using_diving_tackle.is_some() || self.modifier_choice_offered {
+            return DodgeStatus::Success;
+        }
+        let (from, to) = self.from_to();
+        if dms::eligible_diving_tacklers(game, from, to).is_empty() {
+            return DodgeStatus::Success;
+        }
+        let dt = vec![dms::DodgeModifierEntry::diving_tackle()];
+        let acting = game.acting_player.clone();
+        let minimum_with_dt = dms::minimum_roll(game, &acting, from, to, &self.selected_modifier_skills, &dt);
+        if DiceInterpreter::is_skill_roll_successful(self.dodge_roll, minimum_with_dt) {
+            return DodgeStatus::Success;
+        }
+        let mut with_dt = self.dodge_modifiers_1121.clone();
+        dms::add_all(&mut with_dt, &dt);
+        self.offer_rescue(game, rng, &with_dt, minimum_with_dt, true)
+    }
+
+    /// 1121 `offerRescue` (:431-513).
+    fn offer_rescue(
+        &mut self,
+        game: &mut Game,
+        rng: &mut GameRng,
+        extra: &[crate::util::dodge_modifier_selection_service::DodgeModifierEntry],
+        minimum_roll: i32,
+        due_to_diving_tackle: bool,
+    ) -> DodgeStatus {
+        use crate::util::dodge_modifier_selection_service as dms;
+        let fallback = || if due_to_diving_tackle { DodgeStatus::Success } else { DodgeStatus::Failure };
+        if self.modifier_choice_offered || self.arm_bar_choice {
+            return fallback();
+        }
+        let (from, to) = self.from_to();
+        // an opponent who has not been asked yet declares Diving Tackle right after the dodge was
+        // rescued, so its modifier is part of the roll the offered modifiers have to beat
+        let pending_dt = if due_to_diving_tackle || self.using_diving_tackle.is_some() {
+            Vec::new()
+        } else {
+            dms::diving_tackle_dodge_modifiers(game, from, to)
+        };
+        let mut rescued = extra.to_vec();
+        dms::add_all(&mut rescued, &pending_dt);
+        let acting = game.acting_player.clone();
+        let options = dms::find_options(game, &acting, from, to, &rescued, self.dodge_roll);
+        let combinations = dms::find_combinations(game, &acting, from, to, &rescued);
+        let explain_pending_dt = !pending_dt.is_empty() && !combinations.is_empty();
+
+        let re_roll_possible = self.using_diving_tackle.is_none() && !self.re_roll_used && !self.is_dodge();
+        let raw_source = if re_roll_possible {
+            crate::step::abstract_step_with_re_roll::find_skill_reroll_source_regular_blitz_or_pass_block(game, "DODGE")
+        } else {
+            None
+        };
+        let skill_source = if re_roll_possible { self.uncanceled_dodge_reroll_source(game) } else { None };
+        let skill_of = |game: &Game, src: &ReRollSource| game.acting_player.player_id.as_deref()
+            .and_then(|pid| game.player(pid))
+            .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name));
+        // the re-roll service would offer a canceled skill again, so it has to skip it explicitly
+        let canceled: Vec<ffb_model::enums::SkillId> = match (&raw_source, &skill_source) {
+            (Some(raw), None) => skill_of(game, raw).into_iter().collect(),
+            _ => Vec::new(),
+        };
+        let skill = skill_source.as_ref().and_then(|s| skill_of(game, s));
+
+        if !options.is_empty() {
+            let mut messages = Vec::new();
+            if due_to_diving_tackle {
+                messages.push("Diving Tackle can make this dodge fail.".to_string());
+            }
+            if explain_pending_dt {
+                messages.push(PENDING_DIVING_TACKLE_EXPLANATION.to_string());
+            }
+            if !due_to_diving_tackle && re_roll_possible {
+                self.set_re_rolled_dodge();
+            }
+            let prompt = self.ask_for_rescue(game, minimum_roll, options, combinations, re_roll_possible,
+                skill, &canceled, Some(messages));
+            self.set_modifier_choice_offered(true);
+            // the options alone justify the dialog, so it is always shown
+            return match prompt {
+                Some(p) => DodgeStatus::Waiting(p),
+                None => fallback(),
+            };
+        }
+        if !re_roll_possible {
+            return fallback();
+        }
+        if !due_to_diving_tackle {
+            self.set_re_rolled_dodge();
+            // the coach has to decide themselves when failing the dodge would cost a team mate a
+            // rock to the head
+            if let Some(source) = skill_source.clone() {
+                let pid = game.acting_player.player_id.clone();
+                let stalling = crate::step::bb2025::shared::stalling_extension::StallingExtension::new()
+                    .would_end_of_turn_trigger_stalling_roll(game, pid.as_deref());
+                if !stalling {
+                    self.re_roll_used = true;
+                    self.re_roll_state.re_roll_source = Some(source.clone());
+                    use_reroll(game, &source, pid.as_deref().unwrap_or(""), rng);
+                    return self.dodge_1121(game, rng, true);
+                }
+            }
+        }
+        let messages = if due_to_diving_tackle {
+            Some(vec!["Diving Tackle can make this dodge fail. Reroll the dodge now?".to_string()])
+        } else if explain_pending_dt {
+            Some(vec![PENDING_DIVING_TACKLE_EXPLANATION.to_string()])
+        } else {
+            None
+        };
+        match self.ask_for_rescue(game, minimum_roll, options, combinations, true, skill, &canceled, messages) {
+            Some(prompt) => {
+                if due_to_diving_tackle {
+                    self.set_modifier_choice_offered(true);
+                }
+                DodgeStatus::Waiting(prompt)
+            }
+            None => fallback(),
+        }
+    }
+
+    /// 1121 `askForRescue` (:520-532).
+    #[allow(clippy::too_many_arguments)]
+    fn ask_for_rescue(
+        &mut self,
+        game: &mut Game,
+        minimum_roll: i32,
+        options: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+        combinations: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+        re_roll_possible: bool,
+        re_roll_skill: Option<ffb_model::enums::SkillId>,
+        canceled: &[ffb_model::enums::SkillId],
+        messages: Option<Vec<String>>,
+    ) -> Option<ffb_model::prompts::AgentPrompt> {
+        let prompt = crate::step::util_server_re_roll::ask_for_re_roll_modifier_choice(
+            game, "DODGE", minimum_roll, re_roll_skill, canceled, messages, self.dodge_roll, options,
+            combinations, re_roll_possible);
+        if let Some(ffb_model::prompts::AgentPrompt::ReRollOffer { re_roll_skill, team_re_roll_option, .. }) = &prompt {
+            self.offered_re_roll_skill = *re_roll_skill;
+            self.offered_team_re_roll = *team_re_roll_option;
+        }
+        prompt
+    }
+
+    /// 1121 `commitModifierSkills` (:538-551).
+    fn commit_modifier_skills(&mut self, game: &mut Game, skills: &[ffb_model::enums::SkillId]) {
+        use crate::util::dodge_modifier_selection_service as dms;
+        let pid = game.acting_player.player_id.clone().unwrap_or_default();
+        for skill in skills {
+            if !self.selected_modifier_skills.contains(skill) {
+                self.selected_modifier_skills.push(*skill);
+                crate::step::util_server_steps::mark_skill_used(game, &pid, *skill);
+                let skill_use = if dms::is_modifier_ignoring_skill(game, *skill) {
+                    ffb_model::model::skill_use::SkillUse::PASS_DODGE_WITHOUT_MODIFIERS
+                } else {
+                    ffb_model::model::skill_use::SkillUse::ADD_DODGE_MODIFIER
+                };
+                game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
+                    Some(pid.clone()), *skill, true, skill_use));
+            }
+        }
+        self.pending_publish.push(StepParameter::SelectedDodgeModifierSkills(self.selected_modifier_skills.clone()));
+    }
+
+    /// 1121 `setModifierChoiceOffered` (:557-560).
+    fn set_modifier_choice_offered(&mut self, offered: bool) {
+        self.modifier_choice_offered = offered;
+        self.pending_publish.push(StepParameter::ModifierChoiceOffered(offered));
+    }
+
+    /// 1121 `uncanceledDodgeRerollSource` (:568-580).
+    fn uncanceled_dodge_reroll_source(&self, game: &Game) -> Option<ReRollSource> {
+        use ffb_model::util::util_player::UtilPlayer;
+        use ffb_model::model::property::NamedProperties;
+        let source = crate::step::abstract_step_with_re_roll::find_skill_reroll_source_regular_blitz_or_pass_block(game, "DODGE")?;
+        let acting = game.acting_player.player_id.clone().unwrap_or_default();
+        let (from, _) = self.from_to();
+        UtilPlayer::find_adjacent_opposing_players_with_property(
+            game, &acting, from, NamedProperties::CANCELS_CAN_REROLL_DODGE, false,
+        ).is_empty().then_some(source)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // ── The Diving-Tackle what-if minimum is clamped ONCE (Java StepMoveDodge bb2025:415-441) ──
@@ -1035,6 +1501,8 @@ mod tests {
             crate::step::framework::test_team("away", 0),
             rules,
         );
+        // 3.2.0 behaviour: pinned below OPTIONAL_DODGE_MODIFIERS (§U1.5).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let dodger = ffb_model::model::player::Player {
             id: "dodger".into(), name: "d".into(), nr: 1, position_id: "pos".into(),
             player_type: ffb_model::enums::PlayerType::Regular,
@@ -1295,6 +1763,8 @@ mod tests {
         use ffb_model::enums::{PlayerAction, PS_STANDING, PlayerState as PSt, SkillId};
         use ffb_model::model::skill_def::SkillWithValue;
         let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        // 3.2.0 behaviour: pinned below OPTIONAL_DODGE_MODIFIERS (§U1.5).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let mut dodger = Player {
             id: "dodger".into(), name: "d".into(), nr: 1, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
@@ -1340,6 +1810,8 @@ mod tests {
         use ffb_model::enums::{PlayerAction, PS_STANDING, PlayerState as PSt, SkillId};
         use ffb_model::model::skill_def::SkillWithValue;
         let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        // 3.2.0 behaviour: pinned below OPTIONAL_DODGE_MODIFIERS (§U1.5).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let mut dodger = Player {
             id: "dodger".into(), name: "d".into(), nr: 1, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
@@ -1387,6 +1859,8 @@ mod tests {
             crate::step::framework::test_team("away", 0),
             ffb_model::enums::Rules::Bb2025,
         );
+        // 3.2.0 behaviour: pinned below OPTIONAL_DODGE_MODIFIERS (§U1.5).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let mut dodger = ffb_model::model::player::Player {
             id: "dodger".into(), name: "d".into(), nr: 1, position_id: "pos".into(),
             player_type: ffb_model::enums::PlayerType::Regular,
@@ -1431,7 +1905,10 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        let mut game = Game::new(home, away, Rules::Bb2025);
+        // 3.2.0 behaviour: pinned below OPTIONAL_DODGE_MODIFIERS (§U1.5).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        game
     }
 
     fn add_player(game: &mut Game, id: &str) {
@@ -1860,5 +2337,119 @@ mod tests {
             "two candidates must prompt the ARM_BAR player choice");
         let out3 = step2.handle_command(&Action::SelectPlayer { player_id: String::new() }, &mut game2, &mut GameRng::new(0));
         assert_eq!(injury_name(&out3).as_deref(), Some("InjuryTypeDropDodge#noArmBar"));
+    }
+
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS: both sides of the switch. 3.2.0 is
+    /// ffb-java/ffb/ffb-server/.../step/bb2025/move/StepMoveDodge.java, 1121 the same file at
+    /// e078d7989 (D:/ffb_scratch/u14_1121).
+    mod optional_dodge_modifiers {
+        use super::*;
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+
+        fn seed_for(d6: i32) -> u64 {
+            (0u64..).find(|s| GameRng::new(*s).d6() == d6).unwrap()
+        }
+
+        /// 1121 StepMoveDodge.java:356-390 + :431-468: Break Tackle (ST 7, -3) is not applied on
+        /// its own; the failed 3 (AG4 + 1 tacklezone = 5+) offers it as the one option of the
+        /// reRollModifierChoice dialog, next to the team re-roll. Choosing it (:237-254, :538-551)
+        /// marks it used, reports ADD_DODGE_MODIFIER and passes the dodge on the same die.
+        #[test]
+        fn break_tackle_is_an_option_of_the_rescue_dialog_at_1121() {
+            let (mut game, mut step) = bt_dodge_fixture();
+            game.server_revision = ServerRevision::newest();
+            game.home_playing = true;
+            game.set_turn_mode(TurnMode::Regular);
+            game.turn_data_home.rerolls = 2;
+            let mut rng = GameRng::new(seed_for(3));
+            let out = step.start(&mut game, &mut rng);
+            assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::ReRollOffer { team_re_roll_option: true, .. })));
+            match &game.dialog_parameter {
+                Some(DialogParameter::ReRollModifierChoice(p)) => {
+                    assert_eq!(p.roll, 3);
+                    assert_eq!(p.minimum_roll, 5);
+                    assert_eq!(p.modifier_options.len(), 1);
+                    assert_eq!(p.modifier_options[0].get_skills(), &[SkillId::BreakTackle]);
+                    assert_eq!(p.modifier_options[0].get_minimum_roll(), 2);
+                }
+                other => panic!("expected the reRollModifierChoice dialog, got {other:?}"),
+            }
+            assert!(step.modifier_choice_offered);
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::ModifierChoiceOffered(true))));
+            let out = step.handle_command(&Action::ReRollModifierChoice {
+                player_id: Some("dodger".into()), skills: vec![SkillId::BreakTackle], re_rolled_action: Some("Dodge".into()),
+            }, &mut game, &mut rng);
+            assert_eq!(out.action, StepAction::NextStep);
+            assert!(game.acting_player.used_skills.contains(&SkillId::BreakTackle));
+            assert!(out.published.iter().any(|p| matches!(p,
+                StepParameter::SelectedDodgeModifierSkills(v) if v == &vec![SkillId::BreakTackle])));
+            assert_eq!(game.turn_data_home.rerolls, 2, "no team re-roll spent");
+        }
+
+        /// 3.2.0 bb2025 StepMoveDodge.java (`DodgeContext(.., fUsingBreakTackle)`, BreakTackle.java
+        /// `isUseBreakTackle() || hasUnusedSkill`): an unused Break Tackle applies by itself, the 3
+        /// passes with no dialog.
+        #[test]
+        fn break_tackle_applies_by_itself_at_base() {
+            let (mut game, mut step) = bt_dodge_fixture();
+            game.server_revision = ServerRevision::base();
+            step.dodge_roll = 3;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep);
+            assert!(game.dialog_parameter.is_none());
+        }
+
+        /// 1121 :237-254: a modifier choice no dialog offered is refused, the step keeps waiting.
+        #[test]
+        fn a_choice_that_was_not_offered_is_refused() {
+            let (mut game, mut step) = bt_dodge_fixture();
+            game.server_revision = ServerRevision::newest();
+            step.dodge_roll = 3;
+            let out = step.handle_command(&Action::ReRollModifierChoice {
+                player_id: Some("dodger".into()), skills: vec![SkillId::BreakTackle], re_rolled_action: Some("Dodge".into()),
+            }, &mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::Continue);
+            assert!(!game.acting_player.used_skills.contains(&SkillId::BreakTackle));
+        }
+
+        /// 1121 :476-485: with no option, an uncancelled Dodge skill re-roll is used on its own
+        /// (no stalling roll at stake) and the dodge is rolled again.
+        #[test]
+        fn dodge_skill_re_roll_is_used_when_no_option_exists() {
+            let (mut game, mut step) = dt_threat_fixture(3);
+            game.server_revision = ServerRevision::newest();
+            game.field_model.set_player_coordinate("tackler", FieldCoordinate::new(20, 10));
+            game.team_home.player_mut("dodger").unwrap().starting_skills
+                .push(ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::Dodge, value: None });
+            let mut rng = GameRng::new(seed_for(1));
+            let before = rng.call_count;
+            let _ = step.start(&mut game, &mut rng);
+            assert!(rng.call_count >= before + 2, "the Dodge skill re-roll rolls a second die");
+            assert!(step.re_roll_used);
+            assert!(game.acting_player.used_skills.contains(&SkillId::Dodge)
+                || game.team_home.player("dodger").unwrap().used_skills.contains(&SkillId::Dodge));
+        }
+
+        /// 1121 :397-421 + :495-505: a dodge that succeeds but would fail against Diving Tackle
+        /// offers the re-roll with "Diving Tackle can make this dodge fail. Reroll the dodge now?";
+        /// declining keeps the success (:438 fallback SUCCESS).
+        #[test]
+        fn diving_tackle_look_ahead_offers_the_re_roll_and_a_decline_keeps_the_success() {
+            let (mut game, mut step) = dt_threat_fixture(3);
+            game.server_revision = ServerRevision::newest();
+            let mut rng = GameRng::new(seed_for(3));
+            let out = step.start(&mut game, &mut rng);
+            assert!(out.prompt.is_some(), "the look-ahead asks");
+            match &game.dialog_parameter {
+                Some(DialogParameter::ReRollModifierChoice(p)) => assert_eq!(p.messages,
+                    vec![Some("Diving Tackle can make this dodge fail. Reroll the dodge now?".to_string())]),
+                other => panic!("expected the reRollModifierChoice dialog, got {other:?}"),
+            }
+            let out = step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
+            assert_eq!(out.action, StepAction::NextStep);
+            assert_eq!(game.turn_data_home.rerolls, 2);
+        }
     }
 }

@@ -1211,10 +1211,8 @@ impl Player {
         use crate::model::serious_injury::SeriousInjury;
         let injuries: Vec<SeriousInjuryKind> = self.lasting_injuries.iter().flatten().copied().collect();
         for kind in injuries {
-            let name = serious_injury_factory::name_of_kind_in(rules, kind)
+            let injury = serious_injury_factory::of_kind_in(rules, kind)
                 .ok_or_else(|| format!("Player {}: {kind:?} is not a {} injury", self.id, rules.name()))?;
-            let injury = serious_injury_factory::for_name_in(rules, &name)
-                .ok_or_else(|| format!("Player {}: no {} injury {name:?}", self.id, rules.name()))?;
             match injury.get_injury_attribute() {
                 Some(InjuryAttribute::MA) if can_reduce(old_ma, self.movement) => self.movement = apply(self.movement, STAT_MA),
                 Some(InjuryAttribute::AV) if can_reduce(old_av, self.armour) => self.armour = apply(self.armour, STAT_AV),

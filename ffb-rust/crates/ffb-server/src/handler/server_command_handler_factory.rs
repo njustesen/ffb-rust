@@ -2112,6 +2112,16 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
                 None => Ok(Action::UseReRoll { use_reroll: false }),
             },
         },
+        // §U1.5 OPTIONAL_DODGE_MODIFIERS (1121 bb2025 StepMoveDodge.handleCommand :189-194): the
+        // picked optional modifier skills; the step checks them against its open dialog. Java's
+        // `UtilJson.toEnumWithName` reads an unknown skill name as null, which the step refuses.
+        AnyClientCommand::ClientReRollModifierChoice(c) => {
+            let mut skills = Vec::new();
+            for name in &c.skills {
+                skills.push(parse_skill_id(name).ok_or_else(|| DecodeError::UnknownSkill(name.clone()))?);
+            }
+            Ok(Action::ReRollModifierChoice { player_id: c.player_id, skills, re_rolled_action: c.re_rolled_action })
+        }
         AnyClientCommand::ClientUseSkill(s) => {
             let name = s.skill_name.ok_or_else(|| missing("skill"))?;
             let skill_id = parse_skill_id(&name).ok_or_else(|| DecodeError::UnknownSkill(name.clone()))?;

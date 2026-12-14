@@ -209,6 +209,15 @@ pub enum Action {
     /// Mascot TRR (`ReRollSources`, by name). The driver applies it as an accepted re-roll whose
     /// source is that one (`Game::command_re_roll_source`).
     UseNamedReRoll { source: String },
+    /// Upstream `ClientCommandReRollModifierChoice(playerId, skills, reRolledAction)` (after
+    /// 3.2.0, §U1.5 OPTIONAL_DODGE_MODIFIERS): the optional roll modifier skills the coach picked
+    /// in a reRollModifierChoice dialog. `re_rolled_action` is Java's name ("Dodge"), None for a
+    /// command without one.
+    ReRollModifierChoice {
+        player_id: Option<PlayerId>,
+        skills: Vec<SkillId>,
+        re_rolled_action: Option<String>,
+    },
     /// Use (or decline) the apothecary on an injured player. `apothecary_type`: Java
     /// `ClientCommandUseApothecary.apothecaryType` (bb2025 StepApothecary :151 keeps it); `None`
     /// is Java's null, resolved when the apothecary is used (:464-466). The agents send `None`.

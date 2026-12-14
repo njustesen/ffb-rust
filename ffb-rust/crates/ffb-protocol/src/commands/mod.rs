@@ -86,6 +86,7 @@ pub mod client_command_use_inducement;
 pub mod client_command_use_multi_block_dice_re_roll;
 pub mod client_command_use_pro_re_roll_for_block;
 pub mod client_command_use_re_roll;
+pub mod client_command_re_roll_modifier_choice;
 pub mod client_command_use_re_roll_for_target;
 pub mod client_command_use_single_block_die_re_roll;
 pub mod client_command_use_skill;

@@ -70,6 +70,7 @@ use super::dialog_select_keyword_parameter::DialogSelectKeywordParameter;
 use super::dialog_select_position_parameter::DialogSelectPositionParameter;
 use super::dialog_re_roll_regeneration_multiple_parameter::DialogReRollRegenerationMultipleParameter;
 use super::dialog_punt_to_crowd_parameter::DialogPuntToCrowdParameter;
+use super::dialog_re_roll_modifier_choice_parameter::DialogReRollModifierChoiceParameter;
 use crate::enums::Rules;
 use serde_json::Value;
 
@@ -145,6 +146,8 @@ pub enum DialogParameter {
     SelectPosition(DialogSelectPositionParameter),
     ReRollRegenerationMultiple(DialogReRollRegenerationMultipleParameter),
     PuntToCrowd(DialogPuntToCrowdParameter),
+    /// Upstream after 3.2.0 (§U1.5 OPTIONAL_DODGE_MODIFIERS).
+    ReRollModifierChoice(DialogReRollModifierChoiceParameter),
 }
 
 impl DialogParameter {
@@ -217,6 +220,7 @@ impl DialogParameter {
             DialogParameter::SelectPosition(_) => DialogId::SELECT_POSITION,
             DialogParameter::ReRollRegenerationMultiple(_) => DialogId::RE_ROLL_REGENERATION_MULTIPLE,
             DialogParameter::PuntToCrowd(_) => DialogId::PUNT_TO_CROWD,
+            DialogParameter::ReRollModifierChoice(_) => DialogId::RE_ROLL_MODIFIER_CHOICE,
         }
     }
 
@@ -289,6 +293,7 @@ impl DialogParameter {
             DialogParameter::SelectPosition(p) => p.init_from(rules, json),
             DialogParameter::ReRollRegenerationMultiple(p) => p.init_from(rules, json),
             DialogParameter::PuntToCrowd(p) => p.init_from(rules, json),
+            DialogParameter::ReRollModifierChoice(p) => p.init_from(rules, json),
         }
     }
 
@@ -383,6 +388,7 @@ impl DialogParameter {
             DialogParameter::SelectPosition(p) => p.to_json_value(rules),
             DialogParameter::ReRollRegenerationMultiple(p) => p.to_json_value(rules),
             DialogParameter::PuntToCrowd(p) => p.to_json_value(rules),
+            DialogParameter::ReRollModifierChoice(p) => p.to_json_value(rules),
         }
     }
 }
@@ -461,6 +467,7 @@ impl DialogParameterFactory {
             DialogId::SELECT_POSITION => Some(DialogParameter::SelectPosition(DialogSelectPositionParameter::default())),
             DialogId::RE_ROLL_REGENERATION_MULTIPLE => Some(DialogParameter::ReRollRegenerationMultiple(DialogReRollRegenerationMultipleParameter::default())),
             DialogId::PUNT_TO_CROWD => Some(DialogParameter::PuntToCrowd(DialogPuntToCrowdParameter::default())),
+            DialogId::RE_ROLL_MODIFIER_CHOICE => Some(DialogParameter::ReRollModifierChoice(DialogReRollModifierChoiceParameter::default())),
             _ => None,
         }
     }
@@ -504,7 +511,7 @@ mod tests {
     fn for_json_value_unknown_id_is_null_and_dialog_id_is_case_insensitive() {
         let f = DialogParameterFactory::new();
         // a newer server's dialog id (FUMBBL replays): the whole parameter decodes to null
-        assert!(f.for_json_value(Rules::Bb2020, &json!({"dialogId": "reRollModifierChoice"})).unwrap().is_none());
+        assert!(f.for_json_value(Rules::Bb2020, &json!({"dialogId": "reRollFallback"})).unwrap().is_none());
         assert!(f.for_json_value(Rules::Bb2020, &Value::Null).unwrap().is_none());
         let p = f.for_json_value(Rules::Bb2020, &json!({"dialogId": "COINCHOICE"})).unwrap().unwrap();
         assert_eq!(p.get_id(), DialogId::COIN_CHOICE);

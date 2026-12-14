@@ -154,6 +154,23 @@ impl DodgeModifierFactory {
         let Some(player) = context.game.player(player_id) else { return vec![]; };
         let mut result = Vec::new();
         for skill_id in player.all_skill_ids() {
+            result.extend(self.skill_dodge_modifiers(context, player, skill_id));
+        }
+        result
+    }
+
+    /// The applicable dodge modifiers of ONE skill of the acting player (Java: the skill's
+    /// registered `DodgeModifier`s filtered by `appliesToContext(skill, context)`). The 1121
+    /// selection services ask per skill (`OptionalRollModifierService.availableSkills`).
+    pub fn skill_dodge_modifiers(
+        &self,
+        context: &DodgeContext<'_>,
+        player: &ffb_model::model::Player,
+        skill_id: SkillId,
+    ) -> Vec<DodgeModifier> {
+        let rules = context.game.rules;
+        let mut result = Vec::new();
+        {
             match skill_id {
                 SkillId::TwoHeads => {
                     // Java: common.TwoHeads registers DodgeModifier("Two Heads", -1, REGULAR).
@@ -202,6 +219,25 @@ impl DodgeModifierFactory {
                                 "Break Tackle ST 4-", -1, ModifierType::REGULAR, true,
                             ));
                         }
+                    }
+                }
+                // §U1.5 OPTIONAL_DODGE_MODIFIERS (02ec68aa9; 1121 skill/bb2025/BreakTackle.java:27-46):
+                // the three modifiers are optional and apply only when the coach selected the
+                // skill (`ST tier && context.isSkillSelected(skill)`), whether used or not.
+                SkillId::BreakTackle if rules == Rules::Bb2025
+                    && context.game.server_revision.is_on(
+                        ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS) =>
+                {
+                    if context.is_skill_selected(SkillId::BreakTackle) {
+                        let strength = player.strength_with_modifiers();
+                        let m = if strength >= 5 {
+                            DodgeModifier::new_full("Break Tackle ST 5+", "Break Tackle", -3, 1, ModifierType::REGULAR, true)
+                        } else if strength == 4 {
+                            DodgeModifier::new_full("Break Tackle ST 4", "Break Tackle", -2, 1, ModifierType::REGULAR, true)
+                        } else {
+                            DodgeModifier::new_full("Break Tackle ST 3-", "Break Tackle", -1, 1, ModifierType::REGULAR, true)
+                        };
+                        result.push(m.with_optional(true));
                     }
                 }
                 SkillId::BreakTackle if rules == Rules::Bb2025 => {

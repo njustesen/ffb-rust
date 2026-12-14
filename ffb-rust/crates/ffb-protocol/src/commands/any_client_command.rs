@@ -92,6 +92,7 @@ use crate::commands::client_command_use_inducement::ClientCommandUseInducement;
 use crate::commands::client_command_use_multi_block_dice_re_roll::ClientCommandUseMultiBlockDiceReRoll;
 use crate::commands::client_command_use_pro_re_roll_for_block::ClientCommandUseProReRollForBlock;
 use crate::commands::client_command_use_re_roll::ClientCommandUseReRoll;
+use crate::commands::client_command_re_roll_modifier_choice::ClientCommandReRollModifierChoice;
 use crate::commands::client_command_use_re_roll_for_target::ClientCommandUseReRollForTarget;
 use crate::commands::client_command_use_single_block_die_re_roll::ClientCommandUseSingleBlockDieReRoll;
 use crate::commands::client_command_use_skill::ClientCommandUseSkill;
@@ -148,6 +149,7 @@ pub enum AnyClientCommand {
     ClientPuntToCrowd(ClientCommandPuntToCrowd),
     ClientPushback(ClientCommandPushback),
     ClientReceiveChoice(ClientCommandReceiveChoice),
+    ClientReRollModifierChoice(ClientCommandReRollModifierChoice),
     ClientRemoveSketches(ClientCommandRemoveSketches),
     ClientReplay(ClientCommandReplay),
     ClientReplayStatus(ClientCommandReplayStatus),
@@ -244,6 +246,7 @@ impl NetCommand for AnyClientCommand {
             AnyClientCommand::ClientPuntToCrowd(_) => NetCommandId::ClientPuntToCrowd,
             AnyClientCommand::ClientPushback(_) => NetCommandId::ClientPushback,
             AnyClientCommand::ClientReceiveChoice(_) => NetCommandId::ClientReceiveChoice,
+            AnyClientCommand::ClientReRollModifierChoice(_) => NetCommandId::ClientReRollModifierChoice,
             AnyClientCommand::ClientRemoveSketches(_) => NetCommandId::ClientRemoveSketches,
             AnyClientCommand::ClientReplay(_) => NetCommandId::ClientReplay,
             AnyClientCommand::ClientReplayStatus(_) => NetCommandId::ClientReplayStatus,
@@ -315,7 +318,7 @@ impl AnyClientCommand {
             ClientKickOffResultChoice, ClientKickTeamMate, ClientKickoff,
             ClientLoadAutomaticPlayerMarkings, ClientMove, ClientPass, ClientPasswordChallenge,
             ClientPettyCash, ClientPickUpChoice, ClientPileDriver, ClientPing, ClientPlayerChoice,
-            ClientPositionSelection, ClientPuntToCrowd, ClientPushback, ClientReceiveChoice,
+            ClientPositionSelection, ClientPuntToCrowd, ClientPushback, ClientReceiveChoice, ClientReRollModifierChoice,
             ClientRemoveSketches, ClientReplay, ClientReplayStatus, ClientRequestVersion,
             ClientSelectCardToBuy, ClientSelectWeather, ClientSetBlockTargetSelection,
             ClientSetMarker, ClientSetPreventSketching, ClientSetupPlayer, ClientSketchAddCoordinate,
@@ -381,6 +384,7 @@ impl AnyClientCommand {
             AnyClientCommand::ClientPuntToCrowd(c) => c.to_json_value(),
             AnyClientCommand::ClientPushback(c) => c.to_json_value(),
             AnyClientCommand::ClientReceiveChoice(c) => c.to_json_value(),
+            AnyClientCommand::ClientReRollModifierChoice(c) => c.to_json_value(),
             AnyClientCommand::ClientRemoveSketches(c) => c.to_json_value(),
             AnyClientCommand::ClientReplay(c) => c.to_json_value(),
             AnyClientCommand::ClientReplayStatus(c) => c.to_json_value(),
@@ -478,6 +482,7 @@ impl AnyClientCommand {
             NetCommandId::ClientPuntToCrowd => AnyClientCommand::ClientPuntToCrowd(ClientCommandPuntToCrowd::from_json(json)),
             NetCommandId::ClientPushback => AnyClientCommand::ClientPushback(ClientCommandPushback::from_json(json)),
             NetCommandId::ClientReceiveChoice => AnyClientCommand::ClientReceiveChoice(ClientCommandReceiveChoice::from_json(json)),
+            NetCommandId::ClientReRollModifierChoice => AnyClientCommand::ClientReRollModifierChoice(ClientCommandReRollModifierChoice::from_json(json)),
             NetCommandId::ClientRemoveSketches => AnyClientCommand::ClientRemoveSketches(ClientCommandRemoveSketches::from_json(json)),
             NetCommandId::ClientReplay => AnyClientCommand::ClientReplay(ClientCommandReplay::from_json(json)),
             NetCommandId::ClientReplayStatus => AnyClientCommand::ClientReplayStatus(ClientCommandReplayStatus::from_json(json)),

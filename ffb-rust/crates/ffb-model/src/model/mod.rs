@@ -41,6 +41,7 @@ pub mod game_options;
 pub mod game;
 pub mod keyword_choice_mode;
 pub mod knockout_recovery;
+pub mod modifier_choice_option;
 pub mod player_choice_mode;
 pub mod position_choice_mode;
 pub mod pushback;

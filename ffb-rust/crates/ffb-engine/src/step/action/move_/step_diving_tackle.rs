@@ -28,6 +28,9 @@ pub struct StepDivingTackleState {
     pub using_break_tackle: bool,
     /// Java: state.usingModifyingSkill
     pub using_modifying_skill: Option<bool>,
+    /// Upstream `state.selectedModifierSkills` (after 3.2.0, §U1.5 OPTIONAL_DODGE_MODIFIERS;
+    /// 1121 StepDivingTackle.java:96-101): the dodge modifier skills StepMoveDodge selected.
+    pub selected_modifier_skills: Vec<ffb_model::enums::SkillId>,
 }
 
 /// Java `StepDivingTackle`: the state, read and written by the edition's DivingTackleBehaviour.
@@ -75,7 +78,7 @@ impl Step for StepDivingTackle {
     /// Java `toJsonValue` (:123-133): GOTO_LABEL_ON_SUCCESS, COORDINATE_FROM, COORDINATE_TO,
     /// DODGE_ROLL, USING_DIVING_TACKLE and USING_MODIFYING_SKILL (Booleans, absent while null),
     /// USING_BREAK_TACKLE.
-    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         use crate::step::step_json;
         let s = &self.state;
         obj.insert("gotoLabelOnSuccess".into(), step_json::label(&s.goto_label_on_success));
@@ -89,11 +92,18 @@ impl Step for StepDivingTackle {
         if let Some(v) = s.using_modifying_skill {
             obj.insert("usingModifyingSkill".into(), v.into());
         }
+        // 1121 StepDivingTackle.java:149-151; absent at 3.2.0, written only when set.
+        if !s.selected_modifier_skills.is_empty() {
+            obj.insert("selectedDodgeModifierSkills".into(), serde_json::Value::Array(
+                s.selected_modifier_skills.iter()
+                    .filter_map(|k| ffb_model::factory::skill_factory::SkillFactory::to_json_value_in(rules, Some(*k)).ok())
+                    .collect()));
+        }
     }
 
     /// Java `initFrom`: the inverse of `json_fields` (GOTO_LABEL_ON_SUCCESS, COORDINATE_FROM,
     /// COORDINATE_TO, DODGE_ROLL, USING_DIVING_TACKLE, USING_BREAK_TACKLE, USING_MODIFYING_SKILL).
-    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
         let j = crate::step::step_json::JsonIn(obj);
         let s = &mut self.state;
         s.goto_label_on_success = j.label("gotoLabelOnSuccess");
@@ -103,6 +113,9 @@ impl Step for StepDivingTackle {
         s.using_diving_tackle = j.opt_bool("usingDivingTackle");
         s.using_break_tackle = j.bool("usingBreakTackle");
         s.using_modifying_skill = j.opt_bool("usingModifyingSkill");
+        s.selected_modifier_skills = obj.get("selectedDodgeModifierSkills").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| ffb_model::factory::skill_factory::SkillFactory::from_json_value_in(rules, Some(v)).ok().flatten()).collect())
+            .unwrap_or_default();
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -140,6 +153,7 @@ impl Step for StepDivingTackle {
             StepParameter::UsingBreakTackle(v) => { self.using_break_tackle = *v; true }
             StepParameter::UsingModifyingSkill(v) => { self.using_modifying_skill = Some(*v); true }
             StepParameter::UsingDivingTackle(v) => { self.using_diving_tackle = Some(*v); true }
+            StepParameter::SelectedDodgeModifierSkills(v) => { self.selected_modifier_skills = v.clone(); true }
             _ => false,
         }
     }

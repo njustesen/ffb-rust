@@ -62,6 +62,18 @@ const ALL_BB2025: &[Bb2025SeriousInjury] = &[
     Bb2025SeriousInjury::DEAD,
 ];
 
+/// The BB2025 `SeriousInjury` values at `revision`: from `sw::BROKEN_SHOULDER` on (upstream
+/// `1c7a152b2`, 1121 `bb2025/SeriousInjury.java:21-26`) BROKEN_SHOULDER is declared before the
+/// legacy DISLOCATED_SHOULDER; at 3.2.0 it does not exist.
+fn all_bb2025_at(revision: crate::model::server_revision::ServerRevision) -> Vec<Bb2025SeriousInjury> {
+    let mut all = ALL_BB2025.to_vec();
+    if revision.is_on(crate::model::server_revision::sw::BROKEN_SHOULDER) {
+        let at = all.iter().position(|v| *v == Bb2025SeriousInjury::DISLOCATED_SHOULDER).unwrap_or(all.len());
+        all.insert(at, Bb2025SeriousInjury::BROKEN_SHOULDER);
+    }
+    all
+}
+
 /// Sum type over the three edition-specific `SeriousInjury` enums — stands in for
 /// Java's `SeriousInjury` interface, whose concrete runtime type depends on which
 /// `@RulesCollection`-annotated class the classpath scanner picked for the game's rules.
@@ -116,6 +128,7 @@ impl AnySeriousInjury {
                 Bb2025SeriousInjury::SMASHED_KNEE => SeriousInjuryKind::SmashedKneeMa,
                 Bb2025SeriousInjury::BROKEN_ARM => SeriousInjuryKind::BrokenArmPa,
                 Bb2025SeriousInjury::DISLOCATED_HIP => SeriousInjuryKind::DislocatedHipAg,
+                Bb2025SeriousInjury::BROKEN_SHOULDER => SeriousInjuryKind::BrokenShoulderSt,
                 Bb2025SeriousInjury::DISLOCATED_SHOULDER => SeriousInjuryKind::DislocatedShoulderSt,
                 Bb2025SeriousInjury::DEAD => SeriousInjuryKind::Dead,
             },
@@ -195,7 +208,8 @@ pub fn values_in(rules: Rules) -> Vec<AnySeriousInjury> {
     match rules {
         Rules::Bb2016 | Rules::Common => ALL_BB2016.iter().copied().map(AnySeriousInjury::Bb2016).collect(),
         Rules::Bb2020 => ALL_BB2020.iter().copied().map(AnySeriousInjury::Bb2020).collect(),
-        Rules::Bb2025 => ALL_BB2025.iter().copied().map(AnySeriousInjury::Bb2025).collect(),
+        Rules::Bb2025 => all_bb2025_at(crate::model::server_revision::loading_revision())
+            .into_iter().map(AnySeriousInjury::Bb2025).collect(),
     }
 }
 
@@ -207,8 +221,20 @@ pub fn for_name_in(rules: Rules, name: &str) -> Option<AnySeriousInjury> {
 
 /// The Java `getName()` of the `rules` injury the engine stores as `kind` (`to_kind` is
 /// injective within one ruleset), for writing a `SeriousInjuryKind` back as Java JSON.
+/// Writing needs no revision: a kind only a newer revision rolls (BROKEN_SHOULDER) exists in a
+/// game only from its switch on, so every value of the newest revision is named.
 pub fn name_of_kind_in(rules: Rules, kind: SeriousInjuryKind) -> Option<String> {
-    values_in(rules).into_iter().find(|v| v.to_kind() == kind).map(|v| v.get_name().to_string())
+    of_kind_in(rules, kind).map(|v| v.get_name().to_string())
+}
+
+/// The `rules` injury the engine stores as `kind` (see [`name_of_kind_in`]).
+pub fn of_kind_in(rules: Rules, kind: SeriousInjuryKind) -> Option<AnySeriousInjury> {
+    let all: Vec<AnySeriousInjury> = match rules {
+        Rules::Bb2025 => all_bb2025_at(crate::model::server_revision::ServerRevision::newest())
+            .into_iter().map(AnySeriousInjury::Bb2025).collect(),
+        _ => values_in(rules),
+    };
+    all.into_iter().find(|v| v.to_kind() == kind)
 }
 
 /// `(SeriousInjury) JsonEnumWithNameOption(<key>, SERIOUS_INJURY).getFrom` as the engine's kind:
@@ -261,7 +287,7 @@ impl SeriousInjuryFactory {
                 ALL_BB2016.iter().copied().map(AnySeriousInjury::Bb2016).collect()
             }
             Rules::Bb2020 => ALL_BB2020.iter().copied().map(AnySeriousInjury::Bb2020).collect(),
-            Rules::Bb2025 => ALL_BB2025.iter().copied().map(AnySeriousInjury::Bb2025).collect(),
+            Rules::Bb2025 => all_bb2025_at(game.server_revision).into_iter().map(AnySeriousInjury::Bb2025).collect(),
         };
         self.dead = self.values.iter().copied().find(|v| v.is_dead());
         self.poison = self.values.iter().copied().find(|v| v.is_poison());
@@ -302,8 +328,36 @@ mod tests {
         }
     }
 
+    /// 3.2.0 tests: pinned to `ServerRevision::base()` (BROKEN_SHOULDER is a later value).
     fn make_game(rules: Rules) -> Game {
-        Game::new(make_team("home"), make_team("away"), rules)
+        let mut game = Game::new(make_team("home"), make_team("away"), rules);
+        game.server_revision = crate::model::server_revision::ServerRevision::base();
+        game
+    }
+
+    /// u15h BROKEN_SHOULDER: 3.2.0 `bb2025/SeriousInjury.java:9-24` has no BROKEN_SHOULDER (8
+    /// values, ST -> DISLOCATED_SHOULDER); 1121 `bb2025/SeriousInjury.java:21-26` declares it
+    /// before the legacy DISLOCATED_SHOULDER (9 values, `forAttribute(ST)` finds it first).
+    #[test]
+    fn broken_shoulder_is_a_bb2025_value_from_the_switch_on() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let mut base = SeriousInjuryFactory::new();
+        base.initialize(&make_game(Rules::Bb2025));
+        assert_eq!(base.for_attribute(InjuryAttribute::ST).unwrap().to_kind(), SeriousInjuryKind::DislocatedShoulderSt);
+        assert!(base.for_name("Broken Shoulder (-ST)").is_none());
+
+        let mut game = make_game(Rules::Bb2025);
+        game.server_revision = ServerRevision::at("1121").unwrap();
+        let mut at_1121 = SeriousInjuryFactory::new();
+        at_1121.initialize(&game);
+        assert_eq!(at_1121.values.len(), 9);
+        assert_eq!(at_1121.for_attribute(InjuryAttribute::ST).unwrap().to_kind(), SeriousInjuryKind::BrokenShoulderSt);
+        assert!(at_1121.for_name("Dislocated Shoulder (-ST)").is_some());
+
+        let _at = LoadingRevision::set(ServerRevision::at("1121").unwrap());
+        let v = for_name_in(Rules::Bb2025, "Broken Shoulder (-ST)").unwrap();
+        assert_eq!(v.to_kind(), SeriousInjuryKind::BrokenShoulderSt);
+        assert_eq!(name_of_kind_in(Rules::Bb2025, SeriousInjuryKind::BrokenShoulderSt).as_deref(), Some("Broken Shoulder (-ST)"));
     }
 
     #[test]
