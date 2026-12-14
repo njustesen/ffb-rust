@@ -725,7 +725,7 @@ pub(crate) fn raise_dead_positions(game: &Game, defender_id: &str, attacker_id: 
     let raising_team_result = game.game_result.team_result(raising_is_home);
     let mechanic = crate::step::util_server_injury::injury_mechanic_for(game.rules);
     if !(mechanic.can_raise_dead(raising_team, raising_team_result, &defender)
-        || mechanic.can_raise_infected_players(raising_team, raising_team_result, attacker.as_ref(), &defender))
+        || mechanic.can_raise_infected_players_in(game, raising_team, raising_team_result, attacker.as_ref(), &defender))
     {
         return None;
     }

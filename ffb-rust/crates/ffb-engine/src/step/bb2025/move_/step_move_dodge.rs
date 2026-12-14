@@ -362,6 +362,15 @@ impl StepMoveDodge {
         // dialog is answered, the re-roll (if declined) was already spent in handleCommand.
         if already_rerolled && !using_modifier_ignoring && self.using_modifying_skill.is_none()
             && !(self.dt_reroll_asked && self.re_roll_state.re_roll_source.is_none()) {
+            // §U1.5 ARM_BAR_CHOICE_FAILS_DODGE (1179e94be, master 04-02; 0909
+            // bb2025/move/StepMoveDodge.java:226 `if (getReRollSource() == null || armBarChoice)
+            // failDodge()`): the ARM_BAR answer no longer re-runs the re-roll (upstream's own fix
+            // of JD-005 for bb2025). 3.2.0 :226 `if (getReRollSource() == null)`.
+            if self.arm_bar_choice && game.server_revision.is_on(
+                ffb_model::model::server_revision::sw::ARM_BAR_CHOICE_FAILS_DODGE)
+            {
+                return self.fail_dodge(game);
+            }
             let pid = player_id.as_deref().unwrap_or("").to_owned();
             let source_opt = self.re_roll_state.re_roll_source.clone();
             if std::env::var_os("FFB_TRACE").is_some() {
@@ -383,6 +392,16 @@ impl StepMoveDodge {
                 // SUCCEEDS and the move continues; Rust reused the stale 2 and fell). Resetting
                 // here is Java's dodge(doRoll=true), not just the offer-time reset.
                 self.dodge_roll = 0;
+            } else if self.dt_reroll_asked && game.server_revision.is_on(
+                ffb_model::model::server_revision::sw::DT_RE_ROLL_FAILURE_KEEPS_ROLL)
+            {
+                // §U1.5 DT_RE_ROLL_FAILURE_KEEPS_ROLL (95f4deee4, master 07-08; 0909
+                // bb2025/move/StepMoveDodge.java:230-231): `if (dtRerollAsked)
+                // setReRollSource(null);` -- the pre-Diving-Tackle re-roll could not be used (a
+                // failed Loner roll): the successful original roll stands, `dodge(false)`
+                // re-evaluates it and the Diving Tackle decision follows. 3.2.0 (:229-236) fails
+                // the dodge here.
+                self.re_roll_state.re_roll_source = None;
             } else {
                 // Java: `if (usingModifyingSkill != null || !showUseModifyingSkillDialog(...) ||
                 // !TRUE.equals(usingModifierIgnoringSkill)) failDodge();` — the dialog probe calls
@@ -712,7 +731,16 @@ impl StepMoveDodge {
                         // property (Incorporeal), so Break Tackle itself stays unmarked
                         // (dwarf v orc + Grim Ironjaw bb2025 seed 5: narrowing this to Incorporeal
                         // offered a re-roll Java does not).
-                        {
+                        // §U1.5 DT_BREAK_TACKLE_NEEDS_STRENGTH_SKILL (1179e94be, master 04-02; 0909
+                        // StepMoveDodge.java:430 `...canAddStrengthToDodge).isPresent()`; 3.2.0
+                        // :426 `... != null`, always true for an Optional): the
+                        // block runs only for a player with an unused canAddStrengthToDodge skill,
+                        // and no bb2025 skill has that property (bb2020 Incorporeal only), so from
+                        // the switch on a Break Tackle player is offered the re-roll instead.
+                        let strength_gate = !game.server_revision.is_on(
+                            ffb_model::model::server_revision::sw::DT_BREAK_TACKLE_NEEDS_STRENGTH_SKILL)
+                            || unused_strength_skill(game).is_some();
+                        if strength_gate {
                             let strength_skill = unused_strength_skill(game);
                             let st = strength_skill.map(|(_, st)| st).unwrap_or(0);
                             let sum_with_bt: i32 = {
@@ -1625,6 +1653,42 @@ mod tests {
         assert_eq!(dodges, 1, "one dodge, one report");
     }
 
+    /// §U1.5 DT_RE_ROLL_FAILURE_KEEPS_ROLL (upstream 95f4deee4, master 07-08; tape 1964012). A
+    /// Loner dodger accepts the pre-Diving-Tackle team re-roll ("Diving Tackle can make this dodge
+    /// fail") and fails the Loner roll:
+    /// - 3.2.0 `bb2025/move/StepMoveDodge.java:229-236`: `!useReRoll(..)` -> failDodge() (the
+    ///   successful roll is lost, the dodger falls);
+    /// - 0909 `StepMoveDodge.java:229-232`: `if (dtRerollAsked) setReRollSource(null);` and on to
+    ///   `dodge(false)` (:247 doRoll false): the original roll stands, SUCCESS, NEXT_STEP (the
+    ///   Diving Tackle decision follows in StepDivingTackle). One die only, the Loner roll.
+    #[test]
+    fn a_failed_loner_roll_on_the_diving_tackle_re_roll_keeps_the_dodge_from_the_switch_on() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let seed = (0..1000u64).find(|s| GameRng::new(*s).d6() < 4).expect("a seed failing Loner (4+)");
+        for (rev, expect) in [(ServerRevision::base(), StepAction::GotoLabel),
+                              (ServerRevision::at("0909").unwrap(), StepAction::NextStep)] {
+            let (mut game, mut step) = dt_threat_fixture(3);
+            game.server_revision = rev;
+            game.team_home.player_mut("dodger").unwrap().starting_skills
+                .push(SkillWithValue { skill_id: SkillId::Loner, value: Some("4".into()) });
+            step.dodge_roll = 3;
+            let mut rng = GameRng::new(0);
+            let out = step.execute_step(&mut game, &mut rng);
+            assert!(out.prompt.is_some(), "{rev:?}: the Diving Tackle what-if offers the re-roll");
+            assert!(step.dt_reroll_asked);
+            let mut rng = GameRng::new(seed);
+            let out = step.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut rng);
+            assert_eq!(out.action, expect, "{rev:?}");
+            assert_eq!(rng.call_count, 1, "{rev:?}: the Loner die only");
+            if expect == StepAction::NextStep {
+                assert_eq!(step.dodge_roll, 3, "the original roll stands");
+                assert!(step.re_roll_state.re_roll_source.is_none());
+            }
+        }
+    }
+
     // ── Break Tackle consumption (Java StepMoveDodge bb2025:363-380 + 516-521) ────────────
 
     /// Java: when the dodge succeeds ONLY thanks to Break Tackle, `fUsingBreakTackle = true;
@@ -1712,6 +1776,63 @@ mod tests {
         assert!(step.using_break_tackle);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingBreakTackle(true))));
         assert!(!game.acting_player.used_skills.contains(&SkillId::BreakTackle));
+    }
+
+    /// §U1.5 DT_BREAK_TACKLE_NEEDS_STRENGTH_SKILL (upstream 1179e94be, master 04-02): the same
+    /// fixture as above at 0909. 0909 `bb2025/move/StepMoveDodge.java:430` guards the BT + DT
+    /// what-if with `getUnusedSkillWithProperty(player, canAddStrengthToDodge).isPresent()`; no
+    /// bb2025 skill has that property, so Break Tackle does not answer the threat and the re-roll
+    /// is offered (:443-451, dtRerollAsked). 3.2.0 (:426 `!= null`) is the test above.
+    #[test]
+    fn break_tackle_does_not_answer_a_diving_tackle_threat_from_the_switch_on() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let (mut game, mut step) = dt_threat_fixture(3);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+        game.team_home.players[0].starting_skills.push(SkillWithValue { skill_id: SkillId::BreakTackle, value: None });
+        step.dodge_roll = 3;
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
+        assert!(out.prompt.is_some(), "0909: the Diving Tackle re-roll offer");
+        assert!(step.dt_reroll_asked);
+        assert!(!step.using_break_tackle);
+    }
+
+    /// §U1.5 ARM_BAR_CHOICE_FAILS_DODGE (upstream 1179e94be, master 04-02; tape 1965221). The
+    /// ARM_BAR answer after a team-re-rolled, failed dodge, with the JD-005 flag OFF:
+    /// - 3.2.0 `bb2025/move/StepMoveDodge.java:226` `if (getReRollSource() == null)`: the stale
+    ///   source re-runs `useReRoll` (a second team re-roll) and a third die is rolled
+    ///   (`java_defects/jd005_move_dodge.rs`);
+    /// - 0909 `StepMoveDodge.java:226` `if (getReRollSource() == null || armBarChoice)
+    ///   failDodge()`: no re-roll, no die, the failure label.
+    #[test]
+    fn the_arm_bar_answer_fails_the_dodge_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, fixed) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.defect_fixes.arm_bar_choice_keeps_failed_dodge = false;
+            add_player(&mut game, "p1");
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.dodging = true;
+            game.turn_data_mut().rerolls = 1;
+            let mut step = StepMoveDodge::new("fail".into());
+            step.re_roll_state.re_rolled_action =
+                Some(ffb_model::model::re_rolled_action::ReRolledAction::new("DODGE"));
+            step.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
+            step.dodge_roll = 1;
+            let mut rng = GameRng::new(0);
+            let out = step.handle_command(
+                &Action::SelectPlayer { player_id: "armbar".into() }, &mut game, &mut rng);
+            if fixed {
+                assert_eq!(game.turn_data().rerolls, 1, "0909: no second team re-roll");
+                assert_eq!(rng.call_count, 0, "0909: no third dodge die");
+                assert_eq!(out.action, StepAction::GotoLabel);
+                assert_eq!(out.goto_label.as_deref(), Some("fail"));
+            } else {
+                assert_eq!(game.turn_data().rerolls, 0, "3.2.0: a second team re-roll");
+                assert!(rng.call_count > 0, "3.2.0: a third dodge die");
+            }
+        }
     }
 
     /// Java: when the roll succeeds even WITHOUT Break Tackle, the modifier is dropped and BT is

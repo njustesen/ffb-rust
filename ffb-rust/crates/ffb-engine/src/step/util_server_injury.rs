@@ -774,7 +774,7 @@ fn handle_raise_dead(
         mechanic.raise_type(&necro_team)
     } else {
         let attacker = injury_context.attacker_id.as_deref().and_then(|id| game.player(id).cloned());
-        if mechanic.can_raise_infected_players(&necro_team, &team_result, attacker.as_ref(), &dead_player) {
+        if mechanic.can_raise_infected_players_in(game, &necro_team, &team_result, attacker.as_ref(), &dead_player) {
             nurgles_rot = true;
             RaiseType::ROTTER
         } else {
