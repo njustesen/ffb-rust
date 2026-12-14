@@ -7,6 +7,7 @@
 #   starrest the 3023 star gates cert6 did not reach (../starjobs_cert6/rest_r1-3.txt, tags r1-r3)
 #   skill    121 gates = 110 _sk + 6 _st squads + 5 seed hunts (scripts/sksweep.py, SKSWEEP_DIRS,
 #            star_hires.json, seed_hunts.json; resumable via results.txt)
+#   bias     330 cells   (the mirror job files with --coverage-bias 1; U5.2; logs ../bias_<name>)
 #   options  107 cells x 10 = 1,070 games (scripts/options_gate.py, one game option per cell;
 #            R3.8; resumable via D:/ffb_options/<name>/summary.txt; not in the default list)
 # Low footprint: at most $maxRun workers at once (job files queued), JVM heap capped at 1 GB.
@@ -49,6 +50,10 @@ foreach ($suite in $suites) {
   switch ($suite) {
     "mirror" { $scratch = "$outer\mirror_$name\scratch"; $script = "sweep_worker.ps1"; $root = "D:/ffb_star/mirror_$name"
       1..6 | ForEach-Object { $jobs += "$repo\sweepjobs\w$_.txt" } }
+    # UPSTREAM_BACKLOG U5.2: the `bias` suite = the mirror schedule (330 cells x 2 fresh seeds,
+    # three editions) with --coverage-bias 1, same worker and verdict; logs ../bias_<name>.
+    "bias"   { $scratch = "$outer\bias_$name\scratch"; $script = "sweep_worker.ps1"; $root = "D:/ffb_star/bias_$name"
+      1..6 | ForEach-Object { $jobs += "$repo\sweepjobs\w$_.txt" } }
     "cross"  { $scratch = "$outer\cross_$name\scratch"; $script = "cross_worker.ps1"; $root = "D:/ffb_star/cross_$name"
       1..6 | ForEach-Object { $jobs += "$outer\crossjobs_cert2\w$_.txt" } }
     "star"   { $scratch = "$outer\starjobs_$name\scratch"; $script = "star_worker.ps1"; $root = "D:/ffb_star/$name"
@@ -84,9 +89,10 @@ foreach ($suite in $suites) {
     if (InWindow) {
       while ($next -lt $jobs.Count -and $running.Count -lt $maxRun) {
         $tag = $tagp + ($next + 1)
-        $p = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList @(
-          "-NoProfile","-File","$repo\scripts\$script","-jobfile",$jobs[$next],
+        $wargs = @("-NoProfile","-File","$repo\scripts\$script","-jobfile",$jobs[$next],
           "-mask",$mask,"-tag",$tag,"-scratch",$scratch,"-root",$root,"-exe",$exe)
+        if ($suite -eq "bias") { $wargs += @("-bias","1") }
+        $p = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList $wargs
         $procs += $p; $running += $p; $next++
         "[" + (Get-Date) + "]   $suite $tag started"
       }

@@ -310,6 +310,11 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 - [ ] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
+  - Done 12-14 ~12:50: `sweep_worker.ps1 -bias <x>`; `cert_chain.ps1 -suites bias` (mirror job
+    files, logs `../bias_<name>`, roots `D:/ffb_star/bias_<name>`); `cert_tally.py` judges it
+    (330, strict) from cert25 on. Smoke: bb2025 human @1.0, 2 fresh seeds, all five verdicts
+    green; the same seeds without the flag play different games (iter 586/506 vs 416/447), so
+    the bias reaches both engines. First full run: cert25 (R8.1) and U8.1.
 
 ## U6 — The comparison and the 1:1 rule
 

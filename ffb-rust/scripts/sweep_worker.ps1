@@ -20,7 +20,12 @@ param(
   # Seeds per gate. User, 2026-12-04: the mirror suite plays 2 seeds per cell. User, 2026-12-05:
   # "One unique seed per run" -- "fresh:N" draws N seeds no earlier run played
   # (scripts/seed_alloc.py), per cell; an explicit "a-b" reproduces a run.
-  [string]$seeds = "fresh:2"
+  [string]$seeds = "fresh:2",
+  # UPSTREAM_BACKLOG U5.2, the `bias` suite: the mirror schedule with `--coverage-bias <x>` (1 =
+  # the agents always reach for the skill). Empty = the plain mirror suite. Every cell of one
+  # worker gets the same value, so its persistent Java server (which reads FFB_COVERAGE_BIAS from
+  # the environment the first cell's ffb-parity gives it) agrees with every Rust run.
+  [string]$bias = ""
 )
 $repo = "C:\Users\Admin\niels\ffb-rust\ffb-rust"
 if (-not $exe) { $exe = Join-Path $repo "target\release\ffb-parity.exe" }
@@ -57,9 +62,11 @@ foreach ($line in (Get-Content $jobfile)) {
     if ($gs -notmatch '^\d+-\d+$') { ($key + "  0m  NO VERDICT seed allocation failed") | Add-Content $log; continue }
   }
   $t0 = Get-Date
+  $gargs = @("--home",$race,"--away",$race,"--edition",$ed,"--tier","3",
+       "--seeds",$gs,"--no-abort","--agent","heuristic","--heur-scale",$sc,"--heur-classes","all")
+  if ($bias) { $gargs += @("--coverage-bias",$bias) }
   $p = Start-Process -FilePath $exe -WorkingDirectory $repo `
-     -NoNewWindow -PassThru -ArgumentList @("--home",$race,"--away",$race,"--edition",$ed,"--tier","3",
-       "--seeds",$gs,"--no-abort","--agent","heuristic","--heur-scale",$sc,"--heur-classes","all") `
+     -NoNewWindow -PassThru -ArgumentList $gargs `
      -RedirectStandardOutput $out -RedirectStandardError "$out.err"
   Start-Sleep -Milliseconds 300
   try { $p.ProcessorAffinity = [IntPtr]$mask } catch {}

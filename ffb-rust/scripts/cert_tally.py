@@ -107,8 +107,14 @@ def main():
     ok = True
     # U0.1: the game suites are judged strictly (fixed 2 seeds per cell, all three verdict lines);
     # a run from before U0.1 is checked through its per-cell raw outputs instead.
-    for label, d, expect in (("mirror", "mirror_" + name, 330), ("cross", "cross_" + name, 4012),
-                             ("star", "starjobs_" + name, 4012)):
+    suites = [("mirror", "mirror_" + name, 330), ("cross", "cross_" + name, 4012),
+              ("star", "starjobs_" + name, 4012)]
+    # UPSTREAM_BACKLOG U5.2: the `bias` suite (mirror schedule, --coverage-bias 1) is part of a
+    # certification from cert25 on; earlier certs predate it.
+    m = re.match(r"cert(\d+)$", name)
+    if not m or int(m.group(1)) >= 25 or os.path.isdir(os.path.join(ROOT, "bias_" + name)):
+        suites.append(("bias", "bias_" + name, 330))
+    for label, d, expect in suites:
         files = sorted(glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log")))
         raw = [f for f in glob.glob(os.path.join(ROOT, d, "scratch", "*.log")) if "sweep_w" not in os.path.basename(f)]
         ok &= tally(label, files, "PARITY:", None, expect, per_cell=2, raw=(raw, expect))
