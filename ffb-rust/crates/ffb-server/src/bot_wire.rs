@@ -162,6 +162,11 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
         },
         Action::PlayerChoice { player_ids, .. } => one(json!({"netCommandId": "clientPlayerChoice",
             "playerChoiceMode": dialog.get("playerChoiceMode").cloned().unwrap_or(Value::Null), "playerIds": player_ids})),
+        // Java ClientCommandFieldCoordinate (CLIENT_FIELD_COORDINATE, "fieldCoordinate"): the
+        // coach's own-view square; the server mirrors it back for the away coach
+        // (server_command_handler_factory::field_coordinate_action).
+        Action::PlaceBallSquare { coord: c } | Action::TricksterMove { coord: c } | Action::HitAndRun { coord: Some(c) } =>
+            one(json!({"netCommandId": "clientFieldCoordinate", "fieldCoordinate": coord(*c)})),
         Action::InterceptWithSkill { player_id, skill_id } => one(json!({"netCommandId": "clientInterceptorChoice",
             "interceptorId": player_id, "skill": skill_name(*skill_id)?})),
         _ => unencoded(),
@@ -393,6 +398,23 @@ mod tests {
                 "blockRoll": [3], "reRollProperties": ["TRR"], "reRollActionToSourceMap": {}})).unwrap();
         assert_eq!(encode(&g, None, TeamSide::Home, &Action::UseReRoll { use_reroll: false }).unwrap(), Vec::<Value>::new());
         assert_eq!(encode(&g, None, TeamSide::Home, &Action::UseReRoll { use_reroll: true }).unwrap().len(), 1);
+    }
+
+    /// Java ClientCommandFieldCoordinate: the place-ball square goes out in the coach's view as
+    /// "fieldCoordinate" and the server's field_coordinate_action reads it back to the same
+    /// canonical square for either coach (bc7 seed 1197958 stopped on this action unencoded).
+    #[test]
+    fn a_place_ball_square_is_a_field_coordinate_command() {
+        use crate::handler::server_command_handler_factory::field_coordinate_action;
+        let g = game();
+        let prompt = AgentPrompt::PlaceBallSquare { player_id: "h1".into(), squares: vec![] };
+        let a = Action::PlaceBallSquare { coord: FieldCoordinate::new(10, 6) };
+        for side in [TeamSide::Home, TeamSide::Away] {
+            let cmds = encode(&g, Some(&prompt), side, &a).unwrap();
+            assert_eq!(cmds[0]["netCommandId"], "clientFieldCoordinate");
+            let raw = FieldCoordinate::from_json(&cmds[0]["fieldCoordinate"]);
+            assert_eq!(field_coordinate_action(Some(&prompt), raw, side), Some(a.clone()), "{side:?}");
+        }
     }
 
     /// A decision without a client command is refused, never sent as something else.

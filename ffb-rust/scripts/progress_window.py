@@ -25,6 +25,8 @@ PNG_OUT = sys.argv[sys.argv.index("--png") + 1] if "--png" in sys.argv else None
 
 REPO = Path(__file__).resolve().parents[1]
 BACKLOG = REPO / "docs" / "FINISH_BACKLOG.md"
+# §U (user 12-13: the next backlog after §R), shown under the R groups
+BACKLOGS = (BACKLOG, REPO / "docs" / "UPSTREAM_BACKLOG.md")
 VERDICTS = Path("D:/ffb_scratch/star_seeds/verdicts.log")
 STATUS = Path("D:/ffb_scratch/progress_status.json")
 STAR_CELLS = 4012
@@ -39,6 +41,15 @@ GROUPS = {
     "R6": "Replays at rules level",
     "R7": "Unit tests from Java",
     "R8": "Final certification",
+    "R9": "Off-policy BC set",
+    "U0": "Strict gates and records",
+    "U1": "Upstream merge, server revisions",
+    "U2": "BB2025 replays on the head",
+    "U3": "BB2020 and BB2016 replays",
+    "U4": "One census over all evidence",
+    "U5": "Off-policy sets",
+    "U6": "The comparison and the 1:1 rule",
+    "U8": "Certification on the head",
 }
 
 BG = (18, 20, 26)
@@ -61,20 +72,22 @@ def read_backlog():
     of the text stand in.
     """
     items = []
-    try:
-        for line in BACKLOG.read_text(encoding="utf-8", errors="replace").splitlines():
-            m = re.match(r"(\s*)- \[([ x~!])\] \*\*(R\d[\w.]*?)\.?(?:\s+(.*?))?\*\*\s*(.*)", line)
+    for path in BACKLOGS:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            m = re.match(r"(\s*)- \[([ x~!])\] \*\*([RU]\d[\w.]*?)\.?(?:\s+(.*?))?\*\*\s*(.*)", line)
             if not m or m.group(3)[:2] not in GROUPS:
                 continue
-            title = (m.group(4) or "").strip().rstrip(".:")
+            title = (m.group(4) or "").strip().rstrip(".:,")
             if not title:
                 title = re.split(r"(?<=[a-z0-9)])[.:;] ", m.group(5).strip())[0]
             title = title.replace("`", "")
             ident = m.group(3)
             is_sub = bool(m.group(1)) or bool(re.search(r"[a-z]$", ident))
             items.append((ident[:2], ident, m.group(2), title, is_sub))
-    except OSError:
-        pass
     return items
 
 
@@ -100,6 +113,7 @@ def read_verdicts():
 VERDICT_RE = re.compile(r"PARITY: (\d+)/(\d+)")
 DIFFER_RE = re.compile(r"(?:REPORTS|EVENTS|STACK): \d+/\d+ games \w+, (\d+) differ")
 SKILL_RE = re.compile(r"parity=(\d+)/(\d+) reports=(\d+)/(\d+)")
+FOLLOW_RE = re.compile(r"^\d+ (EQUAL|DIFF) sync ")
 
 
 def read_suite_progress(pattern):
@@ -131,6 +145,12 @@ def read_suite_progress(pattern):
             if line.startswith(("OK ", "BAD ", "bc GREEN", "bc RED")):
                 done += 1
                 red += line.startswith(("BAD ", "bc RED"))
+                continue
+            # replay follower (refollow_set.py <set>_w*.log): one "<id> EQUAL|DIFF sync ..." line
+            # per replay; red = not followed to the final whistle (a stop, not a failure)
+            if FOLLOW_RE.match(line):
+                done += 1
+                red += "END game finished" not in line
                 continue
             m = SKILL_RE.search(line)
             if m:
