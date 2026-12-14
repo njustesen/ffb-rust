@@ -176,6 +176,8 @@ impl StepIdFactory {
             "recheckexplodeskill"       => Some(StepId::RecheckExplodeSkill),
             // upstream after 3.2.0 (0909 StepId.java; §U1.5 DWARFEN_WISDOM)
             "dwarfenwisdom"             => Some(StepId::DwarfenWisdom),
+            "squigrage"                 => Some(StepId::SquigRage),
+            "endsquigrage"              => Some(StepId::EndSquigRage),
             "resolvepass"               => Some(StepId::ResolvePass),
             "rightstuff"                => Some(StepId::RightStuff),
             "riotousrookies"            => Some(StepId::RiotousRookies),
@@ -408,6 +410,8 @@ impl StepIdFactory {
             StepId::ResolveBomb              => "resolveBomb",
             StepId::RecheckExplodeSkill      => "recheckExplodeSkill",
             StepId::DwarfenWisdom            => "dwarfenWisdom",
+            StepId::SquigRage                => "squigRage",
+            StepId::EndSquigRage             => "endSquigRage",
             StepId::ResolvePass              => "resolvePass",
             StepId::RightStuff               => "rightStuff",
             StepId::RiotousRookies           => "riotousRookies",

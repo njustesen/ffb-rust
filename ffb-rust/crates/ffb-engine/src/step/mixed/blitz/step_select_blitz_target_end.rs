@@ -68,7 +68,10 @@ impl StepSelectBlitzTargetEnd {
                 // Java: removeSkillEnhancements, changePlayerAction(null), setTargetSelectionState(null), push Select
                 let used: Vec<ffb_model::enums::SkillId> = ts.get_used_skills().iter().copied().collect();
                 let acting_id = game.acting_player.player_id.clone();
-                if game.acting_player.acted() {
+                // Upstream 47f456de4 (§U1.5 SQUIG_RAGE) bb2025 StepSelectBlitzTargetEnd :85-86:
+                // rolling for Squig Rage alone does not make skills used for the canceled target
+                // selection count as used (hasActedApartFromRoll; 3.2.0 and bb2020 hasActed).
+                if crate::step::bb2025::shared::declared_action_change::has_acted_apart_from_roll(game) {
                     // Java: targetSelectionState.getUsedSkills().forEach(actingPlayer::markSkillUsed)
                     if let Some(pid) = acting_id.as_deref() {
                         for skill in &used {

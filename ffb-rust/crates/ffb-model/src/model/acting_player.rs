@@ -128,6 +128,11 @@ pub struct ActingPlayer {
     /// insertion order; Java reads it with `contains` only (the JSON array order is not state).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub initial_adjacent_partner_ids: Vec<PlayerId>,
+    /// Upstream `ActingPlayer.awaitingActionDeclaration` (d97d0232f, §U1.5 SQUIG_RAGE): a Squig
+    /// Rage player has rolled and now waits for the coach to declare the real action. Reset by
+    /// `setPlayerId`; set by StepEndSquigRage and DeclaredActionChange.withdraw.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_action_declaration: bool,
 }
 
 impl ActingPlayer {
@@ -204,6 +209,8 @@ impl ActingPlayer {
             self.skills_granted_by.clear();
             // Upstream setPlayerId (0909 ActingPlayer.java:101): initialAdjacentPartnerIds.clear().
             self.initial_adjacent_partner_ids.clear();
+            // Upstream setPlayerId (head ActingPlayer.java:103): awaitingActionDeclaration = false.
+            self.awaiting_action_declaration = false;
         }
         // Java setPlayerAction: always (re)assign the action.
         self.player_action = Some(action);
@@ -289,6 +296,29 @@ impl ActingPlayer {
     /// Constant.MINIMUM_MOVE_TO_STAND_UP` (3).
     pub fn has_only_standing_up_move(&self) -> bool {
         self.standing_up && self.current_move == 3
+    }
+
+    /// Upstream `hasActedIgnoring(Skill)` (head ActingPlayer.java:489-509): `hasActed()` where a use
+    /// of `ignored` does not count.
+    pub fn has_acted_ignoring(&self, ignored: SkillId) -> bool {
+        self.has_triggered_effect
+            || self.has_moved
+            || self.has_fouled
+            || self.has_blocked
+            || self.has_passed
+            || self.forgone
+            || self.used_skills.iter().any(|s| *s != ignored)
+    }
+
+    /// Upstream `isAwaitingActionDeclaration()` (head ActingPlayer.java:188).
+    pub fn is_awaiting_action_declaration(&self) -> bool {
+        self.awaiting_action_declaration
+    }
+
+    /// Upstream `setAwaitingActionDeclaration(boolean)` (head ActingPlayer.java:192-198). Java also
+    /// notifies ACTING_PLAYER_SET_AWAITING_ACTION_DECLARATION (a protocol addition, §U1.7).
+    pub fn set_awaiting_action_declaration(&mut self, awaiting: bool) {
+        self.awaiting_action_declaration = awaiting;
     }
 
     /// Java: `isMustCompleteAction()`.
@@ -395,6 +425,12 @@ impl ActingPlayer {
             let ids = self.initial_adjacent_partner_ids.iter().map(|p| Value::String(p.clone())).collect();
             o.insert("initialAdjacentPartnerIds".into(), Value::Array(ids));
         }
+        // Upstream head ActingPlayer.toJsonValue :679: AWAITING_ACTION_DECLARATION, written from
+        // the SQUIG_RAGE switch on (unknown to the 3.2.0 jar). Java writes it before
+        // INITIAL_ADJACENT_PARTNER_IDS; key order is not state.
+        if crate::model::server_revision::loading_revision().is_on(crate::model::server_revision::sw::SQUIG_RAGE) {
+            o.insert("awaitingActionDeclaration".into(), Value::Bool(self.awaiting_action_declaration));
+        }
         Ok(Value::Object(o))
     }
 
@@ -465,6 +501,10 @@ impl ActingPlayer {
         }
         if j::is_defined_in(o, "hasTriggeredEffect") {
             self.has_triggered_effect = j::get_boolean(o, "hasTriggeredEffect")?;
+        }
+        // Upstream head ActingPlayer.initFrom :727-729.
+        if j::is_defined_in(o, "awaitingActionDeclaration") {
+            self.awaiting_action_declaration = j::get_boolean(o, "awaitingActionDeclaration")?;
         }
         // Upstream 0909 ActingPlayer.initFrom :614-617.
         if j::is_defined_in(o, "initialAdjacentPartnerIds") {

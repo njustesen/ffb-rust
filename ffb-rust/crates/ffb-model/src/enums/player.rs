@@ -313,6 +313,10 @@ pub enum PlayerAction {
     Chomp,
     Punt,
     PuntMove,
+    /// Upstream `PlayerAction.SQUIG_RAGE("squigRage", 58, "rolls for Squig Rage")` (d97d0232f,
+    /// §U1.5 switch SQUIG_RAGE): the activation before an action is declared. Unknown to 3.2.0;
+    /// only the switch-gated bb2025 code ever sets it.
+    SquigRage,
 }
 
 impl PlayerAction {
@@ -375,6 +379,7 @@ impl PlayerAction {
             PlayerAction::Chomp => "chomp",
             PlayerAction::Punt => "punt",
             PlayerAction::PuntMove => "puntMove",
+            PlayerAction::SquigRage => "squigRage",
         }
     }
 
@@ -438,6 +443,7 @@ impl PlayerAction {
             PlayerAction::Chomp => Some("starts a Chomp action"),
             PlayerAction::Punt => None,
             PlayerAction::PuntMove => Some("starts a Punt action"),
+            PlayerAction::SquigRage => Some("rolls for Squig Rage"),
         }
     }
 
@@ -475,7 +481,7 @@ impl PlayerAction {
             PlayerAction::BreatheFire, PlayerAction::Chainsaw, PlayerAction::Stab,
             PlayerAction::ProjectileVomit, PlayerAction::AutoGazeZoat, PlayerAction::Forgo,
             PlayerAction::Incorporeal, PlayerAction::Chomp, PlayerAction::Punt,
-            PlayerAction::PuntMove,
+            PlayerAction::PuntMove, PlayerAction::SquigRage,
         ]
     }
 
@@ -585,8 +591,11 @@ impl PlayerAction {
         matches!(self, PlayerAction::PutridRegurgitationBlitz | PlayerAction::PutridRegurgitationBlock)
     }
 
+    /// Java `forceDispatch()`; upstream d97d0232f adds `|| this == SQUIG_RAGE` (an action only the
+    /// SQUIG_RAGE switch produces, so 3.2.0 is unchanged).
     pub fn force_dispatch(self) -> bool {
-        matches!(self, PlayerAction::FuriousOutburst | PlayerAction::Forgo | PlayerAction::Punt)
+        matches!(self, PlayerAction::FuriousOutburst | PlayerAction::Forgo | PlayerAction::Punt
+            | PlayerAction::SquigRage)
     }
 
     pub fn action_type(self) -> u8 {
@@ -605,6 +614,8 @@ impl PlayerAction {
             PlayerAction::MultipleBlock => 16,
             PlayerAction::Swoop => 30,
             PlayerAction::KickTeamMateMove | PlayerAction::KickTeamMate => 31,
+            // upstream d97d0232f: SQUIG_RAGE("squigRage", 58, ...)
+            PlayerAction::SquigRage => 58,
             _ => 0,
         }
     }

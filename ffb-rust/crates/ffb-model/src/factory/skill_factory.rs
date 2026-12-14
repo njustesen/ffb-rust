@@ -228,6 +228,8 @@ const ALL_SKILL_IDS: &[SkillId] = &[
     // §U1.5 upstream skills (UPSTREAM_SKILL_NAMES)
     SkillId::IllCarryYou,
     SkillId::DwarfenGrit,
+    SkillId::SquigRage,
+    SkillId::SquigRestraint,
 ];
 
 /// Skill classes upstream added after the 3.2.0 base (§U1.5): `(rules, Skill.getName(), id,
@@ -239,6 +241,9 @@ pub const UPSTREAM_SKILL_NAMES: &[(Rules, &str, SkillId, usize)] = &[
     // §U1.5 groups 6-12: upstream bb2025/special/DwarfenGrit (0909):
     // super("Dwarfen Grit", TRAIT, ONCE_PER_GAME)
     (Rules::Bb2025, "Dwarfen Grit", SkillId::DwarfenGrit, crate::model::server_revision::sw::DWARFEN_GRIT),
+    // §U1.5 groups 1-5: upstream bb2025/SquigRage, SquigRestraint (head 9946dfdfd)
+    (Rules::Bb2025, "Squig Rage", SkillId::SquigRage, crate::model::server_revision::sw::SQUIG_RAGE),
+    (Rules::Bb2025, "Squig Restraint", SkillId::SquigRestraint, crate::model::server_revision::sw::SQUIG_RAGE),
 ];
 
 pub struct SkillFactory {
@@ -580,6 +585,27 @@ mod tests {
         assert_eq!(SkillFactory::name_in(Rules::Bb2025, SkillId::IllCarryYou), Some("I'll Carry You"));
         assert_eq!(SkillId::IllCarryYou.properties(), &["canCarryPartner"]);
         assert_eq!(SkillId::IllCarryYou.enhancement_skills(), Some(&[SkillId::BreakTackle, SkillId::Dodge][..]));
+    }
+
+    /// §U1.5 SQUIG_RAGE: the 1121 jar has neither class; the head jar registers
+    /// skill/bb2025/SquigRage ("Squig Rage", TRAIT, requiresRageRollBeforeDeclaringAction) and
+    /// skill/bb2025/SquigRestraint ("Squig Restraint", TRAIT, preventsRageRollOfNearbyTeamMates).
+    #[test]
+    fn squig_rage_and_restraint_resolve_only_from_their_switch_on() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        {
+            let _at = LoadingRevision::set(ServerRevision::at("1121").unwrap());
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "Squig Rage"), None);
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "Squig Restraint"), None);
+        }
+        {
+            let _at = LoadingRevision::set(ServerRevision::newest());
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "Squig Rage"), Some(SkillId::SquigRage));
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "Squig Restraint"), Some(SkillId::SquigRestraint));
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2020, "Squig Rage"), None);
+        }
+        assert_eq!(SkillId::SquigRage.properties(), &["requiresRageRollBeforeDeclaringAction"]);
+        assert_eq!(SkillId::SquigRestraint.properties(), &["preventsRageRollOfNearbyTeamMates"]);
     }
 
     #[test]

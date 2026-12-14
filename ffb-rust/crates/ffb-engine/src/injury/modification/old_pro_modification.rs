@@ -36,6 +36,10 @@ impl OldProModification {
             (Some(a), Some(d)) => {
                 game.player_team_id(&a.id) == game.player_team_id(&d.id)
                     && ctx.apothecary_mode != ApothecaryMode::AnimalSavagery
+                    // Upstream 4c566ffa4 / 47f456de4 (§U1.5 SQUIG_RAGE) bb2025 OldProModification
+                    // `!isLashOut`: Squig Rage joins Animal Savagery (only the switch-gated bb2025
+                    // StepSquigRage writes this mode; the bb2020 copy never sees it).
+                    && ctx.apothecary_mode != ApothecaryMode::SquigRage
             }
             _ => false,
         };

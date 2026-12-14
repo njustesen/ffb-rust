@@ -2330,6 +2330,8 @@ pub fn player_action_to_pac(pa: &PlayerAction) -> PlayerActionChoice {
         | PlayerAction::ThenIStartedBlastin | PlayerAction::TheFlashingBlade
         | PlayerAction::ViciousVines | PlayerAction::Chomp
         | PlayerAction::Incorporeal | PlayerAction::Forgo => PlayerActionChoice::Move,
+        // §U1.5 SQUIG_RAGE: the activation roll, no action of its own (only the GUI declares it).
+        PlayerAction::SquigRage => PlayerActionChoice::Move,
     }
 }
 

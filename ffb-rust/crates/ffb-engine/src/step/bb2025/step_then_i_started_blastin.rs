@@ -127,6 +127,19 @@ impl Step for StepThenIStartedBlastin {
                     fumble: false,
                 });
             }
+            // Upstream 55c538e13 (§U1.5 SQUIG_RAGE) :87-95 CLIENT_ACTING_PLAYER: after rolling for
+            // Squig Rage the action may be changed until a target is selected.
+            Action::DeclarePlayer { player_id, player_action, .. }
+            | Action::ChangePlayerAction { player_id, player_action, .. }
+                if crate::step::bb2025::shared::declared_action_change::applies(game) =>
+            {
+                use crate::step::bb2025::shared::declared_action_change::DeclaredActionChange;
+                if DeclaredActionChange::is_requested(game, Some(player_id), Some(*player_action)) {
+                    self.restore_turn_modes(game);
+                    return DeclaredActionChange::return_to_action_selection(game);
+                }
+                return StepOutcome::cont();
+            }
             // Java: CLIENT_END_TURN → restoreTurnModes(game); publishParameter(END_PLAYER_ACTION, true); SKIP_STEP + NEXT_STEP
             Action::EndTurn => {
                 self.restore_turn_modes(game);

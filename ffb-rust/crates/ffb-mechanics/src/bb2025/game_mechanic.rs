@@ -68,6 +68,22 @@ impl GameMechanicTrait for GameMechanic {
         TurnMode::Blitz != turn_mode
     }
 
+    /// Upstream head bb2025/GameMechanic.java:200-202 (§U1.5 SQUIG_RAGE).
+    fn is_activation_without_declared_action(&self, player_action: Option<ffb_model::enums::PlayerAction>) -> bool {
+        player_action == Some(ffb_model::enums::PlayerAction::SquigRage)
+    }
+
+    /// Upstream head bb2025/GameMechanic.java:205-207.
+    fn remains_prone_when_deactivated(&self, game: &Game) -> bool {
+        crate::bb2025::squig_rage_service::SquigRageService::new().is_only_activated_while_prone(game)
+    }
+
+    /// Upstream head bb2025/GameMechanic.java:210-213.
+    fn action_for_changing_declared_action(&self, game: &Game) -> Option<ffb_model::enums::PlayerAction> {
+        crate::bb2025::squig_rage_service::SquigRageService::new().can_change_declared_action(game)
+            .then_some(ffb_model::enums::PlayerAction::SquigRage)
+    }
+
     fn zapped_player_stats(&self) -> Box<dyn PlayerStats> { Box::new(ZappedStats) }
 
     fn touchdown_ends_game(&self, game: &Game) -> bool {

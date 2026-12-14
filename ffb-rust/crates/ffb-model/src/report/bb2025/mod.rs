@@ -11,6 +11,7 @@ pub mod report_prayers_and_inducements_bought;
 pub mod report_punt_direction;
 pub mod report_punt_distance;
 pub mod report_saboteur_roll;
+pub mod report_squig_rage;
 pub mod report_steady_footing_roll;
 pub mod report_swarming_roll;
 pub mod report_dwarfen_wisdom_roll;

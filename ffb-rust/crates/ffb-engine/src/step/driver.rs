@@ -228,6 +228,8 @@ pub fn make_step(id: StepId) -> Box<dyn Step> {
         StepId::RecheckExplodeSkill    => Box::new(crate::step::bb2025::special::step_recheck_explode_skill::StepRecheckExplodeSkill::new()),
         // §U1.5 DWARFEN_WISDOM (upstream after 3.2.0): only ever pushed with the switch on.
         StepId::DwarfenWisdom          => Box::new(crate::step::bb2025::kickoff::step_dwarfen_wisdom::StepDwarfenWisdom::new()),
+        StepId::SquigRage              => Box::new(crate::step::bb2025::step_squig_rage::StepSquigRage::new()),
+        StepId::EndSquigRage           => Box::new(crate::step::bb2025::step_end_squig_rage::StepEndSquigRage::new()),
 
         StepId::ResolveBomb            => Box::new(step_resolve_bomb::StepResolveBomb::new()),
         StepId::SpecialEffect          => Box::new(step_special_effect::StepSpecialEffect::new(String::new())),
@@ -3316,8 +3318,10 @@ mod tests {
             RecheckExplodeSkill,
             // §U1.5 groups wisdom-prayers-grit
             DwarfenWisdom,
+            // §U1.5 group squig rage
+            SquigRage, EndSquigRage,
         ];
-        assert_eq!(ids.len(), 196 + 2 + 1 + 1,"StepId variant count changed - update this list and pin");
+        assert_eq!(ids.len(), 196 + 2 + 1 + 1 + 2, "StepId variant count changed - update this list and pin");
         for id in ids {
             assert_eq!(make_step(id).id(), id, "make_step({id:?}) built a step with a mismatched id");
         }

@@ -58,6 +58,16 @@ impl Step for StepInitPunt {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Upstream 55c538e13 (§U1.5 SQUIG_RAGE) :88-94 CLIENT_ACTING_PLAYER: after rolling for
+        // Squig Rage the punt may be changed into a different action before choosing a direction.
+        if let Action::ChangePlayerAction { player_id, player_action, .. }
+            | Action::DeclarePlayer { player_id, player_action, .. } = action
+        {
+            use crate::step::bb2025::shared::declared_action_change::{applies, DeclaredActionChange};
+            if applies(game) && DeclaredActionChange::is_requested(game, Some(player_id), Some(*player_action)) {
+                return DeclaredActionChange::return_to_action_selection(game);
+            }
+        }
         match action {
             Action::EndTurn => { self.end_turn = true; }
             // Java CLIENT_ACTING_PLAYER :82-91: with a player id `changePlayerAction(id, action,

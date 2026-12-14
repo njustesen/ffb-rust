@@ -195,6 +195,20 @@ impl Step for StepInitFuriousOutburst {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Upstream 55c538e13 (§U1.5 SQUIG_RAGE) bb2025 StepInitFuriousOutburst :82-91: the target
+        // dialog blocks the player menu, so after rolling for Squig Rage skipping the choice
+        // returns to the action selection, where the activation can still be ended.
+        {
+            use crate::step::bb2025::shared::declared_action_change::{applies, DeclaredActionChange};
+            let skipped = match action {
+                Action::PlayerChoice { player_id, .. } => player_id.as_deref().map_or(true, str::is_empty),
+                Action::SelectPlayer { player_id } => player_id.is_empty(),
+                _ => false,
+            };
+            if skipped && applies(game) && DeclaredActionChange::can_change(game) {
+                return DeclaredActionChange::return_to_action_selection(game);
+            }
+        }
         match action {
             // Java: CLIENT_PLAYER_CHOICE
             Action::PlayerChoice { player_id, .. } => {
