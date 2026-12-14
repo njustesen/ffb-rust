@@ -3629,6 +3629,17 @@ final class ReplayFollow {
                 }
                 content |= !reports.isEmpty();
                 v = new JsonObject().add("reports", reports);
+            } else if ("animation".equals(key) && v.isObject() && "kick".equals(v.asObject().getString("animationType", ""))) {
+                // drift D21: the kick animation's start is the kicker's square, display only.
+                // StepKickoffAnimation :81-85 draws it from a fixed square (2,8) / (27,8) when no
+                // kicking player was named (bb2016 names none); the 2011-era servers drew it from
+                // a player (1105882 sync 59: [17,4] against [27,8]). Compared without it.
+                JsonObject a = new JsonObject();
+                for (JsonObject.Member m : v.asObject()) {
+                    a.add(m.getName(), "startCoordinate".equals(m.getName()) ? JsonValue.NULL : m.getValue());
+                }
+                v = a;
+                content = true;
             } else {
                 content = true;
             }
