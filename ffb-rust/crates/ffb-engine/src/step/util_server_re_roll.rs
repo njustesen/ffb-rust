@@ -126,6 +126,32 @@ pub fn ask_for_reroll_if_available_with_messages(
     reroll_skill: Option<ReRollSource>,
     messages: Vec<Option<String>>,
 ) -> Option<AgentPrompt> {
+    // Java `if (messages != null)`: the callers of this overload pass a list (bb2020
+    // DialogReRollParameter writes `messageArray` only for a non-null list); the plain overloads
+    // reach here with an empty Vec for Java's null.
+    let messages = if messages.is_empty() { None } else { Some(messages) };
+    ask_for_reroll_if_available_full(
+        game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill, None, None, messages)
+}
+
+/// Java `UtilServerReRoll.askForReRollIfAvailable(GameState, Player, ReRolledAction, int, boolean,
+/// Skill modificationSkill, Skill reRollSkill, CommonProperty menuProperty, String defaultValueKey,
+/// List<String> messages)` (UtilServerReRoll.java:69-78) -> `RollMechanic.askForReRollIfAvailable`:
+/// every argument reaches the dialog (bb2025 DialogReRollPropertiesParameter, RollMechanic.java:287;
+/// bb2016/bb2020 DialogReRollParameter, bb2020 RollMechanic.java:262-264). `menu_property` is the
+/// CommonProperty key, `messages` None is Java's null list.
+#[allow(clippy::too_many_arguments)]
+pub fn ask_for_reroll_if_available_full(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    reroll_skill: Option<ReRollSource>,
+    menu_property: Option<&str>,
+    default_value_key: Option<&str>,
+    messages: Option<Vec<Option<String>>>,
+) -> Option<AgentPrompt> {
     let mut prompt = re_roll_offer(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill.clone());
     // Java `reRollSkill`: the caller-supplied (action-keyed) skill, resolved to its Skill.
     let dialog_re_roll_skill = reroll_skill.as_ref().and_then(|src| {
@@ -137,7 +163,9 @@ pub fn ask_for_reroll_if_available_with_messages(
         // question there too; it is raised with `team_re_roll_option: false`, which every agent
         // declines draw-free as ParityRunner's `reRollSourceFor` does -- unless the coverage bias
         // takes the listed Pro.
-        let pro_option = show_re_roll_dialog(game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill);
+        let pro_option = show_re_roll_dialog_full(
+            game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill,
+            menu_property, default_value_key, messages);
         if prompt.is_none() && pro_option {
             let acting_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
             prompt = Some(AgentPrompt::ReRollOffer {
@@ -149,8 +177,9 @@ pub fn ask_for_reroll_if_available_with_messages(
             });
         }
     } else if prompt.is_some() {
-        show_re_roll_properties_dialog(
-            game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill, None, messages);
+        show_re_roll_properties_dialog_full(
+            game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill, None,
+            messages.unwrap_or_default(), menu_property, default_value_key);
     }
     prompt
 }
@@ -267,6 +296,26 @@ pub fn show_re_roll_properties_dialog(
     modification_skill: Option<ffb_model::enums::SkillId>,
     messages: Vec<Option<String>>,
 ) {
+    show_re_roll_properties_dialog_full(
+        game, player_id, rerolled_action, minimum_roll, fumble, re_roll_skill, modification_skill,
+        messages, None, None);
+}
+
+/// [`show_re_roll_properties_dialog`] with Java's `menuProperty` (CommonProperty key) and
+/// `defaultValueKey` (RollMechanic.java:287-288 passes both into the dialog).
+#[allow(clippy::too_many_arguments)]
+pub fn show_re_roll_properties_dialog_full(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    re_roll_skill: Option<ffb_model::enums::SkillId>,
+    modification_skill: Option<ffb_model::enums::SkillId>,
+    messages: Vec<Option<String>>,
+    menu_property: Option<&str>,
+    default_value_key: Option<&str>,
+) {
     use ffb_model::enums::ReRollProperty;
     use ffb_model::model::property::named_properties::NamedProperties;
     if game.rules != ffb_model::enums::Rules::Bb2025 || minimum_roll < 0 {
@@ -314,8 +363,8 @@ pub fn show_re_roll_properties_dialog(
         re_roll_properties: properties,
         // Java `if (messages != null) this.messages.addAll(messages)`.
         messages,
-        // Java: menuProperty / defaultValueKey are null for every caller ported here.
-        ..Default::default()
+        menu_property: menu_property.map(str::to_owned),
+        default_value_key: default_value_key.map(str::to_owned),
     };
     crate::util::util_server_dialog::UtilServerDialog::show_dialog(
         game,
@@ -338,6 +387,23 @@ pub fn show_re_roll_dialog(
     minimum_roll: i32,
     fumble: bool,
     re_roll_skill: Option<ffb_model::enums::SkillId>,
+) -> bool {
+    show_re_roll_dialog_full(game, player_id, rerolled_action, minimum_roll, fumble, re_roll_skill, None, None, None)
+}
+
+/// [`show_re_roll_dialog`] with Java's `menuProperty`, `defaultValueKey` and `messages` (bb2020
+/// RollMechanic.java:262-264, bb2016 :242-244 pass them into DialogReRollParameter).
+#[allow(clippy::too_many_arguments)]
+pub fn show_re_roll_dialog_full(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    re_roll_skill: Option<ffb_model::enums::SkillId>,
+    menu_property: Option<&str>,
+    default_value_key: Option<&str>,
+    messages: Option<Vec<Option<String>>>,
 ) -> bool {
     use ffb_model::model::property::named_properties::NamedProperties;
     if game.rules == ffb_model::enums::Rules::Bb2025 || minimum_roll < 0 {
@@ -369,6 +435,9 @@ pub fn show_re_roll_dialog(
         fumble,
         single_use_re_roll_source: single_use.then(|| ReRollSource::new("Lord of Chaos")),
         re_roll_skill,
+        menu_property: menu_property.map(str::to_owned),
+        default_value_key: default_value_key.map(str::to_owned),
+        messages,
         ..Default::default()
     };
     crate::util::util_server_dialog::UtilServerDialog::show_dialog(

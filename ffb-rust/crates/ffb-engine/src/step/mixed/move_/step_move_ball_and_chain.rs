@@ -23,6 +23,10 @@ use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_sou
 
 /// Java `ReRolledActions.DIRECTION` equivalent name.
 const RE_ROLLED_ACTION: &str = "DIRECTION";
+/// Java `CommonProperty.SETTING_RE_ROLL_BALL_AND_CHAIN` (its key).
+const BALL_AND_CHAIN_MENU_PROPERTY: &str = "setting.reRollBallAndChain";
+/// Java `CommonPropertyValue.SETTING_RE_ROLL_BALL_AND_CHAIN_ALWAYS`.
+const BALL_AND_CHAIN_DEFAULT_VALUE_KEY: &str = "reRollBallAndChainAlways";
 
 /// Java: `StepMoveBallAndChain` (mixed/move, BB2020 + BB2025).
 /// Extends AbstractStepWithReRoll.
@@ -178,11 +182,22 @@ impl StepMoveBallAndChain {
                         }
                     }
                     if !has_skill_source && option_allows_trr {
-                        if let Some(prompt) = crate::step::util_server_re_roll::ask_for_reroll_if_available(
+                        // Java (:225-227): `UtilServerReRoll.askForReRollIfAvailable(gameState,
+                        //   actingPlayer.getPlayer(), RE_ROLLED_ACTION, 0, false, null, null,
+                        //   CommonProperty.SETTING_RE_ROLL_BALL_AND_CHAIN,
+                        //   CommonPropertyValue.SETTING_RE_ROLL_BALL_AND_CHAIN_ALWAYS)` -- the dialog
+                        // carries the menu property and its default value.
+                        let acting = game.acting_player.player_id.clone();
+                        if let Some(prompt) = crate::step::util_server_re_roll::ask_for_reroll_if_available_full(
                             game,
+                            acting.as_deref(),
                             RE_ROLLED_ACTION,
                             0,
                             false,
+                            None,
+                            Some(BALL_AND_CHAIN_MENU_PROPERTY),
+                            Some(BALL_AND_CHAIN_DEFAULT_VALUE_KEY),
+                            None,
                         ) {
                             self.re_roll_state.re_rolled_action = Some(ReRolledAction::new(RE_ROLLED_ACTION));
                             // Java: `rerollSource` is only committed via `setReRollSource(rerollSource)`
@@ -749,6 +764,38 @@ mod tests {
         // NextStep without re-rolling (the pre-fix behavior).
         assert_eq!(game.turn_data_home.rerolls, 0, "accepting the offer must consume the TRR");
         assert!(out2.action == StepAction::NextStep || out2.action == StepAction::GotoLabel || out2.action == StepAction::Continue);
+    }
+
+    /// Java mixed StepMoveBallAndChain :225-227 asks with `askForReRollIfAvailable(gameState, player,
+    /// RE_ROLLED_ACTION, 0, false, null, null, CommonProperty.SETTING_RE_ROLL_BALL_AND_CHAIN,
+    /// CommonPropertyValue.SETTING_RE_ROLL_BALL_AND_CHAIN_ALWAYS)`, which reaches the dialog
+    /// (bb2025 RollMechanic.java:287-288 DialogReRollPropertiesParameter; bb2020
+    /// RollMechanic.java:262-264 DialogReRollParameter): `menuProperty` and `defaultValueKey` set.
+    #[test]
+    fn the_team_re_roll_dialog_carries_the_ball_and_chain_menu_property() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        for rules in [Rules::Bb2025, Rules::Bb2020] {
+            let mut step = StepMoveBallAndChain::new();
+            step.coordinate_from = Some(FieldCoordinate::new(10, 8));
+            step.coordinate_to = Some(FieldCoordinate::new(11, 8));
+            step.original_coordinate_to = Some(FieldCoordinate::new(11, 8));
+            step.goto_label_on_end = "end".into();
+            step.goto_label_on_fall_down = "fall".into();
+            let mut game = make_game();
+            game.rules = rules;
+            add_ball_and_chain_acting_player(&mut game);
+            game.turn_data_home.rerolls = 1;
+            game.options.set(game_option_id::ALLOW_BALL_AND_CHAIN_RE_ROLL, "true");
+            let out = step.start(&mut game, &mut GameRng::new(2));
+            assert_eq!(out.action, StepAction::Continue, "{rules:?}");
+            let (menu, default) = match &game.dialog_parameter {
+                Some(DialogParameter::ReRollProperties(p)) => (p.menu_property.clone(), p.default_value_key.clone()),
+                Some(DialogParameter::ReRoll(p)) => (p.menu_property.clone(), p.default_value_key.clone()),
+                other => panic!("{rules:?}: no re-roll dialog: {other:?}"),
+            };
+            assert_eq!(menu.as_deref(), Some("setting.reRollBallAndChain"), "{rules:?}");
+            assert_eq!(default.as_deref(), Some("reRollBallAndChainAlways"), "{rules:?}");
+        }
     }
 
     #[test]

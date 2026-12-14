@@ -211,7 +211,10 @@ impl StepAlwaysHungry {
                         return self.execute_step_inner(game, rng, events);
                     }
 
-                    if let Some(prompt) = ask_for_reroll_if_available(game, "ESCAPE", 2, false) {
+                    // Java bb2016 StepAlwaysHungry :168: askForReRollIfAvailable(gameState,
+                    // thrownPlayer, ESCAPE, 2, false) -- asked for the THROWN player.
+                    if let Some(prompt) = crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
+                        game, Some(thrown_player_id.as_str()), "ESCAPE", 2, false) {
                         self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
                         self.roll_escape = 0;
                         return StepOutcome::cont().with_prompt(prompt);

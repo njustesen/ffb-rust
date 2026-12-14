@@ -16,7 +16,7 @@ use ffb_model::report::report_escape_roll::ReportEscapeRoll;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available, ask_for_reroll_if_available_for, use_reroll};
 
 pub struct StepAlwaysHungry {
     /// Java: fGotoLabelOnFailure (mandatory init param)
@@ -270,9 +270,11 @@ impl StepAlwaysHungry {
                     .publish(StepParameter::PassResultParam(PassOutcome::Fumble));
             }
 
-            // Java: if (reRolledAction != ESCAPE) { setReRolledAction(ESCAPE); if (askForReRoll) return; }
+            // Java (:174-179): if (reRolledAction != ESCAPE) { setReRolledAction(ESCAPE);
+            //   if (askForReRollIfAvailable(gameState, thrownPlayer, ESCAPE, 2, false)) return; }
+            // -- the re-roll is asked for the THROWN player (the dialog's playerId), not the thrower.
             if self.re_rolled_action.as_deref() != Some("ESCAPE") {
-                if let Some(prompt) = ask_for_reroll_if_available(game, "ESCAPE", 2, false) {
+                if let Some(prompt) = ask_for_reroll_if_available_for(game, Some(thrown_player_id.as_str()), "ESCAPE", 2, false) {
                     self.re_rolled_action = Some("ESCAPE".into());
                     self.re_roll_source = Some("TRR".into());
                     return StepOutcome::cont().with_events(carried.into_iter().collect()).with_event(escape_event).with_prompt(prompt);
@@ -474,6 +476,12 @@ mod tests {
         assert_eq!(out.action, StepAction::Continue, "TRR for escape → offer re-roll");
         assert!(out.prompt.is_some());
         assert_eq!(step.re_rolled_action.as_deref(), Some("ESCAPE"));
+        // Java bb2025 StepAlwaysHungry :176 asks `askForReRollIfAvailable(gameState, thrownPlayer,
+        // ESCAPE, 2, false)`: the dialog names the THROWN player (goblin bb2025 seed 1199733).
+        let Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollProperties(p)) = &game.dialog_parameter else {
+            panic!("no reRollProperties dialog");
+        };
+        assert_eq!(p.player_id.as_deref(), Some("thrown"));
     }
 
     #[test]

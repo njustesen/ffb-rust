@@ -202,6 +202,7 @@ impl StepEndTurn {
         let mut ko_recoveries: Vec<KnockoutRecovery> = Vec::new();
         let mut heat_exhaustions: Vec<HeatExhaustion> = Vec::new();
         let mut fainting_count: i32 = 0;
+        let mut unzapped_players: Vec<serde_json::Value> = Vec::new();
         // Java: getFaintingCount / heatExhaustions / KO recovery — only on new half or touchdown
         if self.new_half || touchdown {
             // BB2016 and BB2020+ resolve Sweltering-Heat fainting DIFFERENTLY. BB2016
@@ -221,6 +222,11 @@ impl StepEndTurn {
                 .map(|p| p.id.clone())
                 .collect();
             for player_id in &all_player_ids {
+                // Java bb2016 StepEndTurn (:270-277): a ZappedPlayer gets its original player back
+                // and goes into the report's unzap array.
+                if game.unzap_player(player_id) {
+                    unzapped_players.push(crate::step::bb2025::step_end_turn::unzapped_player_json(game, player_id));
+                }
                 let player_state = match game.field_model.player_state(player_id) {
                     Some(s) => s,
                     None => continue,
@@ -332,7 +338,7 @@ impl StepEndTurn {
             td_player_id,
             ko_recoveries,
             heat_exhaustions,
-            vec![],
+            unzapped_players,
         ));
     }
 
@@ -1383,6 +1389,34 @@ mod tests {
         game.turn_data_home.turn_nr = 1;
         game.turn_data_away.turn_nr = 1;
         game
+    }
+
+    /// Java bb2016 StepEndTurn :268-277: on a new half every ZappedPlayer gets
+    /// `getOriginalPlayer()` back and goes into `unzappedPlayers`; bb2016/ReportTurnEnd.toJsonValue
+    /// writes each one's `toJsonValue()`. Rust's bb2016 step never unzapped at all.
+    #[test]
+    fn a_zapped_player_is_unzapped_and_written_whole_into_the_turn_end_report() {
+        use ffb_model::model::zapped_player::ZappedPlayer;
+        use ffb_model::model::zapped_position::ZappedPosition;
+        let mut game = make_game();
+        game.rules = Rules::Bb2016;
+        game.team_home.players.push(make_player("frog"));
+        game.field_model.set_player_coordinate("frog", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("frog", PlayerState::new(PS_STANDING));
+        let original = game.player("frog").unwrap().clone();
+        game.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020("pos".into(), "frog".into())));
+        game.turn_data_home.turn_nr = 8;
+        game.turn_data_away.turn_nr = 8;
+        StepEndTurn::new().start(&mut game, &mut GameRng::new(3));
+        assert_eq!(game.player("frog").unwrap().strength, 3);
+        assert!(game.zapped_players.is_empty());
+        let report = game.report_list.get_reports().iter()
+            .filter_map(|r| r.to_json())
+            .find(|j| j["reportId"] == "turnEnd")
+            .expect("turnEnd report");
+        let expected = game.player("frog").unwrap().to_json_value(game.rules).unwrap();
+        assert_eq!(report["unzapArray"], serde_json::json!([expected]));
+        assert!(report.get("heatRoll").is_none());
     }
 
     /// A mid-half home touchdown (turn 3) with a played Secret Weapon on each side.

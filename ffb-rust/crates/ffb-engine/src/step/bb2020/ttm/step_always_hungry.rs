@@ -273,9 +273,12 @@ impl StepAlwaysHungry {
                     .publish(StepParameter::PassResultParam(PassOutcome::Fumble));
             }
 
-            // Java: if (reRolledAction != ESCAPE) { setReRolledAction(ESCAPE); if (askForReRoll) return; }
+            // Java bb2020 StepAlwaysHungry (:174-179): if (reRolledAction != ESCAPE) {
+            //   setReRolledAction(ESCAPE); if (askForReRollIfAvailable(gameState, thrownPlayer, ESCAPE,
+            //   2, false)) return; } -- asked for the THROWN player, not the thrower.
             if self.re_rolled_action.as_deref() != Some("ESCAPE") {
-                if let Some(prompt) = ask_for_reroll_if_available(game, "ESCAPE", 2, false) {
+                if let Some(prompt) = crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
+                    game, Some(thrown_player_id.as_str()), "ESCAPE", 2, false) {
                     self.re_rolled_action = Some("ESCAPE".into());
                     self.re_roll_source = Some("TRR".into());
                     return StepOutcome::cont().with_events(carried.into_iter().collect()).with_event(escape_event).with_prompt(prompt);
@@ -486,6 +489,12 @@ mod tests {
         assert_eq!(out.action, StepAction::Continue, "TRR for escape → offer re-roll");
         assert!(out.prompt.is_some());
         assert_eq!(step.re_rolled_action.as_deref(), Some("ESCAPE"));
+        // Java bb2020 StepAlwaysHungry :176: askForReRollIfAvailable(gameState, thrownPlayer, ...)
+        // -- the dialog names the THROWN player.
+        let Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRoll(p)) = &game.dialog_parameter else {
+            panic!("no reRoll dialog");
+        };
+        assert_eq!(p.player_id.as_deref(), Some("thrown"));
     }
 
     #[test]

@@ -21,8 +21,9 @@ pub struct ReportTurnEnd {
     pub knockout_recoveries: Vec<KnockoutRecovery>,
     /// `fHeatExhaustions`
     pub heat_exhaustions: Vec<HeatExhaustion>,
-    /// `unzappedPlayers` — player ids of unzapped players.
-    pub unzapped_players: Vec<String>,
+    /// `unzappedPlayers` — each player serialized whole, as Java's `toJsonValue` writes it
+    /// (`unzappedArray.add(unzappedPlayer.toJsonValue())`, bb2016/ReportTurnEnd.java toJsonValue).
+    pub unzapped_players: Vec<serde_json::Value>,
 }
 
 impl ReportTurnEnd {
@@ -30,7 +31,7 @@ impl ReportTurnEnd {
         player_id_touchdown: Option<String>,
         knockout_recoveries: Vec<KnockoutRecovery>,
         heat_exhaustions: Vec<HeatExhaustion>,
-        unzapped_players: Vec<String>,
+        unzapped_players: Vec<serde_json::Value>,
     ) -> Self {
         Self { player_id_touchdown, knockout_recoveries, heat_exhaustions, unzapped_players }
     }
@@ -38,15 +39,14 @@ impl ReportTurnEnd {
     pub fn get_player_id_touchdown(&self) -> Option<&str> { self.player_id_touchdown.as_deref() }
     pub fn get_knockout_recoveries(&self) -> &[KnockoutRecovery] { &self.knockout_recoveries }
     pub fn get_heat_exhaustions(&self) -> &[HeatExhaustion] { &self.heat_exhaustions }
-    pub fn get_unzapped_players(&self) -> &[String] { &self.unzapped_players }
+    pub fn get_unzapped_players(&self) -> &[serde_json::Value] { &self.unzapped_players }
 
     pub fn to_json_value(&self) -> serde_json::Value {
         let knockout_array: Vec<serde_json::Value> =
             self.knockout_recoveries.iter().map(|k| k.to_json_value()).collect();
         let heat_array: Vec<serde_json::Value> =
             self.heat_exhaustions.iter().map(|h| h.to_json_value()).collect();
-        let unzap_array: Vec<serde_json::Value> =
-            self.unzapped_players.iter().map(|id| serde_json::json!({ "playerId": id })).collect();
+        let unzap_array: Vec<serde_json::Value> = self.unzapped_players.clone();
         serde_json::json!({
             "reportId": self.get_id().get_name(),
             "playerIdTouchdown": self.player_id_touchdown,
@@ -67,16 +67,7 @@ impl ReportTurnEnd {
                 .as_array()
                 .map(|a| a.iter().map(HeatExhaustion::from_json).collect())
                 .unwrap_or_default(),
-            unzapped_players: json["unzapArray"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|v| {
-                            v.get("playerId").and_then(|p| p.as_str()).map(str::to_string)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            unzapped_players: json["unzapArray"].as_array().cloned().unwrap_or_default(),
         }
     }
 }
@@ -95,7 +86,7 @@ mod tests {
             Some("scorer".into()),
             vec![],
             vec![HeatExhaustion::new("home_03".into(), 2)],
-            vec!["away_07".into()],
+            vec![serde_json::json!({"playerKind": "rosterPlayer", "playerId": "away_07"})],
         )
     }
 

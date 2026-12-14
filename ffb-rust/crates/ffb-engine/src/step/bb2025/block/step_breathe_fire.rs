@@ -11,7 +11,7 @@ use crate::drop_player_context::{DropPlayerContext, SteadyFootingContext};
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_injury::handle_injury_by_name;
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available_with_messages, use_reroll};
 
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.block.StepBreatheFire.
 ///
@@ -68,6 +68,19 @@ impl StepBreatheFire {
             return BreatheFireResult::NO_EFFECT;
         }
         BreatheFireResult::PRONE
+    }
+
+    /// Java StepBreatheFire.executeStep (:153-154): the re-roll dialog's messages,
+    /// `Arrays.asList(result.getMessage(), "You need a:", "  • 6 to knock your opponent down",
+    /// "  • " + proneRoll + "+ to place your opponent prone", "  • " + minimumRoll + "+ to avoid a turnover")`.
+    fn re_roll_messages(result: BreatheFireResult, prone_roll: i32, minimum_roll: i32) -> Vec<Option<String>> {
+        vec![
+            Some(result.get_message().to_string()),
+            Some("You need a:".to_string()),
+            Some("  • 6 to knock your opponent down".to_string()),
+            Some(format!("  • {prone_roll}+ to place your opponent prone")),
+            Some(format!("  • {minimum_roll}+ to avoid a turnover")),
+        ]
     }
 }
 
@@ -249,9 +262,16 @@ impl StepBreatheFire {
                     .publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
             }
 
-            // Java: if (reRolledAction != BREATHE_FIRE && askForReRollIfAvailable(...)) return
+            // Java (:152-154): if (reRolledAction != BREATHE_FIRE && askForReRollIfAvailable(gameState,
+            // actingPlayer.getPlayer(), BREATHE_FIRE, 0, Arrays.asList(result.getMessage(), "You need a:",
+            // "  • 6 to knock your opponent down", "  • " + proneRoll + "+ to place your opponent prone",
+            // "  • " + minimumRoll + "+ to avoid a turnover"))) return — the PLAYER overload with
+            // messages (UtilServerReRoll.java:85-89: fumble false, no reRollSkill).
             if self.re_rolled_action.is_none() {
-                if let Some(prompt) = ask_for_reroll_if_available(game, "BREATHE_FIRE", 0, false) {
+                let prone_roll = if strong_opponent { 5 } else { 4 };
+                let messages = Self::re_roll_messages(result, prone_roll, minimum_roll);
+                if let Some(prompt) = ask_for_reroll_if_available_with_messages(
+                    game, Some(attacker_id.as_str()), "BREATHE_FIRE", 0, false, None, messages) {
                     self.re_rolled_action = Some("BREATHE_FIRE".into());
                     self.re_roll_source = Some("TRR".into());
                     return StepOutcome::cont().with_prompt(prompt);
@@ -454,6 +474,56 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(1));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))),
             "a Ball & Chain defender must get an injury roll");
+    }
+
+    /// Java StepBreatheFire.executeStep (:152-154): a failed (non-KNOCK_DOWN) roll asks for a re-roll
+    /// with `Arrays.asList(result.getMessage(), "You need a:", "  • 6 to knock your opponent down",
+    /// "  • " + proneRoll + "+ to place your opponent prone", "  • " + minimumRoll + "+ to avoid a
+    /// turnover")`, which DialogReRollPropertiesParameter writes as its `messageArray`.
+    #[test]
+    fn the_re_roll_dialog_carries_the_breathe_fire_messages() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerAction, PlayerState, PS_STANDING, SkillId};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+        let mut checked = 0;
+        for seed in 0..40u64 {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+            let mut att = Player { id: "att".into(), movement: 4, strength: 3, agility: 4, armour: 9, ..Default::default() };
+            att.starting_skills.push(SkillWithValue { skill_id: SkillId::BreatheFire, value: None });
+            game.team_home.players.push(att);
+            game.team_away.players.push(Player { id: "def".into(), movement: 3, strength: 5, agility: 3, armour: 8, ..Default::default() });
+            game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 5));
+            game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+            game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 1;
+            game.acting_player.set_player("att".into(), PlayerAction::BreatheFire);
+            game.defender_id = Some("def".into());
+            let mut step = StepBreatheFire::new("ok".into(), "fail".into());
+            step.using_breathe_fire = true;
+            let out = step.start(&mut game, &mut GameRng::new(seed));
+            let Some(result) = step.result else { continue };
+            if result == BreatheFireResult::KNOCK_DOWN {
+                continue;
+            }
+            assert!(out.prompt.is_some(), "seed {seed}: {result:?} with a team re-roll is a re-roll question");
+            let Some(DialogParameter::ReRollProperties(p)) = &game.dialog_parameter else {
+                panic!("seed {seed}: no reRollProperties dialog");
+            };
+            // strength 5 > 4: strongOpponent -> proneRoll 5, minimumRoll 3.
+            assert_eq!(p.messages, vec![
+                Some(result.get_message().to_string()),
+                Some("You need a:".to_string()),
+                Some("  • 6 to knock your opponent down".to_string()),
+                Some("  • 5+ to place your opponent prone".to_string()),
+                Some("  • 3+ to avoid a turnover".to_string()),
+            ]);
+            checked += 1;
+        }
+        assert!(checked > 0);
     }
 
     /// has_skill_with_property correctly identifies grants_spp property (unit check, no full rollout).

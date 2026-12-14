@@ -50,11 +50,11 @@ impl ReportMessage for TurnEndMessage {
             }
         }
 
-        // java: `if (unzappedPlayers != null)` — `get_unzapped_players()` returns `&[String]`
+        // java: `if (unzappedPlayers != null)` — `get_unzapped_players()` returns a slice
         // (never null, just possibly empty), so a plain loop already covers both the null and
-        // empty-list no-op cases.
-        for player_id in report.get_unzapped_players() {
-            let player = game.player(player_id);
+        // empty-list no-op cases. Each entry is the serialized player; look it up by its id.
+        for unzapped in report.get_unzapped_players() {
+            let player = game.player(unzapped["playerId"].as_str().unwrap_or_default());
             print_player(status_report, game, indent, true, player);
             status_report.println_indent(indent, " recovers from Zap! spell effect.");
         }
@@ -175,7 +175,7 @@ mod tests {
             None,
             vec![],
             vec![HeatExhaustion::new("he1".into(), 3)],
-            vec!["zap1".into()],
+            vec![serde_json::json!({"playerKind": "rosterPlayer", "playerId": "zap1"})],
             9,
         );
         let mut status_report = StatusReport::new();

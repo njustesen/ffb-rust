@@ -228,7 +228,7 @@ impl StepEndTurn {
         let mut ko_recoveries: Vec<KnockoutRecovery> = Vec::new();
         let mut heat_exhaustions: Vec<HeatExhaustion> = Vec::new();
         let mut fainting_count: i32 = 0;
-        let mut unzapped_players: Vec<String> = Vec::new();
+        let mut unzapped_players: Vec<serde_json::Value> = Vec::new();
         // Java: getFaintingCount / heatExhaustions / KO recovery — only on new half or touchdown
         if self.new_half || touchdown {
             // BB2016 and BB2020+ resolve Sweltering-Heat fainting DIFFERENTLY. BB2016
@@ -252,7 +252,7 @@ impl StepEndTurn {
                 // :270-277): a ZappedPlayer gets its original player back first (the server sends
                 // serverUnzapPlayer from the zapped flag) and goes into the report's unzap array.
                 if game.unzap_player(player_id) {
-                    unzapped_players.push(player_id.clone());
+                    unzapped_players.push(unzapped_player_json(game, player_id));
                 }
                 let player_state = match game.field_model.player_state(player_id) {
                     Some(s) => s,
@@ -1385,6 +1385,18 @@ impl StepEndTurn {
     }
 }
 
+/// Java StepEndTurn getFaintingCount (bb2025 :595-597; bb2020 :574-576; bb2016 :273-275):
+/// `player = ((ZappedPlayer) player).getOriginalPlayer(); ... unzappedPlayers.add(player)`, and
+/// ReportTurnEnd.toJsonValue writes `unzappedPlayer.toJsonValue()` (mixed/ReportTurnEnd.java:126-130)
+/// — the whole `RosterPlayer`, not its id. Called right after `Game::unzap_player` restored the
+/// original. The `playerId`-only fallback is unreachable for a player of the game's own edition
+/// (`to_json_value` fails only on a skill the edition does not know).
+pub(crate) fn unzapped_player_json(game: &Game, player_id: &str) -> serde_json::Value {
+    game.player(player_id)
+        .and_then(|p| p.to_json_value(game.rules).ok())
+        .unwrap_or_else(|| serde_json::json!({ "playerId": player_id }))
+}
+
 /// §Q3.1 Java StepEndTurn: `drawWithOvertime = isOptionEnabled(OVERTIME) && scoreHome == scoreAway`.
 fn draw_with_overtime(game: &Game) -> bool {
     game.options.is_enabled("overtime") && game.game_result.home.score == game.game_result.away.score
@@ -2277,6 +2289,33 @@ mod tests {
         assert_eq!(p.strength, 3);
         assert!(!p.zapped);
         assert!(game.zapped_players.is_empty());
+    }
+
+    /// Java bb2025 StepEndTurn.getFaintingCount :595-597 adds the original player to
+    /// `unzappedPlayers`, and mixed/ReportTurnEnd.toJsonValue :126-130 writes
+    /// `unzappedPlayer.toJsonValue()` — the whole RosterPlayer (`playerKind`, stats, skillArray, ...),
+    /// not `{"playerId":..}` (BC tape s1198790 report 682).
+    #[test]
+    fn the_turn_end_report_writes_the_whole_unzapped_player() {
+        use ffb_model::model::zapped_player::ZappedPlayer;
+        use ffb_model::model::zapped_position::ZappedPosition;
+        let mut game = make_game();
+        game.team_home.players.push(make_player("frog"));
+        game.field_model.set_player_coordinate("frog", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("frog", PlayerState::new(PS_STANDING));
+        let original = game.player("frog").unwrap().clone();
+        game.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020("pos".into(), "frog".into())));
+        game.turn_data_home.turn_nr = 8;
+        game.turn_data_away.turn_nr = 8;
+        StepEndTurn::new().start(&mut game, &mut GameRng::new(3));
+        let report = game.report_list.get_reports().iter()
+            .filter_map(|r| r.to_json())
+            .find(|j| j["reportId"] == "turnEnd")
+            .expect("turnEnd report");
+        let expected = game.player("frog").unwrap().to_json_value(game.rules).unwrap();
+        assert_eq!(report["unzapArray"], serde_json::json!([expected]));
+        assert_eq!(report["unzapArray"][0]["playerKind"], "rosterPlayer");
+        assert_eq!(report["unzapArray"][0]["strength"], 3);
     }
 
     #[test]
