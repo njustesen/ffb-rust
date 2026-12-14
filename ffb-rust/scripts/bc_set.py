@@ -14,10 +14,13 @@ Per game:
      a Java client sends for it (bot_wire.rs);
   4. the tape replayed by Rust (tape_replay: the server's own command path) and by Java
      (TapeReplay: GameState.handleCommand), each checking the state hash and dice count before
-     every bot decision and at the end.
+     every bot decision and at the end;
+  5. (U5.1) the two replays against each other: the state hash, dice and step stack before every
+     tape line (the lines the live game cannot check too), the report streams, and the Rust
+     events against the reports (`tape_replay --compare`).
 
-A game is GREEN when both replays reach the end line with the recorded hash and dice. What that
-covers and what not: see the R9.1 notes in docs/FINISH_BACKLOG.md.
+A game is GREEN when both replays reach the end line with the recorded hash and dice and the
+comparison is SAME. `--reverdict SET` judges an earlier set's tapes again without new games.
 
 One verdict line per game in <root>/<name>/verdicts.txt (ending with the seed), a summary in
 <root>/<name>/summary.txt. Resumable: a rerun plays the games still missing (on fresh seeds).
@@ -87,14 +90,38 @@ def sample_teams(pool, seed):
             return home, away
 
 
-def run(cmd, cwd, timeout):
+def run(cmd, cwd, timeout, env=None, result=RESULT):
     try:
-        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, env=env)
         text = p.stdout.decode('utf-8', 'replace')
     except subprocess.TimeoutExpired:
         return 'FAIL timeout'
-    m = RESULT.search(text)
+    m = result.search(text)
     return m.group(0).strip() if m else 'FAIL ' + (text.strip().splitlines() or ['no output'])[-1][:200]
+
+
+COMPARE = re.compile(r'^(SAME|DIFFER)\b.*$', re.M)
+
+
+def replay_verdict(args, tape, streams, commands, secs):
+    """Both replays of a finished tape, then the two replays against each other (U5.1).
+
+    Each replay checks the state hash and dice before every checked tape line against the live
+    game; under FFB_TAPE_STREAMS each also writes its states (hash, dice, step stack before every
+    line, unchecked ones included), its reports and (Rust) its events, and `tape_replay --compare`
+    holds them against each other. GREEN = both replays reach the end and the comparison is SAME."""
+    os.makedirs(streams, exist_ok=True)
+    env = dict(os.environ, FFB_TAPE_STREAMS=streams)
+    tape_replay = os.path.join(args.target, 'release', 'tape_replay.exe')
+    rust = run([tape_replay, tape], SERVER_DIR, args.timeout, env)
+    java = run(['java', '--add-opens', 'java.base/java.util=ALL-UNNAMED', '-cp', args.jar,
+                'com.fumbbl.ffb.ai.parity.TapeReplay', '.', tape], SERVER_DIR, args.timeout, env)
+    replayed = rust.startswith('OK') and rust.endswith('ended') and java.startswith('OK') and java.endswith('ended')
+    same = run([tape_replay, '--compare', streams], SERVER_DIR, args.timeout, env, COMPARE)
+    short = lambda s: s.replace(tape, '').strip()[:220]  # noqa: E731
+    kind = 'GREEN' if replayed and same.startswith('SAME') else ('RED compare' if replayed else 'RED replay')
+    return (f'{kind} commands={commands} secs={secs} '
+            f'rust="{short(rust)}" java="{short(java)}" compare="{same[:300]}"')
 
 
 def play(args, pool, out, k, port, seed=None):
@@ -120,7 +147,7 @@ def play(args, pool, out, k, port, seed=None):
                FFB_GAME_SEED=str(seed), FFB_TAPE_DIR=tape_root,
                FFB_BOT_DELAY_MS='0', FFB_BOT_EXIT_ON_END='1',
                RUST_LOG=os.environ.get('FFB_BC_LOG', 'info'))
-    exe = os.path.join(TARGET, 'release', 'ffb-server.exe')
+    exe = os.path.join(args.target, 'release', 'ffb-server.exe')
     override = os.path.join(HERE, 'server_local.override.ini')
     start = time.time()
     with open(os.path.join(gdir, 'server.log'), 'w') as log:
@@ -146,13 +173,7 @@ def play(args, pool, out, k, port, seed=None):
         elif not last.get('end'):
             verdict = f'RED unfinished commands={len(lines)} secs={secs}'
         else:
-            rust = run([os.path.join(TARGET, 'release', 'tape_replay.exe'), tape], SERVER_DIR, args.timeout)
-            java = run(['java', '--add-opens', 'java.base/java.util=ALL-UNNAMED', '-cp', args.jar,
-                        'com.fumbbl.ffb.ai.parity.TapeReplay', '.', tape], SERVER_DIR, args.timeout)
-            green = rust.startswith('OK') and rust.endswith('ended') and java.startswith('OK') and java.endswith('ended')
-            short = lambda s: s.replace(tape, '').strip()[:220]  # noqa: E731
-            verdict = (f'{"GREEN" if green else "RED replay"} commands={len(lines) - 1} secs={secs} '
-                       f'rust="{short(rust)}" java="{short(java)}"')
+            verdict = replay_verdict(args, tape, os.path.join(gdir, 'streams'), len(lines) - 1, secs)
     line = f'bc {verdict} {teams} seed={seed}'
     with LOCK:
         with open(os.path.join(out, 'verdicts.txt'), 'a', encoding='utf-8') as f:
@@ -178,6 +199,35 @@ def summarise(out, target):
     return len(lines)
 
 
+def reverdict(args):
+    """The verdict again for every finished tape of an earlier set: the same tapes replayed by the
+    current tape_replay / TapeReplay (no game is played, no seed drawn). A game whose tape did not
+    finish keeps its old verdict kind. Lines go to <root>/<name>/verdicts.txt, as a set's do."""
+    src = os.path.join(args.root, args.reverdict)
+    out = os.path.join(args.root, args.name)
+    os.makedirs(out, exist_ok=True)
+    old = {}
+    for ln in open(os.path.join(src, 'verdicts.txt'), encoding='utf-8').read().splitlines():
+        m = re.search(r' (home=\S+ away=\S+) seed=(\d+)$', ln)
+        if ln.startswith('bc ') and m:
+            old[int(m.group(2))] = (ln, m.group(1))
+    for seed in sorted(old):
+        line, teams = old[seed]
+        gdir = os.path.join(src, 'games', f's{seed}')
+        tapes = glob.glob(os.path.join(gdir, 'tape', 'game_*'))
+        lines = open(os.path.join(tapes[0], 'commands.jsonl'), encoding='utf-8').read().splitlines() if tapes else []
+        if not lines or not json.loads(lines[-1]).get('end'):
+            new = line  # unfinished or unencoded: nothing to replay
+        else:
+            streams = os.path.join(out, 'streams', f's{seed}')
+            new = f'bc {replay_verdict(args, tapes[0], streams, len(lines) - 1, 0)} {teams} seed={seed}'
+        with open(os.path.join(out, 'verdicts.txt'), 'a', encoding='utf-8') as f:
+            f.write(new + '\n')
+        print(new, flush=True)
+    summarise(out, len(old))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--name', default='bc1')
@@ -190,7 +240,12 @@ def main():
     ap.add_argument('--timeout', type=int, default=3600, help='seconds per game (and per replay)')
     ap.add_argument('--port', type=int, default=22400, help='first server port; worker i uses port + i')
     ap.add_argument('--repro', type=int, default=None, help='play this seed again (verdict in <name>_repro)')
+    ap.add_argument('--target', default=TARGET, help='cargo target dir holding release/ffb-server.exe and tape_replay.exe')
+    ap.add_argument('--reverdict', default=None, metavar='SET',
+                    help='judge the finished tapes of <root>/SET again, no new games (verdicts in <name>)')
     args = ap.parse_args()
+    if args.reverdict is not None:
+        return reverdict(args)
     if args.repro is not None:
         out = os.path.join(args.root, args.name + '_repro')
         os.makedirs(out, exist_ok=True)

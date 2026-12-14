@@ -1715,6 +1715,11 @@ pub fn gui_declaration(
         | PA::KickEmBlock
         // STAB likewise: the CLIENT_BLOCK with usingStab follows (FUMBBL 1965101 command 121).
         | PA::Stab
+        // BREATHE_FIRE / CHAINSAW / PROJECTILE_VOMIT / CHOMP: no forceDispatch action
+        // (PlayerAction :123-125) and no target selection; :137-138 then executeStep's else branch
+        // parks them, and the CLIENT_BLOCK with the kind's flag dispatches BLOCK (:229-246).
+        // bc9 s1198834 tape command 219 (U5.1 stack comparison).
+        | PA::BreatheFire | PA::Chainsaw | PA::ProjectileVomit | PA::Chomp
         // BLITZ_MOVE with a target selected (the one without returned above, :114) is no
         // forceDispatch action either: :118-140 changePlayerAction(id, BLITZ_MOVE, isJumping()).
         // The GUI re-sends it with Leap on after the target selection (FUMBBL 1965145).
@@ -2683,7 +2688,13 @@ mod tests {
                    // follows (:229-246) dispatches BLOCK (FUMBBL 1964907 tape command 656)
                    PlayerAction::KickEmBlock,
                    // STAB likewise: CLIENT_BLOCK with usingStab follows (FUMBBL 1965101 command 121)
-                   PlayerAction::Stab] {
+                   PlayerAction::Stab,
+                   // U5.1: BREATHE_FIRE, CHAINSAW, PROJECTILE_VOMIT and CHOMP are no forceDispatch
+                   // actions either (PlayerAction :123-125); the CLIENT_BLOCK with its flag follows
+                   // (:229-246) (bc9 s1198834 tape command 219: Rust dispatched the block sequence
+                   // at the BREATHE_FIRE declaration, Java's stack still parked in InitSelecting)
+                   PlayerAction::BreatheFire, PlayerAction::Chainsaw, PlayerAction::ProjectileVomit,
+                   PlayerAction::Chomp] {
             assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true, Rules::Bb2025),
                 Some(Action::DeclarePlayer { ref player_id, player_action, jumping: false })
                     if player_id == "p" && player_action == pa), "{pa:?}");

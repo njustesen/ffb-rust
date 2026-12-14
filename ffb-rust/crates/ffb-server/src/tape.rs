@@ -284,10 +284,26 @@ pub async fn replay_at(dir: &Path, force: Option<&str>) -> Result<ReplayOutcome,
     let commands_text = read("commands.jsonl")?;
     // FFB_TAPE_DUMP_AT=<n>: the state string before command n, to diff with the Java replay's.
     let dump_at: Option<u64> = std::env::var("FFB_TAPE_DUMP_AT").ok().and_then(|v| v.trim().parse().ok());
+    // U5.1: FFB_TAPE_STREAMS=<folder> writes this replay's streams there, for `compare_streams`.
+    let mut streams = match std::env::var_os("FFB_TAPE_STREAMS") {
+        Some(out) => {
+            let mut gc = game_cache.lock().unwrap();
+            let gs = gc.get_game_state_by_id_mut(game_id).ok_or("no game")?;
+            Some(Streams::open(Path::new(&out), "rust", gs).map_err(|e| format!("FFB_TAPE_STREAMS: {e}"))?)
+        }
+        None => None,
+    };
     let mut outcome = ReplayOutcome { commands: 0, ended: false };
     for (line_nr, line) in commands_text.lines().enumerate() {
         let entry: serde_json::Value = serde_json::from_str(line).map_err(|e| format!("line {}: {e}", line_nr + 1))?;
         let (hash, dice) = state(&game_cache);
+        if let Some(s) = streams.as_mut() {
+            let gc = game_cache.lock().unwrap();
+            let digest = gc.get_game_state_by_id(game_id).and_then(|g| g.driver.as_ref())
+                .map(|d| d.step_stack_digest()).unwrap_or_default();
+            let n = if entry["end"].as_bool() == Some(true) { "end".to_string() } else { outcome.commands.to_string() };
+            s.state(&n, &hash, dice, &digest);
+        }
         if dump_at == Some(outcome.commands) {
             let text = game_cache.lock().unwrap().get_game_state_by_id(game_id)
                 .and_then(|g| g.get_game()).map(|g| format!("{}\nadditional assists home {} away {}\n",
@@ -325,6 +341,9 @@ pub async fn replay_at(dir: &Path, force: Option<&str>) -> Result<ReplayOutcome,
             let mut gc = game_cache.lock().unwrap();
             let game = gc.get_game_state_by_id_mut(game_id).and_then(|g| g.get_game_mut()).ok_or("no game")?;
             apply_event(game, event, &entry)?;
+            if let (Some(s), Some(gs)) = (streams.as_mut(), gc.get_game_state_by_id_mut(game_id)) {
+                s.collect(outcome.commands, gs);
+            }
             outcome.commands += 1;
             continue;
         }
@@ -339,9 +358,148 @@ pub async fn replay_at(dir: &Path, force: Option<&str>) -> Result<ReplayOutcome,
             eprintln!("TAPE n={} step={step:?} cmd={}", outcome.commands, entry["cmd"]["netCommandId"]);
         }
         factory.handle_command(ReceivedCommand::new(command, session)).await;
+        if let Some(s) = streams.as_mut() {
+            let mut gc = game_cache.lock().unwrap();
+            if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
+                s.collect(outcome.commands, gs);
+            }
+        }
         outcome.commands += 1;
     }
     Ok(outcome)
+}
+
+/// UPSTREAM_BACKLOG U5.1: what one replay of a tape produced, for the cross-engine verdict
+/// (`compare_streams`). In `<folder>`, with `<side>` `rust` here and `java` from TapeReplay:
+/// - `<side>_states.txt`: before every tape line `<n> <state hash> <dice> <step stack digest>`
+///   (`n` the command index, `end` for the end line), the digest as ParityRunner.stepStackDigest /
+///   `DriverGameState::step_stack_digest`. Every line is written, the tape's unchecked ones too.
+/// - `<side>_reports.jsonl`: every report the command added (Java: every ReportList the server
+///   synced, ReportSink), its JSON plus `"i"`, the command's index.
+/// - `rust_events.jsonl`: the engine's GameEvents of each command, plus `"i"` (Rust only; Java's
+///   counterpart is its report stream, `event_compare`).
+pub struct Streams {
+    states: std::io::BufWriter<std::fs::File>,
+    reports: std::io::BufWriter<std::fs::File>,
+    events: std::io::BufWriter<std::fs::File>,
+    reports_seen: usize,
+}
+
+impl Streams {
+    /// Opens the files; what the game reported or raised before the first command is not the
+    /// replay's (Java's replay starts from init.json with an empty sync).
+    pub fn open(dir: &Path, side: &str, gs: &mut crate::game_state::GameState) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let file = |name: String| std::fs::File::create(dir.join(name)).map(std::io::BufWriter::new);
+        let reports_seen = gs.get_game().map_or(0, |g| g.report_list.get_reports().len());
+        if let Some(d) = gs.driver.as_mut() {
+            d.take_all_events();
+        }
+        gs.kept_events = Some(Vec::new());
+        Ok(Self {
+            states: file(format!("{side}_states.txt"))?,
+            reports: file(format!("{side}_reports.jsonl"))?,
+            events: file(format!("{side}_events.jsonl"))?,
+            reports_seen,
+        })
+    }
+
+    pub fn state(&mut self, n: &str, hash: &str, dice: u64, digest: &str) {
+        let _ = writeln!(self.states, "{n} {hash} {dice} {digest}");
+        let _ = self.states.flush();
+    }
+
+    /// The reports and events command `i` produced.
+    pub fn collect(&mut self, i: u64, gs: &mut crate::game_state::GameState) {
+        if let Some(g) = gs.get_game() {
+            let reports = g.report_list.get_reports();
+            for r in &reports[self.reports_seen.min(reports.len())..] {
+                let mut v = r.to_json().unwrap_or_else(|| serde_json::json!({"reportId": r.get_id().get_name()}));
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("i".into(), serde_json::json!(i));
+                }
+                let _ = writeln!(self.reports, "{v}");
+            }
+            self.reports_seen = reports.len();
+        }
+        // the events `handle_action` returned (kept for us), then any raised outside it
+        let mut events = gs.kept_events.as_mut().map(std::mem::take).unwrap_or_default();
+        if let Some(d) = gs.driver.as_mut() {
+            events.extend(d.take_all_events());
+        }
+        {
+            for ev in events {
+                if let Ok(mut v) = serde_json::to_value(&ev) {
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("i".into(), serde_json::json!(i));
+                    }
+                    let _ = writeln!(self.events, "{v}");
+                }
+            }
+        }
+        let _ = self.reports.flush();
+        let _ = self.events.flush();
+    }
+}
+
+/// UPSTREAM_BACKLOG U5.1: the tape verdict's second half -- the Rust replay against the Java
+/// replay of one tape, from the streams both wrote (`Streams`, TapeReplay under
+/// FFB_TAPE_STREAMS):
+/// - STATES: state hash, dice and step stack before every tape line, line for line. This also
+///   covers the lines the tape cannot check against the live game (`"check": false`: a group's
+///   later commands, the decision after a bare declaration): both replays take the client's
+///   commands, so their states between them are comparable.
+/// - REPORTS: the two report streams, flattened, as the match suites compare them
+///   (`report_compare::compare_sequences`).
+/// - EVENTS: the Rust events of every paired kind against Java's reports of that id over the game,
+///   and against the Rust reports command by command (`event_compare`).
+///
+/// `Ok` names the counts, `Err` the first difference.
+pub fn compare_streams(dir: &Path) -> Result<String, String> {
+    use ffb_parity::event_compare::{compare_counts, compare_steps};
+    use ffb_parity::report_compare::compare_sequences;
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"));
+    let jsonl = |name: &str| -> Result<Vec<serde_json::Value>, String> {
+        read(name)?.lines().filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).map_err(|e| format!("{name}: {e}"))).collect()
+    };
+    let (java_states, rust_states) = (read("java_states.txt")?, read("rust_states.txt")?);
+    let (java_states, rust_states): (Vec<&str>, Vec<&str>) = (java_states.lines().collect(), rust_states.lines().collect());
+    if let Some(k) = (0..java_states.len().min(rust_states.len())).find(|&k| java_states[k] != rust_states[k]) {
+        return Err(format!("STATES differ at line {k}: java \"{}\" rust \"{}\"", java_states[k], rust_states[k]));
+    }
+    if java_states.len() != rust_states.len() {
+        return Err(format!("STATES: java {} lines, rust {}", java_states.len(), rust_states.len()));
+    }
+    let (java, rust) = (jsonl("java_reports.jsonl")?, jsonl("rust_reports.jsonl")?);
+    let c = compare_sequences(&java, &rust);
+    if !c.identical {
+        let at = |v: &Option<serde_json::Value>| v.as_ref().map_or("-".to_string(), |v| v.to_string().chars().take(200).collect());
+        return Err(format!("REPORTS differ ({}) at report {} of java {} rust {}: java {} rust {}",
+            c.kind, c.divergence, c.java_count, c.rust_count, at(&c.java_line), at(&c.rust_line)));
+    }
+    let events = jsonl("rust_events.jsonl")?;
+    let key = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+    let count = |vs: &[serde_json::Value], k: &str| {
+        let mut m = std::collections::HashMap::new();
+        for v in vs {
+            if let Some(name) = key(v, k) {
+                *m.entry(name).or_insert(0usize) += 1;
+            }
+        }
+        m
+    };
+    let differ = compare_counts(&count(&events, "type"), &count(&java, "reportId")).differ;
+    if let Some((kind, r, j)) = differ.first() {
+        return Err(format!("EVENTS differ: {kind} rust events {r}, java reports {j}"));
+    }
+    let steps = |vs: &[serde_json::Value], k: &str| -> Vec<(u64, String)> {
+        vs.iter().filter_map(|v| Some((v.get("i")?.as_u64()?, key(v, k)?))).collect()
+    };
+    if let Some((i, kind, e, r)) = compare_steps(&steps(&events, "type"), &steps(&rust, "reportId")) {
+        return Err(format!("EVENTS differ at command {i}: {kind} rust events {e}, rust reports {r}"));
+    }
+    Ok(format!("states={} reports={} events={}", rust_states.len(), rust.len(), events.len()))
 }
 
 /// The shuffle stream reset as Java's TapeReplay.seedCollectionsShuffle (:216-222) and the

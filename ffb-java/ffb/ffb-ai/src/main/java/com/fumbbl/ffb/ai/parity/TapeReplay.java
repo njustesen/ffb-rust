@@ -165,6 +165,31 @@ public final class TapeReplay {
         server.getFortuna().setDelegate(dice);
         seedCollectionsShuffle(seed);
 
+        // U5.1: FFB_TAPE_STREAMS=<folder>: this replay's states and reports for the cross-engine
+        // verdict (ffb-server tape.rs Streams writes the Rust twins; `tape_replay --compare`).
+        String streamsDir = System.getenv("FFB_TAPE_STREAMS");
+        java.io.PrintWriter states = null;
+        if (streamsDir != null) {
+            File out = new File(streamsDir);
+            out.mkdirs();
+            ReportSink.open(new File(out, "java_reports.jsonl").getPath());
+            states = new java.io.PrintWriter(new java.io.OutputStreamWriter(
+                new java.io.FileOutputStream(new File(out, "java_states.txt")), StandardCharsets.UTF_8));
+        }
+        try {
+            return replayCommands(server, gameState, dir, serverDir, diceAtInit, dice, states);
+        } finally {
+            if (states != null) {
+                states.close();
+                ReportSink.close();
+            }
+        }
+    }
+
+    private static String replayCommands(HeadlessFantasyFootballServer server, GameState gameState, File dir,
+                                         File serverDir, long diceAtInit, TapeDice dice,
+                                         java.io.PrintWriter states) throws Exception {
+        Game game = gameState.getGame();
         NetCommandFactory commandFactory = new NetCommandFactory(server);
         List<String> lines = Files.readAllLines(new File(dir, "commands.jsonl").toPath(), StandardCharsets.UTF_8);
         int commands = 0;
@@ -179,6 +204,11 @@ public final class TapeReplay {
                 return "DIVERGED " + dir + ": before " + what + ": " + dice.divergence;
             }
             String hash = ParityRunner.stateHash(game);
+            if (states != null) {
+                states.println((end ? "end" : String.valueOf(commands)) + " " + hash + " " + dice.served + " "
+                    + ParityRunner.stepStackDigest(gameState));
+                states.flush();
+            }
             // FFB_TAPE_DUMP_AT=<n>: the state string before command n (tape_replay has the same).
             String dumpAt = System.getenv("FFB_TAPE_DUMP_AT");
             if (dumpAt != null && dumpAt.trim().equals(String.valueOf(commands))) {
@@ -209,6 +239,8 @@ public final class TapeReplay {
             if (entry.get("shuffleSeed") != null) {
                 seedCollectionsShuffle(entry.get("shuffleSeed").asLong());
             }
+            // U5.1: the reports this command's syncs carry are stamped with its index.
+            ReportSink.stepIndex = commands;
             if (entry.get("event") != null) {
                 // Not a command: the turn timer ran out (ReplayFollow.timeoutPossible).
                 applyEvent(gameState, entry.get("event").asString(), entry);

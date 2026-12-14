@@ -68,6 +68,9 @@ pub struct GameState {
     pub server_sounds_sent: usize,
     /// FINISH_BACKLOG R6.1a: the tape this game is recorded on (`FFB_TAPE_DIR`).
     pub tape: Option<crate::tape::TapeRecorder>,
+    /// U5.1: when `Some`, the events of every `handle_action` are kept here (the command path
+    /// otherwise drops them) for a tape replay's event stream (`tape::Streams`).
+    pub kept_events: Option<Vec<GameEvent>>,
 }
 
 impl GameState {
@@ -88,6 +91,7 @@ impl GameState {
             team_skeleton_xml: std::collections::HashMap::new(),
             server_sounds_sent: 0,
             tape: None,
+            kept_events: None,
         }
     }
 
@@ -183,7 +187,11 @@ impl GameState {
                 if self.debug_log.as_ref().is_some_and(|l| l.is_logging(ffb_engine::i_server_log_level::IServerLogLevel::WARN)) {
                     driver.begin_step_log();
                 }
-                driver.apply(side, action)
+                let events = driver.apply(side, action)?;
+                if let Some(kept) = self.kept_events.as_mut() {
+                    kept.extend(events.iter().cloned());
+                }
+                Ok(events)
             }
             None => Err("game not started".to_string()),
         }
