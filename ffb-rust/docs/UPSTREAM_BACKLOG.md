@@ -394,7 +394,13 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   - Merge note: U6.2 had also shown the Side Step / Stand Firm / Grab dialog from StepPushback;
     with U3.3 showing it from the behaviour (where Java does) it was counted twice, so the
     StepPushback copy was removed.
-- [ ] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
+- [~] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
+  - 12-14 ~22:55: `replay_suite.py section <edition> <n> --seed S` (per-entry path + edition,
+    per-section verdict line, `--manifest`). Decided sizes: bb2020 30 of the 300 (`bb2020_u31`),
+    bb2016 20 of the 92 (`bb2016_92h` ids; 91 eligible: one is already in the bb2025 sample,
+    which was drawn from a directory that mixes editions), seed 2412. Drawn into a draft
+    manifest (D:/ffb_scratch/u34_replay_suite.json) and recorded on the cert26 pair; it replaces
+    docs/replay_suite.json after cert26's replay suite has run (the chain reads that file).
 
 ## U4 — One census over all evidence
 
@@ -484,6 +490,14 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     gate). Gate 12/12 incl. goblin / chaos_dwarf ACTIONS; bc8 re-verdict 19/20 with s1198790
     SAME (s1198747 is the live-tape drift both engines share). U5.1's compare reds are all
     closed; next: bc10 `--reverdict` on the rebuilt binaries, then the 1,000.
+  - (U1.5, 12-14 ~23:00) **acceptance 77/88**: the 1121 bb2025 dodge rework (switch
+    OPTIONAL_DODGE_MODIFIERS 10-23: optional Break Tackle, the modifier-choice dialog and
+    `clientReRollModifierChoice`, the Diving Tackle look-ahead, the dodge preview) and
+    BROKEN_SHOULDER (11-15, a bb2025 SeriousInjury of its own) merged into u15 and cert13; base
+    gate 30/30, workspace tests green. Left 11: kick-off 1, TTM Bullseye 2, selectBlitzTarget 1,
+    singles 7 (agent). Not ported, no tape needs them: the same modifier choice on the other 1121
+    rolls (jump, pick-up, intercept, catch, Right Stuff), DUMP_OFF_PASS_BLOCK, optional Consummate
+    Professional.
   - (U1.5, 12-14 ~22:00) **acceptance 67/88**: the re-roll service layer (switches
     EXPLICIT_TEAM_RE_ROLL_SOURCES 11-04, APOTHECARY_CHOICE_FROM_DIALOG 10-27; on at 1121) merged
     into u15 and cert13 (cert13 now carries u15: merged 12-14 ~21:20, before the cert26 freeze;
