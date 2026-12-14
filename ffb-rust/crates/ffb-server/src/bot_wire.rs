@@ -257,7 +257,10 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
                 "interceptorId": if player_id.is_empty() { Value::Null } else { json!(player_id) }, "skill": null})),
             Some(AgentPrompt::PlayerChoice { reason, .. }) if reason == "pileDriver" => one(json!({"netCommandId": "clientPileDriver",
                 "playerId": if player_id.is_empty() { Value::Null } else { json!(player_id) }})),
-            Some(AgentPrompt::PlayerChoice { .. }) => one(json!({"netCommandId": "clientPlayerChoice",
+            // U5.1: the (mis)named SwarmingPlayers prompt is bb2025 StepCatchScatterThrowIn's
+            // DECLARE_DIVING_CATCH DialogPlayerChoiceParameter (:450, :460), answered with
+            // CLIENT_PLAYER_CHOICE (:143-148); bc smoke s1198977.
+            Some(AgentPrompt::PlayerChoice { .. } | AgentPrompt::SwarmingPlayers { .. }) => one(json!({"netCommandId": "clientPlayerChoice",
                 "playerChoiceMode": dialog.get("playerChoiceMode").cloned().unwrap_or(Value::Null),
                 "playerIds": if player_id.is_empty() { vec![] } else { vec![player_id.clone()] }})),
             _ => unencoded(),
@@ -667,6 +670,13 @@ mod tests {
         let sent = &square[0]["fieldCoordinate"];
         let raw = FieldCoordinate::new(sent["x"].as_i64().unwrap() as i32, sent["y"].as_i64().unwrap() as i32);
         assert_eq!(field_coordinate_action(Some(&wait), Some(raw), TeamSide::Away), Some(punt));
+
+        // StepCatchScatterThrowIn :450 DECLARE_DIVING_CATCH, answered at :143-148 (s1198977)
+        let dc = AgentPrompt::SwarmingPlayers { team_id: "away".into(), eligible_players: vec!["a1".into()] };
+        let pick = encode(&g, Some(&dc), TeamSide::Away, &Action::SelectPlayer { player_id: "a1".into() }).unwrap();
+        assert_eq!((&pick[0]["netCommandId"], &pick[0]["playerIds"]), (&json!("clientPlayerChoice"), &json!(["a1"])));
+        let none = encode(&g, Some(&dc), TeamSide::Away, &Action::SelectPlayer { player_id: String::new() }).unwrap();
+        assert_eq!(none[0]["playerIds"], json!([]));
     }
 
     /// ParityRunner RE_ROLL_BLOCK_FOR_TARGETS_PROPERTIES: a multiple block's die goes as
