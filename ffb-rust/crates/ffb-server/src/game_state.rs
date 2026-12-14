@@ -17,8 +17,21 @@ use ffb_engine::game_log::GameLog;
 /// Java: the `Game` that `GameCache.createGameState` builds -- `setHomePlaying(true)`,
 /// `setTurnMode(START_GAME)`, `setDialogParameter(new DialogStartGameParameter())` (the
 /// client answers that dialog with CLIENT_START_GAME), `setWeather(NICE)`.
+/// §U1.3: the revision the server's games behave as, from `FFB_SERVER_REVISION` (a tag
+/// `ServerRevision::at` knows). Unset or unknown: the 3.2.0 base, the revision of the in-repo jar
+/// the server is compared with (bot games, BC tapes, gui_check), the same rule as ffb-parity's
+/// `server_revision_from_env`. `Game::new`'s default (the newest) would play upstream behaviour
+/// against a 3.2.0 oracle (BC cert25 s1206237: Dwarfen Wisdom steps in the kick-off).
+pub fn server_revision_from_env() -> ffb_model::model::server_revision::ServerRevision {
+    use ffb_model::model::server_revision::ServerRevision;
+    std::env::var("FFB_SERVER_REVISION").ok()
+        .and_then(|t| ServerRevision::at(&t).ok())
+        .unwrap_or_else(ServerRevision::base)
+}
+
 fn new_server_game() -> Game {
     let mut game = Game::new(Team::default(), Team::default(), Rules::Bb2025);
+    game.server_revision = server_revision_from_env();
     game.home_playing = true;
     game.set_turn_mode(ffb_model::enums::TurnMode::StartGame);
     game.dialog_parameter = Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::StartGame(
@@ -341,6 +354,17 @@ impl GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// §U1.3: without FFB_SERVER_REVISION a server game behaves as the 3.2.0 base (the in-repo
+    /// jar's revision), not as `Game::new`'s newest default (BC cert25 s1206237).
+    #[test]
+    fn a_new_server_game_is_the_base_revision_without_the_variable() {
+        if std::env::var_os("FFB_SERVER_REVISION").is_some() {
+            return;
+        }
+        let gs = GameState::new(1);
+        assert_eq!(gs.pending_game.server_revision, ffb_model::model::server_revision::ServerRevision::base());
+    }
 
     /// Java GameState has one `fStatus`: ServerCommandHandlerSocketClosed:85 sets PAUSED and
     /// UtilServerStartGame:153 reads it back to resume, so set_status is what the game shows.
