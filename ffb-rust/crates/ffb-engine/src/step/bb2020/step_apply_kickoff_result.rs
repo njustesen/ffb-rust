@@ -756,19 +756,10 @@ impl StepApplyKickoffResult {
                 };
                 SetupMechanic::new().pin_players_in_tacklezones(game, &pin_team_id);
                 // Animation is client-side only.
-                // Java: `skip = ...noneMatch(player -> playerState.isActive())` — if the receiving team
-                // has no active (unpinned) players left, immediately undo the toggle and finish.
-                let any_active = game.active_team().players.iter()
-                    .any(|p| game.field_model.player_state(&p.id)
-                        .map(|s| s.is_active())
-                        .unwrap_or(false));
-                if !any_active {
-                    game.home_playing = !game.home_playing;
-                    game.set_turn_mode(TurnMode::Kickoff);
-                    StepOutcome::next()
-                } else {
-                    StepOutcome::cont()
-                }
+                // Java bb2020 handleHighKick :360-376 has no `skip` when every receiving player is
+                // pinned (that is bb2025 :416): the step waits for the coach's END_TURN even then
+                // (FUMBBL bb2020 1875295 cmd 1066).
+                StepOutcome::cont()
             }
         }
     }
@@ -1537,9 +1528,7 @@ mod tests {
     fn high_kick_waits_for_receiving_team() {
         use ffb_model::enums::{PS_STANDING, PlayerState};
         let mut game = make_game();
-        // Receiving team (away, since home_playing toggles true->false) needs at least
-        // one active player, otherwise (matching Java's `noneMatch` skip check) the step
-        // would immediately skip back to Kickoff instead of waiting.
+        // Receiving team (away, since home_playing toggles true->false).
         game.team_away.players.push(make_min_player("away1"));
         game.field_model.set_player_coordinate("away1", FieldCoordinate::new(3, 3));
         game.field_model.set_player_state("away1", PlayerState::new(PS_STANDING).change_active(true));
@@ -1605,7 +1594,7 @@ mod tests {
 
     // ── DodgySnack enhancement test ────────────────────────────────────────────
 
-    // ── HighKick: skip when receiving team has no active players ─────────────
+    // ── HighKick: bb2020 has no skip for a fully pinned receiving team ─────────
 
     fn make_min_player(id: &str) -> ffb_model::model::player::Player {
         use ffb_model::enums::{PlayerType, PlayerGender};
@@ -1620,8 +1609,12 @@ mod tests {
         }
     }
 
+    /// Java bb2020 StepApplyKickoffResult.handleHighKick :360-376: no `skip` (bb2025 :416 has
+    /// one) -- with every receiving player pinned the step still hands the turn to the receiving
+    /// team (HIGH_KICK, CONTINUE) and waits for its END_TURN. FUMBBL bb2020 1875295 cmd 1066:
+    /// Rust skipped and rolled the next die before the coach's END_TURN.
     #[test]
-    fn high_kick_skips_when_receiving_team_fully_pinned() {
+    fn high_kick_waits_even_when_receiving_team_fully_pinned() {
         use ffb_model::enums::{PS_STANDING, PlayerState};
 
         let mut game = make_game();
@@ -1645,12 +1638,9 @@ mod tests {
         step.touchback = false;
         let out = step.start(&mut game, &mut GameRng::new(0));
 
-        // Before the fix: the pinned-out receiving team would leave turn_mode stuck at
-        // HighKick with action Continue forever, since the "no active players" guard was
-        // dropped. After the fix, it must immediately bounce back to Kickoff/NextStep.
-        assert_eq!(out.action, StepAction::NextStep, "should skip HighKick when no active players remain");
-        assert_eq!(game.turn_mode, TurnMode::Kickoff);
-        assert!(game.home_playing, "home_playing toggle must be undone when skipping");
+        assert_eq!(out.action, StepAction::Continue, "Java bb2020 waits for the receiving coach");
+        assert_eq!(game.turn_mode, TurnMode::HighKick);
+        assert!(!game.home_playing, "the receiving (away) team plays the High Kick");
     }
 
     // ── SolidDefence: Java bb2020 StepApplyKickoffResult.handleSolidDefense ───

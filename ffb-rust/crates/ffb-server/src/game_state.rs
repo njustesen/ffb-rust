@@ -187,7 +187,12 @@ impl GameState {
                 if self.debug_log.as_ref().is_some_and(|l| l.is_logging(ffb_engine::i_server_log_level::IServerLogLevel::WARN)) {
                     driver.begin_step_log();
                 }
-                let events = driver.apply(side, action)?;
+                // Java `UtilServerSteps.checkCommandIsFromHomePlayer`: the sender, for this one
+                // command (`Game::command_from_home`).
+                driver.game.command_from_home = Some(matches!(side, TeamSide::Home));
+                let events = driver.apply(side, action);
+                driver.game.command_from_home = None;
+                let events = events?;
                 if let Some(kept) = self.kept_events.as_mut() {
                     kept.extend(events.iter().cloned());
                 }

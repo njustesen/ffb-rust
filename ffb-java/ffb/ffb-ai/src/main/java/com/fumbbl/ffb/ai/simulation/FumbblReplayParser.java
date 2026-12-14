@@ -752,6 +752,22 @@ public class FumbblReplayParser {
         }
     }
 
+    /** 1:1 copy of ClientCommandHandlerRemovePlayer.handleNetCommand (model part). */
+    static void handleRemovePlayer(Game game, com.fumbbl.ffb.net.commands.ServerCommandRemovePlayer command) {
+        com.fumbbl.ffb.model.GameResult gameResult = game.getGameResult();
+        Player<?> player = game.getPlayerById(command.getPlayerId());
+        game.getFieldModel().remove(player);
+        game.getFieldModel().setPlayerState(player, null);
+        if (game.getTeamHome().hasPlayer(player)) {
+            game.getTeamHome().removePlayer(player);
+            gameResult.getTeamResultHome().removePlayerResult(player);
+        }
+        if (game.getTeamAway().hasPlayer(player)) {
+            game.getTeamAway().removePlayer(player);
+            gameResult.getTeamResultAway().removePlayerResult(player);
+        }
+    }
+
     // ── File parsing ──────────────────────────────────────────────────────────
 
     static int parseFile(File file, HeadlessFantasyFootballServer server, BufferedWriter writer)
@@ -882,6 +898,10 @@ public class FumbblReplayParser {
                         break;
                     case "serverUnzapPlayer":
                         handleUnzapPlayer(game, (com.fumbbl.ffb.net.commands.ServerCommandUnzapPlayer)
+                            factory.forJsonValue(game.getRules(), commandArray.get(i)));
+                        break;
+                    case "serverRemovePlayer":
+                        handleRemovePlayer(game, (com.fumbbl.ffb.net.commands.ServerCommandRemovePlayer)
                             factory.forJsonValue(game.getRules(), commandArray.get(i)));
                         break;
                     default:
