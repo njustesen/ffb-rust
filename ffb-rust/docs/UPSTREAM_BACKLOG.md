@@ -336,6 +336,13 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   Arm (Java's `eligible()` / `canBeAssignedTo`); the Java harness offered TTM after the pass in
   bb2020. Smoke (`--n 5`, human / orc:skaven / dwarf:elf) 15/15 green, ~2,000 sets and ~1,000
   dialogs compared; a doctored run (one option dropped on the Rust side) went red at step 1.
+  - 12-14 ~10:45, first gate with ACTIONS on the merged head (U6.2 + U6.3 + U3.3 + R9.1, fresh
+    jar, `--mask 0x1F --n 3`, 10 cells x 3 editions, `D:/ffb_scratch/gate_merge14b`): hash,
+    reports, events and stack identical in all 30 games; ACTIONS red in 16 on four dialog-content
+    differences the new check found (not from the merges): bb2016 re-rolled action "Bone Head"
+    for Java's "Bone-Head"; bb2025 Diving Tackle dodge re-roll dialog without its messageArray;
+    Throw Team-Mate re-roll `fumble=true` for Java's false; the vampire feed playerChoice dialog
+    never on the game. Agent fixing them (worktree), each from its Java lines with a test.
 - [x] **U6.3** done 2026-12-14 (commit "U6.3"): 18 Rust-only fields and gates documented with the
   Java lines they stand for and a unit test each (`took_square`, `move_after_foul`,
   `blood_lust_discards_move_stack`, `folded_blitz_target`, the `acted` gate in
