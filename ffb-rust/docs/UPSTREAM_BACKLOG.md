@@ -235,10 +235,20 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 - [ ] **U2.2 Stops by bucket.** `classify_stops.py` regenerates `docs/REPLAY_STOPS_BB2025.md`. A
   bucket closes as a Rust fix, a follower fix, a switch (U1.5) or a named limit with its Java
   line. No per-replay work below a bucket of 3.
-- [ ] **U2.3 Re-cut after a stop.** `ReplayFollower` resumes at the replay's next kick-off (the
+- [x] **U2.3 Re-cut after a stop.** `ReplayFollower` resumes at the replay's next kick-off (the
   R6.1b start: the state from the replay's syncs, the edition's Kickoff pushed) and writes a
   further tape, so a remaining limit costs a drive, not the rest of the game. Done: the stopped
   replays yield tapes for their later drives, equal in Java and Rust.
+  - Done 12-14 ~16:10 (merged): `ReplayFollower --recut` (off by default; `RECUT <id>_k<N>`
+    lines after the summary, ignored by every digit-keyed parser). The 20 stopped replays of
+    the suite yield 19 later-drive segments, 8 to the whistle; all 39 tapes (20 first-stop + 19
+    segments) replay OK in Java and Rust. Five replays have no later kick-off. The three Rust
+    divergences it found were one engine bug: **bb2025 Leader registry not ported** (Java
+    `GameState.hasLeader` :454-461 reads `activeEffects.leaders`, filled by `StepMasterChef`
+    :53-57 and cleared by `StateMechanic.resetLeaderState` :85-92; Rust read the skill on the
+    pitch) -- fixed with 5 tests. Gate 10/10, the replay suite 100/100 GREEN without the flag.
+    Left: overtime (coin-choice) segments not seen; 11 segment stops are new known-limit
+    candidates, unlabelled (U2.2 classifies them). Run: `D:/ffb_scratch/u23_recut2`.
 - [x] **U2.4 The `replay` suite rebuilt:** a fixed, seeded random BB2025 sample (not hand-picked)
   that runs in under an hour, in `cert_chain.ps1`. It checks the stop signature of a known-limit
   replay, not only the sync number, and reports commands compared.
