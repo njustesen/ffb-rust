@@ -273,6 +273,17 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 - [ ] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
   buckets. Their servers are older than 3.2.0, so a backward switch is added per bucket worth it
   (review section 4), never up front.
+  - 12-14 ~16:30 (merged; U3.1 + U3.2 agent): the 300 frozen as set `bb2020_u31`
+    (`replay_parity_check.py --set bb2020_u31`): Rust 300/300, Java 299/300 (1875310: our parser
+    lacks `serverRemovePlayer`). 300 tapes: Java OK 300, **Rust OK 295**; follower +2 (prayer
+    shuffle picks, Officious Ref victims) takes the whistles 132 -> 234, 64 stops. 7 Rust fixes
+    with tests (end-feeding clears the acting player, declaration after enforced timeout,
+    Vicious Vines parks, chainsaw foul after a move, feed clears the defender, skipped Raiding
+    Party waits, failed Blood Lust owes no discard). Gate 10/10. Left (agent on it): the 5 Rust
+    reds (1875006 / 1875186 player-array order; 1875110 / 1875777 end-of-game turn data; 1875295
+    Frenzy dice decoration) and the parser handler. Stop buckets (64): Blood Lust no-sync 7,
+    prayer + Intensive Training drift 7, Weather Mage info dialog 6, B&C double injury 6, carried
+    B&C 4, kick-off prayer 4, ~22 singletons; no backward switch yet (the drift buckets are 7 + 2).
 - [x] **U3.3 bb2016 tapes.** The 92 on disk (9 in the 2,224, 83 in `sample_strata`). Expect the
   GUI-command split to be missing in bb2016 steps as it was in bb2020 (StepInitSelecting's
   DeclarePlayer arm, `Action::Pushback`).
