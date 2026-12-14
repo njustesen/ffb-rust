@@ -551,7 +551,9 @@ impl Game {
             p.armour = zapped.position.armour;
             p.starting_skills = ZappedPosition::get_skills_for(rules);
             p.extra_skills.clear();
-            p.temporary_skills.clear();
+            // The temporary skills stay: Java ZappedPlayer.getTemporarySkills (:291-294), like its
+            // temporary modifiers (:276-289) and properties (:311-324), is the original player's,
+            // so a prayer's skill (Bad Habits) outlives the zap (bc8 s1198747 command 268).
             p.zapped = true;
         }
         self.zapped_players.push(zapped);
@@ -569,9 +571,18 @@ impl Game {
 
     /// The unzap puts the original back. Java ZappedPlayer :392-409 sends isUsed / markUsed /
     /// markUnused / resetUsedSkills to `originalPlayer`, which the live (zapped) Rust player stands
-    /// in for, so its used skills are the original's (FUMBBL 1963882).
+    /// in for, so its used skills are the original's (FUMBBL 1963882). The temporary skills,
+    /// modifiers and properties are the original's the same way (ZappedPlayer :276-324 add /
+    /// remove / read them on `originalPlayer`): what was granted or removed while zapped stays so.
     fn restore_original(live: &mut crate::model::player::Player, mut original: crate::model::player::Player) {
         original.used_skills = std::mem::take(&mut live.used_skills);
+        original.temporary_skills = std::mem::take(&mut live.temporary_skills);
+        original.temporary_skill_sources = std::mem::take(&mut live.temporary_skill_sources);
+        original.temporary_skills_map = std::mem::take(&mut live.temporary_skills_map);
+        original.temporary_stat_mods = std::mem::take(&mut live.temporary_stat_mods);
+        original.temporary_modifiers_map = std::mem::take(&mut live.temporary_modifiers_map);
+        original.temporary_properties = std::mem::take(&mut live.temporary_properties);
+        original.temporary_properties_map = std::mem::take(&mut live.temporary_properties_map);
         *live = original;
     }
 
@@ -854,6 +865,28 @@ mod tests {
         assert!(g.unzap_player("p1"));
         let used = &g.player("p1").unwrap().used_skills;
         assert!(used.contains(&SkillId::Dodge) && used.contains(&SkillId::Block), "{used:?}");
+    }
+
+    #[test]
+    fn a_zapped_player_keeps_the_temporary_skills_of_the_original() {
+        // Java ZappedPlayer.getTemporarySkills (:291-294) returns originalPlayer's, so a prayer's
+        // skill (Bad Habits) survives the zap, and what is granted or removed while zapped goes
+        // to the original (addTemporarySkills / removeTemporarySkills :301-309) that the unzap
+        // puts back. R9.1 bc8 s1198747: Rust cleared them at the zap (state `,t0` against `,t1`).
+        use crate::enums::SkillId;
+        use crate::model::zapped_player::ZappedPlayer;
+        use crate::model::zapped_position::ZappedPosition;
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        g.team_home.players.push(crate::model::player::Player { id: "p1".into(), nr: 1, ..Default::default() });
+        g.team_home.players[0].add_skill_enhancement("Bad Habits", &[SkillId::Loner]);
+        let original = g.team_home.players[0].clone();
+        g.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020("p".into(), "P".into())));
+        assert_eq!(g.player("p1").unwrap().temporary_skills.len(), 1, "the zap keeps the prayer's skill");
+        // removed while zapped: the unzapped original no longer has it either
+        g.player_mut("p1").unwrap().remove_enhancements("Bad Habits");
+        assert!(g.unzap_player("p1"));
+        let p = g.player("p1").unwrap();
+        assert!(p.temporary_skills.is_empty() && !p.has_active_enhancement("Bad Habits"));
     }
 
     fn empty_team(id: &str) -> Team {
