@@ -4279,7 +4279,8 @@ traced to the Java method, line by line.
     `restore_original` put back the zap-time snapshot; Java's ZappedPlayer passes temporary
     skills, modifiers and properties through to the original player (ZappedPlayer.java
     :276-324). Fixed + test `a_zapped_player_keeps_the_temporary_skills_of_the_original`; repro
-    GREEN; gate 10 cells x 3 all ok. Before that, bc7, 20 new seeds, 19 GREEN; the one red, s1197958, was the kick-off PlaceBallSquare with no client command, now CLIENT_FIELD_COORDINATE + test, merged into cert13 with rounds 2-3);
+    GREEN; gate 10 cells x 3 all ok. **bc9 (12-14 12:20, head with the zap + dialog fixes, 20
+    new seeds): 20/20 GREEN -- the clean 20.** bc10 (100 games) running. Before that, bc7, 20 new seeds, 19 GREEN; the one red, s1197958, was the kick-off PlaceBallSquare with no client command, now CLIENT_FIELD_COORDINATE + test, merged into cert13 with rounds 2-3);
   - reports and events in the verdict.
 
 ---
