@@ -19,6 +19,7 @@ use ffb_model::model::SoundId;
 use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_mechanics::mechanics::{armor_broken_for_rules, injury_result, interpret_injury_total_bb2016, interpret_injury_total_bb2020, InjuryOutcome};
 use ffb_mechanics::modifiers::Modifier;
 
@@ -785,12 +786,26 @@ pub fn do_armor_roll(game: &Game, rng: &mut GameRng, ctx: &mut InjuryContext, de
     // roll of 7 that Java breaks (7 >= 7), diverging the injury (seed 46 i=176: home_02 Prone in
     // Rust vs Stunned in Java).
     let armor_value = game.player(defender_id).map(|p| p.armour_with_modifiers()).unwrap_or(7);
+    clear_armor_modifiers_if_prevented(game, ctx, defender_id);
     ctx.armor_broken = armor_broken_for_rules(armor_value, [d1, d2], &ctx.armor_modifiers, game.rules);
+}
+
+/// Java `DiceInterpreter.isArmourBroken` :220-222: a defender with
+/// `NamedProperties.preventArmourModifications` (bb2016 card Belt of Invulnerability) has the
+/// context's armour modifiers cleared before the roll is judged — the report then lists none.
+pub fn clear_armor_modifiers_if_prevented(game: &Game, ctx: &mut InjuryContext, defender_id: &str) {
+    if game.player(defender_id)
+        .map(|p| p.has_skill_property(NamedProperties::PREVENT_ARMOUR_MODIFICATIONS))
+        .unwrap_or(false)
+    {
+        ctx.clear_armor_modifiers();
+    }
 }
 
 /// Recalculate `armor_broken` using the existing `armor_roll` and current modifiers.
 /// Java: DiceInterpreter.isArmourBroken(gameState, injuryContext)
 pub fn recalc_armor_broken(game: &Game, ctx: &mut InjuryContext, defender_id: &str) {
+    clear_armor_modifiers_if_prevented(game, ctx, defender_id);
     if let Some([d1, d2]) = ctx.armor_roll {
         // Match Java DiceInterpreter.isArmourBroken → getArmourWithModifiers (see do_armor_roll).
         let armor_value = game.player(defender_id).map(|p| p.armour_with_modifiers()).unwrap_or(7);
@@ -1501,6 +1516,32 @@ mod tests {
                 assert_eq!(ctx.injury.map(|s| s.base()), Some(PS_KNOCKED_OUT), "Stunty total 7 must be KO");
             }
         }
+    }
+
+    /// Java `DiceInterpreter.isArmourBroken` :220-222: a defender wearing the Belt of
+    /// Invulnerability (`preventArmourModifications`) has every armour modifier cleared before
+    /// the roll is judged, so Mighty Blow neither breaks the armour nor shows in the report.
+    #[test]
+    fn belt_of_invulnerability_clears_the_armour_modifiers() {
+        let mut home = crate::step::framework::test_team("home", 0);
+        let mut p = make_player_with_skills("p1", vec![]);
+        p.armour = 8;
+        home.players.push(p);
+        let mut game = Game::new(home, crate::step::framework::test_team("away", 0), Rules::Bb2016);
+        let mut ctx = InjuryContext::new(ffb_model::enums::ApothecaryMode::Defender);
+        ctx.armor_roll = Some([4, 4]);
+        ctx.add_armor_modifier(Modifier::new("Mighty Blow", 1, Rules::Bb2016));
+        recalc_armor_broken(&game, &mut ctx, "p1");
+        assert!(ctx.armor_broken, "4+4+1 beats AV8 in bb2016");
+
+        game.player_mut("p1").unwrap()
+            .add_temporary_properties("Belt of Invulnerability", &["Prevent Armour Modifications"]);
+        let mut ctx = InjuryContext::new(ffb_model::enums::ApothecaryMode::Defender);
+        ctx.armor_roll = Some([4, 4]);
+        ctx.add_armor_modifier(Modifier::new("Mighty Blow", 1, Rules::Bb2016));
+        recalc_armor_broken(&game, &mut ctx, "p1");
+        assert!(ctx.armor_modifiers.is_empty());
+        assert!(!ctx.armor_broken);
     }
 
     #[test]

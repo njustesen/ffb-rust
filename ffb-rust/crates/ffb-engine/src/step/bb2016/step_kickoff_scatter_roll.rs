@@ -196,6 +196,19 @@ impl StepKickoffScatterRoll {
                 .map(str::to_string);
             if let Some(pid) = kick_dialog {
                 self.kicking_player_id = Some(pid.clone());
+                // Java :135-138: `showDialog(new DialogKickSkillParameter(kickerId, ballCoordinateEnd,
+                // ballCoordinateEndWithKick), false)`, the end square on half the distance.
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::KickSkill(
+                        ffb_model::dialog::dialog_kick_skill_parameter::DialogKickSkillParameter {
+                            player_id: Some(pid.clone()),
+                            ball_coordinate: Some(start.step(direction, distance)),
+                            ball_coordinate_with_kick: Some(start.step(direction, distance / 2)),
+                        },
+                    ),
+                    false,
+                );
                 return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::KickSkill { player_id: pid });
             }
             self.use_kick_choice = Some(false);
@@ -501,6 +514,16 @@ mod tests {
         let full_end = start.step(step.scatter_direction.unwrap(), step.scatter_distance);
         let json = game.report_list.get_reports()[0].to_json().expect("json");
         assert_eq!(json["ballCoordinateEnd"], serde_json::json!([full_end.x, full_end.y]), "the full distance");
+        // Java :135-138: the DialogKickSkillParameter is on the game, full and halved end squares.
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::KickSkill(p)) => {
+                assert_eq!(p.player_id.as_deref(), Some("kicker"));
+                assert_eq!(p.ball_coordinate, Some(full_end));
+                let half_end = start.step(step.scatter_direction.unwrap(), step.scatter_distance / 2);
+                assert_eq!(p.ball_coordinate_with_kick, Some(half_end));
+            }
+            other => panic!("expected the KickSkill dialog on the game, got {other:?}"),
+        }
 
         step.handle_command(&Action::UseSkill { skill_id: SkillId::Kick, use_skill: true }, &mut game, &mut GameRng::new(5));
         let ids: Vec<ReportId> = game.report_list.get_reports().iter().map(|r| r.get_id()).collect();

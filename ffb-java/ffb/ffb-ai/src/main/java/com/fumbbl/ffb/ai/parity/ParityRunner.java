@@ -2922,8 +2922,18 @@ public class ParityRunner {
                 for (com.fumbbl.ffb.inducement.InducementType t : td.getInducementSet().getInducementTypes()) {
                     if (t.hasUsage(com.fumbbl.ffb.inducement.Usage.AVOID_BAN)) { avoidBanType = t; break; }
                 }
+                // U4.3: under the coverage bias bribe the first maxNrOfBribes offered players
+                // (Rust random_agent.rs Bribes arm, identical), so bribesRoll is fielded.
+                String[] bribed = new String[0];
+                if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                        && dialog instanceof com.fumbbl.ffb.dialog.DialogBribesParameter) {
+                    com.fumbbl.ffb.dialog.DialogBribesParameter bp = (com.fumbbl.ffb.dialog.DialogBribesParameter) dialog;
+                    String[] offered = bp.getPlayerIds();
+                    int n = Math.min(offered == null ? 0 : offered.length, Math.max(0, bp.getMaxNrOfBribes()));
+                    bribed = java.util.Arrays.copyOf(offered == null ? new String[0] : offered, n);
+                }
                 com.fumbbl.ffb.net.commands.ClientCommandUseInducement declineBribe =
-                    new com.fumbbl.ffb.net.commands.ClientCommandUseInducement(avoidBanType, new String[0]);
+                    new com.fumbbl.ffb.net.commands.ClientCommandUseInducement(avoidBanType, bribed);
                 try {
                     if (bribesTeamId != null) {
                         MatchRunner.injectForTeam(gameState, declineBribe,
@@ -4859,6 +4869,16 @@ public class ParityRunner {
             || declared == PlayerAction.KICK_TEAM_MATE_MOVE;
         if (DEBUG) System.err.println("JAVA_TTM pid=" + playerId + " N=" + n + " idx=" + idx
             + " thrown=" + thrownId + " kicked=" + kicked);
+        // bb2016 kicks with its own command: bb2016 StepInitSelecting handles CLIENT_THROW_TEAM_MATE
+        // as a throw whatever the flag, and CLIENT_KICK_TEAM_MATE (:228-241, gated on the unused
+        // blitz) as the kick. Two dice, the GUI's PASS_LONG (bb2016 KtmLogicModule.java:101), so a
+        // double reaches StepKickTeamMateDoubleRolled. Rust: bb2016 step_init_selecting.rs folded
+        // KickTeamMate arm, identical.
+        if (kicked && isBb2016(game)) {
+            MatchRunner.inject(gameState,
+                new com.fumbbl.ffb.net.commands.ClientCommandKickTeamMate(playerId, thrownId, 2));
+            return;
+        }
         MatchRunner.inject(gameState,
             new com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate(playerId, thrownId, kicked));
     }

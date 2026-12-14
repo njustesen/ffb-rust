@@ -85,11 +85,10 @@ impl Step for StepReportStabInjury {
                 self.target = Some(id.clone());
                 true
             }
-            // Java: StepParameterKey.INJURY_RESULT (set via setParameter)
-            StepParameter::InjuryResult(r) => {
-                self.injury_result = Some(r.clone());
-                true
-            }
+            // Java StepReportStabInjury has no setParameter override (AbstractStep.setParameter
+            // :172-175 returns false): a published INJURY_RESULT never reaches it, so it reports
+            // only an injury restored by initFrom. Taking the HandleDropPlayerContext's result
+            // here reported a Multiple Block stab twice (U4.3, dark_elf_stabmb_sk seed 1199662).
             _ => false,
         }
     }
@@ -160,12 +159,14 @@ mod tests {
         assert_eq!(step.target, Some("target_p".into()));
     }
 
+    /// Java bb2020 StepReportStabInjury does not override setParameter (AbstractStep :172-175):
+    /// a published INJURY_RESULT is not taken, so the step reports nothing.
     #[test]
-    fn set_parameter_injury_result() {
+    fn a_published_injury_result_is_not_taken() {
         let mut step = StepReportStabInjury::new();
         let ir = Box::new(InjuryResult::new(ApothecaryMode::HitPlayer));
-        assert!(step.set_parameter(&StepParameter::InjuryResult(ir)));
-        assert!(step.injury_result.is_some());
+        assert!(!step.set_parameter(&StepParameter::InjuryResult(ir)));
+        assert!(step.injury_result.is_none());
     }
 
     #[test]

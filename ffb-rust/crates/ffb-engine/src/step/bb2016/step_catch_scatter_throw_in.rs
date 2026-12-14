@@ -562,15 +562,24 @@ impl StepCatchScatterThrowIn {
                     SkillUse::CANCEL_DIVING_CATCH,
                 ));
             } else if !home_catchers.is_empty() {
+                // Java :329-330: DialogPlayerChoiceParameter(home, DIVING_CATCH, catchers, null, 1)
+                // (maxSelects 1, minSelects 0), timer stopped when the home team is not playing.
+                let ids: Vec<String> = home_catchers.iter().map(|p| p.id.clone()).collect();
+                let stop = !game.home_playing;
+                show_diving_catch_dialog(game, &home_team.id, ids.clone(), stop);
                 self.pending_prompt = Some(AgentPrompt::SwarmingPlayers {
                     team_id: home_team.id.clone(),
-                    eligible_players: home_catchers.iter().map(|p| p.id.clone()).collect(),
+                    eligible_players: ids,
                 });
                 return self.catch_scatter_throw_in_mode;
             } else if !away_catchers.is_empty() {
+                // Java :332-333.
+                let ids: Vec<String> = away_catchers.iter().map(|p| p.id.clone()).collect();
+                let stop = game.home_playing;
+                show_diving_catch_dialog(game, &away_team.id, ids.clone(), stop);
                 self.pending_prompt = Some(AgentPrompt::SwarmingPlayers {
                     team_id: away_team.id.clone(),
-                    eligible_players: away_catchers.iter().map(|p| p.id.clone()).collect(),
+                    eligible_players: ids,
                 });
                 return self.catch_scatter_throw_in_mode;
             } else {
@@ -749,9 +758,47 @@ impl StepCatchScatterThrowIn {
     }
 }
 
+/// Java `UtilServerDialog.showDialog(gameState, new DialogPlayerChoiceParameter(teamId,
+/// PlayerChoiceMode.DIVING_CATCH, catchers, null, 1), stopTimer)`: the 5-argument constructor,
+/// maxSelects 1 and minSelects 0.
+fn show_diving_catch_dialog(game: &mut Game, team_id: &str, player_ids: Vec<String>, stop_turn_timer: bool) {
+    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+        game,
+        ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+            ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                team_id: Some(team_id.to_string()),
+                player_choice_mode: Some(
+                    ffb_model::model::player_choice_mode::PlayerChoiceMode::DIVING_CATCH.get_name().to_string()),
+                player_ids,
+                descriptions: vec![],
+                max_selects: 1,
+                min_selects: 0,
+            },
+        ),
+        stop_turn_timer,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2016 StepCatchScatterThrowIn.divingCatch :328-330: one side's diving catchers get
+    /// the DIVING_CATCH player choice dialog (maxSelects 1, minSelects 0) on the game.
+    #[test]
+    fn the_diving_catch_dialog_is_shown_on_the_game() {
+        let mut game = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), Rules::Bb2016);
+        show_diving_catch_dialog(&mut game, "home", vec!["h1".into()], false);
+        match game.dialog_parameter.as_ref() {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(p)) => {
+                assert_eq!(p.player_choice_mode.as_deref(), Some("divingCatch"));
+                assert_eq!((p.max_selects, p.min_selects), (1, 0));
+                assert_eq!(p.player_ids, vec!["h1".to_string()]);
+            }
+            other => panic!("expected the diving catch dialog, got {other:?}"),
+        }
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::{PlayerGender, PlayerType, PS_PRONE, PS_STANDING, PlayerState, Rules};

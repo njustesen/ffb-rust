@@ -70,22 +70,79 @@ OPTION_SETS = [
     ("overtime+overtimeGoldenGoal", "overtime=true,overtimeGoldenGoal=true", None),
 ]
 
+# UPSTREAM_BACKLOG U4.3: cells for mechanics no other cell reaches (docs/NEVER_REACHED.md, "For
+# U4.3"). Each is (label, FFB_GAME_OPTIONS value or "", {edition: squad[+star]}, harness
+# environment, gate.py --extra). Only the editions named run; the squad is a skill squad
+# (data/teams_skills), "+star.<id>" hires that star on the home side (--home-star).
+#   FFB_INDUCEMENT_CASH sets FREE_INDUCEMENT_CASH in both engines (runner.rs, HeadlessGameSetup); under
+#   --coverage-bias both agents then hire a star, a pair, mercenaries, staff and buy one of each
+#   COVERAGE_INDUCEMENTS entry (ParityRunner.coverageHires / coverageInducements, random_agent.rs
+#   coverage_hires / coverage_inducements) and use them (Wizard, Weather Mage, Igor, bribes, ...).
+#   FFB_HIRE_SAME_STAR=1: the away team reads the star / staff list in the home team's order, so both
+#   hire the same one; with allowStarOnBothTeams / allowStaffOnBothTeams false Java reports
+#   doubleHiredStarPlayer / doubleHiredStaff (bb2016 StepBuyInducements :370, bb2020
+#   StepBuyCardsAndInducements :546 / :609, bb2025 StepBuyInducements :480 / :542).
+#   FFB_CARDS=<home>;<away> hands bb2016 cards before the start (R3.5d); the agents play the first
+#   playable card by name. A bought card is not gated: Java's drawn card is JD-003 (PQ-001). Each
+#   team holds at most one card per InducementDuration: Java's active cards are a HashSet<Card>
+#   (InducementSet.fCardsActive, Card has no hashCode), so two of one duration are deactivated
+#   (bb2016 StepEndTurn.deactivateCards :593-607) in identity-hash order, the PQ-001 order.
+CASH = "2000000"
+BUY = {"FFB_INDUCEMENT_CASH": CASH}
+BIAS = "--coverage-bias 1"
+COVERAGE_CELLS = [
+    ("buy", "", {"bb2016": "human_sk", "bb2020": "human_sk", "bb2025": "human_sk"}, BUY, BIAS),
+    # Riotous Rookies is offered only to a LOW_COST_LINEMEN roster (bb2020 / bb2025 ogre, snotling;
+    # bb2016 has none); the biased agents buy it last, as the rest of the purchase cell.
+    ("buyRookies", "", {"bb2020": "ogre_sk", "bb2025": "ogre_sk"}, BUY, BIAS),
+    ("buy+sameStar", "allowStarOnBothTeams=false,allowStaffOnBothTeams=false",
+     {"bb2016": "human_sk", "bb2020": "human_sk", "bb2025": "human_sk"},
+     dict(BUY, FFB_HIRE_SAME_STAR="1"), BIAS),
+    ("cards", "", {"bb2016": "human_sk"},
+     {"FFB_CARDS": "Witch's Brew,Blatant Foul,Rabbit's Foot;Belt of Invulnerability,Greased Shoes,Pit Trap"}, ""),
+    # Boa Kon'ssstriktr carries bb2020's Look Into My Eyes; under the bias both agents declare it
+    # whenever it is offered (heuristic_agent.rs immediate_base_weight, ActivationChoice default:).
+    ("lookIntoMyEyes", "", {"bb2020": "lizardman_sk+star.boa_kon_ssstriktr"}, {}, BIAS),
+    # Pile Driver squads (khemri_sk bb2020, old_world_alliance_treeman_sk bb2025: its Pile Driver is
+    # a dwarf lineman; black_orc_sk's goblin and ogre_sk's snotling rarely knock anyone down):
+    # unbiased, both agents accept the Pile Driver dialog (ParityRunner PILE_DRIVER arm,
+    # random_agent.rs "pileDriver").
+    ("pileDriver", "", {"bb2020": "khemri_sk", "bb2025": "old_world_alliance_treeman_sk"}, {}, ""),
+    # Prayers to Nuffle from a team-value gap (prayerAmount): a cross cell, halfling_sk (the
+    # dearest squad) v snotling_sk (the cheapest). bb2020 pushes StepPrayers only with
+    # inducementPrayersAvailableForUnderdog (bb2020 StepBuyCardsAndInducements.java:673-678;
+    # bb2025 StepPrayers.java:77-88 adds the underdog's prayers only with it). Unbiased: the
+    # biased underdog spends its petty cash, which closes the gap before the prayers are counted
+    # (bb2020 StepPrayers.java:65).
+    # bb2020 Stab + Multiple Block on one player (squad dark_elf_stabmb_sk, U4.3), under the bias:
+    # a Multiple Block whose target is stabbed reports the stab injury (bb2020
+    # StepMultipleBlockFork.java:119 -> StepReportStabInjury).
+    ("stabMultipleBlock", "", {"bb2020": "dark_elf_stabmb_sk"}, {}, BIAS),
+    ("prayers", "inducementPrayersAvailableForUnderdog=true",
+     {"bb2020": "halfling_sk:snotling_sk", "bb2025": "halfling_sk:snotling_sk"}, {}, ""),
+]
 
-def cells(options, option_sets):
-    """Every cell as (tag, FFB_GAME_OPTIONS value, skill, root-directory stem)."""
+
+def cells(options, option_sets, coverage_cells=()):
+    """Every cell as (tag, FFB_GAME_OPTIONS value, skill, root-directory stem, environment, extra
+    gate arguments, {edition: squad} or None)."""
     for name, value, skill in options:
-        yield f"{name}={value}", f"{name}={value}", skill, f"{name}_{value}"
+        yield f"{name}={value}", f"{name}={value}", skill, f"{name}_{value}", {}, "", None
     for label, assignments, skill in option_sets:
-        yield label, assignments, skill, label.replace("+", "_")
+        yield label, assignments, skill, label.replace("+", "_"), {}, "", None
+    for label, assignments, squads, env, extra in coverage_cells:
+        yield label, assignments, None, label.replace("+", "_"), env, extra, squads
 
 
 ROSTERS = os.path.join(HERE, "..", "data", "rosters")
 
 # A skill no skill squad fields but a star carries (data/star_players/<ed>.json): the cell is that
 # squad with the star hired, a pairing the star suite already plays (starjobs_full). Kick Team-Mate
-# bb2020 / bb2025 is Grak's (with Crumbleberry). The SKIPs left are Java-proved (R1.3): bb2016 KTM
-# is no bb2016 skill (user ruling 2026-11-20/21, R3.7), bb2020 Piling On is on no roster or star,
-# and Java has no bb2025 Piling On and no bb2016 Brawler class.
+# bb2020 / bb2025 is Grak's (with Crumbleberry). bb2016 Kick Team-Mate is on no roster or star;
+# since U4.3 (decided 12-14) the squad ogre_ktm_sk carries it. The SKIPs left are Java-proved
+# (R1.3): bb2020 Piling On registers no property (skill/bb2020/PilingOn.java `eligible()` false, so
+# a squad carrying it fields nothing; only Ball & Chain piles on in bb2020), Java has no bb2025
+# Piling On and no bb2016 Brawler class.
 STAR_CARRIERS = {
     ("bb2020", "Kick Team-Mate"): ("vampire", "star.grak_and_crumbleberry"),
     ("bb2025", "Kick Team-Mate"): ("undead", "star.grak_and_crumbleberry"),
@@ -138,9 +195,9 @@ def main():
     ap.add_argument("--list", action="store_true",
                     help="print the cells that would run (and the count) without running them")
     a = ap.parse_args()
-    options, option_sets = OPTIONS, OPTION_SETS
+    options, option_sets, coverage_cells = OPTIONS, OPTION_SETS, COVERAGE_CELLS
     if a.set:
-        options, option_sets = [], []
+        options, option_sets, coverage_cells = [], [], []
         for entry in a.set.split(","):
             nv, _, skill = entry.partition(":")
             name, _, value = nv.partition("=")
@@ -152,17 +209,24 @@ def main():
         os.makedirs(a.root, exist_ok=True)
     lines = []
     runnable = 0
-    for tag_name, assignments, skill, stem in cells(options, option_sets):
+    for tag_name, assignments, skill, stem, cell_env, cell_extra, squads in cells(options, option_sets, coverage_cells):
         if only and tag_name.split("=")[0] not in only:
             continue
         for ed in a.editions.split(","):
-            # exact squad match, then a star carrier, then the spelling-tolerant match.
-            squad = squad_for(ed, skill, fuzzy=False)
             star = None
-            if squad is None and (ed, skill) in STAR_CARRIERS:
-                squad, star = STAR_CARRIERS[(ed, skill)]
-            if squad is None:
-                squad = squad_for(ed, skill)
+            if squads is not None:
+                # A U4.3 cell names its squad per edition and runs only there.
+                if ed not in squads:
+                    continue
+                squad, _, star = squads[ed].partition("+")
+                star = star or None
+            else:
+                # exact squad match, then a star carrier, then the spelling-tolerant match.
+                squad = squad_for(ed, skill, fuzzy=False)
+                if squad is None and (ed, skill) in STAR_CARRIERS:
+                    squad, star = STAR_CARRIERS[(ed, skill)]
+                if squad is None:
+                    squad = squad_for(ed, skill)
             tag = f"{tag_name} {ed}"
             if squad is None:
                 lines.append(f"SKIP {tag} (no {ed} squad fields {skill})")
@@ -173,8 +237,14 @@ def main():
                 print(f"CELL {tag} {squad}" + (f" +{star}" if star else ""))
                 continue
             env = dict(os.environ)
-            env["FFB_GAME_OPTIONS"] = assignments
+            if assignments:
+                env["FFB_GAME_OPTIONS"] = assignments
+            env.update(cell_env)
             root = os.path.join(a.root, f"{stem}_{ed}")
+            # U4.3: the Rust run's coverage JSON (step ids run, report kinds, events) per cell, the
+            # evidence that a cell fields its mechanic (ffb-parity main.rs FFB_COVERAGE_JSON).
+            os.makedirs(root, exist_ok=True)
+            env["FFB_COVERAGE_JSON"] = os.path.join(root, "coverage.json")
             # Resumable: a cell already judged in an earlier, interrupted run is kept.
             done = next((l for l in (open(os.path.join(a.root, "summary.txt"), encoding="utf-8").read().splitlines()
                                      if os.path.exists(os.path.join(a.root, "summary.txt")) else [])
@@ -185,7 +255,8 @@ def main():
                 continue
             cmd = [sys.executable, "-I", os.path.join(HERE, "gate.py"), "--exe", a.exe, "--root", root,
                    "--mask", "0x1F", "--n", a.n]
-            extra = (a.extra + (f" --home-star {star}" if star else "")).strip()
+            extra = (a.extra + (f" {cell_extra}" if cell_extra else "")
+                     + (f" --home-star {star}" if star else "")).strip()
             if extra:
                 cmd += ["--extra", extra]
             cmd += [f"PARITY_CP={a.jar}", f"{ed}:{squad}"]

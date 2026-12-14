@@ -247,7 +247,7 @@ mod tests {
         game.team_away.players.push(Player {
             id: "shadower".into(), name: "shadower".into(), nr: 1, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            movement: 7, strength: 3, agility: 3, passing: 4, armour: 9,
             starting_skills: vec![SkillWithValue { skill_id: SkillId::Shadowing, value: None }],
             extra_skills: vec![], temporary_skills: vec![],
             used_skills: Default::default(),
@@ -263,6 +263,15 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue, "eligible shadower must offer the PlayerChoice dialog");
         assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::PlayerChoice { .. })));
+        // Java bb2020 ShadowingBehaviour :60-78: the dialog on the game carries one description per
+        // shadower, its MA against the mover's (MA 7 against 6 here).
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(p)) => {
+                assert_eq!(p.player_ids, vec!["shadower".to_string()]);
+                assert_eq!(p.descriptions, vec!["(1 MA advantage)".to_string()]);
+            }
+            other => panic!("expected the shadowing PlayerChoice dialog on the game, got {other:?}"),
+        }
     }
 
     #[test]

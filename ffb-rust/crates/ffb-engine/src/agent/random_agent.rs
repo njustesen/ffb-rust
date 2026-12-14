@@ -1385,9 +1385,18 @@ impl Agent for RandomAgent {
             Some(AgentPrompt::KickOffResult { .. }) =>
                 Action::KickOffResultChoice { result: ffb_model::enums::KickoffResult::SolidDefence },
             // Bribes: Java ParityRunner BRIBES always declines -- CLIENT_USE_INDUCEMENT with the
-            // team's AVOID_BAN type and no player. 0 rng.
-            Some(AgentPrompt::Bribes { inducement_type, .. }) =>
-                Action::UseInducement { inducement_type: Some(inducement_type.clone()), card_id: None, player_ids: vec![] },
+            // team's AVOID_BAN type and no player. 0 rng. Under the coverage bias (U4.3) both
+            // agents bribe the first `max_nr_of_bribes` offered players, so bribesRoll is fielded.
+            Some(AgentPrompt::Bribes { inducement_type, player_ids, max_nr_of_bribes, .. }) =>
+                Action::UseInducement {
+                    inducement_type: Some(inducement_type.clone()),
+                    card_id: None,
+                    player_ids: if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+                        player_ids.iter().take((*max_nr_of_bribes).max(0) as usize).cloned().collect()
+                    } else {
+                        vec![]
+                    },
+                },
             // Player choice: pick uniformly from eligible sorted by PlayerId — 1 decision_rng call.
             // Synced with Java ParityRunner PLAYER_CHOICE dialog case.
             // Java ParityRunner (PLAYER_CHOICE handler) declines EVERY PlayerChoiceMode dialog with

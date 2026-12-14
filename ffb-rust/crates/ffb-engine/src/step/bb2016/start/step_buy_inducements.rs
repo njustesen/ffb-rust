@@ -138,6 +138,22 @@ impl StepBuyInducements {
             !self.inducements_selected_home
         };
         // The dialog's star-player and mercenary tables are read off the roster, as the client does.
+        // Java :200-213: `showDialog(new DialogBuyInducementsParameter(teamId, gold), false)` -- the
+        // dialog goes on the game (U6.2 compares it with Java's).
+        let (dialog_team_id, dialog_gold) = if home_first {
+            (game.team_home.id.clone(), self.inducement_gold_home)
+        } else {
+            (game.team_away.id.clone(), self.inducement_gold_away)
+        };
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+            game,
+            ffb_model::dialog::dialog_parameter_factory::DialogParameter::BuyInducements(
+                ffb_model::dialog::dialog_buy_inducements_parameter::DialogBuyInducementsParameter {
+                    team_id: Some(dialog_team_id),
+                    available_gold: dialog_gold,
+                }),
+            false,
+        );
         let (team, budget) = if home_first {
             (&game.team_home, self.inducement_gold_home)
         } else {
@@ -616,6 +632,27 @@ mod tests {
         assert_eq!(prompt_team(1_100_000, 1_000_000), "home");
         assert_eq!(prompt_team(1_000_000, 1_100_000), "away");
         assert_eq!(prompt_team(1_000_000, 1_000_000), "away", "a tie asks away first (strict >)");
+    }
+
+    /// Java :205-206: `showDialog(new DialogBuyInducementsParameter(awayId, fInducementGoldAway))`
+    /// -- the dialog the coach answers is on the game, with the team and its gold.
+    #[test]
+    fn the_buy_inducements_dialog_is_shown_on_the_game() {
+        use ffb_model::option::game_option_id::INDUCEMENTS;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let mut game = make_game();
+        game.options.set(INDUCEMENTS, "true");
+        let mut step = StepBuyInducements::new();
+        step.inducement_gold_home = 150_000;
+        step.inducement_gold_away = 250_000;
+        step.start(&mut game, &mut GameRng::new(0));
+        match &game.dialog_parameter {
+            Some(DialogParameter::BuyInducements(p)) => {
+                assert_eq!(p.team_id.as_deref(), Some("away"));
+                assert_eq!(p.available_gold, 250_000);
+            }
+            other => panic!("expected the BuyInducements dialog on the game, got {other:?}"),
+        }
     }
 
     #[test]

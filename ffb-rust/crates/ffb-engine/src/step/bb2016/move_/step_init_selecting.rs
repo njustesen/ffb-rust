@@ -440,9 +440,18 @@ impl Step for StepInitSelecting {
                             return self.execute_step(game, rng)
                                 .publish(StepParameter::ThrownPlayerId(Some(def.clone())));
                         }
+                        // Java bb2016 StepInitSelecting CLIENT_KICK_TEAM_MATE (:228-241): refused
+                        // once the BLITZ is used; NR_OF_DICE published when non-zero, then
+                        // KICKED_PLAYER_ID. The harness (ParityRunner.sendThrowTeamMateCommand)
+                        // sends the bb2016 kick as ClientCommandKickTeamMate with 2 dice (the GUI's
+                        // PASS_LONG, bb2016 KtmLogicModule.java:101).
                         PlayerAction::KickTeamMate => {
+                            if game.turn_data().blitz_used {
+                                return StepOutcome::cont();
+                            }
                             self.dispatch_player_action = Some(PlayerAction::KickTeamMate);
                             return self.execute_step(game, rng)
+                                .publish(StepParameter::NrOfDice(2))
                                 .publish(StepParameter::KickedPlayerId(Some(def.clone())));
                         }
                         // GAZE (§K, BACKLOG E17): the folded victim IS Java's second command,

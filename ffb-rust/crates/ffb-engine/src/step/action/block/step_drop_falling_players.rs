@@ -359,6 +359,18 @@ impl StepDropFallingPlayers {
                 if piling_on_eligible {
                     let injury_event = self.injury_result_defender.as_deref_mut()
                         .and_then(|ir| ir.report(game));
+                    // Java bb2016 / bb2020 PilingOnBehaviour :141-142: `showDialog(new
+                    // DialogPilingOnParameter(attackerId, armorBroken, usesATeamReroll), false)`.
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::PilingOn(
+                            ffb_model::dialog::dialog_piling_on_parameter::DialogPilingOnParameter {
+                                player_id: Some(attacker_id.clone()),
+                                re_roll_injury: armor_broken,
+                                uses_a_team_reroll,
+                            }),
+                        false,
+                    );
                     let mut cont_out = StepOutcome::cont().with_prompt(AgentPrompt::PilingOn {
                         player_id: attacker_id.clone(),
                         target_id: defender_id.clone(),
@@ -741,6 +753,16 @@ mod tests {
         let mut step = StepDropFallingPlayers::new();
         let first = step.start(&mut game, &mut GameRng::new(0));
         assert!(matches!(first.prompt, Some(AgentPrompt::PilingOn { .. })), "Piling On offered");
+        // Java bb2016 PilingOnBehaviour :141-142: the DialogPilingOnParameter is on the game.
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::PilingOn(p)) => {
+                assert_eq!(p.player_id.as_deref(), Some("atk"));
+                assert!(p.uses_a_team_reroll);
+                let armor_broken = step.injury_result_defender.as_ref().unwrap().injury_context.is_armor_broken();
+                assert_eq!(p.re_roll_injury, armor_broken);
+            }
+            other => panic!("expected the pilingOn dialog on the game, got {other:?}"),
+        }
         let out = step.handle_command(
             &Action::UseSkill { skill_id: ffb_model::enums::SkillId::PilingOn, use_skill: false },
             &mut game, &mut GameRng::new(0),

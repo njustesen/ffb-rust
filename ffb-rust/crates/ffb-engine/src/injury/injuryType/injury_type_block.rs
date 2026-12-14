@@ -39,6 +39,8 @@ fn leak_modifier(m: &dyn ArmorModifier, attacker: Option<&Player>, defender: &Pl
 /// applies the cap only within `InjuryTypeBlock::armour_roll`.
 fn recalc_armor_broken_claws_aware(game: &Game, ctx: &mut InjuryContext, defender_id: &str) {
     let Some([d1, d2]) = ctx.armor_roll else { return };
+    // Java DiceInterpreter.isArmourBroken :220-222 (Belt of Invulnerability).
+    crate::injury::clear_armor_modifiers_if_prevented(game, ctx, defender_id);
     let has_claws = ctx.armor_modifiers.iter().any(|m| m.name == "Claws");
     // Java DiceInterpreter.isArmourBroken → `defender.getArmourWithModifiers()`: the EFFECTIVE
     // armour including temporary stat modifiers (e.g. Dodgy Snack's -AV for the drive), NOT the
