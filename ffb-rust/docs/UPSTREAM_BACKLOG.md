@@ -465,6 +465,12 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     gate). Gate 12/12 incl. goblin / chaos_dwarf ACTIONS; bc8 re-verdict 19/20 with s1198790
     SAME (s1198747 is the live-tape drift both engines share). U5.1's compare reds are all
     closed; next: bc10 `--reverdict` on the rebuilt binaries, then the 1,000.
+  - 12-14 ~19:05: bc10 re-verdict (full compare) 93/100; the 7 reds were two Rust bugs, fixed
+    and merged: a waiting Swarming step is also the stack top (Java `pushCurrentStepOnStack`,
+    bb2025 StepSwarming :164 / :196, bb2020 / bb2016 SwarmingBehaviour), and Fireball against
+    Iron Hard Skin (InjuryTypeFireball :37-38 via `specialEffectArmourModifiers`). Re-verdict on
+    the fix: **bc10 100/100 GREEN** with states, reports and events SAME. Gate 10 cells +
+    snotling ×2 ok. The 1,000-game set runs on cert25's frozen binaries.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
