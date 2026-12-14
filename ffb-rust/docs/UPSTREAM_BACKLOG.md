@@ -17,9 +17,12 @@ of R9.1 is still open then moves to U5.1. The speed backlog (`FINISH_BACKLOG.md`
 
 ## RESUME HERE
 
-2026-12-13 ~23:00: U0.1, U0.2 done; U0.3 waits on cert24's views (README table). §R still
-runs (cert24 views, replay lanes, R9.1 round 3). U0.4 is `[!]`. U1.1 done (base 1888d612). Next:
-U1.2 (read-only: the 875 upstream commits by mechanic and edition; the user sees the table).
+2026-12-13 ~23:30: U0.1, U0.2, U1.1, U1.2, U1.3, U6.1 done. Running: cert24 star views (8
+workers; the rest of cert24 GREEN under the strict tally), replay lanes A/B (rust8), R9.1 (agent:
+clean 20-game bc run, then bc4), U3.1 BB2020 download (D:/ffb_replays/bb2020_u31, from id 1876000).
+U0.3 waits on cert24's views (README table). U0.4 is `[!]`. U6.2 needs a jar rebuild (after the
+cert24 runs). U6.4 has a code trace; next is a Java TRACE run of goblin bb2025 seed 11. Next:
+U1.4 (the Java merge on a branch, separate jar; head plus ~09-09 and ~11-21 oracle points).
 
 ## Decisions (user)
 
@@ -117,7 +120,9 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   unmatched. Establish how a replay's server version is known (a field in the `.ffbr` or the
   FUMBBL API; else the game date against commit dates) and histogram the corpus by it. Done: the
   table in `UPSTREAM_MERGE.md`. **The user sees it before anything merges.**
-- [ ] **U1.3 `ServerRevision` scaffold.** `crates/ffb-model/src/model/server_revision.rs`
+- [x] **U1.3** done 2026-12-13: smoke 15/15 at `--server-revision 3.2.0` on the cert24 jar (all
+  four lines), the 791 tapes `rust OK 791 / 791` with the new `tape_replay`.
+  Item as written: **`ServerRevision` scaffold.** `crates/ffb-model/src/model/server_revision.rs`
   modelled on `java_defect_fixes.rs`; the field on `Game` (`serde(default)`, not hashed);
   `ServerRevision::at(..)`; `--server-revision` on `ffb-parity` and `tape_replay`; `revision` in
   a tape's `meta.json`. No switch yet. Done: the 3.2.0 profile runs the smoke green on the cert24
@@ -205,16 +210,42 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U6 — The comparison and the 1:1 rule
 
-- [ ] **U6.1** Events compared in order and with payload for the paired kinds
+- [x] **U6.1** done 2026-12-13 (per step, not in raw order): measured first, the paired events
+  never come in Java's report order inside one apply (every smoke game: e.g. Rust goForItRoll,
+  dodgeRoll, playerAction where Java has playerAction, dodgeRoll, goForItRoll), because the
+  bridged events follow the hand-emitted ones. Nothing reads that order: the GUI server sends
+  reports, never GameEvents, and the REPORTS line already compares Java's channel in order with
+  full payload. So events now carry the step index `i` of their reports (`runner.rs`; the
+  pregame and a concession take theirs with `take_all_events`, split out of `apply`), and
+  `compare_steps` checks per step that each paired kind's events equal the Rust reports of that
+  step (Rust reports stand for Java's: Java's `i` is one higher on about half the reports).
+  Smoke 15/15 green with it. Payload stays on REPORTS.
+  Item as written: Events compared in order and with payload for the paired kinds
   (`event_compare.rs`).
-- [ ] **U6.2** The legal-action set compared at each decision (`comparator.rs:221-224`; it is
+- [ ] **U6.2** (checked 2026-12-13: NOT logged. Both harnesses write the placeholder
+  `actions: ["EndTurn"]` on every step, `runner.rs:1250`; 2,227 smoke steps all hold one
+  action. Needs the legal set enumerated on both sides in one vocabulary, so a jar rebuild:
+  after cert24's runs end.) The legal-action set compared at each decision (`comparator.rs:221-224`; it is
   logged already).
 - [ ] **U6.3 Rust-only state.** Every field and gate on the engine path with no Java counterpart
   (`move_after_foul`, `blood_lust_discards_move_stack`, `folded_blitz_target`, the `acted` gate,
   the `#[serde(skip)]` server flags) gets the Java lines it stands for in a doc comment and a
   test, or is replaced by Java's mechanism. With it: one written list of where the folded agent
   path and the parked GUI path may differ, and a test per difference.
-- [ ] **U6.4** JD-011 traced (`docs/JAVA_DEFECTS.md:366`); Rust's resume of the SD-002 and SD-003
+- [~] **U6.4** (2026-12-13, read from code, no run yet) JD-011: in bb2025 `Foul` the sequence
+  is FOUL, HANDLE_DROP_PLAYER_CONTEXT, APOTHECARY(DEFENDER), REFEREE (`generator/bb2025/Foul.java:30-33`).
+  `StepHandleDropPlayerContext.executeStep` publishes INJURY_RESULT once (:157) to the whole stack;
+  nothing consumes it (`StepStack.publishStepParameter` :75-89 stops only on `consume`), and the
+  context carries ApothecaryMode.DEFENDER (`StepFoul` :94-103), so both APOTHECARY and REFEREE
+  should take it. When REFEREE has it, `SneakyGitBehaviour` :88-127 always sets a next action
+  (and reads `getArmorRoll()`, null for the no-roll B&C break: an NPE path, JD-002's). So the
+  hang means the result never reached REFEREE: the open question is whether the drop-context
+  step ran at all in that game (the report stream shows no referee report). Next: a Java debug
+  TRACE run of goblin bb2025 seed 11 (publishes / receives lines) on the frozen jar.
+  SD-003 ported (Rust's server load now refuses what Java cannot read, `game_state.rs`
+  `sd003_unreadable`); SD-002 checked field by field and mirrored (`JAVA_DEFECTS.md`). Left of
+  U6.4: the JD-011 TRACE run.
+  Item: JD-011 traced (`docs/JAVA_DEFECTS.md:366`); Rust's resume of the SD-002 and SD-003
   fields checked against Java.
 
 ## U7 — Reserved

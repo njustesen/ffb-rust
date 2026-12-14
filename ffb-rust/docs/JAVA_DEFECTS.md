@@ -396,7 +396,7 @@ Defects of the stock Java **server** (outside the engine, so no `Game::defect_fi
 | **Surfaces as** | A game written by `GameState.toJsonValue` and read back by `initFrom` plays differently from the original: a resumed blitz charges its after-block GO_FOR_IT a square, an apothecary step skips `InjuryResult.applyTo`'s stats and blood spot, a deselect sends no `actingPlayerSetStrength`, a chain push loses its first Pushback (the second push moves only the occupant). |
 | **Effect** | A game resumed from the database (a server restart, `GameCache` reload) mid-action can differ from the uninterrupted game. |
 | **Found on** | 2026-12-09 (R6.1c/d), the replay follower, which copies the game through this JSON before every probed command: each gap showed as a correct command that no longer matched the replay (1887698 sync 407 for the pushback stack). The follower carries the fields across by reflection (`ReplayFollow.copy`). |
-| **Rust** | Not yet checked: whether Rust's resume path (`GameState::init_from`) mirrors each loss is an open item (FINISH_BACKLOG R6.1c/d). |
+| **Rust** | Mirrored, checked 2026-12-13 (U6.4) from the code. The server's load (`ffb-server` `GameState::init_from` → `DriverGameState::from_json`) reads only the Java-shaped JSON, and `to_json_value` writes no `Step::unsaved_json`; only the harness's `reload_from_json` carries those across, as the Java follower does. Per field: the steps' unsaved state (bb2016 `StepGoForIt.ballAndChainGfi`, bb2025 `StepPushback.pushbackStack`, `StepMoveBallAndChain`, `StepKickoffReturn`) and `InjuryContext.suffered_injury` are lost; the ActingPlayer fields Java does not write come back at their defaults (`Game::from_java_json` builds a new game; `acting_player.rs` `init_from` reads the same keys as Java :553-592); `FieldModel::init_from` re-stamps arrivals in player-data order, so a shared square answers as Java's rebuilt `fPlayerIdByCoordinate` does. |
 
 ## SD-003 — an `InjuryTypeServer` in the game-state JSON cannot be read back
 
@@ -406,7 +406,7 @@ Defects of the stock Java **server** (outside the engine, so no `Game::defect_fi
 | **Surfaces as** | `GameState.initFrom` throws for any saved game whose step stack holds a `StepSteadyFooting` with an injury type (or a `StepFallDown`). |
 | **Effect** | Such a game cannot be resumed at all. |
 | **Found on** | 2026-12-09 (R6.1c/d), the replay follower on 1887698 (the stack trace through `StepSteadyFooting.initFrom`). The follower drops the key before `initFrom` and carries the object across (`ReplayFollow.stripInjuryTypeServer`). |
-| **Rust** | Not yet checked (same open item as SD-002). |
+| **Rust** | Ported 2026-12-13 (UPSTREAM_BACKLOG U6.4): `GameState::init_from` (`ffb-server/src/game_state.rs`, the DB and backup load) refuses a game whose `fallDown` step or `steadyFooting` context holds a non-null `injuryType`, with Java's message; test `a_saved_server_injury_type_cannot_be_read_back_sd003`. Before, Rust read it back and resumed a game Java cannot. The harness's resume check (`reload_from_json`) does not apply it, as the Java follower strips the key. |
 
 ---
 

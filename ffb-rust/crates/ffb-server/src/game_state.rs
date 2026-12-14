@@ -276,6 +276,9 @@ impl GameState {
     /// counter starts again (Java's generator is the GameState's own, fresh).
     pub fn init_from(&mut self, json: &str) -> Result<(), String> {
         let value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if let Some(e) = Self::sd003_unreadable(&value) {
+            return Err(e);
+        }
         // `gameStatus` is read onto the game by the driver (read_state_json).
         let driver = DriverGameState::from_json(&value, 0)?;
         self.game_log = GameLog::new();
@@ -293,6 +296,32 @@ impl GameState {
         // A game loaded after its end has had StepEndGame already.
         self.end_game_handled = self.is_finished();
         Ok(())
+    }
+
+    /// JAVA_DEFECTS SD-003, ported: Java cannot read back an `InjuryTypeServer`. A non-null
+    /// `injuryType` reaches `InjuryTypeServerFactory.forName` (:58-63), whose `serverType`
+    /// (:70-74) takes `clazz.getTypeParameters()[0]` of classes that declare none and throws
+    /// ArrayIndexOutOfBoundsException, so `GameState.initFrom` fails. The readers: every
+    /// `StepFallDown.initFrom` (bb2016 :119, bb2020 / bb2025 :111, unconditional) and
+    /// `SteadyFootingContext.initFrom` (:106-107, when defined) under `StepSteadyFooting`
+    /// (:310). A null value never reaches the factory (`JsonEnumWithNameOption` :31-33). The
+    /// harness's resume check (`DriverGameState::reload_from_json`) does not come here, as the
+    /// Java follower strips the key (`ReplayFollow.stripInjuryTypeServer`).
+    pub fn sd003_unreadable(value: &serde_json::Value) -> Option<String> {
+        let steps = value.pointer("/stepStack/steps").and_then(|s| s.as_array()).into_iter().flatten()
+            .chain(value.get("currentStep"));
+        for step in steps {
+            let injury_type = match step.get("stepId").and_then(|s| s.as_str()) {
+                Some("fallDown") => step.get("injuryType"),
+                Some("steadyFooting") => step.pointer("/steadyFootingContext/injuryType"),
+                _ => None,
+            };
+            if let Some(name) = injury_type.and_then(|v| v.as_str()) {
+                return Some(format!("SD-003: InjuryTypeServer '{name}' cannot be read back \
+                    (ArrayIndexOutOfBoundsException: Index 0 out of bounds for length 0)"));
+            }
+        }
+        None
     }
 }
 
@@ -398,6 +427,26 @@ mod tests {
         gs.init_from(&json).unwrap();
 
         assert_eq!(gs.generate_command_nr(), 1);
+    }
+
+    /// SD-003 (InjuryTypeServerFactory :70-74 via StepFallDown.initFrom :111 and
+    /// SteadyFootingContext.initFrom :106-107): a saved injury type cannot be read back; a null one,
+    /// and the common `injuryType` of an injury context elsewhere, can.
+    #[test]
+    fn a_saved_server_injury_type_cannot_be_read_back_sd003() {
+        use serde_json::json;
+        let fall = json!({"stepStack": {"steps": [{"stepId": "fallDown", "injuryType": "dropGFI"}]}});
+        assert!(GameState::sd003_unreadable(&fall).is_some());
+        let steady = json!({"currentStep": {"stepId": "steadyFooting",
+            "steadyFootingContext": {"injuryType": "block"}}});
+        assert!(GameState::sd003_unreadable(&steady).is_some());
+        let null_type = json!({"stepStack": {"steps": [{"stepId": "fallDown", "injuryType": null}]}});
+        assert!(GameState::sd003_unreadable(&null_type).is_none());
+        let elsewhere = json!({"currentStep": {"stepId": "apothecary",
+            "injuryResult": {"injuryContext": {"injuryType": "block"}}}});
+        assert!(GameState::sd003_unreadable(&elsewhere).is_none());
+        let mut gs = GameState::new(1);
+        assert!(gs.init_from(&fall.to_string()).unwrap_err().starts_with("SD-003"));
     }
 
     #[test]
