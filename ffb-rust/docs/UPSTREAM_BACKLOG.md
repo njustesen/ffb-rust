@@ -523,6 +523,19 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     Iron Hard Skin (InjuryTypeFireball :37-38 via `specialEffectArmourModifiers`). Re-verdict on
     the fix: **bc10 100/100 GREEN** with states, reports and events SAME. Gate 10 cells +
     snotling ×2 ok. The 1,000-game set runs on cert25's frozen binaries.
+  - 12-14 ~23:30 (merged into cert13): the 1,000-game set's 7 reds in its first ~230 games all
+    fixed, each repro SAME: StepPickMeUp events, multi-block ordered push and the server's 3.2.0
+    revision default (earlier), StepEndBlocking clears the target selection before the move-on
+    decorations (bb2025 :400-404), StepEndBlocking keeps BLOCKED players through end turn /
+    action (:217-225), `clientSwoop` encoded by the BC client, the stack digest names a step by
+    its Java constant (`multiblockfork`). The cert26 star / skill reds were fixed in the same
+    round: a skill re-roll alone raises the re-roll dialog with an empty bank (UtilServerReRoll
+    :43-53, bb2020 RollMechanic :255-266), the modifying skill rides on the dialog (bb2020 GFI,
+    jump, pass, Hail Mary), Working in Tandem needs a marking partner, block strength counts the
+    attacker's own assists on a shared square (`findBlockStrength` on players), a saved fumble
+    offers the re-roll as no fumble (StepPass :236/:249/:252). Each with a Java-cited test (the
+    agent argued fail-without-fix from the asserted values, not by a fix-off run). The set keeps
+    running on cert25 as a bug finder; its certificate run is on the next frozen pair.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
