@@ -6,7 +6,9 @@ use ffb_model::enums::{ApothecaryMode, PlayerState, SendToBoxReason, PS_PRONE};
 use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use ffb_model::model::game::Game;
+use ffb_model::model::SpecialEffect;
 use ffb_mechanics::modifiers::{ARMOR_FIREBALL, INJURY_FIREBALL};
+use ffb_mechanics::modifiers::armor_modifier_factory::ArmorModifierFactory;
 use ffb_mechanics::modifiers::injury_modifier_factory::InjuryModifierFactory;
 use crate::injury::{InjuryContext, InjuryTypeServer, do_armor_roll, do_injury_roll_for_player, recalc_armor_broken};
 use crate::injury::injuryType::modification_aware_injury_type_server::leak_injury_modifier;
@@ -29,7 +31,23 @@ impl InjuryTypeServer for InjuryTypeFireball {
         if !self.ctx.armor_broken {
             do_armor_roll(game, rng, &mut self.ctx, defender_id);
             if !self.ctx.armor_broken {
-                self.ctx.add_armor_modifier(ARMOR_FIREBALL);
+                // Java InjuryTypeFireball.java:37-38: every modifier
+                // `ArmorModifierFactory.specialEffectArmourModifiers(FIREBALL, pDefender)` returns --
+                // the Fireball special effect, or, for a defender with an
+                // `ignoresArmourModifiersFromSkills` skill, that skill's own value-0 marker
+                // (ArmorModifierFactory.java:65-67, IronHardSkin.java:24).
+                if let Some(defender) = game.player(defender_id) {
+                    let factory = ArmorModifierFactory::new(game.rules);
+                    for m in factory.special_effect_armour_modifiers(SpecialEffect::FIREBALL, defender) {
+                        if m.get_special_effect().is_some() {
+                            self.ctx.add_armor_modifier(ARMOR_FIREBALL);
+                        } else {
+                            // The only non-special-effect result: Iron Hard Skin's marker.
+                            self.ctx.add_armor_modifier(ffb_mechanics::modifiers::Modifier::new(
+                                "Iron Hard Skin", 0, game.rules));
+                        }
+                    }
+                }
                 recalc_armor_broken(game, &mut self.ctx, defender_id);
             }
         }
@@ -135,6 +153,27 @@ mod tests {
         assert!(!t.ctx.armor_modifiers.contains(&ARMOR_FIREBALL));
         assert!(t.ctx.injury_modifiers.contains(&INJURY_FIREBALL));
     }
+    /// Java InjuryTypeFireball.java:36-39 adds whatever `ArmorModifierFactory
+    /// .specialEffectArmourModifiers(FIREBALL, defender)` returns; for an Iron Hard Skin defender
+    /// that is the skill's value-0 "Iron Hard Skin" marker (ArmorModifierFactory.java:65-67,
+    /// IronHardSkin.java:22-24), not the +1 Fireball. The roll that +1 would have broken then
+    /// holds: PRONE, and the report names Iron Hard Skin (bc10 s1199613 report 184).
+    #[test]
+    fn iron_hard_skin_replaces_the_fireball_armour_bonus() {
+        let mut probe = GameRng::new(1);
+        let natural = probe.d6() + probe.d6();
+        let mut game = game_with_armor(natural + 1); // raw roll saves; +1 would break it.
+        game.team_home.players[0].starting_skills
+            .push(ffb_model::model::SkillWithValue::new(ffb_model::enums::SkillId::IronHardSkin));
+        let mut t = InjuryTypeFireball::new();
+        let mut rng = GameRng::new(1);
+        t.handle_injury(&game, &mut rng, None, "p1", coord(), None, None, ApothecaryMode::Defender);
+        let names: Vec<&str> = t.ctx.armor_modifiers.iter().map(|m| m.name).collect();
+        assert_eq!(names, vec!["Iron Hard Skin"]);
+        assert!(!t.ctx.armor_broken);
+        assert_eq!(t.ctx.injury.map(|s| s.base()), Some(PS_PRONE));
+    }
+
     // NOTE (test equalization): new_creates_instance_with_correct_apo_mode and
     // injury_context_returns_context pruned — Rust ctor/accessor plumbing with no Java twin.
 
