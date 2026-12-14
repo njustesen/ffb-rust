@@ -160,7 +160,28 @@ n128 (bomb injuries modification-aware + bomb victims in a DropPlayerContext) is
 dwarfen grit group: it only matters through a defender-side modification (Dwarfen Grit) and
 needs the SpecialEffect sequence's HANDLE_DROP_PLAYER_CONTEXT of n127.
 
-Not ported: 0909 StepInitBomb's `outOfBounds` JSON field (Rust's `json_fields` has no game
+### Dwarfen grit (10 rows) -- started, NOT done
+
+| switch (master date) | rows | 0909 Java | Rust | tests |
+|---|---|---|---|---|
+| `DWARFEN_GRIT` (07-06, end state `c4f069a34`) | n54, n121 (n120's validity set superseded by n121's validForAllInjuryTypes) | `skill/bb2025/special/DwarfenGrit.java`, `injury/modification/bb2025/DwarfenGritModification.java`, `InjuryContextModification.isValidType` / `appliesToDefender`, `ModificationAwareInjuryTypeServer.java:36-63` (defender branch), `bb2025/shared/StepHandleDropPlayerContext.java:134-140` (dialog to the defender) | `SkillId::DwarfenGrit` + `SkillFactory::UPSTREAM_SKILL_NAMES` (same shape as groups 1-5, resolved at the loading revision; `LoadingRevision::set` in runner.rs / tape.rs, identical lines to groups 1-5), `injury/modification/bb2025/dwarfen_grit_modification.rs`, `applies_to_defender` on the trait, `modification_aware_injury_type_server.rs`, bb2025 `step_handle_drop_player_context.rs` | `dwarfen_grit_resolves_only_from_its_switch_on`, `only_a_rolled_broken_armour_is_re_rolled`, `a_broken_armour_offers_the_defenders_dwarfen_grit_from_the_switch_on`, `a_dwarfen_grit_re_roll_asks_the_defenders_coach_from_the_switch_on` |
+
+Left for this group (one more switch, master 07-06): n120 / n122 / n123 / n124 / n125 / n127 /
+n128 / n129 / n130 -- InjuryTypeDropDodge(ForSpp), DropGFI, DropJump, KegHit, TTMLanding,
+TTMHitPlayer(ForSpp), Fireball, BombWithModifier(ForSpp), Sabotaged made modification-aware
+(same dice without a Dwarfen Grit), and the bb2025 routing through a DropPlayerContext +
+HANDLE_DROP_PLAYER_CONTEXT: StepRightStuff (RightStuffCommand replaced), StepInitScatterPlayer
+(DropPlayerCommand replaced), StepSpecialEffect fireball + bomb, StepDropFallingPlayers'
+attacker injury; generators ThrowTeamMate, ScatterPlayer, SpecialEffect, Block, BlitzBlock gain
+HANDLE_DROP_PLAYER_CONTEXT after STEADY_FOOTING (step and model-change order change on every
+attacker-down block at 0909). Until then Dwarfen Grit fires only for injury types that were
+modification-aware at 3.2.0 (Block, Foul, Chainsaw, Stab, ...). Related rows of other groups the
+full grit behaviour needs: n119 (bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT, "drop player
+context") and n204 (dialog to `fAttackerId`, "injury modifier prompt").
+
+### Both groups: notes
+
+Bomb, not ported: 0909 StepInitBomb's `outOfBounds` JSON field (Rust's `json_fields` has no game
 access; no behaviour). Checkers: `check_generator_ports.py` drops `is_on(..sw::..)` blocks (the
 other U1.5 agent's change, taken over verbatim); `check_step_parameters.py` gains
 `UPSTREAM_CLASS_KEYS` for keys a switch adds to one class only (SKIP on StepInitBomb,

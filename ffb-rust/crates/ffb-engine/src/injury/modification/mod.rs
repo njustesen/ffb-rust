@@ -62,6 +62,9 @@ pub(crate) fn modification_for_skill(skill: SkillId, rules: Rules) -> Option<Box
         // bb2025/KrumpAndSmashBehaviour, bb2025/LoneFoulerBehaviour
         SkillId::KrumpAndSmash => Some(Box::new(bb2025::krump_and_smash_modification::KrumpAndSmashModification::new())),
         SkillId::LoneFouler => Some(Box::new(bb2025::lone_fouler_modification::LoneFoulerModification::new())),
+        // §U1.5 DWARFEN_GRIT: upstream bb2025/DwarfenGritBehaviour (0909) registers
+        // DwarfenGritModification (the skill only resolves from that switch on).
+        SkillId::DwarfenGrit => Some(Box::new(bb2025::dwarfen_grit_modification::DwarfenGritModification::new())),
         _ => None,
     }
 }

@@ -211,15 +211,26 @@ impl StepHandleDropPlayerContext {
             if needs_dialog {
                 let mut event = None;
                 let mut skill = None;
+                let mut modified_defender_id = None;
                 if let Some(ctx) = self.drop_player_context.as_mut() {
                     if let Some(ir) = ctx.injury_result.as_mut() {
                         event = ir.report(game);
-                        skill = ir.injury_context().modified_injury_context.as_ref()
-                            .and_then(|m| m.used_skill_id);
+                        let modified = ir.injury_context().modified_injury_context.as_ref();
+                        skill = modified.and_then(|m| m.used_skill_id);
+                        modified_defender_id = modified.and_then(|m| m.defender_id.clone());
                     }
                 }
                 // Java: playerId = game.getActingPlayer().getPlayerId(); skill = modified.getUsedSkill().
-                self.player_id = game.acting_player.player_id.clone();
+                // §U1.5 DWARFEN_GRIT (0909 :134-135, dd6d5323f): `if (skill.getSkillBehaviour()
+                // .getInjuryContextModification().appliesToDefender()) playerId = fDefenderId`.
+                let applies_to_defender = game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+                    && skill.and_then(|s| crate::injury::modification::modification_for_skill(s, game.rules))
+                        .is_some_and(|m| m.applies_to_defender());
+                self.player_id = if applies_to_defender {
+                    modified_defender_id
+                } else {
+                    game.acting_player.player_id.clone()
+                };
                 self.skill = skill;
                 // Java: UtilServerDialog.showDialog(getGameState(), new DialogSkillUseParameter(playerId, skill, 0), true)
                 crate::util::util_server_dialog::UtilServerDialog::show_dialog(
@@ -394,6 +405,39 @@ mod tests {
 
     fn make_injury_result() -> Box<InjuryResult> {
         Box::new(InjuryResult::new(ApothecaryMode::Defender))
+    }
+
+    #[test]
+    fn a_dwarfen_grit_re_roll_asks_the_defenders_coach_from_the_switch_on() {
+        // §U1.5 DWARFEN_GRIT, 0909 StepHandleDropPlayerContext.java:134-140: a modification that
+        // appliesToDefender (Dwarfen Grit) is offered to injuryContext.fDefenderId; 3.2.0 :132
+        // always names the acting player.
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, expected) in [(ServerRevision::base(), "h1"), (ServerRevision::at("0909").unwrap(), "a1")] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            add_player(&mut game, "h1");
+            add_player(&mut game, "a1");
+            game.acting_player.player_id = Some("h1".into());
+            let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+            ctx.defender_id = Some("a1".into());
+            ctx.armor_broken = true;
+            ctx.injury = Some(ffb_model::enums::PlayerState::new(ffb_model::enums::PS_KNOCKED_OUT));
+            let mut modified = ctx.clone();
+            modified.used_skill_id = Some(SkillId::DwarfenGrit);
+            ctx.modified_injury_context = Some(Box::new(modified));
+            let mut dpc = make_dpc("a1");
+            dpc.injury_result = Some(Box::new(InjuryResult {
+                injury_context: ctx,
+                knocked_out: false, rip: false, already_reported: false, pre_regeneration: true,
+                uid: InjuryResult::next_uid(),
+            }));
+            let mut step = StepHandleDropPlayerContext::new();
+            step.set_parameter(&StepParameter::DropPlayerContext(dpc));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::Continue);
+            assert_eq!(step.player_id.as_deref(), Some(expected), "{rev:?}");
+        }
     }
 
     #[test]

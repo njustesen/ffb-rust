@@ -219,6 +219,10 @@ pub enum SkillId {
     UnstoppableMomentum,
     ViciousVines,
     WatchOut,
+    // ── §U1.5 groups 6-12: upstream skills after 3.2.0 ──
+    /// Java `skill.bb2025.special.DwarfenGrit` -- upstream after 3.2.0 (switch DWARFEN_GRIT,
+    /// 0909 `DwarfenGrit.java`: super("Dwarfen Grit", TRAIT, ONCE_PER_GAME)); Josef Bugman.
+    DwarfenGrit,
 }
 
 impl SkillId {
@@ -453,6 +457,7 @@ impl SkillId {
             SkillId::UnstoppableMomentum => "UnstoppableMomentum",
             SkillId::ViciousVines => "ViciousVines",
             SkillId::WatchOut => "WatchOut",
+            SkillId::DwarfenGrit => "DwarfenGrit",
         }
     }
 
@@ -506,6 +511,8 @@ impl SkillId {
             SkillId::ViciousVines | SkillId::WatchOut => OncePerHalf,
             // FrenziedRush/PutridRegurgitation: bb2020=OncePerGame, bb2025=OncePerHalf — use bb2025
             SkillId::FrenziedRush | SkillId::PutridRegurgitation => OncePerHalf,
+            // Java bb2025/special/DwarfenGrit (0909, §U1.5 DWARFEN_GRIT): ONCE_PER_GAME
+            SkillId::DwarfenGrit => OncePerGame,
 
             // OncePerTurn (bb2025): Dodge, Pro, LoneFouler, SureFeet
             SkillId::Dodge | SkillId::Pro | SkillId::LoneFouler | SkillId::SureFeet => OncePerTurn,
@@ -1094,6 +1101,8 @@ impl SkillId {
             SkillId::ViciousVines => (SkillCategory::Trait, "Vicious Vines"),
             SkillId::ViolentInnovator => (SkillCategory::Devious, "Violent Innovator"),
             SkillId::WatchOut => (SkillCategory::Trait, "Watch Out!"),
+            // Java bb2025/special/DwarfenGrit (0909): super("Dwarfen Grit", TRAIT, ONCE_PER_GAME)
+            SkillId::DwarfenGrit => (SkillCategory::Trait, "Dwarfen Grit"),
             SkillId::WeepingDagger => (SkillCategory::Extraordinary, "Weeping Dagger"),
             SkillId::WhirlingDervish => (SkillCategory::Trait, "Whirling Dervish"),
             SkillId::WildAnimal => (SkillCategory::Extraordinary, "Wild Animal"),

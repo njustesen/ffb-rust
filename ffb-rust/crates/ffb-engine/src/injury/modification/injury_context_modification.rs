@@ -69,6 +69,11 @@ pub trait InjuryContextModification: Send + Sync {
     /// Java: requiresConditionalReRollSkill() — default false; OldPro returns true.
     fn requires_conditional_re_roll_skill(&self) -> bool { false }
 
+    /// Upstream IInjuryContextModification.appliesToDefender() (0909, §U1.5 DWARFEN_GRIT):
+    /// default false; only DwarfenGritModification is true, so at 3.2.0 every modification is
+    /// the attacker's and the filters on it are no-ops.
+    fn applies_to_defender(&self) -> bool { false }
+
     /// Java: isValidType(InjuryType) — check if the injury type is in validInjuryTypes.
     fn is_valid_type(&self, injury_type_name: &str) -> bool {
         self.valid_types().contains(&injury_type_name)
