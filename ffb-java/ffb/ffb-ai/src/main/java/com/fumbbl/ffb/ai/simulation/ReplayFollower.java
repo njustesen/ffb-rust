@@ -149,6 +149,7 @@ public final class ReplayFollower {
         int cut = -1;
         String expected = null;
         long expectedGameTime = 0;
+        boolean expectedWaiting = false;
         JsonObject stateJson = null;
         java.util.Set<String> unknownPrayers = new java.util.HashSet<>();
         ReplayFollow follow = new ReplayFollow(server);
@@ -208,6 +209,7 @@ public final class ReplayFollower {
                 stateJson.add("game", game.toJsonValue());
                 sync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
                 expectedGameTime = game.getGameTime();
+                expectedWaiting = game.isWaitingForOpponent();
                 expected = FumbblReplayParser.canonicalGameJson(game);
             } else {
                 sync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
@@ -267,10 +269,19 @@ public final class ReplayFollower {
         // The gate: the replay's game after the coin-choice sync.
         // gameTime is the server's wall clock (UtilServerTimer.syncTime :33, now - started), not
         // game state: the replay's is FUMBBL's clock at that sync, the follower's today's.
+        // Known drift D17 (UPSTREAM_BACKLOG U3.3): waitingForOpponent is turn-timer bookkeeping
+        // (UtilServerDialog.showDialog :16-18 sets it with stopTurnTimer; read only by
+        // UtilServerStartGame :156 for the timer and by the client's display). The 2011-era
+        // servers of the bb2016 sample stopped the timer at the coin choice; 3.2.0's
+        // StepCoinChoice :74 / :86 passes stopTurnTimer=false. No jar of those servers exists, so
+        // no ServerRevision switch can carry it: compared as the replay has it, like gameTime.
         long gameTime = followed.getGameTime();
+        boolean waiting = followed.isWaitingForOpponent();
         followed.setGameTime(expectedGameTime);
+        followed.setWaitingForOpponent(expectedWaiting);
         String actual = FumbblReplayParser.canonicalGameJson(followed);
         followed.setGameTime(gameTime);
+        followed.setWaitingForOpponent(waiting);
         if (expected.equals(actual)) {
             String verdict = "EQUAL sync " + cut;
             if (FOLLOW) {
