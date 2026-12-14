@@ -822,7 +822,8 @@ impl Player {
             stat_injuries: vec![],
             current_spps: 0,
             career_spps: 0,
-            is_thrall: pos.is_thrall,
+            // Java `position.isThrall()` (RosterPosition.java:360-362: the tag OR the keyword).
+            is_thrall: pos.thrall(),
             is_big_guy: pos.is_big_guy,
             is_lineman: pos.is_lineman,
             race: pos.race.clone(),
@@ -859,7 +860,7 @@ impl Player {
         self.position_passing = position.passing;
         self.position_armour = position.armour;
         self.position_cost = position.cost;
-        self.is_thrall = position.is_thrall;
+        self.is_thrall = position.thrall();
         self.is_big_guy = position.is_big_guy;
         self.is_lineman = position.is_lineman;
         self.race = position.race.clone();
@@ -1124,7 +1125,7 @@ impl Player {
         self.position_armour = position.armour;
         self.position_cost = position.cost;
         self.position_team_with_position_id = position.team_with_position_id.clone();
-        self.is_thrall = position.is_thrall;
+        self.is_thrall = position.thrall();
         self.is_big_guy = position.is_big_guy;
         self.is_lineman = position.is_lineman;
         self.race = position.race.clone();

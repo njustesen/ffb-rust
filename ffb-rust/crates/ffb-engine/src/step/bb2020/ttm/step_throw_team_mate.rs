@@ -429,6 +429,33 @@ mod tests {
         found.expect("no seed in 0..200 produced an INACCURATE bb2020 throw");
     }
 
+    /// Java bb2020 ThrowTeamMateBehaviour.java:96-97: `askForReRollIfAvailable(gameState,
+    /// actingPlayer, rerolledAction, minimumRoll, false)` -- the re-roll dialog of a FUMBLED throw
+    /// carries `fumble = false` (bb2020 RollMechanic shows `DialogReRollParameter(.., fumble, ..)`).
+    #[test]
+    fn fumbled_throw_re_roll_dialog_carries_fumble_false() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let seed = (0..500u64).find(|s| GameRng::new(*s).d6() == 1).expect("a seed rolling 1");
+        let mut game = make_game();
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 1;
+        add_thrower(&mut game, "thrower", FieldCoordinate::new(10, 7), 4);
+        game.acting_player.player_id = Some("thrower".into());
+        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+        let mut step = StepThrowTeamMate::new();
+        step.thrown_player_id = Some("tp1".into());
+        let out = step.start(&mut game, &mut GameRng::new(seed));
+        assert_eq!(step.pass_result, Some(PassOutcome::Fumble));
+        assert!(out.prompt.is_some(), "the fumbled throw is offered a re-roll");
+        match game.dialog_parameter.as_ref() {
+            Some(DialogParameter::ReRoll(p)) => {
+                assert!(!p.fumble, "Java passes fumble=false");
+                assert_eq!(p.re_rolled_action.as_deref(), Some("Throw Team-Mate"));
+            }
+            other => panic!("expected the reRoll dialog, got {other:?}"),
+        }
+    }
+
     #[test]
     fn no_thrower_returns_next() {
         let mut game = make_game();

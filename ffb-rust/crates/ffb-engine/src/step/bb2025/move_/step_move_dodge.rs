@@ -712,11 +712,20 @@ impl StepMoveDodge {
                                     NamedProperties::CANCELS_CAN_REROLL_DODGE, false,
                                 ).is_empty()
                             });
+                        // Java bb2025 StepMoveDodge.java:440-444: `List<String> message =
+                        // Collections.singletonList("Diving Tackle can make this dodge fail. Reroll
+                        // the dodge now?")`, passed as the dialog's `messages` (U6.2 found Rust's
+                        // reRollProperties dialog without it).
+                        let dt_message = vec![Some(
+                            "Diving Tackle can make this dodge fail. Reroll the dodge now?".to_owned())];
                         let dt_prompt = if uncancelled_dodge_source.is_some() {
-                            ask_for_reroll_if_available(game, "DODGE", min_with_dt, false)
+                            let acting = game.acting_player.player_id.clone();
+                            let reroll_skill = crate::step::abstract_step_with_re_roll::find_skill_reroll_source(game, "DODGE");
+                            crate::step::util_server_re_roll::ask_for_reroll_if_available_with_messages(
+                                game, acting.as_deref(), "DODGE", min_with_dt, false, reroll_skill, dt_message)
                         } else {
-                            ask_for_reroll_if_available_for(
-                                game, player_id.as_deref(), "DODGE", min_with_dt, false)
+                            crate::step::util_server_re_roll::ask_for_reroll_if_available_with_messages(
+                                game, player_id.as_deref(), "DODGE", min_with_dt, false, None, dt_message)
                         };
                         if let Some(prompt) = dt_prompt {
                             self.dt_reroll_asked = true;
@@ -1195,6 +1204,25 @@ mod tests {
             .filter(|r| r.get_id() == ReportId::SKILL_USE).count();
         assert_eq!(would_not_help, 1, "Java: ReportSkillUse(null, Break Tackle, false, WOULD_NOT_HELP)");
         assert!(!step.using_break_tackle);
+    }
+
+    /// Java bb2025 StepMoveDodge.java:439-444: the Diving Tackle what-if re-roll offer passes
+    /// `messages = singletonList("Diving Tackle can make this dodge fail. Reroll the dodge now?")`
+    /// to `askForReRollIfAvailable`, so the `DialogReRollPropertiesParameter` it shows carries it.
+    #[test]
+    fn diving_tackle_re_roll_dialog_carries_java_s_message() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let (mut game, mut step) = dt_threat_fixture(4);
+        // AG4: min 4 bare, 6 with Diving Tackle: a 4 passes bare and fails to the tackler.
+        step.dodge_roll = 4;
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
+        assert!(out.prompt.is_some(), "the Diving Tackle re-roll is offered");
+        match game.dialog_parameter.as_ref() {
+            Some(DialogParameter::ReRollProperties(p)) => assert_eq!(
+                p.messages,
+                vec![Some("Diving Tackle can make this dodge fail. Reroll the dodge now?".to_owned())]),
+            other => panic!("expected the reRollProperties dialog, got {other:?}"),
+        }
     }
 
     /// Java "try BT + DT before reroll": the guard `getUnusedSkillWithProperty(player,
