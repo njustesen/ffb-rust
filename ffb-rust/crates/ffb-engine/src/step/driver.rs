@@ -1538,8 +1538,11 @@ impl DriverGameState {
 
     pub fn step_stack_digest(&self) -> String {
         let norm = |s: &str| s.replace('_', "").to_lowercase();
+        // Java prints the IStepLabel value (`getLabel()`): RETRY_DODGE is "dodgeAgain" there.
         let entry = |e: &DriverStepEntry| format!("{}:{}",
-            norm(&format!("{:?}", e.step.id())), e.label.as_deref().map(norm).unwrap_or_else(|| "-".to_string()));
+            norm(&format!("{:?}", e.step.id())),
+            e.label.as_deref().map(|l| norm(&crate::step::generator::sequence::labels::to_java(l)))
+                .unwrap_or_else(|| "-".to_string()));
         let mut s = self.current.as_ref().map(entry).unwrap_or_else(|| "-".to_string());
         for e in self.stack.steps.iter().rev() {
             s.push(';');
@@ -2785,6 +2788,19 @@ mod tests {
         gs.stack.push(DriverStepEntry::labelled(Box::new(NoOpStep(StepId::EndSelecting)), "END_SELECTING"));
         gs.stack.push(DriverStepEntry::new(Box::new(NoOpStep(StepId::StandUp))));
         assert_eq!(gs.step_stack_digest(), "initselecting:-;standup:-;endselecting:endselecting");
+    }
+
+    /// U5.1 (bc9 s1198824, tape line 34): ParityRunner.stepStackDigest prints `getLabel()`, the
+    /// IStepLabel VALUE, and two values are not their constant's name (IStepLabel.java:44,49):
+    /// RETRY_DODGE = "dodgeAgain", KICK_TM_DOUBLE_ROLLED = "kickTeamMateDoubleRolled".
+    #[test]
+    fn step_stack_digest_names_a_label_by_its_java_value() {
+        let mut gs = new_game(1);
+        gs.stack.clear();
+        gs.current = Some(DriverStepEntry::new(Box::new(NoOpStep(StepId::InitMoving))));
+        gs.stack.push(DriverStepEntry::labelled(Box::new(NoOpStep(StepId::KickTeamMate)), "KICK_TM_DOUBLE_ROLLED"));
+        gs.stack.push(DriverStepEntry::labelled(Box::new(NoOpStep(StepId::MoveDodge)), "RETRY_DODGE"));
+        assert_eq!(gs.step_stack_digest(), "initmoving:-;movedodge:dodgeagain;kickteammate:kickteammatedoublerolled");
     }
 
     /// R5.4b: each step's `toJsonValue` keys, as Java wrote them in the game-state dumps

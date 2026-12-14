@@ -257,7 +257,10 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
                 "interceptorId": if player_id.is_empty() { Value::Null } else { json!(player_id) }, "skill": null})),
             Some(AgentPrompt::PlayerChoice { reason, .. }) if reason == "pileDriver" => one(json!({"netCommandId": "clientPileDriver",
                 "playerId": if player_id.is_empty() { Value::Null } else { json!(player_id) }})),
-            Some(AgentPrompt::PlayerChoice { .. }) => one(json!({"netCommandId": "clientPlayerChoice",
+            // U5.1: the (mis)named SwarmingPlayers prompt is bb2025 StepCatchScatterThrowIn's
+            // DECLARE_DIVING_CATCH DialogPlayerChoiceParameter (:450, :460), answered with
+            // CLIENT_PLAYER_CHOICE (:143-148); bc smoke s1198977.
+            Some(AgentPrompt::PlayerChoice { .. } | AgentPrompt::SwarmingPlayers { .. }) => one(json!({"netCommandId": "clientPlayerChoice",
                 "playerChoiceMode": dialog.get("playerChoiceMode").cloned().unwrap_or(Value::Null),
                 "playerIds": if player_id.is_empty() { vec![] } else { vec![player_id.clone()] }})),
             _ => unencoded(),
@@ -278,6 +281,39 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
         }
         Action::InterceptWithSkill { player_id, skill_id } => one(json!({"netCommandId": "clientInterceptorChoice",
             "interceptorId": player_id, "skill": skill_name(*skill_id)?})),
+        // U5.1, the model agent's last decisions with no command:
+        // Java CLIENT_USE_MULTI_BLOCK_DICE_RE_ROLL (Savage Blow): the dice to re-roll.
+        Action::UseMultiBlockDiceReRoll { dice_indexes } => one(json!({
+            "netCommandId": "clientUseMultiBlockDiceReRoll", "blockDiceIndexes": dice_indexes})),
+        // Java StepWeatherMage :54-60 CLIENT_SELECT_WEATHER: `Weather.valueOf(name)` and the
+        // modifier, which the client takes from the dialog's option for that weather.
+        Action::SelectWeather { weather } => {
+            use ffb_engine::step::mixed::inducements::step_weather_mage::java_weather_constant;
+            let name = java_weather_constant(*weather);
+            let modifier = match &game.dialog_parameter {
+                Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SelectWeather(p)) =>
+                    p.options.get(name).copied().ok_or_else(|| format!("weather {name} is not in the dialog"))?,
+                _ => return Err("SelectWeather without its dialog".into()),
+            };
+            one(json!({"netCommandId": "clientSelectWeather", "name": name, "modifier": modifier}))
+        }
+        // Java bb2025 StepPickUp / StepTrickster CLIENT_PICK_UP_CHOICE.
+        Action::PickUpChoice { pick_up } => one(json!({"netCommandId": "clientPickUpChoice", "choicePickUp": pick_up})),
+        // Java StepInitPunt CLIENT_PUNT_TO_CROWD.
+        Action::PuntToCrowd { punt_to_crowd } => one(json!({"netCommandId": "clientPuntToCrowd", "puntToCrowd": punt_to_crowd})),
+        // The punt's square at StepInitPunt's wait: CLIENT_FIELD_COORDINATE in the coach's view,
+        // as the agent gives it (the step un-mirrors the away coach's square, `field_coordinate_action`).
+        // Before it, at the PUNT_MOVE player's move prompt: the client's switch to PUNT,
+        // CLIENT_ACTING_PLAYER(player, PUNT), which StepInitMoving takes as changePlayerAction and
+        // dispatches (bb2025 StepInitMoving `case PUNT`).
+        Action::Punt { coord: c } => match prompt {
+            Some(AgentPrompt::PuntTarget { .. }) =>
+                one(json!({"netCommandId": "clientFieldCoordinate", "fieldCoordinate": {"x": c.x, "y": c.y}})),
+            _ => match acting.as_deref() {
+                Some(id) => one(declare(id, PlayerAction::Punt)),
+                None => unencoded(),
+            },
+        },
         _ => unencoded(),
     }
 }
@@ -597,6 +633,50 @@ mod tests {
             let raw = FieldCoordinate::new(sent["x"].as_i64().unwrap() as i32, sent["y"].as_i64().unwrap() as i32);
             assert_eq!(field_coordinate_action(Some(&prompt), Some(raw), side), Some(a.clone()), "{side:?}");
         }
+    }
+
+    /// U5.1: the model agent's last decisions without a command. Savage Blow's dice
+    /// (CLIENT_USE_MULTI_BLOCK_DICE_RE_ROLL), the Weather Mage's weather (StepWeatherMage :54-60:
+    /// `Weather.valueOf(name)` with the dialog's modifier for it), the pick-up and punt-to-crowd
+    /// answers each decode back to the decision; the punt is CLIENT_ACTING_PLAYER(PUNT) at the
+    /// move prompt (bb2025 StepInitMoving `case PUNT`) and the square at StepInitPunt's wait.
+    #[test]
+    fn the_last_model_decisions_are_client_commands() {
+        use crate::handler::server_command_handler_factory::field_coordinate_action;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::dialog::dialog_select_weather_parameter::DialogSelectWeatherParameter;
+        let mut g = game();
+        for a in [Action::UseMultiBlockDiceReRoll { dice_indexes: vec![0, 2] },
+                  Action::PickUpChoice { pick_up: true }, Action::PuntToCrowd { punt_to_crowd: false }] {
+            let cmds = encode(&g, None, TeamSide::Away, &a).unwrap();
+            assert_eq!(decode(&cmds[0], TeamSide::Away), a);
+        }
+        let weather = Action::SelectWeather { weather: ffb_model::enums::Weather::Blizzard };
+        assert!(encode(&g, None, TeamSide::Home, &weather).is_err(), "no dialog, no modifier");
+        let mut options = std::collections::HashMap::new();
+        options.insert("BLIZZARD".to_string(), -2);
+        options.insert("NICE".to_string(), 0);
+        g.dialog_parameter = Some(DialogParameter::SelectWeather(DialogSelectWeatherParameter { options }));
+        let cmds = encode(&g, None, TeamSide::Home, &weather).unwrap();
+        assert_eq!((&cmds[0]["name"], &cmds[0]["modifier"]), (&json!("BLIZZARD"), &json!(-2)));
+        assert_eq!(decode(&cmds[0], TeamSide::Home), weather);
+
+        g.acting_player.player_id = Some("a1".into());
+        let punt = Action::Punt { coord: FieldCoordinate::new(9, 4) };
+        let switch = encode(&g, None, TeamSide::Away, &punt).unwrap();
+        assert_eq!((&switch[0]["playerId"], &switch[0]["playerAction"]), (&json!("a1"), &json!("punt")));
+        let wait = AgentPrompt::PuntTarget { player_id: "a1".into(), squares: vec![] };
+        let square = encode(&g, Some(&wait), TeamSide::Away, &punt).unwrap();
+        let sent = &square[0]["fieldCoordinate"];
+        let raw = FieldCoordinate::new(sent["x"].as_i64().unwrap() as i32, sent["y"].as_i64().unwrap() as i32);
+        assert_eq!(field_coordinate_action(Some(&wait), Some(raw), TeamSide::Away), Some(punt));
+
+        // StepCatchScatterThrowIn :450 DECLARE_DIVING_CATCH, answered at :143-148 (s1198977)
+        let dc = AgentPrompt::SwarmingPlayers { team_id: "away".into(), eligible_players: vec!["a1".into()] };
+        let pick = encode(&g, Some(&dc), TeamSide::Away, &Action::SelectPlayer { player_id: "a1".into() }).unwrap();
+        assert_eq!((&pick[0]["netCommandId"], &pick[0]["playerIds"]), (&json!("clientPlayerChoice"), &json!(["a1"])));
+        let none = encode(&g, Some(&dc), TeamSide::Away, &Action::SelectPlayer { player_id: String::new() }).unwrap();
+        assert_eq!(none[0]["playerIds"], json!([]));
     }
 
     /// ParityRunner RE_ROLL_BLOCK_FOR_TARGETS_PROPERTIES: a multiple block's die goes as

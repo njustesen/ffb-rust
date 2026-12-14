@@ -8,9 +8,11 @@ mod stars;
 mod log_format;
 mod comparator;
 mod legal_set;
-mod report_compare;
+// UPSTREAM_BACKLOG U5.1: the BC set's tape verdict (ffb-server `tape::compare_streams`) compares
+// the two replays' report and event streams with these.
+pub mod report_compare;
 #[allow(dead_code)]
-mod event_compare;
+pub mod event_compare;
 mod update_progress;
 mod network_test;
 mod state_hash;
