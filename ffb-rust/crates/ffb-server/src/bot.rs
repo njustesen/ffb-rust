@@ -146,15 +146,21 @@ fn step(
     log::debug!("game {game_id}: engine <- {action:?} (bot {side:?})");
     let check = !table.declared.remove(&game_id);
     let mut action = action;
-    if let Some(declared) = record_on_tape(gs, side, &action, check) {
-        table.declared.insert(game_id);
-        // The declaration goes to the engine as the server takes the client's command: one the
-        // Java client parks (`gui_declaration`) parks here too, so the live game and its tape's
-        // replays take the same path (bc3 s1192625: a GAZE_MOVE dispatched by the fold left the
-        // move squares that Java's parked declaration clears at CLIENT_GAZE).
-        if let Some(parked) = declared {
-            action = parked;
+    match record_on_tape(gs, side, &action, check) {
+        Taped::Declared(declared) => {
+            table.declared.insert(game_id);
+            // The declaration goes to the engine as the server takes the client's command: one the
+            // Java client parks (`gui_declaration`) parks here too, so the live game and its tape's
+            // replays take the same path (bc3 s1192625: a GAZE_MOVE dispatched by the fold left the
+            // move squares that Java's parked declaration clears at CLIENT_GAZE).
+            if let Some(parked) = declared {
+                action = parked;
+            }
         }
+        // The decision after a parked declaration goes to the engine as the server takes its
+        // command (`server_view`).
+        Taped::Command(Some(server)) => action = server,
+        Taped::Command(None) | Taped::Not => {}
     }
     exit_when_tape_ended(gs);
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gs.handle_action(side, action))) {
@@ -195,11 +201,11 @@ fn step(
 /// R9.1: a recorded game's tape gets the bot's decision as the client commands a Java client
 /// sends for it (`bot_wire`), with the state the decision met; a decision no command stands for
 /// ends the tape with a line naming it.
-fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action: &Action, check: bool) -> Option<Option<Action>> {
+fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action: &Action, check: bool) -> Taped {
     if gs.tape.is_none() {
-        return None;
+        return Taped::Not;
     }
-    let Some(driver) = gs.driver.as_ref() else { return None };
+    let Some(driver) = gs.driver.as_ref() else { return Taped::Not };
     let hash = ffb_model::util::state_hash::state_hash(&driver.game);
     let dice = driver.rng.call_count;
     let encoded = crate::bot_wire::encode(&driver.game, driver.current_prompt(), side, action);
@@ -219,8 +225,9 @@ fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action:
             Ok(cmds) => {
                 let declared = declaration_alone(action, &cmds);
                 let parked = if declared { gui_parked(gs.driver.as_ref(), &cmds[0]) } else { None };
+                let server = if declared { None } else { server_view(gs.driver.as_ref(), side, action, &cmds) };
                 tape.record_group(home, &hash, dice, cmds, check);
-                return declared.then_some(parked);
+                return if declared { Taped::Declared(parked) } else { Taped::Command(server) };
             }
             Err(what) => {
                 log::warn!("game {game_id}: the bot's decision has no client command: {what}");
@@ -228,7 +235,47 @@ fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action:
             }
         }
     }
-    None
+    Taped::Not
+}
+
+/// What `record_on_tape` did with a bot decision.
+enum Taped {
+    /// No tape (or no command for the decision).
+    Not,
+    /// A folded activation recorded as the declaration alone; `Some`: the parked declaration the
+    /// engine gets instead (`gui_parked`).
+    Declared(Option<Action>),
+    /// Any other decision; `Some`: the action the server makes of its command (`server_view`).
+    Command(Option<Action>),
+}
+
+/// The bot's decision at a parked declaration (StepInitSelecting waiting with the declared
+/// player), as the server takes the one client command it is recorded as. The agents answer a
+/// parked *_MOVE declaration as they answer the folded one's move prompt, with actions the
+/// engine's StepInitSelecting does not take in that form: a Punt (recorded as
+/// CLIENT_ACTING_PLAYER(PUNT), which Java bb2025 StepInitSelecting :132-138 dispatches at once,
+/// PUNT being forceDispatch, PlayerAction :123-125) and the Throw / Kick Team-Mate's thrown player
+/// (CLIENT_THROW_TEAM_MATE, StepInitSelecting :290-311). Left to the engine as they were, the punt
+/// did nothing live while the tape's replays punted (cert25 s1218703 command 264).
+pub fn server_view(driver: Option<&DriverGameState>, side: TeamSide, action: &Action, cmds: &[serde_json::Value]) -> Option<Action> {
+    use ffb_protocol::commands::any_client_command::AnyClientCommand;
+    use ffb_protocol::net_command_factory::{AnyNetCommand, NetCommandFactory};
+    use crate::handler::server_command_handler_factory::{decode_command, gui_declaration};
+    let driver = driver?;
+    if driver.current_step_id() != Some(ffb_engine::step::StepId::InitSelecting) || cmds.len() != 1 {
+        return None;
+    }
+    if !matches!(action, Action::Punt { .. } | Action::ThrowTeamMate { .. } | Action::KickTeamMate { .. }) {
+        return None;
+    }
+    let Some(AnyNetCommand::Client(cmd)) = NetCommandFactory::new().for_json_value(&cmds[0]) else { return None };
+    if let AnyClientCommand::ClientActingPlayer(a) = &cmd {
+        if let Some(parked) = gui_declaration(a.player_id.clone().zip(a.player_action).map(|(id, pa)| (id, pa, a.jumping)),
+            driver.current_step_id(), driver.game.field_model.target_selection_state.is_none(), driver.game.rules) {
+            return Some(parked);
+        }
+    }
+    decode_command(cmd, side).ok()
 }
 
 /// A folded activation sent as the declaration alone. Except for a plain MOVE, which parks in
@@ -251,13 +298,11 @@ fn gui_parked(driver: Option<&DriverGameState>, cmd: &serde_json::Value) -> Opti
     let Some(AnyNetCommand::Client(AnyClientCommand::ClientActingPlayer(a))) = NetCommandFactory::new().for_json_value(cmd) else {
         return None;
     };
-    // Throw / Kick Team-Mate keep the fold: the agents answer its move prompt with the thrown
-    // player and then the ThrowTeamMateTarget prompt, which the parked step does not show
-    // (bc5: six reds at the second CLIENT_THROW_TEAM_MATE).
-    if matches!(a.player_action, Some(ffb_model::enums::PlayerAction::ThrowTeamMateMove
-        | ffb_model::enums::PlayerAction::KickTeamMateMove)) {
-        return None;
-    }
+    // Throw / Kick Team-Mate park too (they kept the fold after bc5, whose agents' thrown-player
+    // answer reached the parked step as the folded action and raised no ThrowTeamMateTarget
+    // prompt; `server_view` now hands the step the CLIENT_THROW_TEAM_MATE). The fold rolled the
+    // activation's negatraits at the declaration: a failed Bone Head ended it before any command
+    // the Java client sends, so the tape's replays never rolled it (cert25 s1215408 command 367).
     crate::handler::server_command_handler_factory::gui_declaration(
         Some((a.player_id?, a.player_action?, a.jumping)), driver.current_step_id(),
         driver.game.field_model.target_selection_state.is_none(), driver.game.rules)
@@ -554,6 +599,107 @@ mod tests {
         locked.locked = true;
         g.field_model.pushback_squares = vec![locked];
         assert_eq!(addressee(&g, &pushback), Addressee::Side(TeamSide::Home));
+    }
+
+    /// A home Kick Team-Mate ogre "k" with Bone Head at (10,7), a Right Stuff team-mate "s" next to
+    /// it holding the ball, an away player far off; the Select sequence waits in StepInitSelecting.
+    fn selecting() -> DriverGameState {
+        use ffb_model::enums::{PlayerState, SkillId, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::team::Team;
+        use ffb_model::types::FieldCoordinate;
+        let player = |id: &str, nr: i32| Player { id: id.into(), name: id.into(), nr, position_id: "pos".into(),
+            movement: 5, strength: 5, agility: 4, passing: 5, armour: 10, ..Default::default() };
+        let mut home = Team::default();
+        home.id = "home".into();
+        let mut k = player("k", 1);
+        k.add_skill(SkillId::BoneHead);
+        k.add_skill(SkillId::KickTeamMate);
+        let mut s = player("s", 2);
+        s.add_skill(SkillId::RightStuff);
+        s.add_skill(SkillId::Punt);
+        home.players.extend([k, s]);
+        let mut away = Team::default();
+        away.id = "away".into();
+        away.players.push(player("a", 1));
+        let mut g = Game::new(home, away, ffb_model::enums::Rules::Bb2025);
+        for (id, x) in [("k", 10), ("s", 11), ("a", 20)] {
+            g.field_model.set_player_coordinate(id, FieldCoordinate::new(x, 7));
+            g.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(true));
+        }
+        g.field_model.ball_coordinate = Some(FieldCoordinate::new(11, 7));
+        g.field_model.ball_in_play = true;
+        g.home_playing = true;
+        let mut d = DriverGameState::from_game(g, 7);
+        d.push_sequence(ffb_engine::step::generator::bb2025::select::Select::build_sequence(&Default::default()));
+        d.run_until_prompt();
+        assert_eq!(d.current_step_id(), Some(ffb_engine::step::StepId::InitSelecting));
+        d
+    }
+
+    /// cert25 s1215408 command 367: the folded KICK_TEAM_MATE_MOVE declaration ran the activation
+    /// at once and rolled the ogre's Bone Head (a 1 ended it), while the tape's replays park the
+    /// CLIENT_ACTING_PLAYER(KICK_TEAM_MATE_MOVE) (Java bb2025 StepInitSelecting :132-138: no
+    /// forceDispatch action, executeStep sets no dispatch) and never rolled it. The live server
+    /// now parks it too: no die until the thrown player's CLIENT_THROW_TEAM_MATE, which
+    /// `server_view` hands the step as the server decodes it (:290-311).
+    #[test]
+    fn a_kick_team_mate_declaration_parks_and_the_kick_follows_as_its_command() {
+        use ffb_engine::action::PlayerActionChoice;
+        use ffb_model::types::FieldCoordinate;
+        let fold = Action::ActivatePlayer { player_id: "k".into(), player_action: PlayerActionChoice::KickTeamMateMove, block_defender_id: None };
+        let mut d = selecting();
+        let cmds = crate::bot_wire::encode(&d.game, d.current_prompt(), TeamSide::Home, &fold).unwrap();
+        assert!(declaration_alone(&fold, &cmds));
+        let parked = gui_parked(Some(&d), &cmds[0]).expect("KICK_TEAM_MATE_MOVE parks as the Java client's declaration");
+        assert!(matches!(&parked, Action::DeclarePlayer { player_id, player_action: ffb_model::enums::PlayerAction::KickTeamMateMove, .. } if player_id == "k"), "{parked:?}");
+        let dice = d.rng.call_count;
+        d.apply(TeamSide::Home, parked).unwrap();
+        assert_eq!(d.rng.call_count, dice, "the parked declaration rolls nothing (no Bone Head yet)");
+        assert_eq!(d.current_step_id(), Some(ffb_engine::step::StepId::InitSelecting));
+
+        let kick = Action::KickTeamMate { player_id: "s".into(), coord: FieldCoordinate::new(10, 7) };
+        let cmds = crate::bot_wire::encode(&d.game, d.current_prompt(), TeamSide::Home, &kick).unwrap();
+        let server = server_view(Some(&d), TeamSide::Home, &kick, &cmds);
+        assert!(matches!(&server, Some(Action::ThrowTeamMateCommand { thrown_player_id: Some(t), target_coordinate: None, kicked: true }) if t == "s"),
+            "{server:?}");
+        d.apply(TeamSide::Home, server.unwrap()).unwrap();
+        // dispatched: the kick waits for its square, the prompt the agents answer next
+        assert_eq!(d.current_step_id(), Some(ffb_engine::step::StepId::InitThrowTeamMate));
+        assert!(matches!(d.current_prompt(), Some(AgentPrompt::ThrowTeamMateTarget { thrower_id, thrown_player_id })
+            if thrower_id == "k" && thrown_player_id == "s"), "{:?}", d.current_prompt());
+
+        // the fold, for the record: it left StepInitSelecting at the declaration itself
+        let mut f = selecting();
+        f.apply(TeamSide::Home, fold).unwrap();
+        assert_ne!(f.current_step_id(), Some(ffb_engine::step::StepId::InitSelecting));
+    }
+
+    /// cert25 s1218703 command 264: the model punts from a parked PUNT_MOVE; the tape has
+    /// CLIENT_ACTING_PLAYER(PUNT), which Java bb2025 StepInitSelecting dispatches at once (PUNT is
+    /// forceDispatch, PlayerAction :123-125; :132-138), while the folded `Action::Punt` reached
+    /// StepInitSelecting as nothing it takes and the live game stood still. The server's reading
+    /// of the command goes to the engine instead.
+    #[test]
+    fn a_punt_from_a_parked_declaration_goes_as_the_server_reads_its_command() {
+        use ffb_engine::action::PlayerActionChoice;
+        use ffb_model::types::FieldCoordinate;
+        let mut d = selecting();
+        let declare = Action::ActivatePlayer { player_id: "s".into(), player_action: PlayerActionChoice::PuntMove, block_defender_id: None };
+        let cmds = crate::bot_wire::encode(&d.game, d.current_prompt(), TeamSide::Home, &declare).unwrap();
+        d.apply(TeamSide::Home, gui_parked(Some(&d), &cmds[0]).expect("PUNT_MOVE parks")).unwrap();
+        let punt = Action::Punt { coord: FieldCoordinate::new(15, 7) };
+        let cmds = crate::bot_wire::encode(&d.game, d.current_prompt(), TeamSide::Home, &punt).unwrap();
+        let server = server_view(Some(&d), TeamSide::Home, &punt, &cmds);
+        assert!(matches!(&server, Some(Action::ActivatePlayer { player_id, player_action: PlayerActionChoice::Punt, .. }) if player_id == "s"),
+            "{server:?}");
+        let before = ffb_model::util::state_hash::state_hash(&d.game);
+        d.apply(TeamSide::Home, server.unwrap()).unwrap();
+        assert_ne!(ffb_model::util::state_hash::state_hash(&d.game), before, "the punt is dispatched");
+        assert_ne!(d.current_step_id(), Some(ffb_engine::step::StepId::InitSelecting));
+        // anything else, and any other waiting step, keeps the bot's own action
+        assert_eq!(server_view(Some(&d), TeamSide::Home, &punt, &cmds), None);
+        assert_eq!(server_view(Some(&selecting()), TeamSide::Home, &Action::EndPlayerAction, &cmds), None);
     }
 
     #[test]
