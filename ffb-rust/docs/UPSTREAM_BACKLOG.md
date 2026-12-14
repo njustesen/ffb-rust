@@ -342,7 +342,13 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     differences the new check found (not from the merges): bb2016 re-rolled action "Bone Head"
     for Java's "Bone-Head"; bb2025 Diving Tackle dodge re-roll dialog without its messageArray;
     Throw Team-Mate re-roll `fumble=true` for Java's false; the vampire feed playerChoice dialog
-    never on the game. Agent fixing them (worktree), each from its Java lines with a test.
+    never on the game. Fixed 12-14 ~11:15, each from its Java lines with a test: Bone-Head
+    (BoneHeadBehaviour :53, ReRolledActions :33); the Diving Tackle messages (StepMoveDodge
+    :440-444); TTM fumble=false (bb2020 :96-97, bb2025 :110-114, dialog shown once); the feed
+    was an engine bug: Rust's thrall test read only the `<thrall>` tag, Java's
+    `RosterPosition.isThrall()` :360-362 is tag OR keyword, so the bb2020/bb2025 Thrall Lineman
+    was never fed on. Gate 10 cells x 3 seeds (`D:/ffb_scratch/gate_dlg`): **30/30 green incl.
+    ACTIONS**.
 - [x] **U6.3** done 2026-12-14 (commit "U6.3"): 18 Rust-only fields and gates documented with the
   Java lines they stand for and a unit test each (`took_square`, `move_after_foul`,
   `blood_lust_discards_move_stack`, `folded_blitz_target`, the `acted` gate in
