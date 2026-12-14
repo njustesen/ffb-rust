@@ -305,6 +305,13 @@ impl RosterPosition {
         self.keywords.iter().any(|k| k.to_lowercase() == target)
     }
 
+    /// Java `RosterPosition.isThrall()` (RosterPosition.java:360-362): `fThrall ||
+    /// keywords.contains(Keyword.THRALL)`. `is_thrall` is Java's `fThrall` (the `<thrall>` tag);
+    /// the bb2020/bb2025 Thrall Lineman carries only the keyword.
+    pub fn thrall(&self) -> bool {
+        self.is_thrall || self.has_keyword(Keyword::THRALL)
+    }
+
     /// Java: `RosterPosition.findNextIconSetIndex()`.
     pub fn find_next_icon_set_index(&mut self) -> i32 {
         if self.nr_of_icons > 0 {

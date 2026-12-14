@@ -219,13 +219,14 @@ impl StepThrowTeamMateState {
             // NOT successful (ACCURATE and INACCURATE both skip the offer).
             let offer_eligible = !successful;
             if offer_eligible && self.re_rolled_action.is_none() && player_can_pass {
-                let is_fumble = pass_result == PassOutcome::Fumble;
                 // bb2025 ThrowTeamMateBehaviour passes the thrower PLAYER (no action-keyed skill
                 // source -- Morg 'n' Thorg's The Ballista is not offered on a TTM); bb2020 passes
                 // the ACTING player (action-keyed lookup). Star tier: undead vs halfling bb2025.
                 // Java bb2020: `askForReRollIfAvailable(gameState, actingPlayer, ...)`, the
                 // acting-player overload (action-keyed skill sources), and no re-roll messages.
-                let ask = ask_for_reroll_if_available(game, rerolled_action_key, self.minimum_roll, is_fumble);
+                // Java bb2020 ThrowTeamMateBehaviour.java:96-97 passes `fumble = false` even for a
+                // fumbled throw (U6.2 found Rust's DialogReRollParameter with fumble=true).
+                let ask = ask_for_reroll_if_available(game, rerolled_action_key, self.minimum_roll, false);
                 if let Some(prompt) = ask {
                     self.re_rolled_action = Some(rerolled_action_key.into());
                     self.re_roll_source = Some("TRR".into());

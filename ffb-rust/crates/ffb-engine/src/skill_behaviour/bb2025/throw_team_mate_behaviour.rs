@@ -217,43 +217,38 @@ impl StepThrowTeamMateState {
             // successful (ACCURATE and INACCURATE both skip) — the shared step splits on edition.
             let offer_eligible = pass_result != PassOutcome::Complete;
             if offer_eligible && self.re_rolled_action.is_none() && player_can_pass {
-                let is_fumble = pass_result == PassOutcome::Fumble;
                 // bb2025 ThrowTeamMateBehaviour passes the thrower PLAYER (no action-keyed skill
                 // source -- Morg 'n' Thorg's The Ballista is not offered on a TTM); bb2020 passes
                 // the ACTING player (action-keyed lookup). Star tier: undead vs halfling bb2025.
+                // Java bb2025 ThrowTeamMateBehaviour.java:110-114: askForReRollIfAvailable(
+                //   gameState, thrower, rerolledAction, minimumRoll, false, null, null, null, null,
+                //   messages) with superbTarget = thrower.getPassingWithModifiers() + modifierSum
+                //   and messages = buildTtmRerollMessage(thrower, superbTarget, passResult)
+                //   (:150-161, null unless INACCURATE). `fumble` is always false; one dialog.
+                let messages: Vec<Option<String>> = if pass_result == PassOutcome::Inaccurate {
+                    let superb_target = passing_value + modifier_sum;
+                    let target_text = if superb_target > 6 {
+                        "a natural 6".to_string()
+                    } else {
+                        format!("{}+", superb_target)
+                    };
+                    let has_bullseye = game.player(&thrower_id)
+                        .map(|p| p.has_skill_property(NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
+                        .unwrap_or(false);
+                    vec![Some(if has_bullseye {
+                        format!("This is a Subpar result. Re-roll needed: {} for a Superb result and to trigger Bullseye.", target_text)
+                    } else {
+                        format!("This is a Subpar result. Re-roll for a chance at a Superb result ({}, SPP and easier landing).", target_text)
+                    })]
+                } else {
+                    Vec::new()
+                };
                 let ask = {
                     let thrower = game.acting_player.player_id.clone();
-                    crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
-                        game, thrower.as_deref(), rerolled_action_key, self.minimum_roll, is_fumble)
+                    crate::step::util_server_re_roll::ask_for_reroll_if_available_with_messages(
+                        game, thrower.as_deref(), rerolled_action_key, self.minimum_roll, false, None, messages)
                 };
                 if let Some(prompt) = ask {
-                    {
-                        // Java bb2025: askForReRollIfAvailable(gameState, thrower, rerolledAction,
-                        //   minimumRoll, false, null, null, null, null, messages) with
-                        //   superbTarget = thrower.getPassingWithModifiers() + modifierSum and
-                        //   messages = buildTtmRerollMessage(thrower, superbTarget, passResult).
-                        let messages: Vec<Option<String>> = if pass_result == PassOutcome::Inaccurate {
-                            let superb_target = passing_value + modifier_sum;
-                            let target_text = if superb_target > 6 {
-                                "a natural 6".to_string()
-                            } else {
-                                format!("{}+", superb_target)
-                            };
-                            let has_bullseye = game.player(&thrower_id)
-                                .map(|p| p.has_skill_property(NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
-                                .unwrap_or(false);
-                            vec![Some(if has_bullseye {
-                                format!("This is a Subpar result. Re-roll needed: {} for a Superb result and to trigger Bullseye.", target_text)
-                            } else {
-                                format!("This is a Subpar result. Re-roll for a chance at a Superb result ({}, SPP and easier landing).", target_text)
-                            })]
-                        } else {
-                            Vec::new()
-                        };
-                        crate::step::util_server_re_roll::show_re_roll_properties_dialog(
-                            game, Some(&thrower_id), rerolled_action_key, self.minimum_roll, false,
-                            None, None, messages);
-                    }
                     self.re_rolled_action = Some(rerolled_action_key.into());
                     self.re_roll_source = Some("TRR".into());
                     return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);

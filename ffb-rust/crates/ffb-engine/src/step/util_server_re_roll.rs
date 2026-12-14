@@ -108,6 +108,24 @@ fn ask_for_reroll_if_available_inner(
     fumble: bool,
     reroll_skill: Option<ReRollSource>,
 ) -> Option<AgentPrompt> {
+    ask_for_reroll_if_available_with_messages(
+        game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill, Vec::new())
+}
+
+/// Java bb2025 `UtilServerReRoll.askForReRollIfAvailable(GameState, Player, ReRolledAction, int,
+/// boolean, Skill modificationSkill, Skill reRollSkill, MenuProperty, String defaultValueKey,
+/// List<String> messages)` -- the overload that carries the dialog's `messages`
+/// (`DialogReRollPropertiesParameter`, `if (messages != null) this.messages.addAll(messages)`).
+/// `reroll_skill` is the caller's explicit re-roll skill (Java's `reRollSkill` argument).
+pub fn ask_for_reroll_if_available_with_messages(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    reroll_skill: Option<ReRollSource>,
+    messages: Vec<Option<String>>,
+) -> Option<AgentPrompt> {
     let mut prompt = re_roll_offer(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill.clone());
     // Java `reRollSkill`: the caller-supplied (action-keyed) skill, resolved to its Skill.
     let dialog_re_roll_skill = reroll_skill.as_ref().and_then(|src| {
@@ -132,7 +150,7 @@ fn ask_for_reroll_if_available_inner(
         }
     } else if prompt.is_some() {
         show_re_roll_properties_dialog(
-            game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill, None, Vec::new());
+            game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill, None, messages);
     }
     prompt
 }
@@ -155,6 +173,14 @@ pub fn java_re_rolled_action_name(rules: ffb_model::enums::Rules, key: &str) -> 
         "FOUL_APPEARANCE" => "com.fumbbl.ffb.skill.common.FoulAppearance",
         "BLOCK" => "Block",
         "REALLY_STUPID" => "Really Stupid",
+        // Java bb2016 BoneHeadBehaviour.java:53 asks with `new ReRolledActionFactory().forSkill(game,
+        // skill)`, which returns the action whose `getSkill(skillFactory)` is the player's skill
+        // (ReRolledActionFactory.java:31-38, ReRolledAction.java:29-35 `skillFactory.forName(name)`).
+        // bb2016's skill is named "Bone-Head" (skill/bb2016/BoneHead.java:25), so the match is
+        // ReRolledActions.BONEHEAD ("Bone-Head", ReRolledActions.java:33); bb2020/bb2025's "Bone
+        // Head" skill matches BONE_HEAD (:32). Really Stupid, Take Root keep one name in every
+        // edition; Wild Animal is keyed by its class.
+        "BONE_HEAD" if rules == ffb_model::enums::Rules::Bb2016 => "Bone-Head",
         "BONE_HEAD" => "Bone Head",
         "BONEHEAD" => "Bone-Head",
         "WILD_ANIMAL" => "com.fumbbl.ffb.skill.bb2016.WildAnimal",
@@ -1323,6 +1349,24 @@ mod tests {
         assert_eq!(super::java_re_rolled_action_name(Rules::Bb2025, "GFI"), Some("Rush"));
         assert_eq!(super::java_re_rolled_action_name(Rules::Bb2025, "Getting Even"), Some("Getting Even"));
         assert_eq!(super::java_re_rolled_action_name(Rules::Bb2025, "NOT_AN_ACTION"), None);
+    }
+
+    /// Java bb2016 BoneHeadBehaviour.java:53 / ReallyStupidBehaviour.java:57 /
+    /// TakeRootBehaviour.java:44 ask with `ReRolledActionFactory.forSkill(game, skill)`
+    /// (ReRolledActionFactory.java:31-38): the action whose name resolves to the edition's skill
+    /// (ReRolledAction.java:29-35). bb2016's skill is "Bone-Head" (skill/bb2016/BoneHead.java:25)
+    /// so the dialog names BONEHEAD ("Bone-Head", ReRolledActions.java:33); bb2020/bb2025's
+    /// "Bone Head" (skill/bb2020/BoneHead.java:25) names BONE_HEAD (ReRolledActions.java:32).
+    /// Really Stupid and Take Root carry one name in every edition (skill/bb2016/ReallyStupid.java
+    /// :30, TakeRoot.java:25).
+    #[test]
+    fn bb2016_bone_head_dialog_names_bone_hyphen_head() {
+        use ffb_model::enums::Rules;
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2016, "BONE_HEAD"), Some("Bone-Head"));
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2020, "BONE_HEAD"), Some("Bone Head"));
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2025, "BONE_HEAD"), Some("Bone Head"));
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2016, "REALLY_STUPID"), Some("Really Stupid"));
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2016, "TAKE_ROOT"), Some("Take Root"));
     }
 
     /// The bb2020 Monstrous Mouth catch hook records `ReRollSource("Monstrous Mouth")` (Java's

@@ -989,6 +989,31 @@ mod tests {
         Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025)
     }
 
+    /// Java UtilPlayer.findAdjacentPlayersToFeedOn (UtilPlayer.java:247-261) keeps a same-team
+    /// adjacent player whose `getPosition().isThrall()`, and RosterPosition.isThrall()
+    /// (RosterPosition.java:360-362) is `fThrall || keywords.contains(Keyword.THRALL)`: the
+    /// bb2020/bb2025 Thrall Lineman has only the keyword (no `<thrall>` tag) and is a victim.
+    #[test]
+    fn a_thrall_keyword_position_is_fed_on() {
+        use crate::model::roster_position::RosterPosition;
+        let mut game = minimal_game();
+        add_player(&mut game, true, "vamp", FieldCoordinate::new(10, 7), ACTIVE_STANDING);
+        let pos = RosterPosition {
+            id: "vampire.thrall".into(),
+            keywords: vec!["Thrall".into(), "Human".into(), "Lineman".into()],
+            ..Default::default()
+        };
+        assert!(!pos.is_thrall, "no <thrall> tag");
+        let thrall = Player::from_position("thrall", "t", 2, &pos);
+        game.team_home.players.push(thrall);
+        game.field_model.set_player_coordinate("thrall", FieldCoordinate::new(11, 7));
+        game.field_model.set_player_state("thrall", ACTIVE_STANDING);
+        let team = game.team_home.clone();
+        let victims: Vec<String> = UtilPlayer::find_adjacent_players_to_feed_on(&game, &team, FieldCoordinate::new(10, 7))
+            .into_iter().cloned().collect();
+        assert_eq!(victims, vec!["thrall".to_string()]);
+    }
+
     fn add_player(game: &mut Game, home: bool, id: &str, coord: FieldCoordinate, state: PlayerState) {
         let p = minimal_player(id);
         if home { game.team_home.players.push(p); } else { game.team_away.players.push(p); }
