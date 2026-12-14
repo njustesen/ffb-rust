@@ -234,7 +234,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   R6.1b start: the state from the replay's syncs, the edition's Kickoff pushed) and writes a
   further tape, so a remaining limit costs a drive, not the rest of the game. Done: the stopped
   replays yield tapes for their later drives, equal in Java and Rust.
-- [ ] **U2.4 The `replay` suite rebuilt:** a fixed, seeded random BB2025 sample (not hand-picked)
+- [x] **U2.4 The `replay` suite rebuilt:** a fixed, seeded random BB2025 sample (not hand-picked)
   that runs in under an hour, in `cert_chain.ps1`. It checks the stop signature of a known-limit
   replay, not only the sync number, and reports commands compared.
   - 12-14 ~13:15: `replay_suite.py sample 100 --seed 2412` drew the suite from the 2,178 in
@@ -244,8 +244,10 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     both tapes replayed (d22b re-checked: 100/100, 110,375 commands each side) and writes
     `<dir>/verdict.txt`; `--jar` / `--rust` run a frozen pair; `cert_chain.ps1 -suites replay`
     (needs `tape_replay-<name>.exe` frozen with the pair) and `cert_tally.py` (from cert25).
-    First run recording: `D:/ffb_scratch/replay_suite_u24` (3 workers), then `write` + labels.
-    The suite moves to the head oracle with U2.1.
+    First run recorded 12-14 ~14:15 (`D:/ffb_scratch/replay_suite_u24`, 3 workers, **56 min**):
+    80 whistles, 20 stops at 19 distinct signatures, 0 tape failures, 102,855 commands compared
+    each side; the manifest's self-check is 100/100 GREEN. The 20 stops stay `UNLABELLED` until
+    U2.2 buckets them. The suite moves to the head oracle with U2.1.
 
 ## U3 — BB2020 and BB2016 replays
 

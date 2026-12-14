@@ -6,507 +6,527 @@
   "n": 100,
   "corpus": 2178
  },
- "recorded": "not yet: run `replay_suite.py run <dir>` then `write <dir>`",
+ "recorded": "2026-12-14 from run D:/ffb_scratch/replay_suite_u24 (cert13 head, in-repo jar, 3 workers, 56 min): 80 whistles, 20 stops with signatures, labelled UNLABELLED until U2.2 buckets them; 0 tape failures, 102,855 commands each side",
  "replays": [
   {
    "id": "1963650",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2654
   },
   {
    "id": "1963673",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2997
   },
   {
    "id": "1963689",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2964
   },
   {
    "id": "1963718",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3243
   },
   {
    "id": "1963725",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 3085,
+   "sig": "step KICKOFF turnMode KICKOFF dialog null acting null"
   },
   {
    "id": "1963737",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 140,
+   "sig": "step PROJECTILE_VOMIT turnMode REGULAR dialog DialogReRollPropertiesParameter acting 18473751"
   },
   {
    "id": "1963761",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2145
   },
   {
    "id": "1963845",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2639
   },
   {
    "id": "1963847",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2643
   },
   {
    "id": "1963873",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2847
   },
   {
    "id": "1963875",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 1639,
+   "sig": "step APOTHECARY turnMode REGULAR dialog DialogUseApothecaryParameter acting 18339672"
   },
   {
    "id": "1963882",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2889
   },
   {
    "id": "1963899",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3112
   },
   {
    "id": "1963901",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2845
   },
   {
    "id": "1963914",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3295
   },
   {
    "id": "1963921",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2438
   },
   {
    "id": "1963977",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 204,
+   "sig": "step BLOCK_CHAINSAW turnMode REGULAR dialog DialogReRollPropertiesParameter acting 1316531S1"
   },
   {
    "id": "1964002",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2798
   },
   {
    "id": "1964014",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 16
   },
   {
    "id": "1964064",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2776
   },
   {
    "id": "1964089",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 1481,
+   "sig": "step SWOOP turnMode REGULAR dialog DialogSkillUseParameter acting 18437003"
   },
   {
    "id": "1964172",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2244
   },
   {
    "id": "1964174",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2760
   },
   {
    "id": "1964178",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2625
   },
   {
    "id": "1964191",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2822
   },
   {
    "id": "1964203",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2868
   },
   {
    "id": "1964204",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2577
   },
   {
    "id": "1964242",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2744
   },
   {
    "id": "1964268",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2831
   },
   {
    "id": "1964287",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3080
   },
   {
    "id": "1964306",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 1994,
+   "sig": "step PUSHBACK turnMode REGULAR dialog null acting 18102183"
   },
   {
    "id": "1964319",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3047
   },
   {
    "id": "1964334",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3451
   },
   {
    "id": "1964366",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2924
   },
   {
    "id": "1964374",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2674
   },
   {
    "id": "1964414",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2934
   },
   {
    "id": "1964503",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 2571,
+   "sig": "step PUSHBACK turnMode REGULAR dialog null acting 18451715"
   },
   {
    "id": "1964511",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2631
   },
   {
    "id": "1964512",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2684
   },
   {
    "id": "1964516",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2700
   },
   {
    "id": "1964530",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2948
   },
   {
    "id": "1964564",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 796,
+   "sig": "step FIRST_MOVE_FURIOUS_OUTBURST turnMode REGULAR dialog null acting 1318622S2"
   },
   {
    "id": "1964601",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2588
   },
   {
    "id": "1964683",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2743
   },
   {
    "id": "1964704",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2976
   },
   {
    "id": "1964727",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2744
   },
   {
    "id": "1964747",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3089
   },
   {
    "id": "1964786",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3193
   },
   {
    "id": "1964798",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 324
   },
   {
    "id": "1964838",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2743
   },
   {
    "id": "1964868",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2228
   },
   {
    "id": "1964890",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3056
   },
   {
    "id": "1964906",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 1752,
+   "sig": "step INIT_MOVING turnMode REGULAR dialog null acting 18300673"
   },
   {
    "id": "1964939",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3237
   },
   {
    "id": "1964972",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3052
   },
   {
    "id": "1964986",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 1417,
+   "sig": "step WINNINGS turnMode END_GAME dialog DialogWinningsReRollParameter acting null"
   },
   {
    "id": "1964989",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 223,
+   "sig": "step DROP_FALLING_PLAYERS turnMode REGULAR dialog DialogSkillUseParameter acting 18188052"
   },
   {
    "id": "1964995",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2965
   },
   {
    "id": "1965012",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2802
   },
   {
    "id": "1965057",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3345
   },
   {
    "id": "1965069",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2955
   },
   {
    "id": "1965099",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2617
   },
   {
    "id": "1965109",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3027
   },
   {
    "id": "1965113",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 556
   },
   {
    "id": "1965163",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2553
   },
   {
    "id": "1965185",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 2819,
+   "sig": "step PUSHBACK turnMode REGULAR dialog null acting 18485414"
   },
   {
    "id": "1965192",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2676
   },
   {
    "id": "1965211",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3039
   },
   {
    "id": "1965221",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 849,
+   "sig": "step MOVE_DODGE turnMode REGULAR dialog DialogPlayerChoiceParameter acting 18174501"
   },
   {
    "id": "1965235",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2400
   },
   {
    "id": "1965255",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3022
   },
   {
    "id": "1965257",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3351
   },
   {
    "id": "1965339",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2598
   },
   {
    "id": "1965362",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2785
   },
   {
    "id": "1965457",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2808
   },
   {
    "id": "1965498",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 989,
+   "sig": "step WIZARD turnMode WIZARD dialog DialogWizardSpellParameter acting null"
   },
   {
    "id": "1965577",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2110
   },
   {
    "id": "1965580",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2604
   },
   {
    "id": "1965660",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2863
   },
   {
    "id": "1965666",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2153
   },
   {
    "id": "1965720",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3254
   },
   {
    "id": "1965725",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2399
   },
   {
    "id": "1965735",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2617
   },
   {
    "id": "1965770",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 1988
   },
   {
    "id": "1965788",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3007
   },
   {
    "id": "1965858",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2410
   },
   {
    "id": "1965890",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2868
   },
   {
    "id": "1965892",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2855
   },
   {
    "id": "1965899",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2467
   },
   {
    "id": "1965949",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 1751,
+   "sig": "step PUSHBACK turnMode REGULAR dialog null acting 18476270"
   },
   {
    "id": "1965954",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2470
   },
   {
    "id": "1965998",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 3434
   },
   {
    "id": "1966004",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2627
   },
   {
    "id": "1966009",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 740
   },
   {
    "id": "1966087",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 2001,
+   "sig": "step APOTHECARY turnMode REGULAR dialog DialogUseApothecaryParameter acting 18271568"
   },
   {
    "id": "1966108",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 1188,
+   "sig": "step INIT_SELECTING turnMode REGULAR dialog null acting 18478584"
   },
   {
    "id": "1966112",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "whistle",
+   "sync": 2933
   },
   {
    "id": "1966127",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 886,
+   "sig": "step APOTHECARY turnMode REGULAR dialog DialogSelectKeywordParameter acting 18461652"
   },
   {
    "id": "1966150",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 1730,
+   "sig": "step PUSHBACK turnMode REGULAR dialog null acting 18401341"
   },
   {
    "id": "1966158",
-   "end": "UNRUN",
-   "sync": 0
+   "end": "UNLABELLED",
+   "sync": 1442,
+   "sig": "step FOLLOWUP turnMode REGULAR dialog DialogFollowupChoiceParameter acting 18427635"
   }
  ]
 }
