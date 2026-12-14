@@ -170,6 +170,11 @@ impl StepDivingTackleState {
     /// Java: `DivingTackleBehaviour(bb2020/bb2025).handleExecuteStepHook` (identical bodies apart
     /// from the eligible-tackler lookup).
     pub(crate) fn execute_step_stat_edition(&mut self, game: &mut Game, rules: Rules) -> Option<StepOutcome> {
+        if rules == Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS)
+        {
+            return self.execute_step_optional_dodge_modifiers(game);
+        }
         let acting = game.acting_player.clone();
         let used_stat_based_roll_modifier = if self.using_modifying_skill == Some(true) {
             Self::stat_based_modifier_can_add_strength_to_dodge(game, &acting, rules)
@@ -321,6 +326,60 @@ impl StepDivingTackleState {
         None
     }
 
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS (02ec68aa9 / 2da5139dd; 1121 skillbehaviour/bb2025/
+    /// DivingTackleBehaviour.java:50-73, 88-93): the question is always put when a tackler is
+    /// eligible, its one description says whether Diving Tackle (with the dodger's selected
+    /// modifier skills) trips the dodger. No WOULD_NOT_HELP, no Break Tackle forcing.
+    fn execute_step_optional_dodge_modifiers(&mut self, game: &mut Game) -> Option<StepOutcome> {
+        use crate::util::dodge_modifier_selection_service as dms;
+        if self.using_diving_tackle.is_none() {
+            game.defender_id = None;
+            self.using_diving_tackle = Some(false);
+            if let Some(from) = self.coordinate_from {
+                if game.field_model.player_at(from).is_none() {
+                    let to = self.coordinate_to.unwrap_or(from);
+                    let diving_tacklers = dms::eligible_diving_tacklers(game, from, to);
+                    if !diving_tacklers.is_empty() && self.dodge_roll > 0 {
+                        let acting = game.acting_player.clone();
+                        // a selected skill ignoring every modifier also ignores the one of Diving Tackle
+                        let minimum_roll_with_dt = dms::minimum_roll(game, &acting, from, to,
+                            &self.selected_modifier_skills, &[dms::DodgeModifierEntry::diving_tackle()]);
+                        let trips_dodger = !DiceInterpreter::is_skill_roll_successful(self.dodge_roll, minimum_roll_with_dt);
+                        let descriptions = vec![if trips_dodger {
+                            "This will trip the dodger.".to_string()
+                        } else {
+                            "This will NOT trip the dodger, the dodge will still succeed.".to_string()
+                        }];
+                        let dialog_team_id = if game.home_playing { game.team_away.id.clone() } else { game.team_home.id.clone() };
+                        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                            game,
+                            ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+                                ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                                    team_id: Some(dialog_team_id),
+                                    player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::DIVING_TACKLE.get_name().to_string()),
+                                    player_ids: diving_tacklers.clone(),
+                                    descriptions: descriptions.clone(),
+                                    max_selects: 1,
+                                    min_selects: 0,
+                                },
+                            ),
+                            true,
+                        );
+                        self.using_diving_tackle = None;
+                        return Some(StepOutcome::cont().with_prompt(
+                            ffb_model::prompts::AgentPrompt::PlayerChoice {
+                                eligible_players: diving_tacklers,
+                                reason: "DIVING_TACKLE".into(),
+                                descriptions,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// Java: shared tail of all three `handleExecuteStepHook` bodies
     /// (`if (state.usingDivingTackle != null) { ... }`).
     pub(crate) fn finish(&mut self, game: &mut Game, rules: Rules) -> StepOutcome {
@@ -332,6 +391,16 @@ impl StepDivingTackleState {
         let outcome = StepOutcome::next().publish(StepParameter::UsingDivingTackle(using));
         if !using {
             return outcome;
+        }
+        // §U1.5 OPTIONAL_DODGE_MODIFIERS (1121 bb2025 DivingTackleBehaviour.java:74-82): the
+        // tail only reports STOP_OPPONENT and goes to the label, Break Tackle is not re-checked.
+        if rules == Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS)
+        {
+            let defender_id = game.defender_id.clone();
+            game.report_list.add(ReportSkillUse::new(defender_id, SkillId::DivingTackle, true, SkillUse::STOP_OPPONENT));
+            let label = self.goto_label_on_success.clone();
+            return StepOutcome::goto(&label).publish(StepParameter::UsingDivingTackle(true));
         }
 
         // Java: recheck whether the dodge succeeds with Break Tackle triggered (ie. DT was used

@@ -51,7 +51,14 @@ fn current_stat_value(attr: InjuryAttribute, player: &Player) -> i32 {
 /// set only when the rolled injury cannot reduce its stat and SERIOUSLY_HURT replaces it.
 fn map_si_roll_bb2025(game: &Game, ctx: &InjuryContext, si_roll: i32,
     original_out: &mut Option<SeriousInjuryKind>) -> Option<SeriousInjuryKind> {
-    let original = serious_injury_bb2025(si_roll)?;
+    let mut original = serious_injury_bb2025(si_roll)?;
+    // u15h BROKEN_SHOULDER: 3.2.0 `bb2025/RollMechanic.java` orderedInjuries ends with
+    // DISLOCATED_SHOULDER; 1121 `bb2025/RollMechanic.java:95-102` with BROKEN_SHOULDER.
+    if original == SeriousInjuryKind::DislocatedShoulderSt
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::BROKEN_SHOULDER)
+    {
+        original = SeriousInjuryKind::BrokenShoulderSt;
+    }
     let attr = original.injury_attribute();
     let defender = ctx.defender_id.as_deref().and_then(|id| game.player(id));
 
@@ -350,6 +357,29 @@ mod tests {
         game.remove_zapped_player("f");
         assert_eq!(m.interpret_casualty_roll_and_add_modifiers(&game, &mut ctx, &original, false).map(|s| s.base()),
             Some(PS_RIP));
+    }
+
+    /// u15h BROKEN_SHOULDER: the SI table's 6 is DISLOCATED_SHOULDER in 3.2.0
+    /// (`bb2025/RollMechanic.java` orderedInjuries, last entry) and BROKEN_SHOULDER at 1121
+    /// (`bb2025/RollMechanic.java:95-102`, upstream `1c7a152b2`).
+    #[test]
+    fn the_si_table_six_is_a_broken_shoulder_from_the_switch_on() {
+        use ffb_model::enums::ApothecaryMode;
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = make_game();
+        game.team_home.players.push(Player { id: "d".into(), name: "d".into(), strength: 3, ..Default::default() });
+        let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+        ctx.defender_id = Some("d".into());
+        let mut original = None;
+        game.server_revision = ServerRevision::base();
+        assert_eq!(map_si_roll_bb2025(&game, &ctx, 6, &mut original), Some(SeriousInjuryKind::DislocatedShoulderSt));
+        game.server_revision = ServerRevision::at("1121").unwrap();
+        assert_eq!(map_si_roll_bb2025(&game, &ctx, 6, &mut original), Some(SeriousInjuryKind::BrokenShoulderSt));
+        assert_eq!(original, None);
+        // At the ST floor the original injury is kept as the original serious injury.
+        game.team_home.players[0].strength = 1;
+        assert_eq!(map_si_roll_bb2025(&game, &ctx, 6, &mut original), Some(SeriousInjuryKind::SeriouslyHurt));
+        assert_eq!(original, Some(SeriousInjuryKind::BrokenShoulderSt));
     }
 
     #[test]

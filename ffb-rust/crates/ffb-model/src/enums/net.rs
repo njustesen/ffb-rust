@@ -142,6 +142,9 @@ pub enum NetCommandId {
     ClientUseHatred,
     ClientPositionSelection,
     ClientPuntToCrowd,
+    /// Upstream `CLIENT_RE_ROLL_MODIFIER_CHOICE` (after 3.2.0, §U1.5 OPTIONAL_DODGE_MODIFIERS;
+    /// 1121 NetCommandId.java): the optional roll modifier skills the coach picked.
+    ClientReRollModifierChoice,
 }
 
 impl NetCommandId {
@@ -289,6 +292,7 @@ impl NetCommandId {
             NetCommandId::ClientUseHatred => "clientUseHatred",
             NetCommandId::ClientPositionSelection => "clientPositionSelection",
             NetCommandId::ClientPuntToCrowd => "clientPuntToCrowd",
+            NetCommandId::ClientReRollModifierChoice => "clientReRollModifierChoice",
         }
     }
 
@@ -434,6 +438,7 @@ impl NetCommandId {
             "clientUseHatred" => Some(NetCommandId::ClientUseHatred),
             "clientPositionSelection" => Some(NetCommandId::ClientPositionSelection),
             "clientPuntToCrowd" => Some(NetCommandId::ClientPuntToCrowd),
+            "clientReRollModifierChoice" => Some(NetCommandId::ClientReRollModifierChoice),
             _ => None,
         }
     }
@@ -565,6 +570,7 @@ mod tests {
         NetCommandId::ClientSetPreventSketching, NetCommandId::ServerSetPreventSketching,
         NetCommandId::ClientPickUpChoice, NetCommandId::ClientKeywordSelection, NetCommandId::ClientUseHatred,
         NetCommandId::ClientPositionSelection, NetCommandId::ClientPuntToCrowd,
+        NetCommandId::ClientReRollModifierChoice,
     ];
 
     #[test]

@@ -592,3 +592,50 @@ Checks (merged with `u15`): generator ports 77 equal / 0 differ; step parameters
 (baseline); skill behaviours 0 differ; skill properties 0/0; tracker missing 0 / found 0.
 `cargo test --workspace` green. Base gate (`--mask 0x1F --n 3`, 10 matchups, in-repo jar): 30/30
 on parity, reports, events and stack (seeds 1209677-1209864).
+
+## U1.5 dodge rework (u15h, 2026-12-14)
+
+Same method (88 tapes, 67 OK before). Java 3.2.0 = `ffb-java/ffb`, 1121 = `D:/ffb_scratch/u14_1121`.
+
+| # | switch | upstream (master date) | Java 3.2.0 side | Java oracle side (1121) | Rust | unit tests |
+|---|---|---|---|---|---|---|
+| 5 | OPTIONAL_DODGE_MODIFIERS | 15 commits `02ec68aa9`..`43a845f6c`, PR #323 `33cf474b3` (10-23 / 10-24), one unit-port | bb2025 `StepMoveDodge.java:188-213` (handleCommand: Dodge skill re-roll by clientUseSkill), `:215-298` (executeStep: the Dodge skill re-roll used automatically, then the team re-roll dialog), `:300-525` (dodge); `skill/bb2025/BreakTackle.java:28-47` (Break Tackle applies by itself); `UtilServerPlayerMove` dodge preview = `minimumRollDodge` | bb2025 `StepMoveDodge.java:188-235` handleCommand (`clientReRollModifierChoice`, `acceptModifierChoice` :237-254 checked by `OfferedSkillService.isOfferedModifierOption` :77-95 / `hasUnused` :97), `:260-296` executeStep, `:298-321` handleStatus, `:356-395` dodge, `:397-429` divingTackleLookAhead, `:431-518` offerRescue, `:520-536` askForRescue, `:538-551` commitModifierSkills (ReportSkillUse ADD_DODGE_MODIFIER), `:557-560` setModifierChoiceOffered, `:568-595` uncanceledDodgeRerollSource; `BreakTackle.java:27-46` (`optional`, `isSkillSelected`); `DodgeModifierSelectionService`, `AgilityModifierSelectionService`, `OptionalRollModifierService`; `ReRollModifierChoiceDialogParameterFactory.create` :41-63; `RollMechanic.askForReRollIfAvailable` :266-287, `findReRollOptions` :681-703; `ReRollService.java:18-43`; bb2025 `DivingTackleBehaviour` (always asks when a tackler can trip the dodger; no Break Tackle re-check); `AgilityMechanic.minimumRollDodgePreview` (bb2025 :57) from `UtilServerPlayerMove.java:163` | `step/bb2025/move_/step_move_dodge.rs` (`handle_command_1121`, `execute_step_1121`, `dodge_1121`, `diving_tackle_look_ahead`, `offer_rescue`, `ask_for_rescue`, `commit_modifier_skills`, `accept_modifier_choice`); `util/dodge_modifier_selection_service.rs`, `util/agility_modifier_selection_service.rs` (new); `util/offered_skill_service.rs` (`is_offered_modifier_option`, `has_unused`); `step/util_server_re_roll.rs` (`ask_for_re_roll_modifier_choice`); `skill_behaviour/bb2025/diving_tackle_behaviour.rs`; `step/action/move_/step_diving_tackle.rs`; `util/util_server_player_move.rs` (preview); `ffb-mechanics` `DodgeModifier.optional`, `DodgeContext.selected_skills`, `DodgeModifierFactory` BT arm; `ffb-model` `DialogReRollModifierChoiceParameter`, `ModifierChoiceOption`, `SkillUse::ADD_DODGE_MODIFIER`; `ffb-protocol` `ClientCommandReRollModifierChoice` (`clientReRollModifierChoice`), decoded to `Action::ReRollModifierChoice`; step parameters SELECTED_DODGE_MODIFIER_SKILLS / MODIFIER_CHOICE_OFFERED (JSON written only when set) | `step_move_dodge::optional_dodge_modifiers` (5: BT offered in the rescue dialog at 1121 v BT applied by itself at base, a choice not offered is refused, the Dodge skill re-roll is used when no option exists, the Diving Tackle look-ahead offers the re-roll and a decline keeps the success); `dodge_modifier_selection_service` (3); `agility_modifier_selection_service` (2); `client_command_re_roll_modifier_choice` round trip (tape 1966143 cmd 1184); `dodge_rework_switch_by_oracle_point` |
+| 5b | BROKEN_SHOULDER | `1c7a152b2` via PR #364 `33cf26ae5` (11-15) | `bb2025/SeriousInjury.java:9-24` (no BROKEN_SHOULDER), bb2025 `RollMechanic.java` orderedInjuries[5] = DISLOCATED_SHOULDER | `bb2025/SeriousInjury.java:21-26` (BROKEN_SHOULDER before the legacy DISLOCATED_SHOULDER), `RollMechanic.java:95-102` orderedInjuries[5] = BROKEN_SHOULDER | `ffb-model` `bb2025::SeriousInjury::BROKEN_SHOULDER`, `SeriousInjuryKind::BrokenShoulderSt` (not the bb2016 stand-in `BrokenShoulder`), `serious_injury_factory` (`all_bb2025_at`: listed from the switch on, by `loading_revision()` for `for_name_in` and by `game.server_revision` for `initialize`; `of_kind_in` / `name_of_kind_in` name every kind of the newest revision); `ffb-engine` `mechanic/bb2025/roll_mechanic.rs` `map_si_roll_bb2025` | `the_si_table_six_is_a_broken_shoulder_from_the_switch_on`, `broken_shoulder_is_a_bb2025_value_from_the_switch_on` |
+
+Notes:
+
+- The Rust bb2025 StepMoveDodge also runs BB2020 games, so the new path is gated on
+  `rules == Bb2025 && is_on(OPTIONAL_DODGE_MODIFIERS)`.
+- 3.2.0 tests pinned to `ServerRevision::base()`: the bb2025 StepMoveDodge fixtures
+  (`make_game`, `dt_threat_fixture_for`, `bt_dodge_fixture`, two inline games) and the
+  `serious_injury_factory` tests (`make_game`).
+- check_step_parameters: the new StepMoveDodge accept/publish keys (MODIFIER_CHOICE_OFFERED,
+  SELECTED_DODGE_MODIFIER_SKILLS) and StepDivingTackle's SELECTED_DODGE_MODIFIER_SKILLS are under
+  UPSTREAM_CLASS_KEYS; 107 differ as before.
+- Not ported (no acceptance tape needs them): 43a845f6c's DUMP_OFF_PASS_BLOCK turn mode (Rust has
+  no such TurnMode; the pass-block re-roll source check uses PassBlock only); a bb2025 optional
+  Consummate Professional modifier; the bb2025 Move generator's HANDLE_DROP_PLAYER_CONTEXT
+  (separate commit); the `isReRollSourceOffered` check of a re-roll answer; the same modifier
+  choice on the other 1121 rolls (`isOfferedModifierOption` in StepJump, StepJumpUp, StepPickUp,
+  StepIntercept, StepCatchScatterThrowIn, StepRightStuff; later commits).
+
+Acceptance (OK of 88): **76** after group 5 (the six group-5 tapes 1966074, 1966136, 1966143,
+1966148, 1966165, 1966123 run to the end, and so do the three kick-off / scatter tapes 1966069,
+1966087, 1966109); **77** after BROKEN_SHOULDER (1966068 runs to the end). 1966068 also needed the
+model-change self-check in `ffb-server` `server_game_sync::sync_to` to read the list back at the
+game's revision (`LoadingRevision::set(before.server_revision)`); at the default 3.2.0 loading
+revision "Broken Shoulder (-ST)" decoded to null and the sync fell back to sending the whole game
+(the tape stayed OK; a GUI client would have seen a full reload).
+
+First stops left (11), the same stops as before this item:
+
+| first stop | tapes | owner / upstream |
+|---|---|---|
+| one kick-off / scatter coordinate (same square, one axis differs) | 1 (1966067) | not identified (1121); the other three of this class ran to the end with the dodge rework |
+| TTM with Bullseye (The Ballista): thrown player lands in Reserve in Rust, Prone on the pitch in Java | 2 (1965146, 1965900) | not identified |
+| Rust ends the turn (betweenTurns) where Java is at selectBlitzTarget | 1 (1964012) | not identified |
+| single fields: turn-data flag (1963722), a number (1963966, 1964567, 1964661, 1965221), a coordinate (1964135), prone v reserve (1966002) | 7 | not identified |
+
+Checks: generator ports 77 equal / 0 differ; step parameters 107 differ (baseline); skill
+behaviours 0 differ; skill properties 0/0; tracker missing 0 / found 0. `cargo test --workspace`
+green.

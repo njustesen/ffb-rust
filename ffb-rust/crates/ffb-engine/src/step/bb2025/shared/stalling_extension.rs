@@ -17,6 +17,34 @@ pub struct StallingExtension;
 impl StallingExtension {
     pub fn new() -> Self { Self }
 
+    /// Upstream `wouldEndOfTurnTriggerStallingRoll(game, excludedPlayer)` (after 3.2.0, beeff0090,
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS; 1121 StallingExtension.java:64-79): a team-mate of the
+    /// excluded player (or of the acting team) holds the ball, is active and is considered
+    /// stalling, in a regular turn up to turn 6 with the stalling check enabled.
+    pub fn would_end_of_turn_trigger_stalling_roll(&self, game: &Game, excluded_player_id: Option<&str>) -> bool {
+        // Java LAST_STALLING_TURN (:41)
+        const LAST_STALLING_TURN: i32 = 6;
+        let turn_data = if game.home_playing { &game.turn_data_home } else { &game.turn_data_away };
+        if game.turn_mode != ffb_model::enums::TurnMode::Regular
+            || !ffb_model::option::util_game_option::is_option_enabled(
+                game, ffb_model::option::game_option_id::ENABLE_STALLING_CHECK)
+            || turn_data.turn_nr > LAST_STALLING_TURN
+        {
+            return false;
+        }
+        let team = match excluded_player_id {
+            Some(id) if game.team_home.player(id).is_some() => &game.team_home,
+            Some(id) if game.team_away.player(id).is_some() => &game.team_away,
+            _ => if game.home_playing { &game.team_home } else { &game.team_away },
+        };
+        team.players.iter()
+            .filter(|p| Some(p.id.as_str()) != excluded_player_id && UtilPlayer::has_ball(game, &p.id))
+            .any(|p| {
+                game.field_model.player_state(&p.id).is_some_and(|s| s.is_active())
+                    && self.is_considered_stalling(game, &p.id)
+            })
+    }
+
     /// Java `isConsideredStalling(Game, Player<?> player)`.
     ///
     /// A player is considered stalling when ALL of the following hold:

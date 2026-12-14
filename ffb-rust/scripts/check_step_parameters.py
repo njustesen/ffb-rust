@@ -81,6 +81,12 @@ UPSTREAM_CLASS_KEYS = {
     # §U1.5 acceptance-driven: bb2025 StepInitEndGame feeds the new bb2025 ASSIGN_TOUCHDOWNS.
     ("StepInitEndGame", "publish", "TOUCHDOWNS"): "ASSIGN_TOUCHDOWNS",
     ("StepInitEndGame", "publish", "TEAM_ID"): "ASSIGN_TOUCHDOWNS",
+    # §U1.5 dodge rework (u15h): bb2025 StepMoveDodge's optional modifiers, read by StepDivingTackle.
+    ("StepMoveDodge", "accept", "MODIFIER_CHOICE_OFFERED"): "OPTIONAL_DODGE_MODIFIERS",
+    ("StepMoveDodge", "accept", "SELECTED_DODGE_MODIFIER_SKILLS"): "OPTIONAL_DODGE_MODIFIERS",
+    ("StepMoveDodge", "publish", "MODIFIER_CHOICE_OFFERED"): "OPTIONAL_DODGE_MODIFIERS",
+    ("StepMoveDodge", "publish", "SELECTED_DODGE_MODIFIER_SKILLS"): "OPTIONAL_DODGE_MODIFIERS",
+    ("StepDivingTackle", "accept", "SELECTED_DODGE_MODIFIER_SKILLS"): "OPTIONAL_DODGE_MODIFIERS",
 }
 
 

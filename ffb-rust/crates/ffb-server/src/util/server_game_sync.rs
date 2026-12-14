@@ -974,8 +974,13 @@ fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session
         send_reports(game_state, upto, &after, session_manager);
         return;
     }
-    let checked = self_check(&before, &after, &list)
-        .and_then(|_| transform_list(&before, &list).map(|away| (list, away)));
+    // The list is read back as of the game's revision: a value upstream added after 3.2.0 (a
+    // bb2025 "Broken Shoulder (-ST)") is known from its switch on.
+    let checked = {
+        let _loading = ffb_model::model::server_revision::LoadingRevision::set(before.server_revision);
+        self_check(&before, &after, &list)
+            .and_then(|_| transform_list(&before, &list).map(|away| (list, away)))
+    };
     let (home, away) = match checked {
         Ok(lists) => lists,
         Err(e) => {

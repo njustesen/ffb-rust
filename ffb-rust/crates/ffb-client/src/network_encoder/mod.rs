@@ -321,6 +321,8 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
         Action::UseReRollForTarget { .. } => None,
         // This encoder's `ClientUseReRoll` has no source field to name the Mascot / Pro source.
         Action::UseNamedReRoll { .. } => None,
+        // Upstream (§U1.5 OPTIONAL_DODGE_MODIFIERS); the Rust client never sends it.
+        Action::ReRollModifierChoice { .. } => None,
         Action::LordOfChaosChoice { player_id } => {
             player_id.map(|id| ClientCommand::ClientPlayerChoice(ClientPlayerChoice { player_id: id }))
         }

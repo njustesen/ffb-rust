@@ -8,6 +8,9 @@ pub struct DodgeContext<'a> {
     pub source_coordinate: FieldCoordinate,
     pub target_coordinate: FieldCoordinate,
     pub use_break_tackle: bool,
+    /// Upstream after 3.2.0 (§U1.5 OPTIONAL_DODGE_MODIFIERS, 02ec68aa9; 1121 DodgeContext
+    /// `selectedSkills`): the optional modifier skills the coach selected for this dodge.
+    pub selected_skills: Vec<ffb_model::enums::SkillId>,
 }
 
 impl<'a> DodgeContext<'a> {
@@ -23,6 +26,7 @@ impl<'a> DodgeContext<'a> {
             source_coordinate: source,
             target_coordinate: target,
             use_break_tackle: false,
+            selected_skills: Vec::new(),
         }
     }
 
@@ -39,7 +43,31 @@ impl<'a> DodgeContext<'a> {
             source_coordinate: source,
             target_coordinate: target,
             use_break_tackle,
+            selected_skills: Vec::new(),
         }
+    }
+
+    /// 1121 `DodgeContext(Game, ActingPlayer, FieldCoordinate, FieldCoordinate, Set<Skill>)`.
+    pub fn new_with_selected_skills(
+        game: &'a Game,
+        acting_player: &'a ActingPlayer,
+        source: FieldCoordinate,
+        target: FieldCoordinate,
+        selected_skills: Vec<ffb_model::enums::SkillId>,
+    ) -> Self {
+        Self {
+            game,
+            acting_player,
+            source_coordinate: source,
+            target_coordinate: target,
+            use_break_tackle: false,
+            selected_skills,
+        }
+    }
+
+    /// 1121 `DodgeContext.isSkillSelected(Skill)` (`ModifierContext` default false).
+    pub fn is_skill_selected(&self, skill: ffb_model::enums::SkillId) -> bool {
+        self.selected_skills.contains(&skill)
     }
 
     pub fn get_game(&self) -> &Game { self.game }

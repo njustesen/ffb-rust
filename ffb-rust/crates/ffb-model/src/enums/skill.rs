@@ -68,6 +68,12 @@ impl SkillUsageType {
         !matches!(self, SkillUsageType::Regular)
     }
 
+    /// Upstream 2934cf180 (§U1.5 OPTIONAL_DODGE_MODIFIERS; 1121 SkillUsageType.java
+    /// `isUsableEveryTurn`): REGULAR or ONCE_PER_TURN.
+    pub fn is_usable_every_turn(self) -> bool {
+        matches!(self, SkillUsageType::Regular | SkillUsageType::OncePerTurn)
+    }
+
     /// Whether effects granted by this skill are removed at end of turn.
     pub fn remove_effects_at_end_of_turn(self) -> bool {
         !matches!(

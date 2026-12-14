@@ -46,6 +46,7 @@ pub mod dialog_re_roll_block_for_targets_properties_parameter;
 pub mod dialog_re_roll_for_targets_parameter;
 pub mod dialog_re_roll_parameter;
 pub mod dialog_re_roll_properties_parameter;
+pub mod dialog_re_roll_modifier_choice_parameter;
 pub mod dialog_re_roll_regeneration_multiple_parameter;
 pub mod dialog_receive_choice_parameter;
 pub mod dialog_select_blitz_target_parameter;

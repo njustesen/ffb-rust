@@ -11,6 +11,9 @@ pub enum SeriousInjury {
     SMASHED_KNEE,
     BROKEN_ARM,
     DISLOCATED_HIP,
+    /// Upstream `1c7a152b2` (master 11-15, PR #364; `bb2025/SeriousInjury.java` 1121 :21-23):
+    /// not a 3.2.0 constant; the factory lists it only from `sw::BROKEN_SHOULDER` on.
+    BROKEN_SHOULDER,
     DISLOCATED_SHOULDER,
     DEAD,
 }
@@ -24,6 +27,7 @@ impl ISeriousInjury for SeriousInjury {
             SeriousInjury::SMASHED_KNEE => "Smashed Knee (-MA)",
             SeriousInjury::BROKEN_ARM => "Broken Arm (-PA)",
             SeriousInjury::DISLOCATED_HIP => "Dislocated Hip (-AG)",
+            SeriousInjury::BROKEN_SHOULDER => "Broken Shoulder (-ST)",
             SeriousInjury::DISLOCATED_SHOULDER => "Dislocated Shoulder (-ST)",
             SeriousInjury::DEAD => "Dead (RIP)",
         }
@@ -37,6 +41,7 @@ impl ISeriousInjury for SeriousInjury {
             SeriousInjury::SMASHED_KNEE => "Smashed Knee (-1 MA)",
             SeriousInjury::BROKEN_ARM => "Broken Arm (-1 PA)",
             SeriousInjury::DISLOCATED_HIP => "Dislocated Hip (-1 AG)",
+            SeriousInjury::BROKEN_SHOULDER => "Broken Shoulder (-1 ST)",
             SeriousInjury::DISLOCATED_SHOULDER => "Dislocated Shoulder (-1 ST)",
             SeriousInjury::DEAD => "Dead (RIP)",
         }
@@ -50,6 +55,7 @@ impl ISeriousInjury for SeriousInjury {
             SeriousInjury::SMASHED_KNEE => "suffered a smashed knee (-1 MA)",
             SeriousInjury::BROKEN_ARM => "suffered a broken arm (-1 PA)",
             SeriousInjury::DISLOCATED_HIP => "suffered a dislocated hip (-1 AG)",
+            SeriousInjury::BROKEN_SHOULDER => "suffered a broken shoulder (-1 ST)",
             SeriousInjury::DISLOCATED_SHOULDER => "suffered a dislocated shoulder (-1 ST)",
             SeriousInjury::DEAD => "is dead",
         }
@@ -63,6 +69,7 @@ impl ISeriousInjury for SeriousInjury {
             SeriousInjury::SMASHED_KNEE => "is recovering from a smashed knee (-1 MA)",
             SeriousInjury::BROKEN_ARM => "is recovering from a broken arm (-1 PA)",
             SeriousInjury::DISLOCATED_HIP => "is recovering from a dislocated hip (-1 AG)",
+            SeriousInjury::BROKEN_SHOULDER => "is recovering from a broken shoulder (-1 ST)",
             SeriousInjury::DISLOCATED_SHOULDER => "is recovering from a dislocated shoulder (-1 ST)",
             SeriousInjury::DEAD => "is dead",
         }
@@ -75,7 +82,7 @@ impl ISeriousInjury for SeriousInjury {
             SeriousInjury::SMASHED_KNEE => Some(InjuryAttribute::MA),
             SeriousInjury::BROKEN_ARM => Some(InjuryAttribute::PA),
             SeriousInjury::DISLOCATED_HIP => Some(InjuryAttribute::AG),
-            SeriousInjury::DISLOCATED_SHOULDER => Some(InjuryAttribute::ST),
+            SeriousInjury::BROKEN_SHOULDER | SeriousInjury::DISLOCATED_SHOULDER => Some(InjuryAttribute::ST),
             _ => None,
         }
     }
@@ -95,6 +102,7 @@ impl ISeriousInjury for SeriousInjury {
                 | SeriousInjury::SMASHED_KNEE
                 | SeriousInjury::BROKEN_ARM
                 | SeriousInjury::DISLOCATED_HIP
+                | SeriousInjury::BROKEN_SHOULDER
                 | SeriousInjury::DISLOCATED_SHOULDER
         )
     }

@@ -9,6 +9,10 @@ pub struct DodgeModifier {
     pub multiplier: i32,
     pub modifier_type: ModifierType,
     pub use_strength: bool,
+    /// Upstream after 3.2.0 (§U1.5 OPTIONAL_DODGE_MODIFIERS, 02ec68aa9; 1121 RollModifier
+    /// `optional`): applied only when the coach selects the skill providing it. Read only by the
+    /// 1121 selection services.
+    pub optional: bool,
     applies_to_context: Option<Box<dyn Fn(&DodgeContext<'_>) -> bool + Send + Sync>>,
 }
 
@@ -22,6 +26,7 @@ impl DodgeModifier {
             multiplier: 1,
             modifier_type,
             use_strength: false,
+            optional: false,
             applies_to_context: None,
         }
     }
@@ -40,6 +45,7 @@ impl DodgeModifier {
             multiplier: 1,
             modifier_type,
             use_strength,
+            optional: false,
             applies_to_context: None,
         }
     }
@@ -60,6 +66,7 @@ impl DodgeModifier {
             multiplier,
             modifier_type,
             use_strength,
+            optional: false,
             applies_to_context: None,
         }
     }
@@ -84,6 +91,16 @@ impl DodgeModifier {
     }
 
     pub fn is_use_strength(&self) -> bool { self.use_strength }
+
+    /// 1121 `RollModifier.isOptional()`.
+    pub fn is_optional(&self) -> bool { self.optional }
+
+    /// Marks the modifier optional (1121: the sixth constructor argument of the bb2025 Break
+    /// Tackle modifiers).
+    pub fn with_optional(mut self, optional: bool) -> Self {
+        self.optional = optional;
+        self
+    }
 
     pub fn applies_to_context(&self, context: &DodgeContext<'_>) -> bool {
         self.applies_to_context.as_ref().map(|f| f(context)).unwrap_or(true)

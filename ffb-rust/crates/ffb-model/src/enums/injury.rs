@@ -15,6 +15,9 @@ pub enum SeriousInjuryKind {
     NeckInjuryAg,
     DislocatedHipAg,
     DislocatedShoulderSt,
+    /// bb2025 `BROKEN_SHOULDER` (upstream `1c7a152b2`, `sw::BROKEN_SHOULDER`); not the bb2016
+    /// stand-in [`SeriousInjuryKind::BrokenShoulder`].
+    BrokenShoulderSt,
     Dead,
 
     // BB2016-only injuries (different table mapping)
@@ -58,6 +61,7 @@ impl SeriousInjuryKind {
             K::NeckInjuryAg => "Neck Injury (-AG)",
             K::DislocatedHipAg => "Dislocated Hip (-AG)",
             K::DislocatedShoulderSt => "Dislocated Shoulder (-ST)",
+            K::BrokenShoulderSt => "Broken Shoulder (-ST)",
             K::Dead => "Dead (RIP)",
             K::BrokenRibs => "Broken Ribs (MNG)",
             K::Groin => "Groin Strain (MNG)",
@@ -85,7 +89,7 @@ impl SeriousInjuryKind {
     pub fn from_java_name(name: &str) -> Option<Self> {
         use SeriousInjuryKind as K;
         [K::SeriouslyHurt, K::SeriousInjuryNi, K::HeadInjuryAv, K::SmashedKneeMa, K::BrokenArmPa,
-         K::NeckInjuryAg, K::DislocatedHipAg, K::DislocatedShoulderSt, K::Dead, K::BrokenRibs, K::Groin,
+         K::NeckInjuryAg, K::DislocatedHipAg, K::DislocatedShoulderSt, K::BrokenShoulderSt, K::Dead, K::BrokenRibs, K::Groin,
          K::GougedEye, K::BrokenJaw, K::FracturedArm, K::FracturedLeg, K::SmashedHand, K::PinchedNerve,
          K::DamagedBack, K::SmashedKneeB2016, K::SmashedHip, K::SmashedAnkle, K::SeriousConcussion,
          K::FracturedSkull, K::BrokenNeck, K::BrokenCollarBone, K::Poisoned]
@@ -116,6 +120,7 @@ impl SeriousInjuryKind {
             SeriousInjuryKind::NeckInjuryAg => "NECK_INJURY",
             SeriousInjuryKind::DislocatedHipAg => "DISLOCATED_HIP",
             SeriousInjuryKind::DislocatedShoulderSt => "DISLOCATED_SHOULDER",
+            SeriousInjuryKind::BrokenShoulderSt => "BROKEN_SHOULDER",
             SeriousInjuryKind::Dead => "DEAD",
             SeriousInjuryKind::BrokenRibs => "BROKEN_RIBS",
             SeriousInjuryKind::Groin => "GROIN_STRAIN",
@@ -194,7 +199,9 @@ impl SeriousInjuryKind {
             SeriousInjuryKind::NeckInjuryAg
             | SeriousInjuryKind::DislocatedHipAg
             | SeriousInjuryKind::BrokenNeck => Some(InjuryAttribute::AG),
-            SeriousInjuryKind::DislocatedShoulderSt => Some(InjuryAttribute::ST),
+            SeriousInjuryKind::DislocatedShoulderSt | SeriousInjuryKind::BrokenShoulderSt => {
+                Some(InjuryAttribute::ST)
+            }
             SeriousInjuryKind::SeriousInjuryNi => Some(InjuryAttribute::NI),
             SeriousInjuryKind::BrokenCollarBone
             | SeriousInjuryKind::SmashedElbow

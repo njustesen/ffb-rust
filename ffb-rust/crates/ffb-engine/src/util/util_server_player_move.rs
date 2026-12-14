@@ -300,7 +300,15 @@ impl UtilServerPlayerMove {
         } else {
             // Java: goForIt = UtilPlayer.isNextMoveGoingForIt(game)
             go_for_it = UtilPlayer::is_next_move_going_for_it(game);
-            if dodging {
+            if dodging && game.rules == ffb_model::enums::Rules::Bb2025
+                && game.server_revision.is_on(ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS)
+            {
+                // §U1.5 OPTIONAL_DODGE_MODIFIERS (1121 UtilServerPlayerMove.java:162-164 → bb2025
+                // AgilityMechanic.minimumRollDodgePreview :57-82).
+                let acting = game.acting_player.clone();
+                minimum_roll_dodge = crate::util::dodge_modifier_selection_service::minimum_roll_dodge_preview(
+                    game, &acting, player_coord, coordinate);
+            } else if dodging {
                 // Java: DodgeModifierFactory.findModifiers(DodgeContext) →
                 //       mechanic.minimumRollDodge(game, player, dodgeModifiers)
                 let acting = game.acting_player.clone();
