@@ -1,0 +1,627 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[letterpaper,margin=0.75in,columnsep=0.25in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{1.4ex plus .3ex}{0.6ex}
+\titlespacing*{\subsection}{0pt}{1.0ex plus .2ex}{0.4ex}
+\titleformat*{\section}{\large\bfseries}
+\titleformat*{\subsection}{\normalsize\bfseries}
+\setlength{\textfloatsep}{8pt plus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+% let several full-width floats share the top of a page
+\setcounter{dbltopnumber}{3}
+\setcounter{totalnumber}{5}
+\renewcommand{\dbltopfraction}{0.95}
+\renewcommand{\topfraction}{0.95}
+\renewcommand{\textfraction}{0.04}
+\renewcommand{\dblfloatpagefraction}{0.9}
+
+% TODO before submission: affiliation and e-mail; arXiv asks that any use of generative AI tools in
+% preparing the text be disclosed, e.g. in the acknowledgements.
+\title{\vspace{-1.5em}\textbf{Learning to Play Blood Bowl from Human Replays:\\Initial Results with Behavioural Cloning}}
+\author{Niels Justesen}
+\date{}
+\makeatletter\newcommand{\tablebody}{\@@input table_body.tex }
+\newcommand{\rerollbody}{\@@input reroll_body.tex }
+\newcommand{\swapbody}{\@@input swap_body.tex }\makeatother
+% numbers of the final run that the methods text quotes (results are written out in Section 4)
+\input{numbers.tex}
+\input{behaviour_body.tex}
+\input{inducement_body.tex}
+\input{star_body.tex}
+
+\begin{document}
+\maketitle
+\vspace{-2.5em}
+
+\begin{abstract}
+\noindent We present initial results of behavioural cloning of a full-game Blood Bowl policy from
+human replays on FUMBBL. Using 1.76 million decisions from 2,224 BB2025 replays, a 2.3M-parameter
+network predicts the human decision with 66\% top-1 accuracy in unseen games with unseen coaches
+(the humans playing). It wins 93\% of 1,000 games against a
+scripted agent. Its kick-off formations resemble those of coaches and depend on its own team,
+but not on the opponent. A separate head buys inducements before the game about as often as
+coaches do. On the teams of held-out replays it cages the ball less often than coaches and
+suffers a turnover in 49\% of its turns against their 36\%. We use about 0.1\% of the available replays.
+\end{abstract}
+
+\section{Introduction}
+Blood Bowl is a unique challenge for AI: a turn consists of many player actions, the turn-wise
+branching factor is around $10^{50}$, and random agents never score~\cite{justesen2019}. Bot Bowl
+is a yearly AI competition in the game, held since 2019 on the botbowl
+framework~\cite{justesen2019}. Scripted bots have dominated it. The closest work to ours is
+MimicBot~\cite{pezzotti2021}, the one learned bot to win the competition: it was trained by
+behavioural cloning of a scripted bot and then improved with reinforcement learning. Learning
+from human replays was critical to master Go~\cite{silver2016}, until AlphaGo Zero learned from
+self-play alone~\cite{silver2017}, and to master StarCraft~\cite{vinyals2019}. To our knowledge,
+learning from human games has not been tried for Blood Bowl, although more than a million
+replays exist on FUMBBL\footnote{\url{https://fumbbl.com}}, an online community where coaches
+play Blood Bowl in leagues and tournaments and every game is stored as a replay. We call the
+humans playing \emph{coaches} and their pieces \emph{players}.
+
+In this paper, we present a pipeline from FUMBBL replays to decisions and one network that plays
+the whole game. We report how accurately it predicts the human decision in unseen games with
+unseen coaches, how it sets up for a kick-off, how often it wins complete games against a
+scripted agent, and how its play and its purchases compare with the coaches' on the same teams. This is a first step on a small subset of the data. The agent is not compared
+to Bot Bowl bots, which run on a different engine and ruleset.
+
+\section{Data Extraction}
+FUMBBL games are played with the open-source FFB client and server, written in Java. We use a
+fast, file-for-file Rust port of the
+server\footnote{\url{https://github.com/njustesen/ffb-rust}} (BB2016, BB2020 and BB2025 rules).
+With the same scripted agent on both sides it plays a game in 0.49 seconds, against about 0.9
+seconds for the Java original; both times include the agents. A replay is the stream of commands
+the server sent to the clients and holds no clicks. Decisions are thus inferred: the engine is
+stepped through the replay, and each decision is read from consecutive states and the reports
+between them. On the 2,224 BB2025 replays used here, the Rust engine produces the same states as
+the Java reference.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_corpus.pdf}
+\caption{A rough estimate of the replays on FUMBBL by year and rules, extrapolated from a sample of
+only 113 replays taken evenly over the replay identifiers. One sampled replay stands for about
+14,400, so a single bar rests on 5 to 10 replays and is uncertain by a third or more; the total of
+about 1.6 million is known to roughly $\pm10\%$. 2026 covers ten months. The red dashed box at the top
+of the green part of the 2026 bar marks the 2,224 replays used here, all under BB2025 rules, to
+scale (about 3\% of that part).}
+\label{fig:corpus}
+\end{figure}
+
+\textbf{Decisions.} We extract 1.76 million decisions with their legal actions, about 800 per
+replay (Table~\ref{tab:types}): the activation of a player with an action or the end of the
+turn, the decisions during that action, the target of a block or blitz, the block die, the push
+target, the follow-up, the answers to the questions the game asks a coach, and the kick-off
+target.
+
+\textbf{Split by coach.} Every coach belongs to one of three sets, and a decision belongs to the
+set of the coach who made it. A held-out coach is never seen in training in any role: when a
+training coach plays a held-out coach, the training coach's side of that game is left out,
+because the opponent's team is part of its input. Which coaches are held out is chosen so that
+the races of the teams in the validation and the test set are distributed as in the whole
+corpus (Fig.~\ref{fig:races}), and no held-out coach accounts for more than 3\% of a set. A
+choice by a hash of the coach's name gave sets dominated by a few prolific coaches: 8.5\% of the
+validation teams were Snotlings against 2.3\% in the corpus, and the validation set held no Ogre
+team. The training set has 1,433,580 decisions, the validation set 165,319 and the test set
+164,430; 234 coaches are held out for validation and 257 for testing.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_races_v2.pdf}
+\caption{Races of the teams in the corpus and in the three sets (a team in a game counts once).
+Races with five teams or fewer are combined as ``Other''.}
+\label{fig:races}
+\end{figure}
+
+\textbf{Moves.} A replay shows every square a player steps on, but not what the coach clicked. We
+turn each trajectory into decisions that name a target square, not a path. A stretch walked
+without a dice roll becomes one decision, with its last square as target. Every step that needs a
+roll (leaving a tackle zone, rushing, picking up the ball, jumping) is its own decision, so the
+risks a coach took are preserved. The path is supplied by a path finder that gives, for every
+reachable square, the safest route and the shortest one. A step is labelled as a move by the
+safest route when that is what the coach walked, and by the shortest route when a longer way
+round would have been safer. Replaying a label thus never uses more movement or takes more risk
+than the coach did, so the coach's next target stays within reach.
+
+\textbf{Actions that combine movement.} A blitz, pass, hand-off or foul is declared when a player
+is activated and carried out during its move. Each such act is labelled as one of the player's
+move decisions, in which acting now competes with the squares the player could still move to.
+The state of the label is the one before the act began: the replay reports an act one step after
+the engine has marked it on the player, and a label with that later state gives the answer away.
+The target a blitz names when it is declared is a label of its own.
+
+\textbf{Ending a turn.} A turn ends because the coach ends it or because of a turnover, and only
+the first is a decision. A replay does not say which. We take the turnovers the rulebook lists (a
+player of the moving side knocked down or falling over, the ball lost by that side or not picked
+up, a foul spotted by the referee) from the reports and states of the turn, and keep the ``end
+turn'' label only for turns without one. The same holds for a move that stopped because of a
+turnover with the player still standing. Checked against games in which the turnover is known
+(our own agent's), the test finds 143 of 144 turnovers and no false ones.
+
+\textbf{Special actions.} Hypnotic Gaze is handled like a foul: declared, then carried out during
+the move. Stab, Projectile Vomit, Breathe Fire and Chainsaw replace a block, and their target is
+labelled like a block target. Secure the Ball is an activation of its own, as are Throw and Kick
+Team-Mate, throwing a bomb, a punt, a multiple block and the remaining special activations; the
+square or player they aim at is a further decision.
+
+\textbf{Questions from the game.} A replay does hold the dialogs the server showed a coach. We
+read the decision from the dialog and its answer from the reports that follow: whether to re-roll
+a failed roll or the block dice (and with what), to use a skill, to use the apothecary, to argue
+the call, to use a bribe or another inducement, to intercept, and to kick or receive. The square
+a kick-off is aimed at is where the ball came down, less its scatter. Other questions ask for a
+player or a square (a player for a skill such as Diving Tackle, the players set up again by
+Solid Defence, the square of a wizard's spell, the player given the ball on a touchback) or for
+one of a short list (the spell, the weather, the most valuable player). The inducements a coach
+bought before the game are labelled one purchase at a time, ending with ``buy nothing more''.
+Star players and mercenaries the coach hired are purchases too (436 stars and 27 mercenaries in
+the corpus): each one the coach could still afford is offered as an extra player, with its own
+player sheet, and choosing it is choosing that player.
+With these, every decision a coach takes in the 2,224 games is a label, except a few dialogs too
+rare to learn from (Section~\ref{sec:approach}).
+
+\textbf{One definition of what is legal.} The legal actions are inputs to the network, so they
+must be the same in the data and in play. Both are produced by the same code: a blitz, pass,
+hand-off or foul may be declared by every player while the turn has not used that action, a block
+only next to an opponent, and a special action where the rules of the game offer it.
+
+Fig.~\ref{fig:corpus} shows what is available beyond this subset. Every replay in the sample could
+be read, and 112 of 113 gave states identical to the Java reference, so roughly 1.6 million replays
+with 1.4 billion decisions are usable.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{fig_architecture_v2.pdf}
+\caption{The policy network. Player embeddings, built from each player's attributes, skills and
+state, are placed on the board together with tactical, geometry and legal planes (a legal target
+carries its odds); the embeddings of each team's players off the pitch are summarised by the
+dugout encoder. A residual network conditioned on the game state scores every action, and the
+illegal ones are masked (red, dashed) before the softmax. Before the game, the inducement head
+decides the purchases from both teams' player embeddings, the players for hire and the teams'
+situation, one purchase at a time. Section~\ref{sec:approach} describes each part.}
+\label{fig:arch}
+\end{figure*}
+
+\section{Approach}
+\label{sec:approach}
+The network is shown in Fig.~\ref{fig:arch}. It has 2.33M parameters: 2.05M in the trunk, 141k
+in the context network (19k of them in the dugout embedding), 78k in the play and formation heads,
+46k in the inducement head and 19k in the player encoder and state mixer. The board is always mirrored so that the deciding team
+attacks to the right.
+
+\textbf{Player embeddings.} A static encoder turns the attributes of a player (statistics, cost,
+injuries) and its skills into a 16-d vector once per game. At every step a state mixer combines it
+with the player's state (standing, prone or stunned, has acted, has the ball, movement left,
+tackle zones on it, skills used) into a 32-d player embedding. A team is thus a set of
+embeddings, and any roster can be represented.
+
+\textbf{Input planes.} The input is 105 planes of $26\times15$ squares: the embedding of each
+player written to its square (32 planes); the embedding of the acting player copied to every
+square (32); 8 tactical planes (own and opposing players, own and opposing tackle zones, the
+ball, the ball carrier, and the probability of reaching each square by the safest and by the
+shortest route); 6 geometry planes (x, y, the two end zones, the wide zones, own half); 26 legal
+planes that mark where each action type is legal (25 for play, 1 for formations); and the square
+a pass in progress is aimed at. A legal square carries the odds of its action where the rules
+give them, and 1 elsewhere: the block dice against a target and who picks them, the chance to
+break the armour of a foul target, the catch chance of a hand-off receiver, and the chance of an
+accurate pass at that range times the receiver's catch chance. A re-roll question states the
+dice on the table or the roll needed, and the players involved are marked.
+
+\textbf{Context and trunk.} The game state (kind of decision and what is asked, half, turn,
+score, re-rolls, actions used this turn, dice on the table, weather), the embedding of the acting
+player and one summary of each team's dugout are mapped to a 128-d vector $g$. The dugout
+encoder embeds the players of a team's reserves and its knocked-out players with one small
+network each, sums them and maps the result to a 48-d vector with layer
+normalisation~\cite{ba2016}. At a kick-off setup this is the only description of a team that
+is not yet on the pitch. The trunk is a $3\times3$ convolution to 96 channels followed by 10
+residual blocks~\cite{he2016} (group normalisation~\cite{wu2018}, ReLU, convolution; every third
+block dilated). Each block is scaled and shifted by $g$ with FiLM~\cite{perez2018} and gated by
+squeeze-and-excitation~\cite{hu2018}.
+
+\textbf{Heads.} As in botbowl~\cite{justesen2019}, the play head is one softmax over action type
+$\times$ square (25 types, 390 squares) plus 32 actions without a square (end turn, end
+action, the five block-die faces, follow up, stay, yes, no and a second yes for the game's
+questions, and twenty for the options of a list). Stab, Projectile Vomit, Breathe Fire,
+Chainsaw and Hypnotic Gaze share one action type, as none of the 57,171 players in our replays
+has two of them; the other special actions have one each. Two formation heads, one for the
+kicking and one for the receiving side, score each square of the own half for the next player to
+place, plus ``skip'' for leaving it on the bench. Illegal actions are masked before the softmax.
+
+\textbf{Inducement head.} Before the game a coach spends gold. An underdog gets free gold from
+the difference in team value and loses what it does not spend; a team may also spend from its
+treasury. Coaches who are underdogs nearly always buy (100\% of those 200k or more behind, 84\% of
+those 100--200k behind), favourites rarely (16\%). The inducement head decides the purchases without the board. One transformer layer~\cite{vaswani2017} ($d=64$) reads the
+team's situation (both team values, free gold, treasury, re-rolls, apothecary, fans), the
+embedding of every player of both teams, the stars and mercenaries for hire (their player sheets
+and cost) and the 15 inducement types (price, whether offered, bought so far). It scores hiring
+each candidate, one more of each type, and ``done''; one purchase is made per step and the gold
+left goes back in, until ``done''.
+
+\textbf{Training.} We minimise the negative log-likelihood of the human decision among the legal
+actions with AdamW~\cite{loshchilov2019}, dropout~\cite{srivastava2014} of 0.1 and, as
+augmentation, mirroring of the board across its long axis (batch size 128). One batch of
+formation placements is trained for every five batches of play decisions. An epoch is one pass
+over the training decisions. We train until convergence: the learning rate is held at
+$10^{-3}$ after a short warm-up and multiplied by 0.3 whenever the validation loss, measured
+twelve times per epoch, has not improved for eight measurements in a row. \trainingend{} The
+final model is the checkpoint with the lowest validation loss.
+
+\textbf{Playing.} The network takes the most probable legal action unless stated otherwise. A
+blitz, pass, hand-off, foul or gaze is declared and then carried out during the move, as in the
+data. Before the game the inducement head buys inducements and hires stars and mercenaries. The
+network answers every decision of a game but a few rare dialogs, which are left to the scripted
+agent. In the 1,600 games with the teams of Section~\ref{sec:playing} this never happened. With
+the more varied teams of Section~\ref{sec:behaviour} it happened 0.01 times per team and game
+(14 times in 870 games), mostly the target of a blitz that grants the blitzer a skill.
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{Training set (human)} & \multicolumn{3}{c}{Test set (human)} & \multicolumn{2}{c}{Model v model, share} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(l){8-9}
+Decision & Decisions & Top-1 & Share & Decisions & Top-1 & Share & Argmax & Sampled \\
+\midrule
+\tablebody
+\bottomrule
+\end{tabular}
+\caption{Decisions by type. For the human training and test sets: the number of decisions and how
+often the network's most probable action is the one the coach took (top-1), and the share of all
+decisions. For games the network played against itself (24 games on six match-ups of twelve
+races): the share of each type when it takes its most probable action (argmax) and when the
+action is sampled from its distribution; the last row gives the decisions counted. Decisions with
+a single legal option are not counted in any column. ``Throw the block''
+is the moment a blitzing player next to its target blocks instead of moving on; ``Target of a
+block or blitz'' is the choice of opponent.}
+\label{tab:types}
+\end{table*}
+
+\section{Results}
+\subsection{Predicting human decisions}
+The loss is 0.908 nats on the training set and 1.000 on the test set, and the top-1 accuracy
+68.2\% and 65.6\% (Table~\ref{tab:types}). On the part of the validation set used during
+training, the loss is 0.954 and the accuracy 67.4\% (Fig.~\ref{fig:results}a). The validation
+loss stopped improving after 10 epochs while the training loss still fell, so more passes over
+this data would not help. Which player to activate and where to move it, the heart of a Blood
+Bowl turn, are predicted 41--47\% of the time; coaches differ, and the network learns the most
+probable action, not the optimal one. Once a player is moving, when to stop and when to block,
+foul or hand off are predicted above 92\%. The yes-or-no questions of the game are predicted
+80--100\%. Choosing a player or a square (53\%), an inducement to buy (58\%) and one of a list
+(18\%) is harder. Declaring a rare action is predicted poorly: 18\% for a pass and 3\% for a
+hand-off. Fig.~\ref{fig:policy} shows typical output.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig_results.pdf}
+\caption{Training and playing strength of the network, trained from scratch until the validation
+loss no longer improved. Dotted lines mark the cuts of the learning rate.
+\textbf{(a)} Policy loss (validation on a subset of the validation set). \textbf{(b)} Score of
+checkpoints in games with two Human teams, counting a win as 1 and a draw as 0.5, with 95\%
+intervals; every point is 200 games (against the random agent, the games that finished). Grey: a second run with the same data
+and settings and another random seed (training and validation loss in (a), score against the
+scripted agent in (b)).}
+\label{fig:results}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_policy.pdf}
+\caption{Output of the policy on three decisions of a game it played against itself, on the pitch
+as rendered by the FFB client. Yellow shading is the probability of each square (squares below
+0.4\% are left unshaded). \textbf{(a)} Defensive setup before a kick-off: where to place the
+next player. The row below the pitch is the Orc bench, with the Blitzer to place outlined.
+\textbf{(b)} Player activation: selecting a player and its action. \textbf{(c)} Move action:
+selecting the square to move to.}
+\label{fig:policy}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_formations.pdf}
+\caption{Kick-off formations chosen by the policy for different teams, as rendered by the FFB
+client. Each panel is the first kick-off of a game the policy played against itself: the home team
+(left) kicks and has set up its defence, the away team (right) receives and has set up its
+offence. The formations resemble those human coaches use, but they are not adapted to the
+opponent (Section~\ref{sec:formations}).}
+\label{fig:formations}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_top_formations.pdf}
+\caption{The six most common defensive formations at the first kick-off. Top: of coaches on
+FUMBBL, over all 1,331 setups. Bottom: of the model, sampled for the same teams and opponents.
+Each board gives the share of all setups that are this formation on FUMBBL and for the model. The
+bars show the five races that use the formation most on that side, with the share of the race's
+setups on FUMBBL (dark) and for the model (orange). A cross is a player; the thick line is the halfway line and
+the dashed lines bound the wide zones. A formation and its mirror image count as one.}
+\label{fig:defence}
+\end{figure*}
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & & & \multicolumn{2}{c}{Other team-mates} & \multicolumn{2}{c}{Other opponent} \\
+\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Formation & Placements & Loss & Rise in loss & Output moved & Rise in loss & Output moved \\
+\midrule
+\swapbody
+\bottomrule
+\end{tabular}
+\caption{Effect of the two teams on the formation heads. Every placement in the kick-off
+formations of held-out coaches (validation and test sets) is scored with the real teams (loss in
+nats per placement), with the team-mates of the player being placed replaced by the team of
+another formation, and with the opponent replaced in the same way. The rise in loss is given
+with a 95\% interval (formations resampled in groups of 16). ``Output moved'' is the mean total
+variation distance between the predictions with the real and with the replaced team.}
+\label{tab:swap}
+\end{table*}
+
+\subsection{Kick-off formations}
+\label{sec:formations}
+On the formations of held-out coaches, the loss is 1.61 nats per placement for the kicking side
+and 2.03 for the receiving side. We compare the formations of the network with those of coaches at the first kick-off, for the
+races with at least 20 setups (Fig.~\ref{fig:defence} for the defence). The network's placements
+are sampled for the same teams and opponents.
+
+The network has learned to express the different formations found in the dataset. On defence,
+the coaches' 1,331 setups are 799 different formations and the network's are 946. The most
+common formation is the same for both (8.2\% of the coaches' setups, 11.3\% of the network's), and
+four of the coaches' five most common formations are the network's four most common ones. The
+races agree in part: the most common formation of Necromantic Horror coaches (6 of 72 setups) is
+also the network's most common one for that race (3 of 72).
+
+The network struggles in three ways. First, it never sets up some of the common
+defensive formations: the coaches' fourth formation, with five players on the second row,
+accounts for 2.3\% of their setups and none of the network's, and the formation that Wood Elf
+coaches use in 12\% of their setups is absent for that race. When the network takes its most
+probable placement, as it does in play, the most common formation of each race accounts for 61\%
+of the setups.
+Second, on offence coaches rarely repeat a formation: their 1,311 setups are 1,212 different
+formations and the most common one accounts for 0.5\%. The network is as varied (1,252
+formations), but its most common formations are not those of the coaches: each of its six
+accounts for at most 0.2\% of the coaches' setups, and each of the coaches' six for at most 0.2\%
+of the network's. Third, it does not take the opponent into account, as the following test
+shows.
+
+\textbf{Effect of the teams on the network.} We test whether the formation heads use the two
+teams by replacing one team with that of another formation and scoring the coach's placements
+again (Table~\ref{tab:swap}). On the receiving side the opposing players are already on the
+pitch; they keep their squares and only their attributes and skills change. With other
+team-mates, the loss rises by 0.22 and 0.20 nats and a quarter of the predicted probability
+moves. With another opponent, the loss hardly rises and 2--3\% of the probability moves. The
+network thus sets up for the team it has but ignores the opponent.
+
+\textbf{Effect of the opponent on coaches.} Coaches do adapt to the opponent, although the
+effect is small. With the coach's own race held fixed, a kicking coach places more players in
+the wide zones the faster the opposing team is (correlation with its mean movement allowance
+$r=0.15$), and fewer the stronger ($r=-0.07$) and better armoured ($r=-0.09$) it is. For the
+receiving coach the correlation with movement is $0.07$. All are significant ($p<0.01$ in a
+permutation test over the games of each race; 7,973 kicking and 7,696 receiving formations).
+The network has not learned this from the roughly 11,000 formations in the training set. Whether
+this requires more data or a different representation of the opponent is an open question.
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{FUMBBL} & \multicolumn{2}{c}{Network, most probable} & \multicolumn{2}{c}{Network, sampled} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+ & Value & 95\% interval & Value & 95\% interval & Value & 95\% interval \\
+\midrule
+\behaviourbody
+\bottomrule
+\end{tabular}
+\caption{FUMBBL coaches and the network on the same teams: the coaches' play in 290 held-out
+FUMBBL replays, and the network's games with both teams of each replay. Values are per team and game, or
+a share of the turns named; intervals are a bootstrap over replays.}
+\label{tab:behaviour}
+\end{table*}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & FUMBBL & Greedy & Sampled \\
+\midrule
+\inducementbody
+\bottomrule
+\end{tabular}
+\caption{Inducements bought before the game on the teams of Table~\ref{tab:behaviour} (share of
+the teams, or per team): the coaches on FUMBBL, and the inducement head taking its most probable (greedy) or a sampled choice. An
+underdog's opponent has a team value at least 50k higher.}
+\label{tab:inducements}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_stars.pdf}
+\caption{Star players hired before the game, all races together: the share of the teams that hire
+each star, on FUMBBL (all replays of the corpus) and for the model's sampled and most probable
+purchases on the teams of Table~\ref{tab:behaviour}. The number at a bar is the number of hires.
+Above the dashed line the 14 stars the coaches hire most, below it the model's most hired stars
+that are not among them. The last row is every other star together, in hires per 100 teams; its
+bars are longer than the axis and are cut.}
+\label{fig:stars}
+\end{figure}
+
+\subsection{Playing complete games}
+\label{sec:playing}
+The network played 1,000 games against the scripted agent with two basic Human teams, alternating
+sides. It won 929, drew 58 and lost 13, scoring 2.05 touchdowns per game and conceding 0.15,
+without a single illegal action. With teams of eight races it won 347 of 400 games, drew 37 and
+lost 16. Against an agent that picks uniformly among the legal actions, the network won all
+173 games that finished; the scripted agent itself wins 846 of 848.
+An untrained network lost 199 of 200 games against the scripted agent and drew 1, and drew 170 of
+the 181 against the uniform agent that finished. Fig.~\ref{fig:results}b shows the score during
+training: 0.72 after one epoch, 0.85 after two, 0.88 after four, 0.91 after six, 0.95 after
+seven and a half and 0.95 for the final model in 200 games (0.958 over all 1,000). The score
+rose throughout training.
+
+It is important to note that the scripted agent is our own heuristic agent and a weak opponent
+that experienced coaches would beat almost always. The result shows that the game can be learned
+from replays, not that the agent is strong.
+
+\subsection{How the agent plays}
+Table~\ref{tab:types} compares the decisions the network takes in games against itself with those
+of the coaches. Taking its most probable action, it blitzes about as often as coaches do (2.4\%
+of its decisions against 2.8\%; 21 blitzes per game, 91\% of which end in a block), and it uses
+the special attacks, Hypnotic Gaze, Secure the Ball, bombs and Throw Team-Mate. Passes are less
+frequent than in human play (0.12\% against 0.16\%) and hand-offs almost absent, because a rare action is seldom the most
+probable one. When its actions are sampled, passes, hand-offs and fouls come close to the human
+shares. Table~\ref{tab:rerolls} shows that it spends re-rolls much as coaches do: almost
+always on a failed rush, usually on a failed dodge, and rarely on the block dice.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{FUMBBL} & \multicolumn{2}{c}{Argmax} & \multicolumn{2}{c}{Sampled} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Roll & Offers & Used & Offers & Used & Offers & Used \\
+\midrule
+\rerollbody
+\bottomrule
+\end{tabular}
+\caption{How often an offered re-roll is used, by the roll it is offered for: FUMBBL coaches in the
+training set, and the network in the games of Table~\ref{tab:types}.}
+\label{tab:rerolls}
+\end{table}
+
+An experienced coach reviewed a recorded game of an earlier checkpoint. In their assessment the
+level is low and far from an even game against a human. The agent has learned relevant patterns
+but often applies them wrongly: its formations resemble those of human coaches but are sometimes
+weak against the particular race of the opponent (Section~\ref{sec:formations}), and it protects the
+ball after a pick-up, but with too much risk and with the protecting players misplaced. It also
+takes high-risk actions that are rarely worth considering and shows no plan for a turn. The
+coach's remark that it hardly blitzed led us to label a blitz as declared and then carried out
+during the move (Section~2); the network reported here has not yet been reviewed.
+
+\subsection{Behaviour on the same teams}
+\label{sec:behaviour}
+Against the scripted agent the network wins, but it does not show how close its play is to a
+coach's. We therefore let it play both teams of 290 held-out replays (from the validation and
+the test set, with each replay's rosters and gold) and measure its games and the
+coaches' replays with the same code (Table~\ref{tab:behaviour}): twice per replay taking its most
+probable action, and once sampling. A turnover is found as in Section~2. A full cage is a carrier
+with a team-mate on each of its four diagonal squares, a free touchdown a turn that begins with
+the carrier able to score without a dice roll, a stall such a turn in which the side does not
+score, and a cage dive an activation that starts at least two squares from a caged opposing
+carrier and ends inside the cage.
+
+Taking its most probable action, the network ends slightly fewer turns with the ball than
+coaches do (38\% against 41\%) and cages it less often (5\% of those turns in a full cage,
+against 12\%), and when it faces a
+cage it dives into it less often (0.25 times per such turn against 0.36). It takes a free
+touchdown more often (75\% against 67\%) and stalls about as often, but its stalled drives score
+less often (84\% against 96\%). It scores 0.92 touchdowns per game against the coaches' 1.13
+and almost never scores in the first turn of a drive, which coaches do in 1.6\% of the drives they
+receive. The clearest difference is risk: it suffers a turnover in 49\% of its turns against 36\%
+for coaches, and when it does, 4.3 of its players have not yet acted, against 2.5. Coaches
+act with the safe players first and take a risk last; the network takes its risks early. Sampled
+actions are worse in nearly every respect: the cages fall apart (1.3\% of the turns with the ball),
+turnovers end 61\% of the turns, and stalled drives score less often still (77\%). The
+most probable action thus carries most of what the network has learned of the coaches' play.
+
+\subsection{Inducements}
+On the same teams, with their gold, the network buys inducements before each of its games
+(Table~\ref{tab:inducements}, 277 replays that every column has). The inducement head buys for 87\% of the underdogs
+(coaches 89\%) and 19\% of the favourites (coaches 30\%). It hires a star player for 5\% of the
+teams against the coaches' 12\%, and no mercenaries (coaches 2\%). Taking its most probable choice, it prefers Prayers to Nuffle (21\% of the teams
+against 12\%) and Bloodweiser babes (14\% against 8\%), buys almost no cheerleaders (0.4\%
+against 8\%) and never a part-time coach. Sampled, its choices are close to the coaches' for every
+common type, and it hires a star player for 11\% of the teams (0.14 stars per team against the
+coaches' 0.16). Fig.~\ref{fig:stars} shows which stars are hired, all races together; per race there are too few
+hires to compare (a race's favourite star is hired 1 to 13 times in the whole corpus). The
+coaches' hires are spread thinly: their favourite, Fungus the Loon, is hired by 0.9\% of the
+teams. The network's sampled hires are spread as widely (74 hires of 40 stars) and include nine of
+the coaches' 14 most hired stars, at similar rates where the counts allow a comparison. About half
+of the hires are of stars outside the figure on both sides (6.4 hires per 100 teams for the
+coaches, 6.1 for the network). Its most
+probable choice collapses: 58 hires of only five stars, 32 of them Morg 'n' Thorg, whom the coaches
+hire for 0.4\% of the teams. Bribes are bought by
+7--10\% in every column.
+
+\section{Discussion and Future Work}
+\textbf{Limitations.} Decisions are inferred, and some labels can be wrong. The kick-off
+formations do not take the opponent into account. Strength was measured against one weak opponent, and it
+varies between training runs: a run with the same data and settings but another random seed
+reached the same test loss and accuracy and scored 0.82 against the scripted agent, not 0.96. Of the sampling temperatures only 0 (the most probable action) and
+1 were tried; intermediate ones may keep the structure of the most probable action and the
+coaches' variety of choices.
+
+\textbf{More data.} This study uses about 0.1\% of the available replays
+(Fig.~\ref{fig:corpus}). Whether older rules help a BB2025 agent is an open question.
+
+\textbf{Evaluation and search.} Tree search in multi-action games is very shallow without
+guidance~\cite{justesen2018playing}, but with a fast engine, a policy prior and a learned
+evaluation it becomes plausible. The evaluation can be learned from games the policy plays
+against itself, as in AlphaGo~\cite{silver2016}.
+
+\section{Conclusion}
+A small network trained on 2,224 FUMBBL replays predicts 66\% of the decisions in unseen games
+with unseen coaches and wins 93\% of its games against a scripted
+agent. Its kick-off formations depend on its own team but not on the opponent, and it buys
+inducements much like coaches. On the coaches' own teams it cages the ball less often than they
+do, takes its risks too early, and turns the ball over in half its turns. It is limited by
+the amount of data, of which three orders of magnitude more is available. Future work will show
+whether more replays can narrow the gap to human coaches.
+
+\section*{Acknowledgements}
+We thank Nicolai Overgaard Larsen for his comments on the agent's play, and Mattias Bermell for
+sharing ideas and for the collaboration on AI for Blood Bowl.
+
+{\footnotesize
+\begin{thebibliography}{99}
+\setlength{\itemsep}{0pt}
+\bibitem{justesen2019} N.~Justesen, L.~M. Uth, C.~Jakobsen, P.~D. Moore, J.~Togelius, and S.~Risi.
+Blood Bowl: A new board game challenge and competition for AI. In \emph{IEEE Conference on Games
+(CoG)}, pages 1--8, 2019.
+\bibitem{pezzotti2021} N.~Pezzotti. MimicBot: Combining imitation and reinforcement learning to
+win in Bot Bowl. \emph{arXiv:2108.09478}, 2021.
+\bibitem{silver2016} D.~Silver et~al. Mastering the game of Go with deep neural networks and tree
+search. \emph{Nature}, 529(7587):484--489, 2016.
+\bibitem{silver2017} D.~Silver et~al. Mastering the game of Go without human knowledge.
+\emph{Nature}, 550(7676):354--359, 2017.
+\bibitem{vinyals2019} O.~Vinyals et~al. Grandmaster level in StarCraft~II using multi-agent
+reinforcement learning. \emph{Nature}, 575(7782):350--354, 2019.
+\bibitem{ba2016} J.~L. Ba, J.~R. Kiros, and G.~E. Hinton. Layer normalization.
+\emph{arXiv:1607.06450}, 2016.
+\bibitem{he2016} K.~He, X.~Zhang, S.~Ren, and J.~Sun. Deep residual learning for image
+recognition. In \emph{IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, pages
+770--778, 2016.
+\bibitem{wu2018} Y.~Wu and K.~He. Group normalization. In \emph{European Conference on Computer
+Vision (ECCV)}, 2018.
+\bibitem{perez2018} E.~Perez, F.~Strub, H.~de~Vries, V.~Dumoulin, and A.~Courville. FiLM: Visual
+reasoning with a general conditioning layer. In \emph{AAAI Conference on Artificial Intelligence},
+2018.
+\bibitem{hu2018} J.~Hu, L.~Shen, and G.~Sun. Squeeze-and-excitation networks. In \emph{IEEE
+Conference on Computer Vision and Pattern Recognition (CVPR)}, pages 7132--7141, 2018.
+\bibitem{vaswani2017} A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez,
+{\L}.~Kaiser, and I.~Polosukhin. Attention is all you need. In \emph{Advances in Neural Information
+Processing Systems (NeurIPS)}, pages 5998--6008, 2017.
+\bibitem{loshchilov2019} I.~Loshchilov and F.~Hutter. Decoupled weight decay regularization. In
+\emph{International Conference on Learning Representations (ICLR)}, 2019.
+\bibitem{srivastava2014} N.~Srivastava, G.~Hinton, A.~Krizhevsky, I.~Sutskever, and
+R.~Salakhutdinov. Dropout: A simple way to prevent neural networks from overfitting.
+\emph{Journal of Machine Learning Research}, 15(56):1929--1958, 2014.
+\bibitem{justesen2018playing} N.~Justesen, T.~Mahlmann, S.~Risi, and J.~Togelius. Playing
+multiaction adversarial games: Online evolutionary planning versus tree search. \emph{IEEE
+Transactions on Games}, 10(3):281--291, 2018.
+\end{thebibliography}
+}
+\end{document}

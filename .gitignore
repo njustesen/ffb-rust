@@ -89,8 +89,15 @@ ffb-rust/docs/CROSS_MATRIX_*.md
 ffb-rust/docs/squad_report.json
 ffb-rust/docs/squad_page.html
 
-# Behaviour-cloning work in progress (data, runs, checkpoints): local only for now.
-ffb-rust/ml/game_bc/
+# Behaviour-cloning (UPSTREAM_BACKLOG U0.4, 2026-12-14): the code, serve.py, the reports and the
+# paper sources are tracked; data, runs, checkpoints and old paper builds stay local.
+ffb-rust/ml/game_bc/runs/
+ffb-rust/ml/game_bc/**/__pycache__/
+ffb-rust/ml/game_bc/**/*.pt
+ffb-rust/ml/game_bc/**/*.jsonl
+ffb-rust/ml/game_bc/paper/main_*.pdf
+ffb-rust/ml/game_bc/paper/*.log
+ffb-rust/ml/game_bc/paper/*.new
 
 # Agent worktrees (Claude Code `isolation: worktree`). 76 of these were once committed by
 # accident as gitlinks, and 135 stale checkouts held 444 GB. They are scratch, never content.

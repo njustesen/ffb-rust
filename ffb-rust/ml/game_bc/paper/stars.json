@@ -1,0 +1,996 @@
+{
+ "replays": 277,
+ "races": {
+  "Snotling": {
+   "teams": 102,
+   "fumbbl": {
+    "hire": 46.07843137254902,
+    "top": "Ripper Bolgrot",
+    "top_share": 12.745098039215685,
+    "teams": 102,
+    "stars": {
+     "Ripper Bolgrot": 13,
+     "Fungus the Loon": 11,
+     "Nobbla Blackwart": 10,
+     "Glart Smashrip": 3,
+     "Hakflem Skuttlespike": 2,
+     "Akhorne the Squirrel": 2,
+     "Skitter Stab-Stab": 2,
+     "Bomber Dribblesnot": 2,
+     "Kreek Rustgouger": 2
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 24,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 16.666666666666668,
+    "top": "Kreek Rustgouger",
+    "top_share": 8.333333333333334,
+    "teams": 12,
+    "stars": {
+     "Kreek Rustgouger": 1,
+     "Ripper Bolgrot": 1
+    }
+   },
+   "network_teams": 12
+  },
+  "Imperial Nobility": {
+   "teams": 121,
+   "fumbbl": {
+    "hire": 9.917355371900827,
+    "top": "Helmut Wulf",
+    "top_share": 2.479338842975207,
+    "teams": 121,
+    "stars": {
+     "Helmut Wulf": 3,
+     "Mighty Zug": 3,
+     "Cindy Piewhistle": 2,
+     "Puggy Baconbreath": 1,
+     "Akhorne the Squirrel": 1,
+     "Skrorg Snowpelt": 1,
+     "Thorsson Stoutmead": 1,
+     "Grombrindal": 1
+    }
+   },
+   "greedy": {
+    "hire": 11.764705882352942,
+    "top": "Skrorg Snowpelt",
+    "top_share": 11.764705882352942,
+    "teams": 34,
+    "stars": {
+     "Skrorg Snowpelt": 4
+    }
+   },
+   "sampled": {
+    "hire": 11.764705882352942,
+    "top": "Mighty Zug",
+    "top_share": 5.882352941176471,
+    "teams": 17,
+    "stars": {
+     "Mighty Zug": 1,
+     "Grak": 1
+    }
+   },
+   "network_teams": 17
+  },
+  "Underworld Denizens": {
+   "teams": 113,
+   "fumbbl": {
+    "hire": 9.734513274336283,
+    "top": "Bomber Dribblesnot",
+    "top_share": 6.1946902654867255,
+    "teams": 113,
+    "stars": {
+     "Bomber Dribblesnot": 7,
+     "Skitter Stab-Stab": 2,
+     "Ripper Bolgrot": 1,
+     "Hakflem Skuttlespike": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 26,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 7.6923076923076925,
+    "top": "Glart Smashrip",
+    "top_share": 7.6923076923076925,
+    "teams": 13,
+    "stars": {
+     "Glart Smashrip": 1
+    }
+   },
+   "network_teams": 13
+  },
+  "Human": {
+   "teams": 165,
+   "fumbbl": {
+    "hire": 9.696969696969697,
+    "top": "Cindy Piewhistle",
+    "top_share": 2.4242424242424243,
+    "teams": 165,
+    "stars": {
+     "Cindy Piewhistle": 4,
+     "Helmut Wulf": 4,
+     "Skrorg Snowpelt": 3,
+     "Mighty Zug": 2,
+     "Morg 'n' Thorg": 2,
+     "Ivar Eriksson": 1,
+     "Karla Von Kill": 1,
+     "Barik Farblast": 1
+    }
+   },
+   "greedy": {
+    "hire": 8.695652173913043,
+    "top": "Morg 'n' Thorg",
+    "top_share": 8.695652173913043,
+    "teams": 46,
+    "stars": {
+     "Morg 'n' Thorg": 4,
+     "Skrorg Snowpelt": 2
+    }
+   },
+   "sampled": {
+    "hire": 17.391304347826086,
+    "top": "Thorsson Stoutmead",
+    "top_share": 4.3478260869565215,
+    "teams": 23,
+    "stars": {
+     "Thorsson Stoutmead": 1,
+     "Puggy Baconbreath": 1,
+     "JK Dirty Player": 1,
+     "Morg 'n' Thorg": 1,
+     "Grombrindal": 1
+    }
+   },
+   "network_teams": 23
+  },
+  "Chaos Renegade": {
+   "teams": 105,
+   "fumbbl": {
+    "hire": 8.571428571428571,
+    "top": "Akhorne the Squirrel",
+    "top_share": 3.8095238095238093,
+    "teams": 105,
+    "stars": {
+     "Akhorne the Squirrel": 4,
+     "Max Spleenripper": 2,
+     "Bilerot Vomitflesh": 1,
+     "Morg 'n' Thorg": 1,
+     "Scyla Anfingrimm": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 32,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 6.25,
+    "top": "Bilerot Vomitflesh",
+    "top_share": 6.25,
+    "teams": 16,
+    "stars": {
+     "Bilerot Vomitflesh": 1
+    }
+   },
+   "network_teams": 16
+  },
+  "Chaos Dwarf": {
+   "teams": 142,
+   "fumbbl": {
+    "hire": 7.746478873239437,
+    "top": "Bomber Dribblesnot",
+    "top_share": 2.816901408450704,
+    "teams": 142,
+    "stars": {
+     "Bomber Dribblesnot": 4,
+     "Fungus the Loon": 3,
+     "Lord Borak the Despoiler": 2,
+     "H'Thark the Unstoppable": 2,
+     "Nobbla Blackwart": 1,
+     "Rashnak Backstabber": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 30,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 6.666666666666667,
+    "top": "Bomber Dribblesnot",
+    "top_share": 6.666666666666667,
+    "teams": 15,
+    "stars": {
+     "Bomber Dribblesnot": 1
+    }
+   },
+   "network_teams": 15
+  },
+  "Tomb Kings": {
+   "teams": 160,
+   "fumbbl": {
+    "hire": 7.5,
+    "top": "Ivan 'The Animal' Deathshroud",
+    "top_share": 4.375,
+    "teams": 160,
+    "stars": {
+     "Ivan 'The Animal' Deathshroud": 7,
+     "Wilhelm Chaney": 2,
+     "Skrull Halfheight": 1,
+     "Akhorne the Squirrel": 1,
+     "Gretchen Wächter": 1
+    }
+   },
+   "greedy": {
+    "hire": 11.764705882352942,
+    "top": "Ivan 'The Animal' Deathshroud",
+    "top_share": 11.764705882352942,
+    "teams": 34,
+    "stars": {
+     "Ivan 'The Animal' Deathshroud": 4
+    }
+   },
+   "sampled": {
+    "hire": 11.764705882352942,
+    "top": "Gretchen Wächter",
+    "top_share": 11.764705882352942,
+    "teams": 17,
+    "stars": {
+     "Gretchen Wächter": 2
+    }
+   },
+   "network_teams": 17
+  },
+  "Khorne": {
+   "teams": 163,
+   "fumbbl": {
+    "hire": 6.748466257668712,
+    "top": "Scyla Anfingrimm",
+    "top_share": 3.6809815950920246,
+    "teams": 163,
+    "stars": {
+     "Scyla Anfingrimm": 6,
+     "Max Spleenripper": 5
+    }
+   },
+   "greedy": {
+    "hire": 4.761904761904762,
+    "top": "Morg 'n' Thorg",
+    "top_share": 4.761904761904762,
+    "teams": 42,
+    "stars": {
+     "Morg 'n' Thorg": 2
+    }
+   },
+   "sampled": {
+    "hire": 9.523809523809524,
+    "top": "Lord Borak the Despoiler",
+    "top_share": 4.761904761904762,
+    "teams": 21,
+    "stars": {
+     "Lord Borak the Despoiler": 1,
+     "Max Spleenripper": 1
+    }
+   },
+   "network_teams": 21
+  },
+  "Norse": {
+   "teams": 120,
+   "fumbbl": {
+    "hire": 6.666666666666667,
+    "top": "Skrorg Snowpelt",
+    "top_share": 1.6666666666666667,
+    "teams": 120,
+    "stars": {
+     "Skrorg Snowpelt": 2,
+     "Morg 'n' Thorg": 1,
+     "Scyla Anfingrimm": 1,
+     "Lord Borak the Despoiler": 1,
+     "Griff Oberwald": 1,
+     "Mighty Zug": 1,
+     "Helmut Wulf": 1
+    }
+   },
+   "greedy": {
+    "hire": 23.076923076923077,
+    "top": "Morg 'n' Thorg",
+    "top_share": 15.384615384615385,
+    "teams": 26,
+    "stars": {
+     "Morg 'n' Thorg": 4,
+     "Skrorg Snowpelt": 2
+    }
+   },
+   "sampled": {
+    "hire": 7.6923076923076925,
+    "top": "Morg 'n' Thorg",
+    "top_share": 7.6923076923076925,
+    "teams": 13,
+    "stars": {
+     "Morg 'n' Thorg": 1
+    }
+   },
+   "network_teams": 13
+  },
+  "Old World Alliance": {
+   "teams": 148,
+   "fumbbl": {
+    "hire": 6.081081081081081,
+    "top": "Skrorg Snowpelt",
+    "top_share": 2.027027027027027,
+    "teams": 148,
+    "stars": {
+     "Skrorg Snowpelt": 3,
+     "Cindy Piewhistle": 3,
+     "Akhorne the Squirrel": 2,
+     "Karla Von Kill": 1,
+     "Grombrindal": 1
+    }
+   },
+   "greedy": {
+    "hire": 10.526315789473685,
+    "top": "Skrorg Snowpelt",
+    "top_share": 5.2631578947368425,
+    "teams": 38,
+    "stars": {
+     "Skrorg Snowpelt": 2,
+     "Morg 'n' Thorg": 2
+    }
+   },
+   "sampled": {
+    "hire": 15.789473684210526,
+    "top": "Cindy Piewhistle",
+    "top_share": 5.2631578947368425,
+    "teams": 19,
+    "stars": {
+     "Cindy Piewhistle": 1,
+     "Puggy Baconbreath": 1,
+     "Akhorne the Squirrel": 1,
+     "Grak": 1
+    }
+   },
+   "network_teams": 19
+  },
+  "Nurgle": {
+   "teams": 163,
+   "fumbbl": {
+    "hire": 4.294478527607362,
+    "top": "Guffle Pusmaw",
+    "top_share": 2.4539877300613497,
+    "teams": 163,
+    "stars": {
+     "Guffle Pusmaw": 4,
+     "Withergrasp Doubledrool": 2,
+     "Lord Borak the Despoiler": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 38,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 5.2631578947368425,
+    "top": "Guffle Pusmaw",
+    "top_share": 5.2631578947368425,
+    "teams": 19,
+    "stars": {
+     "Guffle Pusmaw": 1
+    }
+   },
+   "network_teams": 19
+  },
+  "Lizardmen": {
+   "teams": 152,
+   "fumbbl": {
+    "hire": 3.9473684210526314,
+    "top": "Zolcath the Zoat",
+    "top_share": 1.9736842105263157,
+    "teams": 152,
+    "stars": {
+     "Zolcath the Zoat": 3,
+     "Anqi Panqi": 2,
+     "Morg 'n' Thorg": 1,
+     "Glotl Stop": 1,
+     "Boa Kon'sstriktr": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 28,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 14,
+    "stars": {}
+   },
+   "network_teams": 14
+  },
+  "Chaos Chosen": {
+   "teams": 153,
+   "fumbbl": {
+    "hire": 3.9215686274509802,
+    "top": "Guffle Pusmaw",
+    "top_share": 0.6535947712418301,
+    "teams": 153,
+    "stars": {
+     "Guffle Pusmaw": 1,
+     "Max Spleenripper": 1,
+     "Grashnak Blackhoof": 1,
+     "H'Thark the Unstoppable": 1,
+     "Lord Borak the Despoiler": 1,
+     "Akhorne the Squirrel": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 34,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 5.882352941176471,
+    "top": "Akhorne the Squirrel",
+    "top_share": 5.882352941176471,
+    "teams": 17,
+    "stars": {
+     "Akhorne the Squirrel": 1
+    }
+   },
+   "network_teams": 17
+  },
+  "Necromantic Horror": {
+   "teams": 206,
+   "fumbbl": {
+    "hire": 3.883495145631068,
+    "top": "Wilhelm Chaney",
+    "top_share": 1.941747572815534,
+    "teams": 206,
+    "stars": {
+     "Wilhelm Chaney": 4,
+     "Akhorne the Squirrel": 3,
+     "Gretchen Wächter": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 50,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 25,
+    "stars": {}
+   },
+   "network_teams": 25
+  },
+  "Orc": {
+   "teams": 293,
+   "fumbbl": {
+    "hire": 3.7542662116040955,
+    "top": "Bomber Dribblesnot",
+    "top_share": 1.7064846416382253,
+    "teams": 293,
+    "stars": {
+     "Bomber Dribblesnot": 5,
+     "Nobbla Blackwart": 3,
+     "Fungus the Loon": 3,
+     "Varag Ghoul-Chewer": 1,
+     "Ripper Bolgrot": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 80,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 7.5,
+    "top": "H'Thark the Unstoppable",
+    "top_share": 5.0,
+    "teams": 40,
+    "stars": {
+     "H'Thark the Unstoppable": 2,
+     "Morg 'n' Thorg": 1,
+     "Ripper Bolgrot": 1,
+     "Varag Ghoul-Chewer": 1
+    }
+   },
+   "network_teams": 40
+  },
+  "Dark Elf": {
+   "teams": 161,
+   "fumbbl": {
+    "hire": 3.7267080745341614,
+    "top": "Akhorne the Squirrel",
+    "top_share": 1.2422360248447204,
+    "teams": 161,
+    "stars": {
+     "Akhorne the Squirrel": 2,
+     "Morg 'n' Thorg": 1,
+     "Crumbleberry": 1,
+     "Grak": 1,
+     "Kiroth Krakeneye": 1,
+     "Zolcath the Zoat": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 38,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 5.2631578947368425,
+    "top": "Lucien Swift",
+    "top_share": 5.2631578947368425,
+    "teams": 19,
+    "stars": {
+     "Lucien Swift": 1
+    }
+   },
+   "network_teams": 19
+  },
+  "Shambling Undead": {
+   "teams": 190,
+   "fumbbl": {
+    "hire": 3.6842105263157894,
+    "top": "Ivan 'The Animal' Deathshroud",
+    "top_share": 2.1052631578947367,
+    "teams": 190,
+    "stars": {
+     "Ivan 'The Animal' Deathshroud": 4,
+     "Wilhelm Chaney": 2,
+     "Akhorne the Squirrel": 1
+    }
+   },
+   "greedy": {
+    "hire": 3.5714285714285716,
+    "top": "Ivan 'The Animal' Deathshroud",
+    "top_share": 3.5714285714285716,
+    "teams": 56,
+    "stars": {
+     "Ivan 'The Animal' Deathshroud": 2
+    }
+   },
+   "sampled": {
+    "hire": 10.714285714285714,
+    "top": "Grak",
+    "top_share": 3.5714285714285716,
+    "teams": 28,
+    "stars": {
+     "Grak": 1,
+     "Akhorne the Squirrel": 1,
+     "'Captain' Karina von Riesz": 1,
+     "Count Luthor von Drakenborg": 1
+    }
+   },
+   "network_teams": 28
+  },
+  "Skaven": {
+   "teams": 190,
+   "fumbbl": {
+    "hire": 3.1578947368421053,
+    "top": "Bomber Dribblesnot",
+    "top_share": 2.6315789473684212,
+    "teams": 190,
+    "stars": {
+     "Bomber Dribblesnot": 5,
+     "Fungus the Loon": 1,
+     "Hakflem Skuttlespike": 1
+    }
+   },
+   "greedy": {
+    "hire": 3.5714285714285716,
+    "top": "Morg 'n' Thorg",
+    "top_share": 3.5714285714285716,
+    "teams": 56,
+    "stars": {
+     "Morg 'n' Thorg": 2
+    }
+   },
+   "sampled": {
+    "hire": 14.285714285714286,
+    "top": "Fungus the Loon",
+    "top_share": 7.142857142857143,
+    "teams": 28,
+    "stars": {
+     "Fungus the Loon": 2,
+     "Bomber Dribblesnot": 1,
+     "Morg 'n' Thorg": 1,
+     "Nobbla Blackwart": 1
+    }
+   },
+   "network_teams": 28
+  },
+  "High Elf": {
+   "teams": 225,
+   "fumbbl": {
+    "hire": 3.111111111111111,
+    "top": "Akhorne the Squirrel",
+    "top_share": 0.8888888888888888,
+    "teams": 225,
+    "stars": {
+     "Akhorne the Squirrel": 2,
+     "Zolcath the Zoat": 2,
+     "Valen Swift": 1,
+     "Lucien Swift": 1,
+     "Morg 'n' Thorg": 1,
+     "Eldril Sidewinder": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 58,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 3.4482758620689653,
+    "top": "Grak",
+    "top_share": 3.4482758620689653,
+    "teams": 29,
+    "stars": {
+     "Grak": 1
+    }
+   },
+   "network_teams": 29
+  },
+  "Dwarf": {
+   "teams": 162,
+   "fumbbl": {
+    "hire": 3.0864197530864197,
+    "top": "Skrorg Snowpelt",
+    "top_share": 1.2345679012345678,
+    "teams": 162,
+    "stars": {
+     "Skrorg Snowpelt": 2,
+     "Barik Farblast": 1,
+     "Morg 'n' Thorg": 1,
+     "Mighty Zug": 1,
+     "Akhorne the Squirrel": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 32,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 6.25,
+    "top": "Skrull Halfheight",
+    "top_share": 6.25,
+    "teams": 16,
+    "stars": {
+     "Skrull Halfheight": 1
+    }
+   },
+   "network_teams": 16
+  },
+  "Wood Elf": {
+   "teams": 131,
+   "fumbbl": {
+    "hire": 2.2900763358778624,
+    "top": "Zolcath the Zoat",
+    "top_share": 0.7633587786259542,
+    "teams": 131,
+    "stars": {
+     "Zolcath the Zoat": 1,
+     "Swiftvine Glimmershard": 1,
+     "Gloriel Summerbloom": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 36,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 18,
+    "stars": {}
+   },
+   "network_teams": 18
+  },
+  "Vampire": {
+   "teams": 152,
+   "fumbbl": {
+    "hire": 0.6578947368421053,
+    "top": "Skrull Halfheight",
+    "top_share": 0.6578947368421053,
+    "teams": 152,
+    "stars": {
+     "Skrull Halfheight": 1
+    }
+   },
+   "greedy": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 46,
+    "stars": {}
+   },
+   "sampled": {
+    "hire": 0.0,
+    "top": "",
+    "top_share": 0.0,
+    "teams": 23,
+    "stars": {}
+   },
+   "network_teams": 23
+  }
+ },
+ "all": {
+  "fumbbl": {
+   "teams": 4444,
+   "hiring": 437,
+   "stars": {
+    "Fungus the Loon": 39,
+    "Bomber Dribblesnot": 34,
+    "Akhorne the Squirrel": 32,
+    "Nobbla Blackwart": 22,
+    "Morg 'n' Thorg": 19,
+    "Cindy Piewhistle": 19,
+    "Ripper Bolgrot": 19,
+    "Skrorg Snowpelt": 14,
+    "Mighty Zug": 14,
+    "Ivan 'The Animal' Deathshroud": 13,
+    "Zolcath the Zoat": 12,
+    "Puggy Baconbreath": 12,
+    "Rumbelow Sheepskin": 11,
+    "Helmut Wulf": 10,
+    "Glart Smashrip": 10,
+    "Rashnak Backstabber": 9,
+    "Scyla Anfingrimm": 8,
+    "Max Spleenripper": 8,
+    "Wilhelm Chaney": 8,
+    "Anqi Panqi": 7,
+    "Skitter Stab-Stab": 7,
+    "Rodney Roachbait": 7,
+    "Lord Borak the Despoiler": 6,
+    "H'Thark the Unstoppable": 6,
+    "Scrappa Sorehead": 6,
+    "Grombrindal": 5,
+    "Guffle Pusmaw": 5,
+    "Hakflem Skuttlespike": 5,
+    "Varag Ghoul-Chewer": 5,
+    "Swiftvine Glimmershard": 5,
+    "Count Luthor von Drakenborg": 5,
+    "Karla Von Kill": 4,
+    "Boa Kon'sstriktr": 4,
+    "Jordell Freshbreeze": 4,
+    "Deeproot Strongbranch": 4,
+    "Bryce 'the Slice' Cambuel": 4,
+    "Barik Farblast": 3,
+    "Skrull Halfheight": 3,
+    "Eldril Sidewinder": 3,
+    "Ivar Eriksson": 3,
+    "Kreek Rustgouger": 3,
+    "Crumbleberry": 2,
+    "Grak": 2,
+    "Gretchen Wächter": 2,
+    "Withergrasp Doubledrool": 2,
+    "Glotl Stop": 2,
+    "Kreek ¨The Verminator¨ Rustgouger": 2,
+    "Rowana Forestfoot": 2,
+    "Griff Oberwald": 2,
+    "Setekh": 2,
+    "Walter Damm Kempft": 2,
+    "Julie Aubert (2)": 2,
+    "Shakira Wraithshriek": 2,
+    "Ithaca Benoin": 2,
+    "Max 'Kneecap' Mittleman": 2,
+    "Kiroth Krakeneye": 1,
+    "Bilerot Vomitflesh": 1,
+    "Estelle la Veneaux": 1,
+    "Kar Kol": 1,
+    "Valen Swift": 1,
+    "Lucien Swift": 1,
+    "Grashnak Blackhoof": 1,
+    "Rhett 'Rocket' Cavre": 1,
+    "Flint Churneblade": 1,
+    "Maple Highgrove": 1,
+    "Thorsson Stoutmead": 1,
+    "Gloriel Summerbloom": 1,
+    "Gong the Giant Gorilla": 1,
+    "Kill Parssselsmouth": 1,
+    "Sseth Skinshucker": 1,
+    "Lep Inluni": 1,
+    "Ruddy Chitterlings": 1,
+    "Gobbler Grimlich": 1,
+    "Silkra": 1,
+    "'Captain' Karina von Riesz": 1,
+    "Rowan Roostem Elderbranch": 1,
+    "Harelyon Tallelm": 1,
+    "Harry Obitu": 1,
+    "Rip Sorepain": 1,
+    "Greaser Geargrinder": 1,
+    "Urgar Rancid": 1,
+    "Lucien 'The Silver Bullet' Swift": 1,
+    "Dunk Hoffnung": 1,
+    "Kai Albrecht": 1,
+    "Sgrogorath": 1,
+    "Legless Warwren": 1,
+    "Dirk \"Hero\" Heldman": 1,
+    "Fluegal the Foolish": 1,
+    "Jevel Arrendil": 1,
+    "Smallpox the Flatulent": 1,
+    "Igor": 1,
+    "Aaron Steelwind": 1,
+    "Duke Luthor Von Hawkfire": 1,
+    "Morg’th N’hthrog": 1,
+    "Lorebass": 1,
+    "Sputum Boilbrain": 1,
+    "Hurk Vermismasher": 1,
+    "Kolath Headripper": 1,
+    "Rozanne Nailvenom": 1,
+    "Meriann Lightning": 1,
+    "G'Ral Blodschüker": 1,
+    "Frank 'n' Stein": 1,
+    "Trashcar Daggerplague": 1,
+    "Izzi The Frog": 1,
+    "Gurgurz Irontoof": 1,
+    "Rasta Tailspike": 1,
+    "Dribl": 1,
+    "Drull": 1,
+    "Urgrain Kneebender": 1,
+    "Zkurf Manglemann": 1,
+    "Lithoryl Palesilver": 1,
+    "Elarion Sunstrider": 1,
+    "Perceval Lambert": 1,
+    "Lucas de Beaumanners": 1,
+    "Soulless Sam": 1,
+    "Caelis \"The Avenger\" Thyll": 1,
+    "Ruatha Tembilin": 1,
+    "Count Viktor von Dead": 1,
+    "Crazy Igor": 1,
+    "Hugo ¨The Impaler¨Irongard": 1,
+    "Count von Clant": 1,
+    "Mad Bull Chainspleen": 1,
+    "Rex Farsight": 1,
+    "Solomon Graves": 1,
+    "Brandan Van Sant": 1,
+    "Hubris Rakarth": 1,
+    "Lord Drodrak The Pillager": 1,
+    "Cusimano the Gentle Giant": 1,
+    "Wormhowl Greyscar": 1,
+    "Gruk the Bear": 1,
+    "Brokk Garaz": 1,
+    "Hammerfour the Black": 1,
+    "Lord Serban Pavalenca": 1,
+    "Ivan 'The Scythe' Deathshead": 1,
+    "Hosi Komi": 1,
+    "Siggi ‘the Boot’ Schuster": 1,
+    "Zzharg Madeye": 1,
+    "\"Dapper\" Dagger Longshanks": 1,
+    "Marishel \"The Sorcerer\"": 1,
+    "Stormbrew Highcloud": 1,
+    "Boomer Eziasson": 1,
+    "Rondo Magoo": 1,
+    "Woody Barkman": 1,
+    "Odster Evil One": 1,
+    "G'Ral Bloodsucker": 1,
+    "Larry Talbun": 1,
+    "Lefty \"Stumpy\" Boggit": 1,
+    "Hal Kaperino": 1,
+    "Jean-Paul Mussen": 1,
+    "Pukka Urgulg": 1,
+    "Rokudan Fey": 1,
+    "‘Leggy’ Lofarr Grimgrip": 1,
+    "Partizan Helmut": 1,
+    "Josef Bugman": 1,
+    "Galmen Goreblade": 1,
+    "Baron Redd the Damned": 1,
+    "V'hnn Qllss Zzchhtrr": 1,
+    "Cannonball Bennie": 1,
+    "Azgar Razorspine": 1,
+    "Split Tendoncutter": 1,
+    "Garbage Throttlesnot": 1,
+    "Jerimiah 'The Flashing Blade' Kool": 1,
+    "Horkon Heartripper": 1,
+    "Ruddog Ironhead": 1,
+    "Dorjak Sureclaw": 1,
+    "Gaxov the Eye": 1,
+    "Gragarth Sanso": 1,
+    "Er-Rel Towens": 1,
+    "Kharesse 'Deadly Violet' Melek": 1,
+    "Tharion The Bright": 1,
+    "Gerhard Linebreaker": 1,
+    "Curnoth Darkwold": 1
+   }
+  },
+  "greedy": {
+   "teams": 1105,
+   "hiring": 54,
+   "stars": {
+    "Morg 'n' Thorg": 32,
+    "Skrorg Snowpelt": 14,
+    "Ivan 'The Animal' Deathshroud": 6,
+    "H'Thark the Unstoppable": 4,
+    "Rumbelow Sheepskin": 2
+   }
+  },
+  "sampled": {
+   "teams": 553,
+   "hiring": 60,
+   "stars": {
+    "Grak": 6,
+    "Morg 'n' Thorg": 6,
+    "Bomber Dribblesnot": 5,
+    "Ripper Bolgrot": 5,
+    "Puggy Baconbreath": 4,
+    "Fungus the Loon": 4,
+    "H'Thark the Unstoppable": 4,
+    "Akhorne the Squirrel": 3,
+    "Gretchen Wächter": 2,
+    "Deeproot Strongbranch": 2,
+    "Glart Smashrip": 2,
+    "Thorsson Stoutmead": 2,
+    "Grombrindal": 2,
+    "Guffle Pusmaw": 1,
+    "Cindy Piewhistle": 1,
+    "Nobbla Blackwart": 1,
+    "Mighty Zug": 1,
+    "Skrull Halfheight": 1,
+    "Varag Ghoul-Chewer": 1,
+    "Gloriel Summerbloom": 1,
+    "Jeremiah Kool": 1,
+    "Lord Borak the Despoiler": 1,
+    "Max Spleenripper": 1,
+    "Rodney Roachbait": 1,
+    "Jordell Freshbreeze": 1,
+    "Boa Kon'sstriktr": 1,
+    "Bilerot Vomitflesh": 1,
+    "'Captain' Karina von Riesz": 1,
+    "Count Luthor von Drakenborg": 1,
+    "JK Dirty Player": 1,
+    "Lucien Swift": 1,
+    "Griff Oberwald": 1,
+    "Ivar Eriksson": 1,
+    "Josef Bugman": 1,
+    "Kreek Rustgouger": 1,
+    "Bryce 'the Slice' Cambuel": 1,
+    "Cain": 1,
+    "Max 'Kneecap' Mittleman": 1,
+    "Walter Damm Kempft": 1,
+    "Glotl Stop": 1
+   }
+  }
+ }
+}

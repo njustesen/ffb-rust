@@ -1,0 +1,145 @@
+{
+ "rows": [
+  {
+   "group": "Player activation",
+   "row": "Move",
+   "train": 211424,
+   "train_share": 0.16815582473693838,
+   "model": 1651,
+   "model_share": 0.19318979639597472
+  },
+  {
+   "group": "Player activation",
+   "row": "Block",
+   "train": 93074,
+   "train_share": 0.07402629423133515,
+   "model": 628,
+   "model_share": 0.07348467119120056
+  },
+  {
+   "group": "Player activation",
+   "row": "Blitz",
+   "train": 40095,
+   "train_share": 0.03188951014467395,
+   "model": 102,
+   "model_share": 0.011935408378188626
+  },
+  {
+   "group": "Player activation",
+   "row": "Pass",
+   "train": 2192,
+   "train_share": 0.001743404570074206,
+   "model": 2,
+   "model_share": 0.0002340276152586005
+  },
+  {
+   "group": "Player activation",
+   "row": "Hand-off",
+   "train": 1932,
+   "train_share": 0.001536613882017959,
+   "model": 3,
+   "model_share": 0.00035104142288790077
+  },
+  {
+   "group": "Player activation",
+   "row": "Foul",
+   "train": 4083,
+   "train_share": 0.0032474091512832955,
+   "model": 7,
+   "model_share": 0.0008190966534051018
+  },
+  {
+   "group": "Player activation",
+   "row": "End turn",
+   "train": 25874,
+   "train_share": 0.02057885485679745,
+   "model": 162,
+   "model_share": 0.018956236835946643
+  },
+  {
+   "group": "During the action",
+   "row": "Move to a square",
+   "train": 297263,
+   "train_share": 0.23642777039870835,
+   "model": 1912,
+   "model_share": 0.2237304001872221
+  },
+  {
+   "group": "During the action",
+   "row": "End the action",
+   "train": 200513,
+   "train_share": 0.15947777397777796,
+   "model": 1559,
+   "model_share": 0.1824245260940791
+  },
+  {
+   "group": "During the action",
+   "row": "Block (blitz)",
+   "train": 43022,
+   "train_share": 0.03421749608290716,
+   "model": 89,
+   "model_share": 0.010414228879007724
+  },
+  {
+   "group": "During the action",
+   "row": "Pass",
+   "train": 2089,
+   "train_share": 0.0016614836436519235,
+   "model": 2,
+   "model_share": 0.0002340276152586005
+  },
+  {
+   "group": "During the action",
+   "row": "Hand-off",
+   "train": 1646,
+   "train_share": 0.0013091441251560872,
+   "model": 2,
+   "model_share": 0.0002340276152586005
+  },
+  {
+   "group": "During the action",
+   "row": "Foul",
+   "train": 3862,
+   "train_share": 0.0030716370664354855,
+   "model": 7,
+   "model_share": 0.0008190966534051018
+  },
+  {
+   "group": "Other",
+   "row": "Block or blitz target",
+   "train": 68668,
+   "train_share": 0.05461501141325528,
+   "model": 730,
+   "model_share": 0.08542007956938918
+  },
+  {
+   "group": "Other",
+   "row": "Block die",
+   "train": 84549,
+   "train_share": 0.0672459457094909,
+   "model": 685,
+   "model_share": 0.08015445822607067
+  },
+  {
+   "group": "Other",
+   "row": "Push target",
+   "train": 79540,
+   "train_share": 0.06326204356920728,
+   "model": 455,
+   "model_share": 0.05324128247133162
+  },
+  {
+   "group": "Other",
+   "row": "Follow-up",
+   "train": 97484,
+   "train_share": 0.07753378244028919,
+   "model": 550,
+   "model_share": 0.06435759419611514
+  }
+ ],
+ "train_total": 1257310,
+ "model_total": 8546,
+ "games": 12,
+ "shards": "D:/ffb_game_bc/shards5",
+ "logs": "D:/ffb_game_bc/evalgames"
+}

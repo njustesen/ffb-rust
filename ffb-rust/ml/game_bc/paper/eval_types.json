@@ -1,0 +1,402 @@
+{
+ "ckpt": "C:\\Users\\Admin\\niels\\ffb-rust\\ffb-rust\\ml\\game_bc\\runs\\g17_seed2\\epoch_117.pt",
+ "shards": "D:/ffb_game_bc/shards15",
+ "test": {
+  "n": 164577,
+  "acc": 0.655954355711916,
+  "nll": 1.0003640643458502,
+  "rows": [
+   {
+    "group": "Player activation",
+    "row": "Move",
+    "n": 25141,
+    "acc": 0.40853585776222107
+   },
+   {
+    "group": "Player activation",
+    "row": "Block",
+    "n": 10269,
+    "acc": 0.4660629077806992
+   },
+   {
+    "group": "Player activation",
+    "row": "Blitz",
+    "n": 4633,
+    "acc": 0.3226850852579322
+   },
+   {
+    "group": "Player activation",
+    "row": "Pass",
+    "n": 217,
+    "acc": 0.18433179723502305
+   },
+   {
+    "group": "Player activation",
+    "row": "Hand-off",
+    "n": 244,
+    "acc": 0.03278688524590164
+   },
+   {
+    "group": "Player activation",
+    "row": "Foul",
+    "n": 506,
+    "acc": 0.2015810276679842
+   },
+   {
+    "group": "Player activation",
+    "row": "Special attack",
+    "n": 411,
+    "acc": 0.1435523114355231
+   },
+   {
+    "group": "Player activation",
+    "row": "Secure the Ball",
+    "n": 163,
+    "acc": 0.11042944785276074
+   },
+   {
+    "group": "Player activation",
+    "row": "Throw or Kick Team-Mate",
+    "n": 132,
+    "acc": 0.22727272727272727
+   },
+   {
+    "group": "Player activation",
+    "row": "Other special actions",
+    "n": 151,
+    "acc": 0.152317880794702
+   },
+   {
+    "group": "Player activation",
+    "row": "End turn",
+    "n": 1371,
+    "acc": 0.3508388037928519
+   },
+   {
+    "group": "During the action",
+    "row": "Move to a square",
+    "n": 35873,
+    "acc": 0.43670727287932426
+   },
+   {
+    "group": "During the action",
+    "row": "End the action",
+    "n": 23424,
+    "acc": 0.9625170765027322
+   },
+   {
+    "group": "During the action",
+    "row": "Throw the block (blitz)",
+    "n": 4882,
+    "acc": 0.9995903318312167
+   },
+   {
+    "group": "During the action",
+    "row": "Pass",
+    "n": 215,
+    "acc": 0.6976744186046512
+   },
+   {
+    "group": "During the action",
+    "row": "Hand-off",
+    "n": 195,
+    "acc": 0.9282051282051282
+   },
+   {
+    "group": "During the action",
+    "row": "Foul",
+    "n": 478,
+    "acc": 0.9769874476987448
+   },
+   {
+    "group": "During the action",
+    "row": "Gaze",
+    "n": 321,
+    "acc": 0.8722741433021807
+   },
+   {
+    "group": "Other",
+    "row": "Target of a block or blitz",
+    "n": 7508,
+    "acc": 0.8577517314864145
+   },
+   {
+    "group": "Other",
+    "row": "Block die",
+    "n": 9522,
+    "acc": 0.9455996639361479
+   },
+   {
+    "group": "Other",
+    "row": "Push target",
+    "n": 9427,
+    "acc": 0.6242707117852976
+   },
+   {
+    "group": "Other",
+    "row": "Follow-up",
+    "n": 10943,
+    "acc": 0.8075482043315362
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Re-roll the block dice or a failed roll",
+    "n": 12323,
+    "acc": 0.922827233628175
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Use a skill",
+    "n": 2462,
+    "acc": 0.9337936636880585
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Use the apothecary",
+    "n": 655,
+    "acc": 1.0
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Argue the call",
+    "n": 158,
+    "acc": 0.9683544303797469
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Kick or receive",
+    "n": 177,
+    "acc": 0.7966101694915254
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Kick-off target",
+    "n": 631,
+    "acc": 0.7448494453248812
+   },
+   {
+    "group": "Questions from the game",
+    "row": "A player or a square",
+    "n": 801,
+    "acc": 0.5318352059925093
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Other yes or no questions",
+    "n": 468,
+    "acc": 0.8269230769230769
+   },
+   {
+    "group": "Questions from the game",
+    "row": "One of a list",
+    "n": 256,
+    "acc": 0.1796875
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Inducement purchase",
+    "n": 620,
+    "acc": 0.5758064516129032
+   }
+  ]
+ },
+ "train": {
+  "n": 1434808,
+  "acc": 0.6819212047883758,
+  "nll": 0.9075558339761656,
+  "rows": [
+   {
+    "group": "Player activation",
+    "row": "Move",
+    "n": 213626,
+    "acc": 0.4492056210386376
+   },
+   {
+    "group": "Player activation",
+    "row": "Block",
+    "n": 95044,
+    "acc": 0.4913513741004166
+   },
+   {
+    "group": "Player activation",
+    "row": "Blitz",
+    "n": 40680,
+    "acc": 0.3594149459193707
+   },
+   {
+    "group": "Player activation",
+    "row": "Pass",
+    "n": 2273,
+    "acc": 0.24285085789705235
+   },
+   {
+    "group": "Player activation",
+    "row": "Hand-off",
+    "n": 1844,
+    "acc": 0.04718004338394794
+   },
+   {
+    "group": "Player activation",
+    "row": "Foul",
+    "n": 4299,
+    "acc": 0.2802977436613166
+   },
+   {
+    "group": "Player activation",
+    "row": "Special attack",
+    "n": 3756,
+    "acc": 0.1786474973375932
+   },
+   {
+    "group": "Player activation",
+    "row": "Secure the Ball",
+    "n": 1515,
+    "acc": 0.09834983498349835
+   },
+   {
+    "group": "Player activation",
+    "row": "Throw or Kick Team-Mate",
+    "n": 881,
+    "acc": 0.3064699205448354
+   },
+   {
+    "group": "Player activation",
+    "row": "Other special actions",
+    "n": 976,
+    "acc": 0.1711065573770492
+   },
+   {
+    "group": "Player activation",
+    "row": "End turn",
+    "n": 11323,
+    "acc": 0.3768435926874503
+   },
+   {
+    "group": "During the action",
+    "row": "Move to a square",
+    "n": 301134,
+    "acc": 0.4733474134438489
+   },
+   {
+    "group": "During the action",
+    "row": "End the action",
+    "n": 197894,
+    "acc": 0.9689126502066763
+   },
+   {
+    "group": "During the action",
+    "row": "Throw the block (blitz)",
+    "n": 43285,
+    "acc": 0.999376227330484
+   },
+   {
+    "group": "During the action",
+    "row": "Pass",
+    "n": 2189,
+    "acc": 0.782549109182275
+   },
+   {
+    "group": "During the action",
+    "row": "Hand-off",
+    "n": 1567,
+    "acc": 0.967453733248245
+   },
+   {
+    "group": "During the action",
+    "row": "Foul",
+    "n": 4054,
+    "acc": 0.9819930932412432
+   },
+   {
+    "group": "During the action",
+    "row": "Gaze",
+    "n": 2678,
+    "acc": 0.8913368185212845
+   },
+   {
+    "group": "Other",
+    "row": "Target of a block or blitz",
+    "n": 70198,
+    "acc": 0.8830451010000285
+   },
+   {
+    "group": "Other",
+    "row": "Block die",
+    "n": 86256,
+    "acc": 0.9466587831571137
+   },
+   {
+    "group": "Other",
+    "row": "Push target",
+    "n": 85294,
+    "acc": 0.6517222782376252
+   },
+   {
+    "group": "Other",
+    "row": "Follow-up",
+    "n": 99233,
+    "acc": 0.8099825662833936
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Re-roll the block dice or a failed roll",
+    "n": 109683,
+    "acc": 0.9323596181723695
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Use a skill",
+    "n": 22136,
+    "acc": 0.9416335381279364
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Use the apothecary",
+    "n": 6005,
+    "acc": 1.0
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Argue the call",
+    "n": 1310,
+    "acc": 0.9671755725190839
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Kick or receive",
+    "n": 1566,
+    "acc": 0.7739463601532567
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Kick-off target",
+    "n": 5634,
+    "acc": 0.7545260915867945
+   },
+   {
+    "group": "Questions from the game",
+    "row": "A player or a square",
+    "n": 6759,
+    "acc": 0.6156236129604972
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Other yes or no questions",
+    "n": 3727,
+    "acc": 0.8376710491011538
+   },
+   {
+    "group": "Questions from the game",
+    "row": "One of a list",
+    "n": 2619,
+    "acc": 0.22451317296678122
+   },
+   {
+    "group": "Questions from the game",
+    "row": "Inducement purchase",
+    "n": 5370,
+    "acc": 0.61731843575419
+   }
+  ]
+ }
+}

@@ -110,19 +110,39 @@ public class HeadlessFantasyFootballServer extends FantasyFootballServer {
             // the only way to see the steps inside a single action — ParityRunner's own probes only
             // fire at loop tops (steps that wait for a client command), so internally-chained steps
             // are invisible to them.
-            final boolean serverDebug = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_SERVER_DEBUG") != null;
+            //
+            // FFB_SERVER_TRACE=1 (implies FFB_SERVER_DEBUG) also prints the engine's TRACE lines to
+            // stderr as "JTRACE ...": every `publishes` / `consumes` and the per-step parameter
+            // offers of StepStack.publishStepParameter (UPSTREAM_BACKLOG U6.4, JD-011).
+            final boolean serverTrace = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_SERVER_TRACE") != null;
+            final boolean serverDebug = serverTrace
+                || com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_SERVER_DEBUG") != null;
+            final int maxLevel = serverTrace ? IServerLogLevel.TRACE : IServerLogLevel.DEBUG;
             if (serverDebug) {
                 System.err.println("JSTEPALL debugLog created");
             }
+            // With logging on, DebugLog's constructor logs once (cleanLogsFromCrash) through its
+            // writer before any game exists; a null log file made that an NPE, so FFB_SERVER_DEBUG
+            // could never start. Give it a file in the temp directory.
+            File tmp = new File(System.getProperty("java.io.tmpdir"));
             debugLog = new DebugLog(
                 this,
-                null,
-                new File(System.getProperty("java.io.tmpdir")),
-                serverDebug ? IServerLogLevel.DEBUG : IServerLogLevel.NO_LOGGING
+                serverDebug ? new File(tmp, "ffb_parity_server_debug.log") : null,
+                tmp,
+                serverDebug ? maxLevel : IServerLogLevel.NO_LOGGING
             ) {
                 @Override
                 public boolean isLogging(int pLogLevel) {
-                    return serverDebug && pLogLevel <= IServerLogLevel.DEBUG;
+                    return serverDebug && pLogLevel <= maxLevel;
+                }
+
+                @Override
+                public void log(int pLogLevel, long pGameId, String pLogString) {
+                    if (serverTrace && pLogLevel == IServerLogLevel.TRACE) {
+                        System.err.println("JTRACE " + pLogString);
+                        return;
+                    }
+                    super.log(pLogLevel, pGameId, pLogString);
                 }
 
                 // DebugLog's own writer needs a log FILE; with none configured its output goes

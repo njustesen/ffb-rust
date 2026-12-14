@@ -90,7 +90,12 @@ Before any further certificate.
   Item as written: **Records.** The README certification table on cert24; the headers of
   `docs/PARITY_STATE_HASH.md` ("not covered" predates R2.1) and `docs/HEURISTIC_AGENT.md`
   ("nothing implemented"); the follower drift numbering (no D3, D12 twice).
-- [!] **U0.4 `ml/` under version control** (the model code, `serve.py`, the paper; not data or
+- [x] **U0.4** done 2026-12-14 (decided by Claude under the user's 12-14 autonomy grant; reversible
+  by moving the folder out): `ml/game_bc` is tracked in this repository (code, `serve.py`,
+  reports, paper sources and figures, ~20 MB); `runs/`, `*.pt`, `*.jsonl`, caches and old paper
+  builds stay ignored (`.gitignore`). Reason: R9.1 / U5.1 run it from here, and one repository
+  keeps the harness and the model it judges at one commit.
+  Item as written: **`ml/` under version control** (the model code, `serve.py`, the paper; not data or
   checkpoints). R9.1 depends on it and it has no backup. Question for the user: in this
   repository or in its own?
 
@@ -245,6 +250,18 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   SD-003 ported (Rust's server load now refuses what Java cannot read, `game_state.rs`
   `sd003_unreadable`); SD-002 checked field by field and mirrored (`JAVA_DEFECTS.md`). Left of
   U6.4: the JD-011 TRACE run.
+  2026-12-14: the code read narrowed it further: the second HANDLE_DROP_PLAYER_CONTEXT publishes
+  INJURY_RESULT (:157) while APOTHECARY(DEFENDER) and REFEREE are both on the stack, and neither
+  consumes it (`StepApothecary` :244-259, `StepReferee` :61-73 return true without `consume`), so
+  REFEREE does receive it; the open question is what replaces or loses it between that publish
+  and REFEREE's start (the apothecary's pushed sequence :446, or a JSON round trip, where
+  `StepReferee.initFrom` :115-125 restores it). The trace run on the cert24 jar failed:
+  `FFB_SERVER_DEBUG=1` never worked (DebugLog's constructor logs through a null file, an NPE in
+  `HeadlessFantasyFootballServer.getDebugLog`). Fixed in the harness source, with
+  `FFB_SERVER_TRACE=1` printing the engine's TRACE lines (`publishes`, `consumes`, per-step
+  offers) as `JTRACE`; it runs with U6.2's jar rebuild (one game: `gate.py --seeds 11-11 --extra
+  "--home-star star.scrappa_sorehead --away-star star.grak_and_crumbleberry"
+  FFB_SERVER_TRACE=1 bb2025:goblin:black_orc`).
   Item: JD-011 traced (`docs/JAVA_DEFECTS.md:366`); Rust's resume of the SD-002 and SD-003
   fields checked against Java.
 
