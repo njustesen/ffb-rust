@@ -302,3 +302,76 @@ unchanged: the 10-matchup strict gate (`--mask 0x1F --n 3`, in-repo jar) is 30/3
 reports, events and stack (seeds 1200026-1200055); `cargo test --workspace` green.
 
 Groups 3-5 (squig rage, re-roll dialogs, optional roll modifiers) are not started.
+
+## U1.5 groups wisdom, prayers, grit, pass block, catch, pastries, jump (2026-12-14)
+
+Agent `u15d`, own worktree. Switches in `server_revision.rs`, rows marked "§U1.5 groups
+wisdom-prayers-grit", interleaved by master date with the other blocks (merged with `u15` at
+`6387f61a9`: END_TURN_COMMAND_VALIDATOR and TRIM_UNSAFE_MOVE_STACK sit before the 10-25 rows,
+FEEDING_VICTIM_SERVICE (n342) before THROW_A_ROCK_SINGLE_INJURY (n343) on 11-14). `sw` consts
+in their own block. Test `wisdom_and_prayer_switches_by_oracle_point` pins each to its oracle
+point.
+
+### Dwarfen wisdom (rows n58, n59, n60, n68, n84, n286)
+
+| switch (end-state commit, master) | first oracle | Java 3.2.0 → upstream | Rust | tests |
+|---|---|---|---|---|
+| `DWARFEN_WISDOM` (`cddbe82fd`, 06-09; PR #251 merged `dd87f2817`) | 0909 | no such step / inducements → bb2025 `kickoff/StepDwarfenWisdom.java` (0909, whole class), `generator/bb2025/Kickoff.java:34-35` (two DWARFEN_WISDOM after the SETUPs, HANDLE_RECEIVING_TEAM false/true), `InducementCollection` josefBugman / bugmansXXXXXX (ADD_TO_KO_RECOVERY) / dwarfenWisdom (RESETUP_D3_PLAYERS), `StepBuyInducements` replaces a bought Josef Bugman, TurnMode / PlayerChoiceMode DWARFEN_WISDOM, `ReportDwarfenWisdomRoll`, options `inducementJosefBugmanCost/Max` | new `step/bb2025/kickoff/step_dwarfen_wisdom.rs` (StepId::DwarfenWisdom, factory id `dwarfenWisdom`), `sequences::apply_dwarfen_wisdom` (driver opening kickoff, StepBuyInducements leave, bb2025 StepEndTurn kickoff), `inducement_collection.rs::new_at`, `step_buy_inducements.rs::replace_bugman_inducement`, `usage.rs`, `turn.rs`, `player_choice_mode.rs`, `report_dwarfen_wisdom_roll.rs`, `game_option_*`; ffb-server placement mode `DwarfenWisdom` + BY_MODE; client state mapping (ClientStateFactory 0909 :355-361) | `step_dwarfen_wisdom` 6 (no inducement → NEXT_STEP no die; declined dialog; full re-setup flow 0909 v 1121; validDwarfenWisdom; JSON; end turn v validator), `dwarfen_wisdom_follows_the_setups_from_its_switch_on` (base none / 0909 two / bb2020 none), `a_bought_josef_bugman_is_replaced_from_the_dwarfen_wisdom_switch_on`, inducement collection, report JSON |
+| `DWARFEN_WISDOM_REACTIVATE` (`edddf92a1`, 10-25) | 1121 | `leave` :273-276 reactivates the eligible, unchosen, locked players | `step_dwarfen_wisdom.rs::leave` | `the_re_setup_reactivates_locked_players_only_from_its_switch` |
+
+With u15's `END_TURN_COMMAND_VALIDATOR`: StepDwarfenWisdom's CLIENT_END_TURN is the sender test only
+before it (`cddbe82fd` :116, any turn mode) and `EndTurnCommandValidator(DWARFEN_WISDOM)` from it
+(`546c2fbcc` :117); `EndTurnCommandValidator::expected_turn_modes` lists the step, and the step
+applies the same test for engine-only callers (`an_end_turn_outside_the_re_setup_is_ignored_from_the_validator_switch`).
+Not ported: `ClientStateDwarfenWisdom` (the GUI client maps the mode to WaitForSetup / none);
+`setPlayerCoordinates` from the end-turn command (no Rust step applies it; the bridge sends the
+placements as setup commands); Bugman's XXXXXX's KO recovery in bb2025 StepEndTurn (`f25ace7e0`,
+inducements row n82, other group): the ADD_TO_KO_RECOVERY usage exists, nothing reads it yet.
+
+### Prayers (rows n16, n24, n284, n287, n343)
+
+| switch (commit, master) | first oracle | Java 3.2.0 → upstream | Rust | tests |
+|---|---|---|---|---|
+| `PRAYER_BLESSING_OF_NUFFLE` (`44a4a49ff`, 04-01) | 0909 | bb2025 prayer 8 BLESSED_STATUE_OF_NUFFLE (dialog) → BLESSING_OF_NUFFLE "Blessing of Nuffle" (`RandomSelectionPrayerHandler`, one random player gains Pro), plus a hard-coded roll 8 in StepPrayers | `prayer.rs` BLESSING_OF_NUFFLE + `Prayer::ALL` (VALUES keeps the 3.2.0 16), `prayers.rs::new_at` (table at the loading revision, data/prayers/bb2025_prayers.json unchanged), `prayer_factory` `initialize_at`, `BlessingOfNuffleHandler` in `blessed_statue_of_nuffle_handler.rs`, both handler factories, model change Pro | `roll_8_follows_the_blessing_of_nuffle_switch`, prayer factory at LoadingRevision 0909, `blessing_tests`, handler factory count |
+| `PRAYER_ROLL_NOT_HARD_CODED` (`c94dc4f2b`, 04-04) | 0909 | the debug roll 8 removed | `step_prayers.rs` `hard_coded_roll_8` only between the two switches | `the_hard_coded_roll_8_lives_between_its_two_commits` |
+| `PRAYER_COST_ZERO_SKIPS` (`5a4bee139`, 10-25) | 1121 | bb2025 StepPrayers divides by INDUCEMENT_PRAYERS_COST → 0 prayers at cost 0 | bb2025 `start/step_prayers.rs` | `a_zero_prayer_cost_grants_nothing_from_its_switch_on` |
+| `PRAYER_COST_ZERO_SKIPS_BB2020` (`5ba9f662b`, 10-25) | 1121 | the same, bb2020 StepPrayers :65 | `bb2020/step_prayers.rs` | bb2020 twin test |
+| `THROW_A_ROCK_SINGLE_INJURY` (`73a2da642`, 11-14) | 1121 | generator bb2025 ThrowARock pushes APOTHECARY(DEFENDER) + CATCH_SCATTER_THROW_IN → ends at PLACE_BALL | `generator/bb2025/throw_a_rock.rs` (`ThrowARockParams.server_revision`) | base 6 steps / 1121 4 steps |
+
+### Dwarfen grit, pass block, catch, bretonnian pastries, jump: not done
+
+Dwarfen grit stays as the g6-12 record above describes (the skill and the modification-aware
+defender branch are in; the remaining injury types and the DropPlayerContext routing are not).
+Pass block, catch, pastries and jump are not started.
+
+### Acceptance replays (88 tapes of `U14_FIXED_BY_BUILD.txt`, merged tree)
+
+Rust `tape_replay` at each tape's meta revision: **1 / 88 OK** (1965242, 0909, 1245 commands to
+the whistle; before: 0 / 88, all stopping while loading on `dwarfenWisdom` / "Blessing of
+Nuffle"). Every tape now loads and plays; the first stop of each failing one, classified by
+dumping the Java oracle's state (the matching `ffb-ai-u14-*-f2.jar`, TapeReplay
+`FFB_TAPE_DUMP_AT`) and Rust's at the stopping command and diffing:
+
+| first stop | tapes | upstream (group) |
+|---|---|---|
+| Leader skill not marked used after the setups (bb2025 StepMasterChef marks every unused Leader used) | 50 (12 of 1121, 38 of 0909), all at the first kick-off | `ea244a6d7` n155, "leader / team captain re-roll" |
+| an acting player Rust keeps at a turn start where Java has none (Really Stupid / Projectile Vomit / TTM big guys) | 5 (1966087, 1963770, 1965310, 1965407, 1965795) | not identified |
+| acting player's used Break Tackle / Fury / Unchannelled differ | 3 (1966074, 1966143, 1966148) | optional roll modifiers (group 5) likely |
+| a defender id Rust keeps during selectBlitzTarget / betweenTurns | 4 (1966131, 1964371, 1963780, 1965634) | not identified |
+| move tracks: the jump flag of a square (`001` v `000`) | 5 (1964442, 1964529, 1965137, 1965611, 1965897) | jump (this record's group, not done) |
+| one die more or fewer at an equal or near state | 6 (1965471, 1965767, 1966058, 1963945, 1964661, 1965221) | not identified |
+| player results (completions, casualties, SPP, turns played) | 5 (1963991, 1964342, 1964851, 1963722, 1966068) | not identified |
+| turn-data flags | 2 (1964000, 1964507) | not identified |
+| a temporary "Getting Even" enhancement only in Rust | 2 (1965288, 1965529) | not identified |
+| other single fields (weather 1963849, prone v standing 1963977, prone v reserve 1966002, ball square 1966067, kick-off numbers 1966069) | 5 | not identified |
+
+The Leader row alone unblocks 50 of the 87; it is not in this record's groups.
+
+### Checks
+
+Checkers equal to `u15` (`6387f61a9`): generator ports 77 equal / 0 differ; step parameters
+249 lines, no new row; skill behaviours 0 differ; skill properties 0/0; tracker 0 `○` / 0 `~`.
+`cargo test --workspace` green on the merged tree. Base gate on the merged tree (`--mask 0x1F
+--n 3`, 10 matchups, in-repo jar): 30/30 on parity, reports, events and stack (seeds
+1200092-1200121). ffb-model tests that used `dwarfenWisdom` as the example of an unknown newer
+server name now use another name; ReportId has 165 constants.
