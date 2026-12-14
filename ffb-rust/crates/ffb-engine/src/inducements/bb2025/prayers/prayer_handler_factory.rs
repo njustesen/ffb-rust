@@ -9,7 +9,7 @@
 use crate::inducements::mixed::prayers::prayer_handler::PrayerHandler;
 use crate::inducements::bb2025::prayers::{
     bad_habits_handler::BadHabitsHandler,
-    blessed_statue_of_nuffle_handler::BlessedStatueOfNuffleHandler,
+    blessed_statue_of_nuffle_handler::{BlessedStatueOfNuffleHandler, BlessingOfNuffleHandler},
     dazzling_catching_handler::DazzlingCatchingHandler,
     fan_interaction_handler::FanInteractionHandler,
     fouling_frenzy_handler::FoulingFrenzyHandler,
@@ -37,6 +37,8 @@ pub fn all_handlers() -> Vec<Box<dyn PrayerHandler>> {
         Box::new(BadHabitsHandler::new()),
         Box::new(GreasyCleatsHandler::new()),
         Box::new(BlessedStatueOfNuffleHandler::new()),
+        // §U1.5 PRAYER_BLESSING_OF_NUFFLE: roll 8 renamed (only that revision's table names it).
+        Box::new(BlessingOfNuffleHandler::new()),
         Box::new(MolesUnderThePitchHandler::new()),
         Box::new(PerfectPassingHandler::new()),
         Box::new(DazzlingCatchingHandler::new()),

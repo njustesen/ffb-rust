@@ -405,7 +405,8 @@ fn java_prayer_enhancements(enum_name: &str) -> JavaEnhancements {
         "KNUCKLE_DUSTERS" => skills(SkillId::MightyBlow, None),
         "BAD_HABITS" => skills(SkillId::Loner, Some("2")),
         "GREASY_CLEATS" => JavaEnhancements { modifiers: vec![MA_DECREMENTER], ..Default::default() },
-        "BLESSED_STATUE_OF_NUFFLE" => skills(SkillId::Pro, None),
+        // BLESSING_OF_NUFFLE: the bb2025 rename (§U1.5 PRAYER_BLESSING_OF_NUFFLE), same enhancements.
+        "BLESSED_STATUE_OF_NUFFLE" | "BLESSING_OF_NUFFLE" => skills(SkillId::Pro, None),
         _ => JavaEnhancements::default(),
     }
 }

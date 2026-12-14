@@ -158,6 +158,9 @@ pub enum StepId {
     // ── §U1.5 groups 6-12: upstream steps after 3.2.0 ──
     /// upstream b7649000c `StepId.RECHECK_EXPLODE_SKILL("recheckExplodeSkill")` (bomb).
     RecheckExplodeSkill,
+    // ── §U1.5 groups wisdom-prayers-grit ──
+    /// upstream 6de4a3ebb `StepId.DWARFEN_WISDOM("dwarfenWisdom")` (bb2025 kick-off).
+    DwarfenWisdom,
 }
 
 /// Typed step parameter (Java `StepParameter`/`StepParameterKey`). The variant is the key;

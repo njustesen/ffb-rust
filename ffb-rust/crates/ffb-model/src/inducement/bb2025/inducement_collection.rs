@@ -16,13 +16,24 @@ impl Default for InducementCollection {
 }
 
 impl InducementCollection {
+    /// The collection of the jar that wrote the data being loaded
+    /// ([`loading_revision`](crate::model::server_revision::loading_revision); 3.2.0 when unset).
     pub fn new() -> Self {
+        Self::new_at(crate::model::server_revision::loading_revision())
+    }
+
+    /// The collection at `revision`. From §U1.5 `DWARFEN_WISDOM` (upstream PR #251, 0909
+    /// `InducementCollection.java:135-145`) Bugman's XXXXXX is no longer a staff type that re-rolls
+    /// ones on KO recovery (`REROLL_ONES_ON_KOS`, 3.2.0 :135) but a dummy-priced type adding to KO
+    /// recovery (`ADD_TO_KO_RECOVERY`), and the types `josefBugman` (bought, `BUGMAN`) and
+    /// `dwarfenWisdom` (`RESETUP_D3_PLAYERS`) exist.
+    pub fn new_at(revision: crate::model::server_revision::ServerRevision) -> Self {
         use crate::inducement::inducement_collection::InducementTypeRule as Rule;
         use crate::model::special_rule::SpecialRule;
         use crate::option::game_option_id::*;
         // `with_ids(max, cost, reducedCost, reducedMax)` exactly as each Java constructor call fills
         // them (the short constructors repeat costId / maxId).
-        let sub_types = vec![
+        let mut sub_types = vec![
             InducementTypeEntry::new("teamMascot", vec![Usage::CONDITIONAL_REROLL, Usage::REROLL_CHEERING_FANS])
                 .with_ids(Some(INDUCEMENT_MASCOT_MAX), Some(INDUCEMENT_MASCOT_COST),
                     Some(INDUCEMENT_MASCOT_COST), Some(INDUCEMENT_MASCOT_MAX)),
@@ -73,9 +84,19 @@ impl InducementCollection {
                 .with_rule(Rule::ReducedForBriberyAndCorruption),
             InducementTypeEntry::new("infamousStaff", vec![Usage::STAFF])
                 .with_ids(Some(INDUCEMENT_STAFF_MAX), None, None, Some(INDUCEMENT_STAFF_MAX)),
-            InducementTypeEntry::new("bugmansXXXXXX", vec![Usage::REROLL_ONES_ON_KOS])
-                .with_ids(Some(INDUCEMENT_STAFF_MAX), None, None, Some(INDUCEMENT_STAFF_MAX)),
         ];
+        if revision.is_on(crate::model::server_revision::sw::DWARFEN_WISDOM) {
+            sub_types.push(InducementTypeEntry::new("josefBugman", vec![Usage::BUGMAN])
+                .with_ids(Some(INDUCEMENT_JOSEF_BUGMAN_MAX), Some(INDUCEMENT_JOSEF_BUGMAN_COST), None,
+                    Some(INDUCEMENT_JOSEF_BUGMAN_MAX)));
+            sub_types.push(InducementTypeEntry::new("bugmansXXXXXX", vec![Usage::ADD_TO_KO_RECOVERY])
+                .with_ids(Some(INDUCEMENT_DUMMY), Some(INDUCEMENT_DUMMY), None, Some(INDUCEMENT_DUMMY)));
+            sub_types.push(InducementTypeEntry::new("dwarfenWisdom", vec![Usage::RESETUP_D3_PLAYERS])
+                .with_ids(Some(INDUCEMENT_DUMMY), Some(INDUCEMENT_DUMMY), None, Some(INDUCEMENT_DUMMY)));
+        } else {
+            sub_types.push(InducementTypeEntry::new("bugmansXXXXXX", vec![Usage::REROLL_ONES_ON_KOS])
+                .with_ids(Some(INDUCEMENT_STAFF_MAX), None, None, Some(INDUCEMENT_STAFF_MAX)));
+        }
         Self { base: BaseCollection::new(), sub_types }
     }
 
@@ -102,6 +123,26 @@ mod tests {
     fn bb2025_has_throw_a_rock() {
         let c = InducementCollection::new();
         assert!(c.get_all_types().iter().any(|t| t.id == "throwARock"));
+    }
+
+    /// 3.2.0 `InducementCollection.java:135`: bugmansXXXXXX re-rolls ones on KOs; no Josef Bugman
+    /// or Dwarfen Wisdom type. 0909 :135-145: josefBugman (BUGMAN), bugmansXXXXXX
+    /// (ADD_TO_KO_RECOVERY, dummy-priced), dwarfenWisdom (RESETUP_D3_PLAYERS).
+    #[test]
+    fn bugman_types_follow_the_dwarfen_wisdom_switch() {
+        use crate::model::server_revision::ServerRevision;
+        let usages = |c: &InducementCollection, id: &str| c.get_all_types().iter()
+            .find(|t| t.id == id).map(|t| t.usages.clone());
+        let base = InducementCollection::new_at(ServerRevision::base());
+        assert_eq!(usages(&base, "bugmansXXXXXX"), Some(vec![Usage::REROLL_ONES_ON_KOS]));
+        assert_eq!(usages(&base, "josefBugman"), None);
+        assert_eq!(usages(&base, "dwarfenWisdom"), None);
+        let at = InducementCollection::new_at(ServerRevision::at("0909").unwrap());
+        assert_eq!(usages(&at, "bugmansXXXXXX"), Some(vec![Usage::ADD_TO_KO_RECOVERY]));
+        assert_eq!(usages(&at, "josefBugman"), Some(vec![Usage::BUGMAN]));
+        assert_eq!(usages(&at, "dwarfenWisdom"), Some(vec![Usage::RESETUP_D3_PLAYERS]));
+        // Unset loading revision = 3.2.0.
+        assert_eq!(usages(&InducementCollection::new(), "josefBugman"), None);
     }
 
     #[test]

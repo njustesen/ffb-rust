@@ -1151,7 +1151,9 @@ impl ServerCommandHandlerFactory {
         // `setPlayerCoordinates(endTurnCommand.getPlayerCoordinates())` before the setup check.
         if let (Some(ffb_model::prompts::AgentPrompt::KickoffEventPlacement { mode, .. }), Some(coordinates)) = (&prompt, &end_turn_coordinates) {
             let home_playing = gs.get_game().map(|g| g.home_playing).unwrap_or(true);
-            if mode == "SolidDefence" && (side == TeamSide::Home) == home_playing {
+            // §U1.5 DWARFEN_WISDOM: upstream StepDwarfenWisdom CLIENT_END_TURN likewise
+            // `setPlayerCoordinates(command.getPlayerCoordinates())`.
+            if (mode == "SolidDefence" || mode == "DwarfenWisdom") && (side == TeamSide::Home) == home_playing {
                 if let Some(game) = gs.get_game_mut() {
                     ffb_engine::util::util_server_setup::UtilServerSetup::set_player_coordinates(game, coordinates);
                 }
@@ -1165,7 +1167,7 @@ impl ServerCommandHandlerFactory {
         // The engine steps for these player-choice modes match `Action::PlayerChoice` (by mode);
         // every other PlayerChoice prompt is answered with `SelectPlayer` ("" = declined).
         if let (Some(ffb_model::prompts::AgentPrompt::PlayerChoice { reason, .. }), Action::PlayerChoice { player_id, .. }) = (&prompt, &action) {
-            const BY_MODE: &[&str] = &["DIVING_TACKLE", "TENTACLES", "SHADOWING", "MVP", "ANIMAL_SAVAGERY", "PICK_ME_UP", "QUICK_BITE", "FURIOUS_OUTBURST", "SOLID_DEFENCE", "CHARGE"];
+            const BY_MODE: &[&str] = &["DIVING_TACKLE", "TENTACLES", "SHADOWING", "MVP", "ANIMAL_SAVAGERY", "PICK_ME_UP", "QUICK_BITE", "FURIOUS_OUTBURST", "SOLID_DEFENCE", "CHARGE", "DWARFEN_WISDOM"];
             if !BY_MODE.contains(&reason.as_str()) {
                 action = Action::SelectPlayer { player_id: player_id.clone().unwrap_or_default() };
             }

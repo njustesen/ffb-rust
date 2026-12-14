@@ -226,6 +226,8 @@ pub fn make_step(id: StepId) -> Box<dyn Step> {
         StepId::InitBomb               => Box::new(step_init_bomb::StepInitBomb::new(String::new())),
         // §U1.5 BOMB_RECHECK_EXPLODE_SKILL (upstream bb2025 only; only the bb2025 Bomb pushes it)
         StepId::RecheckExplodeSkill    => Box::new(crate::step::bb2025::special::step_recheck_explode_skill::StepRecheckExplodeSkill::new()),
+        // §U1.5 DWARFEN_WISDOM (upstream after 3.2.0): only ever pushed with the switch on.
+        StepId::DwarfenWisdom          => Box::new(crate::step::bb2025::kickoff::step_dwarfen_wisdom::StepDwarfenWisdom::new()),
 
         StepId::ResolveBomb            => Box::new(step_resolve_bomb::StepResolveBomb::new()),
         StepId::SpecialEffect          => Box::new(step_special_effect::StepSpecialEffect::new(String::new())),
@@ -1282,6 +1284,7 @@ impl DriverGameState {
         crate::step::bb2025::start::step_buy_inducements::grant_special_rule_inducements(&mut gs.game);
         let mut start_seq = start_game_sequence_for(rules);
         crate::step::sequences::apply_ask_for_kick_after_roll(&mut start_seq, &gs.game);
+        crate::step::sequences::apply_dwarfen_wisdom(&mut start_seq, &gs.game);
         gs.stack.push_sequence(start_seq);
         gs.run_until_prompt();
         // `start_game_sequence()` begins with `StepInitStartGame`, which (matching Java's
@@ -3309,8 +3312,10 @@ mod tests {
             IllCarryYou, PlaceCarriedPlayer,
             // §U1.5 groups 6-12
             RecheckExplodeSkill,
+            // §U1.5 groups wisdom-prayers-grit
+            DwarfenWisdom,
         ];
-        assert_eq!(ids.len(), 196 + 2 + 1, "StepId variant count changed - update this list and pin");
+        assert_eq!(ids.len(), 196 + 2 + 1 + 1,"StepId variant count changed - update this list and pin");
         for id in ids {
             assert_eq!(make_step(id).id(), id, "make_step({id:?}) built a step with a mismatched id");
         }

@@ -34,6 +34,9 @@ pub enum PlayerChoiceMode {
     AUTO_GAZE_ZOAT,
     /// Upstream after 3.2.0 (§U1.5 ILL_CARRY_YOU): bb2025 StepIllCarryYou's partner choice.
     ILL_CARRY_YOU,
+    /// Upstream after 3.2.0 (§U1.5 DWARFEN_WISDOM; 0909 PlayerChoiceMode.java:17, usePlayerPosition
+    /// false): bb2025 StepDwarfenWisdom's choice of players to set up again.
+    DWARFEN_WISDOM,
 }
 
 impl PlayerChoiceMode {
@@ -68,6 +71,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ARM_BAR => "armBar",
             PlayerChoiceMode::AUTO_GAZE_ZOAT => "autoGazeZoat",
             PlayerChoiceMode::ILL_CARRY_YOU => "illCarryYou",
+            PlayerChoiceMode::DWARFEN_WISDOM => "dwarfenWisdom",
         }
     }
 
@@ -85,6 +89,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::RAIDING_PARTY => false,
             PlayerChoiceMode::SOLID_DEFENCE => false,
             PlayerChoiceMode::CHARGE => false,
+            PlayerChoiceMode::DWARFEN_WISDOM => false,
             _ => true,
         }
     }
@@ -127,6 +132,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ARM_BAR => "Select a player to use Arm Bar".to_string(),
             PlayerChoiceMode::AUTO_GAZE_ZOAT => "Select a player to Distract".to_string(),
             PlayerChoiceMode::ILL_CARRY_YOU => "Select player to carry".to_string(),
+            PlayerChoiceMode::DWARFEN_WISDOM => "Select players to setup again".to_string(),
         }
     }
 
@@ -161,6 +167,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ARM_BAR => "Arm Bar",
             PlayerChoiceMode::AUTO_GAZE_ZOAT => "Excuse Me, Are You a Zoat?",
             PlayerChoiceMode::ILL_CARRY_YOU => "I'll Carry You",
+            PlayerChoiceMode::DWARFEN_WISDOM => "Dwarfen Wisdom",
         }
     }
 
@@ -195,6 +202,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ARM_BAR => "Waiting for coach to choose a player to use Arm Bar.",
             PlayerChoiceMode::AUTO_GAZE_ZOAT => "Waiting for coach to choose a player to Distract.",
             PlayerChoiceMode::ILL_CARRY_YOU => "Waiting for coach to select player to carry.",
+            PlayerChoiceMode::DWARFEN_WISDOM => "Waiting for coach to select players to setup again",
         }
     }
 
@@ -239,6 +247,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ARM_BAR,
             PlayerChoiceMode::AUTO_GAZE_ZOAT,
             PlayerChoiceMode::ILL_CARRY_YOU,
+            PlayerChoiceMode::DWARFEN_WISDOM,
         ]
     }
 }

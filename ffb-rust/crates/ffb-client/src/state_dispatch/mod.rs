@@ -15,7 +15,8 @@ pub fn current_state(game: &Game, our_team_id: &str) -> ClientStateId {
     match game.turn_mode {
         TurnMode::StartGame => ClientStateId::StartGame,
 
-        TurnMode::Setup => {
+        // Upstream (§U1.5 DWARFEN_WISDOM): the wisdom coach re-sets up chosen players.
+        TurnMode::Setup | TurnMode::DwarfenWisdom => {
             if is_our_turn {
                 ClientStateId::Setup
             } else {

@@ -1331,6 +1331,7 @@ impl StepEndTurn {
         let kickoff_seq = |game: &Game, with_coin_choice: bool| {
             let mut seq = h2_kickoff_sequence_for(game.rules);
             crate::step::sequences::apply_ask_for_kick_after_roll(&mut seq, game);
+            crate::step::sequences::apply_dwarfen_wisdom(&mut seq, game);
             // Java Kickoff.SequenceParams(gameState, withCoinChoice = true): COIN_CHOICE and
             // RECEIVE_CHOICE first, then the same kickoff.
             if with_coin_choice {

@@ -65,9 +65,26 @@ pub const SWITCHES: &[Switch] = &[
     // ── §U1.5 groups 6-12 (bomb, dwarfen grit, pass block, catch, bretonnian pastries, jump,
     //    dwarfen wisdom); rows at their master date, each tagged "g6-12" ─────────────────────
     // g6-12 bomb n17: bb2025 Bomb sequence re-asks Kaboom! after a bounce onto a player.
+    // ── §U1.5 groups wisdom-prayers-grit (04-01) ──
+    // prayers n16: bb2025 prayer 8 renamed BLESSING_OF_NUFFLE ("Blessing of Nuffle"), its handler
+    // a RandomSelectionPrayerHandler (one random player gains Pro, no dialog); StepPrayers also
+    // gets a debug hard-coded roll 8 in front of every draw (removed again by n24).
+    Switch { name: "PRAYER_BLESSING_OF_NUFFLE", commit: "44a4a49ff9bed119d4280c8707db550750b8651a", date: "2026-04-01" },
+    // ── end §U1.5 groups wisdom-prayers-grit (04-01) ──
     Switch { name: "BOMB_RECHECK_EXPLODE_SKILL", commit: "b7649000c8d08e379001e3e2a6262bb7a775ebe1", date: "2026-04-02" },
+    // ── §U1.5 groups wisdom-prayers-grit (04-04) ──
+    // prayers n24: the hard-coded prayer roll 8 of n16 removed (random bb2025 prayers again).
+    Switch { name: "PRAYER_ROLL_NOT_HARD_CODED", commit: "c94dc4f2b8ae556bae013e4b9ade794966f5b222", date: "2026-04-04" },
+    // ── end §U1.5 groups wisdom-prayers-grit (04-04) ──
     // g6-12 bomb n28: a Ball & Chain player hit by a bomb skips the armour roll (bb2020, bb2025).
     Switch { name: "BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL", commit: "f668dfbff851f822acfd903a90ba8e900f24b61b", date: "2026-04-07" },
+    // ── §U1.5 groups wisdom-prayers-grit, rows at their master date ──
+    // wisdom n58/n59/n60/n68/n84 (PR #251, merged dd87f2817, master 06-09): bb2025 kick-off
+    // StepDwarfenWisdom x2 after the two SETUPs; Josef Bugman bought as an infamous-staff
+    // inducement is replaced by Bugman's XXXXXX + Dwarfen Wisdom (StepBuyInducements). End state
+    // cddbe82fd (reserves set PRONE during the re-setup).
+    Switch { name: "DWARFEN_WISDOM", commit: "cddbe82fdc69ebc15518fa309ee1ec94f4780ae3", date: "2026-06-09" },
+    // ── end §U1.5 groups wisdom-prayers-grit (06-09) ──
     // g6-12 dwarfen grit n54 + n120/n121: the bb2025 skill Dwarfen Grit (Josef Bugman), a
     // defender-side armour re-roll after a broken armour roll of any modification-aware injury
     // type (end state c4f069a34, master 07-06; first shipped dd6d5323f, master 06-11).
@@ -90,6 +107,19 @@ pub const SWITCHES: &[Switch] = &[
     // revert it (end state 769f5eae1, master 08-06).
     Switch { name: "BOMB_TURNOVER_WHEN_DOWN", commit: "769f5eae16cd9c488b4fc38153bb96ab4ac219f5", date: "2026-08-06" },
     // ── end §U1.5 groups 6-12 ──
+    // ── §U1.5 groups wisdom-prayers-grit (after 0909) ──
+    // prayers n284: bb2025 StepPrayers grants no underdog prayers at INDUCEMENT_PRAYERS_COST 0
+    // (3.2.0 divides by zero).
+    Switch { name: "PRAYER_COST_ZERO_SKIPS", commit: "5a4bee139e88cb81b94081e643bddaa3c00bde33", date: "2026-10-25" },
+    // wisdom n286: StepDwarfenWisdom.leave reactivates the eligible players not chosen for the
+    // re-setup (in 1121 and the head, not in 0909).
+    Switch { name: "DWARFEN_WISDOM_REACTIVATE", commit: "edddf92a10835510257d9a11b9c070a8f6a25e19", date: "2026-10-25" },
+    // prayers n287: the same for bb2020 StepPrayers.
+    Switch { name: "PRAYER_COST_ZERO_SKIPS_BB2020", commit: "5ba9f662ba105b1db41da82b524006ad2633753f", date: "2026-10-25" },
+    // prayers n343: the bb2025 ThrowARock generator no longer pushes APOTHECARY(DEFENDER) +
+    // CATCH_SCATTER_THROW_IN (the surrounding inducement sequence has them).
+    Switch { name: "THROW_A_ROCK_SINGLE_INJURY", commit: "73a2da6420a74b1603ad7faf5b5e3d58e5db1274", date: "2026-11-14" },
+    // ── end §U1.5 groups wisdom-prayers-grit ──
 ];
 
 /// The index of the switch called `name` (compile-time; an unknown name fails the build).
@@ -139,6 +169,23 @@ pub mod sw {
     /// acting player's initial adjacent partners.
     pub const ILL_CARRY_YOU: usize = index_of("ILL_CARRY_YOU");
     // ── end §U1.5 groups 1-5 ──
+    // ── §U1.5 groups wisdom-prayers-grit ──
+    /// bb2025 StepDwarfenWisdom in the kick-off sequence; the josefBugman / dwarfenWisdom
+    /// inducement types and their replacement at the end of StepBuyInducements.
+    pub const DWARFEN_WISDOM: usize = index_of("DWARFEN_WISDOM");
+    /// StepDwarfenWisdom.leave reactivates the locked, unchosen players.
+    pub const DWARFEN_WISDOM_REACTIVATE: usize = index_of("DWARFEN_WISDOM_REACTIVATE");
+    /// bb2025 prayer 8 Blessing of Nuffle (renamed, random selection) + the debug roll 8.
+    pub const PRAYER_BLESSING_OF_NUFFLE: usize = index_of("PRAYER_BLESSING_OF_NUFFLE");
+    /// bb2025 StepPrayers without the hard-coded roll 8.
+    pub const PRAYER_ROLL_NOT_HARD_CODED: usize = index_of("PRAYER_ROLL_NOT_HARD_CODED");
+    /// bb2025 StepPrayers: INDUCEMENT_PRAYERS_COST 0 grants no underdog prayers.
+    pub const PRAYER_COST_ZERO_SKIPS: usize = index_of("PRAYER_COST_ZERO_SKIPS");
+    /// bb2020 StepPrayers: INDUCEMENT_PRAYERS_COST 0 grants no prayers.
+    pub const PRAYER_COST_ZERO_SKIPS_BB2020: usize = index_of("PRAYER_COST_ZERO_SKIPS_BB2020");
+    /// bb2025 ThrowARock generator without its own APOTHECARY + CATCH_SCATTER_THROW_IN.
+    pub const THROW_A_ROCK_SINGLE_INJURY: usize = index_of("THROW_A_ROCK_SINGLE_INJURY");
+    // ── end §U1.5 groups wisdom-prayers-grit ──
 }
 
 thread_local! {
@@ -314,6 +361,23 @@ mod tests {
         for s in SWITCHES {
             assert!(is_date(s.date) && s.date >= BASE_DATE && s.commit.len() == 40, "{s:?}");
         }
+    }
+
+    /// §U1.5 groups wisdom-prayers-grit, per oracle point: 0909 has Dwarfen Wisdom and the
+    /// Blessing of Nuffle without the hard-coded roll, not the 10-25 / 11-14 rows; 1121 has all.
+    #[test]
+    fn wisdom_and_prayer_switches_by_oracle_point() {
+        let at = |t| ServerRevision::at(t).unwrap();
+        for s in [sw::DWARFEN_WISDOM, sw::PRAYER_BLESSING_OF_NUFFLE, sw::PRAYER_ROLL_NOT_HARD_CODED] {
+            assert!(!ServerRevision::base().is_on(s) && at("0909").is_on(s) && at("1121").is_on(s));
+        }
+        for s in [sw::DWARFEN_WISDOM_REACTIVATE, sw::PRAYER_COST_ZERO_SKIPS, sw::PRAYER_COST_ZERO_SKIPS_BB2020,
+                  sw::THROW_A_ROCK_SINGLE_INJURY] {
+            assert!(!at("0909").is_on(s) && at("1121").is_on(s));
+        }
+        // 44a4a49ff alone: the debug roll 8 is live.
+        let window = at("44a4a49ff");
+        assert!(window.is_on(sw::PRAYER_BLESSING_OF_NUFFLE) && !window.is_on(sw::PRAYER_ROLL_NOT_HARD_CODED));
     }
 
     #[test]

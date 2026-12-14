@@ -168,6 +168,8 @@ pub enum ReportId {
     PUNT_DISTANCE_ROLL,
     SWOOP_DIRECTION_ROLL,
     SWOOP_DISTANCE_ROLL,
+    /// Upstream (§U1.5 dwarfen wisdom, `6de4a3ebb`): `ReportId.DWARFEN_WISDOM_ROLL`, not in 3.2.0.
+    DWARFEN_WISDOM_ROLL,
 }
 
 impl ReportId {
@@ -337,6 +339,7 @@ impl ReportId {
         ReportId::PUNT_DISTANCE_ROLL,
         ReportId::SWOOP_DIRECTION_ROLL,
         ReportId::SWOOP_DISTANCE_ROLL,
+        ReportId::DWARFEN_WISDOM_ROLL,
     ];
 
     /// Java `ReportId.valueOf(name)`: the constant whose NAME (not wire name) is `name`.
@@ -512,6 +515,7 @@ impl ReportId {
             ReportId::PUNT_DISTANCE_ROLL => "puntDistanceRoll",
             ReportId::SWOOP_DIRECTION_ROLL => "swoopDirectionRoll",
             ReportId::SWOOP_DISTANCE_ROLL => "swoopDistanceRoll",
+            ReportId::DWARFEN_WISDOM_ROLL => "dwarfenWisdomRoll",
         }
     }
 
@@ -681,6 +685,7 @@ impl ReportId {
             "puntDistanceRoll" => Some(ReportId::PUNT_DISTANCE_ROLL),
             "swoopDirectionRoll" => Some(ReportId::SWOOP_DIRECTION_ROLL),
             "swoopDistanceRoll" => Some(ReportId::SWOOP_DISTANCE_ROLL),
+            "dwarfenWisdomRoll" => Some(ReportId::DWARFEN_WISDOM_ROLL),
             _ => None,
         }
     }
