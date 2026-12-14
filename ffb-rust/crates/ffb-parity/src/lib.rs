@@ -7,6 +7,7 @@ mod runner;
 mod stars;
 mod log_format;
 mod comparator;
+mod legal_set;
 mod report_compare;
 #[allow(dead_code)]
 mod event_compare;

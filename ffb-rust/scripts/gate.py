@@ -104,7 +104,7 @@ for g in gates:
     print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}  {s}{uh}  seeds={seeds}", flush=True)
     if not green:
         bad += 1
-        for l in [l for l in lines if re.search(r"PARITY FAIL|EVENTS DIFF|STACK DIFF|panicked|JAVA-CRASH|stalled|UNHANDLED", l)][:6]:
+        for l in [l for l in lines if re.search(r"PARITY FAIL|ACTIONS DIFF|EVENTS DIFF|STACK DIFF|panicked|JAVA-CRASH|stalled|UNHANDLED", l)][:6]:
             print("      " + l[:220])
         print(f"      log: {out}")
 sys.exit(1 if bad else 0)

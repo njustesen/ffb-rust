@@ -17,6 +17,11 @@ pub struct CompareResult {
     /// exception: a Java exception that Rust mirrors by stopping (`MIRRORED_JAVA_CRASH`), where
     /// both logs agree step for step up to the stop.
     pub abort: Option<String>,
+    /// U6.2: the first decision whose legal-choice set differs (`first_actions_diff`), printed
+    /// under PARITY FAIL; a game with one never matches.
+    pub actions_diff: Option<String>,
+    /// U6.2: (activation sets compared, dialog decisions compared, dialog decisions logged null).
+    pub actions_counted: (usize, usize, usize),
 }
 
 /// The aborts of a game in which stock Java threw (a documented defect, `docs/JAVA_DEFECTS.md`) and
@@ -52,6 +57,8 @@ impl CompareResult {
             java_hash: String::new(),
             rust_hash: format!("<rust panicked: {msg}>"),
             abort: Some("rust panic".into()),
+            actions_diff: None,
+            actions_counted: (0, 0, 0),
         }
     }
 }
@@ -126,8 +133,12 @@ pub fn compare_lines(java_lines: &[LogLine], rust_lines: &[LogLine]) -> CompareR
     // defect is ported, and every step up to the stop is compared below like any other game. The
     // defect itself is asserted by the Java-defect tests (JavaDefectsTest, `java_defects/`), not here.
     let mirrored_crash = abort.as_deref().map_or(false, |a| MIRRORED_JAVA_CRASH.contains(&a));
+    // U6.2: the legal-choice sets, beside the states.
+    let actions_diff = first_actions_diff(java_lines, rust_lines);
+    let actions_counted = count_actions(java_lines);
 
     if first_step_diff.is_none()
+        && actions_diff.is_none()
         && java_steps.len() == rust_steps.len()
         && starts_agree
         && !java_hash.is_empty()
@@ -145,6 +156,8 @@ pub fn compare_lines(java_lines: &[LogLine], rust_lines: &[LogLine]) -> CompareR
             java_hash,
             rust_hash,
             abort,
+            actions_diff,
+            actions_counted,
         };
     }
 
@@ -171,6 +184,8 @@ pub fn compare_lines(java_lines: &[LogLine], rust_lines: &[LogLine]) -> CompareR
         java_hash,
         rust_hash,
         abort,
+        actions_diff,
+        actions_counted,
     }
 }
 
@@ -238,7 +253,80 @@ fn failure(java_count: usize, rust_count: usize, java_hash: String, rust_hash: S
         java_hash,
         rust_hash,
         abort: None,
+        actions_diff: None,
+        actions_counted: (0, 0, 0),
     }
+}
+
+/// U6.2: the first decision at which the two engines offer different legal choices, as a printable
+/// detail (the step or dialog, then both sets), or `None` when every shared decision agrees.
+///
+/// Activation sets are compared step by step (the `actions` of each shared `step` line, as sets).
+/// Dialog decisions are compared per stamp `i`: the (dialog id, set) pairs logged under one `i`,
+/// as a set, so a dialog one engine shows and the other does not, or a choice one offers and the
+/// other does not, is a difference. A `null` set (`legal_set::NULL_DIALOGS`) compares its id only.
+/// Stamps past the last shared step are compared too (the decisions after the last activation).
+pub fn first_actions_diff(java_lines: &[LogLine], rust_lines: &[LogLine]) -> Option<String> {
+    let steps = |lines: &[LogLine]| -> Vec<(u64, Option<Vec<String>>)> {
+        lines.iter().filter_map(|l| match l {
+            LogLine::Step { i, actions, .. } => Some((*i, actions.clone())),
+            _ => None,
+        }).collect()
+    };
+    for ((i, a), (_, b)) in steps(java_lines).iter().zip(steps(rust_lines).iter()) {
+        if a != b {
+            return Some(format!("step {i} activation set:\n    java={}\n    rust={}", show(a), show(b)));
+        }
+    }
+    let decisions = |lines: &[LogLine]| -> std::collections::BTreeMap<u64, Vec<(String, Option<Vec<String>>)>> {
+        let mut m: std::collections::BTreeMap<u64, Vec<_>> = std::collections::BTreeMap::new();
+        for l in lines {
+            if let LogLine::Decision { i, dialog, actions } = l {
+                m.entry(*i).or_default().push((dialog.clone(), actions.clone()));
+            }
+        }
+        for v in m.values_mut() { v.sort(); }
+        m
+    };
+    let (j, r) = (decisions(java_lines), decisions(rust_lines));
+    let stamps: std::collections::BTreeSet<u64> = j.keys().chain(r.keys()).copied().collect();
+    let empty = Vec::new();
+    for i in stamps {
+        let (a, b) = (j.get(&i).unwrap_or(&empty), r.get(&i).unwrap_or(&empty));
+        if a != b {
+            let only = |x: &Vec<(String, Option<Vec<String>>)>, y: &Vec<(String, Option<Vec<String>>)>| -> String {
+                let v: Vec<String> = x.iter().filter(|e| !y.contains(e))
+                    .map(|(d, s)| format!("{d} {}", show(s))).collect();
+                if v.is_empty() { "-".into() } else { v.join(" | ") }
+            };
+            return Some(format!("dialog decisions before step {i}:\n    java only={}\n    rust only={}",
+                only(a, b), only(b, a)));
+        }
+    }
+    None
+}
+
+fn show(s: &Option<Vec<String>>) -> String {
+    match s {
+        None => "null".into(),
+        Some(v) => format!("[{}]", v.join(", ")),
+    }
+}
+
+/// U6.2: (activation sets, dialog decisions, null dialog decisions) in one log.
+pub fn count_actions(lines: &[LogLine]) -> (usize, usize, usize) {
+    let mut c = (0, 0, 0);
+    for l in lines {
+        match l {
+            LogLine::Step { actions: Some(_), .. } => c.0 += 1,
+            LogLine::Decision { actions, .. } => {
+                c.1 += 1;
+                if actions.is_none() { c.2 += 1; }
+            }
+            _ => {}
+        }
+    }
+    c
 }
 
 #[cfg(test)]
@@ -251,7 +339,7 @@ mod tests {
     fn step(i: u64, h: &str, post: &str) -> LogLine {
         LogLine::Step {
             i, turn: 1, half: 1, active: "home".into(), dialog: String::new(), state_hash: h.into(),
-            actions: vec![], chosen: String::new(), dice: vec![], post_hash: post.into(), state: None,
+            actions: Some(vec![]), chosen: String::new(), dice: vec![], post_hash: post.into(), state: None,
             stack: None,
         }
     }
@@ -377,5 +465,62 @@ mod tests {
         let java = vec![start("s"), step(1, "a", "b"), end("b")];
         let rust = vec![start("s"), step(1, "a", "b"), end("z")];
         assert!(!compare_lines(&java, &rust).matches);
+    }
+
+    fn step_with(i: u64, actions: &[&str]) -> LogLine {
+        match step(i, "a", "a") {
+            LogLine::Step { i, turn, half, active, dialog, state_hash, chosen, dice, post_hash, state, stack, .. } =>
+                LogLine::Step { i, turn, half, active, dialog, state_hash, chosen, dice, post_hash, state, stack,
+                    actions: Some(actions.iter().map(|s| s.to_string()).collect()) },
+            other => other,
+        }
+    }
+    fn decision(i: u64, dialog: &str, actions: Option<&[&str]>) -> LogLine {
+        LogLine::Decision { i, dialog: dialog.into(),
+            actions: actions.map(|a| a.iter().map(|s| s.to_string()).collect()) }
+    }
+
+    /// U6.2: equal activation sets pass; an action one engine offers and the other does not is red,
+    /// with the step and both sets in the detail.
+    #[test]
+    fn an_activation_set_missing_an_element_is_red() {
+        let java = vec![start("s"), step_with(1, &["H3:move", "H8:blitz", "H8:move"]), end("a")];
+        assert!(compare_lines(&java, &java.clone()).matches);
+        let rust = vec![start("s"), step_with(1, &["H3:move", "H8:move"]), end("a")];
+        let r = compare_lines(&java, &rust);
+        assert!(!r.matches);
+        let d = r.actions_diff.unwrap();
+        assert!(d.starts_with("step 1 activation set") && d.contains("H8:blitz"), "{d}");
+    }
+
+    /// U6.2: dialog decisions compare per stamp as a set (their order within one stamp is free); a
+    /// missing choice, a missing dialog or an extra one is red; a null set compares its id only.
+    #[test]
+    fn dialog_decisions_compare_as_sets_per_stamp() {
+        let base = |ds: Vec<LogLine>| {
+            let mut v = vec![start("s"), step_with(1, &["H3:move"])];
+            v.extend(ds);
+            v.push(end("a"));
+            v
+        };
+        let java = base(vec![decision(1, "coinChoice", Some(&[])),
+            decision(2, "reRoll", Some(&["reRollSource=teamReRoll", "playerId=H3"])),
+            decision(2, "skillUse", None)]);
+        let reordered = base(vec![decision(1, "coinChoice", Some(&[])),
+            decision(2, "skillUse", None),
+            decision(2, "reRoll", Some(&["reRollSource=teamReRoll", "playerId=H3"]))]);
+        assert!(compare_lines(&java, &reordered).matches);
+        assert_eq!(count_actions(&java), (1, 3, 1));
+
+        let fewer = base(vec![decision(1, "coinChoice", Some(&[])),
+            decision(2, "reRoll", Some(&["playerId=H3"])), decision(2, "skillUse", None)]);
+        let d = compare_lines(&java, &fewer).actions_diff.unwrap();
+        assert!(d.contains("before step 2") && d.contains("reRollSource=teamReRoll"), "{d}");
+
+        let missing = base(vec![decision(1, "coinChoice", Some(&[])), decision(2, "skillUse", None)]);
+        assert!(!compare_lines(&java, &missing).matches);
+        let other_stamp = base(vec![decision(1, "coinChoice", Some(&[])), decision(2, "skillUse", None),
+            decision(3, "reRoll", Some(&["reRollSource=teamReRoll", "playerId=H3"]))]);
+        assert!(!compare_lines(&java, &other_stamp).matches);
     }
 }
