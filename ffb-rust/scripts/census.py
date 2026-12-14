@@ -29,14 +29,17 @@ Counts what green runs kept on disk; plays nothing. The evidence and what each k
 Columns and denominators (per edition):
   step ids       Rust driver run counts (views `step_ids_rust`, driver::take_step_counts) and the
                  Java step stack at each logged decision (skill / options `seed_N_java.jsonl`
-                 `stack`; STACK is identical in green games). Denominator: the StepIds the
-                 edition's `make_step_for` in step/driver.rs builds a real step for (make_step's arms
-                 plus the edition's own arms; the NoOp fallback is not counted).
+                 `stack`; STACK is identical in green games). Denominator (U4.2): the StepIds Java's
+                 StepFactory registers for the edition (java_step_registry: @RulesCollection of the
+                 edition or COMMON). StepIds Rust's `make_step_for` builds but Java does not register
+                 there are listed apart as "not in this edition", not as zeros.
   report kinds   Java and Rust report ids (views `report_kinds_java` / `_rust`; skill / options report
                  JSONL). Denominator: report_factory_table.rs (Java ReportFactory per edition).
   dice kinds     (a) roll events: GameEvent kinds named `...Roll` (not `...ReRoll`), from the views'
-                 `event_type_counts` and skill / options `rust_events`; denominator: the GameEvent
-                 enum in game_event.rs. (b) die sizes from the tapes' dice.tape.
+                 `event_type_counts` and skill / options `rust_events`; denominator (U4.2): the
+                 GameEvent roll kinds whose Java report or step is registered for the edition
+                 (roll_event_editions), those with no Java table, and any seen in the edition.
+                 (b) die sizes from the tapes' dice.tape.
   dialogs        no evidence source: the logs record decisions at activations only (`dialog` is
                  always None); the per-prompt counter R1.1 left open does not exist yet.
                  Denominator listed: DialogId.java.
@@ -126,6 +129,149 @@ def dispatch_tables():
     return {'bb2025': sorted(base), 'bb2020': sorted(base | arms(b20)), 'bb2016': sorted(base | arms(b16))}
 
 
+JAVA_SERVER = os.path.join(REPO, 'ffb-java', 'ffb', 'ffb-server', 'src', 'main', 'java')
+CLASS_RE = re.compile(r'\b((?:(?:public|protected|private|static|abstract|final)\s+)*)class\s+(\w+)'
+                      r'(?:\s*<[^{]*?>)?(?:\s+extends\s+([\w.]+))?[^{;]*\{')
+
+
+# Java StepId constants whose Rust StepId is spelled differently (StepId.java:119, :132).
+JAVA_STEP_ALIAS = {'KICK_TM_DOUBLE_ROLLED': 'KickTeamMateDoubleRolled', 'MULTI_BLOCK_FORK': 'MultipleBlockFork'}
+
+
+def java_to_rust_step(name, step_by_norm):
+    return JAVA_STEP_ALIAS.get(name) or step_by_norm.get(norm(name))
+
+
+def _strip_java(t):
+    """Comments and string literals blanked (same length), so braces and offsets stay true."""
+    def blank(m):
+        return re.sub(r'[^\n]', ' ', m.group(0))
+    return re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"', blank, t, flags=re.S)
+
+
+def java_step_registry():
+    """What Java's StepFactory registers per edition.
+
+    StepFactory.initialize (ffb-server/.../step/StepFactory.java:93-118) puts every class
+    `new Scanner<>(IStep.class).getInstancesImplementing(options, ...)` returns into its registry
+    under `step.getId()`. Scanner.filterClassesForRulesVersion (ffb-common/.../util/Scanner.java:145-169)
+    keeps a non-abstract class (RawScanner.java:35) whose @RulesCollection / @RulesCollections names a
+    Rules value the game's rulesVersion `isOrExtends`: the edition itself or COMMON
+    (RulesCollection.java:12-15: BB2016, BB2020 and BB2025 each extend COMMON only). Read here from the
+    sources: per class (nested static classes too) its annotations, `abstract`, `extends` and the
+    `return StepId.X` of its getId(); a class without its own getId() takes its superclass's. A step
+    an edition's class pushes by `new` (not through the factory) is added for that edition.
+    Returns ({edition: {STEP_ID: [class@Rules, ...]}}, [classes with a getId but no annotation])."""
+    classes = {}   # simple name -> dict
+    for dp, _, fns in os.walk(JAVA_SERVER):
+        for fn in fns:
+            if not fn.endswith('.java'):
+                continue
+            path = os.path.join(dp, fn)
+            raw = read(path)
+            t = _strip_java(raw)
+            rel = os.path.relpath(path, JAVA_SERVER).replace('\\', '/').replace('com/fumbbl/ffb/server/', '')
+            decls = []
+            for m in CLASS_RE.finditer(t):
+                # body span by brace matching
+                depth, i = 0, m.end() - 1
+                while i < len(t):
+                    if t[i] == '{':
+                        depth += 1
+                    elif t[i] == '}':
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    i += 1
+                # annotations: the lines right above the declaration that are annotation lines
+                head = t[:m.start()].split('\n')
+                ann, k = [], len(head) - 1
+                tail = head[k].strip() if head else ''
+                if tail:
+                    ann.append(tail)
+                k -= 1
+                while k >= 0:
+                    s = head[k].strip()
+                    if s.startswith('@') or (ann and s and re.match(r'^[@)}\s,]', s)) or s.startswith('Rules'):
+                        ann.append(s)
+                        k -= 1
+                        continue
+                    break
+                ann_text = ' '.join(ann)
+                rules = re.findall(r'Rules\.(\w+)', ann_text) if 'RulesCollection' in ann_text else []
+                if 'RulesCollection' in ann_text and not rules:
+                    rules = ['COMMON']          # @RulesCollection with the default value
+                line = raw.count('\n', 0, m.start()) + 1
+                decls.append({'name': m.group(2), 'abstract': 'abstract' in m.group(1), 'extends': (m.group(3) or '').split('.')[-1],
+                              'rules': rules, 'start': m.end(), 'end': i, 'file': rel, 'line': line, 'id': None})
+            for g in re.finditer(r'StepId\s+getId\s*\(\s*\)\s*\{\s*return\s+StepId\.(\w+)\s*;', t):
+                inner = [d for d in decls if d['start'] <= g.start() <= d['end']]
+                if inner:
+                    max(inner, key=lambda d: d['start'])['id'] = g.group(1)
+            imports = dict((m.group(2), m.group(1)) for m in re.finditer(r'import\s+([\w.]+\.(\w+))\s*;', raw))
+            pkg = os.path.dirname(rel)
+            # steps a class pushes by constructor, past the factory (`getStepStack().push(new StepX(`)
+            news = [(g.group(1), raw.count('\n', 0, g.start()) + 1, g.start())
+                    for g in re.finditer(r'push\(\s*new\s+(Step\w+)\s*\(', t)]
+            for d in decls:
+                d['imports'], d['pkg'] = imports, pkg
+                d['news'] = [(n, ln) for n, ln, pos in news if d['start'] <= pos <= d['end']]
+                classes.setdefault(d['name'], []).append(d)
+
+    def resolve(name, d):
+        """Class `name` as seen from class d: the imported one, else the one in d's package."""
+        cands = classes.get(name, [])
+        if len(cands) <= 1:
+            return cands[0] if cands else None
+        imp = d['imports'].get(name, '').replace('.', '/').replace('com/fumbbl/ffb/server/', '')
+        for c in cands:
+            if imp and c['file'] == imp + '.java' or not imp and c['pkg'] == d['pkg']:
+                return c
+        return None
+
+    def superclass(d):
+        cands = classes.get(d['extends'], [])
+        if len(cands) <= 1:
+            return cands[0] if cands else None
+        imp = d['imports'].get(d['extends'], '').replace('.', '/').replace('com/fumbbl/ffb/server/', '')
+        for c in cands:   # the imported one, else the one in the same package
+            if imp and c['file'] == imp + '.java' or not imp and c['pkg'] == d['pkg']:
+                return c
+        return None
+
+    def step_id(d, seen=()):
+        if d['id']:
+            return d['id']
+        sup = superclass(d)
+        return step_id(sup, seen + (id(d),)) if sup and id(sup) not in seen else None
+
+    reg = {e: defaultdict(list) for e in EDITIONS}
+    unannotated = []
+    for d in (d for ds in classes.values() for d in ds):
+        sid = step_id(d)
+        if not sid or d['abstract']:
+            continue
+        if not d['rules']:
+            unannotated.append('%s (%s:%d)' % (d['name'], d['file'], d['line']))
+            continue
+        for e in EDITIONS:
+            if 'COMMON' in d['rules'] or e.upper() in d['rules']:
+                reg[e][sid].append('%s:%d' % (d['file'], d['line']))
+    # A registered class of the edition that pushes `new StepX(...)` makes StepX runnable there even
+    # when the factory does not register it (bb2016 StepEndInducement.java:102 pushes the bb2020
+    # StepCheckStalling).
+    for d in (d for ds in classes.values() for d in ds):
+        for name, ln in d.get('news', []):
+            target = resolve(name, d)
+            sid = step_id(target) if target else None
+            if not sid:
+                continue
+            for e in EDITIONS:
+                if d['rules'] and ('COMMON' in d['rules'] or e.upper() in d['rules']) and sid not in reg[e]:
+                    reg[e][sid].append('pushed by new at %s:%d' % (d['file'], ln))
+    return {e: dict(v) for e, v in reg.items()}, sorted(unannotated)
+
+
 def report_tables():
     rid = read(os.path.join(MODEL, 'report', 'report_id.rs'))
     const_to_name = dict(re.findall(r'ReportId::(\w+) => "(\w+)"', rid))
@@ -159,6 +305,33 @@ def roll_events():
             break
     names = [v[0].lower() + v[1:] for v in variants]
     return sorted(n for n in names if n.endswith('Roll') and not n.lower().endswith('reroll'))
+
+
+def roll_event_editions(rolls, reports, all_reports, java_steps):
+    """Per roll event, the editions a Java table registers it for, or None (no table: every edition).
+
+    game_event.rs has no edition table. An event is tied to the Java report of its name (with or
+    without `Roll`; report_factory_table.rs) and to the Java step of its name without `Roll`
+    (java_step_registry); its editions are the union of those registrations. An event seen in an
+    edition outside that union is counted there anyway (the main loop adds it): Rust emits it there."""
+    rep_by_norm = {norm(r): r for r in all_reports}
+    out = {}
+    for ev in rolls:
+        stem = ev[:-4]
+        eds, tied = set(), []
+        for key in (norm(ev), norm(stem)):
+            rep = rep_by_norm.get(key)
+            if rep:
+                tied.append('report ' + rep)
+                eds |= {e for e in EDITIONS if rep in reports[e]}
+        for e in EDITIONS:
+            for s in java_steps[e]:
+                if norm(s) == norm(stem):
+                    eds.add(e)
+                    if 'step ' + s not in tied:
+                        tied.append('step ' + s)
+        out[ev] = (sorted(eds), tied) if tied else (None, [])
+    return out
 
 
 def java_ids(rel):
@@ -303,15 +476,20 @@ def skill_suite(cen, cert):
     if not os.path.exists(res):
         cen.notes.append('skill: no %s' % res)
         return
+    # U4.2: the stars the skill suite hires on the home side (sksweep.py:40-57 reads this table)
+    hires = json.loads(read(os.path.join(ROOT, 'data', 'teams_skills', 'star_hires.json')))
     for line in open(res, encoding='utf-8', errors='replace'):
         if not cert_tally.SKILL_GREEN.search(line):
             continue
         ed, squad = line.split()[:2]
         idx = index_seeds(os.path.join(base, 'root_%s_%s' % (ed, squad)))
+        star = (hires.get(ed) or {}).get(squad.split('@')[0])
         for s in seeds_of(line):
             if s in idx:
                 cen.games[ed]['skill'] += 1
                 engine_game(cen, ed, idx[s])
+                if star:
+                    cen.add(ed, 'star_skill', star)
             else:
                 cen.notes.append('skill %s %s: seed %d not on disk' % (ed, squad, s))
 
@@ -496,8 +674,12 @@ def main():
     dispatch = dispatch_tables()
     all_steps = step_ids()
     step_by_norm = {norm(s): s for s in all_steps}
+    java_reg, unannotated = java_step_registry()
+    java_steps = {e: {java_to_rust_step(j, step_by_norm) or 'unmapped:' + j: srcs for j, srcs in java_reg[e].items()}
+                  for e in EDITIONS}
     reports, all_reports = report_tables()
     rolls = roll_events()
+    roll_eds = roll_event_editions(rolls, reports, all_reports, java_steps)
     dialogs = java_ids(os.path.join('dialog', 'DialogId.java'))
     commands = [c for c in java_ids(os.path.join('net', 'NetCommandId.java'))
                 if c.startswith('client') or c in ('targetSelected', 'blitzTargetSelected')]
@@ -507,6 +689,8 @@ def main():
     stars = star_tables()
 
     cen = Census()
+    if unannotated:   # Scanner.java:164-166 throws on these; none expected
+        cen.notes.append('Java step classes with a getId but no @RulesCollection: %s' % ', '.join(unannotated))
     timing = {}
     for label, fn in (('views', lambda: views(cen, a.cert)), ('skill', lambda: skill_suite(cen, a.cert)),
                       ('options', lambda: options_suite(cen, a.cert)),
@@ -529,7 +713,7 @@ def main():
          'UPSTREAM_BACKLOG U4.1. Generated by `python -I scripts/census.py %s` (%s); machine-readable copy'
          % (a.cert, out['generated']),
          '`%s`. Counts of what green runs kept on disk; nothing was played for it. Counts, not' % a.json,
-         'verdicts: each zero below is to be Java-proved unreachable or fielded (U4.2 / U4.3).', '',
+         'verdicts: `docs/NEVER_REACHED.md` classifies every zero (U4.2).', '',
          '## Evidence', '',
          '| Source | Where | Green filter | What it kept |', '|---|---|---|---|',
          '| views | `D:/ffb_view_%s_{%s}` | `OK` line in summary.txt | one `<job>.coverage.json` per game: '
@@ -552,7 +736,9 @@ def main():
          '*unmeasured*, not as zeros. Client commands for bb2020 (no bb2020 tapes yet, U3.2). Steps, '
          'reports and dice events have no tape source (the tapes keep commands and dice, not what the '
          'engines did with them). Inducement kinds in the engine suites (the purchase reports carry counts '
-         'only, and every one on disk is 0).', '',
+         'only, and every one on disk is 0). Steps run in the skill and options suites: those keep only '
+         'the Java stack at each logged decision, so a step that never sits under a decision (a kick-off '
+         'step, say) is not seen there even when it runs.', '',
          'Games counted per edition and source:', '']
     srcs = sorted({s for ed in EDITIONS for s in cen.games[ed]})
     L += ['| Edition | ' + ' | '.join(srcs) + ' |', '|---|' + '---:|' * len(srcs)]
@@ -567,28 +753,36 @@ def main():
         zeros = {}
         L += ['## %s' % ed, '']
 
-        # step ids
-        den = dispatch[ed]
+        # step ids: the denominator is what Java's StepFactory registers for the edition
+        den = sorted(java_steps[ed])
         ran = c['step_rust']
         stack = c['step_java_stack']
         zero = [s for s in den if ran[s] == 0 and stack[s] == 0]
         only_stack = [s for s in den if ran[s] == 0 and stack[s] > 0]
+        not_in_ed = sorted(set(dispatch[ed]) - set(den))
         outside = sorted(k for k in set(ran) | set(stack) if k not in den)
         zeros['step_ids'] = zero
-        e['step_ids'] = {'denominator': den, 'rust_ran': dict(ran), 'java_stack': dict(stack), 'zero': zero,
-                         'only_on_java_stack': only_stack, 'outside_dispatch_table': outside,
+        e['step_ids'] = {'denominator': den, 'java_classes': java_steps[ed], 'rust_ran': dict(ran),
+                         'java_stack': dict(stack), 'zero': zero, 'only_on_java_stack': only_stack,
+                         'not_in_edition': not_in_ed, 'seen_outside_java_registry': outside,
+                         'rust_dispatch_table': dispatch[ed],
                          'evidence': 'views step_ids_rust; skill/options java.jsonl stack'}
-        L += ['### Step ids: %d of %d in the dispatch table reached, %d zero'
+        L += ['### Step ids: %d of %d Java registers reached, %d zero'
               % (len(den) - len(zero), len(den), len(zero)), '',
-              'Denominator: the StepIds `make_step_for(_, %s)` in step/driver.rs builds a real step for. '
-              'Evidence: Rust driver run counts (views) and the Java step stack at logged decisions '
-              '(skill, options; a step on the stack was pushed, not necessarily run).' % ed, '',
-              '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '']
+              'Denominator: the StepIds Java\'s StepFactory registers for %s (StepFactory.java:93-118: every '
+              'non-abstract IStep class whose @RulesCollection is %s or COMMON, Scanner.java:145-169; read from '
+              'ffb-server sources by `java_step_registry`), plus a step a registered class pushes by `new` '
+              'past the factory. Evidence: Rust driver run counts (views) and the '
+              'Java step stack at logged decisions (skill, options; a step on the stack was pushed, not '
+              'necessarily run).' % (ed, ed.upper()), '',
+              '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '',
+              '**Not in this edition (%d):** StepIds Rust\'s `make_step_for(_, %s)` builds but Java registers '
+              'no class for in %s (a zero here is not a zero): %s' % (len(not_in_ed), ed, ed, ', '.join(not_in_ed) or 'none'), '']
         if only_stack:
             L += ['On the Java stack only, never in a Rust run count (views): %s' % ', '.join(only_stack), '']
         if outside:
-            L += ['Seen but outside the dispatch table (NoOp fallback or unmapped): %s'
-                  % ', '.join('%s %d/%d' % (k, ran[k], stack[k]) for k in outside), '']
+            L += ['Seen but not in the Java denominator for %s (Rust-only StepId or NoOp fallback): %s'
+                  % (ed, ', '.join('%s %d/%d' % (k, ran[k], stack[k]) for k in outside)), '']
         L += ['Rust run counts (views): %s' % fmt(Counter({s: ran[s] for s in den if ran[s]})), '',
               'Java stack at decisions (skill, options): %s' % fmt(Counter({s: stack[s] for s in den if stack[s]})), '']
 
@@ -614,16 +808,26 @@ def main():
 
         # dice kinds
         ev = c['event']
-        zero = [r for r in rolls if ev[r] == 0]
+        den = [r for r in rolls if roll_eds[r][0] is None or ed in roll_eds[r][0] or ev[r]]
+        not_in_ed = [r for r in rolls if r not in den]
+        untabled = [r for r in den if roll_eds[r][0] is None]
+        zero = [r for r in den if ev[r] == 0]
         dice = c['die']
         zeros['dice_roll_events'] = zero
-        e['dice_kinds'] = {'roll_events': {'denominator': rolls, 'counts': {r: ev[r] for r in rolls if ev[r]},
-                                           'zero': zero, 'evidence': 'views event_type_counts; skill/options rust_events'},
+        e['dice_kinds'] = {'roll_events': {'denominator': den, 'counts': {r: ev[r] for r in rolls if ev[r]},
+                                           'zero': zero, 'not_in_edition': not_in_ed, 'no_edition_table': untabled,
+                                           'tied_to': {r: roll_eds[r][1] for r in rolls},
+                                           'evidence': 'views event_type_counts; skill/options rust_events'},
                            'die_sizes_tapes': dict(dice), 'evidence_die_sizes': 'tapes dice.tape'}
         L += ['### Dice kinds', '',
-              '(a) Roll events, GameEvent kinds named `...Roll` (%d; game_event.rs has no edition table, so '
-              'every edition is measured against all of them). Evidence: views, skill, options.' % len(rolls), '',
-              '**Zero (%d of %d):** %s' % (len(zero), len(rolls), ', '.join(zero) or 'none'), '',
+              '(a) Roll events, GameEvent kinds named `...Roll` (%d in game_event.rs, which has no edition '
+              'table). Denominator for %s: the events whose Java report (same name, with or without `Roll`) or '
+              'Java step (name without `Roll`) is registered for %s, the events with neither (every edition: %s), '
+              'and any event seen in %s. Evidence: views, skill, options.'
+              % (len(rolls), ed, ed, ', '.join(untabled) or 'none', ed), '',
+              '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '',
+              '**Not in this edition (%d):** %s' % (len(not_in_ed), ', '.join(
+                  '%s (%s)' % (r, ', '.join(roll_eds[r][1])) for r in not_in_ed) or 'none'), '',
               'Counts: %s' % fmt(Counter({r: ev[r] for r in rolls if ev[r]})), '',
               '(b) Die sizes served on the green tapes: %s' % (fmt(dice) if dice else 'no tape evidence for %s' % ed), '']
 
@@ -693,21 +897,23 @@ def main():
 
         # stars
         den, _ = stars[ed]
-        ss, sv, st = c['star_suite'], c['star_view'], c['star_tape']
-        zero = [s for s in den if ss[s] == 0 and sv[s] == 0 and st[s] == 0]
-        outside = sorted(k for k in set(ss) | set(sv) | set(st) if k not in den)
+        ss, sv, st, sk = c['star_suite'], c['star_view'], c['star_tape'], c['star_skill']
+        zero = [s for s in den if ss[s] == 0 and sv[s] == 0 and st[s] == 0 and sk[s] == 0]
+        outside = sorted(k for k in set(ss) | set(sv) | set(st) | set(sk) if k not in den)
         zeros['stars'] = zero
         e['stars'] = {'denominator': den, 'star_suite_games': dict(ss), 'star_view_games': dict(sv),
-                      'tape_games': dict(st), 'zero': zero, 'outside_catalog': outside,
-                      'evidence': 'star suite sweep logs; star views; tapes'}
+                      'tape_games': dict(st), 'skill_suite_games': dict(sk), 'zero': zero, 'outside_catalog': outside,
+                      'evidence': 'star suite sweep logs; star views; tapes; skill-suite hires (star_hires.json)'}
         L += ['### Stars: %d of %d fielded, %d zero' % (len(den) - len(zero), len(den), len(zero)), '',
               'Denominator: data/star_players/%s.json. Evidence: star suite gates (games), star views, green '
-              'tapes (hired Star players by name).' % ed, '',
+              'tapes (hired Star players by name), green skill-suite games of a squad that hires a star '
+              '(data/teams_skills/star_hires.json).' % ed, '',
               '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '']
         if outside:
             L += ['Not in the catalog: %s' % ', '.join(outside), '']
-        L += ['Games (suite / view / tapes): %s' % ', '.join('%s %d/%d/%d' % (s[len('star.'):], ss[s], sv[s], st[s])
-                                                           for s in den if ss[s] or sv[s] or st[s]), '']
+        L += ['Games (suite / view / tapes / skill): %s' % ', '.join(
+            '%s %d/%d/%d/%d' % (s[len('star.'):], ss[s], sv[s], st[s], sk[s])
+            for s in den if ss[s] or sv[s] or st[s] or sk[s]), '']
         out['editions'][ed] = e
         zeros_all[ed] = zeros
 
