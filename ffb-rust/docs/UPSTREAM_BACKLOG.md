@@ -281,10 +281,19 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U4 — One census over all evidence
 
-- [ ] **U4.1** A census from the newest certification, the skill suite, the options suite and
+- [~] **U4.1** A census from the newest certification, the skill suite, the options suite and
   the tapes, per edition: step ids with a denominator (the edition's dispatch table in
   `driver.rs`), report kinds, dice kinds, dialogs (the per-prompt counter R1.1 left open),
   client-command kinds, inducements, prayers, stars.
+  - 12-14 ~12:05: `scripts/census.py <cert>` (stdlib, 106 s cold) -> `docs/CENSUS.md` +
+    `D:/ffb_scratch/census_cert24.json`, run on cert24 (green games only) + the replay-suite,
+    bb2016 and bc8 tapes. Zeros per edition listed in CENSUS.md (e.g. bb2025: 28 step ids, 41
+    report kinds, 9 roll events, 25 client commands, 5 inducements, 2 prayers, 1 star).
+    Left: (a) dialogs are unmeasured -- cert24's logs carry `dialog: None`; U6.2's `decision`
+    lines supply them from cert25 on; (b) bb2020 client commands / inducements need the bb2020
+    tapes (U3.2); (c) the step denominator is the same 194 StepIds for every edition because
+    `make_step_for` builds them all: U4.2 must divide by the steps Java REGISTERS per edition
+    (many bb2016 zeros, e.g. Prayer, Punt, are not bb2016 steps at all). Rerun on cert25.
 - [ ] **U4.2** `docs/NEVER_REACHED.md` regenerated from it. Every zero is Java-proved unreachable
   or fielded; what rests on a unit test alone is a count per edition in the certificate.
 - [ ] **U4.3** A mechanic with no cell at all (bb2025 `trapDoor`, `throwAtPlayer`,
