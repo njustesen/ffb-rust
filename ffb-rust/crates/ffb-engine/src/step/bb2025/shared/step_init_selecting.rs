@@ -275,6 +275,19 @@ impl StepInitSelecting {
         if matches!(pa, PlayerAction::RemoveConfusion | PlayerAction::StandUp | PlayerAction::StandUpBlitz) {
             return StepOutcome::next();
         }
+        Self::parked_move_prompt(game)
+    }
+
+    /// The prompt of a step parked on a declaration. Java shows no dialog here; the agents see a
+    /// parked MOVE as the move window (ParityRunner phase 2 answers it with sendMoveAction), any
+    /// other parked declaration as the activation window.
+    fn parked_move_prompt(game: &Game) -> StepOutcome {
+        if game.acting_player.player_action == Some(PlayerAction::Move) {
+            if let Some(player_id) = game.acting_player.player_id.clone() {
+                let squares = crate::legal_actions::legal_move_targets(game, &player_id);
+                return StepOutcome::cont().with_prompt(AgentPrompt::Move { player_id, squares });
+            }
+        }
         let eligible = crate::legal_actions::eligible_players_for_activation(game);
         StepOutcome::cont().with_prompt(AgentPrompt::ActivatePlayer { eligible_players: eligible })
     }
@@ -581,6 +594,33 @@ impl StepInitSelecting {
                 self.dispatch_player_action = Some(PlayerAction::Gaze);
                 return self.execute_step(game, rng)
                     .publish(StepParameter::GazeVictimId(Some(target_id.clone())));
+            }
+            // ParityRunner sendMoveAction DECLARE_JUMP (:5760-5778): the CLIENT_ACTING_PLAYER for
+            // the player already acting, same PlayerAction, jumping = true. At a parked MOVE it
+            // reaches this step's CLIENT_ACTING_PLAYER arm (:107-142) and parks again with the
+            // jump squares (prepareStandingUp, :500-510).
+            Action::DeclareJump => {
+                if let (Some(pid), Some(pa)) =
+                    (game.acting_player.player_id.clone(), game.acting_player.player_action)
+                {
+                    return self.declare_player(&pid, pa, true, game, rng);
+                }
+            }
+            // Java CLIENT_USE_FUMBLEROOSKIE (:337-346): with an action that allows it and the ball
+            // in hand, the ball is set moving and the Fumblerooskie is pending. The command
+            // status stays UNHANDLED, so the step keeps waiting for the path.
+            Action::UseSkill { skill_id: ffb_model::enums::SkillId::Fumblerooskie, use_skill: true } => {
+                let player_id = game.acting_player.player_id.clone();
+                let allows = game.acting_player.player_action.map_or(false, |a| a.allows_fumblerooskie());
+                let has_ball = player_id.as_deref()
+                    .map_or(false, |id| ffb_model::util::util_player::UtilPlayer::has_ball(game, id));
+                if allows && has_ball {
+                    game.field_model.ball_moving = true;
+                    game.step_sound = Some(ffb_model::model::SoundId::BOUNCE);
+                    game.report_list.add(ffb_model::report::mixed::report_fumblerooskie::ReportFumblerooskie::new(player_id, true));
+                    game.acting_player.fumblerooskie_pending = true;
+                }
+                return Self::parked_move_prompt(game);
             }
             Action::EndTurn => {
                 self.end_turn = true;
@@ -900,6 +940,23 @@ impl StepInitSelecting {
                     // activation so the dispatch below sees a reliable "no target" signal instead of
                     // publishing a stale coordinate/defender.
                     game.defender_id = None;
+                }
+                // A plain MOVE declaration PARKS, as Java's fold and GUI do. ParityRunner's
+                // sendMoveAction (:5724-5803) sends the CLIENT_ACTING_PLAYER(MOVE) alone and, at
+                // phase 2, either the path (CLIENT_MOVE) or the deselect
+                // `ClientCommandActingPlayer(null, null, false)`. StepInitSelecting
+                // CLIENT_ACTING_PLAYER (:131-138) sets no dispatch for MOVE (not forceDispatch),
+                // runs checkForStaller (:141) and EXECUTE_STEP; executeStep (:466-485) has no
+                // fDispatchPlayerAction, so it only runs prepareStandingUp and sets no next action.
+                // StandUp and the Select sequence's negatrait block run only once the CLIENT_MOVE
+                // dispatches MOVE (:195-205, the `Action::Move` arm below); a deselect first never
+                // rolls them.
+                if pa == PlayerAction::Move && fired_declaration.is_none() && !shot_to_nothing {
+                    self.force_goto_on_dispatch = false;
+                    self.dispatch_player_action = None;
+                    Self::check_for_staller(game);
+                    Self::apply_moving_activation_updates(game, player_id, pa);
+                    return Self::parked_move_prompt(game);
                 }
                 // Block/Blitz variants: go directly to label (forceGotoOnDispatch)
                 let special_block = matches!(
@@ -1713,10 +1770,8 @@ impl StepInitSelecting {
                 }
             }
         }
-        // Waiting: build activation prompt
-        let eligible = crate::legal_actions::eligible_players_for_activation(game);
-        StepOutcome::cont()
-            .with_prompt(AgentPrompt::ActivatePlayer { eligible_players: eligible })
+        // Waiting: a parked MOVE waits for its path, anything else for an activation.
+        Self::parked_move_prompt(game)
     }
 }
 
@@ -2266,10 +2321,19 @@ mod tests {
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::RemoveConfusion));
     }
 
+    /// R9.1 round 3: the folded MOVE parks as Java's fold does. ParityRunner sendMoveAction
+    /// (:5724-5803) sends CLIENT_ACTING_PLAYER(MOVE) alone; StepInitSelecting :131-138 sets no
+    /// dispatch for MOVE (not forceDispatch) and executeStep :466-485 only runs
+    /// prepareStandingUp, with no next action. So nothing is dispatched or published, the
+    /// stand-up is only charged (currentMove 3), and the step waits for the path.
     #[test]
-    fn activate_player_move_sets_dispatch_and_returns_goto_label() {
+    fn a_folded_move_parks_until_its_path() {
+        use ffb_model::enums::{PlayerState, PS_PRONE};
+        use ffb_model::types::FieldCoordinate;
         let mut game = make_game();
-        game.acting_player.player_id = Some("p1".into());
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE).change_active(true));
+        game.turn_data_mut().turn_started = false;
         let mut step = StepInitSelecting::new("end_label".into());
         let action = Action::ActivatePlayer {
             player_id: "p1".into(),
@@ -2277,9 +2341,71 @@ mod tests {
             block_defender_id: None,
         };
         let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue, "the declaration parks");
+        assert!(out.published.is_empty(), "{:?}", out.published);
+        assert!(matches!(out.prompt, Some(AgentPrompt::Move { ref player_id, .. }) if player_id == "p1"));
+        assert_eq!(step.dispatch_player_action, None);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
+        assert!(game.acting_player.standing_up);
+        assert_eq!(game.acting_player.current_move, 3, "prepareStandingUp charges the stand-up");
+        assert!(!game.turn_data().turn_started, "StepStandUp (:84) has not run");
+        assert!(!game.acting_player.has_moved);
+
+        // Phase 2, the path: CLIENT_MOVE (:195-205) dispatches MOVE with MOVE_STACK, and a
+        // standing-up player goes on to the Select sequence's stand-up and negatrait block
+        // (executeStep :469-471, NEXT_STEP).
+        let path = vec![FieldCoordinate::new(13, 7)];
+        let out = step.handle_command(&Action::Move { path: path.clone() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Move)))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::MoveStack(s) if *s == path)));
+    }
+
+    /// The other phase-2 answer, the deselect `ClientCommandActingPlayer(null, null, false)`
+    /// (ParityRunner :5792-5803): StepInitSelecting :186-189 resets stalling and ends the action
+    /// (GOTO END_SELECTING with END_PLAYER_ACTION). No MOVE is dispatched, so the stand-up and
+    /// the negatrait rolls never run and turnStarted keeps its value.
+    #[test]
+    fn a_parked_move_deselected_dispatches_nothing() {
+        use ffb_model::enums::{PlayerState, PS_PRONE};
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE).change_active(true));
+        game.turn_data_mut().turn_started = false;
+        let mut step = StepInitSelecting::new("end_label".into());
+        let _ = step.handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::Move, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        game.stalling = true;
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(out.goto_label.as_deref(), Some("end_label"));
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(_))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(_))));
+        assert!(!game.stalling, "resetStalling");
+        assert!(!game.turn_data().turn_started);
+        assert!(!game.acting_player.has_moved);
+    }
+
+    /// ParityRunner sendMoveAction DECLARE_JUMP (:5760-5778) at a parked MOVE: the
+    /// CLIENT_ACTING_PLAYER for the acting player with jumping = true reaches :107-142 again;
+    /// the step stays parked, now jumping.
+    #[test]
+    fn a_jump_declared_at_a_parked_move_keeps_it_parked() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 7));
+        let mut step = StepInitSelecting::new("end_label".into());
+        let _ = step.handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::Move, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        let out = step.handle_command(&Action::DeclareJump, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(out.published.is_empty(), "{:?}", out.published);
+        assert!(matches!(out.prompt, Some(AgentPrompt::Move { .. })));
+        assert!(game.acting_player.jumping);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
     }
 
     /// A hand-over's receiver IS parked in `game.defender_id` by the activation bridge, and must
@@ -2797,9 +2923,15 @@ mod tests {
             PlayerState::new(PS_STANDING).change_active(true).change_chomped(true));
         game.home_playing = true;
         let mut step = StepInitSelecting::new("end".into());
+        // The declaration parks (R9.1 round 3, StepInitSelecting :131-138, :466-485) ...
         let out = step.handle_command(&Action::ActivatePlayer {
             player_id: "v1".into(), player_action: PlayerActionChoice::Move, block_defender_id: None,
         }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(out.published.is_empty(), "{:?}", out.published);
+        // ... and whatever CLIENT_MOVE follows ends the action instead of dispatching the MOVE.
+        let out = step.handle_command(&Action::Move { path: vec![FieldCoordinate::new(11, 7)] },
+            &mut game, &mut GameRng::new(0));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
             "{:?}", out.published);
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(_)))),
@@ -3026,7 +3158,12 @@ mod tests {
             assert_eq!(game.acting_player.player_action, Some(pa), "{pa:?}");
             assert_eq!(step.dispatch_player_action, None, "{pa:?}");
             assert!(out.published.is_empty(), "{pa:?}: {:?}", out.published);
-            assert!(matches!(out.prompt, Some(AgentPrompt::ActivatePlayer { .. })), "{pa:?} parks");
+            // the agents see a parked MOVE as the move window, the rest as the activation window
+            if pa == PlayerAction::Move {
+                assert!(matches!(out.prompt, Some(AgentPrompt::Move { .. })), "{pa:?} parks");
+            } else {
+                assert!(matches!(out.prompt, Some(AgentPrompt::ActivatePlayer { .. })), "{pa:?} parks");
+            }
         }
     }
 

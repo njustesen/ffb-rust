@@ -587,7 +587,7 @@ impl ModelAgent {
                 self.pending_punt = Some((id.to_string(), c));
                 Some(Action::Punt { coord: c })
             }
-            "PASS_TO" => Some(Action::Pass { coord: FieldCoordinate::new(reply["x"].as_i64()? as i32, reply["y"].as_i64()? as i32) }),
+            "PASS_TO" => Some(pass_in_range(game, at, FieldCoordinate::new(reply["x"].as_i64()? as i32, reply["y"].as_i64()? as i32))),
             "MOVE_TO" | "MOVE_SHORT" => {
                 let to = FieldCoordinate::new(reply["x"].as_i64()? as i32, reply["y"].as_i64()? as i32);
                 let route = if kind == "MOVE_SHORT" { routes.shortest(to) } else { routes.safest(to) };
@@ -821,6 +821,10 @@ impl ModelAgent {
         }
         match &prompt {
             AgentPrompt::TeamSetup { team_id, .. } => self.setup(gs, team_id),
+            // a declaration parked as the Java client's (the server's `gui_declaration`): the
+            // declared player goes on with its move, as after the folded declaration
+            AgentPrompt::ActivatePlayer { .. } if parked_declaration(game).is_some() =>
+                self.moving(gs, &parked_declaration(game)?),
             AgentPrompt::ActivatePlayer { eligible_players } => self.activate(gs, eligible_players),
             AgentPrompt::BlitzTarget { attacker_id, eligible_players, gain_skill } => {
                 if gain_skill.is_some() {
@@ -1700,7 +1704,49 @@ impl Agent for ModelAgent {
                 self.side_step = use_skill.then(|| player_id.clone());
             }
         }
-        action
+        avoid_kickoff_blitz_dead_end(&gs.game, gs.current_prompt(), action)
+    }
+}
+
+/// JD-012: an End Turn at the blitz-target window of a kickoff Blitz (Charge!) turn ends the game
+/// in both engines. Java StepSelectBlitzTarget :206-211 clears the WHOLE step stack, which holds
+/// the rest of the kickoff (Kickoff generator :50-56), and bb2025 StepEndFeeding :96-115 pushes no
+/// end for a BLITZ turn mode, so no step is left. The Java client offers the button there
+/// (TurnDiceStatusComponent :183-187, MoveLogicModule :207), so the policy may choose it; the
+/// agent answers with the window's END_MOVE instead (the acting player selected,
+/// SelectBlitzTargetLogicModule :118-120), which gives up the blitz and leaves the turn to go on.
+pub fn avoid_kickoff_blitz_dead_end(game: &Game, prompt: Option<&AgentPrompt>, action: Action) -> Action {
+    if let (Action::EndTurn, Some(AgentPrompt::BlitzTarget { attacker_id, .. })) = (&action, prompt) {
+        if game.last_turn_mode == Some(ffb_model::enums::TurnMode::Blitz) {
+            return Action::SelectPlayer { player_id: attacker_id.clone() };
+        }
+    }
+    action
+}
+
+/// The player of a *_MOVE declaration parked in StepInitSelecting (Java bb2025
+/// StepInitSelecting :479-486: no forceDispatch action, so the declaration waits for the next
+/// command), when nothing has been done with it yet.
+pub fn parked_declaration(game: &Game) -> Option<String> {
+    let ap = &game.acting_player;
+    let parked = matches!(ap.player_action, Some(PlayerAction::GazeMove | PlayerAction::HandOverMove
+        | PlayerAction::FoulMove | PlayerAction::PassMove | PlayerAction::PuntMove | PlayerAction::SecureTheBall));
+    (parked && !ap.has_moved && !ap.has_blocked && !ap.has_passed && !ap.has_fouled)
+        .then(|| ap.player_id.clone()).flatten()
+}
+
+/// A pass the model aims beyond the Long Bomb: Java's StepInitPassing (mixed :225-253) matches
+/// no branch and waits for the coach's next command, where the Rust step ends the turn at once
+/// (the reference agents' contract, `step_init_passing.rs`). The BC agent does not throw there
+/// (bc3 s1191810, s1192616, s1192667): it ends the player's action instead.
+pub fn pass_in_range(game: &Game, from: FieldCoordinate, to: FieldCoordinate) -> Action {
+    use ffb_mechanics::pass_mechanic::PassMechanic as _;
+    let mechanic = ffb_mechanics::bb2025::pass_mechanic::PassMechanic::new();
+    if game.acting_player.player_action == Some(PlayerAction::HailMaryPass)
+        || mechanic.find_passing_distance(game, Some(from), Some(to), false).is_some() {
+        Action::Pass { coord: to }
+    } else {
+        Action::EndPlayerAction
     }
 }
 
@@ -2403,5 +2449,41 @@ mod hire_tests {
         }
         assert_eq!(engine.game.team_home.players.len(), 13);
         assert_eq!(roster_ids(&engine.game), roster_ids(&work));
+    }
+}
+
+#[cfg(test)]
+mod jd012_tests {
+    use super::*;
+
+    /// JD-012 (Java StepSelectBlitzTarget :206-211, bb2025 StepEndFeeding :96-115): an End Turn
+    /// at the blitz-target window of a kickoff Blitz turn leaves no step in either engine, so the
+    /// agent sends the window's END_MOVE (the acting player selected) instead. A regular turn's
+    /// End Turn there is kept.
+    #[test]
+    fn a_kickoff_blitz_end_turn_at_the_target_window_becomes_end_move() {
+        let mut game = Game::new(ffb_model::model::team::Team::default(),
+            ffb_model::model::team::Team::default(), ffb_model::enums::Rules::Bb2025);
+        let prompt = AgentPrompt::BlitzTarget { attacker_id: "h1".into(), eligible_players: vec![], gain_skill: None };
+        game.last_turn_mode = Some(TurnMode::Blitz);
+        assert!(matches!(avoid_kickoff_blitz_dead_end(&game, Some(&prompt), Action::EndTurn),
+            Action::SelectPlayer { player_id } if player_id == "h1"));
+        game.last_turn_mode = Some(TurnMode::Regular);
+        assert!(matches!(avoid_kickoff_blitz_dead_end(&game, Some(&prompt), Action::EndTurn), Action::EndTurn));
+        game.last_turn_mode = Some(TurnMode::Blitz);
+        let pick = Action::SelectPlayer { player_id: "a1".into() };
+        assert!(matches!(avoid_kickoff_blitz_dead_end(&game, Some(&prompt), pick),
+            Action::SelectPlayer { player_id } if player_id == "a1"));
+    }
+
+    /// Java mixed StepInitPassing :225-253: a pass beyond the Long Bomb matches no branch and
+    /// waits; the agent ends the action instead of throwing there (bc3 s1191810).
+    #[test]
+    fn a_pass_beyond_the_long_bomb_ends_the_action() {
+        let game = Game::new(ffb_model::model::team::Team::default(),
+            ffb_model::model::team::Team::default(), ffb_model::enums::Rules::Bb2025);
+        let from = FieldCoordinate::new(9, 0);
+        assert!(matches!(pass_in_range(&game, from, FieldCoordinate::new(12, 2)), Action::Pass { .. }));
+        assert!(matches!(pass_in_range(&game, from, FieldCoordinate::new(23, 9)), Action::EndPlayerAction));
     }
 }

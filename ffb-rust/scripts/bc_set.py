@@ -118,7 +118,8 @@ def play(args, pool, out, k, port, seed=None):
                                  f'--temperature {args.temperature} --seed {{seed}}',
                FFB_MODEL_JOINT='1', FFB_MODEL_HIRE='1',
                FFB_GAME_SEED=str(seed), FFB_TAPE_DIR=tape_root,
-               FFB_BOT_DELAY_MS='0', FFB_BOT_EXIT_ON_END='1', RUST_LOG='info')
+               FFB_BOT_DELAY_MS='0', FFB_BOT_EXIT_ON_END='1',
+               RUST_LOG=os.environ.get('FFB_BC_LOG', 'info'))
     exe = os.path.join(TARGET, 'release', 'ffb-server.exe')
     override = os.path.join(HERE, 'server_local.override.ini')
     start = time.time()

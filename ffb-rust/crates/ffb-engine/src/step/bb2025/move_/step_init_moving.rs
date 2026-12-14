@@ -920,7 +920,9 @@ mod tests {
     /// Java parity (chaos bb2025 seed 46 @0 i=75): deselecting a prone mover that stood up but
     /// never took a square must NOT count the stand-up as having acted — the harness deselects
     /// at phase 2 in Java, before StepStandUp runs, so hasActed() is false and the player
-    /// reverts to PRONE at changeActingPlayer(null).
+    /// reverts to PRONE at changeActingPlayer(null). A plain MOVE no longer gets here before its
+    /// first square (it parks in StepInitSelecting, as in Java); the folded *_MOVE declarations
+    /// that still dispatch at once (PASS_MOVE, HAND_OVER_MOVE, ...) do.
     #[test]
     fn deselect_before_any_square_unmarks_the_standup_move() {
         let mut game = ffb_model::model::game::Game::new(
