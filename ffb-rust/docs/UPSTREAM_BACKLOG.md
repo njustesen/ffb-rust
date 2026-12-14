@@ -322,7 +322,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U3 — BB2020 and BB2016 replays
 
-- [ ] **U3.1 Download about 300 BB2020 replays,** once, with the existing downloader, at least
+- [x] **U3.1 Download about 300 BB2020 replays,** once, with the existing downloader, at least
   10 s apart, sequential, from the last months BB2020 was live. The list is frozen in
   `docs/replay_manifest.json`; `scripts/replay_parity_check.py` at model level. Independent of
   the merge; may run during U1.
@@ -340,6 +340,15 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     Frenzy dice decoration) and the parser handler. Stop buckets (64): Blood Lust no-sync 7,
     prayer + Intensive Training drift 7, Weather Mage info dialog 6, B&C double injury 6, carried
     B&C 4, kick-off prayer 4, ~22 singletons; no backward switch yet (the drift buckets are 7 + 2).
+  - 12-14 ~19:30 (merged): the 5 Rust reds fixed -- penalty shootout waits for both coaches'
+    confirms (mixed StepPenaltyShootout :46-64, :118-119); Frenzy second block decorates the
+    dice for an unused add-block-die skill (bb2020 StepEndBlocking :267-277, bb2025 :275-285);
+    bb2020 High Kick never skips (handleHighKick :360-376); zapped frogs unzapped at a
+    touchdown (already merged from the U5.1 agent, kept); the server sends the zapped-player list
+    with a zap. **Rust 300/300 tapes OK.** U3.1 closed: the parser handles serverRemovePlayer,
+    `replay_parity_check.py --set bb2020_u31` DONE (300/300 both sides, states and actions
+    identical). Gate 12/12. Left of U3.2: the 64 follower stop buckets (follower gaps and 9
+    drift replays), worked with U1.6 / U2.2.
 - [x] **U3.3 bb2016 tapes.** The 92 on disk (9 in the 2,224, 83 in `sample_strata`). Expect the
   GUI-command split to be missing in bb2016 steps as it was in bb2020 (StepInitSelecting's
   DeclarePlayer arm, `Action::Pushback`).
