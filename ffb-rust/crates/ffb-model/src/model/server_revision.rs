@@ -209,6 +209,19 @@ pub const SWITCHES: &[Switch] = &[
     // a declared or switched once-per-turn action in StepInitSelecting and the init steps of
     // moving, blocking, fouling, punting and throwing team-mates.
     Switch { name: "TURN_ACTION_LIMIT", commit: "49b73d029cfb6e4172b39c3ad4152825fca7cf9d", date: "2026-10-27" },
+    // ── §U1.5 re-roll service layer (u15g), found on the way ──
+    // PR #325 (aa579730e + a02ae611c, merged 294f6a58e 10-27 19:32, after TURN_ACTION_LIMIT's
+    // 18:32): CLIENT_APOTHECARY_CHOICE carries only `choiceNewInjury`; the apothecary steps take
+    // the old or new injury from the shown DialogApothecaryChoiceParameter.
+    Switch { name: "APOTHECARY_CHOICE_FROM_DIALOG", commit: "294f6a58e75091985eb81b78298b04970b013039", date: "2026-10-27" },
+    // ── §U1.5 re-roll service layer (u15g) ──
+    // re-roll dialogs n321-n330 (666d08759, 5ef01d4d1, e9f17d18a, b6fedf466, ..., PR #349 merged
+    // 29c205e32, master 11-04): bb2025 RollMechanic.useReRoll decomposes the source
+    // (ReRollSourceComposer: team re-roll, Drive Bonus ReRoll, mascot, Pro and their combinations);
+    // a plain TEAM_RE_ROLL spends Leader first, then a regular re-roll, a drive bonus re-roll only
+    // when nothing else is left; a source that is not available counts as a failed re-roll. End
+    // state b6fedf466 (DRIVE_BONUS naming), shipped at 1121.
+    Switch { name: "EXPLICIT_TEAM_RE_ROLL_SOURCES", commit: "b6fedf46600a0cd25239d4c921ccfe09cce6b505", date: "2026-11-04" },
     // "command validation" n342 (master 11-14): bb2025 StepInitFeeding takes only an offered bite
     // victim (FeedingVictimService).
     Switch { name: "FEEDING_VICTIM_SERVICE", commit: "44dd0f5b7b8168c2e697aff9ccafcc0acab65a28", date: "2026-11-14" },
@@ -358,6 +371,13 @@ pub mod sw {
     /// bb2025 StepEndBlocking: a Projectile Vomit blitz does not move on.
     pub const PV_BLITZ_ENDS_ACTIVATION: usize = index_of("PV_BLITZ_ENDS_ACTIVATION");
     // ── end §U1.5 acceptance-driven groups ──
+    // ── §U1.5 re-roll service layer (u15g) ──
+    /// bb2025 RollMechanic.useReRoll by ReRollSourceComposer; Leader before a regular team re-roll,
+    /// drive bonus re-rolls only explicitly or as the last one left.
+    pub const EXPLICIT_TEAM_RE_ROLL_SOURCES: usize = index_of("EXPLICIT_TEAM_RE_ROLL_SOURCES");
+    /// CLIENT_APOTHECARY_CHOICE names old or new; the injury comes from the shown dialog.
+    pub const APOTHECARY_CHOICE_FROM_DIALOG: usize = index_of("APOTHECARY_CHOICE_FROM_DIALOG");
+    // ── end §U1.5 re-roll service layer ──
 }
 
 thread_local! {
@@ -563,6 +583,15 @@ mod tests {
                   sw::TTM_OUT_OF_BOUNDS_ENDS_TURN, sw::PASS_BLOCK_KEEPS_OLD_PLAYER_STATE,
                   sw::CONCESSION_CLEARS_SPP, sw::ASSIGN_TOUCHDOWNS, sw::PLAYER_LOSS_SKILL_MECHANIC_COUNT] {
             assert!(!ServerRevision::base().is_on(s) && at("0909").is_on(s) && at("1121").is_on(s));
+        }
+    }
+
+    /// §U1.5 re-roll service layer: the 11-04 re-roll dialog rework is in 1121, not in 0909.
+    #[test]
+    fn re_roll_service_switches_by_oracle_point() {
+        let at = |t| ServerRevision::at(t).unwrap();
+        for s in [sw::EXPLICIT_TEAM_RE_ROLL_SOURCES, sw::APOTHECARY_CHOICE_FROM_DIALOG] {
+            assert!(!ServerRevision::base().is_on(s) && !at("0909").is_on(s) && at("1121").is_on(s));
         }
     }
 

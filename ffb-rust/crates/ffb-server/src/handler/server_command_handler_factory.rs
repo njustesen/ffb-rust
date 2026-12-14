@@ -1059,6 +1059,10 @@ impl ServerCommandHandlerFactory {
         let is_acting_player_command = matches!(client_command, AnyClientCommand::ClientActingPlayer(_));
         let is_end_turn_command = matches!(client_command, AnyClientCommand::ClientEndTurn(_));
         let is_apothecary_answer = is_apothecary_answer(&client_command);
+        let apothecary_choice_new_injury = match &client_command {
+            AnyClientCommand::ClientApothecaryChoice(a) => a.choice_new_injury.map(|c| (a.player_id.clone(), c)),
+            _ => None,
+        };
         let decoded = decode_command(client_command, side);
 
         let mut gc = self.game_cache.lock().unwrap();
@@ -1092,7 +1096,10 @@ impl ServerCommandHandlerFactory {
         let no_target_selected = gs.get_game().is_some_and(|g| g.field_model.target_selection_state.is_none());
         let rules = gs.get_game().map(|g| g.rules).unwrap_or(ffb_model::enums::Rules::Bb2025);
         let declaration = gui_declaration(acting_player_command.clone(), waiting_step, no_target_selected, rules);
-        let action = match declaration.or_else(|| acting_player_change(acting_player_command, waiting_step)) {
+        let from_dialog = apothecary_choice_new_injury
+            .and_then(|(player_id, choice)| apothecary_choice_from_dialog(player_id, choice, gs.get_game()));
+        let action = match declaration.or_else(|| acting_player_change(acting_player_command, waiting_step))
+            .or(from_dialog) {
             Some(a) => a,
             None => match decoded {
                 Ok(a) => a,
@@ -1108,6 +1115,7 @@ impl ServerCommandHandlerFactory {
         // selected), so a human's Blitz became a Move and no target could ever be picked.
         let action = blitz_declaration(action, acting_player_blitz_move,
             gs.get_game().is_some_and(|g| g.field_model.target_selection_state.is_none()));
+        let action = upstream_source_at_revision(action, gs.get_game());
         if let Some(from) = move_from {
             let valid = gs.get_game().is_some_and(|game| is_valid_move(game, from));
             if !valid {
@@ -1643,6 +1651,51 @@ pub fn is_valid_move(game: &ffb_model::model::game::Game, coordinate_from: Optio
         .is_some_and(|at| at == from)
 }
 
+/// §U1.5 APOTHECARY_CHOICE_FROM_DIALOG: from the switch on, CLIENT_APOTHECARY_CHOICE carries only
+/// `choiceNewInjury` and the step takes `dialogParameter.getPlayerState(choiceNewInjury)` /
+/// `getSeriousInjury(choiceNewInjury)` of the shown DialogApothecaryChoiceParameter, for the
+/// dialog's player only (1121 bb2025 `StepApothecary.java:136-148, 545-554`,
+/// `StepApothecaryMultiple.java:225-239, 654-660`, `DialogApothecaryChoiceParameter` getters). The
+/// same answer as the 3.2.0 command naming that state and injury. Below the switch (3.2.0
+/// `ClientCommandApothecaryChoice` reads `playerState`) there is no such command: None, and the
+/// command decodes as before.
+pub fn apothecary_choice_from_dialog(player_id: Option<String>, choice_new_injury: bool,
+    game: Option<&ffb_model::model::game::Game>) -> Option<Action>
+{
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    use ffb_model::model::server_revision::sw;
+    let game = game.filter(|g| g.server_revision.is_on(sw::APOTHECARY_CHOICE_FROM_DIALOG))?;
+    let Some(DialogParameter::ApothecaryChoice(dialog)) = game.dialog_parameter.as_ref() else { return None };
+    if player_id.is_none() || player_id != dialog.player_id {
+        return None;
+    }
+    let (state, injury) = if choice_new_injury {
+        (dialog.player_state_new, dialog.serious_injury_new)
+    } else {
+        (dialog.player_state_old, dialog.serious_injury_old)
+    };
+    Some(Action::ApothecaryChoice {
+        player_state: state?.id(),
+        serious_injury: injury.map(|si| si.java_name().unwrap_or(si.name()).to_string()),
+        player_id,
+    })
+}
+
+/// Java `ClientCommandUseReRoll` reads its source with `ReRollSources.forName`: a server without
+/// a source (3.2.0 and 0909 know no "Drive Bonus ReRoll", 1121 `ReRollSources.java:39-42` does)
+/// reads null, the decline. So an upstream source is a decline below its switch
+/// (§U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES).
+pub fn upstream_source_at_revision(action: Action, game: Option<&ffb_model::model::game::Game>) -> Action {
+    use ffb_model::model::server_revision::sw;
+    match action {
+        Action::UseNamedReRoll { source }
+            if ffb_model::model::re_roll_sources::is_upstream_source(&source)
+                && !game.is_some_and(|g| g.server_revision.is_on(sw::EXPLICIT_TEAM_RE_ROLL_SOURCES)) =>
+            Action::UseReRoll { use_reroll: false },
+        other => other,
+    }
+}
+
 /// Java bb2025 `StepInitSelecting` :114-116: CLIENT_ACTING_PLAYER with `BLITZ_MOVE` and no
 /// target selection state dispatches `BLITZ_SELECT` (the blitz-target selection); with a
 /// selection it is the blitz move. `blitz_move` says the wire action was BLITZ_MOVE.
@@ -2051,6 +2104,11 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
                 // 1965389 cmd 92). An unknown name is null: a decline.
                 None if ffb_model::model::re_roll_sources::ReRollSources::new().for_name(&name).is_some() =>
                     Ok(Action::UseNamedReRoll { source: name }),
+                // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES: a source upstream added (Drive Bonus ReRoll,
+                // ...); `upstream_source_at_revision` turns it into a decline where the game's
+                // revision does not know it.
+                None if ffb_model::model::re_roll_sources::is_upstream_source(&name) =>
+                    Ok(Action::UseNamedReRoll { source: name }),
                 None => Ok(Action::UseReRoll { use_reroll: false }),
             },
         },
@@ -2418,6 +2476,55 @@ mod tests {
     }
 
     fn coord_of(x: i32, y: i32) -> FieldCoordinate { FieldCoordinate::new(x, y) }
+
+    /// §U1.5 APOTHECARY_CHOICE_FROM_DIALOG. 1121 bb2025 `StepApothecary.java:136-148, 545-554`:
+    /// `choiceNewInjury` picks the shown dialog's new (or old) state and injury, for the dialog's
+    /// player only. 3.2.0 (`ClientCommandApothecaryChoice.java`, playerState / seriousInjury from
+    /// the client) and 0909 have no such answer: None, the command decodes as it always did
+    /// (FUMBBL 1966039 cmd 1100).
+    #[test]
+    fn an_apothecary_choice_takes_the_dialogs_injury_from_the_switch_on() {
+        use ffb_model::dialog::dialog_apothecary_choice_parameter::DialogApothecaryChoiceParameter;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerState, SeriousInjuryKind, PS_BADLY_HURT, PS_SERIOUS_INJURY};
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = ffb_model::model::game::Game::new(Default::default(), Default::default(), ffb_model::enums::Rules::Bb2025);
+        game.dialog_parameter = Some(DialogParameter::ApothecaryChoice(DialogApothecaryChoiceParameter::new_with(
+            "p", Some(PlayerState::new(PS_BADLY_HURT)), None,
+            Some(PlayerState::new(PS_SERIOUS_INJURY)), Some(SeriousInjuryKind::SeriouslyHurt))));
+        let pick = |game: &ffb_model::model::game::Game, player: &str, new: bool|
+            apothecary_choice_from_dialog(Some(player.into()), new, Some(game));
+        game.server_revision = ServerRevision::at("1121").unwrap();
+        assert_eq!(pick(&game, "p", true), Some(Action::ApothecaryChoice { player_state: PS_SERIOUS_INJURY,
+            serious_injury: Some("Seriously Hurt (MNG)".into()), player_id: Some("p".into()) }));
+        assert_eq!(pick(&game, "p", false), Some(Action::ApothecaryChoice { player_state: PS_BADLY_HURT,
+            serious_injury: None, player_id: Some("p".into()) }));
+        assert_eq!(pick(&game, "q", true), None, "not the dialog's player");
+        for rev in [ServerRevision::base(), ServerRevision::at("0909").unwrap()] {
+            game.server_revision = rev;
+            assert_eq!(pick(&game, "p", true), None);
+        }
+    }
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES: CLIENT_USE_RE_ROLL with "Drive Bonus ReRoll" reads
+    /// `ReRollSources.forName`. 3.2.0 (`ReRollSources.java`, no such constant) and 0909 read
+    /// null, the decline; 1121 (`ReRollSources.java:39`) reads DRIVE_BONUS_RE_ROLL.
+    #[test]
+    fn a_drive_bonus_source_is_a_decline_below_the_switch() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let decoded = decode(serde_json::json!({"netCommandId": "clientUseReRoll",
+            "reRolledAction": "Dodge", "reRollSource": "Drive Bonus ReRoll"}), TeamSide::Home).unwrap();
+        assert!(matches!(&decoded, Action::UseNamedReRoll { source } if source == "Drive Bonus ReRoll"), "{decoded:?}");
+        let mut game = ffb_model::model::game::Game::new(Default::default(), Default::default(), ffb_model::enums::Rules::Bb2025);
+        for (rev, kept) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), false),
+            (ServerRevision::at("1121").unwrap(), true)]
+        {
+            game.server_revision = rev;
+            let action = upstream_source_at_revision(decoded.clone(), Some(&game));
+            assert_eq!(matches!(action, Action::UseNamedReRoll { .. }), kept, "{action:?}");
+            assert_eq!(matches!(action, Action::UseReRoll { use_reroll: false }), !kept, "{action:?}");
+        }
+    }
 
     /// §Q4.1 CLIENT_INTERCEPTOR_CHOICE keeps the chosen interceptor (and a Yoink! skill); no
     /// interceptor declines.

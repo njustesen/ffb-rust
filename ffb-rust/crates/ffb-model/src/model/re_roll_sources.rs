@@ -93,6 +93,18 @@ pub const JAVA_CONSTANTS: [(&str, &str); 38] = [
     ("WOODLAND_FURY", "Woodland Fury"), ("KICK", "Kick"),
 ];
 
+/// The ReRollSources constants upstream added after 3.2.0 (§U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES,
+/// `b6fedf466`; 1121 `ReRollSources.java:39-42`): DRIVE_BONUS_RE_ROLL, MASCOT_DRIVE_BONUS,
+/// PRO_DRIVE_BONUS, PRO_MASCOT_DRIVE_BONUS. A 3.2.0 server reads none of them
+/// (`ReRollSources.forName` -> null), so they stay out of [`ReRollSources`]; a command naming one
+/// reaches the engine only at a revision with the switch.
+pub const UPSTREAM_SOURCES: [&str; 4] = ["Drive Bonus ReRoll", "Mascot Drive Bonus", "Pro Drive Bonus", "Pro Mascot Drive Bonus"];
+
+/// Whether `name` is one of [`UPSTREAM_SOURCES`] (case-insensitive, as `ReRollSources.forName`).
+pub fn is_upstream_source(name: &str) -> bool {
+    UPSTREAM_SOURCES.iter().any(|s| s.eq_ignore_ascii_case(name))
+}
+
 fn squash(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
 }

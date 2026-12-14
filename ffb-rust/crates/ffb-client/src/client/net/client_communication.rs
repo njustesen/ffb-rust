@@ -772,6 +772,7 @@ impl ClientCommunication {
             player_state: Some(player_state),
             old_player_state: Some(old_player_state),
             serious_injury: Some(serious_injury),
+            choice_new_injury: None,
         };
         self.send(cmd.to_json_value());
     }
