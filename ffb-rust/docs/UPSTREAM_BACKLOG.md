@@ -165,7 +165,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   `ServerRevision::at(..)`; `--server-revision` on `ffb-parity` and `tape_replay`; `revision` in
   a tape's `meta.json`. No switch yet. Done: the 3.2.0 profile runs the smoke green on the cert24
   jar, and the 791 tapes still replay to their ends.
-- [~] **U1.4** (12-14) the three jars are built: `D:/ffb_star/bin/ffb-ai-u14-{head,0909,1121}.jar`
+- [x] **U1.4** (12-14) the three jars are built: `D:/ffb_star/bin/ffb-ai-u14-{head,0909,1121}.jar`
   = upstream `25e2eec3e` (3.6.1) / `b53c68235` (09-09, 3.4.0) / `e078d7989` (11-21, 3.4.0), each
   with hooks 0001/0002/0003/0005 (0004 already upstream) and our `ffb-ai` from `b82657816`;
   branches `u14-head` / `u14-0909` / `u14-1121` in `D:/ffb_scratch/u14_*`. Upstream's own tests
@@ -199,6 +199,20 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     the 11-21 server) 29 / 21 / 34**; OLD (691, ~09-09 server) 410 / 109 / 199; A 0/0/0, B
     1/0/0, STR 0/0/0. The jar matching the server beats the 3.2.0 jar on its own games; the OLD
     bucket waits for the 09-09 row.
+  - 09-09 row (12-14 ~16:45): 335 whistles of 791, median stop 2,074; OLD 316, NEW 19. Each
+    bucket is best on the upstream jar of its own build (NEW: 11-21 34 v 09-09 19 v head 21;
+    OLD: 09-09 316 v 11-21 199 v head 109), so the replay's build is what the oracle must match.
+    Against the cert13 jar's stops (`stops25`): the matching jar takes **88 stopped replays to
+    the whistle** (OLD 67 on 09-09, NEW 21 on 11-21), listed in
+    `docs/upstream/U14_FIXED_BY_BUILD.txt`. It also loses whistles the cert13 jar reaches (OLD
+    161, NEW 16): the cert13 follower's 3.2.0 step-overs are off in these runs and the -f2
+    follower adaptations are partial (named in the -f2 note above), so the loss measures the
+    follower, not the engine. bb2020 39: 2 -> 2 on every jar.
+  - **Decided (12-14): U1.5 GO.** The measurement shows named limits that the later engines
+    remove (88 replays, each a U1.5 target that must reach the whistle once its switch is
+    ported), and the oracle builds behave as U1.2 predicted. U1.5 ports by U1.2's mechanic
+    groups, with each group's targets from the list; the losses go to U1.6 (follower clean-up).
+    Table also in `docs/UPSTREAM_MERGE.md` when U1.5 writes its per-group record.
   Was: waits only for the user to have seen U1.2's table (shown 2026-12-13). U1.2's
   finding: the replays were played by two FUMBBL builds, about master 09-09 (691 games) and 11-21
   (89), neither 3.2.0 nor the head. Middle oracle points are inside the approved plan (U1.6,
