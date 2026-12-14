@@ -401,6 +401,12 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     which was drawn from a directory that mixes editions), seed 2412. Drawn into a draft
     manifest (D:/ffb_scratch/u34_replay_suite.json) and recorded on the cert26 pair; it replaces
     docs/replay_suite.json after cert26's replay suite has run (the chain reads that file).
+  - 12-14 ~23:25 recorded (D:/ffb_scratch/u34_rec, 2 workers, 14 min): bb2020 22 whistles + 8
+    stops, bb2016 20 stops (median ~40 syncs, the 2011-era limits U3.3 named), 0 tape failures,
+    29,118 commands each side; re-check 50/50 GREEN. The follower also ends a replay with
+    `STOP sync N after ...` (bb2020 1875345): the suite's parser now reads it (checked: the
+    recorded bb2025 run parses identically, 100/100). Left: swap the manifest in after cert26's
+    replay suite; the 28 new stops stay UNLABELLED until U2.2 / U3.2 bucket them.
 
 ## U4 — One census over all evidence
 

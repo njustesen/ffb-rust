@@ -54,7 +54,10 @@ JAR = os.path.join(REPO, 'ffb-java', 'ffb', 'ffb-ai', 'target', 'ffb-ai-jar-with
 RUST = os.path.join(os.path.dirname(REPO), 'target-fix', 'release', 'tape_replay.exe')
 JAVA = ['java', '--add-opens', 'java.base/java.util=ALL-UNNAMED', '-cp', JAR]
 
-LINE = re.compile(r'^(\d+) EQUAL sync \d+ \| (?:END game finished at sync (\d+)|NO_MATCH sync (\d+)(?: \(([^)]*)\))?)')
+# U3.4: the follower also ends a replay with `STOP sync N after <reason> | ...` (a bb2020 replay
+# whose command syncs differ); its reason is the stop's signature.
+LINE = re.compile(r'^(\d+) EQUAL sync \d+ \| (?:END game finished at sync (\d+)|(?:NO_MATCH|STOP) sync (\d+)'
+                  r'(?: \(([^)]*)\)| (?!\()([^|]*?)\s*(?:\||$))?)')
 TAPE = re.compile(r'^(OK|DIVERGED|ERROR|FAIL)\S*\s+\S*?[\\/](\d+)\s')
 COMMANDS = re.compile(r'\b(\d+) commands\b')
 
@@ -83,7 +86,8 @@ def follow_results(log):
     for line in open(log, encoding='utf-8', errors='replace'):
         m = LINE.match(line)
         if m:
-            out[m.group(1)] = ('whistle', int(m.group(2)), None) if m.group(2) else ('stop', int(m.group(3)), m.group(4))
+            out[m.group(1)] = ('whistle', int(m.group(2)), None) if m.group(2) else \
+                ('stop', int(m.group(3)), m.group(4) if m.group(4) is not None else m.group(5))
     return out
 
 
@@ -249,7 +253,7 @@ def check(outdir):
     editions = sorted({e.get('edition', 'bb2025') for e in manifest['replays']})
     if len(editions) > 1:
         # U3.4: one line per section
-        ok = set(green)
+        ok = {g.split()[0] for g in green}  # a whistle row is "<id> whistle at N (...)"
         for ed in editions:
             rows = [e for e in manifest['replays'] if e.get('edition', 'bb2025') == ed]
             lines.append('  %s: %d/%d as the manifest (%d to the whistle)'
