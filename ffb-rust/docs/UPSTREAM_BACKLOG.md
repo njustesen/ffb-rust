@@ -303,6 +303,15 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     singles 7 (agent). Not ported, no tape needs them: the same modifier choice on the other 1121
     rolls (jump, pick-up, intercept, catch, Right Stuff), DUMP_OFF_PASS_BLOCK, optional Consummate
     Professional.
+  - 12-15 ~00:20 **acceptance 88/88**, no first stop left: 7 more switches at 0909 (Arm Bar and
+    Break Tackle dodge fix, Diving Tackle re-roll keeps the roll, Plague Ridden on a block only,
+    Steady Footing not for a player already down, The Ballista offered, Taunt not when
+    distracted, Diving Catch as one catcher choice), none a 3.2.0 Rust bug; base gate 30/30.
+    Merged into u15 and cert13. **Not done yet:** U1.5's criterion is every U1.2 row ticked, and
+    no row ledger exists; the agents also named behaviours no tape needs (the modifier choice on
+    the other 1121 rolls, DUMP_OFF_PASS_BLOCK, optional Consummate Professional, ...). Agent
+    (u15j): a `port` column in `upstream_delta.csv` for all 420 rows (switch / option / none with
+    a checkable reason / open), then the open rows ported.
 - [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
