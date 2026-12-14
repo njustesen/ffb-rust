@@ -140,10 +140,16 @@ impl StepGettingEven {
                 // overload passed the membership gate every time and raised an offer Java never
                 // makes -- two sampler draws out of step, with the candidate lists still identical
                 // (bb2025 seed 19: draws 178 vs 176 at activation 75, n=1410 on both sides).
+                // The action is passed by its re-roll key ("GETTING_EVEN", as every other caller
+                // passes "DODGE", "GFI", ...): the dialog's `reRolledAction` is resolved from the key
+                // (`java_re_rolled_action_name`). Passing Java's name "Getting Even" resolved to
+                // nothing, so the DialogReRollPropertiesParameter went out with reRolledAction null
+                // and the Java client's DialogReRollProperties (:91) threw NullPointerException
+                // (gui_check cert24 games/game03, goblin v human).
                 if let Some(prompt) = ask_for_reroll_if_available_for(
                     game,
                     self.player_id.as_deref(),
-                    RE_ROLLED_ACTION_GETTING_EVEN,
+                    "GETTING_EVEN",
                     MINIMUM_ROLL,
                     false,
                 ) {
@@ -270,6 +276,32 @@ mod tests {
         assert!(out.prompt.is_some());
         // TRR not yet consumed while waiting for the player's answer.
         assert_eq!(game.turn_data_home.rerolls, 1);
+    }
+
+    /// Java StepGettingEven :91-92 `askForReRollIfAvailable(gameState, player,
+    /// ReRolledActions.GETTING_EVEN, MINIMUM_ROLL, false)` -> bb2025 RollMechanic shows
+    /// `new DialogReRollPropertiesParameter(playerId, reRolledAction, ...)`: the dialog names the
+    /// re-rolled action "Getting Even" (ReRolledActions :75). A null one made the Java client's
+    /// DialogReRollProperties (:91) throw NullPointerException.
+    #[test]
+    fn re_roll_dialog_names_getting_even() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let seed = seed_for_d6(1);
+        let mut game = make_game();
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 1;
+        let mut step = StepGettingEven::new();
+        step.player_id = Some("p1".into());
+        let out = step.start(&mut game, &mut GameRng::new(seed));
+        assert_eq!(out.action, StepAction::Continue);
+        match &game.dialog_parameter {
+            Some(DialogParameter::ReRollProperties(p)) => {
+                assert_eq!(p.get_re_rolled_action(), Some("Getting Even"));
+                let json = p.to_json_value(Rules::Bb2025).unwrap();
+                assert_eq!(json["reRolledAction"], "Getting Even");
+            }
+            other => panic!("expected the re-roll properties dialog, got {other:?}"),
+        }
     }
 
     /// Declining the offered re-roll (Action::UseReRoll { use_reroll: false }) must clear the

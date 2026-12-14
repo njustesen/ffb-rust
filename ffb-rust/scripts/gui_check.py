@@ -9,8 +9,9 @@ A game passes when the server logs `GAME FINISHED` and none of these happened:
   - a server panic, an engine panic or an undecodable / undecoded client command,
   - an exception in either Java client,
   - the engine waiting for a decision with no Java dialog set (the client could not answer).
-  - a command the engine ignored mid-game (Java's UNHANDLED_COMMAND), except the two kinds Java
-    ignores too: a re-sent CLIENT_START_GAME and anything after GAME FINISHED (`java_ignored_commands`).
+  - a command the engine ignored mid-game (Java's UNHANDLED_COMMAND), except the kinds Java
+    ignores too: a re-sent CLIENT_START_GAME, a CLIENT_ACTING_PLAYER outside the activation steps,
+    a command before the game started and anything after GAME FINISHED (`java_ignored_commands`).
 Reported but allowed: whole-game fallbacks (a model change the diff does not express yet).
 
 Prints DONE when every game passes. Logs go to --out (outside git: they carry coach names).
@@ -111,8 +112,9 @@ def teams_of(coach):
 
 def ignored_commands(log):
     """Commands the engine did not take (Java's UNHANDLED_COMMAND), split (BACKLOG §Q4.5) into the
-    two kinds Java ignores as well -- a CLIENT_START_GAME the client re-sends once StepInitStartGame
-    is gone, and any command after GAME FINISHED (the end-of-game CLIENT_CONFIRMs) -- and the rest,
+    kinds Java ignores as well -- a CLIENT_START_GAME the client re-sends once StepInitStartGame
+    is gone, a command before the game started, and any command after GAME FINISHED (the
+    end-of-game CLIENT_CONFIRMs) -- and the rest,
     which fail the game: a command the client sends mid-game that no step took is a lost decision."""
     java_ignores = other = 0
     finished = False
@@ -125,7 +127,14 @@ def ignored_commands(log):
             if not re.search(r'unhandled while|engine rejected', line):
                 continue
             # CLIENT_ACTING_PLAYER outside Java's activation steps: Java leaves it unhandled too.
-            if finished or re.search(r'StartGame \{[^}]*\} unhandled while|CLIENT_ACTING_PLAYER unhandled while', line):
+            # `game not started`: a command (AiMain's first CLIENT_ACTING_PLAYER) from the coach who
+            # joined first, before the opponent's join started the game. Java routes it to the game
+            # (ServerCommunication.handleByGameState :175-191) whose step stack is still empty:
+            # GameState.handleCommand :238-243 pops nothing (StepStack.pop :47-52 returns null) and
+            # drops it. A race on who joins when, not a lost decision (cert24 resume / admin /
+            # generated game02 each failed on exactly this one line).
+            if finished or re.search(r'StartGame \{[^}]*\} unhandled while|CLIENT_ACTING_PLAYER unhandled while'
+                                     r'|engine rejected action from session \d+: game not started', line):
                 java_ignores += 1
             else:
                 other += 1
@@ -203,6 +212,23 @@ def admin_get(command, params=None):
 ADMIN_PASSWORD_MD5 = '21232f297a57a5a743894a0e4a801fc3'
 
 
+# Scenarios that read the database: resume (the second server loads the game from it) and admin
+# (AdminServlet.handleList answers from DbAdminListByStatusQuery / DbAdminListByIdQuery only).
+DB_SCENARIOS = ('resume', 'admin')
+
+
+def override_has_db(path):
+    """Whether the override file sets a non-empty db.url (Java's -override keys, `key=value`)."""
+    if not os.path.exists(path):
+        return False
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            key, _, value = line.strip().partition('=')
+            if key.strip() == 'db.url' and value.strip():
+                return True
+    return False
+
+
 def port_open(port):
     import socket
     with socket.socket() as s:
@@ -234,7 +260,8 @@ def play_scenario(n, home, away, args):
     resume    -- (needs --override naming a database) 90 s into the game the server and both
                  clients are killed; a new server on the same database and the two clients
                  rejoining by game id must finish the game (the server loads it from the DB);
-    admin     -- 20 s into the game the admin servlet (challenge-response, the shipped
+    admin     -- (needs --override naming a database: the list comes from the DB) 20 s into the
+                 game the admin servlet (challenge-response, the shipped
                  admin.password) lists the active games, which must name this one, and sends an
                  admin message, which must reach both coaches' sessions;
     replay    -- once the game is over a fourth client (LordMisery) replays it by id on the same
@@ -275,12 +302,18 @@ def play_scenario(n, home, away, args):
         client_logs.append('LordCrunchy')
     if game_id is not None and args.scenario == 'resume':
         time.sleep(90)
-        stop(clients)
+        # The server dies first (a crash), then the clients. The other order is not a crash but
+        # two coaches leaving: on the last socket close the server (Java's and ours alike) runs
+        # ServerCommandHandlerSocketClosed :95-96 -> GameCache.closeGame :349-360 -> removeGame
+        # :148-166, which queues a DB delete for a test game (every standalone game is one,
+        # ffb_games_info.testing=1) -- the resumed server then has nothing to load (cert24
+        # resume: resumed_from_db=False, the game's row gone).
         server.kill()
         server.wait()
         server_err.close()
+        stop(clients)
         extra['killed_after_s'] = round(time.time() - start)
-        time.sleep(3)  # the DbUpdater's last transactions are in the database before the kill
+        time.sleep(3)
         logs.append(os.path.join(args.out, f'{tag}_server2.log'))
         server, server_err = start_server(args, logs[1], env)
         clients = [start_client(args, tag, 'Kalimar', ['-gameId', str(game_id)], 'Kalimar2')]
@@ -464,6 +497,13 @@ def main():
     ap.add_argument('--only-generated', action='store_true',
                     help='with --generate-setups: play only the teams whose setup was generated')
     args = ap.parse_args()
+    if args.scenario in DB_SCENARIOS and not override_has_db(args.override):
+        # Without a database these two cannot pass on either server: the restarted server has no
+        # game to load (resume), and AdminServlet.handleList (:578-589) lists games only from the
+        # DB queries (admin). cert24 ran both on the DB-less default override and FAILed on that.
+        print(f'--scenario {args.scenario} needs --override naming a database (db.url); '
+              f'{args.override} names none')
+        return 2
     os.makedirs(args.out, exist_ok=True)
     global SERVER_ROOT
     saved = setup_team_ids(JAVA_SERVER)
