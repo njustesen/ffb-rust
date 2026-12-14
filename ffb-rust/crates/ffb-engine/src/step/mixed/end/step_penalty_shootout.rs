@@ -112,11 +112,18 @@ impl StepPenaltyShootout {
                 false,
             );
 
-            // Java: after the loop sets CONTINUE (dialog); we skip the dialog
-            // and fall through to NEXT_STEP since Rust has no client confirmation.
+            // Java :119: getResult().setNextAction(StepAction.CONTINUE) -- the step waits for
+            // CLIENT_CONFIRM from both coaches (handleCommand :50-61).
+            return StepOutcome::cont().with_prompt(Self::prompt());
         }
 
         StepOutcome::next()
+    }
+
+    /// The confirm the dialog waits for (Java DialogPenaltyShootoutParameter, answered with
+    /// CLIENT_CONFIRM; the agents answer an InformationOkay prompt with `Action::Acknowledge`).
+    fn prompt() -> ffb_model::prompts::AgentPrompt {
+        ffb_model::prompts::AgentPrompt::InformationOkay { message: "Penalty shootout".into() }
     }
 }
 
@@ -145,10 +152,26 @@ impl Step for StepPenaltyShootout {
         self.execute_step(game, rng)
     }
 
-    /// Java: CLIENT_CONFIRM sets homeConfirmed/awayConfirmed.
-    /// When both confirmed → NEXT_STEP. In headless Rust we skip this and just proceed.
-    fn handle_command(&mut self, _action: &Action, _game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        StepOutcome::next()
+    /// Java `handleCommand` (:46-64): CLIENT_CONFIRM sets homeConfirmed or awayConfirmed by the
+    /// sender (`checkCommandIsFromHomePlayer` / `...AwayPlayer`); only when both are set does
+    /// the step go on (NEXT_STEP), otherwise it keeps waiting. Any other command is unhandled.
+    /// The sender is `Game::command_from_home` on the server's path; the agents' path has no
+    /// sender and confirms the first side still open (home, then away -- the order the Java
+    /// harness injects them, ParityRunner PENALTY_SHOOTOUT arm).
+    fn handle_command(&mut self, action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        if !matches!(action, Action::Acknowledge) {
+            return StepOutcome::cont().with_prompt(Self::prompt());
+        }
+        let from_home = game.command_from_home.unwrap_or(!self.home_confirmed);
+        if from_home {
+            self.home_confirmed = true;
+        } else {
+            self.away_confirmed = true;
+        }
+        if self.home_confirmed && self.away_confirmed {
+            return StepOutcome::next();
+        }
+        StepOutcome::cont().with_prompt(Self::prompt())
     }
 
     fn set_parameter(&mut self, _param: &StepParameter) -> bool { false }
@@ -229,9 +252,48 @@ mod tests {
         game.game_result.home.score = 1;
         game.game_result.away.score = 1;
         let out = step.start(&mut game, &mut GameRng::new(42));
-        assert!(matches!(out.action, StepAction::NextStep));
+        // Java :118-119: the dialog is shown and the step waits (CONTINUE).
+        assert!(matches!(out.action, StepAction::Continue));
         let total = game.game_result.home.penalty_score + game.game_result.away.penalty_score;
         assert_eq!(total, 5);
+    }
+
+    /// Java StepPenaltyShootout.handleCommand :50-61: a CLIENT_CONFIRM from one coach marks only
+    /// that coach (the step keeps waiting); the step goes on when both have confirmed, whatever the
+    /// order. FUMBBL bb2020 1875110 cmd 1873 / 1875777 cmd 2195: Rust went on at start (no wait),
+    /// so the MVP and winnings steps ran before the coaches' confirms.
+    #[test]
+    fn the_shootout_waits_for_a_confirm_from_each_coach() {
+        let mut step = StepPenaltyShootout::new();
+        let mut game = make_game();
+        game.half = 3;
+        game.game_result.home.score = 1;
+        game.game_result.away.score = 1;
+        let mut rng = GameRng::new(42);
+        assert!(matches!(step.start(&mut game, &mut rng).action, StepAction::Continue));
+        // the away coach confirms first: still waiting for home
+        game.command_from_home = Some(false);
+        assert!(matches!(step.handle_command(&Action::Acknowledge, &mut game, &mut rng).action, StepAction::Continue));
+        // the away coach again: still waiting
+        assert!(matches!(step.handle_command(&Action::Acknowledge, &mut game, &mut rng).action, StepAction::Continue));
+        assert!(step.away_confirmed && !step.home_confirmed);
+        // the home coach: both confirmed, NEXT_STEP
+        game.command_from_home = Some(true);
+        assert!(matches!(step.handle_command(&Action::Acknowledge, &mut game, &mut rng).action, StepAction::NextStep));
+    }
+
+    /// The agents' path has no sender: two confirms (home, then away, as ParityRunner injects
+    /// them) end the step. Any other command is not handled (Java :48 UNHANDLED_COMMAND).
+    #[test]
+    fn the_agents_two_confirms_end_the_shootout() {
+        let mut step = StepPenaltyShootout::new();
+        let mut game = make_game();
+        game.half = 3;
+        let mut rng = GameRng::new(7);
+        step.start(&mut game, &mut rng);
+        assert!(matches!(step.handle_command(&Action::EndTurn, &mut game, &mut rng).action, StepAction::Continue));
+        assert!(matches!(step.handle_command(&Action::Acknowledge, &mut game, &mut rng).action, StepAction::Continue));
+        assert!(matches!(step.handle_command(&Action::Acknowledge, &mut game, &mut rng).action, StepAction::NextStep));
     }
 
     #[test]

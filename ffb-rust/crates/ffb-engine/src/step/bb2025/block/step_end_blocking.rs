@@ -432,6 +432,23 @@ impl StepEndBlocking {
             && has_move_left;
 
         if force_second_block {
+            // Java bb2025 :275-285 (as bb2020 :267-277): a Blitz whose blocker has an unused
+            // canAddBlockDie skill the target selection has not used yet re-decorates the dice
+            // for the Frenzy block -- `updateDiceDecorations(gameState, true)`.
+            let regular_block = !self.using_stab && !self.using_chainsaw && !self.using_vomit
+                && !self.using_breathe_fire && !self.using_chomp;
+            let add_block_die_skill = attacker_id.as_deref()
+                .and_then(|id| crate::step::util_server_steps::acting_unused_skill_with_property(
+                    game, id, NamedProperties::CAN_ADD_BLOCK_DIE));
+            if !self.add_block_die_handled
+                && regular_block
+                && is_blitz
+                && add_block_die_skill.is_some_and(|sid| game.field_model.target_selection_state.as_ref()
+                    .is_some_and(|ts| !ts.get_used_skills().contains(&sid)))
+            {
+                ServerUtilBlock::update_dice_decorations_with_frenzy(game, true);
+            }
+
             // Java: actingPlayer.markSkillUsed(unusedPlayerMustMakeSecondBlockSkill)
             if let (Some(sid), Some(pid)) = (unused_force_second_block, attacker_id.as_deref()) {
                 crate::step::util_server_steps::mark_skill_used(game, pid, sid);
@@ -1303,6 +1320,53 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep, "NEXT_STEP from :211 starts the pushed Block");
         assert_eq!(out.pushes.len(), 1, "the Block sequence is pushed");
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::PutridRegurgitationBlock));
+    }
+
+    /// Java bb2025 StepEndBlocking :275-285 (as bb2020 :267-277): the forced Frenzy block of a
+    /// Blitz whose blocker has an unused canAddBlockDie skill (Gored By The Bull, mixed) not yet
+    /// used in the target selection re-decorates the dice (`updateDiceDecorations(gameState,
+    /// true)`); once the selection used the skill, no decoration.
+    #[test]
+    fn a_frenzy_blitz_with_an_unused_add_block_die_skill_decorates_the_second_block() {
+        use ffb_model::model::skill_def::{SkillId, SkillWithValue};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        use ffb_model::types::FieldCoordinate;
+
+        let setup = |skill_used: bool| {
+            let mut game = make_game();
+            game.home_playing = true;
+            let atk_id = "home_atk".to_string();
+            let mut atk = Player { id: atk_id.clone(), nr: 1, movement: 6, strength: 4, ..Default::default() };
+            atk.starting_skills.push(SkillWithValue { skill_id: SkillId::Frenzy, value: None });
+            atk.starting_skills.push(SkillWithValue { skill_id: SkillId::GoredByTheBull, value: None });
+            game.team_home.players.push(atk);
+            // active, so UtilPlayer.hasMoveLeft holds and the Frenzy block is forced
+            game.field_model.set_player_state(&atk_id, PlayerState::new(PS_MOVING).change_active(true));
+            game.field_model.set_player_coordinate(&atk_id, FieldCoordinate::new(10, 5));
+            game.acting_player.player_id = Some(atk_id.clone());
+            game.acting_player.player_action = Some(PlayerAction::Blitz);
+            game.acting_player.has_blocked = true;
+            let def_id = "away_def".to_string();
+            game.team_away.players.push(Player { id: def_id.clone(), nr: 2, strength: 3, ..Default::default() });
+            game.field_model.set_player_state(&def_id, PlayerState::new(PS_STANDING));
+            game.field_model.set_player_coordinate(&def_id, FieldCoordinate::new(11, 5));
+            game.defender_id = Some(def_id.clone());
+            let mut ts = TargetSelectionState::new(def_id.clone());
+            if skill_used {
+                ts.used_skills.insert(SkillId::GoredByTheBull);
+            }
+            game.field_model.target_selection_state = Some(ts);
+            let mut step = StepEndBlocking::new();
+            step.defender_pushed = true;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.pushes.len(), 1, "the BlitzBlock sequence of the Frenzy block");
+            assert!(crate::step::util_server_steps::acting_skill_used(&game, &atk_id, SkillId::Frenzy),
+                "the forced second block marked Frenzy used");
+            game.field_model.get_dice_decoration_at(FieldCoordinate::new(11, 5)).map(|d| d.nr_of_dice)
+        };
+        assert!(setup(false).is_some(), "Java :284 updateDiceDecorations(gameState, true)");
+        assert_eq!(setup(true), None, "the selection used the skill: Java :283 skips the update");
     }
 
     #[test]

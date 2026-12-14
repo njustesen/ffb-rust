@@ -92,6 +92,39 @@ pub fn ask_for_reroll_if_available_for(
     ask_for_reroll_if_available_inner(game, player_id, rerolled_action, minimum_roll, fumble, None)
 }
 
+/// Java `UtilServerReRoll.askForReRollIfAvailable(gameState, player, reRolledAction, minimumRoll,
+/// fumble, null, null, CommonProperty menuProperty, String defaultValueKey)` (:62-66): the
+/// player overload whose dialog (DialogReRollParameter / DialogReRollPropertiesParameter) carries
+/// the client menu setting and its default value. Only StepMoveBallAndChain :225-227 uses it
+/// (SETTING_RE_ROLL_BALL_AND_CHAIN, ..._ALWAYS).
+pub fn ask_for_reroll_if_available_with_menu(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    menu_property: &str,
+    default_value_key: &str,
+) -> Option<AgentPrompt> {
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    let shown_before = game.dialog_set_count;
+    let prompt = ask_for_reroll_if_available_inner(game, player_id, rerolled_action, minimum_roll, fumble, None);
+    if game.dialog_set_count != shown_before {
+        match game.dialog_parameter.as_mut() {
+            Some(DialogParameter::ReRoll(p)) => {
+                p.menu_property = Some(menu_property.to_owned());
+                p.default_value_key = Some(default_value_key.to_owned());
+            }
+            Some(DialogParameter::ReRollProperties(p)) => {
+                p.menu_property = Some(menu_property.to_owned());
+                p.default_value_key = Some(default_value_key.to_owned());
+            }
+            _ => {}
+        }
+    }
+    prompt
+}
+
 /// Java: `RollMechanic.askForReRollIfAvailable(GameState, Player, ReRolledAction, int, boolean,
 ///        Skill modificationSkill, Skill reRollSkill, …)` — the single method both public
 /// overloads funnel into. `reroll_skill` is the caller-supplied source: `Some` only from the

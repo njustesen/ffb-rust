@@ -291,6 +291,7 @@ impl StepEndTurn {
         let mut ko_recoveries: Vec<KnockoutRecovery> = Vec::new();
         let mut heat_exhaustions: Vec<HeatExhaustion> = Vec::new();
         let mut fainting_count: i32 = 0;
+        let mut unzapped_players: Vec<String> = Vec::new();
         // Java: getFaintingCount / heatExhaustions / KO recovery — only on new half or touchdown
         if self.new_half || touchdown {
             // BB2016 and BB2020+ resolve Sweltering-Heat fainting DIFFERENTLY. BB2016
@@ -310,6 +311,14 @@ impl StepEndTurn {
                 .map(|p| p.id.clone())
                 .collect();
             for player_id in &all_player_ids {
+                // Java bb2020 StepEndTurn getFaintingCount :570-578: a ZappedPlayer gets its
+                // original player back first (sendUnzapPlayer, team.addPlayer(original),
+                // removeZappedPlayer) and goes into the report's unzap array. Missing here, so a
+                // frog zapped by a Wizard stayed a frog after the touchdown (FUMBBL bb2020 1875186
+                // cmd 493, 1875006).
+                if game.unzap_player(player_id) {
+                    unzapped_players.push(player_id.clone());
+                }
                 let player_state = match game.field_model.player_state(player_id) {
                     Some(s) => s,
                     None => continue,
@@ -417,7 +426,7 @@ impl StepEndTurn {
             td_player_id,
             ko_recoveries,
             heat_exhaustions,
-            vec![],
+            unzapped_players,
             fainting_count,
         ));
     }
@@ -1589,6 +1598,38 @@ mod tests {
         game.turn_data_home.turn_nr = 1;
         game.turn_data_away.turn_nr = 1;
         game
+    }
+
+    /// Java bb2020 StepEndTurn.getFaintingCount :568-578: on a new half or a touchdown every
+    /// ZappedPlayer is replaced by its original player (team.addPlayer, removeZappedPlayer) and
+    /// listed in the ReportTurnEnd unzap array. FUMBBL bb2020 1875186 cmd 493: the Wizard's frog
+    /// stayed a frog after the touchdown.
+    #[test]
+    fn a_zapped_player_gets_his_original_player_back_at_a_touchdown() {
+        use ffb_model::model::zapped_player::ZappedPlayer;
+        use ffb_model::model::zapped_position::ZappedPosition;
+        use ffb_model::report::report_id::ReportId;
+        let mut game = touchdown_with_a_secret_weapon_per_team(Rules::Bb2020);
+        // no Secret Weapons: no argue-the-call dialog before the drive-end work
+        for p in game.team_home.players.iter_mut().chain(game.team_away.players.iter_mut()) {
+            p.starting_skills.clear();
+        }
+        game.team_away.players.push(make_player("frog"));
+        game.field_model.set_player_coordinate("frog", FieldCoordinate::new(15, 5));
+        game.field_model.set_player_state("frog", PlayerState::new(PS_STANDING));
+        let original = game.player("frog").unwrap().clone();
+        game.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020("pos".into(), "frog".into())));
+        assert_eq!(game.player("frog").unwrap().strength, 1);
+        let mut step = StepEndTurn::new();
+        step.start(&mut game, &mut GameRng::new(3));
+        let p = game.player("frog").unwrap();
+        assert_eq!(p.strength, 3);
+        assert!(!p.zapped);
+        assert!(game.zapped_players.is_empty());
+        let unzapped = game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::TURN_END)
+            .filter_map(|r| r.to_json())
+            .any(|j| j["unzapArray"].as_array().is_some_and(|a| a.iter().any(|v| v["playerId"] == "frog")));
+        assert!(unzapped, "the ReportTurnEnd lists the unzapped player");
     }
 
     /// A mid-half home touchdown (turn 3) with a played Secret Weapon on each side.

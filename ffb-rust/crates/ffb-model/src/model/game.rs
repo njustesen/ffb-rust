@@ -284,6 +284,13 @@ pub struct Game {
     #[serde(skip)]
     pub command_re_roll_source: Option<crate::enums::ReRollSource>,
 
+    /// Java `UtilServerSteps.checkCommandIsFromHomePlayer(gameState, receivedCommand)`: which
+    /// coach sent the command being handled. The server's `DriverGameState::apply` knows the
+    /// sender's side and sets this for the duration of ONE `handle_command` call; the agents'
+    /// path (`apply_action`) leaves it `None`. Rust-only, not state.
+    #[serde(skip)]
+    pub command_from_home: Option<bool>,
+
     /// Java: `Game.fTurnMode == null`. Rust's `turn_mode` is not optional; a replay's
     /// `gameSetTurnMode` with a value the in-repo `TurnModeFactory` does not know (a newer server's
     /// `dwarfenWisdom`) sets Java's field to null, which this flag records (`to_json_value` then
@@ -393,6 +400,7 @@ impl Game {
             report_list: ReportList::new(),
             zapped_players: Vec::new(),
             command_re_roll_source: None,
+            command_from_home: None,
             turn_mode_null: false,
             dialog_set_count: 0,
         }
