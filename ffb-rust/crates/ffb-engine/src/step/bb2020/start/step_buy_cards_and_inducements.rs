@@ -669,7 +669,7 @@ impl StepBuyCardsAndInducements {
     /// is disabled. Returns the cost sum.
     ///
     /// engine: GameEvent::PlayerAdded emitted (Phase ZT — requires method to propagate events).
-    /// no-op: ReportDoubleHiredStaff — reports deferred.
+    /// A removed duplicate is reported (`ReportDoubleHiredStaff`, Java :609).
     fn add_staff(&self, game: &mut Game, home: bool, position_ids: Vec<String>) -> i32 {
         let mut sum = 0i32;
         if position_ids.is_empty() { return sum; }
@@ -722,6 +722,7 @@ impl StepBuyCardsAndInducements {
 
         let removed_count = removed_ids.len() as i32;
         for id in &removed_ids {
+            let name = game.player(id).map(|p| p.name.clone());
             if home {
                 game.team_away.players.retain(|p| &p.id != id);
             } else {
@@ -729,7 +730,8 @@ impl StepBuyCardsAndInducements {
             }
             game.field_model.remove_player(id);
             // no-op: server.getCommunication().sendRemovePlayer() — headless engine
-            // no-op: getResult().addReport(new ReportDoubleHiredStaff(...)) — headless engine
+            // Java :609: `getResult().addReport(new ReportDoubleHiredStaff(player.getName()))`.
+            game.report_list.add(ffb_model::report::mixed::report_double_hired_staff::ReportDoubleHiredStaff::new(name));
         }
         if removed_count > 0 {
             Self::remove_duplicate_player_inducements(&mut game.turn_data_home, removed_count, Usage::STAFF);
@@ -1556,6 +1558,28 @@ mod tests {
         let player_id = &game.team_home.players[0].id;
         assert!(player_id.starts_with("home"), "id must start with team id");
         assert!(player_id.contains('I'), "id must contain 'I' for InfamousStaff");
+    }
+
+    /// Java addStaff :582-610: with ALLOW_STAFF_ON_BOTH_TEAMS off, the second team's hire of a
+    /// staff the other team has removes that staff and reports ReportDoubleHiredStaff(name).
+    #[test]
+    fn a_staff_both_teams_hire_is_removed_and_reported() {
+        use ffb_model::report::report_id::ReportId;
+        let step = StepBuyCardsAndInducements::new();
+        let roster_id = "human.lrb6";
+        let pos_ids = bb2020_position_ids_for(roster_id);
+        let mut game = make_game_bb2020(roster_id);
+        game.options.set(ALLOW_STAFF_ON_BOTH_TEAMS, "false");
+        step.add_staff(&mut game, false, vec![pos_ids[0].clone()]);
+        let name = game.team_away.players[0].name.clone();
+        step.add_staff(&mut game, true, vec![pos_ids[0].clone()]);
+        assert!(game.team_away.players.is_empty() && game.team_home.players.is_empty());
+        let reports: Vec<_> = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ReportId::DOUBLE_HIRED_STAFF)
+            .map(|r| r.to_json().expect("json"))
+            .collect();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0]["name"], serde_json::json!(name));
     }
 
     // ── remove_duplicate_player_inducements tests ──────────────────────────────

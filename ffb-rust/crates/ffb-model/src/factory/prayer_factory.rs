@@ -35,9 +35,14 @@ pub trait PrayerFactory {
         self.prayers().get(&roll).copied()
     }
 
-    /// Java: allPrayerRolls().
+    /// Java: allPrayerRolls() -- `new ArrayList<>(prayers.keySet())`. Java's `prayers` is a
+    /// `HashMap<Integer, Prayer>`; an Integer hashes to itself and the rolls (1-8 or 1-16) are
+    /// below the table size, so the key set iterates in ascending roll order. Rust's HashMap
+    /// order is random, which `Collections.shuffle` turns into a different prayer draw.
     fn all_prayer_rolls(&self) -> Vec<i32> {
-        self.prayers().keys().copied().collect()
+        let mut rolls: Vec<i32> = self.prayers().keys().copied().collect();
+        rolls.sort_unstable();
+        rolls
     }
 
     /// Java: availablePrayerRolls(InducementSet, InducementSet) -- `getPrayers().contains(prayer)`,
@@ -48,7 +53,8 @@ pub trait PrayerFactory {
         team_inducements: &InducementSet,
         opponent_inducements: &InducementSet,
     ) -> Vec<i32> {
-        self.prayers()
+        // In Java's HashMap entry order: ascending roll (see all_prayer_rolls).
+        let mut rolls: Vec<i32> = self.prayers()
             .iter()
             .filter(|(_, prayer)| {
                 let name = Self::prayer_enum_name(**prayer);
@@ -56,7 +62,9 @@ pub trait PrayerFactory {
                     && !(Self::prayer_affects_both_teams(**prayer) && opponent_inducements.has_prayer(name))
             })
             .map(|(roll, _)| *roll)
-            .collect()
+            .collect();
+        rolls.sort_unstable();
+        rolls
     }
 
     /// Java: sort(Set<Prayer>) — prayers in roll order, filtered to the given set.

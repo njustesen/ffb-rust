@@ -186,15 +186,37 @@ impl StepBuyCards {
         (names.len() as i32, cost)
     }
 
-    /// Java: `UtilServerDialog.showDialog(createDialogParameter(teamId, availableGold))`.
-    fn dialog(&mut self, game: &Game, home: bool) -> StepOutcome {
+    /// Java: `UtilServerDialog.showDialog(createDialogParameter(teamId, availableGold), false)`
+    /// (:174-185): the dialog goes on the game (U6.2 compares it with Java's).
+    fn dialog(&mut self, game: &mut Game, home: bool) -> StepOutcome {
         let (team_id, gold) = if home {
             (game.team_home.id.clone(), self.inducement_gold_home)
         } else {
             (game.team_away.id.clone(), self.inducement_gold_away)
         };
         self.open_dialog = Some((home, gold));
+        let parameter = Self::create_dialog_parameter(game, team_id.clone(), gold);
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(game, parameter, false);
         StepOutcome::cont().with_prompt(AgentPrompt::BuyCards { team_id, available_gold: gold })
+    }
+
+    /// Java `createDialogParameter(teamId, availableGold)` (:219-227): `availableCards` is the
+    /// MAX_NR_OF_CARDS option, and every card type of `buildDecks()` (:209-217) is put with its
+    /// deck's size (the factory's cards of that type minus the cards a team holds).
+    fn create_dialog_parameter(game: &Game, team_id: String, available_gold: i32)
+        -> ffb_model::dialog::dialog_parameter_factory::DialogParameter {
+        let nr_of_cards_per_type = ["magicItem", "dirtyTrick"].into_iter().map(|card_type| {
+            let mut deck = crate::card_deck::CardDeck::new(card_type);
+            deck.build(game);
+            (Some(card_type.to_string()), deck.size() as i32)
+        }).collect();
+        ffb_model::dialog::dialog_parameter_factory::DialogParameter::BuyCards(
+            ffb_model::dialog::dialog_buy_cards_parameter::DialogBuyCardsParameter {
+                team_id: Some(team_id),
+                available_gold,
+                available_cards: get_int_option(game, MAX_NR_OF_CARDS),
+                nr_of_cards_per_type,
+            })
     }
 
     /// After a purchase Java sets no new dialog: the open DialogBuyCardsParameter (with the gold
@@ -269,6 +291,7 @@ mod tests {
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::prompts::AgentPrompt;
     use ffb_model::enums::Rules;
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
 
     /// Java bb2016 StepBuyCards.toJsonValue :232-241, initFrom :244-254.
     #[test]
@@ -346,6 +369,19 @@ mod tests {
         }
         assert_eq!(gold(&out), (None, None), "nothing published while a team still chooses");
         assert!(step.reported_away && !step.reported_home, "overdog reported first");
+        // Java :181-182 + createDialogParameter :219-227: the dialog is on the game, with
+        // MAX_NR_OF_CARDS as availableCards and every card type's deck size.
+        match &game.dialog_parameter {
+            Some(DialogParameter::BuyCards(p)) => {
+                assert_eq!(p.team_id.as_deref(), Some(game.team_home.id.as_str()));
+                assert_eq!(p.available_gold, 200_000);
+                assert_eq!(p.available_cards, get_int_option(&game, MAX_NR_OF_CARDS));
+                let types: Vec<_> = p.nr_of_cards_per_type.iter().map(|(t, _)| t.clone().unwrap()).collect();
+                assert_eq!(types, vec!["magicItem".to_string(), "dirtyTrick".to_string()]);
+                assert!(p.nr_of_cards_per_type.iter().all(|(_, n)| *n > 0), "{:?}", p.nr_of_cards_per_type);
+            }
+            other => panic!("expected the BuyCards dialog on the game, got {other:?}"),
+        }
         let out = step.handle_command(&Action::BuyCard { home: true, card_type: None }, &mut game, &mut GameRng::new(0));
         assert!(matches!(out.action, StepAction::NextStep));
         assert_eq!(gold(&out), (Some(200_000), Some(0)));

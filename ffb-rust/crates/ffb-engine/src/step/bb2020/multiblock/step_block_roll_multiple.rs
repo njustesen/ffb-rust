@@ -413,13 +413,33 @@ impl StepBlockRollMultiple {
         self.next_step(game.rules)
     }
 
-    /// Java `showDialog(createAttackerDialogParameter(player, blockRolls), false)` /
-    /// `showDialog(createDefenderDialogParameter(otherTeam, defenderRolls), true)` (the bb2025
-    /// PROPERTIES dialogs; DEVIATION: bb2020's BlockRoll dialogs have no JSON form yet, and the GUI
-    /// server runs bb2025 -- bb2020 waits on the prompt alone).
+    /// Java :311-326: `showDialog(createAttackerDialogParameter(player, blockRolls), false)` --
+    /// a `DialogReRollBlockForTargetsParameter` over every roll -- or
+    /// `showDialog(createDefenderDialogParameter(otherTeam, defenderRolls), true)` -- a
+    /// `DialogOpponentBlockSelectionParameter` over the rolls not the attacker's choice
+    /// (:365-371). The rolls are written as `BlockRoll.toJsonValue()`.
     fn ask_for_block_dice(&mut self, game: &mut Game, attacker: bool) -> StepOutcome {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
         let acting_home = game.home_playing;
         let team_id = if attacker == acting_home { game.team_home.id.clone() } else { game.team_away.id.clone() };
+        let block_rolls: Vec<serde_json::Value> = self.block_rolls.iter()
+            .filter(|r| attacker || !r.is_own_choice())
+            .map(BlockRoll::to_json_value)
+            .collect();
+        let parameter = if attacker {
+            DialogParameter::ReRollBlockForTargets(
+                ffb_model::dialog::dialog_re_roll_block_for_targets_parameter::DialogReRollBlockForTargetsParameter {
+                    player_id: game.acting_player.player_id.clone(),
+                    block_rolls,
+                })
+        } else {
+            DialogParameter::OpponentBlockSelection(
+                ffb_model::dialog::dialog_opponent_block_selection_parameter::DialogOpponentBlockSelectionParameter {
+                    team_id: Some(team_id.clone()),
+                    block_rolls,
+                })
+        };
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(game, parameter, !attacker);
         let rolls: Vec<&BlockRoll> = self.block_rolls.iter().filter(|r| attacker || !r.is_own_choice()).collect();
         let targets = rolls.iter()
             .filter_map(|r| r.target_id.clone().map(|t| (t, r.needs_selection())))
@@ -587,6 +607,10 @@ impl Step for StepBlockRollMultiple {
                     .or_else(|| self.block_rolls.iter().position(|r| r.needs_selection()));
                 if let Some(i) = idx {
                     self.block_rolls[i].set_selected_index(*die_index as i32);
+                    // Java :129-130 `setSelectedIndex(command.getSelectedIndex())` and
+                    // `setProIndex(command.getProIndex())`: a plain die pick is the command with no
+                    // Pro die, proIndex -1 (ParityRunner RE_ROLL_BLOCK_FOR_TARGETS / the client).
+                    self.block_rolls[i].set_pro_index(-1);
                     // Java: state.selectedTarget = command.getTargetId()
                     self.selected_target = self.block_rolls[i].target_id.clone();
                 }
@@ -920,6 +944,21 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
     }
 
+    /// Java handleCommand :126-131: the die pick sets the roll's selectedIndex and its proIndex
+    /// from the command, -1 for a pick without a Pro die (ParityRunner's
+    /// ClientCommandBlockOrReRollChoiceForTarget(target, die, -1, null)).
+    #[test]
+    fn a_die_pick_sets_the_selected_index_and_no_pro_die() {
+        let mut game = make_game();
+        let mut step = re_rolling(vec![2, 5], &[], "");
+        step.re_roll_source = None;
+        step.selected_target = None;
+        assert_eq!(step.block_rolls[0].get_pro_index(), 0, "Java's int default");
+        step.handle_command(&Action::BlockChoice { die_index: 1, target_id: Some("p1".into()) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.block_rolls[0].get_selected_index(), 1);
+        assert_eq!(step.block_rolls[0].get_pro_index(), -1);
+    }
+
     #[test]
     fn brawler_reroll_adds_block_and_block_re_roll_reports() {
         use ffb_model::report::report_id::ReportId;
@@ -953,6 +992,40 @@ mod tests {
         step.selected_target = Some("p1".into());
         step.re_roll_source = Some(chosen.into());
         step
+    }
+
+    /// Java decideNextStep :311-326 with createAttackerDialogParameter / createDefenderDialogParameter
+    /// :365-371: the attacker's dialog is a DialogReRollBlockForTargetsParameter over every roll,
+    /// the defender's a DialogOpponentBlockSelectionParameter over the rolls not the attacker's
+    /// choice; both on the game, each roll as BlockRoll.toJsonValue.
+    #[test]
+    fn the_block_dice_dialogs_are_shown_on_the_game() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.acting_player.player_id = Some("att".into());
+        let mut step = re_rolling(vec![2, 5], &["Team ReRoll"], "Team ReRoll");
+        let mut own = BlockRoll::new_with("p2", None, 1);
+        own.set_own_choice(true);
+        own.set_block_roll(vec![4, 6]);
+        step.block_rolls.push(own);
+        step.ask_for_block_dice(&mut game, true);
+        match &game.dialog_parameter {
+            Some(DialogParameter::ReRollBlockForTargets(p)) => {
+                assert_eq!(p.player_id.as_deref(), Some("att"));
+                let expected: Vec<_> = step.block_rolls.iter().map(BlockRoll::to_json_value).collect();
+                assert_eq!(p.block_rolls, expected);
+            }
+            other => panic!("expected reRollBlockForTargets on the game, got {other:?}"),
+        }
+        step.ask_for_block_dice(&mut game, false);
+        match &game.dialog_parameter {
+            Some(DialogParameter::OpponentBlockSelection(p)) => {
+                assert_eq!(p.team_id.as_deref(), Some("away"));
+                assert_eq!(p.block_rolls, vec![step.block_rolls[0].to_json_value()], "only the rolls not the attacker's choice");
+            }
+            other => panic!("expected opponentBlockSelection on the game, got {other:?}"),
+        }
     }
 
     fn sources(step: &StepBlockRollMultiple) -> Vec<String> {

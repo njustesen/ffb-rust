@@ -41,6 +41,9 @@ public final class ActivationChoice {
     /** Counts activation decisions, so FFB_CAND=<k> can name one. Diagnostics only. */
     public static int PROBE_ACT = 0;   // visible so ParityRunner can gate its own probes on the same counter
 
+    /** U4.3: the weight of a star special the coverage bias always declares (Rust COVERAGE_SPECIAL_W). */
+    static final float COVERAGE_SPECIAL_W = 4.0f;
+
     /** One eligible player as the harness reports him. */
     public static final class Eligible {
         public final String id;
@@ -379,8 +382,13 @@ public final class ActivationChoice {
                         break;
                     default:
                         // Everything else is declared and resolved without a movement phase.
+                        // U4.3: under --coverage-bias an offered Look Into My Eyes scores
+                        // COVERAGE_SPECIAL_W instead of 0.40 (weight only, same draws); Rust
+                        // heuristic_agent.rs build_plans, same rule.
+                        float base = ("LOOK_INTO_MY_EYES".equals(pac) && HeuristicDriver.COVERAGE_BIAS > 0.0f)
+                            ? COVERAGE_SPECIAL_W : 0.40f;
                         out.add(new PlanBuilder.Candidate(
-                            wPlayer * Math.max(0.40f, coverage.floor(pac))
+                            wPlayer * Math.max(base, coverage.floor(pac))
                                 + coverage.novelty(bucket),
                             e.id, pac, null, PlanBuilder.Kind.IMMEDIATE, null));
                         break;

@@ -150,23 +150,15 @@ fn can_be_assigned_to(player: &ffb_model::model::player::Player, skill: SkillId,
     }
 }
 
-/// Java `Skill.conflictsWithAnySkill(player)`:
-/// `conflictingProperties.stream().anyMatch(player::hasSkillProperty)`
-/// Rust models a cancel/conflict registration as the pseudo-property `cancels<Property>`, so a
-/// skill's conflicting properties are the `cancels*` entries in its own property list.
+/// Java `Skill.conflictsWithAnySkill(player)` (Skill.java:334-336):
+/// `conflictingProperties.stream().anyMatch(player::hasSkillProperty)` -- the properties the
+/// skill registers with `registerConflictingProperty` (`SkillId::conflicting_properties_for`).
+/// A `CancelSkillProperty` (the `cancels*` entries, Tackle's cancelling of Dodge) is not one: the
+/// cancels were read as conflicts here, so Intensive Training never offered Tackle to a player
+/// with Dodge (U4.3 buy bb2025 seed 1199123).
 fn conflicts_with_any_skill(player: &ffb_model::model::player::Player, skill: SkillId, rules: ffb_model::enums::Rules) -> bool {
-    skill.properties_for(rules).iter().any(|prop| {
-        prop.strip_prefix("cancels")
-            .map(|p| {
-                let mut c = p.chars();
-                let lowered = match c.next() {
-                    Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
-                    None => return false,
-                };
-                player.has_skill_property_in(rules, &lowered)
-            })
-            .unwrap_or(false)
-    })
+    skill.conflicting_properties_for(rules).iter()
+        .any(|prop| player.has_skill_property_in(rules, prop))
 }
 
 /// Java `applySelection`:
@@ -278,6 +270,27 @@ mod tests {
         let skills = eligible_skills(&game, "h1");
         assert!(!skills.contains(&SkillId::Block));
         assert!(!skills.is_empty(), "the rest of the General list is still on offer");
+    }
+
+    /// Java `canBeAssignedTo` = `!conflictsWithAnySkill(player)` over the skill's
+    /// registerConflictingProperty list (Skill.java:330-336). Tackle registers only
+    /// CancelSkillProperty entries (skill/common/Tackle.java:25-27), so a Dodge player is offered
+    /// Tackle; Frenzy conflicts with movesRandomly (skill/mixed/Frenzy.java:33-34), so a player
+    /// who moves randomly is not offered Frenzy.
+    #[test]
+    fn only_registered_conflicts_keep_a_skill_off_the_list() {
+        use ffb_model::enums::SkillCategory;
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        add_reserve_player(&mut game, "h1");
+        {
+            let p = game.player_mut("h1").unwrap();
+            p.skill_categories_normal = vec![SkillCategory::General];
+            p.add_skill(SkillId::Dodge);
+        }
+        assert!(eligible_skills(&game, "h1").contains(&SkillId::Tackle), "a cancel is not a conflict");
+        assert!(eligible_skills(&game, "h1").contains(&SkillId::Frenzy));
+        game.player_mut("h1").unwrap().add_skill(SkillId::BallAndChain);
+        assert!(!eligible_skills(&game, "h1").contains(&SkillId::Frenzy), "Frenzy conflicts with movesRandomly");
     }
 
     /// A position with NO normal categories can be offered nothing, which is Java's

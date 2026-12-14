@@ -61,6 +61,20 @@ use super::{Agent, RandomAgent, UniformAgent};
 /// `mechanics/movement.rs: STAND_UP_COST`.
 const STAND_UP_COST: i32 = 3;
 const EPS: f32 = 0.02;
+/// U4.3: the activation weight of a star special the coverage bias always declares (Look Into
+/// My Eyes); Java `ActivationChoice.COVERAGE_SPECIAL_W`.
+const COVERAGE_SPECIAL_W: f32 = 4.0;
+
+/// The base weight of a declaration without a movement phase (`build_plans`' default arm, Java
+/// `ActivationChoice` `default:`): 0.40, or COVERAGE_SPECIAL_W for Look Into My Eyes under a
+/// positive coverage bias (U4.3).
+fn immediate_base_weight(pac: PlayerActionChoice, bias: f32) -> f32 {
+    if pac == PlayerActionChoice::LookIntoMyEyes && bias > 0.0 {
+        COVERAGE_SPECIAL_W
+    } else {
+        0.40
+    }
+}
 
 /// `--coverage-bias B` (BACKLOG §M): 0 = the agent as tuned, 1 = always reach for the skill.
 /// Read once from `FFB_COVERAGE_BIAS` (the CLI flag sets it, and the Java child inherits it, so
@@ -4160,8 +4174,13 @@ impl HeuristicAgent {
                 // into the lottery and every draw after the first activation read a different
                 // stream (chaos_pact baseline 0/100 in ALL THREE editions; bb2025 seed 2 k=1:
                 // Java n=2000, Rust n=1998 — exactly the two big guys' phantom arms).
+                // U4.3: under `--coverage-bias` a Look Into My Eyes the engine offers (an unused
+                // canStealBallFromOpponent next to the opposing ball carrier, ParityRunner's
+                // eligible list) is scored COVERAGE_SPECIAL_W instead of 0.40, so the special is
+                // declared whenever it can be. Weight only: the draws are those of any pick.
+                // Java ActivationChoice's default arm, same rule.
                 _ => push(
-                    0.40,
+                    immediate_base_weight(pac, coverage_bias()),
                     None,
                     PlanKind::Immediate,
                     Vec::new(),
@@ -8872,6 +8891,21 @@ mod tests {
         }
         g.turn_mode = TurnMode::Regular;
         assert!(!phase2_deselects(&g), "a regular turn plays its activation");
+    }
+
+    /// U4.3: Java `ActivationChoice` `default:` scores an immediate declaration
+    /// `wPlayer * max(base, floor) + novelty` with base 0.40, and COVERAGE_SPECIAL_W (4.0) for an
+    /// offered LOOK_INTO_MY_EYES while `HeuristicDriver.COVERAGE_BIAS > 0`. Without the bias every
+    /// immediate declaration keeps 0.40, so unbiased games are unchanged.
+    #[test]
+    fn look_into_my_eyes_is_weighted_up_only_under_the_coverage_bias() {
+        assert_eq!(immediate_base_weight(PlayerActionChoice::LookIntoMyEyes, 0.0), 0.40);
+        assert_eq!(immediate_base_weight(PlayerActionChoice::LookIntoMyEyes, 1.0), COVERAGE_SPECIAL_W);
+        assert_eq!(immediate_base_weight(PlayerActionChoice::LookIntoMyEyes, 0.5), COVERAGE_SPECIAL_W);
+        for pac in [PlayerActionChoice::BalefulHex, PlayerActionChoice::KickTeamMate, PlayerActionChoice::Treacherous] {
+            assert_eq!(immediate_base_weight(pac, 1.0), 0.40, "{pac:?}");
+            assert_eq!(immediate_base_weight(pac, 0.0), 0.40, "{pac:?}");
+        }
     }
 
     /// Java's board for the heuristic (`ActivationDriver.foes`) keeps an opponent only while

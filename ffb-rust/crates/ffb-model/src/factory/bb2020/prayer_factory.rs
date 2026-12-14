@@ -106,6 +106,17 @@ mod tests {
         assert_eq!(f.for_roll(16), Some(Prayer::INTENSIVE_TRAINING));
     }
 
+    /// Java PrayerFactory.allPrayerRolls / availablePrayerRolls (:31-41) iterate a
+    /// HashMap<Integer, Prayer> whose small Integer keys come out in ascending order; the list
+    /// order feeds Collections.shuffle (bb2020 StepPrayers.java:87), so it must match.
+    #[test]
+    fn prayer_rolls_come_in_ascending_order_like_the_java_hash_map() {
+        let f = initialized(true);
+        assert_eq!(f.all_prayer_rolls(), (1..=16).collect::<Vec<i32>>());
+        let none = InducementSet::new();
+        assert_eq!(f.available_prayer_rolls(&none, &none), (1..=16).collect::<Vec<i32>>());
+    }
+
     #[test]
     fn for_name_is_case_insensitive() {
         let f = initialized(false);

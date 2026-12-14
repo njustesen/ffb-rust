@@ -2642,7 +2642,11 @@ mod team_file_tests {
                 let Some(squad) = name.strip_prefix("team_").and_then(|s| s.strip_suffix(".json")) else { continue };
                 let spec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
                 let base = spec["skilled_from"].as_str().unwrap_or_else(|| panic!("{ed}/{squad}: no skilled_from"));
-                assert_eq!(format!("{base}_sk"), squad, "{ed}/{squad}: name must be <base>_sk");
+                // U4.3 (12-14): a second squad of one base carries a tag, `<base>_<tag>_sk`
+                // (bb2016 ogre_ktm_sk, bb2020 dark_elf_stabmb_sk).
+                assert!(squad == format!("{base}_sk")
+                        || (squad.starts_with(&format!("{base}_")) && squad.ends_with("_sk")),
+                    "{ed}/{squad}: name must be <base>_sk or <base>_<tag>_sk");
                 let (mut points, mut secondary, mut elite, mut captains) = (0, 0, 0, 0);
                 for pl in spec["players"].as_array().unwrap() {
                     let Some(sk) = pl.get("skills").and_then(|s| s.as_array()) else { continue };

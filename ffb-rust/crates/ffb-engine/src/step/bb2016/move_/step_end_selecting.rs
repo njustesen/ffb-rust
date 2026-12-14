@@ -152,7 +152,8 @@ impl Step for StepEndSelecting {
             StepParameter::TargetCoordinate(v) => { self.target_coordinate = Some(*v); true }
             StepParameter::ThrownPlayerId(v) => { self.thrown_player_id = v.clone(); true }
             StepParameter::KickedPlayerId(v) => { self.kicked_player_id = v.clone(); true }
-            StepParameter::NumDice(v) => { self.num_dice = *v; true }
+            // Java NR_OF_DICE (:139-142), published by StepInitSelecting CLIENT_KICK_TEAM_MATE.
+            StepParameter::NumDice(v) | StepParameter::NrOfDice(v) => { self.num_dice = *v; true }
             StepParameter::UsingStab(v) => { self.using_stab = Some(*v); true }
             _ => false,
         }
@@ -167,7 +168,7 @@ impl Step for StepEndSelecting {
             | StepParameter::HailMaryPassFlag(_) | StepParameter::MoveStack(_)
             | StepParameter::TargetCoordinate(_) | StepParameter::ThrownPlayerId(_)
             | StepParameter::KickedPlayerId(_) | StepParameter::NumDice(_)
-            | StepParameter::UsingStab(_))
+            | StepParameter::NrOfDice(_) | StepParameter::UsingStab(_))
     }
 }
 
@@ -293,8 +294,14 @@ impl StepEndSelecting {
                 });
                 StepOutcome::next().push_seq(seq)
             }
+            // Java :224-230: with parameters the kick carries fNumDice and fKickedPlayerId.
             PlayerAction::KickTeamMate => {
-                StepOutcome::next().push_seq(KickTeamMate::build_sequence(&KickTeamMateParams::default()))
+                let params = if with_parameter {
+                    KickTeamMateParams { kicked_player_id: self.kicked_player_id.clone(), num_dice: self.num_dice }
+                } else {
+                    KickTeamMateParams::default()
+                };
+                StepOutcome::next().push_seq(KickTeamMate::build_sequence(&params))
             }
             PlayerAction::Blitz => {
                 let seq = if with_parameter {
@@ -546,6 +553,24 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!out.pushes.is_empty(), "FOUL should push Foul sequence");
+    }
+
+    /// Java bb2016 StepEndSelecting :139-142 consumes NR_OF_DICE and :224-226 pushes the
+    /// KickTeamMate sequence with fNumDice and fKickedPlayerId.
+    #[test]
+    fn dispatch_kick_team_mate_threads_the_kicked_player_and_the_dice() {
+        let mut game = make_game();
+        let mut step = StepEndSelecting::new();
+        assert!(step.set_parameter(&StepParameter::NrOfDice(1)));
+        assert!(step.consumes_parameter(&StepParameter::NrOfDice(1)));
+        step.set_parameter(&StepParameter::KickedPlayerId(Some("kicked".into())));
+        step.dispatch_player_action = Some(PlayerAction::KickTeamMate);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        let init = out.pushes.iter().flatten().find(|s| s.step_id == StepId::InitKickTeamMate)
+            .expect("the kick sequence is pushed");
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::NrOfDice(1))));
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::KickedPlayerId(Some(id)) if id == "kicked")));
     }
 
     #[test]

@@ -110,13 +110,26 @@ impl StepShadowingState {
                     if !shadowers.is_empty() {
                         // Java: String teamId = isHomePlaying ? teamAway : teamHome;
                         // UtilServerDialog.showDialog(step.getGameState(), new DialogPlayerChoiceParameter(
-                        //   teamId, PlayerChoiceMode.SHADOWING, shadowers, null, 1), !actingTeam.getId().equals(teamId))
+                        //   teamId, PlayerChoiceMode.SHADOWING, shadowers, descriptionArray, 1), !actingTeam.getId().equals(teamId))
                         let (team_id, acting_team_id) = if game.home_playing {
                             (game.team_away.id.clone(), game.team_home.id.clone())
                         } else {
                             (game.team_home.id.clone(), game.team_away.id.clone())
                         };
                         let stop_timer = acting_team_id != team_id;
+                        // Java bb2020 ShadowingBehaviour :60-74: one description per shadower, its
+                        // MA with modifiers against the acting player's (Java's "disadavantage").
+                        let actor_ma = game.player(&actor_id).map_or(0, |p| p.movement_with_modifiers());
+                        let descriptions: Vec<String> = shadowers.iter().map(|id| {
+                            let diff = game.player(id).map_or(0, |p| p.movement_with_modifiers()) - actor_ma;
+                            if diff > 0 {
+                                format!("({diff} MA advantage)")
+                            } else if diff == 0 {
+                                "(equal MA)".to_string()
+                            } else {
+                                format!("({} MA disadavantage)", diff.abs())
+                            }
+                        }).collect();
                         crate::util::util_server_dialog::UtilServerDialog::show_dialog(
                             game,
                             ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
@@ -124,7 +137,7 @@ impl StepShadowingState {
                                     team_id: Some(team_id),
                                     player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::SHADOWING.get_name().to_string()),
                                     player_ids: shadowers.clone(),
-                                    descriptions: vec![],
+                                    descriptions,
                                     max_selects: 1,
                                     min_selects: 0,
                                 },

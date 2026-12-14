@@ -120,8 +120,10 @@ def main():
         ok &= tally(label, files, "PARITY:", None, expect, per_cell=2, raw=(raw, expect))
     skill = os.path.join("D:/ffb_sksweep", name, "results.txt")
     # TEST_STRATEGY: 116 squads (110 _sk + 6 _st), 10 seeds each; the 5 seed-hunt extras run only on fixed seeds.
-    ok &= tally("skill", [skill] if os.path.exists(skill) else [], "parity=", None, 116, per_cell=10,
-                raw=(glob.glob(os.path.join("D:/ffb_sksweep", name, "raw_*.txt")), 116))
+    # U4.3 added two squads (bb2016 ogre_ktm_sk, bb2020 dark_elf_stabmb_sk): 118 from cert25 on.
+    n_skill = 118 if (not m or int(m.group(1)) >= 25) else 116
+    ok &= tally("skill", [skill] if os.path.exists(skill) else [], "parity=", None, n_skill, per_cell=10,
+                raw=(glob.glob(os.path.join("D:/ffb_sksweep", name, "raw_*.txt")), n_skill))
     # R3.8: the options suite (scripts/options_gate.py, one `<cell> <squad>: <gate verdict>` line
     # per cell). The expected count is the gate's own cell list, so adding a cell moves it.
     options = os.path.join("D:/ffb_options", name, "summary.txt")
