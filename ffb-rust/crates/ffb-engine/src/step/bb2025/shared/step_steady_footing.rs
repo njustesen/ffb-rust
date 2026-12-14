@@ -266,11 +266,19 @@ impl StepSteadyFooting {
 
         // Java: if (skip || !skill.isPresent() || playerState.isHypnotized() ||
         //           playerState.isConfused() || playerState.getBase() == HIT_ON_GROUND)
+        //   (3.2.0 StepSteadyFooting.java:181)
+        // §U1.5 STEADY_FOOTING_NOT_ON_GROUND (6285f48f7, 07-22; 0909 StepSteadyFooting.java:185):
+        //   ... || playerState.isProneOrStunned() -- a player already down (a thrown player's
+        //   second landing on him) gets no roll and no dialog.
+        let down_already = game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_NOT_ON_GROUND)
+            && player_state.is_prone_or_stunned();
         if self.skip
             || !has_steady_footing
             || player_state.is_hypnotized()
             || player_state.is_confused()
             || player_state.base() == PS_HIT_ON_GROUND
+            || down_already
         {
             return self.fail(game, rng);
         }
@@ -840,6 +848,53 @@ mod tests {
             let out = s.start(&mut g, &mut GameRng::new(seed));
             assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(false))), published, "{rev:?}");
         }
+    }
+
+    /// §U1.5 STEADY_FOOTING_NOT_ON_GROUND (upstream 6285f48f7, master 07-22). A Steady Footing
+    /// player who is already Prone (a thrown player landing on him a second time, tape 1965900):
+    /// - 3.2.0 `bb2025/shared/StepSteadyFooting.java:181` fails only for skip / no skill /
+    ///   hypnotized / confused / HIT_ON_GROUND, so the coach is asked (`:189-194`, CONTINUE);
+    /// - 0909 `StepSteadyFooting.java:185` adds `|| playerState.isProneOrStunned()`: fail() at
+    ///   once, to the failure label, no die and no dialog.
+    #[test]
+    fn a_player_already_down_gets_no_steady_footing_from_the_switch_on() {
+        use ffb_model::enums::{PS_PRONE, PS_STUNNED};
+        use ffb_model::model::server_revision::ServerRevision;
+        for base in [PS_PRONE, PS_STUNNED] {
+            // base side: the dialog
+            let mut g = make_game();
+            g.server_revision = ServerRevision::base();
+            add_player_with_steady_footing(&mut g, "p1");
+            g.field_model.set_player_state("p1", PlayerState::new(base));
+            let mut s = StepSteadyFooting::new("fail_lbl".into(), "ok_lbl".into());
+            s.context = Some(make_context("p1"));
+            let mut rng = GameRng::new(1);
+            let out = s.start(&mut g, &mut rng);
+            assert_eq!(out.action, StepAction::Continue, "base {base}");
+            assert!(out.prompt.is_some(), "base {base}: the Steady Footing dialog");
+            assert_eq!(rng.call_count, 0);
+            // switch side: straight to the failure label, nothing rolled
+            let mut g = make_game();
+            g.server_revision = ServerRevision::at("0909").unwrap();
+            add_player_with_steady_footing(&mut g, "p1");
+            g.field_model.set_player_state("p1", PlayerState::new(base));
+            let mut s = StepSteadyFooting::new("fail_lbl".into(), "ok_lbl".into());
+            s.context = Some(make_context("p1"));
+            let mut rng = GameRng::new(1);
+            let out = s.start(&mut g, &mut rng);
+            assert_eq!(out.action, StepAction::GotoLabel, "0909 {base}");
+            assert_eq!(out.goto_label.as_deref(), Some("fail_lbl"));
+            assert!(out.prompt.is_none());
+            assert_eq!(rng.call_count, 0);
+        }
+        // a FALLING player (the first landing) is still asked at 0909
+        let mut g = make_game();
+        g.server_revision = ServerRevision::at("0909").unwrap();
+        add_player_with_steady_footing(&mut g, "p1");
+        let mut s = StepSteadyFooting::new("fail_lbl".into(), "ok_lbl".into());
+        s.context = Some(make_context("p1"));
+        let out = s.start(&mut g, &mut GameRng::new(1));
+        assert_eq!(out.action, StepAction::Continue);
     }
 
     /// `StepSteadyFooting.java:223-225`: on success, `if (removeCatchMode && hasBall(player))

@@ -11,6 +11,13 @@ pub trait InjuryMechanic: Mechanic {
     fn raised_by_nurgle_reason(&self) -> SendToBoxReason;
     fn raised_by_nurgle_message(&self) -> String;
     fn can_raise_infected_players(&self, team: &Team, team_result: &TeamResult, attacker: Option<&Player>, dead_player: &Player) -> bool;
+    /// [`Self::can_raise_infected_players`] with the game, for the parts Java reads through
+    /// `teamResult.getGame()` (the bb2025 acting player's action from §U1.5
+    /// PLAGUE_RIDDEN_BLOCK_ONLY). The callers hold the game; the Rust `TeamResult` does not.
+    fn can_raise_infected_players_in(&self, _game: &Game, team: &Team, team_result: &TeamResult,
+                                     attacker: Option<&Player>, dead_player: &Player) -> bool {
+        self.can_raise_infected_players(team, team_result, attacker, dead_player)
+    }
     fn infected_goes_to_reserves(&self) -> bool;
     fn can_raise_dead(&self, team: &Team, team_result: &TeamResult, dead_player: &Player) -> bool;
     fn raised_nurgle_type(&self) -> PlayerType;

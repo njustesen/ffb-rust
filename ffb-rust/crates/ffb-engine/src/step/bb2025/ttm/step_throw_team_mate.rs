@@ -555,6 +555,35 @@ mod tests {
         assert!(step.re_rolled_action.is_none());
     }
 
+    /// §U1.5 BALLISTA_RE_ROLL_OFFERED (61df45fe6, master 07-25; tape 1965900, Morg 'n' Thorg
+    /// fumbling a throw with no team re-roll left). 3.2.0 bb2025 `ThrowTeamMateBehaviour.java:113-114`
+    /// passes `reRollSkill = null`, so The Ballista is never offered; 0909 :113-114 reaches
+    /// `UtilServerReRoll.java:104-121`, which resolves the acting player's unused re-roll skill for
+    /// the action (`getReRollSkill` :146-151) and the dialog offers it.
+    #[test]
+    fn the_ballista_is_offered_on_a_failed_throw_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let seed = (0..500u64).find(|s| GameRng::new(*s).d6() == 1).expect("a seed rolling 1");
+        let run = |revision: ServerRevision| {
+            let mut game = make_game();
+            game.server_revision = revision;
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 0;
+            add_thrower(&mut game, "thrower", FieldCoordinate::new(10, 7), 4);
+            game.team_home.players[0].starting_skills
+                .push(ffb_model::model::skill_def::SkillWithValue::new(SkillId::TheBallista));
+            game.acting_player.player_id = Some("thrower".into());
+            game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+            let mut step = StepThrowTeamMate::new();
+            step.thrown_player_id = Some("tp1".into());
+            step.start(&mut game, &mut GameRng::new(seed)).prompt
+        };
+        assert!(run(ServerRevision::base()).is_none(), "3.2.0: no Ballista offer without a team re-roll");
+        assert!(matches!(run(ServerRevision::at("0909").unwrap()),
+            Some(ffb_model::prompts::AgentPrompt::ReRollOffer { .. })),
+            "0909: the failed throw is offered The Ballista");
+    }
+
     #[test]
     fn already_rerolled_no_source_goes_to_next() {
         let mut game = make_game();

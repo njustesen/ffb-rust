@@ -48,6 +48,24 @@ impl InjuryMechanicTrait for InjuryMechanic {
             && !UtilCards::has_skill_to_cancel_property(dead_player, NamedProperties::ALLOWS_RAISING_LINEMAN)
     }
 
+    /// §U1.5 PLAGUE_RIDDEN_BLOCK_ONLY (2ef664d8c, master 07-19): 0909
+    /// `mechanics/bb2025/InjuryMechanic.java:37-41` reads `teamResult.getGame().getActingPlayer()
+    /// .getPlayerAction()` and raises only when it is `isBlock()` (BLOCK, VICIOUS_VINES, BLITZ;
+    /// 0909 `PlayerAction.java:167-169`). 3.2.0 `InjuryMechanic.java:36-42` has no action check (a
+    /// foul casualty raised a Rotter, tape 1963722).
+    fn can_raise_infected_players_in(&self, game: &Game, team: &Team, team_result: &TeamResult,
+                                     attacker: Option<&Player>, dead_player: &Player) -> bool {
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::PLAGUE_RIDDEN_BLOCK_ONLY) {
+            use ffb_model::enums::PlayerAction;
+            let is_block = matches!(game.acting_player.player_action,
+                Some(PlayerAction::Block | PlayerAction::ViciousVines | PlayerAction::Blitz));
+            if !is_block {
+                return false;
+            }
+        }
+        self.can_raise_infected_players(team, team_result, attacker, dead_player)
+    }
+
     fn infected_goes_to_reserves(&self) -> bool { true }
 
     fn can_raise_dead(
@@ -237,6 +255,34 @@ mod tests {
         assert!(m.can_raise_infected_players(&team, &tr, Some(&attacker), &kroxigor), "type only: raised");
         kroxigor.keywords = vec!["Big Guy".into()];
         assert!(!m.can_raise_infected_players(&team, &tr, Some(&attacker), &kroxigor), "keyword: not raised");
+    }
+
+    /// §U1.5 PLAGUE_RIDDEN_BLOCK_ONLY (upstream 2ef664d8c, master 07-19; tape 1963722, a foul
+    /// casualty). 3.2.0 `mechanics/bb2025/InjuryMechanic.java:36-42` raises whatever the acting
+    /// player's action; 0909 `InjuryMechanic.java:37-41` only when `playerAction.isBlock()`
+    /// (`PlayerAction.java:167-169`: BLOCK, VICIOUS_VINES, BLITZ).
+    #[test]
+    fn plague_ridden_raises_only_during_a_block_from_the_switch_on() {
+        use ffb_model::enums::{PlayerAction, SkillId};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let m = InjuryMechanic::new();
+        let team = empty_team(vec![]);
+        let tr = empty_team_result();
+        let mut attacker = bare_player();
+        attacker.starting_skills = vec![SkillWithValue::new(SkillId::NurglesRot)];
+        let dead = bare_player();
+        let mut game = ffb_model::model::Game::new(empty_team(vec![]), empty_team(vec![]), Rules::Bb2025);
+        for (action, at_0909) in [(Some(PlayerAction::Foul), false), (None, false),
+                                  (Some(PlayerAction::Block), true), (Some(PlayerAction::Blitz), true),
+                                  (Some(PlayerAction::ViciousVines), true), (Some(PlayerAction::Stab), false)] {
+            game.acting_player.player_action = action;
+            game.server_revision = ServerRevision::base();
+            assert!(m.can_raise_infected_players_in(&game, &team, &tr, Some(&attacker), &dead), "3.2.0 {action:?}");
+            game.server_revision = ServerRevision::at("0909").unwrap();
+            assert_eq!(m.can_raise_infected_players_in(&game, &team, &tr, Some(&attacker), &dead), at_0909,
+                "0909 {action:?}");
+        }
     }
 
     #[test]

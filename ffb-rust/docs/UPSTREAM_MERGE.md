@@ -640,3 +640,42 @@ Checks: generator ports 77 equal / 0 differ; step parameters 107 differ (baselin
 behaviours 0 differ; skill properties 0/0; tracker missing 0 / found 0. `cargo test --workspace`
 green. Merged with `u15` (already up to date). Base gate (`--mask 0x1F --n 3`, 10 matchups,
 in-repo jar): 30/30 on parity, reports, events and stack (seeds 1216782-1216979).
+
+## U1.5 kick-off, Bullseye and singles (u15i, 2026-12-14)
+
+Same method (88 tapes; 77 OK at the start, after the merged dodge rework and Broken Shoulder).
+Java 3.2.0 = `ffb-java/ffb`, the oracle side = `D:/ffb_scratch/u14_0909` (every stop here is an
+OLD tape, played at 0909). Every switch is bb2025 only and named in `SWITCHES` by master date.
+
+| # | switch | upstream (master date) | Java 3.2.0 side | Java oracle side (0909) | Rust | unit tests | tapes |
+|---|---|---|---|---|---|---|---|
+| i1 | DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX | `1179e94be` (04-02) | bb2025 `StepMoveDodge.java` handleCommand Arm Bar answer re-enters the re-roll path (JD-005); `:426` the Break Tackle + Diving Tackle what-if compares `getUnusedSkillWithProperty(...) != null` (an Optional, always true) | `StepMoveDodge.java:226` the Arm Bar choice fails the dodge; `:430` `.isPresent()` (Break Tackle needs the skill) | `step/bb2025/move_/step_move_dodge.rs` | `the_arm_bar_answer_fails_the_dodge_from_the_switch_on`, `break_tackle_does_not_answer_a_diving_tackle_threat_from_the_switch_on` | 1964661, 1965221 (Arm Bar); 1963966, 1964567 (DT threat, the pre-DT re-roll is offered) |
+| i2 | DT_RE_ROLL_FAILURE_KEEPS_ROLL | `95f4deee4` (07-08) | `StepMoveDodge.java:229-236` a failed pre-Diving-Tackle re-roll (Loner) fails the dodge | `:230-231` the successful dodge stands, Diving Tackle is asked next | `step_move_dodge.rs` | `a_failed_loner_roll_on_the_diving_tackle_re_roll_keeps_the_dodge_from_the_switch_on` | 1964012 |
+| i3 | PLAGUE_RIDDEN_BLOCK_ONLY | `2ef664d8c` (07-19) | `mechanics/bb2025/InjuryMechanic.java:36-42` raises whatever the action | `InjuryMechanic.java:37-41` only for `playerAction.isBlock()` (`PlayerAction.java:167-169`: Block, Blitz, Vicious Vines) | `ffb-mechanics` `InjuryMechanic::can_raise_infected_players_in` (bb2025 override); callers `step_apothecary.rs`, `util_server_injury.rs` | `plague_ridden_raises_only_during_a_block_from_the_switch_on` | 1963722 (a foul casualty) |
+| i4 | STEADY_FOOTING_NOT_ON_GROUND | `6285f48f7` (07-22) | bb2025 `StepSteadyFooting.java:181` rolls for any player | `StepSteadyFooting.java:185` fails at once for a prone / stunned player | `step/bb2025/shared/step_steady_footing.rs` | `a_player_already_down_gets_no_steady_footing_from_the_switch_on` | 1964135, 1965146 (Bullseye onto a square whose holder answers Steady Footing) |
+| i5 | BALLISTA_RE_ROLL_OFFERED | `61df45fe6` (07-25) | bb2025 `ThrowTeamMateBehaviour.java:113-114` passes `reRollSkill = null` | `ThrowTeamMateBehaviour.java:113-114` -> `UtilServerReRoll.java:104-121` (`getRollSkill`, `getReRollSkill` :146-151): the acting player's unused re-roll skill for the action | `skill_behaviour/bb2025/throw_team_mate_behaviour.rs` | `the_ballista_is_offered_on_a_failed_throw_from_the_switch_on` | 1965900 |
+| i6 | TAUNT_NOT_WHEN_DISTRACTED | `bf8e33160`, `76e63e18a`, `c3c495221` (06-19), `9feb550c5` (06-19, refactor), end state `f441545ba` (08-02) | bb2025 `block/StepFollowup.java:169` asks Taunt whatever the defender's state | `StepFollowup.java:169-170` adds `!defenderState.isDistracted()` (current state, :125) | `step/bb2025/block/step_followup.rs` | `a_distracted_defender_gets_no_taunt_dialog_from_the_switch_on` | 1966002 (a Confused Taunt defender) |
+| i7 | DIVING_CATCH_CHOICE | `c9f8dc6b4` (08-28) | bb2025 `StepCatchScatterThrowIn.java:143-160` (DECLARE_DIVING_CATCH / DIVING_CATCH answers), `:318-331`, `:443-500` (`divingCatch`) | `StepCatchScatterThrowIn.java:147-174` (one CATCH answer: catcher set, ball / bomb moved), `:433-495` `askForDivingCatch` (acting team then the other team, PlayerChoiceMode CATCH, the direct catcher first), `:497-503`; no-catcher throw-in and bomb scatter | `step/bb2025/shared/step_catch_scatter_throw_in.rs` (phases AskActive / AskPassive, `ask_for_diving_catch`, `catch_coordinate`, `direct_catcher`); `ffb-model` `PlayerChoiceMode::CATCH` | `a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on` | 1966067 (kick-off) |
+
+Notes:
+
+- `SWITCHES` needs one commit per switch (`tag()` names the last switch on); the Arm Bar and the
+  Break Tackle fixes are one commit, so they are one switch.
+- 3.2.0 tests pinned to `ServerRevision::base()`: `diving_catch_phase_progression_via_select_player`.
+- Upstream fixed JD-005 (the Arm Bar answer re-entering the re-roll) for bb2025 at 04-02
+  (`1179e94be`); at base Rust keeps the 3.2.0 behaviour.
+- Not ported: `c84a23c86` (07-24, a report-only null-skill guard); the DEFLECTED branches of the
+  bb2025 StepCatchScatterThrowIn, which `c9f8dc6b4` removes (only bb2020 produces them, so they
+  stay); the local-game BOMB_BOUNCES_ON_EMPTY_SQUARES option of `c9f8dc6b4`; the Taunt interim
+  state 06-19..08-02 (standing and not distracted), which no oracle point plays.
+
+Acceptance (OK of 88): **77** at the start; **86** after i1-i4 and i7 (1963722, 1963966, 1964012,
+1964135, 1964567, 1964661, 1965146, 1965221, 1966067 run to the end; 1965900 moved on to the
+Ballista dialog); **88** after i5 and i6 (1965900, 1966002 run to the end). No first stop is
+left.
+
+Checks after each group: generator ports 77 equal / 0 differ; step parameters 107 differ
+(baseline); skill behaviours 0 differ (5 no Rust file); skill properties 0/0; tracker missing 0 /
+found 0. Merged with `u15` (abda8f64a). `cargo test --workspace` green. Base gate (`--mask 0x1F
+--n 3`, 10 matchups, in-repo jar): 30/30 on parity, reports, events and stack (seeds
+1224487-1224564).
