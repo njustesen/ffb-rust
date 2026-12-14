@@ -283,6 +283,35 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     Break Tackle / Fury / Unchannelled 3; defender id kept 4; turn data 2; Getting Even 2;
     single fields 5 (tape ids in `UPSTREAM_MERGE.md`). From here U1.5 is acceptance-driven:
     the next group is the one that unblocks the most tapes (leader / team captain first).
+  - 12-14 ~21:10 (on u15 68a8f6316) **acceptance 60/88** after the acceptance-driven
+    groups 1-12 (19 switches: Leader / Team Captain, apothecary multiple, foul / end-moving
+    defender, Getting Even, Grab-Sidestep option, Weather Mage, stand-up confusion, chainsaw
+    kickback, Jump Up order, TTM out of bounds, pass block state, concession SPP, assign
+    touchdowns, player-loss count) and squig rage; gate 30/30 at base. Two 3.2.0 Rust bugs fixed
+    on the way (StepFoulChainsaw requiresArmourBreak, StepAssignTouchdowns GUI pick). Left (28):
+    re-roll dialog layer 9 + Break Tackle / Fury / Unchannelled 4 (both need upstream's
+    ReRollService, a port of its own), kick-off/scatter axis 4, TTM Bullseye 2, singles 9.
+  - 12-14 ~22:00 **acceptance 67/88**: the re-roll service layer (switches
+    EXPLICIT_TEAM_RE_ROLL_SOURCES 11-04, APOTHECARY_CHOICE_FROM_DIALOG 10-27; on at 1121) merged
+    into u15 and cert13 (cert13 now carries u15: merged 12-14 ~21:20, before the cert26 freeze;
+    every U1.5 change is behind a switch, base gate 30/30).
+  - 12-14 ~23:00 **acceptance 77/88**: the 1121 bb2025 dodge rework (switch
+    OPTIONAL_DODGE_MODIFIERS 10-23: optional Break Tackle, the modifier-choice dialog and
+    `clientReRollModifierChoice`, the Diving Tackle look-ahead, the dodge preview) and
+    BROKEN_SHOULDER (11-15, a bb2025 SeriousInjury of its own) merged into u15 and cert13; base
+    gate 30/30, workspace tests green. Left 11: kick-off 1, TTM Bullseye 2, selectBlitzTarget 1,
+    singles 7 (agent). Not ported, no tape needs them: the same modifier choice on the other 1121
+    rolls (jump, pick-up, intercept, catch, Right Stuff), DUMP_OFF_PASS_BLOCK, optional Consummate
+    Professional.
+  - 12-15 ~00:20 **acceptance 88/88**, no first stop left: 7 more switches at 0909 (Arm Bar and
+    Break Tackle dodge fix, Diving Tackle re-roll keeps the roll, Plague Ridden on a block only,
+    Steady Footing not for a player already down, The Ballista offered, Taunt not when
+    distracted, Diving Catch as one catcher choice), none a 3.2.0 Rust bug; base gate 30/30.
+    Merged into u15 and cert13. **Not done yet:** U1.5's criterion is every U1.2 row ticked, and
+    no row ledger exists; the agents also named behaviours no tape needs (the modifier choice on
+    the other 1121 rolls, DUMP_OFF_PASS_BLOCK, optional Consummate Professional, ...). Agent
+    (u15j): a `port` column in `upstream_delta.csv` for all 420 rows (switch / option / none with
+    a checkable reason / open), then the open rows ported.
 - [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
@@ -496,27 +525,6 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     gate). Gate 12/12 incl. goblin / chaos_dwarf ACTIONS; bc8 re-verdict 19/20 with s1198790
     SAME (s1198747 is the live-tape drift both engines share). U5.1's compare reds are all
     closed; next: bc10 `--reverdict` on the rebuilt binaries, then the 1,000.
-  - (U1.5, 12-14 ~23:00) **acceptance 77/88**: the 1121 bb2025 dodge rework (switch
-    OPTIONAL_DODGE_MODIFIERS 10-23: optional Break Tackle, the modifier-choice dialog and
-    `clientReRollModifierChoice`, the Diving Tackle look-ahead, the dodge preview) and
-    BROKEN_SHOULDER (11-15, a bb2025 SeriousInjury of its own) merged into u15 and cert13; base
-    gate 30/30, workspace tests green. Left 11: kick-off 1, TTM Bullseye 2, selectBlitzTarget 1,
-    singles 7 (agent). Not ported, no tape needs them: the same modifier choice on the other 1121
-    rolls (jump, pick-up, intercept, catch, Right Stuff), DUMP_OFF_PASS_BLOCK, optional Consummate
-    Professional.
-  - (U1.5, 12-14 ~22:00) **acceptance 67/88**: the re-roll service layer (switches
-    EXPLICIT_TEAM_RE_ROLL_SOURCES 11-04, APOTHECARY_CHOICE_FROM_DIALOG 10-27; on at 1121) merged
-    into u15 and cert13 (cert13 now carries u15: merged 12-14 ~21:20, before the cert26 freeze;
-    every U1.5 change is behind a switch, base gate 30/30). Next: the dodge rework (group 5,
-    6 tapes, agent), Broken Shoulder (1), kick-off/scatter axis (4), TTM Bullseye (2), singles.
-  - (U1.5, 12-14 ~21:10, on u15 68a8f6316) **acceptance 60/88** after the acceptance-driven
-    groups 1-12 (19 switches: Leader / Team Captain, apothecary multiple, foul / end-moving
-    defender, Getting Even, Grab-Sidestep option, Weather Mage, stand-up confusion, chainsaw
-    kickback, Jump Up order, TTM out of bounds, pass block state, concession SPP, assign
-    touchdowns, player-loss count) and squig rage; gate 30/30 at base. Two 3.2.0 Rust bugs fixed
-    on the way (StepFoulChainsaw requiresArmourBreak, StepAssignTouchdowns GUI pick). Left (28):
-    re-roll dialog layer 9 + Break Tackle / Fury / Unchannelled 4 (both need upstream's
-    ReRollService, a port of its own), kick-off/scatter axis 4, TTM Bullseye 2, singles 9.
   - 12-14 ~19:05: bc10 re-verdict (full compare) 93/100; the 7 reds were two Rust bugs, fixed
     and merged: a waiting Swarming step is also the stack top (Java `pushCurrentStepOnStack`,
     bb2025 StepSwarming :164 / :196, bb2020 / bb2016 SwarmingBehaviour), and Fireball against
@@ -536,6 +544,15 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     offers the re-roll as no fumble (StepPass :236/:249/:252). Each with a Java-cited test (the
     agent argued fail-without-fix from the asserted values, not by a fix-off run). The set keeps
     running on cert25 as a bug finder; its certificate run is on the next frozen pair.
+  - 12-15 ~00:40 (merged): 6 more reds to game ~280. Four (s1216808, s1218251, s1221438,
+    s1223761) are GREEN on the head already. Two were live-only (both replays agreed, the live
+    server differed) -- bugs in the BC bot path of `ffb-server/src/bot.rs`: a Kick / Throw
+    Team-Mate declaration was folded live (rolled Bone Head at once) where Java parks it
+    (bb2025 StepInitSelecting :132-138), and a parked Punt reached StepInitSelecting as the bot's
+    own action instead of the server's reading of its command (PUNT is forceDispatch,
+    PlayerAction :123-125). Fix: TTM / KTM park live; `server_view` hands the engine what the
+    server decodes from the taped command; 2 tests. s1198747 (bc8) was a tape recorded before
+    0f8bb09b0; a fresh game is GREEN. All three repros GREEN.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
