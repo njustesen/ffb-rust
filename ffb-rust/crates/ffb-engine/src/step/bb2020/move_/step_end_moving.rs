@@ -138,12 +138,15 @@ impl Step for StepEndMoving {
         //       CLIENT_THROW_TEAM_MATE / CLIENT_KICK_TEAM_MATE → dispatchPlayerAction(dispatchPlayerAction)
         // Java: CLIENT_USE_SKILL (canAddBlockDie + isSkillUsed) → dispatchPlayerAction(dispatchPlayerAction)
         // a foul's target travels with its command (Java CLIENT_FOUL's defender id)
-        if let Action::Foul { target_id } = action {
+        // (CLIENT_FOUL with usingChainsaw set decodes to FoulWithChainsaw; Java :130 takes both)
+        if let Action::Foul { target_id } | Action::FoulWithChainsaw { target_id } = action {
             self.block_defender_id = Some(target_id.clone());
+            self.using_chainsaw = matches!(action, Action::FoulWithChainsaw { .. });
         }
         match action {
             Action::Block { .. }
             | Action::Foul { .. }
+            | Action::FoulWithChainsaw { .. }
             | Action::HandOff { .. }
             | Action::Pass { .. }
             | Action::ThrowTeamMate { .. }
@@ -416,7 +419,15 @@ impl StepEndMoving {
             // time (found 2026-11-29: every model foul made from the move prompt ended this way).
             // `rules` as for BlitzBlock above (the edition-gated default).
             PlayerAction::Foul | PlayerAction::FoulMove => {
-                Some(Foul::build_sequence(&FoulParams { fouled_defender_id: block_defender_id, rules, ..Default::default() }))
+                // Java :129-135 replays the CLIENT_FOUL into the foul sequence, where bb2020
+                // StepInitFouling :97 reads its usingChainsaw; here the flag travels with the
+                // target (from the command, or published by StepInitMoving with the dispatch;
+                // FUMBBL bb2020 1875006 cmd 155).
+                Some(Foul::build_sequence(&FoulParams {
+                    fouled_defender_id: block_defender_id,
+                    using_chainsaw: self.using_chainsaw,
+                    rules,
+                }))
             }
             // Java: HAND_OVER | HAND_OVER_MOVE | PASS | PASS_MOVE | HAIL_MARY_PASS → Pass
             PlayerAction::HandOver
@@ -706,6 +717,26 @@ mod tests {
         let init = out.pushes.iter().flatten().find(|s| s.step_id == StepId::InitFouling).expect("InitFouling pushed");
         assert!(init.params.iter().any(|p| matches!(p, StepParameter::FoulDefenderId(d) if d == "def1")),
                 "InitFouling must get the foul's target: {:?}", init.params);
+    }
+
+    /// Java bb2020 StepEndMoving :129-135 dispatches on every CLIENT_FOUL, a chainsaw foul's
+    /// too (the server decodes usingChainsaw = true to FoulWithChainsaw; FUMBBL bb2020 1874990).
+    #[test]
+    fn a_chainsaw_foul_command_passes_its_target_to_init_fouling() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::FoulMove);
+        let mut step = StepEndMoving::new();
+        step.dispatch_player_action = Some(PlayerAction::Foul);
+        let action = crate::action::Action::FoulWithChainsaw { target_id: "def1".into() };
+        let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        let init = out.pushes.iter().flatten().find(|s| s.step_id == StepId::InitFouling).expect("InitFouling pushed");
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::FoulDefenderId(d) if d == "def1")),
+                "InitFouling must get the foul's target: {:?}", init.params);
+        // Java replays the command into StepInitFouling, which reads usingChainsaw (:97); without
+        // it StepFoulChainsaw rolled no chainsaw die (1875006: one die short).
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true))),
+                "InitFouling must get the command's chainsaw flag: {:?}", init.params);
     }
 
     #[test]

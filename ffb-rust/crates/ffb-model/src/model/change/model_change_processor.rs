@@ -214,6 +214,7 @@ fn java_set_acting_player_id(game: &mut Game, player_id: Option<String>) {
     // Rust-only per-activation fields, reset like the engine's set_player does.
     ap.took_square = false;
     ap.blood_lust_discards_move_stack = false;
+    ap.move_stack_at_selection = false;
     ap.move_after_foul = false;
     let strength = match game.acting_player.player_id.clone() {
         // ZappedPlayer: getStatWithModifiers(ST, position strength) over the original's modifiers.

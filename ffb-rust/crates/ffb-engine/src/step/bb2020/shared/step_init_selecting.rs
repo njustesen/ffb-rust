@@ -252,8 +252,14 @@ impl StepInitSelecting {
         }
         // :136-137
         util_server_steps::change_player_action(game, player_id, pa, jumping);
-        // :139 EXECUTE_STEP
-        if self.dispatch_player_action.is_some() {
+        // :139 EXECUTE_STEP. executeStep's first two branches (:422-427: an enforced timeout or
+        // fEndTurn ends the turn, fEndPlayerAction the action) come before the dispatch; the
+        // no-dispatch tail below is only its last branch (:441-447). FUMBBL bb2020 1874948 cmd
+        // 1096: a timeout enforced on the opponent's CLIENT_ILLEGAL_PROCEDURE ends the turn at
+        // the next declaration.
+        if self.dispatch_player_action.is_some() || game.timeout_enforced || self.end_turn
+            || self.end_player_action
+        {
             return self.execute_step(game, rng);
         }
         // :441-447 no dispatch: prepareStandingUp() (:451-474), NEXT_STEP only for these three.
@@ -415,13 +421,18 @@ impl StepInitSelecting {
                         }
                     }
                 }
-                // Post-Black-Ink continuation: the acting player still carries MOVE and Java's
-                // phase 2 simply moves them (sendMoveAction). Re-dispatch the MOVE so
-                // EndSelecting pushes the Move sequence and the agent gets the ordinary Move
-                // prompt — clearing here handed the activation to a different player.
+                // Post-Black-Ink / skipped-Raiding-Party continuation: the acting player still
+                // carries MOVE. Java start() (:411-417) does not execute, so the step WAITS with
+                // the acting player in place: the coach's CLIENT_MOVE dispatches MOVE (:177-185)
+                // and a second CLIENT_USE_SKILL Raiding Party dispatches RAIDING_PARTY again
+                // (:338-341). Dispatching MOVE here sent that second use to StepInitMoving, which
+                // drops it (FUMBBL bb2020 1875173 cmd 108). Clearing here handed the activation
+                // to a different player, so the wait is a move prompt, as the gaze's above.
                 Some(PlayerAction::Move) => {
-                    self.dispatch_player_action = Some(PlayerAction::Move);
-                    return self.execute_step(game, _rng);
+                    if let Some(player_id) = game.acting_player.player_id.clone() {
+                        let squares = crate::legal_actions::legal_move_targets(game, &player_id);
+                        return StepOutcome::cont().with_prompt(AgentPrompt::Move { player_id, squares });
+                    }
                 }
                 // Post-BLITZ_SELECT continuation. StepSelectBlitzTargetEnd sets the acting action
                 // back to BLITZ_MOVE and pushes the Select sequence, which lands here with the
@@ -979,6 +990,8 @@ impl StepInitSelecting {
                 let from = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
                 self.dispatch_player_action = Some(PlayerAction::Move);
+                // the path is delivered here, before StepBloodLust, as Java's client does
+                game.acting_player.move_stack_at_selection = true;
                 let mut out = self.execute_step(game, rng)
                     .publish(StepParameter::MoveStack(path.clone()));
                 if let Some(c) = from {
@@ -994,6 +1007,7 @@ impl StepInitSelecting {
                 let from = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
                 self.dispatch_player_action = Some(PlayerAction::BlitzMove);
+                game.acting_player.move_stack_at_selection = true;
                 let mut out = self.execute_step(game, rng)
                     .publish(StepParameter::MoveStack(path.clone()));
                 if let Some(c) = from {
@@ -1863,6 +1877,28 @@ mod tests {
         let _ = out2;
     }
 
+    /// Java bb2020 StepInitSelecting start() (:411-417) does not execute: after a Raiding Party
+    /// the coach skipped (StepRaidingParty :103-110, SKIP_STEP back into the Select sequence,
+    /// EndSelecting :364-369) the step waits with the MOVE player in place, and a second
+    /// CLIENT_USE_SKILL Raiding Party dispatches RAIDING_PARTY again (:338-341). Rust dispatched
+    /// MOVE at once, so the second use reached StepInitMoving and was dropped (FUMBBL bb2020
+    /// 1875173 cmd 108).
+    #[test]
+    fn a_skipped_raiding_party_waits_for_the_coach_with_the_move_player() {
+        use ffb_model::enums::SkillId;
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(step.dispatch_player_action, None, "the step must wait, not dispatch MOVE");
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
+        let _ = step.handle_command(&Action::UseSkill { skill_id: SkillId::RaidingParty, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.dispatch_player_action, Some(PlayerAction::RaidingParty));
+    }
+
     /// Java `StepInitSelecting:177` CLIENT_MOVE: the FIRST move command of a `*_MOVE` activation
     /// lands on THIS step. It publishes MOVE_START + MOVE_STACK and sets
     /// `fDispatchPlayerAction = PlayerAction.MOVE` — and crucially it does NOT rewrite the acting
@@ -2047,6 +2083,23 @@ mod tests {
         assert_eq!(out.goto_label.as_deref(), Some("end_label"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(_))));
+    }
+
+    /// Java bb2020 StepInitSelecting CLIENT_ACTING_PLAYER ends in EXECUTE_STEP (:139), and
+    /// executeStep's first branch (:422-424) ends the turn when a timeout was enforced
+    /// (AbstractStep.handleIllegalProcedure :287-300 on the opponent's CLIENT_ILLEGAL_PROCEDURE).
+    /// FUMBBL bb2020 1874948 cmd 1096: Rust parked the MOVE and the away turn went on.
+    #[test]
+    fn a_declaration_after_an_enforced_timeout_ends_the_turn() {
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", ffb_model::types::FieldCoordinate::new(10, 7));
+        game.timeout_enforced = true;
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: PlayerAction::Move, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.goto_label.as_deref(), Some("end_label"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))), "{:?}", out.published);
     }
 
     /// A blitzer "p1" that has chosen its target and not moved yet.

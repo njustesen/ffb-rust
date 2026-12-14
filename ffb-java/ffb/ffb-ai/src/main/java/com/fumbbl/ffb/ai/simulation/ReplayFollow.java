@@ -286,14 +286,32 @@ final class ReplayFollow {
     /** Shuffle seeds tried for a shuffle-picked outcome (a 1-in-11 pick misses 64 seeds ~0.2%). */
     static final int SHUFFLE_TRIES = 64;
 
-    /** Whether the replay's next syncs hold an outcome the engine picks by Collections.shuffle. */
-    boolean shuffledPickAhead(int from) {
+    /** Shuffle seeds tried for a prayer: the prayer (1 in up to 16) and, for a random-player
+     * prayer such as Stiletto, the player (1 in up to 11) come from the same shuffle stream. */
+    static final int PRAYER_SHUFFLE_TRIES = 2048;
+
+    /**
+     * How many shuffle seeds to try when the replay's next syncs hold an outcome the engine picks
+     * by Collections.shuffle (0: none ahead).
+     */
+    int shuffledPickAhead(int from) {
         for (int k = from; k < Math.min(from + 3, syncs.size()); k++) {
             if (reportOf(syncs.get(k), "throwAtPlayer") != null) {
-                return true;
+                return SHUFFLE_TRIES;
             }
         }
-        return false;
+        // bb2020 StepApplyKickoffResult :447-451 / :464-468 (Cheering Fans; the pre-game
+        // StepPrayers :87 picks the same way): the prayer is the first of the shuffled available
+        // prayer rolls, so the replay's prayerRoll is a shuffle outcome, and a random-player
+        // prayer (RandomSelectionPrayerHandler :22, PlayerSelector :22-25) shuffles again. It
+        // shows up to 4 syncs after the kick (scatter, kick-off result, cheering fans, prayer);
+        // U3.2, 1875062 sync 50.
+        for (int k = from; k < Math.min(from + 6, syncs.size()); k++) {
+            if (reportOf(syncs.get(k), "prayerRoll") != null) {
+                return PRAYER_SHUFFLE_TRIES;
+            }
+        }
+        return 0;
     }
 
     /** How many replay syncs ahead a die's value may show. */
@@ -586,6 +604,59 @@ final class ReplayFollow {
                 ? invented("randomPlayer", sides, index + 1, "dodgy snack " + picked.getId()) : null;
         }
 
+        /** Replay syncs whose Officious Ref report has been inverted into dice. */
+        final java.util.Set<Integer> refsSpent = new java.util.HashSet<>();
+        /** The Officious Ref victims being inverted, home then away. */
+        final java.util.ArrayDeque<String> refIds = new java.util.ArrayDeque<>();
+
+        /**
+         * Officious Ref (bb2020 StepApplyKickoffResult.handleOfficiousRef :648-705) picks the
+         * victim per team with randomPlayer(playersOnField(team)) (:666, :673; playersOnField
+         * :763-776 = the team's players in roster order whose square is in FIELD bounds), home
+         * first; DiceRoller.randomPlayer takes players[rollDice(n) - 1]. The report carries only
+         * the picked ids (kickoffOfficiousRef playerIdsHit), so each die is the next id's
+         * position; the d6 per victim (insertSteps :708) is the officiousRefRoll's roll (U3.2,
+         * 1875228: the d11 took the officiousRefRoll and the ref's d6 the next scatter).
+         */
+        private Integer officiousRef(int sides) {
+            if (gs == null || !onStack(".StepApplyKickoffResult", "handleOfficiousRef")) {
+                return null;
+            }
+            if (refIds.isEmpty()) {
+                JsonObject rep = null;
+                for (int k = r; k < Math.min(r + LOOKAHEAD, syncs.size()) && rep == null; k++) {
+                    if (!refsSpent.contains(k)) {
+                        rep = reportOf(syncs.get(k), "kickoffOfficiousRef");
+                        if (rep != null) {
+                            refsSpent.add(k);
+                        }
+                    }
+                }
+                JsonValue ids = rep != null ? rep.get("playerIdsHit") : null;
+                if (ids == null || !ids.isArray()) {
+                    return null;
+                }
+                for (JsonValue id : ids.asArray()) {
+                    refIds.add(id.asString());
+                }
+            }
+            Game game = gs.getGame();
+            Player<?> picked = refIds.isEmpty() ? null : game.getPlayerById(refIds.poll());
+            if (picked == null) {
+                return null;
+            }
+            Team team = game.getTeamHome().hasPlayer(picked) ? game.getTeamHome() : game.getTeamAway();
+            List<Player<?>> onField = new ArrayList<>();
+            for (Player<?> p : team.getPlayers()) {
+                if (com.fumbbl.ffb.FieldCoordinateBounds.FIELD.isInBounds(game.getFieldModel().getPlayerCoordinate(p))) {
+                    onField.add(p);
+                }
+            }
+            int index = onField.indexOf(picked);
+            return index >= 0 && onField.size() == sides
+                ? invented("randomPlayer", sides, index + 1, "officious ref " + picked.getId()) : null;
+        }
+
         /** Replay syncs whose turnEnd heat exhaustions have been inverted into dice. */
         final java.util.Set<Integer> heatSpent = new java.util.HashSet<>();
         final java.util.ArrayDeque<String> heatIds = new java.util.ArrayDeque<>();
@@ -769,6 +840,9 @@ final class ReplayFollow {
             }
             if ("randomPlayer".equals(method)) {
                 Integer inverted = dodgySnack(sides);
+                if (inverted == null) {
+                    inverted = officiousRef(sides);
+                }
                 if (inverted != null) {
                     return inverted;
                 }
@@ -1385,9 +1459,10 @@ final class ReplayFollow {
             // StepThrowARock :103-104 shuffles the targets and takes the first; 1964896). The replay
             // shows only the outcome, so other shuffle seeds are tried; the tape carries the seed.
             Long pickSeed = null;
-            if (pick == null && shuffledPickAhead(real.r)) {
+            int shuffleTries = pick == null ? shuffledPickAhead(real.r) : 0;
+            if (shuffleTries > 0) {
                 for (Candidate c : candidates) {
-                    for (long s = 1; s <= SHUFFLE_TRIES && pick == null; s++) {
+                    for (long s = 1; s <= shuffleTries && pick == null; s++) {
                         Attempt probe = new Attempt(real);
                         probe.shuffleSeed = real.r + s * 1_000_003L;
                         run(copy(gameState), probe, c);

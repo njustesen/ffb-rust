@@ -247,12 +247,17 @@ impl Step for StepInitMoving {
 
             // Java: CLIENT_FOUL → dispatchPlayerAction(FOUL)
             // Guard: FOUL_MOVE && !hasFouled
-            Action::Foul { target_id } => {
+            // (:188-193; the server decodes a CLIENT_FOUL with usingChainsaw set to
+            // FoulWithChainsaw, the same command to Java: FUMBBL bb2020 1874990 cmd 435)
+            Action::Foul { target_id } | Action::FoulWithChainsaw { target_id } => {
                 if player_action == Some(PlayerAction::FoulMove) && !has_fouled {
                     // the target travels as the block's does (StepEndMoving hands it to the Foul
                     // sequence; Java reads it from the CLIENT_FOUL command)
+                    // and so does the command's chainsaw flag (bb2020 StepInitFouling :97)
                     return self.dispatch_player_action(PlayerAction::Foul)
-                        .publish(StepParameter::BlockDefenderId(target_id.clone()));
+                        .publish(StepParameter::BlockDefenderId(target_id.clone()))
+                        .publish(StepParameter::UsingChainsaw(
+                            matches!(action, Action::FoulWithChainsaw { .. })));
                 }
             }
 
@@ -1159,6 +1164,25 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel);
         let has_dispatch = out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Foul))));
         assert!(has_dispatch, "should publish DispatchPlayerAction(Foul)");
+    }
+
+    /// Java bb2020 StepInitMoving :188-193 takes every CLIENT_FOUL during FOUL_MOVE, its
+    /// usingChainsaw flag included (the server decodes that one to FoulWithChainsaw); FUMBBL
+    /// bb2020 1874990 cmd 435 had the chainsaw foul after a move ignored.
+    #[test]
+    fn a_chainsaw_foul_after_a_move_dispatches_the_foul() {
+        let mut game = make_game();
+        game.acting_player.player_action = Some(PlayerAction::FoulMove);
+        game.acting_player.has_fouled = false;
+        let mut step = StepInitMoving::new("end".into());
+        let action = crate::action::Action::FoulWithChainsaw { target_id: "def1".into() };
+        let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Foul)))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "def1")));
+        // the flag travels with the target into the foul sequence (StepInitFouling :97;
+        // 1875006: without it StepFoulChainsaw rolled no chainsaw die)
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true))));
     }
 
     /// Java bb2020 StepInitMoving :215-225: CLIENT_THROW_TEAM_MATE during THROW_TEAM_MATE_MOVE /

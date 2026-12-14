@@ -26,7 +26,11 @@ Each out dir holds run_info.json {"tool_sha256": ...} and, per replay id:
 The run_info tool_sha256 must equal the current sha256 of the manifest's tool, so an output can
 only count if it came from the tool the manifest names.
 
-Usage (from ffb-rust/): python -I scripts/replay_parity_check.py [--verbose]
+Further frozen sets (U3.1, 2026-12-14) live in the manifest's "sets" map, each checked alone:
+  "sets": {<name>: {"corpus": [<dir>...], "ids": [<replay id>...], "java": {...}, "rust": {...}}}
+The set's corpus must hold exactly its frozen "ids" (a replay added or lost is red).
+
+Usage (from ffb-rust/): python -I scripts/replay_parity_check.py [--verbose] [--set <name>]
 """
 import glob
 import hashlib
@@ -55,9 +59,9 @@ def sha256(path):
     return h.hexdigest()
 
 
-def corpus_ids():
+def corpus_ids(corpus=CORPUS):
     ids = {}
-    for d in CORPUS:
+    for d in corpus:
         for f in glob.glob(os.path.join(d, '*.ffbr')):
             ids.setdefault(os.path.basename(f)[:-len('.ffbr')], f)
     return ids
@@ -145,9 +149,8 @@ def first_diff(a, b):
 
 def main():
     verbose = '--verbose' in sys.argv
+    set_name = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
     lines = []
-    ids = corpus_ids()
-    lines.append('info corpus: %d replays in %d directories' % (len(ids), len(CORPUS)))
     raw = read(MANIFEST, 'r')
     if raw is None:
         lines.append('TODO docs/replay_manifest.json missing (no certified Java + Rust run yet)')
@@ -155,9 +158,26 @@ def main():
         print('NOT DONE')
         return 1
     man = json.loads(raw)
+    frozen_ok = True
+    if set_name is None:
+        ids = corpus_ids()
+        lines.append('info corpus: %d replays in %d directories' % (len(ids), len(CORPUS)))
+    else:
+        man = (man.get('sets') or {}).get(set_name)
+        if man is None:
+            print('TODO set %s not in docs/replay_manifest.json' % set_name)
+            print('NOT DONE')
+            return 1
+        ids = corpus_ids(man['corpus'])
+        frozen = set(str(r) for r in man.get('ids', []))  # the manifest holds them as numbers
+        extra, lost = sorted(set(ids) - frozen), sorted(frozen - set(ids))
+        frozen_ok = not extra and not lost
+        lines.append('%s set %s: %d replays on disk, %d frozen (extra %d, lost %d)'
+                     % ('ok  ' if frozen_ok else 'TODO', set_name, len(ids), len(frozen), len(extra), len(lost)))
+        ids = {r: f for r, f in ids.items() if r in frozen}
     java = side('java', man.get('java', {}), ids, lines)
     rust = side('rust', man.get('rust', {}), ids, lines)
-    done = java is not None and rust is not None and len(java) == len(ids) and len(rust) == len(ids)
+    done = frozen_ok and java is not None and rust is not None and len(java) == len(ids) and len(rust) == len(ids)
     if java is not None and rust is not None:
         both = sorted(set(java) & set(rust))
         sdiff = [r for r in both if java[r][0] != rust[r][0]]

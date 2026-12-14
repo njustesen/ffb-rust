@@ -1720,6 +1720,11 @@ pub fn gui_declaration(
         // parks them, and the CLIENT_BLOCK with the kind's flag dispatches BLOCK (:229-246).
         // bc9 s1198834 tape command 219 (U5.1 stack comparison).
         | PA::BreatheFire | PA::Chainsaw | PA::ProjectileVomit | PA::Chomp
+        // VICIOUS_VINES likewise (PlayerAction :123-125, not forceDispatch; bb2020
+        // StepInitSelecting :136-139 changePlayerAction, executeStep :441-447 parks with the block
+        // dice decorations, :211-225 the CLIENT_BLOCK that follows dispatches BLOCK). FUMBBL
+        // bb2020 1874964 tape command 1281: the folded declaration ran the block with no defender.
+        | PA::ViciousVines
         // BLITZ_MOVE with a target selected (the one without returned above, :114) is no
         // forceDispatch action either: :118-140 changePlayerAction(id, BLITZ_MOVE, isJumping()).
         // The GUI re-sends it with Leap on after the target selection (FUMBBL 1965145).
@@ -2723,6 +2728,11 @@ mod tests {
         assert!(gui_declaration(cmd(PlayerAction::GazeMove), Some(StepId::InitSelecting), true, Rules::Bb2020).is_none());
         assert!(gui_declaration(cmd(PlayerAction::GazeMove), Some(StepId::InitSelecting), false, Rules::Bb2020).is_some());
         assert!(gui_declaration(cmd(PlayerAction::Block), Some(StepId::InitSelecting), true, Rules::Bb2020).is_some());
+        // Java bb2020 StepInitSelecting :136-139 + :441-447: VICIOUS_VINES (not forceDispatch,
+        // PlayerAction :123-125) parks; the CLIENT_BLOCK that follows dispatches BLOCK (:211-225).
+        // FUMBBL bb2020 1874964 tape command 1281.
+        assert!(matches!(gui_declaration(cmd(PlayerAction::ViciousVines), Some(StepId::InitSelecting), true, Rules::Bb2020),
+            Some(Action::DeclarePlayer { player_action: PlayerAction::ViciousVines, .. })));
         // Java bb2016 StepInitSelecting :110-121: no target selection, no forceDispatch action;
         // every declaration naming a player is changePlayerAction + executeStep in the step
         // (BLITZ_MOVE with no target selection and STAND_UP included). FUMBBL 1964209 command 35.

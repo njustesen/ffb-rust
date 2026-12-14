@@ -68,8 +68,15 @@ impl Step for StepInitFouling {
             Action::EndTurn => {
                 self.end_turn = true;
             }
+            // Java :93-98: CLIENT_FOUL takes the defender and usingChainsaw from the command
+            // (the server decodes usingChainsaw = true to FoulWithChainsaw).
             Action::Foul { target_id } => {
                 self.foul_defender_id = Some(target_id.clone());
+                self.using_chainsaw = false;
+            }
+            Action::FoulWithChainsaw { target_id } => {
+                self.foul_defender_id = Some(target_id.clone());
+                self.using_chainsaw = true;
             }
             _ => {}
         }
@@ -312,5 +319,22 @@ mod tests {
         let mut step = StepInitFouling::new("end".into());
         step.handle_command(&Action::Foul { target_id: "defender4".into() }, &mut game, &mut GameRng::new(0));
         assert_eq!(game.defender_id.as_deref(), Some("defender4"));
+    }
+
+    /// Java bb2020 StepInitFouling :93-98 reads the defender and usingChainsaw from CLIENT_FOUL,
+    /// and :149-150 publishes both; the server decodes usingChainsaw = true to FoulWithChainsaw
+    /// (FUMBBL bb2020 1874990 cmd 435, 1875006 cmd 155).
+    #[test]
+    fn a_chainsaw_foul_command_fouls_with_the_chainsaw() {
+        let mut game = make_game();
+        game.team_home.players.push(bare_player("fouler5"));
+        game.team_away.players.push(bare_player("defender5"));
+        game.acting_player.player_id = Some("fouler5".into());
+        let mut step = StepInitFouling::new("end".into());
+        let out = step.handle_command(&Action::FoulWithChainsaw { target_id: "defender5".into() },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(id) if id == "defender5")));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true))));
     }
 }
