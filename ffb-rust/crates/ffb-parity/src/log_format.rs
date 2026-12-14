@@ -19,7 +19,10 @@ pub enum LogLine {
         active: String,
         dialog: String,
         state_hash: String,
-        actions: Vec<String>,
+        /// U6.2: the activation set at this decision (`legal_set::activation_set`), sorted; `null`
+        /// where it is not enumerated. Logs before U6.2 hold the placeholder `["EndTurn"]`.
+        #[serde(default)]
+        actions: Option<Vec<String>>,
         chosen: String,
         dice: Vec<serde_json::Value>,
         post_hash: String,
@@ -32,6 +35,14 @@ pub enum LogLine {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[serde(default)]
         stack: Option<String>,
+    },
+    /// U6.2: a dialog decision (`legal_set::DecisionLog`): the dialog id the game carries and its
+    /// offered set, `null` for a dialog in `legal_set::NULL_DIALOGS`. `i` is the index of the next
+    /// activation step (the game_end's `i` after the last one), as the reports' `i`.
+    Decision {
+        i: u64,
+        dialog: String,
+        actions: Option<Vec<String>>,
     },
     GameEnd {
         i: u64,
@@ -228,7 +239,7 @@ mod tests {
             active: "home".into(),
             dialog: "None".into(),
             state_hash: "1234abcd1234abcd".into(),
-            actions: vec!["EndTurn".into()],
+            actions: Some(vec!["H8:move".into()]),
             chosen: "EndTurn".into(),
             dice: vec![],
             post_hash: "deadbeefdeadbeef".into(),
@@ -239,6 +250,19 @@ mod tests {
         assert!(json.contains("\"type\":\"step\""));
         let back: LogLine = serde_json::from_str(&json).unwrap();
         assert_eq!(line, back);
+    }
+
+    /// U6.2: a decision line keeps a `null` set as null (not dropped), and an old step line with
+    /// the `["EndTurn"]` placeholder still reads.
+    #[test]
+    fn decision_round_trip_and_old_step_lines() {
+        let line = LogLine::Decision { i: 4, dialog: "reRoll".into(), actions: None };
+        let json = serde_json::to_string(&line).unwrap();
+        assert!(json.contains("\"type\":\"decision\"") && json.contains("\"actions\":null"), "{json}");
+        assert_eq!(serde_json::from_str::<LogLine>(&json).unwrap(), line);
+        let old = r#"{"i":1,"type":"step","turn":1,"half":1,"active":"home","dialog":"None","state_hash":"a","actions":["EndTurn"],"chosen":"x","dice":[],"post_hash":"b"}"#;
+        assert!(matches!(serde_json::from_str::<LogLine>(old).unwrap(),
+            LogLine::Step { actions: Some(a), .. } if a == vec!["EndTurn".to_string()]));
     }
 
     #[test]

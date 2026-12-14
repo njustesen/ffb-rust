@@ -272,6 +272,22 @@ impl StepPushback {
                 // against the Trollslayer blitz must PROMPT — the heuristic spends 2 draws on it).
                 if let Some((ref pid, skill_id)) = hook_state.pending_skill_use {
                     self.pending_skill_use = Some((pid.clone(), skill_id));
+                    // The behaviour's `UtilServerDialog.showDialog(new DialogSkillUseParameter(id,
+                    // skill, 0), stopTimer)`: SideStepBehaviour :55-56 and StandFirmBehaviour :63-64
+                    // (the defender's coach, timer stopped), GrabBehaviour :66-67 (the attacker's,
+                    // not stopped). U6.2 found bb2016 never putting it on the game.
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                            ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                                player_id: Some(pid.clone()),
+                                skill: Some(skill_id),
+                                minimum_roll: 0,
+                                ..Default::default()
+                            },
+                        ),
+                        skill_id != ffb_model::enums::SkillId::Grab,
+                    );
                     return StepOutcome::cont().with_prompt(
                         ffb_model::prompts::AgentPrompt::SkillUse {
                             player_id: pid.clone(),
@@ -479,6 +495,43 @@ mod tests {
             &mut game, &mut GameRng::new(0));
         assert_eq!(step.grabbing, Some(true));
         assert!(step.side_stepping.is_empty(), "{:?}", step.side_stepping);
+    }
+
+    /// Java bb2016 StandFirmBehaviour :62-64: an undecided Stand Firm defender gets
+    /// `showDialog(new DialogSkillUseParameter(defenderId, skill, 0), true)` -- on the game.
+    #[test]
+    fn the_stand_firm_dialog_is_put_on_the_game() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.team_away.players.push(Player {
+            id: "def".into(), name: "def".into(), nr: 1, position_id: "p".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::StandFirm, value: None }],
+            ..Default::default()
+        });
+        game.team_home.players.push(Player {
+            id: "att".into(), name: "att".into(), nr: 2, position_id: "p".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(6, 5));
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(7, 5));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        game.acting_player.player_id = Some("att".into());
+        game.defender_id = Some("def".into());
+        let mut step = StepPushback::new();
+        step.set_parameter(&StepParameter::StartingPushbackSquare(Some(
+            PushbackSquare::new(FieldCoordinate::new(8, 5), Direction::East, true))));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })), "{:?}", out.prompt);
+        assert!(matches!(game.dialog_parameter,
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(ref p))
+                if p.player_id.as_deref() == Some("def") && p.skill == Some(SkillId::StandFirm)
+                    && p.minimum_roll == 0),
+            "{:?}", game.dialog_parameter);
     }
 
     #[test]

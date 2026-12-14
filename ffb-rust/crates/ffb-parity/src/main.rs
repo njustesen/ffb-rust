@@ -2,6 +2,7 @@ mod runner;
 mod stars;
 mod log_format;
 mod comparator;
+mod legal_set;
 mod report_compare;
 mod event_compare;
 mod update_progress;
@@ -774,6 +775,9 @@ fn main() {
     let (mut events_ok, mut events_differ, mut events_skipped) = (0usize, 0usize, 0usize);
     // R2.3: the step-stack digest at each decision (comparator::compare_stacks).
     let (mut stacks_ok, mut stacks_differ, mut stacks_skipped) = (0usize, 0usize, 0usize);
+    // U6.2: legal-choice sets compared (activation sets, dialog decisions, of them null) and the
+    // games where they differ (each also a PARITY failure).
+    let (mut act_sets, mut act_dialogs, mut act_null, mut act_differ) = (0usize, 0usize, 0usize, 0usize);
 
     for seed in args.seed_start..=args.seed_end {
         println!("Seed {seed}: {} vs {} ({})", args.home, args.away, args.edition);
@@ -824,6 +828,13 @@ fn main() {
             }
         };
         update_progress::update(seed, &args.home, &args.away, &result);
+        act_sets += result.actions_counted.0;
+        act_dialogs += result.actions_counted.1;
+        act_null += result.actions_counted.2;
+        if let Some(d) = &result.actions_diff {
+            act_differ += 1;
+            eprintln!("ACTIONS DIFF seed={seed} ({} vs {}) at {d}", args.home, args.away);
+        }
 
         match report_compare::compare_reports(seed, &args.edition, &args.home, &args.away) {
             None => reports_skipped += 1,
@@ -908,6 +919,8 @@ fn main() {
         events_ok + events_differ);
     println!("STACK: {stacks_ok}/{} games identical, {stacks_differ} differ, {stacks_skipped} skipped.",
         stacks_ok + stacks_differ);
+    // U6.2: a detail of PARITY (a difference is a PARITY failure); the counts are Java's log.
+    println!("ACTIONS: {act_differ} game(s) differ; {act_sets} activation sets and {act_dialogs} dialog decisions compared, {act_null} of them null (id only).");
 
     // Tier-3 coverage checklist: write T3_COVERAGE.md + t3_coverage.html and print
     // the verdict. A missing required item fails the run even when parity passes.

@@ -227,11 +227,26 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   Smoke 15/15 green with it. Payload stays on REPORTS.
   Item as written: Events compared in order and with payload for the paired kinds
   (`event_compare.rs`).
-- [ ] **U6.2** (checked 2026-12-13: NOT logged. Both harnesses write the placeholder
+- [x] **U6.2** (checked 2026-12-13: NOT logged. Both harnesses write the placeholder
   `actions: ["EndTurn"]` on every step, `runner.rs:1250`; 2,227 smoke steps all hold one
   action. Needs the legal set enumerated on both sides in one vocabulary, so a jar rebuild:
   after cert24's runs end.) The legal-action set compared at each decision (`comparator.rs:221-224`; it is
   logged already).
+  Done 2026-12-14 (`ffb-parity/src/legal_set.rs` + `ParityRunner.activationSet/observeDialog`).
+  Covered: the activation set at every step line (`H8:blitz`, jersey + Java PlayerAction name,
+  sorted) and every dialog the engine waits on, as a `decision` line: its DialogId + the sorted
+  leaves of its `toJsonValue` (ids normalised to jerseys / home / away), set-compared per step
+  stamp. Seen in smoke: blockRollProperties, reRollProperties, reRoll, followupChoice, skillUse,
+  selectBlitzTarget, useApothecary, playerChoice, coinChoice, receiveChoice, interception,
+  argueTheCall, buyCardsAndInducements, selectSkill and more. Null list: empty (no dialog needed
+  it). Not compared: Rust prompts with no Java dialog (move/push squares, block targets, setup,
+  kick). Gate line `ACTIONS: n game(s) differ; ...`; a difference fails PARITY. Found and fixed:
+  bb2020 buy dialog never on the game; bb2016 followupChoice / Fend / Stand Firm / Side Step /
+  Grab dialogs never on the game; re-rolled action "Go For It" for Java's "Rush" (bb2020/25) and
+  none for Getting Even; Intensive Training offered other editions' skills, Piling On and Strong
+  Arm (Java's `eligible()` / `canBeAssignedTo`); the Java harness offered TTM after the pass in
+  bb2020. Smoke (`--n 5`, human / orc:skaven / dwarf:elf) 15/15 green, ~2,000 sets and ~1,000
+  dialogs compared; a doctored run (one option dropped on the Rust side) went red at step 1.
 - [ ] **U6.3 Rust-only state.** Every field and gate on the engine path with no Java counterpart
   (`move_after_foul`, `blood_lust_discards_move_stack`, `folded_blitz_target`, the `acted` gate,
   the `#[serde(skip)]` server flags) gets the Java lines it stands for in a doc comment and a

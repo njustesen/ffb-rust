@@ -189,15 +189,41 @@ impl StepBuyCardsAndInducements {
     /// (`updateChoices`); the card system is not ported (see module docs), so this translation
     /// cannot take that branch. No drafted squad reaches it: the largest treasury is 50k and no
     /// team-value gap reaches 100k (checked over every cross game of 2026-11-12's sweep).
-    fn show_dialog(&mut self, game: &Game, home: bool, free_cash: i32, uses_treasury: bool, allow_spending: bool) -> bool {
+    fn show_dialog(&mut self, game: &mut Game, home: bool, free_cash: i32, uses_treasury: bool, allow_spending: bool) -> bool {
         let available_gold = self.get_available_gold(game, free_cash, uses_treasury, allow_spending);
         let team = if home { &game.team_home } else { &game.team_away };
         let can_buy_inducements = minimum_inducement_cost(game, team) <= available_gold;
         if can_buy_inducements {
             self.dialog = Some((home, available_gold));
+            // Java :316-317 `UtilServerDialog.showDialog(createDialogParameter(...), false)`: the
+            // dialog goes on the game (U6.2 compares it with Java's).
+            let parameter = Self::create_dialog_parameter(game, team.id.clone(), available_gold, uses_treasury);
+            crate::util::util_server_dialog::UtilServerDialog::show_dialog(game, parameter, false);
             return true;
         }
         false
+    }
+
+    /// Java `createDialogParameter(teamId, availableGold, canBuyCards, cardSlots, cardPrice,
+    /// usesTreasury)` (:420-432) with `canBuyCards` false (see `show_dialog`): no card choices are
+    /// drawn, and `nrOfCardsPerType` holds every bb2020 card type's deck size -- zero, as Java's
+    /// `buildDecks` (:410-418) builds an empty deck per `CardTypeFactory` type (bb2020 Cards is empty).
+    fn create_dialog_parameter(game: &Game, team_id: String, available_gold: i32, uses_treasury: bool)
+        -> ffb_model::dialog::dialog_parameter_factory::DialogParameter {
+        use ffb_model::inducement::bb2020::card_type::CardType as Bb2020CardType;
+        use ffb_model::inducement::card_type::CardType as _;
+        ffb_model::dialog::dialog_parameter_factory::DialogParameter::BuyCardsAndInducements(
+            ffb_model::dialog::dialog_buy_cards_and_inducements_parameter::DialogBuyCardsAndInducementsParameter {
+                team_id: Some(team_id),
+                available_gold,
+                card_slots: get_int_option(game, ffb_model::option::game_option_id::MAX_NR_OF_CARDS),
+                card_price: get_int_option(game, ffb_model::option::game_option_id::CARDS_SPECIAL_PLAY_COST),
+                nr_of_cards_per_type: [Bb2020CardType::MAGIC_ITEM, Bb2020CardType::DIRTY_TRICK].iter()
+                    .map(|t| (Some(t.get_name().to_string()), 0)).collect(),
+                card_choices: Some(Default::default()),
+                can_buy_cards: false,
+                uses_treasury,
+            })
     }
 
     /// The open `DialogBuyCardsAndInducementsParameter` as a prompt. Card drawing/choice is out of
@@ -354,7 +380,7 @@ impl StepBuyCardsAndInducements {
     }
 
     /// Java: `swapTeam()` — move to the next team (computing its budget on first visit) or DONE.
-    fn swap_team(&mut self, game: &Game) {
+    fn swap_team(&mut self, game: &mut Game) {
         let home = match self.phase {
             Phase::Home if self.available_inducement_gold_away.is_none() => {
                 self.phase = Phase::Away;
@@ -940,6 +966,27 @@ mod tests {
             star_player_position_ids: stars.iter().map(|s| s.to_string()).collect(),
             mercenary_position_ids: mercs.iter().map(|(id, _)| id.to_string()).collect(),
             mercenary_skills: mercs.iter().map(|(_, skill)| *skill).collect(), staff_position_ids: vec![],
+        }
+    }
+
+    /// Java showDialog (:306-319) puts `createDialogParameter` (:420-432) on the game:
+    /// DialogBuyCardsAndInducementsParameter(teamId, canBuyCards=false, cardSlots=MAX_NR_OF_CARDS,
+    /// availableGold, cardChoices, cardPrice=CARDS_SPECIAL_PLAY_COST, usesTreasury) with one
+    /// `nrOfCardsPerType` entry of size 0 per bb2020 card type (buildDecks :410-418, empty decks).
+    #[test]
+    fn the_buy_dialog_is_put_on_the_game() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let (game, _step) = hire_game(300_000, 0);
+        match &game.dialog_parameter {
+            Some(DialogParameter::BuyCardsAndInducements(p)) => {
+                assert_eq!(p.team_id.as_deref(), Some("away"));
+                assert!(!p.can_buy_cards && p.uses_treasury);
+                assert_eq!(p.card_slots, get_int_option(&game, ffb_model::option::game_option_id::MAX_NR_OF_CARDS));
+                let mut types: Vec<(Option<String>, i32)> = p.nr_of_cards_per_type.clone();
+                types.sort();
+                assert_eq!(types, vec![(Some("dirtyTrick".to_string()), 0), (Some("magicItem".to_string()), 0)]);
+            }
+            other => panic!("expected the buy dialog on the game, got {other:?}"),
         }
     }
 

@@ -924,6 +924,8 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let mut t2_deselect_pending = false;
     // FFB_RESUME_CHECK: the Game paths already reported as changed by a reload.
     let mut resume_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // U6.2: the dialog decisions met (legal_set::DecisionLog).
+    let mut decision_log = crate::legal_set::DecisionLog::default();
 
     for _ in 0..max_iters {
         if engine.is_finished() { end_reason = "finished"; break; }
@@ -1008,6 +1010,16 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         let pre_hash = state_hash(&engine.game);
         // FINISH_BACKLOG R2.3: the step stack at this decision, as ParityRunner.stepStackDigest.
         let pre_stack = engine.step_stack_digest();
+        // U6.2: the dialog this prompt answers (ParityRunner looks where it calls handleDialog,
+        // under its next step index), and the activation set offered at this decision
+        // (the engine's ActivatePlayer prompt; ParityRunner.recordStep's computeEligiblePlayers).
+        decision_log.observe(step_index, &engine.game, engine.current_prompt());
+        let pre_actions = Some(match engine.current_prompt() {
+            Some(AgentPrompt::ActivatePlayer { eligible_players }) =>
+                crate::legal_set::activation_set(&engine.game, eligible_players),
+            _ => crate::legal_set::activation_set(&engine.game,
+                &ffb_engine::legal_actions::eligible_players_for_activation(&engine.game)),
+        });
         // BACKLOG §P P2 gate: the whole client-visible game (Java JSON) before the step, written
         // next to Java's twin when FFB_CLIENT_VIEW_DIR is set (scripts/client_view_check.py).
         let pre_view = std::env::var_os("FFB_CLIENT_VIEW_DIR")
@@ -1086,6 +1098,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
                             chosen: "Concede".to_string(),
                             state: pre_state_str.clone(),
                             stack: pre_stack.clone(),
+                            actions: pre_actions.clone(),
                         });
                         step_index += 1;
                     }
@@ -1220,6 +1233,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
                     chosen: label,
                     state: pre_state_str.clone(),
                     stack: pre_stack.clone(),
+                    actions: pre_actions.clone(),
                 });
                 step_index += 1;
             }
@@ -1256,13 +1270,17 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
             active: s.active.clone(),
             dialog: "None".to_string(),
             state_hash: s.hash.clone(),
-            actions: vec!["EndTurn".to_string()],
+            actions: s.actions.clone(),
             chosen: s.chosen.clone(),
             dice: vec![],
             post_hash,
             state: s.state.clone(),
             stack: Some(s.stack.clone()),
         });
+    }
+    // U6.2: the dialog decisions, after the steps (ParityRunner writes them in the same place).
+    for (i, dialog, actions) in decision_log.lines {
+        lines.push(LogLine::Decision { i, dialog, actions });
     }
 
     let score_home = engine.game.game_result.home.score;
@@ -1343,6 +1361,8 @@ struct PendingStep {
     state: Option<String>,
     /// FINISH_BACKLOG R2.3: DriverGameState::step_stack_digest at this decision.
     stack: String,
+    /// U6.2: the activation set at this decision (`legal_set::activation_set`).
+    actions: Option<Vec<String>>,
 }
 
 /// Build a team. `roster_name` is "lineman" (generic) or a race name like "human".
@@ -3302,6 +3322,7 @@ pub fn run_bench_game(
                 chosen,
                 state: None,
                 stack: String::new(),
+                actions: None,
             });
             step_index += 1;
             t.steps += 1;
@@ -3326,7 +3347,7 @@ pub fn run_bench_game(
                 active: s.active.clone(),
                 dialog: "None".to_string(),
                 state_hash: s.hash.clone(),
-                actions: vec!["EndTurn".to_string()],
+                actions: None,
                 chosen: s.chosen.clone(),
                 dice: vec![],
                 post_hash,

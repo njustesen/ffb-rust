@@ -160,6 +160,8 @@ public class ParityRunner {
         String postHash = "";
         /** FINISH_BACKLOG R2.3: the step-stack digest at this decision (stepStackDigest). */
         String stack = "";
+        /** U6.2: the activation set at this decision (activationSet), as a JSON array. */
+        String actions = "null";
 
         PendingStep(int i, int turn, int half, String active, String stateHash, String chosen) {
             this.i = i;
@@ -173,6 +175,115 @@ public class ParityRunner {
 
     public ParityRunner(PrintWriter out) {
         this.out = out;
+    }
+
+    // ── U6.2: legal-choice sets ───────────────────────────────────────────────
+    // The Java twin of ffb-parity's legal_set.rs: the same vocabulary, sorted the same way. Any
+    // change here is made there too.
+
+    /** Dialog ids logged with "actions": null (legal_set::NULL_DIALOGS): their toJsonValue is not
+     *  yet written alike by the two engines. */
+    private static final Set<String> NULL_DIALOGS = new HashSet<>(java.util.Arrays.asList(
+    ));
+
+    /** One dialog decision (legal_set::DecisionLog line). */
+    private static final class Decision {
+        final int i;
+        final String dialog;
+        final List<String> actions;
+        Decision(int i, String dialog, List<String> actions) {
+            this.i = i; this.dialog = dialog; this.actions = actions;
+        }
+    }
+    private final List<Decision> decisions = new ArrayList<>();
+
+    /** H<nr> / A<nr> for a player id, null for an unknown id (legal_set::jersey). */
+    private static String jersey(Game game, String id) {
+        if (id == null) return null;
+        for (Player<?> p : game.getTeamHome().getPlayers()) {
+            if (id.equals(p.getId())) return "H" + p.getNr();
+        }
+        for (Player<?> p : game.getTeamAway().getPlayers()) {
+            if (id.equals(p.getId())) return "A" + p.getNr();
+        }
+        return null;
+    }
+
+    /** The activation set (legal_set::activation_set): "<jersey>:<PlayerAction.getName()>" for
+     *  every (player, action) of computeEligiblePlayers, sorted, as a JSON array. */
+    private String activationSet(Game game) {
+        java.util.TreeSet<String> set = new java.util.TreeSet<>();
+        for (Object[] entry : computeEligiblePlayers(game)) {
+            String id = (String) entry[0];
+            String who = jersey(game, id);
+            if (who == null) who = id;
+            for (PlayerAction a : (PlayerAction[]) entry[1]) {
+                set.add(who + ":" + a.getName());
+            }
+        }
+        return jsonArray(new ArrayList<>(set));
+    }
+
+    /** A dialog's JSON flattened to "<path>=<value>" leaves (legal_set::json_leaves). */
+    private static void jsonLeaves(Game game, String path, com.eclipsesource.json.JsonValue v, List<String> out) {
+        if (v == null || v.isNull()) return;
+        if (v.isObject()) {
+            com.eclipsesource.json.JsonObject o = v.asObject();
+            for (String k : o.names()) {
+                if (path.isEmpty() && "dialogId".equals(k)) continue;
+                jsonLeaves(game, path.isEmpty() ? k : path + "." + k, o.get(k), out);
+            }
+        } else if (v.isArray()) {
+            for (com.eclipsesource.json.JsonValue e : v.asArray()) {
+                jsonLeaves(game, path + "[]", e, out);
+            }
+        } else if (v.isString()) {
+            String s = v.asString();
+            if (s.equals(game.getTeamHome().getId())) {
+                s = "home";
+            } else if (s.equals(game.getTeamAway().getId())) {
+                s = "away";
+            } else {
+                String j = jersey(game, s);
+                if (j != null) s = j;
+            }
+            out.add(path + "=" + s);
+        } else {
+            out.add(path + "=" + v.toString());
+        }
+    }
+
+    /** U6.2: log the dialog the game carries under the next step index, once per (index, id,
+     *  set) (legal_set::DecisionLog::observe). */
+    private void observeDialog(Game game) {
+        IDialogParameter d = game.getDialogParameter();
+        if (d == null) return;
+        String id = d.getId().getName();
+        List<String> set = null;
+        if (!NULL_DIALOGS.contains(id)) {
+            try {
+                set = new ArrayList<>();
+                jsonLeaves(game, "", d.toJsonValue(), set);
+                java.util.Collections.sort(set);
+            } catch (RuntimeException e) {
+                set = null;
+            }
+        }
+        for (int k = decisions.size() - 1; k >= 0 && decisions.get(k).i == stepIndex; k--) {
+            Decision prev = decisions.get(k);
+            if (prev.dialog.equals(id) && java.util.Objects.equals(prev.actions, set)) return;
+        }
+        decisions.add(new Decision(stepIndex, id, set));
+    }
+
+    private static String jsonArray(List<String> values) {
+        if (values == null) return "null";
+        StringBuilder sb = new StringBuilder("[");
+        for (int k = 0; k < values.size(); k++) {
+            if (k > 0) sb.append(',');
+            sb.append(com.eclipsesource.json.Json.value(values.get(k)).toString());
+        }
+        return sb.append(']').toString();
     }
 
     // ── Entry point ───────────────────────────────────────────────────────────
@@ -431,6 +542,11 @@ public class ParityRunner {
 
             IDialogParameter dialog = game.getDialogParameter();
             StepId stepId = step.getId();
+            // U6.2: the dialog this iteration hands to handleDialog, under the next step index
+            // (runner.rs looks at a prompt that answers a dialog, legal_set::prompt_answers_a_dialog).
+            if (dialog != null && stepId != StepId.INIT_SELECTING) {
+                observeDialog(game);
+            }
 
             if (iter > 100000 && iter % 100000 < 8) {
                 System.err.println("SPIN: iter=" + iter + " step=" + stepId
@@ -534,9 +650,15 @@ public class ParityRunner {
             out.println(String.format(
                 "{\"i\":%d,\"type\":\"step\",\"turn\":%d,\"half\":%d,\"active\":\"%s\","
                 + "\"dialog\":\"None\",\"state_hash\":\"%s\","
-                + "\"actions\":[\"EndTurn\"],\"chosen\":\"%s\","
+                + "\"actions\":%s,\"chosen\":\"%s\","
                 + "\"dice\":[],\"post_hash\":\"%s\",\"stack\":\"%s\"}",
-                s.i, s.turn, s.half, s.active, s.stateHash, s.chosen, s.postHash, s.stack));
+                s.i, s.turn, s.half, s.active, s.stateHash, s.actions, s.chosen, s.postHash, s.stack));
+        }
+        // U6.2: the dialog decisions, after the steps (runner.rs writes them in the same place).
+        for (Decision d : decisions) {
+            out.println("{\"i\":" + d.i + ",\"type\":\"decision\",\"dialog\":"
+                + com.eclipsesource.json.Json.value(d.dialog).toString()
+                + ",\"actions\":" + jsonArray(d.actions) + "}");
         }
 
         int scoreHome = game.getGameResult().getScoreHome();
@@ -3047,6 +3169,8 @@ public class ParityRunner {
         dumpGameState("act", gameState);
         PendingStep ps = new PendingStep(stepIndex++, turn, half, active, hash, chosen);
         ps.stack = stepStackDigest(gameState);
+        // U6.2: the activation set offered at this decision (legal_set::activation_set).
+        ps.actions = activationSet(game);
         pending.add(ps);
     }
 
@@ -6089,8 +6213,13 @@ public class ParityRunner {
                     }
                 }
 
-                // ThrowTeamMate: TTM skill + adjacent teammate
-                if (!td.isTtmUsed()
+                // ThrowTeamMate: TTM skill + adjacent teammate. Availability is the edition's
+                // TtmMechanic.isTtmAvailable (bb2025 :95 !ttmUsed; bb2020 :94 and bb2016 :84
+                // !passUsed -- the throw spends the team's pass), as the client's
+                // LogicModule.isThrowTeamMateActionAvailable (:431) asks it. U6.2 found this list
+                // offering a bb2020 throw after the pass (orc vs skaven), which Rust's
+                // legal_actions (and Java's engine) refuse.
+                if ((isBb2025(game) ? !td.isTtmUsed() : !td.isPassUsed())
                         && p.hasSkillProperty(com.fumbbl.ffb.model.property.NamedProperties.canThrowTeamMates)) {
                     if (hasAdjacentTeammate(p, coord, team.getPlayers(), fm)) {
                         actions.add(PlayerAction.THROW_TEAM_MATE);

@@ -116,16 +116,38 @@ pub fn eligible_skills(game: &Game, player_id: &str) -> Vec<SkillId> {
         return Vec::new();
     }
     let rules = game.rules;
+    // Java iterates the game's own SkillFactory: the skills of `rules` only (`name_in` is that
+    // registry), each `skill.eligible()` -- false only for bb2020 PilingOn (skill/bb2020/
+    // PilingOn.java:17-20). U6.2 found Rust offering KickOffReturn, PassBlock and Taunt in bb2020.
     let mut skills: Vec<SkillId> = SkillFactory::new()
         .get_skills()
+        .filter(|s| SkillFactory::name_in(rules, *s).is_some())
+        .filter(|s| !(rules == ffb_model::enums::Rules::Bb2020 && *s == SkillId::PilingOn))
         .filter(|s| categories.contains(&s.category_and_name_for(rules).0))
         .filter(|s| !player.has_skill(*s))
-        .filter(|s| !conflicts_with_any_skill(player, *s, rules))
+        .filter(|s| can_be_assigned_to(player, *s, rules))
         .collect();
     // Java: Comparator.comparing(Skill::getName) — by DISPLAY name, not class name.
     skills.sort_by_key(|s| s.category_and_name_for(rules).1);
     skills.dedup();
     skills
+}
+
+/// Java `skill.canBeAssignedTo(player)`: `!conflictsWithAnySkill(player)` (Skill.java:330-332),
+/// except where a skill class overrides it with a property the player must have: StrongArm
+/// (skill/mixed/StrongArm.java:34-37, bb2020+bb2025) and bb2025 Bullseye (:29-32) need
+/// canThrowTeamMates, bb2025 LethalFlight (:62-65) canBeThrown, bb2025 Saboteur (:33-36)
+/// getsSentOffAtEndOfDrive. U6.2 found Rust offering Strong Arm to an orc blitzer.
+fn can_be_assigned_to(player: &ffb_model::model::player::Player, skill: SkillId, rules: ffb_model::enums::Rules) -> bool {
+    use ffb_model::enums::Rules;
+    use ffb_model::model::property::named_properties::NamedProperties;
+    match (skill, rules) {
+        (SkillId::StrongArm, Rules::Bb2020 | Rules::Bb2025) | (SkillId::Bullseye, Rules::Bb2025) =>
+            player.has_skill_property(NamedProperties::CAN_THROW_TEAM_MATES),
+        (SkillId::LethalFlight, Rules::Bb2025) => player.has_skill_property(NamedProperties::CAN_BE_THROWN),
+        (SkillId::Saboteur, Rules::Bb2025) => player.has_skill_property(NamedProperties::GETS_SENT_OFF_AT_END_OF_DRIVE),
+        _ => !conflicts_with_any_skill(player, skill, rules),
+    }
 }
 
 /// Java `Skill.conflictsWithAnySkill(player)`:
@@ -217,6 +239,28 @@ mod tests {
         let rules = game.rules;
         assert!(skills.iter().all(|s| s.category_and_name_for(rules).0 == SkillCategory::General),
             "no skill outside the position's normal categories may be offered");
+    }
+
+    /// Java IntensiveTrainingHandler.createDialog :31-37 takes the skills from the game's
+    /// SkillFactory (the ruleset's skills) that are `eligible()`: a bb2020 General + Strength
+    /// position is offered exactly Java's list (seed 1198593: no KickOffReturn / PassBlock /
+    /// Taunt, which bb2020 does not have, and no Piling On, PilingOn.java:17-20, and no Strong Arm
+    /// for a player who cannot throw team-mates, skill/mixed/StrongArm.java:34-37).
+    #[test]
+    fn eligible_skills_are_the_rulesets_own() {
+        use ffb_model::enums::SkillCategory;
+        let mut game = make_game();
+        add_reserve_player(&mut game, "h1");
+        game.player_mut("h1").unwrap().skill_categories_normal = vec![SkillCategory::General, SkillCategory::Strength];
+        let names: Vec<&str> = eligible_skills(&game, "h1").iter()
+            .map(|s| SkillFactory::name_in(Rules::Bb2020, *s).unwrap()).collect();
+        assert_eq!(names, ["Arm Bar", "Block", "Brawler", "Break Tackle", "Dauntless", "Dirty Player",
+            "Fend", "Frenzy", "Grab", "Guard", "Juggernaut", "Kick", "Mighty Blow", "Multiple Block",
+            "Pile Driver", "Pro", "Shadowing", "Stand Firm", "Strip Ball", "Sure Hands", "Tackle",
+            "Thick Skull", "Wrestle"]);
+        // A thrower (canThrowTeamMates) may be given Strong Arm (StrongArm.java:34-37).
+        game.player_mut("h1").unwrap().add_skill(SkillId::ThrowTeamMate);
+        assert!(eligible_skills(&game, "h1").contains(&SkillId::StrongArm));
     }
 
     /// Java filters `!Arrays.asList(player.getSkills()).contains(skill)` - a skill the player

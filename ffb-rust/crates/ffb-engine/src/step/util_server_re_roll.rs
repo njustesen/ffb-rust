@@ -141,7 +141,9 @@ fn ask_for_reroll_if_available_inner(
 /// `SkillId::reroll_sources` registers). bb2025's Rush is keyed "GFI" in Rust.
 pub fn java_re_rolled_action_name(rules: ffb_model::enums::Rules, key: &str) -> Option<&'static str> {
     Some(match key {
-        "GFI" | "GO_FOR_IT" if rules == ffb_model::enums::Rules::Bb2025 => "Rush",
+        // Java: bb2016 StepGoForIt asks with ReRolledActions.GO_FOR_IT ("Go For It"), bb2020 and
+        // bb2025 StepGoForIt with RUSH ("Rush") (U6.2 found bb2020's dialog naming "Go For It").
+        "GFI" | "GO_FOR_IT" if rules != ffb_model::enums::Rules::Bb2016 => "Rush",
         "GFI" | "GO_FOR_IT" => "Go For It",
         "RUSH" => "Rush",
         "DODGE" => "Dodge",
@@ -204,7 +206,10 @@ pub fn java_re_rolled_action_name(rules: ffb_model::enums::Rules, key: &str) -> 
         "PUNT_DISTANCE" => "Punt Distance",
         "SWOOP_DIRECTION" => "Swoop Direction",
         "SWOOP_DISTANCE" => "Swoop Distance",
-        _ => return None,
+        // A step that keys its action by Java's own value (bb2025 StepGettingEven passes
+        // "Getting Even"): that value (U6.2 found the Getting Even re-roll dialog without its
+        // reRolledAction).
+        _ => return ffb_model::model::re_rolled_actions::java_name(key),
     })
 }
 
@@ -1291,6 +1296,20 @@ mod mascot_tests {
 
 #[cfg(test)]
 mod tests {
+    /// The re-rolled action a dialog names (Java `ReRolledActions`, ffb-common ReRolledActions.java
+    /// :21-22): bb2016 StepGoForIt asks with GO_FOR_IT ("Go For It", bb2016/move/StepGoForIt.java
+    /// :171-181), bb2020 and bb2025 StepGoForIt with RUSH ("Rush", bb2020/move/StepGoForIt.java
+    /// :242); bb2025 StepGettingEven with GETTING_EVEN ("Getting Even"), keyed by that value here.
+    #[test]
+    fn the_dialog_names_java_s_re_rolled_action() {
+        use ffb_model::enums::Rules;
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2016, "GO_FOR_IT"), Some("Go For It"));
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2020, "GFI"), Some("Rush"));
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2025, "GFI"), Some("Rush"));
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2025, "Getting Even"), Some("Getting Even"));
+        assert_eq!(super::java_re_rolled_action_name(Rules::Bb2025, "NOT_AN_ACTION"), None);
+    }
+
     /// The bb2020 Monstrous Mouth catch hook records `ReRollSource("Monstrous Mouth")` (Java's
     /// display name); `use_reroll` must resolve it to the skill and consume it.
     #[test]
