@@ -433,3 +433,20 @@ keys, PlayerIconFactory).
 Checkers: generator ports 77 equal / 0 differ (the 3.2.0 jar has no SquigRage generator); step
 parameters no new row (the two new steps have no 3.2.0 class); skill behaviours 0 differ; skill
 properties 0/0; tracker 0 `○` / 0 `~` (missing 0, found 0).
+
+Merged with `u15` (wisdom-prayers-grit block; StepId, PlayerChoiceMode and ReportId keep both
+additions, DWARFEN_WISDOM before SQUIG_RAGE by master date; ReportId 166 constants; SWITCHES
+date-sorted, SQUIG_RAGE last on 12-13). On the merged tree: checkers unchanged (generator ports
+77/0, step parameters 107 rows as before, skill behaviours 0 differ, skill properties 0/0, tracker
+missing 0 / found 0); `cargo test --workspace` green; base gate (`--mask 0x1F --n 3`, 10 matchups,
+in-repo jar) 30/30 on parity, reports, events and stack (seeds 1200158-1200202, shared allocator).
+
+### Groups 4 (re-roll dialogs) and 5 (optional roll modifiers): not started
+
+Both groups rest on upstream's re-roll service layer, which Rust does not have:
+`ReRollService` / `ReRollRequest` / `ReRollSourceComposer` / `OfferedReRollSourceService`
+(introduced `10cf6f3fe`, 2026-08-01, and extended after), with the reworked bb2025
+`RollMechanic` (~400 changed lines), `StepJump`, `StepMoveDodge`, `StepPickUp`,
+`UtilServerReRoll`, `DialogReRollModifierChoiceParameter` and the rest of `OfferedSkillService`
+(`d47bab219`, deferred from group 2). That is a port of its own; no row of groups 4 or 5 is
+ticked.
