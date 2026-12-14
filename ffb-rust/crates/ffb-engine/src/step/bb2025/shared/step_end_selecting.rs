@@ -616,6 +616,20 @@ impl StepEndSelecting {
                     .push_seq(treacherous_seq)
             }
 
+            // ── SQUIG_RAGE (upstream d97d0232f StepEndSelecting :410-414, §U1.5) ──
+            PlayerAction::SquigRage => {
+                // Java: selectGenerator.pushSequence(selectParams);
+                //       squigRageGenerator.pushSequence(new SquigRage.SequenceParams(getGameState(), END_SELECTING))
+                let select_seq = Select::build_sequence(&select_params);
+                let squig_seq = crate::step::generator::bb2025::squig_rage::SquigRage::build_sequence(
+                    &crate::step::generator::bb2025::squig_rage::SquigRageParams {
+                        failure_label: labels::END_SELECTING.into(),
+                    });
+                StepOutcome::next()
+                    .push_seq(select_seq)
+                    .push_seq(squig_seq)
+            }
+
             // ── RAIDING_PARTY ─────────────────────────────────────────────────
             PlayerAction::RaidingParty => {
                 // Java: selectGenerator.pushSequence(selectParams)

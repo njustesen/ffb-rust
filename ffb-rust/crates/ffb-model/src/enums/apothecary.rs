@@ -18,6 +18,8 @@ pub enum ApothecaryMode {
     AnimalSavagery,
     DroppedByOwnPlayer,
     QuickBite,
+    /// Upstream d97d0232f (§U1.5 SQUIG_RAGE): SQUIG_RAGE("squigRage").
+    SquigRage,
 }
 
 impl ApothecaryMode {
@@ -28,6 +30,7 @@ impl ApothecaryMode {
             ApothecaryMode::SpecialEffect, ApothecaryMode::ThrownPlayer, ApothecaryMode::KickedPlayer,
             ApothecaryMode::HitPlayer, ApothecaryMode::Catcher, ApothecaryMode::TrapDoor,
             ApothecaryMode::AnimalSavagery, ApothecaryMode::DroppedByOwnPlayer, ApothecaryMode::QuickBite,
+            ApothecaryMode::SquigRage,
         ]
         .iter().copied().find(|v| v.name().eq_ignore_ascii_case(name))
     }
@@ -49,6 +52,7 @@ impl ApothecaryMode {
             ApothecaryMode::AnimalSavagery => "animalSavagery",
             ApothecaryMode::DroppedByOwnPlayer => "droppedByOwnPlayer",
             ApothecaryMode::QuickBite => "quickBite",
+            ApothecaryMode::SquigRage => "squigRage",
         }
     }
 }

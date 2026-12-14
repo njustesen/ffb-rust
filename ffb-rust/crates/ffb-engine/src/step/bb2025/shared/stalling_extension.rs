@@ -46,6 +46,16 @@ impl StallingExtension {
         if has_activation_roll {
             return false;
         }
+        // Upstream e3198551a (§U1.5 SQUIG_RAGE) :57 `&& !rollsForSquigRage(game, player)` (:63-66):
+        // a Squig Rage player rolls at activation unless a Squig Restraint team-mate is near.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::SQUIG_RAGE) {
+            let svc = ffb_mechanics::bb2025::squig_rage_service::SquigRageService::new();
+            if let Some(p) = game.player(player_id) {
+                if svc.squig_rage_skill(game, Some(p)).is_some() && !svc.is_restrained(game, p) {
+                    return false;
+                }
+            }
+        }
         // Guard 3: no adjacent opponent with tacklezones.
         let opponent = UtilPlayer::find_other_team(game, player_id);
         if let Some(coord) = game.field_model.player_coordinate(player_id) {
@@ -282,6 +292,31 @@ mod tests {
         let near = FieldCoordinate::new(21, 7);
         game.field_model.set_player_coordinate("h1", near);
         game.field_model.ball_coordinate = Some(near);
+        assert!(ext.is_considered_stalling(&game, "h1"));
+    }
+
+    /// Upstream e3198551a StallingExtension.isConsideredStalling :57 / rollsForSquigRage :63-66
+    /// (StallingExtensionSquigRageTest): an unrestrained Squig Rage carrier is not stalling at the
+    /// switch; at the base revision (3.2.0, no such check) he is.
+    #[test]
+    fn squig_rage_carrier_is_not_stalling_from_the_switch_on() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.field_model.ball_in_play = true;
+        let near = FieldCoordinate::new(21, 7);
+        add_player(&mut game, true, "h1", near);
+        game.field_model.ball_coordinate = Some(near);
+        game.team_home.players[0].starting_skills.push(SkillWithValue::new(SkillId::SquigRage));
+        let ext = StallingExtension::new();
+        game.server_revision = ServerRevision::base();
+        assert!(ext.is_considered_stalling(&game, "h1"));
+        game.server_revision = ServerRevision::newest();
+        assert!(!ext.is_considered_stalling(&game, "h1"));
+        // a Standing Squig Restraint team-mate within 3 squares: he has to roll no more
+        add_player(&mut game, true, "h2", FieldCoordinate::new(18, 7));
+        game.team_home.players[1].starting_skills.push(SkillWithValue::new(SkillId::SquigRestraint));
         assert!(ext.is_considered_stalling(&game, "h1"));
     }
 

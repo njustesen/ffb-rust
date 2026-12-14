@@ -67,6 +67,8 @@ impl ReRolledActions {
             ReRolledAction::new("Chainsaw"),
             ReRolledAction::new("Chomp"),
             ReRolledAction::new("Bloodlust"),
+            // upstream d97d0232f (§U1.5 SQUIG_RAGE): SQUIG_RAGE = new ReRolledAction("Squig Rage")
+            ReRolledAction::new("Squig Rage"),
             ReRolledAction::new("Hypnotic Gaze"),
             ReRolledAction::new("Animosity"),
             ReRolledAction::new("com.fumbbl.ffb.skill.mixed.UnchannelledFury"),
@@ -106,7 +108,7 @@ impl Default for ReRolledActions {
 
 /// Java `ReRolledActions.java:21-82`: each constant's field name with its `getName()` (a class
 /// constructor's name is the class's full name).
-pub const JAVA_CONSTANTS: [(&str, &str); 62] = [
+pub const JAVA_CONSTANTS: [(&str, &str); 63] = [
     ("GO_FOR_IT", "Go For It"), ("RUSH", "Rush"), ("DODGE", "Dodge"), ("CATCH", "Catch"),
     ("PICK_UP", "Pick Up"), ("PASS", "com.fumbbl.ffb.skill.common.Pass"),
     ("DAUNTLESS", "com.fumbbl.ffb.skill.common.Dauntless"), ("JUMP", "Jump"),
@@ -121,7 +123,7 @@ pub const JAVA_CONSTANTS: [(&str, &str); 62] = [
     ("TENTACLES_ESCAPE", "Tentacles Escape"), ("ESCAPE", "Escape"), ("SAFE_THROW", "Safe Throw"),
     ("INTERCEPTION", "Interception"), ("JUMP_UP", "com.fumbbl.ffb.skill.common.JumpUp"),
     ("STAND_UP", "standUp"), ("CHAINSAW", "Chainsaw"), ("CHOMP", "Chomp"),
-    ("BLOOD_LUST", "Bloodlust"), ("HYPNOTIC_GAZE", "Hypnotic Gaze"), ("ANIMOSITY", "Animosity"),
+    ("BLOOD_LUST", "Bloodlust"), ("SQUIG_RAGE", "Squig Rage"), ("HYPNOTIC_GAZE", "Hypnotic Gaze"), ("ANIMOSITY", "Animosity"),
     ("UNCHANNELED_FURY", "com.fumbbl.ffb.skill.mixed.UnchannelledFury"),
     ("PROJECTILE_VOMIT", "Projectile Vomit"), ("BREATHE_FIRE", "Breathe Fire"),
     ("TRAP_DOOR", "Trapdoor"), ("ARGUE_THE_CALL", "Argue the Call"), ("OLD_PRO", "Old Pro"),

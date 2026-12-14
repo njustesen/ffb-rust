@@ -23,6 +23,8 @@ pub mod step_catch_of_the_day;
 pub mod step_end_furious_outburst;
 pub mod step_end_turn;
 pub mod step_ill_carry_you;
+pub mod step_squig_rage;
+pub mod step_end_squig_rage;
 pub mod step_look_into_my_eyes;
 pub mod step_place_carried_player;
 pub mod step_prayer;

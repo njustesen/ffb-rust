@@ -121,6 +121,10 @@ pub const SWITCHES: &[Switch] = &[
     // "command validation" n416 (master 12-12): BlockCommandValidator in StepInitSelecting /
     // StepInitMoving / StepInitBlocking of the three editions ignores a block of the acting player.
     Switch { name: "BLOCK_COMMAND_VALIDATOR", commit: "dbf7c089136c3702f0e46e75694444061e689e1a", date: "2026-12-12" },
+    // "squig rage" n351-n420 (master 12-02 .. 12-13; ships only at the head 25e2eec3e): the traits
+    // Squig Rage / Squig Restraint, the SQUIG_RAGE activation (StepSquigRage, StepEndSquigRage),
+    // DeclaredActionChange and the GameMechanic hooks. End-state commit 9946dfdfd (n420).
+    Switch { name: "SQUIG_RAGE", commit: "9946dfdfd6f026468778d786fe52ecdd7f70e7c2", date: "2026-12-13" },
     // ── end §U1.5 groups 1-5 / groups 6-12 (rows of both blocks interleave by master date) ──
 ];
 
@@ -188,6 +192,9 @@ pub mod sw {
     pub const SWOOP_ANSWER: usize = index_of("SWOOP_ANSWER");
     /// A block naming the acting player as defender is ignored (all editions).
     pub const BLOCK_COMMAND_VALIDATOR: usize = index_of("BLOCK_COMMAND_VALIDATOR");
+    /// Squig Rage / Squig Restraint (bb2025): the roll-before-declaring activation and every hook
+    /// that serves it (DeclaredActionChange, forced block, GameMechanic, followup, dice decoration).
+    pub const SQUIG_RAGE: usize = index_of("SQUIG_RAGE");
     // ── end §U1.5 groups 1-5 ──
 }
 

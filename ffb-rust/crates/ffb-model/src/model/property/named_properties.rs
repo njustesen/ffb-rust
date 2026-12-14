@@ -258,6 +258,12 @@ impl NamedProperties {
     pub const REDUCES_ARMOUR_TO_FIXED_VALUE: &'static str = "reducesArmourToFixedValue";
     pub const REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT: &'static str = "reducesLonerRollIfPartnerIsHurt";
     pub const REQUIRES_SECOND_CASUALTY_ROLL: &'static str = "requiresSecondCasualtyRoll";
+    /// Upstream NamedProperties.requiresRageRollBeforeDeclaringAction ("Requires Rage Roll Before
+    /// Declaring Action"; §U1.5 switch SQUIG_RAGE, registered by bb2025 SquigRage).
+    pub const REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION: &'static str = "requiresRageRollBeforeDeclaringAction";
+    /// Upstream NamedProperties.preventsRageRollOfNearbyTeamMates ("Prevents Rage Roll Of Nearby
+    /// Team-Mates"; §U1.5 switch SQUIG_RAGE, registered by bb2025 SquigRestraint).
+    pub const PREVENTS_RAGE_ROLL_OF_NEARBY_TEAM_MATES: &'static str = "preventsRageRollOfNearbyTeamMates";
     pub const SMALL_ICON: &'static str = "smallIcon";
     pub const SET_GFI_ROLL_TO_FIVE: &'static str = "setGfiRollToFive";
     pub const TTM_SCATTERS_IN_SINGLE_DIRECTION: &'static str = "ttmScattersInSingleDirection";

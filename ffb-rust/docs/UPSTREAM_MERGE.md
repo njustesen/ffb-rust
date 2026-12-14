@@ -301,4 +301,62 @@ differ; skill properties 0/0; tracker 0 `○` / 0 `~` (missing 0, found 0). Base
 unchanged: the 10-matchup strict gate (`--mask 0x1F --n 3`, in-repo jar) is 30/30 on parity,
 reports, events and stack (seeds 1200026-1200055); `cargo test --workspace` green.
 
-Groups 3-5 (squig rage, re-roll dialogs, optional roll modifiers) are not started.
+Groups 3-5 (squig rage, re-roll dialogs, optional roll modifiers): see the next section.
+
+## U1.5 groups squig rage, re-roll dialogs, optional roll modifiers (started 2026-12-14)
+
+### Group 3: squig rage (14 rows)
+
+One switch, **`SQUIG_RAGE`** (end state `9946dfdfd`, 2026-12-13 on master; first commit
+`d97d0232f` 11-18). Oracle point: **u14head** only (`d97d0232f` is not an ancestor of 1121
+`e078d7989`); 1121 and 0909 have neither skill. The rows between d97d0232f and the end state
+(47f456de4 shared-code split, 846e1a8c0 / 55c538e13 / 51da3975b / 798d53405 declared-action
+change, a68cef3e7 Ball & Chain follow-up, e38ee4ad1 dice decorations, e3198551a stalling,
+4c566ffa4 Old Pro / Savage Mauling) are one feature never shipped in between, so they share the
+switch. Java references below are the head files (`D:/ffb_scratch/u14_head`).
+
+| behaviour (head Java) | Rust | 3.2.0 side |
+|---|---|---|
+| skills `SquigRage` (TRAIT, `requiresRageRollBeforeDeclaringAction`), `SquigRestraint` (TRAIT, `preventsRageRollOfNearbyTeamMates`), ffb-common skill/bb2025 | `SkillId::SquigRage` / `SquigRestraint`, `UPSTREAM_SKILL_NAMES` (resolved at the loading revision), named properties; client confusion text "flies into a rage" | names unknown |
+| `util/bb2025/SquigRageService` (whole class) | `ffb-mechanics/src/bb2025/squig_rage_service.rs` (new; needs `GameMechanic.isBlockActionAllowed`), `find_standing_players` (UtilPlayer.findStandingPlayers :217-223) | unused |
+| `GameMechanic` hooks `isActivationWithoutDeclaredAction`, `remainsProneWhenDeactivated`, `actionForChangingDeclaredAction` (bb2025 overrides) | `game_mechanic.rs` trait defaults + `bb2025/game_mechanic.rs` | defaults false / None |
+| `PlayerAction.SQUIG_RAGE` (forceDispatch), `PlayerChoiceMode.SQUIG_RAGE` (texts :79-81, :184-186, :288-290), `ApothecaryMode.SQUIG_RAGE`, `ReRolledActions.SQUIG_RAGE`, `ReportId.SQUIG_RAGE` + `ReportSquigRage` | enums; `report/bb2025/report_squig_rage.rs` (registered by hand in `report_factory::init_from`) | unused |
+| `ActingPlayer.awaitingActionDeclaration` (JSON key) | `acting_player.rs`; key written only when the loading revision has the switch; `has_acted_ignoring` | key absent; state hash unchanged |
+| `UtilActingPlayer.changeActingPlayer` :44-46, :53-56, :86-105 | `util_server_steps.rs` `retire_old_acting_player` / `change_player_action_to_none` (`squig_rage_retired_base`, `squig_rage_deactivate_undeclared`), `change_acting_player` (keep the base / MOVING on declaring / restore on withdrawing) | every activation MOVING |
+| `UtilServerGame.changeActingPlayer` :87-90 (`declaredAfterActivation` report) | `change_player_action` | — |
+| `StepSquigRage` (whole class) | `step/bb2025/step_squig_rage.rs` (new) | step absent |
+| `StepEndSquigRage` (whole class) | `step/bb2025/step_end_squig_rage.rs` (new) | step absent |
+| generator bb2025 `SquigRage`; StepEndSelecting :410-414 | `generator/bb2025/squig_rage.rs`; `step_end_selecting.rs` SQUIG_RAGE arm | arm unreachable (no such action) |
+| bb2025 StepInitSelecting :113-116, :124-139, :145, :200-203, :371-373 | `bb2025/shared/step_init_selecting.rs` gated arms (DeclarePlayer / EndPlayerAction / CONFIRM / EndTurn / deselect), and a gated park in `start_after_blitz_continuation` so the Rust-only acted gate does not retire a player who only rolled | 3.2.0 StepInitSelecting |
+| `DeclaredActionChange` (whole class) | `bb2025/shared/declared_action_change.rs` (new; `applies`, `has_acted_apart_from_roll`) | absent |
+| bb2025 StepSelectBlitzTarget :179-188, :248-252, :269; StepSelectBlitzTargetEnd :85-89 | `bb2025/step_select_blitz_target.rs`, `mixed/blitz/step_select_blitz_target_end.rs` (`has_acted_apart_from_roll` is 3.2.0 `hasActed()` off the switch and in bb2020) | 3.2.0 hasActed |
+| bb2025 StepInitFuriousOutburst :82-91, StepThenIStartedBlastin :87-95, StepInitPunt :88-94 | `mixed/step_init_furious_outburst.rs`, `bb2025/step_then_i_started_blastin.rs`, `bb2025/punt/step_init_punt.rs` | unchanged |
+| bb2025 StepFollowup :165-166 / :217-220 (Ball & Chain forced block) | `bb2025/block/step_followup.rs` | unchanged |
+| ServerUtilBlock.updateDiceDecorations :42-44 | `util/server_util_block.rs` | unchanged |
+| bb2025 StallingExtension `rollsForSquigRage` (:57, :63-66) | `bb2025/shared/stalling_extension.rs` | unchanged |
+| bb2025 OldProModification / SavageMaulingModification `isLashOut` (4c566ffa4) | `injury/modification/old_pro_modification.rs`, `savage_mauling_modification.rs` (only the gated step writes the mode) | mode never written |
+
+Tests (base side / switch side): `step_squig_rage` 8 (no roll off the action, success, team
+re-roll offer, forced block, team-mate choice + knock-down, skip = distracted, alone = distracted,
+JSON), `step_end_squig_rage` 3, generator 1, `declared_action_change` 4 (incl.
+`acted_apart_from_roll_follows_the_switch`, base and switch), `util_server_steps`
+`squig_rage_activation_keeps_the_base_until_an_action_is_declared` (base: MOVING) /
+`an_undeclared_squig_rage_activation_is_used_up_on_deselect`, `stalling_extension`
+`squig_rage_carrier_is_not_stalling_from_the_switch_on` (base and switch), `skill_factory`
+`squig_rage_and_restraint_resolve_only_from_their_switch_on` (1121 v head), `report_squig_rage`
+round trip, `squig_rage_service` 4, StepId count 196+2+1+2.
+
+Agents: no roster carries the trait, and the agents' folded `ActivatePlayer` path is left without
+the `requiresRoll` gate (it would need an agent-side SQUIG_RAGE declaration first). The GUI path
+(`DeclarePlayer` = CLIENT_ACTING_PLAYER) has the full gate. The team-mate dialog is answered by
+`Action::PlayerChoice{mode: "SQUIG_RAGE"}` or the generic `SelectPlayer` ("" = skip).
+
+Protocol for U1.7 (not ported): ModelChangeId `ACTING_PLAYER_SET_AWAITING_ACTION_DECLARATION`,
+the `awaitingActionDeclaration` key on the client's ActingPlayer, `PlayerAction.SQUIG_RAGE` /
+`PlayerChoiceMode.SQUIG_RAGE` / `ReportSquigRage` on the wire, and the client side
+(SquigRageMessage, bb2025 SelectLogicModule / BlockLogicModule, ClientStateSelect, popup menu
+keys, PlayerIconFactory).
+
+Checkers: generator ports 77 equal / 0 differ (the 3.2.0 jar has no SquigRage generator); step
+parameters no new row (the two new steps have no 3.2.0 class); skill behaviours 0 differ; skill
+properties 0/0; tracker 0 `○` / 0 `~` (missing 0, found 0).

@@ -174,6 +174,8 @@ impl StepIdFactory {
             "resolvebomb"               => Some(StepId::ResolveBomb),
             // §U1.5 g6-12: upstream b7649000c
             "recheckexplodeskill"       => Some(StepId::RecheckExplodeSkill),
+            "squigrage"                 => Some(StepId::SquigRage),
+            "endsquigrage"              => Some(StepId::EndSquigRage),
             "resolvepass"               => Some(StepId::ResolvePass),
             "rightstuff"                => Some(StepId::RightStuff),
             "riotousrookies"            => Some(StepId::RiotousRookies),
@@ -405,6 +407,8 @@ impl StepIdFactory {
             StepId::ResetToMove              => "resetToMove",
             StepId::ResolveBomb              => "resolveBomb",
             StepId::RecheckExplodeSkill      => "recheckExplodeSkill",
+            StepId::SquigRage                => "squigRage",
+            StepId::EndSquigRage             => "endSquigRage",
             StepId::ResolvePass              => "resolvePass",
             StepId::RightStuff               => "rightStuff",
             StepId::RiotousRookies           => "riotousRookies",

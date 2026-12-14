@@ -1,5 +1,6 @@
 use ffb_model::enums::PlayerAction;
 use crate::util::turn_action_limit_service::TurnActionLimitService;
+use ffb_mechanics::bb2025::squig_rage_service::SquigRageService;
 use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
 use ffb_model::model::property::named_properties::NamedProperties;
@@ -258,6 +259,15 @@ impl StepInitSelecting {
         if !TurnActionLimitService::allows(game, Some(player_id), Some(pa)) {
             return self.skip_inactive_selection(game);
         }
+        // Upstream d97d0232f (§U1.5 SQUIG_RAGE) :145: a Squig Rage player has to roll first (the
+        // SQUIG_RAGE action), everybody else must not declare it.
+        if Self::squig_rage(game) {
+            let requires_roll = game.player(player_id)
+                .is_some_and(|p| SquigRageService::new().requires_roll(game, p));
+            if requires_roll != (pa == PlayerAction::SquigRage) {
+                return self.skip_inactive_selection(game);
+            }
+        }
         // :119-121
         if pa.is_standing_up() {
             game.acting_player.standing_up = true;
@@ -302,6 +312,11 @@ impl StepInitSelecting {
             return StepOutcome::next();
         }
         Self::parked_move_prompt(game)
+    }
+
+    /// The upstream Squig Rage arms (§U1.5 SQUIG_RAGE) are live: bb2025 at or after the switch.
+    fn squig_rage(game: &Game) -> bool {
+        crate::step::bb2025::shared::declared_action_change::applies(game)
     }
 
     /// The prompt of a step parked on a declaration. Java shows no dialog here; the agents see a
@@ -379,6 +394,13 @@ impl StepInitSelecting {
                 if let Some(old_state) = state.get_old_acting_player_state() {
                     let old_state = if only_marked_as_standing_up {
                         old_state.change_base(ffb_model::enums::PS_PRONE)
+                    } else {
+                        old_state
+                    };
+                    // Upstream 47f456de4 (§U1.5 SQUIG_RAGE) :200-203: the player has been
+                    // activated by rolling for Squig Rage, so the activation is used anyway.
+                    let old_state = if Self::squig_rage(game) && SquigRageService::new().has_rolled(game) {
+                        old_state.change_active(false)
                     } else {
                         old_state
                     };
@@ -479,6 +501,17 @@ impl StepInitSelecting {
             return self.execute_step(game, _rng);
         }
 
+        // §U1.5 SQUIG_RAGE: after the Squig Rage roll the Select sequence comes back here with
+        // the player still activated (awaiting a declaration, or on the BLOCK the rage forced).
+        // Java's start only waits (the coach declares next, :136-139 blocks everybody else); the
+        // Rust-only gate below must not retire him. Only the GUI path gets here: no agent declares
+        // SQUIG_RAGE.
+        if Self::squig_rage(game) && game.acting_player.player_id.is_some()
+            && SquigRageService::new().has_rolled(game)
+            && !SquigRageService::new().has_acted_apart_from_roll(game)
+        {
+            return Self::parked_move_prompt(game);
+        }
         if !acted {
             match game.acting_player.player_action {
                 Some(PlayerAction::PassMove) => {
@@ -565,6 +598,25 @@ impl StepInitSelecting {
                     defender_id.clone(), game, rng);
             }
             Action::DeclarePlayer { player_id, player_action, jumping } => {
+                // Upstream d97d0232f / 846e1a8c0 (§U1.5 SQUIG_RAGE) :124-139, ahead of the gate.
+                if Self::squig_rage(game) {
+                    use crate::step::bb2025::shared::declared_action_change::DeclaredActionChange;
+                    // a block forced by Squig Rage has to be performed
+                    if SquigRageService::new().is_block_forced(&game.acting_player) {
+                        return self.skip_inactive_selection(game);
+                    }
+                    // after rolling for Squig Rage the declared action may be changed until the
+                    // player does anything else
+                    if DeclaredActionChange::is_requested(game, Some(player_id), Some(*player_action)) {
+                        DeclaredActionChange::withdraw(game);
+                        return self.execute_step(game, rng);
+                    }
+                    // after rolling for Squig Rage the player stays activated until they declare
+                    // an action or end the activation
+                    if SquigRageService::new().is_activation_blocked(game, Some(player_id)) {
+                        return self.skip_inactive_selection(game);
+                    }
+                }
                 return self.declare_player(player_id, *player_action, *jumping, game, rng);
             }
             // Java CLIENT_THROW_TEAM_MATE (:290-311) for a parked THROW_TEAM_MATE_MOVE: unless the
@@ -669,6 +721,11 @@ impl StepInitSelecting {
                 return Self::parked_move_prompt(game);
             }
             Action::EndTurn => {
+                // Upstream d97d0232f (§U1.5 SQUIG_RAGE) :371-373: a block forced by Squig Rage has
+                // to be performed before the turn can be ended.
+                if Self::squig_rage(game) && SquigRageService::new().is_block_forced(&game.acting_player) {
+                    return StepOutcome::cont();
+                }
                 self.end_turn = true;
             }
             // Java: CLIENT_ACTING_PLAYER(null, null, false) — the DESELECT. The agents send it
@@ -678,6 +735,11 @@ impl StepInitSelecting {
             // Without this arm the command fell through and the MultiBlockTargets window
             // re-prompted forever (dark_elf bb2020 seed 2 i=6).
             Action::EndPlayerAction => {
+                // Upstream d97d0232f (§U1.5 SQUIG_RAGE) :124-128 (a null player is neither a
+                // withdrawal nor a blocked activation).
+                if Self::squig_rage(game) && SquigRageService::new().is_block_forced(&game.acting_player) {
+                    return self.skip_inactive_selection(game);
+                }
                 return self.deselect(game, rng);
             }
             // Java :103-106 CLIENT_CONFIRM, "confirms ending target select action like blitz or
@@ -687,6 +749,11 @@ impl StepInitSelecting {
                 game.dialog_parameter,
                 Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(_))
             ) => {
+                // Upstream d97d0232f (§U1.5 SQUIG_RAGE) :113-116: a block forced by Squig Rage
+                // has to be performed.
+                if Self::squig_rage(game) && SquigRageService::new().is_block_forced(&game.acting_player) {
+                    return StepOutcome::cont();
+                }
                 self.end_player_action = true;
                 return self.execute_step(game, rng);
             }

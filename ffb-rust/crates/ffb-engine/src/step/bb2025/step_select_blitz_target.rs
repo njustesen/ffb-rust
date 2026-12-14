@@ -130,6 +130,18 @@ impl Step for StepSelectBlitzTarget {
             ) => {
                 self.confirmed = true;
             }
+            // Upstream 47f456de4 / 798d53405 (§U1.5 SQUIG_RAGE) :179-188 CLIENT_ACTING_PLAYER: after
+            // rolling for Squig Rage the blitz may be changed into a different action before
+            // selecting a target. Any other CLIENT_ACTING_PLAYER stays unhandled.
+            Action::DeclarePlayer { player_id, player_action, .. }
+                if crate::step::bb2025::shared::declared_action_change::applies(game) =>
+            {
+                use crate::step::bb2025::shared::declared_action_change::DeclaredActionChange;
+                if DeclaredActionChange::is_requested(game, Some(player_id), Some(*player_action)) {
+                    if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }
+                    return DeclaredActionChange::return_to_action_selection(game);
+                }
+            }
             _ => {}
         }
         self.execute_step(game)
@@ -276,9 +288,18 @@ impl StepSelectBlitzTarget {
                 })
             }
             Some(selected) if selected == acting_id => {
+                use crate::step::bb2025::shared::declared_action_change as dac;
+                // Upstream 51da3975b / 798d53405 (§U1.5 SQUIG_RAGE) :248-252: after rolling for
+                // Squig Rage clicking the player returns to the action selection, as the player
+                // stays activated.
+                if dac::applies(game) && dac::DeclaredActionChange::can_change(game) {
+                    if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }
+                    return dac::DeclaredActionChange::return_to_action_selection(game);
+                }
                 // Java :224-225: a player who has already acted is asked to confirm first
                 // (DialogConfirmEndActionParameter); CLIENT_CONFIRM then sets `confirmed`.
-                if game.acting_player.acted() && !self.confirmed {
+                // Upstream 47f456de4 :252: hasActedApartFromRoll (3.2.0 hasActed).
+                if dac::has_acted_apart_from_roll(game) && !self.confirmed {
                     let team_id = game.active_team().id.clone();
                     let parameter = ffb_model::dialog::dialog_confirm_end_action_parameter::DialogConfirmEndActionParameter {
                         team_id: Some(team_id.clone()),
@@ -322,7 +343,8 @@ impl StepSelectBlitzTarget {
                 // Java: new TargetSelectionState(selectedPlayerId); commit() when the acting
                 // player hasActed(); then .select().
                 let mut ts = TargetSelectionState::new(selected.clone());
-                if game.acting_player.acted() {
+                // Upstream 47f456de4 (§U1.5 SQUIG_RAGE) :269: hasActedApartFromRoll (3.2.0 hasActed).
+                if crate::step::bb2025::shared::declared_action_change::has_acted_apart_from_roll(game) {
                     ts.commit();
                 }
                 ts.select();

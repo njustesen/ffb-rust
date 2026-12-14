@@ -142,6 +142,7 @@ fn retire_old_acting_player(game: &mut Game) {
     let Some(old_id) = game.acting_player.player_id.clone() else { return };
     let Some(state) = game.field_model.player_state(&old_id) else { return };
     if state.base() != PS_MOVING {
+        squig_rage_deactivate_undeclared(game, &old_id, state);
         return;
     }
     let was_prone = game.acting_player.old_player_state
@@ -168,13 +169,37 @@ fn retire_old_acting_player(game: &mut Game) {
     };
     let retire_inactive = game.acting_player.acted() && (!is_bomb_action || bombardier_spent);
     let new_state = if retire_inactive {
-        state.change_base(PS_STANDING).change_active(false)
+        state.change_base(squig_rage_retired_base(game)).change_active(false)
     } else if game.acting_player.standing_up || was_prone {
         state.change_base(PS_PRONE)
     } else {
         state.change_base(PS_STANDING)
     };
     game.field_model.set_player_state(&old_id, new_state);
+}
+
+/// Upstream 47f456de4 (§U1.5 SQUIG_RAGE) UtilActingPlayer :44-46: the base a retired acting player
+/// who has acted is left with -- PRONE when `GameMechanic.remainsProneWhenDeactivated` (a prone
+/// player only activated by the Squig Rage roll), else STANDING (3.2.0).
+fn squig_rage_retired_base(game: &Game) -> u32 {
+    if game.server_revision.is_on(ffb_model::model::server_revision::sw::SQUIG_RAGE)
+        && crate::mechanic::game_mechanic_for(game.rules).remains_prone_when_deactivated(game)
+    {
+        ffb_model::enums::PS_PRONE
+    } else {
+        ffb_model::enums::PS_STANDING
+    }
+}
+
+/// Upstream 47f456de4 (§U1.5 SQUIG_RAGE) UtilActingPlayer :53-56: an old acting player who is not
+/// MOVING, has acted and was activated without declaring an action is deactivated.
+fn squig_rage_deactivate_undeclared(game: &mut Game, old_id: &str, state: ffb_model::enums::PlayerState) {
+    if game.server_revision.is_on(ffb_model::model::server_revision::sw::SQUIG_RAGE)
+        && game.acting_player.acted()
+        && crate::mechanic::game_mechanic_for(game.rules).is_activation_without_declared_action(game.acting_player.player_action)
+    {
+        game.field_model.set_player_state(old_id, state.change_active(false));
+    }
 }
 
 /// Java `UtilServerSteps.changePlayerAction(step, id, action, jumping)`:
@@ -209,7 +234,12 @@ pub fn change_player_action(game: &mut Game, player_id: &str, action: PlayerActi
         let different_action = old_player_action
             .map(|old| old.action_type() != action.action_type())
             .unwrap_or(true);
-        if (player_changed && different_action) || action.force_log() {
+        // Upstream 47f456de4 (§U1.5 SQUIG_RAGE) UtilServerGame.changeActingPlayer :87-90: the
+        // actual action of a player activated without declaring one is declared later on.
+        let declared_after_activation = different_action
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::SQUIG_RAGE)
+            && crate::mechanic::game_mechanic_for(game.rules).is_activation_without_declared_action(old_player_action);
+        if (player_changed && different_action) || declared_after_activation || action.force_log() {
             // Java UtilServerGame:85-87: CLICK when there was no action before.
             if old_player_action.is_none() {
                 game.step_sound = Some(ffb_model::model::SoundId::CLICK);
@@ -249,6 +279,8 @@ pub fn change_acting_player(game: &mut Game, player_id: &str, action: PlayerActi
         // skill usage, or a once-per-activation negatrait like Bloodlust re-rolls (vampire seed 2 i=11:
         // home_03's failed-Bloodlust blitz re-rolled Bloodlust in the block sub-activation → extra dice).
         let changed = game.acting_player.player_id.as_deref() != Some(player_id);
+        // the action before this change (upstream UtilActingPlayer :91-105 compares it).
+        let previous_action = game.acting_player.player_action;
         // Java UtilActingPlayer.changeActingPlayer: `if (oldPlayer != null && oldPlayer !=
         // newPlayer)` retires the OLD acting player (STANDING+inactive when he has acted, with
         // the THROW_BOMB carve-out) BEFORE the new player takes the slot.
@@ -293,12 +325,34 @@ pub fn change_acting_player(game: &mut Game, player_id: &str, action: PlayerActi
         // activation-end changePlayerAction(null). Without it, a pass-block window's
         // mid-activation state snapshot shows the suspended thrower as Standing while
         // Java shows Moving (amazon seed 11 i=106).
+        // Upstream d97d0232f/47f456de4/846e1a8c0 (§U1.5 SQUIG_RAGE) UtilActingPlayer :86-105: a
+        // player activated without declaring an action keeps the current base until an action is
+        // declared; declaring one then shows him MOVING, withdrawing it restores the base he was
+        // activated with.
+        let squig = game.server_revision.is_on(ffb_model::model::server_revision::sw::SQUIG_RAGE);
+        let mechanic = crate::mechanic::game_mechanic_for(game.rules);
+        let undeclared = |a: Option<PlayerAction>| squig && mechanic.is_activation_without_declared_action(a);
         if changed {
-            if let Some(pre) = game.field_model.player_state(player_id) {
-                game.field_model.set_player_state(
-                    player_id,
-                    pre.change_base(ffb_model::enums::PS_MOVING),
-                );
+            if !undeclared(Some(action)) {
+                if let Some(pre) = game.field_model.player_state(player_id) {
+                    game.field_model.set_player_state(
+                        player_id,
+                        pre.change_base(ffb_model::enums::PS_MOVING),
+                    );
+                }
+            }
+        } else if undeclared(previous_action) && !undeclared(Some(action)) {
+            if let Some(current) = game.field_model.player_state(player_id) {
+                if current.base() != ffb_model::enums::PS_MOVING {
+                    game.field_model.set_player_state(player_id, current.change_base(ffb_model::enums::PS_MOVING));
+                }
+            }
+        } else if !undeclared(previous_action) && undeclared(Some(action)) {
+            let current = game.field_model.player_state(player_id);
+            if let (Some(current), Some(old)) = (current, game.acting_player.old_player_state) {
+                if current.base() == ffb_model::enums::PS_MOVING {
+                    game.field_model.set_player_state(player_id, current.change_base(old.base()));
+                }
             }
         }
         // Java UtilActingPlayer.changeActingPlayer: actingPlayer.setOldPlayerState(oldState) — the
@@ -492,13 +546,15 @@ pub fn change_player_action_to_none(game: &mut Game) {
                 let retire_inactive = game.acting_player.acted()
                     && (!is_bomb_action || bombardier_spent);
                 let new_state = if retire_inactive {
-                    state.change_base(PS_STANDING).change_active(false)
+                    state.change_base(squig_rage_retired_base(game)).change_active(false)
                 } else if game.acting_player.standing_up || was_prone {
                     state.change_base(PS_PRONE)
                 } else {
                     state.change_base(PS_STANDING)
                 };
                 game.field_model.set_player_state(&old_id, new_state);
+            } else {
+                squig_rage_deactivate_undeclared(game, &old_id, state);
             }
         }
         // Java: the `if (!actingPlayer.hasActed())` granted-skill cleanup (unmark the granter,
@@ -574,6 +630,45 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    /// Upstream d97d0232f / 47f456de4 / 846e1a8c0 (§U1.5 SQUIG_RAGE) UtilActingPlayer :86-105: a
+    /// player activated with SQUIG_RAGE keeps his base; declaring an action shows him MOVING;
+    /// withdrawing it restores the base. At the base revision (3.2.0) every activation is MOVING.
+    #[test]
+    fn squig_rage_activation_keeps_the_base_until_an_action_is_declared() {
+        use ffb_model::enums::{PlayerState, PS_MOVING};
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("h1", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("h1", PlayerState::new(PS_PRONE).change_active(true));
+        change_acting_player(&mut game, "h1", PlayerAction::SquigRage, false);
+        assert_eq!(game.field_model.player_state("h1").unwrap().base(), PS_PRONE);
+        change_acting_player(&mut game, "h1", PlayerAction::Move, false);
+        assert_eq!(game.field_model.player_state("h1").unwrap().base(), PS_MOVING);
+        change_acting_player(&mut game, "h1", PlayerAction::SquigRage, false);
+        assert_eq!(game.field_model.player_state("h1").unwrap().base(), PS_PRONE);
+
+        let mut game = make_game();
+        game.server_revision = ServerRevision::base();
+        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING).change_active(true));
+        change_acting_player(&mut game, "h1", PlayerAction::SquigRage, false);
+        assert_eq!(game.field_model.player_state("h1").unwrap().base(), PS_MOVING);
+    }
+
+    /// Upstream 47f456de4 UtilActingPlayer :53-56: a player who acted (rolled) but never declared
+    /// an action is deactivated when the next acting player is selected, and keeps his base.
+    #[test]
+    fn an_undeclared_squig_rage_activation_is_used_up_on_deselect() {
+        use ffb_model::enums::{PlayerState, SkillId};
+        let mut game = make_game();
+        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING).change_active(true));
+        change_acting_player(&mut game, "h1", PlayerAction::SquigRage, false);
+        game.acting_player.used_skills.insert(SkillId::SquigRage);
+        change_player_action_to_none(&mut game);
+        let st = game.field_model.player_state("h1").unwrap();
+        assert_eq!(st.base(), PS_STANDING);
+        assert!(!st.is_active());
     }
 
     #[test]

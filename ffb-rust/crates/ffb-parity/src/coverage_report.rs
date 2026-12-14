@@ -692,6 +692,7 @@ pub fn player_action_name(action: &PlayerAction) -> &'static str {
         PlayerAction::ProjectileVomit => "ProjectileVomit",
         PlayerAction::Chomp => "Chomp",
         PlayerAction::Punt => "Punt",
+        PlayerAction::SquigRage => "SquigRage",
         PlayerAction::Forgo => "Forgo",
         PlayerAction::Incorporeal => "Incorporeal",
     }

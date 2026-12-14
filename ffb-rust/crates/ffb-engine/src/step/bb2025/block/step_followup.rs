@@ -280,7 +280,15 @@ impl StepFollowup {
                 let attacker_force_followup = acting_player_id.as_deref()
                     .and_then(|id| game.player(id))
                     .map(|p| p.has_skill_property(NamedProperties::FORCE_FOLLOWUP))
-                    .unwrap_or(false);
+                    .unwrap_or(false)
+                    // Upstream a68cef3e7 (§U1.5 SQUIG_RAGE) :165-166, :217-220
+                    // isBallAndChainBlockForcedBySquigRage: a Ball & Chain block forced by Squig
+                    // Rage does not force the follow-up.
+                    && !(game.server_revision.is_on(ffb_model::model::server_revision::sw::SQUIG_RAGE)
+                        && acting_player_id.as_deref().and_then(|id| game.player(id))
+                            .is_some_and(|p| p.has_skill_property(NamedProperties::MOVES_RANDOMLY))
+                        && ffb_mechanics::bb2025::squig_rage_service::SquigRageService::new()
+                            .is_block_action_forced_by_squig_rage(game));
                 if attacker_force_followup {
                     effective_choice = Some(true);
                     out_params.push(StepParameter::FollowupChoice(true));

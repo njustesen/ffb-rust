@@ -38,6 +38,11 @@ pub fn init_from(rules: Rules, id: ReportId, json: &serde_json::Value) -> Result
         }
         return construct(id, rules, &stripped).ok_or_else(|| format!("No constructor registered for reportId {}", id.get_name()));
     }
+    // Upstream bb2025 ReportSquigRage (d97d0232f, §U1.5 SQUIG_RAGE) is not in the 3.2.0 jar the
+    // generated table is scanned from; it is registered here by hand.
+    if id == ReportId::SQUIG_RAGE && matches!(rules, Rules::Bb2025 | Rules::Common) {
+        return Ok(Box::new(crate::report::bb2025::report_squig_rage::ReportSquigRage::from_json(json)));
+    }
     construct(id, rules, json).ok_or_else(|| format!("No constructor registered for reportId {}", id.get_name()))
 }
 
@@ -64,7 +69,8 @@ mod tests {
     fn for_name_takes_the_enum_constant_name() {
         assert_eq!(ReportId::value_of("JUMP_ROLL"), Some(ReportId::JUMP_ROLL));
         assert_eq!(ReportId::value_of("leapRoll"), None);
-        assert_eq!(ReportId::ALL.len(), 164);
+        // 164 at 3.2.0 + upstream SQUIG_RAGE (§U1.5)
+        assert_eq!(ReportId::ALL.len(), 165);
         assert!(for_name(Rules::Bb2025, "NO_SUCH_REPORT", &serde_json::json!({})).is_err());
     }
 
