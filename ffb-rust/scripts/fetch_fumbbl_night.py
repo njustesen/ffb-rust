@@ -52,6 +52,10 @@ def call(args, delay, timeout):
         _last_end[0] = time.time()
         raise Refused('call timed out after %d s: %s' % (timeout, ' '.join(args)))
     _last_end[0] = time.time()
+    if p.returncode == 6 and len(args) > 1:
+        # one replay the server opens a session for and never sends (1875638, 1875598 on 12-14):
+        # the caller skips it; two in a row stop the walk (main)
+        return 6, None
     if p.returncode in (1, 3, 5, 6):
         why = {1: 'game state then silence', 3: 'connection refused/failed', 5: 'server error status',
                6: 'server never answered'}[p.returncode]
@@ -135,7 +139,7 @@ def main():
     try:
         top = a.start_id or find_max(a.find_max_from, a.delay)
         log('walking down from', top)
-        rid, missing = top, 0
+        rid, missing, silent = top, 0, 0
         while rid > 0 and dt.datetime.now() < end:
             if rid in done:
                 rid -= 1
@@ -145,6 +149,15 @@ def main():
                 log('kept', kept, '= --max-kept')
                 break
             code, meta = call([str(rid), path, '--rules', a.rules], a.delay, 600)
+            if code == 6:
+                silent += 1
+                if silent >= 2:
+                    raise Refused('server never answered for 2 replays in a row (last %d)' % rid)
+                missing_total += 1
+                log('id', rid, 'no answer (exit 6), skipped')
+                rid -= 1
+                continue
+            silent = 0
             if code == 0 and meta and os.path.exists(path):
                 missing = 0
                 if not is_complete(path):
