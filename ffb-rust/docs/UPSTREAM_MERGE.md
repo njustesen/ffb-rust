@@ -245,3 +245,10 @@ bb2025 JumpUp / Jump / Dodge / PickUp / Catch modifier choices, with `hasUnused`
 `isOfferedModifierOption`. They read DialogReRollModifierChoiceParameter, which arrives with the
 optional roll modifier group (5), so they belong with it; the service itself (`isOffered`,
 `offeringPlayerId`) is in, for StepSwoop.
+
+Checkers: generator ports 77 equal / 0 differ; step parameters no new row; skill behaviours 0
+differ; skill properties 0/0; tracker 0 `○` / 0 `~` (missing 0, found 0). Base revision
+unchanged: the 10-matchup strict gate (`--mask 0x1F --n 3`, in-repo jar) is 30/30 on parity,
+reports, events and stack (seeds 1200026-1200055); `cargo test --workspace` green.
+
+Groups 3-5 (squig rage, re-roll dialogs, optional roll modifiers) are not started.
