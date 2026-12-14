@@ -203,6 +203,40 @@ impl UtilPlayer {
         }
     }
 
+    /// Upstream `findPickUpPartners(Game, Player)` (0909 UtilPlayer.java:727-738; §U1.5
+    /// ILL_CARRY_YOU): the adjacent "carried" partners of an unused "carrier" I'll Carry You.
+    pub fn find_pick_up_partners(game: &Game, selected_player_id: &str) -> Vec<PlayerId> {
+        let Some(selected) = game.player(selected_player_id) else { return Vec::new() };
+        let Some(ill_carry_you) = selected.skill_id_with_property_in(game.rules, NamedProperties::CAN_CARRY_PARTNER) else {
+            return Vec::new();
+        };
+        // IllCarryYou.VARIANT_CARRIER = "carrier" (equalsIgnoreCase)
+        let carrier = selected.skill_value_excluding_temporary_ones(ill_carry_you)
+            .is_some_and(|v| v.eq_ignore_ascii_case("carrier"));
+        if selected.used_skills.contains(&ill_carry_you) || !carrier {
+            return Vec::new();
+        }
+        Self::find_adjacent_carried_partners(game, selected_player_id)
+    }
+
+    /// Upstream `findAdjacentCarriedPartners(Game, Player)` (0909 UtilPlayer.java:740-748): the
+    /// team-mates adjacent to the player whose I'll Carry You is the "carried" variant.
+    pub fn find_adjacent_carried_partners(game: &Game, player_id: &str) -> Vec<PlayerId> {
+        let team = if game.team_home.has_player(player_id) { &game.team_home } else { &game.team_away };
+        let Some(coord) = game.field_model.player_coordinate(player_id) else { return Vec::new() };
+        Self::find_adjacent_players(game, team, coord)
+            .into_iter()
+            .filter(|id| {
+                game.player(id).is_some_and(|team_mate| {
+                    team_mate.skill_id_with_property_in(game.rules, NamedProperties::CAN_CARRY_PARTNER)
+                        .and_then(|s| team_mate.skill_value_excluding_temporary_ones(s))
+                        .is_some_and(|v| v.eq_ignore_ascii_case("carried"))
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
     /// 1:1 translation of findTacklezones.
     pub fn find_tacklezones(game: &Game, player_id: &str) -> usize {
         Self::find_tacklezone_players(game, player_id).len()

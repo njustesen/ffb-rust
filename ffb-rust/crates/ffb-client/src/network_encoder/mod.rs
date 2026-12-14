@@ -263,6 +263,8 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
         // CLIENT_FIELD_COORDINATE, carried as a 1-square move like Raiding Party above.
         Action::FuriousOutburstSquare { coord } =>
             Some(ClientCommand::ClientMove(ClientMove { move_squares: vec![coord] })),
+        Action::PlaceCarriedPlayerSquare { coord } =>
+            Some(ClientCommand::ClientMove(ClientMove { move_squares: vec![coord] })),
 
         Action::HitAndRun { coord } => {
             // HitAndRun move uses the move command with the chosen square, or confirm if declining

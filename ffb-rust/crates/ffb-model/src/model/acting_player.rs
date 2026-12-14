@@ -123,6 +123,11 @@ pub struct ActingPlayer {
     /// they may fire once per activation and reset for the next. Skills tracked across the
     /// whole turn live on `Player.used_skills` instead.
     pub used_skills: HashSet<SkillId>,
+    /// Upstream `ActingPlayer.initialAdjacentPartnerIds` (a `HashSet<String>`; after 3.2.0, §U1.5
+    /// ILL_CARRY_YOU): the I'll Carry You partners adjacent when the player was selected. Kept in
+    /// insertion order; Java reads it with `contains` only (the JSON array order is not state).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_adjacent_partner_ids: Vec<PlayerId>,
 }
 
 impl ActingPlayer {
@@ -197,6 +202,8 @@ impl ActingPlayer {
             // Java setPlayerId: skillsGrantedBy.clear() — the granted-skill ledger is
             // per-activation; UtilActingPlayer's deselect cleanup reads it BEFORE this reset.
             self.skills_granted_by.clear();
+            // Upstream setPlayerId (0909 ActingPlayer.java:101): initialAdjacentPartnerIds.clear().
+            self.initial_adjacent_partner_ids.clear();
         }
         // Java setPlayerAction: always (re)assign the action.
         self.player_action = Some(action);
@@ -304,6 +311,29 @@ impl ActingPlayer {
         self.fumblerooskie_pending = fumblerooskie_pending;
     }
 
+    /// Upstream `isInitialAdjacentPartner(String)` (0909 ActingPlayer.java:513).
+    pub fn is_initial_adjacent_partner(&self, player_id: &str) -> bool {
+        self.initial_adjacent_partner_ids.iter().any(|p| p == player_id)
+    }
+
+    /// Upstream `getInitialAdjacentPartnerIds()` (0909 ActingPlayer.java:517).
+    pub fn get_initial_adjacent_partner_ids(&self) -> &[PlayerId] {
+        &self.initial_adjacent_partner_ids
+    }
+
+    /// Upstream `setInitialAdjacentPartnerIds(String[])` (0909 ActingPlayer.java:521-527): replaces
+    /// the set (a set: a repeated id is kept once). Java also notifies
+    /// ACTING_PLAYER_SET_INITIAL_ADJACENT_PARTNER_IDS; the Rust model changes come from the
+    /// snapshot diff, so only a changed set reaches the client.
+    pub fn set_initial_adjacent_partner_ids(&mut self, player_ids: &[PlayerId]) {
+        self.initial_adjacent_partner_ids.clear();
+        for id in player_ids {
+            if !self.initial_adjacent_partner_ids.contains(id) {
+                self.initial_adjacent_partner_ids.push(id.clone());
+            }
+        }
+    }
+
     /// Java: `addGrantedSkill(Skill skill, Player<?> player)` — records that `player_id`
     /// (if any) was granted `skill_id` this turn.
     pub fn add_granted_skill(&mut self, skill_id: SkillId, player_id: Option<PlayerId>) {
@@ -359,6 +389,12 @@ impl ActingPlayer {
         o.insert("mustCompleteAction".into(), Value::Bool(self.must_complete_action));
         o.insert("fellFromRush".into(), Value::Bool(self.fell_from_rush));
         o.insert("hasTriggeredEffect".into(), Value::Bool(self.has_triggered_effect));
+        // Upstream 0909 ActingPlayer.toJsonValue: INITIAL_ADJACENT_PARTNER_IDS, written from the
+        // ILL_CARRY_YOU switch on (the 3.2.0 jar has no such key).
+        if crate::model::server_revision::loading_revision().is_on(crate::model::server_revision::sw::ILL_CARRY_YOU) {
+            let ids = self.initial_adjacent_partner_ids.iter().map(|p| Value::String(p.clone())).collect();
+            o.insert("initialAdjacentPartnerIds".into(), Value::Array(ids));
+        }
         Ok(Value::Object(o))
     }
 
@@ -429,6 +465,15 @@ impl ActingPlayer {
         }
         if j::is_defined_in(o, "hasTriggeredEffect") {
             self.has_triggered_effect = j::get_boolean(o, "hasTriggeredEffect")?;
+        }
+        // Upstream 0909 ActingPlayer.initFrom :614-617.
+        if j::is_defined_in(o, "initialAdjacentPartnerIds") {
+            let ids = j::get_array(o, "initialAdjacentPartnerIds")?.cloned().unwrap_or_default();
+            let ids = ids
+                .iter()
+                .map(|p| p.as_str().map(str::to_string).ok_or_else(|| format!("initialAdjacentPartnerIds: element {p}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            self.set_initial_adjacent_partner_ids(&ids);
         }
         Ok(())
     }

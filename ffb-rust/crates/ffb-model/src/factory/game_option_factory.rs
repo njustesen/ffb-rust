@@ -765,6 +765,14 @@ impl GameOptionFactory {
                     .set_message_false("Animal Savagery lash out does not end activation");
                 Box::new(o)
             }
+            // Upstream 0909 GameOptionFactory.java:407-410 (§U1.5 ILL_CARRY_YOU).
+            CARRIED_PLAYER_BOUNCES_FROM_CARRIER => {
+                let mut o = GameOptionBoolean::new(name);
+                o.set_default(false)
+                    .set_message_false("Carried players are placed by the coach when the carrier falls or no adjacent square is available")
+                    .set_message_true("Carried players bounce from the carrier's square when the carrier falls or no adjacent square is available");
+                Box::new(o)
+            }
             ALLOW_SPECIAL_ACTIONS_FROM_PRONE => {
                 let mut o = GameOptionBoolean::new(name);
                 o.set_default(false)

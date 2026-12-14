@@ -125,7 +125,7 @@ impl StepEndFuriousOutburst {
             end_player_action: true,
             end_turn: self.end_turn,
             check_forgo: self.check_forgo,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         });
         StepOutcome::next().push_seq(seq)
     }

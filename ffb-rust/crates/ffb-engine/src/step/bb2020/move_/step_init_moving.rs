@@ -602,7 +602,7 @@ impl StepInitMoving {
                     StepParameter::CoordinateFrom(Some(coordinate_from)),
                     StepParameter::CoordinateTo(coordinate_to),
                 ],
-                clear_stack: false, push_self: false, cleanup_to_label: None
+                clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new()
             };
         }
         // Java's `StepInitMoving.executeStep` has NO blood-lust branch at all: with an empty

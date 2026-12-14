@@ -104,6 +104,9 @@ impl ClientStateFactory {
             Some(ClientStateId::WaitForOpponent)
         } else {
             match game.turn_mode {
+                // Upstream (after 3.2.0, §U1.5 ILL_CARRY_YOU): 0909 ClientStateFactory has no case
+                // for PLACE_CARRIED_PLAYER, so the switch falls through with no state.
+                TurnMode::PlaceCarriedPlayer => None,
                 TurnMode::HitAndRun => Some(if game.home_playing {
                     ClientStateId::HitAndRun
                 } else {

@@ -60,7 +60,7 @@ impl StepEndThenIStartedBlastin {
                 end_player_action: self.end_player_action,
                 end_turn: self.end_turn,
                 check_forgo: false,
-                rules: game.rules,
+                rules: game.rules, revision: game.server_revision,
             });
             StepOutcome::next().with_clear_stack().push_seq(seq)
         } else {

@@ -192,6 +192,10 @@ pub enum SkillId {
     GoredByTheBull,
     HalflingLuck,
     IllBeBack,
+    /// Java `skill.bb2025.special.IllCarryYou` -- upstream after 3.2.0 (switch ILL_CARRY_YOU,
+    /// `server_revision.rs`); unknown to the 3.2.0 jar, so `SkillFactory::for_name_in` resolves it
+    /// only at a loading revision with the switch on.
+    IllCarryYou,
     Indomitable,
     Kaboom,
     KeenPlayer,
@@ -247,6 +251,10 @@ impl SkillId {
             // applied by bb2020 StepSelectGazeTarget only (the bb2025 Zoat has no enhancements
             // and never reaches that step).
             SkillId::ExcuseMeAreYouAZoat => Some(&[SkillId::HypnoticGaze]),
+            // Java bb2025/special/IllCarryYou ctor (0909): withSkills({BreakTackle, Dodge}) (a
+            // HashSet; the two grant disjoint properties, so the order is immaterial); applied by
+            // StepIllCarryYou.pickUpPartner, removed by StepPlaceCarriedPlayer.leave.
+            SkillId::IllCarryYou => Some(&[SkillId::BreakTackle, SkillId::Dodge]),
             _ => None,
         }
     }
@@ -426,6 +434,7 @@ impl SkillId {
             SkillId::GoredByTheBull => "GoredByTheBull",
             SkillId::HalflingLuck => "HalflingLuck",
             SkillId::IllBeBack => "IllBeBack",
+            SkillId::IllCarryYou => "IllCarryYou",
             SkillId::Indomitable => "Indomitable",
             SkillId::Kaboom => "Kaboom",
             SkillId::KeenPlayer => "KeenPlayer",
@@ -500,6 +509,8 @@ impl SkillId {
             SkillId::GhostlyFlames | SkillId::ThenIStartedBlastin => OncePerHalf,
             // OncePerHalf (bb2025): Leader, BlastinSolvesEverything, MesmerisingDance, SlashingNails
             SkillId::Leader | SkillId::BlastinSolvesEverything | SkillId::MesmerisingDance | SkillId::SlashingNails => OncePerHalf,
+            // Java bb2025/special/IllCarryYou (0909, n113 df95fda5f): ONCE_PER_HALF
+            SkillId::IllCarryYou => OncePerHalf,
             // OncePerHalf (mixed): CatchOfTheDay, FuriousOutburst, ThinkingMansTroll,
             // ViciousVines, WatchOut
             SkillId::CatchOfTheDay | SkillId::FuriousOutburst | SkillId::ThinkingMansTroll |
@@ -920,6 +931,8 @@ impl SkillId {
                 Rules::Bb2020 | Rules::Bb2025 => (SkillCategory::Trait, "Hypnotic Gaze"),
             },
             SkillId::IllBeBack => (SkillCategory::Trait, "I'll be back!"),
+            // Java bb2025/special/IllCarryYou (0909): super("I'll Carry You", TRAIT, ONCE_PER_HALF)
+            SkillId::IllCarryYou => (SkillCategory::Trait, "I'll Carry You"),
             SkillId::Incorporeal => (SkillCategory::Trait, "Incorporeal"),
             SkillId::Indomitable => (SkillCategory::Trait, "Indomitable"),
             SkillId::Insignificant => (SkillCategory::Trait, "Insignificant"),
@@ -1592,6 +1605,8 @@ impl SkillId {
             SkillId::HalflingLuck => &["canRerollSingleDieOncePerPeriod"],
             // Java: mixed/special/IllBeBack.postConstruct registers ignoreFirstSecretWeaponSentOff
             SkillId::IllBeBack => &["ignoreFirstSecretWeaponSentOff"],
+            // Java bb2025/special/IllCarryYou.postConstruct (0909): registerProperty(canCarryPartner)
+            SkillId::IllCarryYou => &["canCarryPartner"],
             // Java: mixed/special/KickEmWhileTheyReDown.postConstruct registers canUseChainsawOnDownedOpponents
             SkillId::KickEmWhileTheyReDown => &["canUseChainsawOnDownedOpponents"],
             // Java: mixed/special/LookIntoMyEyes.postConstruct registers canStealBallFromOpponent

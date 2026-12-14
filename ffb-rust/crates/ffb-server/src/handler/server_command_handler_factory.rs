@@ -1614,6 +1614,7 @@ pub fn field_coordinate_action(
         P::PlaceBallSquare { .. } => Some(Action::PlaceBallSquare { coord: canonical }),
         P::RaidingParty { .. } => Some(Action::RaidingPartyTarget { coord: canonical }),
         P::FuriousOutburstSquare { .. } => Some(Action::FuriousOutburstSquare { coord: canonical }),
+        P::PlaceCarriedPlayer { .. } => Some(Action::PlaceCarriedPlayerSquare { coord: canonical }),
         P::PuntTarget { .. } => Some(Action::Punt { coord: raw }),
         _ => None,
     }

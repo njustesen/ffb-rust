@@ -137,3 +137,70 @@ of the upstream clone `D:/ffb_upstream` (worktree `D:/ffb_scratch/u14_head`):
 
 Not compiled yet. Next: build the head jar under its own name (`ffb-ai-head.jar`, never the
 in-repo or cert jar), the harness (`ffb-ai`) compiled against it, then the measurement.
+
+## U1.5 groups 1-5 (started 2026-12-14)
+
+Switches in `crates/ffb-model/src/model/server_revision.rs`, block "§U1.5 groups 1-5". 3.2.0
+stays the default of parity and tapes; every switch-gated statement is dead at the base.
+
+### Group 1: I'll Carry You (20 rows)
+
+One switch, **`ILL_CARRY_YOU`** (`17ae749fd`, 2026-07-19 on master): the WIP rows between the
+first commit and 0909 flip ONCE_PER_TURN / ONCE_PER_HALF and back; no oracle ran them, so they are
+ticked with this switch. The mechanic is identical at 0909, 1121 and the head (`git diff
+b53c68235 25e2eec3e` on StepIllCarryYou, StepPlaceCarriedPlayer, the IllCarryYou and
+CarriedPlayerScatter generators, the skill and CarriedPlayer is empty; the one bb2025
+EndPlayerAction change between them is Steady Footing, `d2e1502ec`, another group).
+
+| behaviour (Java at 0909 `b53c68235`) | Rust | 3.2.0 side |
+|---|---|---|
+| skill `IllCarryYou` (ffb-common skill/bb2025/IllCarryYou.java), property `canCarryPartner` | `SkillId::IllCarryYou`; the name resolves only while the loaded data's revision has the switch (`skill_factory.rs` UPSTREAM_SKILL_NAMES, `LoadingRevision`) | no such skill: name unknown, as 3.2.0 |
+| `CarriedPlayer` model, `FieldModel` observer | `model/carried_player.rs`, `FieldModel.carried_player` | field stays `None` |
+| `ActingPlayer.initialAdjacentPartnerIds` (ActingPlayer.java:513-526, JSON :567/:614) | `acting_player.rs`; JSON key written/read only under the switch | key absent |
+| StepInitSelecting :144 (partners at selection), :153-200 (undo on deselect), :435-452 (CLIENT_USE_SKILL) | `bb2025/shared/step_init_selecting.rs` gated arms | 3.2.0 StepInitSelecting |
+| StepInitMoving :318-325 | `bb2025/move_/step_init_moving.rs` | 3.2.0 StepInitMoving |
+| StepSelectBlitzTarget :154-160, :236-239 | `bb2025/step_select_blitz_target.rs` | 3.2.0 file |
+| StepIllCarryYou (whole class) | `step/bb2025/step_ill_carry_you.rs` (new) | step absent |
+| StepPlaceCarriedPlayer (whole class) | `step/bb2025/step_place_carried_player.rs` (new); `StepOutcome.ordered` keeps Java's interleaved pushSequence / publishParameter order (scatterCarriedPlayer) | step absent |
+| generators IllCarryYou, CarriedPlayerScatter | `generator/bb2025/ill_carry_you.rs`, `carried_player_scatter.rs` | absent |
+| generator bb2025 EndPlayerAction :25-27 (PLACE_CARRIED_PLAYER, APOTHECARY CROWD_PUSH, CATCH_SCATTER_THROW_IN first) | `generator/bb2025/end_player_action.rs`, `EndPlayerActionParams.revision` | 3.2.0 EndPlayerAction (11 steps) |
+| StepInit/End/DispatchScatterPlayer IS_CARRIED_PLAYER | `bb2025/ttm/*` gated | key never published |
+| UtilServerGame.undoPickUpPartner :237-250 | `util/util_server_game.rs` | unused |
+| game option `carriedPlayerBouncesFromCarrier` (default false) | `CARRIED_PLAYER_BOUNCES_FROM_CARRIER` | option only (Java default) |
+| TurnMode PLACE_CARRIED_PLAYER, PlayerChoiceMode / SkillUse ILL_CARRY_YOU | enums | unused |
+
+Tests: base side and switch side per step (step_ill_carry_you 7, step_place_carried_player 7,
+generators 2, end_player_action `ill_carry_you_prepends_place_carried_player` base 11 v 0909 14,
+skill_factory `ill_carry_you_resolves_only_from_its_switch_on`, carried_player 3, server_revision
+`oracle_points_resolve_by_name_and_commit_to_their_master_date`).
+
+`Game::new` runs the NEWEST revision (U1.3), so the existing unit tests of the steps that push
+the bb2025 EndPlayerAction (end blocking / fouling / passing ×2 / punt / selecting / furious
+outburst / end TTM / end bomb, 9 files) now pin their test game to `ServerRevision::base()`:
+they assert the 3.2.0 sequence they cite. The next groups will meet the same: a test asserting
+3.2.0 behaviour pins the base.
+
+Checkers: `check_generator_ports.py` now drops a Rust `if ..is_on(..sw::..) {..}` block before
+comparing (the in-repo Java is 3.2.0): 77 equal, 0 differ. `check_step_parameters.py`:
+IS_CARRIED_PLAYER listed as an upstream key (`UPSTREAM_KEYS`), no new row. Skill behaviours 0
+differ; skill properties 0/0. Tracker: 0 `○` / 0 `~` (missing 0, found 0).
+
+Harness: `ffb-parity` (`runner.rs`) and `tape.rs` set `LoadingRevision` from the game's revision
+while they read the data, so a 0909 game reads `I'll Carry You` and the partner ids.
+
+Acceptance replays: the 88 rows of `docs/upstream/U14_FIXED_BY_BUILD.txt` were replayed with the
+Rust `tape_replay` at each tape's own meta revision (`b53c68235` / `e078d7989` now resolve as
+oracle points): **0 / 88 OK**, and none gets past loading its init state: 84 stop on `unknown
+step id dwarfenWisdom` (the 0909/1121 stack holds StepDwarfenWisdom, U1.5 group 12) and 4 on
+`prayer "Blessing of Nuffle" unknown in Bb2025` (an upstream prayer). Nothing in them is an
+I'll Carry You stop; they measure the later groups. The group is accepted by its unit tests and
+the base gate.
+Base revision unchanged: the 10-matchup strict gate (`--mask 0x1F --n 3`, bb2025 human / vampire
+/ ogre / dwarf:elf, bb2020 and bb2016 human / vampire / ogre, in-repo jar) is 30/30 on parity,
+reports, events and stack (seeds 1199934-1199968); `cargo test --workspace` green. Smoke at the
+0909 / 1121 oracle points: not run for this group; a game there still meets every later group's
+change (the tapes above stop on Dwarfen Wisdom before the first turn).
+
+Not ported here (protocol, U1.7): the model change `actingPlayerSetInitialAdjacentPartnerIds` to
+the Swing client, and a `ClientCommand` for the PLACE_CARRIED_PLAYER square (the Rust action is
+`Action::PlaceCarriedPlayerSquare`).

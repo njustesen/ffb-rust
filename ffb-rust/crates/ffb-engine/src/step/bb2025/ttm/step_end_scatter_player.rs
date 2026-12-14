@@ -39,6 +39,8 @@ pub struct StepEndScatterPlayer {
     pub thrown_player_coordinate: Option<FieldCoordinate>,
     /// Java: fIsKickedPlayer
     pub is_kicked_player: bool,
+    /// Upstream (after 3.2.0, §U1.5 ILL_CARRY_YOU): isCarriedPlayer (0909 :47).
+    pub is_carried_player: bool,
 }
 
 impl StepEndScatterPlayer {
@@ -50,6 +52,7 @@ impl StepEndScatterPlayer {
             old_player_state: None,
             thrown_player_coordinate: None,
             is_kicked_player: false,
+            is_carried_player: false,
         }
     }
 }
@@ -72,6 +75,10 @@ impl Step for StepEndScatterPlayer {
         obj.insert("thrownPlayerCoordinate".into(), step_json::coordinate(self.thrown_player_coordinate));
         obj.insert("isKickedPlayer".into(), self.is_kicked_player.into());
         obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
+        // 0909 :139 IS_CARRIED_PLAYER, in data of a revision that has it only.
+        if ffb_model::model::server_revision::loading_revision().is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU) {
+            obj.insert("isCarriedPlayer".into(), self.is_carried_player.into());
+        }
     }
 
     /// Java bb2025 `StepEndScatterPlayer.initFrom` (:138-148).
@@ -83,6 +90,7 @@ impl Step for StepEndScatterPlayer {
         self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
         self.is_kicked_player = j.bool("isKickedPlayer");
         self.old_player_state = j.player_state("oldDefenderState");
+        self.is_carried_player = j.bool("isCarriedPlayer");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -107,6 +115,8 @@ impl Step for StepEndScatterPlayer {
             StepParameter::ThrownPlayerCoordinate(v) => { self.thrown_player_coordinate = *v; true }
             StepParameter::KickedPlayerCoordinate(v) => { self.thrown_player_coordinate = *v; true }
             StepParameter::IsKickedPlayer(v) => { self.is_kicked_player = *v; true }
+            // 0909 :86-88; only ever published with ILL_CARRY_YOU on.
+            StepParameter::IsCarriedPlayer(v) => { self.is_carried_player = *v; true }
             _ => false,
         }
     }
@@ -150,6 +160,10 @@ impl StepEndScatterPlayer {
             outcome = outcome.publish(StepParameter::OldDefenderState(
                 self.old_player_state.unwrap_or(PlayerState(0)),
             ));
+            // 0909 StepEndScatterPlayer.java:123 publishParameter(IS_CARRIED_PLAYER, isCarriedPlayer).
+            if game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU) {
+                outcome = outcome.publish(StepParameter::IsCarriedPlayer(self.is_carried_player));
+            }
             return outcome;
         }
         StepOutcome::next()

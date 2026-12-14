@@ -153,6 +153,8 @@ pub enum StepId {
     BloodLust, PlayCard,
     // pass special (BB2020)
     CloudBurster,
+    // upstream after 3.2.0 (§U1.5 ILL_CARRY_YOU, 0909 StepId.java): ILL_CARRY_YOU, PLACE_CARRIED_PLAYER
+    IllCarryYou, PlaceCarriedPlayer,
 }
 
 /// Typed step parameter (Java `StepParameter`/`StepParameterKey`). The variant is the key;
@@ -197,6 +199,9 @@ pub enum StepParameter {
     ThrowScatter(bool),
     /// Whether the player being scattered was originally kicked (TTM sequence).
     IsKickedPlayer(bool),
+    /// Upstream `StepParameterKey.IS_CARRIED_PLAYER` (after 3.2.0, §U1.5 ILL_CARRY_YOU): the
+    /// scattered player is an I'll Carry You partner (no Lethal Flight SPP, CarriedPlayerScatter).
+    IsCarriedPlayer(bool),
     /// Whether the thrown player should be dropped on landing (TTM RightStuff).
     DropThrownPlayer(bool),
     /// Result of a pass/throw roll (TTM, pass sequence).
@@ -436,26 +441,48 @@ pub struct StepOutcome {
     /// `clear_stack`): pop steps until one with this label is on top; if none has it, the stack
     /// is left as it was.
     pub cleanup_to_label: Option<String>,
+    /// Pushes and publishes that must reach the stack in the order the Java step made them, after
+    /// `pushes` and `published` (Java pushes and publishes act on the stack at once; a step that
+    /// publishes between two pushes, e.g. upstream StepPlaceCarriedPlayer.scatterCarriedPlayer,
+    /// needs the order kept). Applied by the driver in order.
+    pub ordered: Vec<OrderedEffect>,
+}
+
+/// One entry of [`StepOutcome::ordered`].
+#[derive(Debug)]
+pub enum OrderedEffect {
+    Push(Vec<SequenceStep>),
+    Publish(StepParameter),
 }
 
 impl StepOutcome {
+    /// An ordered `pushSequence` (see [`StepOutcome::ordered`]).
+    pub fn then_push(mut self, seq: Vec<SequenceStep>) -> Self {
+        self.ordered.push(OrderedEffect::Push(seq));
+        self
+    }
+    /// An ordered `publishParameter` (see [`StepOutcome::ordered`]).
+    pub fn then_publish(mut self, p: StepParameter) -> Self {
+        self.ordered.push(OrderedEffect::Publish(p));
+        self
+    }
     pub fn next() -> Self {
-        StepOutcome { action: StepAction::NextStep, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
+        StepOutcome { action: StepAction::NextStep, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new() }
     }
     pub fn cont() -> Self {
-        StepOutcome { action: StepAction::Continue, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
+        StepOutcome { action: StepAction::Continue, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new() }
     }
     /// Java `getResult().setNextAction(StepAction.NEXT_STEP_AND_REPEAT)`: advance to the next
     /// step in the sequence AND re-deliver the command that produced this outcome to it
     /// (Java's `StepCommandStatus.SKIP_STEP` leaves the received command unconsumed).
     pub fn next_and_repeat() -> Self {
-        StepOutcome { action: StepAction::NextStepAndRepeat, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
+        StepOutcome { action: StepAction::NextStepAndRepeat, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new() }
     }
     pub fn goto(label: &str) -> Self {
-        StepOutcome { action: StepAction::GotoLabel, goto_label: Some(label.to_owned()), published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
+        StepOutcome { action: StepAction::GotoLabel, goto_label: Some(label.to_owned()), published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new() }
     }
     pub fn repeat() -> Self {
-        StepOutcome { action: StepAction::Repeat, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
+        StepOutcome { action: StepAction::Repeat, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new() }
     }
     /// Mark this outcome to clear the entire step stack before pushing sub-sequences.
     /// Java: `getGameState().getStepStack().clear()`.

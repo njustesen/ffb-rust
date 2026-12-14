@@ -32,6 +32,7 @@ pub mod team;
 pub mod inducement_set;
 pub mod turn_data;
 pub mod field_model;
+pub mod carried_player;
 pub mod acting_player;
 pub mod game_result;
 pub mod injury_attribute;

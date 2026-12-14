@@ -105,7 +105,7 @@ impl Step for StepEndThrowTeamMate {
                     pushes: vec![seq],
                     published: vec![],
                     prompt: None,
-                    clear_stack: false, push_self: false, cleanup_to_label: None
+                    clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new()
                 };
             }
             _ => {}
@@ -184,7 +184,7 @@ impl StepEndThrowTeamMate {
             end_player_action: true,
             end_turn: self.end_turn,
             check_forgo: self.check_forgo,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         });
         StepOutcome::next().push_seq(seq)
     }
@@ -200,7 +200,7 @@ mod tests {
     use ffb_model::model::player::Player;
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+        { let mut g = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025); g.server_revision = ffb_model::model::server_revision::ServerRevision::base(); g }
     }
 
     #[test]

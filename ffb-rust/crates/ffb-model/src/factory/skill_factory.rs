@@ -225,6 +225,16 @@ const ALL_SKILL_IDS: &[SkillId] = &[
     SkillId::UnstoppableMomentum,
     SkillId::ViciousVines,
     SkillId::WatchOut,
+    // §U1.5 upstream skills (UPSTREAM_SKILL_NAMES)
+    SkillId::IllCarryYou,
+];
+
+/// Skill classes upstream added after the 3.2.0 base (§U1.5): `(rules, Skill.getName(), id,
+/// server_revision switch)`. Kept apart from the generated `RULESET_SKILL_NAMES` (which is the
+/// 3.2.0 registry, `scripts/gen_ruleset_skill_names.py`).
+pub const UPSTREAM_SKILL_NAMES: &[(Rules, &str, SkillId, usize)] = &[
+    // upstream bb2025/special/IllCarryYou (0909): super("I'll Carry You", TRAIT, ONCE_PER_HALF)
+    (Rules::Bb2025, "I'll Carry You", SkillId::IllCarryYou, crate::model::server_revision::sw::ILL_CARRY_YOU),
 ];
 
 pub struct SkillFactory {
@@ -293,6 +303,15 @@ impl SkillFactory {
         if let Some(id) = find(&lower) {
             return Some(id);
         }
+        // §U1.5: a skill class upstream added after 3.2.0 exists from its switch on, at the
+        // revision the data is loaded at (`server_revision::loading_revision`).
+        let loading = crate::model::server_revision::loading_revision();
+        if let Some((_, _, id, _)) = UPSTREAM_SKILL_NAMES
+            .iter()
+            .find(|(r, n, _, switch)| *r == rules && n.to_lowercase() == lower && loading.is_on(*switch))
+        {
+            return Some(*id);
+        }
         if "Ball & Chain".eq_ignore_ascii_case(&lower) || "Ball &amp; Chain".eq_ignore_ascii_case(&lower) {
             return find("ball and chain");
         }
@@ -303,6 +322,7 @@ impl SkillFactory {
     /// no such skill (Java could not hold that skill object in the first place).
     pub fn name_in(rules: Rules, id: SkillId) -> Option<&'static str> {
         RULESET_SKILL_NAMES.iter().find(|(r, _, s)| *r == rules && *s == id).map(|(_, n, _)| *n)
+            .or_else(|| UPSTREAM_SKILL_NAMES.iter().find(|(r, _, s, _)| *r == rules && *s == id).map(|(_, n, _, _)| *n))
     }
 
     /// Java: `skill.getDefaultSkillValue()` of the `rules` factory's instance of `id` (generated);
@@ -521,6 +541,25 @@ mod tests {
         assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "Consummate Professional"), None);
         assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "Ball & Chain"), Some(SkillId::BallAndChain));
         assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "+ST"), Some(SkillId::StrengthIncrease));
+    }
+
+    /// §U1.5 ILL_CARRY_YOU: the 3.2.0 jar has no IllCarryYou class (forName -> null, the name
+    /// stays an unknown skill slot); the 0909 jar registers bb2025/special/IllCarryYou as
+    /// "I'll Carry You" (0909 IllCarryYou.java: super("I'll Carry You", ...)).
+    #[test]
+    fn ill_carry_you_resolves_only_from_its_switch_on() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "I'll Carry You"), None);
+        {
+            let _at = LoadingRevision::set(ServerRevision::at("0909").unwrap());
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "I'll Carry You"), Some(SkillId::IllCarryYou));
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "i'll carry you"), Some(SkillId::IllCarryYou));
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2020, "I'll Carry You"), None);
+        }
+        assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "I'll Carry You"), None);
+        assert_eq!(SkillFactory::name_in(Rules::Bb2025, SkillId::IllCarryYou), Some("I'll Carry You"));
+        assert_eq!(SkillId::IllCarryYou.properties(), &["canCarryPartner"]);
+        assert_eq!(SkillId::IllCarryYou.enhancement_skills(), Some(&[SkillId::BreakTackle, SkillId::Dodge][..]));
     }
 
     #[test]
