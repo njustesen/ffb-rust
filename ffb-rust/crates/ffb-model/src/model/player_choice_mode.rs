@@ -39,6 +39,9 @@ pub enum PlayerChoiceMode {
     DWARFEN_WISDOM,
     /// Upstream d97d0232f (§U1.5 SQUIG_RAGE): bb2025 StepSquigRage's team-mate choice.
     SQUIG_RAGE,
+    /// Upstream c9f8dc6b4 (§U1.5 DIVING_CATCH_CHOICE; 0909 PlayerChoiceMode.java:18): bb2025
+    /// StepCatchScatterThrowIn's one-catcher choice (direct catcher + Diving Catch players).
+    CATCH,
 }
 
 impl PlayerChoiceMode {
@@ -75,6 +78,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ILL_CARRY_YOU => "illCarryYou",
             PlayerChoiceMode::DWARFEN_WISDOM => "dwarfenWisdom",
             PlayerChoiceMode::SQUIG_RAGE => "squigRage",
+            PlayerChoiceMode::CATCH => "catch",
         }
     }
 
@@ -137,6 +141,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ILL_CARRY_YOU => "Select player to carry".to_string(),
             PlayerChoiceMode::DWARFEN_WISDOM => "Select players to setup again".to_string(),
             PlayerChoiceMode::SQUIG_RAGE => "Select a team-mate to knock down or skip to become distracted".to_string(),
+            PlayerChoiceMode::CATCH => "Select a player that should catch".to_string(),
         }
     }
 
@@ -173,6 +178,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ILL_CARRY_YOU => "I'll Carry You",
             PlayerChoiceMode::DWARFEN_WISDOM => "Dwarfen Wisdom",
             PlayerChoiceMode::SQUIG_RAGE => "Squig Rage",
+            PlayerChoiceMode::CATCH => "Catch",
         }
     }
 
@@ -209,6 +215,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ILL_CARRY_YOU => "Waiting for coach to select player to carry.",
             PlayerChoiceMode::DWARFEN_WISDOM => "Waiting for coach to select players to setup again",
             PlayerChoiceMode::SQUIG_RAGE => "Waiting for coach to choose a team-mate to knock down.",
+            PlayerChoiceMode::CATCH => "Waiting for coach to select a player that should catch.",
         }
     }
 
@@ -255,6 +262,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::ILL_CARRY_YOU,
             PlayerChoiceMode::DWARFEN_WISDOM,
             PlayerChoiceMode::SQUIG_RAGE,
+            PlayerChoiceMode::CATCH,
         ]
     }
 }

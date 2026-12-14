@@ -73,12 +73,12 @@ pub const SWITCHES: &[Switch] = &[
     // g6-12 bomb n17: bb2025 Bomb sequence re-asks Kaboom! after a bounce onto a player.
     Switch { name: "BOMB_RECHECK_EXPLODE_SKILL", commit: "b7649000c8d08e379001e3e2a6262bb7a775ebe1", date: "2026-04-02" },
     // ── §U1.5 kick-off, Bullseye and singles (u15i, 04-02, n19 after n17) ──
-    // arm bar n19 (1179e94be, master 04-02): bb2025 StepMoveDodge fails the dodge on the ARM_BAR
-    // player choice instead of re-running the re-roll (upstream's fix of JD-005, bb2025 only).
-    Switch { name: "ARM_BAR_CHOICE_FAILS_DODGE", commit: "1179e94beae34a8938e359de301bff7f16bf1b6e", date: "2026-04-02" },
-    // n19 too (1179e94be): the Break Tackle + Diving Tackle what-if runs only for a player with
-    // an unused canAddStrengthToDodge skill (`.isPresent()` for `!= null`); no bb2025 skill has it.
-    Switch { name: "DT_BREAK_TACKLE_NEEDS_STRENGTH_SKILL", commit: "1179e94beae34a8938e359de301bff7f16bf1b6e", date: "2026-04-02" },
+    // dodge n19 (1179e94be, master 04-02), one commit, one switch: bb2025 StepMoveDodge fails the
+    // dodge on the ARM_BAR player choice instead of re-running the re-roll (upstream's fix of
+    // JD-005, bb2025 only), and the Break Tackle + Diving Tackle what-if runs only for a player
+    // with an unused canAddStrengthToDodge skill (`.isPresent()` for `!= null`; no bb2025 skill
+    // has it).
+    Switch { name: "DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX", commit: "1179e94beae34a8938e359de301bff7f16bf1b6e", date: "2026-04-02" },
     // ── §U1.5 groups wisdom-prayers-grit (04-04) ──
     // prayers n24: the hard-coded prayer roll 8 of n16 removed (random bb2025 prayers again).
     Switch { name: "PRAYER_ROLL_NOT_HARD_CODED", commit: "c94dc4f2b8ae556bae013e4b9ade794966f5b222", date: "2026-04-04" },
@@ -187,6 +187,10 @@ pub const SWITCHES: &[Switch] = &[
     // ttm to crowd (9dbc01c1f, master 07-23): bb2025 StepRightStuff publishes END_TURN true for a
     // thrown player who fell or left the pitch (was: END_TURN = thrown player had the ball).
     Switch { name: "TTM_OUT_OF_BOUNDS_ENDS_TURN", commit: "9dbc01c1f8b380f47116e38d0d19cbaa68967f62", date: "2026-07-23" },
+    // ── §U1.5 kick-off, Bullseye and singles (u15i, 07-25, n167) ──
+    // ballista n167 (61df45fe6, master 07-25): the bb2025 TTM / KTM re-roll dialog carries the
+    // acting player's unused re-roll skill for the action (The Ballista is offered).
+    Switch { name: "BALLISTA_RE_ROLL_OFFERED", commit: "61df45fe69ef484a631bfd9d31683c3bc94e1e7a", date: "2026-07-25" },
     // "command validation" n170 + n173 (master 07-25 / 07-26): bb2025 StepInitThrowTeamMate keeps
     // the chosen thrown player against a duplicate CLIENT_THROW_TEAM_MATE (a PICKED_UP player is
     // skipped); the end state at 0909 is 948263e57.
@@ -200,6 +204,11 @@ pub const SWITCHES: &[Switch] = &[
     // g6-12 bomb n160 + n185/n186: StepEndBomb restores the original bomber's base (end state
     // 9de75bfba: bb2025 keeps the active flag, bb2020 re-activates).
     Switch { name: "BOMB_END_RESTORES_BOMBER_BASE", commit: "9de75bfba2ec1cb003e0efc23184b5c11d46a7e3", date: "2026-08-02" },
+    // ── §U1.5 kick-off, Bullseye and singles (u15i, 08-02, n184 after n185/n186) ──
+    // taunt n70 + n72 + n78 + n93 + n184 (bf8e33160..f441545ba, end state master 08-02): bb2025
+    // StepFollowup asks Taunt (forceOpponentToFollowUp) only when the defender is not distracted
+    // (Confused / Hypnotized); n184 dropped the interim standing check.
+    Switch { name: "TAUNT_NOT_WHEN_DISTRACTED", commit: "f441545ba7b4646ec175a7becca04d67652db430", date: "2026-08-02" },
     // g6-12 bomb n179-n181: a bb2025 bomb hit raises the turnover only when the player goes
     // down (DropPlayerFromBombCommand), Steady Footing in the SpecialEffect sequence does not
     // revert it (end state 769f5eae1, master 08-06).
@@ -208,6 +217,13 @@ pub const SWITCHES: &[Switch] = &[
     // foul appearance n206 (9519cdc3f, master 08-23): bb2025 StepEndMoving clears game.defenderId
     // at every move end (a Shadowing defender no longer reaches the next sequence).
     Switch { name: "END_MOVING_CLEARS_DEFENDER", commit: "9519cdc3f1e2d73c88962fbc2a864f3a6479d08b", date: "2026-08-23" },
+    // ── §U1.5 kick-off, Bullseye and singles (u15i, 08-28, n210 + n212 + n214) ──
+    // catch n212 (c9f8dc6b4, master 08-28; with n210 722b34784 and n214 6e57db67b, as shipped at
+    // 0909): bb2025 StepCatchScatterThrowIn asks the acting team, then the other team, to pick ONE
+    // catcher among the direct catcher and the adjacent usable Diving Catch players
+    // (PlayerChoiceMode CATCH) and moves the ball / bomb to him; the DECLARE_DIVING_CATCH /
+    // DIVING_CATCH flow is gone.
+    Switch { name: "DIVING_CATCH_CHOICE", commit: "c9f8dc6b47292ad8b2660b7a0d08f2d77cc128e6", date: "2026-08-28" },
     // "command validation" n209 + n221 (master 09-04): EndTurnCommandValidator in StepSetup,
     // StepApplyKickoffResult, StepDwarfenWisdom and StepSwarming of the three editions; the end
     // state is 546c2fbcc (expected turn modes per step).
@@ -423,12 +439,17 @@ pub mod sw {
     pub const STEADY_FOOTING_NOT_ON_GROUND: usize = index_of("STEADY_FOOTING_NOT_ON_GROUND");
     /// bb2025 StepMoveDodge: a pre-Diving-Tackle re-roll that cannot be used keeps the roll.
     pub const DT_RE_ROLL_FAILURE_KEEPS_ROLL: usize = index_of("DT_RE_ROLL_FAILURE_KEEPS_ROLL");
-    /// bb2025 StepMoveDodge: the ARM_BAR answer fails the dodge (no second re-roll).
-    pub const ARM_BAR_CHOICE_FAILS_DODGE: usize = index_of("ARM_BAR_CHOICE_FAILS_DODGE");
-    /// bb2025 StepMoveDodge: the BT + DT what-if only with a canAddStrengthToDodge skill.
-    pub const DT_BREAK_TACKLE_NEEDS_STRENGTH_SKILL: usize = index_of("DT_BREAK_TACKLE_NEEDS_STRENGTH_SKILL");
+    /// bb2025 StepMoveDodge: the ARM_BAR answer fails the dodge (no second re-roll), and the
+    /// BT + DT what-if runs only with a canAddStrengthToDodge skill.
+    pub const DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX: usize = index_of("DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX");
     /// bb2025 InjuryMechanic.canRaiseInfectedPlayers: only during a Block / Blitz / Vicious Vines.
     pub const PLAGUE_RIDDEN_BLOCK_ONLY: usize = index_of("PLAGUE_RIDDEN_BLOCK_ONLY");
+    /// bb2025 StepCatchScatterThrowIn: one catcher chosen (PlayerChoiceMode CATCH), ball moved.
+    pub const DIVING_CATCH_CHOICE: usize = index_of("DIVING_CATCH_CHOICE");
+    /// bb2025 StepFollowup: no Taunt dialog for a distracted defender.
+    pub const TAUNT_NOT_WHEN_DISTRACTED: usize = index_of("TAUNT_NOT_WHEN_DISTRACTED");
+    /// bb2025 ThrowTeamMateBehaviour: the TTM / KTM re-roll dialog names the unused re-roll skill.
+    pub const BALLISTA_RE_ROLL_OFFERED: usize = index_of("BALLISTA_RE_ROLL_OFFERED");
     // ── end §U1.5 kick-off, Bullseye and singles ──
 }
 

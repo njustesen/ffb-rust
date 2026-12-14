@@ -69,6 +69,10 @@ pub enum DivingCatchPhase {
     AskHome,
     AskAway,
     Process,
+    /// §U1.5 DIVING_CATCH_CHOICE (0909 `StepCatchScatterThrowIn.java:864-870`): the acting team is
+    /// asked first, then the other team.
+    AskActive,
+    AskPassive,
 }
 
 impl Default for DivingCatchPhase {
@@ -110,6 +114,12 @@ pub struct StepCatchScatterThrowIn {
     /// Java `getGameState().getPassState().isDeflectionSuccessful()` -- Rust carries the pass
     /// state as published parameters (bb2020 StepIntercept / StepCloudBurster).
     pub deflection_successful: bool,
+    /// §U1.5 DIVING_CATCH_CHOICE: the step runs the 0909 catch-choice flow (set at the first
+    /// execution with the switch on; Java's `divingCatchers` is then a nullable list).
+    pub naf_flow: bool,
+    /// 0909 `divingCatchers` (`List<String>`, null until `askForDivingCatch` first runs):
+    /// every adjacent player of either team with a usable Diving Catch.
+    pub naf_diving_catchers: Option<Vec<String>>,
     /// Pending prompt (mirrors Java's game.dialogParameter). Set by catch_ball/diving_catch.
     pending_prompt: Option<AgentPrompt>,
     /// Events accumulated during this invocation of execute_step.
@@ -139,6 +149,8 @@ impl StepCatchScatterThrowIn {
             re_roll_state: ReRollState::new(),
             repeat: false,
             deflection_successful: false,
+            naf_flow: false,
+            naf_diving_catchers: None,
             pending_prompt: None,
             pending_events: Vec::new(),
             pending_published: Vec::new(),
@@ -173,9 +185,18 @@ impl Step for StepCatchScatterThrowIn {
             DivingCatchPhase::AskHome => "ASK_HOME",
             DivingCatchPhase::AskAway => "ASK_AWAY",
             DivingCatchPhase::Process => "PROCESS",
+            DivingCatchPhase::AskActive => "ASK_ACTIVE",
+            DivingCatchPhase::AskPassive => "ASK_PASSIVE",
         }.into());
-        obj.insert("teamId".into(), self.diving_catch_control_team.as_deref().into());
-        obj.insert("playerIds".into(), step_json::strings(Some(&self.diving_catchers)));
+        if self.naf_flow {
+            // 0909 `toJsonValue` (:818-821): no TEAM_ID; PLAYER_IDS only once computed.
+            if let Some(ref divers) = self.naf_diving_catchers {
+                obj.insert("playerIds".into(), step_json::strings(Some(divers)));
+            }
+        } else {
+            obj.insert("teamId".into(), self.diving_catch_control_team.as_deref().into());
+            obj.insert("playerIds".into(), step_json::strings(Some(&self.diving_catchers)));
+        }
         obj.insert("roll".into(), self.roll.into());
         if let Some(using) = self.using_modifying_skill {
             obj.insert("usingModifyingSkill".into(), using.into());
@@ -208,8 +229,15 @@ impl Step for StepCatchScatterThrowIn {
         self.phase = match j.opt_str("stepPhase").as_deref() {
             Some("ASK_AWAY") => DivingCatchPhase::AskAway,
             Some("PROCESS") => DivingCatchPhase::Process,
+            Some("ASK_ACTIVE") => DivingCatchPhase::AskActive,
+            Some("ASK_PASSIVE") => DivingCatchPhase::AskPassive,
             _ => DivingCatchPhase::AskHome,
         };
+        if matches!(self.phase, DivingCatchPhase::AskActive | DivingCatchPhase::AskPassive) {
+            // 0909 `initFrom` (:844-849): PLAYER_IDS only when defined.
+            self.naf_flow = true;
+            self.naf_diving_catchers = j.strings("playerIds");
+        }
         self.diving_catch_control_team = j.opt_str("teamId");
         self.diving_catchers.extend(j.strings("playerIds").unwrap_or_default());
         if let Some(roll) = j.opt_i32("roll") {
@@ -338,6 +366,34 @@ impl StepCatchScatterThrowIn {
         };
         self.scatter_bounds_set = true;
 
+        // §U1.5 DIVING_CATCH_CHOICE (upstream c9f8dc6b4 + 722b34784 + 6e57db67b, as shipped at
+        // 0909): the bomb catches, CATCH_KICKOFF / CATCH_ACCURATE_PASS and the empty-square modes
+        // first ask the teams which ONE player catches (0909 `StepCatchScatterThrowIn.java:268-
+        // 337`); 3.2.0 (:254-330) declared Diving Catch players per team and tried them in turn
+        // only when nobody stood under the ball. bb2025 only (the edition's own step).
+        if game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::DIVING_CATCH_CHOICE)
+        {
+            self.naf_flow = true;
+        }
+        if self.naf_flow && matches!(self.catch_scatter_throw_in_mode,
+            Some(CatchScatterThrowInMode::CatchBomb
+                | CatchScatterThrowInMode::CatchAccurateBombEmptySquare
+                | CatchScatterThrowInMode::CatchAccurateBomb
+                | CatchScatterThrowInMode::CatchKickoff
+                | CatchScatterThrowInMode::CatchAccuratePass
+                | CatchScatterThrowInMode::CatchThrowIn
+                | CatchScatterThrowInMode::CatchAccuratePassEmptySquare
+                | CatchScatterThrowInMode::CatchMissedPass))
+            && self.ask_for_diving_catch(game)
+        {
+            // Java `return;` with the dialog open: no next action, the step waits.
+            let prompt = self.pending_prompt.take();
+            let mut out = StepOutcome::cont().with_events(std::mem::take(&mut self.pending_events));
+            if let Some(p) = prompt { out = out.with_prompt(p); }
+            return out;
+        }
+
         // Player under the regular ball (not bomb)
         let player_under_ball = game.field_model.ball_coordinate
             .and_then(|c| game.field_model.player_at(c))
@@ -375,6 +431,9 @@ impl StepCatchScatterThrowIn {
                 self.bomb_mode = false;
                 if player_under_ball.is_some() {
                     self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchScatter);
+                } else if self.naf_flow {
+                    // 0909 :323-325: nobody to catch -> SCATTER_BALL (no divingCatch).
+                    self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
                 } else if let Some(coord) = game.field_model.ball_coordinate {
                     let new_mode = self.diving_catch(game, rng, coord);
                     self.catch_scatter_throw_in_mode = new_mode;
@@ -590,6 +649,9 @@ impl StepCatchScatterThrowIn {
             } else {
                 self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
             }
+        } else if self.naf_flow {
+            // 0909 :287-289: no catcher -> SCATTER_BALL (no divingCatch, no CATCH_BOMB rename).
+            self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
         } else {
             if self.catch_scatter_throw_in_mode == Some(CatchScatterThrowInMode::CatchAccurateBomb) {
                 self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchBomb);
@@ -644,7 +706,7 @@ impl StepCatchScatterThrowIn {
             } else {
                 self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
             }
-        } else if self.catch_scatter_throw_in_mode == Some(CatchScatterThrowInMode::CatchKickoff) {
+        } else if self.catch_scatter_throw_in_mode == Some(CatchScatterThrowInMode::CatchKickoff) && !self.naf_flow {
             if let Some(coord) = game.field_model.ball_coordinate {
                 let new_mode = self.diving_catch(game, rng, coord);
                 self.catch_scatter_throw_in_mode = new_mode;
@@ -918,7 +980,37 @@ impl StepCatchScatterThrowIn {
 
     /// Java handleCommand, case CLIENT_PLAYER_CHOICE (`bb2025/shared/StepCatchScatterThrowIn:143-164`).
     /// Both teams declaring leaves control with the ACTING team (`:158`), not the home team.
-    fn handle_player_choice(&mut self, selected: Vec<String>, game: &Game) {
+    fn handle_player_choice(&mut self, selected: Vec<String>, game: &mut Game) {
+        if self.naf_flow {
+            // §U1.5 DIVING_CATCH_CHOICE: 0909 `StepCatchScatterThrowIn.java:147-174` (3.2.0 :146-164). The chosen
+            // player becomes the catcher and the ball (bomb) moves to his square.
+            match self.phase {
+                DivingCatchPhase::AskActive => {
+                    if selected.is_empty() {
+                        self.phase = DivingCatchPhase::AskPassive;
+                    } else {
+                        self.catcher_id = selected.into_iter().next();
+                        self.phase = DivingCatchPhase::Process;
+                    }
+                }
+                DivingCatchPhase::AskPassive => {
+                    if !selected.is_empty() {
+                        self.catcher_id = selected.into_iter().next();
+                    }
+                    self.phase = DivingCatchPhase::Process;
+                }
+                _ => {}
+            }
+            if let Some(cid) = self.catcher_id.clone().filter(|c| !c.is_empty()) {
+                let coordinate = game.field_model.player_coordinate(&cid);
+                if self.catch_scatter_throw_in_mode.map(|m| m.is_bomb()).unwrap_or(false) {
+                    game.field_model.bomb_coordinate = coordinate;
+                } else {
+                    game.field_model.ball_coordinate = coordinate;
+                }
+            }
+            return;
+        }
         match self.phase {
             DivingCatchPhase::AskHome => {
                 let any = !selected.is_empty();
@@ -945,7 +1037,114 @@ impl StepCatchScatterThrowIn {
             DivingCatchPhase::Process => {
                 self.catcher_id = selected.into_iter().next();
             }
+            DivingCatchPhase::AskActive | DivingCatchPhase::AskPassive => {}
         }
+    }
+
+    /// §U1.5 DIVING_CATCH_CHOICE: 0909 `StepCatchScatterThrowIn.askForDivingCatch` (:433-495).
+    /// Returns true when a CATCH player-choice dialog is open (the step waits).
+    fn ask_for_diving_catch(&mut self, game: &mut Game) -> bool {
+        // 0909 :505-511 `divingCatchers(fieldModel, catchCoordinate)`: adjacent squares in
+        // fScatterBounds (y outer, x inner -- FieldModel.findAdjacentCoordinates :546-562), any
+        // player with a usable canAttemptCatchInAdjacentSquares (Player.hasUsableSkillProperty:
+        // standing and not distracted).
+        if self.naf_diving_catchers.is_none() {
+            let mut divers = Vec::new();
+            if let Some(center) = self.catch_coordinate(game) {
+                for y in -1..=1 {
+                    for x in -1..=1 {
+                        if x == 0 && y == 0 { continue; }
+                        let c = FieldCoordinate::new(center.x + x, center.y + y);
+                        if !self.scatter_bounds.is_in_bounds(c) { continue; }
+                        let Some(pid) = game.field_model.player_at(c).cloned() else { continue };
+                        let usable = game.player(&pid).map(|p| {
+                            p.has_skill_property(NamedProperties::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES)
+                        }).unwrap_or(false)
+                            && game.field_model.player_state(&pid)
+                                .map(|s| s.is_standing() && !s.is_distracted()).unwrap_or(false);
+                        if usable { divers.push(pid); }
+                    }
+                }
+            }
+            self.naf_diving_catchers = Some(divers);
+        }
+        let direct_catcher = self.direct_catcher(game);
+        let divers = self.naf_diving_catchers.clone().unwrap_or_default();
+        if divers.is_empty() {
+            if direct_catcher.is_some() {
+                self.catcher_id = direct_catcher;
+            }
+            return false;
+        }
+        if self.phase == DivingCatchPhase::AskHome {
+            // 0909 :115 the field starts at ASK_ACTIVE (ASK_HOME is the legacy name).
+            self.phase = DivingCatchPhase::AskActive;
+        }
+        let mut potential: Vec<String> = Vec::new();
+        while self.phase != DivingCatchPhase::Process {
+            let mut descriptions: Vec<String> = Vec::new();
+            let acting_home = game.home_playing;
+            let (team, stop_timer) = match self.phase {
+                DivingCatchPhase::AskActive => (if acting_home { &game.team_home } else { &game.team_away }, false),
+                DivingCatchPhase::AskPassive => (if acting_home { &game.team_away } else { &game.team_home }, true),
+                _ => return false,
+            };
+            let team_id = team.id.clone();
+            potential.extend(divers.iter().filter(|id| team.has_player(id)).cloned());
+            for _ in &potential {
+                descriptions.push(" ".to_string());
+            }
+            if let Some(ref direct) = direct_catcher {
+                if team.has_player(direct) {
+                    potential.insert(0, direct.clone());
+                    descriptions.insert(0, "Will be forced to catch if neither team uses Diving Catch".to_string());
+                }
+            }
+            if !potential.is_empty() {
+                // 0909 :474-477: DialogPlayerChoiceParameter(teamId, CATCH, players, descriptions, 1)
+                // -- maxSelects 1, minSelects 0.
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+                        ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                            team_id: Some(team_id),
+                            player_choice_mode: Some(
+                                ffb_model::model::player_choice_mode::PlayerChoiceMode::CATCH.get_name().to_string()),
+                            player_ids: potential.clone(),
+                            descriptions: descriptions.clone(),
+                            max_selects: 1,
+                            min_selects: 0,
+                        },
+                    ),
+                    stop_timer,
+                );
+                self.pending_prompt = Some(AgentPrompt::PlayerChoice {
+                    eligible_players: potential,
+                    reason: "catch".to_string(),
+                    descriptions,
+                });
+                return true;
+            }
+            self.phase = match self.phase {
+                DivingCatchPhase::AskActive => DivingCatchPhase::AskPassive,
+                _ => DivingCatchPhase::Process,
+            };
+        }
+        false
+    }
+
+    /// 0909 `catchCoordinate` (:497-499).
+    fn catch_coordinate(&self, game: &Game) -> Option<FieldCoordinate> {
+        if self.catch_scatter_throw_in_mode.map(|m| m.is_bomb()).unwrap_or(false) {
+            game.field_model.bomb_coordinate
+        } else {
+            game.field_model.ball_coordinate
+        }
+    }
+
+    /// 0909 `directCatcher` (:501-503).
+    fn direct_catcher(&self, game: &Game) -> Option<String> {
+        self.catch_coordinate(game).and_then(|c| game.field_model.player_at(c).cloned())
     }
 
     /// Java: divingCatch(pCoordinate) — 3-phase ASK_HOME → ASK_AWAY → PROCESS.
@@ -1403,6 +1602,8 @@ mod tests {
     #[test]
     fn diving_catch_phase_progression_via_select_player() {
         let mut game = make_game();
+        // The 3.2.0 DECLARE_DIVING_CATCH flow (§U1.5 DIVING_CATCH_CHOICE off).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let mut step = StepCatchScatterThrowIn::new();
         step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchKickoff);
         assert_eq!(step.phase, DivingCatchPhase::AskHome);
@@ -1422,14 +1623,14 @@ mod tests {
         let mut game = make_game();
         game.home_playing = false;
         let mut step = StepCatchScatterThrowIn::new();
-        step.handle_player_choice(vec!["h1".into(), "h2".into()], &game);
+        step.handle_player_choice(vec!["h1".into(), "h2".into()], &mut game);
         assert_eq!(step.diving_catchers, vec!["h1".to_string(), "h2".to_string()]);
         assert_eq!(step.diving_catch_control_team.as_deref(), Some(game.team_home.id.as_str()));
-        step.handle_player_choice(vec!["a1".into()], &game);
+        step.handle_player_choice(vec!["a1".into()], &mut game);
         assert_eq!(step.phase, DivingCatchPhase::Process);
         assert_eq!(step.diving_catch_control_team.as_deref(), Some(game.team_away.id.as_str()),
             "both declared, away acting: the acting team controls");
-        step.handle_player_choice(vec!["a1".into()], &game);
+        step.handle_player_choice(vec!["a1".into()], &mut game);
         assert_eq!(step.catcher_id.as_deref(), Some("a1"));
     }
 
@@ -1516,6 +1717,65 @@ mod tests {
         // No catcher_id and no player under ball → SCATTER_BALL → Repeat
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(matches!(out.action, StepAction::Repeat | StepAction::NextStep));
+    }
+
+    /// §U1.5 DIVING_CATCH_CHOICE (upstream c9f8dc6b4, master 08-28; tape 1966067). A kick-off
+    /// lands in an empty square next to a receiving Diving Catch player. 3.2.0
+    /// `bb2025/shared/StepCatchScatterThrowIn.java:318-319` + `divingCatch` (:443-464) asks each
+    /// team to DECLARE its divers and, the catch failing, scatters from the landing square
+    /// (`catchBall` :608 keeps the ball where it is in PROCESS). 0909 :295-298 +
+    /// `askForDivingCatch` (:433-495) asks for ONE catcher (PlayerChoiceMode CATCH, the kicking
+    /// team first) and `handleCommand` (:166-174) moves the ball to him before the catch.
+    #[test]
+    fn a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::model::server_revision::ServerRevision;
+        let land = FieldCoordinate::new(18, 8);
+        let diver_at = FieldCoordinate::new(19, 7);
+        let setup = |revision: ServerRevision| {
+            let mut game = make_game();
+            game.server_revision = revision;
+            game.home_playing = true;
+            game.turn_mode = TurnMode::Kickoff;
+            game.field_model.ball_coordinate = Some(land);
+            game.field_model.ball_in_play = true;
+            game.field_model.ball_moving = true;
+            let mut diver = make_player("a1", 3);
+            diver.starting_skills = vec![ffb_model::model::skill_def::SkillWithValue::new(SkillId::DivingCatch)];
+            game.team_away.players.push(diver);
+            game.field_model.set_player_coordinate("a1", diver_at);
+            game.field_model.set_player_state("a1", PlayerState::new(PS_STANDING));
+            let mut step = StepCatchScatterThrowIn::new();
+            step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchKickoff);
+            (game, step)
+        };
+        let mode_of = |game: &Game| match &game.dialog_parameter {
+            Some(DialogParameter::PlayerChoice(p)) => (p.player_choice_mode.clone(), p.team_id.clone(), p.descriptions.clone()),
+            other => panic!("expected a player choice, got {other:?}"),
+        };
+
+        // 3.2.0: the away team declares its divers; nothing has moved, no die.
+        let (mut game, mut step) = setup(ServerRevision::base());
+        let mut rng = GameRng::new(5);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(mode_of(&game), (Some("declareDivingCatch".to_string()), Some("away".to_string()), vec![]));
+        assert_eq!(step.phase, DivingCatchPhase::AskAway);
+        assert_eq!(rng.call_count, 0);
+
+        // 0909: the kicking (home) team has no candidate, the away team picks its one catcher.
+        let (mut game, mut step) = setup(ServerRevision::at("0909").unwrap());
+        let mut rng = GameRng::new(5);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(mode_of(&game), (Some("catch".to_string()), Some("away".to_string()), vec![" ".to_string()]));
+        assert_eq!(step.phase, DivingCatchPhase::AskPassive);
+        assert_eq!(rng.call_count, 0);
+        step.handle_command(&Action::SelectPlayer { player_id: "a1".into() }, &mut game, &mut rng);
+        assert_eq!(step.phase, DivingCatchPhase::Process);
+        assert_eq!(step.catcher_id.as_deref(), Some("a1"));
+        assert_eq!(game.field_model.ball_coordinate, Some(diver_at), "the ball moves to the chosen catcher");
+        assert!(rng.call_count >= 1, "the catch is rolled");
     }
 
     #[test]

@@ -362,12 +362,12 @@ impl StepMoveDodge {
         // dialog is answered, the re-roll (if declined) was already spent in handleCommand.
         if already_rerolled && !using_modifier_ignoring && self.using_modifying_skill.is_none()
             && !(self.dt_reroll_asked && self.re_roll_state.re_roll_source.is_none()) {
-            // §U1.5 ARM_BAR_CHOICE_FAILS_DODGE (1179e94be, master 04-02; 0909
+            // §U1.5 DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX (1179e94be, master 04-02; 0909
             // bb2025/move/StepMoveDodge.java:226 `if (getReRollSource() == null || armBarChoice)
             // failDodge()`): the ARM_BAR answer no longer re-runs the re-roll (upstream's own fix
             // of JD-005 for bb2025). 3.2.0 :226 `if (getReRollSource() == null)`.
             if self.arm_bar_choice && game.server_revision.is_on(
-                ffb_model::model::server_revision::sw::ARM_BAR_CHOICE_FAILS_DODGE)
+                ffb_model::model::server_revision::sw::DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX)
             {
                 return self.fail_dodge(game);
             }
@@ -731,14 +731,14 @@ impl StepMoveDodge {
                         // property (Incorporeal), so Break Tackle itself stays unmarked
                         // (dwarf v orc + Grim Ironjaw bb2025 seed 5: narrowing this to Incorporeal
                         // offered a re-roll Java does not).
-                        // §U1.5 DT_BREAK_TACKLE_NEEDS_STRENGTH_SKILL (1179e94be, master 04-02; 0909
+                        // §U1.5 DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX (1179e94be, master 04-02; 0909
                         // StepMoveDodge.java:430 `...canAddStrengthToDodge).isPresent()`; 3.2.0
                         // :426 `... != null`, always true for an Optional): the
                         // block runs only for a player with an unused canAddStrengthToDodge skill,
                         // and no bb2025 skill has that property (bb2020 Incorporeal only), so from
                         // the switch on a Break Tackle player is offered the re-roll instead.
                         let strength_gate = !game.server_revision.is_on(
-                            ffb_model::model::server_revision::sw::DT_BREAK_TACKLE_NEEDS_STRENGTH_SKILL)
+                            ffb_model::model::server_revision::sw::DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX)
                             || unused_strength_skill(game).is_some();
                         if strength_gate {
                             let strength_skill = unused_strength_skill(game);
@@ -1778,7 +1778,7 @@ mod tests {
         assert!(!game.acting_player.used_skills.contains(&SkillId::BreakTackle));
     }
 
-    /// §U1.5 DT_BREAK_TACKLE_NEEDS_STRENGTH_SKILL (upstream 1179e94be, master 04-02): the same
+    /// §U1.5 DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX (upstream 1179e94be, master 04-02): the same
     /// fixture as above at 0909. 0909 `bb2025/move/StepMoveDodge.java:430` guards the BT + DT
     /// what-if with `getUnusedSkillWithProperty(player, canAddStrengthToDodge).isPresent()`; no
     /// bb2025 skill has that property, so Break Tackle does not answer the threat and the re-roll
@@ -1797,7 +1797,7 @@ mod tests {
         assert!(!step.using_break_tackle);
     }
 
-    /// §U1.5 ARM_BAR_CHOICE_FAILS_DODGE (upstream 1179e94be, master 04-02; tape 1965221). The
+    /// §U1.5 DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX (upstream 1179e94be, master 04-02; tape 1965221). The
     /// ARM_BAR answer after a team-re-rolled, failed dodge, with the JD-005 flag OFF:
     /// - 3.2.0 `bb2025/move/StepMoveDodge.java:226` `if (getReRollSource() == null)`: the stale
     ///   source re-runs `useReRoll` (a second team re-roll) and a third die is rolled

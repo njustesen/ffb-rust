@@ -245,8 +245,22 @@ impl StepThrowTeamMateState {
                 };
                 let ask = {
                     let thrower = game.acting_player.player_id.clone();
+                    // §U1.5 BALLISTA_RE_ROLL_OFFERED (61df45fe6, master 07-25): 0909
+                    // `ThrowTeamMateBehaviour.java:113-114` calls the overload that resolves the
+                    // acting player's unused re-roll skill for the action (0909
+                    // `UtilServerReRoll.java:104-121`, `getReRollSkill` :146-151) -- The Ballista
+                    // is offered;
+                    // 3.2.0 :113-114 passed `reRollSkill = null` (tape 1965900).
+                    let reroll_skill = if game.server_revision
+                        .is_on(ffb_model::model::server_revision::sw::BALLISTA_RE_ROLL_OFFERED)
+                    {
+                        crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(
+                            game, rerolled_action_key, &[])
+                    } else {
+                        None
+                    };
                     crate::step::util_server_re_roll::ask_for_reroll_if_available_with_messages(
-                        game, thrower.as_deref(), rerolled_action_key, self.minimum_roll, false, None, messages)
+                        game, thrower.as_deref(), rerolled_action_key, self.minimum_roll, false, reroll_skill, messages)
                 };
                 if let Some(prompt) = ask {
                     self.re_rolled_action = Some(rerolled_action_key.into());

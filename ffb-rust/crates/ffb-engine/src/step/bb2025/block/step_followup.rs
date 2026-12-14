@@ -304,7 +304,15 @@ impl StepFollowup {
                 .and_then(|id| game.player(id))
                 .and_then(|p| p.all_skill_ids().find(|id| id.properties().contains(&NamedProperties::FORCE_OPPONENT_TO_FOLLOW_UP)));
 
+            // §U1.5 TAUNT_NOT_WHEN_DISTRACTED (bf8e33160..f441545ba, end state master 08-02):
+            // 0909 `bb2025/block/StepFollowup.java:169-170` adds `!defenderState.isDistracted()`
+            // (the defender's current state, :125); 3.2.0 :169 asks a Confused or Hypnotized
+            // defender too (tape 1966002).
+            let taunt_distracted = game.rules == ffb_model::enums::Rules::Bb2025
+                && game.server_revision.is_on(ffb_model::model::server_revision::sw::TAUNT_NOT_WHEN_DISTRACTED)
+                && defender_state.is_distracted();
             if taunt_skill_id.is_some()
+                && !taunt_distracted
                 && effective_choice.is_none()
                 && self.using_skill_preventing_follow_up == Some(false)
                 && !cannot_follow
@@ -495,6 +503,46 @@ mod tests {
             &mut game, &mut GameRng::new(0),
         );
         assert_eq!(out2.action, StepAction::NextStep);
+    }
+
+    /// §U1.5 TAUNT_NOT_WHEN_DISTRACTED (upstream bf8e33160..f441545ba, end state master 08-02;
+    /// tape 1966002, a Confused Taunt defender knocked down by a blitz). 3.2.0
+    /// `bb2025/block/StepFollowup.java:169` shows the Taunt dialog whatever the defender's state;
+    /// 0909 :169-170 skips it when `defenderState.isDistracted()` (:125, the current state).
+    #[test]
+    fn a_distracted_defender_gets_no_taunt_dialog_from_the_switch_on() {
+        use ffb_model::model::player::Player;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::enums::{PlayerType, PlayerGender, SkillId, PlayerState, PS_FALLING};
+        let run = |revision: ServerRevision, confused: bool| {
+            let mut game = make_game();
+            game.server_revision = revision;
+            let mk = |id: &str, skills: Vec<SkillId>| {
+                let mut p = Player {
+                    id: id.into(), name: id.into(), nr: 1, position_id: "pos".into(),
+                    player_type: PlayerType::Regular, gender: PlayerGender::Male,
+                    movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+                    ..Default::default()
+                };
+                for s in skills { p.starting_skills.push(ffb_model::model::skill_def::SkillWithValue::new(s)); }
+                p
+            };
+            game.team_home.players.push(mk("att", vec![]));
+            game.team_away.players.push(mk("def", vec![SkillId::Taunt]));
+            game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 5));
+            game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+            game.field_model.set_player_state("def", PlayerState::new(PS_FALLING).change_confused(confused));
+            game.acting_player.set_player("att".into(), PlayerAction::Blitz);
+            game.defender_id = Some("def".into());
+            let mut step = StepFollowup::new();
+            step.old_defender_state = Some(PlayerState::new(PS_STANDING).change_confused(confused));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { ref skill_name, .. }) if skill_name == "Taunt")
+        };
+        assert!(run(ServerRevision::base(), true), "3.2.0: a Confused defender is asked for Taunt");
+        assert!(!run(ServerRevision::at("0909").unwrap(), true), "0909: no Taunt for a Confused defender");
+        assert!(run(ServerRevision::at("0909").unwrap(), false), "0909: a falling, not distracted defender still is");
     }
 
     #[test]
