@@ -308,8 +308,23 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     tapes (U3.2); (c) the step denominator is the same 194 StepIds for every edition because
     `make_step_for` builds them all: U4.2 must divide by the steps Java REGISTERS per edition
     (many bb2016 zeros, e.g. Prayer, Punt, are not bb2016 steps at all). Rerun on cert25.
-- [ ] **U4.2** `docs/NEVER_REACHED.md` regenerated from it. Every zero is Java-proved unreachable
+- [x] **U4.2** `docs/NEVER_REACHED.md` regenerated from it. Every zero is Java-proved unreachable
   or fielded; what rests on a unit test alone is a count per edition in the certificate.
+  - Done 12-14 ~13:40 (agent, merged): `census.py` divides by the steps Java's StepFactory
+    registers per edition (StepFactory.java:93-118, Scanner.java:145-169): **bb2016 120, bb2020
+    174, bb2025 178** step ids (74 / 20 / 16 listed apart as not in the edition); roll events 34
+    / 44 / 46. NEVER_REACHED.md classifies every zero: a Java-proved unreachable, f fielded but
+    not countable, b reachable not fielded, c unit test only (each test named and checked).
+    **Unit-test-only counts for the certificate: bb2016 23, bb2020 32, bb2025 32.** The b rows
+    go to U4.3 (purchase cell with coverage bias, a bb2016 cards cell, agent rules under the
+    bias, squads, tapes). Found: the bb2025 prayer data id was upstream's later
+    `BLESSING_OF_NUFFLE`, fixed to the oracle's `BLESSED_STATUE_OF_NUFFLE` (only the census
+    reads that file).
+  - **Decided (12-14, the agent's open question):** U4.3 may add skill / option squads
+    (`data/teams_skills`, e.g. a bb2016 Kick Team-Mate carrier, a bb2020 Stab + Multiple Block
+    player, Piling On / Weeping Dagger carriers), because squads are how the skill suite fields
+    a skill and each new squad runs at the suite's fixed 10 seeds. The hand-drafted parity
+    teams (`data/teams`) stay as drafted.
 - [ ] **U4.3** A mechanic with no cell at all (bb2025 `trapDoor`, `throwAtPlayer`,
   `skillWasted`, `passBlock`, Look Into My Eyes; bb2020 `passBlock`, Weeping Dagger, the
   Incorporeal dodge; whatever U4.1 still shows) gets an options-suite cell with coverage bias,

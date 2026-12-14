@@ -237,10 +237,10 @@ mortuaryAssistant, plagueDoctor b: a purchase cell (all but infamousStaff are in
 :6623-6626; staff through coverageStaff).
 
 Prayers (2): FAN_INTERACTION c (inducements/bb2025/prayers/fan_interaction_handler.rs, 4 tests);
-BLESSING_OF_NUFFLE c (inducements/bb2025/prayers/blessed_statue_of_nuffle_handler.rs, 4 tests). The Rust
-data id `BLESSING_OF_NUFFLE` (`data/prayers/bb2025_prayers.json:80`) differs from Java's
-BLESSED_STATUE_OF_NUFFLE (inducement/bb2025/Prayer.java:93; bb2020_prayers.json:80 uses Java's id), so a
-tape holding it would show as unmapped. No bb2025 engine game rolled a prayer: a purchase or TV-gap cell.
+BLESSED_STATUE_OF_NUFFLE c (inducements/bb2025/prayers/blessed_statue_of_nuffle_handler.rs, 4 tests). The
+data id was upstream's later name `BLESSING_OF_NUFFLE` (44a4a49ff); fixed 12-14 to the 3.2.0 oracle's
+BLESSED_STATUE_OF_NUFFLE (inducement/bb2025/Prayer.java:93), name kept as the FUMBBL tapes spell it. Only
+census.py reads that file. No bb2025 engine game rolled a prayer: a purchase or TV-gap cell.
 
 Client commands on the 119 green tapes (25):
 - a, no Java handler: blitzTargetSelected, clientJourneymen.
