@@ -241,6 +241,16 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     acceptance replays: a group is done when its targets reach the whistle on the follower at
     their build's profile. Started 12-14 ~16:50 with groups 1-5 (agent, own worktree); the
     rest follows as memory frees (2-3 agents at a time).
+  - **Decided (12-14 ~17:40): U1.5 integrates on branch `u15`,** not cert13, until cert25 is
+    frozen: `Game::new` defaults to the NEWEST revision, so a switch merged into cert13 would
+    reach cert25's BC set and ffb-server games, whose oracle is 3.2.0. cert25 freezes cert13
+    without U1.5; u15 merges into cert13 after the freeze, and U8.1 certifies the result.
+  - Group 1 **I'll Carry You** done (20 rows, switch `ILL_CARRY_YOU`, end state identical at
+    0909 / 1121 / head; new StepIllCarryYou, StepPlaceCarriedPlayer, CarriedPlayer, two
+    generators, `StepOutcome.ordered`; 25 older tests pinned to the base revision; gate 30/30;
+    checkers 0 differ; tracker 0/0). On `u15`. Acceptance tapes 0/88 so far: 84 fail on the
+    unknown step `dwarfenWisdom` (group 12), 4 on the prayer "Blessing of Nuffle" (group
+    prayers) -- they measure after those groups. Groups 2-5 and 6-12: agents running.
 - [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
