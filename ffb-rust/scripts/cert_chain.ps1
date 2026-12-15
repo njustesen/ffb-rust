@@ -21,6 +21,9 @@
 #   skill 121 squads x 10 = 1,210. The seed counts are the workers' defaults ("fresh:2") and the
 #   "fresh:10" of the sksweep call below. Before this the chain played 33,000 + 12,036 + 8,024 +
 #   2,420 games. Do not raise them without asking.
+#   User, 2026-12-15 (docs/PARITY_SUITE_REVIEW_2026-12-15.md step 3): cross 4012 x 1 = 4,012 (the
+#   cross worker's default is "fresh:1"; star plays the same match-ups on 2). cert_tally.py judges
+#   a cross cell on 1 or 2 seeds (runs started before the change played 2).
 # SEEDS (user, 2026-12-05, "One unique seed per run"): every cell draws never-played seeds from
 #   scripts/seed_alloc.py; each verdict line ends with the seeds it played.
 # -name certN selects the frozen pair D:/ffb_star/bin/ffb-parity-certN.exe + ffb-ai-certN.jar and
@@ -64,8 +67,9 @@ foreach ($suite in $suites) {
       1..3 | ForEach-Object { $jobs += "$outer\starjobs_$name\rest_r$_.txt" } }
     "skill"  { $scratch = "D:\ffb_sksweep\$name" }
     # FINISH_BACKLOG R3.8: the options suite -- scripts/options_gate.py's 107 cells (one game
-    # option, or set, per cell on a squad that fields its skill) x 10 fresh seeds, one cell after
-    # the other; resumable; verdicts in D:/ffb_options/<name>/summary.txt (cert_tally.py).
+    # option, or set, per cell on a squad that fields its skill) x 10 fresh seeds, $maxRun cells at
+    # once (suite review 2026-12-15 step 5; it ran one after the other before), pinned to the
+    # chain's $mask; resumable; verdicts in D:/ffb_options/<name>/summary.txt (cert_tally.py).
     "options" { $scratch = "D:\ffb_options\$name" }
     # UPSTREAM_BACKLOG U2.4: the replay suite (docs/replay_suite.json, a seeded random sample of
     # the BB2025 corpus) on the frozen jar and a frozen tape_replay (D:/ffb_star/bin/
@@ -88,7 +92,7 @@ foreach ($suite in $suites) {
   if ($suite -eq "options") {
     $procs += Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @(
       "-I","$repo\scripts\options_gate.py","--exe",$exe,"--jar",$env:PARITY_CP,
-      "--root","D:/ffb_options/$name","--n","10")
+      "--root","D:/ffb_options/$name","--n","10","--workers",$maxRun,"--mask",$mask)
   }
   if ($suite -eq "skill") {
     # §M 2b(h): the stat-increase squads (data/teams_stats) belong to the skill suite too.

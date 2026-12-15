@@ -349,9 +349,19 @@ fn with_special_declarations(g: &Game, action: Action) -> Action {
 /// a Hypnotic Gaze re-roll skill. Any other skill there (Catch on a loose ball, U1.8) is declined
 /// and the dialog answered with the team source. Every other re-roll prompt carries only a
 /// harness-usable skill already.
-fn harness_uses_re_roll_skill(g: &Game, skill: SkillId, action: &str) -> bool {
+///
+/// The parked step counts too: `usesSingleDieSkillReRoll` takes a single-die skill only when
+/// `step instanceof AbstractStepWithReRoll` (u14head ParityRunner.java:5297-5303). bb2025
+/// StepApothecary extends AbstractStep (u14head StepApothecary.java:95), so on its Regeneration
+/// re-roll dialog the harness never sends the skill, though from REGENERATION_RE_ROLL_SOURCES the
+/// dialog lists Thinking Man's Troll (and the step would take it, :229-239). Java asks the
+/// heuristic about the team re-roll instead (:2295-2297); U1.8 cert32h, Ripper Bolgrot.
+fn harness_uses_re_roll_skill(g: &Game, step: Option<crate::step::framework::StepId>, skill: SkillId, action: &str) -> bool {
     use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
     use ffb_model::model::property::named_properties::NamedProperties;
+    if step == Some(crate::step::framework::StepId::Apothecary) {
+        return false;
+    }
     match &g.dialog_parameter {
         Some(DialogParameter::ReRollModifierChoice(_)) =>
             skill.properties_for(g.rules).contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
@@ -4406,7 +4416,7 @@ impl HeuristicAgent {
         // ahead of the team re-roll -- it is free -- with ZERO sampler draws; an offer whose
         // harness-visible `teamReRollOption` is false is declined, also draw-free.
         if let AgentPrompt::ReRollOffer { re_roll_skill, team_re_roll_option, action, .. } = &prompt {
-            if let Some(skill_id) = re_roll_skill.filter(|s| harness_uses_re_roll_skill(g, *s, action)) {
+            if let Some(skill_id) = re_roll_skill.filter(|s| harness_uses_re_roll_skill(g, gs.current_step_id(), *s, action)) {
                 return Action::UseSkillReRoll { skill_id };
             }
             // R3.2g: under the bias a listed Pro / Team Mascot source is taken, draw-free.
@@ -4429,6 +4439,15 @@ impl HeuristicAgent {
         // `BombRethrow` arm in `act_with_features`), so it needs the full feature block --
         // including the heavy rasters `handle_move`'s re-plan reads. Every OTHER `BombRethrow`
         // (the genuine bomb re-throw) stays boardless and reaches the parity contract unchanged.
+        // The park of StepInitPassing itself is not that one: ParityRunner's INIT_PASSING case
+        // (u14head :859-861) answers any thrower-less park there with sendPassAction, whichever
+        // agent drives and whatever the acting action -- from PASS_RANGE_GUARD also a PASS_MOVE
+        // whose out-of-range pass the step ignored (U1.8 cert32h, renegades bb2020 seed 1302021).
+        if matches!(prompt, AgentPrompt::BombRethrow { .. })
+            && gs.current_step_id() == Some(crate::step::framework::StepId::InitPassing)
+        {
+            return self.parity.act(gs);
+        }
         let pass_move_park = matches!(prompt, AgentPrompt::BombRethrow { .. })
             && g.acting_player.player_action == Some(PlayerAction::PassMove);
         let needs_features = pass_move_park || matches!(
@@ -5655,12 +5674,30 @@ mod tests {
         use ffb_model::dialog::dialog_re_roll_modifier_choice_parameter::DialogReRollModifierChoiceParameter;
         let mut g = Game::new(crate::step::framework::test_team("home", 0),
             crate::step::framework::test_team("away", 0), Rules::Bb2025);
-        assert!(harness_uses_re_roll_skill(&g, SkillId::Catch, "CATCH"), "no modifier-choice dialog");
+        assert!(harness_uses_re_roll_skill(&g, None, SkillId::Catch, "CATCH"), "no modifier-choice dialog");
         g.dialog_parameter = Some(DialogParameter::ReRollModifierChoice(DialogReRollModifierChoiceParameter::default()));
-        assert!(!harness_uses_re_roll_skill(&g, SkillId::Catch, "CATCH"));
-        assert!(!harness_uses_re_roll_skill(&g, SkillId::Dodge, "DODGE"));
-        assert!(harness_uses_re_roll_skill(&g, SkillId::HalflingLuck, "DODGE"));
-        assert!(harness_uses_re_roll_skill(&g, SkillId::MesmerizingDance, "HYPNOTIC_GAZE"));
+        assert!(!harness_uses_re_roll_skill(&g, None, SkillId::Catch, "CATCH"));
+        assert!(!harness_uses_re_roll_skill(&g, None, SkillId::Dodge, "DODGE"));
+        assert!(harness_uses_re_roll_skill(&g, None, SkillId::HalflingLuck, "DODGE"));
+        assert!(harness_uses_re_roll_skill(&g, None, SkillId::MesmerizingDance, "HYPNOTIC_GAZE"));
+    }
+
+    /// U1.8 cert32h (orc v black orc seed 1302920, snotling v underworld seed 1300303): the head
+    /// ParityRunner answers a re-roll dialog's single-die skill only when the parked step is an
+    /// AbstractStepWithReRoll (u14head ParityRunner.java:2287-2288, :5297-5303). bb2025
+    /// StepApothecary extends AbstractStep (StepApothecary.java:95), so Ripper Bolgrot's Thinking
+    /// Man's Troll on his failed Regeneration's dialog is not used; the team re-roll is asked
+    /// instead (:2295-2297). The same skill on another step's dialog is used.
+    #[test]
+    fn the_apothecary_regeneration_dialog_never_uses_the_single_die_skill() {
+        use crate::step::framework::StepId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::dialog::dialog_re_roll_properties_parameter::DialogReRollPropertiesParameter;
+        let mut g = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), Rules::Bb2025);
+        g.dialog_parameter = Some(DialogParameter::ReRollProperties(DialogReRollPropertiesParameter::default()));
+        assert!(!harness_uses_re_roll_skill(&g, Some(StepId::Apothecary), SkillId::ThinkingMansTroll, "REGENERATION"));
+        assert!(harness_uses_re_roll_skill(&g, Some(StepId::MoveDodge), SkillId::ThinkingMansTroll, "DODGE"));
     }
 
     /// U1.8: on DialogReRollModifierChoiceParameter the head ParityRunner asks the heuristic about

@@ -517,6 +517,48 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     harness's TEAM_RE_ROLL answer.
     Gates: workspace **16,923 passed / 0 failed** on u15 + these changes. The 10-cell base gate
     (base and u14head) was **not run** before the re-freeze.
+  - 2026-12-15 (agent a88386053170128b1): **cert32h residual reds fixed** (pair
+    `ffb-parity-cert32h.exe` + `ffb-ai-cert32h.jar`, u14head), plus one base red from the cert29
+    cross view. No new jar; all fixes are on the Rust side.
+    (A) **Ripper Bolgrot's Thinking Man's Troll on a failed Regeneration.** Four reds: orc v black
+    orc seed 1302920 i=109, snotling v underworld 1300303 i=62 (the open red above), black orc v
+    slann 1307297 i=19 and skaven v orc 1305502 i=11 (the last two are new in the tally). Under
+    REGENERATION_RE_ROLL_SOURCES both engines offer TMT in the Regeneration dialog. The head
+    harness `usesSingleDieSkillReRoll` (u14head ParityRunner.java:5290-5314) takes a single-die
+    skill only when `step instanceof AbstractStepWithReRoll`. bb2025 StepApothecary extends
+    AbstractStep (:95), so Java asks the heuristic's useReRoll, which declines. Rust used TMT for
+    free. Fix: `harness_uses_re_roll_skill` returns false at StepId::Apothecary (agent only; base
+    strips the skill, so base is unchanged). Test
+    `the_apothecary_regeneration_dialog_never_uses_the_single_die_skill`.
+    (B) **A pass at a casualty after Animal Savagery** (renegades v old world alliance ogre bb2020
+    1302021 i=126). The PASS_MOVE thrower's planned receiver became a casualty, so both
+    heuristics pass to his box square (-4,0). Head StepInitPassing.java:140-149 / :189-192
+    ignores the out-of-range CLIENT_PASS. The thrower stays unset and the harness's INIT_PASSING
+    case (ParityRunner :843-866, :859-861) answers with sendPassAction (:4430-4456). Rust's
+    bb2020/bb2025 StepInitMoving and StepInitSelecting set the thrower and target first. The
+    InitPassing step then took the out-of-range END_TURN tail. Fix behind PASS_RANGE_GUARD:
+    `PassRangeService::ignores_client_pass`; InitMoving does not bridge the thrower and target,
+    and InitSelecting does not publish the target, for an ignored pass. The InitPassing
+    thrower-null park raises the BombRethrow prompt for any action, and the heuristic answers
+    that prompt at InitPassing with the parity contract (sendPassAction). Tests
+    `ignores_client_pass_follows_the_acting_player_and_the_switch`,
+    `an_out_of_range_pass_sets_no_thrower_from_the_range_guard` (base still takes it), and
+    `pass_range_guard_parks_an_ordinary_pass_for_a_new_target` (base: no prompt).
+    (C) **Base 3.2.0: a fouled player is already down** (cert29 cross necromantic v ogre bb2020
+    1301269 i=52, ball in the fouled player's square). Mixed StepFoul.java:102-103 builds
+    `new DropPlayerContext(injury, defenderId, DEFENDER, true)`. That 4-argument constructor's
+    last parameter is `alreadyDropped` (DropPlayerContext.java:30-33). The port had set
+    `eligible_for_safe_pair_of_hands`, so StepHandleDropPlayerContext dropped him again and
+    bounced the ball (an extra d8). Fix in `step/mixed/foul/step_foul.rs`. Test
+    `drop_player_context_is_already_dropped` replaces the test that asserted the misreading.
+    All five tests fail first (checked with each fix disabled). Red seeds re-run on the new exe:
+    1302021, 1302920, 1300303, 1307297, 1305502 green at u14head (cert32h jar). 1301269 is green
+    at base on the cert29 jar and the cert32 jar. 1307297 and 1305502 are red on the frozen
+    cert32h exe (reRoll "Thinking Man's Troll" in the Rust reports only).
+    Gates (commit 11487ebf7): workspace **16,927 passed / 0 failed**. 10 base cells at base
+    (cert32 jar) and at u14head (cert32h jar), plus goblin / khemri / chaos_dwarf × 3 editions
+    at both (the flow-change negatrait gate; the vampire cells are among the 10): `--n 3 --mask
+    0x1F`, fresh seeds 1308309-1309360, **38/38 green** (`D:/ffb_scratch/a32h/gate_*.log`).
 
 ## U2 — BB2025 replays on the head oracle
 

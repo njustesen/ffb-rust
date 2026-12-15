@@ -295,6 +295,15 @@ impl Step for StepInitMoving {
                     game.thrower_action = game.acting_player.player_action;
                 };
                 let catcher = game.field_model.player_at(*coord).cloned();
+                // From PASS_RANGE_GUARD the CLIENT_PASS this dispatch repeats into mixed
+                // StepInitPassing changes nothing when the target is out of range (u14head
+                // StepInitPassing.java:140-149): the PASS is still dispatched (this step has no
+                // range check, :204-210) and StepInitPassing parks with the thrower unset.
+                if matches!(player_action, Some(PlayerAction::PassMove) | Some(PlayerAction::Pass))
+                    && crate::mechanic::pass_range_service::PassRangeService::ignores_client_pass(game, *coord)
+                {
+                    return self.dispatch_player_action(PlayerAction::Pass);
+                }
                 match player_action {
                     Some(PlayerAction::PassMove) | Some(PlayerAction::Pass) => {
                         set_thrower(game);
@@ -1229,6 +1238,32 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel);
         let has_dispatch = out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Pass))));
         assert!(has_dispatch, "should publish DispatchPlayerAction(Pass)");
+    }
+
+    /// U1.8 cert32h (renegades bb2020 seed 1302021 i=127): bb2020 StepInitMoving :204-210
+    /// dispatches PASS for any CLIENT_PASS; the repeated command reaches mixed StepInitPassing,
+    /// which from PASS_RANGE_GUARD (u14head :140-149) ignores an out-of-range target (here a
+    /// casualty-box square): no pass coordinate, no thrower. At 3.2.0 it takes the target.
+    #[test]
+    fn an_out_of_range_pass_sets_no_thrower_from_the_range_guard() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::FieldCoordinate;
+        for (rev, taken) in [("u14head", false), ("base", true)] {
+            let mut game = make_game();
+            game.server_revision = if rev == "base" { ServerRevision::base() } else { ServerRevision::at(rev).unwrap() };
+            let mut p = ffb_model::model::player::Player::default();
+            p.id = "p1".into();
+            game.team_home.players.push(p);
+            game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 4));
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(PlayerAction::PassMove);
+            let mut step = StepInitMoving::new("end".into());
+            let action = crate::action::Action::Pass { coord: FieldCoordinate::new(-4, 0) };
+            let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Pass)))), "{rev}");
+            assert_eq!(game.thrower_id.is_some(), taken, "{rev}");
+            assert_eq!(game.pass_coordinate.is_some(), taken, "{rev}");
+        }
     }
 
     /// Java bb2020 StepInitMoving :210-211 dispatches HAIL_MARY_PASS and StepEndMoving :132-135

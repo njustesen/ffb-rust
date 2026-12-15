@@ -21,8 +21,9 @@ param(
   [string]$root = "D:/ffb_cross/sweep",
   # User, 2026-12-04: the cross suite plays every cell on 2 seeds (was 1-3). User, 2026-12-05:
   # "One unique seed per run" -- "fresh:N" draws N never-played seeds per cell
-  # (scripts/seed_alloc.py); an explicit "a-b" reproduces a run.
-  [string]$seeds = "fresh:2",
+  # (scripts/seed_alloc.py); an explicit "a-b" reproduces a run. User, 2026-12-15 (suite review,
+  # step 3): 1 seed per cell -- the star suite plays the same 4,012 match-ups on 2.
+  [string]$seeds = "fresh:1",
   [string]$scale = "1.0",
   # A frozen copy of the binary, so a certification never runs whatever target/release holds.
   [string]$exe = ""

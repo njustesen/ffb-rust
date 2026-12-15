@@ -121,7 +121,11 @@ impl StepInitPassing {
                 let acting_is_bomb = game.acting_player.player_action
                     .map(|a| a.is_bomb() || a == ffb_model::enums::PlayerAction::HailMaryBomb)
                     .unwrap_or(false);
+                // From PASS_RANGE_GUARD an ordinary pass parks here too: its out-of-range
+                // CLIENT_PASS was ignored (u14head :140-149) and the thrower stays unset, so
+                // ParityRunner's INIT_PASSING case (:859-861) answers with sendPassAction.
                 if acting_is_bomb
+                    || game.server_revision.is_on(ffb_model::model::server_revision::sw::PASS_RANGE_GUARD)
                     || matches!(
                         game.turn_mode,
                         TurnMode::BombHome | TurnMode::BombAway
@@ -799,6 +803,32 @@ mod tests {
         assert_eq!(game.thrower_id, None);
         assert!(matches!(out.prompt, Some(AgentPrompt::BombRethrow { ref player_id }) if player_id == "p1"),
             "the ignored command leaves the re-throw park waiting for a new target: {:?}", out.prompt);
+    }
+
+    /// §U1.8 cert32h (renegades bb2020 seed 1302021 i=127): the same park for an ordinary
+    /// PASS_MOVE. Head StepInitPassing.java:140-149 ignores the out-of-range CLIENT_PASS (here at
+    /// a casualty box square) and :196-198 returns with the thrower unset; ParityRunner's
+    /// INIT_PASSING case (:859-861) then answers with sendPassAction whatever the action. Rust
+    /// must raise the wait as a prompt. At 3.2.0 no command is ever ignored: no prompt.
+    #[test]
+    fn pass_range_guard_parks_an_ordinary_pass_for_a_new_target() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut step = StepInitPassing::new();
+        step.goto_label_on_end = "end".into();
+        let mut game = make_game();
+        game.server_revision = ServerRevision::at("u14head").unwrap();
+        add_field_player(&mut game, "p1", 12, 4);
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::PassMove);
+        let out = step.handle_command(&Action::Pass { coord: FieldCoordinate::new(-4, 0) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.thrower_id, None);
+        assert!(matches!(out.prompt, Some(AgentPrompt::BombRethrow { ref player_id }) if player_id == "p1"),
+            "{:?}", out.prompt);
+        let mut step = StepInitPassing::new();
+        step.goto_label_on_end = "end".into();
+        game.server_revision = ServerRevision::base();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.prompt.is_none());
     }
 
     #[test]

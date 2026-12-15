@@ -168,7 +168,18 @@ was still being changed on 12-15, which invalidates a recorded set each time.
 plays ~100 BC games; bc_set.py gets a time limit derived from the measured finished-game times).
 The user then: "You don't need my explicit yes. Make your own best judgement." **8c decided yes**
 (recorded in `UPSTREAM_BACKLOG.md` ground rules and `TEST_STRATEGY.md`). **Step 6 decided later**,
-from step 1's measurement of the Java share and once the head harness stops changing. The BAD cell below is with the agent on the cert32h reds.
+from step 1's measurement of the Java share and once the head harness stops changing.
+
+**Step 1 measured (12-15 21:30, agent, branch merged):** a star cell is about 52 % Java, 42 % Rust,
+2.6 % comparisons; ACTIONS / EVENTS / STACK cost about 0.08 s a cell (~2 %). The 2.5x was machine
+load, not code: the cert26 and cert27 binaries take the same time per cell under the same load;
+cert27's star run hit windows where Java and Rust were both 2-7x slower while a BC set ran beside
+it. One harness fix (stack digest only for logged decisions, Rust -5 %). Steps 3, 5, 8a, 8b and
+`scripts/fix_round.py` are in (cross `fresh:1`, `options_gate.py --workers`, BC game limit
+1,200 s). **Step 6 decided: not now.** Rust-only would save about half of a ~35-minute fix round,
+but the head jar changed twice on 12-15 and each change invalidates a recorded set; revisit when
+the harness has been quiet for a cert. Lesson for scheduling: don't stack a BC set and agents on a
+full chain when its wall time matters. The BAD cell below is with the agent on the cert32h reds.
 
 **To re-check, not to drop:** the cert29 cross view's BAD cell,
 `bb2020_necromantic_vs_ogre`, seed 1301269 (`D:/ffb_view_cert29_cross/summary.txt`). Its PARITY,
