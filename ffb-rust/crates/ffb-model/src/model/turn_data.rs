@@ -33,6 +33,11 @@ pub struct TurnData {
     pub secure_the_ball_used: bool,
     pub punt_used: bool,
     pub coach_banned: bool,
+    /// Upstream `TurnData.cheeringFansBlockAssist` (n36 5d6d29003, §U1.5
+    /// CHEERING_FANS_IN_TURN_DATA): the bb2025 Cheering Fans offensive assists still to come,
+    /// mirrored from `GameState.getAdditionalAssist` for the client scoreboard.
+    #[serde(default)]
+    pub cheering_fans_block_assist: i32,
 
     pub leader_state: LeaderState,
     pub lord_of_chaos_state: LeaderState,
@@ -73,6 +78,7 @@ impl TurnData {
             secure_the_ball_used: false,
             punt_used: false,
             coach_banned: false,
+            cheering_fans_block_assist: 0,
             leader_state: LeaderState::None,
             lord_of_chaos_state: LeaderState::None,
             quick_snap_bonus: 0,
@@ -122,7 +128,7 @@ impl TurnData {
     /// Java: `TurnData.toJsonValue()` (BACKLOG §O). Java writes neither `singleUseReRolls` nor
     /// `reRollShowStarOneDrive`; the leader state as `LeaderState.getName()`.
     pub fn to_json_value(&self, rules: crate::enums::Rules) -> Result<serde_json::Value, String> {
-        Ok(serde_json::json!({
+        let mut v = serde_json::json!({
             "homeData": self.home_data,
             "turnStarted": self.turn_started,
             "turnNr": self.turn_nr,
@@ -146,7 +152,15 @@ impl TurnData {
             "plagueDoctors": self.plague_doctors,
             "ttmUsed": self.ttm_used,
             "puntUsed": self.punt_used,
-        }))
+        });
+        // Upstream TurnData.toJsonValue (n36): CHEERING_FANS_BLOCK_ASSIST, written from the
+        // CHEERING_FANS_IN_TURN_DATA switch on (the 3.2.0 jar has no such key).
+        if crate::model::server_revision::loading_revision()
+            .is_on(crate::model::server_revision::sw::CHEERING_FANS_IN_TURN_DATA)
+        {
+            v["cheeringFansBlockAssist"] = serde_json::json!(self.cheering_fans_block_assist);
+        }
+        Ok(v)
     }
 
     /// Java: `TurnData.initFrom(IFactorySource, JsonValue)` in a game of `rules` (BACKLOG §O).
@@ -198,6 +212,8 @@ impl TurnData {
 
         self.wandering_apothecaries = get_int(obj, "wanderingApothecaries")?;
         self.plague_doctors = get_int(obj, "plagueDoctors")?;
+        // Upstream TurnData.initFrom (n36): JsonIntOption, absent -> 0.
+        self.cheering_fans_block_assist = get_int(obj, "cheeringFansBlockAssist")?;
         Ok(())
     }
 }
@@ -211,6 +227,27 @@ impl Default for TurnData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// n36 (5d6d29003): `cheeringFansBlockAssist` is written from CHEERING_FANS_IN_TURN_DATA on
+    /// (upstream TurnData.toJsonValue / initFrom); the 3.2.0 JSON has no such key.
+    #[test]
+    fn cheering_fans_block_assist_is_in_the_json_from_the_switch_on() {
+        use crate::enums::Rules;
+        use crate::model::game_options::GameOptions;
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let mut td = TurnData::new();
+        td.cheering_fans_block_assist = 2;
+        {
+            let _g = LoadingRevision::set(ServerRevision::base());
+            assert!(td.to_json_value(Rules::Bb2025).unwrap().get("cheeringFansBlockAssist").is_none());
+        }
+        let _g = LoadingRevision::set(ServerRevision::at("0909").unwrap());
+        let out = td.to_json_value(Rules::Bb2025).unwrap();
+        assert_eq!(out["cheeringFansBlockAssist"], 2);
+        let mut back = TurnData::new();
+        back.init_from(Rules::Bb2025, &GameOptions::new(), &out).unwrap();
+        assert_eq!(back.cheering_fans_block_assist, 2);
+    }
 
     #[test]
     fn java_json_round_trip() {

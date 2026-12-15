@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 148 | 0 | 14 | 71 | 233 |
+| behaviour | 149 | 0 | 14 | 70 | 233 |
 | refactor | 30 | 0 | 83 | 12 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
-| protocol | 8 | 0 | 2 | 6 | 16 |
+| protocol | 9 | 0 | 2 | 5 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
 | game-option | 2 | 5 | 0 | 1 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 193 | 5 | 131 | 91 | 420 |
+| all | 195 | 5 | 131 | 89 | 420 |
 
 ### Groups closed by u15j
 
@@ -822,6 +822,8 @@ of 0909 / 1121 / u14head that carries the change.
 | n292 | LONE_FOULER_DOUBLE_OR_STALLING (10-27, 1121; net of n289 + n292) | bb2025 `LoneFoulerModification.java:38-62`: assists forbid it; offered on unbroken, broken double or stalling | `injury/modification/bb2025/lone_fouler_modification.rs` | `a_broken_double_is_re_rollable_from_the_switch_on` |
 | n320 | DODGY_SNACK_UPDATES_STATE_PROPERTIES (10-31, 1121) | bb2025 `StepApplyKickoffResult.java:771-772` updatePlayerStateDependentProperties + markings | bb2025 `step_apply_kickoff_result.rs` | `dodgy_snack_updates_the_markings_from_the_switches_on` |
 | n341 | MOVE_NEEDS_SERVER_MOVE_SQUARE (11-12, 1121) | bb2025 `StepInitMoving.java:364-375` updateMoveSquares; no move square -> empty MOVE_STACK, goto end | bb2025 `move_/step_init_moving.rs` | `a_square_beyond_the_rush_limit_ends_the_move_from_the_switch_on` |
+| n36 | CHEERING_FANS_IN_TURN_DATA (06-06, 0909) | bb2025 `StepApplyKickoffResult.java:512-513`, `StepEndTurn.java:238`, `StepBlockRoll.java:237`, `StepBlockRollMultiple.java:243` mirror `getAdditionalAssist` into `TurnData.cheeringFansBlockAssist`; JSON key `cheeringFansBlockAssist`, `TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST` | `ffb-model` `turn_data.rs` (field, JSON from the switch on via the loading revision), `model_change.rs` / processor / diff (new id), the four bb2025 steps | `cheering_fans_mirror_the_assist_into_turn_data_from_the_switch_on`, `a_spent_cheering_fans_assist_clears_the_turn_data_mirror_from_the_switch_on`, `cheering_fans_block_assist_is_in_the_json_from_the_switch_on` |
+| n177 | BALL_AND_CHAIN_PITCH_INVASION (08-06, 0909) | `InjuryTypeBallAndChain.java:28` injury roll `{5,5}` (all editions, still at head: K3); bb2025 `StepApplyKickoffResult.java:821-848` pushes APOTHECARY(team mode) over CONSUME_PARAMETER(INJURY_RESULT) per stunned player; bb2025 `StepApothecary.java:328-351` DO_REQUEST without an apothecary left falls through to DO_NOT_USE | `injury_type_ball_and_chain.rs`, bb2025 `step_apply_kickoff_result.rs` (ordered push + publish), bb2025 `step_apothecary.rs`; JD-008 test pinned to base | `the_injury_roll_is_a_fixed_five_five_from_the_switch_on`, `a_pitch_invasion_pushes_an_apothecary_per_stunned_player_from_the_switch_on`, `a_request_without_an_apothecary_left_is_declined_from_the_switch_on` |
 | n391 | DECLINED_MODIFICATION_REPORTED_ONCE (12-04, head) | bb2025 `StateMechanic.java:132` `&& isPreRegeneration()` | `mechanic/state_mechanic.rs` (bb2025 default `report_injury`) | `a_declined_modification_reports_only_cas_after_regeneration_from_the_switch_on` |
 | n417 | CHOMP_AFTER_STAND_UP_IN_BLITZ (12-12, head; net of n415 + n417) | bb2025 `StepChomp.java:86-90` | bb2025 `block/step_chomp.rs` | `a_stood_up_blitzer_chomps_from_the_switch_on` |
 
@@ -829,9 +831,12 @@ n290 (join log) and n392 (reload NPE) are `none`. Base change: StepTouchback now
 CATCH_KICKOFF for an empty touchback square as 3.2.0 does (`(player != null) && ...` else
 publish); unreachable in Rust, where the touchback coordinate always comes from a player.
 
-### Open rows (91)
+Group C base change (n36 commit): bb2025 StepBlockRollMultiple now removes the acting team's
+Cheering Fans assist after each target's roll, as 3.2.0 does (`StepBlockRollMultiple.java:234`);
+Rust had dropped the call, so the assist survived a multiple block.
 
-- n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
+### Open rows (89)
+
 - n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
 - n120 `cfc8aa825` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeDropDodge/DropDodgeForSpp become ModificationAwareInjuryTypeServer (same dice without modifiers); DwarfenGritModification valid for Block, DropDodge, ...
 - n122 `a644fdfb1` (07-06, common, dwarfen grit, behaviour): InjuryTypeDropGFI made modification-aware (same dice otherwise); enables Dwarfen Grit on failed rush; only bb2025 has a matching modification
@@ -844,7 +849,6 @@ publish); unreachable in Rust, where the touchback coordinate always comes from 
 - n129 `34dd56ce8` (07-06, common, dwarfen grit, behaviour): InjuryTypeKegHit made modification-aware (equivalent without Dwarfen Grit)
 - n130 `47cdda727` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeSabotaged modification-aware; bb2025 StepDropFallingPlayers wraps attacker injury in DropPlayerContext; Block/BlitzBlock add HANDLE_DROP_PLAYER_CONTEXT ...
 - n165 `c84a23c86` (07-24, bb2025, optional roll modifiers, behaviour): bb2025 StepMoveDodge: ReportModifiedDodgeResultSuccessful only added when a canAddStrengthToDodge skill exists (no report with null skill); report-stream only
-- n177 `2b9c0a9ee` (08-06, bb2025/common, ball and chain, behaviour): InjuryTypeBallAndChain (all editions): injury roll HARD-CODED to {5,5} (diceRoller.rollInjury() commented out, still so at upstream HEAD) -> no injury dice rolled for ...
 - n195 `89c9e67de` (08-08, common, re-roll dialogs, behaviour): ReRollService: when the caller passes reRollSkill null, the re-roll skill is now always resolved from the acting player's unused re-roll sources -> every Player-based ...
 - n216 `d82393300` (08-31, common, re-roll dialogs, behaviour): ReRollService: re-roll skill resolved from the passed player (UtilCards.getRerollSource) when it is not the acting player, from the acting player's unused sources ...
 - n217 `d56f686bf` (09-02, common, re-roll dialogs, behaviour): same fix in legacy UtilServerReRoll overloads: reRollSkill from the passed player; the (player, modificationSkill) overload now always uses getRerollSource(player) ...
@@ -922,5 +926,4 @@ publish); unreachable in Rust, where the touchback coordinate always comes from 
 - n410 `3251a6f1f` (12-12, bb2025, skill: trickster, behaviour): bb2025 Trickster also usable vs Black Ink, "Excuse Me, Are You a Zoat?" (TricksterService pushes StepTrickster before confusion) and Look Into My Eyes (StepTrickster ...
 - n413 `3e260320d` (12-12, bb2025, chomp, behaviour): bb2025 StepTrickster/StepBlockRollMultiple: stored OLD_DEFENDER_STATE no longer restores a chomp released by Trickster (pushback no longer prevented)
 - n418 `1545f53ae` (12-12, bb2025, catch, behaviour): bb2025 StepCatchScatterThrowIn: CATCH_ACCURATE_PASS_EMPTY_SQUARE handled like accurate pass, Diving Catch of an accurate pass in an empty adjacent square no longer ...
-
 <!-- u15j ledger end -->

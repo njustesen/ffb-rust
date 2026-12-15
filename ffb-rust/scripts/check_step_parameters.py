@@ -94,6 +94,7 @@ UPSTREAM_CLASS_KEYS = {
     ("StepDropFallingPlayers", "accept", "BALL_KNOCKED_LOOSE"): "STRIP_BALL_NO_SAFE_PAIR_OF_HANDS",
     ("StepInitScatterPlayer", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
     ("StepMoveBallAndChain", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
+    ("StepApplyKickoffResult", "publish", "INJURY_RESULT"): "BALL_AND_CHAIN_PITCH_INVASION",
 }
 
 

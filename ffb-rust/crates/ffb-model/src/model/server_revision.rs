@@ -125,6 +125,9 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "PUNT_CLEARS_OUT_OF_BOUNDS", commit: "cd255e12bd7b8441962052af41bb015f9be9a92d", date: "2026-04-15" },
     // u15kc n34 (8385b50d2, master 04-19): Keyword SPITE and ZOAT.
     Switch { name: "KEYWORDS_SPITE_AND_ZOAT", commit: "8385b50d2767488ed5eb28f4fec998460bc9789d", date: "2026-04-19" },
+    // u15kc n36 (5d6d29003, master 06-06): bb2025 Cheering Fans block assist mirrored into
+    // TurnData.cheeringFansBlockAssist (model JSON + TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST).
+    Switch { name: "CHEERING_FANS_IN_TURN_DATA", commit: "5d6d2900333c9f5f8d0512be704deb6592c222cd", date: "2026-06-06" },
     // u15kc n80 (ea3a52167, master 06-08): InjuryTypeStab(ForSpp).injuryRoll sets the injury on the
     // given context (a Master Assassin re-roll's alternate is interpreted on itself).
     Switch { name: "STAB_INJURY_IN_GIVEN_CONTEXT", commit: "ea3a5216733c7a5701b8288731055646ee376698", date: "2026-06-08" },
@@ -272,6 +275,10 @@ pub const SWITCHES: &[Switch] = &[
     // down (DropPlayerFromBombCommand), Steady Footing in the SpecialEffect sequence does not
     // revert it (end state 769f5eae1, master 08-06).
     Switch { name: "BOMB_TURNOVER_WHEN_DOWN", commit: "769f5eae16cd9c488b4fc38153bb96ab4ac219f5", date: "2026-08-06" },
+    // u15kc n177 (2b9c0a9ee, master 08-06): InjuryTypeBallAndChain rolls a fixed {5,5}; bb2025 pitch
+    // invasion pushes APOTHECARY + CONSUME_PARAMETER per stunned player with the team's mode;
+    // bb2025 StepApothecary DO_REQUEST with no apothecary left falls through to DO_NOT_USE.
+    Switch { name: "BALL_AND_CHAIN_PITCH_INVASION", commit: "2b9c0a9ee7c6f65a38d5d962a8d91b1c3790df41", date: "2026-08-06" },
     // u15kc n199 (4206851c2, master 08-08): bb2025 TentaclesBehaviour ends a held mover's action.
     Switch { name: "TENTACLES_HOLD_ENDS_ACTION", commit: "4206851c27b770420666088c63ed9d56b0c98fd1", date: "2026-08-08" },
     // u15kc n204 (08a7ec97d, master 08-14; net of n203 + n204): bb2025 StepHandleDropPlayerContext
@@ -647,6 +654,10 @@ pub mod sw {
     pub const KICKOFF_RETURN_FROM_LOS: usize = index_of("KICKOFF_RETURN_FROM_LOS");
     /// bb2025 StepInitMoving: a target without a server move square ends the move.
     pub const MOVE_NEEDS_SERVER_MOVE_SQUARE: usize = index_of("MOVE_NEEDS_SERVER_MOVE_SQUARE");
+    /// bb2025: TurnData.cheeringFansBlockAssist mirrors the Cheering Fans assist.
+    pub const CHEERING_FANS_IN_TURN_DATA: usize = index_of("CHEERING_FANS_IN_TURN_DATA");
+    /// Ball & Chain injury {5,5}; bb2025 pitch invasion apothecary; no-apothecary DO_REQUEST declined.
+    pub const BALL_AND_CHAIN_PITCH_INVASION: usize = index_of("BALL_AND_CHAIN_PITCH_INVASION");
     // ── end §U1.5 group C (u15kc) ──
 }
 
@@ -682,6 +693,8 @@ mod u15j_tests {
                            (sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER, "1121"), (sw::STRIP_BALL_NO_SAFE_PAIR_OF_HANDS, "1121"),
                            (sw::DECLINED_MODIFICATION_REPORTED_ONCE, "u14head"), (sw::INJURY_DIALOG_TO_ATTACKER, "0909"),
                            (sw::KICKOFF_RETURN_FROM_LOS, "0909"), (sw::MOVE_NEEDS_SERVER_MOVE_SQUARE, "1121"),
+                           (sw::BALL_AND_CHAIN_PITCH_INVASION, "0909"),
+                           (sw::CHEERING_FANS_IN_TURN_DATA, "0909"),
                            ] {
             assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
             let points = ["0909", "1121", "u14head"];

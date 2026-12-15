@@ -30,6 +30,17 @@ impl InjuryTypeServer for InjuryTypeBallAndChain {
                 self.ctx.add_injury_modifier(leak_injury_modifier(m.as_ref(), attacker, defender, game.rules));
             }
         }
+        // BALL_AND_CHAIN_PITCH_INVASION (n177 2b9c0a9ee, master 08-06; InjuryTypeBallAndChain.java
+        // :28 at 0909 and still at head): `setInjuryRoll(new int[]{5,5}/*diceRoller.rollInjury()*/)`
+        // -- no injury dice, a fixed 5+5 (UPSTREAM_MERGE.md K3: a debug leftover upstream, ported
+        // as the oracle has it).
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::BALL_AND_CHAIN_PITCH_INVASION) {
+            self.ctx.injury_roll = Some([5, 5]);
+            if !self.ctx.defer_interpretation {
+                crate::injury::interpret_and_set_injury(rng, &mut self.ctx, game, defender_id, true);
+            }
+            return;
+        }
         do_injury_roll_for_player(rng, &mut self.ctx, game, defender_id);
     }
     fn injury_context(&self) -> &InjuryContext { &self.ctx }
@@ -102,6 +113,24 @@ mod tests {
         assert!(t.ctx.injury.is_some());
         assert_ne!(t.ctx.injury.map(|s| s.base()), Some(PS_PRONE));
     }
+    /// n177 (2b9c0a9ee): from BALL_AND_CHAIN_PITCH_INVASION on the injury roll is a fixed
+    /// {5,5} and no dice are drawn (InjuryTypeBallAndChain.java:28 at 0909).
+    #[test]
+    fn the_injury_roll_is_a_fixed_five_five_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, fixed) in [("base", false), ("2b9c0a9ee", true), ("u14head", true)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            let mut t = InjuryTypeBallAndChain::new();
+            let mut rng = GameRng::new(1);
+            t.handle_injury(&game, &mut rng, None, "p1", coord(), None, None, ApothecaryMode::Defender);
+            let mut fresh = GameRng::new(1);
+            let rolled = [fresh.d6(), fresh.d6()];
+            let expected = if fixed { [5, 5] } else { rolled };
+            assert_eq!(t.ctx.injury_roll, Some(expected), "{rev}");
+        }
+    }
+
     #[test]
     fn failed_armour_places_prone_default_true() {
         // Java: InjuryTypeBallAndChain does not call setFailedArmourPlacesProne (default true).

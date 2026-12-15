@@ -529,6 +529,12 @@ impl StepApplyKickoffResult {
             game.away_additional_assists += 1;
             winner_ids.push(game.team_away.id.clone());
         }
+        // CHEERING_FANS_IN_TURN_DATA (n36 5d6d29003; StepApplyKickoffResult.java:512-513 at
+        // 0909): both TurnData mirror GameState.getAdditionalAssist.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::CHEERING_FANS_IN_TURN_DATA) {
+            game.turn_data_home.cheering_fans_block_assist = game.home_additional_assists;
+            game.turn_data_away.cheering_fans_block_assist = game.away_additional_assists;
+        }
         game.report_list.add(ReportCheeringFansBb2025::new(winner_ids, roll_home, roll_away, rerolled));
         // Java :496.
         Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_CHEERING_FANS);
@@ -1194,15 +1200,18 @@ impl StepApplyKickoffResult {
 
         let mut stun_events = Vec::new();
         let mut stun_params: Vec<StepParameter> = Vec::new();
+        let mut stun_ordered: Vec<crate::step::framework::OrderedEffect> = Vec::new();
         if total_home <= total_away {
-            let (ev, pr) = self.stun_random_standing_players(game, rng, true, stunned);
+            let (ev, pr, od) = self.stun_random_standing_players(game, rng, true, stunned);
             stun_events.extend(ev);
             stun_params.extend(pr);
+            stun_ordered.extend(od);
         }
         if total_home >= total_away {
-            let (ev, pr) = self.stun_random_standing_players(game, rng, false, stunned);
+            let (ev, pr, od) = self.stun_random_standing_players(game, rng, false, stunned);
             stun_events.extend(ev);
             stun_params.extend(pr);
+            stun_ordered.extend(od);
         }
 
         // Java: getResult().addReport(new ReportKickoffPitchInvasion(rollHome, rollAway, affectedPlayers, affectedPlayers.size()))
@@ -1222,6 +1231,7 @@ impl StepApplyKickoffResult {
         // sequence's APOTHECARY(HOME)/(AWAY) steps consume and apply it. Same idiom as the
         // Throw-a-Rock path above.
         for pr in stun_params { out = out.publish(pr); }
+        out.ordered.extend(stun_ordered);
         out
     }
 
@@ -1230,9 +1240,17 @@ impl StepApplyKickoffResult {
     /// construction site in the engine, so a Pitch Invasion reported the team rolls but never WHICH
     /// players it put down (424 pitch invasions per 8,700 games, all invisible). Report-only.
     fn stun_random_standing_players(&self, game: &mut Game, rng: &mut GameRng, home: bool, count: i32)
-        -> (Vec<GameEvent>, Vec<StepParameter>) {
+        -> (Vec<GameEvent>, Vec<StepParameter>, Vec<crate::step::framework::OrderedEffect>) {
+        use crate::step::framework::{OrderedEffect, SequenceStep};
         let mut events = Vec::new();
         let mut params: Vec<StepParameter> = Vec::new();
+        let mut ordered: Vec<OrderedEffect> = Vec::new();
+        // BALL_AND_CHAIN_PITCH_INVASION (n177 2b9c0a9ee; StepApplyKickoffResult.java:821-848 at
+        // 0909): per stunned player push CONSUME_PARAMETER(INJURY_RESULT) and APOTHECARY(team's
+        // mode) on top of it, then stun with the team's mode (3.2.0: always HOME, nothing pushed).
+        let pitch_invasion_apothecary = game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::BALL_AND_CHAIN_PITCH_INVASION);
+        let team_mode = if home { ffb_model::enums::ApothecaryMode::Home } else { ffb_model::enums::ApothecaryMode::Away };
         let team = if home { &game.team_home } else { &game.team_away };
         let mut standing: Vec<String> = team.players.iter()
             .filter(|p| game.field_model.player_state(&p.id)
@@ -1260,6 +1278,21 @@ impl StepApplyKickoffResult {
             // scales: Java's Fanatic is `-1,-1,Ko` and Rust's `20,5,Standing` on the BALL's square,
             // so the ball differed too (Java 20,5 vs Rust 19,5) and the next die was a block roll
             // in Java against another random-walk d8 in Rust.
+            if pitch_invasion_apothecary {
+                let injury_result = std::mem::discriminant(&StepParameter::InjuryResult(Box::new(
+                    crate::injury::InjuryResult::new(team_mode))));
+                ordered.push(OrderedEffect::Push(vec![
+                    SequenceStep::with_params(StepId::Apothecary, vec![StepParameter::ApothecaryMode(team_mode)]),
+                    SequenceStep::with_params(StepId::ConsumeParameter,
+                        vec![StepParameter::ParametersToConsume(vec![injury_result])]),
+                ]));
+                let returned = util_server_injury::stun_player_rng(game, rng, &id, team_mode);
+                for p in returned.into_iter().filter(|p| matches!(p, StepParameter::InjuryResult(_))) {
+                    ordered.push(OrderedEffect::Publish(p));
+                }
+                events.push(GameEvent::KickoffPitchInvasionStun { player_id: id });
+                continue;
+            }
             let returned = util_server_injury::stun_player_rng(
                 game, rng, &id, ffb_model::enums::ApothecaryMode::Home);
             // Java `stunPlayers` (bb2020 AND bb2025) calls `UtilServerInjury.stunPlayer(this,
@@ -1285,7 +1318,7 @@ impl StepApplyKickoffResult {
             }
             events.push(GameEvent::KickoffPitchInvasionStun { player_id: id });
         }
-        (events, params)
+        (events, params, ordered)
     }
 
     /// Java: `randomPlayer(playersOnField(game, team))` — random player on field for given side.
@@ -1380,6 +1413,7 @@ mod tests {
 
         for rules in [Rules::Bb2025] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
             let mut fanatic = ffb_model::model::player::Player {
                 id: "h1".into(), name: "Fanatic".into(), nr: 1, position_id: "pos".into(),
                 movement: 3, strength: 7, agility: 3, passing: 6, armour: 8,
@@ -1396,7 +1430,7 @@ mod tests {
             let step = make_step();
             let mut rng = GameRng::new(7);
             let before = rng.call_count;
-            let (events, params) = step.stun_random_standing_players(&mut game, &mut rng, true, 1);
+            let (events, params, _) = step.stun_random_standing_players(&mut game, &mut rng, true, 1);
             assert_eq!(events.len(), 1);
             assert_eq!(rng.call_count - before, 3, "d1 pick + the chain injury 2d6, both editions");
             assert!(
@@ -1406,6 +1440,54 @@ mod tests {
             let published = params.iter().any(|p| matches!(p, StepParameter::InjuryResult(_)));
             assert_eq!(published, rules == Rules::Bb2020, "{rules:?}: chain injury handed to the apothecary steps only where Java's sequence has them");
             assert_eq!(game.field_model.player_state("h1").map(|s| s.base()), Some(PS_STANDING));
+        }
+    }
+
+    /// n177 (2b9c0a9ee): from BALL_AND_CHAIN_PITCH_INVASION on each stunned player gets an
+    /// APOTHECARY(team's mode) over a CONSUME_PARAMETER(INJURY_RESULT) pushed, and the Ball &
+    /// Chain result is published after the push (StepApplyKickoffResult.java:821-848 at 0909);
+    /// 3.2.0 pushes nothing and stuns with HOME.
+    #[test]
+    fn a_pitch_invasion_pushes_an_apothecary_per_stunned_player_from_the_switch_on() {
+        use crate::step::framework::OrderedEffect;
+        use ffb_model::enums::{ApothecaryMode, PlayerState, PS_STANDING, SkillId};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+        for (rev, on) in [("base", false), ("0909", true)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            let mut fanatic = ffb_model::model::player::Player {
+                id: "a1".into(), name: "Fanatic".into(), nr: 1, position_id: "pos".into(),
+                movement: 3, strength: 7, agility: 3, passing: 6, armour: 8,
+                ..Default::default()
+            };
+            fanatic.starting_skills = vec![SkillWithValue { skill_id: SkillId::BallAndChain, value: None }];
+            game.team_away.players.push(fanatic);
+            game.field_model.set_player_coordinate("a1", FieldCoordinate::new(13, 7));
+            game.field_model.set_player_state("a1", PlayerState::new(PS_STANDING));
+            let step = make_step();
+            let mut rng = GameRng::new(7);
+            let (events, _, ordered) = step.stun_random_standing_players(&mut game, &mut rng, false, 1);
+            assert_eq!(events.len(), 1, "{rev}");
+            if !on {
+                assert!(ordered.is_empty(), "{rev}");
+                continue;
+            }
+            assert_eq!(ordered.len(), 2, "{rev}: push, then the chain injury's publish");
+            match &ordered[0] {
+                OrderedEffect::Push(seq) => {
+                    assert_eq!(seq[0].step_id, StepId::Apothecary);
+                    assert!(seq[0].params.iter().any(|p| matches!(p, StepParameter::ApothecaryMode(ApothecaryMode::Away))));
+                    assert_eq!(seq[1].step_id, StepId::ConsumeParameter);
+                }
+                other => panic!("{other:?}"),
+            }
+            match &ordered[1] {
+                OrderedEffect::Publish(StepParameter::InjuryResult(ir)) =>
+                    assert_eq!(ir.injury_context.injury_roll, Some([5, 5])),
+                other => panic!("{other:?}"),
+            }
         }
     }
 
@@ -1584,6 +1666,25 @@ mod tests {
         step.kickoff_result = Some(KickoffResult::CheeringFans);
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// n36 (5d6d29003): from CHEERING_FANS_IN_TURN_DATA on both TurnData mirror the Cheering
+    /// Fans assists (StepApplyKickoffResult.java:512-513 at 0909); 3.2.0 leaves them 0.
+    #[test]
+    fn cheering_fans_mirror_the_assist_into_turn_data_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, on) in [("base", false), ("5d6d29003", true), ("0909", true)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            let mut step = make_step();
+            step.kickoff_result = Some(KickoffResult::CheeringFans);
+            step.start(&mut game, &mut GameRng::new(0));
+            let total = game.home_additional_assists + game.away_additional_assists;
+            assert!(total >= 1, "{rev}");
+            let mirrored = game.turn_data_home.cheering_fans_block_assist
+                + game.turn_data_away.cheering_fans_block_assist;
+            assert_eq!(mirrored, if on { total } else { 0 }, "{rev}");
+        }
     }
 
     #[test]

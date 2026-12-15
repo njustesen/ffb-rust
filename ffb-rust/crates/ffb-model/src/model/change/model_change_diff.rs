@@ -74,6 +74,8 @@ const TURN_DATA_KEYS: &[(&str, &str)] = &[
     ("plagueDoctors", "turnDataSetPlagueDoctors"),
     ("ttmUsed", "turnDataSetTtmUsed"),
     ("puntUsed", "turnDataPuntUsed"),
+    // n36: present in the JSON only from CHEERING_FANS_IN_TURN_DATA on.
+    ("cheeringFansBlockAssist", "turnDataSetCheeringFansBlockAssist"),
 ];
 
 /// `ActingPlayer.setX` (unkeyed). `playerId` first: Java `setPlayerId` resets the rest.
@@ -779,7 +781,8 @@ pub fn transform_change(game: &Game, c: &ModelChange) -> Result<ModelChange, Str
         | Id::TurnDataSetReRollUsed
         | Id::TurnDataSetTurnNr
         | Id::TurnDataSetTurnStarted
-        | Id::TurnDataSetCoachBanned => swapped_key(),
+        | Id::TurnDataSetCoachBanned
+        | Id::TurnDataSetCheeringFansBlockAssist => swapped_key(),
         _ => c.clone(),
     })
 }

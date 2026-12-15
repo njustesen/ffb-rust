@@ -242,6 +242,17 @@ impl StepBlockRollMultiple {
                 if let Some(ref src) = single_die_source { roll.add_re_roll_source(src.clone()); }
                 // Java StepBlockRollMultiple:233, after addReRollData.
                 game.step_sound = Some(ffb_model::model::SoundId::BLOCK);
+                // Java :234 getGameState().removeAdditionalAssist(actingTeam) (3.2.0; Rust had
+                // dropped it, so a Cheering Fans assist survived a multiple block).
+                if game.home_playing {
+                    game.home_additional_assists = 0;
+                } else {
+                    game.away_additional_assists = 0;
+                }
+                // CHEERING_FANS_IN_TURN_DATA (n36; StepBlockRollMultiple.java:243 at 0909).
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::CHEERING_FANS_IN_TURN_DATA) {
+                    game.turn_data_mut().cheering_fans_block_assist = 0;
+                }
             }
 
             self.decide_next_step(game)

@@ -203,7 +203,24 @@ impl StepApothecary {
             }
         }
 
-        let apo_status = self.injury_result.as_ref().unwrap().injury_context.apothecary_status;
+        let mut apo_status = self.injury_result.as_ref().unwrap().injury_context.apothecary_status;
+
+        // BALL_AND_CHAIN_PITCH_INVASION (n177 2b9c0a9ee; StepApothecary.java:328-351 at 0909):
+        // DO_REQUEST with no apothecary left (`remainingApos()` = apothecaries + plague doctors of
+        // the injured player's team) sets DO_NOT_USE_APOTHECARY and falls through to it, no
+        // dialog and no injury report (several Ball & Chain casualties of one pitch invasion).
+        if apo_status == ApothecaryStatus::DoRequest
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::BALL_AND_CHAIN_PITCH_INVASION)
+        {
+            let defender_id = self.injury_result.as_ref()
+                .and_then(|ir| ir.injury_context.defender_id.clone())
+                .unwrap_or_default();
+            let td = if game.team_home.has_player(&defender_id) { &game.turn_data_home } else { &game.turn_data_away };
+            if td.apothecaries + td.plague_doctors <= 0 {
+                apo_status = ApothecaryStatus::DoNotUseApothecary;
+                self.injury_result.as_mut().unwrap().injury_context.apothecary_status = apo_status;
+            }
+        }
 
         // Java: if (fInjuryResult.injuryContext().getApothecaryStatus() != null) { switch ... }
         match apo_status {
@@ -1511,6 +1528,9 @@ mod tests {
     #[test]
     fn do_request_status_shows_prompt_and_continues() {
         let mut game = make_game();
+        // An apothecary to ask for (from BALL_AND_CHAIN_PITCH_INVASION on none left = no request).
+        game.turn_data_home.apothecaries = 1;
+        game.turn_data_away.apothecaries = 1;
         let mut step = StepApothecary::default();
         step.apothecary_mode = Some(ApothecaryMode::Defender);
         let ir = make_ir(ApothecaryMode::Defender, ApothecaryStatus::DoRequest);
@@ -1530,6 +1550,9 @@ mod tests {
     #[test]
     fn do_request_after_the_pre_regeneration_report_carries_both_injury_events() {
         let mut game = make_game();
+        // An apothecary to ask for (from BALL_AND_CHAIN_PITCH_INVASION on none left = no request).
+        game.turn_data_home.apothecaries = 1;
+        game.turn_data_away.apothecaries = 1;
         let mut step = StepApothecary::default();
         step.apothecary_mode = Some(ApothecaryMode::Defender);
         let mut ir = make_ir(ApothecaryMode::Defender, ApothecaryStatus::DoRequest);
@@ -1542,6 +1565,30 @@ mod tests {
         assert_eq!(injury_reports, 2);
         assert_eq!(injury_events, 2, "{:?}", out.events);
         assert!(out.prompt.is_some());
+    }
+
+    /// n177 (2b9c0a9ee): DO_REQUEST with no apothecary left falls through to DO_NOT_USE from
+    /// BALL_AND_CHAIN_PITCH_INVASION on -- no dialog, a declined ReportApothecaryRoll
+    /// (StepApothecary.java:328-351 at 0909); 3.2.0 asks anyway.
+    #[test]
+    fn a_request_without_an_apothecary_left_is_declined_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, declined) in [("base", false), ("2b9c0a9ee", true), ("0909", true)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.turn_data_home.apothecaries = 0;
+            game.turn_data_away.apothecaries = 0;
+            game.turn_data_home.plague_doctors = 0;
+            game.turn_data_away.plague_doctors = 0;
+            let mut step = StepApothecary::default();
+            step.apothecary_mode = Some(ApothecaryMode::Defender);
+            step.injury_result = Some(make_ir(ApothecaryMode::Defender, ApothecaryStatus::DoRequest));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.prompt.is_none(), declined, "{rev}");
+            let apo_reports = game.report_list.get_reports().iter()
+                .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::APOTHECARY_ROLL).count();
+            assert_eq!(apo_reports, usize::from(declined), "{rev}");
+        }
     }
 
     #[test]
