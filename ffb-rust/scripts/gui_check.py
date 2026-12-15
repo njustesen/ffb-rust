@@ -337,7 +337,11 @@ def play_scenario(n, home, away, args):
         replay_log = os.path.join(args.out, f'{tag}_replay.log')
         extra['replay_watched'] = wait_for(lambda: count(replay_log, r'(?i)state=replay') > 0, 90)
         # serverReplay batches (keys sorted: `commandArray` leads; the debug line is truncated).
-        extra['replay_sent'] = count(logs[-1], r'-> \{"commandArray":\[\{"commandNr"')
+        # The head client logs state=replay before the server has written the batches (U1.7), so
+        # wait for them rather than counting at once.
+        replay_batch = r'-> \{"commandArray":\[\{"commandNr"'
+        wait_for(lambda: count(logs[-1], replay_batch) > 0, 30)
+        extra['replay_sent'] = count(logs[-1], replay_batch)
     stop(clients)
     server.kill()
     server.wait()
@@ -472,6 +476,36 @@ def play(n, home, away, args):
     return result
 
 
+def free_memory_gb():
+    """Free physical memory in GB (Windows GlobalMemoryStatusEx); None where it cannot be read."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+
+    class MemoryStatusEx(ctypes.Structure):
+        _fields_ = [('dwLength', ctypes.c_ulong), ('dwMemoryLoad', ctypes.c_ulong),
+                    ('ullTotalPhys', ctypes.c_ulonglong), ('ullAvailPhys', ctypes.c_ulonglong),
+                    ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong),
+                    ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong),
+                    ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
+    status = MemoryStatusEx()
+    status.dwLength = ctypes.sizeof(MemoryStatusEx)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return status.ullAvailPhys / 2 ** 30
+
+
+def wait_for_free_memory(min_gb):
+    """A gui_check run takes a server and two JVMs: start it only once `min_gb` is free."""
+    deadline = time.time() + 3600
+    while time.time() < deadline:
+        free = free_memory_gb()
+        if free is None or free >= min_gb:
+            return
+        print(f'free memory {free:.1f} GB < {min_gb} GB: waiting', flush=True)
+        time.sleep(60)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--games', type=int, default=5)
@@ -503,7 +537,10 @@ def main():
                     help='run the server from a scratch copy with a generated setup for every team without one')
     ap.add_argument('--only-generated', action='store_true',
                     help='with --generate-setups: play only the teams whose setup was generated')
+    ap.add_argument('--min-free-gb', type=float, default=4.0,
+                    help='wait (up to an hour) until this much physical memory is free before starting')
     args = ap.parse_args()
+    wait_for_free_memory(args.min_free_gb)
     if args.scenario in DB_SCENARIOS and not override_has_db(args.override):
         # Without a database these two cannot pass on either server: the restarted server has no
         # game to load (resume), and AdminServlet.handleList (:578-589) lists games only from the

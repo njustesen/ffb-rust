@@ -306,7 +306,11 @@ impl GameState {
             return Err(e);
         }
         // `gameStatus` is read onto the game by the driver (read_state_json).
-        let driver = DriverGameState::from_json(&value, 0)?;
+        let mut driver = DriverGameState::from_json(&value, 0)?;
+        // §U1.7: the revision is the server's, not part of the JSON (a Java server's games play
+        // as its jar). `Game`'s default is the newest; a game resumed on a 3.2.0 server would
+        // otherwise play and write head behaviour to its 3.2.0 clients (gui_check resume).
+        driver.game.server_revision = server_revision_from_env();
         self.game_log = GameLog::new();
         if let Some(log) = value.get("gameLog") {
             self.game_log.init_from(Some(driver.game.rules), log);
@@ -452,6 +456,22 @@ mod tests {
         assert!(restored.is_started());
         assert_eq!(restored.get_game().unwrap().team_home.id, started.get_game().unwrap().team_home.id);
         assert_eq!(restored.to_json_value().unwrap(), json);
+    }
+
+    /// §U1.7: a game loaded from the DB (resume) plays as the server's revision, the 3.2.0 base
+    /// without FFB_SERVER_REVISION, not `Game`'s default (the newest). Java GameState.initFrom
+    /// (:515-578) has no revision: its server is one jar.
+    #[test]
+    fn init_from_plays_as_the_server_s_revision() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let started = started_game_state();
+        let json = started.to_json_value().unwrap().to_string();
+        let mut restored = GameState::new(1);
+        restored.init_from(&json).unwrap();
+        assert_eq!(restored.get_game().unwrap().server_revision, server_revision_from_env());
+        if std::env::var("FFB_SERVER_REVISION").is_err() {
+            assert_eq!(restored.get_game().unwrap().server_revision, ServerRevision::base());
+        }
     }
 
     #[test]
