@@ -270,7 +270,7 @@ impl StepPickUp {
             // dwarf bb2020 seed 1055111: the moved player's Sure Hands was never consulted).
             let skill_source = player_id.as_deref()
                 .and_then(|id| game.player(id))
-                .and_then(|p| find_player_reroll_source(p, "PICKUP"));
+                .and_then(|p| find_player_reroll_source(p, game.rules, "PICKUP"));
             if let Some(source) = skill_source {
                 let pid = player_id.as_deref().unwrap_or("").to_owned();
                 use_reroll(game, &source, &pid, rng);

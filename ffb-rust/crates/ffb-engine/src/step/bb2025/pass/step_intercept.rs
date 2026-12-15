@@ -136,7 +136,7 @@ impl StepIntercept {
                 None
             } else {
                 game.player(interceptor_id)
-                    .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, "INTERCEPTION"))
+                    .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, game.rules, "INTERCEPTION"))
             };
             let options = if easy_intercept {
                 Vec::new()

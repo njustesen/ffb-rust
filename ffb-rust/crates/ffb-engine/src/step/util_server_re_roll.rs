@@ -194,7 +194,7 @@ fn resolve_re_roll_skill(game: &Game, player_id: Option<&str>, rerolled_action: 
         Some(pid) if Some(pid) == acting =>
             crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, &[]),
         Some(pid) => game.player(pid)
-            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action)),
+            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, game.rules, rerolled_action)),
     }
 }
 
@@ -214,7 +214,7 @@ pub fn ask_for_reroll_if_available_for_modifying(
     // action)` for any player, the acting one included (no used check).
     let reroll_skill = if game.server_revision.is_on(ffb_model::model::server_revision::sw::RE_ROLL_SKILL_ALWAYS_RESOLVED) {
         player_id.and_then(|pid| game.player(pid))
-            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action))
+            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, game.rules, rerolled_action))
     } else {
         None
     };
@@ -294,7 +294,7 @@ pub fn ask_for_reroll_if_available_request_with_messages(
         crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore)
     } else {
         game.player(player_id)
-            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action))
+            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, game.rules, rerolled_action))
     };
     ask_core_resolved(game, Some(player_id), rerolled_action, minimum_roll, fumble, reroll_skill, None,
         None, None, messages.map(|m| m.into_iter().map(Some).collect()))
@@ -665,7 +665,7 @@ pub fn ask_for_re_roll_modifier_choice_for(
             crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore_skills)
         } else {
             game.player(&player_id)
-                .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action))
+                .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, game.rules, rerolled_action))
         };
         src.and_then(|src| game.player(&player_id)
             .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name)))
@@ -2297,6 +2297,27 @@ mod tests {
         add_player_with_skill(&mut game, "p", SkillId::Block);
         assert!(!use_reroll(&mut game, &ReRollSource::new("TRR"), "p", &mut GameRng::new(0)));
         assert_eq!(game.turn_data_home.rerolls, 0);
+    }
+
+    /// 0909 `UtilServerReRoll.java:56-62` resolves `getReRollSkill(gameState, player, action)` =
+    /// `UtilCards.getRerollSource(player, action)` (:153-157), which reads the EDITION's skill
+    /// class. bb2025 `skill/bb2025/MonstrousMouth.java` registers no re-roll source (bb2016 /
+    /// bb2020 register CATCH), so a failed kick-off catch by a non-acting bb2025 Monstrous Mouth
+    /// player gets no dialog: `TurnMode.KICKOFF` forbids the team re-roll (bb2025
+    /// `RollMechanic.java:59-65`) and no skill re-roll exists. Rust took the cross-edition table
+    /// and offered one (U2.1 replay 1963683, Guffle Pusmaw).
+    #[test]
+    fn a_bb2025_monstrous_mouth_is_no_catch_re_roll_skill() {
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+        game.home_playing = false;
+        game.set_turn_mode(ffb_model::enums::TurnMode::Kickoff);
+        add_player_with_skill(&mut game, "mm", SkillId::MonstrousMouth);
+        let p = game.player("mm").unwrap().clone();
+        assert!(crate::step::abstract_step_with_re_roll::find_player_reroll_source(&p, Rules::Bb2025, "CATCH").is_none());
+        assert!(crate::step::abstract_step_with_re_roll::find_player_reroll_source(&p, Rules::Bb2020, "CATCH").is_some());
+        assert!(ask_for_reroll_if_available_for(&mut game, Some("mm"), "CATCH", 4, false).is_none(),
+            "no team re-roll in KICKOFF and no bb2025 Monstrous Mouth re-roll: no dialog");
     }
 
     /// Consummate Professional is a single-die re-roll in bb2020 only

@@ -194,15 +194,24 @@ pub fn skill_reroll_source(skill_id: ffb_model::enums::SkillId, rules: ffb_model
 /// `StepPass` asks about the THROWER, who is normally the acting player but need not be, and it
 /// asks before anything has been marked used -- so the "unused" variant would answer a different
 /// question.
+///
+/// The skill's re-roll sources are the EDITION's (`reroll_sources_for(rules)`), as in the
+/// sibling: Java's `skill.getRerollSource(action)` reads the edition's skill class. The
+/// cross-edition union made a bb2025 Monstrous Mouth (bb2025 MonstrousMouth.java registers no
+/// re-roll source; bb2016 / bb2020 register CATCH) a catch re-roll skill, so under
+/// RE_ROLL_SKILL_ALWAYS_RESOLVED (0909 UtilServerReRoll.java:56-62, :153-157) a failed kick-off
+/// catch by the receiving team's Guffle Pusmaw raised a re-roll offer Java never shows
+/// (U2.1 replay 1963683).
 pub fn find_player_reroll_source(
     player: &ffb_model::model::player::Player,
+    rules: ffb_model::enums::Rules,
     rerolled_action: &str,
 ) -> Option<ReRollSource> {
     player
         .all_skill_ids()
         .filter(|id| id.usage_type() == ffb_model::enums::SkillUsageType::Regular)
         .filter_map(|id| {
-            id.reroll_sources()
+            id.reroll_sources_for(rules)
                 .iter()
                 .find(|(action, _)| *action == rerolled_action)
                 .map(|(_, priority)| (id, *priority))
