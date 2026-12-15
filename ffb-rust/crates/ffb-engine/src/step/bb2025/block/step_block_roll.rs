@@ -180,7 +180,7 @@ impl Step for StepBlockRoll {
                 let source = game.player(&player_id)
                     .and_then(|p| {
                         p.all_skill_ids()
-                            .find(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
+                            .find(|id| id.properties_for(game.rules).contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
                     })
                     .map(|id| id.class_name().to_string())
                     .unwrap_or_else(|| "ConsummateProfessional".to_string());
@@ -898,7 +898,7 @@ impl StepBlockRoll {
         // Man's Troll) re-rolls the one die, not the whole block (1964183).
         let single_die_skill = ffb_model::enums::SkillId::from_class_name(source)
             .or_else(|| ffb_model::enums::SkillId::from_class_name(&source.replace([' ', '\''], "")))
-            .is_some_and(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD));
+            .is_some_and(|id| id.properties_for(game.rules).contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD));
         // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321): 1121 StepBlockRoll.java:263-270 --
         // `composition != null && composition.isPro()`: a Pro composition (Pro TRR, Pro Mascot,
         // ..) is Pro here too.

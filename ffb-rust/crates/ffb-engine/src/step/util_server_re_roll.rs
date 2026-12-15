@@ -502,7 +502,7 @@ pub fn show_re_roll_properties_dialog_full(
     let re_roll_skill = re_roll_skill.or_else(|| {
         player.all_skill_ids()
             .filter(|id| !player.used_skills.contains(id))
-            .find(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
+            .find(|id| id.properties_for(game.rules).contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
     });
     let parameter = ffb_model::dialog::dialog_re_roll_properties_parameter::DialogReRollPropertiesParameter {
         player_id: Some(player.id.clone()),
@@ -613,7 +613,7 @@ pub fn find_re_roll_options(game: &Game, player_id: &str, rerolled_action: &str)
     let properties = re_roll_properties(game, player_id, rerolled_action).into_iter().flatten().collect();
     let re_roll_skill = game.player(player_id).and_then(|player| player.all_skill_ids()
         .filter(|id| !player.used_skills.contains(id))
-        .find(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)));
+        .find(|id| id.properties_for(game.rules).contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)));
     ffb_model::enums::ReRollOptions::with_skill(properties, re_roll_skill)
 }
 
@@ -796,7 +796,7 @@ pub fn show_re_roll_dialog_full_modifying(
     let re_roll_skill = re_roll_skill.or_else(|| {
         player.all_skill_ids()
             .filter(|id| !player.used_skills.contains(id))
-            .find(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
+            .find(|id| id.properties_for(game.rules).contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
     });
     // Java `dialogShown = teamReRollOption || proOption || singleUseReRollOption || reRollSkill !=
     // null || modificationSkill != null` (bb2020 RollMechanic.java:256-257).
@@ -922,7 +922,7 @@ fn re_roll_offer(
         player_id.and_then(|pid| game.player(pid)).and_then(|player| {
             player.all_skill_ids()
                 .filter(|id| !player.used_skills.contains(id))
-                .find(|id| id.properties()
+                .find(|id| id.properties_for(game.rules)
                     .contains(&ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
         })
     };
@@ -2283,6 +2283,32 @@ mod tests {
         add_player_with_skill(&mut game, "p", SkillId::Block);
         assert!(!use_reroll(&mut game, &ReRollSource::new("TRR"), "p", &mut GameRng::new(0)));
         assert_eq!(game.turn_data_home.rerolls, 0);
+    }
+
+    /// Consummate Professional is a single-die re-roll in bb2020 only
+    /// (3.2.0 `skill/bb2020/special/ConsummateProfessional.java:26-27`). The bb2025 class
+    /// (upstream 02ec68aa9, 1121 and head `skill/bb2025/special/ConsummateProfessional.java:36-79`)
+    /// registers only optional -1 modifiers. So `findReRollOptions` (1121 bb2025
+    /// `RollMechanic.java:681-703`, `getUnusedSkillWithProperty(canRerollSingleDieOncePerPeriod)`)
+    /// and the bb2020 re-roll dialog differ: the first names no re-roll skill, the second names CP.
+    #[test]
+    fn consummate_professional_is_a_re_roll_skill_in_bb2020_only() {
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("1121").unwrap();
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 0;
+        add_player_with_skill(&mut game, "cp", SkillId::ConsummateProfessional);
+        assert_eq!(find_re_roll_options(&game, "cp", "PICK_UP").re_roll_skill, None,
+            "a bb2025 CP is no re-roll skill");
+        assert!(ask_for_reroll_if_available_for(&mut game, Some("cp"), "PICKUP", 4, false).is_none(),
+            "bb2025: no team re-roll and no CP re-roll, so no dialog");
+
+        let mut bb2020 = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
+        bb2020.home_playing = true;
+        bb2020.turn_data_home.rerolls = 0;
+        add_player_with_skill(&mut bb2020, "cp", SkillId::ConsummateProfessional);
+        assert!(ask_for_reroll_if_available_for(&mut bb2020, Some("cp"), "PICKUP", 4, false).is_some(),
+            "bb2020 offers CP's single-die re-roll");
     }
 
     /// Java bb2016 `RollMechanic.minimumLonerRoll` returns a FIXED 4 (the LRB6 Loner has no

@@ -131,7 +131,7 @@ pub fn build_reroll_prompt(
     let player = game.player(player_id)?;
     let team_re_roll_available = UtilServerReRoll::is_team_re_roll_available(game, player);
     let pro_re_roll_available = UtilServerReRoll::is_pro_re_roll_available(game, player);
-    let consummate_available = player.has_unused_skill_with_property(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
+    let consummate_available = player.has_unused_skill_with_property_in(game.rules, NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
     let single_use_re_roll_source = UtilServerReRoll::is_single_use_re_roll_available(game, player)
         .then(|| ReRollSource::new("LORD_OF_CHAOS"));
     // Java `reRollSkill` (:96-98): `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction())`

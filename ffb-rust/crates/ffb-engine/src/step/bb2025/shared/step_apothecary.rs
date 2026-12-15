@@ -1035,7 +1035,7 @@ impl Step for StepApothecary {
             Action::UseSkill { skill_id, use_skill }
                 if self.regen_reroll_pending.is_some()
                     && game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES)
-                    && skill_id.properties().contains(
+                    && skill_id.properties_for(game.rules).contains(
                         &ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) =>
             {
                 if *use_skill {
