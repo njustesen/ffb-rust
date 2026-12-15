@@ -360,6 +360,23 @@ fn harness_uses_re_roll_skill(g: &Game, skill: SkillId, action: &str) -> bool {
     }
 }
 
+/// Whether ParityRunner asks the heuristic about a team re-roll on this prompt. On the bb2025
+/// re-roll dialog with optional modifiers the head harness passes `hasProperty(TRR)` as the team
+/// option (u14head ParityRunner.java:2314-2317), and `reRollSourceFor` returns null with no draw
+/// when it is false (:5322-5324): a dialog offering only Pro / Mascot / Drive Bonus is declined
+/// draw-free. The engine's `team_re_roll_option` there also counts Pro and Mascot
+/// (`ask_for_re_roll_modifier_choice_for`), so the heuristic drew where Java did not and the next
+/// activation split (U1.8: Pro on a failed Dodge / Pick Up, 4 star seeds).
+fn harness_asks_team_re_roll(g: &Game, team_re_roll_option: bool) -> bool {
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    use ffb_model::enums::ReRollProperty;
+    match &g.dialog_parameter {
+        Some(DialogParameter::ReRollModifierChoice(p)) =>
+            p.re_roll_properties.iter().any(|q| *q == Some(ReRollProperty::Trr)),
+        _ => team_re_roll_option,
+    }
+}
+
 fn incorporeal_applies(g: &Game, player_id: &str) -> bool {
     use ffb_model::model::property::named_properties::NamedProperties as NP;
     let Some(p) = g.player(player_id) else { return false };
@@ -4396,7 +4413,7 @@ impl HeuristicAgent {
             if let Some(source) = crate::agent::bias_re_roll_source(g) {
                 return Action::UseNamedReRoll { source: source.to_string() };
             }
-            if !*team_re_roll_option {
+            if !harness_asks_team_re_roll(g, *team_re_roll_option) {
                 return Action::UseReRoll { use_reroll: false };
             }
         }
@@ -5644,6 +5661,27 @@ mod tests {
         assert!(!harness_uses_re_roll_skill(&g, SkillId::Dodge, "DODGE"));
         assert!(harness_uses_re_roll_skill(&g, SkillId::HalflingLuck, "DODGE"));
         assert!(harness_uses_re_roll_skill(&g, SkillId::MesmerizingDance, "HYPNOTIC_GAZE"));
+    }
+
+    /// U1.8: on DialogReRollModifierChoiceParameter the head ParityRunner asks the heuristic about
+    /// a team re-roll only when the dialog lists TRR (u14head ParityRunner.java:2314-2317 with
+    /// `reRollSourceFor` :5322-5324); a Pro-only dialog is declined without a draw. Other re-roll
+    /// prompts keep the engine's team option.
+    #[test]
+    fn the_modifier_choice_dialog_asks_for_a_team_re_roll_only_when_trr_is_listed() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::dialog::dialog_re_roll_modifier_choice_parameter::DialogReRollModifierChoiceParameter;
+        use ffb_model::enums::ReRollProperty;
+        let mut g = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), Rules::Bb2025);
+        assert!(harness_asks_team_re_roll(&g, true), "no modifier-choice dialog");
+        assert!(!harness_asks_team_re_roll(&g, false));
+        let with = |props: Vec<Option<ReRollProperty>>| Some(DialogParameter::ReRollModifierChoice(
+            DialogReRollModifierChoiceParameter { re_roll_properties: props, ..Default::default() }));
+        g.dialog_parameter = with(vec![Some(ReRollProperty::Pro)]);
+        assert!(!harness_asks_team_re_roll(&g, true), "Pro only: declined draw-free");
+        g.dialog_parameter = with(vec![Some(ReRollProperty::Pro), Some(ReRollProperty::Trr)]);
+        assert!(harness_asks_team_re_roll(&g, true));
     }
 
     /// U1.8: BallMoves.gradeFaces (:256-264) grades through the oracle's mechanic, so at u14head

@@ -112,7 +112,17 @@ impl PassModifierFactory {
         // plain `findTacklezones` -- no Dump-Off exemption for the standing-up blitzer. Applying
         // the bb2020/bb2025 rule to bb2016 dropped the blitzer's zone from a Dump-Off pass roll
         // (dark_elf bb2016 seeds 7/69 @0: java "2 Tacklezones" min 4, rust "1 Tacklezone" min 3).
-        if game.turn_mode == TurnMode::DumpOff && game.rules != ffb_model::enums::Rules::Bb2016 {
+        // U1.8: bb2025 PassMechanic.passModifiers drops the exemption from
+        // DUMP_OFF_COUNTS_STOOD_UP_BLOCKER on (34f903640; u14head bb2025 PassMechanic.java:108-112);
+        // the mechanic was switched but this copy was not (dark_elf_league vs dark_elf bb2025 seed
+        // 1293514: java "2 Tacklezones" min 8, rust "1 Tacklezone" min 7). bb2020 keeps it.
+        let exempt_stood_up_blocker = match game.rules {
+            ffb_model::enums::Rules::Bb2016 => false,
+            ffb_model::enums::Rules::Bb2025 => !game.server_revision
+                .is_on(ffb_model::model::server_revision::sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER),
+            _ => true,
+        };
+        if game.turn_mode == TurnMode::DumpOff && exempt_stood_up_blocker {
             let ap = &game.acting_player;
             if let Some(ap_id) = ap.player_id.as_deref() {
                 if ap.standing_up && players.iter().any(|id| id.as_str() == ap_id) {
@@ -428,6 +438,36 @@ mod tests {
         let ttm = PassContext::new(&g, &p, PassingDistance::ShortPass, true);
         assert!(!PassModifierFactory::for_rules(Rules::Bb2025).find_skill_modifiers(&ttm).iter()
             .any(|m| m.get_name() == "Nerves of Steel"), "mixed NoS is not a TTM modifier");
+    }
+
+    /// U1.8: the pass roll's tacklezone modifier follows the edition's PassMechanic.passModifiers.
+    /// bb2025 counts a blocker who stood up against the dump-off thrower from
+    /// DUMP_OFF_COUNTS_STOOD_UP_BLOCKER on (34f903640; u14head bb2025 PassMechanic.java:108-112);
+    /// 3.2.0 bb2025 and bb2020 (bb2020 PassMechanic, unchanged) discount it.
+    #[test]
+    fn the_dump_off_tacklezone_count_follows_the_revision() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::FieldCoordinate;
+        for (rules, rev, want) in [(Rules::Bb2025, "base", "1 Tacklezone"), (Rules::Bb2025, "u14head", "2 Tacklezones"),
+                                   (Rules::Bb2020, "u14head", "1 Tacklezone")] {
+            let mut g = make_game(rules, Weather::Nice);
+            g.server_revision = ServerRevision::at(rev).unwrap();
+            g.team_home.players.push(minimal_player("h1", 4));
+            g.team_away.players.push(minimal_player("a1", 4));
+            g.team_away.players.push(minimal_player("a2", 4));
+            for (id, x) in [("h1", 5), ("a1", 6), ("a2", 4)] {
+                g.field_model.set_player_coordinate(id, FieldCoordinate::new(x, 5));
+                g.field_model.set_player_state(id, PlayerState(PS_STANDING));
+            }
+            g.turn_mode = TurnMode::DumpOff;
+            g.acting_player.player_id = Some("a1".into());
+            g.acting_player.standing_up = true;
+            let p = g.team_home.players.first().unwrap();
+            let ctx = PassContext::new(&g, p, PassingDistance::ShortPass, false);
+            let tz: Vec<_> = PassModifierFactory::for_rules(rules).find_modifiers(&ctx).into_iter()
+                .filter(|m| m.get_type() == ModifierType::TACKLEZONE).map(|m| m.get_name().to_string()).collect();
+            assert_eq!(tz, vec![want.to_string()], "{rules:?} {rev}");
+        }
     }
 
     #[test]
