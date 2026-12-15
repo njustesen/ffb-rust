@@ -47,6 +47,8 @@ pub mod interception_modifier_selection_service;
 pub mod right_stuff_modifier_selection_service;
 pub mod jump_up_modifier_selection_service;
 pub mod jump_modifier_selection_service;
+/// Upstream after 3.2.0 (§U1.5 BRETONNIAN_PASTRIES): bb2025 KnockoutReserveService.
+pub mod knockout_reserve_service;
 
 pub use server_util_block::ServerUtilBlock;
 pub use util_server_player_move::UtilServerPlayerMove;

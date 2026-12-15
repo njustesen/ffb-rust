@@ -527,6 +527,400 @@
    "end": "UNLABELLED",
    "sync": 1442,
    "sig": "step FOLLOWUP turnMode REGULAR dialog DialogFollowupChoiceParameter acting 18427635"
+  },
+  {
+   "id": "1874909",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1874909.ffbr",
+   "end": "whistle",
+   "sync": 2878
+  },
+  {
+   "id": "1874920",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1874920.ffbr",
+   "end": "whistle",
+   "sync": 2432
+  },
+  {
+   "id": "1874932",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1874932.ffbr",
+   "end": "UNLABELLED",
+   "sync": 332,
+   "sig": "step BLOOD_LUST turnMode REGULAR dialog DialogBloodlustActionParameter acting 17509859"
+  },
+  {
+   "id": "1874965",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1874965.ffbr",
+   "end": "whistle",
+   "sync": 2961
+  },
+  {
+   "id": "1874970",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1874970.ffbr",
+   "end": "UNLABELLED",
+   "sync": 1994,
+   "sig": "step PUSHBACK turnMode REGULAR dialog null acting 17323568"
+  },
+  {
+   "id": "1875039",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875039.ffbr",
+   "end": "UNLABELLED",
+   "sync": 1059,
+   "sig": "step APOTHECARY turnMode REGULAR dialog DialogUseApothecaryParameter acting 17550411"
+  },
+  {
+   "id": "1875071",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875071.ffbr",
+   "end": "whistle",
+   "sync": 2845
+  },
+  {
+   "id": "1875162",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875162.ffbr",
+   "end": "whistle",
+   "sync": 2747
+  },
+  {
+   "id": "1875216",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875216.ffbr",
+   "end": "whistle",
+   "sync": 3064
+  },
+  {
+   "id": "1875228",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875228.ffbr",
+   "end": "UNLABELLED",
+   "sync": 18,
+   "sig": "step KICKOFF turnMode KICKOFF dialog null acting null"
+  },
+  {
+   "id": "1875229",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875229.ffbr",
+   "end": "whistle",
+   "sync": 2613
+  },
+  {
+   "id": "1875276",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875276.ffbr",
+   "end": "whistle",
+   "sync": 2358
+  },
+  {
+   "id": "1875295",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875295.ffbr",
+   "end": "whistle",
+   "sync": 2695
+  },
+  {
+   "id": "1875345",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875345.ffbr",
+   "end": "UNLABELLED",
+   "sync": 1640,
+   "sig": "after deselect 17256319@home (partial true, forced {}): the command's syncs differ from replay syncs 1640-1640 by 8 items"
+  },
+  {
+   "id": "1875365",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875365.ffbr",
+   "end": "whistle",
+   "sync": 3168
+  },
+  {
+   "id": "1875433",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875433.ffbr",
+   "end": "whistle",
+   "sync": 2337
+  },
+  {
+   "id": "1875516",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875516.ffbr",
+   "end": "UNLABELLED",
+   "sync": 806,
+   "sig": "step WEATHER_MAGE turnMode REGULAR dialog DialogInformationOkayParameter acting null"
+  },
+  {
+   "id": "1875556",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875556.ffbr",
+   "end": "whistle",
+   "sync": 2545
+  },
+  {
+   "id": "1875623",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875623.ffbr",
+   "end": "whistle",
+   "sync": 2745
+  },
+  {
+   "id": "1875681",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875681.ffbr",
+   "end": "whistle",
+   "sync": 2646
+  },
+  {
+   "id": "1875743",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875743.ffbr",
+   "end": "whistle",
+   "sync": 3000
+  },
+  {
+   "id": "1875768",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875768.ffbr",
+   "end": "whistle",
+   "sync": 3156
+  },
+  {
+   "id": "1875796",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875796.ffbr",
+   "end": "whistle",
+   "sync": 2995
+  },
+  {
+   "id": "1875810",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875810.ffbr",
+   "end": "UNLABELLED",
+   "sync": 39,
+   "sig": "step KICKOFF_SCATTER_ROLL turnMode KICKOFF dialog DialogKickSkillParameter acting null"
+  },
+  {
+   "id": "1875821",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875821.ffbr",
+   "end": "whistle",
+   "sync": 2881
+  },
+  {
+   "id": "1875851",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875851.ffbr",
+   "end": "whistle",
+   "sync": 3258
+  },
+  {
+   "id": "1875896",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875896.ffbr",
+   "end": "whistle",
+   "sync": 2430
+  },
+  {
+   "id": "1875922",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875922.ffbr",
+   "end": "whistle",
+   "sync": 2936
+  },
+  {
+   "id": "1875951",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875951.ffbr",
+   "end": "whistle",
+   "sync": 3030
+  },
+  {
+   "id": "1875961",
+   "edition": "bb2020",
+   "path": "D:/ffb_replays/bb2020_u31/1875961.ffbr",
+   "end": "UNLABELLED",
+   "sync": 422,
+   "sig": "step FOLLOWUP turnMode REGULAR dialog DialogFollowupChoiceParameter acting 1237025S1"
+  },
+  {
+   "id": "40958",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/40958.ffbr",
+   "end": "UNLABELLED",
+   "sync": 34,
+   "sig": "step SETUP turnMode SETUP dialog null acting null"
+  },
+  {
+   "id": "90108",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/90108.ffbr",
+   "end": "UNLABELLED",
+   "sync": 32,
+   "sig": "step KICKOFF turnMode KICKOFF dialog null acting null"
+  },
+  {
+   "id": "122875",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/122875.ffbr",
+   "end": "UNLABELLED",
+   "sync": 53,
+   "sig": "step KICKOFF turnMode KICKOFF dialog null acting null"
+  },
+  {
+   "id": "204791",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/204791.ffbr",
+   "end": "UNLABELLED",
+   "sync": 31,
+   "sig": "step KICKOFF turnMode KICKOFF dialog null acting null"
+  },
+  {
+   "id": "237558",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/237558.ffbr",
+   "end": "UNLABELLED",
+   "sync": 4,
+   "sig": "step SETUP turnMode SETUP dialog null acting null"
+  },
+  {
+   "id": "319475",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/319475.ffbr",
+   "end": "UNLABELLED",
+   "sync": 42,
+   "sig": "step KICKOFF turnMode KICKOFF dialog null acting null"
+  },
+  {
+   "id": "401391",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/401391.ffbr",
+   "end": "UNLABELLED",
+   "sync": 32,
+   "sig": "step KICKOFF turnMode KICKOFF dialog null acting null"
+  },
+  {
+   "id": "450548",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/450548.ffbr",
+   "end": "UNLABELLED",
+   "sync": 31,
+   "sig": "step SETUP turnMode SETUP dialog null acting null"
+  },
+  {
+   "id": "483308",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/483308.ffbr",
+   "end": "UNLABELLED",
+   "sync": 7,
+   "sig": "step SETUP turnMode SETUP dialog null acting null"
+  },
+  {
+   "id": "499691",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/499691.ffbr",
+   "end": "UNLABELLED",
+   "sync": 41,
+   "sig": "step KICKOFF_SCATTER_ROLL turnMode KICKOFF dialog DialogKickSkillParameter acting null"
+  },
+  {
+   "id": "663525",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/663525.ffbr",
+   "end": "UNLABELLED",
+   "sync": 51,
+   "sig": "step APPLY_KICKOFF_RESULT turnMode HIGH_KICK dialog null acting null"
+  },
+  {
+   "id": "696291",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/696291.ffbr",
+   "end": "UNLABELLED",
+   "sync": 70,
+   "sig": "step FOLLOWUP turnMode REGULAR dialog DialogFollowupChoiceParameter acting 10521142"
+  },
+  {
+   "id": "712675",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/712675.ffbr",
+   "end": "UNLABELLED",
+   "sync": 70,
+   "sig": "step BLOCK_ROLL turnMode REGULAR dialog DialogBlockRollParameter acting 10394195"
+  },
+  {
+   "id": "860125",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/860125.ffbr",
+   "end": "UNLABELLED",
+   "sync": 163,
+   "sig": "step INIT_SELECTING turnMode REGULAR dialog null acting null"
+  },
+  {
+   "id": "1040348",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/1040348.ffbr",
+   "end": "UNLABELLED",
+   "sync": 262,
+   "sig": "step BLOCK_ROLL turnMode REGULAR dialog DialogBlockRollParameter acting 12117410"
+  },
+  {
+   "id": "1056725",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/1056725.ffbr",
+   "end": "UNLABELLED",
+   "sync": 2,
+   "sig": "step RECEIVE_CHOICE turnMode START_GAME dialog DialogReceiveChoiceParameter acting null"
+  },
+  {
+   "id": "1187791",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/1187791.ffbr",
+   "end": "UNLABELLED",
+   "sync": 247,
+   "sig": "step BLOCK_ROLL turnMode REGULAR dialog DialogBlockRollParameter acting 12824475"
+  },
+  {
+   "id": "1368008",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/1368008.ffbr",
+   "end": "UNLABELLED",
+   "sync": 43,
+   "sig": "step INIT_MOVING turnMode KICKOFF_RETURN dialog null acting 11876682"
+  },
+  {
+   "id": "1433541",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/sample_strata/1433541.ffbr",
+   "end": "UNLABELLED",
+   "sync": 96,
+   "sig": "step APOTHECARY turnMode BLITZ dialog DialogUseApothecaryParameter acting 14013172"
+  },
+  {
+   "id": "1964257",
+   "edition": "bb2016",
+   "path": "D:/ffb_replays/fumbbl_night_20261122/1964257.ffbr",
+   "end": "UNLABELLED",
+   "sync": 2188,
+   "sig": "step WINNINGS turnMode END_GAME dialog DialogWinningsReRollParameter acting null"
   }
- ]
+ ],
+ "sections": {
+  "bb2020": {
+   "seed": 2412,
+   "n": 30,
+   "corpus": 300,
+   "source": "D:/ffb_replays/bb2020_u31",
+   "about": "U3.4: 30 bb2020 replays drawn by random.Random(2412).sample from 300 (D:/ffb_replays/bb2020_u31)"
+  },
+  "bb2016": {
+   "seed": 2412,
+   "n": 20,
+   "corpus": 91,
+   "source": "the ids of D:/ffb_scratch/bb2016_92h",
+   "about": "U3.4: 20 bb2016 replays drawn by random.Random(2412).sample from 91 (the ids of D:/ffb_scratch/bb2016_92h)"
+  }
+ }
 }

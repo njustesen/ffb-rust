@@ -5,9 +5,17 @@ use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::sequence::{Sequence, SequenceStep};
 
 /// Parameters for the EndTurn sequence — mirrors Java `EndTurn.SequenceParams`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct EndTurnParams {
     pub check_forgo: bool,
+    /// The game's upstream server revision (§U1.5); base by default.
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
+}
+
+impl Default for EndTurnParams {
+    fn default() -> Self {
+        Self { check_forgo: false, server_revision: ffb_model::model::server_revision::ServerRevision::base() }
+    }
 }
 
 pub struct EndTurn;
@@ -27,6 +35,11 @@ impl EndTurn {
         seq.add(StepId::SteadyFooting, vec![
             StepParameter::ApothecaryMode(ApothecaryMode::HitPlayer),
         ]);
+        // §U1.5 DWARFEN_GRIT, n126 (upstream 79a862196, PR #273; 0909 generator/bb2025/EndTurn.java:26):
+        // HANDLE_DROP_PLAYER_CONTEXT for the stalling rock's DropPlayerContext.
+        if params.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            seq.add(StepId::HandleDropPlayerContext, vec![]);
+        }
         // 3 PLACE_BALL
         seq.add(StepId::PlaceBall, vec![]);
         // 4 APOTHECARY (HIT_PLAYER)
@@ -70,7 +83,7 @@ mod tests {
 
     #[test]
     fn end_turn_check_forgo_param_is_forwarded() {
-        let steps = EndTurn::build_sequence(&EndTurnParams { check_forgo: true });
+        let steps = EndTurn::build_sequence(&EndTurnParams { check_forgo: true, ..Default::default() });
         let forgone = &steps[0];
         assert!(forgone.params.iter().any(|p| matches!(p, StepParameter::CheckForgo(true))));
     }
@@ -78,6 +91,19 @@ mod tests {
     fn build_sequence_returns_vec() {
         let seq = EndTurn::build_sequence(&Default::default());
         assert!(!seq.is_empty(), "sequence should not be empty");
+    }
+
+    /// §U1.5 DWARFEN_GRIT, n126: 0909 generator/bb2025/EndTurn.java:26 adds
+    /// HANDLE_DROP_PLAYER_CONTEXT after STEADY_FOOTING; 3.2.0 EndTurn.java has none.
+    #[test]
+    fn the_stalling_rock_context_is_handled_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let ids = |rev| EndTurn::build_sequence(&EndTurnParams { server_revision: rev, ..Default::default() })
+            .iter().map(|s| s.step_id).collect::<Vec<_>>();
+        assert!(!ids(ServerRevision::base()).contains(&StepId::HandleDropPlayerContext));
+        let on = ids(ServerRevision::at("0909").unwrap());
+        assert_eq!(on[2], StepId::HandleDropPlayerContext);
+        assert_eq!(on[1], StepId::SteadyFooting);
     }
 
 }

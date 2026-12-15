@@ -380,11 +380,20 @@ impl StepInitScatterPlayer {
             if always_turn_over || hit_own_team {
                 commands.push(Arc::new(HitPlayerTurnOverCommand));
             }
-            commands.push(Arc::new(DropPlayerCommand::new(
-                hit_player_id.clone(),
-                ApothecaryMode::HitPlayer,
-                true,
-            )));
+            // §U1.5 DWARFEN_GRIT, n125 (upstream 9dbe2674a, PR #273; 0909
+            // StepInitScatterPlayer.java:336-342): the landed-upon player is dropped through a
+            // DropPlayerContext (Safe Pair of Hands eligible, HIT_PLAYER) for the ScatterPlayer
+            // generator's HANDLE_DROP_PLAYER_CONTEXT step, not a DropPlayerCommand. 3.2.0
+            // StepInitScatterPlayer.java:336-340 is the command below.
+            let dpc_route = game.rules == ffb_model::enums::Rules::Bb2025
+                && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT);
+            if !dpc_route {
+                commands.push(Arc::new(DropPlayerCommand::new(
+                    hit_player_id.clone(),
+                    ApothecaryMode::HitPlayer,
+                    true,
+                )));
+            }
 
             // Java: getResult().addReport(new ReportPlayerEvent(playerLandedUpon.getId(), "was hit"));
             game.report_list.add(ReportPlayerEvent::new(
@@ -392,7 +401,13 @@ impl StepInitScatterPlayer {
                 Some("was hit".to_string()),
             ));
             // Java: publishParameter(STEADY_FOOTING_CONTEXT, new SteadyFootingContext(injuryResult, commands))
-            let sfc = SteadyFootingContext::from_injury_result_with_commands(injury_result, commands);
+            let sfc = if dpc_route {
+                let dpc = crate::drop_player_context::DropPlayerContext::with_injury(
+                    injury_result, hit_player_id.clone(), ApothecaryMode::HitPlayer, true);
+                SteadyFootingContext::from_drop_player_with_commands(dpc, commands)
+            } else {
+                SteadyFootingContext::from_injury_result_with_commands(injury_result, commands)
+            };
             outcome = outcome.publish(StepParameter::SteadyFootingContext(Box::new(sfc)));
 
             // Java: THROWN_PLAYER_COORDINATE = endCoordinate (continue loop)
@@ -915,6 +930,7 @@ mod tests {
     #[test]
     fn landing_on_own_team_defers_end_turn_via_command_not_direct_publish() {
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.home_playing = true;
         // Both players in home team
         add_player(&mut game, "thrower", FieldCoordinate::new(8, 7));
@@ -971,6 +987,7 @@ mod tests {
     #[test]
     fn steady_footing_context_deferred_commands_count_for_own_team_hit() {
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.home_playing = true;
         add_player(&mut game, "thrower", FieldCoordinate::new(8, 7));
         let land = FieldCoordinate::new(10, 7);
@@ -993,9 +1010,42 @@ mod tests {
             "expected HitPlayerTurnOverCommand + DropPlayerCommand (2 total)");
     }
 
+    /// §U1.5 DWARFEN_GRIT, n125 (upstream 9dbe2674a): 0909 StepInitScatterPlayer.java:336-342
+    /// wraps the landed-upon player's injury in `new DropPlayerContext(injuryResult, false, true,
+    /// null, playerId, HIT_PLAYER, false)` and keeps only the HitPlayerTurnOverCommand; 3.2.0 adds a
+    /// DropPlayerCommand to a bare injury-result context.
+    #[test]
+    fn the_landed_upon_player_is_a_drop_player_context_from_the_switch_on() {
+        for (teammate, commands) in [(true, 1), (false, 0)] {
+            let mut game = make_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+            game.home_playing = true;
+            add_player(&mut game, "thrower", FieldCoordinate::new(8, 7));
+            let land = FieldCoordinate::new(10, 7);
+            if teammate { add_player(&mut game, "hit", land); } else { add_away_player(&mut game, "hit", land); }
+            let mut step = StepInitScatterPlayer::new();
+            step.thrown_player_id = Some("thrower".into());
+            step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+            step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
+            step.using_bullseye = true;
+            game.pass_coordinate = Some(land);
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let sfc = out.published.iter().find_map(|p| match p {
+                StepParameter::SteadyFootingContext(ctx) => Some(ctx.clone()),
+                _ => None,
+            }).expect("SteadyFootingContext");
+            assert_eq!(sfc.deferred_commands.len(), commands, "teammate {teammate}");
+            let dpc = sfc.drop_player_context().expect("a DropPlayerContext");
+            assert_eq!(dpc.player_id.as_deref(), Some("hit"));
+            assert_eq!(dpc.apothecary_mode, Some(ApothecaryMode::HitPlayer));
+            assert!(dpc.eligible_for_safe_pair_of_hands && !dpc.end_turn && !dpc.already_dropped);
+        }
+    }
+
     #[test]
     fn steady_footing_context_deferred_commands_count_for_opponent_hit() {
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.home_playing = true;
         add_player(&mut game, "thrower", FieldCoordinate::new(8, 7));
         let land = FieldCoordinate::new(10, 7);

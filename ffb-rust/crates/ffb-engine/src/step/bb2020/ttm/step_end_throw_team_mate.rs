@@ -170,7 +170,7 @@ impl StepEndThrowTeamMate {
             if let (Some(ref pid), Some(action)) = (&game.acting_player.player_id.clone(), self.bloodlust_action) {
                 util_server_steps::change_player_action(game, pid, action, false);
             }
-            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+            let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 

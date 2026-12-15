@@ -15,12 +15,23 @@ pub struct InjuryTypeDropJump {
     /// Java: `divingTackler` (`new InjuryTypeDropJump(game.getDefender())` in bb2020/bb2025
     /// StepJump) -- the fallback Arm Bar source.
     diving_tackler_id: Option<String>,
+    /// The `vacatedFromCoordinate` handleInjury passes on to 0909's armourRoll/injuryRoll.
+    from_coord: Option<FieldCoordinate>,
 }
 
 impl InjuryTypeDropJump {
-    pub fn new() -> Self { Self { ctx: InjuryContext::new(ApothecaryMode::Defender), diving_tackler_id: None } }
+    pub fn new() -> Self { Self { ctx: InjuryContext::new(ApothecaryMode::Defender), diving_tackler_id: None, from_coord: None } }
     pub fn new_with_diving_tackler(id: Option<String>) -> Self {
-        Self { ctx: InjuryContext::new(ApothecaryMode::Defender), diving_tackler_id: id }
+        Self { ctx: InjuryContext::new(ApothecaryMode::Defender), diving_tackler_id: id, from_coord: None }
+    }
+
+    /// 0909 `InjuryTypeDropJump.avOrInjModifierSkill` (:89-113), null for a defender who ignores
+    /// armour modifiers from skills (:102).
+    fn av_or_inj(&self, game: &Game, defender_id: &str) -> bool {
+        let defender_ignores = game.player(defender_id)
+            .map(|p| p.has_unused_skill_with_property(NamedProperties::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS))
+            .unwrap_or(false);
+        !defender_ignores && self.has_av_or_inj_skill(game, defender_id, self.from_coord)
     }
 
     /// Java `InjuryTypeDropJump.handleInjury`'s `avOrInjModifierSkill` search. Unlike DropDodge:
@@ -64,6 +75,15 @@ impl InjuryTypeServer for InjuryTypeDropJump {
     fn java_type_name(&self) -> &'static str { "dropLeap" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n123 (upstream 2662578cb, PR #273): 0909 InjuryTypeDropJump extends
+        // ModificationAwareInjuryTypeServer. 3.2.0 InjuryTypeDropJump.java:42 (extends
+        // InjuryTypeServer) is the plain handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            self.from_coord = from_coord;
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         self.ctx.attacker_id = attacker_id.map(str::to_owned);
         self.ctx.defender_coordinate = Some(coord);
@@ -125,6 +145,30 @@ impl InjuryTypeServer for InjuryTypeDropJump {
     fn falling_down_causes_turnover(&self) -> bool { true }
     /// Java: `DropJump()` constructor passes `SendToBoxReason.JUMP_FAIL`.
     fn send_to_box_reason(&self) -> Option<SendToBoxReason> { Some(SendToBoxReason::JumpFail) }
+}
+
+/// §U1.5 DWARFEN_GRIT, n123: 0909 `InjuryTypeDropJump.armourRoll` (:38-61) / `injuryRoll` (:64-86).
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeDropJump {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, _attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_armour_roll(
+            game, rng, &mut self.ctx, defender_id, roll);
+        if !self.ctx.armor_broken && self.av_or_inj(game, defender_id) {
+            self.ctx.add_armor_modifier(ffb_mechanics::modifiers::Modifier::new("Arm Bar", 1, game.rules));
+            crate::injury::recalc_armor_broken(game, &mut self.ctx, defender_id);
+        }
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str) {
+        let arm_bar = self.av_or_inj(game, defender_id)
+            && !self.ctx.armor_modifiers.iter().any(|m| m.name == "Arm Bar");
+        let extra: Vec<ffb_mechanics::modifiers::Modifier> = if arm_bar {
+            vec![ffb_mechanics::modifiers::Modifier::new("Arm Bar", 1, game.rules)]
+        } else {
+            vec![]
+        };
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_injury_roll(
+            game, rng, &mut self.ctx, attacker_id, defender_id, &extra);
+    }
 }
 
 #[cfg(test)]

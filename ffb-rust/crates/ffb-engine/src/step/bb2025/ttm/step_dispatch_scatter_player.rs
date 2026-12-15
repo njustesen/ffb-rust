@@ -175,7 +175,7 @@ impl StepDispatchScatterPlayer {
             other => panic!("Unexpected pass result for ttm: {other:?}"),
         };
 
-        let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams {
+        let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
             thrown_player_id: self.thrown_player_id.clone(),
             thrown_player_state: self.thrown_player_state,
             thrown_player_has_ball: self.thrown_player_has_ball,

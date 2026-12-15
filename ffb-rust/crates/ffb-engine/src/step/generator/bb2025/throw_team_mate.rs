@@ -15,6 +15,8 @@ pub struct ThrowTeamMateParams {
     /// genuinely differ (`bb2020/ThrowTeamMate.java:56` has a PICK_UP where BB2025 has
     /// STEADY_FOOTING, and the END_SCATTER_PLAYER / SCATTER_BALL labels sit on different steps).
     pub rules: ffb_model::enums::Rules,
+    /// The game's upstream server revision (`game.server_revision`, §U1.5); base by default.
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
 }
 
 impl Default for ThrowTeamMateParams {
@@ -26,6 +28,7 @@ impl Default for ThrowTeamMateParams {
             // `Rules` has no `Default`; BB2025 matches the other generator param structs
             // (`BlitzBlockParams`, `BlockParams`) so an un-set `rules` keeps the BB2025 shape.
             rules: ffb_model::enums::Rules::Bb2025,
+            server_revision: ffb_model::model::server_revision::ServerRevision::base(),
         }
     }
 }
@@ -93,6 +96,14 @@ impl ThrowTeamMate {
         seq.add(StepId::SteadyFooting, vec![
             StepParameter::GotoLabelOnSuccess(labels::END_SCATTER_PLAYER.into()),
         ]);
+        // §U1.5 DWARFEN_GRIT, n124 (upstream 902d80e24, PR #273; 0909
+        // generator/bb2025/ThrowTeamMate.java:44): HANDLE_DROP_PLAYER_CONTEXT for the failed
+        // landing's DropPlayerContext (StepRightStuff).
+        if params.rules == ffb_model::enums::Rules::Bb2025
+            && params.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+        {
+            seq.add(StepId::HandleDropPlayerContext, vec![]);
+        }
         // GOTO_LABEL → APOTHECARY_THROWN_PLAYER
         seq.jump(labels::APOTHECARY_THROWN_PLAYER);
         // EAT_TEAM_MATE [EAT_TEAM_MATE]
@@ -118,6 +129,22 @@ impl Default for ThrowTeamMate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// §U1.5 DWARFEN_GRIT, n124 (upstream 902d80e24): 0909 generator/bb2025/ThrowTeamMate.java:44
+    /// adds HANDLE_DROP_PLAYER_CONTEXT after the RIGHT_STUFF STEADY_FOOTING; 3.2.0 jumps straight
+    /// to APOTHECARY_THROWN_PLAYER.
+    #[test]
+    fn the_landing_context_is_handled_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let next = |rev| {
+            let steps = ThrowTeamMate::build_sequence(&ThrowTeamMateParams { server_revision: rev, ..Default::default() });
+            let i = steps.iter().position(|s| s.step_id == StepId::RightStuff).unwrap();
+            assert_eq!(steps[i + 1].step_id, StepId::SteadyFooting);
+            steps[i + 2].step_id
+        };
+        assert_eq!(next(ServerRevision::base()), StepId::GotoLabel);
+        assert_eq!(next(ServerRevision::at("0909").unwrap()), StepId::HandleDropPlayerContext);
+    }
 
     /// `bb2020/ThrowTeamMate.java:56` ends the scatter with a PICK_UP carrying the
     /// END_SCATTER_PLAYER label (a successful RIGHT_STUFF landing goes to a pick-up), failing to

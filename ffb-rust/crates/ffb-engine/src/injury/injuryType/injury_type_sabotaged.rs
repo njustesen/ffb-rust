@@ -14,6 +14,14 @@ impl InjuryTypeServer for InjuryTypeSabotaged {
     fn java_type_name(&self) -> &'static str { "sabotaged" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, _from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n130 (upstream 47cdda727, PR #273): 0909 InjuryTypeSabotaged extends
+        // ModificationAwareInjuryTypeServer. 3.2.0 InjuryTypeSabotaged.java:22 (extends
+        // InjuryTypeServer) is the plain handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, _from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         self.ctx.attacker_id = attacker_id.map(str::to_owned);
         self.ctx.defender_coordinate = Some(coord);
@@ -31,6 +39,22 @@ impl InjuryTypeServer for InjuryTypeSabotaged {
     fn injury_context_mut(&mut self) -> &mut InjuryContext { &mut self.ctx }
     /// Java: `Sabotaged()` constructor passes `SendToBoxReason.SABOTAGED`.
     fn send_to_box_reason(&self) -> Option<SendToBoxReason> { Some(SendToBoxReason::Sabotaged) }
+}
+
+/// §U1.5 DWARFEN_GRIT, n130: 0909 `InjuryTypeSabotaged.armourRoll` (:19-28, no armour modifiers
+/// and no already-broken check) / `injuryRoll` (:31-37, no injury modifiers).
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeSabotaged {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, _attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        if roll {
+            do_armor_roll(game, rng, &mut self.ctx, defender_id);
+        } else {
+            crate::injury::recalc_armor_broken(game, &mut self.ctx, defender_id);
+        }
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, _attacker_id: Option<&str>, defender_id: &str) {
+        do_injury_roll_for_player_no_stunty(rng, &mut self.ctx, game, defender_id);
+    }
 }
 
 #[cfg(test)]

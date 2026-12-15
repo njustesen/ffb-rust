@@ -328,6 +328,11 @@ in bb2025, not handed on, so the Fanatic stays STANDING. bb2020's sequence does 
 hands the INJURY_RESULT on too, and the kick-off sequence's apothecary step applies it as in bb2020
 (same dice). Rust test `jd008_bb2025_pitch_invasion_hands_on_the_chain_injury_only_when_fixed`.
 
+Upstream fixed it (2b9c0a9ee, PR #295, master 2026-08-06; in the 0909 oracle): `stunPlayers`
+pushes APOTHECARY + CONSUME_PARAMETER for each stunned player and the Ball & Chain injury is a
+fixed 5+5. Rust follows that behind the ServerRevision switch `BALL_AND_CHAIN_PITCH_INVASION`; the
+defect (and this flag) applies at revisions before it.
+
 ---
 
 JD-009 was withdrawn: see [Checked: not defects](#checked-not-defects).

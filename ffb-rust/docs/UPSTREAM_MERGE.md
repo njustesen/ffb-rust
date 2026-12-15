@@ -711,19 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 178 | 0 | 16 | 39 | 233 |
+| behaviour | 197 | 1 | 16 | 19 | 233 |
 | refactor | 32 | 0 | 93 | 0 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 12 | 0 | 2 | 2 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
-| game-option | 2 | 5 | 0 | 1 | 8 |
+| game-option | 3 | 5 | 0 | 0 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 229 | 5 | 143 | 43 | 420 |
-| client-only | 1 | 0 | 25 | 0 | 26 |
-| protocol | 8 | 0 | 2 | 6 | 16 |
-| data | 4 | 0 | 4 | 1 | 9 |
-| game-option | 2 | 5 | 0 | 1 | 8 |
-| debug | 0 | 0 | 3 | 0 | 3 |
+| all | 249 | 6 | 143 | 22 | 420 |
 
 ### Groups closed by u15j
 
@@ -796,8 +791,7 @@ source). The base now spends the team re-roll only for a TRR answer, as Java.
 
 **Group u15ka-3, Bretonnian Pastries (6 of 15 rows closed as none).** n309 (NPE guard), n310
 (refactor into KnockoutReserveService), n312 / n314 / n315 / n331 (StepApothecaryMultiple save and
-reload format) need no port. The feature rows n296, n311, n313, n335, n336, n380, n381, n384 and
-n389 stay open (see the open list).
+reload format) need no port.
 
 ### Group C (u15kc)
 
@@ -919,42 +913,81 @@ Notes: the 3.2.0 tests of `step_jump_up.rs` are pinned to `ServerRevision::base(
 
 Notes: the 3.2.0 tests of `step_jump.rs` are pinned to `ServerRevision::base()`. n256 (JumpModifierCollection to `mixed`, `UtilCards.getSkillToCancelProperty`) and n266 (findDeclared / findUndeclared split) are refactors folded into the port; their only behaviour (the 4-arg context becoming the preview) is the preview row. The 1121 `commitModifierChoice` / `isPendingFreeSkill` checks are ported as command validation (OfferedSkillService). Consummate Professional and Swift As The Breeze are not fielded in bb2025 Rust; those paths are proven by unit tests only. Rust bridge: the plain reRollModifierChoice / re-roll prompts are answered by the agents with `UseReRoll`, the free-skill question with `UseSkill`, the DIVING_TACKLE choice as before.
 
-### Open rows (43)
+**Group u15ka-3b, Bretonnian Pastries feature (9 rows: 8 switch, 1 option).** Every pastries
+commit (PR #381) and APOTHECARY_SENDER reach master in the one merge af63f5f66 (12-05), so no
+oracle point sees an intermediate state: the 12-05 shape is ported behind one switch, on at
+u14head only.
+
+| row | port | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (u14head) | Rust | tests |
+|---|---|---|---|---|---|
+| n296, n381, n384, n380 | BRETONNIAN_PASTRIES | no pastries: bb2025 `StepApothecary.java` NO_APOTHECARY applies the injury; DO_REQUEST shows `DialogUseApothecaryParameter` without an inducement; `StepApothecaryMultiple.java:345-366` asks only about apothecaries | `KnockoutReserveService.java` (offer :59-65, isAnswer :72-79, decline :84-86, resetOffer :93-101, use :111-130); bb2025 `StepApothecary.java:157-165, 213-218, 368-375, 400-406`; `StepApothecaryMultiple.java:125-134, 278-292, 329, 462-519, 650-664`; `ReportBretonnianPastriesRoll`; `ApothecaryStatus` WAIT_FOR_PASTRIES_USE / USE_PASTRIES / DO_NOT_USE_PASTRIES; `Usage.KNOCKOUT_RESERVE`; bb2025 `InducementCollection` bretonnianPastries; `mixed/InjuryDescription.java:68-90` and `DialogUseApothecaryParameter` `inducementType` | `util/knockout_reserve_service.rs` (new), `step/bb2025/shared/step_apothecary.rs`, `step/bb2025/mutliblock/step_apothecary_multiple.rs`; `ffb-model` `report/bb2025/report_bretonnian_pastries_roll.rs` (new), `report_id.rs`, `report_factory.rs`, `enums/apothecary.rs`, `inducement/usage.rs`, `inducement/bb2025/inducement_collection.rs`, `bb2020/injury_description.rs`, `dialog/dialog_use_apothecary_parameter.rs` | service: `the_inducement_is_offered_for_a_knock_out_with_uses_left`, `a_two_moves_the_player_to_reserves_and_a_one_resets_the_offer`, `an_answer_names_the_injured_player_and_the_pastries`; StepApothecary: `a_knock_out_without_apothecary_is_offered_the_pastries_from_the_switch_on`, `used_pastries_on_a_two_put_the_player_in_reserves`, `a_failed_pastries_roll_offers_them_again_while_any_are_left`, `declining_the_pastries_alone_applies_the_knock_out`, `the_apothecary_dialog_carries_the_pastries_for_a_knock_out_from_the_switch_on`; StepApothecaryMultiple: `knock_outs_without_apothecary_are_offered_the_pastries_from_the_switch_on`, `the_apothecary_offer_carries_the_pastries_for_a_knock_out`, `used_pastries_put_one_player_in_reserves_and_the_other_is_asked_again`, `a_failed_pastries_roll_asks_again_while_any_are_left`; model: `bretonnian_pastries_exist_from_the_switch_on`, the report and description JSON tests |
+| n311, n313 | BRETONNIAN_PASTRIES | as above | `StepApothecaryMultiple.java:380-388` (once per player), `:424-432` (success drops the player's results from `regenerationFailedResults`), `:439-449` (`canBeMovedToReserves`), `:451-456` + `:525-529` (double attacker down: successful pastries decide) | `step_apothecary_multiple.rs` (`knockout_reserve_players`, `can_be_moved_to_reserves`, the double attacker down branch) | `a_double_attacker_down_gets_the_pastries_once_and_they_decide_the_outcome` |
+| n335 | BRETONNIAN_PASTRIES | `StepApothecaryMultiple.java:128-153` takes any CLIENT_USE_INDUCEMENT as the regeneration answer | `:124, :135, :146`: only no inducement or a REGENERATION one; `KnockoutReserveService.isAnswer` (the sender part is the server's APOTHECARY_SENDER check) | `step_apothecary_multiple.rs` UseInducement arms | `pastries_for_a_player_not_offered_them_are_unhandled` |
+| n389 | BRETONNIAN_PASTRIES | `UtilServerStartGame` local defaults have no pastries option | `UtilServerStartGame.java:325-327` adds INDUCEMENT_BRETONNIAN_PASTRIES_MAX=5 | `util/util_server_start_game.rs` `add_default_game_options` (Rust's equivalent) | `local_games_allow_five_pastries_from_the_switch_on` |
+| n336 | option INDUCEMENT_BRETONNIAN_PASTRIES_MAX (default 0, as Java); COST 15000 | - | `GameOptionFactory` (MAX 0, COST 15000); the collection entry reads both ids | `ffb-model` `game_option_id.rs`, `game_option_factory.rs`, the collection entry | `bretonnian_pastries_options_default_to_15000_and_0` |
+
+Not ported with these rows: n380's legacy team id (`legacyTeamId`, a step loaded from an old
+save) is save / reload only; the "DO_REQUEST with no apothecary left" branch of bb2025
+StepApothecary belongs to n177 (open). Java's null apothecary status is Rust's NO_APOTHECARY
+(`InjuryContext.apothecary_status` is not optional), so n380's null case is the NO_APOTHECARY
+branch. The sender checks (`isFromHandledTeam`, `checkCommandIsFromPlayerTeam`) are the server's
+APOTHECARY_SENDER check (`apothecary_answer_reaches_step`). StepApothecaryMultiple's working list
+is Java's `regenerationFailedResults`; the players whose pastries succeeded are kept apart
+(`knockout_reserve_players`) instead of being removed, so their results are still applied as
+Java applies `injuryResults`.
+
+**Group u15ka-4, Ball & Chain pitch invasion (1 row: switch).** PR #295 (2b9c0a9ee) reaches master
+in 29e7b0cfd (08-06, after #291); on at 0909.
+
+| row | port | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (0909) | Rust | tests |
+|---|---|---|---|---|---|
+| n177 | BALL_AND_CHAIN_PITCH_INVASION | `InjuryTypeBallAndChain.java:28` rolls the injury; bb2025 `StepApplyKickoffResult.java` `stunPlayers` publishes `stunPlayer`'s parameters and nothing consumes the chain INJURY_RESULT (JD-008); bb2025 `StepApothecary.java:327-340` DO_REQUEST always shows the dialog | `InjuryTypeBallAndChain.java:28` injury roll fixed {5,5}; bb2025 `StepApplyKickoffResult.java:821-846` pushes APOTHECARY(team mode: HOME / AWAY) + CONSUME_PARAMETER(INJURY_RESULT) per stunned player (:835-841) and publishes the result; bb2025 `StepApothecary.java:327-351` DO_REQUEST with no apothecary / plague doctor left: DO_NOT_USE_APOTHECARY + its ReportApothecaryRoll, no dialog (u14head :362-386 also offers the pastries alone) | `injury/injuryType/injury_type_ball_and_chain.rs`, `step/bb2025/kickoff/step_apply_kickoff_result.rs` (`stun_players`, ordered push/publish), `step/bb2025/shared/step_apothecary.rs` (DoRequest arm) | `the_injury_roll_is_a_fixed_five_five_from_the_switch_on` (base: `injury_is_set`), `a_pitch_invasion_pushes_an_apothecary_step_per_stunned_player_from_the_switch_on`, `a_request_without_apothecaries_is_declined_from_the_switch_on`, `a_request_without_apothecaries_offers_the_pastries_alone`; pinned to base: `officious_ref_stun_rolls_the_ball_and_chain_injury`, `a_pitch_invasion_discards_scatter_parameters_and_bb2025_drops_the_chain_injury`, `jd008_bb2025_pitch_invasion_hands_on_the_chain_injury_only_when_fixed` |
+
+JD-008 (docs/JAVA_DEFECTS.md) is the 3.2.0 defect this row fixes upstream; the flag still applies
+before the switch. The bb2025 Kickoff.java change of the commit is a comment only.
+
+**Group u15ka-5, Dwarfen Grit / drop-player-context chain (11 rows: switch).** All eleven commits
+are PR #273 (Garcangel/injury-modification), which reaches master as one merge, a2af67139
+(2026-07-06), together with n121 (c4f069a34), whose switch DWARFEN_GRIT already exists. The rows
+are therefore gated by DWARFEN_GRIT, on at 0909. In 3.2.0 every injury type below extends
+InjuryTypeServer; at 0909 it extends ModificationAwareInjuryTypeServer (armourRoll / injuryRoll
+under the shared handleInjury, `modification_aware_handle_injury` in Rust), so a broken armour
+offers the defender's Dwarfen Grit. Steps and generators are gated on BB2025 as well
+(`generator::bb2025::bb2025_revision`).
+
+| row | port | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (0909) | Rust | tests |
+|---|---|---|---|---|---|
+| n119 | DWARFEN_GRIT | bb2025 `StepFallDown.java:86-95` drops the player, publishes INJURY_RESULT and END_TURN; `generator/bb2025/Move.java`, `BlitzMove.java`, `BlitzBlock.java` go FALL_DOWN → PLACE_BALL / GOTO | `StepFallDown.java:84-93` publishes only DROP_PLAYER_CONTEXT(ir, endTurn, true, …, ATTACKER, …, modifiedInjuryEndsTurn = endTurn); HANDLE_DROP_PLAYER_CONTEXT after FALL_DOWN in `Move.java:66`, `BlitzMove.java:57`, `BlitzBlock.java:89` | `step/bb2025/move_/step_fall_down.rs`; `generator/bb2025/{move_,blitz_move,blitz_block}.rs` (+ `server_revision` params, set at every push site) | `the_fall_is_a_drop_player_context_from_the_switch_on`, `the_fall_down_context_is_handled_from_the_switch_on` (Move, BlitzMove), `the_attacker_drop_contexts_are_handled_from_the_switch_on` (BlitzBlock); step_fall_down tests pinned to base |
+| n120 | DWARFEN_GRIT | `InjuryTypeDropDodge.java:50`, `InjuryTypeDropDodgeForSpp.java:32` | `InjuryTypeDropDodge.java:47/77`, `InjuryTypeDropDodgeForSpp.java:29/57` (Arm Bar after the armour holds; on the injury only if not spent on the armour) | `injury_type_drop_dodge.rs`, `injury_type_drop_dodge_for_spp.rs`, helpers `standard_armour_roll` / `standard_injury_roll` | `the_drop_and_effect_injuries_offer_dwarfen_grit_from_the_switch_on` |
+| n122 | DWARFEN_GRIT | `InjuryTypeDropGFI.java:28` | `InjuryTypeDropGFI.java:25/44` | `injury_type_drop_gfi.rs` | same |
+| n123 | DWARFEN_GRIT | `InjuryTypeDropJump.java:42` | `InjuryTypeDropJump.java:38/64` | `injury_type_drop_jump.rs` | same |
+| n124 | DWARFEN_GRIT | `InjuryTypeTTMLanding.java:27`; bb2025 `StepRightStuff.java:256-257` SteadyFootingContext(ir, [RightStuffCommand]); `ThrowTeamMate.java` no HANDLE | `InjuryTypeTTMLanding.java:24/43`; `StepRightStuff.java:255-258` DropPlayerContext(ir, hasBall, false, …, THROWN_PLAYER, …, hasBall); `ThrowTeamMate.java:44` HANDLE after STEADY_FOOTING | `injury_type_ttm_landing.rs`, `step/bb2025/ttm/step_right_stuff.rs`, `generator/bb2025/throw_team_mate.rs` | same; `a_failed_landing_is_a_drop_player_context_from_the_switch_on`, `the_landing_context_is_handled_from_the_switch_on` |
+| n125 | DWARFEN_GRIT | `InjuryTypeTTMHitPlayer.java:27`, `InjuryTypeTTMHitPlayerForSpp.java:28`; bb2025 `StepInitScatterPlayer.java:336-340` DropPlayerCommand | `InjuryTypeTTMHitPlayer.java:24/43`, `…ForSpp.java:25/54`; `StepInitScatterPlayer.java:336-342` DropPlayerContext(ir, false, true, …, HIT_PLAYER); `ScatterPlayer.java:44` HANDLE | `injury_type_ttm_hit_player.rs`, `injury_type_ttm_hit_player_for_spp.rs`, `step/bb2025/ttm/step_init_scatter_player.rs`, `generator/bb2025/scatter_player.rs` | same; `the_landed_upon_player_is_a_drop_player_context_from_the_switch_on`, `the_hit_player_context_is_handled_from_the_switch_on`; three deferred-command tests pinned to base |
+| n126 | DWARFEN_GRIT | `InjuryTypeThrowARockStalling.java:23`; bb2025 `StallingExtension.java:99-101` DropPlayerCommand | `InjuryTypeThrowARockStalling.java:20/33`; `StallingExtension.java:100-103` DropPlayerContext(ir, false, true, …, HIT_PLAYER); `EndPlayerAction.java:35`, `EndTurn.java:26` HANDLE | `injury_type_throw_a_rock_stalling.rs`, `step/bb2025/shared/stalling_extension.rs`, `generator/bb2025/{end_player_action,end_turn}.rs` | same; `a_connecting_rock_is_a_drop_player_context_from_the_switch_on`, `the_stalling_rock_context_is_handled_from_the_switch_on` (×2); `a_connecting_rock_carries_an_injury_result` pinned to base |
+| n127 | DWARFEN_GRIT | `InjuryTypeFireball.java:28`; bb2025 `StepSpecialEffect.java:157-160` DropPlayerCommand | `InjuryTypeFireball.java:25/43`; `StepSpecialEffect.java:156-161` DropPlayerContext(ir, false, true, …, SPECIAL_EFFECT); `SpecialEffect.java:30` HANDLE | `injury_type_fireball.rs`, `step/bb2025/special/step_special_effect.rs`, `generator/bb2025/special_effect.rs` | same; `fireball_and_bomb_are_drop_player_contexts_from_the_switch_on`, `the_effect_drop_context_is_handled_from_the_switch_on`; fireball command test pinned to base |
+| n128 | DWARFEN_GRIT | `InjuryTypeBombWithModifier.java:29`, `…ForSpp.java:29`; bb2025 `StepSpecialEffect.java:183` SteadyFootingContext(ir, [command]) | `AbstractInjuryTypeBombWithModifier.java:27/53`; `StepSpecialEffect.java:183-184` DropPlayerContext(ir, playerId, SPECIAL_EFFECT, true) + the DropPlayerFromBombCommand | `injury_type_bomb_with_modifier.rs` (`bomb_armour_roll`, `bomb_injury_roll`), `injury_type_bomb_with_modifier_for_spp.rs`, `step_special_effect.rs` | same |
+| n129 | DWARFEN_GRIT | `InjuryTypeKegHit.java:27` | `InjuryTypeKegHit.java:24/43` | `injury_type_keg_hit.rs` | same |
+| n130 | DWARFEN_GRIT | `InjuryTypeSabotaged.java:22`; bb2025 `StepDropFallingPlayers.java:213-214` SteadyFootingContext(ir, commands); `Block.java` / `BlitzBlock.java` no HANDLE after the attacker STEADY_FOOTING | `InjuryTypeSabotaged.java:19/31`; `StepDropFallingPlayers.java:212-216` DropPlayerContext(ir, actingPlayerId, ATTACKER, true) + commands; `Block.java:101`, `BlitzBlock.java:103` HANDLE | `injury_type_sabotaged.rs`, `step/bb2025/shared/step_drop_falling_players.rs`, `generator/bb2025/{block,blitz_block}.rs` | same; `a_falling_attacker_is_a_drop_player_context_from_the_switch_on`, `the_attacker_drop_context_is_handled_from_the_switch_on`, `the_attacker_drop_contexts_are_handled_from_the_switch_on` |
+
+Not ported (base gap, unchanged): 3.2.0 and 0909 `StepHandleDropPlayerContext.java:161` call
+`UtilServerPlayerMove.updateMoveSquares` after a drop; the Rust step does not (move squares are
+not hashed). Routing falls through the step from 0909 does not change that.
+
+### Open rows (22)
 
 - n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
-- n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
-- n120 `cfc8aa825` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeDropDodge/DropDodgeForSpp become ModificationAwareInjuryTypeServer (same dice without modifiers); DwarfenGritModification valid for Block, DropDodge, ...
-- n122 `a644fdfb1` (07-06, common, dwarfen grit, behaviour): InjuryTypeDropGFI made modification-aware (same dice otherwise); enables Dwarfen Grit on failed rush; only bb2025 has a matching modification
-- n123 `2662578cb` (07-06, common, dwarfen grit, behaviour): InjuryTypeDropJump made modification-aware (arm-bar AV/INJ logic restructured, equivalent); enables Dwarfen Grit on failed jump
-- n124 `902d80e24` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeTTMLanding modification-aware; bb2025 StepRightStuff drops landing player via DropPlayerContext (replacing RightStuffCommand) and ThrowTeamMate adds ...
-- n125 `9dbe2674a` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeTTMHitPlayer(ForSpp) modification-aware; bb2025 StepInitScatterPlayer uses DropPlayerContext for the hit player (replacing DropPlayerCommand) and ...
-- n126 `79a862196` (07-06, bb2025, stalling, behaviour): InjuryTypeThrowARockStalling modification-aware; bb2025 StallingExtension uses DropPlayerContext and EndPlayerAction/EndTurn sequences add HANDLE_DROP_PLAYER_CONTEXT ...
-- n127 `eaedf88e6` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeFireball modification-aware; bb2025 StepSpecialEffect fireball via DropPlayerContext; SpecialEffect sequence adds HANDLE_DROP_PLAYER_CONTEXT
-- n128 `3d0276b19` (07-06, bb2025, bomb, behaviour): AbstractInjuryTypeBombWithModifier modification-aware; bb2025 StepSpecialEffect bomb victims wrapped in DropPlayerContext (with DropPlayerFromBombCommand kept)
-- n129 `34dd56ce8` (07-06, common, dwarfen grit, behaviour): InjuryTypeKegHit made modification-aware (equivalent without Dwarfen Grit)
-- n130 `47cdda727` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeSabotaged modification-aware; bb2025 StepDropFallingPlayers wraps attacker injury in DropPlayerContext; Block/BlitzBlock add HANDLE_DROP_PLAYER_CONTEXT ...
-- n177 `2b9c0a9ee` (08-06, bb2025/common, ball and chain, behaviour): InjuryTypeBallAndChain (all editions): injury roll HARD-CODED to {5,5} (diceRoller.rollInjury() commented out, still so at upstream HEAD) -> no injury dice rolled for ...
 - n278 `b3664af23` (10-24, bb2020/bb2025, pass block, behaviour): mixed StepPassBlock: On The Ball pass block is allowed during an opposing Dump-off. The active team keeps playing, the interrupted acting player is excluded, and its ...
 - n280 `1cc47fa52` (10-24, bb2025, pass block, behaviour): bb2025 StepPassBlock: clears defenderId during the dump-off pass block (restored afterwards), so the pass blocker's move sequence does not offer Dump-off to the ball ...
 - n281 `43a845f6c` (10-24, bb2025, pass block, behaviour): bb2025: a dump-off pass block uses the new turn mode DUMP_OFF_PASS_BLOCK. It allows team re-rolls but not Pro (RollMechanic.isProReRollAvailable), DumpOffBehaviour ...
 - n283 `351cdeed9` (10-24, bb2025/common, pass block, behaviour): During DUMP_OFF_PASS_BLOCK the interrupted player keeps its MOVING state and active flag (UtilActingPlayer no longer resets it to STANDING; StepPassBlock leaves its ...
-- n296 `1f850a9cb` (12-05, bb2025, inducements, behaviour): New bb2025 inducement Bretonnian Pastries (0-1, 15k). In StepApothecary/StepApothecaryMultiple, after the apothecary is declined or unavailable, a Knocked Out ...
 - n302 `36ffc0521` (10-27, bb2025/common, keywords, data): Keyword changes from enum to value class: unknown roster keywords become custom keywords keeping their spelling (they used to collapse to UNKNOWN), with ...
-- n311 `51c3d8e2f` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 StepApothecaryMultiple (double attacker down): a successful pastries roll now puts the player in Reserves over his other KO/Stunned results (was left ...
-- n313 `c980737fe` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 StepApothecaryMultiple: pastries not offered for a player with an apothecary-treated injury (USE_APOTHECARY/WAIT_FOR_APOTHECARY_CHOICE/RESULT_CHOICE) or ...
 - n317 `a7f1bfe9a` (10-30, bb2025, leader / team captain re-roll, behaviour): bb2025 RollMechanic: PASS_BLOCK no longer prohibits team re-rolls; TRR/single-use/mascot availability, consumption, Team Captain and mascot reports use the thrower's ...
 - n318 `e0cc1b05e` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: at the end of the pass block clears move squares and recomputes them for the action interrupted by a dump-off; a falling pass blocker only ended ...
 - n319 `ea4c4c2da` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: reverts 318's drop handling, a pass blocker falling over ends the pass block again; net change vs 317 is only the move-square clear/recompute at ...
 - n326 `fa3406ca3` (11-12, bb2025, dodge on stumble, behaviour): bb2025 StepBlockDodge + AbstractDodgingBehaviour split from mixed: whether the defender is asked to use Dodge/Watch Out! on a Stumble follows the defending coach's ...
 - n327 `6a4f0c052` (11-12, common, dodge on stumble, protocol): Dodge-on-Stumble setting delivered through the user-settings flow instead of a dedicated command; server keeps per-side gameplay settings in GameState
-- n335 `80c2a782b` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 StepApothecary/StepApothecaryMultiple (KnockoutReserveService.isAnswer): pastries answer accepted only from the injured player's coach, for that player, with ...
-- n336 `975982fa7` (12-05, common, inducements, behaviour): Bretonnian Pastries no longer purchasable unless the game options set a maximum above 0
 - n337 `a8758a311` (11-12, bb2025/common, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: Wide Zone mode treats the 4 columns nearest each end zone as critical (Situational keeps the end-zone column); only for coaches with ...
 - n338 `a43be1b60` (11-12, bb2025/bb2020, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: a missing setting now counts as Situational (was Always); bb2025 StepMoveBallAndChain: no Whirling Dervish re-roll prompt when the ...
-- n380 `05cba2085` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 KnockoutReserveService: pastries also offered for KO injuries with null apothecary status; uses InducementSet.forUsage; StepApothecaryMultiple legacy team id ...
-- n381 `852ed6dec` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 StepApothecary/StepApothecaryMultiple: Bretonnian Pastries offered inside the apothecary dialog(s) (alone if no apothecary is asked), declining apothecary ...
-- n384 `0368b7453` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 KnockoutReserveService.use: failed pastries roll resets the offer (DO_REQUEST / NO_APOTHECARY) so the apothecary dialog is shown again (more pastries or the ...
-- n389 `40bd49f83` (12-05, common, bretonnian pastries, game-option): UtilServerStartGame local/test games add INDUCEMENT_BRETONNIAN_PASTRIES_MAX=5 (affects harnesses that use the local test-game defaults)
 - n393 `15a4fc06e` (12-12, bb2025, skill: trickster, behaviour): bb2025 Move sequence adds StepTrickster(FOR_GAZE) before HYPNOTIC_GAZE: a gazed Trickster player may move away (skill-use dialog), pick-up steps pushed if placed on ...
 - n395 `d2e1502ec` (12-09, bb2025, steady footing, behaviour): bb2025 StepSteadyFooting only during the player's own activation (acting player, not pass block / kick-off return, bomb turns only original bombardier); stalling rock ...
 - n398 `3d4a1f1db` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 Bullseye: one TTM scatter may be re-rolled (skill-use dialog after each scatter, StepInitScatterPlayer rolls scatters one by one); superb throw scatters 2 ...
@@ -964,5 +997,4 @@ Notes: the 3.2.0 tests of `step_jump.rs` are pinned to `ServerRevision::base()`.
 - n406 `268a985bb` (12-12, bb2025, chomp, behaviour): bb2025 Trickster and new bb2025 StepFirstMoveFuriousOutburst release all chomps the player is involved in (FieldModel.releaseAllChomps, ReportChompRemoved); mixed ...
 - n410 `3251a6f1f` (12-12, bb2025, skill: trickster, behaviour): bb2025 Trickster also usable vs Black Ink, "Excuse Me, Are You a Zoat?" (TricksterService pushes StepTrickster before confusion) and Look Into My Eyes (StepTrickster ...
 - n413 `3e260320d` (12-12, bb2025, chomp, behaviour): bb2025 StepTrickster/StepBlockRollMultiple: stored OLD_DEFENDER_STATE no longer restores a chomp released by Trickster (pushback no longer prevented)
-
 <!-- u15j ledger end -->

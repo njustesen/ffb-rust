@@ -222,6 +222,23 @@ pub fn ask_for_reroll_if_available_for_modifying(
         None, None, None)
 }
 
+/// Java's PLAYER overload `askForReRollIfAvailable(gameState, player, action, min, fumble,
+/// modificationSkill, null)` resolved like [`ask_for_reroll_if_available_for`] (bb2025
+/// StepMoveDodge.java:485-486): the modification skill (Swift As The Breeze, Incorporeal) rides on
+/// the dialog as its `modifyingSkill` (cert27 star chaos_ogre v wood_elf 1230558: Rust's dialog
+/// dropped Jordell's Swift As The Breeze).
+pub fn ask_for_reroll_if_available_for_with_modification(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    modification_skill: Option<ffb_model::enums::SkillId>,
+) -> Option<AgentPrompt> {
+    ask_core(game, player_id, rerolled_action, minimum_roll, fumble, None, modification_skill,
+        None, None, None)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ask_core(
     game: &mut Game,
@@ -328,7 +345,9 @@ fn ask_core_resolved(
                 team_re_roll_option: false,
             });
         }
-    } else if prompt.is_some() {
+    } else if prompt.is_some() || modification_skill.is_some() {
+        // bb2025 RollMechanic.java:280-288: `dialogShown = anyActualReRoll || reRollSkill != null
+        // || modificationSkill != null` -- a modification skill alone shows the dialog too.
         show_re_roll_properties_dialog_full(
             game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill, modification_skill,
             messages.unwrap_or_default(), menu_property, default_value_key);
@@ -2712,6 +2731,38 @@ mod tests {
                 assert_eq!(d.modifying_skill, Some(SkillId::SwiftAsTheBreeze)),
             other => panic!("expected a DialogReRollParameter, got {other:?}"),
         }
+    }
+
+    /// Java bb2025 RollMechanic :280-288: `new DialogReRollPropertiesParameter(..., reRollSkill,
+    /// modificationSkill, ...)` names the modification skill, and `dialogShown` counts it, so it
+    /// alone raises the dialog. bb2025 StepMoveDodge :485-486 passes Swift As The Breeze (cert27
+    /// star chaos_ogre v wood_elf 1230558: Rust's dialog left `modifyingSkill` out).
+    #[test]
+    fn a_bb2025_modifying_skill_rides_on_the_re_roll_properties_dialog() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::Regular);
+        game.turn_data_home.rerolls = 1;
+        add_player_with_skill(&mut game, "dodger", SkillId::Block);
+        game.acting_player.player_id = Some("dodger".into());
+        assert!(ask_for_reroll_if_available_for_with_modification(&mut game, Some("dodger"), "DODGE", 3, false,
+            Some(SkillId::SwiftAsTheBreeze)).is_some());
+        match &game.dialog_parameter {
+            Some(DialogParameter::ReRollProperties(p)) => assert_eq!(p.modifying_skill, Some(SkillId::SwiftAsTheBreeze)),
+            other => panic!("expected a DialogReRollPropertiesParameter, got {other:?}"),
+        }
+        // No team re-roll left: the modification skill alone still shows the dialog.
+        let mut game = make_game();
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::Regular);
+        game.turn_data_home.rerolls = 0;
+        add_player_with_skill(&mut game, "dodger", SkillId::Block);
+        game.acting_player.player_id = Some("dodger".into());
+        ask_for_reroll_if_available_for_with_modification(&mut game, Some("dodger"), "DODGE", 3, false,
+            Some(SkillId::SwiftAsTheBreeze));
+        assert!(matches!(&game.dialog_parameter, Some(DialogParameter::ReRollProperties(p))
+            if p.modifying_skill == Some(SkillId::SwiftAsTheBreeze)));
     }
 
     #[test]
