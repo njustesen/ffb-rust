@@ -20,6 +20,11 @@ pub struct DialogReRollForTargetsParameter {
     pub consummate_available: bool,
     pub re_roll_skill: Option<SkillId>,
     pub single_use_re_roll_source: Option<ReRollSource>,
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n328 / n329): set, the parameter is 1121's
+    /// `DialogReRollForTargetsPropertiesParameter` (dialog id reRollForTargetsProperties, the
+    /// same fields plus `reRollProperties`); bb2025 multi-block Dauntless / Foul Appearance.
+    #[serde(default)]
+    pub re_roll_properties: Option<Vec<Option<crate::enums::ReRollProperty>>>,
 }
 
 impl DialogReRollForTargetsParameter {
@@ -33,12 +38,17 @@ impl DialogReRollForTargetsParameter {
 }
 
 impl IDialogParameter for DialogReRollForTargetsParameter {
-    fn get_id(&self) -> DialogId { DialogId::RE_ROLL_FOR_TARGETS }
+    fn get_id(&self) -> DialogId { self.dialog_id() }
     fn transform(&self) -> Box<dyn IDialogParameter> { Box::new(self.clone()) }
 }
 
 // JSON serialization (BACKLOG §O).
 impl DialogReRollForTargetsParameter {
+    /// RE_ROLL_FOR_TARGETS, or RE_ROLL_FOR_TARGETS_PROPERTIES for the properties form.
+    pub fn dialog_id(&self) -> DialogId {
+        if self.re_roll_properties.is_some() { DialogId::RE_ROLL_FOR_TARGETS_PROPERTIES } else { DialogId::RE_ROLL_FOR_TARGETS }
+    }
+
     /// Java `initFrom(IFactorySource, JsonValue)` (:119-135).
     pub fn init_from(&mut self, rules: crate::enums::Rules, json: &serde_json::Value) -> Result<(), String> {
         use crate::factory::re_roll_source_factory::ReRollSourceFactory;
@@ -46,7 +56,7 @@ impl DialogReRollForTargetsParameter {
         use crate::model::re_rolled_actions::ReRolledActions;
         use crate::util::java_json as jj;
         let obj = jj::to_json_object(json)?;
-        super::util_dialog_parameter::validate_dialog_id_json(DialogId::RE_ROLL_FOR_TARGETS, obj)?;
+        super::util_dialog_parameter::validate_dialog_id_json(self.dialog_id(), obj)?;
         // `Arrays.asList(null)` throws for a missing array.
         self.target_ids = jj::get_string_array(obj, "playerIds")?
             .ok_or("playerIds: NullPointerException (Arrays.asList(null))")?.into_iter().flatten().collect();
@@ -65,6 +75,10 @@ impl DialogReRollForTargetsParameter {
         if jj::is_defined_in(obj, "consummateOption") {
             self.consummate_available = jj::get_boolean(obj, "consummateOption")?;
         }
+        // 1121 DialogReRollForTargetsPropertiesParameter.initFrom: RE_ROLL_PROPERTIES when defined.
+        if self.re_roll_properties.is_some() && jj::is_defined_in(obj, "reRollProperties") {
+            self.re_roll_properties = Some(crate::enums::ReRollProperty::list_from_json(rules, obj)?);
+        }
         Ok(())
     }
 
@@ -75,7 +89,7 @@ impl DialogReRollForTargetsParameter {
         use crate::util::java_json as jj;
         use serde_json::Value;
         let mut o = serde_json::Map::new();
-        o.insert("dialogId".into(), Value::from(DialogId::RE_ROLL_FOR_TARGETS.get_name()));
+        o.insert("dialogId".into(), Value::from(self.dialog_id().get_name()));
         o.insert("playerIds".into(), jj::string_array(&self.target_ids));
         o.insert("reRolledAction".into(), jj::string_or_null(self.re_rolled_action.as_deref()));
         o.insert("reRollAvailableFor".into(), jj::string_array(&self.re_roll_available_against));
@@ -91,6 +105,9 @@ impl DialogReRollForTargetsParameter {
             jj::string_or_null(self.single_use_re_roll_source.as_ref().map(|s| s.name.as_str())),
         );
         o.insert("consummateOption".into(), Value::Bool(self.consummate_available));
+        if let Some(properties) = &self.re_roll_properties {
+            o.insert("reRollProperties".into(), crate::enums::ReRollProperty::list_to_json(properties)?);
+        }
         Ok(Value::Object(o))
     }
 }
@@ -113,5 +130,27 @@ mod json_tests {
             "playerIds": ["d1", "d2"], "reRolledAction": "Dodge", "reRollAvailableFor": ["d1"],
             "proReRollOption": true, "teamReRollOption": false, "minimumRolls": {"d1": 3, "d2": 4},
             "playerId": "a1", "skill": null, "reRollSourceSingleUse": null, "consummateOption": true}));
+    }
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n328 / n329): 1121
+    /// DialogReRollForTargetsPropertiesParameter (dialog id reRollForTargetsProperties,
+    /// DialogId.java:13) carries the reRollProperties list after the 3.2.0 fields
+    /// (toJsonValue / initFrom); its legacy SHOW_STAR name reads as DRIVE_BONUS
+    /// (ReRollPropertyFactory.java:19-28).
+    #[test]
+    fn properties_form_json_round_trip() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let _rev = LoadingRevision::set(ServerRevision::at("1121").unwrap());
+        let input = json!({"dialogId": "reRollForTargetsProperties", "playerIds": ["d1"], "reRolledAction": "dodge",
+            "reRollAvailableFor": ["d1"], "proReRollOption": false, "teamReRollOption": true,
+            "minimumRolls": {"d1": 3}, "playerId": "a1", "skill": null, "reRollSourceSingleUse": null,
+            "consummateOption": false, "reRollProperties": ["MASCOT", "TRR", "SHOW_STAR", "LEADER"]});
+        let p = DialogParameterFactory::new().for_json_value(Rules::Bb2025, &input).unwrap().expect("parameter");
+        assert_eq!(p.get_id(), crate::dialog::dialog_id::DialogId::RE_ROLL_FOR_TARGETS_PROPERTIES);
+        assert_eq!(p.to_json_value(Rules::Bb2025).unwrap(), json!({"dialogId": "reRollForTargetsProperties",
+            "playerIds": ["d1"], "reRolledAction": "Dodge", "reRollAvailableFor": ["d1"],
+            "proReRollOption": false, "teamReRollOption": true, "minimumRolls": {"d1": 3},
+            "playerId": "a1", "skill": null, "reRollSourceSingleUse": null, "consummateOption": false,
+            "reRollProperties": ["MASCOT", "TRR", "DRIVE_BONUS", "LEADER"]}));
     }
 }

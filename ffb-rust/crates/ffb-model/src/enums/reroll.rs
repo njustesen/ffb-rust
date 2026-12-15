@@ -14,6 +14,12 @@ pub enum ReRollProperty {
     Loner,
     PumpUpTheCrowd,
     ShowStar,
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321/n322/n325, 1121 `ReRollProperty.java`): one
+    /// property for the drive bonus re-rolls (Brilliant Coaching, Pump Up The Crowd, Star of the
+    /// Show), not an actual re-roll.
+    DriveBonus,
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321): Leader is on offer, not an actual re-roll.
+    Leader,
 }
 
 impl ReRollProperty {
@@ -26,12 +32,32 @@ impl ReRollProperty {
             ReRollProperty::Loner => "LONER",
             ReRollProperty::PumpUpTheCrowd => "PUMP_UP_THE_CROWD",
             ReRollProperty::ShowStar => "SHOW_STAR",
+            ReRollProperty::DriveBonus => "DRIVE_BONUS",
+            ReRollProperty::Leader => "LEADER",
         }
     }
 
     /// Java `ReRollPropertyFactory.forName`: the first value (declaration order) whose name
     /// `equalsIgnoreCase` the input, else null.
+    ///
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n323 / n325, 1121 `ReRollPropertyFactory.java:22-28`):
+    /// from the switch on (the loading revision) the values are TRR, DRIVE_BONUS, MASCOT, PRO,
+    /// LONER, LEADER and the legacy names BRILLIANT_COACHING / PUMP_UP_THE_CROWD / SHOW_STAR
+    /// (:19-20) read as DRIVE_BONUS.
     pub fn for_name_ignore_case(name: &str) -> Option<Self> {
+        use crate::model::server_revision::{loading_revision, sw};
+        if loading_revision().is_on(sw::EXPLICIT_TEAM_RE_ROLL_SOURCES) {
+            let eq = |a: &str| crate::util::java_json::java_equals_ignore_case(a, name);
+            if ["BRILLIANT_COACHING", "PUMP_UP_THE_CROWD", "SHOW_STAR"].into_iter().any(eq) {
+                return Some(ReRollProperty::DriveBonus);
+            }
+            return [
+                ReRollProperty::Trr, ReRollProperty::DriveBonus, ReRollProperty::Mascot,
+                ReRollProperty::Pro, ReRollProperty::Loner, ReRollProperty::Leader,
+            ]
+            .into_iter()
+            .find(|p| eq(p.name()));
+        }
         [
             ReRollProperty::Trr, ReRollProperty::BrilliantCoaching, ReRollProperty::Mascot,
             ReRollProperty::Pro, ReRollProperty::Loner, ReRollProperty::PumpUpTheCrowd,
@@ -74,7 +100,7 @@ impl ReRollProperty {
         [
             ReRollProperty::Trr, ReRollProperty::BrilliantCoaching, ReRollProperty::Mascot,
             ReRollProperty::Pro, ReRollProperty::Loner, ReRollProperty::PumpUpTheCrowd,
-            ReRollProperty::ShowStar,
+            ReRollProperty::ShowStar, ReRollProperty::DriveBonus, ReRollProperty::Leader,
         ]
         .iter().copied().find(|v| v.name().eq_ignore_ascii_case(name))
     }
@@ -190,6 +216,24 @@ impl ReRollOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n323 / n325): 1121 `ReRollPropertyFactory.forName`
+    /// (:19-28) reads the legacy BRILLIANT_COACHING / PUMP_UP_THE_CROWD / SHOW_STAR as
+    /// DRIVE_BONUS and knows LEADER; 3.2.0's factory knows the legacy names only.
+    #[test]
+    fn legacy_drive_bonus_names_read_as_drive_bonus_from_the_switch_on() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        assert_eq!(ReRollProperty::for_name_ignore_case("show_star"), Some(ReRollProperty::ShowStar));
+        assert_eq!(ReRollProperty::for_name_ignore_case("DRIVE_BONUS"), None);
+        assert_eq!(ReRollProperty::for_name_ignore_case("LEADER"), None);
+        let _rev = LoadingRevision::set(ServerRevision::at("1121").unwrap());
+        for legacy in ["BRILLIANT_COACHING", "pump_up_the_crowd", "SHOW_STAR", "DRIVE_BONUS"] {
+            assert_eq!(ReRollProperty::for_name_ignore_case(legacy), Some(ReRollProperty::DriveBonus), "{legacy}");
+        }
+        assert_eq!(ReRollProperty::for_name_ignore_case("leader"), Some(ReRollProperty::Leader));
+        assert_eq!(ReRollProperty::for_name_ignore_case("TRR"), Some(ReRollProperty::Trr));
+        assert!(!ReRollProperty::DriveBonus.is_actual_reroll() && !ReRollProperty::Leader.is_actual_reroll());
+    }
 
     // ── ReRollEnumTest mirrors ───────────────────────────────────────────────
 

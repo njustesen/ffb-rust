@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 157 | 0 | 16 | 60 | 233 |
+| behaviour | 159 | 0 | 16 | 58 | 233 |
 | refactor | 30 | 0 | 93 | 2 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
-| protocol | 8 | 0 | 2 | 6 | 16 |
+| protocol | 12 | 0 | 2 | 2 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
 | game-option | 2 | 5 | 0 | 1 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 202 | 5 | 143 | 70 | 420 |
+| all | 208 | 5 | 143 | 64 | 420 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 8 | 0 | 2 | 6 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
@@ -865,7 +865,17 @@ none rows of this group:
   `skill.getRerollSource(RIGHT_STUFF)` is SWOOP's own source; the report dedupe is inside the
   Right Stuff rework n248 (open).
 
-### Open rows (70)
+**Group u15kb-2, re-roll dialogs (6 rows to EXPLICIT_TEAM_RE_ROLL_SOURCES; open 70 -> 64).** All six are PR #349 (master 11-04), with no oracle point between them, so they extend the existing switch (on at 1121). n321's per-source properties (BRILLIANT_COACHING / PUMP_UP_THE_CROWD / SHOW_STAR listed one by one) and n322's SINGLE_USE property never reach an oracle point. They share the switch, which ports the end state (b6fedf466 DRIVE_BONUS, d0bd0f579 / 4f32a2865).
+
+| row | switch | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (1121) | Rust | tests |
+|---|---|---|---|---|---|
+| n321, n322, n325 | EXPLICIT_TEAM_RE_ROLL_SOURCES (dialog side) | bb2025 `RollMechanic.findReRollOptions`: MASCOT, TRR, `findAdditionalReRollProperty` (one of BRILLIANT_COACHING / PUMP_UP_THE_CROWD / SHOW_STAR); `StepBlockRoll.showBlockRollDialog`: TRR, sources, additional property, MASCOT; `StepBlockRollMultiple.addReRollData` :332-341 TRR, MASCOT, additional; `ClientCommandUseProReRollForBlock` proIndex only, StepBlockRoll :114-119 always PRO | `ReRollProperty.java` (DRIVE_BONUS, LEADER; not actual re-rolls); `RollMechanic.findTeamReRollProperties` :630-647 (MASCOT; with a team re-roll TRR, DRIVE_BONUS when `findDriveBonusReRollSource` is set, LEADER when Leader is available), `findReRollOptions` :655-683; `StepBlockRoll.java:361-362` (after the action sources), `:126-138` (the command's Pro composition, null = PRO), `:263-275` (`composition.isPro()`); `StepBlockRollMultiple.java:228-229`, `:277-278`, `addReRollData` (`teamReRollProperties.forEach(roll::add)`); `ClientCommandUseProReRollForBlock.java:18-60` (reRollSource) | `ffb-model` `enums/reroll.rs` (`DriveBonus`, `Leader`); `step/util_server_re_roll.rs` (`explicit_team_re_roll_sources`, `find_team_re_roll_properties`, `re_roll_properties`, `is_pro_composition`); bb2025 `block/step_block_roll.rs` (`show_block_roll_dialog`, the Pro command arm, the Pro branch); bb2025 `mutliblock/step_block_roll_multiple.rs` (`ask_for_block_dice`); `ffb-protocol` `client_command_use_pro_re_roll_for_block.rs` (reRollSource, written only when set); `Action::UseNamedProReRollForBlock` (ffb-server decode, the driver parks the source) | `team_re_roll_properties_are_explicit_from_the_switch_on`, `the_block_dialog_lists_team_re_roll_properties_explicitly_from_the_switch_on`, `a_named_pro_composition_is_the_block_re_roll_source_from_the_switch_on`, `re_roll_source_round_trips_and_is_absent_when_unset` |
+| n323 | EXPLICIT_TEAM_RE_ROLL_SOURCES | `ReRollPropertyFactory`: the 3.2.0 names | `ReRollPropertyFactory.java:19-28`: BRILLIANT_COACHING / PUMP_UP_THE_CROWD / SHOW_STAR read as DRIVE_BONUS | `ReRollProperty::for_name_ignore_case` at the loading revision | `legacy_drive_bonus_names_read_as_drive_bonus_from_the_switch_on` |
+| n328, n329 | EXPLICIT_TEAM_RE_ROLL_SOURCES | `AbstractStepModifierMultipleBlock.createDialogParameter`: `DialogReRollForTargetsParameter` (reRollForTargets) | bb2025 `AbstractStepModifierMultipleBlock.java:24-36`: `DialogReRollForTargetsPropertiesParameter` (`DialogId.java:13` reRollForTargetsProperties) with findTeamReRollProperties, PRO, LONER; bb2020 keeps reRollForTargets; the Dauntless / base-class split is a refactor | `ffb-model` `DialogId::RE_ROLL_FOR_TARGETS_PROPERTIES`, `dialog_re_roll_for_targets_parameter.rs` (`re_roll_properties`: set = the properties form); `step/mixed/multiblock/abstract_step_multiple.rs` `build_reroll_prompt` | `the_bb2025_dialog_carries_re_roll_properties_from_the_switch_on`, `properties_form_json_round_trip` |
+
+Not ported, as command validation (honest clients unchanged): n325's OfferedReRollSourceService (StepBlockRoll / StepBlockRollMultiple / AbstractStepWithReRoll / StepApothecary(Multiple) / StepSwoop / multi-block Dauntless and Foul Appearance ignore a source the dialog did not offer), StepBlockRoll's `break` on a non-Pro command source, and n321's client-only RE_ROLL_FALLBACK dialog. The agents answer the explicit dialogs as before: the team re-roll is "Team ReRoll", which `use_reroll` decomposes at the switch.
+
+### Open rows (64)
 
 - n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
 - n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
@@ -911,14 +921,8 @@ none rows of this group:
 - n317 `a7f1bfe9a` (10-30, bb2025, leader / team captain re-roll, behaviour): bb2025 RollMechanic: PASS_BLOCK no longer prohibits team re-rolls; TRR/single-use/mascot availability, consumption, Team Captain and mascot reports use the thrower's ...
 - n318 `e0cc1b05e` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: at the end of the pass block clears move squares and recomputes them for the action interrupted by a dump-off; a falling pass blocker only ended ...
 - n319 `ea4c4c2da` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: reverts 318's drop handling, a pass blocker falling over ends the pass block again; net change vs 317 is only the move-square clear/recompute at ...
-- n321 `666d08759` (11-04, bb2025/common, re-roll dialogs, behaviour): bb2025 RollMechanic: a plain TEAM_RE_ROLL now spends Leader first (one-drive re-rolls only when sent explicitly; snapshot spent BC/PUTC/SotS before Leader and ...
-- n322 `5ef01d4d1` (11-04, bb2025/common, re-roll dialogs, protocol): bb2025: one-drive re-rolls offered as one SINGLE_USE option; server spends the first available of BC > PUTC > SotS and still reports the specific source; dialog ...
-- n323 `3cf25f862` (11-04, bb2025, re-roll dialogs, protocol): bb2025 ReRollPropertyFactory: legacy names BRILLIANT_COACHING/PUMP_UP_THE_CROWD/SHOW_STAR map to SINGLE_USE when reading replays/stored states
-- n325 `b6fedf466` (11-04, bb2025, re-roll dialogs, behaviour): bb2025 command validation via new OfferedReRollSourceService: ...
 - n326 `fa3406ca3` (11-12, bb2025, dodge on stumble, behaviour): bb2025 StepBlockDodge + AbstractDodgingBehaviour split from mixed: whether the defender is asked to use Dodge/Watch Out! on a Stumble follows the defending coach's ...
 - n327 `6a4f0c052` (11-12, common, dodge on stumble, protocol): Dodge-on-Stumble setting delivered through the user-settings flow instead of a dedicated command; server keeps per-side gameplay settings in GameState
-- n328 `d0bd0f579` (11-04, bb2025/mixed, re-roll dialogs, protocol): bb2025 multi-block Dauntless/Foul Appearance re-roll dialog (AbstractStepModifierMultipleBlock) lists explicit team re-roll properties ...
-- n329 `4f32a2865` (11-04, bb2025/bb2020/mixed, re-roll dialogs, protocol): bb2025 multi-block Dauntless/Foul Appearance re-roll dialog becomes reRollForTargetsProperties (bb2020 keeps reRollForTargets); ...
 - n335 `80c2a782b` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 StepApothecary/StepApothecaryMultiple (KnockoutReserveService.isAnswer): pastries answer accepted only from the injured player's coach, for that player, with ...
 - n336 `975982fa7` (12-05, common, inducements, behaviour): Bretonnian Pastries no longer purchasable unless the game options set a maximum above 0
 - n337 `a8758a311` (11-12, bb2025/common, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: Wide Zone mode treats the 4 columns nearest each end zone as critical (Situational keeps the end-zone column); only for coaches with ...

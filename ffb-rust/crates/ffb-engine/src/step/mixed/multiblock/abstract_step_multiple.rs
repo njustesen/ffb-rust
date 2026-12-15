@@ -156,6 +156,21 @@ pub fn build_reroll_prompt(
     // Java ReRolledActions.DAUNTLESS / FOUL_APPEARANCE are `new ReRolledAction(Dauntless.class)`
     // (ReRolledActions.java:27/:29), whose name is the class name (ReRolledAction.java:20-23,
     // `skill.getName()`): the dialog JSON carries "com.fumbbl.ffb.skill.common.Dauntless".
+    // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n328 / n329): 1121 bb2025
+    // AbstractStepModifierMultipleBlock.createDialogParameter (:24-36) sends
+    // DialogReRollForTargetsPropertiesParameter with findTeamReRollProperties, PRO when Pro is
+    // available, LONER when the player has to roll to use a team re-roll.
+    let re_roll_properties = crate::step::util_server_re_roll::explicit_team_re_roll_sources(game).then(|| {
+        let mut properties: Vec<Option<ffb_model::enums::ReRollProperty>> =
+            crate::step::util_server_re_roll::find_team_re_roll_properties(game, player_id).into_iter().map(Some).collect();
+        if pro_re_roll_available {
+            properties.push(Some(ffb_model::enums::ReRollProperty::Pro));
+        }
+        if game.player(player_id).is_some_and(|p| p.has_skill_property(NamedProperties::HAS_TO_ROLL_TO_USE_TEAM_REROLL)) {
+            properties.push(Some(ffb_model::enums::ReRollProperty::Loner));
+        }
+        properties
+    });
     let java_re_rolled_action =
         ffb_model::model::re_rolled_actions::java_name(re_rolled_action).unwrap_or(re_rolled_action);
     crate::util::util_server_dialog::UtilServerDialog::show_dialog(
@@ -172,6 +187,7 @@ pub fn build_reroll_prompt(
                 consummate_available,
                 re_roll_skill,
                 single_use_re_roll_source: single_use_re_roll_source.clone(),
+                re_roll_properties,
             },
         ),
         false,
@@ -375,6 +391,30 @@ mod tests {
             build_reroll_prompt(&mut game, "p1", engine, &targets, &HashMap::new(), &targets).unwrap();
             let json = game.dialog_parameter.as_ref().unwrap().to_json_value(game.rules).unwrap();
             assert_eq!(json["reRolledAction"], serde_json::json!(java));
+        }
+    }
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n328 / n329): 3.2.0 sends reRollForTargets
+    /// (AbstractStepModifierMultipleBlock.createDialogParameter); 1121 bb2025
+    /// AbstractStepModifierMultipleBlock.java:24-36 sends reRollForTargetsProperties with
+    /// findTeamReRollProperties, then PRO / LONER. bb2020 keeps reRollForTargets.
+    #[test]
+    fn the_bb2025_dialog_carries_re_roll_properties_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let targets = vec!["t1".to_string()];
+        for (rules, rev, id, props) in [
+            (ffb_model::enums::Rules::Bb2025, ServerRevision::base(), "reRollForTargets", None),
+            (ffb_model::enums::Rules::Bb2025, ServerRevision::at("1121").unwrap(), "reRollForTargetsProperties", Some(serde_json::json!(["TRR", "LEADER"]))),
+            (ffb_model::enums::Rules::Bb2020, ServerRevision::at("1121").unwrap(), "reRollForTargets", None),
+        ] {
+            let mut game = make_game_with_acting(rules);
+            game.server_revision = rev;
+            game.turn_data_home.rerolls = 2;
+            game.turn_data_home.leader_state = ffb_model::enums::LeaderState::Available;
+            build_reroll_prompt(&mut game, "p1", "DAUNTLESS", &targets, &HashMap::new(), &targets).unwrap();
+            let json = game.dialog_parameter.as_ref().unwrap().to_json_value(game.rules).unwrap();
+            assert_eq!(json["dialogId"], serde_json::json!(id), "{rules:?} {rev:?}");
+            assert_eq!(json.get("reRollProperties").cloned(), props, "{rules:?} {rev:?}");
         }
     }
 

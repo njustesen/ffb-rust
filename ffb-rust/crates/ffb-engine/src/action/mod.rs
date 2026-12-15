@@ -117,6 +117,10 @@ pub enum Action {
     UseHatred,
     /// Use Pro skill to re-roll a single block die (CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK).
     UseProReRollForBlock { die_index: usize },
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321): a CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK carrying a
+    /// reRollSource (1121 ClientCommandUseProReRollForBlock.java:18-31, a Pro composition). The
+    /// driver parks the source on the game and hands the step `UseProReRollForBlock`.
+    UseNamedProReRollForBlock { die_index: usize, source: String },
     /// Use Consummate Professional skill to re-roll a single block die (CLIENT_USE_CONSUMMATE_RE_ROLL_FOR_BLOCK).
     UseConsummateReRollForBlock { die_index: usize },
     /// Use a single-die block re-roll skill (CLIENT_USE_SINGLE_BLOCK_DIE_RE_ROLL).

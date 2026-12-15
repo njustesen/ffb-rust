@@ -363,7 +363,12 @@ pub const SWITCHES: &[Switch] = &[
     // (ReRollSourceComposer: team re-roll, Drive Bonus ReRoll, mascot, Pro and their combinations);
     // a plain TEAM_RE_ROLL spends Leader first, then a regular re-roll, a drive bonus re-roll only
     // when nothing else is left; a source that is not available counts as a failed re-roll. End
-    // state b6fedf466 (DRIVE_BONUS naming), shipped at 1121.
+    // state b6fedf466 (DRIVE_BONUS naming), shipped at 1121. u15kb-2 adds the dialog side of the
+    // same PR (n321-n323, n325, n328, n329; the per-source and SINGLE_USE properties of n321 / n322
+    // never reach an oracle point and share this switch): the dialogs list MASCOT, TRR,
+    // DRIVE_BONUS, LEADER (findTeamReRollProperties), the legacy one-drive names read as
+    // DRIVE_BONUS, CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK carries a Pro composition, and the bb2025
+    // multi-block Dauntless / Foul Appearance dialog is reRollForTargetsProperties.
     Switch { name: "EXPLICIT_TEAM_RE_ROLL_SOURCES", commit: "b6fedf46600a0cd25239d4c921ccfe09cce6b505", date: "2026-11-04" },
     // u15kc n341 (e5bfba150, master 11-12): bb2025 StepInitMoving recomputes the move squares
     // before each step and ends the move on a target without one.

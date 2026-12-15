@@ -465,15 +465,20 @@ fn re_roll_properties(game: &Game, player_id: &str, rerolled_action: &str) -> Ve
         game.team_away.has_player(&player.id)
     };
     let mut properties: Vec<Option<ReRollProperty>> = Vec::new();
-    if mechanic.is_mascot_available(game, player) {
-        properties.push(Some(ReRollProperty::Mascot));
-    }
-    // Java isTeamReRollAvailable(gameState, player): actingTeam.hasPlayer(player) && ...
-    if on_acting_team && team_re_roll_available(game, Some(&player.id)) {
-        properties.push(Some(ReRollProperty::Trr));
-    }
-    if let Some(p) = mechanic.find_additional_re_roll_property(game.turn_data()) {
-        properties.push(Some(p));
+    if explicit_team_re_roll_sources(game) {
+        // 1121 findReRollOptions :657 `new ArrayList<>(findTeamReRollProperties(gameState, player))`
+        properties.extend(find_team_re_roll_properties(game, &player.id).into_iter().map(Some));
+    } else {
+        if mechanic.is_mascot_available(game, player) {
+            properties.push(Some(ReRollProperty::Mascot));
+        }
+        // Java isTeamReRollAvailable(gameState, player): actingTeam.hasPlayer(player) && ...
+        if on_acting_team && team_re_roll_available(game, Some(&player.id)) {
+            properties.push(Some(ReRollProperty::Trr));
+        }
+        if let Some(p) = mechanic.find_additional_re_roll_property(game.turn_data()) {
+            properties.push(Some(p));
+        }
     }
     if player.has_skill_property(NamedProperties::HAS_TO_ROLL_TO_USE_TEAM_REROLL) {
         properties.push(Some(ReRollProperty::Loner));
@@ -482,6 +487,38 @@ fn re_roll_properties(game: &Game, player_id: &str, rerolled_action: &str) -> Ve
         && crate::util::util_server_re_roll::UtilServerReRoll::is_pro_re_roll_available(game, player)
     {
         properties.push(Some(ReRollProperty::Pro));
+    }
+    properties
+}
+
+/// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES, the dialog side (n321 / n322 / n325, PR #349, 11-04;
+/// the intermediate per-source and SINGLE_USE properties never reach an oracle point): bb2025
+/// dialogs list each team re-roll explicitly.
+pub fn explicit_team_re_roll_sources(game: &Game) -> bool {
+    game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::EXPLICIT_TEAM_RE_ROLL_SOURCES)
+}
+
+/// 1121 bb2025 `RollMechanic.findTeamReRollProperties` (:630-647): MASCOT when the mascot is
+/// available; with a team re-roll available TRR, then DRIVE_BONUS when a drive bonus source has
+/// re-rolls left, then LEADER when the Leader re-roll is available.
+pub fn find_team_re_roll_properties(game: &Game, player_id: &str) -> Vec<ffb_model::enums::ReRollProperty> {
+    use ffb_model::enums::ReRollProperty;
+    let mut properties = Vec::new();
+    let Some(player) = game.player(player_id) else { return properties };
+    if crate::mechanic::roll_mechanic_for(game.rules).is_mascot_available(game, player) {
+        properties.push(ReRollProperty::Mascot);
+    }
+    let on_acting_team = if game.home_playing { game.team_home.has_player(player_id) } else { game.team_away.has_player(player_id) };
+    if on_acting_team && team_re_roll_available(game, Some(player_id)) {
+        properties.push(ReRollProperty::Trr);
+        let td = game.turn_data();
+        if find_drive_bonus_re_roll_source(td).is_some() {
+            properties.push(ReRollProperty::DriveBonus);
+        }
+        if td.leader_state == ffb_model::enums::LeaderState::Available {
+            properties.push(ReRollProperty::Leader);
+        }
     }
     properties
 }
@@ -1494,6 +1531,12 @@ fn decompose(name: &str) -> Option<ReRollSourceComposition> {
     }
 }
 
+/// 1121 `new ReRollSourceComposer().decompose(source)` then `isPro()`: whether the source is Pro
+/// or a Pro composition.
+pub fn is_pro_composition(name: &str) -> bool {
+    decompose(name).is_some_and(|c| c.pro)
+}
+
 /// 1121 bb2025 `RollMechanic.useProReRoll` (:336-353): no Pro or Pro used -> false; else mark Pro
 /// used (usedPro, `markSkillUsed` for a tracked skill), roll it, and when it fails and the source
 /// has a fallback that grants a re-roll, roll Pro again.
@@ -2216,6 +2259,43 @@ mod tests {
         );
         // `None` means "no particular player" and keeps the old unguarded behaviour.
         assert!(ask_for_reroll_if_available_for(&mut game, None, "CATCH", 4, false).is_some());
+    }
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321 / n322 / n325): 3.2.0 bb2025
+    /// `RollMechanic.findReRollOptions` lists TRR and the one additional property (here
+    /// BRILLIANT_COACHING, `findAdditionalReRollProperty`); 1121 `findTeamReRollProperties`
+    /// (RollMechanic.java:630-647) lists TRR, DRIVE_BONUS (a drive bonus source has re-rolls left)
+    /// and LEADER (the Leader re-roll is available) instead.
+    #[test]
+    fn team_re_roll_properties_are_explicit_from_the_switch_on() {
+        use ffb_model::enums::{LeaderState, ReRollProperty};
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, want) in [
+            (ServerRevision::base(), vec![ReRollProperty::Trr, ReRollProperty::BrilliantCoaching]),
+            (ServerRevision::at("1121").unwrap(), vec![ReRollProperty::Trr, ReRollProperty::DriveBonus, ReRollProperty::Leader]),
+        ] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 3;
+            game.turn_data_home.rerolls_brilliant_coaching_one_drive = 1;
+            game.turn_data_home.leader_state = LeaderState::Available;
+            add_player_with_skill(&mut game, "home_01", SkillId::Block);
+            game.acting_player.player_id = Some("home_01".into());
+            let got: Vec<ReRollProperty> = re_roll_properties(&game, "home_01", "CATCH").into_iter().flatten().collect();
+            assert_eq!(got, want, "{rev:?}");
+        }
+        // no drive bonus left, Leader used: TRR alone
+        let mut game = make_game();
+        game.server_revision = ServerRevision::at("1121").unwrap();
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 1;
+        add_player_with_skill(&mut game, "home_01", SkillId::Block);
+        assert_eq!(find_team_re_roll_properties(&game, "home_01"), vec![ReRollProperty::Trr]);
+        // without a team re-roll neither DRIVE_BONUS nor LEADER is listed (they sit under TRR)
+        game.turn_data_home.rerolls = 0;
+        game.turn_data_home.leader_state = LeaderState::Available;
+        assert!(find_team_re_roll_properties(&game, "home_01").is_empty());
     }
 
     /// §U1.5 RE_ROLL_SKILL_ALWAYS_RESOLVED (n195 / n216 / n217): a catch by a non-acting Catch

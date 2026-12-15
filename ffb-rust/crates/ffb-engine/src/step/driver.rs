@@ -2321,6 +2321,10 @@ impl DriverGameState {
                 self.game.command_re_roll_source = Some(ffb_model::enums::ReRollSource::new(source));
                 Action::UseReRoll { use_reroll: true }
             }
+            Action::UseNamedProReRollForBlock { die_index, source } => {
+                self.game.command_re_roll_source = Some(ffb_model::enums::ReRollSource::new(source));
+                Action::UseProReRollForBlock { die_index }
+            }
             other => other,
         };
         let mut outcome = entry.step.handle_command(&action, &mut self.game, &mut self.rng);
