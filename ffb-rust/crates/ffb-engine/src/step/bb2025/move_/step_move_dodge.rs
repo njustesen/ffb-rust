@@ -8,7 +8,7 @@ use crate::drop_player_context::SteadyFootingContext;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source_regular_or_blitz};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, ask_for_reroll_if_available_for, use_reroll};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 use ffb_mechanics::modifiers::dodge_modifier_factory::DodgeModifierFactory;
 use ffb_mechanics::modifiers::dodge_context::DodgeContext;
 
