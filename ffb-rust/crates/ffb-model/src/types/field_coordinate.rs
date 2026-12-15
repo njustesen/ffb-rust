@@ -196,6 +196,16 @@ impl FieldCoordinateBounds {
         top_left: FieldCoordinate::new(25, 0),
         bottom_right: FieldCoordinate::new(25, 14),
     };
+    /// Upstream `ENDZONE_HOME_WIDE_ZONE` (n337 a8758a311; head FieldCoordinateBounds.java:56-57).
+    pub const ENDZONE_HOME_WIDE_ZONE: FieldCoordinateBounds = FieldCoordinateBounds {
+        top_left: FieldCoordinate::new(0, 0),
+        bottom_right: FieldCoordinate::new(3, 14),
+    };
+    /// Upstream `ENDZONE_AWAY_WIDE_ZONE` (n337 a8758a311; head FieldCoordinateBounds.java:59-60).
+    pub const ENDZONE_AWAY_WIDE_ZONE: FieldCoordinateBounds = FieldCoordinateBounds {
+        top_left: FieldCoordinate::new(22, 0),
+        bottom_right: FieldCoordinate::new(25, 14),
+    };
     pub const UPPER_WIDE_ZONE_HOME: FieldCoordinateBounds = FieldCoordinateBounds {
         top_left: FieldCoordinate::new(0, 0),
         bottom_right: FieldCoordinate::new(12, 3),

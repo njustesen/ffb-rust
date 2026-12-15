@@ -375,6 +375,10 @@ pub const SWITCHES: &[Switch] = &[
     // when nothing else is left; a source that is not available counts as a failed re-roll. End
     // state b6fedf466 (DRIVE_BONUS naming), shipped at 1121.
     Switch { name: "EXPLICIT_TEAM_RE_ROLL_SOURCES", commit: "b6fedf46600a0cd25239d4c921ccfe09cce6b505", date: "2026-11-04" },
+    // u15kc n326 n327 n337 n338 (fa3406ca3..a43be1b60, master 11-12): bb2025 Dodge / Watch Out! on a Stumble
+    // asks per the defending coach's setting.dodgeBlock (per-side gameplay settings in GameState, from
+    // the user-settings flow); a missing setting is Situational; Ball and Chain asks no re-roll without a setting.
+    Switch { name: "DODGE_BLOCK_SETTING", commit: "a43be1b608c3a051e480d4e1d4777e864ac44921", date: "2026-11-12" },
     // u15kc n341 (e5bfba150, master 11-12): bb2025 StepInitMoving recomputes the move squares
     // before each step and ends the move on a target without one.
     Switch { name: "MOVE_NEEDS_SERVER_MOVE_SQUARE", commit: "e5bfba1503adf2aa6927bf2aa4d4862b959fa74f", date: "2026-11-12" },
@@ -710,6 +714,8 @@ pub mod sw {
     pub const BULLSEYE_SCATTER_CHOICE: usize = index_of("BULLSEYE_SCATTER_CHOICE");
     /// n406/n413: Trickster / Furious Outburst release all chomps of the player.
     pub const TRICKSTER_RELEASES_CHOMPS: usize = index_of("TRICKSTER_RELEASES_CHOMPS");
+    /// n326/n327/n337/n338: Dodge on Stumble follows the coach's setting; B&C re-roll needs a setting.
+    pub const DODGE_BLOCK_SETTING: usize = index_of("DODGE_BLOCK_SETTING");
     // ── end §U1.5 group C (u15kc) ──
     // ── §U1.5 ledger group B (u15kb) ──
     /// bb2025 StepMoveDodge: no ReportModifiedDodgeResultSuccessful with a null skill.
@@ -759,6 +765,7 @@ mod u15j_tests {
                            (sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER, "1121"), (sw::STRIP_BALL_NO_SAFE_PAIR_OF_HANDS, "1121"),
                            (sw::DECLINED_MODIFICATION_REPORTED_ONCE, "u14head"), (sw::INJURY_DIALOG_TO_ATTACKER, "0909"),
                            (sw::KICKOFF_RETURN_FROM_LOS, "0909"), (sw::MOVE_NEEDS_SERVER_MOVE_SQUARE, "1121"),
+                           (sw::DODGE_BLOCK_SETTING, "1121"),
                            (sw::TRICKSTER_RELEASES_CHOMPS, "u14head"),
                            (sw::BULLSEYE_SCATTER_CHOICE, "u14head"),
                            (sw::STEADY_FOOTING_OWN_ACTIVATION, "u14head"),

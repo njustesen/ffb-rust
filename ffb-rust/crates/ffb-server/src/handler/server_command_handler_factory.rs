@@ -450,10 +450,11 @@ impl ServerCommandHandlerFactory {
             backup_url_load_template.clone(),
             dispatch_tx.clone(),
         );
-        let user_settings_handler = ServerCommandHandlerUserSettings::new(
+        let mut user_settings_handler = ServerCommandHandlerUserSettings::new(
             Arc::clone(&session_manager),
             Arc::clone(&db_connection_manager),
         );
+        user_settings_handler.game_cache = Some(Arc::clone(&game_cache));
 
         Self {
             game_cache,
@@ -1490,6 +1491,7 @@ impl ServerCommandHandlerFactory {
                             dispatch_tx: self.communication_handle.sender(),
                             session_manager: Arc::clone(&self.session_manager),
                             properties: self.game_cache.lock().unwrap().properties(),
+                            game_cache: Some(Arc::clone(&self.game_cache)),
                         };
                         // `GameCache` holds `Box<dyn Step>` engine state that isn't `Sync`, so
                         // the lock is dropped (via this scoped clone) before the `.await`

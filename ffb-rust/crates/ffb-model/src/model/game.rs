@@ -246,6 +246,14 @@ pub struct Game {
     /// Java: GameState.getKickingSwarmers / setKickingSwarmers — tracks how many
     /// kicking-team swarming players were placed during the Swarming kickoff result.
     pub kicking_swarmers: i32,
+    /// Upstream `GameState.gameplaySettingsHome` / `gameplaySettingsAway` (§U1.5
+    /// DODGE_BLOCK_SETTING, n326 fa3406ca3 / n327 6a4f0c052; head GameState.java:64-65,
+    /// 255-280): the gameplay settings (`CommonProperty._SERVER_GAMEPLAY_SETTINGS`, setting key ->
+    /// value) the coach of each side sent, read by bb2025 StepBlockDodge.
+    #[serde(default)]
+    pub gameplay_settings_home: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub gameplay_settings_away: std::collections::BTreeMap<String, String>,
     /// Java: GameState.activeEffects.shadowers — list of player IDs that have shadowed
     /// this move (may contain duplicates; count per ID = shadowingCount for that player).
     pub active_shadowers: Vec<String>,
@@ -308,6 +316,34 @@ pub struct Game {
 }
 
 impl Game {
+    /// Upstream `CommonProperty._SERVER_GAMEPLAY_SETTINGS` (head CommonProperty.java:121): the
+    /// settings the server keeps per side (§U1.5 DODGE_BLOCK_SETTING).
+    pub const SERVER_GAMEPLAY_SETTINGS: [&'static str; 1] = ["setting.dodgeBlock"];
+
+    /// Upstream `GameState.setGameplaySetting(home, setting, value)` (head GameState.java:255-262):
+    /// None removes the setting.
+    pub fn set_gameplay_setting(&mut self, home: bool, setting: &str, value: Option<&str>) {
+        let settings = if home { &mut self.gameplay_settings_home } else { &mut self.gameplay_settings_away };
+        match value {
+            Some(v) => { settings.insert(setting.to_string(), v.to_string()); }
+            None => { settings.remove(setting); }
+        }
+    }
+
+    /// Upstream `GameState.setGameplaySettings(home, settings)` (n327; head GameState.java:264-271):
+    /// replaces every server gameplay setting of the side, missing ones are reset.
+    pub fn set_gameplay_settings(&mut self, home: bool, settings: &std::collections::BTreeMap<String, String>) {
+        for setting in Self::SERVER_GAMEPLAY_SETTINGS {
+            self.set_gameplay_setting(home, setting, settings.get(setting).map(String::as_str));
+        }
+    }
+
+    /// Upstream `GameState.getGameplaySetting(home, setting)` (head GameState.java:276-278).
+    pub fn get_gameplay_setting(&self, home: bool, setting: &str) -> Option<&str> {
+        (if home { &self.gameplay_settings_home } else { &self.gameplay_settings_away })
+            .get(setting).map(String::as_str)
+    }
+
     pub fn new(home: Team, away: Team, rules: Rules) -> Self {
         Game {
             id: 0,
@@ -393,6 +429,8 @@ impl Game {
             prayer_state: PrayerState::new(),
             collections_rng: CollectionsRng::default(),
             kicking_swarmers: 0,
+            gameplay_settings_home: Default::default(),
+            gameplay_settings_away: Default::default(),
             active_shadowers: Vec::new(),
             active_leaders: Vec::new(),
             dialog_id: None,
@@ -886,6 +924,25 @@ impl Game {
 mod tests {
     use super::*;
     use crate::enums::Rules;
+
+    /// Upstream GameState.setGameplaySetting / setGameplaySettings / getGameplaySetting
+    /// (§U1.5 DODGE_BLOCK_SETTING; head GameState.java:255-278): per side, None removes, the
+    /// map form resets the server settings it lacks and ignores any other key.
+    #[test]
+    fn gameplay_settings_are_kept_per_side() {
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        g.set_gameplay_setting(true, "setting.dodgeBlock", Some("dodgeBlockNever"));
+        assert_eq!(g.get_gameplay_setting(true, "setting.dodgeBlock"), Some("dodgeBlockNever"));
+        assert_eq!(g.get_gameplay_setting(false, "setting.dodgeBlock"), None);
+        let mut m = std::collections::BTreeMap::new();
+        m.insert("setting.sound.mode".to_string(), "on".to_string());
+        g.set_gameplay_settings(true, &m);
+        assert_eq!(g.get_gameplay_setting(true, "setting.dodgeBlock"), None, "reset");
+        assert_eq!(g.get_gameplay_setting(true, "setting.sound.mode"), None, "not a server setting");
+        m.insert("setting.dodgeBlock".to_string(), "dodgeBlockAlways".to_string());
+        g.set_gameplay_settings(false, &m);
+        assert_eq!(g.get_gameplay_setting(false, "setting.dodgeBlock"), Some("dodgeBlockAlways"));
+    }
 
     /// Java ZappedPlayer :397-409: markUsed / markUnused / resetUsedSkills go to `originalPlayer`,
     /// and StepEndTurn's unzap puts that same `originalPlayer` back -- so a skill used while zapped

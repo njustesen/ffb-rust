@@ -56,6 +56,7 @@ impl ServerCommandHandlerJoinApproved {
             dispatch_tx: self.communication.sender(),
             session_manager: Arc::clone(&self.session_manager),
             properties: self.game_cache.lock().unwrap().properties(),
+            game_cache: Some(Arc::clone(&self.game_cache)),
         }
     }
     #[allow(clippy::too_many_arguments)]
