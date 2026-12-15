@@ -559,6 +559,37 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     (cert32 jar) and at u14head (cert32h jar), plus goblin / khemri / chaos_dwarf × 3 editions
     at both (the flow-change negatrait gate; the vampire cells are among the 10): `--n 3 --mask
     0x1F`, fresh seeds 1308309-1309360, **38/38 green** (`D:/ffb_scratch/a32h/gate_*.log`).
+  - 2026-12-15 (agent, branch worktree-agent-a0e01ecf806a96092): **the two cert33h skill-suite
+    reds fixed** (pair `ffb-parity-cert33h.exe` + `ffb-ai-cert33h.jar`, u14head; the skill suite
+    ended 116/118). No new oracle jar: one fix in the Rust parity log, one Java engine defect ported.
+    (1) **khemri_sk bb2025 seed 1312775 i=108** (hash-only red; reports, events, stack identical).
+    The bb2025 multi-block attacker dialog (reRollBlockForTargetsProperties) lists each roll's
+    reRollProperties, a HashSet that BlockRollProperties.toJsonValue writes as a list (u14head
+    BlockRollProperties.java:32, :226-227). With DRIVE_BONUS and TRR the Rust writer refuses (no
+    reproducible Java order), so the parity decision log wrote one decision with `actions: null`
+    where ParityRunner logs one per target (:2207-2227). The log compares lists as sets:
+    `legal_set::dialog_decision` now uses `DialogParameter::to_json_value_as_set` (wire writer
+    unchanged). Test `a_multi_block_dialog_with_two_re_roll_properties_is_logged_per_target`,
+    red first.
+    (2) **slann_sk bb2025 seed 1312930 i=32: JD-013** (docs/JAVA_DEFECTS.md). A thrown-in ball
+    lands at (11,7) next to H6 (Diving Catch, the passive team). Rust asked H6 and, declined,
+    bounced the ball; Java ended the turn with the ball where it landed. Head
+    StepCatchScatterThrowIn: the throw-in re-runs the step through pushCurrentStepOnStack +
+    NEXT_STEP (:482-484, :513); the CATCH_THROW_IN run's askForDivingCatch (:414-416, :517-579)
+    shows the CATCH choice and returns with no next action, StepResult.reset (:33-37) keeps
+    NEXT_STEP, and StepExecutor (:115-121, :146-148) moves on: the dialog is never answered and
+    the next step's hideDialog clears it. Confirmed with probes in a copy of the head clone
+    (`D:/ffb_scratch/sk33h/u14_f7`, probes only, no f7 oracle jar). Rust carries Java's next
+    action (`java_next_step`) and drops the step on the catch-choice flow (DIVING_CATCH_CHOICE,
+    bb2025 head only; base unchanged); `defect_fixes.diving_catch_dialog_keeps_step` waits
+    instead. Tests `jd013_a_throw_in_diving_catch_dialog_drops_the_step_unless_fixed` (red first)
+    and `the_step_carries_javas_next_action_across_runs`.
+    Re-checks at u14head (cert33h jar, exe `D:/ffb_scratch/sk33h/ffb-parity-sk33.exe`): both seeds
+    green, and both whole cells 10/10 (1312770-1312779, 1312921-1312930), 0 null decisions.
+    Gates: workspace **16,931 passed / 0 failed**; the 10 base cells plus goblin / khemri /
+    chaos_dwarf × 3 editions (flow change: vampire and negatrait cells), `--n 3 --mask 0x1F`,
+    fresh seeds, **19/19 at base** (`ffb-ai-cert33.jar`, 1315935-1316190) and **19/19 at
+    u14head** (`ffb-ai-cert33h.jar`, 1316203-1316476) (`D:/ffb_scratch/sk33h/gate_*.log`).
 
 ## U2 — BB2025 replays on the head oracle
 
