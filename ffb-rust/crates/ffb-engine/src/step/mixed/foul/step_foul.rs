@@ -126,12 +126,18 @@ impl StepFoul {
             out = out.publish(StepParameter::EndTurn(true));
         }
 
-        // Java: new DropPlayerContext(injuryResult, defenderId, DEFENDER, eligibleForSafePairsOfHands=true)
+        // Java :102-103: new DropPlayerContext(injuryResult, defenderId, DEFENDER, true). That
+        // four-argument constructor's last parameter is `alreadyDropped` (DropPlayerContext.java
+        // :30-33: endTurn, eligibleForSafePairOfHands and requiresArmourBreak all false), so
+        // StepHandleDropPlayerContext never drops the fouled player (bb2020 :137, bb2025 the
+        // same): a ball lying in his square stays there. The port read it as
+        // eligibleForSafePairOfHands and dropped him, bouncing that ball (U1.8, necromantic v
+        // ogre bb2020 seed 1301269 i=52).
         let dpc = DropPlayerContext {
             injury_result: Some(Box::new(injury_result)),
             player_id: Some(defender_id),
             apothecary_mode: Some(ApothecaryMode::Defender),
-            eligible_for_safe_pair_of_hands: true,
+            already_dropped: true,
             ..DropPlayerContext::new()
         };
         out.publish(StepParameter::DropPlayerContext(Box::new(dpc)))
@@ -264,8 +270,12 @@ mod tests {
         assert_eq!(dpc.player_id.as_deref(), Some("def"));
     }
 
+    /// Java mixed StepFoul :102-103 builds `new DropPlayerContext(injuryResult, defenderId,
+    /// DEFENDER, true)`; DropPlayerContext.java :30-33 makes that `alreadyDropped = true` with
+    /// endTurn, eligibleForSafePairOfHands and requiresArmourBreak false. (This test asserted
+    /// eligibleForSafePairOfHands before; the port had misread the constructor.)
     #[test]
-    fn drop_player_context_eligible_for_safe_pair_of_hands() {
+    fn drop_player_context_is_already_dropped() {
         let mut game = make_game();
         add_player(&mut game, "home", "att");
         add_player(&mut game, "away", "def");
@@ -276,7 +286,10 @@ mod tests {
         let dpc = out.published.iter().find_map(|p| {
             if let StepParameter::DropPlayerContext(ctx) = p { Some(ctx.clone()) } else { None }
         }).unwrap();
-        assert!(dpc.eligible_for_safe_pair_of_hands);
+        assert!(dpc.already_dropped);
+        assert!(!dpc.eligible_for_safe_pair_of_hands);
+        assert!(!dpc.requires_armour_break);
+        assert!(!dpc.end_turn);
     }
 
     /// Regression test: Java's `executeStep` selects `InjuryTypeFoulForSpp` (not plain

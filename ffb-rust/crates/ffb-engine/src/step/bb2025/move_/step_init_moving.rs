@@ -318,6 +318,15 @@ impl Step for StepInitMoving {
                     game.thrower_action = game.acting_player.player_action;
                 };
                 let catcher = game.field_model.player_at(*coord).cloned();
+                // From PASS_RANGE_GUARD the CLIENT_PASS this dispatch repeats into mixed
+                // StepInitPassing changes nothing when the target is out of range (u14head
+                // StepInitPassing.java:140-149): the PASS is still dispatched and StepInitPassing
+                // parks with the thrower unset.
+                if matches!(player_action, Some(PlayerAction::PassMove) | Some(PlayerAction::Pass))
+                    && crate::mechanic::pass_range_service::PassRangeService::ignores_client_pass(game, *coord)
+                {
+                    return self.dispatch_player_action(PlayerAction::Pass);
+                }
                 match player_action {
                     Some(PlayerAction::PassMove) | Some(PlayerAction::Pass) => {
                         set_thrower(game);

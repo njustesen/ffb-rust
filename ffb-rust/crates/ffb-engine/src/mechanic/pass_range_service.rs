@@ -32,6 +32,18 @@ impl PassRangeService {
             .find_passing_distance(game, Some(thrower_coordinate), Some(target), false)
             .is_some()
     }
+
+    /// Whether mixed StepInitPassing ignores a CLIENT_PASS at `coord` from the acting player:
+    /// from PASS_RANGE_GUARD only, when `isPassTargetInRange` fails for the acting player and
+    /// action (u14head StepInitPassing.java:136-149, :189-192). The Rust steps that apply a
+    /// CLIENT_PASS ahead of StepInitPassing (StepInitMoving / StepInitSelecting fold the command)
+    /// ask this first, so an ignored command changes no model state there either. Not for a
+    /// Dump-Off, whose thrower is the defender.
+    pub fn ignores_client_pass(game: &Game, coord: FieldCoordinate) -> bool {
+        game.server_revision.is_on(ffb_model::model::server_revision::sw::PASS_RANGE_GUARD)
+            && !Self::new().is_in_range(game, game.acting_player.player_id.as_deref(), Some(coord),
+                game.acting_player.player_action)
+    }
 }
 
 #[cfg(test)]
@@ -73,5 +85,20 @@ mod tests {
         assert!(s.is_in_range(&game, Some("t"), Some(FieldCoordinate::new(12, 9)), Some(PlayerAction::Pass)));
         game.field_model.weather = Weather::Blizzard;
         assert!(!s.is_in_range(&game, Some("t"), Some(FieldCoordinate::new(12, 9)), Some(PlayerAction::Pass)));
+    }
+
+    /// StepInitPassing.java:136-149 (head): the acting player throws; a box square (-4,0) from
+    /// (12,4) has no passing distance, so the command is ignored, from PASS_RANGE_GUARD only.
+    #[test]
+    fn ignores_client_pass_follows_the_acting_player_and_the_switch() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = game_with_thrower(12, 4);
+        game.acting_player.player_id = Some("t".into());
+        game.acting_player.player_action = Some(PlayerAction::PassMove);
+        game.server_revision = ServerRevision::at("u14head").unwrap();
+        assert!(PassRangeService::ignores_client_pass(&game, FieldCoordinate::new(-4, 0)));
+        assert!(!PassRangeService::ignores_client_pass(&game, FieldCoordinate::new(1, 2)));
+        game.server_revision = ServerRevision::base();
+        assert!(!PassRangeService::ignores_client_pass(&game, FieldCoordinate::new(-4, 0)));
     }
 }
