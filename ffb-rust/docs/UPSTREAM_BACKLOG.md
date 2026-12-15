@@ -408,6 +408,51 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 - [ ] **U1.8 Baseline on the head oracle.** On a frozen pair: the four game suites, options and
   the views at the fixed sizes; the 3.2.0 profile's mirror and skill suites as the regression
   check. Reds worked as usual.
+  - 12-15 (goblin agent, branch worktree-agent-a42f88b6b89ec8ff6): the cert31h smoke's goblin
+    reds (bb2025 1/3, bb2020 0/3 at u14head; green at base) are two Rust causes, no harness one.
+    They also explain most of the star sweep's reds so far (about 35 of the 95 first diffs).
+    (1) **bb2020 Ball & Chain re-roll.** DODGE_BLOCK_SETTING (n338 a43be1b60) only asks for a
+    re-roll with a reRollBallAndChain setting, but only in **bb2025** StepMoveBallAndChain
+    (u14head :191 `askForReRoll = StringTool.isProvided(reRollSetting)`). bb2020 :191 keeps
+    `askForReRoll = true`. Rust's mixed step applied the guard to both editions, so a bb2020
+    Fanatic or Fungus the Loon was never offered the team re-roll or the Whirling Dervish
+    direction re-roll that Java gives. Gated on `rules == Bb2025`. Test
+    `whirling_dervish_reroll_needs_a_setting_from_the_switch_on` now has bb2020 rows, red first.
+    (2) **bb2025 bombs explode on an empty square.** DIVING_CATCH_CHOICE's commit c9f8dc6b4
+    (master 08-28) also adds `bombBouncesOnEmptySquares = false` to
+    UtilServerStartGame.addDefaultGameOptions (u14head :322-324), so bb2025 StepInitBomb
+    (:188-191) does not bounce the bomb. Rust bounced it with a d8 where Java rolled the blast
+    d6 (goblin bb2025 seed 1293407 i=6, dice-traced). Ported in the engine's
+    `add_default_game_options` (test `local_games_bombs_do_not_bounce_from_the_switch_on`, red
+    first). The harness gets `runner::revision_setup_options(rev)` with that option and the
+    BRETONNIAN_PASTRIES max 5 (u14head :325-327); test
+    `revision_options_follow_the_head_default_game_options`.
+    Scope then widened to **every bb2020 red** of the cert31h star sweep (bb2025-only causes went
+    to a second agent). Grouped by first report difference, they came down to (1) above (Kreek
+    Rustgouger and Fungus: ~45 seeds), (3) and (4) below (Maple Highgrove, Kiroth Krakeneye:
+    ~25 seeds), (3') below (the bomb re-throw stall), and knock-on agent divergences of those.
+    (3) **bb2020 Tentacles hold publishes nothing more.** TENTACLES_HOLD_SKIPS_PICK_UP (n18) and
+    TENTACLES_HOLD_ENDS_ACTION (n199) publish SKIP / END_PLAYER_ACTION only in the **bb2025**
+    TentaclesBehaviour (u14head :124-125). bb2020 TentaclesBehaviour (:116-130, unchanged since
+    3.2.0) publishes COORDINATE_FROM null alone, so the held mover walks the rest of its path.
+    Rust's shared behaviour ended the bb2020 action (imperial_nobility v renegades seed 1293844
+    i=6: Java's held mover rolled two GFIs to (10,10)). Gated on `rules == Bb2025`; test
+    `a_held_bb2020_mover_keeps_its_action_at_head`, red first.
+    (3') **Out-of-range bomb re-throw stalled.** PASS_RANGE_GUARD (mixed StepInitPassing, u14head
+    :140-149) ignores an out-of-range CLIENT_PASS and the step stays parked with the thrower
+    unset; ParityRunner's INIT_PASSING case then draws a new target. Rust returned a bare
+    Continue, so the bomb re-throw park lost its BombRethrow prompt and the game ended
+    `no_prompt` (goblin bb2020 seed 1293407 i=23: the catcher's pick (0,7) is a 17-square throw,
+    Java re-picked (8,1)). The guard now re-runs executeStep's wait. Test
+    `pass_range_guard_re_raises_the_bomb_rethrow_park`, red first. Mixed step: bb2025 too.
+    Re-run of all **119 bb2020 red cells** of the sweep so far (same seeds, u14head,
+    `ffb-ai-cert31h.jar`, `D:/ffb_scratch/agentgob/rr20`): **119/119 green**, reports identical.
+    (The Loner and selectBlitzTarget first diffs were knock-ons of (3).)
+    Gates: workspace 16,914 passed / 0 failed; the 10 base cells plus goblin in all three
+    editions (vampire, ogre and goblin carry the negatraits), `--mask 0x1F --n 3` fresh seeds,
+    **13/13 at u14head** (`ffb-ai-cert31h.jar`) and **13/13 at base** (`ffb-ai-cert31.jar`).
+    Shared with bb2025: (2) the bomb option and (3') the mixed StepInitPassing guard; (1) and
+    (3) are bb2020-only.
 
 ## U2 — BB2025 replays on the head oracle
 

@@ -131,12 +131,13 @@ impl StepMoveBallAndChain {
             // (Java bb2016's own StepMoveBallAndChain has no re-roll dialog at all; it is
             // `step/bb2016/move_/step_move_ball_and_chain.rs`.)
             if self.re_roll_state.re_roll_source.is_none() {
-                // §U1.5 DODGE_BLOCK_SETTING (n338 a43be1b60; head bb2020 / bb2025
+                // §U1.5 DODGE_BLOCK_SETTING (n338 a43be1b60; head bb2025
                 // StepMoveBallAndChain.java:191-195): without a reRollBallAndChain setting no
-                // re-roll is asked for.
+                // re-roll is asked for. bb2025 only (§U1.8): head bb2020
+                // StepMoveBallAndChain.java:191 keeps `boolean askForReRoll = true;`.
                 let setting_missing = self.re_roll_setting.as_deref().map_or(true, str::is_empty);
-                let guard_missing = game.server_revision
-                    .is_on(ffb_model::model::server_revision::sw::DODGE_BLOCK_SETTING);
+                let guard_missing = game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::DODGE_BLOCK_SETTING);
                 if !(guard_missing && setting_missing)
                     && should_ask_for_reroll(self.re_roll_setting.as_deref(), game, new_coord) {
                     // Java: `ReRollSource reRollSource = UtilCards.getUnusedRerollSource(actingPlayer,
@@ -968,7 +969,11 @@ mod tests {
         use ffb_model::model::skill_def::SkillWithValue;
         use ffb_model::enums::{SkillId, PlayerType, PlayerGender, PS_STANDING};
         use ffb_model::model::player::Player;
-        for (setting, asked) in [(None, false), (Some("reRollBallAndChainAlways"), true)] {
+        // §U1.8: the guard is bb2025 only. Head bb2020 StepMoveBallAndChain.java:191-195 keeps
+        // `boolean askForReRoll = true;` and reads the setting only `if (isProvided(...))`, so a
+        // bb2020 Ball & Chain is asked without a setting at every revision.
+        for (rules, setting, asked) in [(Rules::Bb2025, None, false), (Rules::Bb2025, Some("reRollBallAndChainAlways"), true),
+                                        (Rules::Bb2020, None, true), (Rules::Bb2020, Some("reRollBallAndChainAlways"), true)] {
             let mut step = StepMoveBallAndChain::new();
             step.coordinate_from = Some(FieldCoordinate::new(10, 8));
             step.coordinate_to = Some(FieldCoordinate::new(11, 8));
@@ -977,6 +982,7 @@ mod tests {
             step.goto_label_on_fall_down = "fall".into();
             step.re_roll_setting = setting.map(str::to_string);
             let mut game = make_game();
+            game.rules = rules;
             game.server_revision = ffb_model::model::server_revision::ServerRevision::at("a43be1b60").unwrap();
             game.team_home.players.push(Player {
                 id: "mover".into(), name: "mover".into(), nr: 1, position_id: "lineman".into(),
@@ -991,7 +997,7 @@ mod tests {
             game.home_playing = true;
             game.set_turn_mode(ffb_model::enums::TurnMode::Regular);
             let out = step.start(&mut game, &mut GameRng::new(2));
-            assert_eq!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })), asked, "{setting:?}: {:?}", out.prompt);
+            assert_eq!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })), asked, "{rules:?} {setting:?}: {:?}", out.prompt);
         }
     }
 }
