@@ -335,6 +335,18 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     the other 1121 rolls, DUMP_OFF_PASS_BLOCK, optional Consummate Professional, ...). Agent
     (u15j): a `port` column in `upstream_delta.csv` for all 420 rows (switch / option / none with
     a checkable reason / open), then the open rows ported.
+  - 2026-12-15 ~08:00: **all 420 rows closed (0 open)**: groups u15ka (apothecary, Dwarfen Grit,
+    n177, base fix: StepHandleDropPlayerContext updates the move squares), u15kb (re-roll
+    dialogs, pick-up, catch, Right Stuff / interception, Jump Up, Jump, bb2025 Consummate
+    Professional has no bb2020 re-roll property, dump-off pass block), u15kc (Cheering Fans,
+    keywords, Steady Footing, Bullseye / Swoop, Trickster chomps, Dodge on Stumble), u15kd
+    (Trickster against gazes). Every group: workspace tests, the four checkers, tapes 88/88,
+    base gate 30/30. Merged into u15 and cert13, workspace tests green, pushed. **Left to close
+    U1.5: the smoke at the oracle points.** First try (`D:/ffb_scratch/u15close`, the -f2 jars,
+    `FFB_SERVER_REVISION` per point): every cell red at step 1 on the harness, not the engine:
+    the -f2 jars carry the 12-14 ffb-ai (no activation set, other parity team ids). Agent
+    (u15h): the current harness and parity data carried into the three u14 worktrees (-f3
+    jars), then the base gate green at each point.
 - [~] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
