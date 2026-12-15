@@ -257,7 +257,19 @@ pub fn execute(
             // Java: step.publishParameter(StepParameter.from(COORDINATE_FROM, null)) -- the
             // held mover left no square, so the steps behind (Shadowing) see none.
             if held {
-                return StepOutcome::next().publish(StepParameter::CoordinateFrom(None));
+                use ffb_model::model::server_revision::sw;
+                let mut out = StepOutcome::next().publish(StepParameter::CoordinateFrom(None));
+                // TENTACLES_HOLD_SKIPS_PICK_UP (n18 0b530bc1d, 04-02): SKIP true, so the bb2025
+                // StepPickUp behind does not pick up the ball (TentaclesBehaviour.java:124 at 0909).
+                if game.server_revision.is_on(sw::TENTACLES_HOLD_SKIPS_PICK_UP) {
+                    out = out.publish(StepParameter::Skip(true));
+                }
+                // TENTACLES_HOLD_ENDS_ACTION (n199 4206851c2, 08-08): END_PLAYER_ACTION true
+                // (TentaclesBehaviour.java:125 at 0909): the held player's activation ends.
+                if game.server_revision.is_on(sw::TENTACLES_HOLD_ENDS_ACTION) {
+                    out = out.publish(StepParameter::EndPlayerAction(true));
+                }
+                return out;
             }
             return StepOutcome::next();
         }
@@ -277,5 +289,38 @@ mod tests {
         let sb = reg.get(SkillId::Tentacles).expect("registered");
         assert_eq!(sb.get_step_modifiers().len(), 1);
         assert!(TentaclesStepModifier.applies_to(StepId::Tentacles));
+    }
+
+    /// n18 / n199: a mover held by Tentacles gets SKIP true (no pick-up, 0b530bc1d) from
+    /// TENTACLES_HOLD_SKIPS_PICK_UP and END_PLAYER_ACTION true (4206851c2) from
+    /// TENTACLES_HOLD_ENDS_ACTION (bb2025 TentaclesBehaviour.java:124-125 at 0909); 3.2.0
+    /// publishes only COORDINATE_FROM null.
+    #[test]
+    fn a_held_mover_skips_the_pick_up_and_ends_the_action_from_the_switches_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        let make = |rev: &str| {
+            let mut game = Game::new(crate::step::framework::test_team("home", 0),
+                crate::step::framework::test_team("away", 0), ffb_model::enums::Rules::Bb2025);
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.team_home.players.push(Player { id: "mover".into(), strength: 1, ..Default::default() });
+            game.team_away.players.push(Player { id: "octo".into(), strength: 6, ..Default::default() });
+            game.field_model.set_player_coordinate("mover", FieldCoordinate::new(6, 5));
+            game.acting_player.set_player("mover".into(), ffb_model::enums::PlayerAction::Move);
+            game.defender_id = Some("octo".into());
+            game
+        };
+        // ST 6 v 1: minimum 2, any roll but a natural 1 holds
+        let seed = (0..100u64).find(|&s| GameRng::new(s).d6() >= 2).unwrap();
+        for (rev, skip, end) in [("base", false, false), ("0b530bc1d", true, false), ("0909", true, true)] {
+            let mut game = make(rev);
+            let mut state = StepTentaclesState { coordinate_from: Some(FieldCoordinate::new(5, 5)),
+                using_tentacles: Some(true), ..Default::default() };
+            let out = execute(&mut game, &mut GameRng::new(seed), &mut state, &mut ReRollState::default(), false);
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::CoordinateFrom(None))), "{rev} held");
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::Skip(true))), skip, "{rev}");
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))), end, "{rev}");
+        }
     }
 }

@@ -238,19 +238,26 @@ impl StepTrapDoor {
             None => return params,
         };
 
+        // Java: if (game.getActingTeam().hasPlayer(player)) publishParameter(END_TURN, true)
+        let acting_team_has_player = if game.home_playing {
+            game.team_home.players.iter().any(|p| p.id == player_id)
+        } else {
+            game.team_away.players.iter().any(|p| p.id == player_id)
+        };
         if has_ball {
             params.push(StepParameter::CatchScatterThrowInMode(
                 ffb_model::model::catch_scatter_throw_in_mode::CatchScatterThrowInMode::ScatterBall,
             ));
-            // Java: if (game.getActingTeam().hasPlayer(player)) publishParameter(END_TURN, true)
-            let acting_team_has_player = if game.home_playing {
-                game.team_home.players.iter().any(|p| p.id == player_id)
-            } else {
-                game.team_away.players.iter().any(|p| p.id == player_id)
-            };
             if acting_team_has_player {
                 params.push(StepParameter::EndTurn(true));
             }
+        } else if acting_team_has_player && fall_without_ball_causes_turnover(game) {
+            // 3.2.0 mixed StepTrapDoor.java:141-146 ends the turn only for a ball carrier.
+            // CROWD_TURNOVER_BB2025 (n147 + n150, 07-18): bb2025 StepTrapDoor.fallCausesTurnover
+            // (0909 bb2025/move/StepTrapDoor.java:19-21) = any acting-team player;
+            // TRAP_DOOR_TURNOVER_WITHOUT_BALL_BB2020 (n152 ab2a9be87, 07-18): the same for bb2020
+            // (bb2020/move/StepTrapDoor.java:143 at 0909).
+            params.push(StepParameter::EndTurn(true));
         }
 
         // Java: if (thrownPlayerHasBall != null) { TTM context cleanup }
@@ -263,6 +270,18 @@ impl StepTrapDoor {
 }
 
 // Extension to add published parameters to a StepOutcome
+
+/// Whether an acting-team player without the ball who falls through ends the turn (see
+/// `trap_door_triggered_params`).
+fn fall_without_ball_causes_turnover(game: &Game) -> bool {
+    use ffb_model::model::server_revision::sw;
+    match game.rules {
+        ffb_model::enums::Rules::Bb2025 => game.server_revision.is_on(sw::CROWD_TURNOVER_BB2025),
+        ffb_model::enums::Rules::Bb2020 => game.server_revision.is_on(sw::TRAP_DOOR_TURNOVER_WITHOUT_BALL_BB2020),
+        _ => false,
+    }
+}
+
 trait WithPublished {
     fn with_published(self, params: Vec<StepParameter>) -> Self;
 }
@@ -438,6 +457,33 @@ mod tests {
             out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))),
             "an ACTING-team carrier who falls through must publish END_TURN, got {:?}",
             out.published);
+    }
+
+    /// n147 + n150 / n152: an acting-team player WITHOUT the ball who falls through ends the turn
+    /// from CROWD_TURNOVER_BB2025 (bb2025) / TRAP_DOOR_TURNOVER_WITHOUT_BALL_BB2020 (bb2020) on;
+    /// 3.2.0 mixed StepTrapDoor.java:141-146 ends it only for a carrier. bb2016 never.
+    #[test]
+    fn a_player_without_the_ball_who_falls_through_ends_the_turn_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let trap = FieldCoordinate::new(6, 1);
+        for (rules, rev, want) in [(Rules::Bb2025, "base", false), (Rules::Bb2025, "0909", true),
+                                   (Rules::Bb2020, "base", false), (Rules::Bb2020, "0909", true),
+                                   (Rules::Bb2020, "58e232d7b", false)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.home_playing = true;
+            game.field_model.add_trap_door(trap);
+            game.team_home.players.push(ffb_model::model::player::Player {
+                id: "p".into(), name: "p".into(), nr: 1, position_id: "lineman".into(),
+                movement: 6, strength: 3, agility: 3, passing: 4, armour: 9, ..Default::default()
+            });
+            game.field_model.set_player_coordinate("p", trap);
+            let mut step = StepTrapDoor::new();
+            step.player_id = Some("p".into());
+            let seed = (0u64..1000).find(|&n| GameRng::new(n).d6() == 1).unwrap();
+            let out = step.start(&mut game, &mut GameRng::new(seed));
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))), want, "{rules:?} {rev}");
+        }
     }
 
     #[test]

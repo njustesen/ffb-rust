@@ -669,7 +669,7 @@ impl Default for StepApothecary {
 pub(crate) fn getting_even_keywords(game: &Game, attacker_id: &str, defender_id: &str) -> Vec<Keyword> {
     let mut keywords: Vec<Keyword> = game.player(attacker_id)
         .map(|attacker| attacker.keywords.iter()
-            .map(|k| Keyword::for_name(k))
+            .map(|k| Keyword::for_name_at(k, game.server_revision))
             .filter(|k| k.is_can_get_even_with())
             .collect::<Vec<_>>())
         .unwrap_or_default();
@@ -680,7 +680,7 @@ pub(crate) fn getting_even_keywords(game: &Game, attacker_id: &str, defender_id:
                 hated.push(v);
             }
             for v in hated {
-                let k = Keyword::for_name(&v);
+                let k = Keyword::for_name_at(&v, game.server_revision);
                 keywords.retain(|kw| *kw != k);
             }
         }
@@ -1021,7 +1021,7 @@ impl Step for StepApothecary {
                 crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
                 let mut out = StepOutcome::next();
                 for keyword in keywords.iter().rev() {
-                    out = out.push_seq(getting_even_sequence(player_id, Keyword::for_name(keyword)));
+                    out = out.push_seq(getting_even_sequence(player_id, Keyword::for_name_at(keyword, game.server_revision)));
                 }
                 return out;
             }

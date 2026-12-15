@@ -810,6 +810,11 @@ impl StepCatchScatterThrowIn {
             game.field_model.out_of_bounds = true;
             if self.scatter_bounds == FieldCoordinateBounds::FIELD {
                 self.throw_in_coordinate = Some(last_valid);
+                // PUNT_OUT_OF_BOUNDS_TURNOVER (n169 5e31bd67d, 07-25): publish BALL_OUT_OF_BOUNDS
+                // true (bounceBall, StepCatchScatterThrowIn.java:753 at 0909); bb2025 StepEndPunt ends the turn.
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::PUNT_OUT_OF_BOUNDS_TURNOVER) {
+                    self.pending_published.push(StepParameter::BallOutOfBounds(true));
+                }
                 Some(CatchScatterThrowInMode::ThrowIn)
             } else {
                 // Kickoff bounds — touchback
@@ -1674,6 +1679,30 @@ mod tests {
         step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
         let out = step.start(&mut game, &mut GameRng::new(1));
         assert!(out.events.iter().any(|e| matches!(e, GameEvent::ScatterBall { .. })));
+    }
+
+    /// n169 (5e31bd67d): a bounce leaving the FIELD publishes BALL_OUT_OF_BOUNDS true from
+    /// PUNT_OUT_OF_BOUNDS_TURNOVER on (bounceBall, StepCatchScatterThrowIn.java:753 at 0909).
+    #[test]
+    fn a_bounce_out_of_the_field_publishes_ball_out_of_bounds_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, want) in [("base", false), ("0909", true)] {
+            let mut done = false;
+            for seed in 0..100u64 {
+                let mut game = make_game();
+                game.server_revision = ServerRevision::at(rev).unwrap();
+                game.field_model.ball_coordinate = Some(FieldCoordinate::new(0, 7));
+                game.field_model.ball_in_play = true;
+                let mut step = StepCatchScatterThrowIn::new();
+                if step.bounce_ball(&mut game, &mut GameRng::new(seed)) != Some(CatchScatterThrowInMode::ThrowIn) {
+                    continue;
+                }
+                assert_eq!(step.pending_published.iter().any(|p| matches!(p, StepParameter::BallOutOfBounds(true))), want, "{rev}");
+                done = true;
+                break;
+            }
+            assert!(done);
+        }
     }
 
     // ── throw_in tests ────────────────────────────────────────────────────────────

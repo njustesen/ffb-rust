@@ -234,7 +234,12 @@ impl StepKickoffReturn {
                         FieldCoordinateBounds::LOS_HOME
                     };
 
-                    if los_bounds.is_in_bounds(coord) {
+                    // KICKOFF_RETURN_FROM_LOS (n213 fe318e2d8, master 08-29; bb2025
+                    // kickoff/StepKickoffReturn.java:159-165 at 0909): bb2025 drops the line of
+                    // scrimmage exclusion, only an adjacent opponent keeps the player passive.
+                    let los_excluded = !(game.rules == ffb_model::enums::Rules::Bb2025
+                        && game.server_revision.is_on(ffb_model::model::server_revision::sw::KICKOFF_RETURN_FROM_LOS));
+                    if los_excluded && los_bounds.is_in_bounds(coord) {
                         passive_players.push(pid.clone());
                     } else {
                         let other_team = if game.home_playing { &game.team_home } else { &game.team_away };
@@ -297,6 +302,32 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    /// n213 (fe318e2d8): a bb2025 Kick-off Return player on the line of scrimmage with no adjacent
+    /// opponent may return from KICKOFF_RETURN_FROM_LOS on (bb2025 kickoff/StepKickoffReturn.java
+    /// :159-165 at 0909); 3.2.0 phase/kickoff/StepKickoffReturn excludes the LoS, and so does
+    /// bb2020 after the switch (mixed copy).
+    #[test]
+    fn a_kick_off_returner_on_the_los_may_return_from_the_switch_on() {
+        use ffb_model::enums::{PlayerState, PS_STANDING, SkillId};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::FieldCoordinate;
+        for (rules, rev, returns) in [(Rules::Bb2025, "base", false), (Rules::Bb2025, "0909", true),
+                                      (Rules::Bb2020, "0909", false)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.home_playing = true;
+            game.team_away.players.push(Player { id: "kr".into(),
+                starting_skills: vec![SkillWithValue::new(SkillId::KickOffReturn)], ..Default::default() });
+            game.field_model.set_player_coordinate("kr", FieldCoordinate::new(13, 7));
+            game.field_model.set_player_state("kr", PlayerState::new(PS_STANDING));
+            let mut step = StepKickoffReturn::new();
+            step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.turn_mode == TurnMode::KickoffReturn, returns, "{rules:?} {rev}");
+        }
     }
 
     /// Java `initFrom` (:192-199) is the inverse of `toJsonValue` (:183-189).

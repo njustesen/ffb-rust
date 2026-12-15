@@ -974,7 +974,7 @@ impl Step for StepApothecaryMultiple {
                 crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
                 let mut out = StepOutcome::next();
                 for keyword in keywords.iter().rev() {
-                    out = out.push_seq(crate::step::bb2025::shared::step_apothecary::getting_even_sequence(player_id, Keyword::for_name(keyword)));
+                    out = out.push_seq(crate::step::bb2025::shared::step_apothecary::getting_even_sequence(player_id, Keyword::for_name_at(keyword, game.server_revision)));
                 }
                 self.getting_even_results.remove(0);
                 return self.check_getting_even(game, out);

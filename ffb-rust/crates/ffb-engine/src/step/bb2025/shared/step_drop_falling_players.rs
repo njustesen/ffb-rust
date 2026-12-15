@@ -87,6 +87,9 @@ pub struct StepDropFallingPlayers {
     /// Which side the outstanding Saboteur dialog asked (true = defender); routes the answer
     /// the way Java's `handleCommandHook` matches the command's player id.
     pub saboteur_dialog_defender: Option<bool>,
+    /// Upstream `state.ballKnockedLoose` (n285 5a74e346f, §U1.5 STRIP_BALL_NO_SAFE_PAIR_OF_HANDS;
+    /// StepDropFallingPlayers.java:68 at 1121): BALL_KNOCKED_LOSE, read but not consumed.
+    pub ball_knocked_loose: bool,
 }
 
 impl StepDropFallingPlayers {
@@ -101,6 +104,7 @@ impl StepDropFallingPlayers {
             saboteur_triggered_defender: false,
             using_saboteur_defender: None,
             saboteur_dialog_defender: None,
+            ball_knocked_loose: false,
         }
     }
 }
@@ -128,6 +132,11 @@ impl Step for StepDropFallingPlayers {
         if let Some(using) = self.using_saboteur_attacker {
             obj.insert("usingSaboteurAttacker".into(), using.into());
         }
+        // Upstream :244 BALL_KNOCKED_LOOSE (n285); written only when set, so a 3.2.0 step's JSON
+        // (which never has the key) is unchanged.
+        if self.ball_knocked_loose {
+            obj.insert("ballKnockedLoose".into(), true.into());
+        }
     }
 
     /// Java `bb2025.shared.StepDropFallingPlayers.initFrom`: INJURY_RESULT_DEFENDER,
@@ -142,6 +151,7 @@ impl Step for StepDropFallingPlayers {
         self.using_saboteur_defender = j.opt_bool("usingSaboteurDefender");
         self.saboteur_triggered_attacker = j.bool("saboteurTriggeredAttacker");
         self.using_saboteur_attacker = j.opt_bool("usingSaboteurAttacker");
+        self.ball_knocked_loose = j.bool("ballKnockedLoose");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -174,6 +184,12 @@ impl Step for StepDropFallingPlayers {
         match param {
             StepParameter::OldDefenderState(v) => {
                 self.old_defender_state = Some(*v);
+                true
+            }
+            // Upstream :90-93 (n285): not consumed, Steady Footing still needs it. Only read
+            // from STRIP_BALL_NO_SAFE_PAIR_OF_HANDS on.
+            StepParameter::BallKnockedLoose(v) => {
+                self.ball_knocked_loose = *v;
                 true
             }
             _ => false,
@@ -298,7 +314,11 @@ impl StepDropFallingPlayers {
             let dpc = DropPlayerContext {
                 injury_result: Some(injury_result.clone()),
                 end_turn: dropped_own_team,
-                eligible_for_safe_pair_of_hands: true,
+                // STRIP_BALL_NO_SAFE_PAIR_OF_HANDS (n285 5a74e346f, master 10-27;
+                // StepDropFallingPlayers.java:176-177 at 1121): a ball stripped during the pushback
+                // bounces, Safe Pair of Hands does not apply. 3.2.0 :168 `true`.
+                eligible_for_safe_pair_of_hands: !(self.ball_knocked_loose && game.server_revision
+                    .is_on(ffb_model::model::server_revision::sw::STRIP_BALL_NO_SAFE_PAIR_OF_HANDS)),
                 label: None,
                 player_id: if defender_id.is_empty() { None } else { Some(defender_id.clone()) },
                 apothecary_mode: Some(ApothecaryMode::Defender),
@@ -459,6 +479,35 @@ mod tests {
         let state = PlayerState::new(PS_STUNNED);
         assert!(step.set_parameter(&StepParameter::OldDefenderState(state)));
         assert_eq!(step.old_defender_state, Some(state));
+    }
+
+    /// n285 (5a74e346f): a defender whose ball was stripped during the pushback is not eligible
+    /// for Safe Pair of Hands from STRIP_BALL_NO_SAFE_PAIR_OF_HANDS on
+    /// (StepDropFallingPlayers.java:176-177 at 1121); 3.2.0 :168 always is.
+    #[test]
+    fn a_stripped_ball_leaves_no_safe_pair_of_hands_from_the_switch_on() {
+        use crate::drop_player_context::SteadyFootingInner;
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, loose, eligible) in [("base", true, true), ("0909", true, true), ("1121", true, false), ("1121", false, true)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            add_player(&mut game, "home", "atk", FieldCoordinate::new(5, 5), PS_STANDING);
+            add_player(&mut game, "away", "def", FieldCoordinate::new(6, 5), PS_FALLING);
+            game.acting_player.player_id = Some("atk".into());
+            game.defender_id = Some("def".into());
+            let mut step = StepDropFallingPlayers::new();
+            assert!(step.set_parameter(&StepParameter::BallKnockedLoose(loose)));
+            assert!(!step.consumes_parameter(&StepParameter::BallKnockedLoose(loose)), "not consumed");
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let dpc = out.published.iter().find_map(|p| match p {
+                StepParameter::SteadyFootingContext(c) => match &c.inner {
+                    SteadyFootingInner::DropPlayer(d) => Some(d.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }).expect("the defender's drop context");
+            assert_eq!(dpc.eligible_for_safe_pair_of_hands, eligible, "{rev} {loose}");
+        }
     }
 
     #[test]

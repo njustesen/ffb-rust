@@ -243,9 +243,21 @@ impl StepMoveBallAndChain {
                 // so it is NOT a turnover (goblin seed 27 i=105).
                 // The scatter's event goes with it: Java reported the off-pitch scatter above,
                 // and this fresh outcome dropped the event (ogre v goblin bb2020 seed 1005246).
-                return StepOutcome::goto(&self.goto_label_on_fall_down.clone())
+                let out = StepOutcome::goto(&self.goto_label_on_fall_down.clone())
                     .with_events(std::mem::take(&mut outcome.events))
                     .publish(StepParameter::InjuryTypeName("InjuryTypeCrowdPush".into()));
+                // CROWD_TURNOVER_BB2025 (n147 + n150, 07-18): the bb2025 subclass's
+                // leavingPitchCausesTurnover (0909 bb2025/move/StepMoveBallAndChain.java:19-21,
+                // mixed :234-236) ends the turn for an acting-team player going into the crowd.
+                let acting_team_has_player = if game.home_playing { &game.team_home } else { &game.team_away }
+                    .players.iter().any(|p| p.id == pid);
+                if game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::CROWD_TURNOVER_BB2025)
+                    && acting_team_has_player
+                {
+                    return out.publish(StepParameter::EndTurn(true));
+                }
+                return out;
             }
 
             // Java: publishParameter(COORDINATE_TO, fCoordinateTo)
@@ -681,6 +693,32 @@ mod tests {
         assert_eq!(out.goto_label.as_deref(), Some("fall"));
         assert_eq!(out.events.iter()
             .filter(|e| matches!(e, ffb_model::events::GameEvent::ScatterPlayer { .. })).count(), 1);
+    }
+
+    /// n147 + n150: from CROWD_TURNOVER_BB2025 a bb2025 Ball & Chain player of the acting team
+    /// scattering into the crowd publishes END_TURN (0909 mixed StepMoveBallAndChain.java:234-236
+    /// via bb2025 leavingPitchCausesTurnover); 3.2.0 and bb2020 do not.
+    #[test]
+    fn a_ball_and_chain_player_into_the_crowd_ends_the_turn_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let at = FieldCoordinate::new(10, 0);
+        let mut seed = 0u64;
+        while GameRng::new(seed).d6() > 2 { seed += 1; }
+        for (rules, rev, want) in [(Rules::Bb2025, "base", false), (Rules::Bb2025, "0909", true), (Rules::Bb2020, "0909", false)] {
+            let mut step = StepMoveBallAndChain::new();
+            step.coordinate_from = Some(at);
+            step.coordinate_to = Some(FieldCoordinate::new(11, 0));
+            step.original_coordinate_to = Some(FieldCoordinate::new(11, 0));
+            step.goto_label_on_end = "end".into();
+            step.goto_label_on_fall_down = "fall".into();
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            add_ball_and_chain_acting_player(&mut game);
+            game.field_model.set_player_coordinate("mover", at);
+            let out = step.start(&mut game, &mut GameRng::new(seed));
+            assert_eq!(out.goto_label.as_deref(), Some("fall"));
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))), want, "{rules:?} {rev}");
+        }
     }
 
     /// Regression test: Java gates the whole step on

@@ -79,6 +79,9 @@ pub const SWITCHES: &[Switch] = &[
     // ── end §U1.5 groups wisdom-prayers-grit (04-01) ──
     // g6-12 bomb n17: bb2025 Bomb sequence re-asks Kaboom! after a bounce onto a player.
     Switch { name: "BOMB_RECHECK_EXPLODE_SKILL", commit: "b7649000c8d08e379001e3e2a6262bb7a775ebe1", date: "2026-04-02" },
+    // u15kc n18 (0b530bc1d, master 04-02): bb2025 TentaclesBehaviour publishes SKIP for a held
+    // mover; bb2025 StepPickUp skips the pick-up.
+    Switch { name: "TENTACLES_HOLD_SKIPS_PICK_UP", commit: "0b530bc1d3c8ec2b995226f211a70052ac93b48d", date: "2026-04-02" },
     // ── §U1.5 kick-off, Bullseye and singles (u15i, 04-02, n19 after n17) ──
     // dodge n19 (1179e94be, master 04-02), one commit, one switch: bb2025 StepMoveDodge fails the
     // dodge on the ARM_BAR player choice instead of re-running the re-roll (upstream's fix of
@@ -86,6 +89,12 @@ pub const SWITCHES: &[Switch] = &[
     // with an unused canAddStrengthToDodge skill (`.isPresent()` for `!= null`; no bb2025 skill
     // has it).
     Switch { name: "DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX", commit: "1179e94beae34a8938e359de301bff7f16bf1b6e", date: "2026-04-02" },
+    // u15kc n22 (e571c04ed, master 04-03): StepTouchback (all editions) leaves the ball on an
+    // empty touchback square (no CATCH_KICKOFF) and sets TurnMode REGULAR (3.2.0: KICKOFF).
+    Switch { name: "TOUCHBACK_NO_PLAYER_NO_BOUNCE", commit: "e571c04edf4928bed543e0335ae1251fb0581231", date: "2026-04-03" },
+    // u15kc n23 (58555bf7e, master 04-03): bb2025 StepStallingPlayer reports "did not stall after
+    // all" only for a player who was stalling.
+    Switch { name: "STALLING_REPORT_ONLY_WHEN_STALLING", commit: "58555bf7e206e6669f7faf831116417fd5049d72", date: "2026-04-03" },
     // ── §U1.5 groups wisdom-prayers-grit (04-04) ──
     // prayers n24: the hard-coded prayer roll 8 of n16 removed (random bb2025 prayers again).
     Switch { name: "PRAYER_ROLL_NOT_HARD_CODED", commit: "c94dc4f2b8ae556bae013e4b9ade794966f5b222", date: "2026-04-04" },
@@ -104,6 +113,9 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "BOMB_INJURY_ATTACKER_BY_CAUSE", commit: "4ec456b65ccd76e4c6c6b104ed22a1444b6b986e", date: "2026-04-07" },
     // g6-12 bomb n28: a Ball & Chain player hit by a bomb skips the armour roll (bb2020, bb2025).
     Switch { name: "BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL", commit: "f668dfbff851f822acfd903a90ba8e900f24b61b", date: "2026-04-07" },
+    // u15kc n29 (e94e50bd3, master 04-07): bb2025 Dodgy Snack applied (kickoff) or removed (end
+    // of drive) calls gameState.updatePlayerMarkings().
+    Switch { name: "DODGY_SNACK_MARKINGS", commit: "e94e50bd3f274c758e64e2780b53bb4a679259e6", date: "2026-04-07" },
     // ── §U1.5 acceptance-driven groups (u15f, 04-14) ──
     // apothecary n30 (55ffd9303, master 04-14): bb2025 StepApothecaryMultiple applies every
     // injury result with updateStats = true (casualty / SPP player results recorded).
@@ -111,6 +123,11 @@ pub const SWITCHES: &[Switch] = &[
     // u15j n31 (cd255e12b, master 04-15): bb2025 StepPuntDirection / StepPuntDistance clear
     // FieldModel outOfBounds when the ball lands in bounds (upstream's JD-001 fix).
     Switch { name: "PUNT_CLEARS_OUT_OF_BOUNDS", commit: "cd255e12bd7b8441962052af41bb015f9be9a92d", date: "2026-04-15" },
+    // u15kc n34 (8385b50d2, master 04-19): Keyword SPITE and ZOAT.
+    Switch { name: "KEYWORDS_SPITE_AND_ZOAT", commit: "8385b50d2767488ed5eb28f4fec998460bc9789d", date: "2026-04-19" },
+    // u15kc n80 (ea3a52167, master 06-08): InjuryTypeStab(ForSpp).injuryRoll sets the injury on the
+    // given context (a Master Assassin re-roll's alternate is interpreted on itself).
+    Switch { name: "STAB_INJURY_IN_GIVEN_CONTEXT", commit: "ea3a5216733c7a5701b8288731055646ee376698", date: "2026-06-08" },
     // ── §U1.5 groups wisdom-prayers-grit, rows at their master date ──
     // wisdom n58/n59/n60/n68/n84 (PR #251, merged dd87f2817, master 06-09): bb2025 kick-off
     // StepDwarfenWisdom x2 after the two SETUPs; Josef Bugman bought as an infamous-staff
@@ -141,6 +158,9 @@ pub const SWITCHES: &[Switch] = &[
     // saves the thrower's ActingPlayer.oldPlayerState when the window opens and restores it when
     // it closes.
     Switch { name: "PASS_BLOCK_KEEPS_OLD_PLAYER_STATE", commit: "f6129738af325c050f0ee6284486901bd750c02f", date: "2026-06-19" },
+    // u15kc n99 (bc130db9d, master 06-21): bb2025 chainsaw kickback, Breathe Fire failure and
+    // Projectile Vomit self-hit name the acting player as attacker of his own injury.
+    Switch { name: "SELF_INJURY_HAS_ATTACKER", commit: "bc130db9d6ec8ee30d240b850f4927f658a13747", date: "2026-06-21" },
     // g6-12 dwarfen grit n54 + n120/n121: the bb2025 skill Dwarfen Grit (Josef Bugman), a
     // defender-side armour re-roll after a broken armour roll of any modification-aware injury
     // type (end state c4f069a34, master 07-06; first shipped dd6d5323f, master 06-11).
@@ -171,6 +191,12 @@ pub const SWITCHES: &[Switch] = &[
     // game option enableGettingEven (default true); bb2025 StepApothecary / StepApothecaryMultiple
     // only offer Getting Even when it is on.
     Switch { name: "ENABLE_GETTING_EVEN_OPTION", commit: "ee5cf6c52dc0ec09708ef16746020d6c183ec5e8", date: "2026-07-18" },
+    // u15kc n147 + n150 (c82018424, 58e232d7b, master 07-18; n147's bb2020 part is undone by
+    // n150 the same day): bb2025 an acting-team player into the crowd (pushback, Ball & Chain,
+    // TTM) or through a trap door ends the turn with or without the ball.
+    Switch { name: "CROWD_TURNOVER_BB2025", commit: "58e232d7b795663da989ed3ef03300b58cb6dbaf", date: "2026-07-18" },
+    // u15kc n152 (ab2a9be87, master 07-18): bb2020 StepTrapDoor, the same without the ball.
+    Switch { name: "TRAP_DOOR_TURNOVER_WITHOUT_BALL_BB2020", commit: "ab2a9be873862abf751a088bc2383b91c075d415", date: "2026-07-18" },
     // "ill carry you" (delta.csv n38-n154): the bb2025 trait I'll Carry You (Grak &
     // Crumbleberry) as it ships at the 0909 oracle point; the ICY files are unchanged from 0909
     // to the head. The WIP flips between (ONCE_PER_TURN / ONCE_PER_HALF, the skill toggle) never
@@ -214,6 +240,12 @@ pub const SWITCHES: &[Switch] = &[
     // ballista n167 (61df45fe6, master 07-25): the bb2025 TTM / KTM re-roll dialog carries the
     // acting player's unused re-roll skill for the action (The Ballista is offered).
     Switch { name: "BALLISTA_RE_ROLL_OFFERED", commit: "61df45fe69ef484a631bfd9d31683c3bc94e1e7a", date: "2026-07-25" },
+    // u15kc n168 (8f648efa4, master 07-25): StepTouchback split; the bb2025 copy sets KICKOFF again
+    // (bb2016 / bb2020 keep n22's REGULAR).
+    Switch { name: "TOUCHBACK_KICKOFF_BB2025", commit: "8f648efa4fd39e6f3da478e8e8904a87e4bb68d9", date: "2026-07-25" },
+    // u15kc n169 (5e31bd67d, master 07-25): bb2025 bounceBall publishes BALL_OUT_OF_BOUNDS; bb2025
+    // StepEndPunt ends the turn on it.
+    Switch { name: "PUNT_OUT_OF_BOUNDS_TURNOVER", commit: "5e31bd67daeeab8e0bfc24167b145ec2fe7112b1", date: "2026-07-25" },
     // "command validation" n170 + n173 (master 07-25 / 07-26): bb2025 StepInitThrowTeamMate keeps
     // the chosen thrown player against a duplicate CLIENT_THROW_TEAM_MATE (a PICKED_UP player is
     // skipped); the end state at 0909 is 948263e57.
@@ -240,6 +272,11 @@ pub const SWITCHES: &[Switch] = &[
     // down (DropPlayerFromBombCommand), Steady Footing in the SpecialEffect sequence does not
     // revert it (end state 769f5eae1, master 08-06).
     Switch { name: "BOMB_TURNOVER_WHEN_DOWN", commit: "769f5eae16cd9c488b4fc38153bb96ab4ac219f5", date: "2026-08-06" },
+    // u15kc n199 (4206851c2, master 08-08): bb2025 TentaclesBehaviour ends a held mover's action.
+    Switch { name: "TENTACLES_HOLD_ENDS_ACTION", commit: "4206851c27b770420666088c63ed9d56b0c98fd1", date: "2026-08-08" },
+    // u15kc n204 (08a7ec97d, master 08-14; net of n203 + n204): bb2025 StepHandleDropPlayerContext
+    // offers an attacker-side modification to injuryContext.fAttackerId when provided.
+    Switch { name: "INJURY_DIALOG_TO_ATTACKER", commit: "08a7ec97db6b8afb0b981b8c9566c6152b10f8c0", date: "2026-08-14" },
     // ── §U1.5 acceptance-driven groups (u15f, 08-23) ──
     // foul appearance n206 (9519cdc3f, master 08-23): bb2025 StepEndMoving clears game.defenderId
     // at every move end (a Shadowing defender no longer reaches the next sequence).
@@ -254,6 +291,9 @@ pub const SWITCHES: &[Switch] = &[
     // (PlayerChoiceMode CATCH) and moves the ball / bomb to him; the DECLARE_DIVING_CATCH /
     // DIVING_CATCH flow is gone.
     Switch { name: "DIVING_CATCH_CHOICE", commit: "c9f8dc6b47292ad8b2660b7a0d08f2d77cc128e6", date: "2026-08-28" },
+    // u15kc n213 (fe318e2d8, master 08-29): bb2025 StepKickoffReturn (new class) no longer excludes
+    // Kick-off Return players on the line of scrimmage; bb2016 / bb2020 keep the mixed copy.
+    Switch { name: "KICKOFF_RETURN_FROM_LOS", commit: "fe318e2d83d2836341f16269dd5f66bfe6428ef9", date: "2026-08-29" },
     // u15j n219 (dc7135988, PR #310 merged 09-04 17:20, before #311): InjuryTypeCrowd (all
     // editions) hands no attacker to findInjuryModifiers.
     Switch { name: "CROWD_INJURY_NO_ATTACKER_MODIFIERS", commit: "dc713598881dcaa4c11fc639ec0afda15de05541", date: "2026-09-04" },
@@ -288,15 +328,27 @@ pub const SWITCHES: &[Switch] = &[
     // prayers n287: the same for bb2020 StepPrayers.
     Switch { name: "PRAYER_COST_ZERO_SKIPS_BB2020", commit: "5ba9f662ba105b1db41da82b524006ad2633753f", date: "2026-10-25" },
     // ── end §U1.5 groups wisdom-prayers-grit (10-25) ──
+    // u15kc n285 (5a74e346f, master 10-27): bb2025 StepDropFallingPlayers, a defender whose ball
+    // was stripped during the pushback is not eligible for Safe Pair of Hands.
+    Switch { name: "STRIP_BALL_NO_SAFE_PAIR_OF_HANDS", commit: "5a74e346f161946cc085198c5fee9e3143d750a9", date: "2026-10-27" },
     // "command validation" n288 (refactor row, master 10-27): bb2025 TurnActionLimitService checks
     // a declared or switched once-per-turn action in StepInitSelecting and the init steps of
     // moving, blocking, fouling, punting and throwing team-mates.
     Switch { name: "TURN_ACTION_LIMIT", commit: "49b73d029cfb6e4172b39c3ad4152825fca7cf9d", date: "2026-10-27" },
+    // u15kc n292 (97d96e790, master 10-27; net of n289 + n292): bb2025 Lone Fouler is also offered
+    // on a broken double or a stalling roll at the end of turn; assists still forbid it.
+    Switch { name: "LONE_FOULER_DOUBLE_OR_STALLING", commit: "97d96e79065fde41033e9b033e334ffce27e0b6b", date: "2026-10-27" },
+    // u15kc n291 (34f903640, master 10-27): bb2025 PassMechanic.passModifiers counts a stood-up
+    // blocker's tackle zone against the dump-off thrower.
+    Switch { name: "DUMP_OFF_COUNTS_STOOD_UP_BLOCKER", commit: "34f9036407746f8173f6de6a79a4255be0ba473f", date: "2026-10-27" },
     // ── §U1.5 re-roll service layer (u15g), found on the way ──
     // PR #325 (aa579730e + a02ae611c, merged 294f6a58e 10-27 19:32, after TURN_ACTION_LIMIT's
     // 18:32): CLIENT_APOTHECARY_CHOICE carries only `choiceNewInjury`; the apothecary steps take
     // the old or new injury from the shown DialogApothecaryChoiceParameter.
     Switch { name: "APOTHECARY_CHOICE_FROM_DIALOG", commit: "294f6a58e75091985eb81b78298b04970b013039", date: "2026-10-27" },
+    // u15kc n320 (462645d09, master 10-31): bb2025 Dodgy Snack kickoff always updates the player
+    // state dependent properties (Leader re-roll) and the markings.
+    Switch { name: "DODGY_SNACK_UPDATES_STATE_PROPERTIES", commit: "462645d0987361149ec61e6fab9d97b219d70ee5", date: "2026-10-31" },
     // ── §U1.5 re-roll service layer (u15g) ──
     // re-roll dialogs n321-n330 (666d08759, 5ef01d4d1, e9f17d18a, b6fedf466, ..., PR #349 merged
     // 29c205e32, master 11-04): bb2025 RollMechanic.useReRoll decomposes the source
@@ -305,6 +357,9 @@ pub const SWITCHES: &[Switch] = &[
     // when nothing else is left; a source that is not available counts as a failed re-roll. End
     // state b6fedf466 (DRIVE_BONUS naming), shipped at 1121.
     Switch { name: "EXPLICIT_TEAM_RE_ROLL_SOURCES", commit: "b6fedf46600a0cd25239d4c921ccfe09cce6b505", date: "2026-11-04" },
+    // u15kc n341 (e5bfba150, master 11-12): bb2025 StepInitMoving recomputes the move squares
+    // before each step and ends the move on a target without one.
+    Switch { name: "MOVE_NEEDS_SERVER_MOVE_SQUARE", commit: "e5bfba1503adf2aa6927bf2aa4d4862b959fa74f", date: "2026-11-12" },
     // "command validation" n342 (master 11-14): bb2025 StepInitFeeding takes only an offered bite
     // victim (FeedingVictimService).
     Switch { name: "FEEDING_VICTIM_SERVICE", commit: "44dd0f5b7b8168c2e697aff9ccafcc0acab65a28", date: "2026-11-14" },
@@ -322,6 +377,9 @@ pub const SWITCHES: &[Switch] = &[
     // u15j n347 (219e85348, master 11-19): bb2025 ReallyStupidBehaviour, a Distracted adjacent
     // team-mate gives no help.
     Switch { name: "REALLY_STUPID_DISTRACTED_NO_HELP", commit: "219e85348094d2ccf83c49fdd26d269c30a9baa1", date: "2026-11-19" },
+    // u15kc n391 (a23d4af39, master 12-04): bb2025 StateMechanic.reportInjury, a declined
+    // modification is handled specially only before regeneration.
+    Switch { name: "DECLINED_MODIFICATION_REPORTED_ONCE", commit: "a23d4af39edeab35c741c711c583747cf70fd702", date: "2026-12-04" },
     // "command validation" n382 + n383 + n386 (master 12-05): bb2025 StepApothecary /
     // StepApothecaryMultiple take apothecary, inducement and regeneration re-roll answers only
     // from the injured team's coach; end state 22a925262.
@@ -344,6 +402,9 @@ pub const SWITCHES: &[Switch] = &[
     // "command validation" n416 (master 12-12): BlockCommandValidator in StepInitSelecting /
     // StepInitMoving / StepInitBlocking of the three editions ignores a block of the acting player.
     Switch { name: "BLOCK_COMMAND_VALIDATOR", commit: "dbf7c089136c3702f0e46e75694444061e689e1a", date: "2026-12-12" },
+    // u15kc n417 (ec2a9d6e8, master 12-12; net of n415 + n417): bb2025 StepChomp lets a player
+    // who stood up chomp during a blitz.
+    Switch { name: "CHOMP_AFTER_STAND_UP_IN_BLITZ", commit: "ec2a9d6e865d4b5180b3da6087cb118bee39f2f0", date: "2026-12-12" },
     // "squig rage" n351-n420 (master 12-02 .. 12-13; ships only at the head 25e2eec3e): the traits
     // Squig Rage / Squig Restraint, the SQUIG_RAGE activation (StepSquigRage, StepEndSquigRage),
     // DeclaredActionChange and the GameMechanic hooks. End-state commit 9946dfdfd (n420).
@@ -543,6 +604,50 @@ pub mod sw {
     /// KnockoutRecovery report carries `bugmansXXXXXXModifier`.
     pub const BUGMANS_KO_RECOVERY_MODIFIER: usize = index_of("BUGMANS_KO_RECOVERY_MODIFIER");
     // ── end §U1.5 ledger groups (u15ka) ──
+    // ── §U1.5 group C (u15kc) ──
+    /// StepTouchback: an empty touchback square keeps the ball; turn mode REGULAR.
+    pub const TOUCHBACK_NO_PLAYER_NO_BOUNCE: usize = index_of("TOUCHBACK_NO_PLAYER_NO_BOUNCE");
+    /// bb2025 StepTouchback: turn mode KICKOFF again (bb2016 / bb2020 stay REGULAR).
+    pub const TOUCHBACK_KICKOFF_BB2025: usize = index_of("TOUCHBACK_KICKOFF_BB2025");
+    /// bb2025 StepStallingPlayer: "did not stall after all" only for a stalling player.
+    pub const STALLING_REPORT_ONLY_WHEN_STALLING: usize = index_of("STALLING_REPORT_ONLY_WHEN_STALLING");
+    /// Keyword SPITE and ZOAT known by name.
+    pub const KEYWORDS_SPITE_AND_ZOAT: usize = index_of("KEYWORDS_SPITE_AND_ZOAT");
+    /// InjuryTypeStab(ForSpp): setInjury on the given (alternate) context.
+    pub const STAB_INJURY_IN_GIVEN_CONTEXT: usize = index_of("STAB_INJURY_IN_GIVEN_CONTEXT");
+    /// bb2025 self-inflicted chainsaw / Breathe Fire / vomit injuries name the acting player.
+    pub const SELF_INJURY_HAS_ATTACKER: usize = index_of("SELF_INJURY_HAS_ATTACKER");
+    /// bb2025: an acting-team player into the crowd or a trap door is a turnover without the ball.
+    pub const CROWD_TURNOVER_BB2025: usize = index_of("CROWD_TURNOVER_BB2025");
+    /// bb2020 StepTrapDoor: an acting-team player falling through is a turnover without the ball.
+    pub const TRAP_DOOR_TURNOVER_WITHOUT_BALL_BB2020: usize = index_of("TRAP_DOOR_TURNOVER_WITHOUT_BALL_BB2020");
+    /// bb2025 bounceBall out of the field: BALL_OUT_OF_BOUNDS; StepEndPunt ends the turn.
+    pub const PUNT_OUT_OF_BOUNDS_TURNOVER: usize = index_of("PUNT_OUT_OF_BOUNDS_TURNOVER");
+    /// bb2025 Tentacles hold: SKIP true (no pick-up).
+    pub const TENTACLES_HOLD_SKIPS_PICK_UP: usize = index_of("TENTACLES_HOLD_SKIPS_PICK_UP");
+    /// bb2025 Tentacles hold: END_PLAYER_ACTION true.
+    pub const TENTACLES_HOLD_ENDS_ACTION: usize = index_of("TENTACLES_HOLD_ENDS_ACTION");
+    /// bb2025 Dodgy Snack: updatePlayerMarkings on apply / removal.
+    pub const DODGY_SNACK_MARKINGS: usize = index_of("DODGY_SNACK_MARKINGS");
+    /// bb2025 Dodgy Snack kickoff: updatePlayerStateDependentProperties + markings, always.
+    pub const DODGY_SNACK_UPDATES_STATE_PROPERTIES: usize = index_of("DODGY_SNACK_UPDATES_STATE_PROPERTIES");
+    /// bb2025 Lone Fouler: offered on a broken double / stalling roll too.
+    pub const LONE_FOULER_DOUBLE_OR_STALLING: usize = index_of("LONE_FOULER_DOUBLE_OR_STALLING");
+    /// bb2025 StepChomp: a stood-up player chomps during a blitz.
+    pub const CHOMP_AFTER_STAND_UP_IN_BLITZ: usize = index_of("CHOMP_AFTER_STAND_UP_IN_BLITZ");
+    /// bb2025 PassMechanic: a stood-up blocker marks the dump-off thrower.
+    pub const DUMP_OFF_COUNTS_STOOD_UP_BLOCKER: usize = index_of("DUMP_OFF_COUNTS_STOOD_UP_BLOCKER");
+    /// bb2025 StepDropFallingPlayers: a stripped ball leaves no Safe Pair of Hands.
+    pub const STRIP_BALL_NO_SAFE_PAIR_OF_HANDS: usize = index_of("STRIP_BALL_NO_SAFE_PAIR_OF_HANDS");
+    /// bb2025 StateMechanic.reportInjury: a declined modification reports once (pre-regeneration).
+    pub const DECLINED_MODIFICATION_REPORTED_ONCE: usize = index_of("DECLINED_MODIFICATION_REPORTED_ONCE");
+    /// bb2025 StepHandleDropPlayerContext: attacker-side dialog to fAttackerId.
+    pub const INJURY_DIALOG_TO_ATTACKER: usize = index_of("INJURY_DIALOG_TO_ATTACKER");
+    /// bb2025 StepKickoffReturn: line of scrimmage players may return.
+    pub const KICKOFF_RETURN_FROM_LOS: usize = index_of("KICKOFF_RETURN_FROM_LOS");
+    /// bb2025 StepInitMoving: a target without a server move square ends the move.
+    pub const MOVE_NEEDS_SERVER_MOVE_SQUARE: usize = index_of("MOVE_NEEDS_SERVER_MOVE_SQUARE");
+    // ── end §U1.5 group C (u15kc) ──
 }
 
 #[cfg(test)]
@@ -564,7 +669,20 @@ mod u15j_tests {
                            (sw::DIVING_TACKLE_NOT_PINNED, "u14head"), (sw::GRAB_BLITZ_DEFAULT_ON, "u14head"),
                            (sw::TEAM_CAPTAIN_NO_RE_ROLL_SAVE, "u14head"),
                            // u15ka
-                           (sw::REGENERATION_RE_ROLL_SOURCES, "0909"), (sw::BUGMANS_KO_RECOVERY_MODIFIER, "0909")] {
+                           (sw::REGENERATION_RE_ROLL_SOURCES, "0909"), (sw::BUGMANS_KO_RECOVERY_MODIFIER, "0909"),
+                           // u15kc (group C)
+                           (sw::TOUCHBACK_NO_PLAYER_NO_BOUNCE, "0909"), (sw::TOUCHBACK_KICKOFF_BB2025, "0909"),
+                           (sw::STALLING_REPORT_ONLY_WHEN_STALLING, "0909"), (sw::KEYWORDS_SPITE_AND_ZOAT, "0909"),
+                           (sw::STAB_INJURY_IN_GIVEN_CONTEXT, "0909"), (sw::SELF_INJURY_HAS_ATTACKER, "0909"),
+                           (sw::CROWD_TURNOVER_BB2025, "0909"), (sw::TRAP_DOOR_TURNOVER_WITHOUT_BALL_BB2020, "0909"),
+                           (sw::PUNT_OUT_OF_BOUNDS_TURNOVER, "0909"), (sw::TENTACLES_HOLD_SKIPS_PICK_UP, "0909"),
+                           (sw::TENTACLES_HOLD_ENDS_ACTION, "0909"),
+                           (sw::DODGY_SNACK_MARKINGS, "0909"), (sw::DODGY_SNACK_UPDATES_STATE_PROPERTIES, "1121"),
+                           (sw::LONE_FOULER_DOUBLE_OR_STALLING, "1121"), (sw::CHOMP_AFTER_STAND_UP_IN_BLITZ, "u14head"),
+                           (sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER, "1121"), (sw::STRIP_BALL_NO_SAFE_PAIR_OF_HANDS, "1121"),
+                           (sw::DECLINED_MODIFICATION_REPORTED_ONCE, "u14head"), (sw::INJURY_DIALOG_TO_ATTACKER, "0909"),
+                           (sw::KICKOFF_RETURN_FROM_LOS, "0909"), (sw::MOVE_NEEDS_SERVER_MOVE_SQUARE, "1121"),
+                           ] {
             assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
             let points = ["0909", "1121", "u14head"];
             let from = points.iter().position(|p| *p == first).unwrap();

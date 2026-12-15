@@ -459,6 +459,8 @@ impl StepPushback {
                     //   publish CatchScatterThrowInMode.THROW_IN
                     //   publish ThrowInCoordinate(defenderCoordinate)
                     //   if sameTeam: publish END_TURN(true)
+                    let crowd_turnover_without_ball = game.rules == ffb_model::enums::Rules::Bb2025
+                        && game.server_revision.is_on(ffb_model::model::server_revision::sw::CROWD_TURNOVER_BB2025);
                     let ball_at_defender = game.field_model.ball_coordinate
                         .map(|bc| bc == defender_coord)
                         .unwrap_or(false);
@@ -469,9 +471,15 @@ impl StepPushback {
                         ));
                         extra_params.push(StepParameter::ThrowInCoordinate(defender_coord));
                         // Java: if sameTeam → publish END_TURN(true)
-                        if same_team {
+                        if same_team && !crowd_turnover_without_ball {
                             extra_params.push(StepParameter::EndTurn(true));
                         }
+                    }
+                    // CROWD_TURNOVER_BB2025 (n147 + n150, 07-18): `if (sameTeam)` moved out of the
+                    // ball branch (bb2025 StepPushback.java:199-201 at 0909): an acting-team player
+                    // pushed into the crowd is a turnover with or without the ball. bb2020 keeps 3.2.0.
+                    if same_team && crowd_turnover_without_ball {
+                        extra_params.push(StepParameter::EndTurn(true));
                     }
 
                     // Java: publishParameter(STARTING_PUSHBACK_SQUARE, null) — this also updates
@@ -1113,6 +1121,28 @@ mod tests {
             game.field_model.player_coordinate("p1"), Some(FieldCoordinate::new(1, 5)),
             "the block's original defender must NOT be removed by a chain crowd push"
         );
+    }
+
+    /// n147 + n150: from CROWD_TURNOVER_BB2025 an acting-team player pushed into the crowd
+    /// WITHOUT the ball ends the turn (bb2025 StepPushback.java:199-201 at 0909, `if (sameTeam)`
+    /// outside the ball branch); 3.2.0 (:195-200) only with the ball.
+    #[test]
+    fn an_own_player_pushed_into_the_crowd_ends_the_turn_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, want) in [("base", false), ("0909", true)] {
+            let mut step = StepPushback::new();
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.home_playing = true;
+            game.team_home.players.push(ffb_model::model::player::Player { id: "own".into(), ..Default::default() });
+            game.defender_id = Some("own".into());
+            let edge = FieldCoordinate::new(0, 5);
+            game.field_model.set_player_coordinate("own", edge);
+            step.starting_pushback_square = Some(PushbackSquare::new(edge, Direction::West, true));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.field_model.player_coordinate("own"), None, "crowd push");
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))), want, "{rev}");
+        }
     }
 
     // ── chain pushback moves the occupant, not the original defender ─────────

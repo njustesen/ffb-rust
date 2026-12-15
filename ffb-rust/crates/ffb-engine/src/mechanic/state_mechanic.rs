@@ -51,9 +51,15 @@ pub trait StateMechanic: Send + Sync {
     fn report_injury(&self, game: &mut Game, injury_result: &mut InjuryResult) -> Option<GameEvent> {
         let ctx = injury_result.injury_context();
         let pre_regen = injury_result.is_pre_regeneration();
+        // DECLINED_MODIFICATION_REPORTED_ONCE (n391 a23d4af39, master 12-04; bb2025
+        // StateMechanic.java:132 at u14head): a declined modification is handled specially only
+        // before regeneration; afterwards only the cas part is reported like any other injury.
+        let declined_handled = pre_regen || !game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::DECLINED_MODIFICATION_REPORTED_ONCE);
         // Java `playSound = false` only for a modified context not reported yet.
         let play_sound = !(ctx.modification == InjuryModification::NONE
             && ctx.modified_injury_context.is_some()
+            && declined_handled
             && !injury_result.is_already_reported());
 
         // Determine which parts of the injury to skip in the report.
@@ -64,7 +70,7 @@ pub trait StateMechanic: Send + Sync {
             if ctx.modification == InjuryModification::INJURY {
                 skip = if pre_regen { SkipInjuryParts::ArmourAndCas } else { SkipInjuryParts::EverythingButCas };
             }
-        } else if injury_result.injury_context().modified_injury_context.is_some() {
+        } else if injury_result.injury_context().modified_injury_context.is_some() && declined_handled {
             let mod_ctx_modification = injury_result.injury_context()
                 .modified_injury_context.as_ref().unwrap().modification;
             if injury_result.is_already_reported() {
@@ -467,6 +473,35 @@ mod tests {
         g.step_sound = None;
         m.report_injury(&mut g, &mut ir);
         assert_eq!(g.step_sound, None);
+    }
+
+    /// n391 (a23d4af39): after regeneration a declined ARMOUR modification reports only the cas
+    /// part from DECLINED_MODIFICATION_REPORTED_ONCE on (bb2025 StateMechanic.java:132 at u14head;
+    /// the call order of upstream StateMechanicReportInjuryTest); 3.2.0 reports the injury again.
+    #[test]
+    fn a_declined_modification_reports_only_cas_after_regeneration_from_the_switch_on() {
+        use crate::injury::InjuryContext;
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, last) in [("base", "INJURY"), ("1121", "INJURY"), ("head", "EVERYTHING_BUT_CAS")] {
+            let m = TestMechanic;
+            let mut g = make_game();
+            g.server_revision = ServerRevision::at(rev).unwrap();
+            let mut ir = InjuryResult::new(ApothecaryMode::Defender);
+            ir.injury_context.defender_id = Some("p1".into());
+            let mut modified = InjuryContext::new(ApothecaryMode::Defender);
+            modified.modification = InjuryModification::ARMOUR;
+            ir.injury_context.modified_injury_context = Some(Box::new(modified));
+            m.report_injury(&mut g, &mut ir);
+            m.report_injury(&mut g, &mut ir);
+            ir.set_already_reported(false);
+            ir.passed_regeneration();
+            m.report_injury(&mut g, &mut ir);
+            let json = g.report_list.to_json_value();
+            let skips: Vec<String> = json["reports"].as_array().unwrap().iter()
+                .map(|r| r["skipInjuryParts"].as_str().unwrap_or("").to_string()).collect();
+            assert_eq!(skips.len(), 3, "{rev} {skips:?}");
+            assert_eq!(skips[2], last, "{rev} {skips:?}");
+        }
     }
 
     #[test]

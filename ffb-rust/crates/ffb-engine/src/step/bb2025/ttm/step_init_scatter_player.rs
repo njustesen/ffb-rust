@@ -222,6 +222,15 @@ impl StepInitScatterPlayer {
             for p in crowd_params {
                 outcome = outcome.publish(p);
             }
+            // CROWD_TURNOVER_BB2025 (n147 + n150, 07-18): bb2025 StepInitScatterPlayer.java:269-271
+            // at 0909, an acting-team thrown player into the crowd ends the turn (with or without
+            // the ball; TtmToCrowdHandler publishes it for a carrier as at 3.2.0).
+            if game.rules == ffb_model::enums::Rules::Bb2025
+                && game.server_revision.is_on(ffb_model::model::server_revision::sw::CROWD_TURNOVER_BB2025)
+                && game.is_active_team_player(&thrown_player_id)
+            {
+                outcome = outcome.publish(StepParameter::EndTurn(true));
+            }
             // Java: publishParameter THROWN_PLAYER_ID, STATE, HAS_BALL, IS_KICKED_PLAYER; NEXT_STEP
             outcome
                 .publish(StepParameter::ThrownPlayerId(self.thrown_player_id.clone()))
