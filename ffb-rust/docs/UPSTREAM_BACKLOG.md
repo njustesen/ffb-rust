@@ -405,7 +405,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   `Game`'s default, the newest). gui_check every mode and scenario green on both pairs (head:
   u14head + ffb-ai-u17-head.jar; 3.2.0: base + ffb-ai-cert27.jar), whole_game_fallbacks 0;
   the replay check now waits for the batches (the head client lost that race).
-- [ ] **U1.8 Baseline on the head oracle.** On a frozen pair: the four game suites, options and
+- [~] **U1.8 Baseline on the head oracle.** On a frozen pair: the four game suites, options and
   the views at the fixed sizes; the 3.2.0 profile's mirror and skill suites as the regression
   check. Reds worked as usual.
   - 12-15 (goblin agent, branch worktree-agent-a42f88b6b89ec8ff6): the cert31h smoke's goblin
@@ -456,7 +456,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U2 — BB2025 replays on the head oracle
 
-- [ ] **U2.1** Re-follow all 2,201; every Rust tape to its end (per red: the Java class, a unit
+- [~] **U2.1** Re-follow all 2,201; every Rust tape to its end (per red: the Java class, a unit
   test red first, the fix).
   - 12-15 (U2.1/U2.2/U3.2 agent, branch worktree-agent-acb11b920b8bdd9c7): **partial, 155 of
     2,201 followed** with `--profile auto` (`scripts/refollow_all.py`, `D:/ffb_scratch/u21/run`;
@@ -480,7 +480,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     D:/ffb_scratch/target-agentu21/release/tape_replay.exe`. Then run `tapes` (same list, outdir
     and jars, plus `--rust`), then `tally`, and then U2.2's `classify_stops.py --doc`. That is
     about 2,046 replays left, roughly 15 h on 2 workers.
-- [ ] **U2.2 Stops by bucket.** `classify_stops.py` regenerates `docs/REPLAY_STOPS_BB2025.md`. A
+- [~] **U2.2 Stops by bucket.** `classify_stops.py` regenerates `docs/REPLAY_STOPS_BB2025.md`. A
   bucket closes as a Rust fix, a follower fix, a switch (U1.5) or a named limit with its Java
   line. No per-replay work below a bucket of 3.
   - 12-15 (same agent): `docs/REPLAY_STOPS_BB2025.md` regenerated from the partial U2.1 run
