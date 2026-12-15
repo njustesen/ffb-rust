@@ -1,16 +1,20 @@
 """UPSTREAM_BACKLOG U4.1: one census over all parity evidence on disk, per edition.
 
-    python -I scripts/census.py cert24 [--replay-suite DIR] [--bb2016-tapes DIR] [--bb2016-verdicts FILE]
+    python -I scripts/census.py cert27 [--replay-suite DIR] [--bb2016-tapes DIR] [--bb2016-verdicts FILE]
+                                       [--bb2020-verdicts F1,F2] [--views-cert CERT]
                                        [--bc-set NAME] [--suite-root DIR] [--out docs/CENSUS.md]
                                        [--json D:/ffb_scratch/census_<cert>.json]
 
 Counts what green runs kept on disk; plays nothing. The evidence and what each kept:
 
   views    D:/ffb_view_<cert>_{mirror0,mirror1.0,mirror1e6,cross,star}: one `<job>.coverage.json`
-           per game (ffb-parity FFB_COVERAGE_JSON). The client-view suites replay the cert's
-           mirror / cross / star cells; the sweep runs themselves keep only verdict logs
-           (`<suite>_<cert>/scratch/sweep_w*.log`), so the views are those suites' per-game record.
-           Green = an `OK` line in the root's summary.txt (cert_tally.VIEW_GREEN).
+           per game (ffb-parity FFB_COVERAGE_JSON), the only source of Rust step run counts.
+           Green = an `OK` line in the root's summary.txt (cert_tally.VIEW_GREEN). A cert that ran
+           no view suite (cert27) takes the step counts alone from the newest earlier cert with all
+           five roots (--views-cert).
+  game     the mirror, bias, cross and star suites' per-game logs: D:/ffb_star/{mirror,bias,cross}_<cert>
+           and D:/ffb_star/<cert> (star), files as skill. Green = the seeds of a cert_tally.strict
+           line in <suite-root>/<suite>_<cert>/scratch/sweep_w*.log (seeds are unique per run).
   skill    D:/ffb_sksweep/<cert>/root_<ed>_<squad>/...: per seed `seed_N_{java,rust}.jsonl`,
            `_java_reports.jsonl`, `_rust_reports.jsonl`, `_rust_events.jsonl`. Green = a
            results.txt line matching cert_tally.SKILL_GREEN; only that line's seeds are read.
@@ -18,9 +22,10 @@ Counts what green runs kept on disk; plays nothing. The evidence and what each k
            summary.txt line cert_tally.strict accepts; only that line's seeds are read.
   star     <suite-root>/starjobs_<cert>/scratch/sweep_w*.log verdict lines `[star.A|star.B]`
            (cert_tally.GREEN): the stars each green gate fielded.
-  tapes    the replay suite (<dir>/<id>/, green = both `java` and `rust` OK in tapes.log, as
-           replay_suite.tape_results reads it), the bb2016 tapes (<dir>/<id>/, green = an `OK`
-           line in the verdicts file: Rust tape_replay; Java recorded them) and the BC set
+  tapes    the replay suite (D:/ffb_replay_suite/<cert>/<id>/, green = both `java` and `rust` OK in
+           tapes.log, as replay_suite.tape_results reads it), the bb2016 92 and the bb2020 300
+           (U3.2 set bb2020_u31) tapes (green = an `OK` line in a verdicts file: Rust tape_replay;
+           Java recorded them; a replay already in the replay suite is not counted twice) and the BC set
            (D:/ffb_bcset/<name>/games/s<seed>/tape/*/, green = a `bc GREEN` verdict, Java and Rust
            both replayed it). Each tape: commands.jsonl (client commands), dice.tape
            (`<sides> <value>` per die), init.json (the game at the tape's start: edition from the
@@ -40,9 +45,10 @@ Columns and denominators (per edition):
                  GameEvent roll kinds whose Java report or step is registered for the edition
                  (roll_event_editions), those with no Java table, and any seen in the edition.
                  (b) die sizes from the tapes' dice.tape.
-  dialogs        no evidence source: the logs record decisions at activations only (`dialog` is
-                 always None); the per-prompt counter R1.1 left open does not exist yet.
-                 Denominator listed: DialogId.java.
+  dialogs        the U6.2 `decision` lines (`{"i":N,"type":"decision","dialog":"<DialogId name>",...}`,
+                 ParityRunner.observeDialog, from cert25 on) in the green games' seed_N_java.jsonl.
+                 Denominator: the DialogIds the Java server builds a parameter for in the edition
+                 (dialog_registry: `new Dialog<X>Parameter(` sites in ffb-server by @RulesCollection).
   client commands  tapes only (the engine suites call the engines directly). Denominator:
                  NetCommandId.java client commands that reach a game (session / UI ones listed apart).
   inducements    tapes: held (init.json inducementSet, BC clientBuyInducements) and used
@@ -149,6 +155,104 @@ def _strip_java(t):
     return re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"', blank, t, flags=re.S)
 
 
+_SERVER_FILES = []
+
+
+def java_server_files():
+    """(path, path relative to the server package, source, source with comments / strings blanked) of
+    every ffb-server .java file; read once."""
+    if not _SERVER_FILES:
+        for dp, _, fns in os.walk(JAVA_SERVER):
+            for fn in sorted(fns):
+                if fn.endswith('.java'):
+                    path = os.path.join(dp, fn)
+                    raw = read(path)
+                    rel = os.path.relpath(path, JAVA_SERVER).replace('\\', '/').replace('com/fumbbl/ffb/server/', '')
+                    _SERVER_FILES.append((path, rel, raw, _strip_java(raw)))
+    return _SERVER_FILES
+
+
+def java_decls(raw, t, rel):
+    """The class declarations of one file: name, abstract, extends, the Rules values of its
+    @RulesCollection(s) ([] without one), body span, line."""
+    decls = []
+    for m in CLASS_RE.finditer(t):
+        # body span by brace matching
+        depth, i = 0, m.end() - 1
+        while i < len(t):
+            if t[i] == '{':
+                depth += 1
+            elif t[i] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        # annotations: the lines right above the declaration that are annotation lines
+        head = t[:m.start()].split('\n')
+        ann, k = [], len(head) - 1
+        tail = head[k].strip() if head else ''
+        if tail:
+            ann.append(tail)
+        k -= 1
+        while k >= 0:
+            s = head[k].strip()
+            if s.startswith('@') or (ann and s and re.match(r'^[@)}\s,]', s)) or s.startswith('Rules'):
+                ann.append(s)
+                k -= 1
+                continue
+            break
+        ann_text = ' '.join(ann)
+        rules = re.findall(r'Rules\.(\w+)', ann_text) if 'RulesCollection' in ann_text else []
+        if 'RulesCollection' in ann_text and not rules:
+            rules = ['COMMON']          # @RulesCollection with the default value
+        line = raw.count('\n', 0, m.start()) + 1
+        decls.append({'name': m.group(2), 'abstract': 'abstract' in m.group(1), 'extends': (m.group(3) or '').split('.')[-1],
+                      'rules': rules, 'start': m.end(), 'end': i, 'file': rel, 'line': line, 'id': None})
+    return decls
+
+
+def dialog_registry():
+    """U4.1: the DialogIds the Java server can raise per edition.
+
+    A dialog reaches a game only as an IDialogParameter the server builds (`new Dialog<X>Parameter(`
+    in ffb-server; UtilServerDialog.showDialog sets it on the game, ParityRunner.observeDialog logs
+    `getId().getName()`). Each parameter class names its DialogId in `getId() { return DialogId.X; }`
+    (ffb-common/.../dialog/). The edition of a construction site is the @RulesCollection of the
+    innermost enclosing server class that has one (Scanner.java:145-169, as for steps); a site in a
+    class with none (a handler, a util) counts for every edition. Client-only ids (about, keyBindings,
+    ...) are never built by the server and so are not in any edition.
+    Returns ({edition: {dialog name: [site, ...]}}, {DialogId name: CONST}, [unresolved parameter classes])."""
+    did = read(os.path.join(JAVA_COMMON, 'dialog', 'DialogId.java'))
+    const_to_name = dict(re.findall(r'\b([A-Z][A-Z_0-9]+)\(\s*"(\w+)"', did))
+    param_id = {}
+    for dp, _, fns in os.walk(os.path.join(JAVA_COMMON, 'dialog')):
+        for fn in fns:
+            if fn.endswith('Parameter.java'):
+                t = _strip_java(read(os.path.join(dp, fn)))
+                g = re.search(r'DialogId\s+getId\s*\(\s*\)\s*\{\s*return\s+DialogId\.(\w+)\s*;', t)
+                if g:
+                    param_id[fn[:-5]] = const_to_name.get(g.group(1), g.group(1))
+    reg = {e: defaultdict(list) for e in EDITIONS}
+    unresolved = set()
+    for path, rel, raw, t in java_server_files():
+        news = list(re.finditer(r'new\s+(Dialog\w+Parameter)\s*\(', t))
+        if not news:
+            continue
+        decls = java_decls(raw, t, rel)
+        for g in news:
+            name = param_id.get(g.group(1))
+            if not name:
+                unresolved.add(g.group(1))
+                continue
+            inner = sorted((d for d in decls if d['start'] <= g.start() <= d['end']), key=lambda d: -d['start'])
+            rules = next((d['rules'] for d in inner if d['rules']), [])
+            site = '%s:%d' % (rel, raw.count('\n', 0, g.start()) + 1)
+            for e in EDITIONS:
+                if not rules or 'COMMON' in rules or e.upper() in rules:
+                    reg[e][name].append(site)
+    return {e: dict(v) for e, v in reg.items()}, const_to_name, sorted(unresolved)
+
+
 def java_step_registry():
     """What Java's StepFactory registers per edition.
 
@@ -163,60 +267,21 @@ def java_step_registry():
     an edition's class pushes by `new` (not through the factory) is added for that edition.
     Returns ({edition: {STEP_ID: [class@Rules, ...]}}, [classes with a getId but no annotation])."""
     classes = {}   # simple name -> dict
-    for dp, _, fns in os.walk(JAVA_SERVER):
-        for fn in fns:
-            if not fn.endswith('.java'):
-                continue
-            path = os.path.join(dp, fn)
-            raw = read(path)
-            t = _strip_java(raw)
-            rel = os.path.relpath(path, JAVA_SERVER).replace('\\', '/').replace('com/fumbbl/ffb/server/', '')
-            decls = []
-            for m in CLASS_RE.finditer(t):
-                # body span by brace matching
-                depth, i = 0, m.end() - 1
-                while i < len(t):
-                    if t[i] == '{':
-                        depth += 1
-                    elif t[i] == '}':
-                        depth -= 1
-                        if depth == 0:
-                            break
-                    i += 1
-                # annotations: the lines right above the declaration that are annotation lines
-                head = t[:m.start()].split('\n')
-                ann, k = [], len(head) - 1
-                tail = head[k].strip() if head else ''
-                if tail:
-                    ann.append(tail)
-                k -= 1
-                while k >= 0:
-                    s = head[k].strip()
-                    if s.startswith('@') or (ann and s and re.match(r'^[@)}\s,]', s)) or s.startswith('Rules'):
-                        ann.append(s)
-                        k -= 1
-                        continue
-                    break
-                ann_text = ' '.join(ann)
-                rules = re.findall(r'Rules\.(\w+)', ann_text) if 'RulesCollection' in ann_text else []
-                if 'RulesCollection' in ann_text and not rules:
-                    rules = ['COMMON']          # @RulesCollection with the default value
-                line = raw.count('\n', 0, m.start()) + 1
-                decls.append({'name': m.group(2), 'abstract': 'abstract' in m.group(1), 'extends': (m.group(3) or '').split('.')[-1],
-                              'rules': rules, 'start': m.end(), 'end': i, 'file': rel, 'line': line, 'id': None})
-            for g in re.finditer(r'StepId\s+getId\s*\(\s*\)\s*\{\s*return\s+StepId\.(\w+)\s*;', t):
-                inner = [d for d in decls if d['start'] <= g.start() <= d['end']]
-                if inner:
-                    max(inner, key=lambda d: d['start'])['id'] = g.group(1)
-            imports = dict((m.group(2), m.group(1)) for m in re.finditer(r'import\s+([\w.]+\.(\w+))\s*;', raw))
-            pkg = os.path.dirname(rel)
-            # steps a class pushes by constructor, past the factory (`getStepStack().push(new StepX(`)
-            news = [(g.group(1), raw.count('\n', 0, g.start()) + 1, g.start())
-                    for g in re.finditer(r'push\(\s*new\s+(Step\w+)\s*\(', t)]
-            for d in decls:
-                d['imports'], d['pkg'] = imports, pkg
-                d['news'] = [(n, ln) for n, ln, pos in news if d['start'] <= pos <= d['end']]
-                classes.setdefault(d['name'], []).append(d)
+    for path, rel, raw, t in java_server_files():
+        decls = java_decls(raw, t, rel)
+        for g in re.finditer(r'StepId\s+getId\s*\(\s*\)\s*\{\s*return\s+StepId\.(\w+)\s*;', t):
+            inner = [d for d in decls if d['start'] <= g.start() <= d['end']]
+            if inner:
+                max(inner, key=lambda d: d['start'])['id'] = g.group(1)
+        imports = dict((m.group(2), m.group(1)) for m in re.finditer(r'import\s+([\w.]+\.(\w+))\s*;', raw))
+        pkg = os.path.dirname(rel)
+        # steps a class pushes by constructor, past the factory (`getStepStack().push(new StepX(`)
+        news = [(g.group(1), raw.count('\n', 0, g.start()) + 1, g.start())
+                for g in re.finditer(r'push\(\s*new\s+(Step\w+)\s*\(', t)]
+        for d in decls:
+            d['imports'], d['pkg'] = imports, pkg
+            d['news'] = [(n, ln) for n, ln, pos in news if d['start'] <= pos <= d['end']]
+            classes.setdefault(d['name'], []).append(d)
 
     def resolve(name, d):
         """Class `name` as seen from class d: the imported one, else the one in d's package."""
@@ -385,14 +450,29 @@ def seeds_of(line):
     return range(int(m.group(1)), int(m.group(2)) + 1) if m else range(0)
 
 
-def views(cen, cert):
+def views_complete(cert):
+    return all(os.path.exists('D:/ffb_view_%s_%s/summary.txt' % (cert, s)) for s in VIEW_SUFFIXES)
+
+
+def views_fallback(cert):
+    """U4.1: the newest certification before `cert` whose five view roots all have a summary.txt."""
+    m = re.match(r'cert(\d+)$', cert)
+    for n in range(int(m.group(1)) - 1, 0, -1) if m else ():
+        if views_complete('cert%d' % n):
+            return 'cert%d' % n
+    return None
+
+
+def views(cen, cert, steps_only=False):
+    """steps_only: the views of another certification, read for the Rust step run counts alone (the
+    one column with no other per-game source); reports, events and prayers stay this cert's."""
     for suffix in VIEW_SUFFIXES:
         root = 'D:/ffb_view_%s_%s' % (cert, suffix)
         summ = os.path.join(root, 'summary.txt')
         if not os.path.exists(summ):
             cen.notes.append('views %s: no summary.txt, not counted' % root)
             continue
-        src = 'view-' + suffix
+        src = ('steps@%s-view-' % cert if steps_only else 'view-') + suffix
         for line in open(summ, encoding='utf-8', errors='replace'):
             if not cert_tally.VIEW_GREEN.search(line):
                 continue
@@ -406,6 +486,8 @@ def views(cen, cert):
             cen.games[ed][src] += d.get('games', 0)
             for k, v in (d.get('step_ids_rust') or {}).items():
                 cen.add(ed, 'step_rust', k, v)
+            if steps_only:
+                continue
             for k, v in (d.get('report_kinds_java') or {}).items():
                 cen.add(ed, 'report_java', k, v)
             for k, v in (d.get('report_kinds_rust') or {}).items():
@@ -427,6 +509,14 @@ def engine_game(cen, ed, files):
     if jl:
         with open(jl, encoding='utf-8', errors='replace') as f:
             for line in f:
+                if line.startswith('{"i":') and '"type":"decision"' in line[:40]:
+                    # U6.2: one line per dialog the game carried (ParityRunner.observeDialog: the
+                    # DialogId name, once per step index, id and legal set); green games compare them
+                    # with Rust's (ACTIONS), so Java's line stands for both.
+                    m = re.search(r'"dialog":"(\w+)"', line)
+                    if m:
+                        cen.add(ed, 'dialog', m.group(1))
+                    continue
                 m = re.search(r'"stack":"([^"]*)"', line)
                 if m:
                     for name in {e.split(':', 1)[0] for e in m.group(1).split(';') if e}:
@@ -449,20 +539,25 @@ def engine_game(cen, ed, files):
     if p:
         with open(p, encoding='utf-8', errors='replace') as f:
             for line in f:
-                m = re.match(r'\{"type":"(\w+)"', line)
-                if not m:
+                # the keys are written sorted ({"home_won":..,"i":..,"type":..}), so the top-level
+                # `type` is not first: parse the line (a nested object may carry a `type` too)
+                try:
+                    ev = json.loads(line)
+                except ValueError:
                     continue
-                cen.add(ed, 'event', m.group(1))
-                if m.group(1) == 'prayerRoll':
-                    pm = re.search(r'"prayer_id":"(\w+)"', line)
-                    if pm:
-                        cen.add(ed, 'prayer', pm.group(1))
+                kind = ev.get('type') if isinstance(ev, dict) else None
+                if not kind:
+                    continue
+                cen.add(ed, 'event', kind)
+                if kind == 'prayerRoll' and ev.get('prayer_id'):
+                    cen.add(ed, 'prayer', ev['prayer_id'])
 
 
 def index_seeds(root):
     """{seed: {suffix: path}} for every seed_N_* file under root."""
     out = defaultdict(dict)
-    for dp, _, fns in os.walk(root):
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d != 'java_server' and not d.startswith('jvm_')]   # roster copies, JVM scratch
         for fn in fns:
             m = re.match(r'seed_(\d+)_(.+)$', fn)
             if m:
@@ -539,6 +634,39 @@ def star_suite(cen, cert, suite_root):
                 cen.add(ed, 'star_suite', s, n)
 
 
+# U4.1: the game suites keep each game's logs (ffb-parity's --out root per cell) on D:; the verdict
+# lines in <suite-root>/<suite>_<cert>/scratch/sweep_w*.log name each cell's seeds, and seeds are
+# unique across runs (seed_alloc.py), so a green line's seeds find its games under the suite's root.
+GAME_SUITES = (('mirror', 'mirror_%s', 'D:/ffb_star/mirror_%s'), ('bias', 'bias_%s', 'D:/ffb_star/bias_%s'),
+               ('cross', 'cross_%s', 'D:/ffb_star/cross_%s'), ('star', 'starjobs_%s', 'D:/ffb_star/%s'))
+
+
+def game_suites(cen, cert, suite_root):
+    for label, logdir, root in GAME_SUITES:
+        logs = sorted(glob.glob(os.path.join(suite_root, logdir % cert, 'scratch', 'sweep_w*.log')) +
+                      glob.glob(os.path.join(suite_root, logdir % cert, 'scratch', 'sweep_w*.log.lost')))
+        root = root % cert
+        if not logs or not os.path.isdir(root):
+            cen.notes.append('%s suite: no verdict logs or no game root (%s)' % (label, root))
+            continue
+        idx = index_seeds(root)
+        src = 'game-' + label
+        for f in logs:
+            for line in open(f, encoding='utf-8', errors='replace'):
+                if 'PARITY:' not in line or not cert_tally.strict(line, 2, False):
+                    continue
+                m = re.search(r' (bb20\d\d) ', line)
+                if not m:
+                    continue
+                ed = m.group(1)
+                for s in seeds_of(line):
+                    if s in idx:
+                        cen.games[ed][src] += 1
+                        engine_game(cen, ed, idx[s])
+                    else:
+                        cen.notes.append('%s suite %s: green seed %d not on disk under %s' % (label, ed, s, root))
+
+
 def tape_edition(init):
     for o in init['game'].get('gameOptions', {}).get('gameOptionArray', []):
         if o.get('gameOptionId') == 'rulesVersion':
@@ -610,23 +738,40 @@ def tape(cen, d, src, stars, prayers):
 
 def tapes(cen, args, stars, prayers):
     # replay suite: green = both replays OK in tapes.log (replay_suite.tape_results)
-    log = os.path.join(args.replay_suite, 'tapes.log')
-    if os.path.exists(log):
+    # A replay is counted once: the replay suite's tape (followed by the cert's own jar) before the
+    # same replay's tape in a set below.
+    seen = set()
+    for k, suite in enumerate([args.replay_suite] + [s for s in args.extra_replay_suites.split(',')
+                                                     if s and os.path.normcase(s) != os.path.normcase(args.replay_suite)]):
+        log = os.path.join(suite, 'tapes.log')
+        if not os.path.exists(log):
+            cen.notes.append('replay suite: no %s' % log)
+            continue
+        label = 'tape-replay-suite' if k == 0 else 'tape-' + os.path.basename(suite.rstrip('/\\'))
         for rid, v in sorted(replay_suite.tape_results(log).items()):
-            if v.get('java') == 'OK' and v.get('rust') == 'OK':
-                tape(cen, os.path.join(args.replay_suite, rid), 'tape-replay-suite', stars, prayers)
-    else:
-        cen.notes.append('replay suite: no %s' % log)
-    # bb2016 tapes: green = an OK line in the verdicts file naming the tape directory
-    if os.path.exists(args.bb2016_verdicts):
-        for line in open(args.bb2016_verdicts, encoding='utf-8', errors='replace'):
-            m = re.match(r'OK (\S+) ', line)
-            if m:
-                d = os.path.join(args.bb2016_tapes, os.path.basename(m.group(1).rstrip('/\\')))
-                if os.path.isdir(d):
-                    tape(cen, d, 'tape-bb2016', stars, prayers)
-    else:
-        cen.notes.append('bb2016 tapes: no %s' % args.bb2016_verdicts)
+            if v.get('java') == 'OK' and v.get('rust') == 'OK' and rid not in seen:
+                seen.add(rid)
+                tape(cen, os.path.join(suite, rid), label, stars, prayers)
+    # tape sets: green = an OK line naming the tape directory (Rust tape_replay; Java recorded the
+    # tape). The bb2016 92 (U3.3) and the bb2020 300 (U3.2, set bb2020_u31).
+    for label, tdir, verdicts in (('tape-bb2016', args.bb2016_tapes, args.bb2016_verdicts),
+                                  ('tape-bb2020', None, args.bb2020_verdicts)):
+        files = [v for v in verdicts.split(',') if v]
+        for vf in files:
+            if not os.path.exists(vf):
+                cen.notes.append('%s: no %s' % (label, vf))
+                continue
+            for line in open(vf, encoding='utf-8', errors='replace'):
+                m = re.match(r'OK (\S+) ', line)
+                if not m:
+                    continue
+                path = m.group(1).rstrip('/\\')
+                rid = re.split(r'[/\\]', path)[-1]
+                d = os.path.join(tdir, rid) if tdir else path
+                if rid in seen or not os.path.isdir(d):
+                    continue
+                seen.add(rid)
+                tape(cen, d, label, stars, prayers)
     # BC set: green = `bc GREEN ... seed=N`
     bc = os.path.join('D:/ffb_bcset', args.bc_set)
     ver = os.path.join(bc, 'verdicts.txt')
@@ -651,9 +796,23 @@ def fmt(counter, keys=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('cert')
-    ap.add_argument('--replay-suite', default='D:/ffb_scratch/replay_suite_d22b')
+    ap.add_argument('--replay-suite', default=None,
+                    help='the replay suite run (default D:/ffb_replay_suite/<cert> when it exists, '
+                         'else D:/ffb_scratch/replay_suite_d22b)')
+    ap.add_argument('--extra-replay-suites', default='D:/ffb_scratch/replay_suite_d22b',
+                    help='comma-separated earlier replay-suite runs whose green tapes are other replays '
+                         '(d22b: the pre-U2.4 sample of 100 bb2025 replays, a different draw); a replay '
+                         'already counted is skipped')
     ap.add_argument('--bb2016-tapes', default='D:/ffb_scratch/bb2016_92h')
     ap.add_argument('--bb2016-verdicts', default='D:/ffb_scratch/u33_tapes/all92h.txt')
+    ap.add_argument('--bb2020-verdicts',
+                    default='D:/ffb_scratch/u32_final_rust.log,D:/ffb_scratch/u41_bb2020_reds_cert27.txt',
+                    help='comma-separated verdict files of the bb2020_u31 tapes (`OK <tape dir> ...` lines): '
+                         'U3.2\'s final Rust run (295 OK) and the 5 it left red, replayed OK on '
+                         'tape_replay-cert27 for U4.1')
+    ap.add_argument('--views-cert', default=None,
+                    help='certification whose client views give the Rust step run counts (default: the '
+                         'cert when its five view roots exist, else the newest earlier one that has them)')
     ap.add_argument('--bc-set', default='bc8')
     ap.add_argument('--suite-root', default=None,
                     help='directory holding <suite>_<cert>/ (default: the checkout root cert_tally uses, '
@@ -662,6 +821,11 @@ def main():
     ap.add_argument('--json', default=None)
     a = ap.parse_args()
     a.json = a.json or 'D:/ffb_scratch/census_%s.json' % a.cert
+    if a.replay_suite is None:
+        own = 'D:/ffb_replay_suite/%s' % a.cert
+        a.replay_suite = own if os.path.exists(os.path.join(own, 'tapes.log')) else 'D:/ffb_scratch/replay_suite_d22b'
+    if a.views_cert is None:
+        a.views_cert = a.cert if views_complete(a.cert) else (views_fallback(a.cert) or a.cert)
     if a.suite_root is None:
         for cand in (REPO, 'C:/Users/Admin/niels/ffb-rust'):
             if os.path.isdir(os.path.join(cand, 'starjobs_' + a.cert)):
@@ -681,6 +845,7 @@ def main():
     rolls = roll_events()
     roll_eds = roll_event_editions(rolls, reports, all_reports, java_steps)
     dialogs = java_ids(os.path.join('dialog', 'DialogId.java'))
+    dialog_reg, _, dialog_unresolved = dialog_registry()
     commands = [c for c in java_ids(os.path.join('net', 'NetCommandId.java'))
                 if c.startswith('client') or c in ('targetSelected', 'blitzTargetSelected')]
     game_commands = [c for c in commands if c not in SESSION_COMMANDS]
@@ -692,9 +857,17 @@ def main():
     if unannotated:   # Scanner.java:164-166 throws on these; none expected
         cen.notes.append('Java step classes with a getId but no @RulesCollection: %s' % ', '.join(unannotated))
     timing = {}
-    for label, fn in (('views', lambda: views(cen, a.cert)), ('skill', lambda: skill_suite(cen, a.cert)),
+    if dialog_unresolved:
+        cen.notes.append('dialog parameter classes built by the server with no `getId() { return DialogId.X; }`: %s'
+                         % ', '.join(dialog_unresolved))
+    if a.views_cert != a.cert:
+        cen.notes.append('views: %s kept no client-view roots (D:/ffb_view_%s_*); the Rust step run counts are '
+                         '%s\'s green views (steps only)' % (a.cert, a.cert, a.views_cert))
+    for label, fn in (('views', lambda: views(cen, a.views_cert, a.views_cert != a.cert)),
+                      ('skill', lambda: skill_suite(cen, a.cert)),
                       ('options', lambda: options_suite(cen, a.cert)),
                       ('star suite', lambda: star_suite(cen, a.cert, a.suite_root)),
+                      ('game suites', lambda: game_suites(cen, a.cert, a.suite_root)),
                       ('tapes', lambda: tapes(cen, a, stars, prayers))):
         t = time.time()
         fn()
@@ -716,9 +889,15 @@ def main():
          'verdicts: `docs/NEVER_REACHED.md` classifies every zero (U4.2).', '',
          '## Evidence', '',
          '| Source | Where | Green filter | What it kept |', '|---|---|---|---|',
-         '| views | `D:/ffb_view_%s_{%s}` | `OK` line in summary.txt | one `<job>.coverage.json` per game: '
-         'Rust StepIds run, report ids (Java, Rust), GameEvent kinds, prayers. The mirror / cross / star '
-         'sweeps themselves keep only verdict logs, so the views are their per-game record |' % (a.cert, ','.join(VIEW_SUFFIXES)),
+         ('| views | `D:/ffb_view_%s_{%s}` | `OK` line in summary.txt | one `<job>.coverage.json` per game: '
+          'Rust StepIds run, report ids (Java, Rust), GameEvent kinds, prayers |' % (a.cert, ','.join(VIEW_SUFFIXES)))
+         if a.views_cert == a.cert else
+         ('| views (steps only) | `D:/ffb_view_%s_{%s}` | `OK` line in summary.txt | %s ran no client-view suite, so '
+          'its Rust step run counts are the newest complete views, %s\'s (same coverage JSON, StepIds only; '
+          'every other column is %s\'s own) |' % (a.views_cert, ','.join(VIEW_SUFFIXES), a.cert, a.views_cert, a.cert)),
+         '| game suites | `D:/ffb_star/{mirror,bias,cross}_%s`, `D:/ffb_star/%s` (star) | the seeds of a '
+         '`cert_tally.strict` line in `<suite>_%s/scratch/sweep_w*.log` | per game as skill (each cell\'s '
+         '`--out` root) |' % (a.cert, a.cert, a.cert),
          '| skill | `D:/ffb_sksweep/%s` | results.txt `parity=n/n reports=n/n rc=0`, that line\'s seeds | per seed '
          'Java / Rust decision logs (Java step stack at each logged decision), report JSONL both engines, Rust events |' % a.cert,
          '| options | `D:/ffb_options/%s` | summary.txt line passing `cert_tally.strict`, its seeds | as skill |' % a.cert,
@@ -726,19 +905,21 @@ def main():
          % (a.suite_root.replace('\\', '/'), a.cert),
          '| replay-suite tapes | `%s/<id>/` | Java and Rust `OK` in tapes.log | client commands, dice (sides), '
          'game at the tape start (inducements, prayers, hired stars) |' % a.replay_suite,
+         '| earlier replay-suite tapes | `%s` | as above | other replays than the cert\'s suite (recorded on an '
+         'earlier pair, both engines OK then) |' % a.extra_replay_suites,
          '| bb2016 tapes | `%s/<id>/` | `OK` line in `%s` (Rust tape_replay; Java recorded the tape) | as above |'
          % (a.bb2016_tapes, a.bb2016_verdicts),
+         '| bb2020 tapes (U3.2 `bb2020_u31`) | the directory each verdict line names | `OK` line in `%s` (Rust '
+         'tape_replay; Java recorded the tape) | as above |' % '`, `'.join(a.bb2020_verdicts.split(',')),
          '| BC tapes | `D:/ffb_bcset/%s/games/s<seed>/tape/*/` | `bc GREEN` verdict | as above, plus the '
          'pregame (clientBuyInducements) |' % a.bc_set, '',
-         '**Columns without an evidence source:** dialogs (per prompt / dialog id): every logged decision '
-         'records `dialog: None` (decisions are logged at activations), no run counts prompts, and the '
-         'per-prompt counter R1.1 left open is still not built; the dialog ids are listed below as '
-         '*unmeasured*, not as zeros. Client commands for bb2020 (no bb2020 tapes yet, U3.2). Steps, '
-         'reports and dice events have no tape source (the tapes keep commands and dice, not what the '
-         'engines did with them). Inducement kinds in the engine suites (the purchase reports carry counts '
-         'only, and every one on disk is 0). Steps run in the skill and options suites: those keep only '
-         'the Java stack at each logged decision, so a step that never sits under a decision (a kick-off '
-         'step, say) is not seen there even when it runs.', '',
+         'A replay is counted once: its replay-suite tape before the same id in a tape set. '
+         '**Gaps in the evidence:** steps, reports and dice events have no tape source (the tapes keep '
+         'commands and dice, not what the engines did with them); a bb2020 tape starts before the '
+         'kick-off prayers are rolled, so its prayers are not on the tape either. Inducement kinds in the '
+         'engine suites (the purchase reports carry counts only). Steps in the engine suites: their logs '
+         'keep only the Java stack at each activation decision (the Select sequence, plus the kick-off '
+         'or pass steps under it), so the Rust step run counts come from the client views alone.', '',
          'Games counted per edition and source:', '']
     srcs = sorted({s for ed in EDITIONS for s in cen.games[ed]})
     L += ['| Edition | ' + ' | '.join(srcs) + ' |', '|---|' + '---:|' * len(srcs)]
@@ -766,25 +947,25 @@ def main():
                          'java_stack': dict(stack), 'zero': zero, 'only_on_java_stack': only_stack,
                          'not_in_edition': not_in_ed, 'seen_outside_java_registry': outside,
                          'rust_dispatch_table': dispatch[ed],
-                         'evidence': 'views step_ids_rust; skill/options java.jsonl stack'}
+                         'evidence': 'views step_ids_rust (%s); skill/options/game-suite java.jsonl stack' % a.views_cert}
         L += ['### Step ids: %d of %d Java registers reached, %d zero'
               % (len(den) - len(zero), len(den), len(zero)), '',
               'Denominator: the StepIds Java\'s StepFactory registers for %s (StepFactory.java:93-118: every '
               'non-abstract IStep class whose @RulesCollection is %s or COMMON, Scanner.java:145-169; read from '
               'ffb-server sources by `java_step_registry`), plus a step a registered class pushes by `new` '
-              'past the factory. Evidence: Rust driver run counts (views) and the '
-              'Java step stack at logged decisions (skill, options; a step on the stack was pushed, not '
-              'necessarily run).' % (ed, ed.upper()), '',
+              'past the factory. Evidence: Rust driver run counts (%s views) and the '
+              'Java step stack at logged decisions (skill, options, game suites; a step on the stack was pushed, not '
+              'necessarily run).' % (ed, ed.upper(), a.views_cert), '',
               '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '',
               '**Not in this edition (%d):** StepIds Rust\'s `make_step_for(_, %s)` builds but Java registers '
               'no class for in %s (a zero here is not a zero): %s' % (len(not_in_ed), ed, ed, ', '.join(not_in_ed) or 'none'), '']
         if only_stack:
-            L += ['On the Java stack only, never in a Rust run count (views): %s' % ', '.join(only_stack), '']
+            L += ['On the Java stack only, never in a Rust run count (%s views): %s' % (a.views_cert, ', '.join(only_stack)), '']
         if outside:
             L += ['Seen but not in the Java denominator for %s (Rust-only StepId or NoOp fallback): %s'
                   % (ed, ', '.join('%s %d/%d' % (k, ran[k], stack[k]) for k in outside)), '']
-        L += ['Rust run counts (views): %s' % fmt(Counter({s: ran[s] for s in den if ran[s]})), '',
-              'Java stack at decisions (skill, options): %s' % fmt(Counter({s: stack[s] for s in den if stack[s]})), '']
+        L += ['Rust run counts (%s views): %s' % (a.views_cert, fmt(Counter({s: ran[s] for s in den if ran[s]}))), '',
+              'Java stack at decisions (skill, options, game suites): %s' % fmt(Counter({s: stack[s] for s in den if stack[s]})), '']
 
         # report kinds
         den = reports[ed]
@@ -795,10 +976,10 @@ def main():
         zeros['report_kinds'] = zero
         e['report_kinds'] = {'denominator': den, 'java': dict(rj), 'rust': dict(rr), 'zero': zero,
                              'one_engine_only': differ, 'outside_table': outside,
-                             'evidence': 'views report_kinds_java/_rust; skill/options *_reports.jsonl'}
+                             'evidence': 'views report_kinds_java/_rust; skill/options/game-suite *_reports.jsonl'}
         L += ['### Report kinds: %d of %d registered reached, %d zero' % (len(den) - len(zero), len(den), len(zero)), '',
               'Denominator: report_factory_table.rs (Java ReportFactory for %s; %d report ids in all). '
-              'Evidence: views, skill, options; counts are Java / Rust.' % (ed, len(all_reports)), '',
+              'Evidence: views, skill, options, game suites; counts are Java / Rust.' % (ed, len(all_reports)), '',
               '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '']
         if differ:
             L += ['Reached by one engine only: %s' % ', '.join('%s %d/%d' % (r, rj[r], rr[r]) for r in differ), '']
@@ -817,13 +998,13 @@ def main():
         e['dice_kinds'] = {'roll_events': {'denominator': den, 'counts': {r: ev[r] for r in rolls if ev[r]},
                                            'zero': zero, 'not_in_edition': not_in_ed, 'no_edition_table': untabled,
                                            'tied_to': {r: roll_eds[r][1] for r in rolls},
-                                           'evidence': 'views event_type_counts; skill/options rust_events'},
+                                           'evidence': 'views event_type_counts; skill/options/game-suite rust_events'},
                            'die_sizes_tapes': dict(dice), 'evidence_die_sizes': 'tapes dice.tape'}
         L += ['### Dice kinds', '',
               '(a) Roll events, GameEvent kinds named `...Roll` (%d in game_event.rs, which has no edition '
               'table). Denominator for %s: the events whose Java report (same name, with or without `Roll`) or '
               'Java step (name without `Roll`) is registered for %s, the events with neither (every edition: %s), '
-              'and any event seen in %s. Evidence: views, skill, options.'
+              'and any event seen in %s. Evidence: views, skill, options, game suites.'
               % (len(rolls), ed, ed, ', '.join(untabled) or 'none', ed), '',
               '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '',
               '**Not in this edition (%d):** %s' % (len(not_in_ed), ', '.join(
@@ -832,11 +1013,29 @@ def main():
               '(b) Die sizes served on the green tapes: %s' % (fmt(dice) if dice else 'no tape evidence for %s' % ed), '']
 
         # dialogs
-        e['dialogs'] = {'denominator': dialogs, 'counts': None, 'evidence': None,
-                        'note': 'no evidence source: decisions are logged at activations (dialog None); '
-                                'no per-prompt counter exists'}
-        L += ['### Dialogs: no evidence source', '',
-              'Unmeasured (%d DialogId values, DialogId.java): %s' % (len(dialogs), ', '.join(dialogs)), '']
+        dl = c['dialog']
+        den = sorted(dialog_reg[ed])
+        zero = [x for x in den if dl[x] == 0]
+        outside = sorted(k for k in dl if k not in den)
+        never = [x for x in dialogs if not any(x in dialog_reg[e2] for e2 in EDITIONS)]
+        zeros['dialogs'] = zero
+        e['dialogs'] = {'denominator': den, 'java_sites': dialog_reg[ed], 'counts': dict(dl), 'zero': zero,
+                        'seen_outside_denominator': outside, 'never_built_by_server': never,
+                        'evidence': 'U6.2 decision lines (seed_N_java.jsonl `"type":"decision"`) of the green '
+                                    'skill, options, mirror, bias, cross and star games'}
+        L += ['### Dialogs: %d of %d the %s server raises reached, %d zero' % (len(den) - len(zero), len(den), ed, len(zero)), '',
+              'Denominator: the DialogIds whose parameter class the Java server builds for %s: every `new '
+              'Dialog<X>Parameter(` in ffb-server, the parameter\'s `getId()` DialogId (ffb-common dialog/), '
+              'kept when the innermost enclosing class with a @RulesCollection names %s or COMMON, or when '
+              'no enclosing class has one (handlers, utils: every edition) (`dialog_registry`). Evidence: the '
+              'U6.2 `decision` lines (ParityRunner.observeDialog: one per step index, dialog id and legal '
+              'set) of the green engine-suite games; Rust\'s lines are compared with them (ACTIONS).' % (ed, ed.upper()), '',
+              '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '']
+        if outside:
+            L += ['Seen but not built for %s by the server scan: %s' % (ed, ', '.join('%s %d' % (k, dl[k]) for k in outside)), '']
+        L += ['Counts: %s' % fmt(Counter({x: dl[x] for x in den if dl[x]})), '',
+              'Never built by the server in any edition (client-only or unused; %d of %d DialogIds): %s'
+              % (len(never), len(dialogs), ', '.join(never)), '']
 
         # client commands
         cmd = c['command']
@@ -883,10 +1082,10 @@ def main():
         zero = [p for p in den if pr[p] == 0 and pt[p] == 0]
         zeros['prayers'] = zero
         e['prayers'] = {'denominator': den, 'engine': dict(pr), 'tapes_held': dict(pt), 'zero': zero,
-                        'evidence': 'views prayer_rolls; skill/options prayerRoll events; tapes inducementSet prayers'}
+                        'evidence': 'views prayer_rolls; skill/options/game-suite prayerRoll events; tapes inducementSet prayers'}
         if den:
             L += ['### Prayers: %d of %d reached, %d zero' % (len(den) - len(zero), len(den), len(zero)), '',
-                  'Denominator: data/prayers/%s_prayers.json. Evidence: prayer rolls in views, skill, options; '
+                  'Denominator: data/prayers/%s_prayers.json. Evidence: prayer rolls in views, skill, options, game suites; '
                   'prayers in force at a green tape\'s start.' % ed, '',
                   '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '',
                   'Rolled (engine suites): %s' % fmt(pr), '', 'In force on tapes: %s' % fmt(pt), '']
