@@ -401,6 +401,14 @@ pub const SWITCHES: &[Switch] = &[
     // StepApothecaryMultiple take apothecary, inducement and regeneration re-roll answers only
     // from the injured team's coach; end state 22a925262.
     Switch { name: "APOTHECARY_SENDER", commit: "22a925262293efc7cf9f99381b7dd2740122b0d4", date: "2026-12-05" },
+    // ── §U1.5 ledger group u15ka-3 (12-05, the same PR #381 merge af63f5f66 as APOTHECARY_SENDER) ──
+    // Bretonnian Pastries n296/n311/n313/n335/n336/n380/n381/n384/n389: the bb2025
+    // bretonnianPastries inducement (Usage KNOCKOUT_RESERVE), offered in the apothecary dialog(s)
+    // of StepApothecary / StepApothecaryMultiple for a Knocked Out player (KnockoutReserveService:
+    // d6 2+ puts him in Reserves), and the local-game default INDUCEMENT_BRETONNIAN_PASTRIES_MAX 5.
+    // The whole branch reached master in one merge, so no oracle point sees an intermediate state.
+    Switch { name: "BRETONNIAN_PASTRIES", commit: "40bd49f8391156e6a4da8f80862044b03c4882e8", date: "2026-12-05" },
+    // ── end §U1.5 ledger group u15ka-3 ──
     // u15j n397 (5f36d8db7, PR #393, the first 12-09 merge): bb2025 RollMechanic drops
     // checkTeamCaptain; team re-rolls and the mascot are always spent (no d6, no report).
     Switch { name: "TEAM_CAPTAIN_NO_RE_ROLL_SAVE", commit: "5f36d8db7789d65639593f11f81728b4de25df47", date: "2026-12-09" },
@@ -623,6 +631,9 @@ pub mod sw {
     /// bb2025 StepEndTurn: Bugman's XXXXXX adds to KO recovery (no re-roll of ones); the
     /// KnockoutRecovery report carries `bugmansXXXXXXModifier`.
     pub const BUGMANS_KO_RECOVERY_MODIFIER: usize = index_of("BUGMANS_KO_RECOVERY_MODIFIER");
+    /// bb2025 Bretonnian Pastries: inducement type, knockout-reserve offer in the apothecary
+    /// dialog(s), the d6 2+ roll, the local-game MAX default 5.
+    pub const BRETONNIAN_PASTRIES: usize = index_of("BRETONNIAN_PASTRIES");
     // ── end §U1.5 ledger groups (u15ka) ──
     // ── §U1.5 group C (u15kc) ──
     /// StepTouchback: an empty touchback square keeps the ball; turn mode REGULAR.
@@ -720,7 +731,9 @@ mod u15j_tests {
                            (sw::DODGE_NO_NULL_SKILL_REPORT, "0909"), (sw::RE_ROLL_SKILL_ALWAYS_RESOLVED, "0909"),
                            (sw::FORGONE_COUNTS_AS_ACTED, "u14head"),
                            (sw::CATCH_MISSED_PASS_KEEPS_MODE, "u14head"), (sw::CATCH_MISSED_BOMB, "u14head"),
-                           (sw::CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE, "u14head")] {
+                           (sw::CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE, "u14head"),
+                           // u15ka-3b
+                           (sw::BRETONNIAN_PASTRIES, "u14head")] {
             assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
             let points = ["0909", "1121", "u14head"];
             let from = points.iter().position(|p| *p == first).unwrap();

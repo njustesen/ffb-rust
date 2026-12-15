@@ -173,6 +173,10 @@ pub enum ReportId {
     /// Upstream d97d0232f (§U1.5 SQUIG_RAGE): SQUIG_RAGE("squigRage"), written only by the
     /// switch-gated bb2025 StepSquigRage.
     SQUIG_RAGE,
+    /// Upstream §U1.5 BRETONNIAN_PASTRIES (1f850a9cb; u14head ReportId.java:74):
+    /// BRETONNIAN_PASTRIES_ROLL("bretonnianPastriesRoll"), written only by the switch-gated
+    /// knockout-reserve roll.
+    BRETONNIAN_PASTRIES_ROLL,
 }
 
 impl ReportId {
@@ -344,6 +348,7 @@ impl ReportId {
         ReportId::SWOOP_DISTANCE_ROLL,
         ReportId::DWARFEN_WISDOM_ROLL,
         ReportId::SQUIG_RAGE,
+        ReportId::BRETONNIAN_PASTRIES_ROLL,
     ];
 
     /// Java `ReportId.valueOf(name)`: the constant whose NAME (not wire name) is `name`.
@@ -521,6 +526,7 @@ impl ReportId {
             ReportId::SWOOP_DISTANCE_ROLL => "swoopDistanceRoll",
             ReportId::DWARFEN_WISDOM_ROLL => "dwarfenWisdomRoll",
             ReportId::SQUIG_RAGE => "squigRage",
+            ReportId::BRETONNIAN_PASTRIES_ROLL => "bretonnianPastriesRoll",
         }
     }
 
@@ -692,6 +698,7 @@ impl ReportId {
             "swoopDistanceRoll" => Some(ReportId::SWOOP_DISTANCE_ROLL),
             "dwarfenWisdomRoll" => Some(ReportId::DWARFEN_WISDOM_ROLL),
             "squigRage" => Some(ReportId::SQUIG_RAGE),
+            "bretonnianPastriesRoll" => Some(ReportId::BRETONNIAN_PASTRIES_ROLL),
             _ => None,
         }
     }

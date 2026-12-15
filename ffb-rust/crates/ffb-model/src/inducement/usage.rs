@@ -35,6 +35,9 @@ pub enum Usage {
     ADD_TO_KO_RECOVERY,
     BUGMAN,
     RESETUP_D3_PLAYERS,
+    // §U1.5 BRETONNIAN_PASTRIES (PR #381, 1f850a9cb; u14head Usage.java:8): the bretonnianPastries
+    // type carries it. Appended for the same reason.
+    KNOCKOUT_RESERVE,
 }
 
 impl Usage {
@@ -69,6 +72,7 @@ impl Usage {
             "ADD_TO_KO_RECOVERY" => Some(Usage::ADD_TO_KO_RECOVERY),
             "BUGMAN" => Some(Usage::BUGMAN),
             "RESETUP_D3_PLAYERS" => Some(Usage::RESETUP_D3_PLAYERS),
+            "KNOCKOUT_RESERVE" => Some(Usage::KNOCKOUT_RESERVE),
             _ => None,
         }
     }

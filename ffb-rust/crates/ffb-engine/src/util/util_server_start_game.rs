@@ -44,6 +44,11 @@ impl UtilServerStartGame {
         game.options.set(opt::MB_STACKS_AGAINST_CHAINSAW, "true");
         game.options.set(opt::FORCE_TREASURY_TO_PETTY_CASH, "false");
         game.options.set(opt::PETTY_CASH_AFFECTS_TV, "true");
+        // §U1.5 BRETONNIAN_PASTRIES n389 (40bd49f83, u14head UtilServerStartGame.java:325-327):
+        // local test games may buy up to 5 Bretonnian Pastries.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::BRETONNIAN_PASTRIES) {
+            game.options.set(opt::INDUCEMENT_BRETONNIAN_PASTRIES_MAX, "5");
+        }
     }
 }
 
@@ -146,5 +151,19 @@ mod tests {
         let mut game = empty_game();
         UtilServerStartGame::add_default_game_options(&mut game);
         assert_eq!(game.options.get_int(opt::INDUCEMENT_PRAYERS_COST), Some(30000));
+    }
+
+    /// §U1.5 BRETONNIAN_PASTRIES n389: u14head UtilServerStartGame.java:325-327 sets
+    /// INDUCEMENT_BRETONNIAN_PASTRIES_MAX to 5 for local games; 3.2.0 has no such option.
+    #[test]
+    fn local_games_allow_five_pastries_from_the_switch_on() {
+        let mut game = empty_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        UtilServerStartGame::add_default_game_options(&mut game);
+        assert_eq!(game.options.get(opt::INDUCEMENT_BRETONNIAN_PASTRIES_MAX), None);
+        let mut game = empty_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::newest();
+        UtilServerStartGame::add_default_game_options(&mut game);
+        assert_eq!(game.options.get_int(opt::INDUCEMENT_BRETONNIAN_PASTRIES_MAX), Some(5));
     }
 }

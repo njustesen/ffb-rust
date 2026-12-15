@@ -97,6 +97,16 @@ impl InducementCollection {
             sub_types.push(InducementTypeEntry::new("bugmansXXXXXX", vec![Usage::REROLL_ONES_ON_KOS])
                 .with_ids(Some(INDUCEMENT_STAFF_MAX), None, None, Some(INDUCEMENT_STAFF_MAX)));
         }
+        // §U1.5 BRETONNIAN_PASTRIES n296 (1f850a9cb; u14head InducementCollection.java, before
+        // throwARock): `new InducementType("bretonnianPastries", ..., INDUCEMENT_BRETONNIAN_PASTRIES_MAX,
+        // INDUCEMENT_BRETONNIAN_PASTRIES_COST, INDUCEMENT_BRETONNIAN_PASTRIES_COST, true,
+        // RESOURCE_PASTRIES, Usage.KNOCKOUT_RESERVE)`: the short constructor, reducedMax = max.
+        if revision.is_on(crate::model::server_revision::sw::BRETONNIAN_PASTRIES) {
+            let at = sub_types.iter().position(|t| t.id == "throwARock").unwrap_or(sub_types.len());
+            sub_types.insert(at, InducementTypeEntry::new("bretonnianPastries", vec![Usage::KNOCKOUT_RESERVE])
+                .with_ids(Some(INDUCEMENT_BRETONNIAN_PASTRIES_MAX), Some(INDUCEMENT_BRETONNIAN_PASTRIES_COST),
+                    Some(INDUCEMENT_BRETONNIAN_PASTRIES_COST), Some(INDUCEMENT_BRETONNIAN_PASTRIES_MAX)));
+        }
         Self { base: BaseCollection::new(), sub_types }
     }
 
@@ -143,6 +153,25 @@ mod tests {
         assert_eq!(usages(&at, "dwarfenWisdom"), Some(vec![Usage::RESETUP_D3_PLAYERS]));
         // Unset loading revision = 3.2.0.
         assert_eq!(usages(&InducementCollection::new(), "josefBugman"), None);
+    }
+
+    /// u14head BretonnianPastriesInducementTest: bretonnianPastries carries the single usage
+    /// KNOCKOUT_RESERVE, its cost / max ids are the pastries options, and it sits before
+    /// throwARock (InducementCollection.java:110-114). Not in 3.2.0.
+    #[test]
+    fn bretonnian_pastries_exist_from_the_switch_on() {
+        use crate::model::server_revision::ServerRevision;
+        use crate::option::game_option_id::*;
+        let base = InducementCollection::new_at(ServerRevision::base());
+        assert!(base.get_all_types().iter().all(|t| !t.usages.contains(&Usage::KNOCKOUT_RESERVE)));
+        let head = InducementCollection::new_at(ServerRevision::at("u14head").unwrap());
+        let ids: Vec<&str> = head.sub_types.iter().map(|t| t.id.as_str()).collect();
+        let at = ids.iter().position(|id| *id == "bretonnianPastries").expect("bretonnianPastries");
+        assert_eq!(ids[at + 1], "throwARock");
+        let pastries = &head.sub_types[at];
+        assert_eq!(pastries.usages, vec![Usage::KNOCKOUT_RESERVE]);
+        assert_eq!(pastries.max_id, Some(INDUCEMENT_BRETONNIAN_PASTRIES_MAX));
+        assert_eq!(pastries.cost_id, Some(INDUCEMENT_BRETONNIAN_PASTRIES_COST));
     }
 
     #[test]
