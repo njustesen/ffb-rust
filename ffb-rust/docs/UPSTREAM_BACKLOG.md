@@ -647,6 +647,27 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     After the base change (fb18674c5): workspace **16,931 passed / 0 failed**; seed 1314617
     green at u14head; the same 12 cells **12/12 at u14head** (seeds 1318293-1318458) and
     **12/12 at base** (seeds 1318499-1318674) (`D:/ffb_scratch/agentx33/gate_*2.log`).
+  - 2026-12-16 (agent, branch worktree-agent-a00480e8920896525): **cert34 skill red bb2020
+    renegades_37730_sk seed 1321422** (pair `ffb-parity-cert34.exe` + `ffb-ai-cert34.jar`, base).
+    Hashes and stack matched; Rust wrote one extra `injury` report (i=67). The Rat Ogre's Multiple
+    Block failed Animal Savagery and lashed out at team-mate away_10 (armour held). Java bb2020
+    MultiBlock (:33-55) has StepApothecary(ANIMAL_SAVAGERY) and the acting team's
+    StepApothecaryMultiple on the stack when StepHandleDropPlayerContext publishes the INJURY_RESULT
+    (:156). Neither consumes it, so both hold the ONE object (StepApothecary :161-166,
+    StepApothecaryMultiple :200-207). StepApothecary reports it (NO_APOTHECARY, :223-226) and mixed
+    StateMechanic.reportInjury sets alreadyReported (:154-164), so the multiple step's NO_APOTHECARY
+    report (:269-272) writes nothing. Rust's `DriverStepStack::sync_injury_result` (the Java
+    identity of a published result) reached only steps holding ONE result
+    (`shared_injury_result_mut`); StepApothecaryMultiple's list kept a stale copy and reported the
+    lash-out again after the block results. Fix: `Step::held_injury_results_mut` (default: the
+    single shared result), overridden by the bb2020 and bb2025 StepApothecaryMultiple to return
+    their list; the sync and the driver's post-step sync use it. Not a flow change, and it does
+    not touch fb18674c5 (StepPass) or the bot / Lethal Flight fixes. Test
+    `sync_injury_result_reaches_an_apothecary_multiple_list` (driver.rs), red before the override.
+    Gates: workspace **16,938 passed / 0 failed**; seed 1321422 green; the cell 10/10 on fresh seeds 1321998-1322007; the 10 base cells
+    `--n 3 --mask 0x1F` **10/10 at base** (cert34 jar, 1322008-1322039) and **10/10 at u14head**
+    (cert34h jar, 1322040-1322071); plus bb2020 renegades_sk, bb2025 renegades_37733_sk and
+    renegades_sk 3/3 each at base (`D:/ffb_scratch/rg34/`).
 
 ## U2 — BB2025 replays on the head oracle
 
