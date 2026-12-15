@@ -31,6 +31,8 @@ pub struct BlitzBlockParams {
     /// precedent set for `StepApplyKickoffResult` in `driver.rs`, edition-gate the one entry that
     /// differs on the measured path.
     pub rules: Rules,
+    /// The game's upstream server revision (`game.server_revision`, §U1.5).
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
 }
 
 impl Default for BlitzBlockParams {
@@ -46,6 +48,7 @@ impl Default for BlitzBlockParams {
             publish_defender: false,
             frenzy_block: false,
             rules: Rules::Bb2025,
+            server_revision: ffb_model::model::server_revision::ServerRevision::base(),
         }
     }
 }
@@ -213,6 +216,12 @@ impl BlitzBlock {
         seq.jump(labels::DROP_FALLING_PLAYERS);
         // 35 FALL_DOWN [FALL_DOWN] (reached via GOTO FALL_DOWN when blitz GFI fails)
         seq.add_labelled(StepId::FallDown, labels::FALL_DOWN, vec![]);
+        // n119 (b7a07e7f6; 0909 generator/bb2025/BlitzBlock.java:89): HANDLE_DROP_PLAYER_CONTEXT
+        // drops the faller from StepFallDown's DropPlayerContext.
+        if params.rules == Rules::Bb2025
+            && params.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            seq.add(StepId::HandleDropPlayerContext, vec![]);
+        }
         // 36 GOTO_LABEL → ATTACKER_DROPPED
         seq.jump(labels::ATTACKER_DROPPED);
         // 37 DROP_FALLING_PLAYERS [DROP_FALLING_PLAYERS]
@@ -253,6 +262,12 @@ impl BlitzBlock {
         seq.add_labelled(StepId::SteadyFooting, labels::ATTACKER_DROPPED, vec![
             StepParameter::ApothecaryMode(ApothecaryMode::Attacker),
         ]);
+        // n130 (47cdda727; 0909 generator/bb2025/BlitzBlock.java:103): HANDLE_DROP_PLAYER_CONTEXT
+        // for StepDropFallingPlayers' attacker DropPlayerContext.
+        if params.rules == Rules::Bb2025
+            && params.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            seq.add(StepId::HandleDropPlayerContext, vec![]);
+        }
         // 45 PLACE_BALL [ATTACKER_DROPPED]
         seq.add_labelled(StepId::PlaceBall, labels::ATTACKER_DROPPED, vec![]);
         // 46 APOTHECARY (attacker)
@@ -332,6 +347,24 @@ mod tests {
     /// BB2020 has TWO `GO_FOR_IT` steps in the blitz-block sequence — the leading one and this
     /// ball-and-chain copy, which sits immediately after `APOTHECARY(DEFENDER)` (the step that
     /// follows `PLACE_BALL [DEFENDER_DROPPED]`). BB2025 has exactly ONE.
+    /// §U1.5 DWARFEN_GRIT: 0909 generator/bb2025/BlitzBlock.java adds HANDLE_DROP_PLAYER_CONTEXT
+    /// after FALL_DOWN[FALL_DOWN] (n119, b7a07e7f6, :89) and after STEADY_FOOTING[ATTACKER_DROPPED]
+    /// (n130, 47cdda727, :103); 3.2.0 has neither.
+    #[test]
+    fn the_attacker_drop_contexts_are_handled_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let next = |rev, id: StepId, label: &str| {
+            let steps = BlitzBlock::build_sequence(&BlitzBlockParams { server_revision: rev, ..Default::default() });
+            let i = steps.iter().position(|s| s.step_id == id && s.label.as_deref() == Some(label)).unwrap();
+            steps[i + 1].step_id
+        };
+        let on = ServerRevision::at("0909").unwrap();
+        assert_eq!(next(ServerRevision::base(), StepId::FallDown, labels::FALL_DOWN), StepId::GotoLabel);
+        assert_eq!(next(on, StepId::FallDown, labels::FALL_DOWN), StepId::HandleDropPlayerContext);
+        assert_eq!(next(ServerRevision::base(), StepId::SteadyFooting, labels::ATTACKER_DROPPED), StepId::PlaceBall);
+        assert_eq!(next(on, StepId::SteadyFooting, labels::ATTACKER_DROPPED), StepId::HandleDropPlayerContext);
+    }
+
     #[test]
     fn bb2020_has_ball_and_chain_gfi_after_defender_apothecary_and_bb2025_does_not() {
         let bb2020 = BlitzBlock::build_sequence(&BlitzBlockParams {

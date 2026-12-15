@@ -338,14 +338,14 @@ impl StepEndMoving {
         // ── Branch 4: move stack provided ───────────────────────────────────────
         if !self.move_stack.is_empty() {
             let seq = if player_action == Some(PlayerAction::BlitzMove) {
-                BlitzMove::build_sequence(&BlitzMoveParams {
+                BlitzMove::build_sequence(&BlitzMoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                     move_stack: self.move_stack.clone(),
                     move_start: self.move_start,
                     rules: game.rules,
                     ..Default::default()
                 })
             } else {
-                Move::build_sequence(&MoveParams {
+                Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                     move_stack: self.move_stack.clone(),
                     move_start: self.move_start,
                     bloodlust_action: self.bloodlust_action,
@@ -390,9 +390,9 @@ impl StepEndMoving {
             let seq = if is_blitz_move {
                 // Java: ServerUtilBlock.updateDiceDecorations(gameState) — only for blitz move
                 ServerUtilBlock::update_dice_decorations(game);
-                BlitzMove::build_sequence(&BlitzMoveParams { rules: game.rules, ..Default::default() })
+                BlitzMove::build_sequence(&BlitzMoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() })
             } else {
-                Move::build_sequence(&MoveParams {
+                Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                     bloodlust_action: self.bloodlust_action,
                     rules: game.rules,
                     ..Default::default()
@@ -448,7 +448,7 @@ impl StepEndMoving {
                 // parameter that the generator adds from it. Building with ..Default::default()
                 // left it None, so the blitz block ran with no defender, rolled nothing and ended
                 // the turn (lineman bb2025 seed 1 i=1: rng_calls stayed 12).
-                Some(BlitzBlock::build_sequence(&BlitzBlockParams {
+                Some(BlitzBlock::build_sequence(&BlitzBlockParams { server_revision: revision,
                     block_defender_id,
                     using_chainsaw: self.using_chainsaw,
                     using_stab: self.block_command_kinds[0],
@@ -498,7 +498,7 @@ impl StepEndMoving {
             }
             // Java: THROW_TEAM_MATE | THROW_TEAM_MATE_MOVE → ThrowTeamMate(thrown, false)
             PlayerAction::ThrowTeamMate | PlayerAction::ThrowTeamMateMove => {
-                Some(ThrowTeamMate::build_sequence(&ThrowTeamMateParams {
+                Some(ThrowTeamMate::build_sequence(&ThrowTeamMateParams { server_revision: revision,
                     thrown_player_id: self.thrown_player_id.clone(),
                     is_kicked: false,
                     rules,
@@ -507,7 +507,7 @@ impl StepEndMoving {
             }
             // Java: KICK_TEAM_MATE | KICK_TEAM_MATE_MOVE → ThrowTeamMate(thrown, true)
             PlayerAction::KickTeamMate | PlayerAction::KickTeamMateMove => {
-                Some(ThrowTeamMate::build_sequence(&ThrowTeamMateParams {
+                Some(ThrowTeamMate::build_sequence(&ThrowTeamMateParams { server_revision: revision,
                     thrown_player_id: self.thrown_player_id.clone(),
                     is_kicked: true,
                     rules,
@@ -516,7 +516,7 @@ impl StepEndMoving {
             }
             // Java: GAZE → Move sequence (empty params)
             PlayerAction::Gaze => {
-                Some(Move::build_sequence(&MoveParams {
+                Some(Move::build_sequence(&MoveParams { server_revision: revision,
                     bloodlust_action: self.bloodlust_action,
                     rules,
                     ..Default::default()

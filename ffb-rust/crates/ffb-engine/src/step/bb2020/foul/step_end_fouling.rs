@@ -104,7 +104,7 @@ impl StepEndFouling {
                 }
                 // Java: the edition's Move generator (`factory.forName(Move)`). The params default
                 // to BB2025, so the edition is passed (it was not while bb2020 ran the bb2025 file).
-                let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+                let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() });
                 // Java: actingPlayer.setHasFouled(false)
                 game.acting_player.has_fouled = false;
                 return StepOutcome::next().push_seq(seq);

@@ -17,6 +17,8 @@ pub struct BlitzMoveParams {
     /// STEADY_FOOTING step and fails GO_FOR_IT / JUMP / MOVE_DODGE to FALL_DOWN (see
     /// `bb2025::MoveParams::rules`, same split). Pass `game.rules` at every call site.
     pub rules: ffb_model::enums::Rules,
+    /// The game's upstream server revision (`game.server_revision`, §U1.5).
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
 }
 
 impl Default for BlitzMoveParams {
@@ -26,6 +28,7 @@ impl Default for BlitzMoveParams {
             gaze_victim_id: None,
             move_start: None,
             rules: ffb_model::enums::Rules::Bb2025,
+            server_revision: ffb_model::model::server_revision::ServerRevision::base(),
         }
     }
 }
@@ -132,6 +135,13 @@ impl BlitzMove {
         seq.add(StepId::Shadowing, vec![]);
         // 21 FALL_DOWN
         seq.add(StepId::FallDown, vec![]);
+        // §U1.5 DWARFEN_GRIT, n119 (upstream b7a07e7f6, PR #273; 0909
+        // generator/bb2025/BlitzMove.java:57): HANDLE_DROP_PLAYER_CONTEXT after FALL_DOWN.
+        if params.rules == ffb_model::enums::Rules::Bb2025
+            && params.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+        {
+            seq.add(StepId::HandleDropPlayerContext, vec![]);
+        }
         // 22 PLACE_BALL -- BB2025 ONLY. `generator/bb2020/BlitzMove.java:44-45` goes straight
         // from FALL_DOWN to APOTHECARY(DEFENDER), as `generator/bb2020/Move.java` does (the Move
         // generator here already leaves it out for BB2020).
@@ -186,6 +196,20 @@ mod tests {
         let steps = BlitzMove::build_sequence(&BlitzMoveParams::default());
         assert!(!steps.iter().any(|s| s.step_id == StepId::InitActivation));
         assert!(!steps.iter().any(|s| s.step_id == StepId::BoneHead));
+    }
+
+    /// §U1.5 DWARFEN_GRIT, n119 (upstream b7a07e7f6): 0909 generator/bb2025/BlitzMove.java:57 adds
+    /// HANDLE_DROP_PLAYER_CONTEXT right after FALL_DOWN; 3.2.0 goes FALL_DOWN, PLACE_BALL.
+    #[test]
+    fn the_fall_down_context_is_handled_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let after_fall = |rev| {
+            let steps = BlitzMove::build_sequence(&BlitzMoveParams { server_revision: rev, ..Default::default() });
+            let i = steps.iter().position(|s| s.step_id == StepId::FallDown).unwrap();
+            steps[i + 1].step_id
+        };
+        assert_eq!(after_fall(ServerRevision::base()), StepId::PlaceBall);
+        assert_eq!(after_fall(ServerRevision::at("0909").unwrap()), StepId::HandleDropPlayerContext);
     }
 
     #[test]

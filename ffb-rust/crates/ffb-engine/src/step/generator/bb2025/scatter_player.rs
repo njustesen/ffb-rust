@@ -5,7 +5,7 @@ use ffb_model::types::FieldCoordinate;
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::sequence::{Sequence, SequenceStep, labels};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ScatterPlayerParams {
     pub thrown_player_id: Option<String>,
     pub thrown_player_state: Option<ffb_model::enums::PlayerState>,
@@ -26,6 +26,24 @@ pub struct ScatterPlayerParams {
     /// differ (see `StepDispatchScatterPlayer`). Kept on the params struct because the
     /// dispatch/end steps thread it through their own publishes.
     pub is_kicked: bool,
+    /// The game's upstream server revision (`game.server_revision`, §U1.5); base by default.
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
+}
+
+impl Default for ScatterPlayerParams {
+    fn default() -> Self {
+        Self {
+            thrown_player_id: None,
+            thrown_player_state: None,
+            thrown_player_has_ball: false,
+            thrown_player_coordinate: None,
+            throw_scatter: false,
+            has_swoop: false,
+            deviates: false,
+            is_kicked: false,
+            server_revision: ffb_model::model::server_revision::ServerRevision::base(),
+        }
+    }
 }
 
 pub struct ScatterPlayer;
@@ -83,6 +101,12 @@ impl ScatterPlayer {
             StepParameter::ApothecaryMode(ApothecaryMode::HitPlayer),
             StepParameter::GotoLabelOnSuccess(labels::END.into()),
         ]);
+        // §U1.5 DWARFEN_GRIT, n125 (upstream 9dbe2674a, PR #273; 0909
+        // generator/bb2025/ScatterPlayer.java:44): HANDLE_DROP_PLAYER_CONTEXT for the landed-upon
+        // player's DropPlayerContext (StepInitScatterPlayer).
+        if params.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            seq.add(StepId::HandleDropPlayerContext, vec![]);
+        }
         // PLACE_BALL
         seq.add(StepId::PlaceBall, vec![]);
         // APOTHECARY [APOTHECARY_HIT_PLAYER] (HIT_PLAYER)
@@ -104,6 +128,20 @@ impl Default for ScatterPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// §U1.5 DWARFEN_GRIT, n125 (upstream 9dbe2674a): 0909 generator/bb2025/ScatterPlayer.java:44
+    /// adds HANDLE_DROP_PLAYER_CONTEXT after STEADY_FOOTING(HIT_PLAYER); 3.2.0 has none.
+    #[test]
+    fn the_hit_player_context_is_handled_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let next = |rev| {
+            let steps = ScatterPlayer::build_sequence(&ScatterPlayerParams { server_revision: rev, ..Default::default() });
+            let i = steps.iter().position(|s| s.step_id == StepId::SteadyFooting).unwrap();
+            steps[i + 1].step_id
+        };
+        assert_eq!(next(ServerRevision::base()), StepId::PlaceBall);
+        assert_eq!(next(ServerRevision::at("0909").unwrap()), StepId::HandleDropPlayerContext);
+    }
 
     #[test]
     fn scatter_player_without_swoop_has_8_steps() {

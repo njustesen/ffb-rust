@@ -354,7 +354,7 @@ impl StepEndBlocking {
             // NO blood-lust action for END_MOVING (that constructor passes null). Handing it the
             // action made StepEndMoving treat the follow-up move as already re-dispatched, so the
             // vampire's delivered path was dropped (R3.2b, vampire bb2025 seed 1000793).
-            let seq = Move::build_sequence(&MoveParams {
+            let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                 bloodlust_action: None,
                 rules: game.rules,
                 ..Default::default()
@@ -457,7 +457,7 @@ impl StepEndBlocking {
 
             if is_blitz {
                 // Java: blitzBlockGenerator.pushSequence(BlitzBlock.SequenceParams(gs, defenderId, usingStab, true, null, askForBlockKind))
-                let seq = BlitzBlock::build_sequence(&BlitzBlockParams {
+                let seq = BlitzBlock::build_sequence(&BlitzBlockParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                     block_defender_id: defender_id,
                     using_stab: self.using_stab,
                     publish_defender: true,
@@ -784,7 +784,7 @@ impl StepEndBlocking {
             }
             UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
             ServerUtilBlock::update_dice_decorations(game);
-            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+            let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 
@@ -792,7 +792,7 @@ impl StepEndBlocking {
         if player_action == Some(PlayerAction::Move) && next_move_possible {
             UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
             ServerUtilBlock::update_dice_decorations(game);
-            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+            let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 
@@ -856,7 +856,7 @@ impl StepEndBlocking {
                 change_player_action(game, pid, PlayerAction::MaximumCarnage, false);
             }
             if is_blitz {
-                let seq = BlitzBlock::build_sequence(&BlitzBlockParams {
+                let seq = BlitzBlock::build_sequence(&BlitzBlockParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                     publish_defender: true,
                     rules: game.rules,
                     ..Default::default()

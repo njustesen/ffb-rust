@@ -21,6 +21,14 @@ impl InjuryTypeServer for InjuryTypeFireball {
     fn java_type_name(&self) -> &'static str { "fireball" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, _from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n127 (upstream eaedf88e6, PR #273): 0909 InjuryTypeFireball extends
+        // ModificationAwareInjuryTypeServer. 3.2.0 InjuryTypeFireball.java:28 (extends
+        // InjuryTypeServer) is the plain handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, _from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         self.ctx.attacker_id = attacker_id.map(str::to_owned);
         self.ctx.defender_coordinate = Some(coord);
@@ -78,6 +86,42 @@ impl InjuryTypeServer for InjuryTypeFireball {
     // base default (`true`) applies — no override needed here.
     /// Java: `Fireball()` constructor passes `SendToBoxReason.FIREBALL`.
     fn send_to_box_reason(&self) -> Option<SendToBoxReason> { Some(SendToBoxReason::Fireball) }
+}
+
+/// §U1.5 DWARFEN_GRIT, n127: 0909 `InjuryTypeFireball.armourRoll` (:25-40) / `injuryRoll` (:43-58).
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeFireball {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, _attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        if self.ctx.armor_broken {
+            return;
+        }
+        if roll {
+            do_armor_roll(game, rng, &mut self.ctx, defender_id);
+        } else {
+            recalc_armor_broken(game, &mut self.ctx, defender_id);
+        }
+        if !self.ctx.armor_broken {
+            if let Some(defender) = game.player(defender_id) {
+                let factory = ArmorModifierFactory::new(game.rules);
+                for m in factory.special_effect_armour_modifiers(SpecialEffect::FIREBALL, defender) {
+                    if m.get_special_effect().is_some() {
+                        self.ctx.add_armor_modifier(ARMOR_FIREBALL);
+                    } else {
+                        self.ctx.add_armor_modifier(ffb_mechanics::modifiers::Modifier::new(
+                            "Iron Hard Skin", 0, game.rules));
+                    }
+                }
+            }
+            recalc_armor_broken(game, &mut self.ctx, defender_id);
+        }
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str) {
+        // :52-56: the injury bonus only if this context's armour did not take the special effect.
+        let extra: Vec<ffb_mechanics::modifiers::Modifier> =
+            if !self.ctx.armor_modifiers.iter().any(|m| *m == ARMOR_FIREBALL) { vec![INJURY_FIREBALL] } else { vec![] };
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_injury_roll(
+            game, rng, &mut self.ctx, attacker_id, defender_id, &extra);
+    }
 }
 
 #[cfg(test)]

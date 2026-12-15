@@ -16,6 +16,14 @@ impl InjuryTypeServer for InjuryTypeThrowARockStalling {
     fn java_type_name(&self) -> &'static str { "throwARock" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, _from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n126 (upstream 79a862196, PR #273): 0909 InjuryTypeThrowARockStalling
+        // extends ModificationAwareInjuryTypeServer. 3.2.0 InjuryTypeThrowARockStalling.java:23
+        // (extends InjuryTypeServer) is the plain handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, _from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         self.ctx.attacker_id = attacker_id.map(str::to_owned);
         self.ctx.defender_coordinate = Some(coord);
@@ -44,6 +52,25 @@ impl InjuryTypeServer for InjuryTypeThrowARockStalling {
     /// Java: `ThrowARock` constructed with `super("throwARock", false, SendToBoxReason.HIT_BY_ROCK)`.
     /// Was previously missing (defaulted to `None`).
     fn send_to_box_reason(&self) -> Option<SendToBoxReason> { Some(SendToBoxReason::HitByRock) }
+}
+
+/// §U1.5 DWARFEN_GRIT, n126: 0909 `InjuryTypeThrowARockStalling.armourRoll` (:20-30; no armour
+/// modifiers) / `injuryRoll` (:33-42).
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeThrowARockStalling {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, _attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        if !self.ctx.armor_broken {
+            if roll {
+                do_armor_roll(game, rng, &mut self.ctx, defender_id);
+            } else {
+                crate::injury::recalc_armor_broken(game, &mut self.ctx, defender_id);
+            }
+        }
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str) {
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_injury_roll(
+            game, rng, &mut self.ctx, attacker_id, defender_id, &[]);
+    }
 }
 
 #[cfg(test)]

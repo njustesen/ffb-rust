@@ -283,7 +283,7 @@ impl StepPlaceCarriedPlayer {
             .then_publish(StepParameter::ThrownPlayerId(Some(carried_id.to_string())))
             .then_publish(StepParameter::ThrownPlayerState(thrown_player_state))
             .then_publish(StepParameter::ThrownPlayerHasBall(has_ball))
-            .then_push(ScatterPlayer::build_sequence(&ScatterPlayerParams {
+            .then_push(ScatterPlayer::build_sequence(&ScatterPlayerParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                 thrown_player_id: Some(carried_id.to_string()),
                 thrown_player_state: Some(thrown_player_state),
                 thrown_player_has_ball: has_ball,

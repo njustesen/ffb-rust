@@ -22,6 +22,14 @@ impl InjuryTypeServer for InjuryTypeTTMHitPlayerForSpp {
     fn java_type_name(&self) -> &'static str { "ttmHitPlayerForSpp" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, _from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n125 (upstream 9dbe2674a, PR #273): 0909 InjuryTypeTTMHitPlayerForSpp
+        // extends ModificationAwareInjuryTypeServer. 3.2.0 InjuryTypeTTMHitPlayerForSpp.java:28
+        // (extends InjuryTypeServer) is the plain handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, _from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         self.ctx.attacker_id = attacker_id.map(str::to_owned);
         self.ctx.defender_coordinate = Some(coord);
@@ -102,6 +110,56 @@ impl InjuryTypeServer for InjuryTypeTTMHitPlayerForSpp {
     /// `super("ttmHitPlayerForSpp", true, SendToBoxReason.HIT_BY_THROWN_PLAYER)`. Was previously
     /// missing (defaulted to `None`).
     fn send_to_box_reason(&self) -> Option<SendToBoxReason> { Some(SendToBoxReason::HitByThrownPlayer) }
+}
+
+impl InjuryTypeTTMHitPlayerForSpp {
+    /// Java: `UtilCards.getSkillWithProperty(pAttacker, affectsEitherArmourOrInjuryOnTtm)`.
+    fn has_lethal_flight(game: &Game, attacker_id: Option<&str>) -> bool {
+        attacker_id
+            .and_then(|aid| game.player(aid))
+            .map(|a| a.all_skill_ids().any(|id| id.properties().contains(&NamedProperties::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_TTM)))
+            .unwrap_or(false)
+    }
+
+    /// The modifier's `appliesToContext` (attacker and defender on different teams), as in the
+    /// plain handle_injury above.
+    fn lethal_flight_applies(game: &Game, attacker_id: Option<&str>, defender_id: &str) -> bool {
+        let attacker_team = attacker_id.and_then(|aid| game.player_team_id(aid));
+        attacker_team.is_some() && attacker_team != game.player_team_id(defender_id)
+    }
+}
+
+/// §U1.5 DWARFEN_GRIT, n125: 0909 `InjuryTypeTTMHitPlayerForSpp.armourRoll` (:25-51) /
+/// `injuryRoll` (:54-71).
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeTTMHitPlayerForSpp {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        if self.ctx.armor_broken {
+            return;
+        }
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_armour_roll(
+            game, rng, &mut self.ctx, defender_id, roll);
+        // :43-49: Lethal Flight's armour modifier if the armour held.
+        let defender_ignores = game.player(defender_id)
+            .map(|p| p.has_unused_skill_with_property(NamedProperties::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS))
+            .unwrap_or(false);
+        if !self.ctx.armor_broken && Self::has_lethal_flight(game, attacker_id) && !defender_ignores {
+            if Self::lethal_flight_applies(game, attacker_id, defender_id) {
+                self.ctx.add_armor_modifier(Modifier::new("Lethal Flight", 1, game.rules));
+            }
+            recalc_armor_broken(game, &mut self.ctx, defender_id);
+        }
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str) {
+        // :59-62: not again on the injury if this context spent it on the armour.
+        let lethal_flight = Self::has_lethal_flight(game, attacker_id)
+            && !self.ctx.armor_modifiers.iter().any(|m| m.name == "Lethal Flight");
+        if lethal_flight && Self::lethal_flight_applies(game, attacker_id, defender_id) {
+            self.ctx.add_injury_modifier(Modifier::new("Lethal Flight", 1, game.rules));
+        }
+        // No findInjuryModifiers (see the plain handle_injury): no Stunty table.
+        crate::injury::do_injury_roll_for_player_no_stunty(rng, &mut self.ctx, game, defender_id);
+    }
 }
 
 #[cfg(test)]

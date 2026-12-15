@@ -91,6 +91,25 @@ impl StepFallDown {
             None, ApothecaryMode::Attacker,
         );
 
+        // §U1.5 DWARFEN_GRIT, n119 (upstream b7a07e7f6, PR #273; 0909 StepFallDown.java:84-93):
+        // the fall is routed through a DropPlayerContext for the generator's new
+        // HANDLE_DROP_PLAYER_CONTEXT step (which drops the player, may offer the defender's
+        // Dwarfen Grit, and publishes END_TURN and INJURY_RESULT). 3.2.0 StepFallDown.java:86-95
+        // drops here and publishes INJURY_RESULT / END_TURN itself (below).
+        if game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+        {
+            let end_turn = injury_type_causes_turnover(injury_type_name)
+                && game.turn_mode != TurnMode::PassBlock;
+            let mut ctx = crate::drop_player_context::DropPlayerContext::with_injury(
+                injury_result, player_id.clone(), ApothecaryMode::Attacker, true);
+            ctx.end_turn = end_turn;
+            ctx.modified_injury_ends_turn = end_turn;
+            // The PlayerFellDown coverage event comes from StepHandleDropPlayerContext's drop.
+            return StepOutcome::next()
+                .publish(StepParameter::DropPlayerContext(Box::new(ctx)));
+        }
+
         // Java line 88 (bb2025 ONLY): `publishParameters(UtilServerInjury.dropPlayer(this,
         // actingPlayer.getPlayer(), ApothecaryMode.ATTACKER, TRUE))` — the FOUR-arg overload, so
         // eligibleForSafePairOfHands is **TRUE** here. The bb2016 and bb2020 twins call the
@@ -164,8 +183,39 @@ mod tests {
     use ffb_model::util::rng::GameRng;
     use std::collections::HashSet;
 
+    /// Pinned to the 3.2.0 base: from DWARFEN_GRIT the fall is published as a DropPlayerContext
+    /// (see `the_fall_is_a_drop_player_context_from_the_switch_on`).
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        game
+    }
+
+    /// §U1.5 DWARFEN_GRIT, n119 (upstream b7a07e7f6): 0909 StepFallDown.java:89-93 publishes only
+    /// `DROP_PLAYER_CONTEXT(new DropPlayerContext(injuryResult, endTurn, true, null, playerId,
+    /// ATTACKER, false, false, null, endTurn, false, null))` and drops nobody; 3.2.0 :88-92 drops
+    /// the player and publishes INJURY_RESULT and END_TURN.
+    #[test]
+    fn the_fall_is_a_drop_player_context_from_the_switch_on() {
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+        add_acting_player(&mut game, "p1");
+        let mut step = StepFallDown::new();
+        step.injury_type_name = Some("InjuryTypeDropGFI".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_) | StepParameter::EndTurn(_))));
+        let dpc = out.published.iter().find_map(|p| match p {
+            StepParameter::DropPlayerContext(c) => Some(c.clone()),
+            _ => None,
+        }).expect("a DropPlayerContext");
+        assert!(dpc.end_turn && dpc.modified_injury_ends_turn && dpc.eligible_for_safe_pair_of_hands);
+        assert!(!dpc.already_dropped && !dpc.requires_armour_break);
+        assert_eq!(dpc.player_id.as_deref(), Some("p1"));
+        assert_eq!(dpc.apothecary_mode, Some(ApothecaryMode::Attacker));
+        assert!(dpc.injury_result.is_some());
+        assert_eq!(game.field_model.player_state("p1").map(|s| s.base()), Some(PS_STANDING),
+            "the drop is left to HANDLE_DROP_PLAYER_CONTEXT");
     }
 
     fn add_acting_player(game: &mut Game, id: &str) {
