@@ -559,6 +559,30 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     (cert32 jar) and at u14head (cert32h jar), plus goblin / khemri / chaos_dwarf × 3 editions
     at both (the flow-change negatrait gate; the vampire cells are among the 10): `--n 3 --mask
     0x1F`, fresh seeds 1308309-1309360, **38/38 green** (`D:/ffb_scratch/a32h/gate_*.log`).
+  - 2026-12-15 (agent af5bf705baa225fe7): **cert33h cross red dark_elf v high_elf bb2020 seed
+    1314617** (pair `ffb-parity-cert33h.exe` + `ffb-ai-cert33h.jar`, u14head). Not a hash
+    difference: every state hash, report, event and stack matches. The verdict's "step 127" is
+    the game's last step; the failure is the U6.2 ACTIONS compare ("dialog decisions before step
+    24": a Rust-only reRoll dialog, playerId=A3, skill=Pass, minimumRoll=5). A3 blitzes H2, H2
+    dumps off and the pass roll is INACCURATE. Java StepPass (bb2020 :248, bb2025 :251, same at
+    3.2.0) asks the re-roll for `game.getThrower()`; under RE_ROLL_SKILL_ALWAYS_RESOLVED the head
+    ReRollService (:37-43) resolves the null re-roll skill from that player
+    (`UtilCards.getRerollSource(H2, PASS)`: none), and bb2020 RollMechanic (:247-270) shows no
+    dialog. Rust asked for the acting player (the blitzer A3, who has Pass), so it offered the
+    blocker's Pass skill. The agent declined it, so nothing else differed. Fix:
+    `step_pass::re_roll_player_for_pass` asks for the thrower from RE_ROLL_SKILL_ALWAYS_RESOLVED
+    on, in the bb2020 StepPass and the bb2025 StepPass (the ask and the properties dialog). Base
+    keeps the acting player. Tests
+    `a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head` (bb2020 and bb2025),
+    red first at u14head. Open for base: 3.2.0 Java also asks for the thrower, so base Rust still
+    differs on a dump-off where the blocker has Pro or a single-die-once skill, and in the
+    dialog's playerId. Not seen in a suite yet.
+    The skill suite's khemri_sk bb2025 red (seed 1312775) has another cause: a Rust-only
+    `reRollBlockForTargetsProperties` dialog, not this one.
+    Gates (commit 5d9db5e43): workspace **16,929 passed / 0 failed**. Seed 1314617 green at
+    u14head. The 10 base cells plus dark_elf:high_elf bb2020 and bb2025 (the dump-off cells),
+    `--n 3 --mask 0x1F`: **12/12 at u14head** (cert33h jar, seeds 1317109-1317226) and **12/12
+    at base** (cert33 jar, seeds 1317227-1317397) (`D:/ffb_scratch/agentx33/gate_*.log`).
 
 ## U2 — BB2025 replays on the head oracle
 
