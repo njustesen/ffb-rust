@@ -74,6 +74,15 @@ U1.4 (the Java merge on a branch, separate jar; head plus ~09-09 and ~11-21 orac
   Hatred). Running the other suites on a build known to be wrong costs hours and proves nothing,
   so the chain was stopped; cert26 is frozen from the head with these fixes. The 1,000-game BC set
   keeps running on cert25's binaries as a bug finder; its reds are re-run on the cert26 build.
+- 2026-12-15 (Claude) **cert26 runs to its end, then cert27.** cert26 (0a3561f91, 12-15 ~01:00):
+  star 4,007/4,012 and skill 117/118, all 6 reds fixed on the head; cross 4,012/4,012 and bias
+  330/330 green; mirror 329/330 judged -- the 330th cell (khemri_fumbbl bb2016 @0) is green in
+  its own log, but `sweep_worker.ps1` lost its summary line to one unretried Add-Content; the
+  worker now retries like the cross / star workers and falls back to `<log>.lost`, which
+  `cert_tally.py` reads. Options 128/129: the red (argueTheCall=false bb2020 dwarf_sk, seed
+  1226820, ACTIONS only: a saved fumble's pass re-roll offered with fumble=true) is the StepPass
+  bug already fixed on the head. cert26's replay suite still runs (it finds reds early);
+  cert27 then freezes from the head with every fix since 0a3561f91.
 - Standing, from §R: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; `ffb-ai` (MCTS, simulation, strategy) is out of scope; the
   server hosts BB2025 only, as Java's.
