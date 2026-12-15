@@ -255,7 +255,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   whistle share and stop classes before and after; which K vanish; which replays now stop
   earlier (played by a server older than the head: the case for a middle oracle point). Then go
   or no-go for U1.5 with the user.
-- [~] **U1.5 Port to Rust, mechanic by mechanic,** in U1.2's order. Each behaviour change is one
+- [x] **U1.5 Port to Rust, mechanic by mechanic,** in U1.2's order. Each behaviour change is one
   `ServerRevision` switch; a change upstream ships as a `GameOptionId` is ported as that option.
   Per change: the Java class at both commits, a Rust unit test per side (the new side red
   first), the port. Per group: the smoke at both oracle points; the four source checkers
@@ -347,10 +347,22 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     the -f2 jars carry the 12-14 ffb-ai (no activation set, other parity team ids). Agent
     (u15h): the current harness and parity data carried into the three u14 worktrees (-f3
     jars), then the base gate green at each point.
+  - 2026-12-15 ~08:45, **closed.** Base gate (`--mask 0x1F --n 3`, the 10 cells) green at all
+    three oracle points, 30/30 cells (u14head, 1121, 0909) on the `-f3` jars
+    (`D:/ffb_star/bin/ffb-ai-u14-{head,1121,0909}-f3.jar`: the in-repo harness at 613d2fcf2
+    3-way merged onto each u14 worktree's adaptations, plus the parity data). No engine
+    (switch) difference found; the reds were harness gaps, fixed in the Rust agent behind
+    switches off at base (a1c60c412): the trimmed path re-sent (TRIM_UNSAFE_MOVE_STACK), a team
+    re-roll answered as the first offered team source (EXPLICIT_TEAM_RE_ROLL_SOURCES), and a
+    no-progress guard in both harnesses (the same path from the same square twice ends the
+    action). The guard's cause is not established: at 1121 bb2025:vampire seed 1247412 both
+    engines refused the path [9,4 10,4] from 8,3 alike (parity held; the harness looped).
+    Re-run: `D:/ffb_scratch/u15close/smoke_point.cmd <point> <jar-tag>` with an exe from
+    a1c60c412 or later.
 - [~] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
-- [ ] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
+- [~] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
   the Swing client move to the same upstream commit? `gui_check` green on the resulting pair.
   Decided 12-14 (Claude, autonomy grant; see Decisions): yes, the Swing client moves to the same
   upstream commit as the server. Not started; waits for U1.5.
