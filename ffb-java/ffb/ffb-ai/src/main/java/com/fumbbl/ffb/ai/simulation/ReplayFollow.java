@@ -115,7 +115,15 @@ final class ReplayFollow {
         // recoverTacklezones); this engine has nothing to clear and sends no change
         // (FieldModel.setPlayerState :323 skips an equal state). 1964366 sync 774: 770 -> 258.
         // A confusion both engines set (a standing player failing) is cleared on both sides.
-        for (Object[] change : confusedBitOnly(sync)) {
+        // D8 is the 3.2.0 base's only: from b53c68235 on (the 0909, 1121 and head oracle points)
+        // the engine confuses the player gone down PRONE itself (bb2025 BoneHeadBehaviour :149,
+        // ReallyStupidBehaviour :166, AnimalSavageryBehaviour :173) and clears the bit again, so
+        // the replay's change is compared (1963620 file 1264: 770 -> 258 before the Bone Head roll).
+        List<Object[]> d8 = confusedBitOnly(sync);
+        if (!"3.2.0".equals(ReplayFollower.ORACLE_REVISION)) {
+            d8.clear();
+        }
+        for (Object[] change : d8) {
             syncItems.remove("{\"modelChangeId\":\"fieldModelSetPlayerState\",\"modelChangeKey\":\"" + change[0]
                 + "\",\"modelChangeValue\":" + change[1] + "}");
         }
@@ -287,8 +295,10 @@ final class ReplayFollow {
     static final int SHUFFLE_TRIES = 64;
 
     /** Shuffle seeds tried for a prayer: the prayer (1 in up to 16) and, for a random-player
-     * prayer such as Stiletto, the player (1 in up to 11) come from the same shuffle stream. */
-    static final int PRAYER_SHUFFLE_TRIES = 2048;
+     * prayer such as Stiletto, the player (1 in up to 11) come from the same shuffle stream.
+     * U3.2: Bad Habits takes up to three players (1 in C(11,3) = 165 sets), with the prayer
+     * 1 in ~2,600; 8,192 seeds find it ~95 % of the time. */
+    static final int PRAYER_SHUFFLE_TRIES = 8192;
 
     /**
      * How many shuffle seeds to try when the replay's next syncs hold an outcome the engine picks
@@ -409,6 +419,7 @@ final class ReplayFollow {
             this.invasionsSpent.addAll(from.invasionsSpent);
             this.mvpsSpent.addAll(from.mvpsSpent);
             this.snacksSpent.addAll(from.snacksSpent);
+            this.badHabitsSpent.addAll(from.badHabitsSpent);
             this.rockStartsSpent.addAll(from.rockStartsSpent);
             this.heatSpent.addAll(from.heatSpent);
         }
@@ -602,6 +613,42 @@ final class ReplayFollow {
             int index = onField.indexOf(picked);
             return index >= 0 && onField.size() == sides
                 ? invented("randomPlayer", sides, index + 1, "dodgy snack " + picked.getId()) : null;
+        }
+
+        /** Replay syncs whose Bad Habits players have been inverted into a die. */
+        final java.util.Set<Integer> badHabitsSpent = new java.util.HashSet<>();
+
+        /**
+         * U3.2: Bad Habits (mixed BadHabitsHandler :9-11) rolls how many players it takes as a bare
+         * d3 no report shows; the replay shows the outcome as that many fieldModelAddPrayer
+         * BAD_HABITS changes (RandomSelectionPrayerHandler :22-29) in the sync that adds the
+         * prayer (1875680 sync 1497: three players). The count is the die.
+         */
+        private Integer badHabits(int sides) {
+            if (sides != 3 || !onStack(".BadHabitsHandler", "affectedPlayers")) {
+                return null;
+            }
+            for (int k = r; k < Math.min(r + 8, items.size()); k++) {
+                if (badHabitsSpent.contains(k)) {
+                    continue;
+                }
+                int n = 0;
+                boolean added = false;
+                for (String item : items.get(k)) {
+                    if (item.startsWith("{\"modelChangeId\":\"fieldModelAddPrayer\"") && item.contains("\"BAD_HABITS\"")) {
+                        n++;
+                    }
+                    if (item.startsWith("{\"modelChangeId\":\"inducementSetAddPrayer\"") && item.contains("\"Bad Habits\"")) {
+                        added = true;
+                    }
+                }
+                if (added) {
+                    badHabitsSpent.add(k);
+                    // fewer eligible players than the die take all of them: any face >= n fits
+                    return n >= 1 && n <= 3 ? invented("BadHabitsHandler.affectedPlayers", sides, n, "bad habits " + n) : null;
+                }
+            }
+            return null;
         }
 
         /** Replay syncs whose Officious Ref report has been inverted into dice. */
@@ -843,6 +890,12 @@ final class ReplayFollow {
                 if (inverted == null) {
                     inverted = officiousRef(sides);
                 }
+                if (inverted != null) {
+                    return inverted;
+                }
+            }
+            if ("BadHabitsHandler.affectedPlayers".equals(method) || "rollDice".equals(method)) {
+                Integer inverted = badHabits(sides);
                 if (inverted != null) {
                     return inverted;
                 }
@@ -1344,6 +1397,7 @@ final class ReplayFollow {
             Map<Integer, Integer> pickForced = new HashMap<>();
             boolean chainPush = false;
             boolean carryRest = false;
+            boolean skipDialogClose = false;
             List<String> misses = new ArrayList<>();
             List<Object[]> failed = new ArrayList<>();
             for (Candidate c : candidates) {
@@ -1367,6 +1421,20 @@ final class ReplayFollow {
                         && copy.getGame().isTimeoutPossible()) {
                     pick = c;
                     carryRest = true;
+                    break;
+                }
+                // Blood Lust kept (U3.2): the 3.2.0 engine hides no dialog on CLIENT_BLOODLUST_ACTION
+                // and, for a kept action, changes nothing (bb2020 StepBloodLust :74-79,
+                // BloodLustBehaviour :49-63: no hideDialog), so the command sends no sync; the
+                // replay's server closes the dialog in a sync of its own (1874932, 1875437). That
+                // close is taken as the command's sync when it is all the sync holds.
+                // The same for the Weather Mage's information dialog confirmed (StepWeatherMage
+                // :61-64; 1875716 sync 160).
+                if (probe.stop == null && probe.r == real.r && onlyDialogClose(real.r)
+                        && ("infoConfirm".equals(c.kind) || "bloodlustAction".equals(c.kind)
+                        && !((com.fumbbl.ffb.net.commands.ClientCommandBloodlustAction) c.command).isChange())) {
+                    pick = c;
+                    skipDialogClose = true;
                     break;
                 }
                 // The first push of a chain: StepPushback only puts the next player's squares up
@@ -1575,6 +1643,9 @@ final class ReplayFollow {
                 dump("real", real);
                 return "STOP sync " + before + " after " + pick.label + " (partial " + partial + ", forced "
                     + pickForced + "): " + real.stop;
+            }
+            if (skipDialogClose && real.r == before) {
+                real.r++; // the replay's own dialog-close sync (Blood Lust kept, above)
             }
             if (shadow != null && shadowFirst == null && real.carry.isEmpty()) {
                 shadowCheck(gameState.getGame(), real.r, pick.label, tapeCommands.size());
@@ -2470,6 +2541,21 @@ final class ReplayFollow {
                     new com.fumbbl.ffb.net.commands.ClientCommandBloodlustAction(true), home));
             }
         }
+        // U3.2: the Intensive Training prayer's (and Wisdom of the White Dwarf's) skill choice
+        // (IntensiveTrainingHandler :39-40, DialogSelectSkillHandler :52 sends
+        // CLIENT_SKILL_SELECTION with the player and one skill): one candidate per offered skill
+        // (1875252 sync 1555: "gains Guard").
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogSelectSkillParameter) {
+            com.fumbbl.ffb.dialog.DialogSelectSkillParameter ssp = (com.fumbbl.ffb.dialog.DialogSelectSkillParameter) dialog;
+            if (ssp.getSkills() != null) {
+                for (boolean home : sides) {
+                    for (com.fumbbl.ffb.model.skill.Skill s : ssp.getSkills()) {
+                        out.add(new Candidate("skillSelection", "select skill " + s.getName(),
+                            new com.fumbbl.ffb.net.commands.ClientCommandSkillSelection(ssp.getPlayerId(), s), home));
+                    }
+                }
+            }
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter) {
             // bb2025 StepBlockRollMultiple.handleCommand :157-185: per target, a die
             // (CLIENT_BLOCK_OR_RE_ROLL_CHOICE_FOR_TARGET with selectedIndex, no source) or a
@@ -2564,6 +2650,15 @@ final class ReplayFollow {
                 }
             }
             return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogInformationOkayParameter) {
+            // U3.2: the Weather Mage's no-choice information (StepWeatherMage :96-104) is
+            // answered by CLIENT_CONFIRM (:61-64); the step hides no dialog, so the command may
+            // send no sync where the replay's server closes the dialog (1875716 sync 160).
+            for (boolean home : sides) {
+                out.add(new Candidate("infoConfirm", "confirm information",
+                    new com.fumbbl.ffb.net.commands.ClientCommandConfirm(), home));
+            }
         }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogSelectWeatherParameter) {
             // StepWeatherMage (mixed) :54-64: CLIENT_SELECT_WEATHER with the weather and modifier
@@ -3836,6 +3931,19 @@ final class ReplayFollow {
         "{\"modelChangeId\":\"gameSetWaitingForOpponent\",\"modelChangeKey\":null,\"modelChangeValue\":true}";
     static final String WAITING_OFF =
         "{\"modelChangeId\":\"gameSetWaitingForOpponent\",\"modelChangeKey\":null,\"modelChangeValue\":false}";
+
+    /** Replay sync r holds a dialog close and nothing else (waiting flags aside). */
+    boolean onlyDialogClose(int r) {
+        if (r >= items.size() || !items.get(r).contains(DIALOG_CLOSE)) {
+            return false;
+        }
+        for (String item : items.get(r)) {
+            if (!item.equals(DIALOG_CLOSE) && !item.equals(WAITING_ON) && !item.equals(WAITING_OFF)) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /**
      * The newer server asks a defender's coach about Dodge on every block; Java 3.2.0 asks only
