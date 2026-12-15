@@ -372,7 +372,19 @@ def sets(argv):
             for p in open(lst, encoding='utf-8'):
                 if p.strip():
                     reps[os.path.basename(p.strip()).split('.')[0]] = p.strip()
-        return [(os.path.join(run, 'follow.log'), run, reps, '')]
+        # --chunks: read the chunk logs <run>/follow/*.log of a run still going (no tally, so
+        # nothing is written into its out dir); a replay's last line wins, as in tally
+        log = os.path.join(run, 'follow.log')
+        if '--chunks' in argv:
+            import glob
+            lines = {}
+            for f in sorted(glob.glob(os.path.join(run, 'follow', '*.log'))):
+                for l in open(f, encoding='utf-8', errors='replace'):
+                    m = re.match(r'^(\d+) (EQUAL|NO_GAME|ERROR)', l)
+                    if m:
+                        lines[m.group(1)] = l
+            log = lines.values()
+        return [(log, run, reps, '')]
     out = []
     for s in argv:
         if s.startswith('--'):
@@ -396,7 +408,7 @@ def classify_all(argv):
         import reach_vs_base
         base_reach = reach_vs_base.base()
     for log, root, reps, tag in sets(argv):
-        for line in open(log, encoding='utf-8', errors='replace'):
+        for line in (open(log, encoding='utf-8', errors='replace') if isinstance(log, str) else log):
             m = PAT.match(line)
             if not m:
                 o = OTHER.match(line)
@@ -507,7 +519,50 @@ def write_doc(dst, head, classes, closures, min_bucket=3):
 
 # How each bucket of 3 or more closed (U2.2): the first regex that matches the bucket's label.
 CLOSURES = [
-    (r'^R ', 'named limit "the server is a 3.2.x release build" (UPSTREAM_MERGE.md "Middle oracle point"): '
+    # U2.2 12-15 (second pass, jars ffb-ai-u22-{0909,1121}-f8): follower fixes, matched before the
+    # R label they used to carry.
+    (r'N1 .*\((Dodge with Dodge|Pick Up with Sure Hands)\)|(INIT_MOVING|INIT_SELECTING) J\[gameSetDialogParameter\] R\[\]',
+     'follower fix D26: the oracle point\'s ReRollService (89c9e67de 08-08, 0909 ReRollService.java:37-44) '
+     'fills a null re-roll skill that bb2025 StepMoveDodge :445-448 / :489 (Tackle cancels Dodge, '
+     ':564-576) and StepPickUp :260 (Secure the Ball) pass on purpose; the 3.2.x servers show skill null, '
+     'or no dialog when the skill was the only option. The dialog\'s skill is compared as null, and a '
+     'skill-only dialog the replay never shows is answered "no re-roll" (ReplayFollow.withoutResolvedReRollSkill, '
+     'continueUnaskedDialog; jar ffb-ai-u22-0909-f5): re-followed 116, 103 to the whistle, tapes 116/116 '
+     'OK in Java and Rust'),
+    (r'carried from: concede confirmed',
+     'follower fix D27: the replay\'s server zeroes a conceding player\'s currentSpps (bb2025 '
+     'StepInitEndGame.adjustScore -> PlayerResult.clearSpp :386-398), filled from the roster at load '
+     '(GameCache :293-296) and absent from the replay\'s start state; playerResultSetCurrentSpps is '
+     'compared out. Then the conceded game\'s touchdowns (bb2025 StepAssignTouchdowns :113-119, one '
+     'player per choice): a candidate for the player of the next "is awarded a touchdown" report. Jars '
+     'ffb-ai-u22-{0909,1121}-f8: 9/9 to the whistle'),
+    (r'BLOCK_ROLL J\[.*\] R\[actingPlayerMarkSkillUsed,block,blockReRoll',
+     'follower fix: Pro with a team re-roll behind it (upstream e5011c445 2025-12-23; bb2025 StepBlockRoll '
+     ':126-136 reads ClientCommandUseProReRollForBlock.getReRollSource(), ReRollSourceComposer); the '
+     'replay\'s coach sent PRO_TRR. Candidates for the composed Pro sources by die (ffb-ai-u22-1121-f7): '
+     '3/3 to the whistle'),
+    (r'^R .*(no sync INIT_MOVING|carried from: choose (named )?# SHADOWING)',
+     'named limit "the server is a 3.2.x release build", move path: since upstream 2986325bc (09-03) the '
+     'point trims a CLIENT_MOVE path before its second square that needs a roll (bb2025 StepInitMoving '
+     ':160 / :175 -> UtilServerPlayerMove.trimUnsafeMoveStack :238-268) where the 3.2.x server walks it '
+     'whole (1963896 file 784-793: a dodge, a Shadowing roll, the move goes on). The 1121 follower\'s '
+     'path continuation (U1.4) was ported to the 0909 jar (u22-0909-f8, also after a Shadowing or '
+     're-roll answer); none of the 8 moved: each starts at an earlier partial pick (1964105 sync 3436: '
+     'the replay\'s move squares carry dodge minimums the point does not send)'),
+    (r'^no sync INIT_SELECTING',
+     'not one cause (U2.2 12-15, 1963915 1964092 1964324 1964293 1964007): the replay is already in a '
+     'setup, a turn end or a stand-up while the point waits in REGULAR INIT_SELECTING; each follows an '
+     'earlier partial pick (partials.txt), so it is worked under the bucket of that pick'),
+    (r'^K14',
+     'named limit K14 (server version): the point\'s Swoop shows the squares next to the player and waits for '
+     'CLIENT_SWOOP (bb2025 StepSwoop :76-82, :249-251; SwoopBehaviour :62-88 rolls once towards the square); '
+     'the replay\'s server rolls swoopDirectionRoll per square and moves one square at a time (1963649 sync '
+     '1266-1267). The u22 jars answer the point\'s square dialog (one candidate per square): the stops move on '
+     'but none reaches the whistle'),
+    (r'^TOUCHBACK J\[gameSetTurnMode,turnDataSetFirstTurnAfterKickoff\]',
+     'named limit (server 3.2.1, bucket A, followed on 3.2.0): upstream e571c04ed (04-03) StepTouchback '
+     ':112-125 sets TurnMode.REGULAR where 3.2.0 sets KICKOFF; the three April replays 1887697-9'),
+    (r'^R ','named limit "the server is a 3.2.x release build" (UPSTREAM_MERGE.md "Middle oracle point"): '
              'the 3.2.0 jar went further on the same replay; the signature names the step that differs'),
     (r'^D8 ', 'follower fix: D8 (the confused bit) is dropped on the 3.2.0 point only; from b53c68235 on '
               'the engine sets and clears it itself (bb2025 BoneHeadBehaviour :149) -- ReplayFollow.addSync, '
