@@ -12,26 +12,33 @@ pub struct KnockoutRecovery {
     pub bloodweiser_babes: i32,
     /// Java: reRollReason (null unless a re-roll was involved).
     pub re_roll_reason: Option<String>,
+    /// Upstream f25ace7e0 (§U1.5 BUGMANS_KO_RECOVERY_MODIFIER): `fBugmansXXXXXXModifier`, written
+    /// as `bugmansXXXXXXModifier`. None = the 3.2.0 class, which has no such field.
+    pub bugmans_xxxxxx_modifier: Option<i32>,
 }
 
 impl KnockoutRecovery {
     pub fn new(player_id: String, recovered: bool) -> Self {
-        Self { player_id, recovered, roll: 0, bloodweiser_babes: 0, re_roll_reason: None }
+        Self { player_id, recovered, roll: 0, bloodweiser_babes: 0, re_roll_reason: None, bugmans_xxxxxx_modifier: None }
     }
 
     /// Java: `new KnockoutRecovery(playerId, recovering, roll, bloodweiserBabes, null)`.
     pub fn with_roll(player_id: String, recovered: bool, roll: i32, bloodweiser_babes: i32) -> Self {
-        Self { player_id, recovered, roll, bloodweiser_babes, re_roll_reason: None }
+        Self { player_id, recovered, roll, bloodweiser_babes, re_roll_reason: None, bugmans_xxxxxx_modifier: None }
     }
 
     pub fn to_json_value(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut json = serde_json::json!({
             "playerId": self.player_id,
             "recovering": self.recovered,
             "roll": self.roll,
             "bloodweiserBabes": self.bloodweiser_babes,
             "reason": self.re_roll_reason,
-        })
+        });
+        if let Some(modifier) = self.bugmans_xxxxxx_modifier {
+            json["bugmansXXXXXXModifier"] = serde_json::json!(modifier);
+        }
+        json
     }
 
     pub fn from_json(json: &serde_json::Value) -> Self {
@@ -41,6 +48,7 @@ impl KnockoutRecovery {
             roll: json["roll"].as_i64().unwrap_or(0) as i32,
             bloodweiser_babes: json["bloodweiserBabes"].as_i64().unwrap_or(0) as i32,
             re_roll_reason: json["reason"].as_str().map(str::to_string),
+            bugmans_xxxxxx_modifier: json.get("bugmansXXXXXXModifier").and_then(|v| v.as_i64()).map(|v| v as i32),
         }
     }
 }

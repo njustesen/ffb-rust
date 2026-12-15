@@ -587,10 +587,29 @@ impl StepApothecaryMultiple {
     /// Java `regenerationReRollsAvailable(player)`: a Regeneration inducement use left, or a
     /// team re-roll the player may use.
     fn regeneration_re_rolls_available(&self, game: &Game, player_id: &str) -> bool {
-        !self.regeneration_inducement_types(game).is_empty()
-            || game.player(player_id)
-                .map(|p| crate::util::util_server_re_roll::UtilServerReRoll::is_team_re_roll_available(game, p))
-                .unwrap_or(false)
+        if !self.regeneration_inducement_types(game).is_empty() {
+            return true;
+        }
+        // From REGENERATION_RE_ROLL_SOURCES (upstream 063cfd3bb, 0909
+        // StepApothecaryMultiple.java:751-757): `findReRollOptions(.., REGENERATION, null)
+        // .canActuallyReRoll()` -- a mascot, a team re-roll or a Thinking Man's Troll; 3.2.0
+        // (:692-695): `isTeamReRollAvailable`.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES) {
+            return crate::step::util_server_re_roll::find_re_roll_options(game, player_id, "REGENERATION")
+                .can_actually_reroll();
+        }
+        game.player(player_id)
+            .map(|p| crate::util::util_server_re_roll::UtilServerReRoll::is_team_re_roll_available(game, p))
+            .unwrap_or(false)
+    }
+
+    /// The failed Regeneration of `player_id` re-rolled with the answered source: 0909
+    /// `rerollRegen` (:326-338) spends it (`use_reroll` takes the command's source, the team re-roll
+    /// when none is named) and rolls again; either way the result passes regeneration.
+    fn re_roll_regeneration_with_source(&mut self, game: &mut Game, rng: &mut GameRng, player_id: &str, source: &str) {
+        let do_roll = crate::step::util_server_re_roll::use_reroll(
+            game, &ffb_model::enums::ReRollSource::new(source), player_id, rng);
+        self.re_roll_regeneration(game, rng, player_id, do_roll);
     }
 
     /// Java bb2025 `regenerationHandled()` after the first regeneration pass: the failed
@@ -628,9 +647,12 @@ impl StepApothecaryMultiple {
                 match crate::step::util_server_re_roll::ask_for_reroll_if_available_for(game, Some(&pid), "REGENERATION", 4, false) {
                     Some(mut prompt) => {
                         // Java StepApothecaryMultiple extends AbstractStep: no CLIENT_USE_SKILL arm,
-                        // so only the team re-roll can answer (as in StepApothecary).
-                        if let ffb_model::prompts::AgentPrompt::ReRollOffer { re_roll_skill, .. } = &mut prompt {
-                            *re_roll_skill = None;
+                        // so only the team re-roll can answer (as in StepApothecary). From
+                        // REGENERATION_RE_ROLL_SOURCES (upstream 0adeece84, 0909 :209-224) it has one.
+                        if !game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES) {
+                            if let ffb_model::prompts::AgentPrompt::ReRollOffer { re_roll_skill, .. } = &mut prompt {
+                                *re_roll_skill = None;
+                            }
                         }
                         self.regen_reroll_pending = Some(pid);
                         Some(StepOutcome::cont().with_prompt(prompt))
@@ -646,11 +668,21 @@ impl StepApothecaryMultiple {
                 }
             }
             _ => {
+                // From REGENERATION_RE_ROLL_SOURCES (upstream 063cfd3bb, 0909 :731-745): with no
+                // Regeneration inducement each player's `findReRollOptions(.., REGENERATION, null)`
+                // goes into the dialog, which is written in the 0909 form.
+                let on_wire = game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES);
+                let re_roll_options = if on_wire && inducement.is_none() {
+                    fails.iter().map(|pid| crate::step::util_server_re_roll::find_re_roll_options(game, pid, "REGENERATION")).collect()
+                } else {
+                    vec![]
+                };
                 crate::util::util_server_dialog::UtilServerDialog::show_dialog(game, DialogParameter::ReRollRegenerationMultiple(
                     ffb_model::dialog::dialog_re_roll_regeneration_multiple_parameter::DialogReRollRegenerationMultipleParameter {
                         player_ids: fails.clone(),
                         inducement_type: inducement.clone(),
-                        re_roll_options: vec![],
+                        re_roll_options,
+                        re_roll_options_on_wire: on_wire,
                     }), opponent_asked);
                 Some(StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::RegenerationReRolls {
                     team_id, player_ids: fails, inducement_type: inducement,
@@ -840,11 +872,63 @@ impl Step for StepApothecaryMultiple {
             }
             // Java CLIENT_USE_RE_ROLL (REGENERATION): an accepted team re-roll is spent and the
             // Regeneration rolled again; either way the player has passed regeneration.
+            //
+            // 3.2.0 (:168-193) re-rolls only for `getReRollSource() == TEAM_RE_ROLL` and spends
+            // `ReRollSources.TEAM_RE_ROLL` itself; any other source just passes. Rust spent the
+            // command's source (`use_reroll` takes it), e.g. a Mascot, which 3.2.0 never does: fixed
+            // for the base here. From REGENERATION_RE_ROLL_SOURCES (upstream 0adeece84, 0909
+            // :174-187, rerollRegen :326-338) the answered source is spent, whatever it is.
             Action::UseReRoll { use_reroll } => {
                 if let Some(pid) = self.regen_reroll_pending.take() {
-                    let do_roll = *use_reroll
-                        && crate::step::util_server_re_roll::use_reroll(game, &ffb_model::enums::ReRollSource::new("TRR"), &pid, rng);
-                    self.re_roll_regeneration(game, rng, &pid, do_roll);
+                    if *use_reroll && game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES) {
+                        self.re_roll_regeneration_with_source(game, rng, &pid, "TRR");
+                    } else {
+                        let team_source = game.command_re_roll_source.take()
+                            .is_none_or(|s| s.name == "TRR" || s.name == "Team ReRoll");
+                        let do_roll = *use_reroll && team_source
+                            && crate::step::util_server_re_roll::use_reroll(game, &ffb_model::enums::ReRollSource::new("TRR"), &pid, rng);
+                        self.re_roll_regeneration(game, rng, &pid, do_roll);
+                    }
+                }
+            }
+            // From REGENERATION_RE_ROLL_SOURCES (upstream a2a84ca4d, 0909 :189-205):
+            // CLIENT_USE_RE_ROLL_FOR_TARGET(REGENERATION) re-rolls the named player's failed
+            // Regeneration with the named source; no target or no source declines every open one.
+            Action::UseReRollForTarget { re_rolled_action, re_roll_source, target_id }
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES)
+                    && re_rolled_action.as_deref().is_some_and(|a| a.eq_ignore_ascii_case("REGENERATION")
+                        || a.eq_ignore_ascii_case("Regeneration")) =>
+            {
+                match (target_id, re_roll_source) {
+                    (Some(target), Some(source)) => {
+                        if self.injury_results.iter().any(|r| r.injury_context().defender_id.as_deref() == Some(target.as_str())) {
+                            self.regen_reroll_pending = None;
+                            self.re_roll_regeneration_with_source(game, rng, target, source);
+                        }
+                    }
+                    _ => {
+                        self.regen_reroll_pending = None;
+                        for r in self.injury_results.iter_mut() {
+                            r.passed_regeneration();
+                        }
+                    }
+                }
+            }
+            // From REGENERATION_RE_ROLL_SOURCES (upstream 0adeece84, 0909 :209-224): CLIENT_USE_SKILL
+            // for a canRerollSingleDieOncePerPeriod skill (Thinking Man's Troll) of a player whose
+            // Regeneration failed: used, it re-rolls with `skill.getRerollSource(SINGLE_DIE)`; either
+            // way the result passes regeneration.
+            Action::UseSkill { skill_id, use_skill }
+                if self.regen_reroll_pending.is_some()
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES)
+                    && skill_id.properties().contains(
+                        &ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) =>
+            {
+                let pid = self.regen_reroll_pending.take().unwrap_or_default();
+                if *use_skill {
+                    self.re_roll_regeneration_with_source(game, rng, &pid, &format!("{:?}", skill_id));
+                } else {
+                    self.re_roll_regeneration(game, rng, &pid, false);
                 }
             }
             // Java CLIENT_USE_INDUCEMENT: the chosen player's Regeneration is re-rolled with the
@@ -1401,6 +1485,68 @@ mod tests {
         let mut rng = GameRng::new(seed);
         let out = step.start(&mut game, &mut rng);
         (game, step, out, rng)
+    }
+
+    /// Two Regeneration casualties of the acting home team with no Regeneration inducement and no
+    /// team re-roll, only a Team Mascot, at `revision`.
+    fn two_regenerating_casualties_with_a_mascot(seed: u64, revision: ffb_model::model::server_revision::ServerRevision)
+        -> (Game, StepApothecaryMultiple, StepOutcome, GameRng)
+    {
+        use ffb_model::enums::{PlayerState, PS_SERIOUS_INJURY};
+        use ffb_model::inducement::{inducement::Inducement, usage::Usage};
+        let mut game = make_game();
+        game.server_revision = revision;
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 0;
+        regenerating_home_player(&mut game, "home_03", 3);
+        regenerating_home_player(&mut game, "home_04", 4);
+        game.turn_data_home.inducement_set.add_inducement(Inducement::new("teamMascot", 1, vec![Usage::CONDITIONAL_REROLL]));
+        let mut step = StepApothecaryMultiple::default();
+        step.team_id = Some("home".to_string());
+        for id in ["home_03", "home_04"] {
+            let mut ir = make_injury(id, ApothecaryMode::Defender, ApothecaryStatus::NoApothecary);
+            ir.injury_context_mut().injury = Some(PlayerState::new(PS_SERIOUS_INJURY));
+            step.injury_results.push(ir);
+        }
+        let mut rng = GameRng::new(seed);
+        let out = step.start(&mut game, &mut rng);
+        (game, step, out, rng)
+    }
+
+    /// §U1.5 REGENERATION_RE_ROLL_SOURCES (upstream 063cfd3bb / a2a84ca4d; 0909
+    /// StepApothecaryMultiple.java:731-757, :189-205): with no Regeneration inducement two failed
+    /// Regenerations are asked about whenever `findReRollOptions(.., REGENERATION)` can re-roll (here
+    /// the mascot alone), the dialog carries each player's ReRollOptions in the 0909 wire form, and
+    /// CLIENT_USE_RE_ROLL_FOR_TARGET re-rolls the named player with the named source. At the base
+    /// only a team re-roll makes them askable, so nothing is asked.
+    #[test]
+    fn a_mascot_re_rolls_a_multi_block_regeneration_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let both_failed = |(_, _, out, _): &(Game, StepApothecaryMultiple, StepOutcome, GameRng)| out.prompt.is_none()
+            || matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::RegenerationReRolls { ref player_ids, .. }) if player_ids.len() == 2);
+        // base: the same seeds ask nothing (3.2.0 :692-695 isTeamReRollAvailable only).
+        for seed in 0..40u64 {
+            let (_, _, out, _) = two_regenerating_casualties_with_a_mascot(seed, ServerRevision::base());
+            assert!(!matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::RegenerationReRolls { .. })), "seed {seed}");
+        }
+        let (mut game, mut step, _, mut rng) = (0..200u64)
+            .map(|s| two_regenerating_casualties_with_a_mascot(s, ServerRevision::at("0909").unwrap()))
+            .filter(both_failed)
+            .find(|(_, _, out, _)| out.prompt.is_some())
+            .expect("a seed where both Regenerations fail");
+        let Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollRegenerationMultiple(ref p)) = game.dialog_parameter
+            else { panic!("{:?}", game.dialog_parameter) };
+        assert!(p.re_roll_options_on_wire && p.inducement_type.is_none());
+        assert_eq!(p.re_roll_options.len(), 2);
+        assert!(p.re_roll_options[0].properties.contains(&ffb_model::enums::ReRollProperty::Mascot));
+        assert!(!p.re_roll_options[0].properties.contains(&ffb_model::enums::ReRollProperty::Pro), "REGENERATION is passive");
+
+        let calls = rng.call_count;
+        step.handle_command(&Action::UseReRollForTarget {
+            re_rolled_action: Some("regeneration".into()), re_roll_source: Some("Team Mascot".into()), target_id: Some("home_03".into()),
+        }, &mut game, &mut rng);
+        assert!(rng.call_count >= calls + 2, "the mascot d6 and a fresh Regeneration die");
+        assert!(!game.turn_data_home.inducement_set.has_uses_left("teamMascot"), "the mascot is spent");
     }
 
     /// Java bb2025 StepApothecaryMultiple :646-650 + :412-416: a casualty that regenerates stays

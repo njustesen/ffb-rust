@@ -743,6 +743,22 @@ impl GameOptionFactory {
                     .set_message_true("Overdog can spend treasury");
                 Box::new(o)
             }
+            // Upstream b7f707453 (master 05-02), u14head GameOptionFactory.java:391-394 (§U1.5 n53).
+            INDUCEMENTS_ALLOW_UNDERDOG_SPENDING => {
+                let mut o = GameOptionBoolean::new(name);
+                o.set_default(true)
+                    .set_message_false("Underdog can not spend treasury")
+                    .set_message_true("Underdog can spend up to 50k treasury");
+                Box::new(o)
+            }
+            // Upstream 4ad6592c1 / ..., u14head GameOptionFactory.java:263-265 (§U1.5 n20 / n21).
+            TIMEOUT_ALLOWED => {
+                let mut o = GameOptionBoolean::new(name);
+                o.set_default(true)
+                    .set_message_false("Timeouts are not allowed.")
+                    .set_message_true("Timeouts are allowed.");
+                Box::new(o)
+            }
             ENABLE_TACKLEZONE_OVERLAYS => {
                 let mut o = GameOptionBoolean::new(name);
                 o.set_default(false)

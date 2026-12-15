@@ -270,6 +270,11 @@ impl StepEndTurn {
                         let recovered = DiceInterpreter::is_recovering_from_knockout(roll, bloodweiser_keg);
                         let will_be_re_rolled = roll == 1 && offer_re_roll;
                         let mut entry = KnockoutRecovery::with_roll(player_id.clone(), recovered, roll, bloodweiser_keg);
+                        // BUGMANS_KO_RECOVERY_MODIFIER (upstream f25ace7e0): the common
+                        // KnockoutRecovery writes bugmansXXXXXXModifier, 0 from this constructor.
+                        if game.server_revision.is_on(ffb_model::model::server_revision::sw::BUGMANS_KO_RECOVERY_MODIFIER) {
+                            entry.bugmans_xxxxxx_modifier = Some(0);
+                        }
                         if will_be_re_rolled {
                             // Java: reRollKOsInducement.getDescription() (bb2020/bb2025
                             // InducementCollection: "Bugman's XXXXXX").

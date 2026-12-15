@@ -43,9 +43,13 @@ impl UtilServerTimer {
                 if game.turn_time_started > 0 && game.is_turn_time_enabled() {
                     game.turn_time = current_time_millis - game.turn_time_started;
                     let turn_time_option = get_int_option(game, "turntime");
+                    // Upstream c095b1f71 + 4ad6592c1 (§U1.5 n20 / n21, u14head UtilServerTimer.java:34-40):
+                    // the TIMEOUT_ALLOWED option (default true) gates only `timeoutPossible`.
                     if !game.timeout_possible
                         && turn_time_option > 0
                         && game.turn_time >= i64::from(turn_time_option) * 1000
+                        && ffb_model::option::util_game_option::is_option_enabled(
+                            game, ffb_model::option::game_option_id::TIMEOUT_ALLOWED)
                     {
                         game.timeout_possible = true;
                     }
@@ -126,5 +130,18 @@ mod tests {
         let mut not_started = game(None, TurnMode::Regular);
         UtilServerTimer::sync_time(&mut not_started, 99_000);
         assert_eq!(not_started.game_time, 0);
+    }
+
+    /// §U1.5 option TIMEOUT_ALLOWED (upstream c095b1f71 / 4ad6592c1, u14head
+    /// UtilServerTimer.java:34-40): set false, the turn timer still runs but no timeout becomes
+    /// possible.
+    #[test]
+    fn timeouts_not_allowed_keep_the_timer_but_no_timeout() {
+        let mut g = game(Some(1_000), TurnMode::Regular);
+        g.options.set("turntime", "4");
+        g.options.set("timeoutAllowed", "false");
+        g.turn_time_started = 5_000;
+        UtilServerTimer::sync_time(&mut g, 9_000);
+        assert_eq!((g.turn_time, g.timeout_possible), (4_000, false));
     }
 }

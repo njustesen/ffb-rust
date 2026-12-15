@@ -44,6 +44,7 @@ use ffb_model::option::game_option_id::{
     INDUCEMENTS_ALWAYS_USE_TREASURY, ALLOW_STAR_ON_BOTH_TEAMS,
     INDUCEMENT_MERCENARIES_EXTRA_COST, INDUCEMENT_MERCENARIES_SKILL_COST,
 };
+use ffb_model::option::game_option_id;
 use ffb_model::option::util_game_option::{is_option_enabled, get_int_option};
 use ffb_model::prompts::AgentPrompt;
 use ffb_model::report::bb2025::report_prayers_and_inducements_bought::ReportPrayersAndInducementsBought;
@@ -272,7 +273,14 @@ impl StepBuyInducements {
                 self.treasury
             } else {
                 self.petty_cash = (other_used - free_cash).max(0) + petty_from_tv_diff + free_cash;
-                self.treasury = MAX_UNDERDOG_ALLOWANCE.min(team_treasury);
+                // Upstream b7f707453 (§U1.5 n53, u14head StepBuyInducements.java getAvailableGold):
+                // INDUCEMENTS_ALLOW_UNDERDOG_SPENDING off (default on) lets no treasury in.
+                let max_underdog_allowance = if is_option_enabled(game, game_option_id::INDUCEMENTS_ALLOW_UNDERDOG_SPENDING) {
+                    MAX_UNDERDOG_ALLOWANCE
+                } else {
+                    0
+                };
+                self.treasury = max_underdog_allowance.min(team_treasury);
                 self.petty_cash + self.treasury
             }
         } else {
@@ -1210,6 +1218,25 @@ mod tests {
             Some(AgentPrompt::BuyPrayersAndInducements { team_id, budget, .. }) => {
                 assert_eq!(team_id, "home");
                 assert_eq!(budget, 100_000 + MAX_UNDERDOG_ALLOWANCE);
+            }
+            other => panic!("expected BuyPrayersAndInducements prompt for home, got {other:?}"),
+        }
+    }
+
+    /// §U1.5 option INDUCEMENTS_ALLOW_UNDERDOG_SPENDING (upstream b7f707453, u14head
+    /// StepBuyInducements.getAvailableGold): set false, the underdog gets its petty cash only.
+    #[test]
+    fn underdog_spending_disallowed_adds_no_treasury() {
+        let mut game = make_game_with_petty_cash(100_000, 0);
+        game.team_home.treasury = 80_000;
+        game.options.set("inducementsAllowUnderdogSpending", "false");
+        let mut step = StepBuyInducements::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        let out = answer(&mut step, &mut game, false, vec![]);
+        match out.prompt {
+            Some(AgentPrompt::BuyPrayersAndInducements { team_id, budget, .. }) => {
+                assert_eq!(team_id, "home");
+                assert_eq!(budget, 100_000);
             }
             other => panic!("expected BuyPrayersAndInducements prompt for home, got {other:?}"),
         }

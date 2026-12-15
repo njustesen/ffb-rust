@@ -179,8 +179,13 @@ impl StepApothecary {
                                 // the skill only where the current step is AbstractStepWithReRoll
                                 // (ParityRunner.usesSingleDieSkillReRoll); strip it here to match
                                 // (ripper bb2025 elf vs goblin seeds 5/19: Java STUCK_STEP APOTHECARY).
-                                if let ffb_model::prompts::AgentPrompt::ReRollOffer { re_roll_skill, .. } = &mut prompt {
-                                    *re_roll_skill = None;
+                                // From REGENERATION_RE_ROLL_SOURCES (upstream 50459b214, 0909
+                                // StepApothecary.java:201-211) the step answers CLIENT_USE_SKILL for
+                                // a canRerollSingleDieOncePerPeriod skill, so the skill stays offered.
+                                if !game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES) {
+                                    if let ffb_model::prompts::AgentPrompt::ReRollOffer { re_roll_skill, .. } = &mut prompt {
+                                        *re_roll_skill = None;
+                                    }
                                 }
                                 self.regen_reroll_pending = Some(defender_id.clone());
                                 let mut out = StepOutcome::cont().with_prompt(prompt);
@@ -881,7 +886,12 @@ impl Step for StepApothecary {
                     // re-rolls Regeneration; any other source the answer names (the Mascot a biased
                     // coach takes from the dialog) just passes (R3.4e4, underworld v orc bb2025
                     // seed 1005050: Rust spent the Mascot, Java nothing).
-                    let team_source = game.command_re_roll_source.as_ref().is_none_or(|s| s.name == "TRR");
+                    // From REGENERATION_RE_ROLL_SOURCES (upstream 50459b214, 0909
+                    // StepApothecary.java:195-200, rerollRegen :247-259): any source the answer
+                    // names is spent (`use_reroll` takes the command's source), a used Thinking
+                    // Man's Troll (CLIENT_USE_SKILL, the driver's UseSkillReRoll) included.
+                    let any_source = game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES);
+                    let team_source = any_source || game.command_re_roll_source.as_ref().is_none_or(|s| s.name == "TRR");
                     if *use_reroll && team_source
                         && crate::step::util_server_re_roll::use_reroll(
                             game, &ffb_model::enums::ReRollSource::new("TRR"), &pid, rng)
@@ -910,6 +920,25 @@ impl Step for StepApothecary {
                     if let Some(ir) = self.injury_result.as_mut() { ir.passed_regeneration(); }
                     return self.execute_step(game, rng);
                 }
+            }
+            // From REGENERATION_RE_ROLL_SOURCES (upstream 50459b214, 0909 StepApothecary.java:201-211):
+            // CLIENT_USE_SKILL for a canRerollSingleDieOncePerPeriod skill (Thinking Man's Troll)
+            // re-rolls the Regeneration with `skill.getRerollSource(SINGLE_DIE)` when used, and only
+            // passes regeneration when declined. 3.2.0 has no CLIENT_USE_SKILL arm.
+            Action::UseSkill { skill_id, use_skill }
+                if self.regen_reroll_pending.is_some()
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES)
+                    && skill_id.properties().contains(
+                        &ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) =>
+            {
+                if *use_skill {
+                    game.command_re_roll_source = Some(ffb_model::enums::ReRollSource::new(format!("{:?}", skill_id)));
+                    let out = self.handle_command(&Action::UseReRoll { use_reroll: true }, game, rng);
+                    game.command_re_roll_source = None;
+                    return out;
+                }
+                self.regen_reroll_pending = None;
+                if let Some(ir) = self.injury_result.as_mut() { ir.passed_regeneration(); }
             }
             // Java :155-189 (R3.4e3), CLIENT_USE_INDUCEMENT while WAIT_FOR_IGOR_USE: a REGENERATION
             // type with a use left is spent (a Plague Doctor also spends a PLAGUE apothecary),
@@ -1173,6 +1202,8 @@ mod tests {
         use ffb_model::inducement::inducement::Inducement;
         use ffb_model::inducement::usage::Usage;
         let mut game = casualty_regen_game();
+        // 3.2.0 only: REGENERATION_RE_ROLL_SOURCES spends any source.
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.turn_data_home.inducement_set.add_inducement(
             Inducement::new("teamMascot", 1, vec![Usage::CONDITIONAL_REROLL]));
         let mut step = StepApothecary::new();
@@ -1184,6 +1215,66 @@ mod tests {
         assert_eq!(rng.call_count, before, "no mascot roll, no regeneration roll");
         assert!(game.turn_data_home.inducement_set.has_uses_left("teamMascot"));
         assert_eq!(game.turn_data_home.rerolls, 1);
+    }
+
+    /// §U1.5 REGENERATION_RE_ROLL_SOURCES (upstream 50459b214; 0909 StepApothecary.java:195-200,
+    /// rerollRegen :247-259): the Mascot answer is spent (the mascot d6) and the Regeneration is
+    /// rolled again; at the base it passes (the test above).
+    #[test]
+    fn a_mascot_answer_re_rolls_regeneration_from_the_switch_on() {
+        use ffb_model::inducement::inducement::Inducement;
+        use ffb_model::inducement::usage::Usage;
+        let mut regenerated = false;
+        for seed in 0..40u64 {
+            let mut game = casualty_regen_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+            game.turn_data_home.inducement_set.add_inducement(
+                Inducement::new("teamMascot", 1, vec![Usage::CONDITIONAL_REROLL]));
+            let mut step = StepApothecary::new();
+            step.regen_reroll_pending = Some("troll".into());
+            game.command_re_roll_source = Some(ffb_model::enums::ReRollSource::new("Team Mascot"));
+            let mut rng = GameRng::new(seed);
+            let before = rng.call_count;
+            step.handle_command(&crate::action::Action::UseReRoll { use_reroll: true }, &mut game, &mut rng);
+            assert!(rng.call_count > before, "the mascot d6 (seed {seed})");
+            assert!(!game.turn_data_home.inducement_set.has_uses_left("teamMascot"), "the mascot is spent");
+            assert_eq!(game.turn_data_home.rerolls, 1, "the team re-roll is not");
+            regenerated |= rng.call_count >= before + 2;
+        }
+        assert!(regenerated, "a successful mascot rolls Regeneration again");
+    }
+
+    /// §U1.5 REGENERATION_RE_ROLL_SOURCES (0909 StepApothecary.java:201-211): CLIENT_USE_SKILL
+    /// for Thinking Man's Troll re-rolls the Regeneration with the skill (marked used); declined,
+    /// it only passes regeneration. 3.2.0 has no such arm (the offer strips the skill there).
+    #[test]
+    fn thinking_mans_troll_re_rolls_regeneration_from_the_switch_on() {
+        use ffb_model::enums::SkillId;
+        let setup = || {
+            let mut game = casualty_regen_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+            game.turn_data_home.rerolls = 0;
+            game.team_home.players[0].starting_skills.push(
+                ffb_model::model::skill_def::SkillWithValue::new(SkillId::ThinkingMansTroll));
+            let mut step = StepApothecary::new();
+            step.regen_reroll_pending = Some("troll".into());
+            (game, step)
+        };
+        let (mut game, mut step) = setup();
+        let mut rng = GameRng::new(0);
+        let before = rng.call_count;
+        step.handle_command(&Action::UseSkill { skill_id: SkillId::ThinkingMansTroll, use_skill: true }, &mut game, &mut rng);
+        assert!(rng.call_count > before, "a fresh Regeneration die");
+        assert!(game.player("troll").unwrap().used_skills.contains(&SkillId::ThinkingMansTroll), "TMT spent");
+        assert!(step.regen_reroll_pending.is_none());
+
+        let (mut game, mut step) = setup();
+        let mut rng = GameRng::new(0);
+        let before = rng.call_count;
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::ThinkingMansTroll, use_skill: false }, &mut game, &mut rng);
+        assert_eq!(rng.call_count, before, "declined: no dice");
+        assert!(!game.player("troll").unwrap().used_skills.contains(&SkillId::ThinkingMansTroll));
+        assert_eq!(out.action, StepAction::NextStep);
     }
 
     /// Java: the declined offer spends nothing and rolls nothing — passedRegeneration only.
