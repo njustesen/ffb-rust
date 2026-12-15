@@ -975,6 +975,8 @@ context (bb2020 `:160`, bb2025 `:161`); the Rust steps did not, so the move squa
 read stayed stale after a drop. Fixed at base in both editions, no switch
 (`a_handled_context_updates_the_move_squares` ×2).
 
+**Checked, matches Java (u15ka, no change):** with RE_ROLL_SKILL_ALWAYS_RESOLVED on and the jump rework off, Rust `ask_core` re-resolves a missing re-roll skill without the caller's ignore set, so the 3.2.0-shaped StepJump can list an unused, undeclared Bounding Leap. 0909 Java does the same: bb2025 `StepJump.java:309-324` passes `ignoreSkills`; `UtilServerReRoll.java:48` gets null, and `:51` hands that null to the player overload, whose `ReRollRequest.forPlayer` (`:85`) has an empty ignore set; then `ReRollService.java:37-40` resolves the Bounding Leap. The 1121 code is unchanged on that overload (`UtilServerReRoll.java:44-48`). The 1121 StepJump asks through `ReRollRequest.forActingPlayer(...).ignoreSkills(...)` (`StepJump.java:529-537`), which Rust's `ask_for_reroll_if_available_request_with_messages` mirrors.
+
 ### Open rows (22)
 
 - n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
