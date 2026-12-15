@@ -590,6 +590,26 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     chaos_dwarf × 3 editions (flow change: vampire and negatrait cells), `--n 3 --mask 0x1F`,
     fresh seeds, **19/19 at base** (`ffb-ai-cert33.jar`, 1315935-1316190) and **19/19 at
     u14head** (`ffb-ai-cert33h.jar`, 1316203-1316476) (`D:/ffb_scratch/sk33h/gate_*.log`).
+  - 2026-12-15 (agent, branch worktree-agent-adc3d251fc34b5d69): **cert33h mirror red
+    imperial_nobility bb2025 @1e6 seed 1317535 is a Java harness gap; new head jar f7.** Java ended
+    the game `stuck_step` at GO_FOR_IT (i=67; Java's reports stop after H4's failed Rush, the
+    UNHANDLED_STEP loop in err.log). H4 had Pro and the team had no team re-roll left, so the bb2025
+    reRollProperties dialog listed PRO only. ParityRunner asks the heuristic with
+    teamReRollOption = `true` there (:2296-2297), the heuristic said yes, and `offeredTeamSource`
+    (:5334-5345) kept TEAM_RE_ROLL when the dialog offers no team button. The head server ignores a
+    source the dialog did not offer (AbstractStepWithReRoll.java:50-52 →
+    OfferedReRollSourceService.isOffered :105, b6fedf466), so the step waited for good. Rust raises
+    the same Pro-only offer with the TRR source (`util_server_re_roll.rs` `pro_offer`), draws the
+    same, and its `use_reroll(TRR)` finds no re-roll and fails the Rush (bb2025
+    `step_go_for_it.rs` execute_step). Fix, harness only: `offeredTeamSource` returns null (no
+    re-roll) when `teamReRollSources` is empty, i.e. the dialog has no TRR property. The draw is
+    unchanged, and only games that used to stall change. Jar
+    **`D:/ffb_scratch/agin33h/ffb-ai-u14-head-f7.jar`** (clone `D:/ffb_scratch/agin33h/u14_f7`,
+    commit 33e3d6e24 on 680824c4e; head engine untouched). **f7 replaces f6 as the head oracle.**
+    No Rust change, so there is no Rust test, and the base pair and workspace inputs are unchanged.
+    Seed 1317535 green at u14head on the frozen cert33h exe + f7. Gate on cert33h exe + f7, u14head,
+    `--n 3 --mask 0x1F`, fresh seeds 1317924-1318099: the 10 base cells plus bb2025
+    imperial_nobility @1e6 and @1.0, **12/12 green** (`D:/ffb_scratch/agin33h/gate_head.log`).
 
 ## U2 — BB2025 replays on the head oracle
 
