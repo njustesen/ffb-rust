@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 207 | 1 | 16 | 9 | 233 |
+| behaviour | 209 | 1 | 16 | 7 | 233 |
 | refactor | 32 | 0 | 93 | 0 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 14 | 0 | 2 | 0 | 16 |
 | data | 5 | 0 | 4 | 0 | 9 |
 | game-option | 3 | 5 | 0 | 0 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 262 | 6 | 143 | 9 | 420 |
+| all | 264 | 6 | 143 | 7 | 420 |
 
 ### Groups closed by u15j
 
@@ -986,14 +986,27 @@ Cheering Fans assist after each target's roll, as 3.2.0 does (`StepBlockRollMult
 Rust had dropped the call, so the assist survived a multiple block. n177 was ported twice
 (u15kc and u15ka-4); the merge keeps u15ka-4's port.
 
-Group C rows still open after u15kc (no switch exists for them yet): n393 + n410 (Trickster
-against Hypnotic Gaze, Black Ink, the Zoat gaze and Look Into My Eyes; head `StepTrickster.java`
-TRICKSTER_TRIGGER / TARGET_PLAYER_ID / `pushPickUpSequence` / `leave`, the bb2025 `Move`
-generator, `TricksterService`, `StepBlackInk`, `StepAutoGazeZoat` and the `LookIntoMyEyes`
-generator: a TricksterTrigger step parameter, a Move-generator change that check_generator_ports
-must allow, and the three special-rule sites).
+Group C rows left open by u15kc, n393 + n410 (Trickster against Hypnotic Gaze, Black Ink, the
+Zoat gaze and Look Into My Eyes), are closed by group u15kd below.
 
-### Open rows (9)
+### Group u15kd, Trickster against gazes and star player rules
+
+**Group u15kd, Trickster against Hypnotic Gaze, Black Ink, the Zoat gaze and Look Into My Eyes (2 rows, 1 switch; open 9 -> 7).**
+n393 (15a4fc06e, FOR_GAZE) and n410 (3251a6f1f, TricksterTrigger replaces FOR_GAZE) reached
+master together on 12-12, so no oracle point sees n393's state; one switch ports the end state at
+3251a6f1f (on at u14head). 3.2.0 has no `init` in StepTrickster and no TRICKSTER outside the block
+sequences, so the base keeps the BLOCK default and the 3.2.0 sequences.
+
+| row | switch (master) | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (head) | Rust | tests |
+|---|---|---|---|---|---|
+| n393, n410 | TRICKSTER_GAZE (12-12, u14head; at 3251a6f1f) | bb2025 `StepTrickster.java`: no `init`, the game's defender, `cancelsSkill` always counts, DEFENDER_POSITION always; `generator/bb2025/Move.java:31-32` DUMP_OFF, HYPNOTIC_GAZE; `generator/bb2025/LookIntoMyEyes.java:25-26` no TRICKSTER; `StepBlackInk` / `StepAutoGazeZoat` confuse the chosen target at once | head `StepTrickster.java:84-100` (`init`: TRICKSTER_TRIGGER, TARGET_PLAYER_ID), `:203` (target), `:210-213` (HYPNOTIC_GAZE needs `isGazeAttempted` :286-294; the cancelling skill counts for BLOCK only), `:253-255` (DEFENDER_POSITION for BLOCK only), `:267-269` + `pushPickUpSequence` `:300-305` (PICK_UP failure to its own SCATTER_BALL), `:313-316` (STAR_PLAYER_RULE `updateMoveSquares` in `leave`), `:341-342`, `:371-373` (JSON); `TricksterTrigger.java`; `TricksterService.java:26-37`; `StepBlackInk.java:175-180`, `StepAutoGazeZoat.java:175-180` (`tricksterHandled`, JSON `:211/:226`, `:210/:225`); `generator/bb2025/Move.java:33`; `generator/bb2025/LookIntoMyEyes.java:28` | bb2025 `block/step_trickster.rs` (`trigger`, `target_player_id`, `init_parameter`, `is_gaze_attempted`, `pick_up_sequence` through `StepOutcome::ordered` so the push lands between Java's publishes); new `block/trickster_trigger.rs`, `util/trickster_service.rs`, `StepParameter::TricksterTrigger`; `step_black_ink.rs`, `step_auto_gaze_zoat.rs`; generators `bb2025/move_.rs`, `bb2025/look_into_my_eyes.rs` (`server_revision` in the params; callers pass `game.server_revision`). The generator changes sit in switch blocks, which `check_generator_ports.py` drops (77 equal); `check_step_parameters.py` lists TRICKSTER_TRIGGER as an upstream key and StepTrickster's TARGET_PLAYER_ID accept and GOTO_LABEL_ON_FAILURE sequence parameter under the switch | `trigger_and_target_are_init_parameters`, `hypnotic_gaze_trigger_needs_an_attempted_gaze`, `star_player_rule_moves_the_target_and_restores_move_squares`, `outside_a_block_the_pick_up_steps_are_pushed`, `trigger_and_target_in_the_json_from_the_switch_on`, `names_round_trip` (TricksterTrigger), `no_trickster_target_pushes_nothing`, `trickster_target_pushes_the_step_over_the_caller` (upstream `TricksterServiceTest`), `a_trickster_target_may_move_before_the_ink_from_the_switch_on`, `a_trickster_target_may_move_before_the_zoat_gaze_from_the_switch_on`, `trickster_handled_in_the_json_from_the_switch_on`, `trickster_precedes_the_gaze_from_the_switch_on` (Move), `trickster_precedes_the_steal_roll_from_the_switch_on` (LookIntoMyEyes) |
+
+Checks (u15kd): `cargo test --workspace` green, no existing test needed pinning; generator ports
+77 equal / 0 differ; step parameters 107 differ (baseline); skill behaviours 0 differ; skill
+properties 0/0; tracker 0 missing; acceptance tapes 88 / 88; base gate (`--mask 0x1F --n 3`, 10
+cells, in-repo jar) 30/30 on parity, reports, events and stack (seeds 1243835-1244014).
+
+### Open rows (7)
 
 - n278 `b3664af23` (10-24, bb2020/bb2025, pass block, behaviour): mixed StepPassBlock: On The Ball pass block is allowed during an opposing Dump-off. The active team keeps playing, the interrupted acting player is excluded, and its ...
 - n280 `1cc47fa52` (10-24, bb2025, pass block, behaviour): bb2025 StepPassBlock: clears defenderId during the dump-off pass block (restored afterwards), so the pass blocker's move sequence does not offer Dump-off to the ball ...
@@ -1002,6 +1015,4 @@ must allow, and the three special-rule sites).
 - n317 `a7f1bfe9a` (10-30, bb2025, leader / team captain re-roll, behaviour): bb2025 RollMechanic: PASS_BLOCK no longer prohibits team re-rolls; TRR/single-use/mascot availability, consumption, Team Captain and mascot reports use the thrower's ...
 - n318 `e0cc1b05e` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: at the end of the pass block clears move squares and recomputes them for the action interrupted by a dump-off; a falling pass blocker only ended ...
 - n319 `ea4c4c2da` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: reverts 318's drop handling, a pass blocker falling over ends the pass block again; net change vs 317 is only the move-square clear/recompute at ...
-- n393 `15a4fc06e` (12-12, bb2025, skill: trickster, behaviour): bb2025 Move sequence adds StepTrickster(FOR_GAZE) before HYPNOTIC_GAZE: a gazed Trickster player may move away (skill-use dialog), pick-up steps pushed if placed on ...
-- n410 `3251a6f1f` (12-12, bb2025, skill: trickster, behaviour): bb2025 Trickster also usable vs Black Ink, "Excuse Me, Are You a Zoat?" (TricksterService pushes StepTrickster before confusion) and Look Into My Eyes (StepTrickster ...
 <!-- u15j ledger end -->

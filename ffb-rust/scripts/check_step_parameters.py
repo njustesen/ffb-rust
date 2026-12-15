@@ -73,7 +73,9 @@ RUST_ONLY = {"HOOK_STATE"}
 # key -> switch.
 UPSTREAM_KEYS = {"IS_CARRIED_PLAYER": "ILL_CARRY_YOU",
                  # §U1.5 group C (u15kc): bb2025 punt out of bounds ends the turn.
-                 "BALL_OUT_OF_BOUNDS": "PUNT_OUT_OF_BOUNDS_TURNOVER"}
+                 "BALL_OUT_OF_BOUNDS": "PUNT_OUT_OF_BOUNDS_TURNOVER",
+                 # §U1.5 u15kd: bb2025 StepTrickster's init parameter (TricksterTrigger).
+                 "TRICKSTER_TRIGGER": "TRICKSTER_GAZE"}
 RUST_ONLY |= set(UPSTREAM_KEYS)
 # §U1.5 groups 6-12: keys a switch adds to ONE class (3.2.0 has the key elsewhere, so it cannot
 # join UPSTREAM_KEYS). (Java class, kind, key) -> switch.
@@ -107,6 +109,11 @@ UPSTREAM_CLASS_KEYS = {
     ("StepTrickster", "publish", "OLD_DEFENDER_STATE"): "TRICKSTER_RELEASES_CHOMPS",
     ("StepTrickster", "report", "REPORTCHOMPREMOVED"): "TRICKSTER_RELEASES_CHOMPS",
     ("StepFirstMoveFuriousOutburst", "report", "REPORTCHOMPREMOVED"): "TRICKSTER_RELEASES_CHOMPS",
+    # §U1.5 u15kd (n410): head StepTrickster.init reads TARGET_PLAYER_ID.
+    ("StepTrickster", "accept", "TARGET_PLAYER_ID"): "TRICKSTER_GAZE",
+    # pushPickUpSequence's PICK_UP(GOTO_LABEL_ON_FAILURE SCATTER_BALL): a sequence parameter the
+    # scan reads as a publish.
+    ("StepTrickster", "publish", "GOTO_LABEL_ON_FAILURE"): "TRICKSTER_GAZE",
     # §U1.5 u15ka-5 (n119, 0909 bb2025 StepFallDown.java:86-95): the fall is a DropPlayerContext.
     ("StepFallDown", "publish", "DROP_PLAYER_CONTEXT"): "DWARFEN_GRIT",
     # §U1.5 group B (u15kb): the 1121 pick-up rework reports ADD_AGILITY_MODIFIER.
