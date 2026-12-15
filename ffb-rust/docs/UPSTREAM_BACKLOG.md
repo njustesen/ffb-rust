@@ -362,10 +362,23 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 - [~] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
-- [~] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
+- [x] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
   the Swing client move to the same upstream commit? `gui_check` green on the resulting pair.
   Decided 12-14 (Claude, autonomy grant; see Decisions): yes, the Swing client moves to the same
-  upstream commit as the server. Not started; waits for U1.5.
+  upstream commit as the server. Done 12-15 (c2eb63989, 252f498c3 and the resume-revision fix
+  after them): head client jar
+  `D:/ffb_star/bin/ffb-ai-u17-head.jar` (u14_head 3392fe294, upstream 25e2eec3e); the server
+  plays a revision from `--server-revision TAG` / `FFB_SERVER_REVISION` (process-wide loading
+  revision, `serverVersion` = the oracle point's Java version, 3.6.1 at u14head). Ported: join /
+  joinReplay client info (n290, decoded only, not logged), clientApothecaryChoice head form,
+  clientUseProReRollForBlock `reRollSource`, head CommandFixtureDump fixtures
+  (`java_generated_command_fixtures_u14head.jsonl`), model sync at the game's revision
+  (turnDataSetCheeringFansBlockAssist, actingPlayerSetAwaitingActionDeclaration,
+  actingPlayerSetInitialAdjacentPartnerIds + STRING_ARRAY), DialogSkillUseParameter
+  `setting.dodgeBlock`; a game loaded from the DB plays as the server's revision (it took
+  `Game`'s default, the newest). gui_check every mode and scenario green on both pairs (head:
+  u14head + ffb-ai-u17-head.jar; 3.2.0: base + ffb-ai-cert27.jar), whole_game_fallbacks 0;
+  the replay check now waits for the batches (the head client lost that race).
 - [ ] **U1.8 Baseline on the head oracle.** On a frozen pair: the four game suites, options and
   the views at the fixed sizes; the 3.2.0 profile's mirror and skill suites as the regression
   check. Reds worked as usual.

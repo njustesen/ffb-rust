@@ -40,6 +40,19 @@ impl IDialogParameter for DialogSkillUseParameter {
     fn transform(&self) -> Box<dyn IDialogParameter> { Box::new(self.clone()) }
 }
 
+/// §U1.7: upstream CommonProperty.SETTING_DODGE_BLOCK ("setting.dodgeBlock", head
+/// CommonProperty.java:19, fa3406ca3), which the 3.2.0 enum lacks. `CommonProperty.forKey`
+/// (equalsIgnoreCase) finds it from the DODGE_BLOCK_SETTING switch on (the loading revision); the
+/// 3.2.0 class answers null.
+fn head_menu_property(key: Option<&str>) -> Option<String> {
+    use crate::model::server_revision::{loading_revision, sw};
+    const SETTING_DODGE_BLOCK: &str = "setting.dodgeBlock";
+    let key = key?;
+    (loading_revision().is_on(sw::DODGE_BLOCK_SETTING)
+        && crate::util::java_json::java_equals_ignore_case(SETTING_DODGE_BLOCK, key))
+    .then(|| SETTING_DODGE_BLOCK.to_string())
+}
+
 // JSON serialization (BACKLOG §O).
 impl DialogSkillUseParameter {
     /// Java `initFrom(IFactorySource, JsonValue)`.
@@ -55,8 +68,10 @@ impl DialogSkillUseParameter {
         self.minimum_roll = jj::get_int(obj, "minimumRoll")?;
         self.modifying_skill = SkillFactory::from_json_value_in(rules, obj.get("modifyingSkill"))?;
         if jj::is_defined_in(obj, "menuProperty") {
-            self.menu_property = CommonProperty::for_key_java(jj::get_string(obj, "menuProperty")?.as_deref())
-                .map(|p| p.get_key().to_string());
+            let key = jj::get_string(obj, "menuProperty")?;
+            self.menu_property = CommonProperty::for_key_java(key.as_deref())
+                .map(|p| p.get_key().to_string())
+                .or_else(|| head_menu_property(key.as_deref()));
         }
         self.default_value_key = jj::get_string(obj, "defaultValueKey")?;
         if jj::is_defined_in(obj, "showNeverUse") {
@@ -138,5 +153,16 @@ mod tests {
         let out = round_trip(Rules::Bb2025, json!({"dialogId": "skillUse", "menuProperty": "setting.dodgeBlock"})).unwrap();
         assert!(out.get("menuProperty").is_none());
         assert!(round_trip(Rules::Bb2025, json!({"dialogId": "skillUse", "showNeverUse": null})).is_err());
+    }
+
+    /// §U1.7: head DialogSkillUseParameter.initFrom :178-179 `CommonProperty.forKey` knows
+    /// SETTING_DODGE_BLOCK (head CommonProperty.java:19); toJsonValue :158-159 writes its key back.
+    /// The gui_check head pair fell back to the whole game on the Dodge-on-Stumble dialog.
+    #[test]
+    fn the_head_dodge_block_menu_property_round_trips() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let input = json!({"dialogId": "skillUse", "menuProperty": "setting.dodgeBlock"});
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        assert_eq!(round_trip(Rules::Bb2025, input).unwrap()["menuProperty"], json!("setting.dodgeBlock"));
     }
 }

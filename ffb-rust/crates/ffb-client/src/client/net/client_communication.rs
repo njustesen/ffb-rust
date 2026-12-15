@@ -274,6 +274,8 @@ impl ClientCommunication {
             game_name: Some(game_name.into()),
             team_id: Some(team_id.into()),
             team_name: Some(team_name.into()),
+            // the 3.2.0 client this crate ports sends none of the U1.7 client keys
+            client_info: None,
         };
         self.send(cmd.to_json_value());
     }
@@ -1108,6 +1110,7 @@ impl ClientCommunication {
             replay_name: Some(replay_name.into()),
             coach: Some(coach.into()),
             game_id,
+            client_info: None,
         };
         self.send(cmd.to_json_value());
     }

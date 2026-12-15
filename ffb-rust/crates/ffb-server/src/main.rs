@@ -8,7 +8,24 @@ async fn main() {
 
     // Java `FantasyFootballServer.main` (:296-324): `-inifile` / `-override` filtered from the
     // arguments, the ini file loaded as Java Properties, then the override over it.
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // §U1.7: `--server-revision <tag>` (as ffb-parity's) names the upstream Java server the games
+    // behave as; it is handed on as FFB_SERVER_REVISION, which `server_revision_from_env` reads.
+    // An unknown tag stops the server: a silent 3.2.0 would mismeasure a newer client.
+    if let Some(i) = args.iter().position(|a| a == "--server-revision") {
+        let tag = args.get(i + 1).cloned().unwrap_or_else(|| panic!("--server-revision needs a tag"));
+        args.drain(i..i + 2);
+        std::env::set_var("FFB_SERVER_REVISION", tag.trim());
+    }
+    if let Ok(tag) = std::env::var("FFB_SERVER_REVISION") {
+        if let Err(e) = ffb_model::model::server_revision::ServerRevision::at(&tag) {
+            panic!("FFB_SERVER_REVISION: {e}");
+        }
+    }
+    let revision = ffb_server::game_state::server_revision_from_env();
+    // Every model JSON the server writes or reads (games, teams, the DB) is that Java's.
+    ffb_model::model::server_revision::set_process_revision(revision);
+    log::info!("server revision {} (Java {})", revision.tag(), revision.version());
     let filter = InifileParamFilter::new().filter_for_inifile(&args);
     let mut properties = std::collections::HashMap::new();
     // Java fails when the ini file is missing; the Rust server also runs without one (its
