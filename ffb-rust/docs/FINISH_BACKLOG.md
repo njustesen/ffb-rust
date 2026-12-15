@@ -4191,6 +4191,15 @@ traced to the Java method, line by line.
     **`gui_check` on cert29: all green** (`D:/ffb_gui_check/cert29/chain.log`): games 5/5, bot
     2/2, bots 2/2, spectator, replay (replay_sent=8), timer, resume (resumed_from_db), admin,
     generated 3/3; whole_game_fallbacks 0 throughout.
+  - 12-15 ~15:00 **Decided (which freeze certifies what):** the BC set's 45 cert25 reds, re-played
+    on cert29: 38 GREEN, 6 fixed after the freeze (Rust: Intensive Training "Claws", multi-keyword
+    Hatred in Getting Even, the move after a Quick Foul waits in StepInitSelecting; BC client:
+    `clientUseReRollForTarget`), 1 model fault (illegal setup loop). None of the fixes is on a
+    path the game suites reached (cert29 star 3,360+ green, gate 22/22 on the fix). So **cert29
+    stays R8.1's certificate** (game suites, options, bias, replay, views, `gui_check`, the 2,224
+    replays); refreezing for every BC-found fix would never end. **The BC set's certificate run
+    (R9.1 / U5.1) is on the next freeze, cert30**, which carries these fixes and is also U1.8's
+    base pair on the head oracle.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
