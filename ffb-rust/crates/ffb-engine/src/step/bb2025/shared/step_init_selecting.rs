@@ -1285,9 +1285,14 @@ impl StepInitSelecting {
                     // dispatches (routing it through execute_step ended the player action —
                     // renegades bb2020 seed 91: the post-Treacherous pass turned into the
                     // EndPlayerAction sequence).
-                    return StepOutcome::goto(&self.goto_label_on_end)
-                        .publish(StepParameter::DispatchPlayerAction(Some(dispatch)))
-                        .publish(StepParameter::TargetCoordinate(target));
+                    let out = StepOutcome::goto(&self.goto_label_on_end)
+                        .publish(StepParameter::DispatchPlayerAction(Some(dispatch)));
+                    // From PASS_RANGE_GUARD the repeated CLIENT_PASS is ignored by mixed
+                    // StepInitPassing when out of range (u14head :140-149): no target reaches it.
+                    if crate::mechanic::pass_range_service::PassRangeService::ignores_client_pass(game, target) {
+                        return out;
+                    }
+                    return out.publish(StepParameter::TargetCoordinate(target));
                 }
                 return self.execute_step(game, rng);
             }
