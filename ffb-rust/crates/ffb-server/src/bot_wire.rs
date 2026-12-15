@@ -111,6 +111,29 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
         // The Java client always names an apothecary type (ClientCommandUseApothecary.initFrom
         // reads it with valueOf): the one the agent chose, else the dialog's first, else TEAM,
         // as ParityRunner's USE_APOTHECARY answer; and the dialog's serious injury.
+        // A Multiple Block's casualties (DialogUseApothecariesParameter): the Java client's
+        // DialogUseApothecaries button (:137, :148-153; DialogUseApothecariesHandler :77-85) sends
+        // the player, the chosen type and the description's serious injury AND player state,
+        // which bb2025 StepApothecaryMultiple :220-225 (bb2020 alike) requires to match; "No
+        // Apothecaries" is CLIENT_USE_APOTHECARIES with no description (:86-87).
+        Action::UseApothecary { player_id, use_apothecary: true, apothecary_type } if dialog["dialogId"] == "useApothecaries" => {
+            let description = dialog["injuryDescriptions"].as_array().and_then(|a| a.iter()
+                .find(|d| d["playerId"].as_str() == Some(player_id.as_str())))
+                .ok_or_else(|| format!("useApothecaries: no injury description for {player_id}"))?;
+            let kind = apothecary_type.map(|t| t.name().to_string())
+                .or_else(|| description["apothecaryTypes"][0].as_str().map(str::to_string))
+                .unwrap_or_else(|| "TEAM".to_string());
+            let mut cmd = json!({"netCommandId": "clientUseApothecary", "playerId": player_id,
+                "apothecaryUsed": true, "apothecaryType": kind});
+            for key in ["seriousInjury", "playerState"] {
+                if let Some(v) = description.get(key).filter(|v| !v.is_null()) {
+                    cmd[key] = v.clone();
+                }
+            }
+            one(cmd)
+        }
+        Action::UseApothecary { use_apothecary: false, .. } | Action::Acknowledge if dialog["dialogId"] == "useApothecaries" =>
+            one(json!({"netCommandId": "clientUseApothecaries", "injuryDescriptions": []})),
         Action::UseApothecary { player_id, use_apothecary, apothecary_type } => {
             let kind = apothecary_type.map(|t| t.name().to_string())
                 .or_else(|| dialog["apothecaryTypes"][0].as_str().map(str::to_string))
@@ -563,6 +586,38 @@ mod tests {
         let cmd = encode(&g, None, TeamSide::Home, &Action::UseApothecary { player_id: "h1".into(),
             use_apothecary: false, apothecary_type: None }).unwrap();
         assert_eq!(cmd[0]["apothecaryType"], "TEAM");
+    }
+
+    /// bc RED s1291122 (cert30): a Multiple Block casualty's apothecary. Java bb2025
+    /// StepApothecaryMultiple :220-225 takes CLIENT_USE_APOTHECARY only for the injury whose
+    /// player, serious injury AND player state the command names; without the state it asks again
+    /// (:251-254) and the live Rust game had moved on. The Java client's DialogUseApothecaries
+    /// button sends the description's serious injury and state (:137, :148-153, handler :77-85);
+    /// "No Apothecaries" is CLIENT_USE_APOTHECARIES with no description (handler :86-87), which
+    /// the step takes (:210-217) where it ignores a CLIENT_CONFIRM.
+    #[test]
+    fn a_multiple_block_apothecary_answer_names_the_injured_state() {
+        let mut g = game();
+        g.dialog_parameter = ffb_model::dialog::dialog_parameter_factory::DialogParameterFactory::new().for_json_value(
+            g.rules, &json!({"dialogId": "useApothecaries", "teamId": "home", "injuryDescriptions": [
+                {"playerId": "h2", "playerState": 5, "seriousInjury": null, "apothecaryTypes": ["TEAM"]},
+                {"playerId": "h1", "playerState": 8, "seriousInjury": "Dislocated Shoulder (-ST)", "apothecaryTypes": ["WANDERING", "TEAM"]}]})).unwrap();
+        let used = encode(&g, None, TeamSide::Home, &Action::UseApothecary { player_id: "h2".into(),
+            use_apothecary: true, apothecary_type: None }).unwrap();
+        assert_eq!(used, vec![json!({"netCommandId": "clientUseApothecary", "playerId": "h2",
+            "apothecaryUsed": true, "apothecaryType": "TEAM", "playerState": 5})]);
+        let si = encode(&g, None, TeamSide::Home, &Action::UseApothecary { player_id: "h1".into(),
+            use_apothecary: true, apothecary_type: None }).unwrap();
+        assert_eq!(si[0]["playerState"], 8);
+        assert_eq!(si[0]["apothecaryType"], "WANDERING");
+        assert_eq!(si[0]["seriousInjury"], "Dislocated Shoulder (-ST)");
+        assert_eq!(decode(&si[0], TeamSide::Home), Action::UseApothecary { player_id: "h1".into(),
+            use_apothecary: true, apothecary_type: Some(ffb_model::enums::ApothecaryType::Wandering) });
+        let none = json!({"netCommandId": "clientUseApothecaries", "injuryDescriptions": []});
+        assert_eq!(encode(&g, None, TeamSide::Home, &Action::Acknowledge).unwrap(), vec![none.clone()]);
+        assert_eq!(encode(&g, None, TeamSide::Home, &Action::UseApothecary { player_id: "h1".into(),
+            use_apothecary: false, apothecary_type: None }).unwrap(), vec![none.clone()]);
+        assert_eq!(decode(&none, TeamSide::Home), Action::Acknowledge);
     }
 
     /// ParityRunner.answerBlockReRoll: the block dice dialog's re-roll is declined by choosing a

@@ -742,6 +742,32 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     gate_bc`): **22/22** -- the 10 base cells, goblin / khemri / chaos_dwarf in all three
     editions (vampire is in the base) and the bb2025 Quick Foul squads skaven_sk / dark_elf_sk /
     black_orc_sk; parity, reports, events and stack identical.
+  - 12-15 ~18:00 (agent): the certificate run on cert30 (`D:/ffb_bcset/cert30`) had 3 reds in its
+    first ~100 games, all `replay` (Java's replay left the live tape, Rust's followed it). Three
+    causes, each fixed with a Java-cited test (seen failing without the fix):
+    (1) s1291122, a Multiple Block casualty's apothecary: the BC client sent CLIENT_USE_APOTHECARY
+    without the injured player's state; bb2025 StepApothecaryMultiple :220-225 takes it only for
+    the injury whose player, serious injury AND state it names, else asks again (:251-254), where
+    the live Rust game moved on. `bot_wire` now sends what the Java client's DialogUseApothecaries
+    button sends (the description's state and serious injury, :137 / :148-153, handler :77-85),
+    and "No Apothecaries" as CLIENT_USE_APOTHECARIES with no description (handler :86-87; it went
+    as a CLIENT_CONFIRM the step ignores); `a_multiple_block_apothecary_answer_names_the_injured_
+    state`. Left as is: the Rust engine's step does not compare state / serious injury (its
+    `Action::UseApothecary` carries neither), and the GUI's single-casualty form sends no serious
+    injury (handler :66-76), which Java then refuses for a casualty -- the BC client sends it.
+    (2) s1292213, a Ball & Chain attacker's Skull: bb2025 `DropPlayerCommand` inlined the chain
+    injury and returned, skipping the rest of `UtilServerInjury.dropPlayer` (ball handling and
+    `updateMoveSquares` :392), so the Fanatic's move squares stayed on the field; it now calls
+    `drop_player_rng` as Java's :32-35 calls dropPlayer; `a_ball_and_chain_drop_still_redoes_the_
+    move_squares`. (3) s1292054, an Animosity roll on a Dump-Off: AnimosityBehaviour (bb2025 /
+    bb2020 :58 / :71, bb2016 :96 / :109) marks the skill used on and reports the roll for the
+    ACTING player, Rust used the thrower (the blocked defender on a Dump-Off); the re-roll offer
+    is the thrower's PLAYER overload (:64-65 / :102-103), Rust asked for the acting player;
+    `the_animosity_roll_marks_the_acting_player_not_the_thrower`. All three repros GREEN on the
+    fix build (`bc_set.py --repro`, states / reports / events SAME); no newer red in the set's
+    first 124 games. `cargo test --workspace` green. Gate (`--mask 0x1F --n 3`, worktree jar,
+    `D:/ffb_scratch/gate_bc30`): **21/21** -- the 10 base cells, goblin / khemri / chaos_dwarf in
+    all three editions, underworld bb2025 / bb2020 (Animosity).
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.

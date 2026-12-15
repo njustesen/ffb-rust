@@ -10,7 +10,7 @@ use crate::model::step_modifier::StepModifierTrait;
 use crate::skill_behaviour::registry::SkillRegistry;
 use crate::step::action::pass::step_animosity::StepAnimosityHookState;
 use crate::step::framework::{StepId, StepOutcome, StepParameter};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
 use ffb_mechanics::mechanics::{is_skill_roll_successful, minimum_roll_animosity};
 use ffb_model::enums::{ReRollSource, SkillId};
 use ffb_model::events::GameEvent;
@@ -129,10 +129,14 @@ fn execute(hs: &mut StepAnimosityHookState, game: &mut Game, rng: &mut GameRng) 
             let min_roll = minimum_roll_animosity();
             let successful = is_skill_roll_successful(roll, min_roll);
             let thrower_id = thrower.as_ref().map(|t| t.id.clone()).unwrap_or_default();
-            if !thrower_id.is_empty() {
-                crate::step::util_server_steps::mark_skill_used(game, &thrower_id, SkillId::Animosity); // Java actingPlayer.markSkillUsed
+            // Java bb2016 AnimosityBehaviour :96 `actingPlayer.markSkillUsed(skill)` and :109
+            // `ReportAnimosityRoll(actingPlayer.getPlayerId(), ...)`: the acting player, which a
+            // Dump-Off's thrower is not (bc RED s1292054 in bb2025).
+            let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
+            if !acting_id.is_empty() {
+                crate::step::util_server_steps::mark_skill_used(game, &acting_id, SkillId::Animosity);
             }
-            let event = GameEvent::AnimosityRoll { player_id: thrower_id.clone(), roll, success: successful };
+            let event = GameEvent::AnimosityRoll { player_id: acting_id.clone(), roll, success: successful };
 
             // Java: `reRolled = (ANIMOSITY == getReRolledAction()) && (getReRollSource() != null)`
             // — evaluated with the fields as they stood at hook entry, i.e. BEFORE this call's own
@@ -141,7 +145,7 @@ fn execute(hs: &mut StepAnimosityHookState, game: &mut Game, rng: &mut GameRng) 
             // Java: `step.getResult().addReport(new ReportAnimosityRoll(actingPlayer.getPlayerId(),
             //         successful, roll, minimumRoll, reRolled, null))`
             game.report_list.add(ReportAnimosityRoll::new(
-                Some(thrower_id),
+                Some(acting_id),
                 successful,
                 roll,
                 min_roll,
@@ -152,7 +156,9 @@ fn execute(hs: &mut StepAnimosityHookState, game: &mut Game, rng: &mut GameRng) 
             if successful {
                 game.acting_player.suffering_animosity = false;
             } else if !re_rolled {
-                if let Some(prompt) = ask_for_reroll_if_available(game, "ANIMOSITY", min_roll, false) {
+                // Java :102-103: the PLAYER overload, for the thrower.
+                let thrower_ref = (!thrower_id.is_empty()).then_some(thrower_id.as_str());
+                if let Some(prompt) = ask_for_reroll_if_available_for(game, thrower_ref, "ANIMOSITY", min_roll, false) {
                     hs.re_rolled_action = Some("ANIMOSITY".into());
                     hs.re_roll_source = Some("TRR".into());
                     return StepOutcome::cont().with_event(event).with_prompt(prompt);

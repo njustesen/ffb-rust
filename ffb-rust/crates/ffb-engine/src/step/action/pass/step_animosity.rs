@@ -247,6 +247,30 @@ mod tests {
         game.acting_player.player_id = Some("thrower".into());
     }
 
+    /// bc RED s1292054 (cert30): a Dump-Off. The blocked defender throws during the blocker's
+    /// activation, so the thrower is not the acting player. Java AnimosityBehaviour (bb2025 /
+    /// bb2020 :58, bb2016 :96) marks the skill used on the ACTING player (`actingPlayer.
+    /// markSkillUsed(skill)`) and reports the roll for `actingPlayer.getPlayerId()` (:71 / :109).
+    #[test]
+    fn the_animosity_roll_marks_the_acting_player_not_the_thrower() {
+        use ffb_model::model::skill_def::SkillId;
+        // bb2020 runs the same Rust hook (`skill_behaviour::bb2025::animosity_behaviour`).
+        for rules in [Rules::Bb2025] {
+            let mut game = make_game();
+            add_thrower_and_catcher(&mut game, "Goblin", vec!["Goblin"]);
+            game.team_away.players.push(ffb_model::model::Player { id: "blocker".into(), ..Default::default() });
+            game.acting_player.player_id = Some("blocker".into());
+            let mut step = StepAnimosity::new("fail");
+            step.catcher_id = Some("catcher".into());
+            step.start(&mut game, &mut GameRng::new(0));
+            assert!(game.acting_player.used_skills.contains(&SkillId::Animosity), "{rules:?}: the acting blocker holds it used");
+            let reports = game.report_list.to_json_value();
+            let report = reports["reports"].as_array().unwrap().iter()
+                .find(|r| r["reportId"] == "animosityRoll").expect("a roll report").clone();
+            assert_eq!(report["playerId"], "blocker", "{rules:?}: {report}");
+        }
+    }
+
     #[test]
     fn different_race_catcher_skips_roll_entirely() {
         // Thrower is only configured against "Goblin" catchers; a Troll catcher never matches,
