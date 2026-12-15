@@ -764,6 +764,9 @@ fn main() {
     let java_total = java_t0.elapsed();
     println!("TIMING java_total={:.3}s (batched JVM, {total} seeds)", java_total.as_secs_f64());
     let mut rust_total = std::time::Duration::ZERO;
+    // Suite review 2026-12-15 step 1: the comparisons' own time (reading both engines' logs, the
+    // PARITY / REPORTS / EVENTS / STACK / ACTIONS checks, the coverage tally), per run.
+    let mut compare_total = std::time::Duration::ZERO;
     let mut rust_panics = 0usize;
     let mut java_crashes = 0usize;
     let mut mirrored_crashes = 0usize;       // Java threw, Rust stopped at the same state: a match
@@ -800,6 +803,7 @@ fn main() {
             runner::run_rust_headless(seed, &home, &away, &edition, args.verbose, args.tier, agent_spec)
         }));
         rust_total += rust_t0.elapsed();
+        let compare_t0 = std::time::Instant::now();
 
         let result = match panic_result {
             Ok((_, events, _home_score, _away_score)) => {
@@ -852,7 +856,8 @@ fn main() {
             }
         }
 
-        match event_compare::compare_events(seed, &args.edition, &args.home, &args.away) {
+        let lean = runner::lean_mode();
+        match if lean { None } else { event_compare::compare_events(seed, &args.edition, &args.home, &args.away) } {
             None => events_skipped += 1,
             Some(ec) if ec.is_clean() => events_ok += 1,
             Some(ec) => {
@@ -862,7 +867,7 @@ fn main() {
             }
         }
 
-        match comparator::compare_stacks(seed, &args.edition, &args.home, &args.away) {
+        match if lean { None } else { comparator::compare_stacks(seed, &args.edition, &args.home, &args.away) } {
             None => stacks_skipped += 1,
             Some(None) => stacks_ok += 1,
             Some(Some((i, j, r))) => {
@@ -870,6 +875,7 @@ fn main() {
                 eprintln!("STACK DIFF seed={seed} ({} vs {}) step {i}:\n  java={j}\n  rust={r}", args.home, args.away);
             }
         }
+        compare_total += compare_t0.elapsed();
 
         if result.matches {
             if result.is_java_crash() {
@@ -910,6 +916,13 @@ fn main() {
 
     println!("TIMING java_total={:.3}s rust_total={:.3}s ({total} seeds; batched JVM)",
         java_total.as_secs_f64(), rust_total.as_secs_f64());
+    // Suite review 2026-12-15 step 1: the rest of the split (scripts read the line above as is).
+    let ph = runner::take_phase_timing();
+    let s = |ns: u128| ns as f64 / 1e9;
+    println!("TIMING_SPLIT compare_total={:.3}s rust_setup={:.3}s rust_hash={:.3}s rust_legal={:.3}s \
+              rust_agent={:.3}s rust_engine={:.3}s rust_logs={:.3}s rust_games={:.3}s lean={}",
+        compare_total.as_secs_f64(), s(ph.setup_ns), s(ph.hash_ns), s(ph.legal_ns), s(ph.agent_ns),
+        s(ph.engine_ns), s(ph.logs_ns), s(ph.total_ns), runner::lean_mode());
 
     // The report streams are compared over the same games. Skipped = no file on one side (an older
     // Java cache or a crashed game). Always printed so a missing line cannot read as "identical".
@@ -925,6 +938,7 @@ fn main() {
     // Tier-3 coverage checklist: write T3_COVERAGE.md + t3_coverage.html and print
     // the verdict. A missing required item fails the run even when parity passes.
     let mut checklist_ok = true;
+    let tail_t0 = std::time::Instant::now();
     if let Some(cov) = t3_cov.as_mut() {
         cov.skill_names = coverage_report::build_skill_names();
         let (md, ok) = t3_checklist::render_markdown(cov, cov.games);
@@ -943,6 +957,7 @@ fn main() {
         println!("\n{md}");
         println!("Coverage written to T3_COVERAGE.md and t3_coverage.html");
     }
+    println!("TIMING_COVERAGE {:.3}s", tail_t0.elapsed().as_secs_f64());
 
     // ALWAYS emit a verdict line naming how many games were actually COMPARED, and always name
     // panics separately. Counting the absence of "PARITY FAIL" lines cannot distinguish "all

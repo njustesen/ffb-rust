@@ -3,18 +3,21 @@
 For every (option, value, skill) below and every edition, the cell is the first skill squad
 (data/teams_skills/<ed>/team_<race>_sk.json) that fields the skill, or the human squad when the
 option needs no skill; an option whose skill no squad of the edition fields is skipped. Each cell
-is one 5-seed gate.py run (fresh seeds), run one after the other so no two runs share a match-up.
+is one 5-seed gate.py run (fresh seeds, its own FFB_PARITY_ROOT), --workers of them at once
+(default 1: one after the other).
 
 usage: python -I scripts/options_gate.py --exe <ffb-parity.exe> --jar <ffb-ai.jar> --root <dir>
-       [--only <option,...>] [--editions bb2016,bb2020,bb2025] [--n 5]
+       [--only <option,...>] [--editions bb2016,bb2020,bb2025] [--n 5] [--workers 1] [--mask 0x1F]
 Writes <root>/summary.txt (one line per cell) and prints it.
 """
 import argparse
+import concurrent.futures
 import glob
 import json
 import os
 import subprocess
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "..", "data", "teams_skills")
@@ -192,6 +195,9 @@ def main():
     ap.add_argument("--n", default="5")
     ap.add_argument("--extra", default="", help="passed to gate.py --extra (e.g. \"--coverage-bias 1\")")
     ap.add_argument("--set", default="", help="option list replacing OPTIONS: name=value:skill,...")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="cells run at once (each its own gate.py, root and fresh seeds)")
+    ap.add_argument("--mask", default="0x1F", help="CPU affinity mask passed to gate.py for every cell")
     ap.add_argument("--list", action="store_true",
                     help="print the cells that would run (and the count) without running them")
     a = ap.parse_args()
@@ -207,7 +213,13 @@ def main():
         ap.error("--exe, --jar and --root are required unless --list")
     if not a.list:
         os.makedirs(a.root, exist_ok=True)
+    summary = os.path.join(a.root, "summary.txt") if a.root else None
+    judged = (open(summary, encoding="utf-8").read().splitlines()
+              if summary and os.path.exists(summary) else [])
+    # One slot per scheduled cell, in schedule order: a SKIP or a verdict once known, None while
+    # the cell runs or waits. summary.txt holds the known slots, rewritten after every cell.
     lines = []
+    tasks = []
     runnable = 0
     for tag_name, assignments, skill, stem, cell_env, cell_extra, squads in cells(options, option_sets, coverage_cells):
         if only and tag_name.split("=")[0] not in only:
@@ -246,32 +258,47 @@ def main():
             os.makedirs(root, exist_ok=True)
             env["FFB_COVERAGE_JSON"] = os.path.join(root, "coverage.json")
             # Resumable: a cell already judged in an earlier, interrupted run is kept.
-            done = next((l for l in (open(os.path.join(a.root, "summary.txt"), encoding="utf-8").read().splitlines()
-                                     if os.path.exists(os.path.join(a.root, "summary.txt")) else [])
-                         if l.startswith(f"{tag} {squad}: ") and "PARITY:" in l), None)
+            done = next((l for l in judged if l.startswith(f"{tag} {squad}: ") and "PARITY:" in l), None)
             if done:
                 lines.append(done)
                 print(done, flush=True)
                 continue
             cmd = [sys.executable, "-I", os.path.join(HERE, "gate.py"), "--exe", a.exe, "--root", root,
-                   "--mask", "0x1F", "--n", a.n]
+                   "--mask", a.mask, "--n", a.n]
             extra = (a.extra + (f" {cell_extra}" if cell_extra else "")
                      + (f" --home-star {star}" if star else "")).strip()
             if extra:
                 cmd += ["--extra", extra]
             cmd += [f"PARITY_CP={a.jar}", f"{ed}:{squad}"]
-            p = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
-            verdict = next((l for l in p.stdout.splitlines() if l.startswith(("ok ", "RED "))), p.stdout.strip()[-200:])
-            lines.append(f"{tag} {squad}: {verdict.strip()}")
-            print(lines[-1], flush=True)
-            # Written after every cell so an interrupted run resumes (and cert_tally can read it live).
-            with open(os.path.join(a.root, "summary.txt"), "w", encoding="utf-8") as fh:
-                fh.write("\n".join(lines) + "\n")
+            lines.append(None)
+            tasks.append((len(lines) - 1, f"{tag} {squad}", cmd, env))
     if a.list:
         print(f"CELLS {runnable}")
         return
-    with open(os.path.join(a.root, "summary.txt"), "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines) + "\n")
+
+    lock = threading.Lock()
+
+    def write_summary():
+        # Written after every cell so an interrupted run resumes (and cert_tally can read it live).
+        with open(summary, "w", encoding="utf-8") as fh:
+            fh.write("".join(l + "\n" for l in lines if l is not None))
+
+    def run_cell(task):
+        slot, label, cmd, env = task
+        # Each cell has its own FFB_PARITY_ROOT (gate.py: <root>/<cell>_<ed>/<tag>) and a fresh JVM,
+        # so cells on the same squad never share a log path when they run side by side.
+        p = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
+        verdict = next((l for l in p.stdout.splitlines() if l.startswith(("ok ", "RED "))), p.stdout.strip()[-200:])
+        with lock:
+            lines[slot] = f"{label}: {verdict.strip()}"
+            print(lines[slot], flush=True)
+            write_summary()
+
+    # Review 2026-12-15 step 5: --workers cells at once (1 = one after the other, as before).
+    with concurrent.futures.ThreadPoolExecutor(max(1, a.workers)) as ex:
+        for f in [ex.submit(run_cell, t) for t in tasks]:
+            f.result()
+    write_summary()
 
 
 if __name__ == "__main__":

@@ -40,7 +40,8 @@ def strict(line, per_cell, legacy_ok):
     if not g or not s or g.group(1) != g.group(2):
         return False
     n = int(g.group(2))
-    if n == 0 or n != int(s.group(2)) - int(s.group(1)) + 1 or (per_cell and n != per_cell):
+    sizes = per_cell if isinstance(per_cell, tuple) else (per_cell,)
+    if n == 0 or n != int(s.group(2)) - int(s.group(1)) + 1 or (per_cell and n not in sizes):
         return False
     for k, rx in FULL.items():
         m = rx.search(line)
@@ -121,7 +122,10 @@ def main():
         files = sorted(glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log")) +
                        glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log.lost")))
         raw = [f for f in glob.glob(os.path.join(ROOT, d, "scratch", "*.log")) if "sweep_w" not in os.path.basename(f)]
-        ok &= tally(label, files, "PARITY:", None, expect, per_cell=2, raw=(raw, expect))
+        # User, 2026-12-15 (suite review step 3): cross plays 1 seed per cell (cross_worker.ps1
+        # "fresh:1"); a cross run started before the change played 2, and both are judged.
+        per_cell = (1, 2) if label == "cross" else 2
+        ok &= tally(label, files, "PARITY:", None, expect, per_cell=per_cell, raw=(raw, expect))
     skill = os.path.join("D:/ffb_sksweep", name, "results.txt")
     # TEST_STRATEGY: 116 squads (110 _sk + 6 _st), 10 seeds each; the 5 seed-hunt extras run only on fixed seeds.
     # U4.3 added two squads (bb2016 ogre_ktm_sk, bb2020 dark_elf_stabmb_sk): 118 from cert25 on.

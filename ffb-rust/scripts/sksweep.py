@@ -36,6 +36,9 @@ def _label(job):
 
 
 jobs = [j for j in jobs if f"{j[0]} {_label(j)}" not in done]
+# A smoke of the suite (scripts/fix_round.py --limit): only the first N squads not yet judged.
+if os.environ.get("SKSWEEP_LIMIT"):
+    jobs = jobs[:int(os.environ["SKSWEEP_LIMIT"])]
 lock = threading.Lock()
 # §M 2b(p): stars the skill suite hires on the HOME side (data/teams_skills/star_hires.json).
 _hires = json.load(open(f"{ROOT}/data/teams_skills/star_hires.json", encoding="utf-8"))
