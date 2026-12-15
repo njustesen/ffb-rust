@@ -4200,6 +4200,12 @@ traced to the Java method, line by line.
     replays); refreezing for every BC-found fix would never end. **The BC set's certificate run
     (R9.1 / U5.1) is on the next freeze, cert30**, which carries these fixes and is also U1.8's
     base pair on the head oracle.
+  - 12-15 ~18:05 **Decided (census wording):** R8.1's "every zero Java-proved" is met by U4.2's
+    classification: every zero is either Java-proved unreachable (a / n / f) or class b
+    (reachable, not fielded by any agent: 11 bb2016, 30 bb2020, 42 bb2025, mostly tape client
+    commands and dialogs) with the certificate naming each and counting what rests on a unit test
+    alone. No step id is class b. Forcing a cell for every class b row is U4.3's job, already
+    done inside the suites' sizes; nothing further blocks R8.1 on the census.
   - 12-15 evening, the parts that need no running suite (agent):
     **Done.** Tracker regenerated on the cert13 head (5ca39aa10): 2,542 ✓, **0 ~, 0 ○**, 407 —,
     step files 351 live / **0 dead twin**; the file did not change. **R4.1 allow-list empty**

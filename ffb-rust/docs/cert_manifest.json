@@ -9,7 +9,7 @@
   "D:/ffb_star/bin/ffb-parity-cert29.exe": {"bytes": 20862464, "mtime": "2026-12-15 12:31", "sha256": "2dc1ff8496eae5f418b50c55e99888eb40d3e1c2c6137bbf6217a82698fba07a"},
   "D:/ffb_star/bin/ffb-server-cert29.exe": {"bytes": 29636608, "mtime": "2026-12-15 12:31", "sha256": "64afc8fe8ab8d8185599c3c72f13210a638ec618dbb02f9c076460a7235d5652"},
   "D:/ffb_star/bin/tape_replay-cert29.exe": {"bytes": 27745792, "mtime": "2026-12-15 12:31", "sha256": "019c5c15717a8a71a175ae4dc8762fda6c78659a9a8c988f082004705cf8725f"},
-  "D:/ffb_star/bin/ffb-replay-cert29.exe": {"bytes": 6048256, "mtime": "2026-12-15 14:32", "sha256": "e40ab42af68c67ed328bfbc2f88afa6ce30a3c456621bf5b9ea93b48c7fb28c7", "note": "copied two hours after the other three; PENDING: the coordinator confirms the commit it was built from"},
+  "D:/ffb_star/bin/ffb-replay-cert29.exe": {"bytes": 6048256, "mtime": "2026-12-15 14:32", "sha256": "e40ab42af68c67ed328bfbc2f88afa6ce30a3c456621bf5b9ea93b48c7fb28c7", "note": "built 14:30 at be926c9a6, whose Rust sources equal 27ca7de57 (only scripts/docs changed in between: the U4.1 census merge and an R8.1 note; the BC fixes landed after 15:00); confirmed by the coordinator 12-15"},
   "D:/ffb_star/bin/ffb-ai-cert29.jar": {"bytes": 194279394, "mtime": "2026-12-15 12:26", "sha256": "8e73b7b2254152fcccc21109e4fee9f4a4ed489e1e357073e70adf8cb4a5b0a0"}
  },
  "launchers": {
