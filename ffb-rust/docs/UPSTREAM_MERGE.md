@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 165 | 1 | 16 | 51 | 233 |
+| behaviour | 166 | 1 | 16 | 50 | 233 |
 | refactor | 30 | 0 | 93 | 2 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 9 | 0 | 2 | 5 | 16 |
 | data | 5 | 0 | 4 | 0 | 9 |
 | game-option | 3 | 5 | 0 | 0 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 213 | 6 | 143 | 58 | 420 |
+| all | 214 | 6 | 143 | 57 | 420 |
 
 ### Groups closed by u15j
 
@@ -874,6 +874,7 @@ u14head only.
 | n36 | CHEERING_FANS_IN_TURN_DATA (06-06, 0909) | bb2025 `StepApplyKickoffResult.java:512-513`, `StepEndTurn.java:238`, `StepBlockRoll.java:237`, `StepBlockRollMultiple.java:243` mirror `getAdditionalAssist` into `TurnData.cheeringFansBlockAssist`; JSON key `cheeringFansBlockAssist`, `TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST` | `ffb-model` `turn_data.rs` (field, JSON from the switch on via the loading revision), `model_change.rs` / processor / diff (new id), the four bb2025 steps | `cheering_fans_mirror_the_assist_into_turn_data_from_the_switch_on`, `a_spent_cheering_fans_assist_clears_the_turn_data_mirror_from_the_switch_on`, `cheering_fans_block_assist_is_in_the_json_from_the_switch_on` |
 | n177 | BALL_AND_CHAIN_PITCH_INVASION (08-06, 0909) | `InjuryTypeBallAndChain.java:28` injury roll `{5,5}` (all editions, still at head: K3); bb2025 `StepApplyKickoffResult.java:821-848` pushes APOTHECARY(team mode) over CONSUME_PARAMETER(INJURY_RESULT) per stunned player; bb2025 `StepApothecary.java:328-351` DO_REQUEST without an apothecary left falls through to DO_NOT_USE | `injury_type_ball_and_chain.rs`, bb2025 `step_apply_kickoff_result.rs` (ordered push + publish), bb2025 `step_apothecary.rs`; JD-008 test pinned to base | `the_injury_roll_is_a_fixed_five_five_from_the_switch_on`, `a_pitch_invasion_pushes_an_apothecary_per_stunned_player_from_the_switch_on`, `a_request_without_an_apothecary_left_is_declined_from_the_switch_on` |
 | n302 | CUSTOM_KEYWORDS (10-27, 1121) | `Keyword.java` at 1121 (value class: `forName` blank -> UNKNOWN, official by trimmed lower-case key, else a custom keyword keeping its spelling; `equals` / `hashCode` / `compareTo` by key, official first; `getDisplayName`); bb2025 `Animosity.java` / `Hatred.java` `keywords()` | `ffb-model` `model/keyword.rs` + `enums/keyword.rs` (`CUSTOM(CustomKeyword)`, interned, `is_custom`, `get_display_name`, `sort_key`); Getting Even sorts by `sort_key`; bb2025 Animosity resolves at the game revision. Evaluator `sanitize` display strings are client-side (not carried) | `custom_keywords_from_the_switch_on` (upstream `KeywordTest`), `custom_keyword_resolves_and_sorts_last_from_the_switch_on`, `getting_even_keeps_custom_keywords_from_the_switch_on`, `custom_keywords_stay_apart_for_animosity_from_the_switch_on` |
+| n395 | STEADY_FOOTING_OWN_ACTIVATION (12-09, u14head) | head `StepSteadyFooting.java:186` adds `!isDuringActivation` (:264-270: acting player, not PASS_BLOCK / KICKOFF_RETURN, in a bomb turn only the original bombardier); head `ThrowARock.java:25-26` drops STEADY_FOOTING; head `StepThrowARock.java:127-128` publishes DROP_PLAYER_CONTEXT; head `StallingExtension.java:140-141` rock bypasses it | bb2025 `step_steady_footing.rs` (`is_during_activation`; the stalling rock's InjuryResult-with-commands context fails at once, as head's DROP_PLAYER_CONTEXT path needs n126's HANDLE_DROP_PLAYER_CONTEXT in EndTurn, now with the apothecary agent); generator `throw_a_rock.rs`; `step_throw_a_rock.rs`. DUMP_OFF pass-block turn mode does not exist before group 8 | `steady_footing_only_in_the_players_own_activation_from_the_switch_on` (upstream `StepSteadyFootingTest`), `the_stalling_rock_bypasses_steady_footing_from_the_switch_on`, `the_rock_sequence_has_no_steady_footing_from_the_switch_on`, `step_throw_a_rock` test (on: DROP_PLAYER_CONTEXT) |
 
 Not ported with these rows: n380's legacy team id (`legacyTeamId`, a step loaded from an old
 save) is save / reload only; the "DO_REQUEST with no apothecary left" branch of bb2025
@@ -889,7 +890,7 @@ Group C base change (n36 commit): bb2025 StepBlockRollMultiple now removes the a
 Cheering Fans assist after each target's roll, as 3.2.0 does (`StepBlockRollMultiple.java:234`);
 Rust had dropped the call, so the assist survived a multiple block.
 
-### Open rows (58)
+### Open rows (57)
 
 - n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
 - n120 `cfc8aa825` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeDropDodge/DropDodgeForSpp become ModificationAwareInjuryTypeServer (same dice without modifiers); DwarfenGritModification valid for Block, DropDodge, ...
@@ -941,7 +942,6 @@ Rust had dropped the call, so the assist survived a multiple block.
 - n338 `a43be1b60` (11-12, bb2025/bb2020, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: a missing setting now counts as Situational (was Always); bb2025 StepMoveBallAndChain: no Whirling Dervish re-roll prompt when the ...
 - n369 `ab1d426db` (11-22, bb2025, secure the ball, behaviour): bb2025 StepPickUp Secure the Ball re-roll prompt ignores only Sure Hands (new property canRerollPickUp on common SureHands) instead of all skills
 - n393 `15a4fc06e` (12-12, bb2025, skill: trickster, behaviour): bb2025 Move sequence adds StepTrickster(FOR_GAZE) before HYPNOTIC_GAZE: a gazed Trickster player may move away (skill-use dialog), pick-up steps pushed if placed on ...
-- n395 `d2e1502ec` (12-09, bb2025, steady footing, behaviour): bb2025 StepSteadyFooting only during the player's own activation (acting player, not pass block / kick-off return, bomb turns only original bombardier); stalling rock ...
 - n398 `3d4a1f1db` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 Bullseye: one TTM scatter may be re-rolled (skill-use dialog after each scatter, StepInitScatterPlayer rolls scatters one by one); superb throw scatters 2 ...
 - n400 `b0a3bc4e6` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 StepInitScatterPlayer: reduced (2) scatter on superb throw is optional, skill-use dialog before the first scatter
 - n401 `47f9fcbb4` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 StepSwoop: on a superb throw Swoop and Bullseye reduced scatter asked in one dialog; choosing Bullseye publishes USING_BULLSEYE

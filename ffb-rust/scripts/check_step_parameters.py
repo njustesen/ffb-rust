@@ -95,6 +95,7 @@ UPSTREAM_CLASS_KEYS = {
     ("StepInitScatterPlayer", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
     ("StepMoveBallAndChain", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
     ("StepApplyKickoffResult", "publish", "INJURY_RESULT"): "BALL_AND_CHAIN_PITCH_INVASION",
+    ("StepThrowARock", "publish", "DROP_PLAYER_CONTEXT"): "STEADY_FOOTING_OWN_ACTIVATION",
 }
 
 

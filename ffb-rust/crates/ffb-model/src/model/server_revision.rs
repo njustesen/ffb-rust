@@ -428,6 +428,9 @@ pub const SWITCHES: &[Switch] = &[
     // u15j n394 (1c5ceb093, PR #390 merged 12-09 before the Swoop PR): bb2025 PassMechanic, a
     // modified 1 is INACCURATE (only <= 0 or a natural 1 fumbles); Hail Mary minimum one lower.
     Switch { name: "PASS_MODIFIED_ONE_INACCURATE", commit: "1c5ceb0939c90a51ecdbee2ad8227ab27bd7645f", date: "2026-12-09" },
+    // u15kc n395 (d2e1502ec, master 12-09): Steady Footing only in the player's own activation
+    // (no pass block, kick-off return or bomb thrown back); a thrown rock bypasses it.
+    Switch { name: "STEADY_FOOTING_OWN_ACTIVATION", commit: "d2e1502ec74fd15bffda3a6d890257c34a209edd", date: "2026-12-09" },
     // "command validation" n402 (master 12-09): bb2025 StepSwoop takes the skill answer once, for
     // an offered skill, from the active coach.
     Switch { name: "SWOOP_ANSWER", commit: "1a1594a2e7754498b3103902a09fde3c1ca8c0af", date: "2026-12-09" },
@@ -694,6 +697,8 @@ pub mod sw {
     pub const BALL_AND_CHAIN_PITCH_INVASION: usize = index_of("BALL_AND_CHAIN_PITCH_INVASION");
     /// n302: custom keywords (Keyword.forName at 1121).
     pub const CUSTOM_KEYWORDS: usize = index_of("CUSTOM_KEYWORDS");
+    /// n395: Steady Footing during the player's own activation only.
+    pub const STEADY_FOOTING_OWN_ACTIVATION: usize = index_of("STEADY_FOOTING_OWN_ACTIVATION");
     // ── end §U1.5 group C (u15kc) ──
     // ── §U1.5 ledger group B (u15kb) ──
     /// bb2025 StepMoveDodge: no ReportModifiedDodgeResultSuccessful with a null skill.
@@ -743,6 +748,7 @@ mod u15j_tests {
                            (sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER, "1121"), (sw::STRIP_BALL_NO_SAFE_PAIR_OF_HANDS, "1121"),
                            (sw::DECLINED_MODIFICATION_REPORTED_ONCE, "u14head"), (sw::INJURY_DIALOG_TO_ATTACKER, "0909"),
                            (sw::KICKOFF_RETURN_FROM_LOS, "0909"), (sw::MOVE_NEEDS_SERVER_MOVE_SQUARE, "1121"),
+                           (sw::STEADY_FOOTING_OWN_ACTIVATION, "u14head"),
                            (sw::CUSTOM_KEYWORDS, "1121"),
                            (sw::BALL_AND_CHAIN_PITCH_INVASION, "0909"),
                            (sw::CHEERING_FANS_IN_TURN_DATA, "0909"),

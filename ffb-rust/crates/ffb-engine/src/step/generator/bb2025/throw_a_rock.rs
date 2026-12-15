@@ -23,10 +23,13 @@ impl ThrowARock {
         seq.add(StepId::ThrowARock, vec![
             StepParameter::HomeTeam(params.home_team),
         ]);
-        // 2 STEADY_FOOTING (DEFENDER)
-        seq.add(StepId::SteadyFooting, vec![
-            StepParameter::ApothecaryMode(ApothecaryMode::Defender),
-        ]);
+        // 2 STEADY_FOOTING (DEFENDER) -- gone from STEADY_FOOTING_OWN_ACTIVATION (d2e1502ec,
+        // head ThrowARock.java:25-26): the rock bypasses Steady Footing.
+        if !params.server_revision.is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_OWN_ACTIVATION) {
+            seq.add(StepId::SteadyFooting, vec![
+                StepParameter::ApothecaryMode(ApothecaryMode::Defender),
+            ]);
+        }
         // 3 HANDLE_DROP_PLAYER_CONTEXT
         seq.add(StepId::HandleDropPlayerContext, vec![]);
         // 4 PLACE_BALL
@@ -98,5 +101,16 @@ mod tests {
     fn contains_catch_scatter_throw_in_as_last() {
         let steps = ThrowARock::build_sequence(&base());
         assert_eq!(steps.last().unwrap().step_id, StepId::CatchScatterThrowIn);
+    }
+
+    /// §U1.5 STEADY_FOOTING_OWN_ACTIVATION (d2e1502ec): head ThrowARock.java has no
+    /// STEADY_FOOTING step; THROW_A_ROCK, HANDLE_DROP_PLAYER_CONTEXT, PLACE_BALL.
+    #[test]
+    fn the_rock_sequence_has_no_steady_footing_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let ids = |rev: &str| ThrowARock::build_sequence(&ThrowARockParams { home_team: true, server_revision: ServerRevision::at(rev).unwrap() })
+            .iter().map(|s| s.step_id).collect::<Vec<_>>();
+        assert_eq!(ids("1121"), vec![StepId::ThrowARock, StepId::SteadyFooting, StepId::HandleDropPlayerContext, StepId::PlaceBall]);
+        assert_eq!(ids("d2e1502ec"), vec![StepId::ThrowARock, StepId::HandleDropPlayerContext, StepId::PlaceBall]);
     }
 }
