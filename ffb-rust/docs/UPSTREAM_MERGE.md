@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 162 | 0 | 16 | 55 | 233 |
+| behaviour | 165 | 0 | 16 | 52 | 233 |
 | refactor | 30 | 0 | 93 | 2 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 12 | 0 | 2 | 2 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
 | game-option | 2 | 5 | 0 | 1 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 211 | 5 | 143 | 61 | 420 |
+| all | 214 | 5 | 143 | 58 | 420 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 8 | 0 | 2 | 6 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
@@ -884,7 +884,15 @@ Not ported, as command validation (honest clients unchanged): n325's OfferedReRo
 
 Notes: the 3.2.0 pick-up tests are pinned to `ServerRevision::base()` (`make_game`). Consummate Professional has no bb2025 skill definition in Rust yet (the bb2025 star data drops it, `data/star_players/bb2025.json`), so no bb2025 player can field it; the optional-modifier path is ported and unit-tested with the skill added to a test player.
 
-### Open rows (61)
+**Group u15kb-4, catch (3 rows; open 61 -> 58).** n251, n252 and n273 are PR #323 (master 10-23), the same PR as the dodge and pick-up reworks, so they join OPTIONAL_DODGE_MODIFIERS (on at 1121); none of their intermediate states reaches an oracle point. The head lines of `mayUseSkillReRollAutomatically` from n349 (CATCH_MISSED_PASS) and n350 (CATCH_MISSED_BOMB) are ported behind those rows' own switches.
+
+| row | switch | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (1121) | Rust | tests |
+|---|---|---|---|---|---|
+| n251, n252, n273 | OPTIONAL_DODGE_MODIFIERS (+ CATCH_MISSED_PASS_KEEPS_MODE / CATCH_MISSED_BOMB for the head lines) | bb2025 `StepCatchScatterThrowIn.java:167-192` (CLIENT_USE_SKILL: Blast It, the catch re-roll skill), `:503-600` catchBall (a re-roll rolls a fresh die; the report on every evaluation :537; the CatchBehaviour hook :577 used the Catch re-roll by itself on every mode, else the team re-roll `askForReRollIfAvailable(catcher, CATCH, min, false)` :592, reRollProperties dialog) | `StepCatchScatterThrowIn.java:126-129` (reRollUsed, awaitingRescue, modifierChosen, selectedModifierSkills), `:188-230` handleCommand (CLIENT_USE_SKILL for the catch re-roll skill; CLIENT_RE_ROLL_MODIFIER_CHOICE), `:242-266` handleModifierChoice (ReportSkillUse ADD_AGILITY_MODIFIER; the accepted-answer checks :246-252 are command validation), `:605-763` catchBall (the die kept; `modifierSelected` evaluates it again with no ReportCatchRoll :646-651 (n273); the Catch re-roll used by itself only when no option exists and `mayUseSkillReRollAutomatically` :732-734, else offered with the options), `:771-778` mayUseSkillReRollAutomatically (CATCH_SCATTER n251, CATCH_BOMB n252, a stalling roll), `:780-792` offerRescue (ReRollService for the catcher, any player; `ReRollModifierChoiceDialogParameterFactory(roll, options, combinations, reRollAllowed)`), `:797-804` resetCatchAttempt (scatterBall :813, bounceBall :869), `:973-977` / `:1010-1021` JSON; `CatchModifierSelectionService.java`; `CatchContext.java` (selectedSkills); `ConsummateProfessional.java:68-73`; head `:774-783` (CATCH_MISSED_PASS, CATCH_MISSED_BOMB) | bb2025 `shared/step_catch_scatter_throw_in.rs` (`rework_on`, `handle_command_1121`, `catch_ball_1121`, `may_use_skill_re_roll_automatically`, `reset_catch_attempt`, JSON keys written only by the rework); `util/catch_modifier_selection_service.rs` (new); `ask_for_re_roll_modifier_choice_for` (group u15kb-3) for a catcher who is not the acting player | `step_catch_scatter_throw_in::optional_catch_modifiers` (`a_loose_ball_catch_re_roll_is_asked_from_the_switch_on`, `may_use_the_catch_re_roll_automatically_by_mode`, `consummate_professional_rescues_the_kept_catch_die`, `the_rescue_state_round_trips_in_json`) |
+
+Notes: the 3.2.0 tests `accepting_a_catch_reroll_does_not_itself_spend_from_the_bank` and `consumed_catch_reroll_rolls_a_fresh_die_not_the_stale_failed_roll` are pinned to `ServerRevision::base()`. The Blast It prompts of the failure path (3.2.0 :580-596, 1121 :676-727) stay as the 3.2.0 Rust port has them (not raised headless; unchanged by these rows). check_step_parameters: StepCatchScatterThrowIn's REPORTSKILLUSE is already listed for Java.
+
+### Open rows (58)
 
 - n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
 - n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
@@ -904,8 +912,6 @@ Notes: the 3.2.0 pick-up tests are pinned to `ServerRevision::base()` (`make_gam
 - n248 `9e238e2e1` (10-23, bb2025/common, right stuff, behaviour): bb2025 StepRightStuff (TTM/KTM landing): failed landing keeps the die; Consummate Professional offered with re-rolls in reRollModifierChoice dialog (replaces ...
 - n249 `26f0b80dd` (10-23, bb2025/common, interception, behaviour): bb2025 StepIntercept: failed interception keeps the die; skill re-roll (Catch etc.) auto-used only when no Consummate Professional option; otherwise team ...
 - n250 `6124c73a1` (10-23, bb2020/bb2025/common/mixed, jump, behaviour): bb2025 StepJump: Consummate Professional optional jump modifier offered with re-rolls in reRollModifierChoice dialog (default reRollProperties dialog still used when ...
-- n251 `e8f51dc98` (10-23, bb2025/common, catch, behaviour): bb2025 StepCatchScatterThrowIn: failed catch keeps the die; Catch skill re-roll no longer auto-used on a CATCH_SCATTER (loose/bouncing ball) or when failing would ...
-- n252 `52830c0f4` (10-23, bb2025, catch, behaviour): bb2025 StepCatchScatterThrowIn.mayUseSkillReRollAutomatically: CATCH_BOMB also never auto-uses the Catch re-roll (asked instead)
 - n255 `1a9a8aba5` (10-23, bb2016/bb2020/bb2025/common, jump, behaviour): bb2025 jump move-square preview (minimumRollJumpPreview) applies all available optional modifiers (e.g. Consummate Professional) and adds the Diving Tackle jump ...
 - n256 `92ffc6710` (10-23, bb2025/common, jump, refactor): Jump move-square preview moved from AgilityMechanic.minimumRollJumpPreview into bb2025 JumpModifierFactory: a JumpContext built with the 4-arg constructor is now ...
 - n257 `34e36f1e9` (10-23, bb2025, jump, behaviour): bb2025 StepJump: once the coach declines a free jump modifier skill (Leap/Pogo, only asked under the stalling condition), no modifiers or re-rolls are offered any ...
@@ -916,7 +922,6 @@ Notes: the 3.2.0 pick-up tests are pinned to `ServerRevision::base()` (`make_gam
 - n263 `2934cf180` (10-23, bb2025/common, move squares, behaviour): bb2025 move-square preview (JumpModifierFactory undeclared path and AgilityMechanic.minimumRollDodgePreview) counts only optional modifier skills usable every turn ...
 - n264 `f728404b6` (10-23, bb2025, diving tackle, behaviour): bb2025 StepJump: on a failed jump, the rescue options/combinations include the modifier of a Diving Tackle that is not yet declared (new DivingTackleModifierService), ...
 - n266 `555aceab7` (10-23, bb2025, jump, refactor): bb2025 StepJump: automaticReRoll simplified to "skill re-roll source present and Bounding Leap declared". This is equivalent if Bounding Leap is the only JUMP re-roll ...
-- n273 `ad1e00437` (10-23, bb2025, catch, behaviour): bb2025 StepCatchScatterThrowIn: no ReportCatchRoll when the die was rescued by optional modifiers (modifierSelected). Report stream only, no dice change.
 - n278 `b3664af23` (10-24, bb2020/bb2025, pass block, behaviour): mixed StepPassBlock: On The Ball pass block is allowed during an opposing Dump-off. The active team keeps playing, the interrupted acting player is excluded, and its ...
 - n280 `1cc47fa52` (10-24, bb2025, pass block, behaviour): bb2025 StepPassBlock: clears defenderId during the dump-off pass block (restored afterwards), so the pass blocker's move sequence does not offer Dump-off to the ball ...
 - n281 `43a845f6c` (10-24, bb2025, pass block, behaviour): bb2025: a dump-off pass block uses the new turn mode DUMP_OFF_PASS_BLOCK. It allows team re-rolls but not Pro (RollMechanic.isProReRollAvailable), DumpOffBehaviour ...
