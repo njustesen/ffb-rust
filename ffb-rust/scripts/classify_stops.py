@@ -527,6 +527,9 @@ CLOSURES = [
               'every block (client setting dodgeBlockAlways); Java asks only for a choice (mixed '
               'StepBlockDodge findDodgeChoice :103-143). A follower cancel that also accepts the '
               'round trip without waiting flags was tried 12-15 and moved none of the 8 stops'),
+    (r'^K8', 'named limit K8 (server version): Grab cancels Sidestep on a blitz in this engine (skill/mixed/'
+             'Grab.java CancelSkillProperty canChooseOwnPushedBackSquare; bb2025 SidestepBehaviour :44-56 shows '
+             'no dialog); the replay\'s server asks the defender (BB2025 FAQ, Grab not used in a Blitz)'),
     (r'^K\d', 'named limit (FINISH_BACKLOG R6.1g, UPSTREAM_MERGE.md "The named limits and drifts mapped to commits")'),
     (r'^no sync BLOOD_LUST', 'follower fix: the keep-action answer sends no sync in Java (bb2020 StepBloodLust '
                              ':74-79); the follower takes it with the replay\'s dialog close'),

@@ -413,9 +413,45 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 - [ ] **U2.1** Re-follow all 2,201; every Rust tape to its end (per red: the Java class, a unit
   test red first, the fix).
+  - 12-15 (U2.1/U2.2/U3.2 agent, branch worktree-agent-acb11b920b8bdd9c7): **partial, 155 of
+    2,201 followed** with `--profile auto` (`scripts/refollow_all.py`, `D:/ffb_scratch/u21/run`;
+    the 2,201 split by date: 0909 2,053, 1121 144, 3.2.0 4). Result: 99 to the whistle, 2 to the
+    end of a replay file that ends early, 54 stops. Tapes Java 155/155 and **Rust 155/155** OK,
+    159,306 commands each side. One Rust red, 1963683, now fixed: `find_player_reroll_source`
+    read the cross-edition re-roll table. A bb2025 Monstrous Mouth registers no re-roll source,
+    but under RE_ROLL_SKILL_ALWAYS_RESOLVED (0909 UtilServerReRoll.java:56-62, :153-157) Rust
+    offered a catch re-roll after a failed kick-off catch, where Java scatters. It now reads
+    `reroll_sources_for(rules)`. Test `a_bb2025_monstrous_mouth_is_no_catch_re_roll_skill`, red
+    first; workspace 16,906 passed; gate 19/19 (the 10 base cells plus goblin / undead / khemri
+    in each edition). Follower: D8 is dropped on the 3.2.0 point only (the `-f4` jars).
+    Throughput: about 22 min per 25-replay chunk per worker.
+    **RESUME** (it skips `.done` chunks; needs the u21 jars and the worktrees
+    `D:/ffb_scratch/u21/up_{0909,1121,head}`):
+    `python -I ffb-rust/scripts/refollow_all.py follow D:/ffb_scratch/u21/all25.txt
+    D:/ffb_scratch/u21/run --base-jar D:/ffb_scratch/u21/ffb-ai-u21-f1.jar --point-jar
+    0909=D:/ffb_scratch/u21/ffb-ai-u21-0909-f4.jar --point-jar
+    1121=D:/ffb_scratch/u21/ffb-ai-u21-1121-f4.jar --point-jar
+    u14head=D:/ffb_scratch/u21/ffb-ai-u21-head-f4.jar --workers 2 --chunk 25 --rust
+    D:/ffb_scratch/target-agentu21/release/tape_replay.exe`. Then run `tapes` (same list, outdir
+    and jars, plus `--rust`), then `tally`, and then U2.2's `classify_stops.py --doc`. That is
+    about 2,046 replays left, roughly 15 h on 2 workers.
 - [ ] **U2.2 Stops by bucket.** `classify_stops.py` regenerates `docs/REPLAY_STOPS_BB2025.md`. A
   bucket closes as a Rust fix, a follower fix, a switch (U1.5) or a named limit with its Java
   line. No per-replay work below a bucket of 3.
+  - 12-15 (same agent): `docs/REPLAY_STOPS_BB2025.md` regenerated from the partial U2.1 run
+    (54 stops; the 3.2.0-jar 791-stop table is in git history). A stop where the 3.2.0 jar went
+    further is class `R`, the named limit "server is a 3.2.x release build" (31 stops, via
+    `scripts/reach_vs_base.py`). Buckets of 3 or more, all closed as named limits:
+    - R + N1 Dodge 11: the 0909 point offers the Dodge skill re-roll, b53c68235 bb2025
+      StepMoveDodge :489.
+    - R + K20 4, and K20 3: the replay's server asks the defender about Dodge on every block;
+      Java asks only when there is a choice (mixed StepBlockDodge findDodgeChoice :103-143). A
+      follower relaxation was tried and moved none of the 8 stops, so it was reverted.
+    - K3 Ball & Chain double injury 3 (UtilServerInjury.dropPlayer :339-342).
+    - K8 Sidestep against Grab in a blitz 3 (bb2025 SidestepBehaviour :44-56).
+
+    30 stops in 25 signatures are below the bucket size. Still open: the classification of the
+    remaining ~2,046 replays once U2.1's follow finishes.
 - [x] **U2.3 Re-cut after a stop.** `ReplayFollower` resumes at the replay's next kick-off (the
   R6.1b start: the state from the replay's syncs, the edition's Kickoff pushed) and writes a
   further tape, so a remaining limit costs a drive, not the rest of the game. Done: the stopped
