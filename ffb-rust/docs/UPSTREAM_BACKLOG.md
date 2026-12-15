@@ -528,10 +528,31 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U4 — One census over all evidence
 
-- [~] **U4.1** A census from the newest certification, the skill suite, the options suite and
+- [x] **U4.1** A census from the newest certification, the skill suite, the options suite and
   the tapes, per edition: step ids with a denominator (the edition's dispatch table in
   `driver.rs`), report kinds, dice kinds, dialogs (the per-prompt counter R1.1 left open),
   client-command kinds, inducements, prayers, stars.
+  - Done 2026-12-15 (agent): `docs/CENSUS.md` from cert27 (`python -I scripts/census.py cert27`,
+    24 min, `D:/ffb_scratch/census_cert27.json`); `docs/NEVER_REACHED.md` carried forward, every
+    zero classified. Fixes to `census.py`: (1) the Rust events were never read (the lines' keys are
+    sorted, `type` is not first; the regex matched nothing), so roll events and engine prayers were
+    all zeros -- now parsed as JSON; (2) the mirror, bias, cross and star suites' per-game logs
+    (`D:/ffb_star/{mirror,bias,cross}_<cert>`, `D:/ffb_star/<cert>`; green = the seeds of a strict
+    sweep line) are read like skill / options: ~8,700 more green games; (3) dialogs from the U6.2
+    `decision` lines, denominator = the DialogIds the Java server builds a parameter for in the
+    edition (`dialog_registry`: `new Dialog<X>Parameter(` sites by @RulesCollection; bb2016 32,
+    bb2020 45, bb2025 46 of 84; 23 ids are client-only); (4) tapes: the cert's own replay suite
+    (`D:/ffb_replay_suite/<cert>`, all three sections), the bb2020 300 (`bb2020_u31`; U3.2's final
+    Rust log 295 OK + its 5 reds, OK on `tape_replay-cert27`, `D:/ffb_scratch/u41_bb2020_reds_cert27.txt`)
+    and d22b's other 100 bb2025 replays, each replay counted once; (5) step ids: cert27 ran no
+    client-view suite, the only source of Rust step run counts (the engine logs keep the Java stack
+    at activation decisions only: the Select sequence), so 28/37/37 reached was a missing source;
+    the census now takes the step counts alone from the newest complete views (cert24) and says so.
+    Zeros per edition (bb2016 / bb2020 / bb2025), before -> after: step ids 92/137/141 -> 9/15/12;
+    report kinds 13/31/36 -> 13/18/24; roll events 33/44/46 -> 5/6/6; dialogs unmeasured ->
+    11/14/14; client commands 41/unmeasured/27 -> 41/25/27; inducements 1/unmeasured/10 -> 1/4/8;
+    prayers -/16/2 -> -/0/0; stars 0/0/0. Unit-test-only (c) for the certificate: bb2016 7, bb2020
+    10, bb2025 7.
   - 12-14 ~12:05: `scripts/census.py <cert>` (stdlib, 106 s cold) -> `docs/CENSUS.md` +
     `D:/ffb_scratch/census_cert24.json`, run on cert24 (green games only) + the replay-suite,
     bb2016 and bc8 tapes. Zeros per edition listed in CENSUS.md (e.g. bb2025: 28 step ids, 41
