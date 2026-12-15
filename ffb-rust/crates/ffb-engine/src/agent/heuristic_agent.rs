@@ -1005,11 +1005,22 @@ impl Features {
         // `ball_moving` means LOOSE ON THE GROUND, not in flight.
         let ball_loose = in_play && g.field_model.ball_moving;
         let ball_carried = in_play && !g.field_model.ball_moving;
+        // Java `Features.build` (Features.java:213-221) takes the FIRST snapshot player standing
+        // on the ball square, and `Features.snapshot` (Features.java:449-464) lists the on-pitch
+        // players with a state, HOME roster then AWAY roster. When two players share the ball
+        // square the home one is the carrier; the field model's reverse map named the away one
+        // (wood_elf v dark_elf_league + stars bb2025 seed 1257018, cert28).
         let carrier = ball.filter(|_| ball_carried).and_then(|b| {
-            g.field_model
-                .player_at(b)
-                .filter(|id| g.field_model.player_coordinate(id) == Some(b))
-                .cloned()
+            g.team_home
+                .players
+                .iter()
+                .chain(g.team_away.players.iter())
+                .find(|p| {
+                    g.field_model.player_coordinate(&p.id) == Some(b)
+                        && on_pitch(b.x, b.y)
+                        && g.field_model.player_state(&p.id).is_some()
+                })
+                .map(|p| p.id.clone())
         });
 
         let mut f = Features {
@@ -9314,5 +9325,47 @@ mod tests {
         assert!(!ends(&PlanKind::Pass { receiver: "x".into() }));
         assert!(!ends(&PlanKind::HandOff { receiver: "x".into() }));
         assert!(!ends(&PlanKind::Foul { victim: "x".into() }));
+    }
+
+    /// Java `Features.build` (ffb-ai `parity/heuristic/Features.java:213-221`): the carrier is
+    /// the FIRST snapshot player on the ball square, and `Features.snapshot` (:449-464) walks
+    /// the HOME roster before the AWAY roster. With a home and an away player on one square
+    /// (the field model allows it) the home player carries, whichever was placed last.
+    /// cert28 wood_elf v dark_elf_league + stars bb2025 seed 1257018 step 22.
+    #[test]
+    fn carrier_on_a_shared_square_is_the_first_home_roster_player() {
+        use ffb_model::enums::Rules;
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::model::player::Player;
+
+        let mk = |id: &str, nr: i32| Player {
+            id: id.into(),
+            nr,
+            movement: 6,
+            strength: 3,
+            agility: 3,
+            armour: 8,
+            ..Default::default()
+        };
+        let mut home = crate::step::framework::test_team("home", 0);
+        let mut away = crate::step::framework::test_team("away", 0);
+        home.players.push(mk("home_01", 1));
+        away.players.push(mk("away_01", 1));
+        let mut g = Game::new(home, away, Rules::Bb2025);
+        let sq = FieldCoordinate::new(10, 7);
+        // Home first, away LAST: the away player is the latest writer of the square.
+        for id in ["home_01", "away_01"] {
+            g.field_model.set_player_coordinate(id, sq);
+            g.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+        }
+        g.field_model.ball_coordinate = Some(sq);
+        g.field_model.ball_in_play = true;
+        g.field_model.ball_moving = false;
+
+        let f = Features::build(&g, positions_stamp(&g), true);
+        assert!(f.ball_carried);
+        assert_eq!(f.carrier.as_deref(), Some("home_01"));
+        assert_eq!(f.carrier_at[0], Some(sq), "the home side holds the ball");
+        assert_eq!(f.carrier_at[1], None, "the away side does not");
     }
 }
