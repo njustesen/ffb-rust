@@ -167,7 +167,14 @@ impl StepPuntDirection {
         let indicator = coord_from.step(direction, 1);
         if indicator.is_on_pitch() {
             game.field_model.ball_coordinate = Some(indicator);
-            game.field_model.out_of_bounds = false;
+            // §U1.5 PUNT_CLEARS_OUT_OF_BOUNDS (upstream cd255e12b, master 04-15): 0909
+            // `StepPuntDirection.java:148` `setOutOfBounds(false)`. 3.2.0 :146-150 leaves the flag
+            // as it was (a re-rolled direction that lands in bounds stays out of bounds, the
+            // JD-001 shape); the JD-001 opt-in fix clears it as well.
+            if game.server_revision.is_on(ffb_model::model::server_revision::sw::PUNT_CLEARS_OUT_OF_BOUNDS)
+                || game.defect_fixes.punt_distance_clears_out_of_bounds {
+                game.field_model.out_of_bounds = false;
+            }
         } else {
             game.field_model.out_of_bounds = true;
         }
@@ -323,6 +330,26 @@ pub(crate) mod tests {
         // Either stays on pitch (Direction published) or goes out of bounds (GotoLabel)
         // — either is correct; ensure no panic and step terminates
         assert!(out.action == StepAction::NextStep || out.action == StepAction::GotoLabel);
+    }
+
+    /// §U1.5 PUNT_CLEARS_OUT_OF_BOUNDS. A stale field outOfBounds (an earlier out-of-bounds roll
+    /// re-rolled) and a direction that lands on the pitch: 3.2.0 bb2025 `StepPuntDirection.java:146-150`
+    /// leaves the flag set; 0909 `:148` (upstream cd255e12b) clears it.
+    #[test]
+    fn an_in_bounds_direction_clears_out_of_bounds_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, stays) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            let from = FieldCoordinate::new(12, 7);
+            game.field_model.ball_coordinate = Some(from);
+            game.field_model.out_of_bounds = true;
+            let mut step = StepPuntDirection::new("end".into());
+            step.coordinate_from = Some(from);
+            step.coordinate_to = Some(FieldCoordinate::new(13, 7));
+            step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.field_model.out_of_bounds, stays, "{rev:?}");
+        }
     }
 
     #[test]

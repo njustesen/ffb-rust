@@ -90,6 +90,18 @@ pub fn pass_mechanic_for(rules: Rules) -> Box<dyn PassMechanicTrait> {
     }
 }
 
+/// [`pass_mechanic_for`] at the game's server revision: the bb2025 mechanic evaluates a modified 1
+/// as INACCURATE from §U1.5 PASS_MODIFIED_ONE_INACCURATE on (upstream 1c5ceb093).
+pub fn pass_mechanic_in(game: &ffb_model::model::game::Game) -> Box<dyn PassMechanicTrait> {
+    match game.rules {
+        Rules::Bb2025 | Rules::Common => Box::new(ffb_mechanics::bb2025::pass_mechanic::PassMechanic {
+            modified_one_is_inaccurate: game.server_revision
+                .is_on(ffb_model::model::server_revision::sw::PASS_MODIFIED_ONE_INACCURATE),
+        }),
+        rules => pass_mechanic_for(rules),
+    }
+}
+
 /// Returns the edition-appropriate `ThrowInMechanic` for the given rules.
 /// Mirrors Java's `game.getMechanic(Mechanic.Type.THROW_IN)`.
 ///

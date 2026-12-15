@@ -8,10 +8,16 @@ use crate::pass_result::PassResult;
 use crate::pass_mechanic::PassMechanic as PassMechanicTrait;
 
 /// 1:1 translation of com.fumbbl.ffb.mechanics.bb2025.PassMechanic.
-pub struct PassMechanic;
+///
+/// `modified_one_is_inaccurate`: §U1.5 PASS_MODIFIED_ONE_INACCURATE (upstream 1c5ceb093, master
+/// 12-09; head `PassMechanic.java:82` `resultAfterModifiers <= 0`). Off: 3.2.0 :85 `<= 1`, a
+/// modified 1 fumbles. The engine sets it from the game's revision (`mechanic::pass_mechanic_in`).
+pub struct PassMechanic {
+    pub modified_one_is_inaccurate: bool,
+}
 
 impl Default for PassMechanic {
-    fn default() -> Self { PassMechanic }
+    fn default() -> Self { PassMechanic { modified_one_is_inaccurate: false } }
 }
 
 impl Mechanic for PassMechanic {
@@ -93,7 +99,7 @@ impl PassMechanicTrait for PassMechanic {
             };
         } else if roll == 6 || result_after_modifiers >= pa {
             PassResult::ACCURATE
-        } else if result_after_modifiers <= 1 {
+        } else if result_after_modifiers <= if self.modified_one_is_inaccurate { 0 } else { 1 } {
             PassResult::FUMBLE
         } else {
             PassResult::INACCURATE
@@ -183,12 +189,25 @@ fn is_passing_to_partner(thrower: &Player, target: Option<&Player>) -> bool {
 }
 
 impl PassMechanic {
-    pub fn new() -> Self { PassMechanic }
+    pub fn new() -> Self { PassMechanic::default() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// §U1.5 PASS_MODIFIED_ONE_INACCURATE. A non-natural modified 1 (roll 2, Short Pass +1):
+    /// 3.2.0 bb2025 `PassMechanic.java:85` `resultAfterModifiers <= 1` fumbles; head :82 (upstream
+    /// 1c5ceb093) `<= 0`, so it is inaccurate. A modified 0 fumbles on both sides.
+    #[test]
+    fn a_modified_one_is_inaccurate_from_the_switch_on() {
+        let thrower = make_thrower();
+        let base = PassMechanic::new();
+        let head = PassMechanic { modified_one_is_inaccurate: true };
+        assert_eq!(base.evaluate_pass(&thrower, 2, PassingDistance::ShortPass, &[], false, None), PassResult::FUMBLE);
+        assert_eq!(head.evaluate_pass(&thrower, 2, PassingDistance::ShortPass, &[], false, None), PassResult::INACCURATE);
+        assert_eq!(head.evaluate_pass(&thrower, 2, PassingDistance::LongPass, &[], false, None), PassResult::FUMBLE);
+    }
     use ffb_model::enums::{PlayerGender, PlayerType, SkillId};
     use ffb_model::model::player::Player;
     use ffb_model::model::skill_def::SkillWithValue;

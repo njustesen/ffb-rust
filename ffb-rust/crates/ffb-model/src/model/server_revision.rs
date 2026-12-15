@@ -90,12 +90,20 @@ pub const SWITCHES: &[Switch] = &[
     // stand-up confusion (8d971ca81, master 04-06): a bb2025 Bone Head / Really Stupid / Animal
     // Savagery failure while standing up leaves the player Prone AND confused.
     Switch { name: "STAND_UP_CONFUSION", commit: "8d971ca8194f8ead3b2fb6e44e4270e448c9be8c", date: "2026-04-06" },
+    // ── §U1.5 ledger groups (u15j, 04-07, n27 before n28) ──
+    // bomb n27 (4ec456b65, master 04-07): AbstractInjuryTypeBombWithModifier passes the attacker
+    // to findInjuryModifiers only when the injury type isCausedByOpponent: Bomb none (3.2.0: the
+    // attacker), BombForSpp the attacker (3.2.0: none). bb2020 and bb2025.
+    Switch { name: "BOMB_INJURY_ATTACKER_BY_CAUSE", commit: "4ec456b65ccd76e4c6c6b104ed22a1444b6b986e", date: "2026-04-07" },
     // g6-12 bomb n28: a Ball & Chain player hit by a bomb skips the armour roll (bb2020, bb2025).
     Switch { name: "BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL", commit: "f668dfbff851f822acfd903a90ba8e900f24b61b", date: "2026-04-07" },
     // ── §U1.5 acceptance-driven groups (u15f, 04-14) ──
     // apothecary n30 (55ffd9303, master 04-14): bb2025 StepApothecaryMultiple applies every
     // injury result with updateStats = true (casualty / SPP player results recorded).
     Switch { name: "APOTHECARY_MULTIPLE_UPDATES_STATS", commit: "55ffd9303daf6050ed6006c09318d9afc8a98d15", date: "2026-04-14" },
+    // u15j n31 (cd255e12b, master 04-15): bb2025 StepPuntDirection / StepPuntDistance clear
+    // FieldModel outOfBounds when the ball lands in bounds (upstream's JD-001 fix).
+    Switch { name: "PUNT_CLEARS_OUT_OF_BOUNDS", commit: "cd255e12bd7b8441962052af41bb015f9be9a92d", date: "2026-04-15" },
     // ── §U1.5 groups wisdom-prayers-grit, rows at their master date ──
     // wisdom n58/n59/n60/n68/n84 (PR #251, merged dd87f2817, master 06-09): bb2025 kick-off
     // StepDwarfenWisdom x2 after the two SETUPs; Josef Bugman bought as an infamous-staff
@@ -187,6 +195,8 @@ pub const SWITCHES: &[Switch] = &[
     // ttm to crowd (9dbc01c1f, master 07-23): bb2025 StepRightStuff publishes END_TURN true for a
     // thrown player who fell or left the pitch (was: END_TURN = thrown player had the ball).
     Switch { name: "TTM_OUT_OF_BOUNDS_ENDS_TURN", commit: "9dbc01c1f8b380f47116e38d0d19cbaa68967f62", date: "2026-07-23" },
+    // u15j n166 (88a18c1c8, master 07-24): bb2025 TtmMechanic.canThrow without the ST >= 5 test.
+    Switch { name: "TTM_NO_STRENGTH_REQUIREMENT", commit: "88a18c1c88e45d551770c0359d2965fa03cb7d81", date: "2026-07-24" },
     // ── §U1.5 kick-off, Bullseye and singles (u15i, 07-25, n167) ──
     // ballista n167 (61df45fe6, master 07-25): the bb2025 TTM / KTM re-roll dialog carries the
     // acting player's unused re-roll skill for the action (The Ballista is offered).
@@ -209,6 +219,10 @@ pub const SWITCHES: &[Switch] = &[
     // StepFollowup asks Taunt (forceOpponentToFollowUp) only when the defender is not distracted
     // (Confused / Hypnotized); n184 dropped the interim standing check.
     Switch { name: "TAUNT_NOT_WHEN_DISTRACTED", commit: "f441545ba7b4646ec175a7becca04d67652db430", date: "2026-08-02" },
+    // u15j n187 + n188 (30400b7fd, be46e5920; PR #294 merged 08-06 18:09, before #291): the new
+    // bb2025 StepWizard hits prone and stunned players with a Fireball, and has no Lightning.
+    Switch { name: "WIZARD_HITS_DOWN_PLAYERS", commit: "30400b7fd68bb7ce31145d8365b53683e4ca3fb8", date: "2026-08-06" },
+    Switch { name: "WIZARD_NO_LIGHTNING", commit: "be46e5920fd5e0d39146a7871d719d9bdc6d6643", date: "2026-08-06" },
     // g6-12 bomb n179-n181: a bb2025 bomb hit raises the turnover only when the player goes
     // down (DropPlayerFromBombCommand), Steady Footing in the SpecialEffect sequence does not
     // revert it (end state 769f5eae1, master 08-06).
@@ -217,6 +231,9 @@ pub const SWITCHES: &[Switch] = &[
     // foul appearance n206 (9519cdc3f, master 08-23): bb2025 StepEndMoving clears game.defenderId
     // at every move end (a Shadowing defender no longer reaches the next sequence).
     Switch { name: "END_MOVING_CLEARS_DEFENDER", commit: "9519cdc3f1e2d73c88962fbc2a864f3a6479d08b", date: "2026-08-23" },
+    // u15j n207 (c44abb0d5, master 08-23 00:35, after PR #304 at 00:31): the bb2025 Stunty no
+    // longer registers passesAreInterceptedEasier (no "Thrower has Stunty" interception modifier).
+    Switch { name: "STUNTY_NO_EASIER_INTERCEPTION", commit: "c44abb0d5fa370b89e0c6868247205ae4b3454d0", date: "2026-08-23" },
     // ── §U1.5 kick-off, Bullseye and singles (u15i, 08-28, n210 + n212 + n214) ──
     // catch n212 (c9f8dc6b4, master 08-28; with n210 722b34784 and n214 6e57db67b, as shipped at
     // 0909): bb2025 StepCatchScatterThrowIn asks the acting team, then the other team, to pick ONE
@@ -224,10 +241,16 @@ pub const SWITCHES: &[Switch] = &[
     // (PlayerChoiceMode CATCH) and moves the ball / bomb to him; the DECLARE_DIVING_CATCH /
     // DIVING_CATCH flow is gone.
     Switch { name: "DIVING_CATCH_CHOICE", commit: "c9f8dc6b47292ad8b2660b7a0d08f2d77cc128e6", date: "2026-08-28" },
+    // u15j n219 (dc7135988, PR #310 merged 09-04 17:20, before #311): InjuryTypeCrowd (all
+    // editions) hands no attacker to findInjuryModifiers.
+    Switch { name: "CROWD_INJURY_NO_ATTACKER_MODIFIERS", commit: "dc713598881dcaa4c11fc639ec0afda15de05541", date: "2026-09-04" },
     // "command validation" n209 + n221 (master 09-04): EndTurnCommandValidator in StepSetup,
     // StepApplyKickoffResult, StepDwarfenWisdom and StepSwarming of the three editions; the end
     // state is 546c2fbcc (expected turn modes per step).
     Switch { name: "END_TURN_COMMAND_VALIDATOR", commit: "546c2fbcc2e88c1fc495b07687701be93633a129", date: "2026-09-04" },
+    // u15j n222 (6cdddc1c0, master 09-04 23:43, after #311): bb2025 StepDropFallingPlayers, an
+    // attacker knocked down by his block takes InjuryTypeBlock(REGULAR, false): no defender Chainsaw.
+    Switch { name: "BLOCK_FALL_NO_DEFENDER_CHAINSAW", commit: "6cdddc1c08786b618fcb729075967836a9a31566", date: "2026-09-04" },
     // "command validation" n218 + n228 + n229 (master 09-06): bb2025 StepInitMoving /
     // StepInitSelecting trim a client move path (UtilServerPlayerMove.trimUnsafeMoveStack, with
     // the first square's jump validation) and StepInitMoving ends the move on an emptied path.
@@ -280,13 +303,31 @@ pub const SWITCHES: &[Switch] = &[
     // u15h (master 11-15, PR #364 33cf26ae5): bb2025 SeriousInjury.BROKEN_SHOULDER, rolled on the
     // SI table's 6 in place of DISLOCATED_SHOULDER (kept as a legacy value).
     Switch { name: "BROKEN_SHOULDER", commit: "1c7a152b2e7e429c3ccb91e66776fe9a152a5df9", date: "2026-11-15" },
+    // u15j n346 (5f95b1d62, master 11-18): bb2025 StepEndTurn Argue the Call bans the coach on a
+    // natural 1 (3.2.0: on the roll modified by Biased Referee).
+    Switch { name: "ARGUE_THE_CALL_NATURAL_BAN", commit: "5f95b1d62d086326b58dc0bd3bf98358c11c923a", date: "2026-11-18" },
+    // u15j n347 (219e85348, master 11-19): bb2025 ReallyStupidBehaviour, a Distracted adjacent
+    // team-mate gives no help.
+    Switch { name: "REALLY_STUPID_DISTRACTED_NO_HELP", commit: "219e85348094d2ccf83c49fdd26d269c30a9baa1", date: "2026-11-19" },
     // "command validation" n382 + n383 + n386 (master 12-05): bb2025 StepApothecary /
     // StepApothecaryMultiple take apothecary, inducement and regeneration re-roll answers only
     // from the injured team's coach; end state 22a925262.
     Switch { name: "APOTHECARY_SENDER", commit: "22a925262293efc7cf9f99381b7dd2740122b0d4", date: "2026-12-05" },
+    // u15j n397 (5f36d8db7, PR #393, the first 12-09 merge): bb2025 RollMechanic drops
+    // checkTeamCaptain; team re-rolls and the mascot are always spent (no d6, no report).
+    Switch { name: "TEAM_CAPTAIN_NO_RE_ROLL_SAVE", commit: "5f36d8db7789d65639593f11f81728b4de25df47", date: "2026-12-09" },
+    // u15j n396 (e707f646b, PR #392 merged 12-09 after #393, before #390): GameOptionFactory
+    // grabCancelsSidestepDuringBlitz defaults to true (Nov 2026 FAQ).
+    Switch { name: "GRAB_BLITZ_DEFAULT_ON", commit: "e707f646b0c904e0d1d7d26a3f930fc21d37d993", date: "2026-12-09" },
+    // u15j n394 (1c5ceb093, PR #390 merged 12-09 before the Swoop PR): bb2025 PassMechanic, a
+    // modified 1 is INACCURATE (only <= 0 or a natural 1 fumbles); Hail Mary minimum one lower.
+    Switch { name: "PASS_MODIFIED_ONE_INACCURATE", commit: "1c5ceb0939c90a51ecdbee2ad8227ab27bd7645f", date: "2026-12-09" },
     // "command validation" n402 (master 12-09): bb2025 StepSwoop takes the skill answer once, for
     // an offered skill, from the active coach.
     Switch { name: "SWOOP_ANSWER", commit: "1a1594a2e7754498b3103902a09fde3c1ca8c0af", date: "2026-12-09" },
+    // u15j n405 (7cea3b6aa, PR #398 merged 12-12, before dbf7c0891 in it): UtilPlayer
+    // findEligibleDivingTacklers (bb2025 callers) drops chomped or rooted tacklers.
+    Switch { name: "DIVING_TACKLE_NOT_PINNED", commit: "7cea3b6aa0e79a359beefef97e1fd0537cc573ed", date: "2026-12-12" },
     // "command validation" n416 (master 12-12): BlockCommandValidator in StepInitSelecting /
     // StepInitMoving / StepInitBlocking of the three editions ignores a block of the acting player.
     Switch { name: "BLOCK_COMMAND_VALIDATOR", commit: "dbf7c089136c3702f0e46e75694444061e689e1a", date: "2026-12-12" },
@@ -451,6 +492,64 @@ pub mod sw {
     /// bb2025 ThrowTeamMateBehaviour: the TTM / KTM re-roll dialog names the unused re-roll skill.
     pub const BALLISTA_RE_ROLL_OFFERED: usize = index_of("BALLISTA_RE_ROLL_OFFERED");
     // ── end §U1.5 kick-off, Bullseye and singles ──
+    // ── §U1.5 ledger groups (u15j) ──
+    /// Bomb injury types: the attacker reaches findInjuryModifiers only if isCausedByOpponent.
+    pub const BOMB_INJURY_ATTACKER_BY_CAUSE: usize = index_of("BOMB_INJURY_ATTACKER_BY_CAUSE");
+    /// bb2025 StepEndTurn Argue the Call: the coach ban on the natural roll.
+    pub const ARGUE_THE_CALL_NATURAL_BAN: usize = index_of("ARGUE_THE_CALL_NATURAL_BAN");
+    /// bb2025 ReallyStupidBehaviour: a Distracted adjacent team-mate does not help.
+    pub const REALLY_STUPID_DISTRACTED_NO_HELP: usize = index_of("REALLY_STUPID_DISTRACTED_NO_HELP");
+    /// bb2025 PassMechanic: a modified 1 is INACCURATE; Hail Mary minimum `1 + ...`.
+    pub const PASS_MODIFIED_ONE_INACCURATE: usize = index_of("PASS_MODIFIED_ONE_INACCURATE");
+    /// InjuryTypeCrowd (all editions): no attacker reaches findInjuryModifiers.
+    pub const CROWD_INJURY_NO_ATTACKER_MODIFIERS: usize = index_of("CROWD_INJURY_NO_ATTACKER_MODIFIERS");
+    /// bb2025 StepDropFallingPlayers: a block's own knock-down ignores the defender's Chainsaw.
+    pub const BLOCK_FALL_NO_DEFENDER_CHAINSAW: usize = index_of("BLOCK_FALL_NO_DEFENDER_CHAINSAW");
+    /// UtilPlayer.findEligibleDivingTacklers: chomped or rooted tacklers are not eligible.
+    pub const DIVING_TACKLE_NOT_PINNED: usize = index_of("DIVING_TACKLE_NOT_PINNED");
+    /// bb2025 TtmMechanic.canThrow: no ST >= 5 requirement.
+    pub const TTM_NO_STRENGTH_REQUIREMENT: usize = index_of("TTM_NO_STRENGTH_REQUIREMENT");
+    /// bb2025 Stunty without passesAreInterceptedEasier.
+    pub const STUNTY_NO_EASIER_INTERCEPTION: usize = index_of("STUNTY_NO_EASIER_INTERCEPTION");
+    /// GameOptionFactory: grabCancelsSidestepDuringBlitz defaults to true.
+    pub const GRAB_BLITZ_DEFAULT_ON: usize = index_of("GRAB_BLITZ_DEFAULT_ON");
+    /// bb2025 RollMechanic: no Team Captain save roll.
+    pub const TEAM_CAPTAIN_NO_RE_ROLL_SAVE: usize = index_of("TEAM_CAPTAIN_NO_RE_ROLL_SAVE");
+    /// bb2025 StepWizard: Fireball hits prone and stunned players.
+    pub const WIZARD_HITS_DOWN_PLAYERS: usize = index_of("WIZARD_HITS_DOWN_PLAYERS");
+    /// bb2025 StepWizard: no Lightning branch.
+    pub const WIZARD_NO_LIGHTNING: usize = index_of("WIZARD_NO_LIGHTNING");
+    /// bb2025 StepPuntDirection / StepPuntDistance: an in-bounds ball clears outOfBounds.
+    pub const PUNT_CLEARS_OUT_OF_BOUNDS: usize = index_of("PUNT_CLEARS_OUT_OF_BOUNDS");
+    // ── end §U1.5 ledger groups (u15j) ──
+}
+
+#[cfg(test)]
+mod u15j_tests {
+    use super::*;
+
+    /// Each u15j switch is off before its oracle point and on from it: n27 ships in 0909, n346 and
+    /// n347 in 1121, n394 only at the head.
+    #[test]
+    fn u15j_switches_by_oracle_point() {
+        let at = |p: &str| ServerRevision::at(p).unwrap();
+        for (s, first) in [(sw::TTM_NO_STRENGTH_REQUIREMENT, "0909"), (sw::STUNTY_NO_EASIER_INTERCEPTION, "0909"),
+                           (sw::BOMB_INJURY_ATTACKER_BY_CAUSE, "0909"),
+                           (sw::WIZARD_HITS_DOWN_PLAYERS, "0909"), (sw::WIZARD_NO_LIGHTNING, "0909"),
+                           (sw::PUNT_CLEARS_OUT_OF_BOUNDS, "0909"),
+                           (sw::CROWD_INJURY_NO_ATTACKER_MODIFIERS, "0909"), (sw::BLOCK_FALL_NO_DEFENDER_CHAINSAW, "0909"),
+                           (sw::ARGUE_THE_CALL_NATURAL_BAN, "1121"),
+                           (sw::REALLY_STUPID_DISTRACTED_NO_HELP, "1121"), (sw::PASS_MODIFIED_ONE_INACCURATE, "u14head"),
+                           (sw::DIVING_TACKLE_NOT_PINNED, "u14head"), (sw::GRAB_BLITZ_DEFAULT_ON, "u14head"),
+                           (sw::TEAM_CAPTAIN_NO_RE_ROLL_SAVE, "u14head")] {
+            assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
+            let points = ["0909", "1121", "u14head"];
+            let from = points.iter().position(|p| *p == first).unwrap();
+            for (i, p) in points.iter().enumerate() {
+                assert_eq!(at(p).is_on(s), i >= from, "{} at {p}", SWITCHES[s].name);
+            }
+        }
+    }
 }
 
 thread_local! {

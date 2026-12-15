@@ -2,7 +2,7 @@
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
 use crate::model::step_modifier::StepModifierTrait;
 use crate::step::framework::StepId;
-use crate::step::action::common::step_really_stupid::{StepReallyStupidHookState, has_non_really_stupid_adjacent_teammate};
+use crate::step::action::common::step_really_stupid::StepReallyStupidHookState;
 use crate::skill_behaviour::registry::SkillRegistry;
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 use crate::step::action::common::cancel_negatrait_player_action;
@@ -102,7 +102,10 @@ impl StepModifierTrait for ReallyStupidStepModifier {
         // _MOVE forms (FUMBBL 1964323) -- else an adjacent non-RS teammate.
         let good_conditions = matches!(game.acting_player.player_action,
             Some(PlayerAction::ThrowTeamMate) | Some(PlayerAction::KickTeamMate)
-        ) || has_non_really_stupid_adjacent_teammate(game, &player_id);
+        ) || crate::step::action::common::step_really_stupid::has_helping_adjacent_teammate(game, &player_id,
+            // §U1.5 REALLY_STUPID_DISTRACTED_NO_HELP (upstream 219e85348, master 11-19): head
+            // :79-80 adds `&& !playerState(teamMate).isDistracted()`; 3.2.0 :79 any non-RS mate.
+            game.server_revision.is_on(ffb_model::model::server_revision::sw::REALLY_STUPID_DISTRACTED_NO_HELP));
 
         let min_roll = minimum_roll_confusion(good_conditions);
 
@@ -301,6 +304,46 @@ mod tests {
             ReallyStupidStepModifier.handle_execute_step(&mut game, &mut GameRng::new(0), &mut hook);
             let json = game.report_list.get_reports().last().and_then(|r| r.to_json()).expect("a confusion roll");
             assert_eq!(json["minimumRoll"].as_i64(), Some(minimum_roll_confusion(good) as i64), "{action:?}");
+        }
+    }
+
+    /// §U1.5 REALLY_STUPID_DISTRACTED_NO_HELP. An adjacent Confused (Distracted) non-RS team-mate:
+    /// 3.2.0 bb2025 `ReallyStupidBehaviour.java:79` counts him (good conditions); head :79-80
+    /// (upstream 219e85348, in 1121) does not.
+    #[test]
+    fn a_distracted_team_mate_gives_no_help_from_the_switch_on() {
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::model::field_coordinate::FieldCoordinate;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        for (rev, good) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), true),
+                            (ServerRevision::at("1121").unwrap(), false)] {
+            let mut game = test_game();
+            game.server_revision = rev;
+            game.team_home.players.push(Player {
+                id: "p1".into(), name: "p1".into(), nr: 1, position_id: "pos".into(),
+                movement: 5, strength: 5, agility: 5, passing: 5, armour: 10,
+                starting_skills: vec![SkillWithValue { skill_id: SkillId::ReallyStupid, value: None }],
+                ..Default::default()
+            });
+            game.team_home.players.push(Player {
+                id: "mate".into(), name: "mate".into(), nr: 2, position_id: "pos".into(),
+                movement: 5, strength: 3, agility: 3, passing: 3, armour: 8, ..Default::default()
+            });
+            game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+            game.field_model.set_player_coordinate("mate", FieldCoordinate::new(11, 7));
+            game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+            game.field_model.set_player_state("mate", PlayerState::new(PS_STANDING).change_confused(true));
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(PlayerAction::Move);
+            let mut hook = StepReallyStupidHookState {
+                goto_label_on_failure: "FAIL".into(), re_rolled_action: None, re_roll_source: None,
+                outcome: None, updated_re_rolled_action: None, updated_re_roll_source: None,
+            };
+            ReallyStupidStepModifier.handle_execute_step(&mut game, &mut GameRng::new(0), &mut hook);
+            let json = game.report_list.get_reports().last().and_then(|r| r.to_json()).expect("a confusion roll");
+            assert_eq!(json["minimumRoll"].as_i64(), Some(minimum_roll_confusion(good) as i64), "{rev:?}");
         }
     }
 }

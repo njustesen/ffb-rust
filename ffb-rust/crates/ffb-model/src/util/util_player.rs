@@ -485,7 +485,7 @@ impl UtilPlayer {
         to: FieldCoordinate,
         leaving_tz_only: bool,
     ) -> Vec<&'a PlayerId> {
-        let diving_tacklers = Self::find_diving_tacklers(game, from, false);
+        let diving_tacklers = Self::filter_pinned_diving_tacklers(game, Self::find_diving_tacklers(game, from, false));
         if diving_tacklers.is_empty() || !leaving_tz_only {
             return diving_tacklers;
         }
@@ -497,6 +497,18 @@ impl UtilPlayer {
                     .map(|c| !c.is_adjacent(to))
                     .unwrap_or(true)
             })
+            .collect()
+    }
+
+    /// §U1.5 DIVING_TACKLE_NOT_PINNED (upstream 7cea3b6aa, master 12-12): head
+    /// `UtilPlayer.findEligibleDivingTacklers` :680-686 drops chomped or rooted (pinned) tacklers
+    /// after filterThrower. 3.2.0 `UtilPlayer.java:655-664` has no such filter (identity here).
+    fn filter_pinned_diving_tacklers<'a, T: AsRef<str>>(game: &Game, tacklers: Vec<T>) -> Vec<T> {
+        if !game.server_revision.is_on(crate::model::server_revision::sw::DIVING_TACKLE_NOT_PINNED) {
+            return tacklers;
+        }
+        tacklers.into_iter()
+            .filter(|id| game.field_model.player_state(id.as_ref()).map_or(true, |s| !s.is_pinned()))
             .collect()
     }
 
@@ -512,7 +524,7 @@ impl UtilPlayer {
             .filter(|id| game.player(id).is_some_and(|p| p.has_skill_property_in(
                 game.rules, NamedProperties::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER)))
             .collect();
-        let found = Self::filter_thrower(game, found);
+        let found = Self::filter_pinned_diving_tacklers(game, Self::filter_thrower(game, found));
         let found = if game.turn_mode == TurnMode::DumpOff { Self::filter_attacker_and_defender(game, found) } else { found };
         let leaving_tz_only = crate::option::util_game_option::is_option_enabled(
             game, crate::option::game_option_id::DIVING_TACKLE_LEAVING_TZ_ONLY);
@@ -1570,5 +1582,33 @@ mod tests {
         // a2 is adjacent but has no skill
         add_player(&mut game, false, "a2", FieldCoordinate::new(5, 6), ACTIVE_STANDING);
         assert!(!UtilPlayer::partner_marks_defender(&game, "def", SkillId::ASneakyPair));
+    }
+
+    /// §U1.5 DIVING_TACKLE_NOT_PINNED, the Java test `UtilPlayerFindEligibleDivingTacklersTest`
+    /// (upstream 7cea3b6aa): a chomped or a rooted Diving Tackler is not eligible at the head
+    /// (`UtilPlayer.java:680-686`); 3.2.0 `UtilPlayer.java:655-664` keeps all three.
+    #[test]
+    fn pinned_diving_tacklers_are_not_eligible_from_the_switch_on() {
+        use crate::model::server_revision::ServerRevision;
+        for (rev, want) in [(ServerRevision::base(), vec!["chomped", "rooted", "tackler"]),
+                            (ServerRevision::at("1121").unwrap(), vec!["chomped", "rooted", "tackler"]),
+                            (ServerRevision::at("u14head").unwrap(), vec!["tackler"])] {
+            let mut game = minimal_game();
+            game.server_revision = rev;
+            add_player(&mut game, true, "dodger", FieldCoordinate::new(5, 5), ACTIVE_STANDING);
+            game.acting_player.player_id = Some("dodger".into());
+            add_skilled_player(&mut game, false, "tackler", FieldCoordinate::new(4, 6), ACTIVE_STANDING, SkillId::DivingTackle);
+            add_skilled_player(&mut game, false, "chomped", FieldCoordinate::new(5, 6),
+                ACTIVE_STANDING.change_chomped(true), SkillId::DivingTackle);
+            add_skilled_player(&mut game, false, "rooted", FieldCoordinate::new(4, 4),
+                ACTIVE_STANDING.change_rooted(true), SkillId::DivingTackle);
+            let mut got: Vec<String> = UtilPlayer::find_eligible_diving_tacklers(
+                &game, FieldCoordinate::new(5, 5), FieldCoordinate::new(6, 5), false).into_iter().cloned().collect();
+            got.sort();
+            assert_eq!(got, want, "{rev:?}");
+            let mut jump = UtilPlayer::find_eligible_jump_tacklers(&game, FieldCoordinate::new(5, 5), FieldCoordinate::new(7, 5));
+            jump.sort();
+            assert_eq!(jump, want, "{rev:?} (jump)");
+        }
     }
 }

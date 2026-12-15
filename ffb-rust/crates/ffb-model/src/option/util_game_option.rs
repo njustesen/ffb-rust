@@ -10,6 +10,15 @@ pub fn is_option_enabled(game: &Game, option_id: &str) -> bool {
     // as enabled even when the game never stored an explicit value.
     match GameOptionEnum::for_name(option_id) {
         Some(id) => {
+            // §U1.5 GRAB_BLITZ_DEFAULT_ON (upstream e707f646b, master 12-09): head
+            // `GameOptionFactory.java:430` GRAB_CANCELS_SIDESTEP_DURING_BLITZ `setDefault(true)`;
+            // 0909 / 1121 `setDefault(false)` (the Rust factory's default). The factory has no
+            // game, so the revision's default is applied here, to an option the game never stored.
+            if id == GameOptionEnum::GRAB_CANCELS_SIDESTEP_DURING_BLITZ
+                && game.options.get(option_id).is_none()
+                && game.server_revision.is_on(crate::model::server_revision::sw::GRAB_BLITZ_DEFAULT_ON) {
+                return true;
+            }
             let value = game.options.get_option_with_default(id).get_value_as_string();
             matches!(value.as_str(), "true" | "1" | "yes")
         }
@@ -107,6 +116,23 @@ mod tests {
         use crate::option::game_option_id::ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
         let game = make_game();
         assert!(is_option_enabled(&game, ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION));
+    }
+
+    /// §U1.5 GRAB_BLITZ_DEFAULT_ON. An unset grabCancelsSidestepDuringBlitz: 0909 / 1121
+    /// `GameOptionFactory.java` `setDefault(false)` reads disabled; head `:430` (upstream
+    /// e707f646b) `setDefault(true)` reads enabled. A stored "false" wins at the head too.
+    #[test]
+    fn grab_cancels_sidestep_during_blitz_defaults_on_from_the_switch_on() {
+        use crate::model::server_revision::ServerRevision;
+        use crate::option::game_option_id::GRAB_CANCELS_SIDESTEP_DURING_BLITZ as GRAB;
+        for (rev, want) in [(ServerRevision::base(), false), (ServerRevision::at("1121").unwrap(), false),
+                            (ServerRevision::at("u14head").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            assert_eq!(is_option_enabled(&game, GRAB), want, "{rev:?}");
+            game.options.set(GRAB, "false");
+            assert!(!is_option_enabled(&game, GRAB), "{rev:?} stored false");
+        }
     }
 
     /// An explicitly-stored value still overrides the factory default in both directions.

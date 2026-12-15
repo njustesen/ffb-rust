@@ -24,7 +24,12 @@ pub(crate) fn crowd_handle_injury(
     // wrapped by InjuryTypeCrowd) don't override any of isStab/isFoul/isVomitLike, so
     // all three are false (inherited InjuryType defaults).
     if let Some(defender) = game.player(defender_id) {
-        let attacker = attacker_id.and_then(|aid| game.player(aid));
+        // §U1.5 CROWD_INJURY_NO_ATTACKER_MODIFIERS (upstream dc7135988, master 09-04; 0909
+        // `InjuryTypeCrowd.java:35` passes null): the crowd causes the injury. 3.2.0 :33 passes
+        // pAttacker. The context keeps the attacker id (SPP) on both sides.
+        let attacker = attacker_id.and_then(|aid| game.player(aid))
+            .filter(|_| !game.server_revision
+                .is_on(ffb_model::model::server_revision::sw::CROWD_INJURY_NO_ATTACKER_MODIFIERS));
         let factory = InjuryModifierFactory::new(game.rules);
         for m in factory.find_injury_modifiers(game, attacker, defender, false, false, false) {
             ctx.add_injury_modifier(leak_injury_modifier(m.as_ref(), attacker, defender, game.rules));
@@ -110,12 +115,43 @@ mod tests {
     fn mighty_blow_adds_injury_modifier() {
         use ffb_mechanics::modifiers::Modifier;
         use ffb_model::enums::SkillId;
-        let game = game_with_attacker_and_defender(vec![SkillId::MightyBlow]);
+        let mut game = game_with_attacker_and_defender(vec![SkillId::MightyBlow]);
+        // 3.2.0 InjuryTypeCrowd.java:33 passes pAttacker (CROWD_INJURY_NO_ATTACKER_MODIFIERS below).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let mut rng = GameRng::new(1);
         let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
         crowd_handle_injury(&mut ctx, &game, &mut rng, Some("attacker"), "defender",
             FieldCoordinate::new(0, 0), ApothecaryMode::Defender);
         assert!(ctx.injury_modifiers.contains(&Modifier::new("Mighty Blow", 1, game.rules)));
+    }
+
+    /// §U1.5 CROWD_INJURY_NO_ATTACKER_MODIFIERS: 3.2.0 `InjuryTypeCrowd.java:33` hands the pusher
+    /// to findInjuryModifiers (his Mighty Blow applies); 0909 `:35` (upstream dc7135988) hands
+    /// null, in all three editions. The context keeps the attacker id on both sides.
+    #[test]
+    fn crowd_injury_ignores_the_pushers_mighty_blow_from_the_switch_on() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::server_revision::ServerRevision;
+        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+            // The base finds the pusher's modifiers as the edition's factory does (bb2025: Mighty
+            // Blow, the pinned test above); at 0909 no edition finds any.
+            for (rev, on) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+                let mut game = game_with_attacker_and_defender(vec![SkillId::MightyBlow]);
+                game.rules = rules;
+                game.server_revision = rev;
+                let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+                crowd_handle_injury(&mut ctx, &game, &mut GameRng::new(1), Some("attacker"), "defender",
+                    FieldCoordinate::new(0, 0), ApothecaryMode::Defender);
+                if on {
+                    assert!(ctx.injury_modifiers.is_empty(), "{rules:?}: no pusher modifier at 0909");
+                } else if rules == Rules::Bb2025 {
+                    assert!(ctx.injury_modifiers.contains(
+                        &ffb_mechanics::modifiers::Modifier::new("Mighty Blow", 1, rules)),
+                        "bb2025 base applies the pusher's Mighty Blow");
+                }
+                assert_eq!(ctx.attacker_id.as_deref(), Some("attacker"));
+            }
+        }
     }
 
     #[test]

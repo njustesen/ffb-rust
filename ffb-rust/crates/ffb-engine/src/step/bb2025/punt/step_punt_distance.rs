@@ -136,8 +136,10 @@ impl StepPuntDistance {
             // @1.0 seed 28).
             //
             // The defect is the DEFAULT so the two engines stay byte-comparable. The correction is
-            // opt-in.
-            if game.defect_fixes.punt_distance_clears_out_of_bounds {
+            // opt-in. Upstream fixed it (§U1.5 PUNT_CLEARS_OUT_OF_BOUNDS, cd255e12b, master 04-15:
+            // 0909 `StepPuntDistance.java:110-111` `if (inBounds) setOutOfBounds(false)`).
+            if game.defect_fixes.punt_distance_clears_out_of_bounds
+                || game.server_revision.is_on(ffb_model::model::server_revision::sw::PUNT_CLEARS_OUT_OF_BOUNDS) {
                 game.field_model.out_of_bounds = false;
             }
             game.field_model.ball_coordinate = Some(landing);
@@ -302,6 +304,27 @@ mod tests {
         step.coordinate_from = Some(FieldCoordinate::new(5, 7));
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::PUNT_DISTANCE_ROLL));
+    }
+
+    /// §U1.5 PUNT_CLEARS_OUT_OF_BOUNDS. A stale outOfBounds and an on-pitch landing, the JD-001
+    /// fix off: 3.2.0 bb2025 `StepPuntDistance.java:110-113` keeps the flag (a throw-in from
+    /// mid-pitch); 0909 `:110-111` (upstream cd255e12b) clears it (no throw-in).
+    #[test]
+    fn an_on_pitch_landing_clears_out_of_bounds_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, stays) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.defect_fixes.punt_distance_clears_out_of_bounds = false;
+            game.field_model.out_of_bounds = true;
+            let mut step = StepPuntDistance::new();
+            step.direction = Some(Direction::East);
+            step.coordinate_from = Some(FieldCoordinate::new(5, 7));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let throw_in = out.published.iter().any(|p| matches!(
+                p, StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::ThrowIn)));
+            assert_eq!((game.field_model.out_of_bounds, throw_in), (stays, stays), "{rev:?}");
+        }
     }
 
     /// The Java-defect test of this step lives in `src/java_defects/` (docs/JAVA_DEFECTS.md).

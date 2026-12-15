@@ -75,7 +75,7 @@ pub(crate) fn modifying_skill(game: &mut Game, roll: i32, mods: &[ffb_mechanics:
     }
     let stat = stat_modifier(game, unused_strength_pass_skill(game));
     let thrower = game.player(&thrower_id)?.clone();
-    let modified = crate::mechanic::pass_mechanic_for(game.rules)
+    let modified = crate::mechanic::pass_mechanic_in(game)
         .evaluate_pass(&thrower, roll, PassingDistance::LongBomb, mods, is_bomb, stat.as_ref());
     if Some(modified) == state_result(game) {
         return None;
@@ -194,7 +194,7 @@ impl StepHailMaryPassState {
                 // Skill modifiers (Cannoneer on LONG_BOMB) -- StepPass folds them in, this step did not.
                 modifiers.extend(factory.find_skill_modifiers(&ctx));
                 modifiers.extend(factory.find_card_modifiers(&ctx));
-                Bb2025PassMechanic.minimum_roll_simple(t, PassingDistance::LongBomb, &modifiers)
+                Bb2025PassMechanic::new().minimum_roll_simple(t, PassingDistance::LongBomb, &modifiers)
             }).flatten().unwrap_or(4);
         }
         // Java: AbstractStepWithReRoll retry contract — if a reroll was granted for this step's
@@ -263,7 +263,7 @@ impl StepHailMaryPassState {
             stat_used = unused_strength_pass_skill(game);
             let stat = stat_modifier(game, stat_used);
             let result = match game.player(&thrower_id).cloned() {
-                Some(t) => crate::mechanic::pass_mechanic_for(game.rules)
+                Some(t) => crate::mechanic::pass_mechanic_in(game)
                     .evaluate_pass(&t, self.roll, PassingDistance::LongBomb, &hm_mods, bomb_action, stat.as_ref()),
                 None => ffb_mechanics::pass_result::PassResult::FUMBLE,
             };
@@ -291,10 +291,14 @@ impl StepHailMaryPassState {
                     modifiers.extend(factory.find_card_modifiers(&ctx));
                     let bomb_action = game.thrower_action
                         == Some(ffb_model::enums::PlayerAction::HailMaryBomb);
-                    let mechanic = crate::mechanic::pass_mechanic_for(game.rules);
+                    let mechanic = crate::mechanic::pass_mechanic_in(game);
                     let raw = mechanic.evaluate_pass_simple(
                         &t, self.roll, PassingDistance::LongBomb, &modifiers, bomb_action);
-                    let min = std::cmp::max(2, 2 + PassingDistance::LongBomb.modifier_2020()
+                    // §U1.5 PASS_MODIFIED_ONE_INACCURATE (upstream 1c5ceb093): head :147
+                    // `max(2, 1 + ...)`; 3.2.0 :148 `max(2, 2 + ...)`.
+                    let base_min = if game.server_revision
+                        .is_on(ffb_model::model::server_revision::sw::PASS_MODIFIED_ONE_INACCURATE) { 1 } else { 2 };
+                    let min = std::cmp::max(2, base_min + PassingDistance::LongBomb.modifier_2020()
                         + modifiers.iter().map(|m| m.get_modifier()).sum::<i32>());
                     report_mods = modifiers.iter().map(|m| m.get_name().to_string()).collect();
                     (raw, min)

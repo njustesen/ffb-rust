@@ -348,7 +348,14 @@ impl StepDropFallingPlayers {
                     "InjuryTypeSaboteur"
                 } else if self.saboteur_triggered_defender {
                     "InjuryTypeSabotaged"
+                } else if game.server_revision
+                    .is_on(ffb_model::model::server_revision::sw::BLOCK_FALL_NO_DEFENDER_CHAINSAW) {
+                    // §U1.5 BLOCK_FALL_NO_DEFENDER_CHAINSAW (upstream 6cdddc1c0, master 09-04):
+                    // 0909 bb2025 `StepDropFallingPlayers.java:196` `new InjuryTypeBlock(REGULAR,
+                    // false)`, the Chainsaw defender's armour modifier is not applied.
+                    "InjuryTypeBlockNoAttackerChainsaw"
                 } else {
+                    // 3.2.0 :196 `new InjuryTypeBlock()` (allowAttackerChainsaw true).
                     "InjuryTypeBlock"
                 };
                 // Java: defender passed as attacker of the injury (punching back)
@@ -559,6 +566,34 @@ mod tests {
             "expected SteadyFootingContext for falling attacker");
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))),
             "expected END_TURN for falling attacker");
+    }
+
+    /// §U1.5 BLOCK_FALL_NO_DEFENDER_CHAINSAW. An attacker knocked down by his own block against a
+    /// Chainsaw defender: 3.2.0 bb2025 `StepDropFallingPlayers.java:196` `new InjuryTypeBlock()`
+    /// lets the defender's Chainsaw modify the armour roll; 0909 `:196` (upstream 6cdddc1c0)
+    /// `new InjuryTypeBlock(REGULAR, false)` does not.
+    #[test]
+    fn a_failed_block_on_a_chainsaw_player_gets_no_chainsaw_modifier_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        for (rev, chainsaw) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            add_player(&mut game, "home", "atk", FieldCoordinate::new(5, 5), PS_FALLING);
+            add_player(&mut game, "away", "def", FieldCoordinate::new(6, 5), PS_STANDING);
+            game.team_away.players[0].starting_skills = vec![SkillWithValue::new(ffb_model::enums::SkillId::Chainsaw)];
+            game.acting_player.player_id = Some("atk".into());
+            game.defender_id = Some("def".into());
+            let mut step = StepDropFallingPlayers::new();
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let mods = out.published.iter().find_map(|p| match p {
+                StepParameter::SteadyFootingContext(c) => c.injury_result()
+                    .or_else(|| c.drop_player_context().and_then(|d| d.injury_result.as_deref()))
+                    .map(|r| format!("{:?}", r.injury_context().armor_modifiers)),
+                _ => None,
+            }).expect("the attacker's injury result");
+            assert_eq!(mods.contains("Chainsaw"), chainsaw, "{rev:?}: {mods}");
+        }
     }
 
     #[test]
