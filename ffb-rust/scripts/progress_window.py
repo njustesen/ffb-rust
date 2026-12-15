@@ -524,16 +524,27 @@ def main():
                     # live: a bar of verdicts over the suite's size, reds in red, minutes idle
                     done, red, newest = live
                     want = max(1, int(row.get("want", 1)))
-                    bx, bw = x + 158, w - 158 - 150
+                    bx, bw = x + 158, w - 158 - 215
                     pygame.draw.rect(screen, BAR, (bx, yy + 4, bw, 12), border_radius=4)
                     pygame.draw.rect(screen, GREEN, (bx, yy + 4, int(bw * min(done, want) / want), 12), border_radius=4)
+                    # status-row options (12-15): "red_word" names what a red is for this row
+                    # (e.g. "stopped" for the replay follower, whose reds are stops, not
+                    # failures) and draws it amber; "fixed" = reds already fixed on the head, so
+                    # the open count is red - fixed
+                    word = row.get("red_word", "red")
+                    colour = AMBER if "red_word" in row else RED
+                    fixed = min(red, int(row.get("fixed", 0)))
+                    open_ = red - fixed
                     if red:
-                        pygame.draw.rect(screen, RED, (bx, yy + 4, max(3, int(bw * red / want)), 12), border_radius=4)
+                        pygame.draw.rect(screen, colour, (bx, yy + 4, max(3, int(bw * red / want)), 12), border_radius=4)
                     idle = (now - newest) / 60 if newest else None
-                    t = f"{done}/{want}" + (f"  {red} red" if red else "")
+                    t = f"{done}/{want}"
+                    if red:
+                        t += f"  {red} {word}" + (f", {fixed} fixed" if fixed else "")
                     if done < want and idle is not None and idle >= 10:
                         t += f"  idle {int(idle)}m"
-                    screen.blit(font.render(t, True, RED if red else TEXT), (x + w - font.size(t)[0], yy))
+                    tcol = (colour if open_ else GREEN) if red else TEXT
+                    screen.blit(font.render(t, True, tcol), (x + w - font.size(t)[0], yy))
                 else:
                     size = str(row.get("size", ""))
                     screen.blit(font.render(fit(font, size, w - 100 - 70), True, DIM), (x + 100, yy))
