@@ -1024,9 +1024,13 @@ impl DriverStepStack {
     /// own DEFENDER StepApothecary and the window's DEFENDER StepApothecary both receive it;
     /// without this the second one saw a fresh pre-regeneration copy and reported the injury
     /// twice more (§Q2.8).
+    /// A step holding a LIST of results (bb2020/bb2025 StepApothecaryMultiple) is reached through
+    /// `held_injury_results_mut`: a multi-block lash-out's result is held by StepApothecary
+    /// (ANIMAL_SAVAGERY) and by the acting team's StepApothecaryMultiple; once the first reports
+    /// it, Java's `alreadyReported` stops the second (renegades_37730 bb2020 seed 1321422 i=67).
     pub fn sync_injury_result(&mut self, ir: &crate::injury::InjuryResult) {
         for entry in self.steps.iter_mut() {
-            if let Some(held) = entry.step.shared_injury_result_mut() {
+            for held in entry.step.held_injury_results_mut() {
                 if held.uid == ir.uid { *held = ir.clone(); }
             }
         }
@@ -2212,8 +2216,10 @@ impl DriverGameState {
         // queue before the next report; anything left belongs to the step that just ran.
         self.game.report_list.flush_chomp_removals();
         self.events.append(&mut outcome.events);
-        if let Some(ir) = entry.step.shared_injury_result_mut().map(|ir| ir.clone()) {
-            self.stack.sync_injury_result(&ir);
+        let held: Vec<crate::injury::InjuryResult> =
+            entry.step.held_injury_results_mut().into_iter().map(|ir| ir.clone()).collect();
+        for ir in &held {
+            self.stack.sync_injury_result(ir);
         }
         // Java: a step that calls `getStepStack().clear()` (StepResetToMove, Look Into My Eyes'
         // blitz cancel, StepSelectBlitzTarget's end turn, StepEndThenIStartedBlastin) or
@@ -2741,6 +2747,52 @@ mod tests {
             .map(|e| { let ir = e.step.shared_injury_result_mut().unwrap(); (ir.pre_regeneration, ir.already_reported) })
             .collect();
         assert_eq!(held, vec![(false, true), (true, false)]);
+    }
+
+    /// Java bb2020 MultiBlock (:33-55) has StepApothecary(ANIMAL_SAVAGERY) and the acting team's
+    /// StepApothecaryMultiple on the stack when a lash-out's INJURY_RESULT is published; both keep
+    /// the ONE object (StepApothecary :161-166, StepApothecaryMultiple :200-207). StepApothecary
+    /// reports it first, and mixed StateMechanic.reportInjury (:154-164) sets alreadyReported, so
+    /// StepApothecaryMultiple's NO_APOTHECARY report (:269-272) returns without a report.
+    /// renegades_37730 bb2020 seed 1321422 i=67: Rust's list kept a stale copy and reported the
+    /// lash-out a second time after the block results.
+    #[test]
+    fn sync_injury_result_reaches_an_apothecary_multiple_list() {
+        use crate::injury::InjuryResult;
+        use crate::step::bb2020::multiblock::step_apothecary_multiple::StepApothecaryMultiple;
+        use crate::step::framework::test_team;
+        use ffb_model::enums::{ApothecaryMode, ApothecaryStatus, PlayerState, PS_PRONE};
+        use ffb_model::report::report_id::ReportId;
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
+        game.team_away.players.push(ffb_model::model::player::Player {
+            id: "away_10".into(), name: "away_10".into(), nr: 10, position_id: "lineman".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9, ..Default::default()
+        });
+        game.home_playing = false;
+        game.field_model.set_player_coordinate("away_10", ffb_model::types::FieldCoordinate::new(14, 5));
+        game.field_model.set_player_state("away_10", PlayerState::new(PS_PRONE));
+        let mut lash_out = InjuryResult::new(ApothecaryMode::AnimalSavagery);
+        lash_out.injury_context_mut().defender_id = Some("away_10".into());
+        lash_out.injury_context_mut().apothecary_status = ApothecaryStatus::NoApothecary;
+        lash_out.injury_context_mut().injury = Some(PlayerState::new(PS_PRONE));
+
+        let mut multi = StepApothecaryMultiple::default();
+        multi.set_parameter(&StepParameter::ActingTeam(true));
+        multi.set_parameter(&StepParameter::InjuryResult(Box::new(lash_out.clone())));
+        let mut stack = DriverStepStack::new();
+        stack.push(DriverStepEntry::new(Box::new(multi)));
+
+        // StepApothecary(ANIMAL_SAVAGERY) reported its copy.
+        let mut reported = lash_out.clone();
+        reported.report(&mut game);
+        assert!(reported.is_already_reported());
+        stack.sync_injury_result(&reported);
+
+        assert!(game.report_list.has_report(ReportId::INJURY));
+        game.report_list.clear();
+        let mut entry = stack.steps.pop().unwrap();
+        entry.step.start(&mut game, &mut ffb_model::util::rng::GameRng::new(0));
+        assert!(!game.report_list.has_report(ReportId::INJURY), "the shared result was already reported");
     }
 
     /// The report -> event bridge (§H.52). Every variant below had NO live construction site, so

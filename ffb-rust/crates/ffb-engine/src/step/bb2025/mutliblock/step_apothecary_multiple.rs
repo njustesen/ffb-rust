@@ -1255,6 +1255,11 @@ impl Step for StepApothecaryMultiple {
             _ => false,
         }
     }
+
+    /// Java `injuryResults` holds the published objects by reference (as the bb2020 class).
+    fn held_injury_results_mut(&mut self) -> Vec<&mut InjuryResult> {
+        self.injury_results.iter_mut().map(|r| r.as_mut()).collect()
+    }
 }
 
 #[cfg(test)]

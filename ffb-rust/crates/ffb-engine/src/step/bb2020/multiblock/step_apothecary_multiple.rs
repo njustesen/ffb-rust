@@ -562,6 +562,13 @@ impl Step for StepApothecaryMultiple {
             _ => false,
         }
     }
+
+    /// Java `injuryResults` (:74, :205) holds the published objects by reference: a result
+    /// another stack step reported (a multi-block lash-out's StepApothecary(ANIMAL_SAVAGERY))
+    /// is already reported here too (`DriverStepStack::sync_injury_result`).
+    fn held_injury_results_mut(&mut self) -> Vec<&mut InjuryResult> {
+        self.injury_results.iter_mut().map(|r| r.as_mut()).collect()
+    }
 }
 
 #[cfg(test)]
