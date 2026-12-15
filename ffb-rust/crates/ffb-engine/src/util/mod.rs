@@ -40,6 +40,13 @@ pub mod feeding_victim_service;
 pub mod offered_skill_service;
 pub mod agility_modifier_selection_service;
 pub mod dodge_modifier_selection_service;
+pub mod pickup_modifier_selection_service;
+pub mod optional_roll_modifier_service;
+pub mod catch_modifier_selection_service;
+pub mod interception_modifier_selection_service;
+pub mod right_stuff_modifier_selection_service;
+pub mod jump_up_modifier_selection_service;
+pub mod jump_modifier_selection_service;
 /// Upstream after 3.2.0 (§U1.5 BRETONNIAN_PASTRIES): bb2025 KnockoutReserveService.
 pub mod knockout_reserve_service;
 

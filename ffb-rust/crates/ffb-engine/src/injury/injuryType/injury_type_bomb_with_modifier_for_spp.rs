@@ -34,6 +34,15 @@ impl InjuryTypeServer for InjuryTypeBombWithModifierForSpp {
     fn java_type_name(&self) -> &'static str { "bombForSpp" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, _from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n128 (upstream 3d0276b19, PR #273): 0909
+        // AbstractInjuryTypeBombWithModifier extends ModificationAwareInjuryTypeServer. 3.2.0
+        // InjuryTypeBombWithModifierForSpp.java:29 (extends InjuryTypeServer) is the plain
+        // handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, _from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         self.ctx.attacker_id = attacker_id.map(str::to_owned);
         self.ctx.defender_coordinate = Some(coord);
@@ -108,6 +117,23 @@ impl InjuryTypeServer for InjuryTypeBombWithModifierForSpp {
     fn is_caused_by_opponent(&self) -> bool { true }
     fn send_to_box_reason(&self) -> Option<ffb_model::enums::SendToBoxReason> {
         Some(ffb_model::enums::SendToBoxReason::Bomb)
+    }
+}
+
+/// §U1.5 DWARFEN_GRIT, n128: the 0909 armourRoll/injuryRoll (see
+/// `injury_type_bomb_with_modifier::bomb_armour_roll`). BombForSpp is caused by the opponent, so
+/// findInjuryModifiers gets the attacker (:57) under BOMB_INJURY_ATTACKER_BY_CAUSE.
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeBombWithModifierForSpp {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        crate::injury::injuryType::injury_type_bomb_with_modifier::bomb_armour_roll(
+            game, rng, &mut self.ctx, attacker_id, defender_id, roll);
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str) {
+        let injury_attacker = attacker_id
+            .filter(|_| game.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_INJURY_ATTACKER_BY_CAUSE));
+        crate::injury::injuryType::injury_type_bomb_with_modifier::bomb_injury_roll(
+            game, rng, &mut self.ctx, injury_attacker, defender_id);
     }
 }
 

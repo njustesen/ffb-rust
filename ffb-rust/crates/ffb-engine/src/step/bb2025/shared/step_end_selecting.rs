@@ -430,7 +430,7 @@ impl StepEndSelecting {
                 // omitted KickTeamMate, so a kick was deselected before any of this ran.)
                 let is_kicked = self.kicked || pa == PlayerAction::KickTeamMate;
                 let params = if with_param {
-                    ThrowTeamMateParams {
+                    ThrowTeamMateParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                         thrown_player_id: self.thrown_player_id.clone(),
                         is_kicked,
                         target_coordinate: self.target_coordinate,
@@ -439,7 +439,7 @@ impl StepEndSelecting {
                 } else {
                     // `rules` must be carried here too — the Default is BB2025, which would give a
                     // BB2020 game the wrong TTM tail.
-                    ThrowTeamMateParams { rules: game.rules, is_kicked, ..Default::default() }
+                    ThrowTeamMateParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, is_kicked, ..Default::default() }
                 };
                 let seq = ThrowTeamMate::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)
@@ -448,7 +448,7 @@ impl StepEndSelecting {
             // ── BLITZ ─────────────────────────────────────────────────────────
             PlayerAction::Blitz => {
                 let params = if with_param {
-                    BlitzBlockParams {
+                    BlitzBlockParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                         block_defender_id: self.block_defender_id.clone(),
                         using_stab: self.using_stab.unwrap_or(false),
                         using_chainsaw: self.using_chainsaw,
@@ -459,7 +459,7 @@ impl StepEndSelecting {
                         ..Default::default()
                     }
                 } else {
-                    BlitzBlockParams { rules: game.rules, ..Default::default() }
+                    BlitzBlockParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() }
                 };
                 // Java `case BLITZ`: the BlitzBlock sequence and nothing else. The activation ran
                 // in the SelectBlitzTarget sequence (BLITZ_SELECT), where blitzUsed was set too.
@@ -542,7 +542,7 @@ impl StepEndSelecting {
             | PlayerAction::PuntMove
             | PlayerAction::SecureTheBall => {
                 let params = if with_param {
-                    MoveParams {
+                    MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                         move_stack: self.move_stack.clone(),
                         gaze_victim_id: self.gaze_victim_id.clone(),
                         move_start: self.move_start,
@@ -551,7 +551,7 @@ impl StepEndSelecting {
                                             rules: game.rules,
                     }
                 } else {
-                    MoveParams { rules: game.rules, ..Default::default() }
+                    MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() }
                 };
                 let seq = Move::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)
@@ -560,14 +560,14 @@ impl StepEndSelecting {
             // ── BLITZ_MOVE / KICK_EM_BLITZ ────────────────────────────────────
             PlayerAction::BlitzMove | PlayerAction::KickEmBlitz => {
                 let params = if with_param {
-                    BlitzMoveParams {
+                    BlitzMoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                         move_stack: self.move_stack.clone(),
                         gaze_victim_id: self.gaze_victim_id.clone(),
                         move_start: self.move_start,
                         rules: game.rules,
                     }
                 } else {
-                    BlitzMoveParams { rules: game.rules, ..Default::default() }
+                    BlitzMoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() }
                 };
                 let seq = BlitzMove::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)

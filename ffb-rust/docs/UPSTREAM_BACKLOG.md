@@ -83,6 +83,20 @@ U1.4 (the Java merge on a branch, separate jar; head plus ~09-09 and ~11-21 orac
   1226820, ACTIONS only: a saved fumble's pass re-roll offered with fumble=true) is the StepPass
   bug already fixed on the head. cert26's replay suite still runs (it finds reds early);
   cert27 then freezes from the head with every fix since 0a3561f91.
+- 2026-12-15 (Claude) **cert27 frozen and running.** cert26's replay suite: 100/100 GREEN. cert27 =
+  3a086e8cf (all cert26 / BC fixes, the u15j ledger groups, the three-edition replay manifest),
+  pair `D:/ffb_star/bin/*cert27*` with ffb-server and tape_replay; smoke 25/25 (the usual 15 + bb2025
+  and bb2020 goblin, for u15j's base change to bomb injuries). Chain started ~02:20, 5 workers.
+- 2026-12-15 ~04:20 (Claude) **cert27 reds and the BC set's reds, fixed on the head (70075614d).**
+  The 23 BC reds (cert25 binaries) re-played on cert27: 19 GREEN (fixed since cert25), 4 red. Those
+  4 + cert27's 2 star reds (so far) fixed: Hit and Run pick-up sequence without its GOTO_LABEL /
+  NEXT_STEP (StepHitAndRun :156-162); Bloodlust pass-to-move without changePlayerAction's move
+  squares (StepEndPassing :164-170); the Wizard casting a spell outside its effects() (StepWizard
+  :145-179); bb2025 dodge re-roll dialog without its modifyingSkill (StepMoveDodge :485-486,
+  RollMechanic :280-288); Intensive Training choosing from a stale enhancement map
+  (IntensiveTrainingHandler :28-40); and in the harness, TapeReplay answering a thrower-set
+  INIT_PASSING park with CLIENT_END_TURN as ParityRunner does (BC 1224322 stays red on the frozen
+  cert27 jar). The bb2020 / bb2016 dodge modifying-skill dialog is being ported next.
 - Standing, from §R: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; `ffb-ai` (MCTS, simulation, strategy) is out of scope; the
   server hosts BB2025 only, as Java's.
@@ -432,7 +446,10 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   - Merge note: U6.2 had also shown the Side Step / Stand Firm / Grab dialog from StepPushback;
     with U3.3 showing it from the behaviour (where Java does) it was counted twice, so the
     StepPushback copy was removed.
-- [~] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
+- [x] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
+  - 12-15 ~02:10 closed: cert26's replay suite ran green on the old manifest (100/100, 0
+    regressions, 102,855 commands each side); the three-edition manifest (bb2025 100 + bb2020 30
+    + bb2016 20) is now `docs/replay_suite.json`, so cert27 runs all three sections.
   - 12-14 ~22:55: `replay_suite.py section <edition> <n> --seed S` (per-entry path + edition,
     per-section verdict line, `--manifest`). Decided sizes: bb2020 30 of the 300 (`bb2020_u31`),
     bb2016 20 of the 92 (`bb2016_92h` ids; 91 eligible: one is already in the bb2025 sample,

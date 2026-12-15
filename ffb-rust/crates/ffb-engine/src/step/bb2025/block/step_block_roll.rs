@@ -156,8 +156,22 @@ impl Step for StepBlockRoll {
             }
             // Java: CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK
             Action::UseProReRollForBlock { die_index } => {
+                // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321): 1121 StepBlockRoll.java:126-138 --
+                // the command's reRollSource (parked on the game by the driver), null = PRO. The
+                // `break` on a non-Pro or un-offered source is command validation (OfferedReRoll-
+                // SourceService, n325): an honest client never sends one, so it is not ported.
+                // 3.2.0 :114-119: PRO.
+                let mut source = "Pro".to_string();
+                if crate::step::util_server_re_roll::explicit_team_re_roll_sources(game) {
+                    if let Some(named) = game.command_re_roll_source.as_ref()
+                        .map(|s| s.name.clone())
+                        .filter(|n| crate::step::util_server_re_roll::is_pro_composition(n))
+                    {
+                        source = named;
+                    }
+                }
                 self.re_rolled_action = Some("BLOCK".into());
-                self.re_roll_source = Some("Pro".into());
+                self.re_roll_source = Some(source);
                 self.die_index = *die_index as i32;
             }
             // Java: CLIENT_USE_CONSUMMATE_RE_ROLL_FOR_BLOCK
@@ -693,7 +707,8 @@ impl StepBlockRoll {
                         action_to_source.push((name, s));
                     }
                 }
-                if crate::util::util_server_re_roll::UtilServerReRoll::is_team_re_roll_available(game, player) {
+                let explicit = crate::step::util_server_re_roll::explicit_team_re_roll_sources(game);
+                if !explicit && crate::util::util_server_re_roll::UtilServerReRoll::is_team_re_roll_available(game, player) {
                     properties.push(ReRollProperty::Trr);
                 }
                 let factory = ffb_model::factory::block_result_factory::BlockResultFactory;
@@ -723,11 +738,17 @@ impl StepBlockRoll {
                     }
                 }
                 let mechanic = crate::mechanic::roll_mechanic_for(game.rules);
-                if let Some(p) = mechanic.find_additional_re_roll_property(game.turn_data()) {
-                    properties.push(p);
-                }
-                if mechanic.is_mascot_available(game, player) {
-                    properties.push(ReRollProperty::Mascot);
+                if explicit {
+                    // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES: 1121 StepBlockRoll.java:361-362
+                    // `properties.addAll(mechanic.findTeamReRollProperties(..))` after the sources.
+                    properties.extend(crate::step::util_server_re_roll::find_team_re_roll_properties(game, &player.id));
+                } else {
+                    if let Some(p) = mechanic.find_additional_re_roll_property(game.turn_data()) {
+                        properties.push(p);
+                    }
+                    if mechanic.is_mascot_available(game, player) {
+                        properties.push(ReRollProperty::Mascot);
+                    }
                 }
             }
         }
@@ -882,7 +903,12 @@ impl StepBlockRoll {
         let single_die_skill = ffb_model::enums::SkillId::from_class_name(source)
             .or_else(|| ffb_model::enums::SkillId::from_class_name(&source.replace([' ', '\''], "")))
             .is_some_and(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD));
-        let is_pro_type = source == "Pro" || source == "ConsummateProfessional" || single_die_skill;
+        // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321): 1121 StepBlockRoll.java:263-270 --
+        // `composition != null && composition.isPro()`: a Pro composition (Pro TRR, Pro Mascot,
+        // ..) is Pro here too.
+        let pro = source == "Pro" || (crate::step::util_server_re_roll::explicit_team_re_roll_sources(game)
+            && crate::step::util_server_re_roll::is_pro_composition(source));
+        let is_pro_type = pro || source == "ConsummateProfessional" || single_die_skill;
 
         let source_owned = source.to_string();
         let report = |game: &mut Game, dice: Vec<i32>| {
@@ -896,7 +922,7 @@ impl StepBlockRoll {
             // Java: if (source == PRO) actingPlayer.markSkillUsed(canRerollOncePerTurn);
             //       roll 1 die, addReport(ReportBlockReRoll), replace fBlockRoll[dieIndex]
             //       (bb2020 also: reRolledDiceIndexes = add(reRolledDiceIndexes, proIndex)).
-            if source == "Pro" {
+            if pro {
                 let pid = game.acting_player.player_id.clone().unwrap_or_default();
                 let pro = game.player(&pid)
                     .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_REROLL_ONCE_PER_TURN));
@@ -1711,6 +1737,57 @@ mod tests {
         step.nr_of_dice = rules_dice.len() as i32;
         step.block_roll = rules_dice;
         step
+    }
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321 / n325): 3.2.0 bb2025 StepBlockRoll
+    /// showBlockRollDialog lists TRR, then `findAdditionalReRollProperty` (PUMP_UP_THE_CROWD);
+    /// 1121 StepBlockRoll.java:361-362 adds `findTeamReRollProperties` after the action sources:
+    /// TRR, DRIVE_BONUS, LEADER.
+    #[test]
+    fn the_block_dialog_lists_team_re_roll_properties_explicitly_from_the_switch_on() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{LeaderState, ReRollProperty};
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, want) in [
+            (ServerRevision::base(), vec![ReRollProperty::Trr, ReRollProperty::PumpUpTheCrowd]),
+            (ServerRevision::at("1121").unwrap(), vec![ReRollProperty::Trr, ReRollProperty::DriveBonus, ReRollProperty::Leader]),
+        ] {
+            let mut game = skill_game(Rules::Bb2025, &[SkillId::Block]);
+            game.server_revision = rev;
+            game.turn_data_home.rerolls = 2;
+            game.turn_data_home.rerolls_pump_up_the_crowd_one_drive = 1;
+            game.turn_data_home.leader_state = LeaderState::Available;
+            let step = preset(vec![1, 2]);
+            step.show_block_roll_dialog(&mut game, true);
+            match &game.dialog_parameter {
+                Some(DialogParameter::BlockRollProperties(p)) => {
+                    assert_eq!(p.re_roll_properties, want.into_iter().map(Some).collect::<Vec<_>>(), "{rev:?}")
+                }
+                other => panic!("expected the block roll dialog, got {other:?}"),
+            }
+        }
+    }
+
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321): 1121 StepBlockRoll.java:126-138 takes the
+    /// command's Pro composition as the source (3.2.0 :114-119 always PRO), and
+    /// handleInitialRollAndReRollWithExplicitSelection (:263-275) re-rolls the one die for it.
+    #[test]
+    fn a_named_pro_composition_is_the_block_re_roll_source_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, want) in [(ServerRevision::base(), "Pro"), (ServerRevision::at("1121").unwrap(), "Pro TRR")] {
+            let mut game = skill_game(Rules::Bb2025, &[SkillId::Pro]);
+            game.server_revision = rev;
+            game.turn_data_home.rerolls = 1;
+            game.field_model.set_player_state("atk", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING));
+            let mut step = preset(vec![1, 2]);
+            game.command_re_roll_source = Some(ffb_model::enums::ReRollSource::new("Pro TRR"));
+            step.handle_command(&Action::UseProReRollForBlock { die_index: 0 }, &mut game, &mut GameRng::new(3));
+            game.command_re_roll_source = None;
+            assert_eq!(step.re_roll_source.as_deref(), Some(want), "{rev:?}");
+            let reported: Vec<String> = game.report_list.get_reports().iter()
+                .filter_map(|r| r.to_json()).map(|j| j.to_string()).collect();
+            assert!(reported.iter().any(|j| j.contains("blockReRoll")), "{rev:?} {reported:?}");
+        }
     }
 
     /// BACKLOG §M: Java bb2025 `showBlockRollDialog` maps MULTI_BLOCK_DICE to Savage Blow and the

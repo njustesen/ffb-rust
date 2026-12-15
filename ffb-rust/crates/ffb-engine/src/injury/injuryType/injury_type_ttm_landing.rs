@@ -17,6 +17,14 @@ impl InjuryTypeServer for InjuryTypeTTMLanding {
     fn java_type_name(&self) -> &'static str { "ttmLanding" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, _from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n124 (upstream 902d80e24, PR #273): 0909 InjuryTypeTTMLanding extends
+        // ModificationAwareInjuryTypeServer. 3.2.0 InjuryTypeTTMLanding.java:27 (extends
+        // InjuryTypeServer) is the plain handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, _from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         self.ctx.attacker_id = attacker_id.map(str::to_owned);
         self.ctx.defender_coordinate = Some(coord);
@@ -65,6 +73,20 @@ impl InjuryTypeServer for InjuryTypeTTMLanding {
     /// Java: `TTMLanding` constructed with `super("ttmLanding", false, SendToBoxReason.LANDING_FAIL)`.
     /// Was previously missing (defaulted to `None`).
     fn send_to_box_reason(&self) -> Option<SendToBoxReason> { Some(SendToBoxReason::LandingFail) }
+}
+
+/// §U1.5 DWARFEN_GRIT, n124: 0909 `InjuryTypeTTMLanding.armourRoll` (:24-40) / `injuryRoll`
+/// (:43-53), which passes a null attacker to findInjuryModifiers (:48).
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeTTMLanding {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, _attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_armour_roll(
+            game, rng, &mut self.ctx, defender_id, roll);
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, _attacker_id: Option<&str>, defender_id: &str) {
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_injury_roll(
+            game, rng, &mut self.ctx, None, defender_id, &[]);
+    }
 }
 
 #[cfg(test)]

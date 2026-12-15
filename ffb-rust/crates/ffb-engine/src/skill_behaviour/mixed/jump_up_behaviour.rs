@@ -56,6 +56,9 @@ impl StepJumpUpState {
             Some(id) => id,
             None => return StepOutcome::next(),
         };
+        if !bb2016 && StepJumpUpState::rework_on(game) {
+            return self.execute_hook_1121(game, rng, &player_id);
+        }
 
         let re_rolled = self.re_rolled_action.as_deref() == Some("JUMP_UP");
 
@@ -191,6 +194,74 @@ impl StepJumpUpState {
             StepOutcome::goto(&self.goto_label_on_failure)
                 .with_event(jump_up_event)
                 .publish(StepParameter::EndPlayerAction(true))
+        }
+    }
+}
+
+impl StepJumpUpState {
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS: 1121 bb2025 `skillbehaviour/bb2025/JumpUpBehaviour.java:43-91`
+    /// handleExecuteStepHook (n241 b8da8b8b3 + n245 9c8c8060c). The die is kept (rolled and
+    /// reported only when none is), the re-roll flag of the report is `reRollUsed`, and a failure
+    /// asks through the ReRollService with the modifier-choice dialog (Consummate Professional
+    /// with the team / Pro re-roll; `!reRollUsed` allows the re-rolls).
+    fn execute_hook_1121(&mut self, game: &mut Game, rng: &mut GameRng, player_id: &str) -> StepOutcome {
+        use crate::util::jump_up_modifier_selection_service as jms;
+        let has_unused_jump_up = game.player(player_id)
+            .map(|p| p.has_skill(SkillId::JumpUp) && !p.used_skills.contains(&SkillId::JumpUp)
+                && !game.acting_player.used_skills.contains(&SkillId::JumpUp))
+            .unwrap_or(false);
+        // :46-48
+        if !(self.roll > 0 || self.re_roll_used
+            || (game.acting_player.standing_up && !game.acting_player.has_moved && has_unused_jump_up))
+        {
+            return StepOutcome::next();
+        }
+        game.concession_possible = false;
+        let action = game.acting_player.player_action;
+        // :50-51 isBlockOrSpecialAction (3.2.0 isBlockAction, renamed) || MULTIPLE_BLOCK
+        if !(action.map(|a| a.is_block_action()).unwrap_or(false) || action == Some(PlayerAction::MultipleBlock)) {
+            return StepOutcome::next();
+        }
+        let (min_roll, modifier_names) = jms::find_modifiers(game, &self.selected_modifier_skills);
+        let do_roll = self.roll == 0;
+        if do_roll {
+            self.roll = rng.d6();
+        }
+        let roll = self.roll;
+        let successful = crate::dice_interpreter::DiceInterpreter::is_skill_roll_successful(roll, min_roll);
+        let mut out_events = Vec::new();
+        if do_roll {
+            out_events.push(GameEvent::JumpUpRoll { player_id: player_id.to_string(), target: min_roll, roll, success: successful });
+            game.report_list.add(ReportJumpUpRoll::new(Some(player_id.to_string()), successful, roll, min_roll,
+                self.re_roll_used, modifier_names));
+        }
+        mark_used(game, player_id);
+        let with_events = |mut out: StepOutcome| { for e in out_events.iter().cloned() { out = out.with_event(e); } out };
+        if successful {
+            self.awaiting_rescue = false;
+            game.acting_player.has_moved = true;
+            game.acting_player.standing_up = false;
+            return with_events(StepOutcome::next());
+        }
+        let options = jms::find_options(game, roll);
+        let combinations = jms::find_combinations(game);
+        self.re_rolled_action = Some("JUMP_UP".into());
+        let prompt = crate::step::util_server_re_roll::ask_for_re_roll_modifier_choice_for(
+            game, player_id, "JUMP_UP", min_roll, None, &[], None, roll, options, combinations, !self.re_roll_used);
+        self.awaiting_rescue = prompt.is_some();
+        match prompt {
+            Some(prompt) => {
+                self.offered_re_roll_skill = match &prompt {
+                    ffb_model::prompts::AgentPrompt::ReRollOffer { re_roll_skill: Some(s), team_re_roll_option: false, .. } => Some(*s),
+                    _ => None,
+                };
+                self.re_roll_source = Some("TRR".into());
+                with_events(StepOutcome::cont().with_prompt(prompt))
+            }
+            None => {
+                let out = self.fail_jump_up(game);
+                with_events(out)
+            }
         }
     }
 }

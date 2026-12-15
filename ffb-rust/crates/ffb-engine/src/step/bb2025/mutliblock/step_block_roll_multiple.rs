@@ -420,8 +420,21 @@ impl StepBlockRollMultiple {
         let acting_home = game.home_playing;
         let team_id = if attacker == acting_home { game.team_home.id.clone() } else { game.team_away.id.clone() };
         let rolls: Vec<&BlockRoll> = self.block_rolls.iter().filter(|r| attacker || !r.is_own_choice()).collect();
-        let properties: Vec<ffb_model::model::block_roll_properties::BlockRollProperties> =
+        let mut properties: Vec<ffb_model::model::block_roll_properties::BlockRollProperties> =
             rolls.iter().map(|r| Self::block_roll_properties(r)).collect();
+        // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES: 1121 StepBlockRollMultiple.java:228-229 / :277-278
+        // and addReRollData (`teamReRollProperties.forEach(roll::add)`): a roll that offers the
+        // team re-roll lists every team re-roll property (MASCOT, TRR, DRIVE_BONUS, LEADER).
+        if crate::step::util_server_re_roll::explicit_team_re_roll_sources(game) {
+            let acting = game.acting_player.player_id.clone().unwrap_or_default();
+            let team: Vec<Option<ffb_model::enums::ReRollProperty>> =
+                crate::step::util_server_re_roll::find_team_re_roll_properties(game, &acting).into_iter().map(Some).collect();
+            for p in properties.iter_mut() {
+                if p.re_roll_properties.contains(&Some(ffb_model::enums::ReRollProperty::Trr)) {
+                    p.re_roll_properties = team.clone();
+                }
+            }
+        }
         let dialog = if attacker {
             ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollBlockForTargetsProperties(
                 ffb_model::dialog::dialog_re_roll_block_for_targets_properties_parameter::DialogReRollBlockForTargetsPropertiesParameter {

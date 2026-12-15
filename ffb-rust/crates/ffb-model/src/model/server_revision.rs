@@ -278,9 +278,11 @@ pub const SWITCHES: &[Switch] = &[
     // down (DropPlayerFromBombCommand), Steady Footing in the SpecialEffect sequence does not
     // revert it (end state 769f5eae1, master 08-06).
     Switch { name: "BOMB_TURNOVER_WHEN_DOWN", commit: "769f5eae16cd9c488b4fc38153bb96ab4ac219f5", date: "2026-08-06" },
-    // u15kc n177 (2b9c0a9ee, master 08-06): InjuryTypeBallAndChain rolls a fixed {5,5}; bb2025 pitch
-    // invasion pushes APOTHECARY + CONSUME_PARAMETER per stunned player with the team's mode;
-    // bb2025 StepApothecary DO_REQUEST with no apothecary left falls through to DO_NOT_USE.
+    // u15ka-4 n177 (2b9c0a9ee, PR #295 merged 29e7b0cfd 08-06 19:23, after #291): Ball & Chain /
+    // pitch invasion. InjuryTypeBallAndChain's injury roll is a fixed 5+5 (all editions); bb2025
+    // StepApplyKickoffResult pitch invasion pushes APOTHECARY + CONSUME_PARAMETER for each stunned
+    // player with that team's ApothecaryMode (was HOME); bb2025 StepApothecary DO_REQUEST with no
+    // apothecary left is treated as declined (no dialog).
     Switch { name: "BALL_AND_CHAIN_PITCH_INVASION", commit: "2b9c0a9ee7c6f65a38d5d962a8d91b1c3790df41", date: "2026-08-06" },
     // u15kc n199 (4206851c2, master 08-08): bb2025 TentaclesBehaviour ends a held mover's action.
     Switch { name: "TENTACLES_HOLD_ENDS_ACTION", commit: "4206851c27b770420666088c63ed9d56b0c98fd1", date: "2026-08-08" },
@@ -373,7 +375,12 @@ pub const SWITCHES: &[Switch] = &[
     // (ReRollSourceComposer: team re-roll, Drive Bonus ReRoll, mascot, Pro and their combinations);
     // a plain TEAM_RE_ROLL spends Leader first, then a regular re-roll, a drive bonus re-roll only
     // when nothing else is left; a source that is not available counts as a failed re-roll. End
-    // state b6fedf466 (DRIVE_BONUS naming), shipped at 1121.
+    // state b6fedf466 (DRIVE_BONUS naming), shipped at 1121. u15kb-2 adds the dialog side of the
+    // same PR (n321-n323, n325, n328, n329; the per-source and SINGLE_USE properties of n321 / n322
+    // never reach an oracle point and share this switch): the dialogs list MASCOT, TRR,
+    // DRIVE_BONUS, LEADER (findTeamReRollProperties), the legacy one-drive names read as
+    // DRIVE_BONUS, CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK carries a Pro composition, and the bb2025
+    // multi-block Dauntless / Foul Appearance dialog is reRollForTargetsProperties.
     Switch { name: "EXPLICIT_TEAM_RE_ROLL_SOURCES", commit: "b6fedf46600a0cd25239d4c921ccfe09cce6b505", date: "2026-11-04" },
     // u15kc n326 n327 n337 n338 (fa3406ca3..a43be1b60, master 11-12): bb2025 Dodge / Watch Out! on a Stumble
     // asks per the defending coach's setting.dodgeBlock (per-side gameplay settings in GameState, from
@@ -399,6 +406,10 @@ pub const SWITCHES: &[Switch] = &[
     // u15j n347 (219e85348, master 11-19): bb2025 ReallyStupidBehaviour, a Distracted adjacent
     // team-mate gives no help.
     Switch { name: "REALLY_STUPID_DISTRACTED_NO_HELP", commit: "219e85348094d2ccf83c49fdd26d269c30a9baa1", date: "2026-11-19" },
+    // u15kb n369 (ab1d426db, PR #375 merged 11-22 before PR #373): bb2025 StepPickUp's Secure the
+    // Ball re-roll prompt ignores only Sure Hands (canRerollPickUp); n368 (658695091, all skills)
+    // is superseded the same day.
+    Switch { name: "SECURE_THE_BALL_IGNORES_SURE_HANDS", commit: "ab1d426db5ec976d14bdbe3d02cd56850086812a", date: "2026-11-22" },
     // u15kb n349 (b3d067bf7, master 11-22): bb2025 StepCatchScatterThrowIn catches
     // CATCH_MISSED_PASS in its own mode (no scatter -1).
     Switch { name: "CATCH_MISSED_PASS_KEEPS_MODE", commit: "b3d067bf70f79918607b09172b476ab4717eb182", date: "2026-11-22" },
@@ -658,6 +669,9 @@ pub mod sw {
     /// bb2025 Bretonnian Pastries: inducement type, knockout-reserve offer in the apothecary
     /// dialog(s), the d6 2+ roll, the local-game MAX default 5.
     pub const BRETONNIAN_PASTRIES: usize = index_of("BRETONNIAN_PASTRIES");
+    /// InjuryTypeBallAndChain fixed 5+5 injury roll; bb2025 pitch invasion apothecary steps with
+    /// the team's ApothecaryMode; bb2025 StepApothecary DO_REQUEST without apothecaries declines.
+    pub const BALL_AND_CHAIN_PITCH_INVASION: usize = index_of("BALL_AND_CHAIN_PITCH_INVASION");
     // ── end §U1.5 ledger groups (u15ka) ──
     // ── §U1.5 group C (u15kc) ──
     /// StepTouchback: an empty touchback square keeps the ball; turn mode REGULAR.
@@ -704,8 +718,6 @@ pub mod sw {
     pub const MOVE_NEEDS_SERVER_MOVE_SQUARE: usize = index_of("MOVE_NEEDS_SERVER_MOVE_SQUARE");
     /// bb2025: TurnData.cheeringFansBlockAssist mirrors the Cheering Fans assist.
     pub const CHEERING_FANS_IN_TURN_DATA: usize = index_of("CHEERING_FANS_IN_TURN_DATA");
-    /// Ball & Chain injury {5,5}; bb2025 pitch invasion apothecary; no-apothecary DO_REQUEST declined.
-    pub const BALL_AND_CHAIN_PITCH_INVASION: usize = index_of("BALL_AND_CHAIN_PITCH_INVASION");
     /// n302: custom keywords (Keyword.forName at 1121).
     pub const CUSTOM_KEYWORDS: usize = index_of("CUSTOM_KEYWORDS");
     /// n395: Steady Footing during the player's own activation only.
@@ -728,6 +740,8 @@ pub mod sw {
     pub const CATCH_MISSED_PASS_KEEPS_MODE: usize = index_of("CATCH_MISSED_PASS_KEEPS_MODE");
     /// bb2025 StepCatchScatterThrowIn: CATCH_ACCURATE_PASS_EMPTY_SQUARE is caught in its own mode.
     pub const CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE: usize = index_of("CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE");
+    /// bb2025 StepPickUp: the Secure the Ball re-roll prompt ignores Sure Hands.
+    pub const SECURE_THE_BALL_IGNORES_SURE_HANDS: usize = index_of("SECURE_THE_BALL_IGNORES_SURE_HANDS");
     /// bb2025 StepResolvePass: an inaccurate bomb lands as CATCH_MISSED_BOMB.
     pub const CATCH_MISSED_BOMB: usize = index_of("CATCH_MISSED_BOMB");
     // ── end §U1.5 ledger group B (u15kb) ──
@@ -770,15 +784,17 @@ mod u15j_tests {
                            (sw::BULLSEYE_SCATTER_CHOICE, "u14head"),
                            (sw::STEADY_FOOTING_OWN_ACTIVATION, "u14head"),
                            (sw::CUSTOM_KEYWORDS, "1121"),
-                           (sw::BALL_AND_CHAIN_PITCH_INVASION, "0909"),
                            (sw::CHEERING_FANS_IN_TURN_DATA, "0909"),
                            // u15kb (group B)
                            (sw::DODGE_NO_NULL_SKILL_REPORT, "0909"), (sw::RE_ROLL_SKILL_ALWAYS_RESOLVED, "0909"),
                            (sw::FORGONE_COUNTS_AS_ACTED, "u14head"),
                            (sw::CATCH_MISSED_PASS_KEEPS_MODE, "u14head"), (sw::CATCH_MISSED_BOMB, "u14head"),
                            (sw::CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE, "u14head"),
+                           (sw::SECURE_THE_BALL_IGNORES_SURE_HANDS, "u14head"),
                            // u15ka-3b
-                           (sw::BRETONNIAN_PASTRIES, "u14head")] {
+                           (sw::BRETONNIAN_PASTRIES, "u14head"),
+                           // u15ka-4
+                           (sw::BALL_AND_CHAIN_PITCH_INVASION, "0909")] {
             assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
             let points = ["0909", "1121", "u14head"];
             let from = points.iter().position(|p| *p == first).unwrap();

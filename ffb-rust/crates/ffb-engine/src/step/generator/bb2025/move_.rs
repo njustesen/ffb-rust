@@ -16,6 +16,8 @@ pub struct MoveParams {
     pub bloodlust_action: Option<ffb_model::enums::PlayerAction>,
     /// Edition this sequence is built for; only BB2020 differs (no STEADY_FOOTING in the activation).
     pub rules: ffb_model::enums::Rules,
+    /// The game's upstream server revision (`game.server_revision`, §U1.5).
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
 }
 
 impl Default for MoveParams {
@@ -27,6 +29,7 @@ impl Default for MoveParams {
             ball_and_chain_rr_setting: Default::default(),
             bloodlust_action: Default::default(),
             rules: ffb_model::enums::Rules::Bb2025,
+            server_revision: ffb_model::model::server_revision::ServerRevision::base(),
         }
     }
 }
@@ -157,6 +160,13 @@ impl Move {
         seq.add(StepId::Shadowing, vec![]);
         // 38 FALL_DOWN
         seq.add(StepId::FallDown, vec![]);
+        // §U1.5 DWARFEN_GRIT, n119 (upstream b7a07e7f6, PR #273; 0909 generator/bb2025/Move.java:69):
+        // HANDLE_DROP_PLAYER_CONTEXT drops the faller from StepFallDown's DropPlayerContext.
+        if params.rules == ffb_model::enums::Rules::Bb2025
+            && params.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+        {
+            seq.add(StepId::HandleDropPlayerContext, vec![]);
+        }
         // 39 PLACE_BALL -- BB2025 ONLY. `generator/bb2020/Move.java:65-66` goes straight from
         // FALL_DOWN to APOTHECARY(DEFENDER).
         seq.add(StepId::PlaceBall, vec![]);
@@ -196,6 +206,23 @@ impl Default for Move {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// §U1.5 DWARFEN_GRIT, n119 (upstream b7a07e7f6): 0909 generator/bb2025/Move.java:66 adds
+    /// HANDLE_DROP_PLAYER_CONTEXT right after FALL_DOWN; 3.2.0 Move.java goes FALL_DOWN, PLACE_BALL.
+    #[test]
+    fn the_fall_down_context_is_handled_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let after_fall = |rev, rules| {
+            let steps = Move::build_sequence(&MoveParams { server_revision: rev, rules, ..Default::default() });
+            let i = steps.iter().position(|s| s.step_id == StepId::FallDown).unwrap();
+            steps[i + 1].step_id
+        };
+        assert_eq!(after_fall(ServerRevision::base(), ffb_model::enums::Rules::Bb2025), StepId::PlaceBall);
+        assert_eq!(after_fall(ServerRevision::at("0909").unwrap(), ffb_model::enums::Rules::Bb2025),
+            StepId::HandleDropPlayerContext);
+        assert_ne!(after_fall(ServerRevision::at("0909").unwrap(), ffb_model::enums::Rules::Bb2020),
+            StepId::HandleDropPlayerContext);
+    }
 
     #[test]
     fn move_sequence_starts_with_init_moving() {

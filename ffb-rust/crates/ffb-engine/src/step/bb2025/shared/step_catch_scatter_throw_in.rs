@@ -128,6 +128,20 @@ pub struct StepCatchScatterThrowIn {
     pending_published: Vec<StepParameter>,
     /// Set when SPIKED_BALL triggers in handle_failed_catch — push SpikedBallApo before scatter.
     pending_spiked_ball: bool,
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS (n251 e8f51dc98, n252 52830c0f4, n273 ad1e00437; 1121
+    /// StepCatchScatterThrowIn.java:126-129): the 1121 catch rescue flow ran (bb2025 from the
+    /// switch on); its JSON keys are written only then.
+    pub rework: bool,
+    /// 1121 `reRollUsed`.
+    pub re_roll_used: bool,
+    /// 1121 `awaitingRescue`.
+    pub awaiting_rescue: bool,
+    /// 1121 `modifierChosen`.
+    pub modifier_chosen: bool,
+    /// 1121 `selectedModifierSkills`.
+    pub selected_modifier_skills: Vec<SkillId>,
+    /// Rust bridge: the re-roll skill the open rescue dialog offered without a team re-roll.
+    offered_re_roll_skill: Option<SkillId>,
 }
 
 impl StepCatchScatterThrowIn {
@@ -155,6 +169,12 @@ impl StepCatchScatterThrowIn {
             pending_events: Vec::new(),
             pending_published: Vec::new(),
             pending_spiked_ball: false,
+            rework: false,
+            re_roll_used: false,
+            awaiting_rescue: false,
+            modifier_chosen: false,
+            selected_modifier_skills: Vec::new(),
+            offered_re_roll_skill: None,
         }
     }
 }
@@ -198,6 +218,13 @@ impl Step for StepCatchScatterThrowIn {
             obj.insert("playerIds".into(), step_json::strings(Some(&self.diving_catchers)));
         }
         obj.insert("roll".into(), self.roll.into());
+        // 1121 toJsonValue (:973-977): RE_ROLL_USED, AWAITING_RESCUE, SELECTED_AGILITY_MODIFIER_SKILLS.
+        if self.rework {
+            obj.insert("reRollUsed".into(), self.re_roll_used.into());
+            obj.insert("awaitingRescue".into(), self.awaiting_rescue.into());
+            obj.insert("selectedAgilityModifierSkills".into(), serde_json::Value::Array(
+                self.selected_modifier_skills.iter().map(|s| serde_json::Value::from(s.category_and_name_for(_rules).1)).collect()));
+        }
         if let Some(using) = self.using_modifying_skill {
             obj.insert("usingModifyingSkill".into(), using.into());
         }
@@ -245,6 +272,16 @@ impl Step for StepCatchScatterThrowIn {
         }
         self.using_modifying_skill = j.opt_bool("usingModifyingSkill");
         self.evaluate = j.bool("evaluate");
+        // 1121 initFrom (:1010-1021).
+        if obj.contains_key("awaitingRescue") {
+            self.rework = true;
+            self.re_roll_used = j.bool("reRollUsed");
+            self.awaiting_rescue = j.bool("awaitingRescue");
+            self.selected_modifier_skills = obj.get("selectedAgilityModifierSkills").and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str())
+                    .filter_map(|n| ffb_model::factory::skill_factory::SkillFactory::for_name_in(_rules, n)).collect())
+                .unwrap_or_default();
+        }
     }
 
     /// R5.4e: what Java's `toJsonValue` (:823-845) does not write: state.rerollCatch, the
@@ -273,6 +310,9 @@ impl Step for StepCatchScatterThrowIn {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        if Self::rework_on(game) && self.handle_command_1121(action, game) {
+            return self.execute_step(game, rng);
+        }
         match action {
             // Java handleCommand CLIENT_PLAYER_CHOICE (`bb2025/shared/StepCatchScatterThrowIn:143-164`):
             // the agents answer with one id (empty = none), the GUI with the whole selection.
@@ -346,6 +386,220 @@ impl Step for StepCatchScatterThrowIn {
 }
 
 impl StepCatchScatterThrowIn {
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS: the 1121 bb2025 catch (n251 e8f51dc98, n252 52830c0f4,
+    /// n273 ad1e00437; PR #323, master 10-23).
+    fn rework_on(game: &Game) -> bool {
+        game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS)
+    }
+
+    /// 1121 `handleCommand` (:150-240) for the commands the rework changes; true = EXECUTE_STEP.
+    /// CLIENT_RE_ROLL_MODIFIER_CHOICE (`handleModifierChoice` :242-266; its accepted-answer
+    /// checks :246-252 are command validation, n271) marks the skills used, reports
+    /// ADD_AGILITY_MODIFIER and re-evaluates the kept die; CLIENT_USE_RE_ROLL
+    /// (AbstractStepWithReRoll) takes the named source, a bare accept the offered team re-roll,
+    /// else the offered re-roll skill; CLIENT_USE_SKILL for the catch re-roll skill (:209-222,
+    /// 3.2.0 :182-192) sets or clears its source. Blast It (:197-208) and the player choice keep
+    /// the 3.2.0 arms.
+    fn handle_command_1121(&mut self, action: &Action, game: &mut Game) -> bool {
+        match action {
+            Action::ReRollModifierChoice { skills, .. } => {
+                let Some(cid) = self.catcher_id.clone() else { return false };
+                for skill in skills {
+                    if !self.selected_modifier_skills.contains(skill) {
+                        self.selected_modifier_skills.push(*skill);
+                    }
+                    crate::step::util_server_steps::mark_skill_used(game, &cid, *skill);
+                    game.report_list.add(ReportSkillUse::new(Some(cid.clone()), *skill, true, SkillUse::ADD_AGILITY_MODIFIER));
+                }
+                self.awaiting_rescue = false;
+                self.modifier_chosen = true;
+                true
+            }
+            Action::UseReRoll { use_reroll } => {
+                self.re_roll_state.re_roll_source = if *use_reroll {
+                    Some(game.command_re_roll_source.clone().unwrap_or_else(|| {
+                        match self.offered_re_roll_skill.take() {
+                            Some(skill) => ReRollSource::new(format!("{:?}", skill)),
+                            None => ReRollSource::new("TRR"),
+                        }
+                    }))
+                } else {
+                    None
+                };
+                true
+            }
+            Action::UseSkill { skill_id, use_skill }
+                if !skill_id.properties_for(game.rules).contains(&NamedProperties::GRANTS_CATCH_BONUS_TO_RECEIVER)
+                    && crate::step::abstract_step_with_re_roll::skill_reroll_source(*skill_id, game.rules, "CATCH").is_some() =>
+            {
+                if *use_skill {
+                    self.re_roll_state.re_roll_source = skill_id.reroll_sources_for(game.rules).iter()
+                        .find(|(action, _)| *action == "CATCH")
+                        .map(|(_, priority)| ReRollSource::with_priority(format!("{:?}", skill_id), *priority));
+                } else {
+                    self.re_roll_state.re_roll_source = None;
+                    game.using_blast_it = Some(false);
+                    game.report_list.add(ReportSkillUse::new(self.catcher_id.clone(), *skill_id, false, SkillUse::RE_ROLL_CATCH));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 1121 `resetCatchAttempt` (:797-804), from `scatterBall` / `bounceBall` at the switch.
+    fn reset_catch_attempt(&mut self) {
+        self.reroll_catch = false;
+        self.roll = 0;
+        self.re_roll_used = false;
+        self.awaiting_rescue = false;
+        self.modifier_chosen = false;
+        self.selected_modifier_skills.clear();
+    }
+
+    /// 1121 `mayUseSkillReRollAutomatically` (:771-778) with the head lines (n349 / n350, head :774-783):
+    /// never on a loose ball or a bomb (n251 CATCH_SCATTER, n252 CATCH_BOMB), from
+    /// CATCH_MISSED_PASS_KEEPS_MODE not on a missed pass, from CATCH_MISSED_BOMB not on a missed
+    /// bomb; otherwise only when failing would not trigger a stalling roll.
+    fn may_use_skill_re_roll_automatically(&self, game: &Game) -> bool {
+        use ffb_model::model::server_revision::sw;
+        match self.catch_scatter_throw_in_mode {
+            Some(CatchScatterThrowInMode::CatchScatter) | Some(CatchScatterThrowInMode::CatchBomb) => return false,
+            Some(CatchScatterThrowInMode::CatchMissedPass) if game.server_revision.is_on(sw::CATCH_MISSED_PASS_KEEPS_MODE) => return false,
+            Some(CatchScatterThrowInMode::CatchMissedBomb) if game.server_revision.is_on(sw::CATCH_MISSED_BOMB) => return false,
+            _ => {}
+        }
+        !crate::step::bb2025::shared::stalling_extension::StallingExtension::new()
+            .would_end_of_turn_trigger_stalling_roll(game, game.acting_player.player_id.as_deref())
+    }
+
+    /// 1121 `catchBall` (:605-763). The Blast It prompts (:676-727) stay as the 3.2.0 port has
+    /// them (not raised headless).
+    fn catch_ball_1121(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
+        use crate::util::catch_modifier_selection_service as cms;
+        self.rework = true;
+        let mode = self.catch_scatter_throw_in_mode?;
+        let cid = match self.catcher_id.clone() {
+            Some(id) => id,
+            None => return Some(CatchScatterThrowInMode::ScatterBall),
+        };
+        if game.player(&cid).map(|p| p.has_skill_property(NamedProperties::PREVENT_CATCH)).unwrap_or(false) {
+            return Some(CatchScatterThrowInMode::ScatterBall);
+        }
+        let catcher_coord = game.field_model.player_coordinate(&cid);
+        let modifier_selected = self.modifier_chosen;
+        self.modifier_chosen = false;
+        let mut do_roll = true;
+        let rerolled_catch = self.re_roll_state.re_rolled_action.as_ref().map(|a| a.name == "CATCH").unwrap_or(false);
+        if modifier_selected {
+            do_roll = false;
+        } else if rerolled_catch {
+            let used = !self.re_roll_used && self.re_roll_state.re_roll_source.clone()
+                .map(|s| use_reroll(game, &s, &cid, rng)).unwrap_or(false);
+            if used {
+                self.re_roll_used = true;
+            } else {
+                do_roll = false;
+            }
+        }
+        if do_roll || self.evaluate || modifier_selected {
+            self.awaiting_rescue = false;
+            let using_blast_it = game.using_blast_it;
+            let (min_roll, mod_names) = cms::find_modifiers(game, &cid, to_model_mode(mode), using_blast_it,
+                &self.selected_modifier_skills);
+            if do_roll {
+                self.roll = rng.d6();
+            }
+            let successful = DiceInterpreter::is_skill_roll_successful(self.roll, min_roll);
+            // n273 (ad1e00437): a die rescued by optional modifiers is not reported again.
+            if !modifier_selected {
+                self.pending_events.push(GameEvent::CatchRoll {
+                    player_id: cid.clone(), target: min_roll, roll: self.roll, success: successful,
+                    rerolled: self.re_roll_used || self.evaluate,
+                });
+                game.report_list.add(ReportCatchRoll::new(Some(cid.clone()), successful, self.roll, min_roll,
+                    self.re_roll_used || self.evaluate, mod_names, mode.is_bomb()));
+            }
+            self.evaluate = false;
+            if successful {
+                if mode.is_bomb() {
+                    game.field_model.bomb_coordinate = catcher_coord;
+                    game.field_model.bomb_moving = false;
+                } else {
+                    game.field_model.ball_coordinate = catcher_coord;
+                    game.field_model.ball_moving = false;
+                }
+                game.step_sound = Some(ffb_model::model::SoundId::CATCH);
+                self.re_roll_state.re_rolled_action = None;
+                let wrong_team = matches!(mode, CatchScatterThrowInMode::CatchHandOff
+                    | CatchScatterThrowInMode::CatchAccuratePass | CatchScatterThrowInMode::CatchPunt)
+                    && game.turn_mode != TurnMode::DumpOff
+                    && ((game.home_playing && game.team_away.has_player(&cid))
+                        || (!game.home_playing && game.team_home.has_player(&cid)));
+                if wrong_team {
+                    self.pending_published.push(StepParameter::EndTurn(true));
+                }
+                return None;
+            }
+            // :691-692 the catcher's first skill with a CATCH re-roll source.
+            let catch_skill = game.player(&cid).and_then(|p| p.all_skill_ids()
+                .find(|s| crate::step::abstract_step_with_re_roll::skill_reroll_source(*s, game.rules, "CATCH").is_some()));
+            let first_attempt = !rerolled_catch;
+            let mut catch_re_roll_available = false;
+            let mut skill_re_roll_handled = false;
+            if first_attempt {
+                let mut hook_state = StepCatchHookState::new(cid.clone());
+                skill_re_roll_handled = dispatch::execute_step_hooks(game, rng, StepId::CatchScatterThrowIn, &mut hook_state);
+                self.re_roll_state.re_rolled_action = hook_state.re_rolled_action.or(self.re_roll_state.re_rolled_action.clone());
+                self.re_roll_state.re_roll_source = hook_state.re_roll_source.or(self.re_roll_state.re_roll_source.clone());
+                self.reroll_catch = hook_state.reroll_catch;
+                let catch_works_for_bombs = game.options
+                    .get_option_with_default(game_option_id::GameOptionId::CATCH_WORKS_FOR_BOMBS)
+                    .get_value_as_string() == "true";
+                catch_re_roll_available = hook_state.reroll_catch && (!mode.is_bomb() || catch_works_for_bombs);
+            }
+            let options = cms::find_options(game, &cid, to_model_mode(mode), using_blast_it, self.roll);
+            if catch_re_roll_available && options.is_empty() && self.may_use_skill_re_roll_automatically(game) {
+                return self.catch_ball_1121(game, rng);
+            }
+            let re_roll_allowed = first_attempt && !self.re_roll_used && (!skill_re_roll_handled || catch_re_roll_available);
+            if !options.is_empty() || re_roll_allowed {
+                let combinations = cms::find_combinations(game, &cid, to_model_mode(mode), using_blast_it);
+                let skill = if catch_re_roll_available { catch_skill } else { None };
+                // :780-792 offerRescue: ReRollService for the CATCHER (any player).
+                let prompt = crate::step::util_server_re_roll::ask_for_re_roll_modifier_choice_for(
+                    game, &cid, "CATCH", min_roll, skill, &[], None, self.roll, options, combinations, re_roll_allowed);
+                self.awaiting_rescue = prompt.is_some();
+                if let Some(prompt) = prompt {
+                    self.offered_re_roll_skill = match &prompt {
+                        AgentPrompt::ReRollOffer { re_roll_skill: Some(s), team_re_roll_option: false, .. } => Some(*s),
+                        _ => None,
+                    };
+                    self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("CATCH"));
+                    self.pending_prompt = Some(prompt);
+                    return self.catch_scatter_throw_in_mode;
+                }
+            }
+        }
+        // :747-761 final failure.
+        self.awaiting_rescue = false;
+        self.re_roll_state.re_rolled_action = None;
+        if let Some(coord) = catcher_coord {
+            if self.phase != DivingCatchPhase::Process {
+                if mode.is_bomb() {
+                    game.field_model.bomb_coordinate = Some(coord);
+                    game.field_model.bomb_moving = true;
+                } else {
+                    game.field_model.ball_coordinate = Some(coord);
+                    game.field_model.ball_moving = true;
+                    game.using_blast_it = Some(false);
+                }
+            }
+        }
+        Some(CatchScatterThrowInMode::FailedCatch)
+    }
+
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: getResult().reset(); replay pending reports
         // Java: UtilServerDialog.hideDialog(getGameState())
@@ -793,6 +1047,9 @@ impl StepCatchScatterThrowIn {
         game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "bounceBall()");
         self.re_roll_state = ReRollState::new();
         self.catcher_id = None;
+        if Self::rework_on(game) {
+            self.reset_catch_attempt();
+        }
 
         let roll = rng.roll_scatter_direction();
         let direction = Direction::for_roll(roll).unwrap_or(Direction::North);
@@ -852,6 +1109,9 @@ impl StepCatchScatterThrowIn {
         game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "scatterBall()");
         self.re_roll_state = ReRollState::new();
         self.catcher_id = None;
+        if Self::rework_on(game) {
+            self.reset_catch_attempt();
+        }
 
         let mut last_valid = game.field_model.ball_coordinate.unwrap_or(FieldCoordinate::new(0, 0));
         let mut rolls = Vec::new();
@@ -1292,6 +1552,9 @@ impl StepCatchScatterThrowIn {
     fn catch_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
         // Java: getDebugLog().log(DEBUG, gameId, "catchBall()")
         game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "catchBall()");
+        if Self::rework_on(game) {
+            return self.catch_ball_1121(game, rng);
+        }
         let mode = self.catch_scatter_throw_in_mode?;
         let cid = match self.catcher_id.clone() {
             Some(id) => id,
@@ -1555,6 +1818,8 @@ mod tests {
     #[test]
     fn accepting_a_catch_reroll_does_not_itself_spend_from_the_bank() {
         let mut game = make_game();
+        // The 3.2.0 catch (§U1.5 OPTIONAL_DODGE_MODIFIERS keeps the die, `optional_catch_modifiers`).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.home_playing = true;
         game.turn_data_home.rerolls = 2;
 
@@ -1863,6 +2128,8 @@ mod tests {
         use ffb_model::model::skill_def::SkillWithValue;
         use ffb_model::model::re_rolled_action::ReRolledAction;
         let mut game = make_game();
+        // The 3.2.0 catch (§U1.5 OPTIONAL_DODGE_MODIFIERS keeps the die, `optional_catch_modifiers`).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let coord = FieldCoordinate::new(12, 7);
         game.field_model.ball_coordinate = Some(coord);
         game.field_model.ball_in_play = true;
@@ -2149,5 +2416,158 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         let has_catcher_id = out.published.iter().any(|p| matches!(p, StepParameter::CatcherId(_)));
         assert!(has_catcher_id, "expected CatcherId to be published in terminal path");
+    }
+}
+
+
+/// §U1.5 OPTIONAL_DODGE_MODIFIERS (n251 e8f51dc98, n252 52830c0f4, n273 ad1e00437; 1121 bb2025
+/// StepCatchScatterThrowIn.catchBall :605-763, mayUseSkillReRollAutomatically :771-778,
+/// offerRescue :780-792, handleModifierChoice :242-266).
+#[cfg(test)]
+mod optional_catch_modifiers {
+    use super::*;
+    use crate::step::framework::test_team;
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    use ffb_model::enums::{Rules, PS_STANDING, PlayerState};
+    use ffb_model::model::server_revision::ServerRevision;
+    use ffb_model::model::skill_def::SkillWithValue;
+    use ffb_model::types::FieldCoordinate;
+
+    /// A home catcher "c1" (AG 3) at (12, 7) with the ball moving onto him; away is acting, so
+    /// the catcher is not the acting player.
+    fn game_at(rev: ServerRevision, skills: &[SkillId]) -> Game {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.server_revision = rev;
+        game.home_playing = false;
+        let coord = FieldCoordinate::new(12, 7);
+        game.field_model.ball_coordinate = Some(coord);
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = true;
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "c1".into(), agility: 3,
+            starting_skills: skills.iter().map(|s| SkillWithValue { skill_id: *s, value: None }).collect(),
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("c1", coord);
+        game.field_model.set_player_state("c1", PlayerState::new(PS_STANDING));
+        game
+    }
+
+    fn catch_rolls(game: &Game) -> usize {
+        game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::CATCH_ROLL).count()
+    }
+
+    fn step_for(mode: CatchScatterThrowInMode) -> StepCatchScatterThrowIn {
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catch_scatter_throw_in_mode = Some(mode);
+        step.catcher_id = Some("c1".into());
+        step
+    }
+
+    /// 1121 :732-734 + :771-775: a hand-off Catch re-roll is used by itself (no option, no
+    /// stalling); on a loose ball (CATCH_SCATTER, n251) it is asked in the modifier-choice dialog
+    /// with Catch as the re-roll skill; 3.2.0 used it by itself on both.
+    #[test]
+    fn a_loose_ball_catch_re_roll_is_asked_from_the_switch_on() {
+        for (rev, mode, asked) in [
+            (ServerRevision::base(), CatchScatterThrowInMode::CatchScatter, false),
+            (ServerRevision::at("1121").unwrap(), CatchScatterThrowInMode::CatchHandOff, false),
+            (ServerRevision::at("1121").unwrap(), CatchScatterThrowInMode::CatchScatter, true),
+        ] {
+            // find a seed whose first catch die fails (a 1 or 2 against 3+ / 4+)
+            let mut checked = false;
+            for seed in 0..200u64 {
+                let mut game = game_at(rev, &[SkillId::Catch]);
+                let mut step = step_for(mode);
+                let out = step.start(&mut game, &mut GameRng::new(seed));
+                let first_failed = out.events.iter().find_map(|e| match e {
+                    GameEvent::CatchRoll { success, .. } => Some(!*success),
+                    _ => None,
+                });
+                if first_failed != Some(true) {
+                    continue;
+                }
+                if asked {
+                    assert!(out.prompt.is_some(), "{rev:?} {mode:?}");
+                    assert!(matches!(game.dialog_parameter, Some(DialogParameter::ReRollModifierChoice(_))), "{rev:?} {mode:?}");
+                    assert_eq!(catch_rolls(&game), 1);
+                } else {
+                    assert!(out.prompt.is_none(), "{rev:?} {mode:?}");
+                    assert_eq!(catch_rolls(&game), 2, "{rev:?} {mode:?}: the Catch re-roll was used");
+                }
+                checked = true;
+                break;
+            }
+            assert!(checked);
+        }
+    }
+
+    /// n252 (52830c0f4): CATCH_BOMB never uses the Catch re-roll by itself (with CATCH_WORKS_FOR_BOMBS).
+    #[test]
+    fn may_use_the_catch_re_roll_automatically_by_mode() {
+        let game = game_at(ServerRevision::at("1121").unwrap(), &[]);
+        for (mode, may) in [(CatchScatterThrowInMode::CatchHandOff, true), (CatchScatterThrowInMode::CatchScatter, false),
+                            (CatchScatterThrowInMode::CatchBomb, false), (CatchScatterThrowInMode::CatchAccuratePass, true)] {
+            assert_eq!(step_for(mode).may_use_skill_re_roll_automatically(&game), may, "{mode:?}");
+        }
+        // head (n349): a missed pass is a choice too.
+        let game = game_at(ServerRevision::newest(), &[]);
+        assert!(!step_for(CatchScatterThrowInMode::CatchMissedPass).may_use_skill_re_roll_automatically(&game));
+        let game = game_at(ServerRevision::at("1121").unwrap(), &[]);
+        assert!(step_for(CatchScatterThrowInMode::CatchMissedPass).may_use_skill_re_roll_automatically(&game));
+    }
+
+    /// 1121 ConsummateProfessional.java:68-73 + CatchModifierSelectionService: a catch failed by
+    /// one is rescued by the optional -1 for a catcher who is not the acting player; the choice
+    /// re-evaluates the kept die without a new die or a new catch report (n273).
+    #[test]
+    fn consummate_professional_rescues_the_kept_catch_die() {
+        // A hand-off (minimum 3): find a seed whose catch die is a 2.
+        let mut found = None;
+        for seed in 0..200u64 {
+            let mut g = game_at(ServerRevision::at("1121").unwrap(), &[SkillId::ConsummateProfessional]);
+            let mut s = step_for(CatchScatterThrowInMode::CatchHandOff);
+            let out = s.start(&mut g, &mut GameRng::new(seed));
+            if s.roll == 2 {
+                assert!(out.prompt.is_some(), "the modifier option is offered");
+                match &g.dialog_parameter {
+                    Some(DialogParameter::ReRollModifierChoice(p)) =>
+                        assert_eq!(p.modifier_options[0].get_skills(), &[SkillId::ConsummateProfessional]),
+                    other => panic!("expected the modifier choice dialog, got {other:?}"),
+                }
+                found = Some((g, s));
+                break;
+            }
+        }
+        let (mut game, mut step) = found.expect("a seed with a 2");
+        let mut rng = GameRng::new(0);
+        let out = step.handle_command(&Action::ReRollModifierChoice {
+            player_id: Some("c1".into()), skills: vec![SkillId::ConsummateProfessional], re_rolled_action: None,
+        }, &mut game, &mut rng);
+        assert_eq!(rng.call_count, 0, "the kept die is evaluated again, not re-rolled");
+        assert!(!game.field_model.ball_moving, "caught");
+        assert_eq!(catch_rolls(&game), 1, "no second catch report for the rescued die");
+        assert!(game.player("c1").unwrap().used_skills.contains(&SkillId::ConsummateProfessional));
+        assert!(out.prompt.is_none());
+    }
+
+    /// 1121 toJsonValue / initFrom (:973-977, :1010-1021); 3.2.0 writes none of the keys.
+    #[test]
+    fn the_rescue_state_round_trips_in_json() {
+        let mut step = StepCatchScatterThrowIn::new();
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("awaitingRescue"));
+        step.rework = true;
+        step.re_roll_used = true;
+        step.awaiting_rescue = true;
+        step.selected_modifier_skills = vec![SkillId::Catch];
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepCatchScatterThrowIn::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.rework && back.re_roll_used && back.awaiting_rescue);
+        assert_eq!(back.selected_modifier_skills, vec![SkillId::Catch]);
     }
 }

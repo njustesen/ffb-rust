@@ -344,7 +344,7 @@ impl StepEndBlocking {
             if let (Some(pid), Some(action)) = (game.acting_player.player_id.clone(), self.bloodlust_action) {
                 change_player_action(game, &pid, action, false);
             }
-            let seq = Move::build_sequence(&MoveParams {
+            let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                 bloodlust_action: self.bloodlust_action,
                 rules: game.rules,
                 ..Default::default()
@@ -785,7 +785,7 @@ impl StepEndBlocking {
             }
             UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
             ServerUtilBlock::update_dice_decorations(game);
-            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+            let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 
@@ -793,7 +793,7 @@ impl StepEndBlocking {
         if player_action == Some(PlayerAction::Move) && next_move_possible {
             UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
             ServerUtilBlock::update_dice_decorations(game);
-            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+            let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 

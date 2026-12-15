@@ -203,7 +203,20 @@ impl StepSpecialEffect {
                         player_id.clone(), ApothecaryMode::SpecialEffect, true,
                     )),
                 ];
-                let ctx = SteadyFootingContext::from_injury_result_with_commands(ir, commands);
+                // §U1.5 DWARFEN_GRIT, n127 (upstream eaedf88e6, PR #273; 0909
+                // StepSpecialEffect.java:156-161): `new SteadyFootingContext(new DropPlayerContext(
+                // injuryResult, false, true, null, player.getId(), SPECIAL_EFFECT, false))`, dropped by
+                // the SpecialEffect generator's new HANDLE_DROP_PLAYER_CONTEXT. 3.2.0
+                // StepSpecialEffect.java:157-160 is the DropPlayerCommand form.
+                let ctx = if game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+                {
+                    let dpc = crate::drop_player_context::DropPlayerContext::with_injury(
+                        ir, player_id.clone(), ApothecaryMode::SpecialEffect, true);
+                    SteadyFootingContext::from_drop_player(dpc)
+                } else {
+                    SteadyFootingContext::from_injury_result_with_commands(ir, commands)
+                };
                 outcome = outcome.publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
             }
             SpecialEffect::BOMB => {
@@ -298,7 +311,20 @@ impl StepSpecialEffect {
                 let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> = vec![
                     std::sync::Arc::new(command),
                 ];
-                let ctx = SteadyFootingContext::from_injury_result_with_commands(ir, commands);
+                // §U1.5 DWARFEN_GRIT, n128 (upstream 3d0276b19, PR #273; 0909
+                // StepSpecialEffect.java:183-184): `new SteadyFootingContext(new DropPlayerContext(
+                // injuryResult, player.getId(), SPECIAL_EFFECT, true), [command])` -- the 4-argument
+                // form (no end turn, no Safe Pair of Hands, already dropped by the command).
+                let ctx = if game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+                {
+                    let mut dpc = crate::drop_player_context::DropPlayerContext::with_injury(
+                        ir, player_id.clone(), ApothecaryMode::SpecialEffect, false);
+                    dpc.already_dropped = true;
+                    SteadyFootingContext::from_drop_player_with_commands(dpc, commands)
+                } else {
+                    SteadyFootingContext::from_injury_result_with_commands(ir, commands)
+                };
                 outcome = outcome.publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
             }
         }
@@ -462,6 +488,8 @@ mod tests {
         // silently dropping the `DropPlayerCommand` that applies the actual player-drop /
         // injury resolution when Steady Footing is checked downstream.
         let mut game = make_game();
+        // 3.2.0 base: from DWARFEN_GRIT a DropPlayerContext (see the switch-on test below).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.home_playing = true;
         add_home_player(&mut game, "p1");
         let mut step = StepSpecialEffect::new("fail".into());
@@ -475,6 +503,42 @@ mod tests {
         }).expect("SteadyFootingContext must be published");
         assert_eq!(ctx.deferred_commands.len(), 1,
             "FIREBALL must attach exactly one deferred DropPlayerCommand");
+    }
+
+    /// §U1.5 DWARFEN_GRIT: 0909 StepSpecialEffect wraps the Fireball injury in `new
+    /// DropPlayerContext(injuryResult, false, true, null, playerId, SPECIAL_EFFECT, false)` with no
+    /// command (n127, eaedf88e6, :156-161) and the Bomb injury in `new DropPlayerContext(
+    /// injuryResult, playerId, SPECIAL_EFFECT, true)` keeping its DropPlayerFromBombCommand (n128,
+    /// 3d0276b19, :183-184). 3.2.0 publishes the bare injury result with the commands.
+    #[test]
+    fn fireball_and_bomb_are_drop_player_contexts_from_the_switch_on() {
+        for effect in [SpecialEffect::FIREBALL, SpecialEffect::BOMB] {
+            let mut game = make_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+            game.home_playing = true;
+            game.set_turn_mode(TurnMode::BombHome);
+            add_home_player(&mut game, "p1");
+            let mut step = StepSpecialEffect::new("fail".into());
+            step.player_id = Some("p1".into());
+            step.special_effect = Some(effect);
+            step.roll_for_effect = false;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let ctx = out.published.iter().find_map(|p| match p {
+                StepParameter::SteadyFootingContext(ctx) => Some(ctx.as_ref()),
+                _ => None,
+            }).expect("SteadyFootingContext must be published");
+            let dpc = ctx.drop_player_context().expect("a DropPlayerContext");
+            assert_eq!(dpc.player_id.as_deref(), Some("p1"));
+            assert_eq!(dpc.apothecary_mode, Some(ApothecaryMode::SpecialEffect));
+            assert!(!dpc.end_turn);
+            if effect == SpecialEffect::FIREBALL {
+                assert!(ctx.deferred_commands.is_empty());
+                assert!(dpc.eligible_for_safe_pair_of_hands && !dpc.already_dropped);
+            } else {
+                assert_eq!(ctx.deferred_commands.len(), 1, "the DropPlayerFromBombCommand stays");
+                assert!(!dpc.eligible_for_safe_pair_of_hands && dpc.already_dropped);
+            }
+        }
     }
 
     #[test]

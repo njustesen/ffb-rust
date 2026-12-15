@@ -51,6 +51,19 @@ pub struct StepIntercept {
     /// Java bb2016 `fOldTurnMode` (bb2020/bb2025 keep it in `PassState.oldTurnMode` =
     /// `game.pass_old_turn_mode`).
     pub old_turn_mode: Option<ffb_model::enums::TurnMode>,
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS (n249 26f0b80dd; 1121 StepIntercept.java:78-80): the 1121
+    /// rescue flow ran (bb2025 from the switch on); its JSON keys are written only then.
+    pub rework: bool,
+    /// 1121 `interceptionRoll` (the kept die).
+    pub interception_roll: i32,
+    /// 1121 `reRollUsed`.
+    pub re_roll_used: bool,
+    /// 1121 `awaitingRescue`.
+    pub awaiting_rescue: bool,
+    /// 1121 `selectedModifierSkills`.
+    pub selected_modifier_skills: Vec<ffb_model::enums::SkillId>,
+    /// Rust bridge: the re-roll skill the open rescue dialog offered without a team re-roll.
+    pub offered_re_roll_skill: Option<ffb_model::enums::SkillId>,
 }
 
 impl StepIntercept {
@@ -66,7 +79,102 @@ impl StepIntercept {
             re_roll_source: None,
             pending_prompt: None,
             old_turn_mode: None,
+            rework: false,
+            interception_roll: 0,
+            re_roll_used: false,
+            awaiting_rescue: false,
+            selected_modifier_skills: Vec::new(),
+            offered_re_roll_skill: None,
         }
+    }
+
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS: the 1121 bb2025 StepIntercept (n249 26f0b80dd, PR #323,
+    /// master 10-23). This step serves every edition, so the rework is bb2025-gated.
+    fn rework_on(game: &Game) -> bool {
+        game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS)
+    }
+
+    /// 1121 `intercept` (:283-337) and `offerRescue` (:339-368): the die is kept (rolled only when
+    /// `interceptionRoll == 0`, reported only then); a failure offers the optional modifiers
+    /// (none on an easy interception, a flat 2+) with the re-rolls; the interceptor's skill
+    /// re-roll is used by itself only when no option exists.
+    fn intercept_1121(&mut self, interceptor_id: &str, game: &mut Game, rng: &mut GameRng) -> (bool, bool) {
+        use crate::util::interception_modifier_selection_service as ims;
+        self.rework = true;
+        let Some(interceptor) = game.player(interceptor_id) else { return (false, false) };
+        // :274-276 easyIntercept(interceptor)
+        let easy_intercept = self.interception_skill
+            .map(|sid| interceptor.has_skill(sid) && !interceptor.used_skills.contains(&sid))
+            .unwrap_or(false);
+        let is_bomb_flag = self.original_bombardier.is_some() || game.original_bombardier.is_some();
+        let (minimum_roll, names) = if easy_intercept {
+            (2, Vec::new())
+        } else {
+            ims::find_modifiers(game, interceptor_id, self.pass_result, is_bomb_flag, &self.selected_modifier_skills)
+        };
+        let do_roll = self.interception_roll == 0;
+        if do_roll {
+            self.interception_roll = rng.d6();
+        }
+        let roll = self.interception_roll;
+        let successful = crate::dice_interpreter::DiceInterpreter::is_skill_roll_successful(roll, minimum_roll);
+        if do_roll {
+            if easy_intercept && !self.re_roll_used {
+                if let Some(sid) = self.interception_skill {
+                    game.report_list.add(ReportSkillUse::new(Some(interceptor_id.to_string()), sid, true, SkillUse::EASY_INTERCEPT));
+                }
+            }
+            let is_bomb = matches!(game.thrower_action, Some(PlayerAction::ThrowBomb));
+            game.report_list.add(ReportInterceptionRoll::new(Some(interceptor_id.to_string()), successful, roll,
+                minimum_roll, self.re_roll_used, names, is_bomb, easy_intercept));
+        }
+        if !successful {
+            // offerRescue (:339-368)
+            self.re_rolled_action = Some("INTERCEPTION".to_string());
+            let skill_re_roll = if self.re_roll_used {
+                None
+            } else {
+                game.player(interceptor_id)
+                    .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, "INTERCEPTION"))
+            };
+            let options = if easy_intercept {
+                Vec::new()
+            } else {
+                ims::find_options(game, interceptor_id, self.pass_result, is_bomb_flag, roll)
+            };
+            if options.is_empty() {
+                if let Some(source) = skill_re_roll.clone() {
+                    self.re_roll_source = Some(source.name.clone());
+                    if crate::step::util_server_re_roll::use_reroll(game, &source, interceptor_id, rng) {
+                        self.re_roll_used = true;
+                        self.interception_roll = 0;
+                        return self.intercept_1121(interceptor_id, game, rng);
+                    }
+                    return (false, easy_intercept);
+                }
+            }
+            let combinations = if easy_intercept {
+                Vec::new()
+            } else {
+                ims::find_combinations(game, interceptor_id, self.pass_result, is_bomb_flag)
+            };
+            let skill = skill_re_roll.and_then(|src| game.player(interceptor_id)
+                .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name)));
+            let prompt = crate::step::util_server_re_roll::ask_for_re_roll_modifier_choice_for(
+                game, interceptor_id, "INTERCEPTION", minimum_roll, skill, &[], None, roll, options, combinations,
+                !self.re_roll_used);
+            self.awaiting_rescue = prompt.is_some();
+            if let Some(prompt) = prompt {
+                self.offered_re_roll_skill = match &prompt {
+                    ffb_model::prompts::AgentPrompt::ReRollOffer { re_roll_skill: Some(s), team_re_roll_option: false, .. } => Some(*s),
+                    _ => None,
+                };
+                self.re_roll_source = Some("TRR".to_string());
+                self.pending_prompt = Some(prompt);
+            }
+        }
+        (successful, easy_intercept)
     }
 
     /// Java: `state.setOldTurnMode(game.getTurnMode()); game.setTurnMode(INTERCEPTION)` when the
@@ -184,6 +292,9 @@ impl StepIntercept {
         game: &mut Game,
         rng: &mut GameRng,
     ) -> (bool, bool) {
+        if Self::rework_on(game) {
+            return self.intercept_1121(interceptor_id, game, rng);
+        }
         let interceptor = match game.player(interceptor_id) {
             Some(p) => p,
             None => return (false, false),
@@ -333,6 +444,14 @@ impl Step for StepIntercept {
             self.re_roll_source.as_deref(), None);
         obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
         obj.insert("skill".into(), crate::step::step_json::skill(rules, self.interception_skill));
+        // 1121 toJsonValue (:378-383).
+        if self.rework {
+            obj.insert("interceptionRoll".into(), self.interception_roll.into());
+            obj.insert("reRollUsed".into(), self.re_roll_used.into());
+            obj.insert("awaitingRescue".into(), self.awaiting_rescue.into());
+            obj.insert("selectedAgilityModifierSkills".into(), serde_json::Value::Array(
+                self.selected_modifier_skills.iter().map(|s| serde_json::Value::from(s.category_and_name_for(rules).1)).collect()));
+        }
     }
 
     /// Java `bb2025.pass.StepIntercept.initFrom`: AbstractStepWithReRoll's keys,
@@ -344,6 +463,17 @@ impl Step for StepIntercept {
         self.re_roll_source = source;
         self.goto_label_on_failure = j.label("gotoLabelOnFailure");
         self.interception_skill = j.skill(rules, "skill");
+        // 1121 initFrom (:393-405).
+        if obj.contains_key("interceptionRoll") || obj.contains_key("awaitingRescue") {
+            self.rework = true;
+            self.interception_roll = obj.get("interceptionRoll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            self.re_roll_used = j.bool("reRollUsed");
+            self.awaiting_rescue = j.bool("awaitingRescue");
+            self.selected_modifier_skills = obj.get("selectedAgilityModifierSkills").and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str())
+                    .filter_map(|n| ffb_model::factory::skill_factory::SkillFactory::for_name_in(rules, n)).collect())
+                .unwrap_or_default();
+        }
     }
 
     /// R5.4e: the open re-roll offer (Java re-sends the dialog from the game's dialog parameter).
@@ -362,6 +492,42 @@ impl Step for StepIntercept {
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: CLIENT_INTERCEPTOR_CHOICE → passState.setInterceptorId, setInterceptorChosen(true),
         //       interceptionSkill = command.getInterceptionSkill()
+        if Self::rework_on(game) {
+            match action {
+                // 1121 handleModifierChoice (:177-197; the accepted-answer checks :182-189 are
+                // command validation): the skills marked used, ReportSkillUse ADD_AGILITY_MODIFIER,
+                // the kept die evaluated again.
+                Action::ReRollModifierChoice { skills, .. } => {
+                    let interceptor = self.interceptor_id(game).unwrap_or_default();
+                    for skill in skills {
+                        if !self.selected_modifier_skills.contains(skill) {
+                            self.selected_modifier_skills.push(*skill);
+                            crate::step::util_server_steps::mark_skill_used(game, &interceptor, *skill);
+                            game.report_list.add(ReportSkillUse::new(Some(interceptor.clone()), *skill, true, SkillUse::ADD_AGILITY_MODIFIER));
+                        }
+                    }
+                    self.awaiting_rescue = false;
+                    return self.execute_step(game, rng);
+                }
+                // AbstractStepWithReRoll CLIENT_USE_RE_ROLL: the named source, a bare accept the
+                // offered team re-roll, else the offered re-roll skill.
+                Action::UseReRoll { use_reroll } => {
+                    self.re_rolled_action = Some("INTERCEPTION".to_string());
+                    self.re_roll_source = if *use_reroll {
+                        Some(game.command_re_roll_source.clone().map(|s| s.name).unwrap_or_else(|| {
+                            match self.offered_re_roll_skill.take() {
+                                Some(skill) => format!("{:?}", skill),
+                                None => "TRR".to_string(),
+                            }
+                        }))
+                    } else {
+                        None
+                    };
+                    return self.execute_step(game, rng);
+                }
+                _ => {}
+            }
+        }
         match action {
             Action::SelectPlayer {player_id } => {
                 // Intercept dialog reply: chosen player id is the interceptor (or empty = decline)
@@ -497,7 +663,24 @@ impl StepIntercept {
         // !useReRoll(this, source, interceptor)) doIntercept = false; }` — the answer to the
         // fallback re-roll offer.
         let mut rerolled_away = false;
-        if self.re_rolled_action.as_deref() == Some("INTERCEPTION") && self.pending_prompt.is_none() {
+        if Self::rework_on(game) {
+            // 1121 :218-226: the answer to the rescue dialog.
+            if self.awaiting_rescue {
+                self.awaiting_rescue = false;
+                let interceptor = self.interceptor_id(game).unwrap_or_default();
+                let spent = !self.re_roll_used && match self.re_roll_source.clone() {
+                    Some(s) => crate::step::util_server_re_roll::use_reroll(
+                        game, &ffb_model::enums::ReRollSource::new(s), &interceptor, rng),
+                    None => false,
+                };
+                if spent {
+                    self.re_roll_used = true;
+                    self.interception_roll = 0;
+                } else {
+                    rerolled_away = true;
+                }
+            }
+        } else if self.re_rolled_action.as_deref() == Some("INTERCEPTION") && self.pending_prompt.is_none() {
             let interceptor = self.interceptor_id(game).unwrap_or_default();
             let spent = match self.re_roll_source.clone() {
                 Some(s) => crate::step::util_server_re_roll::use_reroll(
@@ -1127,6 +1310,7 @@ mod tests {
             re_roll_source: None,
             pending_prompt: None,
             old_turn_mode: None,
+            ..StepIntercept::new("fail".into())
         };
 
         // Try seeds until one gives roll ≥ 2 (easy with AG=2, min=2)
@@ -1444,5 +1628,101 @@ mod tests {
             game.report_list.has_report(ReportId::INTERCEPTION_ROLL),
             "expected ReportInterceptionRoll in report_list even on failed intercept"
         );
+    }
+}
+
+
+/// §U1.5 OPTIONAL_DODGE_MODIFIERS (n249 26f0b80dd; 1121 bb2025 StepIntercept intercept :283-337,
+/// offerRescue :339-368).
+#[cfg(test)]
+mod optional_interception_modifiers {
+    use super::*;
+    use crate::step::framework::test_team;
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    use ffb_model::enums::{Rules, SkillId};
+    use ffb_model::model::server_revision::ServerRevision;
+    use ffb_model::model::skill_def::SkillWithValue;
+    use ffb_model::report::report_id::ReportId;
+
+    fn game_at(rev: ServerRevision) -> Game {
+        let mut away = test_team("away", 0);
+        away.players.push(ffb_model::model::player::Player {
+            id: "opp1".into(), agility: 4,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::ConsummateProfessional, value: None }],
+            ..Default::default()
+        });
+        let mut game = Game::new(test_team("home", 0), away, Rules::Bb2025);
+        game.server_revision = rev;
+        game.thrower_id = Some("t1".into());
+        game
+    }
+
+    fn step() -> StepIntercept {
+        let mut step = StepIntercept::new("fail".into());
+        step.interceptor_id = Some("opp1".into());
+        step.interceptor_chosen = true;
+        step.pass_result = PassResult::FUMBLE;
+        step
+    }
+
+    fn rolls(game: &Game) -> usize {
+        game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::INTERCEPTION_ROLL).count()
+    }
+
+    /// A die one short of the minimum: 1121 keeps it and offers Consummate Professional in the
+    /// modifier-choice dialog; with the skill selected the kept die succeeds without a new die or
+    /// a new report. The base rolls a fresh die every call and offers no option.
+    #[test]
+    fn consummate_professional_rescues_the_kept_interception_die() {
+        let rev = ServerRevision::at("1121").unwrap();
+        let minimum = crate::util::interception_modifier_selection_service::find_modifiers(
+            &game_at(rev), "opp1", PassResult::FUMBLE, false, &[]).0;
+        let mut found = None;
+        for seed in 0..300u64 {
+            let mut game = game_at(rev);
+            let mut s = step();
+            let (ok, _) = s.intercept("opp1", &mut game, &mut GameRng::new(seed));
+            if !ok && s.interception_roll == minimum - 1 && s.interception_roll > 1 {
+                found = Some((game, s));
+                break;
+            }
+        }
+        let (mut game, mut s) = found.expect("a die one short");
+        assert!(s.pending_prompt.is_some() && s.awaiting_rescue);
+        assert!(matches!(game.dialog_parameter, Some(DialogParameter::ReRollModifierChoice(_))));
+        s.pending_prompt = None;
+        s.selected_modifier_skills = vec![SkillId::ConsummateProfessional];
+        let mut rng = GameRng::new(0);
+        let (ok, _) = s.intercept("opp1", &mut game, &mut rng);
+        assert!(ok);
+        assert_eq!(rng.call_count, 0);
+        assert_eq!(rolls(&game), 1);
+        // base: no kept die
+        let mut game = game_at(ServerRevision::base());
+        let mut s = step();
+        s.intercept("opp1", &mut game, &mut GameRng::new(1));
+        assert_eq!(s.interception_roll, 0);
+        assert!(!matches!(game.dialog_parameter, Some(DialogParameter::ReRollModifierChoice(_))));
+    }
+
+    /// 1121 toJsonValue / initFrom (:378-383, :393-405); 3.2.0 writes none of the keys.
+    #[test]
+    fn the_rescue_state_round_trips_in_json() {
+        let mut s = step();
+        let mut obj = serde_json::Map::new();
+        s.json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("interceptionRoll"));
+        s.rework = true;
+        s.interception_roll = 4;
+        s.re_roll_used = true;
+        s.awaiting_rescue = true;
+        s.selected_modifier_skills = vec![SkillId::Catch];
+        let mut obj = serde_json::Map::new();
+        s.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepIntercept::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.rework && back.re_roll_used && back.awaiting_rescue);
+        assert_eq!(back.interception_roll, 4);
+        assert_eq!(back.selected_modifier_skills, vec![SkillId::Catch]);
     }
 }

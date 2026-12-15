@@ -2325,9 +2325,14 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         // Java StepBlockRoll / StepBlockRollMultiple block-die re-rolls.
         AnyClientCommand::ClientUseBrawler(b) => Ok(Action::UseBrawler { target_id: b.target_id }),
         AnyClientCommand::ClientUseHatred(_) => Ok(Action::UseHatred),
-        AnyClientCommand::ClientUseProReRollForBlock(p) => Ok(Action::UseProReRollForBlock {
-            die_index: usize::try_from(p.pro_index).map_err(|_| missing("proIndex"))?,
-        }),
+        // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321): a 1121 client may name the Pro composition.
+        AnyClientCommand::ClientUseProReRollForBlock(p) => {
+            let die_index = usize::try_from(p.pro_index).map_err(|_| missing("proIndex"))?;
+            Ok(match p.re_roll_source {
+                Some(source) => Action::UseNamedProReRollForBlock { die_index, source },
+                None => Action::UseProReRollForBlock { die_index },
+            })
+        }
         AnyClientCommand::ClientUseConsummateReRollForBlock(p) => Ok(Action::UseConsummateReRollForBlock {
             die_index: usize::try_from(p.pro_index).map_err(|_| missing("proIndex"))?,
         }),

@@ -158,7 +158,7 @@ impl DialogParameter {
             DialogParameter::ReceiveChoice(_) => DialogId::RECEIVE_CHOICE,
             DialogParameter::ReRoll(_) => DialogId::RE_ROLL,
             DialogParameter::ReRollProperties(_) => DialogId::RE_ROLL_PROPERTIES,
-            DialogParameter::ReRollForTargets(_) => DialogId::RE_ROLL_FOR_TARGETS,
+            DialogParameter::ReRollForTargets(p) => p.dialog_id(),
             DialogParameter::SkillUse(_) => DialogId::SKILL_USE,
             DialogParameter::UseApothecary(_) => DialogId::USE_APOTHECARY,
             DialogParameter::BlockRoll(_) => DialogId::BLOCK_ROLL,
@@ -406,6 +406,8 @@ impl DialogParameterFactory {
             DialogId::RE_ROLL => Some(DialogParameter::ReRoll(DialogReRollParameter::default())),
             DialogId::RE_ROLL_PROPERTIES => Some(DialogParameter::ReRollProperties(DialogReRollPropertiesParameter::default())),
             DialogId::RE_ROLL_FOR_TARGETS => Some(DialogParameter::ReRollForTargets(DialogReRollForTargetsParameter::default())),
+            DialogId::RE_ROLL_FOR_TARGETS_PROPERTIES => Some(DialogParameter::ReRollForTargets(DialogReRollForTargetsParameter {
+                re_roll_properties: Some(Vec::new()), ..Default::default() })),
             DialogId::SKILL_USE => Some(DialogParameter::SkillUse(DialogSkillUseParameter::default())),
             DialogId::USE_APOTHECARY => Some(DialogParameter::UseApothecary(DialogUseApothecaryParameter::default())),
             DialogId::BLOCK_ROLL => Some(DialogParameter::BlockRoll(DialogBlockRollParameter::default())),

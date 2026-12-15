@@ -29,6 +29,8 @@ pub enum SkillUse {
     ADD_DODGE_MODIFIER,
     /// Upstream after 3.2.0 (§U1.5 BULLSEYE_SCATTER_CHOICE, 3d4a1f1db; u14head SkillUse.java:73).
     REDUCE_TTM_SCATTER,
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS (n239, 2717f2c61; 1121 SkillUse.java ADD_AGILITY_MODIFIER).
+    ADD_AGILITY_MODIFIER,
 }
 
 impl SkillUse {
@@ -106,6 +108,7 @@ impl SkillUse {
             SkillUse::ILL_CARRY_YOU => "illCarryYou",
             SkillUse::ADD_DODGE_MODIFIER => "addDodgeModifier",
             SkillUse::REDUCE_TTM_SCATTER => "reduceTtmScatter",
+            SkillUse::ADD_AGILITY_MODIFIER => "addAgilityModifier",
         }
     }
 
@@ -183,6 +186,7 @@ impl SkillUse {
             SkillUse::ILL_CARRY_YOU => "to pick up %g team-mate",
             SkillUse::ADD_DODGE_MODIFIER => "to improve the dodge roll",
             SkillUse::REDUCE_TTM_SCATTER => "to scatter the thrown player only twice",
+            SkillUse::ADD_AGILITY_MODIFIER => "to improve the agility roll",
         }
     }
     pub fn for_name(name: &str) -> Option<Self> {
@@ -224,7 +228,7 @@ impl SkillUse {
             Self::BULLSEYE, Self::SAVED_FUMBLE_BALL, Self::SAVED_FUMBLE_BOMB,
             Self::GAIN_CLAWS_FOR_BLITZ, Self::RE_ROLL_PUNT_DIRECTION, Self::RE_ROLL_PUNT_DISTANCE,
             Self::AVOID_DODGING, Self::GRANT_SKILL_TO_TEAM_MATE, Self::ILL_CARRY_YOU,
-            Self::ADD_DODGE_MODIFIER, Self::REDUCE_TTM_SCATTER,
+            Self::ADD_DODGE_MODIFIER, Self::REDUCE_TTM_SCATTER, Self::ADD_AGILITY_MODIFIER,
         ]
     }
 }

@@ -222,6 +222,23 @@ pub fn ask_for_reroll_if_available_for_modifying(
         None, None, None)
 }
 
+/// Java's PLAYER overload `askForReRollIfAvailable(gameState, player, action, min, fumble,
+/// modificationSkill, null)` resolved like [`ask_for_reroll_if_available_for`] (bb2025
+/// StepMoveDodge.java:485-486): the modification skill (Swift As The Breeze, Incorporeal) rides on
+/// the dialog as its `modifyingSkill` (cert27 star chaos_ogre v wood_elf 1230558: Rust's dialog
+/// dropped Jordell's Swift As The Breeze).
+pub fn ask_for_reroll_if_available_for_with_modification(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    modification_skill: Option<ffb_model::enums::SkillId>,
+) -> Option<AgentPrompt> {
+    ask_core(game, player_id, rerolled_action, minimum_roll, fumble, None, modification_skill,
+        None, None, None)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ask_core(
     game: &mut Game,
@@ -242,6 +259,60 @@ fn ask_core(
     } else {
         reroll_skill
     };
+    ask_core_resolved(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill, modification_skill,
+        menu_property, default_value_key, messages)
+}
+
+/// 1121 / head `ReRollService.askForReRollIfAvailable(ReRollRequest)` for a request with an
+/// ignore set (`ReRollService.java:37-44`): a null skill resolves to the acting player's unused
+/// source for the action minus `ignore`, or any other player's `UtilCards.getRerollSource`; the
+/// resolved skill (or none) goes to the mechanic as is.
+pub fn ask_for_reroll_if_available_request(
+    game: &mut Game,
+    player_id: &str,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    ignore: &[ffb_model::enums::SkillId],
+) -> Option<AgentPrompt> {
+    ask_for_reroll_if_available_request_with_messages(game, player_id, rerolled_action, minimum_roll, fumble, ignore, None)
+}
+
+/// [`ask_for_reroll_if_available_request`] with the request's `messages` (1121
+/// `ReRollRequest.Builder.messages`, shown in the re-roll dialog's `messageArray`; bb2025
+/// StepJump's rescue dialog, n258/n264).
+pub fn ask_for_reroll_if_available_request_with_messages(
+    game: &mut Game,
+    player_id: &str,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    ignore: &[ffb_model::enums::SkillId],
+    messages: Option<Vec<String>>,
+) -> Option<AgentPrompt> {
+    let reroll_skill = if game.acting_player.player_id.as_deref() == Some(player_id) {
+        crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore)
+    } else {
+        game.player(player_id)
+            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action))
+    };
+    ask_core_resolved(game, Some(player_id), rerolled_action, minimum_roll, fumble, reroll_skill, None,
+        None, None, messages.map(|m| m.into_iter().map(Some).collect()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ask_core_resolved(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    reroll_skill: Option<ReRollSource>,
+    modification_skill: Option<ffb_model::enums::SkillId>,
+    menu_property: Option<&str>,
+    default_value_key: Option<&str>,
+    messages: Option<Vec<Option<String>>>,
+) -> Option<AgentPrompt> {
     let mut prompt = re_roll_offer(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill.clone());
     // Java `reRollSkill`: the caller-supplied (action-keyed) skill, resolved to its Skill.
     let dialog_re_roll_skill = reroll_skill.as_ref().and_then(|src| {
@@ -274,7 +345,9 @@ fn ask_core(
                 team_re_roll_option: false,
             });
         }
-    } else if prompt.is_some() {
+    } else if prompt.is_some() || modification_skill.is_some() {
+        // bb2025 RollMechanic.java:280-288: `dialogShown = anyActualReRoll || reRollSkill != null
+        // || modificationSkill != null` -- a modification skill alone shows the dialog too.
         show_re_roll_properties_dialog_full(
             game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill, modification_skill,
             messages.unwrap_or_default(), menu_property, default_value_key);
@@ -465,15 +538,20 @@ fn re_roll_properties(game: &Game, player_id: &str, rerolled_action: &str) -> Ve
         game.team_away.has_player(&player.id)
     };
     let mut properties: Vec<Option<ReRollProperty>> = Vec::new();
-    if mechanic.is_mascot_available(game, player) {
-        properties.push(Some(ReRollProperty::Mascot));
-    }
-    // Java isTeamReRollAvailable(gameState, player): actingTeam.hasPlayer(player) && ...
-    if on_acting_team && team_re_roll_available(game, Some(&player.id)) {
-        properties.push(Some(ReRollProperty::Trr));
-    }
-    if let Some(p) = mechanic.find_additional_re_roll_property(game.turn_data()) {
-        properties.push(Some(p));
+    if explicit_team_re_roll_sources(game) {
+        // 1121 findReRollOptions :657 `new ArrayList<>(findTeamReRollProperties(gameState, player))`
+        properties.extend(find_team_re_roll_properties(game, &player.id).into_iter().map(Some));
+    } else {
+        if mechanic.is_mascot_available(game, player) {
+            properties.push(Some(ReRollProperty::Mascot));
+        }
+        // Java isTeamReRollAvailable(gameState, player): actingTeam.hasPlayer(player) && ...
+        if on_acting_team && team_re_roll_available(game, Some(&player.id)) {
+            properties.push(Some(ReRollProperty::Trr));
+        }
+        if let Some(p) = mechanic.find_additional_re_roll_property(game.turn_data()) {
+            properties.push(Some(p));
+        }
     }
     if player.has_skill_property(NamedProperties::HAS_TO_ROLL_TO_USE_TEAM_REROLL) {
         properties.push(Some(ReRollProperty::Loner));
@@ -482,6 +560,38 @@ fn re_roll_properties(game: &Game, player_id: &str, rerolled_action: &str) -> Ve
         && crate::util::util_server_re_roll::UtilServerReRoll::is_pro_re_roll_available(game, player)
     {
         properties.push(Some(ReRollProperty::Pro));
+    }
+    properties
+}
+
+/// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES, the dialog side (n321 / n322 / n325, PR #349, 11-04;
+/// the intermediate per-source and SINGLE_USE properties never reach an oracle point): bb2025
+/// dialogs list each team re-roll explicitly.
+pub fn explicit_team_re_roll_sources(game: &Game) -> bool {
+    game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::EXPLICIT_TEAM_RE_ROLL_SOURCES)
+}
+
+/// 1121 bb2025 `RollMechanic.findTeamReRollProperties` (:630-647): MASCOT when the mascot is
+/// available; with a team re-roll available TRR, then DRIVE_BONUS when a drive bonus source has
+/// re-rolls left, then LEADER when the Leader re-roll is available.
+pub fn find_team_re_roll_properties(game: &Game, player_id: &str) -> Vec<ffb_model::enums::ReRollProperty> {
+    use ffb_model::enums::ReRollProperty;
+    let mut properties = Vec::new();
+    let Some(player) = game.player(player_id) else { return properties };
+    if crate::mechanic::roll_mechanic_for(game.rules).is_mascot_available(game, player) {
+        properties.push(ReRollProperty::Mascot);
+    }
+    let on_acting_team = if game.home_playing { game.team_home.has_player(player_id) } else { game.team_away.has_player(player_id) };
+    if on_acting_team && team_re_roll_available(game, Some(player_id)) {
+        properties.push(ReRollProperty::Trr);
+        let td = game.turn_data();
+        if find_drive_bonus_re_roll_source(td).is_some() {
+            properties.push(ReRollProperty::DriveBonus);
+        }
+        if td.leader_state == ffb_model::enums::LeaderState::Available {
+            properties.push(ReRollProperty::Leader);
+        }
     }
     properties
 }
@@ -527,14 +637,42 @@ pub fn ask_for_re_roll_modifier_choice(
     combinations: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
     re_roll_allowed: bool,
 ) -> Option<AgentPrompt> {
+    let player_id = game.acting_player.player_id.clone()?;
+    ask_for_re_roll_modifier_choice_for(game, &player_id, rerolled_action, minimum_roll, re_roll_skill, ignore_skills,
+        messages, roll, options, combinations, re_roll_allowed)
+}
+
+/// `ask_for_re_roll_modifier_choice` for any player (1121 `ReRollRequest.forPlayer(gameState,
+/// player, ..)`): `ReRollService.java:24-44` resolves a null re-roll skill from the acting player's
+/// unused source for the action (minus the request's ignore set), or for any other player from
+/// `UtilCards.getRerollSource(player, action)`. The dialog goes to the player's coach.
+#[allow(clippy::too_many_arguments)]
+pub fn ask_for_re_roll_modifier_choice_for(
+    game: &mut Game,
+    player_id: &str,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    re_roll_skill: Option<ffb_model::enums::SkillId>,
+    ignore_skills: &[ffb_model::enums::SkillId],
+    messages: Option<Vec<String>>,
+    roll: i32,
+    options: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+    combinations: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+    re_roll_allowed: bool,
+) -> Option<AgentPrompt> {
     use ffb_model::enums::ReRollProperty;
     use ffb_model::model::property::named_properties::NamedProperties;
-    let player_id = game.acting_player.player_id.clone()?;
-    // ReRollService :27-29: no explicit skill → the acting player's unused source for the action.
+    let player_id = player_id.to_string();
+    let is_acting = game.acting_player.player_id.as_deref() == Some(player_id.as_str());
     let re_roll_skill = re_roll_skill.or_else(|| {
-        crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore_skills)
-            .and_then(|src| game.player(&player_id)
-                .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name)))
+        let src = if is_acting {
+            crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore_skills)
+        } else {
+            game.player(&player_id)
+                .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action))
+        };
+        src.and_then(|src| game.player(&player_id)
+            .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name)))
     });
     if minimum_roll < 0 {
         return None;
@@ -1494,6 +1632,12 @@ fn decompose(name: &str) -> Option<ReRollSourceComposition> {
     }
 }
 
+/// 1121 `new ReRollSourceComposer().decompose(source)` then `isPro()`: whether the source is Pro
+/// or a Pro composition.
+pub fn is_pro_composition(name: &str) -> bool {
+    decompose(name).is_some_and(|c| c.pro)
+}
+
 /// 1121 bb2025 `RollMechanic.useProReRoll` (:336-353): no Pro or Pro used -> false; else mark Pro
 /// used (usedPro, `markSkillUsed` for a tracked skill), roll it, and when it fails and the source
 /// has a fallback that grants a re-roll, roll Pro again.
@@ -2218,6 +2362,43 @@ mod tests {
         assert!(ask_for_reroll_if_available_for(&mut game, None, "CATCH", 4, false).is_some());
     }
 
+    /// §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES (n321 / n322 / n325): 3.2.0 bb2025
+    /// `RollMechanic.findReRollOptions` lists TRR and the one additional property (here
+    /// BRILLIANT_COACHING, `findAdditionalReRollProperty`); 1121 `findTeamReRollProperties`
+    /// (RollMechanic.java:630-647) lists TRR, DRIVE_BONUS (a drive bonus source has re-rolls left)
+    /// and LEADER (the Leader re-roll is available) instead.
+    #[test]
+    fn team_re_roll_properties_are_explicit_from_the_switch_on() {
+        use ffb_model::enums::{LeaderState, ReRollProperty};
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, want) in [
+            (ServerRevision::base(), vec![ReRollProperty::Trr, ReRollProperty::BrilliantCoaching]),
+            (ServerRevision::at("1121").unwrap(), vec![ReRollProperty::Trr, ReRollProperty::DriveBonus, ReRollProperty::Leader]),
+        ] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 3;
+            game.turn_data_home.rerolls_brilliant_coaching_one_drive = 1;
+            game.turn_data_home.leader_state = LeaderState::Available;
+            add_player_with_skill(&mut game, "home_01", SkillId::Block);
+            game.acting_player.player_id = Some("home_01".into());
+            let got: Vec<ReRollProperty> = re_roll_properties(&game, "home_01", "CATCH").into_iter().flatten().collect();
+            assert_eq!(got, want, "{rev:?}");
+        }
+        // no drive bonus left, Leader used: TRR alone
+        let mut game = make_game();
+        game.server_revision = ServerRevision::at("1121").unwrap();
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 1;
+        add_player_with_skill(&mut game, "home_01", SkillId::Block);
+        assert_eq!(find_team_re_roll_properties(&game, "home_01"), vec![ReRollProperty::Trr]);
+        // without a team re-roll neither DRIVE_BONUS nor LEADER is listed (they sit under TRR)
+        game.turn_data_home.rerolls = 0;
+        game.turn_data_home.leader_state = LeaderState::Available;
+        assert!(find_team_re_roll_properties(&game, "home_01").is_empty());
+    }
+
     /// §U1.5 RE_ROLL_SKILL_ALWAYS_RESOLVED (n195 / n216 / n217): a catch by a non-acting Catch
     /// player. 3.2.0 UtilServerReRoll.java:80-83 passes reRollSkill null, the bb2025 mechanic adds
     /// only a canRerollSingleDieOncePerPeriod skill, so nothing is offered. From the switch on
@@ -2550,6 +2731,38 @@ mod tests {
                 assert_eq!(d.modifying_skill, Some(SkillId::SwiftAsTheBreeze)),
             other => panic!("expected a DialogReRollParameter, got {other:?}"),
         }
+    }
+
+    /// Java bb2025 RollMechanic :280-288: `new DialogReRollPropertiesParameter(..., reRollSkill,
+    /// modificationSkill, ...)` names the modification skill, and `dialogShown` counts it, so it
+    /// alone raises the dialog. bb2025 StepMoveDodge :485-486 passes Swift As The Breeze (cert27
+    /// star chaos_ogre v wood_elf 1230558: Rust's dialog left `modifyingSkill` out).
+    #[test]
+    fn a_bb2025_modifying_skill_rides_on_the_re_roll_properties_dialog() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::Regular);
+        game.turn_data_home.rerolls = 1;
+        add_player_with_skill(&mut game, "dodger", SkillId::Block);
+        game.acting_player.player_id = Some("dodger".into());
+        assert!(ask_for_reroll_if_available_for_with_modification(&mut game, Some("dodger"), "DODGE", 3, false,
+            Some(SkillId::SwiftAsTheBreeze)).is_some());
+        match &game.dialog_parameter {
+            Some(DialogParameter::ReRollProperties(p)) => assert_eq!(p.modifying_skill, Some(SkillId::SwiftAsTheBreeze)),
+            other => panic!("expected a DialogReRollPropertiesParameter, got {other:?}"),
+        }
+        // No team re-roll left: the modification skill alone still shows the dialog.
+        let mut game = make_game();
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::Regular);
+        game.turn_data_home.rerolls = 0;
+        add_player_with_skill(&mut game, "dodger", SkillId::Block);
+        game.acting_player.player_id = Some("dodger".into());
+        ask_for_reroll_if_available_for_with_modification(&mut game, Some("dodger"), "DODGE", 3, false,
+            Some(SkillId::SwiftAsTheBreeze));
+        assert!(matches!(&game.dialog_parameter, Some(DialogParameter::ReRollProperties(p))
+            if p.modifying_skill == Some(SkillId::SwiftAsTheBreeze)));
     }
 
     #[test]

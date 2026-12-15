@@ -8,7 +8,7 @@ use crate::drop_player_context::SteadyFootingContext;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, ask_for_reroll_if_available_for, use_reroll};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 use ffb_mechanics::modifiers::dodge_modifier_factory::DodgeModifierFactory;
 use ffb_mechanics::modifiers::dodge_context::DodgeContext;
 
@@ -719,23 +719,27 @@ impl StepMoveDodge {
                 // modifyingSkill = ignoreModifierSkill.get();` — it rides on the same dialog.
                 let ignore_rides = modifying_skill.is_none() && ignore_modifier_skill.is_some();
                 let modifying_skill = modifying_skill.or(ignore_modifier_skill);
-                let mut prompt = ask_for_reroll_if_available_for(
-                    game, player_id.as_deref(), "DODGE", minimum_roll, false);
-                if let Some(skill) = modifying_skill {
-                    game.report_list.add(
-                        ffb_model::report::mixed::report_modified_dodge_result_successful::ReportModifiedDodgeResultSuccessful::new(Some(skill)));
-                }
+                // Java :379-388: `if (askForReRollIfAvailable(gameState, player, DODGE, minimumRoll,
+                // false, modifyingSkill, null)) { if (modifyingSkill != null) { addReport(
+                // ReportModifiedDodgeResultSuccessful(modifyingSkill)); if (WAITING_FOR_SKILL_USE)
+                // usingModifierIgnoringSkill = null; } status = statusToSet; }`. The skill rides on
+                // DialogReRollParameter, and bb2020 RollMechanic :256-257 shows the dialog for it
+                // alone (`|| modificationSkill != null`), so a Swift As The Breeze / Incorporeal
+                // player with no team re-roll still waits for the coach -- Rust failed the dodge
+                // without asking.
+                let prompt = crate::step::util_server_re_roll::ask_for_reroll_if_available_for_with_modification(
+                    game, player_id.as_deref(), "DODGE", minimum_roll, false, modifying_skill);
                 if let Some(prompt) = prompt {
+                    if let Some(skill) = modifying_skill {
+                        game.report_list.add(
+                            ffb_model::report::mixed::report_modified_dodge_result_successful::ReportModifiedDodgeResultSuccessful::new(Some(skill)));
+                    }
                     if ignore_rides {
                         self.using_modifier_ignoring_skill = None;
                     }
                     self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
                     self.dodge_roll = 0; // reset so the re-roll gets a fresh d6
                     return StepOutcome::cont().with_prompt(prompt);
-                }
-                if modifying_skill.is_some() {
-                    // bb2020: dialog shown, answered null → `failDodge()` on re-entry.
-                    return self.fail_dodge(game);
                 }
             } else if let Some(skill) = modifying_skill {
                 // Java: `else if (modifyingSkill != null) { addReport(ReportModifiedDodgeResult
@@ -1187,6 +1191,51 @@ mod tests {
         game.field_model.set_player_coordinate(id, FieldCoordinate::new(5, 5));
         game.acting_player.player_id = Some(id.into());
         game.acting_player.dodging = true;
+    }
+
+    /// Java bb2020 StepMoveDodge :373-388 with no Dodge skill re-roll: a roll that fails with
+    /// modifiers but passes bare makes Swift As The Breeze the `modifyingSkill` of
+    /// `askForReRollIfAvailable(..., modifyingSkill, null)`. bb2020 RollMechanic :256-264 shows
+    /// DialogReRollParameter for it even with an empty bank (`|| modificationSkill != null`) and
+    /// names it; the step writes ReportModifiedDodgeResultSuccessful and waits. Declining
+    /// (re-roll source null) fails the dodge on re-entry (:192-196). Rust failed the dodge at once.
+    #[test]
+    fn swift_as_the_breeze_rides_on_the_re_roll_dialog_with_an_empty_bank() {
+        use ffb_model::enums::{PlayerState, PS_STANDING, SkillId};
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.set_turn_mode(ffb_model::enums::TurnMode::Regular);
+        game.turn_data_home.rerolls = 0;
+        add_player(&mut game, "p1");
+        game.team_home.player_mut("p1").unwrap().starting_skills.push(SkillWithValue::new(SkillId::SwiftAsTheBreeze));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+        // A marker next to the destination only: min 3 + 1 = 4, bare min 3.
+        game.team_away.players.push(Player {
+            id: "m".into(), name: "m".into(), nr: 2, position_id: "lineman".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default()
+        });
+        game.field_model.set_player_coordinate("m", FieldCoordinate::new(7, 5));
+        game.field_model.set_player_state("m", PlayerState::new(PS_STANDING));
+        let mut step = StepMoveDodge::new("fail".into());
+        step.coordinate_from = Some(FieldCoordinate::new(5, 5));
+        step.coordinate_to = Some(FieldCoordinate::new(6, 5));
+        step.dodge_roll = 3;
+        let mut rng = GameRng::new(0);
+        let out = step.start(&mut game, &mut rng);
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::ReRollOffer { team_re_roll_option: false, .. })),
+            "{:?}", out.prompt);
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRoll(d)) =>
+                assert_eq!(d.modifying_skill, Some(SkillId::SwiftAsTheBreeze)),
+            other => panic!("expected DialogReRollParameter, got {other:?}"),
+        }
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::MODIFIED_DODGE_RESULT_SUCCESSFUL));
+        assert_eq!(rng.call_count, 0);
+        let out = step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("fail"));
+        assert_eq!(rng.call_count, 0, "a declined dialog rolls nothing");
     }
 
     #[test]

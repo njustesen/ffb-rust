@@ -313,6 +313,7 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
         Action::UseHatred => None,
         Action::BuyCard { .. } => None,
         Action::UseProReRollForBlock { .. } => None,
+        Action::UseNamedProReRollForBlock { .. } => None,
         Action::UseConsummateReRollForBlock { .. } => None,
         Action::UseSingleBlockDieReRoll { .. } => None,
         Action::UseMultiBlockDiceReRoll { .. } => None,

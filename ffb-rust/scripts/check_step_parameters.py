@@ -107,6 +107,14 @@ UPSTREAM_CLASS_KEYS = {
     ("StepTrickster", "publish", "OLD_DEFENDER_STATE"): "TRICKSTER_RELEASES_CHOMPS",
     ("StepTrickster", "report", "REPORTCHOMPREMOVED"): "TRICKSTER_RELEASES_CHOMPS",
     ("StepFirstMoveFuriousOutburst", "report", "REPORTCHOMPREMOVED"): "TRICKSTER_RELEASES_CHOMPS",
+    # §U1.5 u15ka-5 (n119, 0909 bb2025 StepFallDown.java:86-95): the fall is a DropPlayerContext.
+    ("StepFallDown", "publish", "DROP_PLAYER_CONTEXT"): "DWARFEN_GRIT",
+    # §U1.5 group B (u15kb): the 1121 pick-up rework reports ADD_AGILITY_MODIFIER.
+    ("StepPickUp", "report", "REPORTSKILLUSE"): "OPTIONAL_DODGE_MODIFIERS",
+    # §U1.5 group B (u15kb-6): the 1121 bb2025 StepJumpUp (n241/n245) holds failJumpUp
+    # (END_PLAYER_ACTION) and the modifier choice (ADD_AGILITY_MODIFIER) in the step itself.
+    ("StepJumpUp", "publish", "END_PLAYER_ACTION"): "OPTIONAL_DODGE_MODIFIERS",
+    ("StepJumpUp", "report", "REPORTSKILLUSE"): "OPTIONAL_DODGE_MODIFIERS",
 }
 
 
