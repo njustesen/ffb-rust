@@ -49,11 +49,19 @@ turned that down on 2026-12-04.
 | suite | what it is | cells | seeds | games |
 |---|---|---|---|---|
 | mirror | the same roster on both sides, 110 match-ups at 3 agent scales | 330 | 2 | 660 |
-| cross | different rosters | 4,012 | 2 | 8,024 |
+| cross | different rosters (the star suite's match-ups without the stars; 1 seed since 12-15) | 4,012 | 1 | 4,012 |
 | star | rosters with a hired star player | 4,012 | 2 | 8,024 |
 | skill | squads built so that each skill fires (110 `_sk` + 6 `_st`; the 5 seed-hunt extras run only with the old fixed seeds `1-20`) | 116 | 10 | 1,160 |
 | view mirror | what the server sends each coach's client, mirror cells | 330 | 2 | 660 |
-| view cross, view star | the same for cross and star cells | 4,012 each | 1 | 4,012 each |
+| view cross, view star | the same for cross and star cells; **not in the cert since 12-15**: run only when `ffb-server` or the view code changed | 4,012 each | 1 | 4,012 each |
+| options | one game option per cell, run on several workers | 129 | 10 | 1,290 |
+| bias | the mirror cells with the coverage bias | 330 | 2 | 660 |
+| replay | the 150 sampled real-coach replays (`docs/replay_suite.json`) | 150 | | 150 |
+| BC set | games played by the BC model (`scripts/bc_set.py`): 1,000 at a certification, 200 in between | | | 1,000 / 200 |
+
+The 12-15 changes (cross 1 seed, views out of the cert, options parallel, the fix round, the BC
+set at 200 between certs) come from `docs/PARITY_SUITE_REVIEW_2026-12-15.md`, approved by the
+user on 2026-12-15 ("Consider this going forward").
 
 These are the defaults of `scripts/sweep_worker.ps1`, `cross_worker.ps1`, `star_worker.ps1`
 and the sksweep call in `scripts/cert_chain.ps1`. A new suite (for example the planned
@@ -65,7 +73,11 @@ and the sksweep call in `scripts/cert_chain.ps1`. A new suite (for example the p
 |---|---|---|---|
 | smoke | 3 match-ups, one per edition, 5 seeds each (15 games), plus the one or two match-ups that exercise the change | after each backlog item, before the push | the developer |
 | re-check | the one match-up a suite showed red, 2 to 5 seeds | after its fix | the developer |
-| suites | the four game suites at the sizes above (views only while GUI work is active) | at a milestone: a baseline, the end of a backlog group, the final certification | the developer (user, 2026-12-13: "use your own judgement, considering what makes sense at the time") |
+| fix round | every cell red in the open cert (2 fresh seeds each) plus mirror, bias and skill, about 35 min (`scripts/fix_round.py`) | after a batch of fixes, **instead of a new cert** | the developer |
+| certification | the full chain at the sizes above (view mirror in; view cross / star only if server or view code changed) | only at a real milestone: a baseline, the end of a backlog group (U1.5, U8.1), before a merge to main | the developer (user, 2026-12-13: "use your own judgement, considering what makes sense at the time") |
+
+A cert stays **open** while its reds are fixed and re-checked on the head (fix rounds). A new full
+chain starts only at the next milestone, never because the last one had reds (user, 12-15).
 
 ### What is not done
 
