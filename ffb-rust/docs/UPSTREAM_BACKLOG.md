@@ -87,6 +87,16 @@ U1.4 (the Java merge on a branch, separate jar; head plus ~09-09 and ~11-21 orac
   3a086e8cf (all cert26 / BC fixes, the u15j ledger groups, the three-edition replay manifest),
   pair `D:/ffb_star/bin/*cert27*` with ffb-server and tape_replay; smoke 25/25 (the usual 15 + bb2025
   and bb2020 goblin, for u15j's base change to bomb injuries). Chain started ~02:20, 5 workers.
+- 2026-12-15 ~04:20 (Claude) **cert27 reds and the BC set's reds, fixed on the head (70075614d).**
+  The 23 BC reds (cert25 binaries) re-played on cert27: 19 GREEN (fixed since cert25), 4 red. Those
+  4 + cert27's 2 star reds (so far) fixed: Hit and Run pick-up sequence without its GOTO_LABEL /
+  NEXT_STEP (StepHitAndRun :156-162); Bloodlust pass-to-move without changePlayerAction's move
+  squares (StepEndPassing :164-170); the Wizard casting a spell outside its effects() (StepWizard
+  :145-179); bb2025 dodge re-roll dialog without its modifyingSkill (StepMoveDodge :485-486,
+  RollMechanic :280-288); Intensive Training choosing from a stale enhancement map
+  (IntensiveTrainingHandler :28-40); and in the harness, TapeReplay answering a thrower-set
+  INIT_PASSING park with CLIENT_END_TURN as ParityRunner does (BC 1224322 stays red on the frozen
+  cert27 jar). The bb2020 / bb2016 dodge modifying-skill dialog is being ported next.
 - Standing, from §R: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; `ffb-ai` (MCTS, simulation, strategy) is out of scope; the
   server hosts BB2025 only, as Java's.
