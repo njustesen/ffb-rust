@@ -668,12 +668,17 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     `D:/ffb_scratch/u21/up_{0909,1121,head}`):
     `python -I ffb-rust/scripts/refollow_all.py follow D:/ffb_scratch/u21/all25.txt
     D:/ffb_scratch/u21/run --base-jar D:/ffb_scratch/u21/ffb-ai-u21-f1.jar --point-jar
-    0909=D:/ffb_scratch/u21/ffb-ai-u21-0909-f4.jar --point-jar
-    1121=D:/ffb_scratch/u21/ffb-ai-u21-1121-f4.jar --point-jar
+    0909=D:/ffb_scratch/u22/ffb-ai-u22-0909-f8.jar --point-jar
+    1121=D:/ffb_scratch/u22/ffb-ai-u22-1121-f8.jar --point-jar
     u14head=D:/ffb_scratch/u21/ffb-ai-u21-head-f4.jar --workers 2 --chunk 25 --rust
     D:/ffb_scratch/target-agentu21/release/tape_replay.exe`. Then run `tapes` (same list, outdir
     and jars, plus `--rust`), then `tally`, and then U2.2's `classify_stops.py --doc`. That is
     about 2,046 replays left, roughly 15 h on 2 workers.
+    2026-12-15 23:54: **jars switched mid-run.** Chunks 1-42 (about 1,050 replays) ran on the
+    0909 / 1121 **f4** followers; the rest runs on **f8** (U2.2's D26, D27 and Pro-source fixes;
+    sources on branches `u22-0909-f8` / `u22-1121-f8` in `D:/ffb_scratch/u22/up_{0909,1121}`).
+    When the run ends, the f4 chunks' stops in the D26 / concede / Pro TRR buckets are
+    re-followed once on f8, not the whole run.
 - [~] **U2.2 Stops by bucket.** `classify_stops.py` regenerates `docs/REPLAY_STOPS_BB2025.md`. A
   bucket closes as a Rust fix, a follower fix, a switch (U1.5) or a named limit with its Java
   line. No per-replay work below a bucket of 3.
