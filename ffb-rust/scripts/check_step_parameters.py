@@ -96,6 +96,10 @@ UPSTREAM_CLASS_KEYS = {
     ("StepMoveBallAndChain", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
     # §U1.5 group B (u15kb): the 1121 pick-up rework reports ADD_AGILITY_MODIFIER.
     ("StepPickUp", "report", "REPORTSKILLUSE"): "OPTIONAL_DODGE_MODIFIERS",
+    # §U1.5 group B (u15kb-6): the 1121 bb2025 StepJumpUp (n241/n245) holds failJumpUp
+    # (END_PLAYER_ACTION) and the modifier choice (ADD_AGILITY_MODIFIER) in the step itself.
+    ("StepJumpUp", "publish", "END_PLAYER_ACTION"): "OPTIONAL_DODGE_MODIFIERS",
+    ("StepJumpUp", "report", "REPORTSKILLUSE"): "OPTIONAL_DODGE_MODIFIERS",
 }
 
 

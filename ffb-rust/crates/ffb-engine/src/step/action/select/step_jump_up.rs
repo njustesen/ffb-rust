@@ -22,6 +22,46 @@ pub struct StepJumpUpState {
     // AbstractStepWithReRoll stubs (TODO: translate full re-roll infrastructure)
     pub re_rolled_action: Option<String>,
     pub re_roll_source: Option<String>,
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS (n241 b8da8b8b3, n245 9c8c8060c; 1121 bb2025
+    /// `action/select/StepJumpUp.java:44-51` StepState): the 1121 flow ran; its JSON keys are
+    /// written only then.
+    pub rework: bool,
+    /// 1121 `state.roll` (the kept die).
+    pub roll: i32,
+    /// 1121 `state.awaitingRescue`.
+    pub awaiting_rescue: bool,
+    /// 1121 `state.reRollUsed`.
+    pub re_roll_used: bool,
+    /// 1121 `state.endPlayerAction`.
+    pub end_player_action: bool,
+    /// 1121 `state.selectedModifierSkills`.
+    pub selected_modifier_skills: Vec<ffb_model::enums::SkillId>,
+    /// Rust bridge: the re-roll skill the open rescue dialog offered without a team re-roll.
+    pub offered_re_roll_skill: Option<ffb_model::enums::SkillId>,
+}
+
+impl StepJumpUpState {
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS: the 1121 bb2025 StepJumpUp / JumpUpBehaviour (n241 + n245,
+    /// both on master 10-23 in one merge; 241's intermediate state without re-rolls reaches no
+    /// oracle point). bb2016 / bb2020 keep the 3.2.0 classes (1121 moved them to `mixed`).
+    pub fn rework_on(game: &Game) -> bool {
+        game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS)
+    }
+
+    /// 1121 `failJumpUp` (:152-162): prone and inactive, END_PLAYER_ACTION, GOTO_LABEL_ON_FAILURE.
+    pub fn fail_jump_up(&mut self, game: &mut Game) -> StepOutcome {
+        self.awaiting_rescue = false;
+        self.end_player_action = true;
+        game.dialog_parameter = None;
+        if let Some(pid) = game.acting_player.player_id.clone() {
+            if let Some(ps) = game.field_model.player_state(&pid) {
+                game.field_model.set_player_state(&pid,
+                    ps.change_base(ffb_model::enums::PS_PRONE).change_active(false));
+            }
+        }
+        StepOutcome::goto(&self.goto_label_on_failure).publish(StepParameter::EndPlayerAction(true))
+    }
 }
 
 /// Java `StepJumpUp`: holds the state, read and written by the edition's JumpUpBehaviour.
@@ -52,6 +92,32 @@ impl StepJumpUp {
 
     /// Java: `getGameState().executeStepHooks(this, state)`.
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        if StepJumpUpState::rework_on(game) {
+            // 1121 executeStep (:164-191). The reconnect guard for a source's player-choice dialog
+            // (:170-175) has no headless counterpart: Rust has no single-use re-roll dialog here.
+            self.rework = true;
+            if self.end_player_action {
+                return self.state.fail_jump_up(game);
+            }
+            if self.awaiting_rescue && self.selected_modifier_skills.is_empty()
+                && self.re_rolled_action.as_deref() == Some("JUMP_UP")
+                && (!self.re_roll_used || self.re_roll_source.is_none())
+            {
+                self.awaiting_rescue = false;
+                let pid = game.acting_player.player_id.clone().unwrap_or_default();
+                let used = match self.re_roll_source.clone() {
+                    Some(s) => crate::step::util_server_re_roll::use_reroll(
+                        game, &ffb_model::enums::ReRollSource::new(s), &pid, rng),
+                    None => false,
+                };
+                if !used {
+                    return self.state.fail_jump_up(game);
+                }
+                self.re_roll_used = true;
+                self.roll = 0;
+            }
+            game.dialog_parameter = None;
+        }
         let mut hs = StepJumpUpHookState { state: std::mem::take(&mut self.state), outcome: None };
         crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::JumpUp, &mut hs);
         self.state = hs.state;
@@ -71,6 +137,41 @@ impl Step for StepJumpUp {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        if StepJumpUpState::rework_on(game) {
+            match action {
+                // 1121 handleCommand CLIENT_RE_ROLL_MODIFIER_CHOICE (:101-120; the accepted-answer
+                // checks :104-110 are command validation).
+                Action::ReRollModifierChoice { skills, .. } => {
+                    let pid = game.acting_player.player_id.clone().unwrap_or_default();
+                    for skill in skills {
+                        if !self.selected_modifier_skills.contains(skill) {
+                            self.selected_modifier_skills.push(*skill);
+                            crate::step::util_server_steps::mark_skill_used(game, &pid, *skill);
+                            game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
+                                Some(pid.clone()), *skill, true, ffb_model::model::skill_use::SkillUse::ADD_AGILITY_MODIFIER));
+                        }
+                    }
+                    self.awaiting_rescue = false;
+                    return self.execute_step(game, rng);
+                }
+                // AbstractStepWithReRoll CLIENT_USE_RE_ROLL (and the offered re-roll skill, :86-90):
+                // the named source, a bare accept the offered team re-roll, else the offered skill.
+                Action::UseReRoll { use_reroll } => {
+                    self.re_roll_source = if *use_reroll {
+                        Some(game.command_re_roll_source.clone().map(|s| s.name).unwrap_or_else(|| {
+                            match self.offered_re_roll_skill.take() {
+                                Some(skill) => format!("{:?}", skill),
+                                None => "TRR".to_string(),
+                            }
+                        }))
+                    } else {
+                        None
+                    };
+                    return self.execute_step(game, rng);
+                }
+                _ => {}
+            }
+        }
         if let Action::UseReRoll { use_reroll: false } = action {
             self.re_roll_source = None;
         }
@@ -89,6 +190,15 @@ impl Step for StepJumpUp {
         crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
             self.re_roll_source.as_deref(), None);
         obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+        // 1121 toJsonValue (:194-205).
+        if self.rework {
+            obj.insert("jumpUpRoll".into(), self.roll.into());
+            obj.insert("awaitingRescue".into(), self.awaiting_rescue.into());
+            obj.insert("reRollUsed".into(), self.re_roll_used.into());
+            obj.insert("endPlayerAction".into(), self.end_player_action.into());
+            obj.insert("selectedAgilityModifierSkills".into(), serde_json::Value::Array(
+                self.selected_modifier_skills.iter().map(|s| serde_json::Value::from(s.category_and_name_for(_rules).1)).collect()));
+        }
     }
 
     /// Java `initFrom` (:97-103): AbstractStepWithReRoll's keys, GOTO_LABEL_ON_FAILURE.
@@ -98,6 +208,18 @@ impl Step for StepJumpUp {
         self.re_rolled_action = action;
         self.re_roll_source = source;
         self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        // 1121 initFrom (:208-224).
+        if obj.contains_key("jumpUpRoll") || obj.contains_key("awaitingRescue") {
+            self.rework = true;
+            self.roll = obj.get("jumpUpRoll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            self.awaiting_rescue = j.bool("awaitingRescue");
+            self.re_roll_used = j.bool("reRollUsed");
+            self.end_player_action = j.bool("endPlayerAction");
+            self.selected_modifier_skills = obj.get("selectedAgilityModifierSkills").and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str())
+                    .filter_map(|n| ffb_model::factory::skill_factory::SkillFactory::for_name_in(_rules, n)).collect())
+                .unwrap_or_default();
+        }
     }
 }
 
@@ -149,6 +271,8 @@ mod tests {
         game.acting_player.has_moved = false;
         game.field_model.set_player_state(&pid, PlayerState::new(PS_STANDING).change_active(true));
         game.field_model.set_player_coordinate(&pid, FieldCoordinate::new(5, 7));
+        // the 3.2.0 flow; the 1121 one is tested in `optional_jump_up_modifiers`
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         (game, pid)
     }
 
@@ -433,5 +557,146 @@ mod tests {
             !game.team_home.player(&pid).unwrap().used_skills.contains(&SkillId::JumpUp),
             "exhausted re-roll token must not mark JumpUp used (Java has no markSkillUsed on this path)"
         );
+    }
+}
+
+
+/// §U1.5 OPTIONAL_DODGE_MODIFIERS (n241 b8da8b8b3 + n245 9c8c8060c; 1121 bb2025
+/// `skillbehaviour/bb2025/JumpUpBehaviour.java:43-91`, `action/select/StepJumpUp.java:101-191`).
+#[cfg(test)]
+mod optional_jump_up_modifiers {
+    use super::*;
+    use crate::action::Action;
+    use crate::step::framework::{test_team, StepAction};
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    use ffb_model::enums::{PlayerAction, PlayerState, Rules, SkillId, TurnMode, PS_PRONE, PS_STANDING};
+    use ffb_model::model::server_revision::ServerRevision;
+    use ffb_model::model::skill_def::SkillWithValue;
+    use ffb_model::report::report_id::ReportId;
+    use ffb_model::types::FieldCoordinate;
+
+    /// An AG4 Jump Up blocker (3+ with the Jump Up -1) with Consummate Professional.
+    fn game_at(rev: ServerRevision, rerolls: i32) -> Game {
+        let mut home = test_team("home", 0);
+        home.players.push(ffb_model::model::player::Player {
+            id: "p1".into(), agility: 4, movement: 6, strength: 3, armour: 8,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::JumpUp, value: None },
+                SkillWithValue { skill_id: SkillId::ConsummateProfessional, value: None }],
+            ..Default::default()
+        });
+        let mut game = Game::new(home, test_team("away", 0), Rules::Bb2025);
+        game.server_revision = rev;
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        game.turn_data_home.rerolls = rerolls;
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Block);
+        game.acting_player.standing_up = true;
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 7));
+        game
+    }
+
+    fn seed_for_d6(target: i32) -> u64 {
+        (0u64..10_000).find(|s| GameRng::new(*s).d6() == target).expect("seed")
+    }
+
+    fn rolls(game: &Game) -> usize {
+        game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::JUMP_UP_ROLL).count()
+    }
+
+    fn step() -> StepJumpUp {
+        let mut step = StepJumpUp::new();
+        step.goto_label_on_failure = "FAIL".into();
+        step
+    }
+
+    /// A 2 against 3+: at 1121 the die is kept and Consummate Professional is offered in the
+    /// modifier-choice dialog; choosing it evaluates the kept die again (no new die, no new
+    /// report) and the player stands up. The base offers no modifier choice.
+    #[test]
+    fn consummate_professional_rescues_the_kept_jump_up_die() {
+        let seed = seed_for_d6(2);
+        let mut game = game_at(ServerRevision::base(), 0);
+        step().start(&mut game, &mut GameRng::new(seed));
+        assert!(!matches!(game.dialog_parameter, Some(DialogParameter::ReRollModifierChoice(_))),
+            "base: no modifier choice");
+
+        let mut game = game_at(ServerRevision::at("1121").unwrap(), 0);
+        let mut s = step();
+        let out = s.start(&mut game, &mut GameRng::new(seed));
+        assert_eq!(out.action, StepAction::Continue);
+        match &game.dialog_parameter {
+            Some(DialogParameter::ReRollModifierChoice(p)) =>
+                assert_eq!(p.modifier_options[0].get_skills(), &[SkillId::ConsummateProfessional]),
+            other => panic!("expected the modifier choice dialog, got {other:?}"),
+        }
+        let mut rng = GameRng::new(0);
+        let out = s.handle_command(&Action::ReRollModifierChoice {
+            player_id: Some("p1".into()), skills: vec![SkillId::ConsummateProfessional], re_rolled_action: None,
+        }, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(rng.call_count, 0);
+        assert_eq!(rolls(&game), 1);
+        assert!(game.acting_player.has_moved && !game.acting_player.standing_up);
+    }
+
+    /// n245: the team re-roll is offered with the options; accepting it rolls a fresh die
+    /// reported as re-rolled, declining it fails the Jump Up (prone, END_PLAYER_ACTION).
+    #[test]
+    fn the_team_re_roll_is_offered_and_a_decline_fails() {
+        let seed = seed_for_d6(1);
+        let rev = ServerRevision::at("1121").unwrap();
+        let mut game = game_at(rev, 1);
+        let mut s = step();
+        assert_eq!(s.start(&mut game, &mut GameRng::new(seed)).action, StepAction::Continue);
+        assert!(s.awaiting_rescue);
+        let out = s.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(matches!(out.published.first(), Some(StepParameter::EndPlayerAction(true))));
+        assert_eq!(game.field_model.player_state("p1").unwrap().base(), PS_PRONE);
+
+        let mut game = game_at(rev, 1);
+        let mut s = step();
+        s.start(&mut game, &mut GameRng::new(seed));
+        let six = seed_for_d6(6);
+        let out = s.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut GameRng::new(six));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(s.re_roll_used);
+        assert_eq!(rolls(&game), 2);
+        let json: Vec<String> = game.report_list.get_reports().iter()
+            .filter_map(|r| r.to_json()).map(|v| v.to_string()).collect();
+        assert!(json.iter().any(|j| j.contains("jumpUpRoll") && j.contains("\"reRolled\":true")), "{json:?}");
+    }
+
+    /// No option and no re-roll: the Jump Up fails at once.
+    #[test]
+    fn nothing_to_offer_fails_at_once() {
+        let mut game = game_at(ServerRevision::at("1121").unwrap(), 0);
+        game.team_home.player_mut("p1").unwrap().used_skills.insert(SkillId::ConsummateProfessional);
+        let out = step().start(&mut game, &mut GameRng::new(seed_for_d6(1)));
+        assert_eq!(out.action, StepAction::GotoLabel);
+    }
+
+    /// 1121 toJsonValue / initFrom (:194-224); 3.2.0 writes none of the keys.
+    #[test]
+    fn the_rescue_state_round_trips_in_json() {
+        let mut s = step();
+        let mut obj = serde_json::Map::new();
+        s.json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("jumpUpRoll"));
+        s.rework = true;
+        s.roll = 2;
+        s.awaiting_rescue = true;
+        s.re_roll_used = true;
+        s.end_player_action = true;
+        s.selected_modifier_skills = vec![SkillId::Catch];
+        let mut obj = serde_json::Map::new();
+        s.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepJumpUp::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.rework && back.awaiting_rescue && back.re_roll_used && back.end_player_action);
+        assert_eq!(back.roll, 2);
+        assert_eq!(back.selected_modifier_skills, vec![SkillId::Catch]);
     }
 }

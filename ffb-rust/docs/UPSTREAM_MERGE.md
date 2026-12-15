@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 167 | 0 | 16 | 50 | 233 |
+| behaviour | 169 | 0 | 16 | 48 | 233 |
 | refactor | 30 | 0 | 93 | 2 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 12 | 0 | 2 | 2 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
 | game-option | 2 | 5 | 0 | 1 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 216 | 5 | 143 | 56 | 420 |
+| all | 218 | 5 | 143 | 54 | 420 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 8 | 0 | 2 | 6 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
@@ -901,7 +901,15 @@ Notes: the 3.2.0 tests `accepting_a_catch_reroll_does_not_itself_spend_from_the_
 
 Notes: the dialog goes through `ask_for_re_roll_modifier_choice_for` (group u15kb-3), so the thrown player or the interceptor (not the acting player) is asked; the agents answer it with the existing ReRollModifierChoice / UseReRoll actions. Consummate Professional is not fielded in bb2025 Rust (dropped from the star data), so the path is proven by unit tests only. The other lines of the 1121 StepRightStuff diff (END_TURN, DropPlayerContext, THROWN_PLAYER_COORDINATE) belong to other rows and are not ported here.
 
-### Open rows (56)
+**Group u15kb-6, Jump Up (2 rows; open 56 -> 54).** n241 (09-20) and n245 (10-03) reached master together on 10-23 with PR #323, so they join OPTIONAL_DODGE_MODIFIERS (on at 1121). n241's intermediate state (the modifier dialog with no team or Pro re-roll) reaches no oracle point; the port is the net 1121 state. bb2025 only; bb2016 / bb2020 keep the 3.2.0 classes (1121 only moved them to `mixed` / `bb2020`).
+
+| row | switch | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (1121) | Rust | tests |
+|---|---|---|---|---|---|
+| n241, n245 | OPTIONAL_DODGE_MODIFIERS | `skillbehaviour/mixed/JumpUpBehaviour.java:44-95` (a re-roll rolls a fresh die; ReportJumpUpRoll on every roll :72; `askForReRollIfAvailable(..., JUMP_UP, minimumRoll, false)` :80, reRollProperties dialog; the re-roll used at the head of the hook :54-63); `step/action/select/StepJumpUp.java` (COMMON, AbstractStepWithReRoll keys only) | bb2025 `step/bb2025/action/select/StepJumpUp.java:44-51` (StepState roll, awaitingRescue, reRollUsed, endPlayerAction, selectedModifierSkills), `:86-90` / `:101-120` handleCommand (the offered re-roll skill; CLIENT_RE_ROLL_MODIFIER_CHOICE, ReportSkillUse ADD_AGILITY_MODIFIER; the accepted-answer checks :104-110 are command validation), `:152-162` failJumpUp, `:164-191` executeStep (the rescue answer: the re-roll used, roll reset; the reconnect guard :170-175 has no headless counterpart), `:194-224` JSON; bb2025 `skillbehaviour/bb2025/JumpUpBehaviour.java:43-91` (the die kept; ReportJumpUpRoll only on a fresh die with `reRolled = reRollUsed`; a failure asks the ReRollService with `ReRollModifierChoiceDialogParameterFactory(roll, options, combinations, !reRollUsed)`, else failJumpUp); `util/bb2025/JumpUpModifierSelectionService.java`; `ConsummateProfessional.java` JumpUpModifier | `step/action/select/step_jump_up.rs` (`rework_on`, `fail_jump_up`, the rework branches of `execute_step` / `handle_command`, JSON keys written only by the rework); `skill_behaviour/mixed/jump_up_behaviour.rs` (`execute_hook_1121`); `util/jump_up_modifier_selection_service.rs` (new) | `step_jump_up::optional_jump_up_modifiers` (`consummate_professional_rescues_the_kept_jump_up_die`, `the_team_re_roll_is_offered_and_a_decline_fails`, `nothing_to_offer_fails_at_once`, `the_rescue_state_round_trips_in_json`) |
+
+Notes: the 3.2.0 tests of `step_jump_up.rs` are pinned to `ServerRevision::base()`. The `isBlockAction` -> `isBlockOrSpecialAction` rename belongs to n158 (a refactor). Consummate Professional is not fielded in bb2025 Rust; the path is proven by unit tests only.
+
+### Open rows (54)
 
 - n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
 - n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
@@ -916,8 +924,6 @@ Notes: the dialog goes through `ask_for_re_roll_modifier_choice_for` (group u15k
 - n129 `34dd56ce8` (07-06, common, dwarfen grit, behaviour): InjuryTypeKegHit made modification-aware (equivalent without Dwarfen Grit)
 - n130 `47cdda727` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeSabotaged modification-aware; bb2025 StepDropFallingPlayers wraps attacker injury in DropPlayerContext; Block/BlitzBlock add HANDLE_DROP_PLAYER_CONTEXT ...
 - n177 `2b9c0a9ee` (08-06, bb2025/common, ball and chain, behaviour): InjuryTypeBallAndChain (all editions): injury roll HARD-CODED to {5,5} (diceRoller.rollInjury() commented out, still so at upstream HEAD) -> no injury dice rolled for ...
-- n241 `b8da8b8b3` (10-23, bb2016/bb2020/bb2025/mixed, jump, behaviour): New bb2025 StepJumpUp + bb2025 JumpUpBehaviour (bb2016/bb2020 keep old StepJumpUp/JumpUpBehaviour, only moved to mixed/bb2020 packages): failed Jump Up keeps the die ...
-- n245 `9c8c8060c` (10-23, bb2025, jump, behaviour): bb2025 JumpUpBehaviour/StepJumpUp: failed Jump Up again offers team re-roll / Pro (via ReRollService + ReRollModifierChoiceDialogParameterFactory) together with ...
 - n250 `6124c73a1` (10-23, bb2020/bb2025/common/mixed, jump, behaviour): bb2025 StepJump: Consummate Professional optional jump modifier offered with re-rolls in reRollModifierChoice dialog (default reRollProperties dialog still used when ...
 - n255 `1a9a8aba5` (10-23, bb2016/bb2020/bb2025/common, jump, behaviour): bb2025 jump move-square preview (minimumRollJumpPreview) applies all available optional modifiers (e.g. Consummate Professional) and adds the Diving Tackle jump ...
 - n256 `92ffc6710` (10-23, bb2025/common, jump, refactor): Jump move-square preview moved from AgilityMechanic.minimumRollJumpPreview into bb2025 JumpModifierFactory: a JumpContext built with the 4-arg constructor is now ...
