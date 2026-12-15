@@ -83,6 +83,10 @@ U1.4 (the Java merge on a branch, separate jar; head plus ~09-09 and ~11-21 orac
   1226820, ACTIONS only: a saved fumble's pass re-roll offered with fumble=true) is the StepPass
   bug already fixed on the head. cert26's replay suite still runs (it finds reds early);
   cert27 then freezes from the head with every fix since 0a3561f91.
+- 2026-12-15 (Claude) **cert27 frozen and running.** cert26's replay suite: 100/100 GREEN. cert27 =
+  3a086e8cf (all cert26 / BC fixes, the u15j ledger groups, the three-edition replay manifest),
+  pair `D:/ffb_star/bin/*cert27*` with ffb-server and tape_replay; smoke 25/25 (the usual 15 + bb2025
+  and bb2020 goblin, for u15j's base change to bomb injuries). Chain started ~02:20, 5 workers.
 - Standing, from §R: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; `ffb-ai` (MCTS, simulation, strategy) is out of scope; the
   server hosts BB2025 only, as Java's.
