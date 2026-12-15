@@ -123,6 +123,13 @@ def classify(step, dialog, text, jonly, ronly):
             # K18: the replay server re-arms timeoutPossible and lets the timed-out coach go on
             # declaring; Java ends the turn at the next declaration (1965504 sync 142-144).
             return 'K18 timeout enforced, the turn goes on'
+        if CARRY['origin'] == 'block die #' and '"dialogId":"skillUse"' in first and '"skill":"Dodge"' in first:
+            # K20: the replay server asks the defender about Dodge on every block (client setting
+            # dodgeBlockAlways); Java asks only for a choice (mixed StepBlockDodge findDodgeChoice
+            # :103-143) and the dialog left in the carry spoils a later block die (1966037 syncs
+            # 269-271; the follower's round-trip cancel, onlyDodgeDialogRoundTrip, does not reach a
+            # partial pick).
+            return 'K20 defender Dodge dialog on every block (carried)'
         return 'carried from: ' + CARRY['origin']
     if re.search(r'hidden die d6 \(rollBlockDice\).*served \[rollSkill d6=\d @\d+\.blockRoll', first):
         # Java's Foul Appearance roll (rollSkill) before the block took a block die the replay's
@@ -516,6 +523,10 @@ CLOSURES = [
               'BloodLustBehaviour.java:113-129 goToLabelOnFailure); the replay\'s server rolls the gaze'),
     (r'^K3', 'named limit K3: Ball & Chain double injury (StepHandleDropPlayerContext :138 -> '
              'UtilServerInjury.dropPlayer :339-342 adds a second InjuryTypeBallAndChain)'),
+    (r'^K20', 'named limit K20 (server version): the replay\'s server asks the defender about Dodge on '
+              'every block (client setting dodgeBlockAlways); Java asks only for a choice (mixed '
+              'StepBlockDodge findDodgeChoice :103-143). A follower cancel that also accepts the '
+              'round trip without waiting flags was tried 12-15 and moved none of the 8 stops'),
     (r'^K\d', 'named limit (FINISH_BACKLOG R6.1g, UPSTREAM_MERGE.md "The named limits and drifts mapped to commits")'),
     (r'^no sync BLOOD_LUST', 'follower fix: the keep-action answer sends no sync in Java (bb2020 StepBloodLust '
                              ':74-79); the follower takes it with the replay\'s dialog close'),
