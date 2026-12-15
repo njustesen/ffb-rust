@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 197 | 1 | 16 | 19 | 233 |
+| behaviour | 207 | 1 | 16 | 9 | 233 |
 | refactor | 32 | 0 | 93 | 0 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
-| protocol | 12 | 0 | 2 | 2 | 16 |
-| data | 4 | 0 | 4 | 1 | 9 |
+| protocol | 14 | 0 | 2 | 0 | 16 |
+| data | 5 | 0 | 4 | 0 | 9 |
 | game-option | 3 | 5 | 0 | 0 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 249 | 6 | 143 | 22 | 420 |
+| all | 262 | 6 | 143 | 9 | 420 |
 
 ### Groups closed by u15j
 
@@ -820,6 +820,12 @@ of 0909 / 1121 / u14head that carries the change.
 | n291 | DUMP_OFF_COUNTS_STOOD_UP_BLOCKER (10-27, 1121) | bb2025 `PassMechanic.java:109-112` all tackle zones count | `ffb-mechanics/src/bb2025/pass_mechanic.rs` | `a_stood_up_blocker_marks_the_dump_off_thrower_from_the_switch_on` |
 | n292 | LONE_FOULER_DOUBLE_OR_STALLING (10-27, 1121; net of n289 + n292) | bb2025 `LoneFoulerModification.java:38-62`: assists forbid it; offered on unbroken, broken double or stalling | `injury/modification/bb2025/lone_fouler_modification.rs` | `a_broken_double_is_re_rollable_from_the_switch_on` |
 | n320 | DODGY_SNACK_UPDATES_STATE_PROPERTIES (10-31, 1121) | bb2025 `StepApplyKickoffResult.java:771-772` updatePlayerStateDependentProperties + markings | bb2025 `step_apply_kickoff_result.rs` | `dodgy_snack_updates_the_markings_from_the_switches_on` |
+| n36 | CHEERING_FANS_IN_TURN_DATA (06-06, 0909) | bb2025 `StepApplyKickoffResult.java:512-513`, `StepEndTurn.java:238`, `StepBlockRoll.java:237`, `StepBlockRollMultiple.java:243` mirror `getAdditionalAssist` into `TurnData.cheeringFansBlockAssist`; JSON key `cheeringFansBlockAssist`, `TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST` | `ffb-model` `turn_data.rs` (field, JSON from the switch on via the loading revision), `model_change.rs` / processor / diff (new id), the four bb2025 steps | `cheering_fans_mirror_the_assist_into_turn_data_from_the_switch_on`, `a_spent_cheering_fans_assist_clears_the_turn_data_mirror_from_the_switch_on`, `cheering_fans_block_assist_is_in_the_json_from_the_switch_on` |
+| n302 | CUSTOM_KEYWORDS (10-27, 1121) | `Keyword.java` at 1121 (value class: `forName` blank -> UNKNOWN, official by trimmed lower-case key, else a custom keyword keeping its spelling; `equals` / `hashCode` / `compareTo` by key, official first; `getDisplayName`); bb2025 `Animosity.java` / `Hatred.java` `keywords()` | `ffb-model` `model/keyword.rs` + `enums/keyword.rs` (`CUSTOM(CustomKeyword)`, interned, `is_custom`, `get_display_name`, `sort_key`); Getting Even sorts by `sort_key`; bb2025 Animosity resolves at the game revision. Evaluator `sanitize` display strings are client-side (not carried) | `custom_keywords_from_the_switch_on` (upstream `KeywordTest`), `custom_keyword_resolves_and_sorts_last_from_the_switch_on`, `getting_even_keeps_custom_keywords_from_the_switch_on`, `custom_keywords_stay_apart_for_animosity_from_the_switch_on` |
+| n395 | STEADY_FOOTING_OWN_ACTIVATION (12-09, u14head) | head `StepSteadyFooting.java:186` adds `!isDuringActivation` (:264-270: acting player, not PASS_BLOCK / KICKOFF_RETURN, in a bomb turn only the original bombardier); head `ThrowARock.java:25-26` drops STEADY_FOOTING; head `StepThrowARock.java:127-128` publishes DROP_PLAYER_CONTEXT; head `StallingExtension.java:140-141` rock bypasses it | bb2025 `step_steady_footing.rs` (`is_during_activation`; the stalling rock's InjuryResult-with-commands context fails at once, as head's DROP_PLAYER_CONTEXT path needs n126's HANDLE_DROP_PLAYER_CONTEXT in EndTurn, now with the apothecary agent); generator `throw_a_rock.rs`; `step_throw_a_rock.rs`. DUMP_OFF pass-block turn mode does not exist before group 8 | `steady_footing_only_in_the_players_own_activation_from_the_switch_on` (upstream `StepSteadyFootingTest`), `the_stalling_rock_bypasses_steady_footing_from_the_switch_on`, `the_rock_sequence_has_no_steady_footing_from_the_switch_on`, `step_throw_a_rock` test (on: DROP_PLAYER_CONTEXT) |
+| n398, n400, n401, n404 | BULLSEYE_SCATTER_CHOICE (12-09, u14head; one switch for the chain, at 93d2af347) | head `ThrowTeamMateBehaviour.java:94-95, :115-118, :139-150` (no Bullseye dialog, PASS_RESULT only, the new re-roll message); head `StepDispatchScatterPlayer.java:102-120` (always scatter, PASS_RESULT published); head `StepSwoop.java:221-263` (Bullseye as the dialog's modifying skill, `handleSkillChoice`); head `StepInitScatterPlayer.java:217-438` (`handleBullseye`, `scatterThrownPlayer`: reduction asked before the first scatter, a re-roll offered after each roll while Bullseye is unused, 2 or 3 scatters); `SkillUse.REDUCE_TTM_SCATTER` | bb2025 `throw_team_mate_behaviour.rs`, `step_throw_team_mate.rs` (Bullseye answer unhandled), `step_dispatch_scatter_player.rs`, `step_swoop.rs`, `step_init_scatter_player.rs`; `ffb-model` `skill_use.rs`. Bullseye keeps its 3.2.0 property (head renames it `canReRollTtmScatter` + `reducesTtmScatterOnSuperbThrow`); the dialogs' `messages` / thrown-player square are client display | `a_superb_throw_scatters_twice_with_bullseye_from_the_switch_on`, `a_declined_reduction_scatters_three_times_from_the_switch_on`, `a_re_rolled_scatter_is_replaced_and_not_offered_again_from_the_switch_on`, `a_subpar_throw_with_bullseye_scatters_three_times_from_the_switch_on`, `a_bullseye_choice_from_swoop_is_not_asked_again_from_the_switch_on`, `without_bullseye_the_throw_scatter_is_unchanged_by_the_switch`, `using_bullseye_lands_on_the_target_only_before_the_switch` (upstream `StepInitScatterPlayerTest`), `swoop_or_bullseye_is_one_choice_from_the_switch_on`, `the_pass_result_goes_on_to_the_scatter_from_the_switch_on`, `a_superb_throw_asks_no_bullseye_from_the_switch_on` |
+| n406, n413 | TRICKSTER_RELEASES_CHOMPS (12-12, u14head; at 3e260320d) | head `FieldModel.java:998-1066` (`removeChomp`, `releaseAllChomps`); bb2025 `StepTrickster.java:208-214` (release before the move, ReportChompRemoved each; a stored chomped OLD_DEFENDER_STATE republished unchomped); new bb2025 `StepFirstMoveFuriousOutburst.java:164-165`; bb2025 `StepBlockRollMultiple.java:459-501` (`oldDefenderState`) | `ffb-model` `field_model.rs` (`remove_chomp`, `release_all_chomps`); bb2025 `step_trickster.rs`; `mixed/step_first_move_furious_outburst.rs` (bb2025 games, Rust serves both editions from it); bb2025 `step_block_roll_multiple.rs` | `release_all_chomps_frees_both_directions` (upstream `FieldModelReleaseAllChompsTest`), `trickster_releases_all_chomps_from_the_switch_on`, `furious_outburst_releases_all_chomps_from_the_switch_on` |
+| n326, n327, n337, n338 | DODGE_BLOCK_SETTING (11-12, oracle 1121; at a43be1b60) | head `GameState.java:64-65, 255-280, 403-404, 464-467` (per-side gameplay settings); `ServerCommandHandlerUserSettings.java:52-77` and `UtilServerStartGame.java:74-76` (n327: the user-settings flow fills them, the n326 dedicated command is gone again); bb2025 `StepBlockDodge.java:86-90` + `DodgeBlockChoiceService.java:33-105` (Never / Wide Zone / Situational / Always; missing = Situational, n338); `FieldCoordinateBounds.java:56-60` (n337); bb2025 `AbstractDodgingBehaviour.java:47-48` (the dialog names the setting); bb2020 + bb2025 `StepMoveBallAndChain.java:191-195` (n338: no re-roll asked without a setting) | `ffb-model` `game.rs` (`gameplay_settings_home/away`, `set_gameplay_setting(s)`, `get_gameplay_setting`), `field_coordinate.rs`; `driver.rs` state JSON; `mixed/step_block_dodge.rs` (`ask_for_dodge`, `is_critical_push`; Rust serves bb2025 from this file); `mixed/move_/step_move_ball_and_chain.rs`; `ffb-server` `server_command_handler_user_settings.rs`, `util/server_start_game.rs` | `gameplay_settings_are_kept_per_side`, `ask_for_dodge_follows_the_setting` (upstream `DodgeBlockSettingTest`), `the_defending_coach_setting_decides_the_dodge_question_from_the_switch_on`, `whirling_dervish_reroll_needs_a_setting_from_the_switch_on` |
 | n341 | MOVE_NEEDS_SERVER_MOVE_SQUARE (11-12, 1121) | bb2025 `StepInitMoving.java:364-375` updateMoveSquares; no move square -> empty MOVE_STACK, goto end | bb2025 `move_/step_init_moving.rs` | `a_square_beyond_the_rush_limit_ends_the_move_from_the_switch_on` |
 | n391 | DECLINED_MODIFICATION_REPORTED_ONCE (12-04, head) | bb2025 `StateMechanic.java:132` `&& isPreRegeneration()` | `mechanic/state_mechanic.rs` (bb2025 default `report_injury`) | `a_declined_modification_reports_only_cas_after_regeneration_from_the_switch_on` |
 | n417 | CHOMP_AFTER_STAND_UP_IN_BLITZ (12-12, head; net of n415 + n417) | bb2025 `StepChomp.java:86-90` | bb2025 `block/step_chomp.rs` | `a_stood_up_blitzer_chomps_from_the_switch_on` |
@@ -928,7 +934,7 @@ u14head only.
 
 Not ported with these rows: n380's legacy team id (`legacyTeamId`, a step loaded from an old
 save) is save / reload only; the "DO_REQUEST with no apothecary left" branch of bb2025
-StepApothecary belongs to n177 (open). Java's null apothecary status is Rust's NO_APOTHECARY
+StepApothecary belongs to n177 (group u15ka-4). Java's null apothecary status is Rust's NO_APOTHECARY
 (`InjuryContext.apothecary_status` is not optional), so n380's null case is the NO_APOTHECARY
 branch. The sender checks (`isFromHandledTeam`, `checkCommandIsFromPlayerTeam`) are the server's
 APOTHECARY_SENDER check (`apothecary_answer_reaches_step`). StepApothecaryMultiple's working list
@@ -975,28 +981,27 @@ context (bb2020 `:160`, bb2025 `:161`); the Rust steps did not, so the move squa
 read stayed stale after a drop. Fixed at base in both editions, no switch
 (`a_handled_context_updates_the_move_squares` ×2).
 
-### Open rows (22)
+Group C base change (n36 commit): bb2025 StepBlockRollMultiple now removes the acting team's
+Cheering Fans assist after each target's roll, as 3.2.0 does (`StepBlockRollMultiple.java:234`);
+Rust had dropped the call, so the assist survived a multiple block. n177 was ported twice
+(u15kc and u15ka-4); the merge keeps u15ka-4's port.
 
-- n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
+Group C rows still open after u15kc (no switch exists for them yet): n393 + n410 (Trickster
+against Hypnotic Gaze, Black Ink, the Zoat gaze and Look Into My Eyes; head `StepTrickster.java`
+TRICKSTER_TRIGGER / TARGET_PLAYER_ID / `pushPickUpSequence` / `leave`, the bb2025 `Move`
+generator, `TricksterService`, `StepBlackInk`, `StepAutoGazeZoat` and the `LookIntoMyEyes`
+generator: a TricksterTrigger step parameter, a Move-generator change that check_generator_ports
+must allow, and the three special-rule sites).
+
+### Open rows (9)
+
 - n278 `b3664af23` (10-24, bb2020/bb2025, pass block, behaviour): mixed StepPassBlock: On The Ball pass block is allowed during an opposing Dump-off. The active team keeps playing, the interrupted acting player is excluded, and its ...
 - n280 `1cc47fa52` (10-24, bb2025, pass block, behaviour): bb2025 StepPassBlock: clears defenderId during the dump-off pass block (restored afterwards), so the pass blocker's move sequence does not offer Dump-off to the ball ...
 - n281 `43a845f6c` (10-24, bb2025, pass block, behaviour): bb2025: a dump-off pass block uses the new turn mode DUMP_OFF_PASS_BLOCK. It allows team re-rolls but not Pro (RollMechanic.isProReRollAvailable), DumpOffBehaviour ...
 - n283 `351cdeed9` (10-24, bb2025/common, pass block, behaviour): During DUMP_OFF_PASS_BLOCK the interrupted player keeps its MOVING state and active flag (UtilActingPlayer no longer resets it to STANDING; StepPassBlock leaves its ...
-- n302 `36ffc0521` (10-27, bb2025/common, keywords, data): Keyword changes from enum to value class: unknown roster keywords become custom keywords keeping their spelling (they used to collapse to UNKNOWN), with ...
 - n317 `a7f1bfe9a` (10-30, bb2025, leader / team captain re-roll, behaviour): bb2025 RollMechanic: PASS_BLOCK no longer prohibits team re-rolls; TRR/single-use/mascot availability, consumption, Team Captain and mascot reports use the thrower's ...
 - n318 `e0cc1b05e` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: at the end of the pass block clears move squares and recomputes them for the action interrupted by a dump-off; a falling pass blocker only ended ...
 - n319 `ea4c4c2da` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: reverts 318's drop handling, a pass blocker falling over ends the pass block again; net change vs 317 is only the move-square clear/recompute at ...
-- n326 `fa3406ca3` (11-12, bb2025, dodge on stumble, behaviour): bb2025 StepBlockDodge + AbstractDodgingBehaviour split from mixed: whether the defender is asked to use Dodge/Watch Out! on a Stumble follows the defending coach's ...
-- n327 `6a4f0c052` (11-12, common, dodge on stumble, protocol): Dodge-on-Stumble setting delivered through the user-settings flow instead of a dedicated command; server keeps per-side gameplay settings in GameState
-- n337 `a8758a311` (11-12, bb2025/common, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: Wide Zone mode treats the 4 columns nearest each end zone as critical (Situational keeps the end-zone column); only for coaches with ...
-- n338 `a43be1b60` (11-12, bb2025/bb2020, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: a missing setting now counts as Situational (was Always); bb2025 StepMoveBallAndChain: no Whirling Dervish re-roll prompt when the ...
 - n393 `15a4fc06e` (12-12, bb2025, skill: trickster, behaviour): bb2025 Move sequence adds StepTrickster(FOR_GAZE) before HYPNOTIC_GAZE: a gazed Trickster player may move away (skill-use dialog), pick-up steps pushed if placed on ...
-- n395 `d2e1502ec` (12-09, bb2025, steady footing, behaviour): bb2025 StepSteadyFooting only during the player's own activation (acting player, not pass block / kick-off return, bomb turns only original bombardier); stalling rock ...
-- n398 `3d4a1f1db` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 Bullseye: one TTM scatter may be re-rolled (skill-use dialog after each scatter, StepInitScatterPlayer rolls scatters one by one); superb throw scatters 2 ...
-- n400 `b0a3bc4e6` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 StepInitScatterPlayer: reduced (2) scatter on superb throw is optional, skill-use dialog before the first scatter
-- n401 `47f9fcbb4` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 StepSwoop: on a superb throw Swoop and Bullseye reduced scatter asked in one dialog; choosing Bullseye publishes USING_BULLSEYE
-- n404 `93d2af347` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 Bullseye scatter re-roll dialog without Never-use; coach asked for each scatter while the re-roll is unused
-- n406 `268a985bb` (12-12, bb2025, chomp, behaviour): bb2025 Trickster and new bb2025 StepFirstMoveFuriousOutburst release all chomps the player is involved in (FieldModel.releaseAllChomps, ReportChompRemoved); mixed ...
 - n410 `3251a6f1f` (12-12, bb2025, skill: trickster, behaviour): bb2025 Trickster also usable vs Black Ink, "Excuse Me, Are You a Zoat?" (TricksterService pushes StepTrickster before confusion) and Look Into My Eyes (StepTrickster ...
-- n413 `3e260320d` (12-12, bb2025, chomp, behaviour): bb2025 StepTrickster/StepBlockRollMultiple: stored OLD_DEFENDER_STATE no longer restores a chomp released by Trickster (pushback no longer prevented)
 <!-- u15j ledger end -->

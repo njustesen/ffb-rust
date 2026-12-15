@@ -213,4 +213,20 @@ mod tests {
         thrower.temporary_skills.push(SkillWithValue::with_value(ffb_model::model::SkillId::Animosity, "Troll"));
         assert!(SkillMechanic.animosity_exists(&thrower, &catcher));
     }
+
+    /// n302 (36ffc0521): bb2025 `Animosity.Evaluator.keywords` maps through `Keyword.forName`;
+    /// from CUSTOM_KEYWORDS two different custom keywords no longer both read "Unknown".
+    #[test]
+    fn custom_keywords_stay_apart_for_animosity_from_the_switch_on() {
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let (thrower, catcher) = animosity_player(Some("Kroxigor"), vec!["Fungus"]);
+        {
+            let _at = LoadingRevision::set(ServerRevision::base());
+            assert!(SkillMechanic.animosity_exists(&thrower, &catcher));
+        }
+        let _at = LoadingRevision::set(ServerRevision::at("1121").unwrap());
+        assert!(!SkillMechanic.animosity_exists(&thrower, &catcher));
+        let (thrower, catcher) = animosity_player(Some("Kroxigor"), vec!["kroxigor"]);
+        assert!(SkillMechanic.animosity_exists(&thrower, &catcher));
+    }
 }

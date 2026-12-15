@@ -91,6 +91,9 @@ pub struct StepSwoop {
     pub re_rolled_action: Option<String>,
     /// Java: state.reRollSource
     pub re_roll_source: Option<String>,
+    /// Upstream (§U1.5 BULLSEYE_SCATTER_CHOICE, 3d4a1f1db; head StepSwoop state.passResult): the
+    /// throw's result, PASS_RESULT from StepDispatchScatterPlayer.
+    pub pass_result: Option<ffb_model::enums::PassOutcome>,
 }
 
 impl StepSwoop {
@@ -109,6 +112,7 @@ impl StepSwoop {
             swoop_direction: None,
             re_rolled_action: None,
             re_roll_source: None,
+            pass_result: None,
         }
     }
 }
@@ -143,6 +147,12 @@ impl Step for StepSwoop {
             .map(|a| re_rolled_actions::java_name(a).unwrap_or(a)).into());
         obj.insert("reRollSource".into(), self.re_roll_source.as_deref()
             .map(|s| re_roll_sources::java_name(s).unwrap_or(s)).into());
+        // Head (BULLSEYE_SCATTER_CHOICE) PASS_RESULT, in data of a revision that has it only.
+        if ffb_model::model::server_revision::loading_revision()
+            .is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE)
+        {
+            obj.insert("passResult".into(), step_json::pass_result(self.pass_result, false));
+        }
     }
 
     /// Java bb2025 `StepSwoop.initFrom` (:275-290).
@@ -160,6 +170,12 @@ impl Step for StepSwoop {
         let (action, source, _single) = j.re_roll();
         self.re_rolled_action = action;
         self.re_roll_source = source;
+        self.pass_result = j.opt_str("passResult").as_deref().and_then(|n| match n {
+            "FUMBLE" | "SAVED_FUMBLE" => Some(ffb_model::enums::PassOutcome::Fumble),
+            "INACCURATE" => Some(ffb_model::enums::PassOutcome::Inaccurate),
+            "ACCURATE" => Some(ffb_model::enums::PassOutcome::Complete),
+            _ => None,
+        });
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -178,6 +194,26 @@ impl Step for StepSwoop {
                         || !crate::util::offered_skill_service::OfferedSkillService::new().is_offered(game, Some(*skill_id)))
                 {
                     return StepOutcome::cont();
+                }
+                // §U1.5 BULLSEYE_SCATTER_CHOICE (n401 47f9fcbb4; head StepSwoop.java:221-231
+                // handleSkillChoice): on a superb throw the coach decides about Swoop and the
+                // reduced scatter of Bullseye at once -- the Bullseye answer is no swoop; without
+                // a swoop the Bullseye choice is reported and published as USING_BULLSEYE.
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE) {
+                    let bullseye = self.find_bullseye(game);
+                    let using_bullseye = bullseye.is_some() && *use_skill && bullseye == Some(*skill_id);
+                    let using_swoop = *use_skill && !using_bullseye;
+                    self.using_swoop = Some(using_swoop);
+                    let mut out = self.execute_step(game, rng);
+                    if let Some(b) = bullseye {
+                        if !using_swoop {
+                            game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
+                                game.acting_player.player_id.clone(), b, using_bullseye,
+                                ffb_model::model::skill_use::SkillUse::REDUCE_TTM_SCATTER));
+                            out = out.publish(StepParameter::UsingBullseye(using_bullseye));
+                        }
+                    }
+                    return out;
                 }
                 // Java: CLIENT_USE_SKILL -> usingSwoop = isSkillUsed -> EXECUTE_STEP
                 self.using_swoop = Some(*use_skill);
@@ -223,12 +259,26 @@ impl Step for StepSwoop {
             StepParameter::GotoLabelOnFallDown(v) => { self.goto_label_on_fall_down = v.clone(); true }
             StepParameter::CoordinateFrom(v) => { self.coordinate_from = *v; true }
             StepParameter::CoordinateTo(v) => { self.coordinate_to = Some(*v); true }
+            // Head StepSwoop (BULLSEYE_SCATTER_CHOICE): PASS_RESULT. Only published while this
+            // step is on the stack from the switch on (StepDispatchScatterPlayer).
+            StepParameter::PassResultParam(v) => { self.pass_result = Some(*v); true }
             _ => false,
         }
     }
 }
 
 impl StepSwoop {
+    /// Head `StepSwoop.findBullseye` (:236-240): the acting thrower's Bullseye on an ACCURATE
+    /// throw (the 3.2.0 Bullseye property; head renames it reducesTtmScatterOnSuperbThrow).
+    fn find_bullseye(&self, game: &Game) -> Option<ffb_model::enums::SkillId> {
+        if self.pass_result != Some(ffb_model::enums::PassOutcome::Complete) {
+            return None;
+        }
+        game.acting_player.player_id.as_deref()
+            .and_then(|id| game.player(id))
+            .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
+    }
+
     /// Java bb2025 `executeSwoop()` = `executeStepHooks(this, state)`, which runs
     /// `skillbehaviour/bb2025/SwoopBehaviour` (ported as `SwoopStepModifier`): roll the throw-in
     /// direction against the chosen square's template, report `swoopDirectionRoll`, offer a
@@ -305,6 +355,16 @@ impl StepSwoop {
             let dialog_skill = game.player(&player_id)
                 .and_then(|p| p.skill_id_with_property(NamedProperties::TTM_SCATTERS_IN_SINGLE_DIRECTION));
             let stop = !game.active_team().has_player(&player_id);
+            // §U1.5 BULLSEYE_SCATTER_CHOICE (head StepSwoop.java:256-263): the thrower's Bullseye
+            // is the dialog's modifying skill (the alternative answer). The dialog's `messages`
+            // text is client display only.
+            let modifying_skill = if game.server_revision
+                .is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE)
+            {
+                self.find_bullseye(game)
+            } else {
+                None
+            };
             crate::util::util_server_dialog::UtilServerDialog::show_dialog(
                 game,
                 ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
@@ -312,6 +372,7 @@ impl StepSwoop {
                         player_id: Some(player_id.clone()),
                         skill: dialog_skill,
                         minimum_roll: 0,
+                        modifying_skill,
                         ..Default::default()
                     },
                 ),
@@ -755,5 +816,67 @@ mod tests {
         let mut obj = serde_json::Map::new();
         StepSwoop::new(String::new()).json_fields(Rules::Bb2025, &mut obj);
         assert!(!obj.contains_key("usingSwoop"));
+    }
+
+    /// §U1.5 BULLSEYE_SCATTER_CHOICE (n401 47f9fcbb4; head StepSwoop.java:221-263, upstream
+    /// StepSwoopTest): on a superb throw the Swoop dialog carries the thrower's Bullseye as the
+    /// alternative; choosing it is no swoop, reported (REDUCE_TTM_SCATTER) and published as
+    /// USING_BULLSEYE; choosing Swoop publishes nothing about Bullseye.
+    #[test]
+    fn swoop_or_bullseye_is_one_choice_from_the_switch_on() {
+        use ffb_model::enums::{PassOutcome, PS_STANDING, SkillId};
+        use ffb_model::model::skill_def::SkillWithValue;
+        let setup = || {
+            let mut game = make_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at("93d2af347").unwrap();
+            add_player(&mut game, "thrower");
+            add_player(&mut game, "thrown");
+            game.team_home.players[0].starting_skills = vec![SkillWithValue::new(SkillId::Bullseye)];
+            game.team_home.players[1].starting_skills = vec![SkillWithValue::new(SkillId::Swoop)];
+            game.home_playing = true;
+            game.field_model.set_player_coordinate("thrown", FieldCoordinate { x: 4, y: 3 });
+            game.field_model.set_player_state("thrown", PlayerState::new(PS_STANDING));
+            game.acting_player.set_player("thrower".into(), PlayerAction::ThrowTeamMate);
+            game.pass_coordinate = Some(FieldCoordinate { x: 8, y: 6 });
+            let mut step = StepSwoop::new("fall".into());
+            step.thrown_player_id = Some("thrown".into());
+            step.thrown_player_coordinate = Some(FieldCoordinate { x: 4, y: 3 });
+            step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+            step.throw_scatter = true;
+            step.set_parameter(&StepParameter::PassResultParam(PassOutcome::Complete));
+            (game, step)
+        };
+        let (mut game, mut step) = setup();
+        step.start(&mut game, &mut GameRng::new(0));
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(d)) => {
+                assert_eq!(d.skill, Some(SkillId::Swoop));
+                assert_eq!(d.modifying_skill, Some(SkillId::Bullseye));
+            }
+            other => panic!("{other:?}"),
+        }
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Bullseye, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.using_swoop, Some(false));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingBullseye(true))));
+        assert!(game.report_list.get_reports().iter().any(|r| (r.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<ffb_model::report::report_skill_use::ReportSkillUse>()
+            .is_some_and(|u| u.skill_use == ffb_model::model::skill_use::SkillUse::REDUCE_TTM_SCATTER && u.used)));
+
+        let (mut game, mut step) = setup();
+        step.start(&mut game, &mut GameRng::new(0));
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Swoop, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.using_swoop, Some(true));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::UsingBullseye(_))));
+
+        // declining both: no swoop, Bullseye declined
+        let (mut game, mut step) = setup();
+        step.start(&mut game, &mut GameRng::new(0));
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Swoop, use_skill: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.using_swoop, Some(false));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingBullseye(false))));
     }
 }

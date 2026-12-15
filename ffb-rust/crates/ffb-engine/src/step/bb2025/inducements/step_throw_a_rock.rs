@@ -151,6 +151,14 @@ impl StepThrowARock {
                 true,
             );
 
+            // §U1.5 STEADY_FOOTING_OWN_ACTIVATION (d2e1502ec, head StepThrowARock.java:127-128):
+            // "bypass Steady Footing, getting hit by the rock is not part of the player's
+            // activation" -- publishParameter(DROP_PLAYER_CONTEXT, dropPlayerContext).
+            if game.server_revision.is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_OWN_ACTIVATION) {
+                return StepOutcome::next()
+                    .with_event(throw_event)
+                    .publish(StepParameter::DropPlayerContext(Box::new(dpc)));
+            }
             // Java: publishParameter(new StepParameter(STEADY_FOOTING_CONTEXT, new SteadyFootingContext(dropPlayerContext)))
             let ctx = SteadyFootingContext::from_drop_player(dpc);
             return StepOutcome::next()
@@ -255,6 +263,9 @@ mod tests {
                 game2.field_model.set_player_coordinate("away1", FieldCoordinate::new(10, 7));
                 game2.field_model.set_player_state("away1", ffb_model::enums::PlayerState::new(PS_STANDING));
 
+                // base: STEADY_FOOTING_CONTEXT (3.2.0 StepThrowARock.java:128)
+                game2.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+                let mut on = game2.clone();
                 let mut step = StepThrowARock::new(true);
                 let out = step.start(&mut game2, &mut GameRng::new(seed));
                 assert_eq!(out.action, StepAction::NextStep);
@@ -262,6 +273,13 @@ mod tests {
                     out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
                     "seed={seed} roll={roll}: expected SteadyFootingContext"
                 );
+                // §U1.5 STEADY_FOOTING_OWN_ACTIVATION (d2e1502ec, head StepThrowARock.java:127-128):
+                // DROP_PLAYER_CONTEXT, Steady Footing bypassed
+                on.server_revision = ffb_model::model::server_revision::ServerRevision::at("d2e1502ec").unwrap();
+                let out = StepThrowARock::new(true).start(&mut on, &mut GameRng::new(seed));
+                assert!(!out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))));
+                assert!(out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(d)
+                    if d.player_id.as_deref() == Some("away1") && d.apothecary_mode == Some(ApothecaryMode::Defender))));
                 return;
             }
         }

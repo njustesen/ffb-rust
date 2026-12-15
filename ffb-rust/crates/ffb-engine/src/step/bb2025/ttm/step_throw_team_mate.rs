@@ -215,6 +215,15 @@ impl Step for StepThrowTeamMate {
                     self.re_roll_source = None;
                 }
             }
+            // §U1.5 BULLSEYE_SCATTER_CHOICE (3d4a1f1db): head BullseyeBehaviour has no command
+            // hook (the land-on-target dialog is gone, Bullseye is decided in StepSwoop /
+            // StepInitScatterPlayer); a Bullseye answer here is unhandled.
+            Action::UseSkill { skill_id, .. }
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE)
+                    && skill_id.properties().contains(&NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW) =>
+            {
+                return StepOutcome::cont();
+            }
             // Java: handleSkillCommand -> BullseyeBehaviour's command hook: usingBullseye, the
             // report, USING_BULLSEYE + PASS_RESULT, NEXT_STEP (SKIP_STEP -- no re-execution).
             Action::UseSkill { skill_id, use_skill }
@@ -283,7 +292,10 @@ mod tests {
     use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING};
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+        let mut g = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        // pinned to base: from BULLSEYE_SCATTER_CHOICE the Bullseye dialog is gone here
+        g.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        g
     }
 
     fn add_thrower(game: &mut Game, id: &str, coord: FieldCoordinate, passing: i32) {
@@ -751,5 +763,38 @@ mod tests {
         let mut obj = serde_json::Map::new();
         StepThrowTeamMate::new().json_fields(Rules::Bb2025, &mut obj);
         assert!(!obj.contains_key("usingBullseye"));
+    }
+
+    /// §U1.5 BULLSEYE_SCATTER_CHOICE (3d4a1f1db; head ThrowTeamMateBehaviour.java:94-95): a
+    /// superb throw by a Bullseye thrower asks nothing and publishes PASS_RESULT only; base asks.
+    #[test]
+    fn a_superb_throw_asks_no_bullseye_from_the_switch_on() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut seed = 0u64;
+        loop { if GameRng::new(seed).d6() == 6 { break; } seed += 1; }
+        for (rev, asked) in [("base", true), ("93d2af347", false)] {
+            let mut game = make_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+            game.home_playing = true;
+            add_thrower(&mut game, "thrower", FieldCoordinate::new(10, 7), 4);
+            game.team_home.players.iter_mut().find(|p| p.id == "thrower").unwrap()
+                .starting_skills.push(SkillWithValue::new(SkillId::Bullseye));
+            game.acting_player.player_id = Some("thrower".into());
+            game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+            let mut step = StepThrowTeamMate::new();
+            step.thrown_player_id = Some("tp1".into());
+            step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+            let out = step.start(&mut game, &mut GameRng::new(seed));
+            assert_eq!(out.prompt.is_some(), asked, "{rev}");
+            if !asked {
+                assert_eq!(out.action, StepAction::NextStep);
+                assert!(out.published.iter().any(|p| matches!(p, StepParameter::PassResultParam(PassOutcome::Complete))));
+                assert!(!out.published.iter().any(|p| matches!(p, StepParameter::UsingBullseye(_))));
+                // a Bullseye answer is unhandled from the switch on
+                let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Bullseye, use_skill: true },
+                    &mut game, &mut GameRng::new(0));
+                assert_eq!(out.action, StepAction::Continue);
+            }
+        }
     }
 }

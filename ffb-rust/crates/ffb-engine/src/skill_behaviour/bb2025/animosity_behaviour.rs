@@ -78,7 +78,12 @@ pub fn execute(hs: &mut StepAnimosityHookState, game: &mut Game, rng: &mut GameR
         do_roll = match (&thrower, &catcher) {
             (Some(t), Some(c)) => match rules {
                 Rules::Bb2020 => Bb2020SkillMechanic::new().animosity_exists(t, c),
-                _ => Bb2025SkillMechanic::new().animosity_exists(t, c),
+                _ => {
+                    // Keyword.forName resolves at the game's revision: custom keywords from
+                    // CUSTOM_KEYWORDS (n302, bb2025 Animosity.java keywords() at 1121).
+                    let _at = ffb_model::model::server_revision::LoadingRevision::set(game.server_revision);
+                    Bb2025SkillMechanic::new().animosity_exists(t, c)
+                }
             },
             _ => false,
         };

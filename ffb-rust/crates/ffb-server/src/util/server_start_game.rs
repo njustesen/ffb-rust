@@ -62,6 +62,9 @@ pub struct MarkerContext<'a> {
     pub session_manager: Arc<Mutex<SessionManager>>,
     /// Java `server.getProperties()`: the FUMBBL URLs and user of the requests `startGame` queues.
     pub properties: Arc<std::collections::HashMap<String, String>>,
+    /// Java `pGameState` for head `setGameplaySettings` (§U1.5 DODGE_BLOCK_SETTING); locked
+    /// briefly, never across an await.
+    pub game_cache: Option<Arc<Mutex<crate::game_cache::GameCache>>>,
 }
 
 impl MarkerContext<'_> {
@@ -184,6 +187,20 @@ pub async fn send_server_join(
     };
 
     let settings_map = send_user_settings(session_manager, session_id, &coach, db, client_properties, debug_log, game_started).await;
+    // Head UtilServerStartGame :74-76 (§U1.5 DODGE_BLOCK_SETTING, n327 6a4f0c052): a joining
+    // coach's settings become the side's gameplay settings.
+    if mode == ClientMode::PLAYER {
+        if let Some(game_cache) = marker_ctx.as_ref().and_then(|ctx| ctx.game_cache.as_ref()) {
+            let mut cache = game_cache.lock().unwrap();
+            if let Some(game) = cache.get_game_state_by_id_mut(game_id).and_then(|gs| gs.get_game_mut()) {
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::DODGE_BLOCK_SETTING) {
+                    let settings: std::collections::BTreeMap<String, String> = settings_map.iter()
+                        .map(|(k, v)| (k.get_key().to_string(), v.clone())).collect();
+                    game.set_gameplay_settings(home_team, &settings);
+                }
+            }
+        }
+    }
 
     let silent_join = mode == ClientMode::SPECTATOR && account_properties.iter().any(|p| p == "ADMIN");
     if !silent_join {
@@ -717,6 +734,7 @@ mod tests {
             dispatch_tx,
             session_manager: Arc::clone(&sm),
             properties: Arc::new(std::collections::HashMap::new()),
+            game_cache: None,
         };
         ctx.load_auto("Watcher".into(), SortMode::None, 7, 42);
         processor.lock().unwrap().run().unwrap();

@@ -29,6 +29,14 @@ use crate::step::action::block::util_block_sequence::init_pushback;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
 use crate::util::util_server_pushback::UtilServerPushback;
 
+/// Upstream `CommonProperty.SETTING_DODGE_BLOCK` key and its `CommonPropertyValue`s (§U1.5
+/// DODGE_BLOCK_SETTING; head CommonProperty.java:19, CommonPropertyValue.java:14-17).
+pub const SETTING_DODGE_BLOCK: &str = "setting.dodgeBlock";
+pub const SETTING_DODGE_BLOCK_ALWAYS: &str = "dodgeBlockAlways";
+pub const SETTING_DODGE_BLOCK_WIDE_ZONE: &str = "dodgeBlockWideZone";
+pub const SETTING_DODGE_BLOCK_SITUATIONAL: &str = "dodgeBlockSituational";
+pub const SETTING_DODGE_BLOCK_NEVER: &str = "dodgeBlockNever";
+
 /// Java: `StepBlockDodge.StepState` — mutable state passed through `executeStepHooks`.
 /// Exported so `AbstractDodgingStepModifier` can downcast to it.
 #[derive(Debug, Default)]
@@ -66,6 +74,31 @@ impl StepBlockDodge {
     /// any grab-mode square is near a sideline/endzone, or would cross the midfield
     /// line on the first turn after kickoff.
     fn find_dodge_choice(game: &Game) -> bool {
+        Self::is_critical_push(game,
+            &[FieldCoordinateBounds::SIDELINE_LOWER, FieldCoordinateBounds::SIDELINE_UPPER],
+            &[FieldCoordinateBounds::ENDZONE_HOME, FieldCoordinateBounds::ENDZONE_AWAY])
+    }
+
+    /// Upstream bb2025 `DodgeBlockChoiceService.askForDodge(game, setting)` (§U1.5
+    /// DODGE_BLOCK_SETTING, n326/n337/n338; head DodgeBlockChoiceService.java:33-48): the
+    /// defending coach's setting.dodgeBlock decides; a missing value counts as Situational
+    /// (the base `findDodgeChoice`), an unknown one as Always.
+    pub fn ask_for_dodge(game: &Game, setting: Option<&str>) -> bool {
+        let mode = setting.filter(|s| !s.is_empty()).unwrap_or(SETTING_DODGE_BLOCK_SITUATIONAL);
+        match mode {
+            SETTING_DODGE_BLOCK_NEVER => false,
+            SETTING_DODGE_BLOCK_SITUATIONAL => Self::find_dodge_choice(game),
+            SETTING_DODGE_BLOCK_WIDE_ZONE => Self::is_critical_push(game,
+                &[FieldCoordinateBounds::UPPER_WIDE_ZONE_HOME, FieldCoordinateBounds::UPPER_WIDE_ZONE_AWAY,
+                  FieldCoordinateBounds::LOWER_WIDE_ZONE_HOME, FieldCoordinateBounds::LOWER_WIDE_ZONE_AWAY],
+                &[FieldCoordinateBounds::ENDZONE_HOME_WIDE_ZONE, FieldCoordinateBounds::ENDZONE_AWAY_WIDE_ZONE]),
+            _ => true,
+        }
+    }
+
+    /// Java `findDodgeChoice` / head `DodgeBlockChoiceService.isCriticalPush(game, sidelineRows,
+    /// endzoneBounds)` (:58-105): the base rows are the sideline rows and the end-zone columns.
+    fn is_critical_push(game: &Game, sideline_rows: &[FieldCoordinateBounds], endzone_bounds: &[FieldCoordinateBounds]) -> bool {
         let attacker_id = match &game.acting_player.player_id {
             Some(id) => id.clone(),
             None => return false,
@@ -150,10 +183,7 @@ impl StepBlockDodge {
         }
         let sideline_push = grab_squares.iter().any(|sq| {
             let c = sq.coordinate;
-            FieldCoordinateBounds::SIDELINE_LOWER.is_in_bounds(c)
-                || FieldCoordinateBounds::SIDELINE_UPPER.is_in_bounds(c)
-                || FieldCoordinateBounds::ENDZONE_HOME.is_in_bounds(c)
-                || FieldCoordinateBounds::ENDZONE_AWAY.is_in_bounds(c)
+            sideline_rows.iter().any(|b| b.is_in_bounds(c)) || endzone_bounds.iter().any(|b| b.is_in_bounds(c))
         });
 
         let attacker_home = game.team_home.players.iter().any(|p| p.id == attacker_id);
@@ -172,7 +202,17 @@ impl StepBlockDodge {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java step 1: lazy-compute ask_for_skill
         if self.ask_for_skill.is_none() {
-            self.ask_for_skill = Some(Self::find_dodge_choice(game));
+            // §U1.5 DODGE_BLOCK_SETTING (head bb2025 StepBlockDodge.java:86-90): the defending
+            // coach's setting decides.
+            self.ask_for_skill = Some(if game.rules == ffb_model::enums::Rules::Bb2025
+                && game.server_revision.is_on(ffb_model::model::server_revision::sw::DODGE_BLOCK_SETTING)
+            {
+                let defender_is_home = game.defender_id.as_deref()
+                    .is_some_and(|id| game.team_home.players.iter().any(|p| p.id == id));
+                Self::ask_for_dodge(game, game.get_gameplay_setting(defender_is_home, SETTING_DODGE_BLOCK))
+            } else {
+                Self::find_dodge_choice(game)
+            });
         }
 
         // Java `AbstractDodgingBehaviour.handleExecuteStepHook`:
@@ -217,6 +257,8 @@ impl StepBlockDodge {
                     }
                 });
             let old_has_tz = self.old_defender_state.map(|s| s.has_tacklezones()).unwrap_or(false);
+            let dodge_setting = game.rules == ffb_model::enums::Rules::Bb2025
+                && game.server_revision.is_on(ffb_model::model::server_revision::sw::DODGE_BLOCK_SETTING);
             if let (Some(skill), true, true) = (ask_skill, self.ask_for_skill.unwrap_or(false), old_has_tz) {
                 if let Some(defender_id) = game.defender_id.clone() {
                     // Java AbstractDodgingBehaviour: UtilServerDialog.showDialog(step.getGameState(),
@@ -228,6 +270,10 @@ impl StepBlockDodge {
                                 player_id: Some(defender_id.clone()),
                                 skill: Some(skill),
                                 minimum_roll: 0,
+                                // Head bb2025 AbstractDodgingBehaviour :47-48 (DODGE_BLOCK_SETTING):
+                                // the dialog names the setting and its Always value.
+                                menu_property: dodge_setting.then(|| SETTING_DODGE_BLOCK.to_string()),
+                                default_value_key: dodge_setting.then(|| SETTING_DODGE_BLOCK_ALWAYS.to_string()),
                                 ..Default::default()
                             },
                         ),
@@ -757,5 +803,67 @@ mod tests {
         );
         let state = game.field_model.player_state("def").unwrap();
         assert_eq!(state.base(), PS_FALLING, "explicit decline must not be overridden by the hook's default");
+    }
+
+    /// Places a home attacker next to an away defender with Dodge, the attacker acting a Block.
+    fn dodge_setup(game: &mut Game, att: FieldCoordinate, def: FieldCoordinate) {
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::enums::SkillId;
+        game.team_home.players.push(Player { id: "att".into(), name: "att".into(), ..Default::default() });
+        game.field_model.set_player_coordinate("att", att);
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("att".into(), ffb_model::enums::PlayerAction::Block);
+        game.home_playing = true;
+        add_defender(game, "def", PS_STANDING);
+        game.field_model.set_player_coordinate("def", def);
+        game.team_away.player_mut("def").unwrap().starting_skills.push(SkillWithValue::new(SkillId::Dodge));
+    }
+
+    /// Upstream DodgeBlockChoiceService.askForDodge (§U1.5 DODGE_BLOCK_SETTING, n326 / n337 / n338;
+    /// head DodgeBlockChoiceService.java:33-105; upstream DodgeBlockSettingTest): Never never asks,
+    /// Always always does, a missing setting is Situational (the sideline row / end-zone column),
+    /// Wide Zone uses the wide-zone rows and the four end-zone-near columns.
+    #[test]
+    fn ask_for_dodge_follows_the_setting() {
+        let cases = [
+            // (attacker, defender, missing/situational, wide zone)
+            ((10, 7), (11, 7), false, false),  // open field
+            ((10, 4), (11, 4), false, true),   // a push into the upper wide zone
+            ((10, 1), (11, 1), true, true),    // a push onto the sideline row
+            ((20, 7), (21, 7), false, true),   // a push into the four columns before the end zone
+            ((23, 7), (24, 7), true, true),    // a push into the end zone
+        ];
+        for (att, def, situational, wide) in cases {
+            let mut game = make_game();
+            dodge_setup(&mut game, FieldCoordinate::new(att.0, att.1), FieldCoordinate::new(def.0, def.1));
+            assert_eq!(StepBlockDodge::ask_for_dodge(&game, None), situational, "{def:?} missing");
+            assert_eq!(StepBlockDodge::ask_for_dodge(&game, Some(SETTING_DODGE_BLOCK_SITUATIONAL)), situational, "{def:?}");
+            assert_eq!(StepBlockDodge::ask_for_dodge(&game, Some(SETTING_DODGE_BLOCK_WIDE_ZONE)), wide, "{def:?} wide");
+            assert!(StepBlockDodge::ask_for_dodge(&game, Some(SETTING_DODGE_BLOCK_ALWAYS)));
+            assert!(!StepBlockDodge::ask_for_dodge(&game, Some(SETTING_DODGE_BLOCK_NEVER)));
+        }
+    }
+
+    /// Head bb2025 StepBlockDodge.java:86-90 (§U1.5 DODGE_BLOCK_SETTING): the defending side's
+    /// stored setting decides; base asks on the push risk alone.
+    #[test]
+    fn the_defending_coach_setting_decides_the_dodge_question_from_the_switch_on() {
+        use ffb_model::prompts::AgentPrompt;
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, setting, asked) in [
+            ("base", Some(SETTING_DODGE_BLOCK_ALWAYS), false),
+            ("a43be1b60", Some(SETTING_DODGE_BLOCK_ALWAYS), true),
+            ("a43be1b60", None, false),
+            ("a43be1b60", Some(SETTING_DODGE_BLOCK_NEVER), false),
+        ] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            dodge_setup(&mut game, FieldCoordinate::new(10, 7), FieldCoordinate::new(11, 7));
+            game.set_gameplay_setting(false, SETTING_DODGE_BLOCK, setting);
+            let mut step = StepBlockDodge::new();
+            step.old_defender_state = Some(PlayerState::new(PS_STANDING));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(matches!(out.prompt, Some(AgentPrompt::SkillUse { .. })), asked, "{rev} {setting:?}");
+        }
     }
 }

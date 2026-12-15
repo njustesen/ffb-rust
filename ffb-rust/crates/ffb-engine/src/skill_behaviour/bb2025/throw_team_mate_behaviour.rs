@@ -235,8 +235,17 @@ impl StepThrowTeamMateState {
                     let has_bullseye = game.player(&thrower_id)
                         .map(|p| p.has_skill_property(NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
                         .unwrap_or(false);
+                    // §U1.5 BULLSEYE_SCATTER_CHOICE (3d4a1f1db; head ThrowTeamMateBehaviour.java:146):
+                    // "... for a Superb result and only two scatters with Bullseye."
+                    let bullseye_text = if game.server_revision
+                        .is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE)
+                    {
+                        "only two scatters with Bullseye"
+                    } else {
+                        "to trigger Bullseye"
+                    };
                     vec![Some(if has_bullseye {
-                        format!("This is a Subpar result. Re-roll needed: {} for a Superb result and to trigger Bullseye.", target_text)
+                        format!("This is a Subpar result. Re-roll needed: {} for a Superb result and {}.", target_text, bullseye_text)
                     } else {
                         format!("This is a Subpar result. Re-roll for a chance at a Superb result ({}, SPP and easier landing).", target_text)
                     })]
@@ -275,6 +284,14 @@ impl StepThrowTeamMateState {
                 let has_bullseye = game.player(&thrower_id)
                     .map(|p| p.has_skill_property(NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
                     .unwrap_or(false);
+                // §U1.5 BULLSEYE_SCATTER_CHOICE (3d4a1f1db; head ThrowTeamMateBehaviour.java:94-95,
+                // :115-118): an ACCURATE throw only publishes PASS_RESULT; Bullseye is asked in
+                // StepSwoop / StepInitScatterPlayer, and USING_BULLSEYE is not published here.
+                let bullseye_choice = game.server_revision
+                    .is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE);
+                if bullseye_choice {
+                    return self.handle_pass_result().with_event(roll_event);
+                }
                 if pass_result == PassOutcome::Complete && has_bullseye && self.using_bullseye.is_none() {
                     // Java: showDialog(new DialogSkillUseParameter(thrower, Bullseye, 0)) + CONTINUE.
                     // Rust auto-declined with no prompt, so the coach (and the heuristic's two

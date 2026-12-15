@@ -94,6 +94,21 @@ UPSTREAM_CLASS_KEYS = {
     ("StepDropFallingPlayers", "accept", "BALL_KNOCKED_LOOSE"): "STRIP_BALL_NO_SAFE_PAIR_OF_HANDS",
     ("StepInitScatterPlayer", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
     ("StepMoveBallAndChain", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
+    ("StepApplyKickoffResult", "publish", "INJURY_RESULT"): "BALL_AND_CHAIN_PITCH_INVASION",
+    ("StepThrowARock", "publish", "DROP_PLAYER_CONTEXT"): "STEADY_FOOTING_OWN_ACTIVATION",
+    ("StepDispatchScatterPlayer", "publish", "PASS_RESULT_PARAM"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepInitScatterPlayer", "accept", "PASS_RESULT_PARAM"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepInitScatterPlayer", "report", "REPORTSCATTERPLAYER"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepInitScatterPlayer", "report", "REPORTSKILLUSE"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepSwoop", "accept", "PASS_RESULT_PARAM"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepSwoop", "publish", "USING_BULLSEYE"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepSwoop", "report", "REPORTSKILLUSE"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepTrickster", "accept", "OLD_DEFENDER_STATE"): "TRICKSTER_RELEASES_CHOMPS",
+    ("StepTrickster", "publish", "OLD_DEFENDER_STATE"): "TRICKSTER_RELEASES_CHOMPS",
+    ("StepTrickster", "report", "REPORTCHOMPREMOVED"): "TRICKSTER_RELEASES_CHOMPS",
+    ("StepFirstMoveFuriousOutburst", "report", "REPORTCHOMPREMOVED"): "TRICKSTER_RELEASES_CHOMPS",
+    # §U1.5 u15ka-5 (n119, 0909 bb2025 StepFallDown.java:86-95): the fall is a DropPlayerContext.
+    ("StepFallDown", "publish", "DROP_PLAYER_CONTEXT"): "DWARFEN_GRIT",
     # §U1.5 group B (u15kb): the 1121 pick-up rework reports ADD_AGILITY_MODIFIER.
     ("StepPickUp", "report", "REPORTSKILLUSE"): "OPTIONAL_DODGE_MODIFIERS",
     # §U1.5 group B (u15kb-6): the 1121 bb2025 StepJumpUp (n241/n245) holds failJumpUp

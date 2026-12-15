@@ -67,7 +67,24 @@ pub struct StepInitScatterPlayer {
     /// Upstream (after 3.2.0, §U1.5 ILL_CARRY_YOU): isCarriedPlayer -- the I'll Carry You partner
     /// scattering off its carrier (0909 StepInitScatterPlayer.java:83).
     is_carried_player: bool,
+    // ── §U1.5 BULLSEYE_SCATTER_CHOICE (n398 3d4a1f1db .. n404 93d2af347; head :100-108) ──
+    /// Head `passResult` (PASS_RESULT from StepDispatchScatterPlayer).
+    pass_result: Option<ffb_model::enums::PassOutcome>,
+    /// Head `scatterCount`: throw scatters that are final.
+    scatter_count: i32,
+    /// Head `scatterStartCoordinate` / `scatterEndCoordinate` (the end only while the roll is
+    /// not final yet).
+    scatter_start: Option<FieldCoordinate>,
+    scatter_end: Option<FieldCoordinate>,
+    /// Head `reRollingScatter`.
+    re_rolling_scatter: bool,
+    /// Head `usingBullseye` (Boolean): the reduced-scatter choice, None while undecided.
+    bullseye_choice: Option<bool>,
 }
+
+/// Head `THROW_SCATTERS` / `REDUCED_THROW_SCATTERS` (:93-94).
+const THROW_SCATTERS: i32 = 3;
+const REDUCED_THROW_SCATTERS: i32 = 2;
 
 impl StepInitScatterPlayer {
     pub fn new() -> Self {
@@ -86,7 +103,188 @@ impl StepInitScatterPlayer {
             re_roll_source: None,
             swoop_result: None,
             is_carried_player: false,
+            pass_result: None,
+            scatter_count: 0,
+            scatter_start: None,
+            scatter_end: None,
+            re_rolling_scatter: false,
+            bullseye_choice: None,
         }
+    }
+
+    fn bullseye_on(game: &Game) -> bool {
+        game.server_revision.is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE)
+    }
+
+    /// The thrower's Bullseye: head `reducesTtmScatterOnSuperbThrow` / `canReRollTtmScatter`,
+    /// both on Bullseye; Rust keeps Bullseye's 3.2.0 property (canSkipTtmScatterOnSuperbThrow).
+    fn thrower_bullseye(game: &Game) -> Option<ffb_model::enums::SkillId> {
+        game.acting_player.player_id.as_deref()
+            .and_then(|id| game.player(id))
+            .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
+    }
+
+    /// Head `handleBullseye` (:227-261).
+    fn handle_bullseye(&mut self, game: &mut Game, rng: &mut GameRng, skill: ffb_model::enums::SkillId, used: bool) -> StepOutcome {
+        use crate::util::offered_skill_service::OfferedSkillService;
+        use ffb_model::model::skill_use::SkillUse;
+        use ffb_model::report::report_skill_use::ReportSkillUse;
+        let service = OfferedSkillService::new();
+        let acting = game.acting_player.player_id.clone();
+        // The sender check (checkCommandIsFromCurrentPlayer) is the server's.
+        if !service.is_offered(game, Some(skill)) || !service.has_unused(game, acting.as_deref(), Some(skill)) {
+            return StepOutcome::cont();
+        }
+        if self.scatter_end.is_none() && self.is_scatter_reduction_undecided(game) {
+            crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+            // the skill is not marked as used as the re-roll is still available
+            self.bullseye_choice = Some(used);
+            game.report_list.add(ReportSkillUse::new(acting, skill, used, SkillUse::REDUCE_TTM_SCATTER));
+            return self.execute_step(game, rng);
+        }
+        if self.scatter_end.is_none()
+            || !skill.properties().contains(&NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW)
+        {
+            return StepOutcome::cont();
+        }
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+        self.re_rolling_scatter = used;
+        if used {
+            if let Some(id) = acting.as_deref() {
+                crate::step::util_server_steps::mark_skill_used(game, id, skill);
+            }
+        }
+        game.report_list.add(ReportSkillUse::new(acting, skill, used, SkillUse::RE_ROLL_DIRECTION));
+        self.execute_step(game, rng)
+    }
+
+    /// Head `scatterThrownPlayer` (:342-391): scatters from the target square, stopping for the
+    /// reduction choice before the first scatter and for a re-roll choice after each roll.
+    /// `Err` carries the outcome waiting for the coach.
+    fn scatter_thrown_player(&mut self, game: &mut Game, rng: &mut GameRng, fallback: FieldCoordinate,
+        thrown_player_id: &str) -> Result<ScatterResult, StepOutcome>
+    {
+        if self.scatter_start.is_none() {
+            self.scatter_start = Some(game.pass_coordinate.unwrap_or(fallback));
+        }
+        if self.is_scatter_reduction_undecided(game) {
+            return Err(self.offer_scatter_reduction(game));
+        }
+        let mut report_start = self.scatter_start.unwrap();
+        let mut report_end: Option<FieldCoordinate> = None;
+        let mut rolls: Vec<i32> = Vec::new();
+        let mut directions: Vec<Direction> = Vec::new();
+        let mut in_bounds = true;
+        while in_bounds && self.scatter_count < self.find_throw_scatters() {
+            let decided = self.scatter_end.is_some();
+            if !decided || self.re_rolling_scatter {
+                self.re_rolling_scatter = false;
+                let roll = rng.roll_scatter_direction();
+                let direction = Direction::for_roll(roll).expect("d8 is 1..=8");
+                let start = self.scatter_start.unwrap();
+                let (x, y) = scatter_coordinate(start.x, start.y, direction, 1);
+                self.scatter_end = Some(FieldCoordinate::new(x, y));
+                rolls.push(roll);
+                directions.push(direction);
+                report_end = self.scatter_end;
+            } else {
+                // this roll was already reported when the re-roll was offered
+                report_start = self.scatter_end.unwrap();
+            }
+            if !decided && self.is_scatter_re_roll_available(game) {
+                let ev = self.report_throw_scatter(game, report_start, report_end, directions, rolls, thrown_player_id);
+                let out = self.offer_scatter_re_roll(game);
+                return Err(match ev { Some(e) => out.with_event(e), None => out });
+            }
+            let end = self.scatter_end.unwrap();
+            in_bounds = end.is_on_pitch();
+            if in_bounds {
+                self.scatter_start = Some(end);
+            }
+            self.scatter_end = None;
+            self.scatter_count += 1;
+        }
+        let reported = !rolls.is_empty();
+        self.report_throw_scatter(game, report_start, report_end, directions, rolls, thrown_player_id);
+        Ok(ScatterResult { reported, ..ScatterResult::new(self.scatter_start.unwrap(), in_bounds) })
+    }
+
+    /// Head `findThrowScatters` (:393-395).
+    fn find_throw_scatters(&self) -> i32 {
+        if self.bullseye_choice == Some(true) { REDUCED_THROW_SCATTERS } else { THROW_SCATTERS }
+    }
+
+    /// Head `isScatterReductionUndecided` (:397-401).
+    fn is_scatter_reduction_undecided(&self, game: &Game) -> bool {
+        self.bullseye_choice.is_none()
+            && self.pass_result == Some(ffb_model::enums::PassOutcome::Complete)
+            && Self::thrower_bullseye(game).is_some()
+    }
+
+    /// Head `offerScatterReduction` (:403-410).
+    fn offer_scatter_reduction(&self, game: &mut Game) -> StepOutcome {
+        let thrower = game.acting_player.player_id.clone().unwrap_or_default();
+        let skill = Self::thrower_bullseye(game);
+        game.field_model.add_move_square(ffb_model::types::MoveSquare::new(self.scatter_start.unwrap(), 0, 0));
+        self.show_bullseye_dialog(game, thrower, skill, ffb_model::model::skill_use::SkillUse::REDUCE_TTM_SCATTER)
+    }
+
+    /// Head `isScatterReRollAvailable` (:412-415): the acting player's unused Bullseye.
+    fn is_scatter_re_roll_available(&self, game: &Game) -> bool {
+        let skill = Self::thrower_bullseye(game);
+        crate::util::offered_skill_service::OfferedSkillService::new()
+            .has_unused(game, game.acting_player.player_id.as_deref(), skill)
+    }
+
+    /// Head `offerScatterReRoll` (:417-430). The dialog's messages ("This is scatter n of m.",
+    /// out of bounds) and thrown-player square are client display.
+    fn offer_scatter_re_roll(&self, game: &mut Game) -> StepOutcome {
+        let thrower = game.acting_player.player_id.clone().unwrap_or_default();
+        let skill = Self::thrower_bullseye(game);
+        if let Some(end) = self.scatter_end.filter(|c| c.is_on_pitch()) {
+            game.field_model.add_move_square(ffb_model::types::MoveSquare::new(end, 0, 0));
+        }
+        self.show_bullseye_dialog(game, thrower, skill, ffb_model::model::skill_use::SkillUse::RE_ROLL_DIRECTION)
+    }
+
+    fn show_bullseye_dialog(&self, game: &mut Game, thrower: String, skill: Option<ffb_model::enums::SkillId>,
+        skill_use: ffb_model::model::skill_use::SkillUse) -> StepOutcome
+    {
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+            game,
+            ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                    player_id: Some(thrower.clone()),
+                    skill,
+                    minimum_roll: 0,
+                    skill_use: Some(skill_use.get_name().to_string()),
+                    ..Default::default()
+                },
+            ),
+            false,
+        );
+        let sk = skill.unwrap_or(ffb_model::enums::SkillId::Bullseye);
+        StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
+            player_id: thrower,
+            skill_id: sk as u16,
+            skill_name: sk.class_name().to_string(),
+        })
+    }
+
+    /// Head `reportThrowScatter` (:432-438), with the matching ScatterPlayer event.
+    fn report_throw_scatter(&self, game: &mut Game, start: FieldCoordinate, end: Option<FieldCoordinate>,
+        directions: Vec<Direction>, rolls: Vec<i32>, thrown_player_id: &str) -> Option<GameEvent>
+    {
+        if rolls.is_empty() {
+            return None;
+        }
+        let end = end.unwrap_or(start);
+        game.report_list.add(ffb_model::report::report_scatter_player::ReportScatterPlayer::new(
+            start, end, directions, rolls, Some(true)));
+        Some(GameEvent::ScatterPlayer {
+            player_id: thrown_player_id.to_string(),
+            coords: vec![if end.is_on_pitch() { end } else { start }],
+        })
     }
 
     /// Java: executeStep()
@@ -115,7 +313,7 @@ impl StepInitScatterPlayer {
         };
 
         // Java: if usingBullseye → setRangeRuler/clearMoveSquares (deferred); endCoord = passCoord; handleLanding; return
-        if self.using_bullseye {
+        if self.using_bullseye && !Self::bullseye_on(game) {
             // Range ruler / move squares clearing are client-side only.
             // Java :208-210: new Animation(thrownPlayerCoordinate, passCoordinate, thrownPlayerId, hasBall).
             game.step_animation = Some(ffb_model::model::animation::Animation::thrown(
@@ -126,6 +324,10 @@ impl StepInitScatterPlayer {
         }
 
         let mut start_coord = thrown_player_coord;
+        if self.throw_scatter && Self::bullseye_on(game) {
+            // Head :285-288: setRangeRuler(null); clearMoveSquares() on every execution.
+            game.field_model.clear_move_squares();
+        }
         if self.throw_scatter {
             // Java: setRangeRuler(null); clearMoveSquares(); startCoordinate = game.passCoordinate
             // Range ruler / move squares are client-side only.
@@ -185,6 +387,12 @@ impl StepInitScatterPlayer {
                 let new_state = state.change_base(PS_IN_THE_AIR);
                 self.thrown_player_state = Some(new_state);
                 game.field_model.set_player_state(&thrown_player_id, new_state);
+            }
+        } else if self.throw_scatter && Self::bullseye_on(game) {
+            // Head :308-313: scatterResult = scatterThrownPlayer(); null -> CONTINUE.
+            match self.scatter_thrown_player(game, rng, start_coord, &thrown_player_id) {
+                Ok(r) => scatter_result = r,
+                Err(out) => return out,
             }
         } else {
             // Java: UtilThrowTeamMateSequence.scatterPlayer(this, startCoordinate, throwScatter)
@@ -548,6 +756,18 @@ impl Step for StepInitScatterPlayer {
         if ffb_model::model::server_revision::loading_revision().is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU) {
             obj.insert("isCarriedPlayer".into(), self.is_carried_player.into());
         }
+        // Head (BULLSEYE_SCATTER_CHOICE): PASS_RESULT, SCATTER_COUNT, COORDINATE_FROM / _TO,
+        // RE_ROLLING, USING_BULLSEYE nullable.
+        if ffb_model::model::server_revision::loading_revision()
+            .is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE)
+        {
+            obj.insert("passResult".into(), step_json::pass_result(self.pass_result, false));
+            obj.insert("scatterCount".into(), self.scatter_count.into());
+            obj.insert("coordinateFrom".into(), step_json::coordinate(self.scatter_start));
+            obj.insert("coordinateTo".into(), step_json::coordinate(self.scatter_end));
+            obj.insert("reRolling".into(), self.re_rolling_scatter.into());
+            obj.insert("usingBullseye".into(), self.bullseye_choice.into());
+        }
     }
 
     /// Java bb2025 `StepInitScatterPlayer.initFrom` (:387-405). The Rust-only `reported` flag of
@@ -573,6 +793,17 @@ impl Step for StepInitScatterPlayer {
             sr.coordinate("fieldCoordinate").map(|c| ScatterResult::new(c, !sr.bool("outOfBounds")))
         });
         self.is_carried_player = j.bool("isCarriedPlayer");
+        self.pass_result = j.opt_str("passResult").as_deref().and_then(|n| match n {
+            "FUMBLE" | "SAVED_FUMBLE" => Some(ffb_model::enums::PassOutcome::Fumble),
+            "INACCURATE" => Some(ffb_model::enums::PassOutcome::Inaccurate),
+            "ACCURATE" => Some(ffb_model::enums::PassOutcome::Complete),
+            _ => None,
+        });
+        self.scatter_count = obj.get("scatterCount").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+        self.scatter_start = j.coordinate("coordinateFrom");
+        self.scatter_end = j.coordinate("coordinateTo");
+        self.re_rolling_scatter = j.bool("reRolling");
+        self.bullseye_choice = j.opt_bool("usingBullseye");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -580,6 +811,12 @@ impl Step for StepInitScatterPlayer {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // §U1.5 BULLSEYE_SCATTER_CHOICE (head :217-225): CLIENT_USE_SKILL -> handleBullseye.
+        if let Action::UseSkill { skill_id, use_skill } = action {
+            if Self::bullseye_on(game) {
+                return self.handle_bullseye(game, rng, *skill_id, *use_skill);
+            }
+        }
         // AbstractStepWithReRoll: CLIENT_USE_RE_ROLL sets the source (null = declined), then
         // EXECUTE_STEP → executeStep().
         if let Action::UseReRoll { use_reroll: false } = action {
@@ -604,7 +841,9 @@ impl Step for StepInitScatterPlayer {
             // Optional dynamic params
             StepParameter::IsKickedPlayer(v)         => { self.is_kicked_player = *v; true }
             StepParameter::Direction(v)              => { self.swoop_direction = Some(*v); true }
-            StepParameter::UsingBullseye(v)          => { self.using_bullseye = *v; true }
+            StepParameter::UsingBullseye(v)          => { self.using_bullseye = *v; self.bullseye_choice = Some(*v); true }
+            // Head :197-199 (BULLSEYE_SCATTER_CHOICE); published only from the switch on.
+            StepParameter::PassResultParam(v)        => { self.pass_result = Some(*v); true }
             StepParameter::UsingSwoop(v)             => { self.using_swoop = *v; true }
             StepParameter::OldDefenderState(v)       => { self.old_player_state = Some(*v); true }
             // 0909 :132-134 / :171-173; only ever published with ILL_CARRY_YOU on.
@@ -625,7 +864,10 @@ mod tests {
     use std::collections::HashSet;
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+        let mut g = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        // pinned to base: from BULLSEYE_SCATTER_CHOICE Bullseye no longer lands on the target
+        g.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        g
     }
 
     fn add_player(game: &mut Game, id: &str, coord: FieldCoordinate) {
@@ -1179,6 +1421,8 @@ mod tests {
         use ffb_model::enums::SkillId;
         use ffb_model::model::skill_def::SkillWithValue;
         let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+        // pinned to base: the legacy Bullseye landing (gone from BULLSEYE_SCATTER_CHOICE)
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.home_playing = true;
         add_player(&mut game, "thrown", FieldCoordinate::new(8, 7));
         let land = FieldCoordinate::new(10, 7);
@@ -1284,5 +1528,155 @@ mod tests {
         let mut obj = serde_json::Map::new();
         StepInitScatterPlayer::new().json_fields(Rules::Bb2025, &mut obj);
         assert!(!obj.contains_key("scatterResult"));
+    }
+
+    // ── §U1.5 BULLSEYE_SCATTER_CHOICE (n398 / n400 / n401 / n404), upstream
+    // StepInitScatterPlayerTest at 93d2af347 ──
+
+    const E: i32 = 3;
+    const W: i32 = 7;
+
+    /// A throw to (10,6) by "thrower" (Bullseye when `bullseye`) of "p1", at the switch-on
+    /// revision unless `rev` says otherwise; the direction rolls are queued.
+    fn bullseye_throw(rev: &str, bullseye: bool, result: ffb_model::enums::PassOutcome, rolls: &[i32])
+        -> (Game, StepInitScatterPlayer, GameRng)
+    {
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+        add_player(&mut game, "thrower", FieldCoordinate::new(4, 6));
+        if bullseye {
+            game.team_home.players.iter_mut().find(|p| p.id == "thrower").unwrap()
+                .starting_skills.push(SkillWithValue::new(ffb_model::enums::SkillId::Bullseye));
+        }
+        add_player(&mut game, "p1", FieldCoordinate::new(5, 6));
+        game.acting_player.player_id = Some("thrower".into());
+        game.pass_coordinate = Some(FieldCoordinate::new(10, 6));
+        let mut step = StepInitScatterPlayer::new();
+        step.thrown_player_id = Some("p1".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(5, 6));
+        step.throw_scatter = true;
+        step.set_parameter(&StepParameter::PassResultParam(result));
+        let mut rng = GameRng::new(0);
+        for r in rolls {
+            rng.add_test_roll(ffb_model::model::direction_dice_category::NAME, *r);
+        }
+        (game, step, rng)
+    }
+
+    fn answer(step: &mut StepInitScatterPlayer, game: &mut Game, rng: &mut GameRng, used: bool) -> StepOutcome {
+        step.handle_command(&Action::UseSkill { skill_id: ffb_model::enums::SkillId::Bullseye, use_skill: used }, game, rng)
+    }
+
+    fn dialog_skill_use(game: &Game) -> Option<String> {
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(d)) => d.skill_use.clone(),
+            _ => None,
+        }
+    }
+
+    /// `superbThrowScattersOnlyTwiceWithBullseye` / `reRollIsOfferedBeforeTheNextScatterIsRolled`:
+    /// the reduction is asked before any roll; each roll then offers the re-roll.
+    #[test]
+    fn a_superb_throw_scatters_twice_with_bullseye_from_the_switch_on() {
+        use ffb_model::enums::PassOutcome;
+        let (mut game, mut step, mut rng) = bullseye_throw("93d2af347", true, PassOutcome::Complete, &[E, E, E]);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(!game.report_list.has_report(ffb_model::report::report_id::ReportId::SCATTER_PLAYER));
+        assert_eq!(dialog_skill_use(&game).as_deref(), Some("reduceTtmScatter"));
+        let out = answer(&mut step, &mut game, &mut rng, true);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(dialog_skill_use(&game).as_deref(), Some("reRollDirection"));
+        answer(&mut step, &mut game, &mut rng, false);
+        let out = answer(&mut step, &mut game, &mut rng, false);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.field_model.player_coordinate("p1"), Some(FieldCoordinate::new(12, 6)));
+        let uses: Vec<_> = game.report_list.get_reports().iter()
+            .filter_map(|r| (r.as_ref() as &dyn std::any::Any).downcast_ref::<ffb_model::report::report_skill_use::ReportSkillUse>())
+            .map(|r| (r.skill_use, r.used)).collect();
+        use ffb_model::model::skill_use::SkillUse;
+        assert_eq!(uses, vec![(SkillUse::REDUCE_TTM_SCATTER, true), (SkillUse::RE_ROLL_DIRECTION, false),
+            (SkillUse::RE_ROLL_DIRECTION, false)]);
+    }
+
+    /// `superbThrowScattersThreeTimesIfBullseyeIsDeclined`.
+    #[test]
+    fn a_declined_reduction_scatters_three_times_from_the_switch_on() {
+        use ffb_model::enums::PassOutcome;
+        let (mut game, mut step, mut rng) = bullseye_throw("93d2af347", true, PassOutcome::Complete, &[E, E, E]);
+        step.start(&mut game, &mut rng);
+        for _ in 0..4 {
+            answer(&mut step, &mut game, &mut rng, false);
+        }
+        assert_eq!(game.field_model.player_coordinate("p1"), Some(FieldCoordinate::new(13, 6)));
+    }
+
+    /// `reRollReplacesTheScatterAndIsNotOfferedAgain`: the re-roll marks Bullseye used.
+    #[test]
+    fn a_re_rolled_scatter_is_replaced_and_not_offered_again_from_the_switch_on() {
+        use ffb_model::enums::PassOutcome;
+        let (mut game, mut step, mut rng) = bullseye_throw("93d2af347", true, PassOutcome::Complete, &[E, W, W]);
+        step.start(&mut game, &mut rng);
+        answer(&mut step, &mut game, &mut rng, true);
+        let out = answer(&mut step, &mut game, &mut rng, true);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.field_model.player_coordinate("p1"), Some(FieldCoordinate::new(8, 6)));
+        assert!(game.acting_player.used_skills.contains(&ffb_model::enums::SkillId::Bullseye));
+        let scatters = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::SCATTER_PLAYER).count();
+        assert_eq!(scatters, 2);
+    }
+
+    /// `subparThrowWithBullseyeScattersThreeTimes`: no reduction offer, re-roll offers only.
+    #[test]
+    fn a_subpar_throw_with_bullseye_scatters_three_times_from_the_switch_on() {
+        use ffb_model::enums::PassOutcome;
+        let (mut game, mut step, mut rng) = bullseye_throw("93d2af347", true, PassOutcome::Inaccurate, &[E, E, E]);
+        step.start(&mut game, &mut rng);
+        assert_eq!(dialog_skill_use(&game).as_deref(), Some("reRollDirection"));
+        answer(&mut step, &mut game, &mut rng, false);
+        answer(&mut step, &mut game, &mut rng, false);
+        answer(&mut step, &mut game, &mut rng, false);
+        assert_eq!(game.field_model.player_coordinate("p1"), Some(FieldCoordinate::new(13, 6)));
+    }
+
+    /// `reducedScatterIsNotOfferedIfAlreadyDecidedWithSwoop`: USING_BULLSEYE from StepSwoop.
+    #[test]
+    fn a_bullseye_choice_from_swoop_is_not_asked_again_from_the_switch_on() {
+        use ffb_model::enums::PassOutcome;
+        let (mut game, mut step, mut rng) = bullseye_throw("93d2af347", true, PassOutcome::Complete, &[E, E]);
+        step.set_parameter(&StepParameter::UsingBullseye(true));
+        step.start(&mut game, &mut rng);
+        assert_eq!(dialog_skill_use(&game).as_deref(), Some("reRollDirection"));
+        answer(&mut step, &mut game, &mut rng, false);
+        answer(&mut step, &mut game, &mut rng, false);
+        assert_eq!(game.field_model.player_coordinate("p1"), Some(FieldCoordinate::new(12, 6)));
+    }
+
+    /// Without Bullseye the switch changes nothing: same dice, same landing, one scatter report.
+    #[test]
+    fn without_bullseye_the_throw_scatter_is_unchanged_by_the_switch() {
+        use ffb_model::enums::PassOutcome;
+        let land = |rev: &str| {
+            let (mut game, mut step, mut rng) = bullseye_throw(rev, false, PassOutcome::Complete, &[E, 1, W]);
+            let out = step.start(&mut game, &mut rng);
+            assert_eq!(out.action, StepAction::NextStep);
+            (game.field_model.player_coordinate("p1"), rng.call_count, game.report_list.get_reports().len())
+        };
+        assert_eq!(land("base"), land("93d2af347"));
+    }
+
+    /// Base: the legacy USING_BULLSEYE still lands on the target; from the switch on it scatters.
+    #[test]
+    fn using_bullseye_lands_on_the_target_only_before_the_switch() {
+        use ffb_model::enums::PassOutcome;
+        for (rev, target) in [("base", true), ("93d2af347", false)] {
+            let (mut game, mut step, mut rng) = bullseye_throw(rev, false, PassOutcome::Complete, &[E, E, E]);
+            step.set_parameter(&StepParameter::UsingBullseye(true));
+            step.start(&mut game, &mut rng);
+            assert_eq!(game.field_model.player_coordinate("p1") == Some(FieldCoordinate::new(10, 6)), target, "{rev}");
+        }
     }
 }

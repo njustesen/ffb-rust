@@ -965,6 +965,14 @@ impl StepEndTurn {
                     game.away_additional_assists = 0;
                 }
             }
+            // CHEERING_FANS_IN_TURN_DATA (n36; StepEndTurn.java:238 at 0909): right after
+            // removeAdditionalAssist, in the same REGULAR / BLITZ block.
+            if matches!(game.turn_mode, TurnMode::Regular | TurnMode::Blitz)
+                && game.server_revision.is_on(ffb_model::model::server_revision::sw::CHEERING_FANS_IN_TURN_DATA)
+            {
+                let left = if game.home_playing { game.home_additional_assists } else { game.away_additional_assists };
+                game.turn_data_mut().cheering_fans_block_assist = left;
+            }
             // Java `bb2025/StepEndTurn:246`: `getGameState().resetShadowers()` — unconditional,
             // every turn end. Rust never cleared the list, so the BB2025 once-per-MA Shadowing cap
             // (`movement > shadowingCount`) accumulated over the whole game and a shadower Java

@@ -1473,6 +1473,14 @@ impl DriverGameState {
             game.status = status;
         }
         game.kicking_swarmers = json["swarmingPlayerActual"].as_i64().unwrap_or(0) as i32;
+        // Head GameState.initFrom :464-467 (§U1.5 DODGE_BLOCK_SETTING).
+        let read_settings = |v: &serde_json::Value| -> std::collections::BTreeMap<String, String> {
+            v.as_object().map(|o| o.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect()).unwrap_or_default()
+        };
+        game.gameplay_settings_home = read_settings(&json["gameplaySettingsHome"]);
+        game.gameplay_settings_away = read_settings(&json["gameplaySettingsAway"]);
         let pass = &json["passState"];
         // Java PassState.initFrom (:164-184).
         game.pass_catcher_id = get_str(&pass["catcherId"]);
@@ -1532,6 +1540,17 @@ impl DriverGameState {
         let zapped: Vec<String> = g.zapped_players.iter().map(|z| z.original_player.id.clone()).collect();
         obj.insert("playerIds".into(), zapped.into());
         obj.insert("swarmingPlayerActual".into(), g.kicking_swarmers.into());
+        // Head GameState.toJsonValue :403-404 (§U1.5 DODGE_BLOCK_SETTING), in data of a revision
+        // that has it only.
+        if ffb_model::model::server_revision::loading_revision()
+            .is_on(ffb_model::model::server_revision::sw::DODGE_BLOCK_SETTING)
+        {
+            let to_json = |m: &std::collections::BTreeMap<String, String>| -> Value {
+                Value::Object(m.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect())
+            };
+            obj.insert("gameplaySettingsHome".into(), to_json(&g.gameplay_settings_home));
+            obj.insert("gameplaySettingsAway".into(), to_json(&g.gameplay_settings_away));
+        }
         // Java PassState.toJsonValue (:144-161), R5.4d2: the game's pass state.
         let mut pass = serde_json::Map::new();
         pass.insert("catcherId".into(), g.pass_catcher_id.as_deref().into());

@@ -273,8 +273,19 @@ impl StepSteadyFooting {
         let down_already = game.server_revision
             .is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_NOT_ON_GROUND)
             && player_state.is_prone_or_stunned();
+        // §U1.5 STEADY_FOOTING_OWN_ACTIVATION (d2e1502ec, 12-09; head StepSteadyFooting.java:186):
+        //   ... || !isDuringActivation(game, player) (:264-270). The stalling rock (the only
+        //   InjuryResult-with-commands context, StallingExtension) bypasses Steady Footing at head
+        //   (StallingExtension publishes DROP_PLAYER_CONTEXT, "getting hit by the rock is not part
+        //   of the player's activation"); here it is dropped by fail() at once.
+        let own_activation = game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_OWN_ACTIVATION);
+        let outside_activation = own_activation
+            && (!is_during_activation(game, &player_id)
+                || self.context.as_ref().is_some_and(|c| c.injury_result().is_some() && !c.deferred_commands.is_empty()));
         if self.skip
             || !has_steady_footing
+            || outside_activation
             || player_state.is_hypnotized()
             || player_state.is_confused()
             || player_state.base() == PS_HIT_ON_GROUND
@@ -499,6 +510,19 @@ impl StepSteadyFooting {
     }
 }
 
+/// Upstream `StepSteadyFooting.isDuringActivation` (d2e1502ec, head :264-270): Steady Footing only
+/// during the player's own activation. Pass block and kick-off return moves are no activations
+/// although the mover is the acting player; in a bomb turn only the original bombardier is
+/// activated, not a player throwing the bomb back.
+pub(crate) fn is_during_activation(game: &Game, player_id: &str) -> bool {
+    use ffb_model::enums::TurnMode;
+    let turn_mode = game.turn_mode;
+    game.acting_player.player_id.as_deref() == Some(player_id)
+        && turn_mode != TurnMode::PassBlock
+        && turn_mode != TurnMode::KickoffReturn
+        && (!turn_mode.is_bomb_turn() || game.original_bombardier.as_deref() == Some(player_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,7 +537,10 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        let mut g = Game::new(home, away, Rules::Bb2025);
+        // pinned to base: from STEADY_FOOTING_OWN_ACTIVATION only the acting player is asked
+        g.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        g
     }
 
     fn bare_player(id: &str) -> Player {
@@ -1068,5 +1095,72 @@ mod tests {
             }
         }
         panic!("no seed rolls 6");
+    }
+
+    /// §U1.5 STEADY_FOOTING_OWN_ACTIVATION (d2e1502ec): upstream `StepSteadyFootingTest` --
+    /// offered to the acting player in a regular / blitz turn and to the original bombardier;
+    /// not to another player, without an acting player, in a pass block, a kick-off return or to
+    /// a player throwing the bomb back. At base every case is offered.
+    #[test]
+    fn steady_footing_only_in_the_players_own_activation_from_the_switch_on() {
+        use ffb_model::enums::TurnMode;
+        use ffb_model::model::server_revision::ServerRevision;
+        let offered = |rev: ServerRevision, mode: TurnMode, acting: Option<&str>, bombardier: Option<&str>| {
+            let mut g = make_game();
+            g.server_revision = rev;
+            add_player_with_steady_footing(&mut g, "p1");
+            g.turn_mode = mode;
+            g.acting_player.player_id = acting.map(str::to_owned);
+            g.original_bombardier = bombardier.map(str::to_owned);
+            let mut s = StepSteadyFooting::new("fail_lbl".into(), "ok_lbl".into());
+            s.context = Some(make_context("p1"));
+            let mut rng = GameRng::new(1);
+            let out = s.start(&mut g, &mut rng);
+            assert_eq!(rng.call_count, 0);
+            match out.action {
+                StepAction::Continue => { assert!(out.prompt.is_some()); true }
+                StepAction::GotoLabel => { assert_eq!(out.goto_label.as_deref(), Some("fail_lbl")); false }
+                a => panic!("{a:?}"),
+            }
+        };
+        let on = ServerRevision::at("d2e1502ec").unwrap();
+        let cases: [(TurnMode, Option<&str>, Option<&str>, bool); 8] = [
+            (TurnMode::Regular, Some("p1"), None, true),
+            (TurnMode::Blitz, Some("p1"), None, true),
+            (TurnMode::Regular, Some("other"), None, false),
+            (TurnMode::Regular, None, None, false),
+            (TurnMode::PassBlock, Some("p1"), None, false),
+            (TurnMode::KickoffReturn, Some("p1"), None, false),
+            (TurnMode::BombHome, Some("p1"), Some("p1"), true),
+            (TurnMode::BombHome, Some("p1"), Some("other"), false),
+        ];
+        for (mode, acting, bombardier, want) in cases {
+            assert!(offered(ServerRevision::base(), mode, acting, bombardier), "base {mode:?} {acting:?}");
+            assert_eq!(offered(on, mode, acting, bombardier), want, "on {mode:?} {acting:?} {bombardier:?}");
+        }
+    }
+
+    /// d2e1502ec `RockBypassesSteadyFootingTest.stallingPlayerIsDroppedDirectly`: the stalling
+    /// rock's InjuryResult-with-DropPlayerCommand context fails at once from the switch on, even
+    /// for the acting player in his own turn (head StallingExtension.java:140-141).
+    #[test]
+    fn the_stalling_rock_bypasses_steady_footing_from_the_switch_on() {
+        use ffb_model::enums::TurnMode;
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, asked) in [(ServerRevision::base(), true), (ServerRevision::at("d2e1502ec").unwrap(), false)] {
+            let mut g = make_game();
+            g.server_revision = rev;
+            add_player_with_steady_footing(&mut g, "p1");
+            g.turn_mode = TurnMode::Regular;
+            g.acting_player.player_id = Some("p1".into());
+            let mut ir = crate::injury::InjuryResult::new(ApothecaryMode::HitPlayer);
+            ir.injury_context.defender_id = Some("p1".into());
+            let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> =
+                vec![std::sync::Arc::new(crate::step::bb2025::command::drop_player_command::DropPlayerCommand::new("p1".into(), ApothecaryMode::HitPlayer, true))];
+            let mut s = StepSteadyFooting::new(String::new(), "ok_lbl".into());
+            s.context = Some(Box::new(SteadyFootingContext::from_injury_result_with_commands(ir, commands)));
+            let out = s.start(&mut g, &mut GameRng::new(1));
+            assert_eq!(out.prompt.is_some(), asked, "{rev:?}");
+        }
     }
 }
