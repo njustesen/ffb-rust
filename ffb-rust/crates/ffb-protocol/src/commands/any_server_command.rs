@@ -356,6 +356,21 @@ mod tests {
     /// AnyClientCommand; each must encode back to Java's JSON.
     #[test]
     fn every_java_command_decodes_and_encodes_back_unchanged() {
+        generated_fixtures_round_trip(include_str!("java_generated_command_fixtures.jsonl"));
+    }
+
+    /// UPSTREAM_BACKLOG U1.7: the same dump from the head client's jar (upstream 25e2eec3e,
+    /// `D:/ffb_star/bin/ffb-ai-u17-head.jar`, `CommandFixtureDump`). Its net commands differ from
+    /// 3.2.0 in clientJoin / clientJoinReplay (protocolVersion, clientName, clientVersion:
+    /// upstream_delta.csv row n290), clientApothecaryChoice (playerId + choiceNewInjury, n268 / n293),
+    /// clientUseProReRollForBlock (reRollSource, n321-n329) and the new
+    /// clientReRollModifierChoice (n226 / n230); every one must round-trip as Java writes it.
+    #[test]
+    fn every_head_java_command_decodes_and_encodes_back_unchanged() {
+        generated_fixtures_round_trip(include_str!("java_generated_command_fixtures_u14head.jsonl"));
+    }
+
+    fn generated_fixtures_round_trip(fixtures: &str) {
         // The filler can build a state Java's own initFrom would not reproduce; for these the
         // Java decode of the line differs from the line itself, exactly as Rust's does:
         // ServerCommandJoin :117-118 / ServerCommandLeave :88-89 recompute `spectators` from the
@@ -365,7 +380,7 @@ mod tests {
         const NOT_A_JAVA_FIXED_POINT: &[&str] = &["serverJoin", "serverLeave", "clientBuyInducements"];
         let mut problems = Vec::new();
         let mut n = 0;
-        for line in include_str!("java_generated_command_fixtures.jsonl").lines().filter(|l| !l.trim().is_empty()) {
+        for line in fixtures.lines().filter(|l| !l.trim().is_empty()) {
             let java: serde_json::Value = serde_json::from_str(line).unwrap();
             if java.get("error").is_some() {
                 continue;

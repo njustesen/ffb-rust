@@ -17,7 +17,10 @@ Reported but allowed: whole-game fallbacks (a model change the diff does not exp
 Prints DONE when every game passes. Logs go to --out (outside git: they carry coach names).
 
 Usage: python -I scripts/gui_check.py [--games N] [--timeout S] [--out DIR] [--jar JAR] [--exe EXE]
-       [--bot NAME | --bots A,B] [--generate-setups [--only-generated]]
+       [--bot NAME | --bots A,B] [--generate-setups [--only-generated]] [--server-revision TAG]
+
+--server-revision (UPSTREAM_BACKLOG U1.7) runs the Rust server as that upstream Java server; the
+--jar must be the client of the same commit (u14head: D:/ffb_star/bin/ffb-ai-u17-head.jar).
 
 --bot seats the server's agent as the away coach (human v agent), --bots plays agent v agent.
 --generate-setups (FINISH_BACKLOG R5.10) runs the server from a scratch copy of the Java tree's
@@ -490,6 +493,10 @@ def main():
     ap.add_argument('--scenario', default='', choices=['', 'spectator', 'resume', 'admin', 'replay', 'timer'],
                     help='R5.10 (b): a spectator joins by game id, or the server is restarted mid-game '
                          'and the game resumed from the database (resume needs --override with a DB)')
+    ap.add_argument('--server-revision', default='',
+                    help='U1.7: the upstream revision the Rust server plays as (FFB_SERVER_REVISION: '
+                         'u14head, 1121, 0909, 3.2.0, ...); pair it with the --jar of the same commit. '
+                         'Default: the 3.2.0 base, the in-repo jar\'s')
     ap.add_argument('--sound', action='store_true',
                     help='play the clients\' sound (only when recording a video; muted by default)')
     ap.add_argument('--generate-setups', action='store_true',
@@ -505,6 +512,9 @@ def main():
               f'{args.override} names none')
         return 2
     os.makedirs(args.out, exist_ok=True)
+    if args.server_revision:
+        # Every server this run starts inherits it (play / play_scenario copy os.environ).
+        os.environ['FFB_SERVER_REVISION'] = args.server_revision
     global SERVER_ROOT
     saved = setup_team_ids(JAVA_SERVER)
     if args.generate_setups:

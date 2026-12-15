@@ -183,6 +183,7 @@ mod tests {
             replay_name: Some("MyReplay".into()),
             coach: Some("Alice".into()),
             game_id: 42,
+            client_info: None,
         };
         assert!(h.handle_command(&cmd, 1));
 
@@ -216,6 +217,7 @@ mod tests {
             replay_name: Some("Shared".into()),
             coach: Some("Alice".into()),
             game_id: 7,
+            client_info: None,
         };
         assert!(h.handle_command(&cmd1, 1));
         // Drain session 1's messages from its own join.
@@ -236,6 +238,7 @@ mod tests {
             replay_name: Some("Shared".into()),
             coach: Some("Bob".into()),
             game_id: 7,
+            client_info: None,
         };
         assert!(h.handle_command(&cmd2, 2));
 
@@ -278,6 +281,7 @@ mod tests {
             replay_name: Some("Shared".into()),
             coach: Some("Alice".into()),
             game_id: 7,
+            client_info: None,
         };
         assert!(h.handle_command(&cmd1, 1));
 

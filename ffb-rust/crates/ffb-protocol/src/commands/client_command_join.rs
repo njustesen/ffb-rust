@@ -22,6 +22,40 @@ pub struct ClientCommandJoin {
     pub game_id: i64,
     /// Java: `fClientMode`
     pub client_mode: Option<ClientMode>,
+    /// §U1.7: upstream's `protocolVersion` / `clientName` / `clientVersion` (row n290); `None` on
+    /// the 3.2.0 wire, which has none of the three keys.
+    pub client_info: Option<JoinClientInfo>,
+}
+
+/// §U1.7, upstream_delta.csv row n290 (head ClientCommandJoin :131-133 / :147-149,
+/// ClientCommandJoinReplay :64-66 / :76-78): what the client tells the server about itself. Java
+/// (JsonStringOption.addTo) writes the three keys always, `null` when unset; the 3.2.0 client
+/// knows none of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JoinClientInfo {
+    pub protocol_version: Option<String>,
+    pub client_name: Option<String>,
+    pub client_version: Option<String>,
+}
+
+impl JoinClientInfo {
+    pub const KEYS: [&'static str; 3] = ["protocolVersion", "clientName", "clientVersion"];
+
+    /// The three fields when the JSON names any of them (an upstream client), else `None`.
+    pub fn from_json(json: &serde_json::Value) -> Option<Self> {
+        if !Self::KEYS.iter().any(|k| json.get(k).is_some()) {
+            return None;
+        }
+        let s = |k: &str| json.get(k).and_then(|v| v.as_str()).map(String::from);
+        Some(Self { protocol_version: s("protocolVersion"), client_name: s("clientName"), client_version: s("clientVersion") })
+    }
+
+    /// Java's addTo of the three, in order.
+    pub fn add_to(&self, map: &mut serde_json::Map<String, serde_json::Value>) {
+        map.insert("protocolVersion".to_string(), serde_json::json!(self.protocol_version));
+        map.insert("clientName".to_string(), serde_json::json!(self.client_name));
+        map.insert("clientVersion".to_string(), serde_json::json!(self.client_version));
+    }
 }
 
 impl ClientCommandJoin {
@@ -77,6 +111,9 @@ impl ClientCommandJoin {
         map.insert("gameName".to_string(), serde_json::json!(self.game_name));
         map.insert("teamId".to_string(), serde_json::json!(self.team_id));
         map.insert("teamName".to_string(), serde_json::json!(self.team_name));
+        if let Some(info) = &self.client_info {
+            info.add_to(&mut map);
+        }
         serde_json::Value::Object(map)
     }
 
@@ -92,6 +129,7 @@ impl ClientCommandJoin {
             game_name: json.get("gameName").and_then(|v| v.as_str()).map(String::from),
             team_id: json.get("teamId").and_then(|v| v.as_str()).map(String::from),
             team_name: json.get("teamName").and_then(|v| v.as_str()).map(String::from),
+            client_info: JoinClientInfo::from_json(json),
         }
     }
 }
@@ -159,6 +197,7 @@ mod tests {
             team_name: Some("Team1".to_string()),
             game_id: 77,
             client_mode: Some(ClientMode::SPECTATOR),
+            client_info: None,
         };
         let json = cmd.to_json_value();
         let restored = ClientCommandJoin::from_json(&json);
@@ -170,6 +209,20 @@ mod tests {
         assert_eq!(restored.get_team_name(), Some("Team1"));
         assert_eq!(restored.get_game_id(), 77);
         assert_eq!(restored.get_client_mode(), Some(&ClientMode::SPECTATOR));
+    }
+
+    /// §U1.7, head ClientCommandJoin :131-133 / :147-149: the three client keys round-trip (null
+    /// when unset), and a 3.2.0 join carries none of them.
+    #[test]
+    fn the_head_client_info_round_trips_and_3_2_0_has_none() {
+        let head = serde_json::json!({"netCommandId": "clientJoin", "clientMode": "player", "coach": "c",
+            "password": "p", "gameId": 0, "gameName": "g", "teamId": null, "teamName": null,
+            "protocolVersion": "1", "clientName": "ffb-client", "clientVersion": null});
+        let cmd = ClientCommandJoin::from_json(&head);
+        assert_eq!(cmd.client_info.as_ref().unwrap().client_name.as_deref(), Some("ffb-client"));
+        assert_eq!(cmd.to_json_value(), head);
+        let old = ClientCommandJoin::default().to_json_value();
+        assert!(JoinClientInfo::KEYS.iter().all(|k| old.get(k).is_none()));
     }
 
     #[test]

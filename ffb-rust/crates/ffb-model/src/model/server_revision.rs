@@ -43,13 +43,17 @@ pub struct OraclePoint {
     pub commit: &'static str,
     /// Its date on master, `YYYY-MM-DD`.
     pub date: &'static str,
+    /// Its `FantasyFootballConstants.VERSION`: `common.properties` `version=${project.version}`,
+    /// the `<version>` of the commit's root `pom.xml` (§U1.7: the version a server at this point
+    /// sends in `serverVersion`, which the client of the same commit checks).
+    pub version: &'static str,
 }
 
 /// The oracle points after the base (U1.4 jars `D:/ffb_star/bin/ffb-ai-u14-{0909,1121,head}-f2.jar`).
 pub const ORACLE_POINTS: &[OraclePoint] = &[
-    OraclePoint { name: "0909", commit: "b53c6823548fa69a09f0b24d8b942b687cec41d7", date: "2026-09-09" },
-    OraclePoint { name: "1121", commit: "e078d7989ff16f5369e128e3d8a8583393dfa9fd", date: "2026-11-21" },
-    OraclePoint { name: "u14head", commit: "25e2eec3ed1e8c49489ca6eff661d3532225498f", date: "2026-12-13" },
+    OraclePoint { name: "0909", commit: "b53c6823548fa69a09f0b24d8b942b687cec41d7", date: "2026-09-09", version: "3.4.0" },
+    OraclePoint { name: "1121", commit: "e078d7989ff16f5369e128e3d8a8583393dfa9fd", date: "2026-11-21", version: "3.4.0" },
+    OraclePoint { name: "u14head", commit: "25e2eec3ed1e8c49489ca6eff661d3532225498f", date: "2026-12-13", version: "3.6.1" },
 ];
 
 /// The upstream commit our Java engine derives from (`docs/UPSTREAM_MERGE.md`, U1.1).
@@ -843,7 +847,31 @@ thread_local! {
 /// base, the jar every corpus and suite before §U1.5 was recorded on. A loader that knows its
 /// revision (a tape's `meta.json`) sets it for the load with [`LoadingRevision::set`].
 pub fn loading_revision() -> ServerRevision {
-    LOADING.with(|c| c.get()).unwrap_or_else(ServerRevision::base)
+    resolve_loading(LOADING.with(|c| c.get()), process_revision())
+}
+
+/// The thread's [`LoadingRevision`], else the process's ([`set_process_revision`]), else the base.
+fn resolve_loading(thread: Option<ServerRevision>, process: Option<ServerRevision>) -> ServerRevision {
+    thread.or(process).unwrap_or_else(ServerRevision::base)
+}
+
+/// §U1.7: the revision of a whole process, for a binary that plays as one Java server only (the
+/// Rust ffb-server with `FFB_SERVER_REVISION`): every thread without a [`LoadingRevision`] reads
+/// and writes model JSON as of it. Without it the server's own threads wrote a head game as
+/// 3.2.0 JSON (no `turnDataX.cheeringFansBlockAssist`) while its self-check, inside a
+/// `LoadingRevision`, read it as the head: the model sync fell back to the whole game.
+static PROCESS_REVISION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// Sets the process-wide revision of [`loading_revision`] (once, at a binary's start).
+pub fn set_process_revision(revision: ServerRevision) {
+    PROCESS_REVISION.store(revision.switches_on as u32, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn process_revision() -> Option<ServerRevision> {
+    match PROCESS_REVISION.load(std::sync::atomic::Ordering::Relaxed) {
+        u32::MAX => None,
+        n => Some(ServerRevision { switches_on: n as u16 }),
+    }
 }
 
 /// Scope guard for [`loading_revision`]; the previous value comes back on drop.
@@ -926,6 +954,16 @@ impl ServerRevision {
 
     /// How many switches are on.
     pub fn switches_on(self) -> usize { self.switches_on as usize }
+
+    /// §U1.7: the Java `FantasyFootballConstants.VERSION` of this revision, which the server sends
+    /// as `serverVersion` / `clientVersion` (ServerCommandHandlerRequestVersion :35-36): the
+    /// version of the newest oracle point whose switches are all on, else the base's 3.2.0. A
+    /// head Swing client (3.6.1) refuses a 3.2.0 server (LoginLogicModule.checkVersion :174-176).
+    pub fn version(self) -> &'static str {
+        ORACLE_POINTS.iter().rev()
+            .find(|o| Self::on_master_by(o.date).switches_on <= self.switches_on)
+            .map_or(BASE_VERSION, |o| o.version)
+    }
 
     /// A tag that [`ServerRevision::at`] turns back into this revision.
     pub fn tag(self) -> String {
@@ -1056,6 +1094,31 @@ mod tests {
         assert!(!ServerRevision::base().is_on(s) && !at("0909").is_on(s) && at("1121").is_on(s));
         let s = sw::BROKEN_SHOULDER;
         assert!(!ServerRevision::base().is_on(s) && !at("0909").is_on(s) && at("1121").is_on(s));
+    }
+
+    /// §U1.7: the pom `<version>` per oracle point (3.2.0 base 1888d612, 3.4.0 at b53c68235 and
+    /// e078d7989, 3.6.1 at 25e2eec3e); a revision between two points keeps the older one.
+    #[test]
+    fn the_version_is_the_newest_oracle_point_reached() {
+        let at = |t| ServerRevision::at(t).unwrap();
+        assert_eq!(ServerRevision::base().version(), "3.2.0");
+        assert_eq!(at("0909").version(), "3.4.0");
+        assert_eq!(at("1121").version(), "3.4.0");
+        assert_eq!(at("u14head").version(), "3.6.1");
+        assert_eq!(ServerRevision::newest().version(), "3.6.1");
+        // one switch past the base, before 0909: still the base
+        assert_eq!(ServerRevision { switches_on: 1 }.version(), "3.2.0");
+        assert_eq!(BASE_VERSION, crate::types::constants::VERSION);
+    }
+
+    /// §U1.7: a thread's LoadingRevision wins, then the process's, then the 3.2.0 base.
+    #[test]
+    fn the_loading_revision_falls_back_to_the_process_then_the_base() {
+        let head = ServerRevision::at("u14head").unwrap();
+        let o909 = ServerRevision::at("0909").unwrap();
+        assert_eq!(resolve_loading(None, None), ServerRevision::base());
+        assert_eq!(resolve_loading(None, Some(head)), head);
+        assert_eq!(resolve_loading(Some(o909), Some(head)), o909);
     }
 
     #[test]
