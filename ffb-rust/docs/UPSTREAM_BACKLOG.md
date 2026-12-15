@@ -603,6 +603,39 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
     30 stops in 25 signatures are below the bucket size. Still open: the classification of the
     remaining ~2,046 replays once U2.1's follow finishes.
+  - 12-15 evening (U2.2 agent, branch worktree-agent-acae004b029931012), second pass on the
+    running U2.1 follow (`classify_stops.py --chunks`, 359 stops so far). No Rust change; all
+    are follower fixes in new jars `D:/ffb_scratch/u22/ffb-ai-u22-{0909,1121}-f8.jar` (sources:
+    worktrees `D:/ffb_scratch/u22/up_{0909,1121}`, uncommitted, diffs
+    `D:/ffb_scratch/u22/u22-{0909,1121}-f8.patch`). Each bucket was re-followed alone:
+    - **D26 (N1 Dodge 102, N1 Sure Hands 10, INIT_MOVING / INIT_SELECTING J[dialog] R[] 20).**
+      The 0909 point's ReRollService (89c9e67de, ReRollService.java:37-44) fills a null re-roll
+      skill. bb2025 StepMoveDodge :445-448 / :489 (Tackle cancels Dodge) and StepPickUp :260
+      (Secure the Ball) pass that skill on purpose, and the 3.2.x servers show null. Fix: the
+      dialog's skill is compared as null, and a skill-only dialog that the replay never shows is
+      answered "no re-roll". The 116 stopped replays: **103 to the whistle**, tapes 116/116 OK in
+      Java and Rust.
+    - **D27 concede (9).** The server zeroes the currentSpps of a conceding team's players
+      (StepInitEndGame.adjustScore -> PlayerResult.clearSpp). Those values come from the roster
+      (GameCache :293-296), which the replay start state lacks, so the field is compared out. The
+      conceded game's touchdowns then go one player per choice (StepAssignTouchdowns :113-119),
+      and the candidate is the player in the next "is awarded a touchdown" report. Result:
+      **9/9 to the whistle**.
+    - **Pro TRR (3, 1121).** e5011c445 lets the Pro block command carry a composed source
+      (StepBlockRoll :126-136). The candidates now include PRO_TRR / PRO_MASCOT(_TRR) /
+      PRO_(MASCOT_)DRIVE_BONUS by die. Result: **3/3 to the whistle**.
+    - **K14 Swoop (7): named limit.** The follower now answers the point's CLIENT_SWOOP square
+      dialog (StepSwoop :76-82). The replay's server instead rolls a direction for each square,
+      so the stops move on and none reaches the whistle.
+    - **Trimmed move path (no sync INIT_MOVING 4, SHADOWING 8): named limit, 3.2.x release
+      build.** 2986325bc trimUnsafeMoveStack (UtilServerPlayerMove :238-268). The 1121
+      follower's path continuation was ported to 0909, also after a Shadowing or re-roll answer.
+      It moved none of the 8, since each starts at an earlier partial pick.
+    - **Named:** K3 (22), K8 (17), K20 (7+), K1 (5), K15 (3), TOUCHBACK 1887697-9 (e571c04ed,
+      StepTouchback :112-125). "no sync INIT_SELECTING" (6) has no single cause: each case
+      follows an earlier partial pick.
+    - Regression check: 10 D26 whistle replays on f8 are still 10/10. Tapes in all runs are OK on
+      both sides (126,663 + 14,670 + 22,798 commands).
 - [x] **U2.3 Re-cut after a stop.** `ReplayFollower` resumes at the replay's next kick-off (the
   R6.1b start: the state from the replay's syncs, the edition's Kickoff pushed) and writes a
   further tape, so a remaining limit costs a drive, not the rest of the game. Done: the stopped
