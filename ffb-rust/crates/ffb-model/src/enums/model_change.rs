@@ -39,6 +39,9 @@ pub enum ModelChangeDataType {
     Prayer,
     TrapDoor,
     SketchState,
+    /// Upstream STRING_ARRAY ("stringArray", 0909 ModelChangeDataType :56; §U1.7):
+    /// `UtilJson.toJsonValue(String[])` / `toStringArray`.
+    StringArray,
 }
 
 impl ModelChangeDataType {
@@ -83,6 +86,7 @@ impl ModelChangeDataType {
             ModelChangeDataType::Prayer => "prayer",
             ModelChangeDataType::TrapDoor => "trapDoor",
             ModelChangeDataType::SketchState => "sketchState",
+            ModelChangeDataType::StringArray => "stringArray",
         }
     }
 }
@@ -139,6 +143,12 @@ pub enum ModelChangeId {
     ActingPlayerSetMustCompleteAction,
     #[serde(rename = "actingPlayerSetFellFromRush")]
     ActingPlayerSetFellFromRush,
+    /// §U1.7, upstream n110 (0909 ModelChangeId :25, ILL_CARRY_YOU): STRING_ARRAY.
+    #[serde(rename = "actingPlayerSetInitialAdjacentPartnerIds")]
+    ActingPlayerSetInitialAdjacentPartnerIds,
+    /// §U1.7, upstream n358 (head ModelChangeId :38, SQUIG_RAGE): BOOLEAN.
+    #[serde(rename = "actingPlayerSetAwaitingActionDeclaration")]
+    ActingPlayerSetAwaitingActionDeclaration,
     #[serde(rename = "fieldModelAddBloodSpot")]
     FieldModelAddBloodSpot,
     #[serde(rename = "fieldModelAddCard")]
@@ -461,6 +471,8 @@ impl ModelChangeId {
         ModelChangeId::ActingPlayerSetHeldInPlace,
         ModelChangeId::ActingPlayerSetMustCompleteAction,
         ModelChangeId::ActingPlayerSetFellFromRush,
+        ModelChangeId::ActingPlayerSetInitialAdjacentPartnerIds,
+        ModelChangeId::ActingPlayerSetAwaitingActionDeclaration,
         ModelChangeId::FieldModelAddBloodSpot,
         ModelChangeId::FieldModelAddCard,
         ModelChangeId::FieldModelAddCardEffect,
@@ -636,6 +648,8 @@ impl ModelChangeId {
             ModelChangeId::ActingPlayerSetHeldInPlace => "actingPlayerSetHeldInPlace",
             ModelChangeId::ActingPlayerSetMustCompleteAction => "actingPlayerSetMustCompleteAction",
             ModelChangeId::ActingPlayerSetFellFromRush => "actingPlayerSetFellFromRush",
+            ModelChangeId::ActingPlayerSetInitialAdjacentPartnerIds => "actingPlayerSetInitialAdjacentPartnerIds",
+            ModelChangeId::ActingPlayerSetAwaitingActionDeclaration => "actingPlayerSetAwaitingActionDeclaration",
             ModelChangeId::FieldModelAddBloodSpot => "fieldModelAddBloodSpot",
             ModelChangeId::FieldModelAddCard => "fieldModelAddCard",
             ModelChangeId::FieldModelAddCardEffect => "fieldModelAddCardEffect",
@@ -817,6 +831,8 @@ impl ModelChangeId {
             ModelChangeId::ActingPlayerSetHeldInPlace => ModelChangeDataType::Boolean,
             ModelChangeId::ActingPlayerSetMustCompleteAction => ModelChangeDataType::Boolean,
             ModelChangeId::ActingPlayerSetFellFromRush => ModelChangeDataType::Boolean,
+            ModelChangeId::ActingPlayerSetInitialAdjacentPartnerIds => ModelChangeDataType::StringArray,
+            ModelChangeId::ActingPlayerSetAwaitingActionDeclaration => ModelChangeDataType::Boolean,
             ModelChangeId::FieldModelAddBloodSpot => ModelChangeDataType::BloodSpot,
             ModelChangeId::FieldModelAddCard => ModelChangeDataType::Card,
             ModelChangeId::FieldModelAddCardEffect => ModelChangeDataType::CardEffect,
@@ -1018,8 +1034,13 @@ mod tests {
     #[test]
     fn model_change_id_for_name_unknown_returns_none() {
         assert_eq!(ModelChangeId::for_name("notAField"), None);
-        // newer-server ids the in-repo engine does not know (BACKLOG §O)
-        assert_eq!(ModelChangeId::for_name("actingPlayerSetInitialAdjacentPartnerIds"), None);
+        // §U1.7: the head's acting-player ids (0909 / head ModelChangeId :25, :38).
+        assert_eq!(ModelChangeId::for_name("actingPlayerSetInitialAdjacentPartnerIds"),
+            Some(ModelChangeId::ActingPlayerSetInitialAdjacentPartnerIds));
+        assert_eq!(ModelChangeId::ActingPlayerSetInitialAdjacentPartnerIds.data_type(), ModelChangeDataType::StringArray);
+        assert_eq!(ModelChangeDataType::for_name("stringArray"), Some(ModelChangeDataType::StringArray));
+        assert_eq!(ModelChangeId::for_name("actingPlayerSetAwaitingActionDeclaration"),
+            Some(ModelChangeId::ActingPlayerSetAwaitingActionDeclaration));
         // turnDataSetCheeringFansBlockAssist is known since §U1.5 n36 (CHEERING_FANS_IN_TURN_DATA).
         assert_eq!(ModelChangeId::for_name("turnDataSetCheeringFansBlockAssist"),
             Some(ModelChangeId::TurnDataSetCheeringFansBlockAssist));
@@ -1038,8 +1059,9 @@ mod tests {
         assert_eq!(ModelChangeId::FieldModelRemovePlayer.data_type(), ModelChangeDataType::FieldCoordinate);
         assert_eq!(ModelChangeId::FieldModelAddWisdom.data_type(), ModelChangeDataType::Skill);
         assert_eq!(ModelChangeId::GameSetFinished.data_type(), ModelChangeDataType::Date);
-        // 169 in 3.2.0, + TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST (n36).
-        assert_eq!(ModelChangeId::VALUES.len(), 170);
+        // 169 in 3.2.0, + TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST (n36), + the two head
+        // acting-player ids (§U1.7): 172 = head ModelChangeId.values().
+        assert_eq!(ModelChangeId::VALUES.len(), 172);
     }
 
     #[test]

@@ -88,6 +88,10 @@ mod tests {
         assert_eq!(mc.value, serde_json::json!(1));
         let mc = ModelChange::init_from(&serde_json::json!({"modelChangeId": "gameSetHalf", "modelChangeValue": 2})).unwrap();
         assert_eq!(mc.get_key(), None);
-        assert!(ModelChange::init_from(&serde_json::json!({"modelChangeId": "actingPlayerSetInitialAdjacentPartnerIds"})).is_err());
+        assert!(ModelChange::init_from(&serde_json::json!({"modelChangeId": "notAModelChange"})).is_err());
+        // §U1.7: the upstream id is known (0909 ModelChangeId :25, STRING_ARRAY).
+        let mc = ModelChange::init_from(&serde_json::json!({"modelChangeId": "actingPlayerSetInitialAdjacentPartnerIds",
+            "modelChangeValue": ["p1"]})).unwrap();
+        assert_eq!(mc.data_type, ModelChangeDataType::StringArray);
     }
 }

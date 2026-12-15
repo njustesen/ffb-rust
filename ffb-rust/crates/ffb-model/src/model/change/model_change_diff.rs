@@ -96,6 +96,8 @@ const ACTING_PLAYER_KEYS: &[(&str, &str)] = &[
     ("mustCompleteAction", "actingPlayerSetMustCompleteAction"),
     ("fellFromRush", "actingPlayerSetFellFromRush"),
     ("hasTriggeredEffect", "actingPlayerSetHasTriggeredEffect"),
+    // §U1.7: in the JSON from SQUIG_RAGE on (head ActingPlayer :192-198, notified on a change).
+    ("awaitingActionDeclaration", "actingPlayerSetAwaitingActionDeclaration"),
 ];
 
 /// `FieldModel` scalars (unkeyed).
@@ -505,9 +507,23 @@ impl Differ {
                 };
                 reset.insert((*key).to_string(), default);
             }
-            self.scalars("actingPlayer", &reset, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "fumblerooskiePending", "playerStateOld"]);
+            self.scalars("actingPlayer", &reset, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "fumblerooskiePending", "playerStateOld", "initialAdjacentPartnerIds"]);
         } else {
-            self.scalars("actingPlayer", b, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "fumblerooskiePending", "playerStateOld"]);
+            self.scalars("actingPlayer", b, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "fumblerooskiePending", "playerStateOld", "initialAdjacentPartnerIds"]);
+        }
+        // §U1.7: upstream setInitialAdjacentPartnerIds (0909 ActingPlayer :521-527) notifies
+        // ACTING_PLAYER_SET_INITIAL_ADJACENT_PARTNER_IDS with the whole set; setPlayerId clears it
+        // silently. A HashSet: compared without order. Absent (3.2.0 JSON): nothing.
+        if a.contains_key("initialAdjacentPartnerIds") {
+            let sorted = |v: &Value| -> Vec<String> {
+                let mut ids: Vec<String> = v.as_array().map(|a| a.iter().map(|x| x.to_string()).collect()).unwrap_or_default();
+                ids.sort();
+                ids
+            };
+            let before = if id_changed { Vec::new() } else { sorted(get(b, "initialAdjacentPartnerIds")) };
+            if before != sorted(get(a, "initialAdjacentPartnerIds")) {
+                self.list.add(change("actingPlayerSetInitialAdjacentPartnerIds", None, get(a, "initialAdjacentPartnerIds").clone()));
+            }
         }
         let as_set = |v: &Value| -> Vec<Value> { v.as_array().cloned().unwrap_or_default() };
         let (bu, au) = (as_set(get(b, "usedSkills")), as_set(get(a, "usedSkills")));
@@ -973,6 +989,40 @@ mod tests {
         let list = diff(&before, &after).unwrap();
         assert!(list.iter().next().is_none());
         self_check(&before, &after, &list).unwrap();
+    }
+
+    /// §U1.7: upstream head ActingPlayer.setAwaitingActionDeclaration :192-198 and 0909
+    /// setInitialAdjacentPartnerIds :521-527 notify ACTING_PLAYER_SET_AWAITING_ACTION_DECLARATION /
+    /// ACTING_PLAYER_SET_INITIAL_ADJACENT_PARTNER_IDS; the head client applies them
+    /// (ModelChangeProcessor :131-136). At u14head they travel as model changes, not as a
+    /// whole-game send; at 3.2.0 the keys are not in the JSON and nothing is sent.
+    #[test]
+    fn head_acting_player_fields_travel_as_model_changes() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let before = game();
+        let mut after = before.clone();
+        after.acting_player.set_awaiting_action_declaration(true);
+        after.acting_player.set_initial_adjacent_partner_ids(&["h1".to_string()]);
+        {
+            let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+            let list = diff(&before, &after).unwrap();
+            let ids: Vec<ModelChangeId> = list.iter().map(|c| c.change_id).collect();
+            assert!(ids.contains(&ModelChangeId::ActingPlayerSetAwaitingActionDeclaration), "{ids:?}");
+            assert!(ids.contains(&ModelChangeId::ActingPlayerSetInitialAdjacentPartnerIds), "{ids:?}");
+            self_check(&before, &after, &list).unwrap();
+            // A new acting player (setPlayerId resets both silently, :103-104): neither is sent,
+            // and the diff covers it (the gui_check head pair fell back to the whole game here).
+            let mut activated = before.clone();
+            activated.acting_player.player_id = Some("h1".into());
+            let list = diff(&before, &activated).unwrap();
+            let ids: Vec<ModelChangeId> = list.iter().map(|c| c.change_id).collect();
+            assert!(ids.contains(&ModelChangeId::ActingPlayerSetPlayerId), "{ids:?}");
+            assert!(!ids.contains(&ModelChangeId::ActingPlayerSetAwaitingActionDeclaration), "{ids:?}");
+            assert!(!ids.contains(&ModelChangeId::ActingPlayerSetInitialAdjacentPartnerIds), "{ids:?}");
+            self_check(&before, &activated, &list).unwrap();
+        }
+        let _base = LoadingRevision::set(ServerRevision::at("3.2.0").unwrap());
+        assert!(diff(&before, &after).unwrap().is_empty());
     }
 
     #[test]

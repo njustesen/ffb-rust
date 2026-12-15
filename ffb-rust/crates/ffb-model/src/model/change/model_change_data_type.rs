@@ -59,6 +59,8 @@ pub enum ModelChangeValue {
     CardChoices(Box<crate::dialog::dialog_buy_cards_and_inducements_parameter::DialogCardChoices>),
     /// Java `IGameOption`: its id and `getValueAsString()` (the form `GameOptions` keeps).
     GameOption(crate::option::game_option_id::GameOptionId, String),
+    /// §U1.7: upstream STRING_ARRAY, `UtilJson.toStringArray` (a `String[]`).
+    StringArray(Vec<String>),
 }
 
 impl ModelChangeValue {
@@ -195,6 +197,14 @@ impl ModelChangeDataType {
                     },
                 }
             }
+            // Upstream ModelChangeDataType.fromJsonValue STRING_ARRAY (0909 :230-231):
+            // UtilJson.toStringArray -- a JSON array of strings (a null element is not representable).
+            T::StringArray => V::StringArray(
+                json.as_array().ok_or_else(|| format!("toStringArray on {json}"))?
+                    .iter()
+                    .map(|v| as_str(v).map(str::to_string))
+                    .collect::<Result<_, _>>()?,
+            ),
             T::DialogId | T::SketchState => {
                 return Err(format!("ModelChangeDataType {}: decoding not ported yet ({json})", self.name()));
             }

@@ -481,6 +481,9 @@ pub fn send_game_state(game_state: &mut GameState, session_manager: &Mutex<Sessi
 fn send_game(game_state: &mut GameState, game: Option<Game>, session_manager: &Mutex<SessionManager>) {
     let game_id = game_state.get_id();
     let command = ServerCommandGameState::new(game.clone());
+    // §U1.7: the game JSON as the Java server of the game's revision writes it.
+    let _loading = game.as_ref()
+        .map(|g| ffb_model::model::server_revision::LoadingRevision::set(g.server_revision));
     let home_text = command.to_json_value().to_string();
     let away_text = command.transform().to_json_value().to_string();
     log_home_and_away(game_state, &home_text, &away_text);
@@ -970,7 +973,12 @@ fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session
     send_removed_players(game_state, &mut before, &after, session_manager);
     send_added_players(game_state, &mut before, &after, session_manager);
     send_zap_changes(game_state, &mut before, &after, session_manager);
-    let list = match diff(&before, &after) {
+    // §U1.7: the diff reads both games' JSON as of the game's revision too, like the self-check
+    // below: a key upstream added (turnDataX.cheeringFansBlockAssist) is diffed, not dropped.
+    let list = match {
+        let _loading = ffb_model::model::server_revision::LoadingRevision::set(before.server_revision);
+        diff(&before, &after)
+    } {
         Ok(list) => list,
         Err(paths) => {
             log::warn!("game {}: no model change for {:?} -- sending the whole game", game_state.get_id(), paths);
@@ -1344,6 +1352,46 @@ mod tests {
         assert!(back.unzap_player("h1"));
         send_zap_changes(&mut gs, &mut before, &back, &sm);
         assert!(diff(&before, &back).is_ok(), "the unzap is covered by serverUnzapPlayer");
+    }
+
+    /// §U1.7 (gui_check on the head pair fell back to the whole game twice a game): upstream
+    /// TurnData.setCheeringFansBlockAssist notifies TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST
+    /// (n36 5d6d29003, TurnData.java), so a head game's Cheering Fans assist travels as that model
+    /// change. The diff read the games as 3.2.0 JSON (no such key) and the self-check as the head.
+    #[test]
+    fn a_head_game_s_cheering_fans_assist_travels_as_a_model_change() {
+        use ffb_model::enums::Rules;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::team::Team;
+        use ffb_model::model::ClientMode;
+        let mut before = Game::new(Team { id: "h".into(), ..Default::default() },
+                                   Team { id: "a".into(), ..Default::default() }, Rules::Bb2025);
+        before.options.init_from(&json!({"gameOptionArray": [
+            {"gameOptionId": "rulesVersion", "gameOptionValue": "BB2025"}]})).unwrap();
+        for (revision, sent_as) in [(ServerRevision::at("u14head").unwrap(), "serverModelSync"),
+                                    (ServerRevision::base(), "")] {
+            before.server_revision = revision;
+            let mut after = before.clone();
+            after.turn_data_away.cheering_fans_block_assist = 1;
+            let mut sm = SessionManager::new();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            sm.add_session(1, 9, "Home".into(), ClientMode::PLAYER, true, vec![], tx);
+            let sm = Mutex::new(sm);
+            let mut gs = GameState::new(9);
+            gs.synced = Some(before.clone());
+            sync_to(&mut gs, after, None, &sm);
+            match rx.try_recv() {
+                Ok(text) => {
+                    let sent: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(sent["netCommandId"], json!(sent_as), "{text}");
+                    let change = &sent["modelChangeList"]["modelChangeArray"][0];
+                    assert_eq!(change["modelChangeId"], json!("turnDataSetCheeringFansBlockAssist"));
+                    assert_eq!((change["modelChangeKey"].clone(), change["modelChangeValue"].clone()), (json!("away"), json!(1)));
+                }
+                // 3.2.0 has no such field on the wire: nothing to send.
+                Err(_) => assert_eq!(sent_as, "", "the head game sent nothing"),
+            }
+        }
     }
 
     #[test]

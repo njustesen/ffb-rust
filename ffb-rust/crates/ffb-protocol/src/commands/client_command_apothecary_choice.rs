@@ -59,6 +59,12 @@ impl ClientCommandApothecaryChoice {
         if let Some(player_id) = &self.player_id {
             map.insert("playerId".to_string(), serde_json::json!(player_id));
         }
+        // §U1.7: the upstream form (1121 / head ClientCommandApothecaryChoice.toJsonValue :42-47)
+        // has playerId and choiceNewInjury only; the 3.2.0 injury fields are gone from it.
+        if let Some(choice_new_injury) = self.choice_new_injury {
+            map.insert("choiceNewInjury".to_string(), serde_json::json!(choice_new_injury));
+            return serde_json::Value::Object(map);
+        }
         if let Some(player_state) = self.player_state {
             map.insert("playerState".to_string(), serde_json::json!(player_state.id()));
         }
@@ -73,9 +79,6 @@ impl ClientCommandApothecaryChoice {
         // Java addTo writes an unset value as null; the key is never left out.
         for key in ["playerState", "seriousInjury", "playerStateOld"] {
             map.entry(key.to_string()).or_insert(serde_json::Value::Null);
-        }
-        if let Some(choice_new_injury) = self.choice_new_injury {
-            map.insert("choiceNewInjury".to_string(), serde_json::json!(choice_new_injury));
         }
         serde_json::Value::Object(map)
     }
@@ -164,6 +167,17 @@ mod tests {
         let cmd = ClientCommandApothecaryChoice::from_json(&json);
         assert_eq!(cmd.serious_injury, Some(SeriousInjuryKind::SeriouslyHurt));
         assert_eq!(cmd.to_json_value()["seriousInjury"], "Seriously Hurt (MNG)");
+    }
+
+    /// §U1.7, head ClientCommandApothecaryChoice.toJsonValue :42-47: playerId + choiceNewInjury,
+    /// no playerState / seriousInjury / playerStateOld keys; the 3.2.0 form keeps its three nulls.
+    #[test]
+    fn the_head_form_is_player_and_choice_only() {
+        let json = serde_json::json!({"netCommandId": "clientApothecaryChoice", "entropy": 1,
+            "playerId": "p1", "choiceNewInjury": false});
+        assert_eq!(ClientCommandApothecaryChoice::from_json(&json).to_json_value(), json);
+        let old = ClientCommandApothecaryChoice { player_id: Some("p1".into()), ..Default::default() }.to_json_value();
+        assert!(old["playerState"].is_null() && old.get("playerState").is_some() && old.get("choiceNewInjury").is_none());
     }
 
     #[test]
