@@ -103,7 +103,7 @@ impl StepPlaceCarriedPlayer {
         let Some(carrier_coordinate) = carried.get_carrier_coordinate() else { return StepOutcome::next() };
         let carrier_state = game.field_model.player_state(&carrier_id).unwrap_or_default();
 
-        if !game.acting_player.has_acted_ignoring_negative_traits(game.rules)
+        if !game.acting_player.has_acted_ignoring_negative_traits(game.rules, game.server_revision)
             && (carrier_state.is_confused() || !carrier_state.is_active())
         {
             let skill = game.player(&carrier_id)

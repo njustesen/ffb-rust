@@ -214,6 +214,20 @@ impl GameOptionFactory {
                     .set_message("Coaches may purchase up to $1 wandering apothecarie(s).");
                 Box::new(o)
             }
+            // §U1.5 BRETONNIAN_PASTRIES n296/n336 (u14head GameOptionFactory.java:116-121; the MAX
+            // default went 1 -> 0 in 975982fa7).
+            INDUCEMENT_BRETONNIAN_PASTRIES_COST => {
+                let mut o = GameOptionInt::new(name);
+                o.set_default(15_000)
+                    .set_message("Bretonnian Pastries can be purchased for $1 gps.");
+                Box::new(o)
+            }
+            INDUCEMENT_BRETONNIAN_PASTRIES_MAX => {
+                let mut o = GameOptionInt::new(name);
+                o.set_default(0)
+                    .set_message("Coaches may purchase up to $1 Bretonnian Pastries.");
+                Box::new(o)
+            }
             INDUCEMENT_BRIBES_COST => {
                 let mut o = GameOptionInt::new(name);
                 o.set_default(100_000).set_message("Bribes can be purchased for $1 gps each.");
@@ -892,6 +906,18 @@ mod tests {
         let factory = GameOptionFactory::new();
         let opt = factory.create_game_option(GameOptionId::MAX_PLAYERS_ON_FIELD).unwrap();
         assert_eq!(opt.get_value_as_string(), "11");
+    }
+
+    /// u14head BretonnianPastriesOptionTest: cost defaults to 15000, max to 0, both by name.
+    #[test]
+    fn bretonnian_pastries_options_default_to_15000_and_0() {
+        let factory = GameOptionFactory::new();
+        let cost = factory.create_game_option(GameOptionId::INDUCEMENT_BRETONNIAN_PASTRIES_COST).unwrap();
+        assert_eq!(cost.get_value_as_string(), "15000");
+        assert_eq!(cost.get_id(), "inducementBretonnianPastriesCost");
+        let max = factory.create_game_option(GameOptionId::INDUCEMENT_BRETONNIAN_PASTRIES_MAX).unwrap();
+        assert_eq!(max.get_value_as_string(), "0");
+        assert_eq!(max.get_id(), "inducementBretonnianPastriesMax");
     }
 
     #[test]

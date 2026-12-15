@@ -1009,6 +1009,9 @@ mod tests {
         use ffb_model::enums::{PlayerAction, PS_STANDING, PlayerState as PSt, SkillId};
         use ffb_model::model::skill_def::SkillWithValue;
         let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
+        // 3.2.0: from RE_ROLL_SKILL_ALWAYS_RESOLVED on (0909 ReRollService.java:37-44) the null
+        // re-roll skill is resolved again with an empty ignore set and Dodge is offered.
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let mut dodger = Player {
             id: "dodger".into(), name: "d".into(), nr: 1, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,

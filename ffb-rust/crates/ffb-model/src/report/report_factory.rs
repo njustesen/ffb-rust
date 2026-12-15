@@ -43,6 +43,12 @@ pub fn init_from(rules: Rules, id: ReportId, json: &serde_json::Value) -> Result
     if id == ReportId::SQUIG_RAGE && matches!(rules, Rules::Bb2025 | Rules::Common) {
         return Ok(Box::new(crate::report::bb2025::report_squig_rage::ReportSquigRage::from_json(json)));
     }
+    // Upstream bb2025 ReportBretonnianPastriesRoll (§U1.5 BRETONNIAN_PASTRIES, @RulesCollection
+    // BB2025) likewise.
+    if id == ReportId::BRETONNIAN_PASTRIES_ROLL && matches!(rules, Rules::Bb2025 | Rules::Common) {
+        return Ok(Box::new(
+            crate::report::bb2025::report_bretonnian_pastries_roll::ReportBretonnianPastriesRoll::from_json(json)));
+    }
     construct(id, rules, json).ok_or_else(|| format!("No constructor registered for reportId {}", id.get_name()))
 }
 
@@ -70,7 +76,8 @@ mod tests {
         assert_eq!(ReportId::value_of("JUMP_ROLL"), Some(ReportId::JUMP_ROLL));
         assert_eq!(ReportId::value_of("leapRoll"), None);
         // 164 at 3.2.0 + DWARFEN_WISDOM_ROLL (§U1.5, upstream 0909) + SQUIG_RAGE (§U1.5)
-        assert_eq!(ReportId::ALL.len(), 166);
+        // + BRETONNIAN_PASTRIES_ROLL (§U1.5)
+        assert_eq!(ReportId::ALL.len(), 167);
         assert!(for_name(Rules::Bb2025, "NO_SUCH_REPORT", &serde_json::json!({})).is_err());
     }
 

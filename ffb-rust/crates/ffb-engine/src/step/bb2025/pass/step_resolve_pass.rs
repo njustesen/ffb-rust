@@ -201,7 +201,7 @@ impl StepResolvePass {
                     return StepOutcome::next().publish(StepParameter::CatchScatterThrowInMode(
                         // Java: state.getCatcherId() == null ? ..._EMPTY_SQUARE : CATCH_BOMB /
                         // CATCH_MISSED_PASS. This arm has a catcher id, so it is Java's second value.
-                        if is_bomb { CatchScatterThrowInMode::CatchBomb }
+                        if is_bomb { missed_bomb_mode(game) }
                         else { CatchScatterThrowInMode::CatchMissedPass }
                     ));
                 }
@@ -275,11 +275,24 @@ impl StepResolvePass {
 
         if is_bomb {
             StepOutcome::next()
-                .publish(StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchBomb))
+                .publish(StepParameter::CatchScatterThrowInMode(missed_bomb_mode(game)))
         } else {
             StepOutcome::next()
                 .publish(StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchMissedPass))
         }
+    }
+}
+
+/// §U1.5 CATCH_MISSED_BOMB (n350 ef7d6ddc8, master 11-22): head bb2025 StepResolvePass.java:57
+/// and :90 publish CATCH_MISSED_BOMB for an inaccurate bomb (caught without the bouncing -1);
+/// 1121 :57 / :90 published CATCH_BOMB.
+fn missed_bomb_mode(game: &Game) -> CatchScatterThrowInMode {
+    if game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::CATCH_MISSED_BOMB)
+    {
+        CatchScatterThrowInMode::CatchMissedBomb
+    } else {
+        CatchScatterThrowInMode::CatchBomb
     }
 }
 
@@ -291,10 +304,49 @@ mod tests {
     use ffb_model::enums::{PlayerState, Rules, PS_PRONE, PS_STANDING};
     use ffb_model::types::FieldCoordinate;
 
+    /// 3.2.0 fixtures (CATCH_MISSED_BOMB changes the inaccurate bomb's mode).
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        let mut game = Game::new(home, away, Rules::Bb2025);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        game
+    }
+
+    /// §U1.5 CATCH_MISSED_BOMB: head bb2025 StepResolvePass.java:57 / :90 publish
+    /// CATCH_MISSED_BOMB where 1121 published CATCH_BOMB (an inaccurate bomb, a bomb to a catcher
+    /// without tackle zones); the accurate empty-square bomb keeps its mode.
+    #[test]
+    fn an_inaccurate_bomb_lands_as_a_missed_bomb_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, want) in [
+            (ServerRevision::at("1121").unwrap(), CatchScatterThrowInMode::CatchBomb),
+            (ServerRevision::newest(), CatchScatterThrowInMode::CatchMissedBomb),
+        ] {
+            // inaccurate
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.thrower_action = Some(PlayerAction::ThrowBomb);
+            game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+            let mut step = StepResolvePass::new();
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert!(out.published.iter().any(|p| matches!(p,
+                StepParameter::CatchScatterThrowInMode(m) if *m == want)), "{:?}", out.published);
+            // accurate to a prone catcher
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.thrower_action = Some(PlayerAction::ThrowBomb);
+            game.field_model.set_player_coordinate("c1", FieldCoordinate::new(10, 5));
+            game.field_model.set_player_state("c1", PlayerState::new(PS_PRONE));
+            let mut step = StepResolvePass::new();
+            step.pass_accurate = true;
+            step.catcher_id = Some("c1".into());
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert!(out.published.iter().any(|p| matches!(p,
+                StepParameter::CatchScatterThrowInMode(m) if *m == want)), "{:?}", out.published);
+        }
+        assert!(CatchScatterThrowInMode::CatchMissedBomb.is_bomb());
+        assert_eq!(CatchScatterThrowInMode::for_name("catchMissedBomb"), Some(CatchScatterThrowInMode::CatchMissedBomb));
     }
 
     /// `bb2020/pass/StepResolvePass:43-53`: a DEFLECTION that was not an outright catch puts the

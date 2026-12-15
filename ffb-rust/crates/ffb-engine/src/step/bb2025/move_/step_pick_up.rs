@@ -620,9 +620,12 @@ mod tests {
     /// Java StepPickUp :251-260: under Secure the Ball the player's PICK_UP skill (Sure Hands) is
     /// not used, and the re-roll question goes through the PLAYER overload, which adds no
     /// action-keyed skill -- so with no team re-roll there is no dialog and the pick-up fails.
+    /// 3.2.0 behaviour (from RE_ROLL_SKILL_ALWAYS_RESOLVED on, 0909 ReRollService.java:37-44
+    /// resolves Sure Hands into the dialog).
     #[test]
     fn secure_the_ball_with_sure_hands_and_no_team_re_roll_asks_nothing() {
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.set_turn_mode(TurnMode::Regular);
         game.home_playing = true;
         game.turn_data_home.rerolls = 0;

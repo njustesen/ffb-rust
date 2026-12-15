@@ -117,7 +117,9 @@ def main():
     if not m or int(m.group(1)) >= 25 or os.path.isdir(os.path.join(ROOT, "bias_" + name)):
         suites.append(("bias", "bias_" + name, 330))
     for label, d, expect in suites:
-        files = sorted(glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log")))
+        # sweep_worker.ps1 puts a verdict line it could not append to its log into <log>.lost
+        files = sorted(glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log")) +
+                       glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log.lost")))
         raw = [f for f in glob.glob(os.path.join(ROOT, d, "scratch", "*.log")) if "sweep_w" not in os.path.basename(f)]
         ok &= tally(label, files, "PARITY:", None, expect, per_cell=2, raw=(raw, expect))
     skill = os.path.join("D:/ffb_sksweep", name, "results.txt")

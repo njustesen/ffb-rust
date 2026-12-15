@@ -10,6 +10,9 @@ pub enum CatchScatterThrowInMode {
     CatchBomb,
     CatchHandOff,
     CatchKickoff,
+    /// §U1.5 CATCH_MISSED_BOMB (upstream ef7d6ddc8, head CatchScatterThrowInMode.java:16):
+    /// written by bb2025 StepResolvePass only from its switch on.
+    CatchMissedBomb,
     CatchMissedPass,
     CatchPunt,
     CatchScatter,
@@ -34,6 +37,7 @@ impl CatchScatterThrowInMode {
             CatchScatterThrowInMode::CatchBomb => "catchBomb",
             CatchScatterThrowInMode::CatchHandOff => "catchHandOff",
             CatchScatterThrowInMode::CatchKickoff => "catchKickoff",
+            CatchScatterThrowInMode::CatchMissedBomb => "catchMissedBomb",
             CatchScatterThrowInMode::CatchMissedPass => "catchMissedPass",
             CatchScatterThrowInMode::CatchPunt => "catchPunt",
             CatchScatterThrowInMode::CatchScatter => "catchScatter",
@@ -54,6 +58,7 @@ impl CatchScatterThrowInMode {
             CatchScatterThrowInMode::CatchAccurateBomb
             | CatchScatterThrowInMode::CatchAccurateBombEmptySquare
             | CatchScatterThrowInMode::CatchBomb
+            | CatchScatterThrowInMode::CatchMissedBomb
             | CatchScatterThrowInMode::DeflectedBomb
         )
     }
@@ -71,6 +76,7 @@ impl CatchScatterThrowInMode {
             CatchScatterThrowInMode::CatchBomb,
             CatchScatterThrowInMode::CatchHandOff,
             CatchScatterThrowInMode::CatchKickoff,
+            CatchScatterThrowInMode::CatchMissedBomb,
             CatchScatterThrowInMode::CatchMissedPass,
             CatchScatterThrowInMode::CatchPunt,
             CatchScatterThrowInMode::CatchScatter,

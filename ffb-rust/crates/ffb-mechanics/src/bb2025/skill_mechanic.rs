@@ -44,7 +44,7 @@ impl SkillMechanicTrait for SkillMechanic {
         // sub-flags (moved/fouled/blocked/passed) AND the activation's used non-negative-trait
         // skills (`ActingPlayer.java` :466-469). The used-skill part was missing (a Rust-only
         // stored `has_acted`, never set, stood in its place; U6.3).
-        (!acting.standing_up || acting.has_acted_ignoring_negative_traits(game.rules))
+        (!acting.standing_up || acting.has_acted_ignoring_negative_traits(game.rules, game.server_revision))
             && !player_state.is_prone_or_stunned()
             && !player_state.is_stunned()
             && acting.player_id.as_deref() == Some(&player.id)
