@@ -4180,6 +4180,17 @@ traced to the Java method, line by line.
     U5.1 (BC verdict), U4.2 (census denominators), U2.4's first recorded run -- and NOT for U1.5:
     U1.5 moves the oracle to the upstream head, whose certificate is U8.1. cert25 runs the new
     `bias` and `replay` suites too (U5.2, U2.4), and freezes `tape_replay` with the pair.
+  - 12-15: cert27 all green but star 4,010/4,012 (both reds fixed on the head); cert28
+    (458d4a7a8) star 4,011/4,012 (one heuristic-agent red, ball carrier on a shared square, fixed
+    ffd132d04), skill / mirror / three mirror views green, cross 4,011/4,012 no red. **Decided:**
+    cert28 superseded before its bias / options / replay ran, because U1.7 then found a server bug
+    in the frozen ffb-server (a game loaded from the DB took the newest revision, so the resume
+    scenario stalled) that R8.1's `gui_check` must not carry. **cert29** frozen at 27ca7de57
+    (`D:/ffb_star/bin/*cert29*`; Java unchanged, jar = cert28's), smoke 6/6, chain
+    `D:/ffb_scratch/cert29/cert29_chain.cmd` + views `view29_chain.cmd`.
+    **`gui_check` on cert29: all green** (`D:/ffb_gui_check/cert29/chain.log`): games 5/5, bot
+    2/2, bots 2/2, spectator, replay (replay_sent=8), timer, resume (resumed_from_db), admin,
+    generated 3/3; whole_game_fallbacks 0 throughout.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
