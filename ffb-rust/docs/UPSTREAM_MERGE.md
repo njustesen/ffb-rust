@@ -993,6 +993,8 @@ generator, `TricksterService`, `StepBlackInk`, `StepAutoGazeZoat` and the `LookI
 generator: a TricksterTrigger step parameter, a Move-generator change that check_generator_ports
 must allow, and the three special-rule sites).
 
+**Checked, matches Java (u15ka, no change):** with RE_ROLL_SKILL_ALWAYS_RESOLVED on and the jump rework off, Rust `ask_core` re-resolves a missing re-roll skill without the caller's ignore set, so the 3.2.0-shaped StepJump can list an unused, undeclared Bounding Leap. 0909 Java does the same: bb2025 `StepJump.java:309-324` passes `ignoreSkills`; `UtilServerReRoll.java:48` gets null, and `:51` hands that null to the player overload, whose `ReRollRequest.forPlayer` (`:85`) has an empty ignore set; then `ReRollService.java:37-40` resolves the Bounding Leap. The 1121 code is unchanged on that overload (`UtilServerReRoll.java:44-48`). The 1121 StepJump asks through `ReRollRequest.forActingPlayer(...).ignoreSkills(...)` (`StepJump.java:529-537`), which Rust's `ask_for_reroll_if_available_request_with_messages` mirrors.
+
 ### Open rows (9)
 
 - n278 `b3664af23` (10-24, bb2020/bb2025, pass block, behaviour): mixed StepPassBlock: On The Ball pass block is allowed during an opposing Dump-off. The active team keeps playing, the interrupted acting player is excluded, and its ...
