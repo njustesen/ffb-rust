@@ -415,8 +415,15 @@ impl StepMoveDodge {
                 {
                     let skill = game.player(&pid).and_then(|p|
                         p.skill_id_with_property_in(game.rules, ffb_model::model::property::named_properties::NamedProperties::CAN_ADD_STRENGTH_TO_DODGE));
-                    game.report_list.add(
-                        ffb_model::report::mixed::report_modified_dodge_result_successful::ReportModifiedDodgeResultSuccessful::new(skill));
+                    // §U1.5 DODGE_NO_NULL_SKILL_REPORT (n165 c84a23c86, master 07-24): 0909
+                    // bb2025 StepMoveDodge.java:556 `if (addReport && modifyingSkill != null)`;
+                    // 3.2.0 :552 `if (addReport)` writes the report with a null skill.
+                    if skill.is_some() || !game.server_revision.is_on(
+                        ffb_model::model::server_revision::sw::DODGE_NO_NULL_SKILL_REPORT)
+                    {
+                        game.report_list.add(
+                            ffb_model::report::mixed::report_modified_dodge_result_successful::ReportModifiedDodgeResultSuccessful::new(skill));
+                    }
                     // Java showUseModifyingSkillDialog: if (modifyingSkill != null) UtilServerDialog.showDialog(
                     //   getGameState(), new DialogSkillUseParameter(actingPlayerId, modifyingSkill, 0), false)
                     if let Some(skill) = skill {
@@ -1686,6 +1693,37 @@ mod tests {
                 assert_eq!(step.dodge_roll, 3, "the original roll stands");
                 assert!(step.re_roll_state.re_roll_source.is_none());
             }
+        }
+    }
+
+    /// §U1.5 DODGE_NO_NULL_SKILL_REPORT (n165 c84a23c86, master 07-24): a stale successful roll
+    /// on the failed re-roll path writes ReportModifiedDodgeResultSuccessful(null) at 3.2.0
+    /// (bb2025 StepMoveDodge.java:552 `if (addReport)`) and no report from the switch on (0909
+    /// :556 `if (addReport && modifyingSkill != null)`). The dodger has no canAddStrengthToDodge
+    /// skill; the dodge fails either way.
+    #[test]
+    fn no_null_skill_dodge_report_from_the_switch_on() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::report::report_id::ReportId;
+        let seed = (0..1000u64).find(|s| GameRng::new(*s).d6() < 4).expect("a seed failing Loner (4+)");
+        for (rev, report) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let (mut game, mut step) = dt_threat_fixture(3);
+            game.server_revision = rev;
+            game.team_home.player_mut("dodger").unwrap().starting_skills
+                .push(SkillWithValue { skill_id: SkillId::Loner, value: Some("4".into()) });
+            step.dodge_roll = 3;
+            let mut rng = GameRng::new(0);
+            let out = step.execute_step(&mut game, &mut rng);
+            assert!(out.prompt.is_some());
+            // the re-roll path that is not the Diving Tackle look-ahead
+            step.dt_reroll_asked = false;
+            game.report_list.clear();
+            let mut rng = GameRng::new(seed);
+            let out = step.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut rng);
+            assert_eq!(out.action, StepAction::GotoLabel, "{rev:?}");
+            assert_eq!(game.report_list.has_report(ReportId::MODIFIED_DODGE_RESULT_SUCCESSFUL), report, "{rev:?}");
         }
     }
 

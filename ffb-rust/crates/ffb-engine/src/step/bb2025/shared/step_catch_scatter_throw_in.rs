@@ -378,6 +378,7 @@ impl StepCatchScatterThrowIn {
         }
         if self.naf_flow && matches!(self.catch_scatter_throw_in_mode,
             Some(CatchScatterThrowInMode::CatchBomb
+                | CatchScatterThrowInMode::CatchMissedBomb
                 | CatchScatterThrowInMode::CatchAccurateBombEmptySquare
                 | CatchScatterThrowInMode::CatchAccurateBomb
                 | CatchScatterThrowInMode::CatchKickoff
@@ -408,7 +409,10 @@ impl StepCatchScatterThrowIn {
                 // fall through to bomb handling
                 self.handle_bomb(game, rng, deflected_bomb);
             }
+            // §U1.5 CATCH_MISSED_BOMB: head :349-352 lists CATCH_MISSED_BOMB with CATCH_BOMB (the
+            // mode only exists from the switch on, bb2025 StepResolvePass).
             Some(CatchScatterThrowInMode::CatchBomb)
+            | Some(CatchScatterThrowInMode::CatchMissedBomb)
             | Some(CatchScatterThrowInMode::CatchAccurateBombEmptySquare)
             | Some(CatchScatterThrowInMode::CatchAccurateBomb) => {
                 self.handle_bomb(game, rng, deflected_bomb);
@@ -423,6 +427,24 @@ impl StepCatchScatterThrowIn {
             | Some(CatchScatterThrowInMode::CatchKickoff)
             | Some(CatchScatterThrowInMode::CatchScatter)
             | Some(CatchScatterThrowInMode::CatchPunt) => {
+                self.handle_regular_catch(game, rng, deflected_pass, &player_under_ball);
+            }
+            // §U1.5 CATCH_MISSED_PASS_KEEPS_MODE (n349 b3d067bf7, master 11-22) and
+            // CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE (n418 1545f53ae, master 12-12): head
+            // StepCatchScatterThrowIn.java:377-386 lists CATCH_MISSED_PASS and
+            // CATCH_ACCURATE_PASS_EMPTY_SQUARE with CATCH_ACCURATE_PASS, so the catch rolls in
+            // that mode (no "Inaccurate Pass or Scatter" -1, no Diving Catch bonus); 0909 :323-330
+            // turned them into CATCH_SCATTER first. Both only on the 0909 catch-choice flow.
+            Some(CatchScatterThrowInMode::CatchMissedPass)
+                if self.naf_flow && game.server_revision.is_on(
+                    ffb_model::model::server_revision::sw::CATCH_MISSED_PASS_KEEPS_MODE) =>
+            {
+                self.handle_regular_catch(game, rng, deflected_pass, &player_under_ball);
+            }
+            Some(CatchScatterThrowInMode::CatchAccuratePassEmptySquare)
+                if self.naf_flow && game.server_revision.is_on(
+                    ffb_model::model::server_revision::sw::CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE) =>
+            {
                 self.handle_regular_catch(game, rng, deflected_pass, &player_under_ball);
             }
             Some(CatchScatterThrowInMode::CatchThrowIn)
@@ -1475,6 +1497,7 @@ fn to_model_mode(m: CatchScatterThrowInMode) -> CatchScatterThrowInMode {
         CatchScatterThrowInMode::CatchAccuratePass => CatchScatterThrowInMode::CatchAccuratePass,
         CatchScatterThrowInMode::CatchAccuratePassEmptySquare => CatchScatterThrowInMode::CatchAccuratePassEmptySquare,
         CatchScatterThrowInMode::CatchBomb => CatchScatterThrowInMode::CatchBomb,
+        CatchScatterThrowInMode::CatchMissedBomb => CatchScatterThrowInMode::CatchMissedBomb,
         CatchScatterThrowInMode::CatchHandOff => CatchScatterThrowInMode::CatchHandOff,
         CatchScatterThrowInMode::CatchKickoff => CatchScatterThrowInMode::CatchKickoff,
         CatchScatterThrowInMode::CatchMissedPass => CatchScatterThrowInMode::CatchMissedPass,
@@ -1992,6 +2015,80 @@ mod tests {
             assert_eq!(after, Some(false), "a failed catch puts the flag down");
         }
     }
+
+    /// §U1.5 CATCH_MISSED_BOMB (n350): head :349-352 catches CATCH_MISSED_BOMB like CATCH_BOMB,
+    /// but the "Inaccurate Pass or Scatter" -1 (bb2025 CatchModifierCollection) is CATCH_BOMB's only.
+    #[test]
+    fn a_missed_bomb_is_caught_without_the_scatter_modifier() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (mode, want) in [(CatchScatterThrowInMode::CatchBomb, 5), (CatchScatterThrowInMode::CatchMissedBomb, 4)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::newest();
+            game.home_playing = true;
+            let coord = FieldCoordinate::new(12, 7);
+            game.field_model.bomb_coordinate = Some(coord);
+            game.field_model.bomb_moving = true;
+            game.team_home.players.push(make_player("h1", 4));
+            game.field_model.set_player_coordinate("h1", coord);
+            game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
+            let mut step = StepCatchScatterThrowIn::new();
+            step.catch_scatter_throw_in_mode = Some(mode);
+            let out = step.start(&mut game, &mut GameRng::new(99));
+            let t = out.events.iter().find_map(|e| match e {
+                GameEvent::CatchRoll { target, .. } => Some(*target),
+                _ => None,
+            }).expect("a bomb catch roll");
+            assert_eq!(t, want, "{mode:?}");
+        }
+    }
+
+    /// §U1.5 CATCH_MISSED_PASS_KEEPS_MODE (n349) / CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE (n418):
+    /// head StepCatchScatterThrowIn.java:377-386 catches an inaccurate pass (and a diving catch
+    /// of an accurate pass into an empty square) in its own mode -- no scatter -1; 0909 :323-330
+    /// first turned the mode into CATCH_SCATTER (one more pass of the step, then the -1).
+    #[test]
+    fn a_missed_pass_is_caught_in_its_own_mode_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for mode in [CatchScatterThrowInMode::CatchMissedPass, CatchScatterThrowInMode::CatchAccuratePassEmptySquare] {
+            for (rev, keeps) in [
+                (ServerRevision::at("1121").unwrap(), false),
+                (ServerRevision::newest(), true),
+            ] {
+                let mut game = make_game();
+                game.server_revision = rev;
+                game.home_playing = true;
+                let coord = FieldCoordinate::new(12, 7);
+                game.field_model.ball_coordinate = Some(coord);
+                game.field_model.ball_in_play = true;
+                game.field_model.ball_moving = true;
+                game.team_home.players.push(make_player("h1", 4));
+                game.field_model.set_player_coordinate("h1", coord);
+                game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
+                let mut step = StepCatchScatterThrowIn::new();
+                step.catch_scatter_throw_in_mode = Some(mode);
+                let mut rng = GameRng::new(99);
+                let out = step.start(&mut game, &mut rng);
+                if keeps {
+                    let t = out.events.iter().find_map(|e| match e {
+                        GameEvent::CatchRoll { target, .. } => Some(*target),
+                        _ => None,
+                    }).expect("caught in this pass");
+                    // AG4: 4+ with no "Inaccurate Pass or Scatter" modifier
+                    assert_eq!(t, 4, "{mode:?}");
+                } else {
+                    assert_eq!(rng.call_count, 0, "{mode:?}");
+                    assert_eq!(step.catch_scatter_throw_in_mode, Some(CatchScatterThrowInMode::CatchScatter));
+                    let out = step.start(&mut game, &mut rng);
+                    let t = out.events.iter().find_map(|e| match e {
+                        GameEvent::CatchRoll { target, .. } => Some(*target),
+                        _ => None,
+                    }).expect("caught as a scattered ball");
+                    assert_eq!(t, 5, "{mode:?}: the scatter -1");
+                }
+            }
+        }
+    }
+
 
     #[test]
     fn bounce_ball_adds_scatter_ball_report() {

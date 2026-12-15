@@ -195,6 +195,9 @@ pub const SWITCHES: &[Switch] = &[
     // ttm to crowd (9dbc01c1f, master 07-23): bb2025 StepRightStuff publishes END_TURN true for a
     // thrown player who fell or left the pitch (was: END_TURN = thrown player had the ball).
     Switch { name: "TTM_OUT_OF_BOUNDS_ENDS_TURN", commit: "9dbc01c1f8b380f47116e38d0d19cbaa68967f62", date: "2026-07-23" },
+    // u15kb n165 (c84a23c86, master 07-24, before 88a18c1c8): bb2025 StepMoveDodge writes
+    // ReportModifiedDodgeResultSuccessful only with a canAddStrengthToDodge skill (no null skill).
+    Switch { name: "DODGE_NO_NULL_SKILL_REPORT", commit: "c84a23c868f21e52f6846681620485ec385bb82d", date: "2026-07-24" },
     // u15j n166 (88a18c1c8, master 07-24): bb2025 TtmMechanic.canThrow without the ST >= 5 test.
     Switch { name: "TTM_NO_STRENGTH_REQUIREMENT", commit: "88a18c1c88e45d551770c0359d2965fa03cb7d81", date: "2026-07-24" },
     // ── §U1.5 kick-off, Bullseye and singles (u15i, 07-25, n167) ──
@@ -241,6 +244,11 @@ pub const SWITCHES: &[Switch] = &[
     // (PlayerChoiceMode CATCH) and moves the ball / bomb to him; the DECLARE_DIVING_CATCH /
     // DIVING_CATCH flow is gone.
     Switch { name: "DIVING_CATCH_CHOICE", commit: "c9f8dc6b47292ad8b2660b7a0d08f2d77cc128e6", date: "2026-08-28" },
+    // u15kb n195 + n216 + n217 (89c9e67de 08-08, d82393300 08-31, end state d56f686bf 09-02; no
+    // oracle point between them): ReRollService / UtilServerReRoll resolve a null re-roll skill,
+    // the acting player's unused source for the action, any other player's
+    // UtilCards.getRerollSource (all editions).
+    Switch { name: "RE_ROLL_SKILL_ALWAYS_RESOLVED", commit: "d56f686bf4a31ef5306a4936be5c657aa4558e15", date: "2026-09-02" },
     // u15j n219 (dc7135988, PR #310 merged 09-04 17:20, before #311): InjuryTypeCrowd (all
     // editions) hands no attacker to findInjuryModifiers.
     Switch { name: "CROWD_INJURY_NO_ATTACKER_MODIFIERS", commit: "dc713598881dcaa4c11fc639ec0afda15de05541", date: "2026-09-04" },
@@ -309,6 +317,15 @@ pub const SWITCHES: &[Switch] = &[
     // u15j n347 (219e85348, master 11-19): bb2025 ReallyStupidBehaviour, a Distracted adjacent
     // team-mate gives no help.
     Switch { name: "REALLY_STUPID_DISTRACTED_NO_HELP", commit: "219e85348094d2ccf83c49fdd26d269c30a9baa1", date: "2026-11-19" },
+    // u15kb n349 (b3d067bf7, master 11-22): bb2025 StepCatchScatterThrowIn catches
+    // CATCH_MISSED_PASS in its own mode (no scatter -1).
+    Switch { name: "CATCH_MISSED_PASS_KEEPS_MODE", commit: "b3d067bf70f79918607b09172b476ab4717eb182", date: "2026-11-22" },
+    // u15kb n350 (ef7d6ddc8, master 11-22 after b3d067bf7): bb2025 StepResolvePass publishes the
+    // new CATCH_MISSED_BOMB for an inaccurate bomb (no scatter -1 on its catch).
+    Switch { name: "CATCH_MISSED_BOMB", commit: "ef7d6ddc89ab9e78337a80eb5b2aa3d95201cac1", date: "2026-11-22" },
+    // u15kb n361 (51de049cf, master 12-02): ActingPlayer.hasActedIgnoringNegativeTraits counts
+    // forgoing without a used skill.
+    Switch { name: "FORGONE_COUNTS_AS_ACTED", commit: "51de049cf336fe7a94ac1d28da7ddcf75ec21bd0", date: "2026-12-02" },
     // "command validation" n382 + n383 + n386 (master 12-05): bb2025 StepApothecary /
     // StepApothecaryMultiple take apothecary, inducement and regeneration re-roll answers only
     // from the injured team's coach; end state 22a925262.
@@ -331,6 +348,9 @@ pub const SWITCHES: &[Switch] = &[
     // "command validation" n416 (master 12-12): BlockCommandValidator in StepInitSelecting /
     // StepInitMoving / StepInitBlocking of the three editions ignores a block of the acting player.
     Switch { name: "BLOCK_COMMAND_VALIDATOR", commit: "dbf7c089136c3702f0e46e75694444061e689e1a", date: "2026-12-12" },
+    // u15kb n418 (1545f53ae, PR #399 merged 12-12 after #398): bb2025 StepCatchScatterThrowIn
+    // catches CATCH_ACCURATE_PASS_EMPTY_SQUARE in its own mode (no scatter -1).
+    Switch { name: "CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE", commit: "1545f53ae98a85aee02dd882e231cfef0105413c", date: "2026-12-12" },
     // "squig rage" n351-n420 (master 12-02 .. 12-13; ships only at the head 25e2eec3e): the traits
     // Squig Rage / Squig Restraint, the SQUIG_RAGE activation (StepSquigRage, StepEndSquigRage),
     // DeclaredActionChange and the GameMechanic hooks. End-state commit 9946dfdfd (n420).
@@ -522,6 +542,20 @@ pub mod sw {
     /// bb2025 StepPuntDirection / StepPuntDistance: an in-bounds ball clears outOfBounds.
     pub const PUNT_CLEARS_OUT_OF_BOUNDS: usize = index_of("PUNT_CLEARS_OUT_OF_BOUNDS");
     // ── end §U1.5 ledger groups (u15j) ──
+    // ── §U1.5 ledger group B (u15kb) ──
+    /// bb2025 StepMoveDodge: no ReportModifiedDodgeResultSuccessful with a null skill.
+    pub const DODGE_NO_NULL_SKILL_REPORT: usize = index_of("DODGE_NO_NULL_SKILL_REPORT");
+    /// UtilServerReRoll / ReRollService: a null re-roll skill is resolved from the player.
+    pub const RE_ROLL_SKILL_ALWAYS_RESOLVED: usize = index_of("RE_ROLL_SKILL_ALWAYS_RESOLVED");
+    /// ActingPlayer.hasActedIgnoringNegativeTraits: forgoing counts on its own.
+    pub const FORGONE_COUNTS_AS_ACTED: usize = index_of("FORGONE_COUNTS_AS_ACTED");
+    /// bb2025 StepCatchScatterThrowIn: CATCH_MISSED_PASS is caught in its own mode.
+    pub const CATCH_MISSED_PASS_KEEPS_MODE: usize = index_of("CATCH_MISSED_PASS_KEEPS_MODE");
+    /// bb2025 StepCatchScatterThrowIn: CATCH_ACCURATE_PASS_EMPTY_SQUARE is caught in its own mode.
+    pub const CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE: usize = index_of("CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE");
+    /// bb2025 StepResolvePass: an inaccurate bomb lands as CATCH_MISSED_BOMB.
+    pub const CATCH_MISSED_BOMB: usize = index_of("CATCH_MISSED_BOMB");
+    // ── end §U1.5 ledger group B (u15kb) ──
 }
 
 #[cfg(test)]
@@ -541,7 +575,12 @@ mod u15j_tests {
                            (sw::ARGUE_THE_CALL_NATURAL_BAN, "1121"),
                            (sw::REALLY_STUPID_DISTRACTED_NO_HELP, "1121"), (sw::PASS_MODIFIED_ONE_INACCURATE, "u14head"),
                            (sw::DIVING_TACKLE_NOT_PINNED, "u14head"), (sw::GRAB_BLITZ_DEFAULT_ON, "u14head"),
-                           (sw::TEAM_CAPTAIN_NO_RE_ROLL_SAVE, "u14head")] {
+                           (sw::TEAM_CAPTAIN_NO_RE_ROLL_SAVE, "u14head"),
+                           // u15kb (group B)
+                           (sw::DODGE_NO_NULL_SKILL_REPORT, "0909"), (sw::RE_ROLL_SKILL_ALWAYS_RESOLVED, "0909"),
+                           (sw::FORGONE_COUNTS_AS_ACTED, "u14head"),
+                           (sw::CATCH_MISSED_PASS_KEEPS_MODE, "u14head"), (sw::CATCH_MISSED_BOMB, "u14head"),
+                           (sw::CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE, "u14head")] {
             assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
             let points = ["0909", "1121", "u14head"];
             let from = points.iter().position(|p| *p == first).unwrap();

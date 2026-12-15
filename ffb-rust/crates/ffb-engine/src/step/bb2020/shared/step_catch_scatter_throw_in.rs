@@ -417,6 +417,9 @@ impl StepCatchScatterThrowIn {
                     self.catch_scatter_throw_in_mode = None;
                 }
             }
+            // §U1.5 CATCH_MISSED_BOMB: only bb2025 StepResolvePass writes the mode; the bb2020
+            // switch has no case for it (head bb2020 StepCatchScatterThrowIn), nothing happens.
+            Some(CatchScatterThrowInMode::CatchMissedBomb) => {}
             None => {}
         }
 
@@ -1248,6 +1251,7 @@ fn to_model_mode(m: CatchScatterThrowInMode) -> CatchScatterThrowInMode {
         CatchScatterThrowInMode::CatchAccuratePass => CatchScatterThrowInMode::CatchAccuratePass,
         CatchScatterThrowInMode::CatchAccuratePassEmptySquare => CatchScatterThrowInMode::CatchAccuratePassEmptySquare,
         CatchScatterThrowInMode::CatchBomb => CatchScatterThrowInMode::CatchBomb,
+        CatchScatterThrowInMode::CatchMissedBomb => CatchScatterThrowInMode::CatchMissedBomb,
         CatchScatterThrowInMode::CatchHandOff => CatchScatterThrowInMode::CatchHandOff,
         CatchScatterThrowInMode::CatchKickoff => CatchScatterThrowInMode::CatchKickoff,
         CatchScatterThrowInMode::CatchMissedPass => CatchScatterThrowInMode::CatchMissedPass,

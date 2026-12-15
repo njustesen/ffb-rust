@@ -165,7 +165,7 @@ impl StepTreacherous {
         let jump_up = player.and_then(|p| p.skill_id_with_property(ffb_model::model::property::named_properties::NamedProperties::CAN_STAND_UP_FOR_FREE));
         let jump_up_used = jump_up.map(|s| ap.used_skills.contains(&s) || player.map(|p| p.used_skills.contains(&s)).unwrap_or(false)).unwrap_or(false);
         let movement = player.map(|p| p.movement_with_modifiers()).unwrap_or(0);
-        !ap.has_acted_ignoring_negative_traits(game.rules) || ap.just_stood_up(jump_up, jump_up_used, movement)
+        !ap.has_acted_ignoring_negative_traits(game.rules, game.server_revision) || ap.just_stood_up(jump_up, jump_up_used, movement)
     }
 
     fn find_treacherous_target(

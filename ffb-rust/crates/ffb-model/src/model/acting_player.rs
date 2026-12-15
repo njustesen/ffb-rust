@@ -245,7 +245,16 @@ impl ActingPlayer {
     /// `hasMoved() || hasFouled() || hasBlocked() || hasPassed()
     ///  || fUsedSkills.stream().anyMatch(skill -> !skill.isNegativeTrait() || isForgone())`.
     /// `isForgone()` sits inside the lambda, so it counts only when some skill was used.
-    pub fn has_acted_ignoring_negative_traits(&self, rules: crate::enums::Rules) -> bool {
+    ///
+    /// §U1.5 FORGONE_COUNTS_AS_ACTED (n361 51de049cf, master 12-02; head ActingPlayer.java:499-501):
+    /// `... || hasPassed() || isForgone() || fUsedSkills.stream().anyMatch(skill ->
+    /// !skill.isNegativeTrait())` -- forgoing counts without a used skill.
+    pub fn has_acted_ignoring_negative_traits(&self, rules: crate::enums::Rules,
+                                              revision: crate::model::server_revision::ServerRevision) -> bool {
+        if revision.is_on(crate::model::server_revision::sw::FORGONE_COUNTS_AS_ACTED) {
+            return self.has_moved || self.has_fouled || self.has_blocked || self.has_passed || self.forgone
+                || self.used_skills.iter().any(|s| !s.is_negative_trait_in(rules));
+        }
         self.has_moved
             || self.has_fouled
             || self.has_blocked
@@ -563,14 +572,33 @@ mod tests {
     #[test]
     fn acted_ignoring_negative_traits() {
         use crate::enums::Rules;
+        use crate::model::server_revision::ServerRevision;
+        let base = ServerRevision::base();
         let mut ap = ActingPlayer::new();
         ap.forgone = true;
-        assert!(!ap.has_acted_ignoring_negative_traits(Rules::Bb2025));
+        assert!(!ap.has_acted_ignoring_negative_traits(Rules::Bb2025, base));
         ap.used_skills.insert(SkillId::BoneHead);
-        assert!(ap.has_acted_ignoring_negative_traits(Rules::Bb2025));
+        assert!(ap.has_acted_ignoring_negative_traits(Rules::Bb2025, base));
         ap.forgone = false;
-        assert!(!ap.has_acted_ignoring_negative_traits(Rules::Bb2025));
-        assert!(ap.has_acted_ignoring_negative_traits(Rules::Bb2016));
+        assert!(!ap.has_acted_ignoring_negative_traits(Rules::Bb2025, base));
+        assert!(ap.has_acted_ignoring_negative_traits(Rules::Bb2016, base));
+    }
+
+    /// §U1.5 FORGONE_COUNTS_AS_ACTED (n361): head ActingPlayerHasActedTest
+    /// `forgoingCountsAsActingIgnoringNegativeTraitsWithoutUsedSkills`,
+    /// `usingOnlyNegativeTraitsDoesNotCountAsActingIgnoringNegativeTraits`; off before 12-02.
+    #[test]
+    fn forgoing_counts_as_acted_without_used_skills_from_the_switch_on() {
+        use crate::enums::Rules;
+        use crate::model::server_revision::ServerRevision;
+        let mut ap = ActingPlayer::new();
+        assert!(!ap.has_acted_ignoring_negative_traits(Rules::Bb2025, ServerRevision::newest()));
+        ap.forgone = true;
+        assert!(ap.has_acted_ignoring_negative_traits(Rules::Bb2025, ServerRevision::at("u14head").unwrap()));
+        assert!(!ap.has_acted_ignoring_negative_traits(Rules::Bb2025, ServerRevision::at("1121").unwrap()));
+        ap.forgone = false;
+        ap.used_skills.insert(SkillId::BoneHead);
+        assert!(!ap.has_acted_ignoring_negative_traits(Rules::Bb2025, ServerRevision::newest()));
     }
 
     #[test]
