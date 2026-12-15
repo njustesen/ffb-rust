@@ -103,6 +103,10 @@ UPSTREAM_CLASS_KEYS = {
     ("StepSwoop", "accept", "PASS_RESULT_PARAM"): "BULLSEYE_SCATTER_CHOICE",
     ("StepSwoop", "publish", "USING_BULLSEYE"): "BULLSEYE_SCATTER_CHOICE",
     ("StepSwoop", "report", "REPORTSKILLUSE"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepTrickster", "accept", "OLD_DEFENDER_STATE"): "TRICKSTER_RELEASES_CHOMPS",
+    ("StepTrickster", "publish", "OLD_DEFENDER_STATE"): "TRICKSTER_RELEASES_CHOMPS",
+    ("StepTrickster", "report", "REPORTCHOMPREMOVED"): "TRICKSTER_RELEASES_CHOMPS",
+    ("StepFirstMoveFuriousOutburst", "report", "REPORTCHOMPREMOVED"): "TRICKSTER_RELEASES_CHOMPS",
 }
 
 

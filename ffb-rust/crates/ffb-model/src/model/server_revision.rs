@@ -441,6 +441,9 @@ pub const SWITCHES: &[Switch] = &[
     // u15j n405 (7cea3b6aa, PR #398 merged 12-12, before dbf7c0891 in it): UtilPlayer
     // findEligibleDivingTacklers (bb2025 callers) drops chomped or rooted tacklers.
     Switch { name: "DIVING_TACKLE_NOT_PINNED", commit: "7cea3b6aa0e79a359beefef97e1fd0537cc573ed", date: "2026-12-12" },
+    // u15kc n406 + n413 (268a985bb, 3e260320d, master 12-12): bb2025 Trickster and Furious Outburst end
+    // all chomps the player is involved in; a stored chomped OLD_DEFENDER_STATE is not restored.
+    Switch { name: "TRICKSTER_RELEASES_CHOMPS", commit: "3e260320df8afc5bbb5e1c40b51d255635a85467", date: "2026-12-12" },
     // "command validation" n416 (master 12-12): BlockCommandValidator in StepInitSelecting /
     // StepInitMoving / StepInitBlocking of the three editions ignores a block of the acting player.
     Switch { name: "BLOCK_COMMAND_VALIDATOR", commit: "dbf7c089136c3702f0e46e75694444061e689e1a", date: "2026-12-12" },
@@ -705,6 +708,8 @@ pub mod sw {
     pub const STEADY_FOOTING_OWN_ACTIVATION: usize = index_of("STEADY_FOOTING_OWN_ACTIVATION");
     /// n398/n400/n401/n404: Bullseye reduces superb-throw scatters to two and re-rolls one scatter.
     pub const BULLSEYE_SCATTER_CHOICE: usize = index_of("BULLSEYE_SCATTER_CHOICE");
+    /// n406/n413: Trickster / Furious Outburst release all chomps of the player.
+    pub const TRICKSTER_RELEASES_CHOMPS: usize = index_of("TRICKSTER_RELEASES_CHOMPS");
     // ── end §U1.5 group C (u15kc) ──
     // ── §U1.5 ledger group B (u15kb) ──
     /// bb2025 StepMoveDodge: no ReportModifiedDodgeResultSuccessful with a null skill.
@@ -754,6 +759,7 @@ mod u15j_tests {
                            (sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER, "1121"), (sw::STRIP_BALL_NO_SAFE_PAIR_OF_HANDS, "1121"),
                            (sw::DECLINED_MODIFICATION_REPORTED_ONCE, "u14head"), (sw::INJURY_DIALOG_TO_ATTACKER, "0909"),
                            (sw::KICKOFF_RETURN_FROM_LOS, "0909"), (sw::MOVE_NEEDS_SERVER_MOVE_SQUARE, "1121"),
+                           (sw::TRICKSTER_RELEASES_CHOMPS, "u14head"),
                            (sw::BULLSEYE_SCATTER_CHOICE, "u14head"),
                            (sw::STEADY_FOOTING_OWN_ACTIVATION, "u14head"),
                            (sw::CUSTOM_KEYWORDS, "1121"),

@@ -276,6 +276,42 @@ impl FieldModel {
         Self::java_result_order(result)
     }
 
+    /// Upstream `FieldModel.removeChomp(chomper, chompee)` (§U1.5 TRICKSTER_RELEASES_CHOMPS,
+    /// 268a985bb; head FieldModel.java:998-1011): None when the chomper does not hold the
+    /// chompee, else whether the chompee is free of all chomps now (its chomped bit cleared).
+    pub fn remove_chomp(&mut self, chomper_id: &str, chompee_id: &str) -> Option<bool> {
+        let chompees = self.chomped.get_mut(chomper_id)?;
+        let i = chompees.iter().position(|c| c == chompee_id)?;
+        chompees.remove(i);
+        if self.chomped.values().any(|list| list.iter().any(|c| c == chompee_id)) {
+            return Some(false);
+        }
+        if let Some(st) = self.player_states.get(chompee_id).copied() {
+            self.player_states.insert(chompee_id.to_string(), st.change_chomped(false));
+        }
+        Some(true)
+    }
+
+    /// Upstream `FieldModel.releaseAllChomps(player)` (§U1.5 TRICKSTER_RELEASES_CHOMPS,
+    /// 268a985bb; head FieldModel.java:1047-1066): removes the chomps the player holds and the
+    /// ones held on the player; released player id -> completely free again (Java's HashMap,
+    /// reported in its order).
+    pub fn release_all_chomps(&mut self, player_id: &str) -> Vec<(String, bool)> {
+        let mut result = self.remove_chomps(player_id);
+        let mut chomper_ids: Vec<String> = self.chomped.iter()
+            .filter(|(_, list)| list.iter().any(|c| c == player_id))
+            .map(|(k, _)| k.clone())
+            .collect();
+        chomper_ids.sort();
+        for chomper_id in chomper_ids {
+            if let Some(released) = self.remove_chomp(&chomper_id, player_id) {
+                result.retain(|(id, _)| id != player_id);
+                result.push((player_id.to_string(), released));
+            }
+        }
+        Self::java_result_order(result)
+    }
+
     /// Java returns these results as `Map<String, Boolean> result = new HashMap<>()` and the
     /// ChompRemovalObserver reports them by iterating it, so the order of the reports is the
     /// HashMap order of the chompee ids, not the order of the chomps. With the ids Java uses
@@ -1526,5 +1562,29 @@ mod tests {
         assert!(fm.remove_field_marker(coord));
         assert!(fm.get_field_marker(coord).is_none());
         assert!(!fm.remove_field_marker(coord));
+    }
+
+    /// Upstream `FieldModelReleaseAllChompsTest` (268a985bb): both directions released, a
+    /// chompee held by another chomper stays chomped, unrelated chomps stay.
+    #[test]
+    fn release_all_chomps_frees_both_directions() {
+        let mut fm = FieldModel::new();
+        for id in ["player", "chomper", "chompee", "other", "held", "u1", "u2"] {
+            fm.set_player_state(id, PlayerState::new(PS_STANDING));
+        }
+        fm.add_chomp("chomper", "player");
+        fm.add_chomp("other", "player");
+        fm.add_chomp("player", "chompee");
+        fm.add_chomp("player", "held");
+        fm.add_chomp("other", "held");
+        fm.add_chomp("u1", "u2");
+        let mut r = fm.release_all_chomps("player");
+        r.sort();
+        assert_eq!(r, vec![("chompee".to_string(), true), ("held".to_string(), false), ("player".to_string(), true)]);
+        assert!(!fm.player_state("player").unwrap().is_chomped());
+        assert!(!fm.player_state("chompee").unwrap().is_chomped());
+        assert!(fm.player_state("held").unwrap().is_chomped());
+        assert!(fm.player_state("u2").unwrap().is_chomped());
+        assert!(fm.release_all_chomps("u3").is_empty());
     }
 }
