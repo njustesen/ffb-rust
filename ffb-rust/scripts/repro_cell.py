@@ -1,7 +1,7 @@
 """Reproduce ONE suite cell exactly as the worker ran it -- the only sanctioned way to re-run a red.
 
     python -I scripts/repro_cell.py --line "<verdict line from a sweep log>" --exe <ffb-parity exe> \
-        --out D:/ffb_scratch/<name> [--seeds S-E] [--drive-trace]
+        --out D:/ffb_scratch/<name> [--seeds S-E] [--drive-trace] [--revision u14head|base]
 
 Writes <out>/run.cmd (pinned to cores 0-10, mask 7FF, the user's 70 %; its own FFB_PARITY_ROOT under
 <out>) and prints it; run it with `powershell -NoProfile -Command "& cmd.exe /c '<out>\\run.cmd'"`.
@@ -66,6 +66,22 @@ def parse_line(line):
                 seeds=seeds, coverage_bias=None)
 
 
+def revision_lines(revision, env):
+    """The run.cmd lines that fix the oracle point (U1.8: FFB_SERVER_REVISION=u14head).
+
+    `--revision R` wins; `--revision base` writes an empty value, so a revision the shell that
+    runs run.cmd happens to carry cannot leak into a base reproduction. Without the flag the
+    caller's FFB_SERVER_REVISION carries over when set. (12-15: a head red reproduced from a
+    shell without the variable ran at base; the line was added to run.cmd by hand.)
+    """
+    if revision is not None:
+        value = "" if revision.strip().lower() == "base" else revision.strip()
+        return [f"set FFB_SERVER_REVISION={value}"]
+    if env.get("FFB_SERVER_REVISION"):
+        return [f"set FFB_SERVER_REVISION={env['FFB_SERVER_REVISION']}"]
+    return []
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--line", required=True)
@@ -77,6 +93,9 @@ def main():
     ap.add_argument("--state-trace", action="store_true",
                     help="FFB_TRACE=1: every step's full state on both sides, ~0.5-1 GB per game; "
                          "one seed only, delete the output after statediff_step.py")
+    ap.add_argument("--revision",
+                    help="the oracle point, e.g. u14head; 'base' clears it. Default: the caller's "
+                         "FFB_SERVER_REVISION, if set")
     a = ap.parse_args()
 
     cell = parse_line(a.line)
@@ -130,9 +149,7 @@ def main():
         lines.append("set FFB_DRIVE_TRACE=1")
     if a.state_trace:
         lines.append("set FFB_TRACE=1")
-    # The oracle point (U1.8: FFB_SERVER_REVISION=u14head) carries over from the caller.
-    if os.environ.get("FFB_SERVER_REVISION"):
-        lines.append(f"set FFB_SERVER_REVISION={os.environ['FFB_SERVER_REVISION']}")
+    lines += revision_lines(a.revision, os.environ)
     lines.append(f'start "" /AFFINITY 7FF /B /WAIT {a.exe.replace("/", chr(92))} {" ".join(args)} '
                  f"> {out}\\out.log 2> {out}\\err.log")
     path = os.path.join(a.out, "run.cmd")

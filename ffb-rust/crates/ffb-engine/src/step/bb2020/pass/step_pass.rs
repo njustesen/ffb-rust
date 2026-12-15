@@ -104,6 +104,16 @@ impl StepPass {
     }
 }
 
+/// The player a failed pass's re-roll is asked for: the thrower, at every revision. Java
+/// StepPass passes `game.getThrower()` at 3.2.0 (in-repo ffb-java bb2020 StepPass.java:248,
+/// bb2025 StepPass.java:251) and at the head (u14head bb2020 :248, bb2025 :251). The port had
+/// asked for the acting player, which is the blocker on a Dump-Off: its team's re-roll, its Pro,
+/// its single-die skill and its id on the dialog. From RE_ROLL_SKILL_ALWAYS_RESOLVED on, the
+/// head ReRollService (ReRollService.java:37-43) also resolves the re-roll skill from this
+/// player; that part stays behind the switch inside `ask_core`.
+pub(crate) fn re_roll_player_for_pass(game: &Game) -> Option<String> {
+    game.thrower_id.clone()
+}
 
 /// Java `PassMechanic.eligibleToReRoll` (bb2020/bb2025): `reRolledAction != PASS &&
 /// thrower.getPassingWithModifiers() > 0`. The first conjunct is the caller's
@@ -422,13 +432,10 @@ impl StepPass {
                 }
                 return Some(wrap(prompt));
             }
-            // Java bb2020/bb2025 PassBehaviour: `askForReRollIfAvailable(gameState,
-            // game.getActingPlayer(), PASS, …)` — the ACTING-PLAYER overload, not the thrower.
-            // They differ on a Dump-Off: the thrower is the blocked defender while the acting
-            // player is the blocker, so Java offers the failed dump-off pass a re-roll as if the
-            // BLOCKER had rolled it (its team's TRR, the blocker's skill sources). Rust asked for
-            // the thrower and offered nothing (dark_elf bb2020 seed 8 i=19: Java's RE_ROLL dialog
-            // spent two draws Rust never did). bb2016 passes `game.getThrower()`.
+            // The ACTING-PLAYER overload belongs to PassBehaviour's StepHailMaryPass hook only
+            // (bb2020 PassBehaviour.java:175); StepPass asks for the thrower (see
+            // `re_roll_player_for_pass`). The 11-17 reading that StepPass used the acting player
+            // was wrong.
             let prompt = {
                 // Java StepPass (bb2020 + bb2025) calls the PLAYER overload with
                 // `reRollSkill = null` -- `askForReRollIfAvailable(gameState, thrower, PASS, min,
@@ -440,9 +447,12 @@ impl StepPass {
                 // Java bb2020 StepPass :248-249 `askForReRollIfAvailable(..., PASS, minimumRoll,
                 // fumble, modificationSkill, null)`: the bb2020 DialogReRollParameter carries the
                 // modification skill and is shown for it alone (bb2020 RollMechanic :256-264).
-                let acting = game.acting_player.player_id.clone();
+                // U1.8 (12-15): StepPass.java:248 (3.2.0 and head) passes `game.getThrower()`.
+                // Asking for the acting player offered a Dump-Off's BLOCKER's Pass skill on the
+                // defender's failed pass at the head (dark_elf v high_elf bb2020 seed 1314617).
+                let re_roll_player = re_roll_player_for_pass(game);
                 crate::step::util_server_re_roll::ask_for_reroll_if_available_for_modifying(
-                    game, acting.as_deref(), "PASS", self.minimum_roll, fumble, modifying)
+                    game, re_roll_player.as_deref(), "PASS", self.minimum_roll, fumble, modifying)
             };
             if let Some(prompt) = prompt {
                 self.re_rolled_action = Some("PASS".into());
@@ -1286,6 +1296,76 @@ mod tests {
             !game.player("t1").unwrap().used_skills.contains(&SkillId::Pass),
             "the skill is spent when the coach ACCEPTS, not when the offer is made"
         );
+    }
+
+    /// Java bb2020 StepPass.java:248-249 (u14head and 3.2.0 alike) asks the failed pass's re-roll
+    /// for `game.getThrower()`: `askForReRollIfAvailable(gameState, thrower, PASS, minimumRoll,
+    /// fumble, modificationSkill, null)`. Under RE_ROLL_SKILL_ALWAYS_RESOLVED the head
+    /// ReRollService.java:37-43 resolves the null skill from that player: the thrower is not the
+    /// acting player on a Dump-Off, so `UtilCards.getRerollSource(thrower, PASS)` (:56-59) finds
+    /// nothing, and bb2020 RollMechanic.java:247-270 shows no dialog. Rust asked for the acting
+    /// player (the blocker) and offered the blocker's Pass skill (dark_elf v high_elf bb2020
+    /// seed 1314617 i=24: a reRoll dialog with skill=Pass that Java never showed). At base the
+    /// skill is not resolved and the offer is unchanged.
+    #[test]
+    fn a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head() {
+        use ffb_model::enums::{SkillId, TurnMode};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::prompts::AgentPrompt;
+        for rev in ["base", "u14head"] {
+            let mut game = make_game_with_thrower(3);
+            let mut blocker = ffb_model::model::player::Player::default();
+            blocker.id = "b1".into();
+            blocker.passing = 3;
+            blocker.starting_skills.push(SkillWithValue { skill_id: SkillId::Pass, value: None });
+            game.team_away.players.push(blocker);
+            game.field_model.set_player_coordinate("b1", FieldCoordinate::new(2, 7));
+            game.server_revision = if rev == "base" { ServerRevision::base() } else { ServerRevision::at(rev).unwrap() };
+            game.acting_player.player_id = Some("b1".into());
+            game.home_playing = false;
+            game.set_turn_mode(TurnMode::DumpOff);
+            let mut step = make_step();
+            step.roll = 2; // minimum 3: INACCURATE, a failed pass
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert!(!matches!(out.prompt, Some(AgentPrompt::ReRollOffer { .. }) | Some(AgentPrompt::SkillUse { .. })),
+                "{rev}: no re-roll offer for the dump-off pass, got {:?}", out.prompt);
+        }
+    }
+
+    /// The failed pass's re-roll is asked for the THROWER at every revision: 3.2.0 bb2020
+    /// StepPass.java:248 (in-repo ffb-java) and u14head :248 both pass `game.getThrower()`, and
+    /// RollMechanic.java:105-111 offers the team re-roll when the acting team has that player.
+    /// With the thrower on the playing team and another player acting, Java offers the thrower's
+    /// team re-roll; the port asked for the acting player and offered none.
+    #[test]
+    fn the_failed_pass_re_roll_is_asked_for_the_thrower_at_every_revision() {
+        use ffb_model::enums::TurnMode;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::prompts::AgentPrompt;
+        for rev in ["base", "u14head"] {
+            let mut game = make_game_with_thrower(3);
+            let mut other = ffb_model::model::player::Player::default();
+            other.id = "b1".into();
+            other.passing = 3;
+            game.team_away.players.push(other);
+            game.field_model.set_player_coordinate("b1", FieldCoordinate::new(2, 7));
+            game.server_revision = if rev == "base" { ServerRevision::base() } else { ServerRevision::at(rev).unwrap() };
+            game.acting_player.player_id = Some("b1".into());
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 1;
+            game.set_turn_mode(TurnMode::Regular);
+            let mut step = make_step();
+            step.roll = 2; // minimum 3: INACCURATE, a failed pass
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            match out.prompt {
+                Some(AgentPrompt::ReRollOffer { ref team_id, team_re_roll_option, .. }) => {
+                    assert_eq!(team_id, "home", "{rev}");
+                    assert!(team_re_roll_option, "{rev}: the thrower's team re-roll");
+                }
+                ref other => panic!("{rev}: expected the thrower's re-roll offer, got {other:?}"),
+            }
+        }
     }
 
     #[test]

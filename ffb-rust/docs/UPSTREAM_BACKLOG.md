@@ -610,6 +610,43 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     Seed 1317535 green at u14head on the frozen cert33h exe + f7. Gate on cert33h exe + f7, u14head,
     `--n 3 --mask 0x1F`, fresh seeds 1317924-1318099: the 10 base cells plus bb2025
     imperial_nobility @1e6 and @1.0, **12/12 green** (`D:/ffb_scratch/agin33h/gate_head.log`).
+  - 2026-12-15 (agent af5bf705baa225fe7): **cert33h cross red dark_elf v high_elf bb2020 seed
+    1314617** (pair `ffb-parity-cert33h.exe` + `ffb-ai-cert33h.jar`, u14head). Not a hash
+    difference: every state hash, report, event and stack matches. The verdict's "step 127" is
+    the game's last step; the failure is the U6.2 ACTIONS compare ("dialog decisions before step
+    24": a Rust-only reRoll dialog, playerId=A3, skill=Pass, minimumRoll=5). A3 blitzes H2, H2
+    dumps off and the pass roll is INACCURATE. Java StepPass (bb2020 :248, bb2025 :251, same at
+    3.2.0) asks the re-roll for `game.getThrower()`; under RE_ROLL_SKILL_ALWAYS_RESOLVED the head
+    ReRollService (:37-43) resolves the null re-roll skill from that player
+    (`UtilCards.getRerollSource(H2, PASS)`: none), and bb2020 RollMechanic (:247-270) shows no
+    dialog. Rust asked for the acting player (the blitzer A3, who has Pass), so it offered the
+    blocker's Pass skill. The agent declined it, so nothing else differed. Fix:
+    `step_pass::re_roll_player_for_pass` asks for the thrower from RE_ROLL_SKILL_ALWAYS_RESOLVED
+    on, in the bb2020 StepPass and the bb2025 StepPass (the ask and the properties dialog). Base
+    kept the acting player at first; see "Base too" below. Tests
+    `a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head` (bb2020 and bb2025),
+    red first at u14head.
+    **Base too (coordinator's decision, commit fb18674c5):** 3.2.0 Java StepPass asks for the
+    thrower as well (in-repo ffb-java bb2020 StepPass.java:248, bb2025 :251), so base Rust asking
+    the acting player was a latent bug: on a Dump-Off it used the blocker's team re-roll, Pro,
+    single-die skill and id. `re_roll_player_for_pass` now returns the thrower at every
+    revision; only the head's skill resolution stays behind RE_ROLL_SKILL_ALWAYS_RESOLVED (in
+    `ask_core`). Tests `the_failed_pass_re_roll_is_asked_for_the_thrower_at_every_revision`
+    (bb2020, bb2025: the thrower's team re-roll is offered while another player acts), red at
+    base with the old helper. The 11-17 comment saying StepPass used the acting player was
+    wrong: that is PassBehaviour's StepHailMaryPass hook only (bb2020 :175, bb2025 :172).
+    `scripts/repro_cell.py --revision R` now writes FFB_SERVER_REVISION into run.cmd ('base'
+    clears it); without the flag the caller's variable carries over as before. Tests in
+    `scripts/test_repro_cell.py`.
+    The skill suite's khemri_sk bb2025 red (seed 1312775) has another cause: a Rust-only
+    `reRollBlockForTargetsProperties` dialog, not this one.
+    Gates (commit 5d9db5e43): workspace **16,929 passed / 0 failed**. Seed 1314617 green at
+    u14head. The 10 base cells plus dark_elf:high_elf bb2020 and bb2025 (the dump-off cells),
+    `--n 3 --mask 0x1F`: **12/12 at u14head** (cert33h jar, seeds 1317109-1317226) and **12/12
+    at base** (cert33 jar, seeds 1317227-1317397) (`D:/ffb_scratch/agentx33/gate_*.log`).
+    After the base change (fb18674c5): workspace **16,931 passed / 0 failed**; seed 1314617
+    green at u14head; the same 12 cells **12/12 at u14head** (seeds 1318293-1318458) and
+    **12/12 at base** (seeds 1318499-1318674) (`D:/ffb_scratch/agentx33/gate_*2.log`).
 
 ## U2 — BB2025 replays on the head oracle
 
