@@ -432,7 +432,10 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   - Merge note: U6.2 had also shown the Side Step / Stand Firm / Grab dialog from StepPushback;
     with U3.3 showing it from the behaviour (where Java does) it was counted twice, so the
     StepPushback copy was removed.
-- [~] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
+- [x] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
+  - 12-15 ~02:10 closed: cert26's replay suite ran green on the old manifest (100/100, 0
+    regressions, 102,855 commands each side); the three-edition manifest (bb2025 100 + bb2020 30
+    + bb2016 20) is now `docs/replay_suite.json`, so cert27 runs all three sections.
   - 12-14 ~22:55: `replay_suite.py section <edition> <n> --seed S` (per-entry path + edition,
     per-section verdict line, `--manifest`). Decided sizes: bb2020 30 of the 300 (`bb2020_u31`),
     bb2016 20 of the 92 (`bb2016_92h` ids; 91 eligible: one is already in the bb2025 sample,
