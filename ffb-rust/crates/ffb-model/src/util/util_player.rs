@@ -591,8 +591,9 @@ impl UtilPlayer {
             Some(p) => p,
             None => return false,
         };
+        // 1121 UtilPlayer.java:616 (n281): `|| isPassBlock()`; DUMP_OFF_PASS_BLOCK is never set at base.
         match game.turn_mode {
-            TurnMode::KickoffReturn | TurnMode::PassBlock => {
+            TurnMode::KickoffReturn | TurnMode::PassBlock | TurnMode::DumpOffPassBlock => {
                 if jumping { ap.current_move < 2 } else { ap.current_move < 3 }
             }
             _ => {
@@ -621,7 +622,8 @@ impl UtilPlayer {
             Some(id) => id,
             None => return false,
         };
-        if matches!(game.turn_mode, TurnMode::KickoffReturn | TurnMode::PassBlock) {
+        // 1121 UtilPlayer.java:586 (n281): `|| isPassBlock()`.
+        if game.turn_mode == TurnMode::KickoffReturn || game.turn_mode.is_pass_block() {
             return false;
         }
         let player = game.team_home.player(player_id).or_else(|| game.team_away.player(player_id));

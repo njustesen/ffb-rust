@@ -88,8 +88,9 @@ impl StepEndFeeding {
         crate::step::util_server_steps::mark_skills_tracked_outside_of_activation_and_remove_effects(game);
 
         if self.end_turn {
+            // 1121 StepEndFeeding.java:98 (n281): `isPassBlock()`.
             match game.turn_mode {
-                TurnMode::PassBlock => {
+                TurnMode::PassBlock | TurnMode::DumpOffPassBlock => {
                     // Java: EndTurn.pushSequence(new EndTurn.SequenceParams(getGameState(), false))
                     let seq = EndTurn::build_sequence(&EndTurnParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), check_forgo: false });
                     return StepOutcome::next().push_seq(seq);
@@ -154,7 +155,8 @@ impl StepEndFeeding {
         }
 
         // Java: else if (KickoffReturn || PassBlock) → publish EndPlayerAction
-        if matches!(game.turn_mode, TurnMode::KickoffReturn | TurnMode::PassBlock) {
+        // 1121 StepEndFeeding.java:121 (n281): `|| isPassBlock()`.
+        if matches!(game.turn_mode, TurnMode::KickoffReturn | TurnMode::PassBlock | TurnMode::DumpOffPassBlock) {
             return StepOutcome::next()
                 .publish(StepParameter::EndPlayerAction(true));
         }

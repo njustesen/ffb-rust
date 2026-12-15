@@ -609,7 +609,8 @@ fn drop_player_with_base_rng(
                     game.team_home.players.iter().any(|p| p.id.as_str() == player_id),
                 TurnMode::BombAway | TurnMode::BombAwayBlitz =>
                     game.team_away.players.iter().any(|p| p.id.as_str() == player_id),
-                TurnMode::PassBlock => false,
+                // 1121 UtilServerInjury.java:397-398 (n281): `case DUMP_OFF_PASS_BLOCK:` too.
+                TurnMode::PassBlock | TurnMode::DumpOffPassBlock => false,
                 _ => game.active_team().players.iter().any(|p| p.id.as_str() == player_id),
             };
             if end_turn {

@@ -185,7 +185,8 @@ impl MoveLogicModule {
         if has_player
             && moving
             && !game.field_model.move_squares.is_empty()
-            && game.turn_mode != TurnMode::PassBlock
+            // 1121 MoveLogicModule.java:296 (n281): `!isPassBlock()`.
+            && !game.turn_mode.is_pass_block()
             && game.turn_mode != TurnMode::KickoffReturn
             && game.turn_mode != TurnMode::Swarming
             && !prevents_auto_move

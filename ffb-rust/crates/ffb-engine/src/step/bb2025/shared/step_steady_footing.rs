@@ -518,7 +518,8 @@ pub(crate) fn is_during_activation(game: &Game, player_id: &str) -> bool {
     use ffb_model::enums::TurnMode;
     let turn_mode = game.turn_mode;
     game.acting_player.player_id.as_deref() == Some(player_id)
-        && turn_mode != TurnMode::PassBlock
+        // head :267 `!turnMode.isPassBlock()` (also DUMP_OFF_PASS_BLOCK, n281).
+        && !turn_mode.is_pass_block()
         && turn_mode != TurnMode::KickoffReturn
         && (!turn_mode.is_bomb_turn() || game.original_bombardier.as_deref() == Some(player_id))
 }

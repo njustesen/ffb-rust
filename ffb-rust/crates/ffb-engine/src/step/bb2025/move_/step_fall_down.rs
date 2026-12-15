@@ -100,7 +100,8 @@ impl StepFallDown {
             && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
         {
             let end_turn = injury_type_causes_turnover(injury_type_name)
-                && game.turn_mode != TurnMode::PassBlock;
+                // 1121 StepFallDown.java:88 (n281): `!isPassBlock()`.
+                && !game.turn_mode.is_pass_block();
             let mut ctx = crate::drop_player_context::DropPlayerContext::with_injury(
                 injury_result, player_id.clone(), ApothecaryMode::Attacker, true);
             ctx.end_turn = end_turn;
@@ -150,7 +151,7 @@ impl StepFallDown {
 
         // Java: if (fInjuryType.fallingDownCausesTurnover() && getTurnMode() != PASS_BLOCK)
         let causes_turnover = injury_type_causes_turnover(injury_type_name);
-        let is_pass_block = game.turn_mode == TurnMode::PassBlock;
+        let is_pass_block = game.turn_mode.is_pass_block();
 
         let mut outcome = StepOutcome::next();
         // Coverage event: the acting player fell down at `coord` (failed dodge/GFI/jump).

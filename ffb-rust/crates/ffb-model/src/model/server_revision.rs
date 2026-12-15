@@ -335,6 +335,13 @@ pub const SWITCHES: &[Switch] = &[
     // move-square minimumRollDodge is the preview with every-turn bonuses and a pending Diving
     // Tackle. End state 3dd1b7256 / d47bab219 as merged.
     Switch { name: "OPTIONAL_DODGE_MODIFIERS", commit: "33cf474b3dca27fceb2040efc801e46b6741bb9e", date: "2026-10-23" },
+    // u15kb dump-off pass block n278 + n280 + n281 + n283 (b3664af23, 1cc47fa52, 43a845f6c,
+    // 351cdeed9; PR #331 merged 922a3244d on master 10-24, one piece, so no oracle point sees an
+    // intermediate state): bb2025 StepPassBlock opens On The Ball for the active team during an
+    // opposing Dump-off in the new turn mode DUMP_OFF_PASS_BLOCK (team re-rolls yes, Pro no; no
+    // Dump-off in it); the interrupted acting player is excluded, keeps its MOVING state and is
+    // restored with the defender and the target selection afterwards. TurnMode.isPassBlock().
+    Switch { name: "DUMP_OFF_PASS_BLOCK", commit: "922a3244d91cf79a5dfb9f581a4c867ef5e6e961", date: "2026-10-24" },
     // ── §U1.5 groups wisdom-prayers-grit (10-25) ──
     // prayers n284: bb2025 StepPrayers grants no underdog prayers at INDUCEMENT_PRAYERS_COST 0
     // (3.2.0 divides by zero).
@@ -366,6 +373,13 @@ pub const SWITCHES: &[Switch] = &[
     // u15kc n302 (36ffc0521, master 10-27): Keyword becomes a value class; a name that is no
     // official keyword is a custom keyword keeping its spelling (was UNKNOWN), compared ignoring case.
     Switch { name: "CUSTOM_KEYWORDS", commit: "36ffc0521e522c8b8255ff21297649b6f3ce922e", date: "2026-10-27" },
+    // u15kb n317 + n318 + n319 (a7f1bfe9a, e0cc1b05e, ea4c4c2da; PR #348 merged e8b09ee60 on
+    // master 10-30, one piece): bb2025 RollMechanic no longer prohibits team re-rolls in
+    // PASS_BLOCK and takes the re-roll team / turn data from the thrower's (not playing) side
+    // there; bb2025 StepPassBlock clears the move squares when the pass block ends (and recomputes
+    // them for an action interrupted by a dump-off). n318's pass-blocker drop change is reverted
+    // by n319 inside the PR.
+    Switch { name: "PASS_BLOCK_TEAM_RE_ROLL", commit: "e8b09ee6083e14faabfd855851936f7d7ca5afac", date: "2026-10-30" },
     // u15kc n320 (462645d09, master 10-31): bb2025 Dodgy Snack kickoff always updates the player
     // state dependent properties (Leader re-roll) and the markings.
     Switch { name: "DODGY_SNACK_UPDATES_STATE_PROPERTIES", commit: "462645d0987361149ec61e6fab9d97b219d70ee5", date: "2026-10-31" },
@@ -615,6 +629,10 @@ pub mod sw {
     /// bb2025 RollMechanic.useReRoll by ReRollSourceComposer; Leader before a regular team re-roll,
     /// drive bonus re-rolls only explicitly or as the last one left.
     pub const EXPLICIT_TEAM_RE_ROLL_SOURCES: usize = index_of("EXPLICIT_TEAM_RE_ROLL_SOURCES");
+    /// bb2025 On The Ball during an opposing Dump-off (TurnMode DUMP_OFF_PASS_BLOCK).
+    pub const DUMP_OFF_PASS_BLOCK: usize = index_of("DUMP_OFF_PASS_BLOCK");
+    /// bb2025 team re-rolls of the thrower's team in PASS_BLOCK; move squares cleared at its end.
+    pub const PASS_BLOCK_TEAM_RE_ROLL: usize = index_of("PASS_BLOCK_TEAM_RE_ROLL");
     /// CLIENT_APOTHECARY_CHOICE names old or new; the injury comes from the shown dialog.
     pub const APOTHECARY_CHOICE_FROM_DIALOG: usize = index_of("APOTHECARY_CHOICE_FROM_DIALOG");
     // ── end §U1.5 re-roll service layer ──
@@ -797,6 +815,7 @@ mod u15j_tests {
                            // u15kb (group B)
                            (sw::DODGE_NO_NULL_SKILL_REPORT, "0909"), (sw::RE_ROLL_SKILL_ALWAYS_RESOLVED, "0909"),
                            (sw::FORGONE_COUNTS_AS_ACTED, "u14head"),
+                           (sw::DUMP_OFF_PASS_BLOCK, "1121"), (sw::PASS_BLOCK_TEAM_RE_ROLL, "1121"),
                            (sw::CATCH_MISSED_PASS_KEEPS_MODE, "u14head"), (sw::CATCH_MISSED_BOMB, "u14head"),
                            (sw::CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE, "u14head"),
                            (sw::SECURE_THE_BALL_IGNORES_SURE_HANDS, "u14head"),

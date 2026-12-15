@@ -121,10 +121,10 @@ pub fn get_unused_reroll_source_ignoring(
 /// Upstream bb2025 `StepMoveDodge.findSkillReRollSource` (after 3.2.0, §U1.5
 /// OPTIONAL_DODGE_MODIFIERS: 5293995a0 + 43a845f6c; 1121 StepMoveDodge.java:583-592): REGULAR,
 /// BLITZ or a pass-block turn mode (`TurnMode.isPassBlock()`: PASS_BLOCK, and 43a845f6c's
-/// DUMP_OFF_PASS_BLOCK, a turn mode Rust does not have yet).
+/// DUMP_OFF_PASS_BLOCK, set only under §U1.5 DUMP_OFF_PASS_BLOCK).
 pub fn find_skill_reroll_source_regular_blitz_or_pass_block(game: &Game, rerolled_action: &str) -> Option<ReRollSource> {
     find_skill_reroll_source_in(game, rerolled_action, &[],
-        Some(&[TurnMode::Regular, TurnMode::Blitz, TurnMode::PassBlock]))
+        Some(&[TurnMode::Regular, TurnMode::Blitz, TurnMode::PassBlock, TurnMode::DumpOffPassBlock]))
 }
 
 /// Java: `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction, ignoreSkills)` -- the

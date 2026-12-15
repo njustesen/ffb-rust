@@ -859,6 +859,8 @@ impl StepEndTurn {
             game.turn_mode,
             TurnMode::Blitz | TurnMode::KickoffReturn | TurnMode::PassBlock
                 | TurnMode::IllegalSubstitution | TurnMode::Swarming
+                // 1121 StepEndTurn.java:262 (n281): `|| isPassBlock()`.
+                | TurnMode::DumpOffPassBlock
         );
         if skip_mode {
             return StepOutcome::next().publish(StepParameter::EndTurn(true));

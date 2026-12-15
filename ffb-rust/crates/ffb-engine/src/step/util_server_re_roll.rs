@@ -532,11 +532,6 @@ fn re_roll_properties(game: &Game, player_id: &str, rerolled_action: &str) -> Ve
     use ffb_model::model::property::named_properties::NamedProperties;
     let Some(player) = game.player(player_id) else { return Vec::new() };
     let mechanic = crate::mechanic::roll_mechanic_for(game.rules);
-    let on_acting_team = if game.home_playing {
-        game.team_home.has_player(&player.id)
-    } else {
-        game.team_away.has_player(&player.id)
-    };
     let mut properties: Vec<Option<ReRollProperty>> = Vec::new();
     if explicit_team_re_roll_sources(game) {
         // 1121 findReRollOptions :657 `new ArrayList<>(findTeamReRollProperties(gameState, player))`
@@ -546,10 +541,11 @@ fn re_roll_properties(game: &Game, player_id: &str, rerolled_action: &str) -> Ve
             properties.push(Some(ReRollProperty::Mascot));
         }
         // Java isTeamReRollAvailable(gameState, player): actingTeam.hasPlayer(player) && ...
-        if on_acting_team && team_re_roll_available(game, Some(&player.id)) {
+        // (1121 bb2025 :562, n317: findReRollTeam).
+        if on_re_roll_team(game, &player.id) && team_re_roll_available(game, Some(&player.id)) {
             properties.push(Some(ReRollProperty::Trr));
         }
-        if let Some(p) = mechanic.find_additional_re_roll_property(game.turn_data()) {
+        if let Some(p) = mechanic.find_additional_re_roll_property(crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game)) {
             properties.push(Some(p));
         }
     }
@@ -582,10 +578,10 @@ pub fn find_team_re_roll_properties(game: &Game, player_id: &str) -> Vec<ffb_mod
     if crate::mechanic::roll_mechanic_for(game.rules).is_mascot_available(game, player) {
         properties.push(ReRollProperty::Mascot);
     }
-    let on_acting_team = if game.home_playing { game.team_home.has_player(player_id) } else { game.team_away.has_player(player_id) };
-    if on_acting_team && team_re_roll_available(game, Some(player_id)) {
+    // 1121 :656-666 (n317): isTeamReRollAvailable and the turn data of the re-roll team.
+    if on_re_roll_team(game, player_id) && team_re_roll_available(game, Some(player_id)) {
         properties.push(ReRollProperty::Trr);
-        let td = game.turn_data();
+        let td = crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game);
         if find_drive_bonus_re_roll_source(td).is_some() {
             properties.push(ReRollProperty::DriveBonus);
         }
@@ -967,7 +963,7 @@ fn re_roll_offer(
     let dialog_skill = single_die_skill.or(gaze_skill);
     if skill_source.is_some() {
         let is_bb2025 = game.rules == ffb_model::enums::Rules::Bb2025;
-        let team_option = on_acting_team && team_re_roll_available(game, player_id);
+        let team_option = on_re_roll_team_opt(game, player_id) && team_re_roll_available(game, player_id);
         if !is_bb2025 && !team_option && dialog_skill.is_none() {
             return None;
         }
@@ -985,10 +981,13 @@ fn re_roll_offer(
     // team re-rolls. Without this gate a failed catch of a scattered/bouncing ball DURING the
     // kickoff wrongly consumed a team re-roll (bb2016 amazon seed2 i=149: a receiving-team catch
     // on the kickoff — Java bounces the ball, Rust rerolled the catch → desync).
-    if !on_acting_team {
+    // §U1.5 PASS_BLOCK_TEAM_RE_ROLL: the team re-roll (and the mascot) go by the re-roll team
+    // (1121 bb2025 findReRollTeam); Pro still by the acting player. Both teams are the acting team
+    // unless bb2025 PASS_BLOCK under the switch.
+    if !on_acting_team && !on_re_roll_team_opt(game, player_id) {
         return None;
     }
-    if team_re_roll_available(game, player_id) {
+    if on_re_roll_team_opt(game, player_id) && team_re_roll_available(game, player_id) {
         return Some(AgentPrompt::ReRollOffer {
             source: ReRollSource::new("TRR"),
             action: rerolled_action.to_owned(),
@@ -1018,12 +1017,25 @@ fn re_roll_offer(
     pro_offer(game, player_id, rerolled_action, acting_team_id)
 }
 
+/// The membership term of `RollMechanic.isTeamReRollAvailable`: the acting team in 3.2.0, 1121
+/// bb2025 `findReRollTeam(game).hasPlayer(player)` (:562, n317; §U1.5 PASS_BLOCK_TEAM_RE_ROLL).
+fn on_re_roll_team(game: &Game, player_id: &str) -> bool {
+    crate::mechanic::bb2025::roll_mechanic::re_roll_team(game).has_player(player_id)
+}
+
+/// [`on_re_roll_team`] for an optional player (no player: true, as before).
+fn on_re_roll_team_opt(game: &Game, player_id: Option<&str>) -> bool {
+    player_id.is_none_or(|pid| on_re_roll_team(game, pid))
+}
+
 /// Java `RollMechanic.isTeamReRollAvailable` (the acting-team membership term is checked by the
 /// caller).
 fn team_re_roll_available(game: &Game, player_id: Option<&str>) -> bool {
-    let td = game.turn_data();
+    // 1121 bb2025 :557-568 (n317): the re-roll team's turn data; PASS_BLOCK allows team re-rolls.
+    let td = crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game);
     let team_re_roll_allowed = crate::mechanic::roll_mechanic_for(game.rules)
-        .allows_team_re_roll(game.turn_mode);
+        .allows_team_re_roll(game.turn_mode)
+        || (game.turn_mode == ffb_model::enums::TurnMode::PassBlock && crate::mechanic::bb2025::roll_mechanic::pass_block_team_re_roll(game));
     // Java RollMechanic.isTeamReRollAvailable, the four bomb-mode terms:
     //   (turnMode != BOMB_HOME || homeHasPlayer) && (turnMode != BOMB_HOME_BLITZ || homeHasPlayer)
     //   && (turnMode != BOMB_AWAY || awayHasPlayer) && (turnMode != BOMB_AWAY_BLITZ || awayHasPlayer)
@@ -1205,7 +1217,8 @@ fn check_team_captain(
         return false;
     }
     let rules = game.rules;
-    let team = if game.home_playing { &game.team_home } else { &game.team_away };
+    // 1121 :420 (n317): findReRollTeam.
+    let team = crate::mechanic::bb2025::roll_mechanic::re_roll_team(game);
     let captain_on_pitch = team.players.iter().any(|p| {
         p.has_skill_property_in(rules, NamedProperties::CAN_SAVE_RE_ROLLS)
             && game.field_model.player_coordinate(&p.id)
@@ -1278,7 +1291,7 @@ pub fn use_reroll_with_events(
     if mascot_type.is_some() && (name == "Team Mascot" || name == "Mascot TRR") {
         let mascot_roll = rng.d6();
         let successful = mascot_roll >= MASCOT_MINIMUM_ROLL;
-        let fallback = !successful && name == "Mascot TRR" && game.turn_data().rerolls > 0;
+        let fallback = !successful && name == "Mascot TRR" && crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game).rerolls > 0;
         use_mascot(game, rng, &mut events, mascot_roll, successful, fallback, mascot_type.as_deref().unwrap_or_default());
         if successful {
             let (ok, event) = loner_roll(game, player_id, rng);
@@ -1384,7 +1397,7 @@ fn mascot_inducement_type(game: &Game) -> Option<String> {
     if game.rules != ffb_model::enums::Rules::Bb2025 {
         return None;
     }
-    let set = &game.turn_data().inducement_set;
+    let set = &crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game).inducement_set;
     let mascot_type = set.for_usage(ffb_model::inducement::usage::Usage::CONDITIONAL_REROLL)?.to_string();
     set.has_uses_left(&mascot_type).then_some(mascot_type)
 }
@@ -1400,13 +1413,14 @@ fn use_mascot(
     fallback: bool,
     mascot_type: &str,
 ) {
-    let team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+    // 1121 :409 (n317): findReRollTeam.
+    let team_id = crate::mechanic::bb2025::roll_mechanic::re_roll_team(game).id.clone();
     game.report_list.add(ffb_model::report::bb2025::report_mascot_used::ReportMascotUsed::new(
         team_id, MASCOT_MINIMUM_ROLL, mascot_roll, successful, fallback,
     ));
     if !successful || !check_team_captain(game, rng, events) {
         crate::util::util_server_inducement_use::UtilServerInducementUse::use_inducement_in_set(
-            mascot_type, 1, &mut game.turn_data_mut().inducement_set,
+            mascot_type, 1, &mut crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data_mut(game).inducement_set,
         );
     }
 }
@@ -1453,7 +1467,7 @@ fn use_team_re_roll(
                 "BRILLIANT_COACHING" => "Brilliant Coaching ReRoll",
                 other => other,
             };
-            let td = game.turn_data_mut();
+            let td = crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data_mut(game);
             let used = find_used_team_re_roll_source(td, selected);
             if !rr_saved {
                 update_turn_data_after_re_roll_usage(td, used);
@@ -1469,7 +1483,7 @@ fn use_team_re_roll(
             return (success, events);
         }
         let rr_actually_used = !rr_saved;
-        let td = game.turn_data_mut();
+        let td = crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data_mut(game);
         // Java `RollMechanic.useTeamReRoll` (all three editions) NEVER re-checks the bank: reaching
         // useReRoll means the OFFER was made (availability is an ask-time check), and
         // `updateTurnDataAfterReRollUsage` decrements unconditionally — the counter can go
@@ -1686,13 +1700,13 @@ fn use_team_re_rolls(game: &mut Game, composition: ReRollSourceComposition, play
         Some(player) => (
             composition.team_re_roll_source.is_some_and(|source|
                 mechanic.is_team_re_roll_available(game, player)
-                    && find_used_team_re_roll_source_by_selection(game.turn_data(), source).is_some()),
+                    && find_used_team_re_roll_source_by_selection(crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game), source).is_some()),
             mechanic.is_mascot_available(game, player),
         ),
         None => (false, false),
     };
     if composition.mascot && mascot_available {
-        let mascot_type = game.turn_data().inducement_set
+        let mascot_type = crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game).inducement_set
             .for_usage(ffb_model::inducement::usage::Usage::CONDITIONAL_REROLL)
             .map(|s| s.to_string()).unwrap_or_default();
         let mascot_roll = rng.d6();
@@ -1710,7 +1724,7 @@ fn use_team_re_rolls(game: &mut Game, composition: ReRollSourceComposition, play
     let source = composition.team_re_roll_source.unwrap_or(TEAM_RE_ROLL);
     // 1121 `useTeamReRoll` (:434-449): Team Captain first, then the source actually spent.
     let rr_saved = check_team_captain(game, rng, &mut events);
-    let td = game.turn_data_mut();
+    let td = crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data_mut(game);
     let used = find_used_team_re_roll_source_by_selection(td, source).unwrap_or(TEAM_RE_ROLL);
     if !rr_saved {
         update_turn_data_after_re_roll_usage(td, used);
@@ -1798,7 +1812,7 @@ fn use_pro_or_skill_re_roll(
                 if pro_mascot {
                     let mascot_roll = rng.d6();
                     let mascot_ok = mascot_roll >= MASCOT_MINIMUM_ROLL;
-                    let fallback = !mascot_ok && name == "Pro Mascot TRR" && game.turn_data().rerolls > 0;
+                    let fallback = !mascot_ok && name == "Pro Mascot TRR" && crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game).rerolls > 0;
                     use_mascot(game, rng, &mut events, mascot_roll, mascot_ok, fallback, mascot_type.as_deref().unwrap_or_default());
                     if mascot_ok {
                         let (loner_ok, event) = loner_roll(game, player_id, rng);

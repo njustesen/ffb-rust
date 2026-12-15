@@ -99,6 +99,38 @@ fn map_casualty_roll_bb2025(roll: i32) -> u32 {
     else { PS_BADLY_HURT }
 }
 
+/// §U1.5 PASS_BLOCK_TEAM_RE_ROLL (n317 a7f1bfe9a, PR #348): bb2025 with the switch on.
+pub fn pass_block_team_re_roll(game: &Game) -> bool {
+    game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::PASS_BLOCK_TEAM_RE_ROLL)
+}
+
+/// 1121 bb2025 `RollMechanic.isHomeTeamActive` (:570-573): during a PASS_BLOCK homePlaying is
+/// switched to the pass blocking team, but the thrower's team is still the active one. 3.2.0 (and
+/// every other edition) reads `homePlaying`.
+pub fn re_roll_home_team(game: &Game) -> bool {
+    if pass_block_team_re_roll(game) {
+        game.home_playing != (game.turn_mode == TurnMode::PassBlock)
+    } else {
+        game.home_playing
+    }
+}
+
+/// 1121 bb2025 `RollMechanic.findReRollTeam` (:575-577).
+pub fn re_roll_team(game: &Game) -> &ffb_model::model::Team {
+    if re_roll_home_team(game) { &game.team_home } else { &game.team_away }
+}
+
+/// 1121 bb2025 `RollMechanic.findReRollTurnData` (:579-581).
+pub fn re_roll_turn_data(game: &Game) -> &TurnData {
+    if re_roll_home_team(game) { &game.turn_data_home } else { &game.turn_data_away }
+}
+
+/// [`re_roll_turn_data`], mutable.
+pub fn re_roll_turn_data_mut(game: &mut Game) -> &mut TurnData {
+    if re_roll_home_team(game) { &mut game.turn_data_home } else { &mut game.turn_data_away }
+}
+
 pub struct RollMechanic;
 
 impl RollMechanic {
@@ -247,11 +279,8 @@ impl RollMechanicTrait for RollMechanic {
         // it had a re-roll — which made StepBlockRoll's dialog think the attacker held an actual
         // re-roll and report the attacker's team as choosing on dice-against (orc_vs_human
         // bb2025 seed 3, blockRoll.choosingTeamId).
-        let inducement_set = if game.home_playing {
-            &game.turn_data_home.inducement_set
-        } else {
-            &game.turn_data_away.inducement_set
-        };
+        // 1121 :536 (n317): `findReRollTurnData(game).getInducementSet()`.
+        let inducement_set = &re_roll_turn_data(game).inducement_set;
         inducement_set.get_inducements().iter()
             .any(|ind| ind.has_usage(ffb_model::inducement::usage::Usage::CONDITIONAL_REROLL) && ind.get_uses_left() > 0)
             && self.is_team_re_roll_available_amount(game, player, 1)
@@ -323,6 +352,59 @@ mod tests {
             crate::step::framework::test_team("away", 0),
             Rules::Bb2025,
         )
+    }
+
+    /// 3.2.0 bb2025 RollMechanic prohibits team re-rolls in PASS_BLOCK. 1121 (n317 a7f1bfe9a,
+    /// :67-72 without PASS_BLOCK, :545-581 findReRollTeam / findReRollTurnData; §U1.5
+    /// PASS_BLOCK_TEAM_RE_ROLL): the thrower's team (not playing during the pass block) may use
+    /// its own team re-rolls, the pass blockers may not, and the re-roll is spent from the
+    /// thrower's turn data.
+    #[test]
+    fn the_thrower_s_team_re_rolls_in_a_pass_block_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let m = RollMechanic::new();
+        for (rev, allowed) in [(ServerRevision::base(), false), (ServerRevision::at("1121").unwrap(), true)] {
+            let mut g = make_game();
+            g.server_revision = rev;
+            let thrower_mate = Player { id: "h1".into(), name: "h1".into(), ..Default::default() };
+            let blocker = Player { id: "a1".into(), name: "a1".into(), ..Default::default() };
+            g.team_home.players.push(thrower_mate.clone());
+            g.team_away.players.push(blocker.clone());
+            g.set_turn_mode(TurnMode::PassBlock);
+            g.home_playing = false; // the pass blocking (away) team plays
+            g.turn_data_home.rerolls = 2;
+            g.turn_data_away.rerolls = 2;
+            assert_eq!(m.is_team_re_roll_available(&g, &thrower_mate), allowed, "{rev:?}");
+            assert!(!m.is_team_re_roll_available(&g, &blocker), "{rev:?}: never the pass blockers'");
+            if allowed {
+                let mut rng = GameRng::new(1);
+                assert!(crate::step::util_server_re_roll::use_reroll(
+                    &mut g, &ffb_model::enums::ReRollSource::new("TRR"), "h1", &mut rng));
+                assert_eq!((g.turn_data_home.rerolls, g.turn_data_away.rerolls), (1, 2),
+                    "spent from the thrower's turn data");
+            }
+        }
+    }
+
+    /// 1121 bb2025 RollMechanic.isProReRollAvailable (:526-530, n281 43a845f6c): a pass block
+    /// during a dump-off is not an activation, so Pro cannot be used; its team re-rolls can.
+    #[test]
+    fn no_pro_but_team_re_rolls_in_a_dump_off_pass_block() {
+        use ffb_model::enums::{PlayerState, PS_STANDING, SkillId};
+        use ffb_model::model::skill_def::SkillWithValue;
+        let m = RollMechanic::new();
+        let mut g = make_game();
+        let pro = Player { id: "h1".into(), name: "h1".into(),
+            starting_skills: vec![SkillWithValue::new(SkillId::Pro)], ..Default::default() };
+        g.team_home.players.push(pro.clone());
+        g.field_model.set_player_coordinate("h1", ffb_model::types::FieldCoordinate::new(5, 5));
+        g.field_model.set_player_state("h1", PlayerState::new(PS_STANDING).change_active(true));
+        g.home_playing = true;
+        g.turn_data_home.rerolls = 1;
+        g.acting_player.set_player("h1".into(), PlayerAction::Move);
+        g.set_turn_mode(TurnMode::DumpOffPassBlock);
+        assert!(!m.is_pro_re_roll_available(&g, &pro));
+        assert!(m.is_team_re_roll_available(&g, &pro), "DUMP_OFF_PASS_BLOCK is not prohibiting");
     }
 
     /// Java bb2025 `isMascotAvailable` needs a CONDITIONAL_REROLL inducement with uses left on

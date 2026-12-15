@@ -72,6 +72,12 @@ pub fn record_answer(step_state: &mut dyn std::any::Any, used: bool) -> StepComm
 /// The shared `handleExecuteStepHook`.
 pub fn execute(game: &mut Game, hs: &mut StepDumpOffHookState, ed: DumpOffEdition) -> StepOutcome {
     crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+    // 1121 bb2025 DumpOffBehaviour.java:48-51 (n281 43a845f6c): pass blockers moving during a
+    // dump-off must not trigger another dump-off. DUMP_OFF_PASS_BLOCK is set only by the bb2025
+    // StepPassBlock under §U1.5 DUMP_OFF_PASS_BLOCK.
+    if ed == DumpOffEdition::Bb2025 && game.turn_mode == TurnMode::DumpOffPassBlock {
+        return StepOutcome::next();
+    }
     // The pass is done: restore the turn mode, clear the thrower.
     if game.turn_mode == TurnMode::DumpOff {
         if let Some(old) = hs.old_turn_mode {
@@ -207,6 +213,22 @@ mod tests {
         assert_eq!(sb.get_step_modifiers().len(), 1);
         assert!(DumpOffStepModifier.applies_to(StepId::DumpOff));
         assert!(!DumpOffStepModifier.applies_to(StepId::BlockRoll));
+    }
+
+    /// 1121 bb2025 DumpOffBehaviour.java:48-51 (n281 43a845f6c): in DUMP_OFF_PASS_BLOCK the step
+    /// goes on, keeping the turn mode and the thrower (no second dump-off, no restore).
+    #[test]
+    fn a_dump_off_pass_block_offers_no_dump_off() {
+        let mut game = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), Rules::Bb2025);
+        game.set_turn_mode(TurnMode::DumpOffPassBlock);
+        game.thrower_id = Some("d1".into());
+        let mut hs = StepDumpOffHookState { old_turn_mode: Some(TurnMode::Blitz), ..Default::default() };
+        let out = execute(&mut game, &mut hs, DumpOffEdition::Bb2025);
+        assert_eq!(out.action, crate::step::framework::StepAction::NextStep);
+        assert_eq!(game.turn_mode, TurnMode::DumpOffPassBlock);
+        assert_eq!(game.thrower_id.as_deref(), Some("d1"));
+        assert_eq!(hs.using_dump_off, None, "nothing asked");
     }
 
     #[test]

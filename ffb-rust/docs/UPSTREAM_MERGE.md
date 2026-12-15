@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 209 | 1 | 16 | 7 | 233 |
+| behaviour | 216 | 1 | 16 | 0 | 233 |
 | refactor | 32 | 0 | 93 | 0 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 14 | 0 | 2 | 0 | 16 |
 | data | 5 | 0 | 4 | 0 | 9 |
 | game-option | 3 | 5 | 0 | 0 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 264 | 6 | 143 | 7 | 420 |
+| all | 271 | 6 | 143 | 0 | 420 |
 
 ### Groups closed by u15j
 
@@ -1010,13 +1010,19 @@ Checks (u15kd): `cargo test --workspace` green, no existing test needed pinning;
 properties 0/0; tracker 0 missing; acceptance tapes 88 / 88; base gate (`--mask 0x1F --n 3`, 10
 cells, in-repo jar) 30/30 on parity, reports, events and stack (seeds 1243835-1244014).
 
-### Open rows (7)
+**Group u15kb-8, dump-off pass block (7 rows to 2 switches; open 7 -> 0).** n278, n280, n281 and n283 (b3664af23, 1cc47fa52, 43a845f6c, 351cdeed9) reach master together in PR #331 (922a3244d, 10-24): DUMP_OFF_PASS_BLOCK. n317, n318 and n319 (a7f1bfe9a, e0cc1b05e, ea4c4c2da) reach master together in PR #348 (e8b09ee60, 10-30): PASS_BLOCK_TEAM_RE_ROLL. Both are on at 1121; no oracle point sees the states inside a PR (n318's pass-blocker drop change is reverted by n319 in the same PR). n278's bb2020 half is reverted by n279 (none). Every switched path is bb2025.
 
-- n278 `b3664af23` (10-24, bb2020/bb2025, pass block, behaviour): mixed StepPassBlock: On The Ball pass block is allowed during an opposing Dump-off. The active team keeps playing, the interrupted acting player is excluded, and its ...
-- n280 `1cc47fa52` (10-24, bb2025, pass block, behaviour): bb2025 StepPassBlock: clears defenderId during the dump-off pass block (restored afterwards), so the pass blocker's move sequence does not offer Dump-off to the ball ...
-- n281 `43a845f6c` (10-24, bb2025, pass block, behaviour): bb2025: a dump-off pass block uses the new turn mode DUMP_OFF_PASS_BLOCK. It allows team re-rolls but not Pro (RollMechanic.isProReRollAvailable), DumpOffBehaviour ...
-- n283 `351cdeed9` (10-24, bb2025/common, pass block, behaviour): During DUMP_OFF_PASS_BLOCK the interrupted player keeps its MOVING state and active flag (UtilActingPlayer no longer resets it to STANDING; StepPassBlock leaves its ...
-- n317 `a7f1bfe9a` (10-30, bb2025, leader / team captain re-roll, behaviour): bb2025 RollMechanic: PASS_BLOCK no longer prohibits team re-rolls; TRR/single-use/mascot availability, consumption, Team Captain and mascot reports use the thrower's ...
-- n318 `e0cc1b05e` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: at the end of the pass block clears move squares and recomputes them for the action interrupted by a dump-off; a falling pass blocker only ended ...
-- n319 `ea4c4c2da` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: reverts 318's drop handling, a pass blocker falling over ends the pass block again; net change vs 317 is only the move-square clear/recompute at ...
+| row | port | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (1121) | Rust | tests |
+|---|---|---|---|---|---|
+| n278, n280 | DUMP_OFF_PASS_BLOCK | mixed `StepPassBlock.java:125-131` no pass block on a DUMP_OFF throw | bb2025 `StepPassBlock.java:130-133` (dump off allowed), `:305-313` findPassBlockers without the interrupted player, `:246-255` the active team keeps playing, `ActingPlayer.snapshot()`, defender cleared; `:193-197` `restoreFrom` + defender at the end; json ACTING_PLAYER / DEFENDER_ID | `step/mixed/pass/step_pass_block.rs` (`dump_off_pass_block`, `find_pass_blockers_excluding_interrupted`, `old_acting_player`, `old_defender_id`) | `a_dump_off_opens_the_pass_block_of_the_active_team_from_the_switch_on` |
+| n281 (protocol: TurnMode `dumpOffPassBlock`) | DUMP_OFF_PASS_BLOCK | `TurnMode` without DUMP_OFF_PASS_BLOCK; PASS_BLOCK checks | `TurnMode.java:26, :45-50` (DUMP_OFF_PASS_BLOCK, `isPassBlock()`); bb2025 `StepPassBlock` sets it and saves / restores the target selection; `RollMechanic.java:526-530` no Pro in it; `DumpOffBehaviour.java:48-51` no Dump-off in it; `isPassBlock()` in `UtilPlayer`, `StepEndTurn`, `StepFallDown`, `StepMoveDodge`, `StepEndFeeding`, `UtilServerInjury`, `UtilServerPlayerMove`, client `ClientStateFactory` / `MoveLogicModule` | `ffb-model` `turn.rs` (`DumpOffPassBlock`, `is_pass_block`), `util_player.rs`; engine `roll_mechanic.rs` (`is_pro_re_roll_available`), `skill_behaviour/bb2025/dump_off_behaviour.rs`, bb2025 `step_end_turn.rs`, `move_/step_fall_down.rs`, `shared/step_end_feeding.rs`, `abstract_step_with_re_roll.rs`, `util_server_injury.rs`, `util_server_player_move.rs`, bb2025 `shared/step_steady_footing.rs` `is_during_activation` (head :267 `isPassBlock()`); `ffb-client` state factory / dispatch / move logic; agents' pass-block window rules (`agent/mod.rs`, `random_agent.rs`) | `no_pro_but_team_re_rolls_in_a_dump_off_pass_block`; `a_dump_off_pass_block_offers_no_dump_off`; the step test above |
+| n283 | DUMP_OFF_PASS_BLOCK | `UtilActingPlayer.java` resets every other MOVING player to STANDING; StepPassBlock sets every player's active flag | `UtilActingPlayer.java:105-109` not in DUMP_OFF_PASS_BLOCK; bb2025 `StepPassBlock.java:266-275` skips the interrupted player; bb2025 `StepInitSelecting.java:117-119` rejects a MOVING player in a pass block mode | `util_server_steps.rs` `reset_blocked_and_moving_players`; `step_pass_block.rs`; bb2025 `shared/step_init_selecting.rs` `interrupted_by_dump_off` | `the_interrupted_player_keeps_moving_in_a_dump_off_pass_block`; `the_interrupted_player_cannot_be_selected_in_a_pass_block_from_the_switch_on` |
+| n317 | PASS_BLOCK_TEAM_RE_ROLL | bb2025 `RollMechanic` prohibits team re-rolls in PASS_BLOCK; acting team / `getTurnData()` | bb2025 `RollMechanic.java:67-72` (PASS_BLOCK not prohibiting), `:570-581` `isHomeTeamActive` / `findReRollTeam` / `findReRollTurnData` used by `useTeamReRolls` :369, `useMascot` :409, `checkTeamCaptain` :420, `isMascotAvailable` :536, `isSingleUseReRollAvailable` :547, `isTeamReRollAvailable` :553-568, `findTeamReRollProperties` :657 | `mechanic/bb2025/roll_mechanic.rs` (`re_roll_home_team`, `re_roll_team`, `re_roll_turn_data(_mut)`), `mechanic/roll_mechanic.rs` availability, `step/util_server_re_roll.rs` (offer, properties, use, mascot, Team Captain) | `the_thrower_s_team_re_rolls_in_a_pass_block_from_the_switch_on` |
+| n318, n319 | PASS_BLOCK_TEAM_RE_ROLL | `StepPassBlock` leaves the last pass blocker's move squares | bb2025 `StepPassBlock.java:214-218` clearMoveSquares, recomputed for a dump-off's interrupted action (n318's drop change reverted by n319) | `step_pass_block.rs` (`pass_block_clears_move_squares`) | `the_last_pass_blocker_s_move_squares_go_from_the_switch_on`; the dump-off step test |
+
+Notes: the 3.2.0 tests of `step_pass_block.rs` are pinned to `ServerRevision::base()`. The new step state (oldActingPlayer, oldDefenderId, oldTargetSelectionState) is not written to the step json, like PASS_BLOCK_KEEPS_OLD_PLAYER_STATE's: `json_fields` sees only the rules. `restoreFrom` is a copy of the snapshot (every field Java restores; the used skills are the snapshot's after `setPlayerId`). The ParityRunner and the 3.2.0 jar never see DUMP_OFF_PASS_BLOCK; the Rust agents treat it as a pass-block window. The BC decision-record filters (`decision_record.rs`, `replay/decisions.rs`, `model_agent.rs`) still list PASS_BLOCK only.
+
+### Open rows (0)
+
+None.
 <!-- u15j ledger end -->

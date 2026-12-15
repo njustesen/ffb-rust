@@ -19,6 +19,10 @@ pub fn reset_blocked_and_moving_players(game: &mut Game) {
     use ffb_model::enums::{PS_BLOCKED, PS_MOVING, PS_STANDING};
     let acting_id = game.acting_player.player_id.clone();
     let thrower_id = game.thrower_id.clone();
+    // 1121 UtilActingPlayer.java:105-109 (n283 351cdeed9): during a pass block on dump-off the
+    // player of the interrupted action keeps moving. DUMP_OFF_PASS_BLOCK is set only by the bb2025
+    // StepPassBlock under §U1.5 DUMP_OFF_PASS_BLOCK.
+    let dump_off_pass_block = game.turn_mode == ffb_model::enums::TurnMode::DumpOffPassBlock;
     let ids: Vec<String> = game.team_home.players.iter()
         .chain(game.team_away.players.iter())
         .map(|p| p.id.clone())
@@ -29,7 +33,8 @@ pub fn reset_blocked_and_moving_players(game: &mut Game) {
             let reset = base == PS_BLOCKED
                 || (base == PS_MOVING
                     && acting_id.as_deref() != Some(id.as_str())
-                    && thrower_id.as_deref() != Some(id.as_str()));
+                    && thrower_id.as_deref() != Some(id.as_str())
+                    && !dump_off_pass_block);
             if reset {
                 game.field_model.set_player_state(&id, ps.change_base(PS_STANDING));
             }
@@ -875,6 +880,24 @@ mod tests {
         assert_eq!(game.field_model.player_state("mov").unwrap().base(), PS_STANDING, "stray MOVING → STANDING");
         assert_eq!(game.field_model.player_state("thr").unwrap().base(), PS_MOVING, "thrower MOVING preserved");
         assert_eq!(game.field_model.player_state("act").unwrap().base(), PS_MOVING, "acting-player MOVING preserved");
+    }
+
+    /// 1121 UtilActingPlayer.java:105-109 (n283 351cdeed9, §U1.5 DUMP_OFF_PASS_BLOCK): in
+    /// DUMP_OFF_PASS_BLOCK the interrupted player keeps MOVING when a pass blocker is activated;
+    /// in PASS_BLOCK (the only pass block mode of 3.2.0) a stray MOVING still goes STANDING.
+    #[test]
+    fn the_interrupted_player_keeps_moving_in_a_dump_off_pass_block() {
+        use ffb_model::enums::{PS_MOVING, PlayerState, TurnMode};
+        use ffb_model::model::player::Player;
+        for (mode, kept) in [(TurnMode::PassBlock, false), (TurnMode::DumpOffPassBlock, true)] {
+            let mut game = make_game();
+            game.team_home.players.push(Player { id: "blitzer".into(), name: "b".into(), ..Default::default() });
+            game.field_model.set_player_state("blitzer", PlayerState::new(PS_MOVING).change_active(true));
+            game.set_turn_mode(mode);
+            reset_blocked_and_moving_players(&mut game);
+            let base = game.field_model.player_state("blitzer").unwrap().base();
+            assert_eq!(base == PS_MOVING, kept, "{mode:?}");
+        }
     }
 
     /// Java UtilActingPlayer.changeActingPlayer resets BLOCKED players only `if (changed)`
