@@ -714,7 +714,9 @@ def main():
             # projection, dashed and dim: the fitted rate from the last point to the target
             r = rate(pts)
             labels = []
-            if target and r > 0 and pts[-1][1] < target:
+            # a series with no point in the last 24 h is finished work (R6.1 closed 12-13): no
+            # projection, which would promise progress nothing is producing (user, 12-15)
+            if target and r > 0 and pts[-1][1] < target and now - pts[-1][0] < 86400:
                 # from now at the current value: hours since the last green run count against it
                 tl, vl = max(now, pts[-1][0]), pts[-1][1]
                 t_hit = min(tl + (target - vl) / r, tl + 30 * 86400)
@@ -763,11 +765,11 @@ def main():
                 yb = max(py(pending), py(pts[-1][1])) + 5
                 screen.blit(lab, (min(px(now) + 8, gx + gw - lab.get_width()), yb))
 
-        plot(20, f"Replays to the final whistle (of {FULL_SET})", wpts, FULL_SET,
+        plot(20, f"R6.1 (closed): replays to whistle, of {FULL_SET}", wpts, FULL_SET,
              (0, 200, 400, 600, 800), str, str, target=FULL_SET, pending=live_whistle)
         top_dec = max([v for _, v in dpts] + [d_target, 1])
         dmax = max(100000, -(-int(top_dec * 1.1) // 100000) * 100000)
-        plot(40 + bw3, f"Decisions followed in the {FULL_SET}", dpts, dmax, range(0, dmax + 1, 200000),
+        plot(40 + bw3, f"R6.1 (closed): decisions in the {FULL_SET}", dpts, dmax, range(0, dmax + 1, 200000),
              lambda v: f"{v // 1000}k" if v else "0", lambda v: f"{v / 1000:.0f}k", target=d_target or None,
              pending=live_dec)
         # what "not counted" means, under the plots' row when a finished run was not saved
