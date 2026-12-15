@@ -172,6 +172,33 @@ pub(crate) fn bias_re_roll_source(game: &ffb_model::model::game::Game) -> Option
     }
 }
 
+/// u14 harness `ParityRunner.offeredTeamSource` (u14-1121 ParityRunner.java:5320-5331, applied
+/// in the RE_ROLL_PROPERTIES :2283 and RE_ROLL_MODIFIER_CHOICE :2302 arms): from upstream's
+/// explicit team re-roll sources on (§U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES, 1121) a team re-roll
+/// is sent as the client sends the first offered team button
+/// (`ReRollSourceComposer.teamReRollSources`: DRIVE_BONUS_RE_ROLL when the dialog lists
+/// DRIVE_BONUS; a LEADER button composes back to TEAM_RE_ROLL). So an accepted team re-roll on a
+/// dialog listing TRR and DRIVE_BONUS goes out as "Drive Bonus ReRoll"; everything else is kept.
+pub(crate) fn offered_team_source(game: &ffb_model::model::game::Game, action: Action) -> Action {
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    use ffb_model::enums::ReRollProperty;
+    if action != (Action::UseReRoll { use_reroll: true })
+        || !crate::step::util_server_re_roll::explicit_team_re_roll_sources(game)
+    {
+        return action;
+    }
+    let properties = match &game.dialog_parameter {
+        Some(DialogParameter::ReRollProperties(p)) => &p.re_roll_properties,
+        Some(DialogParameter::ReRollModifierChoice(p)) => &p.re_roll_properties,
+        _ => return action,
+    };
+    if properties.contains(&Some(ReRollProperty::Trr)) && properties.contains(&Some(ReRollProperty::DriveBonus)) {
+        Action::UseNamedReRoll { source: "Drive Bonus ReRoll".to_string() }
+    } else {
+        action
+    }
+}
+
 /// Java `StepInitSelecting` CLIENT_FOUL (bb2020 :203, bb2025 :221) and the client's
 /// `LogicModule` :363 accept a foul when `!turnData.isFoulUsed() ||
 /// player.hasSkillProperty(allowsAdditionalFoul)` -- Sneakiest of the Lot lets the Black Gobbo
