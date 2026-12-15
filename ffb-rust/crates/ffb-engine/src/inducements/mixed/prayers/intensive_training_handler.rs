@@ -47,8 +47,11 @@ pub fn init_effect(_prayer_state: &mut PrayerState, game: &mut Game, _rng: &mut 
     for player_id in &selected {
         game.field_model.add_prayer_enhancement(player_id, PRAYER_NAME);
     }
-    // Java: `if (!skills.isEmpty()) showDialog(...) else reports.add(new ReportPrayerWasted(...))`.
-    match chosen_player(game) {
+    // Java: `if (!skills.isEmpty()) showDialog(...) else reports.add(new ReportPrayerWasted(...))`
+    // for `players.get(0)` -- the player this shuffle picked, never one an earlier Intensive
+    // Training left in the enhancement map (the other team's, khemri_vs_human bb2020 seed 1230664:
+    // Rust trained away_04 a second time where Java trained home_11).
+    match selected.first().cloned() {
         Some(player_id) => {
             let skills = eligible_skills(game, &player_id);
             let wasted = skills.is_empty();
@@ -84,6 +87,18 @@ pub fn init_effect(_prayer_state: &mut PrayerState, game: &mut Game, _rng: &mut 
 /// The player this prayer selected, recovered from the enhancement `init_effect` recorded.
 /// Java keeps it on the dialog parameter and receives it back with the selection.
 pub fn chosen_player(game: &Game) -> Option<String> {
+    // Java carries the subject on the dialog (`new DialogSelectSkillParameter(player.getId(), ..,
+    // INTENSIVE_TRAINING)`, IntensiveTrainingHandler :40). The enhancement map can hold an
+    // earlier Intensive Training's player too (either team), so the open dialog comes first.
+    if let Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SelectSkill(d)) = &game.dialog_parameter {
+        if d.skill_choice_mode.as_deref().map_or(false, |m|
+            m == ffb_model::model::skill_choice_mode::SkillChoiceMode::INTENSIVE_TRAINING.name())
+        {
+            if let Some(pid) = &d.player_id {
+                return Some(pid.clone());
+            }
+        }
+    }
     game.field_model
         .prayer_enhancements
         .get(PRAYER_NAME)
@@ -348,6 +363,34 @@ mod tests {
             .find(|j| j["reportId"] == "prayerWasted").expect("prayerWasted report");
         assert_eq!(json["name"], "Intensive Training");
         assert_eq!(json["playerId"], "h1");
+    }
+
+    /// Java IntensiveTrainingHandler.createDialog :28-40 trains `players.get(0)` of THIS shuffle
+    /// and names him on the dialog. A player trained by an earlier Intensive Training (the other
+    /// team's, still in the enhancement map) is not the subject (khemri_vs_human bb2020 seed
+    /// 1230664: Rust offered away_04 a second skill where Java offered home_11).
+    #[test]
+    fn the_dialog_names_the_player_this_prayer_picked() {
+        use ffb_model::enums::SkillCategory;
+        struct PickH1;
+        impl PlayerSelector for PickH1 {
+            fn select_players(&self, _g: &Game, _t: &str, _n: i32,
+                _r: &mut ffb_model::util::java_random::JavaRandom, _a: &[SkillId]) -> Vec<String> {
+                vec!["h1".to_string()]
+            }
+        }
+        let mut state = PrayerState::new();
+        let mut game = make_game();
+        add_reserve_player(&mut game, "h1");
+        game.player_mut("h1").unwrap().skill_categories_normal = vec![SkillCategory::General];
+        game.field_model.add_prayer_enhancement("a0", PRAYER_NAME);
+        assert!(!init_effect(&mut state, &mut game, &mut GameRng::new(0), "home", &PickH1));
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SelectSkill(d)) =>
+                assert_eq!(d.player_id.as_deref(), Some("h1")),
+            other => panic!("expected the select-skill dialog, got {other:?}"),
+        }
+        assert_eq!(chosen_player(&game).as_deref(), Some("h1"));
     }
 
     #[test]

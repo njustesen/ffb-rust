@@ -267,9 +267,33 @@ public final class TapeReplay {
                 MatchRunner.injectForTeam(gameState, (ClientCommand) command, home);
             }
             game = gameState.getGame();
+            endTurnAtThrowerSetPassingPark(gameState);
+            game = gameState.getGame();
             commands++;
         }
         return "OK " + dir + " " + commands + " commands";
+    }
+
+    /**
+     * The INIT_PASSING contract (ParityRunner :851-864): a StepInitPassing park with the thrower
+     * SET (an out-of-range pass, or a hand-over whose catcher is gone) is answered with
+     * CLIENT_END_TURN, and the Rust engine's StepInitPassing refusal ends the turn itself
+     * (step_init_passing.rs, the no-branch tail) -- so no tape ever carries that command.
+     * Inject it the same way here (BC 1224322: a bloodlusted vampire fed on the hand-over's
+     * catcher, the hand-over parked, and Java waited where Rust ended the turn). The Dump-Off
+     * park is the defender's CLIENT_PASS (a DumpOffTarget prompt, recorded) and stays.
+     */
+    static void endTurnAtThrowerSetPassingPark(GameState gameState) {
+        for (int guard = 0; guard < 4; guard++) {
+            Game game = gameState.getGame();
+            com.fumbbl.ffb.server.step.IStep current = gameState.getCurrentStep();
+            if (current == null || current.getId() != com.fumbbl.ffb.server.step.StepId.INIT_PASSING
+                || game.getThrower() == null || game.getTurnMode() == com.fumbbl.ffb.TurnMode.DUMP_OFF) {
+                return;
+            }
+            MatchRunner.injectForTeam(gameState,
+                new com.fumbbl.ffb.net.commands.ClientCommandEndTurn(game.getTurnMode(), null), game.isHomePlaying());
+        }
     }
 
     /**

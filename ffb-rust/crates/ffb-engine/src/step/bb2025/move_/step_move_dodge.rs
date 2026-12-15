@@ -937,8 +937,10 @@ impl StepMoveDodge {
                 // modifyingSkill = ignoreModifierSkill.get();` — it rides on the same dialog.
                 let ignore_rides = modifying_skill.is_none() && ignore_modifier_skill.is_some();
                 let modifying_skill = modifying_skill.or(ignore_modifier_skill);
-                let mut prompt = ask_for_reroll_if_available_for(
-                    game, player_id.as_deref(), "DODGE", minimum_roll, false);
+                // Java :485-486 passes `modifyingSkill` to the dialog (DialogReRollProperties
+                // Parameter.modifyingSkill, bb2025 RollMechanic.java:286-288).
+                let mut prompt = crate::step::util_server_re_roll::ask_for_reroll_if_available_for_with_modification(
+                    game, player_id.as_deref(), "DODGE", minimum_roll, false, modifying_skill);
                 if prompt.is_none() && modifying_skill.is_some() {
                     let team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
                     prompt = Some(ffb_model::prompts::AgentPrompt::ReRollOffer {
