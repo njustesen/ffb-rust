@@ -127,7 +127,9 @@ pub fn dialog_decision(game: &Game) -> Option<(String, Option<Vec<String>>)> {
     if NULL_DIALOGS.contains(&id.as_str()) {
         return Some((id, None));
     }
-    let set = d.to_json_value(game.rules).ok().map(|v| json_leaves(game, &v));
+    // The set is order-free, so a list Java writes from a HashSet is written in any order here
+    // (`to_json_value_as_set`; cert33h khemri_sk bb2025 seed 1312775).
+    let set = d.to_json_value_as_set(game.rules).ok().map(|v| json_leaves(game, &v));
     Some((id, set))
 }
 
@@ -308,5 +310,47 @@ mod tests {
         g.dialog_parameter = Some(DialogParameter::DefenderAction(Default::default()));
         log.observe(7, &g, Some(&AgentPrompt::DumpOffTarget { thrower_id: "away_03".into() }));
         assert_eq!(log.lines, vec![(7, "defenderAction".to_string(), Some(vec![]))]);
+    }
+
+    /// bb2025 StepBlockRollMultiple's attacker dialog carries each roll's reRollProperties, a
+    /// HashSet that BlockRollProperties.toJsonValue writes as a list (u14head
+    /// BlockRollProperties.java:32, :226-227). With two members (DRIVE_BONUS and TRR) Rust cannot
+    /// write Java's order, but the log takes lists as sets: the dialog is logged with its members,
+    /// and the next target's dialog (one roll selected) is a second decision under the same stamp,
+    /// as ParityRunner logs one per answer (ParityRunner.java:2207-2227; cert33h skill khemri_sk
+    /// bb2025 seed 1312775 i=108: Rust logged one decision with `actions: null`).
+    #[test]
+    fn a_multi_block_dialog_with_two_re_roll_properties_is_logged_per_target() {
+        use ffb_model::dialog::dialog_re_roll_block_for_targets_properties_parameter::DialogReRollBlockForTargetsPropertiesParameter;
+        use ffb_model::enums::ReRollProperty;
+        use ffb_model::model::block_roll_properties::BlockRollProperties;
+        let mut g = game(Rules::Bb2025);
+        let roll = |target: &str, id: i32| {
+            let mut r = BlockRollProperties::new_with(target, None, id);
+            r.nr_of_dice = 3;
+            r.block_roll = Some(vec![1, 4, 5]);
+            r.add(ReRollProperty::DriveBonus);
+            r.add(ReRollProperty::Trr);
+            r
+        };
+        let mut p = DialogReRollBlockForTargetsPropertiesParameter {
+            player_id: Some("home_03".into()),
+            block_rolls: vec![roll("away_03", 0), roll("away_08", 1)],
+        };
+        let mut log = DecisionLog::default();
+        let prompt = AgentPrompt::BlockRollsForTargets { team_id: "teamHumanHome".into(), attacker: true,
+            targets: vec![("away_03".into(), true), ("away_08".into(), true)] };
+        g.dialog_parameter = Some(DialogParameter::ReRollBlockForTargetsProperties(p.clone()));
+        log.observe(108, &g, Some(&prompt));
+        p.block_rolls[0].selected_index = 0;
+        g.dialog_parameter = Some(DialogParameter::ReRollBlockForTargetsProperties(p));
+        log.observe(108, &g, Some(&prompt));
+        assert_eq!(log.lines.len(), 2, "{:?}", log.lines);
+        let first = log.lines[0].2.as_ref().expect("the dialog's set, not null");
+        assert!(first.contains(&"blockRolls[].reRollProperties[]=DRIVE_BONUS".to_string()), "{first:?}");
+        assert!(first.contains(&"blockRolls[].reRollProperties[]=TRR".to_string()), "{first:?}");
+        assert!(first.contains(&"playerId=H3".to_string()), "{first:?}");
+        let second = log.lines[1].2.as_ref().expect("the dialog's set, not null");
+        assert!(second.contains(&"blockRolls[].selectedIndex=0".to_string()), "{second:?}");
     }
 }

@@ -108,6 +108,16 @@ impl BlockRollProperties {
         if self.re_roll_properties.len() > 1 {
             return Err(format!("BlockRollProperties: {} reRollProperties have no reproducible Java order", self.re_roll_properties.len()));
         }
+        self.to_json_value_in_any_order()
+    }
+
+    /// Java `toJsonValue()` (BlockRollProperties.java:212-229) with `reRollProperties` in this
+    /// port's insertion order, for readers that take the list as a set (the parity decision log,
+    /// `ffb-parity` `legal_set::dialog_decision`): Java writes the HashSet in an order no other
+    /// run reproduces, so only its members can be compared.
+    pub fn to_json_value_in_any_order(&self) -> Result<serde_json::Value, String> {
+        use crate::util::java_json as jj;
+        use serde_json::Value;
         let mut o = serde_json::Map::new();
         o.insert("playerId".into(), jj::string_or_null(self.target_id.as_deref()));
         o.insert("successfulDauntless".into(), Value::Bool(self.successful_dauntless));

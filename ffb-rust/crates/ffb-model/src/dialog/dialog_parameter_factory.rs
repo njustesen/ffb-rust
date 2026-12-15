@@ -319,6 +319,17 @@ impl DialogParameter {
         }
     }
 
+    /// `to_json_value` for a reader that takes every JSON list as a set (the parity decision log):
+    /// a list Java writes from a HashSet, in an order no other run reproduces, is written in any
+    /// order instead of failing (bb2025 RE_ROLL_BLOCK_FOR_TARGETS_PROPERTIES with a DRIVE_BONUS and
+    /// a TRR roll, BlockRollProperties.java:226).
+    pub fn to_json_value_as_set(&self, rules: Rules) -> Result<Value, String> {
+        match self {
+            DialogParameter::ReRollBlockForTargetsProperties(p) => p.to_json_value_in_any_order(),
+            other => other.to_json_value(rules),
+        }
+    }
+
     /// Java `IDialogParameter.toJsonValue()`.
     pub fn to_json_value(&self, rules: Rules) -> Result<Value, String> {
         match self {

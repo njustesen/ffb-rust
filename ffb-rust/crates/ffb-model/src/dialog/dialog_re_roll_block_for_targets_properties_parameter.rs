@@ -43,11 +43,22 @@ impl DialogReRollBlockForTargetsPropertiesParameter {
 
     /// Java `toJsonValue()`.
     pub fn to_json_value(&self, _rules: crate::enums::Rules) -> Result<serde_json::Value, String> {
+        self.write_json(BlockRollProperties::to_json_value)
+    }
+
+    /// `toJsonValue()` with each roll's `reRollProperties` set in any order
+    /// (`BlockRollProperties::to_json_value_in_any_order`), for the parity decision log.
+    pub fn to_json_value_in_any_order(&self) -> Result<serde_json::Value, String> {
+        self.write_json(BlockRollProperties::to_json_value_in_any_order)
+    }
+
+    fn write_json(&self, roll_json: fn(&BlockRollProperties) -> Result<serde_json::Value, String>)
+        -> Result<serde_json::Value, String> {
         use crate::util::java_json as jj;
         use serde_json::Value;
         let mut o = serde_json::Map::new();
         o.insert("dialogId".into(), Value::from(DialogId::RE_ROLL_BLOCK_FOR_TARGETS_PROPERTIES.get_name()));
-        let rolls = self.block_rolls.iter().map(BlockRollProperties::to_json_value).collect::<Result<Vec<_>, _>>()?;
+        let rolls = self.block_rolls.iter().map(roll_json).collect::<Result<Vec<_>, _>>()?;
         o.insert("blockRolls".into(), Value::Array(rolls));
         o.insert("playerId".into(), jj::string_or_null(self.player_id.as_deref()));
         Ok(Value::Object(o))
