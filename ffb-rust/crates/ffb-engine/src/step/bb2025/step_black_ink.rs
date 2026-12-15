@@ -27,6 +27,9 @@ pub struct StepBlackInk {
     pub old_player_state: Option<ffb_model::enums::PlayerState>,
     /// Java: playerId — set from CLIENT_PLAYER_CHOICE command.
     pub player_id: Option<String>,
+    /// Head `tricksterHandled` (§U1.5 TRICKSTER_GAZE, n410 3251a6f1f; StepBlackInk.java:48): the
+    /// target was offered Trickster once already.
+    pub trickster_handled: bool,
 }
 
 impl StepBlackInk {
@@ -37,6 +40,7 @@ impl StepBlackInk {
             goto_label_on_failure: String::new(),
             old_player_state: None,
             player_id: None,
+            trickster_handled: false,
         }
     }
 }
@@ -57,6 +61,12 @@ impl Step for StepBlackInk {
         obj.insert("endPlayerAction".into(), self.end_player_action.into());
         obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
         obj.insert("playerId".into(), self.player_id.as_deref().into());
+        // Head TRICKSTER_HANDLED (StepBlackInk.java:211, n410), in data of a revision that has it only.
+        if ffb_model::model::server_revision::loading_revision()
+            .is_on(ffb_model::model::server_revision::sw::TRICKSTER_GAZE)
+        {
+            obj.insert("tricksterHandled".into(), self.trickster_handled.into());
+        }
         obj.insert("moveSquareArray".into(), serde_json::Value::Array(Vec::new()));
         obj.insert("playerStateOld".into(), step_json::player_state(self.old_player_state));
     }
@@ -68,6 +78,8 @@ impl Step for StepBlackInk {
         self.end_turn = j.bool("endTurn");
         self.goto_label_on_failure = j.label("gotoLabelOnFailure");
         self.player_id = j.opt_str("playerId");
+        // Head :226 `toPrimitive(TRICKSTER_HANDLED)`: absent is false.
+        self.trickster_handled = j.bool("tricksterHandled");
         self.old_player_state = j.player_state("playerStateOld");
     }
 
@@ -182,6 +194,17 @@ impl StepBlackInk {
                         reason: "BLACK_INK".into(),
                         descriptions: vec![],
                     });
+            }
+        }
+
+        // §U1.5 TRICKSTER_GAZE (n410 3251a6f1f; head StepBlackInk.java:175-180): once, a Trickster
+        // target may move away first; this step runs again after StepTrickster.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::TRICKSTER_GAZE) && !self.trickster_handled {
+            self.trickster_handled = true;
+            if let Some(outcome) = crate::util::trickster_service::TricksterService::new()
+                .push_trickster_for_star_player_rule(game, self.player_id.as_deref())
+            {
+                return outcome;
             }
         }
 
@@ -450,6 +473,41 @@ mod tests {
             !game.field_model.move_squares.is_empty(),
             "update_move_squares should populate FieldModel.move_squares after confusing the target"
         );
+    }
+
+    /// §U1.5 TRICKSTER_GAZE (n410 3251a6f1f; head StepBlackInk.java:175-180 + TricksterService
+    /// :26-37): a chosen Trickster target first gets a TRICKSTER(STAR_PLAYER_RULE, target) step
+    /// pushed over this one (which NEXT_STEPs without confusing); started again it confuses the
+    /// target and asks no second time. Base: confused at once.
+    #[test]
+    fn a_trickster_target_may_move_before_the_ink_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use crate::step::bb2025::block::trickster_trigger::TricksterTrigger;
+        for (rev, on) in [(ServerRevision::base(), false), (ServerRevision::at("u14head").unwrap(), true)] {
+            let (mut game, _actor_id) = make_game_with_black_ink();
+            game.server_revision = rev;
+            game.team_away.players.push(make_player("opp1", Some(SkillId::Trickster)));
+            game.field_model.set_player_coordinate("opp1", FieldCoordinate::new(11, 7));
+            game.field_model.set_player_state("opp1", PlayerState::new(PS_STANDING).change_active(true));
+            let mut step = StepBlackInk::new();
+            step.start(&mut game, &mut GameRng::new(0));
+            let out = step.handle_command(&Action::SelectPlayer { player_id: "opp1".into() }, &mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep);
+            assert_eq!(out.push_self, on);
+            assert_eq!(game.field_model.player_state("opp1").unwrap().is_confused(), !on);
+            if !on {
+                continue;
+            }
+            let t = &out.pushes[0][0];
+            assert_eq!(t.step_id, StepId::Trickster);
+            assert!(t.params.iter().any(|p| matches!(p, StepParameter::TricksterTrigger(TricksterTrigger::STAR_PLAYER_RULE))));
+            assert!(t.params.iter().any(|p| matches!(p, StepParameter::TargetPlayerId(Some(id)) if id == "opp1")));
+            // Started again after StepTrickster: tricksterHandled, so the ink lands.
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep);
+            assert!(!out.push_self && out.pushes.is_empty());
+            assert!(game.field_model.player_state("opp1").unwrap().is_confused());
+        }
     }
 
     /// Java StepBlackInk.toJsonValue (:197-207) / initFrom (:210-219).

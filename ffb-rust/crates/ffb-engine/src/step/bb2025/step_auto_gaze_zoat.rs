@@ -38,6 +38,9 @@ pub struct StepAutoGazeZoat {
     /// Java: oldPlayerState — OLD_PLAYER_STATE init parameter, restored on decline if the
     /// acting player has not yet acted.
     pub old_player_state: Option<ffb_model::enums::PlayerState>,
+    /// Head `tricksterHandled` (§U1.5 TRICKSTER_GAZE, n410 3251a6f1f; StepAutoGazeZoat.java:48):
+    /// the target was offered Trickster once already.
+    pub trickster_handled: bool,
 }
 
 impl StepAutoGazeZoat {
@@ -48,6 +51,7 @@ impl StepAutoGazeZoat {
             goto_label_on_failure: String::new(),
             player_id: None,
             old_player_state: None,
+            trickster_handled: false,
         }
     }
 }
@@ -68,6 +72,12 @@ impl Step for StepAutoGazeZoat {
         obj.insert("endPlayerAction".into(), self.end_player_action.into());
         obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
         obj.insert("playerId".into(), self.player_id.as_deref().into());
+        // Head TRICKSTER_HANDLED (StepAutoGazeZoat.java:210, n410), in data of a revision that has it only.
+        if ffb_model::model::server_revision::loading_revision()
+            .is_on(ffb_model::model::server_revision::sw::TRICKSTER_GAZE)
+        {
+            obj.insert("tricksterHandled".into(), self.trickster_handled.into());
+        }
         obj.insert("moveSquareArray".into(), serde_json::Value::Array(Vec::new()));
         obj.insert("playerStateOld".into(), step_json::player_state(self.old_player_state));
     }
@@ -79,6 +89,8 @@ impl Step for StepAutoGazeZoat {
         self.end_turn = j.bool("endTurn");
         self.goto_label_on_failure = j.label("gotoLabelOnFailure");
         self.player_id = j.opt_str("playerId");
+        // Head :225 `toPrimitive(TRICKSTER_HANDLED)`: absent is false.
+        self.trickster_handled = j.bool("tricksterHandled");
         self.old_player_state = j.player_state("playerStateOld");
     }
 
@@ -186,6 +198,17 @@ impl StepAutoGazeZoat {
                 reason: "AUTO_GAZE_ZOAT".into(),
                 descriptions: vec![],
             });
+        }
+
+        // §U1.5 TRICKSTER_GAZE (n410 3251a6f1f; head StepAutoGazeZoat.java:175-180): once, a
+        // Trickster target may move away first; this step runs again after StepTrickster.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::TRICKSTER_GAZE) && !self.trickster_handled {
+            self.trickster_handled = true;
+            if let Some(outcome) = crate::util::trickster_service::TricksterService::new()
+                .push_trickster_for_star_player_rule(game, self.player_id.as_deref())
+            {
+                return outcome;
+            }
         }
 
         // Java: FieldModel fieldModel = game.getFieldModel(); Player<?> player = game.getPlayerById(playerId);
@@ -408,6 +431,59 @@ mod tests {
         step.handle_command(&Action::SelectPlayer { player_id: String::new() }, &mut game, &mut GameRng::new(0));
 
         assert_eq!(game.field_model.player_state("zoat").unwrap().base(), ffb_model::enums::PS_STANDING);
+    }
+
+    /// §U1.5 TRICKSTER_GAZE (n410 3251a6f1f; head StepAutoGazeZoat.java:175-180 +
+    /// TricksterService :26-37): a chosen Trickster target first gets a
+    /// TRICKSTER(STAR_PLAYER_RULE, target) step pushed over this one; started again the gaze
+    /// lands and asks no second time. Base: confused at once.
+    #[test]
+    fn a_trickster_target_may_move_before_the_zoat_gaze_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        for (rev, on) in [(ServerRevision::base(), false), (ServerRevision::at("u14head").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            add_zoat(&mut game, "zoat", FieldCoordinate::new(5, 5));
+            add_opponent(&mut game, "opp", FieldCoordinate::new(6, 5));
+            game.team_away.players[0].starting_skills.push(SkillWithValue::new(ffb_model::enums::SkillId::Trickster));
+            let mut step = StepAutoGazeZoat::new();
+            step.start(&mut game, &mut GameRng::new(0));
+            let out = step.handle_command(&Action::SelectPlayer { player_id: "opp".into() }, &mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep);
+            assert_eq!(out.push_self, on);
+            assert_eq!(game.field_model.player_state("opp").unwrap().is_confused(), !on);
+            if !on {
+                continue;
+            }
+            assert_eq!(out.pushes[0][0].step_id, StepId::Trickster);
+            assert!(out.pushes[0][0].params.iter().any(|p| matches!(p, StepParameter::TargetPlayerId(Some(id)) if id == "opp")));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert!(!out.push_self && out.pushes.is_empty());
+            assert!(game.field_model.player_state("opp").unwrap().is_confused());
+        }
+    }
+
+    /// Head TRICKSTER_HANDLED (StepAutoGazeZoat.java:210 / :225), written for a revision with
+    /// the switch only.
+    #[test]
+    fn trickster_handled_in_the_json_from_the_switch_on() {
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let mut step = StepAutoGazeZoat::new();
+        step.trickster_handled = true;
+        {
+            let _at = LoadingRevision::set(ServerRevision::base());
+            let mut obj = serde_json::Map::new();
+            step.json_fields(Rules::Bb2025, &mut obj);
+            assert!(!obj.contains_key("tricksterHandled"));
+        }
+        let _at = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["tricksterHandled"], true);
+        let mut back = StepAutoGazeZoat::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.trickster_handled);
     }
 
     /// Java StepAutoGazeZoat.toJsonValue (:196-206) / initFrom (:209-218).

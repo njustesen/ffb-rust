@@ -49,6 +49,8 @@ pub mod jump_up_modifier_selection_service;
 pub mod jump_modifier_selection_service;
 /// Upstream after 3.2.0 (§U1.5 BRETONNIAN_PASTRIES): bb2025 KnockoutReserveService.
 pub mod knockout_reserve_service;
+/// Upstream after 3.2.0 (§U1.5 TRICKSTER_GAZE): bb2025 TricksterService.
+pub mod trickster_service;
 
 pub use server_util_block::ServerUtilBlock;
 pub use util_server_player_move::UtilServerPlayerMove;

@@ -82,6 +82,17 @@ impl Move {
             StepParameter::GotoLabelOnFailure(fl.into()),
         ]);
         seq.add(StepId::DumpOff, vec![]);
+        // §U1.5 TRICKSTER_GAZE, n393 + n410 (upstream 15a4fc06e, 3251a6f1f; head
+        // generator/bb2025/Move.java:33): TRICKSTER(TRICKSTER_TRIGGER HYPNOTIC_GAZE) right before
+        // the gaze, so a gazed Trickster player may move away first.
+        if params.rules == ffb_model::enums::Rules::Bb2025
+            && params.server_revision.is_on(ffb_model::model::server_revision::sw::TRICKSTER_GAZE)
+        {
+            seq.add(StepId::Trickster, vec![
+                StepParameter::TricksterTrigger(
+                    crate::step::bb2025::block::trickster_trigger::TricksterTrigger::HYPNOTIC_GAZE),
+            ]);
+        }
         // 18 HYPNOTIC_GAZE [HYPNOTIC_GAZE]
         seq.add_labelled(StepId::HypnoticGaze, labels::HYPNOTIC_GAZE, vec![
             StepParameter::GotoLabelOnEnd(fl.into()),
@@ -222,6 +233,25 @@ mod tests {
             StepId::HandleDropPlayerContext);
         assert_ne!(after_fall(ServerRevision::at("0909").unwrap(), ffb_model::enums::Rules::Bb2020),
             StepId::HandleDropPlayerContext);
+    }
+
+    /// §U1.5 TRICKSTER_GAZE, n393 + n410: head generator/bb2025/Move.java:32-34 adds
+    /// TRICKSTER(TRICKSTER_TRIGGER HYPNOTIC_GAZE) between DUMP_OFF and HYPNOTIC_GAZE; 3.2.0
+    /// Move.java:31-32 goes DUMP_OFF, HYPNOTIC_GAZE.
+    #[test]
+    fn trickster_precedes_the_gaze_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use crate::step::bb2025::block::trickster_trigger::TricksterTrigger;
+        let before_gaze = |rev| {
+            let steps = Move::build_sequence(&MoveParams { server_revision: rev, ..Default::default() });
+            let i = steps.iter().position(|s| s.step_id == StepId::HypnoticGaze).unwrap();
+            steps[i - 1].clone()
+        };
+        assert_eq!(before_gaze(ServerRevision::base()).step_id, StepId::DumpOff);
+        assert_eq!(before_gaze(ServerRevision::at("1121").unwrap()).step_id, StepId::DumpOff);
+        let t = before_gaze(ServerRevision::at("u14head").unwrap());
+        assert_eq!(t.step_id, StepId::Trickster);
+        assert!(matches!(t.params.as_slice(), [StepParameter::TricksterTrigger(TricksterTrigger::HYPNOTIC_GAZE)]));
     }
 
     #[test]

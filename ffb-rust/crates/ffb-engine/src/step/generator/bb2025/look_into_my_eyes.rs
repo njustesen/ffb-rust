@@ -10,6 +10,8 @@ pub struct LookIntoMyEyesParams {
     pub goto_on_end: String,
     /// Edition this sequence is built for; only BB2020 differs (no STEADY_FOOTING in the activation).
     pub rules: ffb_model::enums::Rules,
+    /// The game's upstream server revision (`game.server_revision`, §U1.5).
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
 }
 
 impl Default for LookIntoMyEyesParams {
@@ -18,6 +20,7 @@ impl Default for LookIntoMyEyesParams {
             push_select: Default::default(),
             goto_on_end: Default::default(),
             rules: ffb_model::enums::Rules::Bb2025,
+            server_revision: ffb_model::model::server_revision::ServerRevision::base(),
         }
     }
 }
@@ -51,6 +54,17 @@ impl LookIntoMyEyes {
         seq.add(StepId::FoulAppearance, vec![
             StepParameter::GotoLabelOnFailure(labels::END.into()),
         ]);
+        // §U1.5 TRICKSTER_GAZE, n410 (upstream 3251a6f1f; head generator/bb2025/LookIntoMyEyes.java:28):
+        // TRICKSTER(TRICKSTER_TRIGGER STAR_PLAYER_RULE) before the steal roll; the target is the
+        // game's defender.
+        if params.rules == ffb_model::enums::Rules::Bb2025
+            && params.server_revision.is_on(ffb_model::model::server_revision::sw::TRICKSTER_GAZE)
+        {
+            seq.add(StepId::Trickster, vec![
+                StepParameter::TricksterTrigger(
+                    crate::step::bb2025::block::trickster_trigger::TricksterTrigger::STAR_PLAYER_RULE),
+            ]);
+        }
         // 16 LOOK_INTO_MY_EYES [END]
         seq.add_labelled(StepId::LookIntoMyEyes, labels::END, vec![
             StepParameter::PushSelect(params.push_select),
@@ -75,6 +89,24 @@ mod tests {
         let steps = LookIntoMyEyes::build_sequence(&LookIntoMyEyesParams::default());
         assert_eq!(steps.len(), 16);
         assert_eq!(steps[0].step_id, StepId::InitActivation);
+    }
+
+    /// §U1.5 TRICKSTER_GAZE, n410: head generator/bb2025/LookIntoMyEyes.java:27-28 adds
+    /// TRICKSTER(TRICKSTER_TRIGGER STAR_PLAYER_RULE) between FOUL_APPEARANCE and
+    /// LOOK_INTO_MY_EYES; 3.2.0 LookIntoMyEyes.java:25-26 has none.
+    #[test]
+    fn trickster_precedes_the_steal_roll_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use crate::step::bb2025::block::trickster_trigger::TricksterTrigger;
+        let base = LookIntoMyEyes::build_sequence(&LookIntoMyEyesParams::default());
+        assert!(!base.iter().any(|s| s.step_id == StepId::Trickster));
+        let head = LookIntoMyEyes::build_sequence(&LookIntoMyEyesParams {
+            server_revision: ServerRevision::at("u14head").unwrap(), ..Default::default() });
+        assert_eq!(head.len(), 17);
+        assert_eq!(head[14].step_id, StepId::FoulAppearance);
+        assert_eq!(head[15].step_id, StepId::Trickster);
+        assert!(matches!(head[15].params.as_slice(), [StepParameter::TricksterTrigger(TricksterTrigger::STAR_PLAYER_RULE)]));
+        assert_eq!(head[16].step_id, StepId::LookIntoMyEyes);
     }
 
     #[test]
