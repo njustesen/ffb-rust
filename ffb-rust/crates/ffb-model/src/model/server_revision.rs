@@ -64,6 +64,13 @@ pub const BASE_DATE: &str = "2026-03-31";
 pub const SWITCHES: &[Switch] = &[
     // ── §U1.5 groups 6-12 (bomb, dwarfen grit, pass block, catch, bretonnian pastries, jump,
     //    dwarfen wisdom); rows at their master date, each tagged "g6-12" ─────────────────────
+    // ── §U1.5 ledger group u15ka-1 (04-01, PR #238 merged 22:48, before n16 at 23:10) ──
+    // regeneration n1/n2/n11/n12/n15 (+ wire n6/n10), PR #238 "tmt" merged 192d950d3: a failed
+    // bb2025 Regeneration is re-rolled with any offered source (Thinking Man's Troll, mascot,
+    // team re-roll), the multi-block dialog lists per-player ReRollOptions and is answered with
+    // CLIENT_USE_RE_ROLL_FOR_TARGET, and Pro is never offered (REGENERATION is passive).
+    Switch { name: "REGENERATION_RE_ROLL_SOURCES", commit: "192d950d3b32c6fe801bff67a515db8b34b998fb", date: "2026-04-01" },
+    // ── end §U1.5 ledger group u15ka-1 ──
     // ── §U1.5 groups wisdom-prayers-grit (04-01) ──
     // prayers n16: bb2025 prayer 8 renamed BLESSING_OF_NUFFLE ("Blessing of Nuffle"), its handler
     // a RandomSelectionPrayerHandler (one random player gains Pro, no dialog); StepPrayers also
@@ -111,6 +118,12 @@ pub const SWITCHES: &[Switch] = &[
     // cddbe82fd (reserves set PRONE during the re-setup).
     Switch { name: "DWARFEN_WISDOM", commit: "cddbe82fdc69ebc15518fa309ee1ec94f4780ae3", date: "2026-06-09" },
     // ── end §U1.5 groups wisdom-prayers-grit (06-09) ──
+    // ── §U1.5 ledger group u15ka-2 (06-09, same PR #251 merge as DWARFEN_WISDOM) ──
+    // Josef Bugman n57 (f25ace7e0): bb2025 StepEndTurn.recoverKnockout adds the ADD_TO_KO_RECOVERY
+    // value (Bugman's XXXXXX) to the keg modifier instead of re-rolling a 1 (REROLL_ONES_ON_KOS);
+    // KnockoutRecovery JSON carries bugmansXXXXXXModifier (all editions).
+    Switch { name: "BUGMANS_KO_RECOVERY_MODIFIER", commit: "f25ace7e0f3e0f72de11c1310f89b521316c8051", date: "2026-06-09" },
+    // ── end §U1.5 ledger group u15ka-2 ──
     // ── §U1.5 acceptance-driven groups (u15f, 06-19), in master merge order ──
     // projectile vomit n77 (778143d60, PR #256 merged 762e8ab06, master 06-19 18:49, K2): bb2025
     // StepEndBlocking: a Projectile Vomit blitz does not move on (canMoveOn excludes usingVomit).
@@ -522,6 +535,14 @@ pub mod sw {
     /// bb2025 StepPuntDirection / StepPuntDistance: an in-bounds ball clears outOfBounds.
     pub const PUNT_CLEARS_OUT_OF_BOUNDS: usize = index_of("PUNT_CLEARS_OUT_OF_BOUNDS");
     // ── end §U1.5 ledger groups (u15j) ──
+    // ── §U1.5 ledger groups (u15ka: regeneration, Josef Bugman, Bretonnian Pastries) ──
+    /// bb2025 StepApothecary / StepApothecaryMultiple: a failed Regeneration re-rolled with any
+    /// source (TMT, mascot, TRR), per-player ReRollOptions, REGENERATION passive (no Pro).
+    pub const REGENERATION_RE_ROLL_SOURCES: usize = index_of("REGENERATION_RE_ROLL_SOURCES");
+    /// bb2025 StepEndTurn: Bugman's XXXXXX adds to KO recovery (no re-roll of ones); the
+    /// KnockoutRecovery report carries `bugmansXXXXXXModifier`.
+    pub const BUGMANS_KO_RECOVERY_MODIFIER: usize = index_of("BUGMANS_KO_RECOVERY_MODIFIER");
+    // ── end §U1.5 ledger groups (u15ka) ──
 }
 
 #[cfg(test)]
@@ -541,7 +562,9 @@ mod u15j_tests {
                            (sw::ARGUE_THE_CALL_NATURAL_BAN, "1121"),
                            (sw::REALLY_STUPID_DISTRACTED_NO_HELP, "1121"), (sw::PASS_MODIFIED_ONE_INACCURATE, "u14head"),
                            (sw::DIVING_TACKLE_NOT_PINNED, "u14head"), (sw::GRAB_BLITZ_DEFAULT_ON, "u14head"),
-                           (sw::TEAM_CAPTAIN_NO_RE_ROLL_SAVE, "u14head")] {
+                           (sw::TEAM_CAPTAIN_NO_RE_ROLL_SAVE, "u14head"),
+                           // u15ka
+                           (sw::REGENERATION_RE_ROLL_SOURCES, "0909"), (sw::BUGMANS_KO_RECOVERY_MODIFIER, "0909")] {
             assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
             let points = ["0909", "1121", "u14head"];
             let from = points.iter().position(|p| *p == first).unwrap();

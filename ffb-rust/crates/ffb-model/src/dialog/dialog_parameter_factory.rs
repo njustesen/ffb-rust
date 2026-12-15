@@ -555,9 +555,9 @@ mod tests {
                 crate::dialog::dialog_opponent_block_selection_properties_parameter::DialogOpponentBlockSelectionPropertiesParameter {
                     team_id: Some("t2".into()), block_rolls: vec![roll] }),
             DialogParameter::ReRollRegenerationMultiple(DialogReRollRegenerationMultipleParameter {
-                player_ids: vec!["p1".into(), "p2".into()], inducement_type: Some("mortuaryAssistant".into()), re_roll_options: vec![] }),
+                player_ids: vec!["p1".into(), "p2".into()], inducement_type: Some("mortuaryAssistant".into()), re_roll_options: vec![], ..Default::default() }),
             DialogParameter::ReRollRegenerationMultiple(DialogReRollRegenerationMultipleParameter {
-                player_ids: vec!["p1".into(), "p2".into()], inducement_type: None, re_roll_options: vec![] }),
+                player_ids: vec!["p1".into(), "p2".into()], inducement_type: None, re_roll_options: vec![], ..Default::default() }),
             DialogParameter::UseInducement(DialogUseInducementParameter { team_id: Some("t1".into()),
                 inducement_types: vec![Some("mortuaryAssistant".into())], cards: vec![], player_id: Some("p1".into()) }),
             DialogParameter::SelectKeyword(DialogSelectKeywordParameter { keywords: vec!["Goblin".into(), "Troll".into()],

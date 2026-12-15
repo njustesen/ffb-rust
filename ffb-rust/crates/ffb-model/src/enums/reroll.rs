@@ -146,16 +146,44 @@ impl LeaderState {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ReRollOptions {
     pub properties: Vec<ReRollProperty>,
+    /// Java `reRollSkill` (upstream `com.fumbbl.ffb.ReRollOptions`, 0909 :20).
+    #[serde(default)]
+    pub re_roll_skill: Option<crate::enums::SkillId>,
 }
 
 impl ReRollOptions {
     pub fn new(properties: Vec<ReRollProperty>) -> Self {
-        ReRollOptions { properties }
+        ReRollOptions { properties, re_roll_skill: None }
     }
 
-    /// True if any property constitutes an actual team re-roll.
+    /// Java `ReRollOptions(properties, reRollSkill)`.
+    pub fn with_skill(properties: Vec<ReRollProperty>, re_roll_skill: Option<crate::enums::SkillId>) -> Self {
+        ReRollOptions { properties, re_roll_skill }
+    }
+
+    /// Java `canActuallyReRoll`: an actual re-roll property, or a re-roll skill (0909
+    /// `ReRollOptions.java:29`).
     pub fn can_actually_reroll(&self) -> bool {
-        self.properties.iter().any(|p| p.is_actual_reroll())
+        self.properties.iter().any(|p| p.is_actual_reroll()) || self.re_roll_skill.is_some()
+    }
+
+    /// Java `toJsonValue()` (0909 `ReRollOptions.java:63-71`): reRollProperties (names) and skill.
+    pub fn to_json_value(&self, rules: crate::enums::Rules) -> Result<serde_json::Value, String> {
+        let mut o = serde_json::Map::new();
+        o.insert("reRollProperties".into(), serde_json::Value::Array(
+            self.properties.iter().map(|p| serde_json::Value::from(p.name())).collect()));
+        o.insert("skill".into(), crate::factory::skill_factory::SkillFactory::to_json_value_in(rules, self.re_roll_skill)?);
+        Ok(serde_json::Value::Object(o))
+    }
+
+    /// Java `initFrom` (0909 `ReRollOptions.java:46-60`): unknown property names are dropped
+    /// (Rust holds no null entries).
+    pub fn from_json_value(rules: crate::enums::Rules, json: &serde_json::Value) -> Result<Self, String> {
+        let obj = crate::util::java_json::to_json_object(json)?;
+        let names = crate::util::java_json::get_string_array(obj, "reRollProperties")?.unwrap_or_default();
+        let properties = names.iter().filter_map(|n| n.as_deref().and_then(ReRollProperty::for_name_ignore_case)).collect();
+        let re_roll_skill = crate::factory::skill_factory::SkillFactory::from_json_value_in(rules, obj.get("skill"))?;
+        Ok(ReRollOptions { properties, re_roll_skill })
     }
 }
 

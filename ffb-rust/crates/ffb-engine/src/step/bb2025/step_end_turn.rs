@@ -278,17 +278,31 @@ impl StepEndTurn {
                     // with the inducement adds an entry whose reason is the inducement's
                     // description and recurses ONCE with a null inducement. The player recovers
                     // when ANY entry recovers. Java mixed/bb2025 StepEndTurn.recoverKnockout.
-                    let re_roll_kos = {
+                    //
+                    // From BUGMANS_KO_RECOVERY_MODIFIER (upstream f25ace7e0, 0909 StepEndTurn
+                    // .recoverKnockout): no re-roll of ones; `bugmansXXXXXXValue =
+                    // inducementSet.value(ADD_TO_KO_RECOVERY)` is added to the keg value for
+                    // isRecoveringFromKnockout and recorded in the KnockoutRecovery.
+                    let bugmans_on = game.server_revision.is_on(
+                        ffb_model::model::server_revision::sw::BUGMANS_KO_RECOVERY_MODIFIER);
+                    let (re_roll_kos, bugmans_value) = {
                         let set = if is_home { &game.turn_data_home.inducement_set } else { &game.turn_data_away.inducement_set };
-                        set.for_usage(Usage::REROLL_ONES_ON_KOS).is_some()
+                        if bugmans_on {
+                            (false, set.value(Usage::ADD_TO_KO_RECOVERY))
+                        } else {
+                            (set.for_usage(Usage::REROLL_ONES_ON_KOS).is_some(), 0)
+                        }
                     };
                     let mut any_recovering = false;
                     let mut offer_re_roll = re_roll_kos;
                     loop {
                         let roll = rng.d6();
-                        let recovered = DiceInterpreter::is_recovering_from_knockout(roll, bloodweiser_keg);
+                        let recovered = DiceInterpreter::is_recovering_from_knockout(roll, bloodweiser_keg + bugmans_value);
                         let will_be_re_rolled = roll == 1 && offer_re_roll;
                         let mut entry = KnockoutRecovery::with_roll(player_id.clone(), recovered, roll, bloodweiser_keg);
+                        if bugmans_on {
+                            entry.bugmans_xxxxxx_modifier = Some(bugmans_value);
+                        }
                         if will_be_re_rolled {
                             // Java: reRollKOsInducement.getDescription() (bb2020/bb2025
                             // InducementCollection: "Bugman's XXXXXX").
@@ -1932,6 +1946,8 @@ mod tests {
         };
         let setup = |rules: Rules, bugman: bool| {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            // 3.2.0: BUGMANS_KO_RECOVERY_MODIFIER drops the re-roll of ones.
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
             game.team_home.players.push(make_player("ko"));
             game.field_model.set_player_state("ko", PlayerState::new(PS_KNOCKED_OUT));
             let mut keen = make_player("keen");
@@ -1964,6 +1980,33 @@ mod tests {
             step.recover_knockouts_and_fainting(&mut game, &mut rng, false);
             assert_eq!(rng.call_count, 1, "{rules:?}: no inducement, no re-roll");
             assert_eq!(game.field_model.player_state("ko").unwrap().base(), PS_KNOCKED_OUT);
+        }
+    }
+
+    /// §U1.5 BUGMANS_KO_RECOVERY_MODIFIER (upstream f25ace7e0, 0909 bb2025
+    /// StepEndTurn.recoverKnockout): Bugman's XXXXXX (ADD_TO_KO_RECOVERY, value 1) adds to the KO
+    /// recovery roll -- a 3 recovers -- and nothing is re-rolled; at the base the same 3 stays KO.
+    #[test]
+    fn bugmans_xxxxxx_adds_to_ko_recovery_from_the_switch_on() {
+        use ffb_model::enums::PS_KNOCKED_OUT;
+        use ffb_model::inducement::inducement::Inducement as InducementModel;
+        use ffb_model::inducement::usage::Usage;
+        use ffb_model::model::server_revision::ServerRevision;
+        let seed = (0..5000u64).find(|s| GameRng::new(*s).d6() == 3).expect("a seed rolling 3");
+        for (revision, recovers) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+            game.server_revision = revision;
+            game.team_home.players.push(make_player("ko"));
+            game.field_model.set_player_state("ko", PlayerState::new(PS_KNOCKED_OUT));
+            game.turn_data_home.inducement_set.add_inducement(
+                InducementModel::new("bugmansXXXXXX", 1, vec![Usage::ADD_TO_KO_RECOVERY]));
+            let mut step = StepEndTurn::new();
+            step.new_half = true;
+            let mut rng = GameRng::new(seed);
+            step.recover_knockouts_and_fainting(&mut game, &mut rng, false);
+            assert_eq!(rng.call_count, 1, "one die");
+            let base = game.field_model.player_state("ko").unwrap().base();
+            assert_eq!(base == PS_RESERVE, recovers, "{revision:?}");
         }
     }
 

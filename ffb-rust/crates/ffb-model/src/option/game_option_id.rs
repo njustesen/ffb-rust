@@ -9,6 +9,8 @@ pub const TEST_MODE: &str = "testMode";
 pub const OVERTIME: &str = "overtime";
 pub const TURNTIME: &str = "turntime";
 pub const ALLOW_CONCESSIONS: &str = "allowConcessions";
+/// Upstream c095b1f71 (§U1.5 n20).
+pub const TIMEOUT_ALLOWED: &str = "timeoutAllowed";
 
 pub const PETTY_CASH: &str = "pettyCash";
 pub const INDUCEMENTS: &str = "inducements";
@@ -116,6 +118,8 @@ pub const INDUCEMENT_WEATHER_MAGE_COST: &str = "inducementWeatherMageCost";
 pub const INDUCEMENTS_ALLOW_SPENDING_TREASURY_ON_EQUAL_CTV: &str = "inducementsAllowSpendingTreasuryOnEqualCTV";
 pub const INDUCEMENTS_ALWAYS_USE_TREASURY: &str = "inducementsAlwaysUseTreasury";
 pub const INDUCEMENTS_ALLOW_OVERDOG_SPENDING: &str = "inducementsAllowOverdogSpending";
+/// Upstream b7f707453 (§U1.5 n53).
+pub const INDUCEMENTS_ALLOW_UNDERDOG_SPENDING: &str = "inducementsAllowUnderdogSpending";
 pub const INDUCEMENT_DUMMY: &str = "inducementDummy";
 
 pub const ENABLE_STALLING_CHECK: &str = "enableStallingCheck";
@@ -162,6 +166,7 @@ pub enum GameOptionId {
     OVERTIME,
     TURNTIME,
     ALLOW_CONCESSIONS,
+    TIMEOUT_ALLOWED,
 
     PETTY_CASH,
     INDUCEMENTS,
@@ -271,6 +276,7 @@ pub enum GameOptionId {
     INDUCEMENTS_ALLOW_SPENDING_TREASURY_ON_EQUAL_CTV,
     INDUCEMENTS_ALWAYS_USE_TREASURY,
     INDUCEMENTS_ALLOW_OVERDOG_SPENDING,
+    INDUCEMENTS_ALLOW_UNDERDOG_SPENDING,
     INDUCEMENT_DUMMY,
 
     ENABLE_STALLING_CHECK,
@@ -311,6 +317,7 @@ impl GameOptionId {
             Self::OVERTIME => OVERTIME,
             Self::TURNTIME => TURNTIME,
             Self::ALLOW_CONCESSIONS => ALLOW_CONCESSIONS,
+            Self::TIMEOUT_ALLOWED => TIMEOUT_ALLOWED,
             Self::PETTY_CASH => PETTY_CASH,
             Self::INDUCEMENTS => INDUCEMENTS,
             Self::MAX_NR_OF_CARDS => MAX_NR_OF_CARDS,
@@ -412,6 +419,7 @@ impl GameOptionId {
             Self::INDUCEMENTS_ALLOW_SPENDING_TREASURY_ON_EQUAL_CTV => INDUCEMENTS_ALLOW_SPENDING_TREASURY_ON_EQUAL_CTV,
             Self::INDUCEMENTS_ALWAYS_USE_TREASURY => INDUCEMENTS_ALWAYS_USE_TREASURY,
             Self::INDUCEMENTS_ALLOW_OVERDOG_SPENDING => INDUCEMENTS_ALLOW_OVERDOG_SPENDING,
+            Self::INDUCEMENTS_ALLOW_UNDERDOG_SPENDING => INDUCEMENTS_ALLOW_UNDERDOG_SPENDING,
             Self::INDUCEMENT_DUMMY => INDUCEMENT_DUMMY,
             Self::ENABLE_STALLING_CHECK => ENABLE_STALLING_CHECK,
             Self::ALLOW_BALL_AND_CHAIN_RE_ROLL => ALLOW_BALL_AND_CHAIN_RE_ROLL,
@@ -471,7 +479,7 @@ impl GameOptionId {
     pub fn values() -> &'static [Self] {
         &[
             Self::RULESVERSION, Self::CHECK_OWNERSHIP, Self::TEST_MODE, Self::OVERTIME,
-            Self::TURNTIME, Self::ALLOW_CONCESSIONS, Self::PETTY_CASH, Self::INDUCEMENTS,
+            Self::TURNTIME, Self::ALLOW_CONCESSIONS, Self::TIMEOUT_ALLOWED, Self::PETTY_CASH, Self::INDUCEMENTS,
             Self::MAX_NR_OF_CARDS, Self::MAX_PLAYERS_ON_FIELD, Self::MAX_PLAYERS_IN_WIDE_ZONE,
             Self::MIN_PLAYERS_ON_LOS, Self::ALLOW_STAR_ON_BOTH_TEAMS, Self::ALLOW_STAFF_ON_BOTH_TEAMS,
             Self::FORCE_TREASURY_TO_PETTY_CASH, Self::USE_PREDEFINED_INDUCEMENTS,
@@ -514,7 +522,7 @@ impl GameOptionId {
             Self::INDUCEMENT_PART_TIME_COACH_COST, Self::INDUCEMENT_WEATHER_MAGE_MAX,
             Self::INDUCEMENT_WEATHER_MAGE_COST, Self::INDUCEMENTS_ALLOW_SPENDING_TREASURY_ON_EQUAL_CTV,
             Self::INDUCEMENTS_ALWAYS_USE_TREASURY, Self::INDUCEMENTS_ALLOW_OVERDOG_SPENDING,
-            Self::INDUCEMENT_DUMMY, Self::ENABLE_STALLING_CHECK, Self::ALLOW_BALL_AND_CHAIN_RE_ROLL,
+            Self::INDUCEMENTS_ALLOW_UNDERDOG_SPENDING, Self::INDUCEMENT_DUMMY, Self::ENABLE_STALLING_CHECK, Self::ALLOW_BALL_AND_CHAIN_RE_ROLL,
             Self::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM, Self::SWOOP_DISTANCE,
             Self::ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN, Self::MB_STACKS_AGAINST_CHAINSAW,
             Self::CHAINSAW_TURNOVER_ON_AV_BREAK, Self::CHAINSAW_TURNOVER,
@@ -561,8 +569,9 @@ mod tests {
     #[test]
     fn values_has_127_variants() {
         // 127 at 3.2.0, plus the upstream options ported since (§U1.5): CARRIED_PLAYER_BOUNCES_FROM_CARRIER,
-        // INDUCEMENT_JOSEF_BUGMAN_COST / _MAX, GRAB_CANCELS_SIDESTEP_DURING_BLITZ, ENABLE_GETTING_EVEN.
-        assert_eq!(GameOptionId::values().len(), 127 + 5);
+        // INDUCEMENT_JOSEF_BUGMAN_COST / _MAX, GRAB_CANCELS_SIDESTEP_DURING_BLITZ, ENABLE_GETTING_EVEN;
+        // (u15ka) TIMEOUT_ALLOWED, INDUCEMENTS_ALLOW_UNDERDOG_SPENDING.
+        assert_eq!(GameOptionId::values().len(), 127 + 5 + 2);
     }
 
     #[test]

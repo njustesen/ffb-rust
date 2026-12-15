@@ -443,13 +443,33 @@ fn re_roll_properties(game: &Game, player_id: &str, rerolled_action: &str) -> Ve
     if player.has_skill_property(NamedProperties::HAS_TO_ROLL_TO_USE_TEAM_REROLL) {
         properties.push(Some(ReRollProperty::Loner));
     }
-    let passive_action = matches!(rerolled_action, "SWOOP_DISTANCE" | "SWOOP_DIRECTION");
-    if !passive_action
+    if !is_passive_re_roll_action(game, rerolled_action)
         && crate::util::util_server_re_roll::UtilServerReRoll::is_pro_re_roll_available(game, player)
     {
         properties.push(Some(ReRollProperty::Pro));
     }
     properties
+}
+
+/// bb2025 `RollMechanic.passiveReRollActions`: 3.2.0 `:68-71` SWOOP_DISTANCE / SWOOP_DIRECTION;
+/// from REGENERATION_RE_ROLL_SOURCES (upstream 34a656a7e, 0909 `:68-77`) REGENERATION too, so Pro
+/// is never offered for a Regeneration re-roll.
+fn is_passive_re_roll_action(game: &Game, rerolled_action: &str) -> bool {
+    matches!(rerolled_action, "SWOOP_DISTANCE" | "SWOOP_DIRECTION")
+        || (rerolled_action == "REGENERATION"
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::REGENERATION_RE_ROLL_SOURCES))
+}
+
+/// Upstream bb2025 `RollMechanic.findReRollOptions(gameState, player, reRolledAction, null)` (0909
+/// `:615-645`): the dialog's re-roll properties (mascot, TRR, the additional property, Loner, Pro
+/// unless passive) and the player's unused `canRerollSingleDieOncePerPeriod` skill.
+pub fn find_re_roll_options(game: &Game, player_id: &str, rerolled_action: &str) -> ffb_model::enums::ReRollOptions {
+    use ffb_model::model::property::named_properties::NamedProperties;
+    let properties = re_roll_properties(game, player_id, rerolled_action).into_iter().flatten().collect();
+    let re_roll_skill = game.player(player_id).and_then(|player| player.all_skill_ids()
+        .filter(|id| !player.used_skills.contains(id))
+        .find(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)));
+    ffb_model::enums::ReRollOptions::with_skill(properties, re_roll_skill)
 }
 
 /// Upstream bb2025 re-roll request with a `ReRollModifierChoiceDialogParameterFactory` (after 3.2.0,
@@ -890,8 +910,7 @@ fn pro_offer(
     // `isProReRollAvailable` returns TRUE and shows the dialog (`JPROCHK ... pro=true trr=false`)
     // — yet the Java decision stream spends nothing there. Offering it unconditionally cost two
     // draws Java never spends and took elf bb2020 @1.0 from 100/100 to a seed-1 failure.
-    let passive_action = matches!(rerolled_action, "SWOOP_DISTANCE" | "SWOOP_DIRECTION");
-    if game.rules == ffb_model::enums::Rules::Bb2025 && !passive_action {
+    if game.rules == ffb_model::enums::Rules::Bb2025 && !is_passive_re_roll_action(game, rerolled_action) {
         if let Some(player) = player_id.and_then(|pid| game.player(pid)) {
             if crate::util::util_server_re_roll::UtilServerReRoll::is_pro_re_roll_available(game, player) {
                 return Some(AgentPrompt::ReRollOffer {
@@ -2038,6 +2057,19 @@ mod tests {
                 Some(AgentPrompt::ReRollOffer { team_re_roll_option: false, .. })),
                 "bb2020 lists Pro for {action}");
         }
+        // §U1.5 REGENERATION_RE_ROLL_SOURCES (upstream 34a656a7e, 0909 RollMechanic.java:68-77):
+        // REGENERATION joins passiveReRollActions, so Pro is no longer offered for it.
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut base = mk(Rules::Bb2025);
+        base.server_revision = ServerRevision::base();
+        assert!(ask_for_reroll_if_available_inner(&mut base, Some("pro1"), "REGENERATION", 4, false, None).is_some(),
+            "3.2.0 offers Pro for a failed Regeneration");
+        let mut on = mk(Rules::Bb2025);
+        on.server_revision = ServerRevision::at("0909").unwrap();
+        assert!(ask_for_reroll_if_available_inner(&mut on, Some("pro1"), "REGENERATION", 4, false, None).is_none(),
+            "no Pro for REGENERATION from the switch on");
+        assert!(!find_re_roll_options(&on, "pro1", "REGENERATION").properties.contains(&ffb_model::enums::ReRollProperty::Pro));
+        assert!(find_re_roll_options(&base, "pro1", "REGENERATION").properties.contains(&ffb_model::enums::ReRollProperty::Pro));
     }
 
     /// Java `RollMechanic.useTeamReRoll` decrements the bank UNCONDITIONALLY — availability is an
