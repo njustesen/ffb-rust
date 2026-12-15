@@ -647,6 +647,26 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     After the base change (fb18674c5): workspace **16,931 passed / 0 failed**; seed 1314617
     green at u14head; the same 12 cells **12/12 at u14head** (seeds 1318293-1318458) and
     **12/12 at base** (seeds 1318499-1318674) (`D:/ffb_scratch/agentx33/gate_*2.log`).
+  - 2026-12-16 (agent, branch worktree-agent-a8dd966a37a47a124): **the cert33h options-suite buy
+    reds** (bb2025 only: buy human_sk 0/10, buy+sameStar human_sk 3/10, buyRookies ogre_sk 4/10).
+    They reproduce on the newer pair (cert34h exe + f7 jar, `D:/ffb_scratch/agentop33/repro34h`:
+    1/10, 1/10, 4/10). One harness cause, Rust side; not the pre-game buying. Every first
+    difference is a re-roll on the head's bb2025 **DialogReRollModifierChoiceParameter** (failed
+    Dodge / Rush / Pick Up) for a team that bought a Team Mascot (or a Pro player). Java reports
+    `mascotUsed` (or a Pro re-roll), Rust reports a "Team ReRoll" (human_sk seed 1319317 i=2,
+    report #55: star S1 fails a Dodge; dialog LONER, MASCOT, TRR). Under `--coverage-bias` the head
+    ParityRunner answers that dialog with PRO, else MASCOT (RE_ROLL_MODIFIER_CHOICE arm,
+    u14head ParityRunner.java:2306-2313, as its RE_ROLL_PROPERTIES arm :2285-2294). Rust's
+    `agent::bias_re_roll_source` read only the ReRollProperties dialog, so the heuristic weighed
+    a team re-roll there. Fix: it reads the modifier-choice dialog's properties too (the dialog
+    exists only after 3.2.0, and the bias is off outside the options / bias suites, so base and
+    unbiased games are unchanged). Test
+    `the_biased_modifier_choice_dialog_takes_pro_then_the_mascot`, red first. No new jar.
+    Gates (exe `D:/ffb_scratch/agentop33/ffb-parity-op33.exe`): the three cells at u14head on the
+    f7 jar (`ffb-ai-cert34h.jar`), the suite's own command, fresh seeds: **10/10, 10/10, 10/10**
+    (1320905-1320934, `D:/ffb_scratch/agentop33/fix34h`). The 10 base cells, `--n 3 --mask
+    0x1F`, fresh seeds: **10/10 at base** (`ffb-ai-cert34.jar`, 1321055-1321322) and **10/10 at
+    u14head** (`ffb-ai-cert34h.jar`, 1321058-1321356). Workspace (commit 8341aeb0e): **16,938 passed / 0 failed**.
 
 ## U2 — BB2025 replays on the head oracle
 

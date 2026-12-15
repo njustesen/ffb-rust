@@ -147,11 +147,18 @@ pub fn kickoff_window_played(game: &ffb_model::model::game::Game) -> bool {
 /// Pro source, else one that lists the Team Mascot with the Mascot source (Java
 /// `ReRollSources.PRO` "Pro" / `MASCOT` "Team Mascot"), zero draws, before the team re-roll is
 /// weighed. bb2016 / bb2020: their DialogReRollParameter's Pro option, the same way (Java
-/// `isProReRollOption`). Mirrored by ParityRunner's RE_ROLL / RE_ROLL_PROPERTIES arms.
+/// `isProReRollOption`). Mirrored by ParityRunner's RE_ROLL / RE_ROLL_PROPERTIES arms, and by
+/// its RE_ROLL_MODIFIER_CHOICE arm (u14head ParityRunner.java:2306-2313): the head's bb2025
+/// DialogReRollModifierChoiceParameter (failed Dodge, Rush, Pick Up, ...) takes Pro, else the
+/// Mascot, the same way (U1.8 12-15, cert33h buy reds).
 pub(crate) fn bias_re_roll_source(game: &ffb_model::model::game::Game) -> Option<&'static str> {
+    bias_re_roll_source_at(game, crate::agent::heuristic_agent::coverage_bias())
+}
+
+fn bias_re_roll_source_at(game: &ffb_model::model::game::Game, bias: f32) -> Option<&'static str> {
     use ffb_model::enums::ReRollProperty;
     use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
-    if crate::agent::heuristic_agent::coverage_bias() <= 0.0 {
+    if bias <= 0.0 {
         return None;
     }
     if game.rules != ffb_model::enums::Rules::Bb2025 {
@@ -162,10 +169,14 @@ pub(crate) fn bias_re_roll_source(game: &ffb_model::model::game::Game) -> Option
             _ => None,
         };
     }
-    let Some(DialogParameter::ReRollProperties(p)) = &game.dialog_parameter else { return None };
-    if p.re_roll_properties.contains(&Some(ReRollProperty::Pro)) {
+    let properties = match &game.dialog_parameter {
+        Some(DialogParameter::ReRollProperties(p)) => &p.re_roll_properties,
+        Some(DialogParameter::ReRollModifierChoice(p)) => &p.re_roll_properties,
+        _ => return None,
+    };
+    if properties.contains(&Some(ReRollProperty::Pro)) {
         Some("Pro")
-    } else if p.re_roll_properties.contains(&Some(ReRollProperty::Mascot)) {
+    } else if properties.contains(&Some(ReRollProperty::Mascot)) {
         Some("Team Mascot")
     } else {
         None
@@ -226,6 +237,27 @@ mod filter_stale_actions_tests {
         let mut g = Game::new(test_team("home", 0), test_team("away", 0), rules);
         g.home_playing = true;
         g
+    }
+
+    /// u14head ParityRunner.java RE_ROLL_PROPERTIES (:2285-2294) and RE_ROLL_MODIFIER_CHOICE
+    /// (:2306-2313): under the coverage bias a bb2025 dialog listing PRO is answered with "Pro",
+    /// else one listing MASCOT with "Team Mascot", for both dialog types. Unbiased: no source.
+    #[test]
+    fn the_biased_modifier_choice_dialog_takes_pro_then_the_mascot() {
+        use super::bias_re_roll_source_at;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::dialog::dialog_re_roll_modifier_choice_parameter::DialogReRollModifierChoiceParameter;
+        use ffb_model::enums::ReRollProperty::{Loner, Mascot, Pro, Trr};
+        let mut g = game(Rules::Bb2025);
+        let with = |props: Vec<_>| Some(DialogParameter::ReRollModifierChoice(
+            DialogReRollModifierChoiceParameter { re_roll_properties: props, ..Default::default() }));
+        g.dialog_parameter = with(vec![Some(Loner), Some(Mascot), Some(Trr)]);
+        assert_eq!(bias_re_roll_source_at(&g, 1.0), Some("Team Mascot"));
+        assert_eq!(bias_re_roll_source_at(&g, 0.0), None, "unbiased");
+        g.dialog_parameter = with(vec![Some(Mascot), Some(Pro), Some(Trr)]);
+        assert_eq!(bias_re_roll_source_at(&g, 1.0), Some("Pro"));
+        g.dialog_parameter = with(vec![Some(Trr)]);
+        assert_eq!(bias_re_roll_source_at(&g, 1.0), None);
     }
 
     /// ParityRunner.sendGazeAction :3975-3984: bb2020 only, GAZE_MOVE with a SELECTED target ->
