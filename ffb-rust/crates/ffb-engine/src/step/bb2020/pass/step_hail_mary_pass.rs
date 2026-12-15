@@ -417,6 +417,24 @@ mod tests {
         assert_eq!(step.roll, 2, "no re-roll before the coach answers");
     }
 
+    /// `skillbehaviour/bb2020/PassBehaviour.java:84-93`: every execution sets the ball moving (a
+    /// Hail Mary bomb: the bomb, and the original bombardier when none is set) before the roll,
+    /// so it is moving while the Pass-skill dialog waits (FUMBBL bb2020 1875810 command 657).
+    #[test]
+    fn a_hail_mary_sets_the_ball_or_the_bomb_moving() {
+        let (mut game, mut step) = fumbled_hmp_with_pass_thrower();
+        let out = step.start(&mut game, &mut GameRng::new(7));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(game.field_model.ball_moving, "the ball moves while the Pass dialog waits");
+        assert!(!game.field_model.bomb_moving);
+        let (mut game, mut step) = fumbled_hmp_with_pass_thrower();
+        game.thrower_action = Some(ffb_model::enums::PlayerAction::HailMaryBomb);
+        step.start(&mut game, &mut GameRng::new(7));
+        assert!(game.field_model.bomb_moving);
+        assert!(!game.field_model.ball_moving);
+        assert_eq!(game.original_bombardier.as_deref(), Some("thrower"));
+    }
+
     /// ACCEPT: Java handleCommandHook sets reRolledAction=PASS + the source; the re-entry's
     /// retry-consumption branch rolls a fresh die.
     #[test]

@@ -279,7 +279,7 @@ impl StepPass {
         // no "already used" filter, REGULAR usage types only. See `find_player_reroll_source`.
         let source = game
             .player(&thrower_id)
-            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, "PASS"))?;
+            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, game.rules, "PASS"))?;
         self.pass_skill_used = true;
         self.pass_skill_source = Some(source.name.clone());
         let skill_id = ffb_model::enums::SkillId::from_class_name(&source.name)

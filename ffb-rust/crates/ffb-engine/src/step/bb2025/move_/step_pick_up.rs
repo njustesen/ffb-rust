@@ -358,7 +358,7 @@ impl StepPickUp {
             } else if is_acting {
                 crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, "PICKUP", &[])
             } else {
-                game.player(pid).and_then(|p| find_player_reroll_source(p, "PICKUP"))
+                game.player(pid).and_then(|p| find_player_reroll_source(p, game.rules, "PICKUP"))
             };
             if options.is_empty() {
                 if let Some(source) = skill_re_roll.clone() {
@@ -574,7 +574,7 @@ impl StepPickUp {
                 // Hands; bb2020 twin found on gnome v dwarf seed 1055111).
                 let skill_source = player_id.as_deref()
                     .and_then(|id| game.player(id))
-                    .and_then(|p| find_player_reroll_source(p, "PICKUP"));
+                    .and_then(|p| find_player_reroll_source(p, game.rules, "PICKUP"));
                 if let Some(source) = skill_source {
                     let pid = player_id.as_deref().unwrap_or("").to_owned();
                     use_reroll(game, &source, &pid, rng);
