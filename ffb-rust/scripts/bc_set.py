@@ -112,7 +112,7 @@ def replay_verdict(args, tape, streams, commands, secs):
     holds them against each other. GREEN = both replays reach the end and the comparison is SAME."""
     os.makedirs(streams, exist_ok=True)
     env = dict(os.environ, FFB_TAPE_STREAMS=streams)
-    tape_replay = os.path.join(args.target, 'release', 'tape_replay.exe')
+    tape_replay = args.tape_replay or os.path.join(args.target, 'release', 'tape_replay.exe')
     rust = run([tape_replay, tape], SERVER_DIR, args.timeout, env)
     java = run(['java', '--add-opens', 'java.base/java.util=ALL-UNNAMED', '-cp', args.jar,
                 'com.fumbbl.ffb.ai.parity.TapeReplay', '.', tape], SERVER_DIR, args.timeout, env)
@@ -147,14 +147,14 @@ def play(args, pool, out, k, port, seed=None):
                FFB_GAME_SEED=str(seed), FFB_TAPE_DIR=tape_root,
                FFB_BOT_DELAY_MS='0', FFB_BOT_EXIT_ON_END='1',
                RUST_LOG=os.environ.get('FFB_BC_LOG', 'info'))
-    exe = os.path.join(args.target, 'release', 'ffb-server.exe')
+    exe = args.server_exe or os.path.join(args.target, 'release', 'ffb-server.exe')
     override = os.path.join(HERE, 'server_local.override.ini')
     start = time.time()
     with open(os.path.join(gdir, 'server.log'), 'w') as log:
         server = subprocess.Popen([exe, f'127.0.0.1:{port}', '-override', override], cwd=SERVER_DIR,
                                   stdout=subprocess.DEVNULL, stderr=log, env=env)
         try:
-            server.wait(timeout=args.timeout)
+            server.wait(timeout=args.game_timeout)
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait()
@@ -237,10 +237,19 @@ def main():
     ap.add_argument('--ckpt', default=CKPT)
     ap.add_argument('--jar', default=JAR)
     ap.add_argument('--temperature', type=float, default=1.0, help='the policy is sampled at this temperature')
-    ap.add_argument('--timeout', type=int, default=3600, help='seconds per game (and per replay)')
+    ap.add_argument('--timeout', type=int, default=3600, help='seconds per replay (Rust, Java, compare)')
+    # Review 2026-12-15 §8b: an unfinished game used to burn the 3,600 s of --timeout. Finished
+    # games took 18-988 s in cert25 (999 games, p99 538) and 45-448 s in cert30 (217 games, p99
+    # 395); 1,200 s is above every finished game of both sets and about 2.7x cert30's longest.
+    ap.add_argument('--game-timeout', type=int, default=1200,
+                    help='seconds the live game may run before it is cut off (RED unfinished)')
     ap.add_argument('--port', type=int, default=22400, help='first server port; worker i uses port + i')
     ap.add_argument('--repro', type=int, default=None, help='play this seed again (verdict in <name>_repro)')
     ap.add_argument('--target', default=TARGET, help='cargo target dir holding release/ffb-server.exe and tape_replay.exe')
+    # A frozen pair names its binaries (D:/ffb_star/bin/ffb-server-<cert>.exe, tape_replay-<cert>.exe);
+    # these override the <target>/release paths (scripts/fix_round.py passes them).
+    ap.add_argument('--server-exe', default=None, help='ffb-server.exe to play with (default <target>/release)')
+    ap.add_argument('--tape-replay', default=None, help='tape_replay.exe to replay with (default <target>/release)')
     ap.add_argument('--reverdict', default=None, metavar='SET',
                     help='judge the finished tapes of <root>/SET again, no new games (verdicts in <name>)')
     args = ap.parse_args()

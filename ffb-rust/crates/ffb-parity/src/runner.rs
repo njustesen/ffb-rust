@@ -827,6 +827,7 @@ pub fn game_option_overrides() -> Vec<(String, String)> {
 }
 
 pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, edition: &str, verbose: bool, tier: u8, agent_spec: AgentSpec) -> (Vec<LogLine>, Vec<GameEvent>, i32, i32) {
+    let game_t0 = std::time::Instant::now();
     let rust_path = rust_log_path_for(seed, edition, home_roster, away_roster);
     let dir = std::path::Path::new(&rust_path).parent().unwrap_or(std::path::Path::new("parity"));
     std::fs::create_dir_all(dir).ok();
@@ -948,6 +949,9 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let mut resume_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     // U6.2: the dialog decisions met (legal_set::DecisionLog).
     let mut decision_log = crate::legal_set::DecisionLog::default();
+    let lean = lean_mode();
+    let setup_ns = game_t0.elapsed().as_nanos();
+    add_phase(|t| t.setup_ns += setup_ns);
 
     for _ in 0..max_iters {
         if engine.is_finished() { end_reason = "finished"; break; }
@@ -1029,19 +1033,17 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         // activations are logged too (ffb_engine::agent::kickoff_window_played).
         let log_turn = turn_nr >= 1 || ffb_engine::agent::kickoff_window_played(&engine.game);
         let half = engine.game.half;
+        let t_hash = std::time::Instant::now();
         let pre_hash = state_hash(&engine.game);
-        // FINISH_BACKLOG R2.3: the step stack at this decision, as ParityRunner.stepStackDigest.
-        let pre_stack = engine.step_stack_digest();
+        let d_hash = t_hash.elapsed().as_nanos();
+        let t_legal = std::time::Instant::now();
         // U6.2: the dialog this prompt answers (ParityRunner looks where it calls handleDialog,
-        // under its next step index), and the activation set offered at this decision
-        // (the engine's ActivatePlayer prompt; ParityRunner.recordStep's computeEligiblePlayers).
-        decision_log.observe(step_index, &engine.game, engine.current_prompt());
-        let pre_actions = Some(match engine.current_prompt() {
-            Some(AgentPrompt::ActivatePlayer { eligible_players }) =>
-                crate::legal_set::activation_set(&engine.game, eligible_players),
-            _ => crate::legal_set::activation_set(&engine.game,
-                &ffb_engine::legal_actions::eligible_players_for_activation(&engine.game)),
-        });
+        // under its next step index).
+        if !lean {
+            decision_log.observe(step_index, &engine.game, engine.current_prompt());
+        }
+        let d_legal = t_legal.elapsed().as_nanos();
+        add_phase(|t| { t.hash_ns += d_hash; t.legal_ns += d_legal; });
         // BACKLOG §P P2 gate: the whole client-visible game (Java JSON) before the step, written
         // next to Java's twin when FFB_CLIENT_VIEW_DIR is set (scripts/client_view_check.py).
         let pre_view = std::env::var_os("FFB_CLIENT_VIEW_DIR")
@@ -1111,6 +1113,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
                 if at_choice && half == c_half && turn_nr == c_turn && engine.game.home_playing == c_home {
                     conceded = true;
                     if log_turn {
+                        let (pre_stack, pre_actions) = decision_snapshot(&engine, lean);
                         pending_steps.push(PendingStep {
                             i: step_index,
                             turn: turn_nr,
@@ -1143,6 +1146,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         // one, whose phase-2 deselect then ends the turn (:1215, unlogged). A turn whose list runs
         // out ends without a step.
         let mut t2_labels: Vec<String> = Vec::new();
+        let t_agent = std::time::Instant::now();
         let action = if tier >= 3 {
             agent.act(&engine)
         } else {
@@ -1191,11 +1195,25 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
                 _ => agent.act(&engine),
             }
         };
+        let d_agent = t_agent.elapsed().as_nanos();
+        add_phase(|t| t.agent_ns += d_agent);
         let chosen = action_label(&action);
         let is_activation = matches!(action, ffb_engine::action::Action::ActivatePlayer { .. });
         if !matches!(action, ffb_engine::action::Action::PlacePlayer { .. }) {
             setup_reset_done = false;
         }
+        // The step stack and activation set of this decision, taken only when the decision is
+        // logged as a step (below): the agent read the engine and nothing changed it since, so
+        // this is the state it chose from. Suite review 2026-12-15 step 1: computing them at every
+        // prompt (most prompts are not logged) cost a whole legal-move enumeration each time.
+        let t_snap = std::time::Instant::now();
+        let (pre_stack, pre_actions) = if log_turn && (if tier >= 3 { is_activation } else { is_turn_boundary }) {
+            decision_snapshot(&engine, lean)
+        } else {
+            (String::new(), None)
+        };
+        let d_snap = t_snap.elapsed().as_nanos();
+        add_phase(|t| t.legal_ns += d_snap);
         if ffb_engine::parity_trace_enabled() {
             if let ffb_engine::action::Action::Move { path } = &action {
                 let sq: Vec<String> = path.iter().map(|c| format!("[{}, {}]", c.x, c.y)).collect();
@@ -1203,7 +1221,11 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
             }
         }
 
-        match engine.apply(side, action) {
+        let t_engine = std::time::Instant::now();
+        let applied = engine.apply(side, action);
+        let d_engine = t_engine.elapsed().as_nanos();
+        add_phase(|t| t.engine_ns += d_engine);
+        match applied {
             Ok(evs) => { all_event_steps.extend(std::iter::repeat(step_index).take(evs.len())); all_events.extend(evs) }
             Err(e) => {
                 log::warn!("engine error at seed {seed}: {e}");
@@ -1211,7 +1233,10 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
                 break;
             }
         }
+        let t_reports = std::time::Instant::now();
         collect_reports(&engine, step_index, &mut report_lines, &mut reports_seen);
+        let d_reports = t_reports.elapsed().as_nanos();
+        add_phase(|t| t.logs_ns += d_reports);
 
         if ffb_engine::parity_trace_enabled() {
             eprintln!("LOOP applied={chosen} prompt_after={:?} finished={}",
@@ -1325,6 +1350,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     });
 
     // Write step log to disk
+    let t_write = std::time::Instant::now();
     let log = GameLog {
         seed,
         home_roster: home_roster.to_string(),
@@ -1367,11 +1393,73 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         .collect();
     let skills_path = reports_path.replace("_rust_reports.jsonl", "_rust_skills.json");
     let _ = std::fs::write(&skills_path, serde_json::Value::Object(touches).to_string());
+    let d_write = t_write.elapsed().as_nanos();
+    let d_total = game_t0.elapsed().as_nanos();
+    add_phase(|t| { t.logs_ns += d_write; t.total_ns += d_total; });
 
     (lines, all_events, score_home, score_away)
 }
 
+/// Suite review 2026-12-15 step 1: where `run_rust_headless`'s time goes, summed over the games
+/// of one process (`take_phase_timing`, printed by main.rs as `TIMING_RUST`). `legal` is the
+/// per-decision bookkeeping the ACTIONS / STACK comparisons need (activation set, step-stack
+/// digest, dialog decision); `hash` the state hashes; `logs` collecting reports and writing the
+/// JSONL files.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct PhaseTiming {
+    pub setup_ns: u128,
+    pub hash_ns: u128,
+    pub legal_ns: u128,
+    pub agent_ns: u128,
+    pub engine_ns: u128,
+    pub logs_ns: u128,
+    pub total_ns: u128,
+}
+
+thread_local! {
+    static PHASES: std::cell::Cell<PhaseTiming> = std::cell::Cell::new(PhaseTiming::default());
+}
+
+/// The phase times summed since the last call, and zero them.
+pub fn take_phase_timing() -> PhaseTiming {
+    PHASES.with(|p| p.replace(PhaseTiming::default()))
+}
+
+fn add_phase(f: impl FnOnce(&mut PhaseTiming)) {
+    PHASES.with(|p| {
+        let mut t = p.get();
+        f(&mut t);
+        p.set(t);
+    });
+}
+
+/// Suite review 2026-12-15 step 1, a measurement switch only: `FFB_PARITY_LEAN=1` leaves out the
+/// ACTIONS, EVENTS and STACK comparisons and the Rust bookkeeping they need (activation sets,
+/// step-stack digests, dialog decisions), so PARITY + REPORTS alone can be timed. A lean run's
+/// EVENTS / STACK lines say "0/0 ... skipped": it can never pass a suite judge.
+pub fn lean_mode() -> bool {
+    static LEAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LEAN.get_or_init(|| std::env::var_os("FFB_PARITY_LEAN").is_some())
+}
+
 // ── Private helpers ───────────────────────────────────────────────────────────
+
+/// The step-stack digest (FINISH_BACKLOG R2.3, ParityRunner.stepStackDigest) and the activation
+/// set (U6.2: the engine's ActivatePlayer prompt; ParityRunner.recordStep's
+/// computeEligiblePlayers) of the decision the engine waits on. Lean mode: neither.
+fn decision_snapshot(engine: &GameState, lean: bool) -> (String, Option<Vec<String>>) {
+    if lean {
+        return (String::new(), None);
+    }
+    let stack = engine.step_stack_digest();
+    let actions = match engine.current_prompt() {
+        Some(AgentPrompt::ActivatePlayer { eligible_players }) =>
+            crate::legal_set::activation_set(&engine.game, eligible_players),
+        _ => crate::legal_set::activation_set(&engine.game,
+            &ffb_engine::legal_actions::eligible_players_for_activation(&engine.game)),
+    };
+    (stack, Some(actions))
+}
 
 struct PendingStep {
     i: u64,

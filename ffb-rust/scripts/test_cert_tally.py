@@ -28,6 +28,10 @@ cases = [
                                                       "STACK: 0/0 games identical, 0 differ, 2 skipped"), 2, False), False),
     ("fewer games than seeds", strict(GOOD.replace("seeds=100-101", "seeds=100-102"), None, False), False),
     ("cell below the suite size", strict(GOOD.replace("2/2", "1/1").replace("seeds=100-101", "seeds=100-100"), 2, False), False),
+    # 2026-12-15 step 3: a cross cell is judged on 1 seed, or on 2 for a run started before
+    ("cross cell on 1 seed", strict(GOOD.replace("2/2", "1/1").replace("seeds=100-101", "seeds=100-100"), (1, 2), False), True),
+    ("cross cell on 2 seeds", strict(GOOD, (1, 2), False), True),
+    ("cross cell on 3 seeds", strict(GOOD.replace("2/2", "3/3").replace("seeds=100-101", "seeds=100-102"), (1, 2), False), False),
     ("no seeds field", strict(GOOD.replace("  seeds=100-101", ""), 2, False), False),
     ("legacy line, raw outputs clean", strict(GOOD.split("  EVENTS")[0] + "  seeds=100-101", 2, True), True),
     ("legacy line, raw outputs not checked", strict(GOOD.split("  EVENTS")[0] + "  seeds=100-101", 2, False), False),

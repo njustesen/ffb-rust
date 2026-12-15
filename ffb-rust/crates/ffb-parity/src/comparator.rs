@@ -134,7 +134,8 @@ pub fn compare_lines(java_lines: &[LogLine], rust_lines: &[LogLine]) -> CompareR
     // defect itself is asserted by the Java-defect tests (JavaDefectsTest, `java_defects/`), not here.
     let mirrored_crash = abort.as_deref().map_or(false, |a| MIRRORED_JAVA_CRASH.contains(&a));
     // U6.2: the legal-choice sets, beside the states.
-    let actions_diff = first_actions_diff(java_lines, rust_lines);
+    // FFB_PARITY_LEAN (a timing switch, runner::lean_mode): no legal-choice sets compared.
+    let actions_diff = if crate::runner::lean_mode() { None } else { first_actions_diff(java_lines, rust_lines) };
     let actions_counted = count_actions(java_lines);
 
     if first_step_diff.is_none()
