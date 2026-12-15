@@ -91,7 +91,7 @@ impl StepEndFeeding {
             match game.turn_mode {
                 TurnMode::PassBlock => {
                     // Java: EndTurn.pushSequence(new EndTurn.SequenceParams(getGameState(), false))
-                    let seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: false });
+                    let seq = EndTurn::build_sequence(&EndTurnParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), check_forgo: false });
                     return StepOutcome::next().push_seq(seq);
                 }
                 TurnMode::Regular => {
@@ -121,7 +121,7 @@ impl StepEndFeeding {
                 TurnMode::KickoffReturn => {
                     // Java :102 changePlayerAction(null) runs for every mode but PASS_BLOCK.
                     crate::step::util_server_steps::change_player_action_to_none(game);
-                    let seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: false });
+                    let seq = EndTurn::build_sequence(&EndTurnParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), check_forgo: false });
                     return StepOutcome::next().push_seq(seq);
                 }
                 _ => {

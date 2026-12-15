@@ -114,6 +114,12 @@ impl EndPlayerAction {
         seq.add(StepId::SteadyFooting, vec![
             StepParameter::ApothecaryMode(ApothecaryMode::HitPlayer),
         ]);
+        // §U1.5 DWARFEN_GRIT, n126 (upstream 79a862196, PR #273; 0909
+        // generator/bb2025/EndPlayerAction.java:35): HANDLE_DROP_PLAYER_CONTEXT for the stalling
+        // rock's DropPlayerContext.
+        if params.revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            seq.add(StepId::HandleDropPlayerContext, vec![]);
+        }
         // 8 PLACE_BALL
         seq.add(StepId::PlaceBall, vec![]);
         // 9 APOTHECARY (HIT_PLAYER)
@@ -211,12 +217,27 @@ mod tests {
         assert!(!base.iter().any(|s| s.step_id == StepId::PlaceCarriedPlayer));
         let on = EndPlayerAction::build_sequence(&EndPlayerActionParams {
             revision: ServerRevision::at("0909").unwrap(), ..Default::default() });
-        assert_eq!(on.len(), 14);
+        // 14 with ILL_CARRY_YOU, plus DWARFEN_GRIT's HANDLE_DROP_PLAYER_CONTEXT (also on at 0909).
+        assert_eq!(on.len(), 15);
         assert_eq!(on[0].step_id, StepId::PlaceCarriedPlayer);
         assert_eq!(on[1].step_id, StepId::Apothecary);
         assert!(on[1].params.iter().any(|p| matches!(p, StepParameter::ApothecaryMode(ApothecaryMode::CrowdPush))));
         assert_eq!(on[2].step_id, StepId::CatchScatterThrowIn);
         assert_eq!(on[3].step_id, StepId::RemoveTargetSelectionState);
+    }
+
+    /// §U1.5 DWARFEN_GRIT, n126 (upstream 79a862196): 0909 generator/bb2025/EndPlayerAction.java:35
+    /// adds HANDLE_DROP_PLAYER_CONTEXT after STEADY_FOOTING(HIT_PLAYER); 3.2.0 has none.
+    #[test]
+    fn the_stalling_rock_context_is_handled_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let next = |rev| {
+            let steps = EndPlayerAction::build_sequence(&EndPlayerActionParams { revision: rev, ..Default::default() });
+            let i = steps.iter().position(|s| s.step_id == StepId::SteadyFooting).unwrap();
+            steps[i + 1].step_id
+        };
+        assert_eq!(next(ServerRevision::base()), StepId::PlaceBall);
+        assert_eq!(next(ServerRevision::at("0909").unwrap()), StepId::HandleDropPlayerContext);
     }
 
     #[test]

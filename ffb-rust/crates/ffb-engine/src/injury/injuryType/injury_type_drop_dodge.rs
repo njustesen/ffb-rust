@@ -16,15 +16,33 @@ pub struct InjuryTypeDropDodge {
     /// `orElseGet` fallback below).
     arm_bar_player_id: Option<String>,
     use_arm_bar_modifiers: bool,
+    /// The `fromCoordinate` handleInjury passes on to 0909's armourRoll/injuryRoll (the Rust
+    /// trait methods take no coordinates, so handle_injury keeps it here).
+    from_coord: Option<FieldCoordinate>,
 }
 
 impl InjuryTypeDropDodge {
     pub fn new() -> Self {
         // Java default ctor: `this(null, true)` — useArmBarModifiers defaults TRUE.
-        Self { ctx: InjuryContext::new(ApothecaryMode::Defender), arm_bar_player_id: None, use_arm_bar_modifiers: true }
+        Self { ctx: InjuryContext::new(ApothecaryMode::Defender), arm_bar_player_id: None, use_arm_bar_modifiers: true, from_coord: None }
     }
     pub fn new_with_arm_bar(arm_bar_player_id: Option<String>, use_arm_bar_modifiers: bool) -> Self {
-        Self { ctx: InjuryContext::new(ApothecaryMode::Defender), arm_bar_player_id, use_arm_bar_modifiers }
+        Self { ctx: InjuryContext::new(ApothecaryMode::Defender), arm_bar_player_id, use_arm_bar_modifiers, from_coord: None }
+    }
+
+    /// 0909 `InjuryTypeDropDodge` :65-67/:81-83: the Arm Bar search runs only with
+    /// useArmBarModifiers and a from coordinate, and finds nothing for a defender who ignores
+    /// armour modifiers from skills (:113).
+    fn av_or_inj_skill_player(&self, game: &Game, defender_id: &str) -> Option<String> {
+        let defender_ignores = game.player(defender_id)
+            .map(|p| p.has_unused_skill_with_property(NamedProperties::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS))
+            .unwrap_or(false);
+        if self.use_arm_bar_modifiers && !defender_ignores {
+            if let Some(from) = self.from_coord {
+                return self.find_av_or_inj_skill_player(game, defender_id, from);
+            }
+        }
+        None
     }
 
     /// Java: the `avOrInjModifierSkill` search — among opponents of the defender adjacent to
@@ -75,6 +93,16 @@ impl InjuryTypeServer for InjuryTypeDropDodge {
     fn java_type_name(&self) -> &'static str { "dropDodge" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n120 (upstream cfc8aa825, PR #273): 0909 InjuryTypeDropDodge extends
+        // ModificationAwareInjuryTypeServer, so a broken armour may be re-rolled by the defender's
+        // Dwarfen Grit. 3.2.0 InjuryTypeDropDodge.java:50 (extends InjuryTypeServer) is the plain
+        // handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            self.from_coord = from_coord;
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         self.ctx.attacker_id = attacker_id.map(str::to_owned);
         self.ctx.defender_coordinate = Some(coord);
@@ -146,6 +174,32 @@ impl InjuryTypeServer for InjuryTypeDropDodge {
     fn falling_down_causes_turnover(&self) -> bool { true }
     /// Java: `DropDodge()` constructor passes `SendToBoxReason.DODGE_FAIL`.
     fn send_to_box_reason(&self) -> Option<SendToBoxReason> { Some(SendToBoxReason::DodgeFail) }
+}
+
+/// §U1.5 DWARFEN_GRIT, n120: 0909 `InjuryTypeDropDodge.armourRoll` (:47-74) / `injuryRoll` (:77-101).
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeDropDodge {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, _attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_armour_roll(
+            game, rng, &mut self.ctx, defender_id, roll);
+        // :67-73: Arm Bar's +1 breaks the armour if it held.
+        if !self.ctx.armor_broken && self.av_or_inj_skill_player(game, defender_id).is_some() {
+            self.ctx.add_armor_modifier(ffb_mechanics::modifiers::Modifier::new("Arm Bar", 1, game.rules));
+            crate::injury::recalc_armor_broken(game, &mut self.ctx, defender_id);
+        }
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str) {
+        // :86-89: Arm Bar's +1 goes on the injury only if this context did not spend it on armour.
+        let arm_bar = self.av_or_inj_skill_player(game, defender_id).is_some()
+            && !self.ctx.armor_modifiers.iter().any(|m| m.name == "Arm Bar");
+        let extra: Vec<ffb_mechanics::modifiers::Modifier> = if arm_bar {
+            vec![ffb_mechanics::modifiers::Modifier::new("Arm Bar", 1, game.rules)]
+        } else {
+            vec![]
+        };
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_injury_roll(
+            game, rng, &mut self.ctx, attacker_id, defender_id, &extra);
+    }
 }
 
 #[cfg(test)]

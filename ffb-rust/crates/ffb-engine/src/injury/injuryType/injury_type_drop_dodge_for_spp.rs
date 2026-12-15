@@ -27,6 +27,14 @@ impl InjuryTypeServer for InjuryTypeDropDodgeForSpp {
     fn java_type_name(&self) -> &'static str { "dropDodgeForSpp" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, _from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n120 (upstream cfc8aa825, PR #273): 0909 InjuryTypeDropDodgeForSpp
+        // extends ModificationAwareInjuryTypeServer. 3.2.0 InjuryTypeDropDodgeForSpp.java:32
+        // (extends InjuryTypeServer) is the plain handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, _from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         // Java: `injuryContext.setAttackerId(armBarPlayer.getId())` — SPP/box credit always
         // goes to the arm-bar/diving-tackle player, not the `pAttacker` handleInjury parameter
@@ -101,6 +109,48 @@ impl InjuryTypeServer for InjuryTypeDropDodgeForSpp {
     fn is_caused_by_opponent(&self) -> bool { true }
     /// Java: `DropDodgeForSpp()` constructor passes `SendToBoxReason.DODGE_FAIL`.
     fn send_to_box_reason(&self) -> Option<SendToBoxReason> { Some(SendToBoxReason::DodgeFail) }
+}
+
+impl InjuryTypeDropDodgeForSpp {
+    /// 0909 `InjuryTypeDropDodgeForSpp.avOrInjModifierSkill` (:81-87): the Arm Bar player's
+    /// affectsEitherArmourOrInjuryOnDodge skill, unless the defender ignores skill modifiers.
+    fn has_av_or_inj_skill(&self, game: &Game, defender_id: &str) -> bool {
+        let defender_ignores = game.player(defender_id)
+            .map(|p| p.has_unused_skill_with_property(NamedProperties::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS))
+            .unwrap_or(false);
+        !defender_ignores
+            && self.arm_bar_player_id.as_deref()
+                .and_then(|pid| game.player(pid))
+                .map(|p| p.has_skill_property(NamedProperties::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE))
+                .unwrap_or(false)
+    }
+}
+
+/// §U1.5 DWARFEN_GRIT, n120: 0909 `InjuryTypeDropDodgeForSpp.armourRoll` (:29-55) /
+/// `injuryRoll` (:57-79). Both set the context's attacker to the Arm Bar player (:33, :61).
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeDropDodgeForSpp {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, _attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        self.ctx.attacker_id = self.arm_bar_player_id.clone();
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_armour_roll(
+            game, rng, &mut self.ctx, defender_id, roll);
+        if !self.ctx.armor_broken && self.has_av_or_inj_skill(game, defender_id) {
+            self.ctx.add_armor_modifier(ffb_mechanics::modifiers::Modifier::new("Arm Bar", 1, game.rules));
+            crate::injury::recalc_armor_broken(game, &mut self.ctx, defender_id);
+        }
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str) {
+        self.ctx.attacker_id = self.arm_bar_player_id.clone();
+        let arm_bar = self.has_av_or_inj_skill(game, defender_id)
+            && !self.ctx.armor_modifiers.iter().any(|m| m.name == "Arm Bar");
+        let extra: Vec<ffb_mechanics::modifiers::Modifier> = if arm_bar {
+            vec![ffb_mechanics::modifiers::Modifier::new("Arm Bar", 1, game.rules)]
+        } else {
+            vec![]
+        };
+        crate::injury::injuryType::modification_aware_injury_type_server::standard_injury_roll(
+            game, rng, &mut self.ctx, attacker_id, defender_id, &extra);
+    }
 }
 
 #[cfg(test)]

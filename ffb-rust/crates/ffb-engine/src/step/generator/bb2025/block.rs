@@ -249,6 +249,13 @@ impl Block {
         seq.add_labelled(StepId::SteadyFooting, labels::ATTACKER_DROPPED, vec![
             StepParameter::ApothecaryMode(ApothecaryMode::Attacker),
         ]);
+        // §U1.5 DWARFEN_GRIT, n130 (upstream 47cdda727, PR #273; 0909 generator/bb2025/Block.java:101):
+        // HANDLE_DROP_PLAYER_CONTEXT for StepDropFallingPlayers' attacker DropPlayerContext.
+        if params.rules == ffb_model::enums::Rules::Bb2025
+            && params.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+        {
+            seq.add(StepId::HandleDropPlayerContext, vec![]);
+        }
         // 41 PLACE_BALL
         seq.add(StepId::PlaceBall, vec![]);
         // 42 APOTHECARY (attacker)
@@ -282,6 +289,21 @@ mod tests {
     fn block_sequence_starts_with_init_blocking() {
         let steps = Block::build_sequence(&BlockParams::default());
         assert_eq!(steps[0].step_id, StepId::InitBlocking);
+    }
+
+    /// §U1.5 DWARFEN_GRIT, n130 (upstream 47cdda727): 0909 generator/bb2025/Block.java:101 adds
+    /// HANDLE_DROP_PLAYER_CONTEXT after STEADY_FOOTING[ATTACKER_DROPPED]; 3.2.0 has none there.
+    #[test]
+    fn the_attacker_drop_context_is_handled_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let next = |rev| {
+            let steps = Block::build_sequence(&BlockParams { server_revision: rev, ..Default::default() });
+            let i = steps.iter().position(|s| s.step_id == StepId::SteadyFooting
+                && s.label.as_deref() == Some(labels::ATTACKER_DROPPED)).unwrap();
+            steps[i + 1].step_id
+        };
+        assert_eq!(next(ServerRevision::base()), StepId::PlaceBall);
+        assert_eq!(next(ServerRevision::at("0909").unwrap()), StepId::HandleDropPlayerContext);
     }
 
     /// 3.2.0 bb2025/Block.java:36-39: FOUL_APPEARANCE, DUMP_OFF, JUMP_UP, STAND_UP. 0909

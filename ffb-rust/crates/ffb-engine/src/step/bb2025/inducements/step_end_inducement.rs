@@ -111,7 +111,7 @@ impl StepEndInducement {
             _ => {}
         }
 
-        let end_turn_seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: self.check_forgo });
+        let end_turn_seq = EndTurn::build_sequence(&EndTurnParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), check_forgo: self.check_forgo });
 
         if self.end_turn {
             return StepOutcome::next().push_seq(end_turn_seq);

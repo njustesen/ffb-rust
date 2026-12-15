@@ -517,9 +517,24 @@ impl StepRightStuff {
         // Java bb2020 StepRightStuff: publish INJURY_RESULT, then `UtilServerInjury.dropPlayer`,
         // dropping the END_TURN param unless the thrown player carried the ball.
 
-        let commands: Vec<Arc<dyn DeferredCommand>> =
-            vec![Arc::new(RightStuffCommand::new(player_id.clone(), has_ball))];
-        let ctx = SteadyFootingContext::from_injury_result_with_commands(injury_result, commands);
+        // §U1.5 DWARFEN_GRIT, n124 (upstream 902d80e24, PR #273; 0909 StepRightStuff.java:255-258):
+        // the landing goes through a DropPlayerContext (end turn and modified-injury-ends-turn = the
+        // thrown player had the ball, no Safe Pair of Hands, THROWN_PLAYER) for the bb2025
+        // ThrowTeamMate generator's HANDLE_DROP_PLAYER_CONTEXT step. 3.2.0 StepRightStuff.java:256-257
+        // hands the injury result on with a RightStuffCommand.
+        let ctx = if game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+        {
+            let mut dpc = crate::drop_player_context::DropPlayerContext::with_injury(
+                injury_result, player_id.clone(), ApothecaryMode::ThrownPlayer, false);
+            dpc.end_turn = has_ball;
+            dpc.modified_injury_ends_turn = has_ball;
+            SteadyFootingContext::from_drop_player(dpc)
+        } else {
+            let commands: Vec<Arc<dyn DeferredCommand>> =
+                vec![Arc::new(RightStuffCommand::new(player_id.clone(), has_ball))];
+            SteadyFootingContext::from_injury_result_with_commands(injury_result, commands)
+        };
         let mut out = StepOutcome::next()
             .publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
         out
@@ -808,6 +823,52 @@ mod tests {
             "no dice roll / RIGHT_STUFF_ROLL report should be added when auto-failing due to prior Stunned state");
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
             "auto-fail path must still publish SteadyFootingContext for injury resolution");
+    }
+
+    /// §U1.5 DWARFEN_GRIT, n124 (upstream 902d80e24): 0909 StepRightStuff.java:255-258 publishes the
+    /// failed landing as `new SteadyFootingContext(new DropPlayerContext(injuryResult, hasBall,
+    /// false, null, thrownPlayerId, THROWN_PLAYER, false, false, null, hasBall, false, null))`;
+    /// 3.2.0 :256-257 publishes the bare injury result with a RightStuffCommand.
+    #[test]
+    fn a_failed_landing_is_a_drop_player_context_from_the_switch_on() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PS_STANDING, PS_STUNNED, PlayerState};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::FieldCoordinate;
+        for (rev, dpc_route) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            let mut p = Player::default();
+            p.id = "p1".into();
+            p.agility = 3;
+            game.team_home.players.push(p);
+            game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+            let mut step = StepRightStuff::new("success".into());
+            step.thrown_player_id = Some("p1".into());
+            step.thrown_player_has_ball = Some(true);
+            step.old_player_state = Some(PlayerState::new(PS_STUNNED)); // auto-fail
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let ctx = out.published.iter().find_map(|p| match p {
+                StepParameter::SteadyFootingContext(c) => Some(c.clone()),
+                _ => None,
+            }).expect("SteadyFootingContext");
+            match ctx.drop_player_context() {
+                Some(dpc) => {
+                    assert!(dpc_route);
+                    assert!(ctx.deferred_commands.is_empty());
+                    assert!(dpc.end_turn && dpc.modified_injury_ends_turn, "the thrown player had the ball");
+                    assert!(!dpc.eligible_for_safe_pair_of_hands && !dpc.already_dropped);
+                    assert_eq!(dpc.apothecary_mode, Some(ApothecaryMode::ThrownPlayer));
+                    assert_eq!(dpc.player_id.as_deref(), Some("p1"));
+                }
+                None => {
+                    assert!(!dpc_route);
+                    assert!(ctx.injury_result().is_some());
+                    assert_eq!(ctx.deferred_commands.len(), 1, "the RightStuffCommand");
+                }
+            }
+        }
     }
 
     #[test]

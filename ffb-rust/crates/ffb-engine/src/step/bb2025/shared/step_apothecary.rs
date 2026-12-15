@@ -207,6 +207,40 @@ impl StepApothecary {
 
         // Java: if (fInjuryResult.injuryContext().getApothecaryStatus() != null) { switch ... }
         match apo_status {
+            // From BALL_AND_CHAIN_PITCH_INVASION (upstream 2b9c0a9ee, 0909 StepApothecary.java:327-351;
+            // u14head :362-386): `if (remainingApos() > 0) { .. dialog .. }` -- with no apothecary
+            // (nor plague doctor) left the request "is treated as if the coach declined apo use"
+            // (several Ball & Chain players of one team hurt by a pitch invasion): DO_NOT_USE_APOTHECARY
+            // and its ReportApothecaryRoll, no injury report, no dialog; from BRETONNIAN_PASTRIES the
+            // pastries are offered on their own (u14head :382-384). 3.2.0 (:327-340) always asks.
+            ApothecaryStatus::DoRequest
+                if game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::BALL_AND_CHAIN_PITCH_INVASION)
+                    && {
+                        let td = self.injured_turn_data(game);
+                        td.apothecaries + td.plague_doctors <= 0
+                    } =>
+            {
+                let defender_id = self.injury_result.as_ref()
+                    .and_then(|ir| ir.injury_context.defender_id.clone())
+                    .unwrap_or_default();
+                self.injury_result.as_mut().unwrap().injury_context.apothecary_status =
+                    ApothecaryStatus::DoNotUseApothecary;
+                game.report_list.add(ReportApothecaryRoll::new(
+                    Some(defender_id.clone()), vec![], None, None, None, vec![],
+                ));
+                pending_events.push(GameEvent::ApothecaryRoll {
+                    player_id: defender_id,
+                    roll: None,
+                    new_state: None,
+                    new_serious_injury: None,
+                });
+                if let Some(prompt) = self.offer_knockout_reserve(game) {
+                    let mut out = StepOutcome::cont().with_prompt(prompt);
+                    for ev in pending_events { out = out.with_event(ev); }
+                    return out;
+                }
+            }
             ApothecaryStatus::DoRequest => {
                 let mut injury_event = None;
                 if self.show_report {
@@ -1403,6 +1437,9 @@ mod tests {
             id: "ko".into(), name: "ko".into(), ..Default::default()
         });
         game.field_model.set_player_state("ko", PlayerState::new(PS_KNOCKED_OUT));
+        // An apothecary to ask about (from BALL_AND_CHAIN_PITCH_INVASION a DO_REQUEST without one
+        // is declined at once).
+        game.turn_data_home.apothecaries = 1;
         game.turn_data_home.inducement_set.add_inducement(
             Inducement::new("bretonnianPastries", pastries, vec![Usage::KNOCKOUT_RESERVE]));
         let mut step = StepApothecary::new();
@@ -1517,6 +1554,41 @@ mod tests {
         step.handle_command(&use_pastries(), &mut game, &mut pastries(&[5]));
         assert_eq!(status(&step), ApothecaryStatus::UsePastries);
         assert_eq!(game.field_model.player_state("ko").map(|s| s.base()), Some(PS_RESERVE));
+    }
+
+    /// §U1.5 BALL_AND_CHAIN_PITCH_INVASION: upstream 2b9c0a9ee (0909 StepApothecary.java:327-351):
+    /// a DO_REQUEST with no apothecary left is declined at once -- DO_NOT_USE_APOTHECARY, the
+    /// "not used" ReportApothecaryRoll, the injury applied, no dialog. 3.2.0 (:327-340) asks.
+    #[test]
+    fn a_request_without_apothecaries_is_declined_from_the_switch_on() {
+        use ffb_model::report::report_id::ReportId;
+        for (rev, asked) in [("3.2.0", true), ("0909", false)] {
+            let (mut game, mut step) = knocked_out_with_pastries(0, ApothecaryStatus::DoRequest);
+            game.turn_data_home.apothecaries = 0;
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            if asked {
+                assert_eq!(out.action, StepAction::Continue, "{rev}");
+                assert_eq!(status(&step), ApothecaryStatus::WaitForApothecaryUse);
+            } else {
+                assert_eq!(out.action, StepAction::NextStep, "{rev}");
+                assert_eq!(status(&step), ApothecaryStatus::DoNotUseApothecary);
+                assert!(game.report_list.has_report(ReportId::APOTHECARY_ROLL));
+                assert!(game.dialog_parameter.is_none());
+                assert_eq!(game.field_model.player_state("ko").map(|s| s.base()), Some(PS_KNOCKED_OUT));
+            }
+        }
+    }
+
+    /// u14head StepApothecary.java:379-384: the declined request still offers the pastries on
+    /// their own (`offerKnockoutReserve`).
+    #[test]
+    fn a_request_without_apothecaries_offers_the_pastries_alone() {
+        let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::DoRequest);
+        game.turn_data_home.apothecaries = 0;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(status(&step), ApothecaryStatus::WaitForPastriesUse);
     }
 
     #[test]
@@ -1730,6 +1802,9 @@ mod tests {
     #[test]
     fn do_request_status_shows_prompt_and_continues() {
         let mut game = make_game();
+        // An apothecary to ask about (BALL_AND_CHAIN_PITCH_INVASION declines a request without one).
+        game.turn_data_home.apothecaries = 1;
+        game.turn_data_away.apothecaries = 1;
         let mut step = StepApothecary::default();
         step.apothecary_mode = Some(ApothecaryMode::Defender);
         let ir = make_ir(ApothecaryMode::Defender, ApothecaryStatus::DoRequest);
@@ -1749,6 +1824,8 @@ mod tests {
     #[test]
     fn do_request_after_the_pre_regeneration_report_carries_both_injury_events() {
         let mut game = make_game();
+        game.turn_data_home.apothecaries = 1;
+        game.turn_data_away.apothecaries = 1;
         let mut step = StepApothecary::default();
         step.apothecary_mode = Some(ApothecaryMode::Defender);
         let mut ir = make_ir(ApothecaryMode::Defender, ApothecaryStatus::DoRequest);

@@ -158,7 +158,7 @@ impl StepSelectBlitzTargetEnd {
                     }
                     game.turn_data_mut().blitz_used = true;
                     let seq = crate::step::generator::bb2025::move_::Move::build_sequence(
-                        &crate::step::generator::bb2025::move_::MoveParams {
+                        &crate::step::generator::bb2025::move_::MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                             bloodlust_action: self.bloodlust_action,
                             rules: game.rules,
                             ..Default::default()

@@ -205,7 +205,7 @@ impl StepEndPassing {
                 crate::step::util_server_steps::change_player_action(game, &pid, action, false);
             }
             // Java: moveGenerator.pushSequence(new Move.SequenceParams(getGameState()));
-            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+            let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 
@@ -498,7 +498,7 @@ impl StepEndPassing {
             game.acting_player.player_action = Some(PlayerAction::Move);
         }
         UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
-        let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+        let seq = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() });
         StepOutcome::next().push_seq(seq)
     }
 

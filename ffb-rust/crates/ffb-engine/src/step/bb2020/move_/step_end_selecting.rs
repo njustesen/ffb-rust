@@ -411,7 +411,7 @@ impl StepEndSelecting {
                 // omitted KickTeamMate, so a kick was deselected before any of this ran.)
                 let is_kicked = self.kicked || pa == PlayerAction::KickTeamMate;
                 let params = if with_param {
-                    ThrowTeamMateParams {
+                    ThrowTeamMateParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                         thrown_player_id: self.thrown_player_id.clone(),
                         is_kicked,
                         target_coordinate: self.target_coordinate,
@@ -420,7 +420,7 @@ impl StepEndSelecting {
                 } else {
                     // `rules` must be carried here too — the Default is BB2025, which would give a
                     // BB2020 game the wrong TTM tail.
-                    ThrowTeamMateParams { rules: game.rules, is_kicked, ..Default::default() }
+                    ThrowTeamMateParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, is_kicked, ..Default::default() }
                 };
                 let seq = ThrowTeamMate::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)
@@ -511,7 +511,7 @@ impl StepEndSelecting {
             // folds that step, so the declared action arrives here and opens the same Move sequence.
             | PlayerAction::GazeMove => {
                 let params = if with_param {
-                    MoveParams {
+                    MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                         move_stack: self.move_stack.clone(),
                         gaze_victim_id: self.gaze_victim_id.clone(),
                         move_start: self.move_start,
@@ -520,7 +520,7 @@ impl StepEndSelecting {
                                             rules: game.rules,
                     }
                 } else {
-                    MoveParams { rules: game.rules, ..Default::default() }
+                    MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() }
                 };
                 let seq = Move::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)
@@ -529,14 +529,14 @@ impl StepEndSelecting {
             // ── BLITZ_MOVE / KICK_EM_BLITZ ────────────────────────────────────
             PlayerAction::BlitzMove | PlayerAction::KickEmBlitz => {
                 let params = if with_param {
-                    BlitzMoveParams {
+                    BlitzMoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                         move_stack: self.move_stack.clone(),
                         gaze_victim_id: self.gaze_victim_id.clone(),
                         move_start: self.move_start,
                         rules: game.rules,
                     }
                 } else {
-                    BlitzMoveParams { rules: game.rules, ..Default::default() }
+                    BlitzMoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() }
                 };
                 let seq = BlitzMove::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)
