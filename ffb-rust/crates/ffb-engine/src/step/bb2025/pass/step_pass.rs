@@ -430,13 +430,10 @@ impl StepPass {
                 }
                 return Some(wrap(prompt));
             }
-            // Java bb2020/bb2025 PassBehaviour: `askForReRollIfAvailable(gameState,
-            // game.getActingPlayer(), PASS, …)` — the ACTING-PLAYER overload, not the thrower.
-            // They differ on a Dump-Off: the thrower is the blocked defender while the acting
-            // player is the blocker, so Java offers the failed dump-off pass a re-roll as if the
-            // BLOCKER had rolled it (its team's TRR, the blocker's skill sources). Rust asked for
-            // the thrower and offered nothing (dark_elf bb2020 seed 8 i=19: Java's RE_ROLL dialog
-            // spent two draws Rust never did). bb2016 passes `game.getThrower()`.
+            // The ACTING-PLAYER overload belongs to PassBehaviour's StepHailMaryPass hook only
+            // (bb2025 PassBehaviour.java:172); StepPass asks for the thrower (see
+            // `re_roll_player_for_pass`). The 11-17 reading that StepPass used the acting player
+            // was wrong.
             let mut prompt = {
                 // Java StepPass (bb2020 + bb2025) calls the PLAYER overload with
                 // `reRollSkill = null` -- `askForReRollIfAvailable(gameState, thrower, PASS, min,
@@ -445,8 +442,8 @@ impl StepPass {
                 // (`UtilCards.getRerollSource`, REGULAR usage only). The acting-player overload
                 // found Morg 'n' Thorg's ONCE-PER-GAME The Ballista and raised a re-roll dialog
                 // Java never shows (high_elf v black_orc bb2025 seed 2: two draws, rr=0).
-                // U1.8 (12-15): from RE_ROLL_SKILL_ALWAYS_RESOLVED on, the thrower
-                // (StepPass.java:251, u14head) -- see `re_roll_player_for_pass`.
+                // U1.8 (12-15): the thrower (StepPass.java:251, 3.2.0 and u14head) -- see
+                // `re_roll_player_for_pass`.
                 let re_roll_player = crate::step::bb2020::pass::step_pass::re_roll_player_for_pass(game);
                 ask_for_reroll_if_available_for(
                     game, re_roll_player.as_deref(), "PASS", self.minimum_roll, fumble)
@@ -1295,6 +1292,39 @@ mod tests {
             let out = step.start(&mut game, &mut GameRng::new(0));
             assert!(!matches!(out.prompt, Some(AgentPrompt::ReRollOffer { .. }) | Some(AgentPrompt::SkillUse { .. })),
                 "{rev}: no re-roll offer for the dump-off pass, got {:?}", out.prompt);
+        }
+    }
+
+    /// The bb2025 twin of the bb2020 test: 3.2.0 bb2025 StepPass.java:251 (in-repo ffb-java) and
+    /// u14head :251 pass `game.getThrower()`; bb2025 RollMechanic.java:525-541 offers the team
+    /// re-roll when the re-roll team has that player.
+    #[test]
+    fn the_failed_pass_re_roll_is_asked_for_the_thrower_at_every_revision() {
+        use ffb_model::enums::TurnMode;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::prompts::AgentPrompt;
+        for rev in ["base", "u14head"] {
+            let mut game = make_game_with_thrower(3);
+            let mut other = ffb_model::model::player::Player::default();
+            other.id = "b1".into();
+            other.passing = 3;
+            game.team_away.players.push(other);
+            game.field_model.set_player_coordinate("b1", FieldCoordinate::new(2, 7));
+            game.server_revision = if rev == "base" { ServerRevision::base() } else { ServerRevision::at(rev).unwrap() };
+            game.acting_player.player_id = Some("b1".into());
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 1;
+            game.set_turn_mode(TurnMode::Regular);
+            let mut step = make_step();
+            step.roll = 2; // minimum 3: INACCURATE, a failed pass
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            match out.prompt {
+                Some(AgentPrompt::ReRollOffer { ref team_id, team_re_roll_option, .. }) => {
+                    assert_eq!(team_id, "home", "{rev}");
+                    assert!(team_re_roll_option, "{rev}: the thrower's team re-roll");
+                }
+                ref other => panic!("{rev}: expected the thrower's re-roll offer, got {other:?}"),
+            }
         }
     }
 
