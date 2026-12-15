@@ -89,18 +89,28 @@ impl StepWizard {
                     coord: Some(coord),
                 };
 
-                // Java: find matching inducement with SPELL usage, use it
-                let inducement_id = if self.home_team {
-                    game.turn_data_home.inducement_set.for_usage(Usage::SPELL).map(|s| s.to_string())
-                } else {
-                    game.turn_data_away.inducement_set.for_usage(Usage::SPELL).map(|s| s.to_string())
+                // Java :145-179: everything below runs inside
+                //     inducementSet.getInducementMapping().keySet().stream()
+                //         .filter(type -> type.hasUsage(Usage.SPELL) && type.effects().contains(fWizardSpell))
+                //         .findFirst().ifPresent(type -> { useInducement(...); ... });
+                // The only SPELL inducement is the "wizard" (InducementCollection :38-58), whose
+                // effects() are FIREBALL and ZAP; every other type has none (InducementType :150).
+                // So a spell no bought inducement carries -- Lightning, always -- is reported and
+                // nothing else: no charge used, no animation, no blood spot, the turn mode stays.
+                // (bc-set s1224083: Rust cast a bb2025 Lightning, Java did not.)
+                let inducement_id = {
+                    let set = if self.home_team { &game.turn_data_home.inducement_set } else { &game.turn_data_away.inducement_set };
+                    set.for_usage(Usage::SPELL)
+                        .filter(|type_id| spell_effects(type_id).contains(&spell))
+                        .map(|s| s.to_string())
                 };
-                if let Some(type_id) = inducement_id {
-                    if self.home_team {
-                        game.turn_data_home.inducement_set.use_one_of(&type_id);
-                    } else {
-                        game.turn_data_away.inducement_set.use_one_of(&type_id);
-                    }
+                let Some(type_id) = inducement_id else {
+                    return StepOutcome::next().with_event(wizard_event);
+                };
+                if self.home_team {
+                    game.turn_data_home.inducement_set.use_one_of(&type_id);
+                } else {
+                    game.turn_data_away.inducement_set.use_one_of(&type_id);
                 }
 
                 // §U1.5 WIZARD_NO_LIGHTNING (upstream be46e5920, master 08-06): 0909 bb2025
@@ -218,6 +228,15 @@ impl StepWizard {
     }
 }
 
+/// Java `InducementType.effects()`: the "wizard" (InducementCollection.java:51-56) casts FIREBALL
+/// and ZAP; every other type none (InducementType.java:150-152).
+fn spell_effects(type_id: &str) -> &'static [SpecialEffect] {
+    match type_id {
+        "wizard" => &[SpecialEffect::FIREBALL, SpecialEffect::ZAP],
+        _ => &[],
+    }
+}
+
 /// Build the edition-specific SpecialEffect step sequence.
 fn build_spell_seq(rules: Rules, server_revision: ffb_model::model::server_revision::ServerRevision,
                    spell_name: &str, player_id: &str) -> Vec<SequenceStep> {
@@ -315,6 +334,47 @@ mod tests {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
     }
 
+    /// The home team bought the Wizard (InducementCollection :38-58, Usage.SPELL).
+    fn with_wizard(game: &mut Game) {
+        game.turn_data_home.inducement_set.add_inducement(
+            ffb_model::inducement::inducement::Inducement::new("wizard", 1, vec![Usage::SPELL]));
+    }
+
+    /// Java mixed StepWizard :139-180: the spell takes effect only inside
+    /// `.filter(hasUsage(SPELL) && effects().contains(fWizardSpell)).findFirst().ifPresent(..)`,
+    /// and the Wizard's effects() are FIREBALL and ZAP (InducementCollection :51-56). A Lightning
+    /// bolt is reported (:142) and does nothing else: no charge, no animation, no blood spot, no
+    /// victim, the WIZARD turn mode stays. bc-set s1224083: Rust struck the target, Java did not.
+    #[test]
+    fn lightning_is_no_spell_the_wizard_casts() {
+        use ffb_model::report::report_id::ReportId;
+        for rules in [Rules::Bb2025, Rules::Bb2020] {
+            let mut step = StepWizard::new();
+            step.home_team = true;
+            step.old_turn_mode = Some(TurnMode::Regular);
+            step.wizard_spell = Some(SpecialEffect::LIGHTNING);
+            let coord = FieldCoordinate::new(5, 5);
+            step.target_coordinate = Some(coord);
+            let mut team = test_team("home", 0);
+            team.players.push(Player { id: "p1".into(), name: "P1".into(), nr: 1, ..Default::default() });
+            let mut game = Game::new(team, test_team("away", 0), rules);
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+            with_wizard(&mut game);
+            game.set_turn_mode(TurnMode::Wizard);
+            game.field_model.set_player_coordinate("p1", coord);
+            game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep);
+            assert!(out.pushes.is_empty(), "{rules:?}: nobody is struck");
+            assert!(game.step_animation.is_none());
+            assert!(game.field_model.bloodspots.is_empty());
+            assert_eq!(game.turn_mode, TurnMode::Wizard);
+            assert!(game.turn_data_home.inducement_set.has_uses_left("wizard"), "no charge used");
+            assert!(game.report_list.has_report(ReportId::WIZARD_USE));
+        }
+    }
+
     #[test]
     fn json_round_trip_fields() {
         // Java mixed/StepWizard.toJsonValue :205-209.
@@ -382,10 +442,12 @@ mod tests {
     #[test]
     fn spell_and_target_in_wizard_mode_next_steps() {
         let mut step = StepWizard::new();
-        step.wizard_spell = Some(SpecialEffect::LIGHTNING);
+        step.home_team = true;
+        step.wizard_spell = Some(SpecialEffect::FIREBALL);
         step.target_coordinate = Some(FieldCoordinate::new(5, 5));
         step.old_turn_mode = Some(TurnMode::Regular);
         let mut game = make_game();
+        with_wizard(&mut game);
         game.set_turn_mode(TurnMode::Wizard);
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
@@ -393,44 +455,19 @@ mod tests {
     }
 
     #[test]
-    fn lightning_on_standing_player_pushes_sequence() {
+    fn fireball_on_prone_player_skips_sequence() {
         let mut step = StepWizard::new();
         step.home_team = true;
         step.old_turn_mode = Some(TurnMode::Regular);
-        step.wizard_spell = Some(SpecialEffect::LIGHTNING);
-        let coord = FieldCoordinate::new(5, 5);
-        step.target_coordinate = Some(coord);
-
-        let mut game = make_game();
-        game.set_turn_mode(TurnMode::Wizard);
-
-        // Add a standing player at the target coordinate
-        let mut team = test_team("home", 0);
-        team.players.push(Player { id: "p1".into(), name: "P1".into(), nr: 1, ..Default::default() });
-        game = Game::new(team, test_team("away", 0), Rules::Bb2025);
-        // 3.2.0 mixed StepWizard :155-158 (WIZARD_NO_LIGHTNING removes Lightning from 0909 on).
-        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
-        game.set_turn_mode(TurnMode::Wizard);
-        game.field_model.set_player_coordinate("p1", coord);
-        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
-
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        assert!(!out.pushes.is_empty(), "should push a sequence for the standing player");
-    }
-
-    #[test]
-    fn lightning_on_prone_player_skips_sequence() {
-        let mut step = StepWizard::new();
-        step.home_team = true;
-        step.old_turn_mode = Some(TurnMode::Regular);
-        step.wizard_spell = Some(SpecialEffect::LIGHTNING);
+        step.wizard_spell = Some(SpecialEffect::FIREBALL);
         let coord = FieldCoordinate::new(5, 5);
         step.target_coordinate = Some(coord);
 
         let mut team = test_team("home", 0);
         team.players.push(Player { id: "p1".into(), name: "P1".into(), nr: 1, ..Default::default() });
         let mut game = Game::new(team, test_team("away", 0), Rules::Bb2025);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        with_wizard(&mut game);
         game.set_turn_mode(TurnMode::Wizard);
         game.field_model.set_player_coordinate("p1", coord);
         game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE));
@@ -445,13 +482,14 @@ mod tests {
         let mut step = StepWizard::new();
         step.home_team = true;
         step.old_turn_mode = Some(TurnMode::Regular);
-        step.wizard_spell = Some(SpecialEffect::LIGHTNING);
+        step.wizard_spell = Some(SpecialEffect::FIREBALL);
         let coord = FieldCoordinate::new(5, 5);
         step.target_coordinate = Some(coord);
 
         let mut team = test_team("home", 0);
         team.players.push(Player { id: "p1".into(), name: "P1".into(), nr: 1, ..Default::default() });
         let mut game = Game::new(team, test_team("away", 0), Rules::Bb2020);
+        with_wizard(&mut game);
         game.set_turn_mode(TurnMode::Wizard);
         game.field_model.set_player_coordinate("p1", coord);
         game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
@@ -482,6 +520,7 @@ mod tests {
         let mut team = test_team("home", 0);
         team.players.push(Player { id: "p1".into(), name: "P1".into(), nr: 1, ..Default::default() });
         let mut game = Game::new(team, test_team("away", 0), Rules::Bb2025);
+        with_wizard(&mut game);
         game.set_turn_mode(TurnMode::Wizard);
         game.field_model.set_player_coordinate("p1", coord);
         game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE));
@@ -520,6 +559,7 @@ mod tests {
         let mut game = Game::new(team, test_team("away", 0), Rules::Bb2025);
         // 3.2.0 mixed StepWizard :194-195 (WIZARD_HITS_DOWN_PLAYERS below).
         game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        with_wizard(&mut game);
         game.set_turn_mode(TurnMode::Wizard);
         game.field_model.set_player_coordinate("p1", coord);
         game.field_model.set_player_state("p1", PlayerState::new(PS_STUNNED));
@@ -540,6 +580,7 @@ mod tests {
         team.players.push(Player { id: "p1".into(), name: "P1".into(), nr: 1, ..Default::default() });
         let mut game = Game::new(team, test_team("away", 0), rules);
         game.server_revision = rev;
+        with_wizard(&mut game);
         game.set_turn_mode(TurnMode::Wizard);
         game.field_model.set_player_coordinate("p1", coord);
         game.field_model.set_player_state("p1", PlayerState::new(state));
@@ -560,18 +601,21 @@ mod tests {
         assert_eq!(cast(Rules::Bb2020, o909, SpecialEffect::FIREBALL, PS_STUNNED).0, 0);
     }
 
-    /// §U1.5 WIZARD_NO_LIGHTNING. A Lightning bolt on a standing player: 3.2.0 mixed
-    /// `StepWizard.java:155-158` animates and hits him; the 0909 bb2025 StepWizard (upstream
-    /// be46e5920) has no LIGHTNING branch: no animation, nobody hit. bb2020 keeps Lightning.
+    /// §U1.5 WIZARD_NO_LIGHTNING removes the 0909 bb2025 LIGHTNING branch (upstream be46e5920),
+    /// but no revision reaches the branch: the Wizard's effects() (InducementCollection :51-56)
+    /// never hold LIGHTNING, so the bolt does nothing on either side of the switch, in either
+    /// edition (`lightning_is_no_spell_the_wizard_casts`). A Fireball is cast throughout.
     #[test]
-    fn lightning_does_nothing_in_bb2025_from_the_switch_on() {
+    fn lightning_does_nothing_on_either_side_of_the_switch() {
         use ffb_model::model::server_revision::ServerRevision;
         let o909 = ServerRevision::at("0909").unwrap();
-        let base = cast(Rules::Bb2025, ServerRevision::base(), SpecialEffect::LIGHTNING, PS_STANDING);
-        assert!(base.0 > 0 && base.1);
-        assert_eq!(cast(Rules::Bb2025, o909, SpecialEffect::LIGHTNING, PS_STANDING), (0, false));
-        let bb2020 = cast(Rules::Bb2020, o909, SpecialEffect::LIGHTNING, PS_STANDING);
-        assert!(bb2020.0 > 0 && bb2020.1);
+        for rules in [Rules::Bb2025, Rules::Bb2020] {
+            for rev in [ServerRevision::base(), o909.clone()] {
+                assert_eq!(cast(rules, rev.clone(), SpecialEffect::LIGHTNING, PS_STANDING), (0, false));
+                let fireball = cast(rules, rev, SpecialEffect::FIREBALL, PS_STANDING);
+                assert!(fireball.0 > 0 && fireball.1);
+            }
+        }
     }
 
     #[test]

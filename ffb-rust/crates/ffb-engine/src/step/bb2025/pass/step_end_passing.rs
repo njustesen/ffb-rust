@@ -198,9 +198,11 @@ impl StepEndPassing {
             // Java: actingPlayer.setHasPassed(false); game.setPassCoordinate(null);
             game.acting_player.has_passed = false;
             game.pass_coordinate = None;
-            // Java: UtilServerSteps.changePlayerAction(this, actingPlayer.getPlayerId(), bloodlustAction, false);
-            if let Some(action) = self.bloodlust_action {
-                game.acting_player.player_action = Some(action);
+            // Java :167 UtilServerSteps.changePlayerAction(this, actingPlayer.getPlayerId(), bloodlustAction, false)
+            // -- the full call, which also refreshes the move squares and dice decorations (bc-set
+            // s1226732: a vampire's PASS_MOVE turned MOVE had no move squares in Rust).
+            if let (Some(action), Some(pid)) = (self.bloodlust_action, game.acting_player.player_id.clone()) {
+                crate::step::util_server_steps::change_player_action(game, &pid, action, false);
             }
             // Java: moveGenerator.pushSequence(new Move.SequenceParams(getGameState()));
             let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
@@ -821,9 +823,32 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
     }
 
+    /// Java bb2025 StepEndPassing :164-170: a vampire whose Bloodlust turned the pass into a MOVE
+    /// goes through `UtilServerSteps.changePlayerAction(this, id, bloodlustAction, false)`, which
+    /// ends in `UtilServerPlayerMove.updateMoveSquares` -- the player gets its move squares back.
+    /// Rust only assigned the action (bc-set s1226732: Java `fx9,1:0:0;...`, Rust `fx-`).
+    #[test]
+    fn bloodlust_move_restores_the_move_squares() {
+        use ffb_model::enums::{PlayerState, PS_MOVING};
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game_with_home_thrower("v");
+        game.home_playing = true;
+        game.field_model.set_player_coordinate("v", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_state("v", PlayerState::new(PS_MOVING).change_active(true));
+        game.acting_player.player_action = Some(PlayerAction::PassMove);
+        game.acting_player.suffering_blood_lust = true;
+        game.field_model.clear_move_squares();
+        let mut step = StepEndPassing::new();
+        step.bloodlust_action = Some(PlayerAction::Move);
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
+        assert!(game.field_model.get_move_square(FieldCoordinate::new(11, 7)).is_some(),
+            "changePlayerAction refreshes the move squares");
+    }
+
     #[test]
     fn bloodlust_action_pushes_move_sequence_and_resets_has_passed() {
-        let mut game = make_game();
+        let mut game = make_game_with_home_thrower("v");
         game.acting_player.suffering_blood_lust = true;
         game.acting_player.has_passed = true;
         game.pass_coordinate = Some(ffb_model::types::FieldCoordinate::new(5, 5));
