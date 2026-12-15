@@ -379,6 +379,9 @@ impl BotSeat {
             return None;
         }
         let Some(prompt) = driver.current_prompt() else {
+            if let Some(action) = self.unprompted_throw_team_mate(driver) {
+                return Some(action);
+            }
             // Java StepInitStartGame waits for both coaches' CLIENT_START_GAME and shows no dialog
             // of its own (the fresh game carries DialogStartGameParameter).
             if self.start_sent {
@@ -401,6 +404,37 @@ impl BotSeat {
             self.last = (text, 0);
         }
         Some(self.agent.act(driver))
+    }
+
+    /// StepInitThrowTeamMate waiting with nothing to ask: the engine raises no prompt until a
+    /// thrown player is picked up (`ThrowTeamMateTarget`), and none after a target out of range.
+    /// Java's step waits there too, for the coach's click (CLIENT_THROW_TEAM_MATE) or deselect
+    /// (CLIENT_ACTING_PLAYER with no player, bb2025 StepInitThrowTeamMate :114-122 -> endPlayerAction);
+    /// the GUI shows no dialog. cert30 BC s1293187: a Treeman's THROW_TEAM_MATE_MOVE failed its
+    /// Take Root on the first square, the re-roll was declined, `cancelPlayerAction` made it
+    /// THROW_TEAM_MATE and StepEndMoving pushed the throw with no thrown player: the live game
+    /// waited an hour. The acting coach's bot deselects (the model has no decision for it, and
+    /// ParityRunner deselects in the same spot, `sendThrowTeamMateTarget`); the tape carries it as
+    /// the client's CLIENT_ACTING_PLAYER(null), which both replays take.
+    fn unprompted_throw_team_mate(&mut self, driver: &DriverGameState) -> Option<Action> {
+        if driver.current_step_id() != Some(ffb_engine::step::StepId::InitThrowTeamMate) {
+            return None;
+        }
+        let acting = if driver.game.home_playing { TeamSide::Home } else { TeamSide::Away };
+        if acting != self.side {
+            return None;
+        }
+        let text = "unprompted InitThrowTeamMate".to_string();
+        if text == self.last.0 {
+            self.last.1 += 1;
+            if self.last.1 > 3 {
+                log::error!("bot: stuck on {text}");
+                return None;
+            }
+        } else {
+            self.last = (text, 0);
+        }
+        Some(Action::EndPlayerAction)
     }
 }
 
@@ -700,6 +734,41 @@ mod tests {
         // anything else, and any other waiting step, keeps the bot's own action
         assert_eq!(server_view(Some(&d), TeamSide::Home, &punt, &cmds), None);
         assert_eq!(server_view(Some(&selecting()), TeamSide::Home, &Action::EndPlayerAction, &cmds), None);
+    }
+
+    /// cert30 BC s1293187: a Take Root failure turned a THROW_TEAM_MATE_MOVE into THROW_TEAM_MATE
+    /// (bb2025 StepTakeRoot.cancelPlayerAction) and StepEndMoving pushed the throw with no thrown
+    /// player (ThrowTeamMate(null, false)). bb2025 StepInitThrowTeamMate then waits for the coach's
+    /// CLIENT_THROW_TEAM_MATE or CLIENT_ACTING_PLAYER (:96-127) and asks nothing, so the engine
+    /// raised no prompt and the bots stood still for the game's hour. The acting coach's bot now
+    /// deselects there (CLIENT_ACTING_PLAYER with no player -> endPlayerAction, :114-122), the
+    /// other coach's waits.
+    #[test]
+    fn a_throw_team_mate_waiting_without_a_thrown_player_is_deselected_by_the_acting_bot() {
+        use ffb_engine::step::generator::bb2025::throw_team_mate::{ThrowTeamMate, ThrowTeamMateParams};
+        use ffb_model::enums::PlayerAction;
+        // the same pitch with an empty stack: the throw sequence alone
+        let mut d = DriverGameState::from_game(selecting().game.clone(), 7);
+        d.game.acting_player.player_id = Some("k".into());
+        d.game.acting_player.player_action = Some(PlayerAction::ThrowTeamMate);
+        d.push_sequence(ThrowTeamMate::build_sequence(&ThrowTeamMateParams { rules: d.game.rules, ..Default::default() }));
+        d.run_until_prompt();
+        assert_eq!(d.current_step_id(), Some(ffb_engine::step::StepId::InitThrowTeamMate));
+        assert!(d.current_prompt().is_none() && !d.is_finished(), "the step waits and asks nothing");
+
+        let mut away = BotSeat::new(TeamSide::Away, "random", 1).unwrap();
+        away.start_sent = true;
+        assert_eq!(away.next_action(&d), None, "not the away coach's turn");
+        let mut home = BotSeat::new(TeamSide::Home, "random", 1).unwrap();
+        home.start_sent = true;
+        let action = home.next_action(&d).expect("the acting bot answers the waiting throw");
+        assert!(matches!(action, Action::EndPlayerAction), "{action:?}");
+        let cmds = crate::bot_wire::encode(&d.game, d.current_prompt(), TeamSide::Home, &action).unwrap();
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0]["netCommandId"], "clientActingPlayer");
+        assert!(cmds[0]["playerId"].is_null());
+        d.apply(TeamSide::Home, action).unwrap();
+        assert_ne!(d.current_step_id(), Some(ffb_engine::step::StepId::InitThrowTeamMate), "the action ended");
     }
 
     #[test]

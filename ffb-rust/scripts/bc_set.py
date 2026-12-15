@@ -32,6 +32,8 @@ import json
 import os
 import random
 import re
+import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -54,6 +56,14 @@ CKPT = GAME_BC + '/runs/g17_seed2/epoch_117.pt'
 HIRED = {'Star', 'Mercenary', 'RiotousRookie'}
 RESULT = re.compile(r'^(OK|DIVERGED|ERROR|FAIL)\b.*$', re.M)
 LOCK = threading.Lock()
+BIND_ATTEMPTS, BIND_WAIT = 5, 30  # a busy server port: tries and seconds between them
+
+
+def free_port():
+    """A port no process listens on now (a `--repro` must not take a running set's ports)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
 
 
 def team_pool(replays):
@@ -149,16 +159,33 @@ def play(args, pool, out, k, port, seed=None):
                RUST_LOG=os.environ.get('FFB_BC_LOG', 'info'))
     exe = args.server_exe or os.path.join(args.target, 'release', 'ffb-server.exe')
     override = os.path.join(HERE, 'server_local.override.ini')
-    start = time.time()
-    with open(os.path.join(gdir, 'server.log'), 'w') as log:
-        server = subprocess.Popen([exe, f'127.0.0.1:{port}', '-override', override], cwd=SERVER_DIR,
-                                  stdout=subprocess.DEVNULL, stderr=log, env=env)
-        try:
-            server.wait(timeout=args.game_timeout)
-        except subprocess.TimeoutExpired:
-            server.kill()
-            server.wait()
-    secs = int(time.time() - start)
+    for attempt in range(BIND_ATTEMPTS):
+        start = time.time()
+        with open(os.path.join(gdir, 'server.log'), 'w') as log:
+            server = subprocess.Popen([exe, f'127.0.0.1:{port}', '-override', override], cwd=SERVER_DIR,
+                                      stdout=subprocess.DEVNULL, stderr=log, env=env)
+            try:
+                server.wait(timeout=args.game_timeout)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+        secs = int(time.time() - start)
+        # Another process held the port (cert30: a `--repro` on the set's first port made 7 games
+        # `unfinished commands=0`): no game was played, so play the same seed again, after a wait.
+        with open(os.path.join(gdir, 'server.log'), encoding='utf-8', errors='replace') as f:
+            if 'failed to bind' not in f.read():
+                break
+        for old in glob.glob(os.path.join(tape_root, 'game_*')):
+            shutil.rmtree(old, ignore_errors=True)
+        time.sleep(BIND_WAIT)
+    else:
+        verdict = f'RED harness "port {port} busy after {BIND_ATTEMPTS} attempts"'
+        line = f'bc {verdict} home={home[0]}:{home[1]} away={away[0]}:{away[1]} seed={seed}'
+        with LOCK:
+            with open(os.path.join(out, 'verdicts.txt'), 'a', encoding='utf-8') as f:
+                f.write(line + '\n')
+        print(line, flush=True)
+        return line
     tapes = glob.glob(os.path.join(tape_root, 'game_*'))
     teams = f'home={home[0]}:{home[1]} away={away[0]}:{away[1]}'
     if not tapes:
@@ -243,7 +270,8 @@ def main():
     # 395); 1,200 s is above every finished game of both sets and about 2.7x cert30's longest.
     ap.add_argument('--game-timeout', type=int, default=1200,
                     help='seconds the live game may run before it is cut off (RED unfinished)')
-    ap.add_argument('--port', type=int, default=22400, help='first server port; worker i uses port + i')
+    ap.add_argument('--port', type=int, default=None,
+                    help='first server port; worker i uses port + i (default 22400; a --repro takes a free port)')
     ap.add_argument('--repro', type=int, default=None, help='play this seed again (verdict in <name>_repro)')
     ap.add_argument('--target', default=TARGET, help='cargo target dir holding release/ffb-server.exe and tape_replay.exe')
     # A frozen pair names its binaries (D:/ffb_star/bin/ffb-server-<cert>.exe, tape_replay-<cert>.exe);
@@ -258,8 +286,9 @@ def main():
     if args.repro is not None:
         out = os.path.join(args.root, args.name + '_repro')
         os.makedirs(out, exist_ok=True)
-        play(args, team_pool(REPLAYS), out, 0, args.port, seed=args.repro)
+        play(args, team_pool(REPLAYS), out, 0, args.port or free_port(), seed=args.repro)
         return 0
+    args.port = args.port or 22400
     out = os.path.join(args.root, args.name)
     os.makedirs(out, exist_ok=True)
     done = summarise(out, args.games)

@@ -950,6 +950,45 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     first 124 games. `cargo test --workspace` green. Gate (`--mask 0x1F --n 3`, worktree jar,
     `D:/ffb_scratch/gate_bc30`): **21/21** -- the 10 base cells, goblin / khemri / chaos_dwarf in
     all three editions, underworld bb2025 / bb2020 (Animosity).
+  - 12-15 ~22:45 (agent, worktree commit 81cc80712): the cert30 set's reds to game 281 (cert30
+    binaries 992b324a1; repros on the worktree head with `bc_set.py --repro`,
+    `D:/ffb_scratch/bc30agent/{fix,port,stall}_repro/verdicts.txt`, cert32 jar). The three reds fixed in
+    a4249295c (s1291122, s1292054, s1292213) are SAME on the head. The rest were three causes:
+    (1) **engine**, s1300635 (`compare`, report 851): bb2025 StepInitScatterPlayer :306-307 takes
+    Lethal Flight's SPP only if `thrownPlayer.hasUsableSkillProperty(grantsSppWhenHittingOpponentOnTtm,
+    oldPlayerState)`, which Player.java:368-370 makes `hasSkillProperty && state.isStanding() &&
+    !state.isDistracted()` on the state before the throw (StepInitThrowTeamMate :161/:165). Rust
+    asked `has_unused_skill_with_property` and ignored the state, so a hired star thrown while
+    prone landed on an opponent as `ttmHitPlayerForSpp` with itself as attacker and the Lethal
+    Flight armour modifier, where Java reports `ttmHitPlayer` with none (:324-327). Test
+    `lethal_flight_counts_only_for_a_player_thrown_while_standing` (seen failing without the fix).
+    (2) **BC client gap**, s1293187 (`unfinished` after 3,600 s at command 95; an engine stall
+    shared by both engines, not a model loop): a Treeman's THROW_TEAM_MATE_MOVE failed Take Root on
+    its first square, the model declined the re-roll, `cancelPlayerAction` made the action
+    THROW_TEAM_MATE and StepEndMoving pushed the throw with no thrown player. bb2025
+    StepInitThrowTeamMate waits there for the coach's click or deselect and shows no dialog, so the
+    engine raised no prompt and both bots waited for the game's hour. The acting bot now deselects
+    (`BotSeat::unprompted_throw_team_mate`; CLIENT_ACTING_PLAYER(null) -> endPlayerAction, Java
+    :114-122; ParityRunner deselects in the same spot); test
+    `a_throw_team_mate_waiting_without_a_thrown_player_is_deselected_by_the_acting_bot` (seen
+    failing without it). The repro plays to the end, SAME. The model has no decision for this
+    spot; a scripted deselect is how the set judges it. Two more of the kind, the same Treeman
+    (player 18481584): s1310202 (`unfinished commands=814`, re-roll declined at 813) and s1313343
+    (still hanging at command 629 at 22:40, Take Root failed with no re-roll to offer); both GREEN
+    on the head, the bot's deselect at the stall line. The two hour-long stalls held both set
+    workers, which is why the set slowed after 21:30.
+    (3) **harness**, s1308339 / 1308367 / 1308390 / 1308415 / 1308437 / 1308455 / 1308466
+    (`unfinished commands=0` / `nogame`, 21:07): another process held the set's first port 22400
+    (a `--repro` on the default port), the game's server panicked on the bind and its bots joined
+    the other server. No game was played; all seven played on the head are GREEN. `bc_set.py`: a
+    `--repro` now takes a free port, and a server that cannot bind replays the same seed (5 tries,
+    30 s apart). These seven are not reds of the set; re-judge them as not played.
+    Of 281 judged: 269 GREEN, 12 red = 3 fixed in a4249295c + 1 engine (s1300635) + 2 BC-client
+    stalls (s1293187, s1310202; s1313343 will be the third) + 7 not played (port); all 12 GREEN on
+    the head. `cargo test --workspace` green (16,925 passed). Gate (`--mask 0x1F --n 3`, cert32
+    jar, `D:/ffb_scratch/gate_bc30b`): **12/12** -- the 10 base cells (human / vampire / ogre x3,
+    bb2025 dwarf:elf) plus bb2025 halfling and goblin (TTM, Take Root); parity, reports, events and
+    stack identical.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
