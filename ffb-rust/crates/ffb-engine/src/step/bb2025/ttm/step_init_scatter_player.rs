@@ -226,7 +226,8 @@ impl StepInitScatterPlayer {
         let thrower = game.acting_player.player_id.clone().unwrap_or_default();
         let skill = Self::thrower_bullseye(game);
         game.field_model.add_move_square(ffb_model::types::MoveSquare::new(self.scatter_start.unwrap(), 0, 0));
-        self.show_bullseye_dialog(game, thrower, skill, ffb_model::model::skill_use::SkillUse::REDUCE_TTM_SCATTER)
+        self.show_bullseye_dialog(game, thrower, skill, ffb_model::model::skill_use::SkillUse::REDUCE_TTM_SCATTER,
+            None, None)
     }
 
     /// Head `isScatterReRollAvailable` (:412-415): the acting player's unused Bullseye.
@@ -236,19 +237,24 @@ impl StepInitScatterPlayer {
             .has_unused(game, game.acting_player.player_id.as_deref(), skill)
     }
 
-    /// Head `offerScatterReRoll` (:417-430). The dialog's messages ("This is scatter n of m.",
-    /// out of bounds) and thrown-player square are client display.
+    /// Head `offerScatterReRoll` (:423-436): the dialog carries the messages "This is scatter n of
+    /// m." (and "The player would land out of bounds!" for a scatter off the pitch) and the
+    /// thrown player's square, the scatter's start (U1.8: the parity harness compares them).
     fn offer_scatter_re_roll(&self, game: &mut Game) -> StepOutcome {
         let thrower = game.acting_player.player_id.clone().unwrap_or_default();
         let skill = Self::thrower_bullseye(game);
-        if let Some(end) = self.scatter_end.filter(|c| c.is_on_pitch()) {
-            game.field_model.add_move_square(ffb_model::types::MoveSquare::new(end, 0, 0));
+        let mut messages = vec![format!("This is scatter {} of {}.", self.scatter_count + 1, self.find_throw_scatters())];
+        match self.scatter_end.filter(|c| c.is_on_pitch()) {
+            Some(end) => game.field_model.add_move_square(ffb_model::types::MoveSquare::new(end, 0, 0)),
+            None => messages.push("The player would land out of bounds!".to_string()),
         }
-        self.show_bullseye_dialog(game, thrower, skill, ffb_model::model::skill_use::SkillUse::RE_ROLL_DIRECTION)
+        self.show_bullseye_dialog(game, thrower, skill, ffb_model::model::skill_use::SkillUse::RE_ROLL_DIRECTION,
+            Some(messages), self.scatter_start)
     }
 
     fn show_bullseye_dialog(&self, game: &mut Game, thrower: String, skill: Option<ffb_model::enums::SkillId>,
-        skill_use: ffb_model::model::skill_use::SkillUse) -> StepOutcome
+        skill_use: ffb_model::model::skill_use::SkillUse, messages: Option<Vec<String>>,
+        thrown_player_coordinate: Option<FieldCoordinate>) -> StepOutcome
     {
         crate::util::util_server_dialog::UtilServerDialog::show_dialog(
             game,
@@ -258,6 +264,8 @@ impl StepInitScatterPlayer {
                     skill,
                     minimum_roll: 0,
                     skill_use: Some(skill_use.get_name().to_string()),
+                    messages,
+                    thrown_player_coordinate,
                     ..Default::default()
                 },
             ),
@@ -1640,6 +1648,33 @@ mod tests {
         answer(&mut step, &mut game, &mut rng, false);
         answer(&mut step, &mut game, &mut rng, false);
         assert_eq!(game.field_model.player_coordinate("p1"), Some(FieldCoordinate::new(13, 6)));
+    }
+
+    /// U1.8: head `offerScatterReRoll` (StepInitScatterPlayer.java:423-436) builds the dialog with
+    /// the message "This is scatter n of m." (plus "The player would land out of bounds!" when
+    /// the scatter leaves the pitch, :428-432) and the scatter's start square as the thrown player's
+    /// coordinate (:433-435); the reduction question (:409-416) carries neither.
+    #[test]
+    fn the_bullseye_re_roll_dialog_names_the_scatter_and_the_thrown_players_square() {
+        use ffb_model::enums::PassOutcome;
+        let dialog = |game: &Game| match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(d)) =>
+                (d.messages.clone(), d.thrown_player_coordinate),
+            other => panic!("{other:?}"),
+        };
+        let (mut game, mut step, mut rng) = bullseye_throw("93d2af347", true, PassOutcome::Complete, &[E, E]);
+        step.start(&mut game, &mut rng);
+        assert_eq!(dialog(&game), (None, None), "the reduction question");
+        answer(&mut step, &mut game, &mut rng, true);
+        assert_eq!(dialog(&game), (Some(vec!["This is scatter 1 of 2.".to_string()]), Some(FieldCoordinate::new(10, 6))));
+        answer(&mut step, &mut game, &mut rng, false);
+        assert_eq!(dialog(&game), (Some(vec!["This is scatter 2 of 2.".to_string()]), Some(FieldCoordinate::new(11, 6))));
+        // a scatter off the pitch: (25,6) East is out of bounds
+        let (mut game, mut step, mut rng) = bullseye_throw("93d2af347", true, PassOutcome::Inaccurate, &[E]);
+        game.pass_coordinate = Some(FieldCoordinate::new(25, 6));
+        step.start(&mut game, &mut rng);
+        assert_eq!(dialog(&game), (Some(vec!["This is scatter 1 of 3.".to_string(),
+            "The player would land out of bounds!".to_string()]), Some(FieldCoordinate::new(25, 6))));
     }
 
     /// `reducedScatterIsNotOfferedIfAlreadyDecidedWithSwoop`: USING_BULLSEYE from StepSwoop.

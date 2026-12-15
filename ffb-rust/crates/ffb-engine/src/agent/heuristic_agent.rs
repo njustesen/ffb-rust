@@ -342,6 +342,24 @@ fn with_special_declarations(g: &Game, action: Action) -> Action {
     }
 }
 
+/// Whether ParityRunner answers a re-roll dialog's re-roll skill by using it. On the bb2025
+/// re-roll dialog with optional modifiers (DialogReRollModifierChoiceParameter, the 1121 / head
+/// flows only) the head harness uses the skill only when `usesSingleDieSkillReRoll` holds
+/// (u14head ParityRunner.java:2285-2295, :5276-5300): a canRerollSingleDieOncePerPeriod skill, or
+/// a Hypnotic Gaze re-roll skill. Any other skill there (Catch on a loose ball, U1.8) is declined
+/// and the dialog answered with the team source. Every other re-roll prompt carries only a
+/// harness-usable skill already.
+fn harness_uses_re_roll_skill(g: &Game, skill: SkillId, action: &str) -> bool {
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    use ffb_model::model::property::named_properties::NamedProperties;
+    match &g.dialog_parameter {
+        Some(DialogParameter::ReRollModifierChoice(_)) =>
+            skill.properties_for(g.rules).contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                || action == "HYPNOTIC_GAZE",
+        _ => true,
+    }
+}
+
 fn incorporeal_applies(g: &Game, player_id: &str) -> bool {
     use ffb_model::model::property::named_properties::NamedProperties as NP;
     let Some(p) = g.player(player_id) else { return false };
@@ -4370,9 +4388,9 @@ impl HeuristicAgent {
         // a listed single-die skill re-roll (Halfling Luck, Thinking Man's Troll) is ALWAYS used
         // ahead of the team re-roll -- it is free -- with ZERO sampler draws; an offer whose
         // harness-visible `teamReRollOption` is false is declined, also draw-free.
-        if let AgentPrompt::ReRollOffer { re_roll_skill, team_re_roll_option, .. } = &prompt {
-            if let Some(skill_id) = re_roll_skill {
-                return Action::UseSkillReRoll { skill_id: *skill_id };
+        if let AgentPrompt::ReRollOffer { re_roll_skill, team_re_roll_option, action, .. } = &prompt {
+            if let Some(skill_id) = re_roll_skill.filter(|s| harness_uses_re_roll_skill(g, *s, action)) {
+                return Action::UseSkillReRoll { skill_id };
             }
             // R3.2g: under the bias a listed Pro / Team Mascot source is taken, draw-free.
             if let Some(source) = crate::agent::bias_re_roll_source(g) {
@@ -5492,6 +5510,26 @@ fn pass_note(g: &Game, tc: FieldCoordinate, rcv: &str, m: &Mover) -> String {
     }
 }
 
+/// Java `BallMoves.gradeFaces` (:256-264): the ACCURATE and FUMBLE faces of a d6 through the
+/// engine's grader, tackle zones on the thrower shifting the roll.
+fn grade_faces(
+    mech: &dyn ffb_mechanics::pass_mechanic::PassMechanic,
+    p: &ffb_model::model::player::Player,
+    dist: ffb_model::enums::PassingDistance,
+    tz_on_thrower: i32,
+) -> (i32, i32) {
+    let mut n_accurate = 0;
+    let mut n_fumble = 0;
+    for die in 1..=6i32 {
+        match mech.evaluate_pass_simple(p, die - tz_on_thrower, dist, &[], false) {
+            ffb_mechanics::pass_result::PassResult::ACCURATE => n_accurate += 1,
+            ffb_mechanics::pass_result::PassResult::FUMBLE => n_fumble += 1,
+            _ => {}
+        }
+    }
+    (n_accurate, n_fumble)
+}
+
 fn pass_weight(
     f: &Features,
     g: &Game,
@@ -5503,7 +5541,10 @@ fn pass_weight(
     let rc = g.field_model.player_coordinate(rcv)?;
     // The ENGINE's ruler: asymmetric per edition, and no Long/LongBomb at all in a Blizzard.
     // `None` means this is not a legal throw, so the option should not exist.
-    let mech = crate::mechanic::pass_mechanic_for(g.rules);
+    // At the game's revision (U1.8): BallMoves.gradeFaces grades through the oracle's own
+    // mechanic, and from PASS_MODIFIED_ONE_INACCURATE on (head bb2025 PassMechanic.java:82,
+    // 1c5ceb093) a modified 1 is INACCURATE, not FUMBLE -- the face counts the score reads change.
+    let mech = crate::mechanic::pass_mechanic_in(g);
     // The BASE table, as Java's `BallMoves.basePassingDistance` (read there for why): not the
     // bb2025 override, whose PASS_TO_PARTNER made this agent score a Swift Twins pass at no range
     // modifier where the Java agent scores the plain distance (elf + Swift Twins v lizardman
@@ -5520,15 +5561,7 @@ fn pass_weight(
 
     // Roll all six faces through the engine's own grader, so FUMBLE is separated from merely
     // INACCURATE. Tackle zones on the thrower shift the effective roll rather than the target.
-    let mut n_accurate = 0;
-    let mut n_fumble = 0;
-    for die in 1..=6i32 {
-        match mech.evaluate_pass_simple(p, die - tz_on_thrower, dist, &[], false) {
-            ffb_mechanics::pass_result::PassResult::ACCURATE => n_accurate += 1,
-            ffb_mechanics::pass_result::PassResult::FUMBLE => n_fumble += 1,
-            _ => {}
-        }
-    }
+    let (n_accurate, n_fumble) = grade_faces(&*mech, p, dist, tz_on_thrower);
     let p_accurate = n_accurate as f32 / 6.0;
     let p_fumble = n_fumble as f32 / 6.0;
     let p_scatter = (1.0 - p_accurate - p_fumble).max(0.0);
@@ -5594,6 +5627,40 @@ fn handoff_weight(f: &Features, g: &Game, tc: FieldCoordinate, rcv: &str, m: &Mo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// U1.8: on DialogReRollModifierChoiceParameter the head ParityRunner uses the re-roll skill
+    /// only via `usesSingleDieSkillReRoll` (u14head ParityRunner.java:2294-2295, :5276-5300):
+    /// Halfling Luck-type single-die skills and gaze re-roll skills; Catch is declined. Other
+    /// dialogs keep the skill the engine named.
+    #[test]
+    fn the_modifier_choice_dialog_uses_only_single_die_or_gaze_re_roll_skills() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::dialog::dialog_re_roll_modifier_choice_parameter::DialogReRollModifierChoiceParameter;
+        let mut g = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), Rules::Bb2025);
+        assert!(harness_uses_re_roll_skill(&g, SkillId::Catch, "CATCH"), "no modifier-choice dialog");
+        g.dialog_parameter = Some(DialogParameter::ReRollModifierChoice(DialogReRollModifierChoiceParameter::default()));
+        assert!(!harness_uses_re_roll_skill(&g, SkillId::Catch, "CATCH"));
+        assert!(!harness_uses_re_roll_skill(&g, SkillId::Dodge, "DODGE"));
+        assert!(harness_uses_re_roll_skill(&g, SkillId::HalflingLuck, "DODGE"));
+        assert!(harness_uses_re_roll_skill(&g, SkillId::MesmerizingDance, "HYPNOTIC_GAZE"));
+    }
+
+    /// U1.8: BallMoves.gradeFaces (:256-264) grades through the oracle's mechanic, so at u14head
+    /// a modified 1 is INACCURATE (head bb2025 PassMechanic.java:82, 1c5ceb093): a Short Pass
+    /// (modified roll = die - 1) fumbles on faces 1-2 at 3.2.0 and on face 1 only at the head.
+    #[test]
+    fn the_pass_face_grades_follow_the_games_revision() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut g = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), Rules::Bb2025);
+        let p = ffb_model::model::player::Player { id: "t".into(), nr: 1, passing: 4, ..Default::default() };
+        let dist = ffb_model::enums::PassingDistance::ShortPass;
+        g.server_revision = ServerRevision::base();
+        assert_eq!(grade_faces(&*crate::mechanic::pass_mechanic_in(&g), &p, dist, 0).1, 2);
+        g.server_revision = ServerRevision::at("u14head").unwrap();
+        assert_eq!(grade_faces(&*crate::mechanic::pass_mechanic_in(&g), &p, dist, 0).1, 1);
+    }
 
     /// §M phase 3: the shipped table parses, and its rows give the f32 weights the hand-written
     /// match used to (milli / 1000 is correctly rounded, so 950/1000 IS the literal 0.95f32).
