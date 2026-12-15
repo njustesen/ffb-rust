@@ -616,6 +616,17 @@ impl StepInitMoving {
             if !FieldCoordinateBounds::FIELD.is_in_bounds(coordinate_to) {
                 return StepOutcome::cont();
             }
+            // MOVE_NEEDS_SERVER_MOVE_SQUARE (n341 e5bfba150, master 11-12; StepInitMoving.java
+            // :364-375 at 1121): recompute the move squares for the actual position; a target
+            // without one (no movement or rushes left) ends the move with an empty MOVE_STACK.
+            if game.server_revision.is_on(ffb_model::model::server_revision::sw::MOVE_NEEDS_SERVER_MOVE_SQUARE) {
+                let jumping = game.acting_player.jumping;
+                crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(game, jumping);
+                if game.field_model.get_move_square(coordinate_to).is_none() {
+                    let label = self.goto_label_on_end.clone();
+                    return StepOutcome::goto(&label).publish(StepParameter::MoveStack(Vec::new()));
+                }
+            }
             // Java: MoveSquare moveSquare = game.getFieldModel().getMoveSquare(coordinateTo);
             // Java: actingPlayer.setDodging((moveSquare != null) && moveSquare.isDodging() && !actingPlayer.isJumping());
             // Java: actingPlayer.setGoingForIt((moveSquare != null) && moveSquare.isGoingForIt());
@@ -725,7 +736,11 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        let mut game = Game::new(home, away, Rules::Bb2025);
+        // Pinned to base: these tests hand-place move squares (or none); from
+        // MOVE_NEEDS_SERVER_MOVE_SQUARE on the step recomputes them (n341).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        game
     }
 
     /// A game with one on-pitch home player, rooted, activated with the given action.
@@ -1205,6 +1220,33 @@ mod tests {
         // execute_step with gaze_victim_id set → NextStep
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(step.gaze_victim_id.as_deref(), Some("victim1"));
+    }
+
+    /// n341 (e5bfba150): with no movement and no rush left the next square has no server move
+    /// square, so the move ends with an empty MOVE_STACK from MOVE_NEEDS_SERVER_MOVE_SQUARE on
+    /// (StepInitMoving.java:364-375 at 1121; upstream RushLimitTest); 3.2.0 takes the square.
+    #[test]
+    fn a_square_beyond_the_rush_limit_ends_the_move_from_the_switch_on() {
+        use ffb_model::enums::{PlayerState, PS_MOVING};
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, rejected) in [("base", false), ("0909", false), ("1121", true)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.home_playing = true;
+            game.team_home.players.push(ffb_model::model::player::Player {
+                id: "runner".into(), movement: 1, strength: 3, agility: 3, passing: 5, armour: 8,
+                ..Default::default() });
+            game.field_model.set_player_coordinate("runner", FieldCoordinate::new(13, 7));
+            game.field_model.set_player_state("runner", PlayerState::new(PS_MOVING));
+            game.acting_player.set_player("runner".into(), PlayerAction::Move);
+            game.acting_player.current_move = 3;
+            let mut step = StepInitMoving::new("end".into());
+            step.move_stack = vec![FieldCoordinate::new(14, 7)];
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let empty_stack = out.published.iter().any(|p| matches!(p, StepParameter::MoveStack(v) if v.is_empty()));
+            assert_eq!(out.action == StepAction::GotoLabel && empty_stack, rejected, "{rev}");
+            assert_eq!(game.acting_player.took_square, !rejected, "{rev}");
+        }
     }
 
     #[test]

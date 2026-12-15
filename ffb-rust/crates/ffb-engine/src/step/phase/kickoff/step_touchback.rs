@@ -131,7 +131,13 @@ impl StepTouchback {
                 // (necromantic seed 37: 2 extra dice, ball settled on a kicking-half player instead
                 // of touching back). The turn-mode → REGULAR transition happens later (EndKickoff /
                 // the receiving team's turn start), not in StepTouchback.
-                let mut publish_catch_scatter = false;
+                // 3.2.0 `:115-123`: `(player != null) && ... ? catch : publish CATCH_KICKOFF`, so an
+                // empty square publishes too. TOUCHBACK_NO_PLAYER_NO_BOUNCE (n22 e571c04ed, 04-03):
+                // `if (player != null) { if (...) catch else publish }`, an empty square keeps
+                // the ball where it was placed.
+                let rev = game.server_revision;
+                let mut publish_catch_scatter = game.field_model.player_at(coord).is_none()
+                    && !rev.is_on(ffb_model::model::server_revision::sw::TOUCHBACK_NO_PLAYER_NO_BOUNCE);
                 if let Some(player_id) = game.field_model.player_at(coord).cloned() {
                     // Java: PlayerState playerState = game.getFieldModel().getPlayerState(player)
                     let player_state = game.field_model.player_state(&player_id);
@@ -151,8 +157,14 @@ impl StepTouchback {
                         publish_catch_scatter = true;
                     }
                 }
-                // Java: game.setTurnMode(TurnMode.KICKOFF)
-                game.set_turn_mode(TurnMode::Kickoff);
+                // Java 3.2.0: game.setTurnMode(TurnMode.KICKOFF). n22 (e571c04ed, 04-03) sets
+                // REGULAR in every edition; n168 (8f648efa4, 07-25) splits the step: the bb2025
+                // copy (`bb2025/kickoff/StepTouchback.java:125`) is back to KICKOFF, the bb2016 /
+                // bb2020 copy (`mixed/kickoff/StepTouchback.java:122`) keeps REGULAR.
+                use ffb_model::model::server_revision::sw;
+                let regular = rev.is_on(sw::TOUCHBACK_NO_PLAYER_NO_BOUNCE)
+                    && !(game.rules == ffb_model::enums::Rules::Bb2025 && rev.is_on(sw::TOUCHBACK_KICKOFF_BB2025));
+                game.set_turn_mode(if regular { TurnMode::Regular } else { TurnMode::Kickoff });
                 if publish_catch_scatter {
                     return StepOutcome::next().publish(StepParameter::CatchScatterThrowInMode(
                         CatchScatterThrowInMode::CatchKickoff,
@@ -271,6 +283,46 @@ mod tests {
         assert!(published_catch_scatter, "should publish CatchScatterThrowInMode::CatchKickoff");
         // ...but turn mode must still become KICKOFF (Java always runs this afterward).
         assert_eq!(game.turn_mode, TurnMode::Kickoff, "turn mode must be KICKOFF even on the catch-scatter branch");
+    }
+
+    fn place_on_empty_square(rules: Rules, rev: &str) -> (Game, StepOutcome) {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+        let mut step = StepTouchback::new();
+        step.set_parameter(&StepParameter::Touchback(true));
+        step.touchback_coordinate = Some(FieldCoordinate::new(5, 8));
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
+        (game, out)
+    }
+
+    fn publishes_catch_kickoff(out: &StepOutcome) -> bool {
+        out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchKickoff)))
+    }
+
+    /// 3.2.0 StepTouchback.java:115-123: an empty touchback square publishes CATCH_KICKOFF (the
+    /// ball bounces); n22 (e571c04ed) `if (player != null) {..}`: it stays, and the turn mode is
+    /// REGULAR in bb2016 / bb2020 (mixed/kickoff/StepTouchback.java:122 from n168).
+    #[test]
+    fn an_empty_touchback_square_keeps_the_ball_from_the_switch_on() {
+        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+            let (game, out) = place_on_empty_square(rules, "base");
+            assert!(publishes_catch_kickoff(&out), "{rules:?} base");
+            assert_eq!(game.turn_mode, TurnMode::Kickoff);
+            let (game, out) = place_on_empty_square(rules, "0909");
+            assert!(!publishes_catch_kickoff(&out), "{rules:?} 0909");
+            let want = if rules == Rules::Bb2025 { TurnMode::Kickoff } else { TurnMode::Regular };
+            assert_eq!(game.turn_mode, want, "{rules:?} 0909");
+        }
+    }
+
+    /// n168 (8f648efa4, 07-25): between n22 and n168 bb2025 set REGULAR too; the bb2025 copy
+    /// (bb2025/kickoff/StepTouchback.java:125) is KICKOFF again from n168 on.
+    #[test]
+    fn bb2025_touchback_is_kickoff_again_from_the_split_switch_on() {
+        let (game, _) = place_on_empty_square(Rules::Bb2025, "e571c04ed");
+        assert_eq!(game.turn_mode, TurnMode::Regular);
+        let (game, _) = place_on_empty_square(Rules::Bb2025, "8f648efa4");
+        assert_eq!(game.turn_mode, TurnMode::Kickoff);
     }
 
 }

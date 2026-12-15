@@ -120,6 +120,10 @@ impl Step for StepPickUp {
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
             StepParameter::GotoLabelOnFailure(v) => { self.goto_label_on_failure = v.clone(); true }
+            // n18 (0b530bc1d, 04-02; StepPickUp.java:97-99 at 0909): SKIP sets ignore. Only the
+            // bb2025 TentaclesBehaviour publishes it to a move sequence, from TENTACLES_HOLD_SKIPS_PICK_UP
+            // on (3.2.0 has no SKIP case; nothing publishes it there at the base revision).
+            StepParameter::Skip(v) => { self.ignore = *v; true }
             StepParameter::FollowupChoice(v) => { self.ignore = !v; true }
             StepParameter::PickUpOptional(v) => { self.optional_pick_up = *v; self.ignore = false; true }
             StepParameter::PlayerOnBallId(v) => { self.override_player_id = Some(v.clone()); true }
@@ -462,6 +466,14 @@ mod tests {
         step.handle_command(&Action::PickUpChoice { pick_up: true }, &mut game, &mut rng);
         assert!(step.attempt_pick_up);
         assert!(rng.call_count >= 1, "the pick-up is rolled");
+    }
+
+    /// n18 (0b530bc1d): StepPickUp.java:97-99 at 0909, SKIP sets ignore.
+    #[test]
+    fn set_parameter_skip_sets_ignore() {
+        let mut step = StepPickUp::new("fail".into());
+        assert!(step.set_parameter(&StepParameter::Skip(true)));
+        assert!(step.ignore);
     }
 
     #[test]

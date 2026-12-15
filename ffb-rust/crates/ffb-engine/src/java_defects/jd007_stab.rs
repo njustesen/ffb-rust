@@ -19,6 +19,8 @@ fn jd007_master_assassin_reroll_interprets_the_original_unless_fixed() {
             armour: 8, starting_skills: vec![SkillWithValue::new(SkillId::MasterAssassin)],
             ..Default::default() });
         game.defect_fixes.modified_injury_interprets_alternate_context = fix;
+        // 3.2.0: upstream fixed JD-007 for Stab at n80 (STAB_INJURY_IN_GIVEN_CONTEXT).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game
     };
     // A seed whose first armour roll holds and whose Master Assassin re-roll breaks.

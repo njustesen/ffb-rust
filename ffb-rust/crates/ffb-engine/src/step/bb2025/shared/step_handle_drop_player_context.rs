@@ -212,12 +212,14 @@ impl StepHandleDropPlayerContext {
                 let mut event = None;
                 let mut skill = None;
                 let mut modified_defender_id = None;
+                let mut modified_attacker_id = None;
                 if let Some(ctx) = self.drop_player_context.as_mut() {
                     if let Some(ir) = ctx.injury_result.as_mut() {
                         event = ir.report(game);
                         let modified = ir.injury_context().modified_injury_context.as_ref();
                         skill = modified.and_then(|m| m.used_skill_id);
                         modified_defender_id = modified.and_then(|m| m.defender_id.clone());
+                        modified_attacker_id = modified.and_then(|m| m.attacker_id.clone());
                     }
                 }
                 // Java: playerId = game.getActingPlayer().getPlayerId(); skill = modified.getUsedSkill().
@@ -228,6 +230,13 @@ impl StepHandleDropPlayerContext {
                         .is_some_and(|m| m.applies_to_defender());
                 self.player_id = if applies_to_defender {
                     modified_defender_id
+                } else if game.server_revision.is_on(ffb_model::model::server_revision::sw::INJURY_DIALOG_TO_ATTACKER)
+                    && modified_attacker_id.as_deref().is_some_and(|a| !a.is_empty())
+                {
+                    // INJURY_DIALOG_TO_ATTACKER (n204 08a7ec97d, master 08-14, net of n203 + n204;
+                    // StepHandleDropPlayerContext.java:136-137 at 0909): an attacker-side
+                    // modification's dialog goes to injuryContext.fAttackerId when provided.
+                    modified_attacker_id
                 } else {
                     game.acting_player.player_id.clone()
                 };
@@ -437,6 +446,39 @@ mod tests {
             let out = step.start(&mut game, &mut GameRng::new(0));
             assert_eq!(out.action, StepAction::Continue);
             assert_eq!(step.player_id.as_deref(), Some(expected), "{rev:?}");
+        }
+    }
+
+    /// n204 (08a7ec97d): an attacker-side modification's dialog goes to injuryContext.fAttackerId
+    /// from INJURY_DIALOG_TO_ATTACKER on (StepHandleDropPlayerContext.java:136-137 at 0909); 3.2.0
+    /// :132 always names the acting player.
+    #[test]
+    fn an_attacker_side_modification_asks_the_attacker_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, expected) in [("base", "h1"), ("08a7ec97d", "h2"), ("0909", "h2")] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            add_player(&mut game, "h1");
+            add_player(&mut game, "h2");
+            add_player(&mut game, "a1");
+            game.acting_player.player_id = Some("h1".into());
+            let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+            ctx.attacker_id = Some("h2".into());
+            ctx.defender_id = Some("a1".into());
+            let mut modified = ctx.clone();
+            modified.used_skill_id = Some(SkillId::OldPro);
+            ctx.modified_injury_context = Some(Box::new(modified));
+            let mut dpc = make_dpc("a1");
+            dpc.injury_result = Some(Box::new(InjuryResult {
+                injury_context: ctx,
+                knocked_out: false, rip: false, already_reported: false, pre_regeneration: true,
+                uid: InjuryResult::next_uid(),
+            }));
+            let mut step = StepHandleDropPlayerContext::new();
+            step.set_parameter(&StepParameter::DropPlayerContext(dpc));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::Continue);
+            assert_eq!(step.player_id.as_deref(), Some(expected), "{rev}");
         }
     }
 

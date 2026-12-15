@@ -404,6 +404,10 @@ pub enum StepParameter {
     /// upstream b7649000c `StepParameterKey.SKIP` (Boolean): bb2025 StepInitBomb tells
     /// StepRecheckExplodeSkill to re-ask Kaboom! after a bounce onto a player.
     Skip(bool),
+    // ── §U1.5 group C (u15kc) ──
+    /// upstream 5e31bd67d `StepParameterKey.BALL_OUT_OF_BOUNDS` (Boolean): bb2025
+    /// StepCatchScatterThrowIn, a scatter left the field (throw-in); bb2025 StepEndPunt ends the turn.
+    BallOutOfBounds(bool),
     // … grow per 20_steps entries as steps are ported.
 }
 

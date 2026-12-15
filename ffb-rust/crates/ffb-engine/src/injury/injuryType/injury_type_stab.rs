@@ -53,6 +53,13 @@ impl InjuryTypeServer for InjuryTypeStab {
 impl ModificationAwareInjuryType for InjuryTypeStab {
     /// Java `injuryRoll` ends with the context-less `setInjury(pDefender, gameState, diceRoller)`.
     fn interprets_member_injury(&self) -> bool { true }
+    /// STAB_INJURY_IN_GIVEN_CONTEXT (n80 ea3a52167, 06-08): `injuryRoll` ends with
+    /// `setInjury(pDefender, gameState, diceRoller, injuryContext)` (InjuryTypeStab.java:47 and
+    /// InjuryTypeStabForSpp.java:47 at 0909), so a Master Assassin re-roll's alternate context is
+    /// interpreted on itself (upstream's fix of JD-007 for Stab).
+    fn interprets_member_injury_in(&self, game: &Game) -> bool {
+        !game.server_revision.is_on(ffb_model::model::server_revision::sw::STAB_INJURY_IN_GIVEN_CONTEXT)
+    }
     fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str, roll: bool) {
         stab_armour_roll(&mut self.ctx, self.add_defender_chainsaw, game, rng, attacker_id, defender_id, roll);
     }
@@ -209,6 +216,40 @@ mod tests {
     mod java_defect {
         use super::*;
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/java_defects/jd007_stab.rs"));
+    }
+
+    /// n80 (ea3a52167): from STAB_INJURY_IN_GIVEN_CONTEXT a Master Assassin armour re-roll's
+    /// alternate context is interpreted on itself (InjuryTypeStab.java:47 at 0909), without the
+    /// defect fix flag; at 3.2.0 (:47 `setInjury(pDefender, gameState, diceRoller)`) the original
+    /// is interpreted (JD-007).
+    #[test]
+    fn the_rerolled_stab_interprets_the_alternate_from_the_switch_on() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let make = |rev: ServerRevision| {
+            let mut game = game_with_armor(9);
+            game.team_away.players.push(Player {
+                id: "a1".into(), name: "a1".into(), nr: 1, strength: 3, agility: 3, movement: 6,
+                armour: 8, starting_skills: vec![SkillWithValue::new(SkillId::MasterAssassin)],
+                ..Default::default() });
+            game.server_revision = rev;
+            game
+        };
+        let base = ServerRevision::base();
+        let seed = (0..5000u64).find(|&seed| {
+            let mut t = InjuryTypeStab::new(true);
+            t.handle_injury(&make(base), &mut GameRng::new(seed), Some("a1"), "p1", coord(), None, None, ApothecaryMode::Defender);
+            !t.ctx.armor_broken && t.ctx.modified_injury_context.as_ref().map(|a| a.armor_broken).unwrap_or(false)
+        }).expect("armour holds, the re-roll breaks it");
+        for (rev, interpreted) in [(base, false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut t = InjuryTypeStab::new(true);
+            t.handle_injury(&make(rev), &mut GameRng::new(seed), Some("a1"), "p1", coord(), None, None, ApothecaryMode::Defender);
+            let alt = t.ctx.modified_injury_context.as_ref().unwrap();
+            assert_eq!(alt.injury.is_some(), interpreted, "{rev:?}");
+            assert_eq!(t.ctx.casualty_roll.is_none(), interpreted, "{rev:?}");
+        }
     }
 
     #[test]

@@ -50,6 +50,13 @@ impl InjuryTypeServer for InjuryTypeStabForSpp {
 impl ModificationAwareInjuryType for InjuryTypeStabForSpp {
     /// Java `injuryRoll` ends with the context-less `setInjury(pDefender, gameState, diceRoller)`.
     fn interprets_member_injury(&self) -> bool { true }
+    /// STAB_INJURY_IN_GIVEN_CONTEXT (n80 ea3a52167, 06-08): `injuryRoll` ends with
+    /// `setInjury(pDefender, gameState, diceRoller, injuryContext)` (InjuryTypeStab.java:47 and
+    /// InjuryTypeStabForSpp.java:47 at 0909), so a Master Assassin re-roll's alternate context is
+    /// interpreted on itself (upstream's fix of JD-007 for Stab).
+    fn interprets_member_injury_in(&self, game: &Game) -> bool {
+        !game.server_revision.is_on(ffb_model::model::server_revision::sw::STAB_INJURY_IN_GIVEN_CONTEXT)
+    }
     fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str, roll: bool) {
         stab_armour_roll(&mut self.ctx, self.add_defender_chainsaw, game, rng, attacker_id, defender_id, roll);
     }

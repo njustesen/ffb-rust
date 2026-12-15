@@ -10,8 +10,13 @@ pub enum Keyword {
     ANIMAL, BEASTMAN, BIG_GUY, BLITZER, BLOCKER, BUGMAN, CATCHER,
     CONSTRUCT, DWARF, ELF, GHOUL, GNOBLAR, GNOME, GOBLIN, HALFLING,
     HUMAN, LINEMAN, LIZARDMAN, MINOTAUR, OGRE, ORC, RUNNER, SKAVEN,
-    SKELETON, SNAKEMAN, SNOTLING, SPAWN, SPECIAL, SQUIRREL, THRALL,
+    SKELETON, SNAKEMAN, SNOTLING, SPAWN, SPECIAL,
+    /// n34 (8385b50d2): known by name from KEYWORDS_SPITE_AND_ZOAT on.
+    SPITE,
+    SQUIRREL, THRALL,
     THROWER, TREEMAN, TROLL, UNDEAD, VAMPIRE, WEREWOLF, WRAITH, YHETEE,
+    /// n34 (8385b50d2): known by name from KEYWORDS_SPITE_AND_ZOAT on.
+    ZOAT,
     ZOMBIE,
     // fallback
     ALL, UNKNOWN,
@@ -50,6 +55,7 @@ impl Keyword {
             Keyword::SNOTLING => "Snotling",
             Keyword::SPAWN => "Spawn",
             Keyword::SPECIAL => "Special",
+            Keyword::SPITE => "Spite",
             Keyword::SQUIRREL => "Squirrel",
             Keyword::THRALL => "Thrall",
             Keyword::THROWER => "Thrower",
@@ -60,6 +66,7 @@ impl Keyword {
             Keyword::WEREWOLF => "Werewolf",
             Keyword::WRAITH => "Wraith",
             Keyword::YHETEE => "Yhetee",
+            Keyword::ZOAT => "Zoat",
             Keyword::ZOMBIE => "Zombie",
             Keyword::ALL => "all",
             Keyword::UNKNOWN => "Unknown",
@@ -72,7 +79,20 @@ impl Keyword {
             Keyword::SPECIAL | Keyword::THROWER)
     }
 
+    /// Keyword.forName as the loading revision's jar knows it.
     pub fn for_name(name: &str) -> Self {
+        Self::for_name_at(name, crate::model::server_revision::loading_revision())
+    }
+
+    /// Keyword.forName at a revision: Spite and Zoat only from KEYWORDS_SPITE_AND_ZOAT (n34).
+    pub fn for_name_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Self {
+        if revision.is_on(crate::model::server_revision::sw::KEYWORDS_SPITE_AND_ZOAT) {
+            for k in [Keyword::SPITE, Keyword::ZOAT] {
+                if crate::util::java_json::java_equals_ignore_case(k.get_name(), name) {
+                    return k;
+                }
+            }
+        }
         [
             Keyword::MASTER_CHEF, Keyword::VAMPIRE_LORD, Keyword::ANIMAL, Keyword::BEASTMAN,
             Keyword::BIG_GUY, Keyword::BLITZER, Keyword::BLOCKER, Keyword::BUGMAN,

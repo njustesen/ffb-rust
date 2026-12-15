@@ -71,7 +71,9 @@ KNOWN = {
 RUST_ONLY = {"HOOK_STATE"}
 # Keys an upstream ServerRevision switch adds (§U1.5): the 3.2.0 Java read here has no such key.
 # key -> switch.
-UPSTREAM_KEYS = {"IS_CARRIED_PLAYER": "ILL_CARRY_YOU"}
+UPSTREAM_KEYS = {"IS_CARRIED_PLAYER": "ILL_CARRY_YOU",
+                 # §U1.5 group C (u15kc): bb2025 punt out of bounds ends the turn.
+                 "BALL_OUT_OF_BOUNDS": "PUNT_OUT_OF_BOUNDS_TURNOVER"}
 RUST_ONLY |= set(UPSTREAM_KEYS)
 # §U1.5 groups 6-12: keys a switch adds to ONE class (3.2.0 has the key elsewhere, so it cannot
 # join UPSTREAM_KEYS). (Java class, kind, key) -> switch.
@@ -87,6 +89,11 @@ UPSTREAM_CLASS_KEYS = {
     ("StepMoveDodge", "publish", "MODIFIER_CHOICE_OFFERED"): "OPTIONAL_DODGE_MODIFIERS",
     ("StepMoveDodge", "publish", "SELECTED_DODGE_MODIFIER_SKILLS"): "OPTIONAL_DODGE_MODIFIERS",
     ("StepDivingTackle", "accept", "SELECTED_DODGE_MODIFIER_SKILLS"): "OPTIONAL_DODGE_MODIFIERS",
+    # §U1.5 group C (u15kc).
+    ("StepPickUp", "accept", "SKIP"): "TENTACLES_HOLD_SKIPS_PICK_UP",
+    ("StepDropFallingPlayers", "accept", "BALL_KNOCKED_LOOSE"): "STRIP_BALL_NO_SAFE_PAIR_OF_HANDS",
+    ("StepInitScatterPlayer", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
+    ("StepMoveBallAndChain", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
 }
 
 
