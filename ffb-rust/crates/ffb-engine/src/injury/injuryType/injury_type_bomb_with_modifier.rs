@@ -91,10 +91,18 @@ impl InjuryTypeServer for InjuryTypeBombWithModifier {
             // attacker is null here and attacker-sourced injury modifiers (Mighty Blow) must NOT
             // apply. The old code passed the attacker (the ForSpp variant had the exact inverse
             // mistake). Bomb never overrides isStab/isFoul/isVomitLike, all false.
+            // §U1.5 BOMB_INJURY_ATTACKER_BY_CAUSE (upstream 4ec456b65, master 04-07): the null
+            // above is 0909 `AbstractInjuryTypeBombWithModifier.java:45-46`. 3.2.0
+            // `InjuryTypeBombWithModifier.java:47` passes pAttacker (Mighty Blow applies).
             if let Some(defender) = game.player(defender_id) {
+                let attacker = if game.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_INJURY_ATTACKER_BY_CAUSE) {
+                    None
+                } else {
+                    attacker_id.and_then(|aid| game.player(aid))
+                };
                 let mut factory = InjuryModifierFactory::new(game.rules);
-                for m in factory.find_injury_modifiers(game, None, defender, false, false, false) {
-                    self.ctx.add_injury_modifier(leak_injury_modifier(m.as_ref(), None, defender, game.rules));
+                for m in factory.find_injury_modifiers(game, attacker, defender, false, false, false) {
+                    self.ctx.add_injury_modifier(leak_injury_modifier(m.as_ref(), attacker, defender, game.rules));
                 }
                 if !added_special_armor_modifier {
                     factory.set_use_all(is_option_enabled(game, BOMB_USES_MB));
@@ -261,5 +269,18 @@ mod tests {
         t.handle_injury(&game, &mut rng, Some("attacker"), "defender", coord(), None, None, ApothecaryMode::Defender);
         assert!(t.ctx.armor_broken);
         assert!(!t.ctx.injury_modifiers.iter().any(|m| m.name == "Mighty Blow"));
+    }
+
+    /// §U1.5 BOMB_INJURY_ATTACKER_BY_CAUSE, base side: 3.2.0 `InjuryTypeBombWithModifier.java:47`
+    /// passes `pAttacker` to findInjuryModifiers, so the bombardier's Mighty Blow applies.
+    #[test]
+    fn base_bomb_applies_the_attackers_mighty_blow() {
+        use ffb_model::enums::SkillId;
+        let mut game = game_with_attacker_and_defender(vec![SkillId::MightyBlow], 2);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        let mut t = InjuryTypeBombWithModifier::new();
+        t.handle_injury(&game, &mut GameRng::new(1), Some("attacker"), "defender", coord(), None, None, ApothecaryMode::Defender);
+        assert!(t.ctx.armor_broken);
+        assert!(t.ctx.injury_modifiers.iter().any(|m| m.name == "Mighty Blow"));
     }
 }

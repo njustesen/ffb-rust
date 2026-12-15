@@ -1005,6 +1005,13 @@ fn check_team_captain(
 ) -> bool {
     use ffb_model::model::property::named_properties::NamedProperties;
     use ffb_model::types::FieldCoordinateBounds;
+    // §U1.5 TEAM_CAPTAIN_NO_RE_ROLL_SAVE (upstream 5f36d8db7, master 12-09): head bb2025
+    // RollMechanic drops checkTeamCaptain (`useMascot` :408 always uses the mascot,
+    // `useTeamReRoll` :416 always updates the turn data): no d6, no ReportTeamCaptainRoll, nothing
+    // saved. 3.2.0 / 1121 roll it (this function's body).
+    if game.server_revision.is_on(ffb_model::model::server_revision::sw::TEAM_CAPTAIN_NO_RE_ROLL_SAVE) {
+        return false;
+    }
     let rules = game.rules;
     let team = if game.home_playing { &game.team_home } else { &game.team_away };
     let captain_on_pitch = team.players.iter().any(|p| {
@@ -2510,6 +2517,8 @@ mod tests {
         for seed in 0..64u64 {
             for rules in [Rules::Bb2025, Rules::Bb2020] {
                 let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+                // 3.2.0 checkTeamCaptain (TEAM_CAPTAIN_NO_RE_ROLL_SAVE removes it at the head).
+                game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
                 game.home_playing = true;
                 game.turn_data_home.rerolls = 2;
                 add_player_with_skill(&mut game, "cap", SkillId::TeamCaptain);
@@ -2530,6 +2539,7 @@ mod tests {
         assert!(seen[0] && seen[1], "64 seeds must cover a save and a spend");
         // Captain in the reserves box: no roll, re-roll spent.
         let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.home_playing = true;
         game.turn_data_home.rerolls = 2;
         add_player_with_skill(&mut game, "cap", SkillId::TeamCaptain);
@@ -2537,6 +2547,30 @@ mod tests {
         use_reroll(&mut game, &ReRollSource::new("TRR"), "cap", &mut GameRng::new(1));
         assert!(!game.report_list.has_report(ReportId::TEAM_CAPTAIN_ROLL));
         assert_eq!(game.turn_data_home.rerolls, 1);
+    }
+
+    /// §U1.5 TEAM_CAPTAIN_NO_RE_ROLL_SAVE. A Team Captain on the pitch and a die of 6: 3.2.0 bb2025
+    /// `RollMechanic.useTeamReRoll` :435 (`checkTeamCaptain` :416-430) saves the team re-roll and
+    /// reports ReportTeamCaptainRoll; 1121 does the same; head :416 (upstream 5f36d8db7) always
+    /// spends it, rolls no die and reports nothing.
+    #[test]
+    fn a_team_captain_saves_nothing_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::report::report_id::ReportId;
+        use ffb_model::util::rng::GENERAL_DICE_CATEGORY;
+        for (rev, saved) in [(ServerRevision::base(), true), (ServerRevision::at("1121").unwrap(), true),
+                             (ServerRevision::at("u14head").unwrap(), false)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+            game.server_revision = rev;
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 2;
+            add_player_with_skill(&mut game, "cap", SkillId::TeamCaptain);
+            let mut rng = GameRng::new(0);
+            rng.add_test_roll(GENERAL_DICE_CATEGORY, 6);
+            use_reroll(&mut game, &ReRollSource::new("TRR"), "cap", &mut rng);
+            assert_eq!(game.report_list.has_report(ReportId::TEAM_CAPTAIN_ROLL), saved, "{rev:?}");
+            assert_eq!(game.turn_data_home.rerolls, if saved { 2 } else { 1 }, "{rev:?}");
+        }
     }
 
     /// A Team Captain on the pitch saves a team re-roll (d6 = 6) while the Leader re-roll is
@@ -2571,6 +2605,7 @@ mod tests {
         };
         let base = ServerRevision::base();
         let o909 = ServerRevision::at("0909").unwrap();
+        // (0909 has no TEAM_CAPTAIN_NO_RE_ROLL_SAVE: the captain still rolls there.)
         assert_eq!(run(base, 6), (2, LeaderState::Used, vec!["Leader".to_string()]));
         assert_eq!(run(o909, 6), (2, LeaderState::Available, vec!["Leader".to_string()]));
         assert_eq!(run(base, 3), (1, LeaderState::Used, vec!["Leader".to_string()]));

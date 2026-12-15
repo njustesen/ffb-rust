@@ -1059,6 +1059,7 @@ impl ServerCommandHandlerFactory {
         let is_acting_player_command = matches!(client_command, AnyClientCommand::ClientActingPlayer(_));
         let is_end_turn_command = matches!(client_command, AnyClientCommand::ClientEndTurn(_));
         let is_apothecary_answer = is_apothecary_answer(&client_command);
+        let is_apothecary_choice = matches!(client_command, AnyClientCommand::ClientApothecaryChoice(_));
         let apothecary_choice_new_injury = match &client_command {
             AnyClientCommand::ClientApothecaryChoice(a) => a.choice_new_injury.map(|c| (a.player_id.clone(), c)),
             _ => None,
@@ -1126,7 +1127,8 @@ impl ServerCommandHandlerFactory {
         // Java: a step returns UNHANDLED_COMMAND for a command it does not wait for and nothing
         // happens. CLIENT_START_GAME is only waited for by StepInitStartGame, which raises no prompt.
         let prompt = gs.driver.as_ref().and_then(|d| d.current_prompt()).cloned();
-        let reaches = match apothecary_answer_reaches_step(gs.get_game(), waiting_step, is_apothecary_answer) {
+        let reaches = match apothecary_answer_reaches_step(gs.get_game(), waiting_step, is_apothecary_answer)
+            .or_else(|| apothecary_choice_reaches_step(gs.get_game(), waiting_step, is_apothecary_choice)) {
             Some(true) => true,
             Some(false) => command_from_addressee(gs.get_game(), prompt.as_ref(), side),
             None => pushback_reaches_step(waiting_step, &action)
@@ -1975,6 +1977,25 @@ pub fn apothecary_answer_reaches_step(game: Option<&ffb_model::model::game::Game
         return None;
     }
     Some(!game.server_revision.is_on(ffb_model::model::server_revision::sw::APOTHECARY_SENDER))
+}
+
+/// Who a CLIENT_APOTHECARY_CHOICE may come from while bb2025 StepApothecary /
+/// StepApothecaryMultiple waits. 3.2.0 (bb2025 shared/StepApothecary.java:134,
+/// mutliblock/StepApothecaryMultiple.java:194) checks no sender: `Some(true)`. Upstream
+/// bc0c09316 (PR #325, merged 294f6a58e on master 10-27, so with §U1.5
+/// APOTHECARY_CHOICE_FROM_DIALOG; 1121 StepApothecary.java:146, StepApothecaryMultiple
+/// .java:237: `UtilServerSteps.checkCommandIsFromPlayerTeam(.., defender)`) takes it only
+/// from the injured player's coach, the prompt's addressee: `Some(false)`. Otherwise `None`.
+pub fn apothecary_choice_reaches_step(game: Option<&ffb_model::model::game::Game>,
+                                      waiting_step: Option<ffb_engine::step::StepId>,
+                                      is_apothecary_choice: bool) -> Option<bool> {
+    use ffb_engine::step::StepId as S;
+    let game = game?;
+    if !is_apothecary_choice || game.rules != ffb_model::enums::Rules::Bb2025
+        || !matches!(waiting_step, Some(S::Apothecary | S::ApothecaryMultiple)) {
+        return None;
+    }
+    Some(!game.server_revision.is_on(ffb_model::model::server_revision::sw::APOTHECARY_CHOICE_FROM_DIALOG))
 }
 
 pub fn command_from_addressee(game: Option<&ffb_model::model::game::Game>, prompt: Option<&ffb_model::prompts::AgentPrompt>, side: TeamSide) -> bool {
@@ -3242,6 +3263,28 @@ mod tests {
         assert!(is_apothecary_answer(&wire(serde_json::json!({
             "netCommandId": "clientUseApothecary", "playerId": "p", "apothecaryUsed": true}))));
         assert!(!is_apothecary_answer(&wire(serde_json::json!({"netCommandId": "clientEndTurn"}))));
+    }
+
+    /// 3.2.0 bb2025 StepApothecary.java:134 takes CLIENT_APOTHECARY_CHOICE from either coach;
+    /// 1121 StepApothecary.java:146 (upstream bc0c09316, shipped with
+    /// APOTHECARY_CHOICE_FROM_DIALOG) only from the injured player's coach.
+    #[test]
+    fn apothecary_choice_follows_the_injured_coach_from_1121() {
+        use ffb_model::enums::Rules;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_engine::step::StepId;
+        let mut game = ffb_model::model::game::Game::new(Default::default(), Default::default(), Rules::Bb2025);
+        let apo = Some(StepId::Apothecary);
+        for (rev, either) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), true),
+                              (ServerRevision::at("1121").unwrap(), false), (ServerRevision::newest(), false)] {
+            game.server_revision = rev;
+            assert_eq!(apothecary_choice_reaches_step(Some(&game), apo, true), Some(either), "{rev:?}");
+            assert_eq!(apothecary_choice_reaches_step(Some(&game), Some(StepId::ApothecaryMultiple), true), Some(either));
+        }
+        assert_eq!(apothecary_choice_reaches_step(Some(&game), apo, false), None);
+        assert_eq!(apothecary_choice_reaches_step(Some(&game), Some(StepId::BlockRoll), true), None);
+        game.rules = Rules::Bb2020;
+        assert_eq!(apothecary_choice_reaches_step(Some(&game), apo, true), None);
     }
 
     /// Java StepDoubleStrength :81-89 and AbstractStepMultiple (LORD_OF_CHAOS) take

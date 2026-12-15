@@ -284,12 +284,35 @@ mod tests {
         // The elf bb2025 seed 8 lesson: a die that is not a 1 still FUMBLES when the modified
         // result is <= 1 (Java bb2025 PassMechanic.evaluatePass). PA2 Long Bomb: rolls 2-4
         // modify to <= 1 → FUMBLE → GOTO_LABEL.
+        // Pinned to 3.2.0 (PassMechanic.java:85 `<= 1`); PASS_MODIFIED_ONE_INACCURATE is below.
         for roll in [2, 3, 4] {
             let mut game = make_game_with_thrower(2);
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
             let mut step = StepHailMaryPass::new("fail".into());
             step.roll = roll;
             let out = step.start(&mut game, &mut GameRng::new(0));
             assert_eq!(out.action, StepAction::GotoLabel, "roll {} (modified <= 1) must FUMBLE", roll);
+        }
+    }
+
+    /// §U1.5 PASS_MODIFIED_ONE_INACCURATE. PA2 Long Bomb, roll 4 modifies to 1: 3.2.0 bb2025
+    /// `PassMechanic.java:85` fumbles and `PassBehaviour.java:148` reports minimum
+    /// `max(2, 2 + 3)` = 5; head :82 (`<= 0`) deviates instead and head `PassBehaviour.java:147`
+    /// reports `max(2, 1 + 3)` = 4 (upstream 1c5ceb093). Roll 3 (modified 0) fumbles on both.
+    #[test]
+    fn a_modified_one_hail_mary_deviates_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, roll, fumble, min) in [(ServerRevision::base(), 4, true, 5),
+                                         (ServerRevision::at("1121").unwrap(), 4, true, 5),
+                                         (ServerRevision::at("u14head").unwrap(), 4, false, 4),
+                                         (ServerRevision::at("u14head").unwrap(), 3, true, 4)] {
+            let mut game = make_game_with_thrower(2);
+            game.server_revision = rev;
+            let mut step = StepHailMaryPass::new("fail".into());
+            step.roll = roll;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action == StepAction::GotoLabel, fumble, "{rev:?} roll {roll}");
+            assert_eq!(step.minimum_roll, min, "{rev:?} roll {roll}");
         }
     }
 
@@ -475,6 +498,8 @@ mod tests {
             ..Default::default()
         });
         game.thrower_id = Some("thrower".into());
+        // 3.2.0 PassBehaviour.java:148 `max(2, 2 + ...)` (the head is one lower: see above).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let mut step = StepHailMaryPass::new("fail".into());
         step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(step.minimum_roll, 5);

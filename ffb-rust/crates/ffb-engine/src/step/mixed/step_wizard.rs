@@ -103,8 +103,14 @@ impl StepWizard {
                     }
                 }
 
+                // §U1.5 WIZARD_NO_LIGHTNING (upstream be46e5920, master 08-06): 0909 bb2025
+                // StepWizard has no LIGHTNING branch (3.2.0 mixed `StepWizard.java:155-158`), so a
+                // Lightning spell animates nothing and hits nobody; the blood spot stays.
+                let no_lightning = game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::WIZARD_NO_LIGHTNING)
+                    && spell == SpecialEffect::LIGHTNING;
                 // Java :151-160: the spell's animation at fTargetCoordinate.
-                {
+                if !no_lightning {
                     use ffb_model::model::animation_type::AnimationType as A;
                     let animation_type = if spell == SpecialEffect::ZAP {
                         Some(A::SPELL_ZAP)
@@ -140,6 +146,8 @@ impl StepWizard {
                         }
                         v.reverse();
                         v
+                    } else if no_lightning {
+                        Vec::new()
                     } else {
                         vec![coord]
                     };
@@ -149,11 +157,16 @@ impl StepWizard {
                             .map(|id| id.to_string())
                             .collect()
                     } else {
+                        // §U1.5 WIZARD_HITS_DOWN_PLAYERS (upstream 30400b7fd, master 08-06): the new
+                        // 0909 bb2025 `StepWizard.java:189` keeps any placed player; 3.2.0 mixed
+                        // `StepWizard.java:194-195` (and bb2020 throughout) skips prone / stunned.
+                        let hits_down = game.rules == ffb_model::enums::Rules::Bb2025
+                            && game.server_revision.is_on(ffb_model::model::server_revision::sw::WIZARD_HITS_DOWN_PLAYERS);
                         coords.iter()
                             .filter_map(|c| game.field_model.player_at(*c))
                             .filter(|id| {
                                 game.field_model.player_state(id)
-                                    .map(|s| !s.is_prone() && !s.is_stunned())
+                                    .map(|s| hits_down || (!s.is_prone() && !s.is_stunned()))
                                     .unwrap_or(false)
                             })
                             .map(|id| id.to_string())
@@ -395,6 +408,8 @@ mod tests {
         let mut team = test_team("home", 0);
         team.players.push(Player { id: "p1".into(), name: "P1".into(), nr: 1, ..Default::default() });
         game = Game::new(team, test_team("away", 0), Rules::Bb2025);
+        // 3.2.0 mixed StepWizard :155-158 (WIZARD_NO_LIGHTNING removes Lightning from 0909 on).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.set_turn_mode(TurnMode::Wizard);
         game.field_model.set_player_coordinate("p1", coord);
         game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
@@ -503,12 +518,60 @@ mod tests {
         let mut team = test_team("home", 0);
         team.players.push(Player { id: "p1".into(), name: "P1".into(), nr: 1, ..Default::default() });
         let mut game = Game::new(team, test_team("away", 0), Rules::Bb2025);
+        // 3.2.0 mixed StepWizard :194-195 (WIZARD_HITS_DOWN_PLAYERS below).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.set_turn_mode(TurnMode::Wizard);
         game.field_model.set_player_coordinate("p1", coord);
         game.field_model.set_player_state("p1", PlayerState::new(PS_STUNNED));
 
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(out.pushes.is_empty(), "stunned player should not be affected");
+    }
+
+    fn cast(rules: Rules, rev: ffb_model::model::server_revision::ServerRevision, spell: SpecialEffect, state: u32)
+        -> (usize, bool) {
+        let mut step = StepWizard::new();
+        step.home_team = true;
+        step.old_turn_mode = Some(TurnMode::Regular);
+        step.wizard_spell = Some(spell);
+        let coord = FieldCoordinate::new(5, 5);
+        step.target_coordinate = Some(coord);
+        let mut team = test_team("home", 0);
+        team.players.push(Player { id: "p1".into(), name: "P1".into(), nr: 1, ..Default::default() });
+        let mut game = Game::new(team, test_team("away", 0), rules);
+        game.server_revision = rev;
+        game.set_turn_mode(TurnMode::Wizard);
+        game.field_model.set_player_coordinate("p1", coord);
+        game.field_model.set_player_state("p1", PlayerState::new(state));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        (out.pushes.len(), game.step_animation.is_some())
+    }
+
+    /// §U1.5 WIZARD_HITS_DOWN_PLAYERS. A Fireball on a stunned player: 3.2.0 mixed
+    /// `StepWizard.java:194-195` skips him; the 0909 bb2025 `StepWizard.java:189` (upstream
+    /// 30400b7fd) hits him. bb2020 keeps the filter (0909 `bb2020/StepWizard.java`).
+    #[test]
+    fn a_fireball_hits_a_stunned_player_in_bb2025_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let o909 = ServerRevision::at("0909").unwrap();
+        assert_eq!(cast(Rules::Bb2025, ServerRevision::base(), SpecialEffect::FIREBALL, PS_STUNNED).0, 0);
+        assert!(cast(Rules::Bb2025, o909, SpecialEffect::FIREBALL, PS_STUNNED).0 > 0);
+        assert!(cast(Rules::Bb2025, o909, SpecialEffect::FIREBALL, PS_PRONE).0 > 0);
+        assert_eq!(cast(Rules::Bb2020, o909, SpecialEffect::FIREBALL, PS_STUNNED).0, 0);
+    }
+
+    /// §U1.5 WIZARD_NO_LIGHTNING. A Lightning bolt on a standing player: 3.2.0 mixed
+    /// `StepWizard.java:155-158` animates and hits him; the 0909 bb2025 StepWizard (upstream
+    /// be46e5920) has no LIGHTNING branch: no animation, nobody hit. bb2020 keeps Lightning.
+    #[test]
+    fn lightning_does_nothing_in_bb2025_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let o909 = ServerRevision::at("0909").unwrap();
+        let base = cast(Rules::Bb2025, ServerRevision::base(), SpecialEffect::LIGHTNING, PS_STANDING);
+        assert!(base.0 > 0 && base.1);
+        assert_eq!(cast(Rules::Bb2025, o909, SpecialEffect::LIGHTNING, PS_STANDING), (0, false));
+        let bb2020 = cast(Rules::Bb2020, o909, SpecialEffect::LIGHTNING, PS_STANDING);
+        assert!(bb2020.0 > 0 && bb2020.1);
     }
 
     #[test]

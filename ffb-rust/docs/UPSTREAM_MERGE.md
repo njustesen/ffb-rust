@@ -704,26 +704,68 @@ Script: `u15j_ledger.py` (scratchpad; the mapping per row, writes the column and
 Found on the way (n27, 04-07): Rust's bomb injury types passed the attacker the 0909 way at base
 (Bomb: none, BombForSpp: the attacker; 3.2.0 `InjuryTypeBombWithModifier.java:47` passes the
 attacker, `InjuryTypeBombWithModifierForSpp.java:48` null), an earlier "fix" taken from a later
-Java, so the base was not 3.2.0 there.
+Java, so the base was not 3.2.0 there. Now ported as BOMB_INJURY_ATTACKER_BY_CAUSE (group u15j-1):
+the base passes the attacker as 3.2.0 does.
 
 ### Counts (kind x port class)
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 108 | 0 | 13 | 112 | 233 |
-| refactor | 28 | 0 | 77 | 20 | 125 |
+| behaviour | 121 | 0 | 13 | 99 | 233 |
+| refactor | 30 | 0 | 77 | 18 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 5 | 0 | 0 | 11 | 16 |
 | data | 3 | 0 | 4 | 2 | 9 |
 | game-option | 2 | 2 | 0 | 4 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 147 | 2 | 122 | 149 | 420 |
+| all | 162 | 2 | 122 | 134 | 420 |
 
 ### Groups closed by u15j
 
-None yet (ledger written first).
+Every switch is off at `ServerRevision::base()`, so 3.2.0 stays byte-identical. Older tests that
+ran at the newest revision and touch a switched path are pinned to `base()` and kept unchanged.
+The test `u15j_switches_by_oracle_point` (`server_revision.rs`) checks where each switch turns on.
+Checkers: generator ports 77 equal; step parameters unchanged; skill behaviours 0 differ; skill
+properties 0/0; the translation tracker is unchanged.
 
-### Open rows (149)
+**Group u15j-1, singles (5 rows, 5 switches; open 149 -> 144).**
+
+| row | switch (master) | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point | Rust | tests |
+|---|---|---|---|---|---|
+| n27 | BOMB_INJURY_ATTACKER_BY_CAUSE (04-07, on at 0909) | `InjuryTypeBombWithModifier.java:47` passes the attacker; `InjuryTypeBombWithModifierForSpp.java:48` passes null | 0909 `AbstractInjuryTypeBombWithModifier.java:59`: attacker only if `isCausedByOpponent()` (Bomb: no, ForSpp: yes) | `injury/injuryType/injury_type_bomb_with_modifier{,_for_spp}.rs` | `base_bomb_applies_the_attackers_mighty_blow`, `base_bomb_for_spp_ignores_the_attackers_mighty_blow` (base); the existing newest-revision tests keep the switch-on side |
+| n295 | APOTHECARY_CHOICE_FROM_DIALOG (existing, PR #325) | bb2025 `StepApothecary.java:134` / `StepApothecaryMultiple.java:194`: the choice is taken from any sender | 1121 `StepApothecary.java:146` / `StepApothecaryMultiple.java:237`: `checkCommandIsFromPlayerTeam` | `ffb-server/src/handler/server_command_handler_factory.rs` `apothecary_choice_reaches_step` (bridge) | `apothecary_choice_follows_the_injured_coach_from_1121` |
+| n346 | ARGUE_THE_CALL_NATURAL_BAN (11-18, on at 1121) | bb2025 `StepEndTurn.java:821` `isCoachBanned(modifiedRoll)` | 1121 / head `StepEndTurn.java:817` `isCoachBanned(roll)` | `step/bb2025/step_end_turn.rs` `argue_the_call` | `a_natural_one_bans_the_coach_despite_a_biased_referee_from_the_switch_on` (base, 0909, 1121) |
+| n347 | REALLY_STUPID_DISTRACTED_NO_HELP (11-19, on at 1121) | bb2025 `ReallyStupidBehaviour.java:79`: any adjacent non-RS team-mate helps | 1121 / head `ReallyStupidBehaviour.java:80`: `&& !isDistracted()` | `skill_behaviour/bb2025/really_stupid_behaviour.rs`, `step/action/common/step_really_stupid.rs` `has_helping_adjacent_teammate` (bb2020 / bb2016 unchanged) | `a_distracted_team_mate_gives_no_help_from_the_switch_on` (base, 0909, 1121) |
+| n394 | PASS_MODIFIED_ONE_INACCURATE (12-09, PR #390 before the Swoop PR; on at head) | bb2025 `PassMechanic.java:85` `<= 1`; `PassBehaviour.java:148` `max(2, 2 + ...)` | head `PassMechanic.java:82` `<= 0`; `PassBehaviour.java:147` `max(2, 1 + ...)` | `ffb-mechanics/src/bb2025/pass_mechanic.rs` (`modified_one_is_inaccurate`), `mechanic::pass_mechanic_in`, bb2025 `step_pass.rs`, bb2025 `pass_behaviour.rs` | `a_modified_one_is_inaccurate_from_the_switch_on`, `a_modified_one_hail_mary_deviates_from_the_switch_on`; `modified_result_of_one_or_less_is_a_fumble` and `minimum_roll_is_computed_from_thrower_passing_stat_as_a_long_bomb` pinned to base |
+
+**Group u15j-2, singles (7 rows, 7 switches; open 144 -> 137).**
+
+| row | switch (master) | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point | Rust | tests |
+|---|---|---|---|---|---|
+| n166 | TTM_NO_STRENGTH_REQUIREMENT (07-24, on at 0909) | bb2025 `TtmMechanic.java:83` `... && getStrengthWithModifiers() >= 5` | 0909 `TtmMechanic.java:83` without it | `ffb-mechanics/src/bb2025/ttm_mechanic.rs` `can_throw` | `a_strength_four_thrower_can_throw_from_the_switch_on` |
+| n207 | STUNTY_NO_EASIER_INTERCEPTION (08-23, PR #304 first; on at 0909) | `skill/mixed/Stunty.java:50` registers passesAreInterceptedEasier for bb2020 and bb2025 | 0909 `skill/bb2025/Stunty.java` (new) without it; the bb2025 collection's "Thrower has Stunty" never applies (no other skill has the property) | `ffb-mechanics/src/modifiers/bb2025/interception_modifier_collection.rs` (the predicate; the skill table stays at 3.2.0) | `a_stunty_thrower_is_not_intercepted_easier_from_the_switch_on` |
+| n219 | CROWD_INJURY_NO_ATTACKER_MODIFIERS (09-04, PR #310 before #311; on at 0909) | `InjuryTypeCrowd.java:33` passes pAttacker (all editions) | 0909 `InjuryTypeCrowd.java:35` passes null | `injury/injuryType/injury_type_crowd.rs` | `crowd_injury_ignores_the_pushers_mighty_blow_from_the_switch_on` (3 editions); `mighty_blow_adds_injury_modifier` pinned to base |
+| n222 | BLOCK_FALL_NO_DEFENDER_CHAINSAW (09-04, after #311; on at 0909) | bb2025 `StepDropFallingPlayers.java:196` `new InjuryTypeBlock()` | 0909 `:196` `new InjuryTypeBlock(Mode.REGULAR, false)` | `step/bb2025/shared/step_drop_falling_players.rs` (`InjuryTypeBlockNoAttackerChainsaw`) | `a_failed_block_on_a_chainsaw_player_gets_no_chainsaw_modifier_from_the_switch_on` |
+| n396 | GRAB_BLITZ_DEFAULT_ON (12-09, PR #392; on at head) | (no option at 3.2.0; GRAB_SIDESTEP_BLITZ_OPTION) | 1121 `GameOptionFactory` default false; head `GameOptionFactory.java:430` `setDefault(true)` | `ffb-model/src/option/util_game_option.rs` `is_option_enabled` (unset option at the revision's default) | `grab_cancels_sidestep_during_blitz_defaults_on_from_the_switch_on` |
+| n397 | TEAM_CAPTAIN_NO_RE_ROLL_SAVE (12-09, PR #393; on at head) | bb2025 `RollMechanic.java:411` / `:416-430` / `:435` checkTeamCaptain | head `RollMechanic.java:408` (mascot always used), `:416` (re-roll always spent) | `step/util_server_re_roll.rs` `check_team_captain` | `a_team_captain_saves_nothing_from_the_switch_on`; `team_captain_saves_the_team_reroll_on_a_six_bb2025_only` pinned to base |
+| n405 | DIVING_TACKLE_NOT_PINNED (12-12, PR #398 before dbf7c0891; on at head) | `UtilPlayer.java:655-664` findEligibleDivingTacklers keeps pinned players | head `UtilPlayer.java:680-686` drops chomped or rooted | `ffb-model/src/util/util_player.rs` `filter_pinned_diving_tacklers` (dodge and jump) | `pinned_diving_tacklers_are_not_eligible_from_the_switch_on` (the Java test's cases) |
+
+**Group u15j-3, wizard and punt (3 rows, 3 switches; open 137 -> 134).**
+
+| row | switch (master) | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point | Rust | tests |
+|---|---|---|---|---|---|
+| n187 | WIZARD_HITS_DOWN_PLAYERS (08-06, PR #294 before #291; on at 0909) | mixed `StepWizard.java:194-195` addToAffectedPlayers skips prone / stunned (bb2020 and bb2025) | 0909 bb2025 `StepWizard.java:189` (new class) keeps any placed player; bb2020 keeps the filter | `step/mixed/step_wizard.rs` (bb2025 only) | `a_fireball_hits_a_stunned_player_in_bb2025_from_the_switch_on`; `stunned_player_not_affected_by_fireball` pinned to base |
+| n188 | WIZARD_NO_LIGHTNING (08-06, same PR; on at 0909) | mixed `StepWizard.java:155-158` Lightning animates and hits the target | 0909 bb2025 StepWizard has no LIGHTNING branch (the blood spot stays); the Lightning armour / injury modifiers are gone from the bb2025 factories, unreachable without a hit player | `step/mixed/step_wizard.rs` (bb2025 only) | `lightning_does_nothing_in_bb2025_from_the_switch_on`; `lightning_on_standing_player_pushes_sequence` pinned to base |
+| n31 | PUNT_CLEARS_OUT_OF_BOUNDS (04-15, direct to master; on at 0909) | bb2025 `punt/StepPuntDirection.java:146-150` and `StepPuntDistance.java:110-113` never set outOfBounds false (JD-001) | 0909 `StepPuntDirection.java:148`, `StepPuntDistance.java:110-111` `setOutOfBounds(false)` in bounds | `step/bb2025/punt/step_punt_direction.rs`, `step_punt_distance.rs` (the JD-001 opt-in fix still clears it at base) | `an_in_bounds_direction_clears_out_of_bounds_from_the_switch_on`, `an_on_pitch_landing_clears_out_of_bounds_from_the_switch_on`; `jd001_...` pinned to base |
+
+n397 also renames canSaveReRolls to includesProWithoutAdvancement (only the SkillMechanic
+advancement count reads it). That is a name change only; Rust keeps the 3.2.0 name.
+
+n295 note: at the base the bridge now lets either coach's apothecary choice reach the step, as
+3.2.0 does. Before, the generic addressee filter applied. This follows the group-2 precedent: the
+base has no sender check.
+
+### Open rows (134)
 
 - n1 `50459b214` (04-01, bb2025, regeneration, behaviour): bb2025 StepApothecary: handles CLIENT_USE_SKILL for Thinking Man's Troll (canRerollSingleDieOncePerPeriod) to re-roll a failed Regeneration; CLIENT_USE_RE_ROLL for ...
 - n2 `0adeece84` (04-01, bb2025, regeneration, behaviour): bb2025 StepApothecaryMultiple: same as #1 for multi-block apothecary - TMT skill use re-rolls the matching failed regen, any ReRollSource accepted for ...
@@ -737,9 +779,7 @@ None yet (ledger written first).
 - n21 `4ad6592c1` (04-03, common, turn timer, game-option): syncTime always tracks turn time; TIMEOUT_ALLOWED now only gates setting timeoutPossible=true (no change with default true)
 - n22 `e571c04ed` (04-03, common, kickoff, behaviour): StepTouchback (all editions): ball given to a coordinate without a player no longer publishes CATCH_KICKOFF scatter; turn mode set to REGULAR (was KICKOFF) when the ...
 - n23 `58555bf7e` (04-03, bb2025, stalling, behaviour): bb2025 StepStallingPlayer: "did not stall after all" reported only when the player was flagged stalling (isStalling) and then got rid / scored; resetStalling moved ...
-- n27 `4ec456b65` (04-07, common, bomb, refactor): Bomb injury types (InjuryTypeBombWithModifier / ...ForSpp, used by bb2020+bb2025) share AbstractInjuryTypeBombWithModifier; subtle: attacker passed to ...
 - n29 `e94e50bd3` (04-07, bb2025, kickoff: dodgy snack, protocol): Subject mismatch: bb2025 Dodgy Snack calls updatePlayerMarkings after adding/removing the enhancement (StepApplyKickoffResult, StepEndTurn) and no longer pushes an ...
-- n31 `cd255e12b` (04-15, bb2025, punt, behaviour): bb2025 StepPuntDirection/StepPuntDistance always set FieldModel outOfBounds (false when in bounds) so a re-rolled punt that lands in bounds is not still treated as ...
 - n34 `8385b50d2` (04-19, common, keywords, data): Keyword enum gains SPITE and ZOAT
 - n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
 - n53 `b7f707453` (06-13, bb2025/common, inducements, game-option): bb2025 StepBuyInducements: underdog treasury allowance (MAX_UNDERDOG_ALLOWANCE) becomes 0 when the new option is off; default keeps old behaviour
@@ -761,22 +801,16 @@ None yet (ledger written first).
 - n150 `58e232d7b` (07-18, bb2020/bb2025, crowd push, behaviour): Restricts n=147 to BB2025: bb2020 StepPushback/B&C/trap door/TTM-to-crowd back to old turnover rules; new bb2025 StepMoveBallAndChain/StepTrapDoor subclasses and ...
 - n152 `ab2a9be87` (07-18, bb2020, trap door, behaviour): bb2020 StepTrapDoor: acting-team player falling through a trap door causes a turnover even without the ball
 - n165 `c84a23c86` (07-24, bb2025, optional roll modifiers, behaviour): bb2025 StepMoveDodge: ReportModifiedDodgeResultSuccessful only added when a canAddStrengthToDodge skill exists (no report with null skill); report-stream only
-- n166 `88a18c1c8` (07-24, bb2025, throw team-mate, behaviour): bb2025 TtmMechanic.canThrow: removed the ST>=5 requirement for the TTM action (Player.hasUsableSkillProperty(prop, game) overload removed, unused)
 - n168 `8f648efa4` (07-25, bb2025, kickoff, behaviour): StepTouchback split: bb2025 copy sets TurnMode.KICKOFF (not REGULAR) after the touchback ball is placed so the defensive team keeps Cheering Fans assists until the ...
 - n169 `5e31bd67d` (07-25, bb2025, punt, behaviour): bb2025 StepCatchScatterThrowIn publishes new BALL_OUT_OF_BOUNDS when a scatter leaves the field (throw-in); bb2025 StepEndPunt treats it as END_TURN, so a punt going ...
 - n177 `2b9c0a9ee` (08-06, bb2025/common, ball and chain, behaviour): InjuryTypeBallAndChain (all editions): injury roll HARD-CODED to {5,5} (diceRoller.rollInjury() commented out, still so at upstream HEAD) -> no injury dice rolled for ...
-- n187 `30400b7fd` (08-06, bb2025, wizard, behaviour): new bb2025 StepWizard (mixed copy now BB2020 only): Fireball/Lightning also hit prone and stunned players (addToAffectedPlayers no longer filters PRONE/STUNNED)
-- n188 `be46e5920` (08-06, bb2025, wizard, behaviour): bb2025: Lightning spell removed (StepWizard ignores LIGHTNING; Lightning armour/injury modifiers removed from bb2025 ArmorModifiers/InjuryModifiers)
 - n195 `89c9e67de` (08-08, common, re-roll dialogs, behaviour): ReRollService: when the caller passes reRollSkill null, the re-roll skill is now always resolved from the acting player's unused re-roll sources -> every Player-based ...
 - n199 `4206851c2` (08-08, bb2025, skill: tentacles, behaviour): bb2025 TentaclesBehaviour: when the mover is held in place, END_PLAYER_ACTION=true is published (activation ends instead of continuing)
 - n204 `08a7ec97d` (08-14, bb2025, injury modifier prompt, behaviour): reverts 203; bb2025 StepHandleDropPlayerContext: skill-use dialog for an attacker-side injury modification is now addressed to injuryContext.fAttackerId (if set) ...
-- n207 `c44abb0d5` (08-23, bb2025, interception, behaviour): new bb2025 Stunty (mixed copy now BB2020 only) without passesAreInterceptedEasier: passes by Stunty players no longer get the easier-interception modifier in bb2025
 - n211 `dfb059cf3` (08-28, bb2025, inducements, behaviour): bb2025 StepBuyInducements: with USE_PREDEFINED_INDUCEMENTS the inducement gold fields default to 0 and used gold = cost of the predefined set (NPE fix; only that ...
 - n213 `fe318e2d8` (08-29, bb2025, skill: kick-off return, behaviour): new bb2025 StepKickoffReturn (old COMMON copy now BB2016/BB2020): Kick-off Return players on the line of scrimmage are no longer excluded, only those adjacent to an ...
 - n216 `d82393300` (08-31, common, re-roll dialogs, behaviour): ReRollService: re-roll skill resolved from the passed player (UtilCards.getRerollSource) when it is not the acting player, from the acting player's unused sources ...
 - n217 `d56f686bf` (09-02, common, re-roll dialogs, behaviour): same fix in legacy UtilServerReRoll overloads: reRollSkill from the passed player; the (player, modificationSkill) overload now always uses getRerollSource(player) ...
-- n219 `dc7135988` (09-04, common, crowd push, behaviour): InjuryTypeCrowd (all editions): attacker injury modifiers (e.g. Mighty Blow) no longer applied to crowd-push injury rolls (attacker passed as null to findInjuryModifiers)
-- n222 `6cdddc1c0` (09-04, bb2025, chainsaw, behaviour): bb2025 StepDropFallingPlayers: attacker falling on a failed block vs a Chainsaw defender uses InjuryTypeBlock(REGULAR, allowAttackerChainsaw=false) -> defender's ...
 - n239 `2717f2c61` (10-23, bb2025/common, optional roll modifiers, behaviour): bb2025 StepPickUp rework: failed pick-up keeps the die; Consummate Professional (optional PickupModifier) offered with the re-roll in a reRollModifierChoice dialog ...
 - n240 `8e93330c3` (10-23, bb2025, optional roll modifiers, behaviour): bb2025 StepPickUp: drops the stalling check from 239, Sure Hands re-roll is auto-used again whenever no Consummate Professional option exists
 - n241 `b8da8b8b3` (10-23, bb2016/bb2020/bb2025/mixed, jump, behaviour): New bb2025 StepJumpUp + bb2025 JumpUpBehaviour (bb2016/bb2020 keep old StepJumpUp/JumpUpBehaviour, only moved to mixed/bb2020 packages): failed Jump Up keeps the die ...
@@ -817,7 +851,6 @@ None yet (ledger written first).
 - n290 `5627c5353` (10-27, common, protocol/net command, protocol): Join handlers log the client name, version and protocol. Missing fields are accepted, so there is no game-logic change.
 - n291 `34f903640` (10-27, bb2025, pass block, behaviour): bb2025 PassMechanic.passModifiers: during a dump-off, the tackle zone of the acting blocker who stood up for the block/blitz now counts against the thrower. Before, ...
 - n292 `97d96e790` (10-27, bb2025, skill: lone fouler, behaviour): bb2025 LoneFoulerModification: the no-assists requirement is back (any offensive or defensive foul assist makes it unavailable), and assist stripping is dropped. Net ...
-- n295 `bc0c09316` (10-27, bb2025, command validation, refactor): bb2025 StepApothecary/StepApothecaryMultiple accept the apothecary choice only from the session of the injured player's coach ...
 - n296 `1f850a9cb` (12-05, bb2025, inducements, behaviour): New bb2025 inducement Bretonnian Pastries (0-1, 15k). In StepApothecary/StepApothecaryMultiple, after the apothecary is declined or unavailable, a Knocked Out ...
 - n302 `36ffc0521` (10-27, bb2025/common, keywords, data): Keyword changes from enum to value class: unknown roster keywords become custom keywords keeping their spelling (they used to collapse to UNKNOWN), with ...
 - n309 `6c32ce075` (12-05, bb2025, bretonnian pastries, refactor): bb2025 StepApothecary: null guard on fInjuryResult in the Igor/pastries CLIENT_USE_INDUCEMENT branches (NPE fix, no rule change)
@@ -845,8 +878,6 @@ None yet (ledger written first).
 - n337 `a8758a311` (11-12, bb2025/common, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: Wide Zone mode treats the 4 columns nearest each end zone as critical (Situational keeps the end-zone column); only for coaches with ...
 - n338 `a43be1b60` (11-12, bb2025/bb2020, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: a missing setting now counts as Situational (was Always); bb2025 StepMoveBallAndChain: no Whirling Dervish re-roll prompt when the ...
 - n341 `e5bfba150` (11-12, bb2025, move squares, behaviour): bb2025 StepInitMoving: recomputes move squares (UtilServerPlayerMove.updateMoveSquares) for the actual position before each move step and ends the move if the target ...
-- n346 `5f95b1d62` (11-18, bb2025, argue the call, behaviour): bb2025 StepEndTurn Argue the Call: coach ban decided on the natural roll (natural 1) instead of the roll modified by Biased Referee
-- n347 `219e85348` (11-19, bb2025, negatraits, behaviour): bb2025 ReallyStupidBehaviour: adjacent Distracted team-mates no longer give the +2 helper bonus
 - n349 `b3d067bf7` (11-22, bb2025, optional roll modifiers, behaviour): bb2025 StepCatchScatterThrowIn: catch of an inaccurate pass keeps CATCH_MISSED_PASS (no -1 scatter modifier; was turned into a scattered-ball catch); catch skill ...
 - n350 `ef7d6ddc8` (11-22, bb2025/common, optional roll modifiers, behaviour): bb2025 StepResolvePass: inaccurate bombs land with CATCH_MISSED_BOMB, so catching them has no -1 bouncing modifier; only bombs bouncing off an empty square keep it
 - n361 `51de049cf` (12-02, common, acting player, behaviour): ActingPlayer.hasActedIgnoringNegativeTraits now true when forgone even with no used skills (was only inside the skill predicate); used by SkillMechanic.eligibleForPro ...
@@ -860,15 +891,11 @@ None yet (ledger written first).
 - n391 `a23d4af39` (12-04, bb2025, injury reports, behaviour): bb2025 StateMechanic: after a declined injury modification (e.g. Crushing Blow) the post-regeneration report no longer repeats the armour roll (report stream only, no ...
 - n392 `cbfdf0060` (12-05, common, serialization, protocol): fixes NPE in FieldModel.chompedBy after reload/reconnect; no rule change
 - n393 `15a4fc06e` (12-12, bb2025, skill: trickster, behaviour): bb2025 Move sequence adds StepTrickster(FOR_GAZE) before HYPNOTIC_GAZE: a gazed Trickster player may move away (skill-use dialog), pick-up steps pushed if placed on ...
-- n394 `1c5ceb093` (12-09, bb2025, pass, behaviour): bb2025 PassMechanic.evaluatePass: modified result 1 (non-natural) is INACCURATE, only <=0 or natural 1 fumble; PassBehaviour Hail Mary minimumRoll lowered by 1 (report)
 - n395 `d2e1502ec` (12-09, bb2025, steady footing, behaviour): bb2025 StepSteadyFooting only during the player's own activation (acting player, not pass block / kick-off return, bomb turns only original bombardier); stalling rock ...
-- n396 `e707f646b` (12-09, bb2025, sidestep/grab, behaviour): GameOptionFactory default flipped: Grab cancels Sidestep on a Blitz again (Nov 2026 FAQ); reverses K8 for games after 2026-12-09 (replay-era server had default false ...
-- n397 `5f36d8db7` (12-09, bb2025, leader / team captain re-roll, behaviour): bb2025 RollMechanic: Team Captain no longer rolls a d6 to save team re-rolls or mascot (die removed); canSaveReRolls renamed includesProWithoutAdvancement ...
 - n398 `3d4a1f1db` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 Bullseye: one TTM scatter may be re-rolled (skill-use dialog after each scatter, StepInitScatterPlayer rolls scatters one by one); superb throw scatters 2 ...
 - n400 `b0a3bc4e6` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 StepInitScatterPlayer: reduced (2) scatter on superb throw is optional, skill-use dialog before the first scatter
 - n401 `47f9fcbb4` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 StepSwoop: on a superb throw Swoop and Bullseye reduced scatter asked in one dialog; choosing Bullseye publishes USING_BULLSEYE
 - n404 `93d2af347` (12-09, bb2025, swoop / bullseye, behaviour): bb2025 Bullseye scatter re-roll dialog without Never-use; coach asked for each scatter while the re-roll is unused
-- n405 `7cea3b6aa` (12-12, common, diving tackle, behaviour): UtilPlayer.findEligibleDivingTacklers excludes pinned (chomped or rooted) players
 - n406 `268a985bb` (12-12, bb2025, chomp, behaviour): bb2025 Trickster and new bb2025 StepFirstMoveFuriousOutburst release all chomps the player is involved in (FieldModel.releaseAllChomps, ReportChompRemoved); mixed ...
 - n410 `3251a6f1f` (12-12, bb2025, skill: trickster, behaviour): bb2025 Trickster also usable vs Black Ink, "Excuse Me, Are You a Zoat?" (TricksterService pushes StepTrickster before confusion) and Look Into My Eyes (StepTrickster ...
 - n413 `3e260320d` (12-12, bb2025, chomp, behaviour): bb2025 StepTrickster/StepBlockRollMultiple: stored OLD_DEFENDER_STATE no longer restores a chomp released by Trickster (pushback no longer prevented)

@@ -120,6 +120,13 @@ impl StepReallyStupid {
 /// then check if any teammate does NOT have ReallyStupid.
 /// Returns true if at least one such teammate is adjacent (goodConditions = true).
 pub(crate) fn has_non_really_stupid_adjacent_teammate(game: &Game, player_id: &str) -> bool {
+    has_helping_adjacent_teammate(game, player_id, false)
+}
+
+/// As [`has_non_really_stupid_adjacent_teammate`]; with `skip_distracted` a Distracted team-mate
+/// does not help (§U1.5 REALLY_STUPID_DISTRACTED_NO_HELP, head bb2025
+/// `ReallyStupidBehaviour.java:79-80`).
+pub(crate) fn has_helping_adjacent_teammate(game: &Game, player_id: &str, skip_distracted: bool) -> bool {
     use ffb_model::enums::SkillId;
     let coord = match game.field_model.player_coordinate(player_id) {
         Some(c) => c,
@@ -139,6 +146,8 @@ pub(crate) fn has_non_really_stupid_adjacent_teammate(game: &Game, player_id: &s
                 .map(|s| s.can_be_blocked())
                 .unwrap_or(false)
         })
+        .filter(|tp| !skip_distracted
+            || !game.field_model.player_state(&tp.id).is_some_and(|s| s.is_distracted()))
         .any(|tp| !tp.has_skill(SkillId::ReallyStupid))
 }
 

@@ -584,7 +584,14 @@ impl StepEndTurn {
             let biased_ref_bonus = Self::turn_data_of(game, is_home).inducement_set.value(Usage::ADD_TO_ARGUE_ROLL);
             modified += biased_ref_bonus;
             let successful = DiceInterpreter::is_argue_the_call_successful(modified);
-            let coach_banned = DiceInterpreter::is_coach_banned(modified);
+            // §U1.5 ARGUE_THE_CALL_NATURAL_BAN (upstream 5f95b1d62, master 11-18; head
+            // StepEndTurn.java:817 `isCoachBanned(roll)`): the ban reads the natural roll, so a
+            // Biased Referee no longer saves a natural 1. 3.2.0 :821 `isCoachBanned(modifiedRoll)`.
+            let coach_banned = if game.server_revision.is_on(ffb_model::model::server_revision::sw::ARGUE_THE_CALL_NATURAL_BAN) {
+                DiceInterpreter::is_coach_banned(roll)
+            } else {
+                DiceInterpreter::is_coach_banned(modified)
+            };
             game.report_list.add(ReportArgueTheCallRoll::new(
                 Some(pid.clone()), successful, coach_banned, roll, false, friends, biased_ref_bonus));
             if successful {
@@ -1816,6 +1823,28 @@ mod tests {
         assert!(box_coord.is_box_coordinate(), "failed argue → removed from pitch into the box: {box_coord:?}");
         assert_eq!(game.field_model.player_state("sw").unwrap().base(), PS_BANNED);
         assert!(!game.game_result.team_result_mut(true).player_result_mut("sw").has_used_secret_weapon);
+    }
+
+    /// §U1.5 ARGUE_THE_CALL_NATURAL_BAN. A natural 1 with one Biased Referee (+1): 3.2.0 bb2025
+    /// `StepEndTurn.java:821` bans on the modified roll (2: no ban); 1121 / head `:817` (upstream
+    /// 5f95b1d62) bans on the natural roll (1: banned).
+    #[test]
+    fn a_natural_one_bans_the_coach_despite_a_biased_referee_from_the_switch_on() {
+        use ffb_model::inducement::inducement::Inducement as InducementModel;
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut seed = 0u64;
+        while GameRng::new(seed).d6() != 1 { seed += 1; assert!(seed < 200); }
+        for (rev, banned) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), false),
+                              (ServerRevision::at("1121").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.team_home.players.push(make_player("sw"));
+            game.turn_data_home.inducement_set.add_inducement(
+                InducementModel::new("biasedRef", 1, vec![Usage::ADD_TO_ARGUE_ROLL]));
+            let mut step = StepEndTurn::new();
+            step.argue_the_call(&mut game, &mut GameRng::new(seed), true, &["sw".to_string()]);
+            assert_eq!(game.turn_data_home.coach_banned, banned, "{rev:?}");
+        }
     }
 
     /// The end-of-drive KO-recovery block and the Secret Weapon send-off BOTH consume game rng, and

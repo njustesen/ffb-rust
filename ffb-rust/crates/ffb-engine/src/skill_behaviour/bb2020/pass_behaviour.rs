@@ -92,7 +92,7 @@ impl StepHailMaryPassState {
                 // Skill modifiers (Cannoneer on LONG_BOMB) -- StepPass folds them in, this step did not.
                 modifiers.extend(factory.find_skill_modifiers(&ctx));
                 modifiers.extend(factory.find_card_modifiers(&ctx));
-                Bb2025PassMechanic.minimum_roll_simple(t, PassingDistance::LongBomb, &modifiers)
+                Bb2025PassMechanic::new().minimum_roll_simple(t, PassingDistance::LongBomb, &modifiers)
             }).flatten().unwrap_or(4);
         }
         // Java: AbstractStepWithReRoll retry contract — if a reroll was granted for this step's

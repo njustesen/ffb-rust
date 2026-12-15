@@ -12,6 +12,8 @@
 fn jd001_a_stale_out_of_bounds_survives_an_on_pitch_landing_unless_fixed() {
     fn run(fix_on: bool) -> (bool, bool) {
         let mut game = make_game();
+        // 3.2.0: upstream fixed the defect from 0909 on (§U1.5 PUNT_CLEARS_OUT_OF_BOUNDS).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.defect_fixes.punt_distance_clears_out_of_bounds = fix_on;
         game.field_model.out_of_bounds = true; // stale, as after an out-of-bounds first roll
         let mut step = StepPuntDistance::new();

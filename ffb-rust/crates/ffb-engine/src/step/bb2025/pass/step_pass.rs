@@ -326,7 +326,7 @@ impl StepPass {
                 skill.category_and_name_for(game.rules).1, st)
         });
         let thrower = game.player(&thrower_id)?;
-        let modified = crate::mechanic::pass_mechanic_for(game.rules)
+        let modified = crate::mechanic::pass_mechanic_in(game)
             .evaluate_pass(thrower, self.roll, dist, pass_modifiers, is_bomb, stat.as_ref());
         if Some(modified) == self.pass_result {
             return None;
@@ -702,7 +702,7 @@ impl StepPass {
                     s.category_and_name_for(game.rules).1, st)
             });
             let result = match (game.thrower(), passing_dist) {
-                (Some(thrower), Some(dist)) => crate::mechanic::pass_mechanic_for(game.rules)
+                (Some(thrower), Some(dist)) => crate::mechanic::pass_mechanic_in(game)
                     .evaluate_pass(thrower, self.roll, dist, &pass_modifiers, is_bomb, stat.as_ref()),
                 _ => PassResult::FUMBLE,
             };
@@ -715,7 +715,8 @@ impl StepPass {
         if self.pass_result.is_none() {
             let result = if let Some(thrower) = game.thrower() {
                 if let Some(dist) = passing_dist {
-                    let mechanic = crate::mechanic::pass_mechanic_for(game.rules);
+                    // §U1.5 PASS_MODIFIED_ONE_INACCURATE: the mechanic at the game's revision.
+                    let mechanic = crate::mechanic::pass_mechanic_in(game);
                     // The `bombAction` flag each edition's `StepPass` hands to `evaluatePass` is
                     // NOT the same expression. bb2020/bb2025 pass `isBomb` and their mechanics
                     // ignore it outright. bb2016 passes the INVERSE — literally
