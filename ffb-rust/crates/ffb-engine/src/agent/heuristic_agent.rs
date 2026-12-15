@@ -2291,6 +2291,13 @@ pub struct HeuristicAgent {
     /// move prompt is Java's phase-2 call at INIT_SELECTING, answered with the CLIENT_BLOCK on the
     /// declared victim and WITHOUT marking the plan fired (`ParityRunner.java:2943-2950`).
     bb2016_blitz_phase2: bool,
+    /// Java `ParityRunner.sentPathKey` / `sentPath` (u14 harness, §U1.4/§U1.5): the last
+    /// multi-square path sent, keyed by player / half / side / turn, so the rest of a path that
+    /// upstream's `trimUnsafeMoveStack` cut is re-sent (`resend_trimmed_path`).
+    sent_path: Option<(String, Vec<FieldCoordinate>)>,
+    /// Java `ParityRunner.lastPlanSig` (u14 harness): turn key, square and path of the last plan
+    /// path sent; the same again is answered with EndPlayerAction (`handle_move`).
+    last_plan_sig: Option<(String, Option<FieldCoordinate>, Vec<FieldCoordinate>)>,
     /// Counts activation decisions, so `FFB_CAND=<k>` can name one. Diagnostics only.
     probe_act: u32,
     /// Total sampler draws consumed. The Java `Sampler` keeps the same counter, and comparing the
@@ -2328,6 +2335,8 @@ impl HeuristicAgent {
             just_deselected: false,
             awaiting_run: None,
             bb2016_blitz_phase2: false,
+            sent_path: None,
+            last_plan_sig: None,
             probe_act: 0,
             probe_draws: 0,
             dump_enabled: std::env::var_os("FFB_HEUR_DUMP").is_some(),
@@ -2600,7 +2609,84 @@ impl HeuristicAgent {
 
     // ── Move: replay the plan (§20.1, §20.2, §20.9) ────────────────────────
 
+    /// Java `ParityRunner.sentPathKey` (u14 harness): player / half / side / turn.
+    fn sent_path_key(g: &Game, player_id: &str) -> String {
+        let td = if g.home_playing { &g.turn_data_home } else { &g.turn_data_away };
+        format!("{}/{}/{}/{}", player_id, g.half, g.home_playing, td.turn_nr)
+    }
+
+    /// Java `ParityRunner.sendPath` (u14 harness) :6110-6111: every path sent records itself when
+    /// it is longer than one square, and clears the record otherwise.
+    fn note_sent_path(&mut self, g: &Game, player_id: &str, action: &Action) {
+        if let Action::Move { path } = action {
+            self.sent_path = (path.len() > 1).then(|| (Self::sent_path_key(g, player_id), path.clone()));
+        }
+    }
+
+    /// Java `ParityRunner.resendTrimmedPath` (u14 harness, upstream 2986325bc): bb2025
+    /// `StepInitMoving` cuts a multi-square CLIENT_MOVE before the first square after the first
+    /// that needs a roll (`UtilServerPlayerMove.trimUnsafeMoveStack`) and waits; the harness then
+    /// re-sends the rest of the path it sent from where the player stands, before the plan replay
+    /// decides anything, as a coach clicks on. Only at a revision with TRIM_UNSAFE_MOVE_STACK: the
+    /// 3.2.0 harness has no such resend (there the player stands at the path's end).
+    fn resend_trimmed_path(&mut self, g: &Game, player_id: &str) -> Option<Vec<FieldCoordinate>> {
+        if !g.server_revision.is_on(ffb_model::model::server_revision::sw::TRIM_UNSAFE_MOVE_STACK) {
+            return None;
+        }
+        let key = Self::sent_path_key(g, player_id);
+        let matches = self.sent_path.as_ref().map(|(k, _)| *k == key).unwrap_or(false);
+        if !matches || g.acting_player.jumping {
+            return None;
+        }
+        let coord = g.field_model.player_coordinate(player_id)?;
+        let (_, path) = self.sent_path.as_ref()?;
+        // Java `targets` here is `freeNeighbours(game, coord, [])`: the on-pitch empty squares
+        // around the player (no movement-allowance cap).
+        let free = |c: FieldCoordinate| {
+            coord.distance_in_steps(c) == 1 && c.is_on_pitch() && g.field_model.player_at(c).is_none()
+        };
+        match path.iter().position(|c| *c == coord) {
+            Some(k) if k + 1 < path.len() && free(path[k + 1]) => Some(path[k + 1..].to_vec()),
+            _ => {
+                self.sent_path = None;
+                None
+            }
+        }
+    }
+
     fn handle_move(
+        &mut self,
+        g: &Game,
+        f: &Features,
+        player_id: String,
+        squares: Vec<FieldCoordinate>,
+    ) -> Action {
+        let pid = player_id.clone();
+        let action = self.handle_move_inner(g, f, player_id, squares);
+        let action = self.no_progress_guard(g, &pid, action);
+        self.note_sent_path(g, &pid, &action);
+        action
+    }
+
+    /// u14 harness `ParityRunner.sendPath` no-progress guard (U1.5 close): at an upstream
+    /// revision the same path from the same square in the same turn again means the server took
+    /// none of it and asked again (1121 vampire seed 1247412: 501 identical INIT_MOVING answers in
+    /// both engines), so the action is ended instead of sent forever.
+    fn no_progress_guard(&mut self, g: &Game, player_id: &str, action: Action) -> Action {
+        let Action::Move { path } = &action else { return action };
+        if !g.server_revision.is_on(ffb_model::model::server_revision::sw::TRIM_UNSAFE_MOVE_STACK) {
+            return action;
+        }
+        let sig = (Self::sent_path_key(g, player_id), g.field_model.player_coordinate(player_id), path.clone());
+        if self.last_plan_sig.as_ref() == Some(&sig) {
+            self.last_plan_sig = None;
+            return Action::EndPlayerAction;
+        }
+        self.last_plan_sig = Some(sig);
+        action
+    }
+
+    fn handle_move_inner(
         &mut self,
         g: &Game,
         f: &Features,
@@ -2646,6 +2732,10 @@ impl HeuristicAgent {
         {
             let path = crate::agent::random_agent::secure_the_ball_path(g, &player_id);
             return if path.is_empty() { Action::EndPlayerAction } else { Action::Move { path } };
+        }
+        // u14 harness `sendMoveAction` :5930: the trimmed path's rest goes first.
+        if let Some(path) = self.resend_trimmed_path(g, &player_id) {
+            return Action::Move { path };
         }
         // The whole state machine lives in `replay_plan`, so it can be pinned against the Java
         // twin with made-up inputs. What is left here is gathering the board facts it reads and
@@ -4201,6 +4291,13 @@ impl HeuristicAgent {
 
 impl Agent for HeuristicAgent {
     fn act(&mut self, gs: &GameState) -> Action {
+        let action = self.act_unmapped(gs);
+        crate::agent::offered_team_source(&gs.game, action)
+    }
+}
+
+impl HeuristicAgent {
+    fn act_unmapped(&mut self, gs: &GameState) -> Action {
         let g = &gs.game;
         self.buf.clear();
         // A prompt answered from the activation plan (20.1/20.2) or by a fixed rule makes no
@@ -8717,6 +8814,105 @@ mod tests {
         assert_eq!(a.act(&gs), Action::Block { defender_id: "away_01".into() });
         assert!(!a.plan.as_ref().unwrap().fired, "the phase-2 block does not fire the plan");
         assert!(!a.bb2016_blitz_phase2, "only the first move prompt is phase 2");
+    }
+
+    /// u14 harness `ParityRunner.resendTrimmedPath` (u14-head ParityRunner.java:6131-6146) and
+    /// `sendPath` :6110-6111: the rest of the sent path is re-sent from where the player stands
+    /// when its next square is a free neighbour, under the same player / half / side / turn key;
+    /// otherwise the record is dropped. Never at 3.2.0 (that harness has no resend).
+    #[test]
+    fn the_rest_of_a_trimmed_path_is_resent_at_an_upstream_revision() {
+        use crate::step::new_game;
+        use ffb_model::model::server_revision::ServerRevision;
+        let c = FieldCoordinate::new;
+        let path = vec![c(9, 7), c(10, 7), c(11, 7), c(12, 7)];
+        let setup = |rev: &str| {
+            let mut gs = new_game(5);
+            gs.game.server_revision = ServerRevision::at(rev).unwrap();
+            gs.game.home_playing = true;
+            gs.game.field_model.set_player_coordinate("home_01", c(8, 7));
+            let mut a = HeuristicAgent::new(5, 1.0);
+            a.note_sent_path(&gs.game, "home_01", &Action::Move { path: path.clone() });
+            gs.game.field_model.set_player_coordinate("home_01", c(10, 7));
+            (gs, a)
+        };
+        let (gs, mut a) = setup("0909");
+        assert_eq!(a.resend_trimmed_path(&gs.game, "home_01"), Some(vec![c(11, 7), c(12, 7)]));
+        let (gs, mut a) = setup("base");
+        assert_eq!(a.resend_trimmed_path(&gs.game, "home_01"), None, "3.2.0: no resend");
+        // the next square taken: Java's `targets.contains(next)` fails and sentPath = null
+        let (mut gs, mut a) = setup("u14head");
+        gs.game.field_model.set_player_coordinate("away_01", c(11, 7));
+        assert_eq!(a.resend_trimmed_path(&gs.game, "home_01"), None);
+        assert!(a.sent_path.is_none());
+        // another turn: the key differs
+        let (mut gs, mut a) = setup("1121");
+        gs.game.turn_data_home.turn_nr += 1;
+        assert_eq!(a.resend_trimmed_path(&gs.game, "home_01"), None);
+        // a one-square path clears the record
+        let (gs, mut a) = setup("1121");
+        a.note_sent_path(&gs.game, "home_01", &Action::Move { path: vec![c(11, 7)] });
+        assert!(a.sent_path.is_none());
+    }
+
+    /// u14 harness `ParityRunner.sendPath` no-progress guard: the same path from the same square
+    /// in the same turn a second time is answered with a deselect (EndPlayerAction); a different
+    /// square or path is sent; never at 3.2.0.
+    #[test]
+    fn the_same_path_from_the_same_square_twice_ends_the_action() {
+        use crate::step::new_game;
+        use ffb_model::model::server_revision::ServerRevision;
+        let c = FieldCoordinate::new;
+        let mv = Action::Move { path: vec![c(9, 4), c(10, 4)] };
+        let mut gs = new_game(5);
+        gs.game.server_revision = ServerRevision::at("1121").unwrap();
+        gs.game.field_model.set_player_coordinate("away_07", c(8, 3));
+        let mut a = HeuristicAgent::new(5, 1.0);
+        assert_eq!(a.no_progress_guard(&gs.game, "away_07", mv.clone()), mv);
+        assert_eq!(a.no_progress_guard(&gs.game, "away_07", mv.clone()), Action::EndPlayerAction);
+        // the deselect clears the record (lastPathSig = null)
+        assert_eq!(a.no_progress_guard(&gs.game, "away_07", mv.clone()), mv);
+        // progress: the player stands elsewhere, the same path is sent
+        gs.game.field_model.set_player_coordinate("away_07", c(9, 4));
+        assert_eq!(a.no_progress_guard(&gs.game, "away_07", mv.clone()), mv);
+        gs.game.server_revision = ServerRevision::base();
+        assert_eq!(a.no_progress_guard(&gs.game, "away_07", mv.clone()), mv);
+        assert_eq!(a.no_progress_guard(&gs.game, "away_07", mv.clone()), mv, "3.2.0: never");
+    }
+
+    /// u14 harness `ParityRunner.offeredTeamSource` (u14-1121 ParityRunner.java:5320-5331) with
+    /// `ReRollSourceComposer.teamReRollSources` (1121 ReRollSourceComposer.java:66-85): an
+    /// accepted team re-roll on a dialog listing TRR and DRIVE_BONUS is sent as
+    /// DRIVE_BONUS_RE_ROLL from EXPLICIT_TEAM_RE_ROLL_SOURCES on (1121); without DRIVE_BONUS, at
+    /// 0909, and a decline are kept.
+    #[test]
+    fn a_team_re_roll_goes_out_as_the_first_offered_team_button() {
+        use crate::step::new_game;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::dialog::dialog_re_roll_properties_parameter::DialogReRollPropertiesParameter;
+        use ffb_model::enums::ReRollProperty;
+        use ffb_model::model::server_revision::ServerRevision;
+        let with = |rev: &str, props: Vec<ReRollProperty>| {
+            let mut gs = new_game(5);
+            gs.game.rules = ffb_model::enums::Rules::Bb2025;
+            gs.game.server_revision = ServerRevision::at(rev).unwrap();
+            let mut p = DialogReRollPropertiesParameter::default();
+            p.re_roll_properties = props.into_iter().map(Some).collect();
+            gs.game.dialog_parameter = Some(DialogParameter::ReRollProperties(p));
+            gs.game
+        };
+        let accept = Action::UseReRoll { use_reroll: true };
+        let drive = Action::UseNamedReRoll { source: "Drive Bonus ReRoll".into() };
+        let g = with("1121", vec![ReRollProperty::Trr, ReRollProperty::DriveBonus]);
+        assert_eq!(crate::agent::offered_team_source(&g, accept.clone()), drive);
+        assert_eq!(crate::agent::offered_team_source(&g, Action::UseReRoll { use_reroll: false }),
+            Action::UseReRoll { use_reroll: false });
+        let g = with("u14head", vec![ReRollProperty::Trr, ReRollProperty::DriveBonus, ReRollProperty::Leader]);
+        assert_eq!(crate::agent::offered_team_source(&g, accept.clone()), drive);
+        let g = with("1121", vec![ReRollProperty::Trr, ReRollProperty::Leader]);
+        assert_eq!(crate::agent::offered_team_source(&g, accept.clone()), accept, "LEADER composes to TEAM_RE_ROLL");
+        let g = with("0909", vec![ReRollProperty::Trr, ReRollProperty::DriveBonus]);
+        assert_eq!(crate::agent::offered_team_source(&g, accept.clone()), accept, "before the switch");
     }
 
     /// ActivationDriver.java:83-90 `refreshTurn`: a new (half, turn, homePlaying) key clears the
