@@ -451,7 +451,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   10 s apart, sequential, from the last months BB2020 was live. The list is frozen in
   `docs/replay_manifest.json`; `scripts/replay_parity_check.py` at model level. Independent of
   the merge; may run during U1.
-- [~] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
+- [x] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
   buckets. Their servers are older than 3.2.0, so a backward switch is added per bucket worth it
   (review section 4), never up front.
   - 12-14 ~16:30 (merged; U3.1 + U3.2 agent): the 300 frozen as set `bb2020_u31`
@@ -474,6 +474,23 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     `replay_parity_check.py --set bb2020_u31` DONE (300/300 both sides, states and actions
     identical). Gate 12/12. Left of U3.2: the 64 follower stop buckets (follower gaps and 9
     drift replays), worked with U1.6 / U2.2.
+  - 12-15 (U2.1/U2.2/U3.2 agent, branch worktree-agent-acb11b920b8bdd9c7): **closed.** Follower
+    fixes (ReplayFollow, harness): Blood Lust kept and Weather Mage information confirm take
+    the replay's own dialog-close sync (bb2020 StepBloodLust :74-79, StepWeatherMage :61-64);
+    Intensive Training / Wisdom skill-selection candidates (IntensiveTrainingHandler :39-40);
+    Bad Habits d3 inverted from the players the prayer adds (BadHabitsHandler :9-11); prayer
+    shuffle tries 2,048 -> 8,192. The 66 stopped replays re-followed (`ffb-ai-u21-f1.jar`,
+    `D:/ffb_scratch/u21/b20`): 21 now whistle, 9 go further, 35 same, 1 earlier (1875166, now
+    a K13). Tapes Java 66/66, **Rust 66/66** OK, 42,564 commands each side, after two Rust
+    fixes found by 1875810 (commit 33c442156): StepInitMoving bb2020/bb2016 now sets the pass
+    coordinate, catcher, thrower and thrower action for a Hail Mary's CLIENT_PASS (mixed
+    StepInitPassing :120-140, bb2016 :118-135; Rust parked in StepInitPassing), and the bb2020
+    PassBehaviour Hail Mary hook sets the ball (bomb) moving on every execution
+    (PassBehaviour.java:84-93). Tests from those lines; gate 19/19 (10 base cells + goblin /
+    undead / khemri x3 editions). Stops: 45 in `docs/REPLAY_STOPS_BB2020.md`; the three
+    buckets of 3 or more are named limits (K13 gaze after a failed Blood Lust 8, K3 Ball & Chain
+    double injury 6 + carried 4); 27 stops in 24 signatures below the bucket size. No backward
+    switch: no drift bucket reaches 3.
 - [x] **U3.3 bb2016 tapes.** The 92 on disk (9 in the 2,224, 83 in `sample_strata`). Expect the
   GUI-command split to be missing in bb2016 steps as it was in bb2020 (StepInitSelecting's
   DeclarePlayer arm, `Action::Pushback`).
