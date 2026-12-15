@@ -10,9 +10,15 @@ pub struct DialogUseApothecaryParameter {
     pub player_state: Option<PlayerState>,
     pub serious_injury: Option<SeriousInjuryKind>,
     pub apothecary_types: Vec<ApothecaryType>,
+    /// Java knockoutReserveInducement (§U1.5 BRETONNIAN_PASTRIES n381, 852ed6dec; u14head
+    /// DialogUseApothecaryParameter): the inducement type name offered in the same dialog, None
+    /// if none is. Only the switch-on knockout-reserve flow sets it.
+    #[serde(default)]
+    pub knockout_reserve_inducement: Option<String>,
 }
 
 impl DialogUseApothecaryParameter {
+    pub fn get_knockout_reserve_inducement(&self) -> Option<&str> { self.knockout_reserve_inducement.as_deref() }
     pub fn get_player_id(&self) -> Option<&str> { self.player_id.as_deref() }
     pub fn get_player_state(&self) -> Option<PlayerState> { self.player_state }
     pub fn get_serious_injury(&self) -> Option<SeriousInjuryKind> { self.serious_injury }
@@ -40,6 +46,10 @@ impl DialogUseApothecaryParameter {
                 self.apothecary_types.push(ApothecaryType::from_name(&name).ok_or("unreachable apothecary type")?);
             }
         }
+        // u14head: `if (INDUCEMENT_TYPE.isDefinedIn(..)) knockoutReserveInducement = getFrom(..)`.
+        if jj::is_defined_in(obj, "inducementType") {
+            self.knockout_reserve_inducement = crate::bb2020::injury_description::read_inducement_type(rules, obj)?;
+        }
         Ok(())
     }
 
@@ -54,6 +64,47 @@ impl DialogUseApothecaryParameter {
         o.insert("playerState".into(), jj::player_state_or_null(self.player_state.map(|s| s.0 as i32)));
         o.insert("seriousInjury".into(), sif::kind_to_json(rules, self.serious_injury)?);
         o.insert("apothecaryTypes".into(), Value::Array(self.apothecary_types.iter().map(|t| Value::from(t.name())).collect()));
+        // u14head: INDUCEMENT_TYPE written only when the pastries are offered.
+        if let Some(t) = &self.knockout_reserve_inducement {
+            o.insert("inducementType".into(), Value::from(t.as_str()));
+        }
         Ok(Value::Object(o))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::enums::Rules;
+
+    /// u14head DialogUseApothecaryParameterJsonTest.legacyApothecaryDialogWithoutInducement-
+    /// LoadsWithoutPastries / apothecaryDialogWithPastriesSurvivesJsonRoundTrip.
+    #[test]
+    fn the_knockout_reserve_inducement_is_optional_in_the_json() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let _loading = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        let reparse = |v: serde_json::Value| serde_json::from_str::<serde_json::Value>(&v.to_string()).unwrap();
+        let legacy = DialogUseApothecaryParameter {
+            player_id: Some("player1".into()),
+            player_state: Some(PlayerState(crate::enums::PS_KNOCKED_OUT)),
+            apothecary_types: vec![ApothecaryType::Team],
+            ..Default::default()
+        };
+        let json = legacy.to_json_value(Rules::Bb2025).unwrap();
+        assert!(json.get("inducementType").is_none());
+        let mut loaded = DialogUseApothecaryParameter::default();
+        loaded.init_from(Rules::Bb2025, &reparse(json)).unwrap();
+        assert_eq!(loaded.get_player_id(), Some("player1"));
+        assert_eq!(loaded.get_apothecary_types(), [ApothecaryType::Team]);
+        assert_eq!(loaded.get_knockout_reserve_inducement(), None);
+        let with = DialogUseApothecaryParameter {
+            apothecary_types: vec![ApothecaryType::Team, ApothecaryType::Plague],
+            knockout_reserve_inducement: Some("bretonnianPastries".into()),
+            ..legacy
+        };
+        let mut loaded = DialogUseApothecaryParameter::default();
+        loaded.init_from(Rules::Bb2025, &reparse(with.to_json_value(Rules::Bb2025).unwrap())).unwrap();
+        assert_eq!(loaded.get_apothecary_types(), [ApothecaryType::Team, ApothecaryType::Plague]);
+        assert_eq!(loaded.get_knockout_reserve_inducement(), Some("bretonnianPastries"));
     }
 }

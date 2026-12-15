@@ -1,3 +1,4 @@
+pub mod report_bretonnian_pastries_roll;
 pub mod report_cheering_fans;
 pub mod report_chomp_removed;
 pub mod report_chomp_roll;
