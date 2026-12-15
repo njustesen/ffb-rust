@@ -4200,6 +4200,24 @@ traced to the Java method, line by line.
     replays); refreezing for every BC-found fix would never end. **The BC set's certificate run
     (R9.1 / U5.1) is on the next freeze, cert30**, which carries these fixes and is also U1.8's
     base pair on the head oracle.
+  - 12-15 evening, the parts that need no running suite (agent):
+    **Done.** Tracker regenerated on the cert13 head (5ca39aa10): 2,542 ✓, **0 ~, 0 ○**, 407 —,
+    step files 351 live / **0 dead twin**; the file did not change. **R4.1 allow-list empty**
+    (`step/java_step_dispatch_open.txt` holds no row). **Census**: every zero in
+    `docs/NEVER_REACHED.md` (cert27) is classified, a + f + b + c + n = zeros in all 18 rows; the
+    step counts are cert24's views (cert27 ran none) and move to cert29's when its views finish.
+    Open for the census line "every zero Java-proved": the class-b zeros (reachable, not fielded;
+    U4.2 accepted them and U4.3 sent them to cells) are bb2016 11, bb2020 30, bb2025 42 (mostly
+    client commands and dialogs on tapes; the step-id column has none). Manifest
+    `docs/cert_manifest.json` rewritten for cert29 (commit, sha256 of the five frozen files, suite
+    paths and verdicts; the jar is cert28's byte for byte; `ffb-replay-cert29.exe` was copied at
+    14:32, after the 12:31 freeze, so its source commit is to be confirmed). README certification
+    table and a HISTORY row written from cert29.
+    **Remaining (each marked PENDING in README / manifest / HISTORY):** the replay suite; view-cross
+    and view-star (3,725 / 4,012 at writing, no red); the 2,224 replays at model level (Java side
+    running into `D:/ffb_replay_parity/cert29_java`) and at rules level; `cargo test` count; the
+    census regenerated with cert29's step counts; then the verdict, push and merge to main; the
+    human two-window game (the user's).
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
