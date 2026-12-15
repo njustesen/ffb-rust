@@ -374,6 +374,11 @@ impl StepHandleDropPlayerContext {
             }
         }
 
+        // Java :161: UtilServerPlayerMove.updateMoveSquares(getGameState(),
+        // game.getActingPlayer().isJumping()) -- after every handled context, at 3.2.0 too.
+        crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(
+            game, game.acting_player.jumping);
+
         out
     }
 }
@@ -650,6 +655,47 @@ mod tests {
         // Player should still be standing
         let state = game.field_model.player_state("p1").unwrap();
         assert_eq!(state.base(), PS_STANDING);
+    }
+
+    /// Java bb2025 StepHandleDropPlayerContext.java:161 (3.2.0): every handled context ends with
+    /// `UtilServerPlayerMove.updateMoveSquares(gameState, actingPlayer.isJumping())` -- stale
+    /// squares are cleared, and a still-standing moving acting player gets fresh ones.
+    #[test]
+    fn a_handled_context_updates_the_move_squares() {
+        use ffb_model::enums::PlayerAction;
+        use ffb_model::types::MoveSquare;
+        let stale = FieldCoordinate::new(0, 0);
+
+        // The acting mover is dropped: the stale square goes and none come back.
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        add_player(&mut game, "p1");
+        game.field_model.set_player_state("p1",
+            ffb_model::enums::PlayerState::new(PS_STANDING).change_active(true));
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        game.field_model.add_move_square(MoveSquare::new(stale, 0, 0));
+        let mut step = StepHandleDropPlayerContext::new();
+        step.drop_player_context = Some(make_dpc("p1"));
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.field_model.move_squares.is_empty());
+
+        // Already dropped someone else: the standing mover's squares are recomputed.
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        add_player(&mut game, "p1");
+        game.field_model.set_player_state("p1",
+            ffb_model::enums::PlayerState::new(PS_STANDING).change_active(true));
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        game.field_model.add_move_square(MoveSquare::new(stale, 0, 0));
+        let mut step = StepHandleDropPlayerContext::new();
+        let mut dpc = make_dpc("p1");
+        dpc.already_dropped = true;
+        step.drop_player_context = Some(dpc);
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.field_model.get_move_square(stale).is_none());
+        assert!(game.field_model.get_move_square(FieldCoordinate::new(6, 5)).is_some());
     }
 
     #[test]
