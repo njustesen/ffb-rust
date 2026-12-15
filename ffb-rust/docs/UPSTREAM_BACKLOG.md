@@ -642,6 +642,32 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     PlayerAction :123-125). Fix: TTM / KTM park live; `server_view` hands the engine what the
     server decodes from the taped command; 2 tests. s1198747 (bc8) was a tape recorded before
     0f8bb09b0; a fresh game is GREEN. All three repros GREEN.
+  - 12-15 ~15:00 (agent): the 1,000-game set on cert25 ended 955 GREEN / 45 RED. Each red seed
+    played fresh on the frozen cert29 binaries (`bc_set.py --repro`, `D:/ffb_scratch/bc_u51r/
+    c29_repro/verdicts.txt`): **38 GREEN** (fixed already), 7 red. Six were four kinds, fixed with
+    a Java-cited test each (fail without the fix seen), and GREEN on the fix build
+    (`D:/ffb_scratch/bc_u51r/fix_repro/verdicts.txt`, 6/6 SAME):
+    (1) unencoded `UseReRollForTarget` (s1271975): the BC wire encodes CLIENT_USE_RE_ROLL_FOR_TARGET
+    (DialogReRollForTargetsHandler :47; the action by its Java name, the skill's class name,
+    ReRolledAction :20-23), and the server reads `reRolledAction` / `reRollSource` back to the
+    engine's names (StepFoulAppearanceMultiple :80 compared the raw Java string before);
+    `a_re_roll_for_target_is_the_clients_command`. (2) Intensive Training's "gains Claw" for
+    Java's "gains Claws" (s1248082): the ruleset's skill name (IntensiveTrainingHandler :50,
+    mixed Claws.java:22); `the_gains_event_names_the_rulesets_skill`. (3) a Getting Even d6 Java
+    never rolls (s1233359, s1246588): a Hatred value names several keywords split on ';'
+    ("orc;elf", bb2025 Hatred.Evaluator.map :81-84) and StepApothecary :364-367 removes each;
+    `a_hatred_value_naming_several_keywords_removes_each`. (4) the move after a Quick Foul
+    (s1245977, s1248804): bb2025 StepInitSelecting now parks on the move window as Java's start
+    waits (:446-452, CLIENT_MOVE dispatches :195-205) instead of dispatching MOVE at once
+    (stack digest: Java initselecting, Rust initmoving); `the_move_after_foul_continuation_keeps_an_
+    unfouled_player_acting` (the bb2020 Sneaky Git twin is unchanged). The seventh, s1248363
+    (`unfinished`), is the model's own loop: it ends the setup 190 times with its Team Captain in
+    the reserves, which bb2025 SetupMechanic :73-75 / :116-117 refuses each time (stuck again on
+    cert29; stopped after the bot's "stuck on TeamSetup"); no engine or harness difference.
+    `cargo test --workspace` green. Gate (`--mask 0x1F --n 3`, worktree jar, `D:/ffb_scratch/
+    gate_bc`): **22/22** -- the 10 base cells, goblin / khemri / chaos_dwarf in all three
+    editions (vampire is in the base) and the bb2025 Quick Foul squads skaven_sk / dark_elf_sk /
+    black_orc_sk; parity, reports, events and stack identical.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
