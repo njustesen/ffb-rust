@@ -164,6 +164,13 @@ coaches, so they reach what the agents of the match suites never play.
   Rust unit test, fix Rust, re-check that replay.
 - Rules-level replay parity (dice and decision tapes, `docs/REPLAY_PARITY_PLAN.md`, backlog R6)
   is planned work, not a new test approach.
+- 2026-12-15: the Java side is reused by fingerprint, not by jar path. A finished Java output dir
+  holds `java_fingerprint.json`: a hash of the jar minus the ffb-ai classes the dump cannot reach
+  from `FumbblReplayParser` (ffb-common, ffb-server, libraries taken whole), plus the corpus files'
+  sizes and mtimes (`scripts/replay_java_fingerprint.py`). `scripts/replay_java_run.py --jar J
+  --out O` reuses a saved output with J's fingerprint (no JVM) or runs Java and stamps O;
+  `replay_parity_check.py --java-jar J` does the lookup. A manifest java entry with
+  `"fingerprint"` stays valid after its jar is deleted. Test: `scripts/test_replay_java_fingerprint.py`.
 
 ## 3. Machine and housekeeping
 
