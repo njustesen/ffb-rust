@@ -242,6 +242,45 @@ fn ask_core(
     } else {
         reroll_skill
     };
+    ask_core_resolved(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill, modification_skill,
+        menu_property, default_value_key, messages)
+}
+
+/// 1121 / head `ReRollService.askForReRollIfAvailable(ReRollRequest)` for a request with an
+/// ignore set (`ReRollService.java:37-44`): a null skill resolves to the acting player's unused
+/// source for the action minus `ignore`, or any other player's `UtilCards.getRerollSource`; the
+/// resolved skill (or none) goes to the mechanic as is.
+pub fn ask_for_reroll_if_available_request(
+    game: &mut Game,
+    player_id: &str,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    ignore: &[ffb_model::enums::SkillId],
+) -> Option<AgentPrompt> {
+    let reroll_skill = if game.acting_player.player_id.as_deref() == Some(player_id) {
+        crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore)
+    } else {
+        game.player(player_id)
+            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action))
+    };
+    ask_core_resolved(game, Some(player_id), rerolled_action, minimum_roll, fumble, reroll_skill, None,
+        None, None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ask_core_resolved(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    reroll_skill: Option<ReRollSource>,
+    modification_skill: Option<ffb_model::enums::SkillId>,
+    menu_property: Option<&str>,
+    default_value_key: Option<&str>,
+    messages: Option<Vec<Option<String>>>,
+) -> Option<AgentPrompt> {
     let mut prompt = re_roll_offer(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill.clone());
     // Java `reRollSkill`: the caller-supplied (action-keyed) skill, resolved to its Skill.
     let dialog_re_roll_skill = reroll_skill.as_ref().and_then(|src| {
@@ -564,14 +603,42 @@ pub fn ask_for_re_roll_modifier_choice(
     combinations: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
     re_roll_allowed: bool,
 ) -> Option<AgentPrompt> {
+    let player_id = game.acting_player.player_id.clone()?;
+    ask_for_re_roll_modifier_choice_for(game, &player_id, rerolled_action, minimum_roll, re_roll_skill, ignore_skills,
+        messages, roll, options, combinations, re_roll_allowed)
+}
+
+/// `ask_for_re_roll_modifier_choice` for any player (1121 `ReRollRequest.forPlayer(gameState,
+/// player, ..)`): `ReRollService.java:24-44` resolves a null re-roll skill from the acting player's
+/// unused source for the action (minus the request's ignore set), or for any other player from
+/// `UtilCards.getRerollSource(player, action)`. The dialog goes to the player's coach.
+#[allow(clippy::too_many_arguments)]
+pub fn ask_for_re_roll_modifier_choice_for(
+    game: &mut Game,
+    player_id: &str,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    re_roll_skill: Option<ffb_model::enums::SkillId>,
+    ignore_skills: &[ffb_model::enums::SkillId],
+    messages: Option<Vec<String>>,
+    roll: i32,
+    options: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+    combinations: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+    re_roll_allowed: bool,
+) -> Option<AgentPrompt> {
     use ffb_model::enums::ReRollProperty;
     use ffb_model::model::property::named_properties::NamedProperties;
-    let player_id = game.acting_player.player_id.clone()?;
-    // ReRollService :27-29: no explicit skill → the acting player's unused source for the action.
+    let player_id = player_id.to_string();
+    let is_acting = game.acting_player.player_id.as_deref() == Some(player_id.as_str());
     let re_roll_skill = re_roll_skill.or_else(|| {
-        crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore_skills)
-            .and_then(|src| game.player(&player_id)
-                .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name)))
+        let src = if is_acting {
+            crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore_skills)
+        } else {
+            game.player(&player_id)
+                .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action))
+        };
+        src.and_then(|src| game.player(&player_id)
+            .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name)))
     });
     if minimum_roll < 0 {
         return None;

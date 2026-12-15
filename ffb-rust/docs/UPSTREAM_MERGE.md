@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 159 | 0 | 16 | 58 | 233 |
+| behaviour | 162 | 0 | 16 | 55 | 233 |
 | refactor | 30 | 0 | 93 | 2 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 12 | 0 | 2 | 2 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
 | game-option | 2 | 5 | 0 | 1 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 208 | 5 | 143 | 64 | 420 |
+| all | 211 | 5 | 143 | 61 | 420 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 8 | 0 | 2 | 6 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
@@ -875,7 +875,16 @@ none rows of this group:
 
 Not ported, as command validation (honest clients unchanged): n325's OfferedReRollSourceService (StepBlockRoll / StepBlockRollMultiple / AbstractStepWithReRoll / StepApothecary(Multiple) / StepSwoop / multi-block Dauntless and Foul Appearance ignore a source the dialog did not offer), StepBlockRoll's `break` on a non-Pro command source, and n321's client-only RE_ROLL_FALLBACK dialog. The agents answer the explicit dialogs as before: the team re-roll is "Team ReRoll", which `use_reroll` decomposes at the switch.
 
-### Open rows (64)
+**Group u15kb-3, pick-up (3 rows; open 64 -> 61).** n239 and n240 are PR #323 (master 10-23), the same PR as the dodge rework, so they join OPTIONAL_DODGE_MODIFIERS (on at 1121). n239's stalling check (Sure Hands asked instead of used when failing would trigger a stalling roll) is an intermediate state that n240 removes the same day; no oracle point carries it, so the switch ports the end state. n369 (PR #375, master 11-22) ships only at the head and gets its own switch.
+
+| row | switch | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point | Rust | tests |
+|---|---|---|---|---|---|
+| n239, n240 | OPTIONAL_DODGE_MODIFIERS | bb2025 `StepPickUp.java:139-219` executeStep (a re-roll rolls a fresh die), `:221-268` pickUp: the pick-up player's skill re-roll (Sure Hands) used by itself unless Secure the Ball (:248-254), else `askForReRollIfAvailable(player, PICK_UP, min, false)` (:256, reRollProperties dialog); the report on every roll (:243) | 1121 bb2025 `StepPickUp.java:145-188` handleCommand (CLIENT_RE_ROLL_MODIFIER_CHOICE: skills marked used, ReportSkillUse ADD_AGILITY_MODIFIER, the same die re-evaluated; the accepted-answer checks :152-159 are command validation), `:190-263` executeStep, `:282-315` pickUp (`pickupRoll` kept; the report only on a rolled die :300-308), `:317-347` offerRescue (Secure the Ball keeps the old prompt; otherwise PickupModifierSelectionService options, the skill re-roll used by itself only when no option exists, else ReRollService with `ReRollModifierChoiceDialogParameterFactory(pickupRoll, options, combinations, !reRollUsed)`), `:352-396` JSON (PICKUP_ROLL, RE_ROLL_USED, AWAITING_RESCUE, SELECTED_AGILITY_MODIFIER_SKILLS); `PickupModifierSelectionService.java`; `OptionalRollModifierService.java:16-32`; `skill/bb2025/special/ConsummateProfessional.java:44-49` (optional PickupModifier -1); `SkillUse` ADD_AGILITY_MODIFIER; `ReRollService.java:24-44` (the null re-roll skill of another player is `UtilCards.getRerollSource`) | bb2025 `move_/step_pick_up.rs` (`rework_on`, `handle_command_1121`, `execute_step_1121`, `pick_up_1121`, `offer_rescue`, JSON keys written only by the rework); `util/pickup_modifier_selection_service.rs`, `util/optional_roll_modifier_service.rs` (new; Consummate Professional's optional -1 on the agility tests, bb2025 from the switch on); `step/util_server_re_roll.rs` (`ask_for_re_roll_modifier_choice_for`: any player, ReRollService resolution); `SkillUse::ADD_AGILITY_MODIFIER` | `step_pick_up::optional_pickup_modifiers` (`a_failed_pick_up_is_asked_in_the_modifier_choice_dialog_from_the_switch_on`, `sure_hands_re_rolls_by_itself_without_a_modifier_option`, `consummate_professional_rescues_the_kept_die`, `the_rescue_state_round_trips_in_json`) |
+| n369 | SECURE_THE_BALL_IGNORES_SURE_HANDS | as above (:256, no re-roll skill) | head `StepPickUp.java:323-328`: `ReRollService` with `ignoreSkills` = the skills with `canRerollPickUp` (Sure Hands, `SureHands.java`); 1121 `:320-323` (the player overload, Sure Hands resolved by RE_ROLL_SKILL_ALWAYS_RESOLVED); n368 (658695091, all skills ignored) is superseded the same day | `step_pick_up.rs` `offer_rescue`; `step/util_server_re_roll.rs` `ask_for_reroll_if_available_request` (a request with an ignore set) | `secure_the_ball_ignores_sure_hands_from_the_switch_on`, `u15j_switches_by_oracle_point` |
+
+Notes: the 3.2.0 pick-up tests are pinned to `ServerRevision::base()` (`make_game`). Consummate Professional has no bb2025 skill definition in Rust yet (the bb2025 star data drops it, `data/star_players/bb2025.json`), so no bb2025 player can field it; the optional-modifier path is ported and unit-tested with the skill added to a test player.
+
+### Open rows (61)
 
 - n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
 - n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
@@ -890,8 +899,6 @@ Not ported, as command validation (honest clients unchanged): n325's OfferedReRo
 - n129 `34dd56ce8` (07-06, common, dwarfen grit, behaviour): InjuryTypeKegHit made modification-aware (equivalent without Dwarfen Grit)
 - n130 `47cdda727` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeSabotaged modification-aware; bb2025 StepDropFallingPlayers wraps attacker injury in DropPlayerContext; Block/BlitzBlock add HANDLE_DROP_PLAYER_CONTEXT ...
 - n177 `2b9c0a9ee` (08-06, bb2025/common, ball and chain, behaviour): InjuryTypeBallAndChain (all editions): injury roll HARD-CODED to {5,5} (diceRoller.rollInjury() commented out, still so at upstream HEAD) -> no injury dice rolled for ...
-- n239 `2717f2c61` (10-23, bb2025/common, optional roll modifiers, behaviour): bb2025 StepPickUp rework: failed pick-up keeps the die; Consummate Professional (optional PickupModifier) offered with the re-roll in a reRollModifierChoice dialog ...
-- n240 `8e93330c3` (10-23, bb2025, optional roll modifiers, behaviour): bb2025 StepPickUp: drops the stalling check from 239, Sure Hands re-roll is auto-used again whenever no Consummate Professional option exists
 - n241 `b8da8b8b3` (10-23, bb2016/bb2020/bb2025/mixed, jump, behaviour): New bb2025 StepJumpUp + bb2025 JumpUpBehaviour (bb2016/bb2020 keep old StepJumpUp/JumpUpBehaviour, only moved to mixed/bb2020 packages): failed Jump Up keeps the die ...
 - n245 `9c8c8060c` (10-23, bb2025, jump, behaviour): bb2025 JumpUpBehaviour/StepJumpUp: failed Jump Up again offers team re-roll / Pro (via ReRollService + ReRollModifierChoiceDialogParameterFactory) together with ...
 - n248 `9e238e2e1` (10-23, bb2025/common, right stuff, behaviour): bb2025 StepRightStuff (TTM/KTM landing): failed landing keeps the die; Consummate Professional offered with re-rolls in reRollModifierChoice dialog (replaces ...
@@ -927,7 +934,6 @@ Not ported, as command validation (honest clients unchanged): n325's OfferedReRo
 - n336 `975982fa7` (12-05, common, inducements, behaviour): Bretonnian Pastries no longer purchasable unless the game options set a maximum above 0
 - n337 `a8758a311` (11-12, bb2025/common, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: Wide Zone mode treats the 4 columns nearest each end zone as critical (Situational keeps the end-zone column); only for coaches with ...
 - n338 `a43be1b60` (11-12, bb2025/bb2020, dodge on stumble, behaviour): bb2025 DodgeBlockChoiceService: a missing setting now counts as Situational (was Always); bb2025 StepMoveBallAndChain: no Whirling Dervish re-roll prompt when the ...
-- n369 `ab1d426db` (11-22, bb2025, secure the ball, behaviour): bb2025 StepPickUp Secure the Ball re-roll prompt ignores only Sure Hands (new property canRerollPickUp on common SureHands) instead of all skills
 - n380 `05cba2085` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 KnockoutReserveService: pastries also offered for KO injuries with null apothecary status; uses InducementSet.forUsage; StepApothecaryMultiple legacy team id ...
 - n381 `852ed6dec` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 StepApothecary/StepApothecaryMultiple: Bretonnian Pastries offered inside the apothecary dialog(s) (alone if no apothecary is asked), declining apothecary ...
 - n384 `0368b7453` (12-05, bb2025, bretonnian pastries, behaviour): bb2025 KnockoutReserveService.use: failed pastries roll resets the offer (DO_REQUEST / NO_APOTHECARY) so the apothecary dialog is shown again (more pastries or the ...

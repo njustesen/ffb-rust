@@ -40,6 +40,8 @@ pub mod feeding_victim_service;
 pub mod offered_skill_service;
 pub mod agility_modifier_selection_service;
 pub mod dodge_modifier_selection_service;
+pub mod pickup_modifier_selection_service;
+pub mod optional_roll_modifier_service;
 
 pub use server_util_block::ServerUtilBlock;
 pub use util_server_player_move::UtilServerPlayerMove;

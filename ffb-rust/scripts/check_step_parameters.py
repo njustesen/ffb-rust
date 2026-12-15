@@ -94,6 +94,8 @@ UPSTREAM_CLASS_KEYS = {
     ("StepDropFallingPlayers", "accept", "BALL_KNOCKED_LOOSE"): "STRIP_BALL_NO_SAFE_PAIR_OF_HANDS",
     ("StepInitScatterPlayer", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
     ("StepMoveBallAndChain", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
+    # §U1.5 group B (u15kb): the 1121 pick-up rework reports ADD_AGILITY_MODIFIER.
+    ("StepPickUp", "report", "REPORTSKILLUSE"): "OPTIONAL_DODGE_MODIFIERS",
 }
 
 

@@ -390,6 +390,10 @@ pub const SWITCHES: &[Switch] = &[
     // u15j n347 (219e85348, master 11-19): bb2025 ReallyStupidBehaviour, a Distracted adjacent
     // team-mate gives no help.
     Switch { name: "REALLY_STUPID_DISTRACTED_NO_HELP", commit: "219e85348094d2ccf83c49fdd26d269c30a9baa1", date: "2026-11-19" },
+    // u15kb n369 (ab1d426db, PR #375 merged 11-22 before PR #373): bb2025 StepPickUp's Secure the
+    // Ball re-roll prompt ignores only Sure Hands (canRerollPickUp); n368 (658695091, all skills)
+    // is superseded the same day.
+    Switch { name: "SECURE_THE_BALL_IGNORES_SURE_HANDS", commit: "ab1d426db5ec976d14bdbe3d02cd56850086812a", date: "2026-11-22" },
     // u15kb n349 (b3d067bf7, master 11-22): bb2025 StepCatchScatterThrowIn catches
     // CATCH_MISSED_PASS in its own mode (no scatter -1).
     Switch { name: "CATCH_MISSED_PASS_KEEPS_MODE", commit: "b3d067bf70f79918607b09172b476ab4717eb182", date: "2026-11-22" },
@@ -684,6 +688,8 @@ pub mod sw {
     pub const CATCH_MISSED_PASS_KEEPS_MODE: usize = index_of("CATCH_MISSED_PASS_KEEPS_MODE");
     /// bb2025 StepCatchScatterThrowIn: CATCH_ACCURATE_PASS_EMPTY_SQUARE is caught in its own mode.
     pub const CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE: usize = index_of("CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE");
+    /// bb2025 StepPickUp: the Secure the Ball re-roll prompt ignores Sure Hands.
+    pub const SECURE_THE_BALL_IGNORES_SURE_HANDS: usize = index_of("SECURE_THE_BALL_IGNORES_SURE_HANDS");
     /// bb2025 StepResolvePass: an inaccurate bomb lands as CATCH_MISSED_BOMB.
     pub const CATCH_MISSED_BOMB: usize = index_of("CATCH_MISSED_BOMB");
     // ── end §U1.5 ledger group B (u15kb) ──
@@ -725,7 +731,8 @@ mod u15j_tests {
                            (sw::DODGE_NO_NULL_SKILL_REPORT, "0909"), (sw::RE_ROLL_SKILL_ALWAYS_RESOLVED, "0909"),
                            (sw::FORGONE_COUNTS_AS_ACTED, "u14head"),
                            (sw::CATCH_MISSED_PASS_KEEPS_MODE, "u14head"), (sw::CATCH_MISSED_BOMB, "u14head"),
-                           (sw::CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE, "u14head")] {
+                           (sw::CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE, "u14head"),
+                           (sw::SECURE_THE_BALL_IGNORES_SURE_HANDS, "u14head")] {
             assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
             let points = ["0909", "1121", "u14head"];
             let from = points.iter().position(|p| *p == first).unwrap();
