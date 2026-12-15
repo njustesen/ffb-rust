@@ -130,6 +130,9 @@ def main():
         lines.append("set FFB_DRIVE_TRACE=1")
     if a.state_trace:
         lines.append("set FFB_TRACE=1")
+    # The oracle point (U1.8: FFB_SERVER_REVISION=u14head) carries over from the caller.
+    if os.environ.get("FFB_SERVER_REVISION"):
+        lines.append(f"set FFB_SERVER_REVISION={os.environ['FFB_SERVER_REVISION']}")
     lines.append(f'start "" /AFFINITY 7FF /B /WAIT {a.exe.replace("/", chr(92))} {" ".join(args)} '
                  f"> {out}\\out.log 2> {out}\\err.log")
     path = os.path.join(a.out, "run.cmd")

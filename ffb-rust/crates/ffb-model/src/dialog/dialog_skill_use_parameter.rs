@@ -22,6 +22,12 @@ pub struct DialogSkillUseParameter {
     /// member; only the 1121 bb2025 jump (free modifier skill question) sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub messages: Option<Vec<String>>,
+    /// U1.8 BULLSEYE_SCATTER_CHOICE (n398-n404; head DialogSkillUseParameter.java:77-89
+    /// `thrownPlayerCoordinate`, written as "playerCoordinate" when set, :165-167): the square the
+    /// thrown player is shown in while the Bullseye re-roll dialog is open. Only the head bb2025
+    /// StepInitScatterPlayer.offerScatterReRoll sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thrown_player_coordinate: Option<crate::types::FieldCoordinate>,
 }
 
 impl DialogSkillUseParameter {
@@ -103,6 +109,10 @@ impl DialogSkillUseParameter {
         if let Some(messages) = &self.messages {
             o.insert("messageArray".into(), jj::string_array(messages));
         }
+        // head toJsonValue :165-167: `if (thrownPlayerCoordinate != null) PLAYER_COORDINATE.addTo`.
+        if let Some(coordinate) = self.thrown_player_coordinate {
+            o.insert("playerCoordinate".into(), jj::field_coordinate_or_null(Some(coordinate)));
+        }
         Ok(Value::Object(o))
     }
 }
@@ -139,6 +149,16 @@ mod tests {
         assert!(p.to_json_value(Rules::Bb2025).unwrap().get("messageArray").is_none());
         p.messages = Some(vec!["why".into()]);
         assert_eq!(p.to_json_value(Rules::Bb2025).unwrap()["messageArray"], json!(["why"]));
+    }
+
+    /// U1.8: head DialogSkillUseParameter.toJsonValue :165-167 writes `playerCoordinate` only when
+    /// the thrown player's square is set (the Bullseye re-roll dialog); otherwise no member.
+    #[test]
+    fn the_head_thrown_player_coordinate_is_written_as_player_coordinate() {
+        let mut p = DialogSkillUseParameter { player_id: Some("p1".into()), ..Default::default() };
+        assert!(p.to_json_value(Rules::Bb2025).unwrap().get("playerCoordinate").is_none());
+        p.thrown_player_coordinate = Some(crate::types::FieldCoordinate::new(10, 8));
+        assert_eq!(p.to_json_value(Rules::Bb2025).unwrap()["playerCoordinate"], json!([10, 8]));
     }
 
     #[test]
