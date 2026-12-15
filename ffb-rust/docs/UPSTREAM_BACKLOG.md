@@ -453,6 +453,65 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     **13/13 at u14head** (`ffb-ai-cert31h.jar`) and **13/13 at base** (`ffb-ai-cert31.jar`).
     Shared with bb2025: (2) the bomb option and (3') the mixed StepInitPassing guard; (1) and
     (3) are bb2020-only.
+  - 12-15 (bb2025 agent, branch worktree-agent-a88797f63d8ffcb0d): the **bb2025 non-goblin reds**
+    of the cert31h star sweep (171 cells when scanned, sweep at ~1,860/4,012). Grouped by first
+    difference:
+    (B1) **Bombs do not bounce in local games**, about 40 seeds: the same cause as (2) above.
+    I had my own port of it; I dropped it for the u15 one.
+    (B2) **Bullseye re-roll dialog** (38 cells; same hash, different dialog parameters).
+    BULLSEYE_SCATTER_CHOICE's dialog (u14head StepInitScatterPlayer.java:399-436) carries the
+    messages "This is scatter N of M." plus "The player would land out of bounds!" or the
+    target square, and the thrown player's square (DialogSkillUseParameter.java:75-192,
+    serialized `playerCoordinate`). Tests
+    `the_bullseye_re_roll_dialog_names_the_scatter_and_the_thrown_players_square` and
+    `the_head_thrown_player_coordinate_is_written_as_player_coordinate`.
+    (B3) **Skill re-roll on the modifier-choice dialog** (17 seeds: Catch 8, Diving Tackle then
+    Dodge 8, Steady Footing then Dodge 1). This is a harness gap. On a
+    DialogReRollModifierChoiceParameter the head ParityRunner (:2308-2309, :5276-5300) uses the
+    skill only through `usesSingleDieSkillReRoll`: a single-die-once-per-period skill or a gaze
+    re-roll. The Rust heuristic used any skill. Fixed in `harness_uses_re_roll_skill`; test
+    `the_modifier_choice_dialog_uses_only_single_die_or_gaze_re_roll_skills`.
+    (B4) **Team re-roll draw on a Pro-only modifier-choice dialog** (4 seeds: Pro on a failed
+    Dodge or Pick Up, then a turnover, then a different first activation). On that dialog the head
+    harness passes `hasProperty(TRR)` (:2314-2317), and `reRollSourceFor` returns null without a
+    draw (:5322-5324). The engine's `team_re_roll_option` also counts Pro and Mascot, so Rust
+    drew. Fixed in `harness_asks_team_re_roll`; test
+    `the_modifier_choice_dialog_asks_for_a_team_re_roll_only_when_trr_is_listed`.
+    (B5) **Pass faces graded at the game's revision** (about 4 cells, goForItRoll vs passRoll).
+    Java BallMoves.gradeFaces (:247-266) grades through the oracle's PassMechanic, where a
+    modified 1 is INACCURATE at the head (1c5ceb093; bb2025 PassMechanic.java:82). `pass_weight`
+    now uses `pass_mechanic_in(g)` through the new `grade_faces`; test
+    `the_pass_face_grades_follow_the_games_revision`.
+    (B6) **Dump-off tacklezones** (2 cells). DUMP_OFF_COUNTS_STOOD_UP_BLOCKER was switched in the
+    bb2025 mechanic, but not in `PassModifierFactory::pass_modifiers`, its copy that builds the
+    pass roll's modifiers. Rust reported "1 Tacklezone" where Java reported "2 Tacklezones"
+    (seed 1293514). Now gated (bb2025 only); test
+    `the_dump_off_tacklezone_count_follows_the_revision`.
+    (B7) **Harness gaps in the Java ParityRunner**, fixed in the head jar
+    **`D:/ffb_scratch/a25h/ffb-ai-u14-head-f6.jar`** (built in the clone
+    `D:/ffb_scratch/a25h/u14_head_f6`, branch u14-head, commits a2bc89eec and 680824c4e; head
+    engine untouched):
+    (a) RE_ROLL_FOR_TARGETS_PROPERTIES (4f32a2865; bb2025 AbstractStepModifierMultipleBlock
+    :24-36) was unhandled, so Grim Ironjaw's Dauntless multiple block stuck. 3 cells; the jar now
+    answers with the base decline.
+    (b) USE_APOTHECARIES was injected for no team. bb2025 StepApothecaryMultiple :278-281 only
+    accepts it from the handled team's coach (`isFromHandledTeam`, d39d36616), so the game stuck
+    at APOTHECARY_MULTIPLE (chaos vs dwarf seed 1295759). `getDialogTeamId` now names the team.
+    **The f6 jar is the oracle for any further head-oracle run; the bb2020 agent's cells may need
+    it too.**
+    Re-run of the bb2025 non-goblin red cells (same seeds, u14head, exe
+    `D:/ffb_scratch/a25h/ffb-parity-a25h-2.exe` on u15 + B2-B6, f6 jar, `D:/ffb_scratch/a25h/rr2`):
+    **190 of 191 green** when it was stopped. 222 cells were listed by then; the coordinator's
+    re-freeze ended the run. The earlier residuals (seeds 1295581, 1295684, 1297764, 1294103/4,
+    1295759, 1298413, 1298194, 1294365, 1293514, 1295168) are all green in it. One red remains:
+    snotling v underworld [bomber_dribblesnot | ripper_bolgrot] seed **1300303** i=62. Both sides
+    show the same reRollProperties dialog for Ripper's failed Regeneration (LONER, TRR, skill
+    Thinking Man's Troll) and both draw at the same running total (318). Rust takes the team
+    re-roll, which is reported as a Thinking Man's Troll re-roll; Java takes none. Open: the two
+    heuristics decide this REGENERATION/Loner re-roll differently, or the head server drops the
+    harness's TEAM_RE_ROLL answer.
+    Gates: workspace **16,923 passed / 0 failed** on u15 + these changes. The 10-cell base gate
+    (base and u14head) was **not run** before the re-freeze.
 
 ## U2 — BB2025 replays on the head oracle
 
