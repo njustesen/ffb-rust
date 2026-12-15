@@ -155,7 +155,8 @@ impl ClientStateFactory {
                 } else {
                     ClientStateId::WaitForOpponent
                 }),
-                TurnMode::PassBlock => Some(if game.home_playing {
+                // 1121 ClientStateFactory.java:227-228 (n281): `case DUMP_OFF_PASS_BLOCK:` too.
+                TurnMode::PassBlock | TurnMode::DumpOffPassBlock => Some(if game.home_playing {
                     ClientStateId::PassBlock
                 } else {
                     ClientStateId::WaitForOpponent

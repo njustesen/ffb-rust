@@ -644,8 +644,9 @@ impl Agent for RandomAgent {
                 // CONFIRM_END_ACTION dialog forever (dark_elf bb2020 seed 61 i=217 — the Java
                 // harness hit its 2M-iteration cap). ParityRunner filters its snapshot with the
                 // identical rule so idx % N stays aligned.
-                let live_actions: Vec<PlayerAction> = if gs.game.turn_mode
-                    == ffb_model::enums::TurnMode::PassBlock
+                // (`is_pass_block`: PASS_BLOCK, and the bb2025 DUMP_OFF_PASS_BLOCK window of
+                // §U1.5 DUMP_OFF_PASS_BLOCK, which only a 1121 server opens.)
+                let live_actions: Vec<PlayerAction> = if gs.game.turn_mode.is_pass_block()
                 {
                     live_actions.into_iter().filter(|a| matches!(a,
                         PlayerAction::Move | PlayerAction::Treacherous | PlayerAction::BlackInk
@@ -939,7 +940,7 @@ impl Agent for RandomAgent {
                 // target is drawn (amazon seeds 8/11: the OTB defender stays put in Java).
                 // (Unchanged under --coverage-bias: the random contract's INIT_MOVING deselects
                 // the window mover in Java too, ParityRunner INIT_MOVING with no heuristic.)
-                if gs.game.turn_mode == ffb_model::enums::TurnMode::PassBlock {
+                if gs.game.turn_mode.is_pass_block() {
                     return Action::EndPlayerAction;
                 }
                 // A GAZE activation's phase-2 command was the CLIENT_GAZE (folded into the

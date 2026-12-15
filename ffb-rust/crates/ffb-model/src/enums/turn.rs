@@ -41,6 +41,10 @@ pub enum TurnMode {
     /// Upstream after 3.2.0 (0909 TurnMode.java:11, after SOLID_DEFENCE; §U1.5 DWARFEN_WISDOM):
     /// bb2025 StepDwarfenWisdom's re-setup. Appended here so no 3.2.0 ordinal moves.
     DwarfenWisdom,
+    /// Upstream after 3.2.0 (n281 43a845f6c; 1121 TurnMode.java:26, §U1.5 DUMP_OFF_PASS_BLOCK):
+    /// the pass block of the active team during an opposing Dump-off. Set only by the bb2025
+    /// StepPassBlock with the switch on.
+    DumpOffPassBlock,
 }
 
 impl TurnMode {
@@ -80,6 +84,7 @@ impl TurnMode {
             TurnMode::ThenIStartedBlastin => "thenIStartedBlastin",
             TurnMode::PlaceCarriedPlayer => "placeCarriedPlayer",
             TurnMode::DwarfenWisdom => "dwarfenWisdom",
+            TurnMode::DumpOffPassBlock => "dumpOffPassBlock",
         }
     }
 
@@ -124,12 +129,21 @@ impl TurnMode {
             TurnMode::ThenIStartedBlastin,
             TurnMode::PlaceCarriedPlayer,
             TurnMode::DwarfenWisdom,
+            TurnMode::DumpOffPassBlock,
         ]
     }
 
     /// Whether to check for active negatrait (BoneHead/ReallyStupid/etc.) at turn start.
+    /// 1121 TurnMode.java:45 (n281): `!isPassBlock()` in place of `!= PASS_BLOCK`; the same at
+    /// base, where DUMP_OFF_PASS_BLOCK never occurs.
     pub fn check_negatraits(self) -> bool {
-        !matches!(self, TurnMode::KickoffReturn | TurnMode::PassBlock) && !self.is_bomb_turn()
+        !(self == TurnMode::KickoffReturn || self.is_pass_block()) && !self.is_bomb_turn()
+    }
+
+    /// 1121 TurnMode.java:48-50 (n281 43a845f6c): PASS_BLOCK or DUMP_OFF_PASS_BLOCK. At base
+    /// (3.2.0) only PASS_BLOCK can be set, so every `isPassBlock()` site reads as `== PASS_BLOCK`.
+    pub fn is_pass_block(self) -> bool {
+        matches!(self, TurnMode::PassBlock | TurnMode::DumpOffPassBlock)
     }
 
     pub fn is_bomb_turn(self) -> bool {

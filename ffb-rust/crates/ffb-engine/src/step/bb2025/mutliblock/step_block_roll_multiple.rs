@@ -187,7 +187,7 @@ impl StepBlockRollMultiple {
                     .unwrap_or(false))
                 .unwrap_or(false);
             let single_die_source: Option<ReRollSource> = game.player(&acting_player_id)
-                .filter(|p| p.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
+                .filter(|p| p.has_skill_property_in(game.rules, NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
                 .map(|_| ReRollSource::new("Consummate Professional"));
 
             for roll in &mut self.block_rolls {

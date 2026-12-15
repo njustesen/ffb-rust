@@ -111,28 +111,43 @@ pub trait RollMechanic: Send + Sync {
                     .eligible_for_pro(game, player, game.original_bombardier.as_deref()),
         };
         let state = game.field_model.player_state(&player.id).unwrap_or_default();
+        // 1121 bb2025 RollMechanic.isProReRollAvailable (:526-530, n281 43a845f6c): a pass block
+        // during a dump-off is not an activation, so Pro cannot be used. DUMP_OFF_PASS_BLOCK is
+        // set only by the bb2025 StepPassBlock under §U1.5 DUMP_OFF_PASS_BLOCK.
+        if game.turn_mode == TurnMode::DumpOffPassBlock {
+            return false;
+        }
         eligible
             && player.has_skill_property(NamedProperties::CAN_REROLL_ONCE_PER_TURN)
             && !state.has_used_pro()
     }
 
     /// Java: isSingleUseReRollAvailable — single-use re-rolls remain on TurnData.
+    /// 1121 bb2025 (:545-548, n317): from `findReRollTurnData` (the same as `getTurnData()`
+    /// unless bb2025 PASS_BLOCK under §U1.5 PASS_BLOCK_TEAM_RE_ROLL).
     fn is_single_use_re_roll_available(&self, game: &Game, player: &Player) -> bool {
-        self.is_team_re_roll_available_amount(game, player, game.turn_data().single_use_rerolls)
+        self.is_team_re_roll_available_amount(game, player,
+            crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game).single_use_rerolls)
     }
 
-    /// Java: isTeamReRollAvailable — team has TRR and mode allows it.
+    /// Java: isTeamReRollAvailable — team has TRR and mode allows it (1121 bb2025 :551-554).
     fn is_team_re_roll_available(&self, game: &Game, player: &Player) -> bool {
-        self.is_team_re_roll_available_amount(game, player, game.turn_data().rerolls)
+        self.is_team_re_roll_available_amount(game, player,
+            crate::mechanic::bb2025::roll_mechanic::re_roll_turn_data(game).rerolls)
     }
 
-    /// Java: isTeamReRollAvailable(amount) guarded form.
+    /// Java: isTeamReRollAvailable(amount) guarded form. 1121 bb2025 (:557-568, n317): the re-roll
+    /// team and turn data (`findReRollTeam` / `findReRollTurnData`), and PASS_BLOCK no longer in
+    /// `modesProhibitingReRolls`.
     fn is_team_re_roll_available_amount(&self, game: &Game, player: &Player, amount: i32) -> bool {
-        let td = game.turn_data();
+        use crate::mechanic::bb2025::roll_mechanic as rm25;
+        let td = rm25::re_roll_turn_data(game);
         if td.reroll_used { return false; }
         if amount <= 0 { return false; }
-        if !self.allows_team_re_roll(game.turn_mode) { return false; }
-        if !game.active_team().has_player(&player.id) { return false; }
+        let allowed = self.allows_team_re_roll(game.turn_mode)
+            || (game.turn_mode == TurnMode::PassBlock && rm25::pass_block_team_re_roll(game));
+        if !allowed { return false; }
+        if !rm25::re_roll_team(game).has_player(&player.id) { return false; }
         let home_has = game.team_home.has_player(&player.id);
         let away_has = game.team_away.has_player(&player.id);
         let mode = game.turn_mode;

@@ -53,7 +53,8 @@ pub fn current_state(game: &Game, our_team_id: &str) -> ClientStateId {
 
         TurnMode::Interception => ClientStateId::Interception,
 
-        TurnMode::PassBlock => {
+        // 1121 ClientStateFactory.java:228 (n281): `case DUMP_OFF_PASS_BLOCK:` too.
+        TurnMode::PassBlock | TurnMode::DumpOffPassBlock => {
             if is_our_turn {
                 ClientStateId::PassBlock
             } else {

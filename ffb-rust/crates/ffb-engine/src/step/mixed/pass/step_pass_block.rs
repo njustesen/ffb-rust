@@ -52,6 +52,28 @@ pub struct StepPassBlock {
     /// the window opens and restored when it closes. Its JSON key (PLAYER_STATE_OLD) is not
     /// written: `json_fields` only sees the rules, and 3.2.0 has no such key.
     pub old_acting_player_state: Option<ffb_model::enums::PlayerState>,
+    /// 1121 bb2025 StepPassBlock `oldActingPlayer` (n278 b3664af23, §U1.5 DUMP_OFF_PASS_BLOCK): the
+    /// snapshot of the acting player whose action a dump-off interrupted (`ActingPlayer.snapshot`),
+    /// restored when the pass block ends (`restoreFrom`). Its JSON key (ACTING_PLAYER) is not
+    /// written: `json_fields` only sees the rules, and 3.2.0 has no such key.
+    pub old_acting_player: Option<ffb_model::model::acting_player::ActingPlayer>,
+    /// 1121 bb2025 `oldDefenderId` (n278 / n280): the defender of the interrupted action.
+    pub old_defender_id: Option<String>,
+    /// 1121 bb2025 `oldTargetSelectionState` (n281 43a845f6c).
+    pub old_target_selection_state: Option<ffb_model::model::target_selection_state::TargetSelectionState>,
+}
+
+/// §U1.5 DUMP_OFF_PASS_BLOCK (PR #331, master 10-24): the bb2025 StepPassBlock of 1121.
+fn dump_off_pass_block(game: &Game) -> bool {
+    game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::DUMP_OFF_PASS_BLOCK)
+}
+
+/// §U1.5 PASS_BLOCK_TEAM_RE_ROLL (PR #348, master 10-30; n318 / n319): the bb2025 StepPassBlock
+/// clears the move squares when the pass block ends.
+fn pass_block_clears_move_squares(game: &Game) -> bool {
+    game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::PASS_BLOCK_TEAM_RE_ROLL)
 }
 
 impl StepPassBlock {
@@ -76,11 +98,13 @@ impl StepPassBlock {
         }
 
         // Java: no pass block for bombs or hand over or dump off (atm)
+        // 1121 bb2025 StepPassBlock.java:130-133 (n278, §U1.5 DUMP_OFF_PASS_BLOCK): dump off is
+        // no longer excluded.
         if game.turn_mode.is_bomb_turn() {
             return StepOutcome::next();
         }
         if let Some(ta) = game.thrower_action {
-            if ta == PlayerAction::DumpOff
+            if (ta == PlayerAction::DumpOff && !dump_off_pass_block(game))
                 || ta == PlayerAction::HandOver
                 || ta == PlayerAction::HandOverMove
             {
@@ -96,13 +120,14 @@ impl StepPassBlock {
 
         // Java: Set<Player> passBlockers = mechanic.findPassBlockers(game, opposingTeam, false);
         //       if (passBlockers.size() == 0 && fOldTurnMode == null) { NEXT_STEP; return; }
-        let pass_blockers = Self::find_pass_blockers(game, &opposing_team, false);
+        let pass_blockers = self.find_pass_blockers_excluding_interrupted(game, &opposing_team, false);
         if pass_blockers.is_empty() && self.resume.is_none() {
             return StepOutcome::next();
         }
 
 
-        if game.turn_mode == TurnMode::PassBlock {
+        // 1121 :152 `isPassBlock()` (n281): DUMP_OFF_PASS_BLOCK is set only under the switch.
+        if game.turn_mode.is_pass_block() {
             // ── Re-entry: the pass-block mini-turn is running ────────────────────────
             // Java: check if actingPlayer has dropped (failed dodge)
             if let Some(pid) = game.acting_player.player_id.clone() {
@@ -136,7 +161,7 @@ impl StepPassBlock {
             }
 
         }
-        if game.turn_mode == TurnMode::PassBlock {
+        if game.turn_mode.is_pass_block() {
             if self.end_turn {
                 let resume = self.resume.clone().expect("pass-block end without resume state");
                 // Java: restore saved states for on-pitch defenders that still have tacklezones.
@@ -152,6 +177,17 @@ impl StepPassBlock {
                     }
                 }
 
+                // 1121 bb2025 :193-197 (n278 / n280 / n281): the dump-off interrupted the action of
+                // the active player, which continues after the pass: actingPlayer.restoreFrom(
+                // oldActingPlayer) (every snapshot field), the defender and the target selection.
+                let restore_interrupted = dump_off_pass_block(game) && resume.old_turn_mode == TurnMode::DumpOff;
+                if restore_interrupted {
+                    if let Some(old) = self.old_acting_player.clone() {
+                        game.acting_player = old;
+                    }
+                    game.defender_id = self.old_defender_id.clone();
+                    game.field_model.target_selection_state = self.old_target_selection_state.clone();
+                } else {
                 // Java: actingPlayer.setPlayer(thrower); setPlayerAction(throwerAction); setHasPassed(true)
                 // setPlayer -> ActingPlayer.setPlayerId :70-100: the per-activation reset (the
                 // window cleared the acting player at :237, so the id differs) and
@@ -174,10 +210,22 @@ impl StepPassBlock {
                     game.acting_player.current_move = resume.current_move;
                     game.acting_player.goes_for_it = resume.going_for_it;
                 }
+                }
 
                 game.set_turn_mode(resume.old_turn_mode);
                 if resume.old_turn_mode != TurnMode::DumpOff {
                     game.home_playing = !game.home_playing;
+                }
+
+                // 1121 bb2025 :214-218 (n318 e0cc1b05e, kept by n319; §U1.5 PASS_BLOCK_TEAM_RE_ROLL):
+                // remove the move squares of the last pass blocker; the interrupted action of a
+                // dump-off continues, so its move squares are recomputed.
+                if pass_block_clears_move_squares(game) {
+                    game.field_model.move_squares.clear();
+                    if resume.old_turn_mode == TurnMode::DumpOff {
+                        let jumping = game.acting_player.jumping;
+                        crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(game, jumping);
+                    }
                 }
 
                 let thrower_coordinate = game.thrower_id.as_ref()
@@ -197,7 +245,7 @@ impl StepPassBlock {
         } else {
             // ── First entry: open the pass-block window if any blocker is available ──
             // Java: Set<Player> availablePassBlockers = mechanic.findPassBlockers(game, opposingTeam, true);
-            let available = Self::find_pass_blockers(game, &opposing_team, true);
+            let available = self.find_pass_blockers_excluding_interrupted(game, &opposing_team, true);
             if available.is_empty() {
                 game.report_list.add(ReportPassBlock::new(opposing_team.id.clone(), false));
                 return StepOutcome::next()
@@ -220,8 +268,18 @@ impl StepPassBlock {
             eligible_ids.sort();
             let home_defending = opposing_team.id == game.team_home.id;
 
-            game.set_turn_mode(TurnMode::PassBlock);
-            game.home_playing = !game.home_playing;
+            if dump_off_pass_block(game) && resume.old_turn_mode == TurnMode::DumpOff {
+                // 1121 bb2025 :246-255 (n278 / n280 / n281): pass blockers belong to the active
+                // team, so it keeps playing (and may use team re-rolls); the interrupted action must
+                // not affect the moves of the pass blockers (e.g. Dump-off or Foul Appearance).
+                game.set_turn_mode(TurnMode::DumpOffPassBlock);
+                self.old_acting_player = Some(game.acting_player.clone());
+                self.old_defender_id = game.defender_id.take();
+                self.old_target_selection_state = game.field_model.target_selection_state.take();
+            } else {
+                game.set_turn_mode(TurnMode::PassBlock);
+                game.home_playing = !game.home_playing;
+            }
             // 0909 StepPassBlock.java:234: fOldActingPlayerState = actingPlayer.getOldPlayerState().
             if game.server_revision.is_on(ffb_model::model::server_revision::sw::PASS_BLOCK_KEEPS_OLD_PLAYER_STATE) {
                 self.old_acting_player_state = game.acting_player.old_player_state;
@@ -233,6 +291,9 @@ impl StepPassBlock {
 
             // Java: save every on-pitch defender's state, then activate exactly the available blockers.
             let mut state_ids = vec![0u32; opposing_team.players.len()];
+            // 1121 bb2025 :266-275 (n283 351cdeed9): the interrupted player keeps being
+            // shown as acting; selecting it is prevented by its moving state.
+            let interrupted_player = self.old_acting_player.as_ref().and_then(|a| a.player_id.clone());
             for (i, player) in opposing_team.players.iter().enumerate() {
                 let on_pitch = game.field_model.player_coordinate(&player.id)
                     .map(|c| !c.is_box_coordinate())
@@ -241,6 +302,9 @@ impl StepPassBlock {
                     if let Some(state) = game.field_model.player_state(&player.id) {
                         state_ids[i] = state.0;
                         old_player_states.push((player.id.clone(), state));
+                        if interrupted_player.as_deref() == Some(player.id.as_str()) {
+                            continue;
+                        }
                         game.field_model.set_player_state(
                             &player.id,
                             state.change_active(available.contains(&player.id)),
@@ -290,6 +354,25 @@ impl StepPassBlock {
         use ffb_mechanics::on_the_ball_mechanic::OnTheBallMechanic as OnTheBallMechanicTrait;
         let mechanic = ffb_mechanics::mixed::on_the_ball_mechanic::OnTheBallMechanic::new();
         mechanic.find_pass_blockers(game, opposing_team, check_can_reach)
+    }
+
+    /// 1121 bb2025 `findPassBlockers(mechanic, team, checkCanReach)` (:305-313, n278): during a
+    /// dump-off the player whose action triggered it is still in the middle of that action and
+    /// cannot pass block. 3.2.0 calls the mechanic directly.
+    fn find_pass_blockers_excluding_interrupted(&self, game: &Game, opposing_team: &ffb_model::model::Team, check_can_reach: bool)
+        -> std::collections::HashSet<String>
+    {
+        let mut pass_blockers = Self::find_pass_blockers(game, opposing_team, check_can_reach);
+        if dump_off_pass_block(game) && game.thrower_action == Some(PlayerAction::DumpOff) {
+            let interrupted = match &self.old_acting_player {
+                Some(old) => old.player_id.clone(),
+                None => game.acting_player.player_id.clone(),
+            };
+            if let Some(id) = interrupted {
+                pass_blockers.remove(&id);
+            }
+        }
+        pass_blockers
     }
 
     /// Java: `checkNoPlayerActive(Set<Player>)`.
@@ -397,7 +480,9 @@ mod tests {
     use ffb_model::report::report_id::ReportId;
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        game
     }
 
     fn add_player(game: &mut Game, home: bool, id: &str, skills: Vec<ffb_model::model::skill_def::SkillWithValue>) {
@@ -609,6 +694,108 @@ mod tests {
             step.start(&mut game, &mut rng);
             assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
             assert_eq!(game.acting_player.old_player_state, if kept { Some(old) } else { None }, "{rev:?}");
+        }
+    }
+
+    /// A home blitzer (On The Ball himself) is interrupted by the away defender's Dump-off; a home
+    /// On The Ball team-mate may pass block.
+    fn game_with_dump_off(rev: ffb_model::model::server_revision::ServerRevision) -> Game {
+        use ffb_model::enums::{SkillId, PlayerState, PS_MOVING, PS_STANDING};
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.server_revision = rev;
+        game.home_playing = true;
+        add_player(&mut game, true, "blitzer", vec![SkillWithValue::new(SkillId::OnTheBall)]);
+        add_player(&mut game, true, "otb1", vec![SkillWithValue::new(SkillId::OnTheBall)]);
+        add_player(&mut game, false, "d1", vec![SkillWithValue::new(SkillId::DumpOff)]);
+        game.field_model.set_player_coordinate("blitzer", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_state("blitzer", PlayerState::new(PS_MOVING).change_active(true));
+        game.field_model.set_player_coordinate("otb1", FieldCoordinate::new(8, 7));
+        game.field_model.set_player_state("otb1", PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_coordinate("d1", FieldCoordinate::new(11, 7));
+        game.field_model.set_player_state("d1", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("blitzer".into(), PlayerAction::Blitz);
+        game.acting_player.current_move = 4;
+        game.acting_player.has_moved = true;
+        game.defender_id = Some("d1".into());
+        game.set_turn_mode(TurnMode::DumpOff);
+        game.thrower_id = Some("d1".into());
+        game.thrower_action = Some(PlayerAction::DumpOff);
+        game
+    }
+
+    /// 3.2.0 StepPassBlock.java:125-131 has no pass block on a dump off. 1121 bb2025
+    /// StepPassBlock.java:130-133, :246-275, :193-218 (n278 b3664af23, n280 1cc47fa52, n281
+    /// 43a845f6c, n283 351cdeed9; §U1.5 DUMP_OFF_PASS_BLOCK): the active team pass blocks in
+    /// DUMP_OFF_PASS_BLOCK without handing over play, the interrupted blitzer is excluded and keeps
+    /// his MOVING active state, the defender is cleared; at the end the blitzer's action, the
+    /// defender and the turn mode come back, and (n318, PASS_BLOCK_TEAM_RE_ROLL) the move squares
+    /// are recomputed for his action.
+    #[test]
+    fn a_dump_off_opens_the_pass_block_of_the_active_team_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut rng = GameRng::new(0);
+        let mut base = game_with_dump_off(ServerRevision::base());
+        let mut step = StepPassBlock::new();
+        step.set_parameter(&StepParameter::GotoLabelOnEnd("endPassing".into()));
+        let out = step.start(&mut base, &mut rng);
+        assert!(!out.push_self && out.pushes.is_empty(), "3.2.0: no pass block on a dump off");
+        assert_eq!(base.turn_mode, TurnMode::DumpOff);
+
+        let mut game = game_with_dump_off(ServerRevision::at("1121").unwrap());
+        let moving = game.field_model.player_state("blitzer").unwrap();
+        let mut step = StepPassBlock::new();
+        step.set_parameter(&StepParameter::GotoLabelOnEnd("endPassing".into()));
+        let out = step.start(&mut game, &mut rng);
+        assert!(out.push_self && out.pushes.len() == 1, "the window opens");
+        assert_eq!(game.turn_mode, TurnMode::DumpOffPassBlock);
+        assert!(game.home_playing, "the active team keeps playing");
+        assert_eq!(game.defender_id, None, "the interrupted action's defender is cleared");
+        assert!(game.acting_player.player_id.is_none());
+        assert!(game.field_model.player_state("otb1").unwrap().is_active());
+        assert_eq!(game.field_model.player_state("blitzer").unwrap(), moving,
+            "the interrupted player keeps his moving active state");
+        let blockers = step.find_pass_blockers_excluding_interrupted(&game, &game.team_home.clone(), true);
+        assert!(blockers.contains("otb1") && !blockers.contains("blitzer"));
+
+        game.field_model.add_move_square(ffb_model::types::MoveSquare {
+            coordinate: ffb_model::types::FieldCoordinate::new(9, 7), minimum_roll_dodge: 0, minimum_roll_gfi: 0 });
+        step.set_parameter(&StepParameter::EndTurn(true));
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.turn_mode, TurnMode::DumpOff);
+        assert!(game.home_playing);
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("blitzer"));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Blitz));
+        assert_eq!(game.acting_player.current_move, 4);
+        assert!(!game.acting_player.has_passed);
+        assert_eq!(game.defender_id.as_deref(), Some("d1"));
+        // :217 updateMoveSquares for the restored action: a BLITZ (the block a dump-off interrupts)
+        // is no moving action, so the pass blocker's squares go and none come back.
+        assert!(game.field_model.move_squares.is_empty(), "the pass blocker's move squares are gone");
+    }
+
+    /// 1121 bb2025 StepPassBlock.java:214-218 (n318 e0cc1b05e, kept by n319; §U1.5
+    /// PASS_BLOCK_TEAM_RE_ROLL): the last pass blocker's move squares are removed at the end of
+    /// an ordinary pass block. 3.2.0 leaves them.
+    #[test]
+    fn the_last_pass_blocker_s_move_squares_go_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::FieldCoordinate;
+        for (rev, cleared) in [(ServerRevision::base(), false), (ServerRevision::at("1121").unwrap(), true)] {
+            let mut game = game_with_on_the_ball_defender();
+            game.server_revision = rev;
+            let mut step = StepPassBlock::new();
+            step.set_parameter(&StepParameter::GotoLabelOnEnd("endPassing".into()));
+            let mut rng = GameRng::new(0);
+            step.start(&mut game, &mut rng);
+            game.field_model.add_move_square(ffb_model::types::MoveSquare {
+                coordinate: FieldCoordinate::new(14, 7), minimum_roll_dodge: 0, minimum_roll_gfi: 0 });
+            step.set_parameter(&StepParameter::EndTurn(true));
+            step.start(&mut game, &mut rng);
+            assert_eq!(game.turn_mode, TurnMode::Regular);
+            assert_eq!(game.field_model.move_squares.is_empty(), cleared, "{rev:?}");
         }
     }
 

@@ -251,7 +251,8 @@ impl StepInitSelecting {
                       game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // :111-112 the selection gate, else SKIP_STEP.
         let selectable = game.is_active_team_player(player_id)
-            && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active());
+            && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active())
+            && !interrupted_by_dump_off(game, player_id);
         if !selectable {
             return self.skip_inactive_selection(game);
         }
@@ -765,7 +766,8 @@ impl StepInitSelecting {
                 // and is otherwise SKIP_STEP: nothing changes and the step keeps waiting. A player
                 // knocked down at the kick-off, after the turn-start refresh, is inactive all turn.
                 let selectable = game.is_active_team_player(player_id)
-                    && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active());
+                    && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active())
+                    && !interrupted_by_dump_off(game, player_id);
                 if !selectable {
                     return self.skip_inactive_selection(game);
                 }
@@ -2012,6 +2014,16 @@ fn pac_to_player_action(pac: PlayerActionChoice) -> PlayerAction {
     }
 }
 
+/// 1121 bb2025 StepInitSelecting.java:117-119 (n283 351cdeed9, §U1.5 DUMP_OFF_PASS_BLOCK): the
+/// moving player of a pass block is the one whose action was interrupted by a dump-off, and cannot
+/// be selected. 3.2.0 has no such term.
+fn interrupted_by_dump_off(game: &Game, player_id: &str) -> bool {
+    game.rules == ffb_model::enums::Rules::Bb2025
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::DUMP_OFF_PASS_BLOCK)
+        && game.turn_mode.is_pass_block()
+        && game.field_model.player_state(player_id).is_some_and(|ps| ps.base() == ffb_model::enums::PS_MOVING)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2035,6 +2047,23 @@ mod tests {
         game.field_model.set_player_state("p1",
             ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
         game
+    }
+
+    /// 1121 bb2025 StepInitSelecting.java:117-119 (n283 351cdeed9, §U1.5 DUMP_OFF_PASS_BLOCK): in
+    /// a pass block mode the MOVING (interrupted) player cannot be selected; 3.2.0 has no such term.
+    #[test]
+    fn the_interrupted_player_cannot_be_selected_in_a_pass_block_from_the_switch_on() {
+        use ffb_model::enums::{PlayerState, PS_MOVING, TurnMode};
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, blocked) in [(ServerRevision::base(), false), (ServerRevision::at("1121").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.set_turn_mode(TurnMode::DumpOffPassBlock);
+            game.field_model.set_player_state("p1", PlayerState::new(PS_MOVING).change_active(true));
+            assert_eq!(interrupted_by_dump_off(&game, "p1"), blocked, "{rev:?}");
+            game.set_turn_mode(TurnMode::Regular);
+            assert!(!interrupted_by_dump_off(&game, "p1"));
+        }
     }
 
     /// Q6.5: Java (bb2020 / bb2025) answers a CLIENT_ACTING_PLAYER for a player that is not

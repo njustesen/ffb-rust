@@ -1246,6 +1246,13 @@ impl SkillId {
             // grantsTeamReRollWhenCausingBlockCas (`properties()` is the union).
             (SkillId::PumpUpTheCrowd, Rules::Bb2020) => &["grantsTeamReRollWhenCausingCas"],
             (SkillId::PumpUpTheCrowd, Rules::Bb2025 | Rules::Common) => &["grantsTeamReRollWhenCausingBlockCas"],
+            // Consummate Professional: 3.2.0 has only skill/bb2020/special/ConsummateProfessional.java
+            // (:26 registers canRerollSingleDieOncePerPeriod). The bb2025 class arrives upstream in
+            // 02ec68aa9 (1121 and head skill/bb2025/special/ConsummateProfessional.java:36-79): it
+            // registers only the seven -1 optional modifiers and NO property, so a bb2025 CP is never
+            // a single-die re-roll. 3.2.0's bb2025 SkillFactory does not resolve the name at all, so
+            // this changes nothing at base.
+            (SkillId::ConsummateProfessional, Rules::Bb2025 | Rules::Common) => &[],
             _ => self.properties(),
         }
     }
@@ -1895,6 +1902,10 @@ impl SkillId {
             (SkillId::Brawler, Rules::Bb2020) => &[],
             (SkillId::Pro, Rules::Bb2016 | Rules::Bb2020) => &[],
             (SkillId::LordOfChaos, Rules::Bb2020) => &[],
+            // Java: only bb2020/special/ConsummateProfessional.java:27 registers SINGLE_DIE →
+            // CONSUMMATE_PROFESSIONAL; the bb2025 class (upstream 02ec68aa9, 1121 and head
+            // skill/bb2025/special/ConsummateProfessional.java:36-79) registers no re-roll source.
+            (SkillId::ConsummateProfessional, Rules::Bb2025 | Rules::Common) => &[],
             _ => self.reroll_sources(),
         }
     }
@@ -2729,5 +2740,21 @@ mod tests {
         assert_eq!(total_pairs, 28, "total (action, priority) pair count changed");
         assert_eq!(SkillId::TheBallista.reroll_sources().len(), 3);
         assert_eq!(SkillId::Kick.reroll_sources().len(), 2);
+    }
+
+    /// 3.2.0 `skill/bb2020/special/ConsummateProfessional.java:26-27` registers
+    /// canRerollSingleDieOncePerPeriod and SINGLE_DIE → CONSUMMATE_PROFESSIONAL. The bb2025 class
+    /// (upstream 02ec68aa9, 1121 and head `skill/bb2025/special/ConsummateProfessional.java:36-79`)
+    /// registers neither, only the optional -1 modifiers. Both are ONCE_PER_GAME traits.
+    #[test]
+    fn consummate_professional_re_roll_properties_are_bb2020_only() {
+        use crate::enums::Rules;
+        let cp = SkillId::ConsummateProfessional;
+        assert_eq!(cp.properties_for(Rules::Bb2020), &["canRerollSingleDieOncePerPeriod"]);
+        assert_eq!(cp.reroll_sources_for(Rules::Bb2020), &[("SINGLE_DIE", 1)]);
+        assert!(cp.properties_for(Rules::Bb2025).is_empty());
+        assert!(cp.reroll_sources_for(Rules::Bb2025).is_empty());
+        assert_eq!(cp.usage_type_for(Rules::Bb2025), crate::enums::SkillUsageType::OncePerGame);
+        assert_eq!(cp.usage_type_for(Rules::Bb2020), crate::enums::SkillUsageType::OncePerGame);
     }
 }

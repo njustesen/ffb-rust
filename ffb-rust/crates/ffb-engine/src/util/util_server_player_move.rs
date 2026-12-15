@@ -99,10 +99,10 @@ impl UtilServerPlayerMove {
         dodging || Self::simulated_go_for_it(game, player, simulated_current_move)
     }
 
-    /// Upstream 0909 `simulatedGoForIt` (:279-289); the head tests `isPassBlock()`, a later
-    /// pass-block change (DUMP_OFF_PASS_BLOCK), so this is 0909's `== PASS_BLOCK`.
+    /// Upstream 0909 `simulatedGoForIt` (:279-289); 1121 (:280, n281 43a845f6c) tests
+    /// `isPassBlock()`, the same as 0909's `== PASS_BLOCK` wherever DUMP_OFF_PASS_BLOCK is unset.
     fn simulated_go_for_it(game: &Game, player: &ffb_model::model::Player, simulated_current_move: i32) -> bool {
-        if game.turn_mode == TurnMode::KickoffReturn || game.turn_mode == TurnMode::PassBlock {
+        if game.turn_mode == TurnMode::KickoffReturn || game.turn_mode.is_pass_block() {
             return false;
         }
         let ap = &game.acting_player;
@@ -205,7 +205,8 @@ impl UtilServerPlayerMove {
             if game.field_model.player_at(coordinate).is_some() { continue; }
             match game.turn_mode {
                 // Java: TurnMode.PASS_BLOCK → onTheBallMechanic.validPassBlockMove(...)
-                TurnMode::PassBlock => {
+                // (1121 UtilServerPlayerMove.java:109, n281: `isPassBlock()`).
+                TurnMode::PassBlock | TurnMode::DumpOffPassBlock => {
                     let distance = coordinate.distance_in_steps(player_coord);
                     let acting = game.acting_player.clone();
                     if on_the_ball_mechanic.valid_pass_block_move(

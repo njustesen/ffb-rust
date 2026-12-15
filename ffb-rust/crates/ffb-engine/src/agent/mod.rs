@@ -82,7 +82,8 @@ pub(crate) fn filter_stale_actions(
     // Non-REGULAR window modes shrink the list to MOVE + the UseSkill specials. A window
     // Block/Blitz/Foul was always a declare-then-deselect no-op, and a window Blitz against a
     // suspended thrower re-fires CONFIRM_END_ACTION forever.
-    if game.turn_mode == TurnMode::PassBlock {
+    // (`is_pass_block`: also the bb2025 DUMP_OFF_PASS_BLOCK window, §U1.5 DUMP_OFF_PASS_BLOCK.)
+    if game.turn_mode.is_pass_block() {
         return live
             .into_iter()
             .filter(|a| {
@@ -139,7 +140,7 @@ pub fn kickoff_blitz_open(game: &ffb_model::model::game::Game) -> bool {
 pub fn kickoff_window_played(game: &ffb_model::model::game::Game) -> bool {
     use ffb_model::enums::TurnMode;
     crate::agent::heuristic_agent::coverage_bias() > 0.0
-        && matches!(game.turn_mode, TurnMode::Blitz | TurnMode::KickoffReturn | TurnMode::PassBlock)
+        && (matches!(game.turn_mode, TurnMode::Blitz | TurnMode::KickoffReturn) || game.turn_mode.is_pass_block())
 }
 
 /// R3.2g: under `--coverage-bias` a bb2025 re-roll dialog that lists Pro is answered with the
