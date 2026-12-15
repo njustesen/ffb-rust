@@ -331,7 +331,10 @@ impl Step for StepInitPassing {
                 if !crate::mechanic::pass_range_service::PassRangeService::new()
                     .is_in_range(game, thrower_id.as_deref(), Some(*coord), thrower_action)
                 {
-                    return StepOutcome::cont();
+                    // The step stays parked with the model untouched (head :140-149); re-run
+                    // executeStep's wait so a bomb re-throw park raises its prompt again and the
+                    // agent draws a new target, as ParityRunner's INIT_PASSING case does (§U1.8).
+                    return self.execute_step(game);
                 }
                 game.pass_coordinate = Some(*coord);
                 self.catcher_id = game.field_model.player_at(*coord).cloned();
@@ -775,6 +778,27 @@ mod tests {
         game.acting_player.player_action = Some(PlayerAction::HailMaryPass);
         step.handle_command(&Action::Pass { coord: FieldCoordinate::new(25, 2) }, &mut game, &mut GameRng::new(0));
         assert_eq!(game.pass_coordinate, Some(FieldCoordinate::new(25, 2)));
+    }
+
+    /// §U1.8: head mixed StepInitPassing.java:140-149 ignores an out-of-range CLIENT_PASS and the
+    /// step stays parked with the thrower unset, so ParityRunner's INIT_PASSING case (thrower ==
+    /// null -> sendPassAction) draws a new target. The bomb re-throw park must therefore raise its
+    /// `BombRethrow` prompt again; a bare `Continue` left the Rust game promptless (goblin bb2020
+    /// seed 1293407 i=23: the catcher's first pick (0,7) was out of range, Java re-picked (8,1)).
+    #[test]
+    fn pass_range_guard_re_raises_the_bomb_rethrow_park() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut step = StepInitPassing::new();
+        step.goto_label_on_end = "end".into();
+        let mut game = make_game();
+        game.server_revision = ServerRevision::at("u14head").unwrap();
+        add_field_player(&mut game, "p1", 17, 6);
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::ThrowBomb);
+        let out = step.handle_command(&Action::Pass { coord: FieldCoordinate::new(0, 7) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.thrower_id, None);
+        assert!(matches!(out.prompt, Some(AgentPrompt::BombRethrow { ref player_id }) if player_id == "p1"),
+            "the ignored command leaves the re-throw park waiting for a new target: {:?}", out.prompt);
     }
 
     #[test]
