@@ -359,9 +359,35 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     engines refused the path [9,4 10,4] from 8,3 alike (parity held; the harness looped).
     Re-run: `D:/ffb_scratch/u15close/smoke_point.cmd <point> <jar-tag>` with an exe from
     a1c60c412 or later.
-- [~] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
+- [x] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
+  - 12-15 (agent worktree). Record: `docs/UPSTREAM_MERGE.md` "U1.6".
+  - Jar and profile per replay: done. `scripts/replay_profile.py` maps a replay's start to its
+    point: 3.2.0, 0909 from 09-09 19:34, 1121 from 11-21 09:00, u14head from 12-13. The tape's
+    meta revision carries the point to Rust. `replay_suite.py --profile auto` follows each
+    replay on its point's `-f3` jar. The default stays 3.2.0.
+  - Exclusions: none deleted. Deleted and re-followed, 17 of 30 earlier stops were caused by the
+    deletion on the same jar, and 15 acceptance tapes lost the whistle. The oracle jars do not
+    reproduce the replay servers for K1, D7, D15 and others, so the U1.4 cause mapping does not
+    hold. Reverted everywhere.
+  - Validation (139 replays, auto with every exclusion, against all on 3.2.0):
+    - the 88 acceptance tapes reach the whistle: 0 → 88;
+    - the 51 sample replays: 25 → 14 whistles; 14 stop earlier, because the upstream point does
+      what 3.2.0 and the replay's server did not;
+    - tapes OK 139/139, so no tape got worse.
+  - Open: a middle point does not fit as a master commit. The 1121 jar is no better for OLD
+    (4 further, 8 earlier of 35). FUMBBL's own builds (3.2.x with cherry-picks, and 3.2.3 for
+    A/B) would fit; that needs an upstream jar built outside this repo, which is the user's or
+    coordinator's call.
+  - **Closed 12-15 (Claude, autonomy grant; see Decisions).** The item's premise does not hold:
+    FUMBBL did not run upstream master on the replays' dates (it behaves as a 3.2.x release line
+    with cherry-picks), so an exclusion's switch at the replay's date does not reproduce that
+    server, and deleting exclusions only loses whistles. What the item can deliver is delivered:
+    per-replay jar and profile (`--profile auto`), the default 3.2.0, every exclusion kept with
+    its reason. **Decided:** no middle oracle point from FUMBBL release builds now. U2.2 already
+    lets a bucket close as a named limit with its Java line; a release-line jar is built only if
+    a U2.2 bucket of at least 3 replays needs one and no switch explains it.
 - [x] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
   the Swing client move to the same upstream commit? `gui_check` green on the resulting pair.
   Decided 12-14 (Claude, autonomy grant; see Decisions): yes, the Swing client moves to the same
