@@ -115,6 +115,11 @@ The ground rules of `FINISH_BACKLOG.md` and `docs/TEST_STRATEGY.md` hold unchang
   top. Never touch or build in `../ffb`.
 - **Both oracle points after every group:** the 3.2.0 profile on the cert24 jar stays green; the
   head profile on the merged jar turns green for the mechanic ported.
+  **Decided 12-15 (lead, user: "make your own best judgement"; suite review §8c):** a full
+  certification chain runs on the head jar only; the 3.2.0 profile gets a fix-round-sized check
+  (mirror, bias, skill, replay suite) at the same milestone. Every head behaviour is behind a
+  ServerRevision switch and cert29 certified the full suites at 3.2.0, so a second full chain
+  doubles every cert for little reach.
 - No new follower step-over or drift exclusion for a difference that a switch will carry.
 
 ---

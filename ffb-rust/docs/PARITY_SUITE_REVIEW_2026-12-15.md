@@ -166,9 +166,9 @@ was still being changed on 12-15, which invalidates a recorded set each time.
 
 **Handled 12-15 ~20:50 (lead):** 8a and 8b are with the agent doing steps 1 and 5 (fix_round.py
 plays ~100 BC games; bc_set.py gets a time limit derived from the measured finished-game times).
-8c waits for the user's yes; meanwhile the running cert32h chain already runs the full suites on
-the head jar and only mirror and skill on 3.2.0. Step 6 on hold, the question to the user
-withdrawn. The BAD cell below is with the agent on the cert32h reds.
+The user then: "You don't need my explicit yes. Make your own best judgement." **8c decided yes**
+(recorded in `UPSTREAM_BACKLOG.md` ground rules and `TEST_STRATEGY.md`). **Step 6 decided later**,
+from step 1's measurement of the Java share and once the head harness stops changing. The BAD cell below is with the agent on the cert32h reds.
 
 **To re-check, not to drop:** the cert29 cross view's BAD cell,
 `bb2020_necromantic_vs_ogre`, seed 1301269 (`D:/ffb_view_cert29_cross/summary.txt`). Its PARITY,

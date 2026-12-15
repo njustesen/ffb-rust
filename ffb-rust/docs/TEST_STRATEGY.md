@@ -76,6 +76,10 @@ and the sksweep call in `scripts/cert_chain.ps1`. A new suite (for example the p
 | fix round | every cell red in the open cert (2 fresh seeds each) plus mirror, bias and skill, about 35 min (`scripts/fix_round.py`) | after a batch of fixes, **instead of a new cert** | the developer |
 | certification | the full chain at the sizes above (view mirror in; view cross / star only if server or view code changed) | only at a real milestone: a baseline, the end of a backlog group (U1.5, U8.1), before a merge to main | the developer (user, 2026-12-13: "use your own judgement, considering what makes sense at the time") |
 
+Two oracle points (§U): the full chain runs on the head jar only; the 3.2.0 profile gets the
+fix-round-sized check (mirror, bias, skill, replay suite) at the same milestone. The fix round
+also plays about 100 BC games (`bc_set.py --games 100`); the BC set is 1,000 at a certification.
+
 A cert stays **open** while its reds are fixed and re-checked on the head (fix rounds). A new full
 chain starts only at the next milestone, never because the last one had reds (user, 12-15).
 
