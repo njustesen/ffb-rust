@@ -204,8 +204,9 @@ impl Step for StepInitMoving {
                 // parks with no prompt, and the game stops mid-drive. Ported from the bb2025 twin,
                 // which has always done it.
                 //
-                // HAIL_MARY_PASS keeps the bare dispatch it has in bb2025 too -- it is thrown at a
-                // square rather than a receiver and its own step sets what it needs.
+                // HAIL_MARY_PASS too: bb2016 StepInitPassing :118-135 sets the same four for it
+                // (thrower action = the acting player's, HAIL_MARY_PASS), as bb2025 and bb2020
+                // do here (FUMBBL bb2020 1875810 command 652 parked without them).
                 let catcher = game.field_model.player_at(*coord).cloned();
                 match player_action {
                     Some(PlayerAction::PassMove) | Some(PlayerAction::Pass) => {
@@ -217,7 +218,12 @@ impl Step for StepInitMoving {
                             .publish(StepParameter::CatcherId(catcher));
                     }
                     Some(PlayerAction::HailMaryPass) => {
-                        return self.dispatch_player_action(PlayerAction::HailMaryPass);
+                        game.pass_coordinate = Some(*coord);
+                        game.thrower_id = game.acting_player.player_id.clone();
+                        game.thrower_action = Some(PlayerAction::HailMaryPass);
+                        return self
+                            .dispatch_player_action(PlayerAction::HailMaryPass)
+                            .publish(StepParameter::CatcherId(catcher));
                     }
                     _ => {}
                 }
@@ -454,6 +460,25 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2016)
+    }
+
+    /// Java bb2016 StepInitPassing :118-135 takes the Hail Mary's CLIENT_PASS as any other: the
+    /// pass coordinate, the catcher on it, the thrower and the thrower action (the acting
+    /// player's, HAIL_MARY_PASS). Rust takes the command here (bb2020 twin: FUMBBL 1875810 cmd 652).
+    #[test]
+    fn handle_command_hail_mary_pass_sets_the_thrower_and_the_target() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::HailMaryPass);
+        let mut step = StepInitMoving::new("end".into());
+        let action = crate::action::Action::Pass { coord: FieldCoordinate::new(23, 8) };
+        let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p,
+            StepParameter::DispatchPlayerAction(Some(PlayerAction::HailMaryPass)))));
+        assert_eq!(game.pass_coordinate, Some(FieldCoordinate::new(23, 8)));
+        assert_eq!(game.thrower_id.as_deref(), Some("p1"));
+        assert_eq!(game.thrower_action, Some(PlayerAction::HailMaryPass));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CatcherId(None))));
     }
 
     /// Java `bb2016/move/StepEndSelecting.dispatchPlayerAction`:
