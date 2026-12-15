@@ -236,6 +236,17 @@ impl StallingExtension {
         // published only `DROP_PLAYER_CONTEXT`, which **nothing** in that sequence consumes -- so
         // the rock was thrown, the armour and injury and casualty were all rolled, and the player
         // stayed standing with the ball (bb2025 seed 82 step 94).
+        // §U1.5 DWARFEN_GRIT, n126 (upstream 79a862196, PR #273; 0909 StallingExtension.java:100-103):
+        // `new SteadyFootingContext(new DropPlayerContext(injuryResult, false, true, null,
+        // player.getId(), HIT_PLAYER, false))`. The EndPlayerAction / EndTurn generators gain a
+        // HANDLE_DROP_PLAYER_CONTEXT after STEADY_FOOTING in the same commit, which drops the player
+        // and publishes INJURY_RESULT, so the injury is applied (the concern above is for base).
+        if game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            let dpc = crate::drop_player_context::DropPlayerContext::with_injury(
+                injury_result, player_id.to_string(), ApothecaryMode::HitPlayer, true);
+            return (event, Some(SteadyFootingContext::from_drop_player(dpc)));
+        }
         let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> =
             vec![std::sync::Arc::new(DropPlayerCommand::new(
                 player_id.to_string(),
@@ -404,6 +415,8 @@ mod tests {
             ..Default::default()
         });
         let mut g = Game::new(home, away, Rules::Bb2025);
+        // 3.2.0 base: from DWARFEN_GRIT the rock is a DropPlayerContext (next test).
+        g.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         g.home_playing = true;
         g.field_model.set_player_coordinate("home_01", FieldCoordinate::new(20, 7));
         g.field_model
@@ -427,5 +440,35 @@ mod tests {
             "the context must carry the INJURY RESULT -- a DropPlayerContext wrapper hides it from              StepSteadyFooting::fail, and nothing downstream applies the injury"
         );
         assert_eq!(ctx.get_apothecary_mode(), ApothecaryMode::HitPlayer);
+    }
+
+    /// §U1.5 DWARFEN_GRIT, n126 (upstream 79a862196): 0909 StallingExtension.java:100-103 wraps the
+    /// rock in `new DropPlayerContext(injuryResult, false, true, null, playerId, HIT_PLAYER, false)`
+    /// with no deferred command; the generators' new HANDLE_DROP_PLAYER_CONTEXT drops the player.
+    #[test]
+    fn a_connecting_rock_is_a_drop_player_context_from_the_switch_on() {
+        use ffb_model::enums::{PlayerState, PS_STANDING, Rules};
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        use ffb_model::util::rng::GameRng;
+
+        let mut home = test_team("home", 0);
+        home.players.push(Player {
+            id: "home_01".into(), nr: 1, movement: 6, strength: 3, agility: 3, armour: 8,
+            ..Default::default()
+        });
+        let mut g = Game::new(home, test_team("away", 0), Rules::Bb2025);
+        g.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+        g.home_playing = true;
+        g.field_model.set_player_coordinate("home_01", FieldCoordinate::new(20, 7));
+        g.field_model.set_player_state("home_01", PlayerState::new(PS_STANDING).change_active(true));
+        let (_, ctx) = StallingExtension::new().handle_staller(&mut g, "home_01", 1, &mut GameRng::new(4));
+        let ctx = ctx.expect("a connecting rock");
+        assert!(ctx.deferred_commands.is_empty());
+        let dpc = ctx.drop_player_context().expect("a DropPlayerContext");
+        assert!(!dpc.end_turn && dpc.eligible_for_safe_pair_of_hands && !dpc.already_dropped);
+        assert_eq!(dpc.player_id.as_deref(), Some("home_01"));
+        assert_eq!(dpc.apothecary_mode, Some(ApothecaryMode::HitPlayer));
+        assert!(dpc.injury_result.is_some());
     }
 }

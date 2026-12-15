@@ -408,7 +408,26 @@ impl StepDropFallingPlayers {
                 // InjuryTypeBallAndChain there — applying drop_player directly here (rng-less) skipped
                 // that roll (goblin seed 2 i=16: the away Fanatic blitzes, Skull → its chain injury was
                 // never rolled → 2-die desync).
-                if !fell_from_rush {
+                if game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT)
+                {
+                    // §U1.5 DWARFEN_GRIT, n130 (upstream 47cdda727, PR #273; 0909
+                    // StepDropFallingPlayers.java:212-216): `new SteadyFootingContext(new
+                    // DropPlayerContext(injuryResultAttacker, actingPlayer.getPlayerId(), ATTACKER,
+                    // true), deferredCommands)`, for the Block / BlitzBlock generators' new
+                    // HANDLE_DROP_PLAYER_CONTEXT. deferredCommands is empty after a fall from rush
+                    // (:191-194). 3.2.0 StepDropFallingPlayers.java:213-214 is the branch below.
+                    let mut cmds: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> = Vec::new();
+                    if !fell_from_rush {
+                        cmds.push(std::sync::Arc::new(crate::step::bb2025::command::drop_player_command::DropPlayerCommand::new(
+                            attacker_id.clone(), ApothecaryMode::Attacker, true)));
+                    }
+                    let mut dpc = crate::drop_player_context::DropPlayerContext::with_injury(
+                        injury_result_attacker, attacker_id.clone(), ApothecaryMode::Attacker, false);
+                    dpc.already_dropped = true;
+                    let ctx = SteadyFootingContext::from_drop_player_with_commands(dpc, cmds);
+                    out = out.publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
+                } else if !fell_from_rush {
                     let cmd: std::sync::Arc<dyn crate::step::framework::DeferredCommand> =
                         std::sync::Arc::new(crate::step::bb2025::command::drop_player_command::DropPlayerCommand::new(
                             attacker_id.clone(), ApothecaryMode::Attacker, true));
@@ -507,6 +526,42 @@ mod tests {
                 _ => None,
             }).expect("the defender's drop context");
             assert_eq!(dpc.eligible_for_safe_pair_of_hands, eligible, "{rev} {loose}");
+        }
+    }
+
+    /// §U1.5 DWARFEN_GRIT, n130 (upstream 47cdda727): 0909 StepDropFallingPlayers.java:212-216
+    /// wraps a falling attacker's injury in `new DropPlayerContext(injuryResultAttacker,
+    /// actingPlayerId, ATTACKER, true)` with the deferred DropPlayerCommand; 3.2.0 :213-214 publishes
+    /// the bare injury result with the command.
+    #[test]
+    fn a_falling_attacker_is_a_drop_player_context_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, dpc_route) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            add_player(&mut game, "home", "atk", FieldCoordinate::new(5, 5), PS_FALLING);
+            add_player(&mut game, "away", "def", FieldCoordinate::new(6, 5), PS_STANDING);
+            game.acting_player.player_id = Some("atk".into());
+            game.defender_id = Some("def".into());
+            let mut step = StepDropFallingPlayers::new();
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let ctx = out.published.iter().find_map(|p| match p {
+                StepParameter::SteadyFootingContext(c) => Some(c.clone()),
+                _ => None,
+            }).expect("the attacker's context");
+            assert_eq!(ctx.deferred_commands.len(), 1, "the DropPlayerCommand");
+            match ctx.drop_player_context() {
+                Some(dpc) => {
+                    assert!(dpc_route);
+                    assert_eq!(dpc.player_id.as_deref(), Some("atk"));
+                    assert_eq!(dpc.apothecary_mode, Some(ApothecaryMode::Attacker));
+                    assert!(dpc.already_dropped && !dpc.end_turn && !dpc.eligible_for_safe_pair_of_hands);
+                }
+                None => {
+                    assert!(!dpc_route);
+                    assert!(ctx.injury_result().is_some());
+                }
+            }
         }
     }
 

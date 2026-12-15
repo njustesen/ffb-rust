@@ -209,7 +209,7 @@ impl StepEndBomb {
                     crate::step::util_server_steps::mark_skill_used(game, &bomber_id, skill);
                 }
                 let seq = crate::step::generator::bb2025::move_::Move::build_sequence(
-                    &crate::step::generator::bb2025::move_::MoveParams {
+                    &crate::step::generator::bb2025::move_::MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                         rules: game.rules,
                         ..Default::default()
                     });

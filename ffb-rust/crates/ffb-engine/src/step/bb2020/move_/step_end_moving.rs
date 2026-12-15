@@ -303,14 +303,14 @@ impl StepEndMoving {
         // ── Branch 4: move stack provided ───────────────────────────────────────
         if !self.move_stack.is_empty() {
             let seq = if player_action == Some(PlayerAction::BlitzMove) {
-                BlitzMove::build_sequence(&BlitzMoveParams {
+                BlitzMove::build_sequence(&BlitzMoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                     move_stack: self.move_stack.clone(),
                     move_start: self.move_start,
                     rules: game.rules,
                     ..Default::default()
                 })
             } else {
-                Move::build_sequence(&MoveParams {
+                Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                     move_stack: self.move_stack.clone(),
                     move_start: self.move_start,
                     rules: game.rules,
@@ -353,9 +353,9 @@ impl StepEndMoving {
             let seq = if is_blitz_move {
                 // Java: ServerUtilBlock.updateDiceDecorations(gameState) — only for blitz move
                 ServerUtilBlock::update_dice_decorations(game);
-                BlitzMove::build_sequence(&BlitzMoveParams { rules: game.rules, ..Default::default() })
+                BlitzMove::build_sequence(&BlitzMoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() })
             } else {
-                Move::build_sequence(&MoveParams {
+                Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                     rules: game.rules,
                     ..Default::default()
                 })

@@ -55,7 +55,7 @@ impl Step for StepResetToMove {
 
             // Build and push a Move sequence. The clear_stack flag tells the driver
             // to empty the stack before pushing (Java: gameState.getStepStack().clear()).
-            let seq = build_move_sequence_for_rules(game.rules);
+            let seq = build_move_sequence_for_rules(game.rules, game.server_revision);
             return StepOutcome::next()
                 .with_clear_stack()
                 .push_seq(seq);
@@ -89,7 +89,8 @@ impl Step for StepResetToMove {
 ///
 /// Java: `factory.forName(SequenceGenerator.Type.Move.name()).pushSequence(new Move.SequenceParams(gameState))`
 /// The factory picks the rules-specific generator at runtime; we dispatch statically.
-fn build_move_sequence_for_rules(rules: ffb_model::enums::Rules) -> Vec<crate::step::framework::SequenceStep> {
+fn build_move_sequence_for_rules(rules: ffb_model::enums::Rules,
+    server_revision: ffb_model::model::server_revision::ServerRevision) -> Vec<crate::step::framework::SequenceStep> {
     use ffb_model::enums::Rules;
     match rules {
         Rules::Bb2016 | Rules::Common => {
@@ -102,7 +103,7 @@ fn build_move_sequence_for_rules(rules: ffb_model::enums::Rules) -> Vec<crate::s
         }
         Rules::Bb2025 => {
             use crate::step::generator::bb2025::move_::{Move, MoveParams};
-            Move::build_sequence(&MoveParams::default())
+            Move::build_sequence(&MoveParams { server_revision, ..MoveParams::default() })
         }
     }
 }

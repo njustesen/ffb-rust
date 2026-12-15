@@ -1,4 +1,16 @@
 pub mod activation_sequence_builder;
+
+/// The server revision a bb2025 generator is built with: `game.server_revision` for a BB2025
+/// game, `ServerRevision::base()` otherwise. The upstream switches gate changes to the
+/// `generator/bb2025` classes, which Java builds only for BB2025 games; the Rust generators are
+/// also reached for other editions from shared steps, where no switch may change the sequence.
+pub fn bb2025_revision(game: &ffb_model::model::game::Game) -> ffb_model::model::server_revision::ServerRevision {
+    if game.rules == ffb_model::enums::Rules::Bb2025 {
+        game.server_revision
+    } else {
+        ffb_model::model::server_revision::ServerRevision::base()
+    }
+}
 pub mod auto_gaze_zoat;
 pub mod baleful_hex;
 pub mod black_ink;

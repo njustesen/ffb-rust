@@ -15,6 +15,8 @@ fn jd008_bb2025_pitch_invasion_hands_on_the_chain_injury_only_when_fixed() {
     for fix in [false, true] {
         let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
         game.defect_fixes.pitch_invasion_applies_chain_injury = fix;
+        // The 3.2.0 defect; upstream fixed it itself (BALL_AND_CHAIN_PITCH_INVASION, 2b9c0a9ee).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let mut fanatic = ffb_model::model::player::Player {
             id: "h1".into(), name: "Fanatic".into(), nr: 1, position_id: "pos".into(),
             movement: 3, strength: 7, agility: 3, passing: 6, armour: 8,

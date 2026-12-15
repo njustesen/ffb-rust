@@ -142,7 +142,7 @@ impl StepEndScatterPlayer {
             && self.thrown_player_state.is_some()
             && self.thrown_player_coordinate.is_some()
         {
-            let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams {
+            let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                 thrown_player_id: self.thrown_player_id.clone(),
                 thrown_player_state: self.thrown_player_state,
                 thrown_player_has_ball: self.thrown_player_has_ball,

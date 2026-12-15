@@ -548,7 +548,7 @@ impl Step for StepInitMoving {
                     // §U1.5 ILL_CARRY_YOU (0909 bb2025/move/StepInitMoving.java:318-325): push a
                     // fresh Move sequence and the IllCarryYou sequence on top, NEXT_STEP.
                     use crate::step::generator::bb2025::move_::{Move, MoveParams};
-                    let mv = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
+                    let mv = Move::build_sequence(&MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game), rules: game.rules, ..Default::default() });
                     let icy = crate::step::generator::bb2025::ill_carry_you::IllCarryYou::build_sequence();
                     return StepOutcome::next().push_seq(mv).push_seq(icy);
                 }

@@ -42,6 +42,57 @@ pub fn leak_armor_modifier(m: &dyn ArmorModifier, attacker: Option<&Player>, def
     Modifier::new(name, m.get_modifier(attacker, defender), rules)
 }
 
+/// §U1.5 DWARFEN_GRIT (upstream PR #273, n119-n130): the armour half the drop-like injury types
+/// share once they extend ModificationAwareInjuryTypeServer (0909 `InjuryTypeDropGFI.armourRoll`
+/// :25-40, and the same block in DropDodge, DropDodgeForSpp, DropJump, TTMLanding, TTMHitPlayer,
+/// KegHit): unless the armour is already broken, roll it when `roll` (else re-read the dice the
+/// context holds), add the defender's ignoresArmourModifiersFromSkills marker or his
+/// blocksLikeChainsaw modifier, and decide `armorBroken`.
+pub fn standard_armour_roll(game: &Game, rng: &mut GameRng, ctx: &mut InjuryContext, defender_id: &str, roll: bool) {
+    use ffb_model::model::property::NamedProperties;
+    if ctx.armor_broken {
+        return;
+    }
+    let defender_ignores = game.player(defender_id)
+        .map(|p| p.has_unused_skill_with_property(NamedProperties::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS))
+        .unwrap_or(false);
+    if !defender_ignores {
+        if game.player(defender_id)
+            .map(|p| p.has_skill_property(NamedProperties::BLOCKS_LIKE_CHAINSAW))
+            .unwrap_or(false)
+        {
+            ctx.add_armor_modifier(ffb_mechanics::modifiers::ARMOR_CHAINSAW_3);
+        }
+    } else {
+        // Iron Hard Skin's value-0 marker (see injury_type_drop_dodge.rs, H.59).
+        ctx.add_armor_modifier(Modifier::new("Iron Hard Skin", 0, game.rules));
+    }
+    if roll {
+        crate::injury::do_armor_roll(game, rng, ctx, defender_id);
+    } else {
+        crate::injury::recalc_armor_broken(game, ctx, defender_id);
+    }
+}
+
+/// §U1.5 DWARFEN_GRIT: the injury half the drop-like types share (0909
+/// `InjuryTypeDropGFI.injuryRoll` :43-53): roll the injury, add
+/// `findInjuryModifiers(game, ctx, attacker, defender, false, false, false)` and then `extra`,
+/// and interpret it.
+pub fn standard_injury_roll(game: &Game, rng: &mut GameRng, ctx: &mut InjuryContext, attacker_id: Option<&str>,
+    defender_id: &str, extra: &[Modifier]) {
+    if let Some(defender) = game.player(defender_id) {
+        let attacker = attacker_id.and_then(|aid| game.player(aid));
+        let factory = ffb_mechanics::modifiers::injury_modifier_factory::InjuryModifierFactory::new(game.rules);
+        for m in factory.find_injury_modifiers(game, attacker, defender, false, false, false) {
+            ctx.add_injury_modifier(leak_injury_modifier(m.as_ref(), attacker, defender, game.rules));
+        }
+    }
+    for m in extra {
+        ctx.add_injury_modifier(m.clone());
+    }
+    crate::injury::do_injury_roll_for_player(rng, ctx, game, defender_id);
+}
+
 /// Abstract methods of ModificationAwareInjuryTypeServer.
 /// Concrete types implement these; the free function calls them in the correct order.
 pub trait ModificationAwareInjuryType: InjuryTypeServer {
@@ -374,6 +425,55 @@ mod tests {
             assert_eq!(m.is_some(), offered, "{rev:?}");
             if offered {
                 assert_eq!(m.and_then(|m| m.used_skill_id), Some(SkillId::DwarfenGrit));
+            }
+        }
+    }
+
+    /// §U1.5 DWARFEN_GRIT, n120 / n122-n130 (upstream PR #273, master a2af67139): at 0909 these
+    /// injury types extend ModificationAwareInjuryTypeServer (DropDodge / DropDodgeForSpp
+    /// cfc8aa825, DropGFI a644fdfb1, DropJump 2662578cb, TTMLanding 902d80e24, TTMHitPlayer(+ForSpp)
+    /// 9dbe2674a, ThrowARockStalling 79a862196, Fireball eaedf88e6, BombWithModifier(+ForSpp)
+    /// 3d0276b19, KegHit 34dd56ce8, Sabotaged 47cdda727), so a broken armour offers the defender's
+    /// Dwarfen Grit (0909 `ModificationAwareInjuryTypeServer.java:52-62`). In 3.2.0 every one of
+    /// them extends InjuryTypeServer and no modification is ever looked for.
+    #[test]
+    fn the_drop_and_effect_injuries_offer_dwarfen_grit_from_the_switch_on() {
+        use crate::injury::injuryType::*;
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = make_game();
+        game.team_away.players.push(Player {
+            id: "bugman".into(), name: "bugman".into(), nr: 1, position_id: "star".into(),
+            movement: 5, strength: 3, agility: 3, passing: 4, armour: 2,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::DwarfenGrit, value: None }],
+            ..Default::default()
+        });
+        let make: Vec<(&str, fn() -> Box<dyn InjuryTypeServer>)> = vec![
+            ("DropDodge", || Box::new(injury_type_drop_dodge::InjuryTypeDropDodge::new())),
+            ("DropDodgeForSpp", || Box::new(injury_type_drop_dodge_for_spp::InjuryTypeDropDodgeForSpp::new())),
+            ("DropGFI", || Box::new(injury_type_drop_gfi::InjuryTypeDropGFI::new())),
+            ("DropJump", || Box::new(injury_type_drop_jump::InjuryTypeDropJump::new())),
+            ("TTMLanding", || Box::new(injury_type_ttm_landing::InjuryTypeTTMLanding::new())),
+            ("TTMHitPlayer", || Box::new(injury_type_ttm_hit_player::InjuryTypeTTMHitPlayer::new())),
+            ("TTMHitPlayerForSpp", || Box::new(injury_type_ttm_hit_player_for_spp::InjuryTypeTTMHitPlayerForSpp::new())),
+            ("ThrowARockStalling", || Box::new(injury_type_throw_a_rock_stalling::InjuryTypeThrowARockStalling::new())),
+            ("Fireball", || Box::new(injury_type_fireball::InjuryTypeFireball::new())),
+            ("BombWithModifier", || Box::new(injury_type_bomb_with_modifier::InjuryTypeBombWithModifier::new())),
+            ("BombWithModifierForSpp", || Box::new(injury_type_bomb_with_modifier_for_spp::InjuryTypeBombWithModifierForSpp::new())),
+            ("KegHit", || Box::new(injury_type_keg_hit::InjuryTypeKegHit::new())),
+            ("Sabotaged", || Box::new(injury_type_sabotaged::InjuryTypeSabotaged::new())),
+        ];
+        for (name, new) in make {
+            for (rev, offered) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+                game.server_revision = rev;
+                let mut t = new();
+                t.handle_injury(&game, &mut GameRng::new(1), None, "bugman", coord(), None, None, ApothecaryMode::Defender);
+                assert!(t.injury_context().armor_broken, "{name}: AV 2 always breaks");
+                let m = t.injury_context().modified_injury_context.as_ref();
+                assert_eq!(m.is_some(), offered, "{name} {rev:?}");
+                if offered {
+                    assert_eq!(m.and_then(|m| m.used_skill_id), Some(SkillId::DwarfenGrit), "{name}");
+                }
             }
         }
     }

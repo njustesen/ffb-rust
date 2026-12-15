@@ -1194,15 +1194,18 @@ impl StepApplyKickoffResult {
 
         let mut stun_events = Vec::new();
         let mut stun_params: Vec<StepParameter> = Vec::new();
+        let mut stun_ordered: Vec<crate::step::framework::OrderedEffect> = Vec::new();
         if total_home <= total_away {
-            let (ev, pr) = self.stun_random_standing_players(game, rng, true, stunned);
+            let (ev, pr, ord) = self.stun_players(game, rng, true, stunned);
             stun_events.extend(ev);
             stun_params.extend(pr);
+            stun_ordered.extend(ord);
         }
         if total_home >= total_away {
-            let (ev, pr) = self.stun_random_standing_players(game, rng, false, stunned);
+            let (ev, pr, ord) = self.stun_players(game, rng, false, stunned);
             stun_events.extend(ev);
             stun_params.extend(pr);
+            stun_ordered.extend(ord);
         }
 
         // Java: getResult().addReport(new ReportKickoffPitchInvasion(rollHome, rollAway, affectedPlayers, affectedPlayers.size()))
@@ -1222,15 +1225,41 @@ impl StepApplyKickoffResult {
         // sequence's APOTHECARY(HOME)/(AWAY) steps consume and apply it. Same idiom as the
         // Throw-a-Rock path above.
         for pr in stun_params { out = out.publish(pr); }
+        // From BALL_AND_CHAIN_PITCH_INVASION: each stunned player's APOTHECARY + CONSUME_PARAMETER,
+        // pushed before his injury is published (see `stun_players`).
+        out.ordered.extend(stun_ordered);
         out
+    }
+
+    /// `stun_players` without the switch-on apothecary steps (the tests' view).
+    fn stun_random_standing_players(&self, game: &mut Game, rng: &mut GameRng, home: bool, count: i32)
+        -> (Vec<GameEvent>, Vec<StepParameter>) {
+        let (events, params, _) = self.stun_players(game, rng, home, count);
+        (events, params)
     }
 
     /// Java: `stunPlayers` — randomly select up to `count` standing players and stun them.
     /// Returns one `KickoffPitchInvasionStun` per player actually stunned — the event had no
     /// construction site in the engine, so a Pitch Invasion reported the team rolls but never WHICH
     /// players it put down (424 pitch invasions per 8,700 games, all invisible). Report-only.
-    fn stun_random_standing_players(&self, game: &mut Game, rng: &mut GameRng, home: bool, count: i32)
-        -> (Vec<GameEvent>, Vec<StepParameter>) {
+    ///
+    /// From BALL_AND_CHAIN_PITCH_INVASION (upstream 2b9c0a9ee, 0909
+    /// bb2025/kickoff/StepApplyKickoffResult.java:821-846): the ApothecaryMode is the team's (HOME
+    /// or AWAY, was always HOME), and for each stunned player CONSUME_PARAMETER(INJURY_RESULT) and
+    /// then APOTHECARY(mode) are pushed BEFORE `stunPlayer`, so the injury a Ball & Chain player's
+    /// `dropPlayer` publishes is taken by that player's apothecary step and stopped by the consume
+    /// step below it (the third value: the pushes and publishes in that order).
+    fn stun_players(&self, game: &mut Game, rng: &mut GameRng, home: bool, count: i32)
+        -> (Vec<GameEvent>, Vec<StepParameter>, Vec<crate::step::framework::OrderedEffect>) {
+        use crate::step::framework::{OrderedEffect, SequenceStep};
+        let switch_on = game.rules == Rules::Bb2025 && game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::BALL_AND_CHAIN_PITCH_INVASION);
+        let apothecary_mode = if switch_on && !home {
+            ffb_model::enums::ApothecaryMode::Away
+        } else {
+            ffb_model::enums::ApothecaryMode::Home
+        };
+        let mut ordered: Vec<OrderedEffect> = Vec::new();
         let mut events = Vec::new();
         let mut params: Vec<StepParameter> = Vec::new();
         let team = if home { &game.team_home } else { &game.team_away };
@@ -1260,8 +1289,27 @@ impl StepApplyKickoffResult {
             // scales: Java's Fanatic is `-1,-1,Ko` and Rust's `20,5,Standing` on the BALL's square,
             // so the ball differed too (Java 20,5 vs Rust 19,5) and the next die was a block roll
             // in Java against another random-walk d8 in Rust.
+            if switch_on {
+                // 0909 :835-841: CONSUME_PARAMETER pushed first, APOTHECARY on top of it.
+                ordered.push(OrderedEffect::Push(vec![
+                    SequenceStep::with_params(StepId::Apothecary,
+                        vec![StepParameter::ApothecaryMode(apothecary_mode)]),
+                    SequenceStep::with_params(StepId::ConsumeParameter,
+                        vec![StepParameter::ParametersToConsume(vec![std::mem::discriminant(
+                            &StepParameter::InjuryResult(Box::new(crate::injury::InjuryResult::new(apothecary_mode))))])]),
+                ]));
+            }
             let returned = util_server_injury::stun_player_rng(
-                game, rng, &id, ffb_model::enums::ApothecaryMode::Home);
+                game, rng, &id, apothecary_mode);
+            if switch_on {
+                // `dropPlayer` publishes the Ball & Chain INJURY_RESULT itself, onto the stack the
+                // pushes above already reached; the rest of the returned set is discarded (below).
+                ordered.extend(returned.iter()
+                    .filter(|p| matches!(p, StepParameter::InjuryResult(_)))
+                    .cloned().map(OrderedEffect::Publish));
+                events.push(GameEvent::KickoffPitchInvasionStun { player_id: id });
+                continue;
+            }
             // Java `stunPlayers` (bb2020 AND bb2025) calls `UtilServerInjury.stunPlayer(this,
             // player, HOME)` and DISCARDS the StepParameterSet it returns — SCATTER_BALL,
             // DROPPED_BALL_CARRIER, END_TURN never reach the stack. Publishing them here bounced a
@@ -1285,7 +1333,7 @@ impl StepApplyKickoffResult {
             }
             events.push(GameEvent::KickoffPitchInvasionStun { player_id: id });
         }
-        (events, params)
+        (events, params, ordered)
     }
 
     /// Java: `randomPlayer(playersOnField(game, team))` — random player on field for given side.
@@ -1337,6 +1385,8 @@ mod tests {
         use ffb_model::types::FieldCoordinate;
 
         let mut game = make_game();
+        // 3.2.0: the chain injury is rolled (BALL_AND_CHAIN_PITCH_INVASION fixes it at 5+5).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let mut fanatic = ffb_model::model::player::Player {
             id: "h1".into(), name: "Fanatic".into(), nr: 1, position_id: "pos".into(),
             movement: 3, strength: 7, agility: 3, passing: 6, armour: 8,
@@ -1380,6 +1430,7 @@ mod tests {
 
         for rules in [Rules::Bb2025] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
             let mut fanatic = ffb_model::model::player::Player {
                 id: "h1".into(), name: "Fanatic".into(), nr: 1, position_id: "pos".into(),
                 movement: 3, strength: 7, agility: 3, passing: 6, armour: 8,
@@ -1407,6 +1458,56 @@ mod tests {
             assert_eq!(published, rules == Rules::Bb2020, "{rules:?}: chain injury handed to the apothecary steps only where Java's sequence has them");
             assert_eq!(game.field_model.player_state("h1").map(|s| s.base()), Some(PS_STANDING));
         }
+    }
+
+    /// §U1.5 BALL_AND_CHAIN_PITCH_INVASION: upstream 2b9c0a9ee (0909
+    /// bb2025/kickoff/StepApplyKickoffResult.java:821-846): for each player a pitch invasion stuns,
+    /// CONSUME_PARAMETER(INJURY_RESULT) and APOTHECARY(team's mode) are pushed before
+    /// `stunPlayer`, whose Ball & Chain INJURY_RESULT (mode AWAY for an away player) is then
+    /// published onto them. 3.2.0 pushes nothing.
+    #[test]
+    fn a_pitch_invasion_pushes_an_apothecary_step_per_stunned_player_from_the_switch_on() {
+        use crate::step::framework::OrderedEffect;
+        use ffb_model::enums::{ApothecaryMode, PlayerState, PS_STANDING, SkillId};
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
+        let mut fanatic = ffb_model::model::player::Player {
+            id: "a1".into(), name: "Fanatic".into(), nr: 1, position_id: "pos".into(),
+            movement: 3, strength: 7, agility: 3, passing: 6, armour: 8,
+            ..Default::default()
+        };
+        fanatic.starting_skills = vec![SkillWithValue { skill_id: SkillId::BallAndChain, value: None }];
+        game.team_away.players.push(fanatic);
+        game.field_model.set_player_coordinate("a1", FieldCoordinate::new(13, 7));
+        game.field_model.set_player_state("a1", PlayerState::new(PS_STANDING));
+
+        let step = make_step();
+        let mut rng = GameRng::new(7);
+        let (events, params, ordered) = step.stun_players(&mut game, &mut rng, false, 1);
+        assert_eq!(events.len(), 1);
+        assert!(params.is_empty());
+        assert_eq!(ordered.len(), 2, "{ordered:?}");
+        match &ordered[0] {
+            OrderedEffect::Push(seq) => {
+                assert_eq!(seq.iter().map(|s| s.step_id).collect::<Vec<_>>(),
+                    vec![StepId::Apothecary, StepId::ConsumeParameter]);
+                assert!(seq[0].params.iter().any(|p| matches!(p, StepParameter::ApothecaryMode(ApothecaryMode::Away))));
+            }
+            other => panic!("{other:?}"),
+        }
+        match &ordered[1] {
+            OrderedEffect::Publish(StepParameter::InjuryResult(r)) =>
+                assert_eq!(r.injury_context().apothecary_mode, ApothecaryMode::Away),
+            other => panic!("{other:?}"),
+        }
+
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        game.field_model.set_player_state("a1", PlayerState::new(PS_STANDING));
+        let (_, _, ordered) = step.stun_players(&mut game, &mut rng, false, 1);
+        assert!(ordered.is_empty());
     }
 
     /// The Java-defect test of this step lives in `src/java_defects/` (docs/JAVA_DEFECTS.md).

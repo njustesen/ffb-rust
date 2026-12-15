@@ -35,6 +35,59 @@ fn leak_armor_modifier(m: &dyn ArmorModifier, attacker: Option<&Player>, defende
     Modifier::new(name, m.get_modifier(attacker, defender), rules)
 }
 
+/// §U1.5 DWARFEN_GRIT, n128 (upstream 3d0276b19, PR #273): 0909
+/// `AbstractInjuryTypeBombWithModifier.armourRoll` (:27-50), shared by Bomb and BombForSpp. The
+/// Ball & Chain skip keeps its own switch (BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL), as in the plain
+/// handle_injury.
+pub(crate) fn bomb_armour_roll(game: &Game, rng: &mut GameRng, ctx: &mut InjuryContext, attacker_id: Option<&str>,
+    defender_id: &str, roll: bool) {
+    if game.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL)
+        && game.player(defender_id).is_some_and(|d| d.has_skill_property(NamedProperties::PLACED_PRONE_CAUSES_INJURY_ROLL)) {
+        ctx.armor_broken = true;
+    } else if roll {
+        do_armor_roll(game, rng, ctx, defender_id);
+    } else {
+        recalc_armor_broken(game, ctx, defender_id);
+    }
+    if !ctx.armor_broken {
+        if let Some(defender) = game.player(defender_id) {
+            let mut factory = ArmorModifierFactory::new(game.rules);
+            factory.set_use_all(is_option_enabled(game, BOMB_USES_MB));
+            let attacker = attacker_id.and_then(|aid| game.player(aid));
+            for m in factory.special_effect_armour_modifiers(SpecialEffect::BOMB, defender) {
+                ctx.add_armor_modifier(leak_armor_modifier(m.as_ref(), attacker, defender, game.rules));
+            }
+            recalc_armor_broken(game, ctx, defender_id);
+        }
+    }
+}
+
+/// §U1.5 DWARFEN_GRIT, n128: 0909 `AbstractInjuryTypeBombWithModifier.injuryRoll` (:53-68):
+/// findInjuryModifiers with `injury_attacker`, then the BOMB injury modifiers unless this context's
+/// armour holds a SpecialEffectArmourModifier (:62-63).
+pub(crate) fn bomb_injury_roll(game: &Game, rng: &mut GameRng, ctx: &mut InjuryContext, injury_attacker: Option<&str>,
+    defender_id: &str) {
+    if let Some(defender) = game.player(defender_id) {
+        let attacker = injury_attacker.and_then(|aid| game.player(aid));
+        let mut factory = InjuryModifierFactory::new(game.rules);
+        for m in factory.find_injury_modifiers(game, attacker, defender, false, false, false) {
+            ctx.add_injury_modifier(leak_injury_modifier(m.as_ref(), attacker, defender, game.rules));
+        }
+        let mut armour_factory = ArmorModifierFactory::new(game.rules);
+        armour_factory.set_use_all(is_option_enabled(game, BOMB_USES_MB));
+        let special_names: Vec<String> = armour_factory.special_effect_armour_modifiers(SpecialEffect::BOMB, defender)
+            .iter().filter(|m| m.get_special_effect().is_some()).map(|m| m.get_name().to_owned()).collect();
+        let has_special = ctx.armor_modifiers.iter().any(|m| special_names.iter().any(|n| n.as_str() == m.name));
+        if !has_special {
+            factory.set_use_all(is_option_enabled(game, BOMB_USES_MB));
+            for m in factory.special_effect_injury_modifiers(SpecialEffect::BOMB) {
+                ctx.add_injury_modifier(leak_injury_modifier(m.as_ref(), None, defender, game.rules));
+            }
+        }
+    }
+    do_injury_roll_for_player(rng, ctx, game, defender_id);
+}
+
 pub struct InjuryTypeBombWithModifier { ctx: InjuryContext }
 impl InjuryTypeBombWithModifier { pub fn new() -> Self { Self { ctx: InjuryContext::new(ApothecaryMode::Defender) } } }
 impl Default for InjuryTypeBombWithModifier { fn default() -> Self { Self::new() } }
@@ -43,6 +96,14 @@ impl InjuryTypeServer for InjuryTypeBombWithModifier {
     fn java_type_name(&self) -> &'static str { "bomb" }
     fn handle_injury(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str,
         coord: FieldCoordinate, _from_coord: Option<FieldCoordinate>, _old_ctx: Option<&InjuryContext>, apo_mode: ApothecaryMode) {
+        // §U1.5 DWARFEN_GRIT, n128 (upstream 3d0276b19, PR #273): 0909
+        // AbstractInjuryTypeBombWithModifier extends ModificationAwareInjuryTypeServer. 3.2.0
+        // InjuryTypeBombWithModifier.java:29 (extends InjuryTypeServer) is the plain handleInjury below.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
+            crate::injury::injuryType::modification_aware_injury_type_server::modification_aware_handle_injury(
+                self, game, rng, attacker_id, defender_id, coord, _from_coord, _old_ctx, apo_mode);
+            return;
+        }
         self.ctx.defender_id = Some(defender_id.to_owned());
         self.ctx.attacker_id = attacker_id.map(str::to_owned);
         self.ctx.defender_coordinate = Some(coord);
@@ -124,6 +185,24 @@ impl InjuryTypeServer for InjuryTypeBombWithModifier {
     /// Java: `new Bomb()` constructor passes `SendToBoxReason.BOMB` to the `InjuryType` base class.
     fn send_to_box_reason(&self) -> Option<ffb_model::enums::SendToBoxReason> {
         Some(ffb_model::enums::SendToBoxReason::Bomb)
+    }
+}
+
+/// §U1.5 DWARFEN_GRIT, n128: the 0909 armourRoll/injuryRoll. Bomb is not caused by the opponent,
+/// so findInjuryModifiers gets a null attacker (:57) — under BOMB_INJURY_ATTACKER_BY_CAUSE, as in
+/// the plain handle_injury.
+impl crate::injury::injuryType::modification_aware_injury_type_server::ModificationAwareInjuryType for InjuryTypeBombWithModifier {
+    fn armour_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str, roll: bool) {
+        bomb_armour_roll(game, rng, &mut self.ctx, attacker_id, defender_id, roll);
+    }
+
+    fn injury_roll(&mut self, game: &Game, rng: &mut GameRng, attacker_id: Option<&str>, defender_id: &str) {
+        let injury_attacker = if game.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_INJURY_ATTACKER_BY_CAUSE) {
+            None
+        } else {
+            attacker_id
+        };
+        bomb_injury_roll(game, rng, &mut self.ctx, injury_attacker, defender_id);
     }
 }
 
