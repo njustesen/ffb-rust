@@ -44,6 +44,11 @@ impl UtilServerStartGame {
         game.options.set(opt::MB_STACKS_AGAINST_CHAINSAW, "true");
         game.options.set(opt::FORCE_TREASURY_TO_PETTY_CASH, "false");
         game.options.set(opt::PETTY_CASH_AFFECTS_TV, "true");
+        // §U1.8 DIVING_CATCH_CHOICE (c9f8dc6b4 "Implement DC NAF recommendation", master 08-28;
+        // u14head UtilServerStartGame.java:322-324): local games' bombs explode on an empty square.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DIVING_CATCH_CHOICE) {
+            game.options.set(opt::BOMB_BOUNCES_ON_EMPTY_SQUARES, "false");
+        }
         // §U1.5 BRETONNIAN_PASTRIES n389 (40bd49f83, u14head UtilServerStartGame.java:325-327):
         // local test games may buy up to 5 Bretonnian Pastries.
         if game.server_revision.is_on(ffb_model::model::server_revision::sw::BRETONNIAN_PASTRIES) {
@@ -165,5 +170,21 @@ mod tests {
         game.server_revision = ffb_model::model::server_revision::ServerRevision::newest();
         UtilServerStartGame::add_default_game_options(&mut game);
         assert_eq!(game.options.get_int(opt::INDUCEMENT_BRETONNIAN_PASTRIES_MAX), Some(5));
+    }
+
+    /// §U1.8, DIVING_CATCH_CHOICE (c9f8dc6b4, master 08-28; u14head UtilServerStartGame.java:322-324):
+    /// local games set bombBouncesOnEmptySquares to false, so a bb2025 bomb landing on an empty
+    /// square explodes there (StepInitBomb :188-191); 3.2.0 leaves the factory default true.
+    #[test]
+    fn local_games_bombs_do_not_bounce_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, want) in [(ServerRevision::base(), None), (ServerRevision::at("2026-08-27").unwrap(), None),
+                            (ServerRevision::at("c9f8dc6b4").unwrap(), Some("false")),
+                            (ServerRevision::at("u14head").unwrap(), Some("false"))] {
+            let mut game = empty_game();
+            game.server_revision = rev;
+            UtilServerStartGame::add_default_game_options(&mut game);
+            assert_eq!(game.options.get(opt::BOMB_BOUNCES_ON_EMPTY_SQUARES), want, "{}", rev.tag());
+        }
     }
 }

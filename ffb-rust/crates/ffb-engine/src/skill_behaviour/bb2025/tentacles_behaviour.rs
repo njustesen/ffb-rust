@@ -259,14 +259,17 @@ pub fn execute(
             if held {
                 use ffb_model::model::server_revision::sw;
                 let mut out = StepOutcome::next().publish(StepParameter::CoordinateFrom(None));
+                // Both publishes below are in the bb2025 TentaclesBehaviour only; head bb2020
+                // TentaclesBehaviour.java:116-130 publishes COORDINATE_FROM null alone (§U1.8).
+                let bb2025 = game.rules == ffb_model::enums::Rules::Bb2025;
                 // TENTACLES_HOLD_SKIPS_PICK_UP (n18 0b530bc1d, 04-02): SKIP true, so the bb2025
                 // StepPickUp behind does not pick up the ball (TentaclesBehaviour.java:124 at 0909).
-                if game.server_revision.is_on(sw::TENTACLES_HOLD_SKIPS_PICK_UP) {
+                if bb2025 && game.server_revision.is_on(sw::TENTACLES_HOLD_SKIPS_PICK_UP) {
                     out = out.publish(StepParameter::Skip(true));
                 }
                 // TENTACLES_HOLD_ENDS_ACTION (n199 4206851c2, 08-08): END_PLAYER_ACTION true
                 // (TentaclesBehaviour.java:125 at 0909): the held player's activation ends.
-                if game.server_revision.is_on(sw::TENTACLES_HOLD_ENDS_ACTION) {
+                if bb2025 && game.server_revision.is_on(sw::TENTACLES_HOLD_ENDS_ACTION) {
                     out = out.publish(StepParameter::EndPlayerAction(true));
                 }
                 return out;
@@ -322,5 +325,33 @@ mod tests {
             assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::Skip(true))), skip, "{rev}");
             assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))), end, "{rev}");
         }
+    }
+
+    /// §U1.8: the two publishes are bb2025 only. Head bb2020 TentaclesBehaviour.java:116-130
+    /// (u14head) holds the mover and publishes COORDINATE_FROM null alone, so the rest of the
+    /// path is walked (imperial_nobility v renegades bb2020 seed 1293844 i=6: Java's held mover
+    /// rolled two GFIs and reached (10,10); Rust ended the activation).
+    #[test]
+    fn a_held_bb2020_mover_keeps_its_action_at_head() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), ffb_model::enums::Rules::Bb2020);
+        game.server_revision = ServerRevision::at("u14head").unwrap();
+        game.team_home.players.push(Player { id: "mover".into(), strength: 1, ..Default::default() });
+        game.team_away.players.push(Player { id: "octo".into(), strength: 6, ..Default::default() });
+        game.field_model.set_player_coordinate("mover", FieldCoordinate::new(6, 5));
+        game.acting_player.set_player("mover".into(), ffb_model::enums::PlayerAction::Move);
+        game.defender_id = Some("octo".into());
+        let seed = (0..100u64).find(|&s| GameRng::new(s).d6() >= 2).unwrap();
+        let mut state = StepTentaclesState { coordinate_from: Some(FieldCoordinate::new(5, 5)),
+            using_tentacles: Some(true), ..Default::default() };
+        let out = execute(&mut game, &mut GameRng::new(seed), &mut state, &mut ReRollState::default(), false);
+        assert!(game.acting_player.held_in_place);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CoordinateFrom(None))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::Skip(true))), "bb2020 publishes no SKIP");
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+            "bb2020 publishes no END_PLAYER_ACTION");
     }
 }

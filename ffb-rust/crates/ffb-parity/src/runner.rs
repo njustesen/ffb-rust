@@ -761,6 +761,25 @@ pub fn server_revision_from_env() -> ffb_model::model::server_revision::ServerRe
         .unwrap_or_else(ServerRevision::base)
 }
 
+/// §U1.8: the `addDefaultGameOptions` lines (STANDALONE, the parity harness) a later upstream
+/// added, for a game at `rev`. [`BASELINE_SETUP_OPTIONS`] is the 3.2.0 list.
+/// - DIVING_CATCH_CHOICE (c9f8dc6b4, master 08-28; u14head UtilServerStartGame.java:322-324):
+///   bombBouncesOnEmptySquares = false (bb2025 StepInitBomb :188-191 explodes the bomb where it
+///   lands; goblin bb2025 seed 1293407 i=6, Rust bounced a d8 where Java rolled the blast d6).
+/// - BRETONNIAN_PASTRIES (40bd49f83; u14head :325-327): inducementBretonnianPastriesMax = 5.
+pub fn revision_setup_options(rev: ffb_model::model::server_revision::ServerRevision) -> Vec<(&'static str, &'static str)> {
+    use ffb_model::model::server_revision::sw;
+    use ffb_model::option::game_option_id::{BOMB_BOUNCES_ON_EMPTY_SQUARES, INDUCEMENT_BRETONNIAN_PASTRIES_MAX};
+    let mut options = Vec::new();
+    if rev.is_on(sw::DIVING_CATCH_CHOICE) {
+        options.push((BOMB_BOUNCES_ON_EMPTY_SQUARES, "false"));
+    }
+    if rev.is_on(sw::BRETONNIAN_PASTRIES) {
+        options.push((INDUCEMENT_BRETONNIAN_PASTRIES_MAX, "5"));
+    }
+    options
+}
+
 /// R3.5d: the hands `FFB_CARDS=<home cards>;<away cards>` names (each comma-separated, in that
 /// order; the part after `;` may be missing). Names resolve by the ruleset's `CardFactory.forName`
 /// (case-insensitive, canonical spelling); unknown names and rulesets without cards give nothing.
@@ -825,6 +844,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     // same variable), so drawn games play half 3. Off by default, as Java's commented-out addOption.
     let overrides = game_option_overrides();
     let mut options: Vec<(&str, &str)> = BASELINE_SETUP_OPTIONS.to_vec();
+    options.extend(revision_setup_options(server_revision_from_env()));
     if std::env::var_os("FFB_OVERTIME").is_some() {
         options.push(("overtime", "true"));
     }
@@ -2610,6 +2630,31 @@ mod baseline_option_tests {
             BASELINE_SETUP_OPTIONS.iter().any(|(k, v)| *k == MB_STACKS_AGAINST_CHAINSAW && *v == "true"),
             "BASELINE_SETUP_OPTIONS must set mbStacksAgainstChainsaw=true to match Java parity",
         );
+    }
+
+    /// §U1.8: the harness's options follow u14head UtilServerStartGame.addDefaultGameOptions
+    /// (:322-324 bombBouncesOnEmptySquares false from c9f8dc6b4, :325-327 pastries max 5) the same
+    /// way the engine's `add_default_game_options` does; 3.2.0 adds neither.
+    #[test]
+    fn revision_options_follow_the_head_default_game_options() {
+        use ffb_model::model::game::Game;
+        use ffb_model::model::server_revision::ServerRevision;
+        for tag in ["base", "0909", "1121", "u14head"] {
+            let rev = ServerRevision::at(tag).unwrap();
+            let mut game = Game::new(crate::runner::make_team("goblin", "home", "bb2025"),
+                crate::runner::make_team("goblin", "away", "bb2025"), ffb_model::enums::Rules::Bb2025);
+            game.server_revision = rev;
+            ffb_engine::util::util_server_start_game::UtilServerStartGame::add_default_game_options(&mut game);
+            for (k, v) in super::revision_setup_options(rev) {
+                assert_eq!(game.options.get(k), Some(v), "{tag} {k}");
+            }
+            for k in [ffb_model::option::game_option_id::BOMB_BOUNCES_ON_EMPTY_SQUARES,
+                      ffb_model::option::game_option_id::INDUCEMENT_BRETONNIAN_PASTRIES_MAX] {
+                assert_eq!(game.options.get(k).is_some(), super::revision_setup_options(rev).iter().any(|(n, _)| *n == k),
+                    "{tag} {k}");
+            }
+        }
+        assert!(super::revision_setup_options(ServerRevision::base()).is_empty());
     }
 }
 
