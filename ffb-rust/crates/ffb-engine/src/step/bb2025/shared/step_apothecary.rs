@@ -209,6 +209,7 @@ impl StepApothecary {
         // DO_REQUEST with no apothecary left (`remainingApos()` = apothecaries + plague doctors of
         // the injured player's team) sets DO_NOT_USE_APOTHECARY and falls through to it, no
         // dialog and no injury report (several Ball & Chain casualties of one pitch invasion).
+        let mut declined_without_apothecary = false;
         if apo_status == ApothecaryStatus::DoRequest
             && game.server_revision.is_on(ffb_model::model::server_revision::sw::BALL_AND_CHAIN_PITCH_INVASION)
         {
@@ -219,6 +220,7 @@ impl StepApothecary {
             if td.apothecaries + td.plague_doctors <= 0 {
                 apo_status = ApothecaryStatus::DoNotUseApothecary;
                 self.injury_result.as_mut().unwrap().injury_context.apothecary_status = apo_status;
+                declined_without_apothecary = true;
             }
         }
 
@@ -326,6 +328,17 @@ impl StepApothecary {
                     new_state: None,
                     new_serious_injury: None,
                 });
+                // u14head StepApothecary.java:380-385: the DO_REQUEST fall-through (no apothecary
+                // left) offers the pastries on their own after the decline; the plain
+                // DO_NOT_USE_APOTHECARY case (:387-388) does not. Off before BRETONNIAN_PASTRIES
+                // (`knockout_reserve_inducement` checks it).
+                if declined_without_apothecary {
+                    if let Some(prompt) = self.offer_knockout_reserve(game) {
+                        let mut out = StepOutcome::cont().with_prompt(prompt);
+                        for ev in pending_events { out = out.with_event(ev); }
+                        return out;
+                    }
+                }
             }
             ApothecaryStatus::NoApothecary => {
                 if self.show_report {
@@ -763,7 +776,8 @@ pub(crate) fn getting_even_keywords(game: &Game, attacker_id: &str, defender_id:
             }
         }
     }
-    keywords.sort_by_key(|k| *k as usize);
+    // Keyword.compareTo: ordinal for official keywords, custom ones after by name (n302).
+    keywords.sort_by_key(|k| k.sort_key());
     keywords.dedup();
     keywords
 }
@@ -1520,6 +1534,8 @@ mod tests {
     fn the_apothecary_dialog_carries_the_pastries_for_a_knock_out_from_the_switch_on() {
         for (rev, offered) in [("3.2.0", false), ("u14head", true)] {
             let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::DoRequest);
+            // An apothecary to ask for: without one u14head declines (n177, :361 `remainingApos() > 0`).
+            game.turn_data_home.apothecaries = 1;
             game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
             step.start(&mut game, &mut GameRng::new(0));
             assert_eq!(status(&step), ApothecaryStatus::WaitForApothecaryUse);
@@ -1530,10 +1546,23 @@ mod tests {
             }
         }
         let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::DoRequest);
+        game.turn_data_home.apothecaries = 1;
         step.start(&mut game, &mut GameRng::new(0));
         step.handle_command(&use_pastries(), &mut game, &mut pastries(&[5]));
         assert_eq!(status(&step), ApothecaryStatus::UsePastries);
         assert_eq!(game.field_model.player_state("ko").map(|s| s.base()), Some(PS_RESERVE));
+    }
+
+    /// u14head StepApothecary.java:378-385 (n177 + n381): DO_REQUEST with no apothecary left
+    /// declines the apothecary, then offers the pastries on their own (WAIT_FOR_PASTRIES_USE).
+    #[test]
+    fn a_request_without_an_apothecary_left_offers_the_pastries_alone() {
+        let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::DoRequest);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(status(&step), ApothecaryStatus::WaitForPastriesUse);
+        assert_eq!(game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::APOTHECARY_ROLL).count(), 1);
     }
 
     #[test]
@@ -1937,6 +1966,23 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(!out.pushes.iter().flatten().any(|s| s.step_id == StepId::GettingEven),
             "an already-hated keyword must not push StepGettingEven");
+    }
+
+    /// n302 (36ffc0521): Getting Even offers an attacker's custom position keywords by their own
+    /// spelling, sorted after the official ones (`Keyword.compareTo` at 1121); before
+    /// CUSTOM_KEYWORDS every custom keyword collapses into UNKNOWN.
+    #[test]
+    fn getting_even_keeps_custom_keywords_from_the_switch_on() {
+        use ffb_model::model::player::Player;
+        let mut game = make_game();
+        game.team_home.players.push(Player { id: "d1".into(), ..Default::default() });
+        game.team_away.players.push(Player { id: "a1".into(),
+            keywords: vec!["Kroxigor".into(), "Lizardman".into(), "Fungus".into()], ..Default::default() });
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        let names = |g: &Game| getting_even_keywords(g, "a1", "d1").iter().map(|k| k.get_name().to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&game), vec!["Lizardman", "Unknown"]);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("36ffc0521").unwrap();
+        assert_eq!(names(&game), vec!["Lizardman", "Fungus", "Kroxigor"]);
     }
 
     #[test]

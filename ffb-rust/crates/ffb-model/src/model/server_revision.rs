@@ -361,6 +361,9 @@ pub const SWITCHES: &[Switch] = &[
     // 18:32): CLIENT_APOTHECARY_CHOICE carries only `choiceNewInjury`; the apothecary steps take
     // the old or new injury from the shown DialogApothecaryChoiceParameter.
     Switch { name: "APOTHECARY_CHOICE_FROM_DIALOG", commit: "294f6a58e75091985eb81b78298b04970b013039", date: "2026-10-27" },
+    // u15kc n302 (36ffc0521, master 10-27): Keyword becomes a value class; a name that is no
+    // official keyword is a custom keyword keeping its spelling (was UNKNOWN), compared ignoring case.
+    Switch { name: "CUSTOM_KEYWORDS", commit: "36ffc0521e522c8b8255ff21297649b6f3ce922e", date: "2026-10-27" },
     // u15kc n320 (462645d09, master 10-31): bb2025 Dodgy Snack kickoff always updates the player
     // state dependent properties (Leader re-roll) and the markings.
     Switch { name: "DODGY_SNACK_UPDATES_STATE_PROPERTIES", commit: "462645d0987361149ec61e6fab9d97b219d70ee5", date: "2026-10-31" },
@@ -689,6 +692,8 @@ pub mod sw {
     pub const CHEERING_FANS_IN_TURN_DATA: usize = index_of("CHEERING_FANS_IN_TURN_DATA");
     /// Ball & Chain injury {5,5}; bb2025 pitch invasion apothecary; no-apothecary DO_REQUEST declined.
     pub const BALL_AND_CHAIN_PITCH_INVASION: usize = index_of("BALL_AND_CHAIN_PITCH_INVASION");
+    /// n302: custom keywords (Keyword.forName at 1121).
+    pub const CUSTOM_KEYWORDS: usize = index_of("CUSTOM_KEYWORDS");
     // ── end §U1.5 group C (u15kc) ──
     // ── §U1.5 ledger group B (u15kb) ──
     /// bb2025 StepMoveDodge: no ReportModifiedDodgeResultSuccessful with a null skill.
@@ -738,6 +743,7 @@ mod u15j_tests {
                            (sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER, "1121"), (sw::STRIP_BALL_NO_SAFE_PAIR_OF_HANDS, "1121"),
                            (sw::DECLINED_MODIFICATION_REPORTED_ONCE, "u14head"), (sw::INJURY_DIALOG_TO_ATTACKER, "0909"),
                            (sw::KICKOFF_RETURN_FROM_LOS, "0909"), (sw::MOVE_NEEDS_SERVER_MOVE_SQUARE, "1121"),
+                           (sw::CUSTOM_KEYWORDS, "1121"),
                            (sw::BALL_AND_CHAIN_PITCH_INVASION, "0909"),
                            (sw::CHEERING_FANS_IN_TURN_DATA, "0909"),
                            // u15kb (group B)

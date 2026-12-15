@@ -715,10 +715,10 @@ the base passes the attacker as 3.2.0 does.
 | refactor | 30 | 0 | 93 | 2 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 9 | 0 | 2 | 5 | 16 |
-| data | 4 | 0 | 4 | 1 | 9 |
+| data | 5 | 0 | 4 | 0 | 9 |
 | game-option | 3 | 5 | 0 | 0 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 212 | 6 | 143 | 59 | 420 |
+| all | 213 | 6 | 143 | 58 | 420 |
 
 ### Groups closed by u15j
 
@@ -873,10 +873,11 @@ u14head only.
 | n336 | option INDUCEMENT_BRETONNIAN_PASTRIES_MAX (default 0, as Java); COST 15000 | - | `GameOptionFactory` (MAX 0, COST 15000); the collection entry reads both ids | `ffb-model` `game_option_id.rs`, `game_option_factory.rs`, the collection entry | `bretonnian_pastries_options_default_to_15000_and_0` |
 | n36 | CHEERING_FANS_IN_TURN_DATA (06-06, 0909) | bb2025 `StepApplyKickoffResult.java:512-513`, `StepEndTurn.java:238`, `StepBlockRoll.java:237`, `StepBlockRollMultiple.java:243` mirror `getAdditionalAssist` into `TurnData.cheeringFansBlockAssist`; JSON key `cheeringFansBlockAssist`, `TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST` | `ffb-model` `turn_data.rs` (field, JSON from the switch on via the loading revision), `model_change.rs` / processor / diff (new id), the four bb2025 steps | `cheering_fans_mirror_the_assist_into_turn_data_from_the_switch_on`, `a_spent_cheering_fans_assist_clears_the_turn_data_mirror_from_the_switch_on`, `cheering_fans_block_assist_is_in_the_json_from_the_switch_on` |
 | n177 | BALL_AND_CHAIN_PITCH_INVASION (08-06, 0909) | `InjuryTypeBallAndChain.java:28` injury roll `{5,5}` (all editions, still at head: K3); bb2025 `StepApplyKickoffResult.java:821-848` pushes APOTHECARY(team mode) over CONSUME_PARAMETER(INJURY_RESULT) per stunned player; bb2025 `StepApothecary.java:328-351` DO_REQUEST without an apothecary left falls through to DO_NOT_USE | `injury_type_ball_and_chain.rs`, bb2025 `step_apply_kickoff_result.rs` (ordered push + publish), bb2025 `step_apothecary.rs`; JD-008 test pinned to base | `the_injury_roll_is_a_fixed_five_five_from_the_switch_on`, `a_pitch_invasion_pushes_an_apothecary_per_stunned_player_from_the_switch_on`, `a_request_without_an_apothecary_left_is_declined_from_the_switch_on` |
+| n302 | CUSTOM_KEYWORDS (10-27, 1121) | `Keyword.java` at 1121 (value class: `forName` blank -> UNKNOWN, official by trimmed lower-case key, else a custom keyword keeping its spelling; `equals` / `hashCode` / `compareTo` by key, official first; `getDisplayName`); bb2025 `Animosity.java` / `Hatred.java` `keywords()` | `ffb-model` `model/keyword.rs` + `enums/keyword.rs` (`CUSTOM(CustomKeyword)`, interned, `is_custom`, `get_display_name`, `sort_key`); Getting Even sorts by `sort_key`; bb2025 Animosity resolves at the game revision. Evaluator `sanitize` display strings are client-side (not carried) | `custom_keywords_from_the_switch_on` (upstream `KeywordTest`), `custom_keyword_resolves_and_sorts_last_from_the_switch_on`, `getting_even_keeps_custom_keywords_from_the_switch_on`, `custom_keywords_stay_apart_for_animosity_from_the_switch_on` |
 
 Not ported with these rows: n380's legacy team id (`legacyTeamId`, a step loaded from an old
 save) is save / reload only; the "DO_REQUEST with no apothecary left" branch of bb2025
-StepApothecary belongs to n177 (open). Java's null apothecary status is Rust's NO_APOTHECARY
+StepApothecary belongs to n177 (ported by u15kc under BALL_AND_CHAIN_PITCH_INVASION). Java's null apothecary status is Rust's NO_APOTHECARY
 (`InjuryContext.apothecary_status` is not optional), so n380's null case is the NO_APOTHECARY
 branch. The sender checks (`isFromHandledTeam`, `checkCommandIsFromPlayerTeam`) are the server's
 APOTHECARY_SENDER check (`apothecary_answer_reaches_step`). StepApothecaryMultiple's working list
@@ -888,7 +889,7 @@ Group C base change (n36 commit): bb2025 StepBlockRollMultiple now removes the a
 Cheering Fans assist after each target's roll, as 3.2.0 does (`StepBlockRollMultiple.java:234`);
 Rust had dropped the call, so the assist survived a multiple block.
 
-### Open rows (59)
+### Open rows (58)
 
 - n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
 - n120 `cfc8aa825` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeDropDodge/DropDodgeForSpp become ModificationAwareInjuryTypeServer (same dice without modifiers); DwarfenGritModification valid for Block, DropDodge, ...
@@ -925,7 +926,6 @@ Rust had dropped the call, so the assist survived a multiple block.
 - n280 `1cc47fa52` (10-24, bb2025, pass block, behaviour): bb2025 StepPassBlock: clears defenderId during the dump-off pass block (restored afterwards), so the pass blocker's move sequence does not offer Dump-off to the ball ...
 - n281 `43a845f6c` (10-24, bb2025, pass block, behaviour): bb2025: a dump-off pass block uses the new turn mode DUMP_OFF_PASS_BLOCK. It allows team re-rolls but not Pro (RollMechanic.isProReRollAvailable), DumpOffBehaviour ...
 - n283 `351cdeed9` (10-24, bb2025/common, pass block, behaviour): During DUMP_OFF_PASS_BLOCK the interrupted player keeps its MOVING state and active flag (UtilActingPlayer no longer resets it to STANDING; StepPassBlock leaves its ...
-- n302 `36ffc0521` (10-27, bb2025/common, keywords, data): Keyword changes from enum to value class: unknown roster keywords become custom keywords keeping their spelling (they used to collapse to UNKNOWN), with ...
 - n317 `a7f1bfe9a` (10-30, bb2025, leader / team captain re-roll, behaviour): bb2025 RollMechanic: PASS_BLOCK no longer prohibits team re-rolls; TRR/single-use/mascot availability, consumption, Team Captain and mascot reports use the thrower's ...
 - n318 `e0cc1b05e` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: at the end of the pass block clears move squares and recomputes them for the action interrupted by a dump-off; a falling pass blocker only ended ...
 - n319 `ea4c4c2da` (10-30, bb2025, pass block, behaviour): bb2025 StepPassBlock: reverts 318's drop handling, a pass blocker falling over ends the pass block again; net change vs 317 is only the move-square clear/recompute at ...

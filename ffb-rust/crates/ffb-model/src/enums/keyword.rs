@@ -50,12 +50,16 @@ pub enum Keyword {
     ZOMBIE,
     ALL,
     UNKNOWN,
+    /// Upstream custom keyword (n302 36ffc0521, CUSTOM_KEYWORDS); see
+    /// [`crate::model::keyword::CustomKeyword`].
+    CUSTOM(crate::model::keyword::CustomKeyword),
 }
 
 impl Keyword {
     /// Java: Keyword.getName() — display name of the keyword.
     pub fn get_name(self) -> &'static str {
         match self {
+            Keyword::CUSTOM(c)     => c.name(),
             Keyword::MASTER_CHEF   => "Master Chef",
             Keyword::VAMPIRE_LORD  => "Vampire Lord",
             Keyword::ANIMAL        => "Animal",
@@ -113,6 +117,42 @@ impl Keyword {
     /// Keyword.forName at a server revision: Spite and Zoat exist from KEYWORDS_SPITE_AND_ZOAT
     /// (n34 8385b50d2, `Keyword.java:39,50` at 0909); the 3.2.0 enum has neither (UNKNOWN).
     pub fn for_name_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Keyword {
+        // CUSTOM_KEYWORDS (n302 36ffc0521; `Keyword.forName` at 1121): blank -> UNKNOWN, an
+        // official name trimmed in any case, anything else a custom keyword keeping its spelling.
+        if revision.is_on(crate::model::server_revision::sw::CUSTOM_KEYWORDS) {
+            let official = |n: &str| Self::official_for_name(n, revision) != Keyword::UNKNOWN
+                || n.eq_ignore_ascii_case("unknown");
+            return match crate::model::keyword::custom_keyword_for_name(name, official) {
+                None => Keyword::UNKNOWN,
+                Some(Ok(c)) => Keyword::CUSTOM(c),
+                Some(Err(trimmed)) => Self::official_for_name(&trimmed, revision),
+            };
+        }
+        Self::official_for_name(name, revision)
+    }
+
+    /// Upstream `Keyword.isCustom()` (n302).
+    pub fn is_custom(self) -> bool { matches!(self, Keyword::CUSTOM(_)) }
+
+    /// Upstream `Keyword.getDisplayName()` (n302): official names unchanged.
+    pub fn get_display_name(self) -> String {
+        match self { Keyword::CUSTOM(c) => c.display_name(), k => k.get_name().to_string() }
+    }
+
+    /// `Keyword.compareTo` (3.2.0: the enum ordinal; n302: official keywords in declaration
+    /// order, then custom ones by `key(name)`).
+    pub fn sort_key(self) -> (usize, String) {
+        match self {
+            Keyword::CUSTOM(c) => (usize::MAX, c.key().to_string()),
+            k => {
+                let m = crate::model::keyword::Keyword::for_name_at(k.get_name(), crate::model::server_revision::ServerRevision::newest());
+                (crate::model::keyword::Keyword::OFFICIAL.iter().position(|o| *o == m).unwrap_or(usize::MAX - 1), String::new())
+            }
+        }
+    }
+
+    /// The 3.2.0 / 0909 lookup: an official name, any case, else UNKNOWN.
+    fn official_for_name(name: &str, revision: crate::model::server_revision::ServerRevision) -> Keyword {
         let lower = name.to_lowercase();
         let newer = revision.is_on(crate::model::server_revision::sw::KEYWORDS_SPITE_AND_ZOAT);
         match lower.as_str() {
@@ -227,8 +267,10 @@ mod tests {
         assert_eq!(Keyword::ZOAT.get_name(), "Zoat");
         assert!(Keyword::ZOAT.is_can_get_even_with() && Keyword::SPITE.is_can_get_even_with());
         // declaration order (Getting Even sorts by ordinal): Spite after Special, Zoat before Zombie
-        assert!((Keyword::SPECIAL as usize) < (Keyword::SPITE as usize) && (Keyword::SPITE as usize) < (Keyword::SQUIRREL as usize));
-        assert!((Keyword::YHETEE as usize) < (Keyword::ZOAT as usize) && (Keyword::ZOAT as usize) < (Keyword::ZOMBIE as usize));
+        let m = |k: crate::model::keyword::Keyword| k.sort_key();
+        use crate::model::keyword::Keyword as M;
+        assert!(m(M::SPECIAL) < m(M::SPITE) && m(M::SPITE) < m(M::SQUIRREL));
+        assert!(m(M::YHETEE) < m(M::ZOAT) && m(M::ZOAT) < m(M::ZOMBIE));
     }
 
     #[test]
@@ -276,5 +318,18 @@ mod tests {
         for (name, expected) in cases {
             assert_eq!(Keyword::for_name(name), expected, "failed for {}", name);
         }
+    }
+
+    /// n302 (36ffc0521): a custom keyword survives `forName` from CUSTOM_KEYWORDS on and sorts
+    /// after the official ones (Getting Even keyword order, `Keyword.compareTo`).
+    #[test]
+    fn custom_keyword_resolves_and_sorts_last_from_the_switch_on() {
+        use crate::model::server_revision::ServerRevision;
+        let on = ServerRevision::at("1121").unwrap();
+        assert_eq!(Keyword::for_name_at("Kroxigor", ServerRevision::base()), Keyword::UNKNOWN);
+        let k = Keyword::for_name_at("Kroxigor", on);
+        assert!(k.is_custom() && k.get_name() == "Kroxigor");
+        assert_eq!(Keyword::for_name_at("kroxigor", on), k);
+        assert!(Keyword::ZOMBIE.sort_key() < k.sort_key() && Keyword::ANIMAL.sort_key() < Keyword::ORC.sort_key());
     }
 }
