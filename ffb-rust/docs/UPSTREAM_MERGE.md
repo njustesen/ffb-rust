@@ -915,9 +915,11 @@ offers the defender's Dwarfen Grit. Steps and generators are gated on BB2025 as 
 | n129 | DWARFEN_GRIT | `InjuryTypeKegHit.java:27` | `InjuryTypeKegHit.java:24/43` | `injury_type_keg_hit.rs` | same |
 | n130 | DWARFEN_GRIT | `InjuryTypeSabotaged.java:22`; bb2025 `StepDropFallingPlayers.java:213-214` SteadyFootingContext(ir, commands); `Block.java` / `BlitzBlock.java` no HANDLE after the attacker STEADY_FOOTING | `InjuryTypeSabotaged.java:19/31`; `StepDropFallingPlayers.java:212-216` DropPlayerContext(ir, actingPlayerId, ATTACKER, true) + commands; `Block.java:101`, `BlitzBlock.java:103` HANDLE | `injury_type_sabotaged.rs`, `step/bb2025/shared/step_drop_falling_players.rs`, `generator/bb2025/{block,blitz_block}.rs` | same; `a_falling_attacker_is_a_drop_player_context_from_the_switch_on`, `the_attacker_drop_context_is_handled_from_the_switch_on`, `the_attacker_drop_contexts_are_handled_from_the_switch_on` |
 
-Not ported (base gap, unchanged): 3.2.0 and 0909 `StepHandleDropPlayerContext.java:161` call
-`UtilServerPlayerMove.updateMoveSquares` after a drop; the Rust step does not (move squares are
-not hashed). Routing falls through the step from 0909 does not change that.
+**Group u15ka-6, base fix (no row).** 3.2.0 and 0909 `StepHandleDropPlayerContext` call
+`UtilServerPlayerMove.updateMoveSquares(gameState, actingPlayer.isJumping())` after every handled
+context (bb2020 `:160`, bb2025 `:161`); the Rust steps did not, so the move squares the agents
+read stayed stale after a drop. Fixed at base in both editions, no switch
+(`a_handled_context_updates_the_move_squares` ×2).
 
 ### Open rows (49)
 
