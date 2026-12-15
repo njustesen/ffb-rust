@@ -17,6 +17,11 @@ pub struct DialogSkillUseParameter {
     pub skill_use: Option<String>,
     /// CommonProperty serialized by key.
     pub menu_property: Option<String>,
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS (n255 1a9a8aba5; 1121 DialogSkillUseParameter.java `messages`,
+    /// written as "messageArray" by toJsonValue): `None` is the 3.2.0 class, which has no such
+    /// member; only the 1121 bb2025 jump (free modifier skill question) sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages: Option<Vec<String>>,
 }
 
 impl DialogSkillUseParameter {
@@ -79,6 +84,10 @@ impl DialogSkillUseParameter {
         o.insert("defaultValueKey".into(), jj::string_or_null(self.default_value_key.as_deref()));
         o.insert("showNeverUse".into(), Value::Bool(self.show_never_use));
         o.insert("skillUse".into(), jj::string_or_null(self.skill_use.as_deref()));
+        // 1121 toJsonValue `IJsonOption.MESSAGE_ARRAY.addTo(jsonObject, messages)` (n255).
+        if let Some(messages) = &self.messages {
+            o.insert("messageArray".into(), jj::string_array(messages));
+        }
         Ok(Value::Object(o))
     }
 }
@@ -105,6 +114,16 @@ mod tests {
         assert_eq!(out, json!({"dialogId": "skillUse", "playerId": "p1", "skill": "Sidestep", "minimumRoll": 0,
             "modifyingSkill": null, "menuProperty": "setting.reRollBallAndChain", "defaultValueKey": "dodgeBlockAlways",
             "showNeverUse": false, "skillUse": "reRollPuntDirection"}));
+    }
+
+    /// 1121 DialogSkillUseParameter.toJsonValue: `messageArray` (n255); the 3.2.0 class (`None`)
+    /// writes no such member.
+    #[test]
+    fn the_1121_messages_are_written_as_message_array() {
+        let mut p = DialogSkillUseParameter { player_id: Some("p1".into()), ..Default::default() };
+        assert!(p.to_json_value(Rules::Bb2025).unwrap().get("messageArray").is_none());
+        p.messages = Some(vec!["why".into()]);
+        assert_eq!(p.to_json_value(Rules::Bb2025).unwrap()["messageArray"], json!(["why"]));
     }
 
     #[test]

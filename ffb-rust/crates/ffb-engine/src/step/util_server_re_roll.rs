@@ -258,6 +258,21 @@ pub fn ask_for_reroll_if_available_request(
     fumble: bool,
     ignore: &[ffb_model::enums::SkillId],
 ) -> Option<AgentPrompt> {
+    ask_for_reroll_if_available_request_with_messages(game, player_id, rerolled_action, minimum_roll, fumble, ignore, None)
+}
+
+/// [`ask_for_reroll_if_available_request`] with the request's `messages` (1121
+/// `ReRollRequest.Builder.messages`, shown in the re-roll dialog's `messageArray`; bb2025
+/// StepJump's rescue dialog, n258/n264).
+pub fn ask_for_reroll_if_available_request_with_messages(
+    game: &mut Game,
+    player_id: &str,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    ignore: &[ffb_model::enums::SkillId],
+    messages: Option<Vec<String>>,
+) -> Option<AgentPrompt> {
     let reroll_skill = if game.acting_player.player_id.as_deref() == Some(player_id) {
         crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, ignore)
     } else {
@@ -265,7 +280,7 @@ pub fn ask_for_reroll_if_available_request(
             .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action))
     };
     ask_core_resolved(game, Some(player_id), rerolled_action, minimum_roll, fumble, reroll_skill, None,
-        None, None, None)
+        None, None, messages.map(|m| m.into_iter().map(Some).collect()))
 }
 
 #[allow(clippy::too_many_arguments)]

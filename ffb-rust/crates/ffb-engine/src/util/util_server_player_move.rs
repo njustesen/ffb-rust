@@ -271,6 +271,13 @@ impl UtilServerPlayerMove {
             };
             if let Some(player) = game.player(&acting_id).filter(|_| without_modifiers) {
                 minimum_roll_dodge = jump_base(player.agility_with_modifiers()).max(2);
+            } else if crate::util::jump_modifier_selection_service::rework_on(game) {
+                // §U1.5 OPTIONAL_DODGE_MODIFIERS (n255/n256/n263; 1121 UtilServerPlayerMove.java:147-153
+                // with the 4-arg JumpContext, bb2025 JumpModifierFactory.findUndeclaredModifiers
+                // :134-147): every every-turn optional modifier and an undeclared Diving Tackle.
+                let mods = crate::util::jump_modifier_selection_service::find_undeclared(
+                    game, &acting_id, player_coord, coordinate);
+                minimum_roll_dodge = crate::util::jump_modifier_selection_service::minimum_roll_jump(game, &acting_id, &mods);
             } else if let Some(player) = game.player(&acting_id) {
                 let ctx = JumpContext::new(game, player, player_coord, coordinate);
                 let factory = JumpModifierFactory::for_rules(game.rules);

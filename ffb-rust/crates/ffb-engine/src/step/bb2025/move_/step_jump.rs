@@ -13,6 +13,9 @@ use crate::step::util_server_re_roll::{ask_for_reroll_if_available_ignoring, use
 use ffb_mechanics::modifiers::jump_modifier_factory::JumpModifierFactory;
 use ffb_mechanics::modifiers::jump_context::JumpContext;
 use crate::util::util_server_player_move::UtilServerPlayerMove;
+use crate::util::jump_modifier_selection_service::{self as jms, JumpMod};
+use ffb_model::enums::SkillId;
+use ffb_model::model::property::named_properties::NamedProperties;
 
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepJump.
 ///
@@ -65,6 +68,54 @@ pub struct StepJump {
     leapt: bool,
     /// Java `publishParameter(USING_DIVING_TACKLE, true)` -- carried by the next outcome.
     publish_using_diving_tackle: bool,
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS, the 1121 bb2025 jump (n250, n255-n260, n262-n264, n266;
+    /// 1121 StepJump.java:93-107): the 1121 flow ran; its JSON keys are written only then.
+    pub rework: bool,
+    /// 1121 `selectedModifierSkills`.
+    pub selected_modifier_skills: Vec<SkillId>,
+    /// 1121 `declinedFreeSkills` (n257).
+    pub declined_free_skills: Vec<SkillId>,
+    /// 1121 `pendingFreeSkill` (n255).
+    pub pending_free_skill: Option<SkillId>,
+    /// 1121 `modifierChoiceOffered`.
+    pub modifier_choice_offered: bool,
+    /// 1121 `freeModifiersOptional` (lazily set, n250).
+    pub free_modifiers_optional: Option<bool>,
+    /// 1121 `modifierChoiceApplied`.
+    pub modifier_choice_applied: bool,
+    /// 1121 `useIgnoreModifierAfterRollSkill` (a plain boolean there).
+    pub use_ignore_after_roll_1121: bool,
+    /// 1121 `status` (ActionStatus).
+    status_1121: Option<Status1121>,
+    /// Rust bridge: the prompt of the dialog the 1121 flow opened last, raised again on a refused
+    /// command; and the re-roll skill it offered without a team re-roll.
+    last_prompt_1121: Option<ffb_model::prompts::AgentPrompt>,
+    offered_re_roll_skill: Option<SkillId>,
+}
+
+/// 1121 `ActionStatus` as bb2025 `StepJump` keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status1121 {
+    Success,
+    Failure,
+    WaitingForReRoll,
+    WaitingForSkillUse,
+}
+
+impl Status1121 {
+    fn name(self) -> &'static str {
+        match self {
+            Status1121::Success => "SUCCESS",
+            Status1121::Failure => "FAILURE",
+            Status1121::WaitingForReRoll => "WAITING_FOR_RE_ROLL",
+            Status1121::WaitingForSkillUse => "WAITING_FOR_SKILL_USE",
+        }
+    }
+
+    fn for_name(name: &str) -> Option<Self> {
+        [Status1121::Success, Status1121::Failure, Status1121::WaitingForReRoll, Status1121::WaitingForSkillUse]
+            .into_iter().find(|s| s.name() == name)
+    }
 }
 
 impl StepJump {
@@ -82,6 +133,17 @@ impl StepJump {
             waiting_for_diving_tackle: false,
             leapt: false,
             publish_using_diving_tackle: false,
+            rework: false,
+            selected_modifier_skills: Vec::new(),
+            declined_free_skills: Vec::new(),
+            pending_free_skill: None,
+            modifier_choice_offered: false,
+            free_modifiers_optional: None,
+            modifier_choice_applied: false,
+            use_ignore_after_roll_1121: false,
+            status_1121: None,
+            last_prompt_1121: None,
+            offered_re_roll_skill: None,
         }
     }
 }
@@ -95,6 +157,9 @@ impl Step for StepJump {
     /// leap) has no Rust field: `leapt` records only that it ran, so the key is left out.
     fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         use crate::step::step_json;
+        if self.rework {
+            return self.json_fields_1121(_rules, obj);
+        }
         self.re_roll_state.json_fields(obj);
         obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
         obj.insert("moveStart".into(), step_json::coordinate(self.move_start));
@@ -115,6 +180,9 @@ impl Step for StepJump {
     /// USING_MODIFIER_IGNORING_SKILL(_BEFORE_ROLL) (one Rust field), DT_REROLL_ASKED.
     fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
         let j = crate::step::step_json::JsonIn(obj);
+        if obj.contains_key("modifierChoiceOffered") {
+            return self.init_json_fields_1121(_rules, obj);
+        }
         self.re_roll_state.init_json(obj);
         self.goto_label_on_failure = j.label("gotoLabelOnFailure");
         self.move_start = j.coordinate("moveStart");
@@ -127,10 +195,16 @@ impl Step for StepJump {
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        if jms::rework_on(game) {
+            return self.execute_step_1121(game, rng);
+        }
         self.execute_step(game, rng)
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        if jms::rework_on(game) {
+            return self.handle_command_1121(action, game, rng);
+        }
         match action {
             Action::UseReRoll { use_reroll: false } => {
                 self.re_roll_state.re_roll_source = None;
@@ -619,6 +693,611 @@ impl StepJump {
     }
 }
 
+// -------------------------------------------------------------------------------------------------
+// §U1.5 OPTIONAL_DODGE_MODIFIERS: the 1121 bb2025 StepJump (n250 6124c73a1, n255 1a9a8aba5, n256
+// 92ffc6710, n257 34e36f1e9, n258 0ecef1a05, n259 7a87d992b, n260 00f0ace62, n262 fd2b24a5c, n263
+// 2934cf180, n264 f728404b6, n266 555aceab7; one master merge 2026-10-23, so the intermediate
+// states share the switch). Java: 1121 (e078d7989) ffb-server/.../step/bb2025/move/StepJump.java;
+// the 3.2.0 flow above is ffb-java/ffb/ffb-server/.../step/bb2025/move/StepJump.java:123-420.
+// bb2025 only (`jms::rework_on`); bb2020 games run the 3.2.0 flow of this shared step.
+// -------------------------------------------------------------------------------------------------
+
+/// 1121 StepJump.java:83-84.
+const STALLING_EXPLANATION: &str =
+    "You are only asked because failing the jump would end the turn and skip the stalling roll.";
+/// 1121 StepJump.java:86-87.
+const PENDING_DIVING_TACKLE_EXPLANATION: &str =
+    "Diving Tackle can still be declared, the listed rolls include its modifier.";
+
+impl StepJump {
+    fn is_jump_re_rolled_action(&self) -> bool {
+        self.re_roll_state.re_rolled_action.as_ref().is_some_and(|a| a.name == "JUMP")
+    }
+
+    fn set_re_rolled_jump(&mut self) {
+        self.re_roll_state.re_rolled_action =
+            Some(ffb_model::model::re_rolled_action::ReRolledAction::new("JUMP"));
+    }
+
+    /// Java `UtilCards.getUnusedSkillWithProperty(actingPlayer, property)`.
+    fn unused_skill_with_property(game: &Game, player_id: &str, property: &str) -> Option<SkillId> {
+        let player = game.player(player_id)?;
+        player.all_skill_ids().find(|s| s.properties_for(game.rules).contains(&property)
+            && !crate::step::util_server_steps::acting_skill_used(game, player_id, *s))
+    }
+
+    fn report_skill_use(game: &mut Game, player_id: Option<String>, skill: SkillId, used: bool,
+        skill_use: ffb_model::model::skill_use::SkillUse)
+    {
+        game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(player_id, skill, used, skill_use));
+    }
+
+    /// The jumper, the square left (`moveStart`) and the square jumped to.
+    fn jump_squares(&self, game: &Game) -> (String, FieldCoordinate, FieldCoordinate) {
+        let pid = game.acting_player.player_id.clone().unwrap_or_default();
+        let to = game.field_model.player_coordinate(&pid).or(self.move_start).unwrap_or(FieldCoordinate::new(0, 0));
+        (pid, self.move_start.unwrap_or(to), to)
+    }
+
+    /// 1121 handleCommand (:147-181) after AbstractStepWithReRoll's CLIENT_USE_RE_ROLL arm
+    /// (`setReRolledAction(command action); setReRollSource(command source)`, EXECUTE_STEP).
+    fn handle_command_1121(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        match action {
+            Action::UseReRoll { use_reroll } => {
+                self.set_re_rolled_jump();
+                // The source the command names (driver: skill / Mascot / Pro); a bare accept is the
+                // offered team re-roll, else the offered re-roll skill.
+                self.re_roll_state.re_roll_source = if *use_reroll {
+                    Some(game.command_re_roll_source.clone().unwrap_or_else(|| match self.offered_re_roll_skill {
+                        Some(skill) => ReRollSource::new(format!("{:?}", skill)),
+                        None => ReRollSource::new("TRR"),
+                    }))
+                } else {
+                    None
+                };
+                self.offered_re_roll_skill = None;
+                self.execute_step_1121(game, rng)
+            }
+            // :151-158 CLIENT_PLAYER_CHOICE (DIVING_TACKLE).
+            Action::PlayerChoice { player_id, mode, .. } if mode == "DIVING_TACKLE" => {
+                let chosen = player_id.clone().filter(|p| !p.is_empty());
+                self.using_diving_tackle = Some(chosen.is_some());
+                game.defender_id = chosen;
+                self.waiting_for_diving_tackle = false;
+                self.execute_step_1121(game, rng)
+            }
+            Action::SelectPlayer { player_id } if self.waiting_for_diving_tackle => {
+                let chosen = Some(player_id.clone()).filter(|p| !p.is_empty());
+                self.using_diving_tackle = Some(chosen.is_some());
+                game.defender_id = chosen;
+                self.waiting_for_diving_tackle = false;
+                self.execute_step_1121(game, rng)
+            }
+            // :159-167 CLIENT_USE_SKILL: only the pending free modifier skill (n260).
+            Action::UseSkill { skill_id, use_skill } => {
+                if self.is_pending_free_skill(game, *skill_id) {
+                    self.commit_free_modifier_skill(game, *use_skill);
+                    return self.execute_step_1121(game, rng);
+                }
+                StepOutcome::cont()
+            }
+            // :168-172 CLIENT_RE_ROLL_MODIFIER_CHOICE.
+            Action::ReRollModifierChoice { player_id, skills, re_rolled_action } => {
+                if self.commit_modifier_choice(game, player_id.as_deref(), skills, re_rolled_action.as_deref()) {
+                    self.execute_step_1121(game, rng)
+                } else {
+                    StepOutcome::cont()
+                }
+            }
+            _ => StepOutcome::cont(),
+        }
+    }
+
+    /// 1121 isPendingFreeSkill (:186-193); the command's player is the acting one.
+    fn is_pending_free_skill(&self, game: &Game, skill: SkillId) -> bool {
+        let acting = game.acting_player.player_id.clone();
+        self.pending_free_skill == Some(skill) && acting.is_some()
+            && crate::util::offered_skill_service::OfferedSkillService::new().offering_player_id(game, Some(skill)) == acting
+    }
+
+    /// 1121 commitModifierChoice (:206-236).
+    fn commit_modifier_choice(&mut self, game: &mut Game, player_id: Option<&str>, skills: &[SkillId],
+        re_rolled_action: Option<&str>) -> bool
+    {
+        use crate::util::offered_skill_service::OfferedSkillService;
+        let Some(pid) = game.acting_player.player_id.clone() else { return false };
+        let jump_name = crate::step::util_server_re_roll::java_re_rolled_action_name(game.rules, "JUMP");
+        let is_jump = re_rolled_action.is_some_and(|a| Some(a) == jump_name || a == "JUMP");
+        let service = OfferedSkillService::new();
+        if game.player(&pid).is_none() || !is_jump || player_id != Some(pid.as_str())
+            || !service.is_offered_modifier_option(game, Some(&pid), jump_name.unwrap_or("Jump"), self.roll, skills)
+            || skills.iter().any(|s| !service.has_unused(game, Some(&pid), Some(*s)))
+        {
+            return false;
+        }
+        let mut chosen: Vec<SkillId> = Vec::new();
+        for s in skills {
+            if !chosen.contains(s) {
+                chosen.push(*s);
+            }
+        }
+        let ignoring = Self::unused_skill_with_property(game, &pid,
+            NamedProperties::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL);
+        // :221-224 without the modifiers the roll still has to succeed
+        if ignoring.is_some_and(|s| chosen.contains(&s)) && !self.succeeds_without_modifiers(game, &pid) {
+            return false;
+        }
+        for skill in chosen {
+            if Some(skill) == ignoring {
+                self.use_ignore_after_roll_1121 = true;
+            } else if !self.selected_modifier_skills.contains(&skill) {
+                self.selected_modifier_skills.push(skill);
+                crate::step::util_server_steps::mark_skill_used(game, &pid, skill);
+                Self::report_skill_use(game, Some(pid.clone()), skill, true,
+                    ffb_model::model::skill_use::SkillUse::ADD_AGILITY_MODIFIER);
+            }
+        }
+        self.modifier_choice_applied = true;
+        self.modifier_choice_offered = true;
+        true
+    }
+
+    /// 1121 succeedsWithoutModifiers (:241-245).
+    fn succeeds_without_modifiers(&self, game: &Game, player_id: &str) -> bool {
+        DiceInterpreter::is_skill_roll_successful(self.roll, jms::minimum_roll_jump(game, player_id, &[]))
+    }
+
+    /// 1121 commitFreeModifierSkill (:251-263).
+    fn commit_free_modifier_skill(&mut self, game: &mut Game, used: bool) {
+        let Some(skill) = self.pending_free_skill.take() else { return };
+        let target = if used { &mut self.selected_modifier_skills } else { &mut self.declined_free_skills };
+        if !target.contains(&skill) {
+            target.push(skill);
+        }
+        self.modifier_choice_applied = true;
+        let pid = game.acting_player.player_id.clone();
+        Self::report_skill_use(game, pid, skill, used, ffb_model::model::skill_use::SkillUse::ADD_AGILITY_MODIFIER);
+    }
+
+    /// 1121 executeStep (:278-327).
+    fn execute_step_1121(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.rework = true;
+        let mechanic = crate::mechanic::jump_mechanic_for(game.rules);
+        let mut do_leap = game.acting_player.jumping && mechanic.can_still_jump(game, &game.acting_player.clone());
+        if !do_leap {
+            return StepOutcome::next();
+        }
+        let mut failed = None;
+        // :285-293
+        if self.is_jump_re_rolled_action() && !self.use_ignore_after_roll_1121
+            && self.using_diving_tackle.is_none() && !self.modifier_choice_applied && !self.dt_reroll_asked
+        {
+            let pid = game.acting_player.player_id.clone().unwrap_or_default();
+            let consumed = match self.re_roll_state.re_roll_source.clone() {
+                Some(source) => use_reroll(game, &source, &pid, rng),
+                None => false,
+            };
+            if !consumed {
+                // the first leap() published JUMPED before the re-roll was offered
+                failed = Some(self.handle_failure(game).publish(StepParameter::Jumped(true)));
+                do_leap = false;
+            }
+        }
+        // :294-307 the Bounding Leap declaration is resolved once, before the first roll (n259)
+        if self.status_1121.is_none() {
+            self.use_ignore_modifier_skill = game.acting_player.jumps_without_modifiers;
+            if self.use_ignore_modifier_skill {
+                let pid = game.acting_player.player_id.clone().unwrap_or_default();
+                match Self::unused_skill_with_property(game, &pid, NamedProperties::CAN_IGNORE_JUMP_MODIFIERS) {
+                    None => self.use_ignore_modifier_skill = false,
+                    Some(skill) => Self::report_skill_use(game, Some(pid), skill, true,
+                        ffb_model::model::skill_use::SkillUse::PASS_JUMP_WITHOUT_MODIFIERS),
+                }
+            }
+        }
+        if !do_leap {
+            return failed.unwrap_or_else(StepOutcome::next);
+        }
+        let mut events = Vec::new();
+        let out = match self.leap_1121(game, rng, &mut events) {
+            Status1121::Success => {
+                game.acting_player.set_jumping(false);
+                StepOutcome::next().publish(StepParameter::Jumped(true)).with_events(events)
+            }
+            Status1121::Failure => {
+                let mut out = self.handle_failure(game).publish(StepParameter::Jumped(true));
+                let mut all = events;
+                all.append(&mut out.events);
+                out.events = all;
+                out
+            }
+            Status1121::WaitingForReRoll | Status1121::WaitingForSkillUse => {
+                let out = StepOutcome::cont().with_events(events);
+                match self.last_prompt_1121.take() {
+                    Some(prompt) => out.with_prompt(prompt),
+                    None => out,
+                }
+            }
+        };
+        if std::mem::take(&mut self.publish_using_diving_tackle) {
+            out.publish(StepParameter::UsingDivingTackle(true))
+        } else {
+            out
+        }
+    }
+
+    /// 1121 leap (:344-487).
+    fn leap_1121(&mut self, game: &mut Game, rng: &mut GameRng, events: &mut Vec<ffb_model::events::GameEvent>) -> Status1121 {
+        use ffb_model::model::skill_use::SkillUse;
+        let re_rolled = self.is_jump_re_rolled_action() && self.re_roll_state.re_roll_source.is_some();
+        let (pid, from, to) = self.jump_squares(game);
+        let free_optional = self.free_modifiers_optional(game);
+        // :358-376 an accepted Diving Tackle
+        let mut diving_tackle_modifiers: Vec<JumpMod> = Vec::new();
+        if self.using_diving_tackle == Some(true) {
+            let skill = game.defender_id.as_deref().and_then(|d| game.player(d))
+                .and_then(|p| p.skill_id_with_property_in(game.rules, NamedProperties::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER));
+            if let Some(skill) = skill {
+                if !self.already_reported {
+                    self.publish_using_diving_tackle = true;
+                    self.already_reported = true;
+                    let defender = game.defender_id.clone();
+                    Self::report_skill_use(game, defender, skill, true, SkillUse::STOP_OPPONENT);
+                }
+                diving_tackle_modifiers.push(JumpMod::diving_tackle());
+            }
+        }
+        // :377-384
+        let mut jump_modifiers: Vec<JumpMod> = Vec::new();
+        if !self.use_ignore_modifier_skill {
+            jump_modifiers = jms::find_declared(game, &pid, from, to, &self.selected_modifier_skills, free_optional,
+                jms::sum(&diving_tackle_modifiers), diving_tackle_modifiers.len() as i32);
+            jump_modifiers.extend(diving_tackle_modifiers.iter().cloned());
+        }
+        let minimum_roll = jms::minimum_roll_jump(game, &pid, &jump_modifiers);
+        // :386-394
+        let do_roll = !self.modifier_choice_applied
+            && (self.using_diving_tackle.is_none() || self.use_ignore_modifier_skill)
+            && (re_rolled || (matches!(self.status_1121, None | Some(Status1121::WaitingForReRoll)) && !self.dt_reroll_asked));
+        self.modifier_choice_applied = false;
+        if do_roll {
+            self.roll = rng.d6();
+            self.modifier_choice_offered = false;
+        }
+        // :398-415 the after-roll modifier-ignoring skill (Swift As The Breeze, n262)
+        if self.use_ignore_after_roll_1121 {
+            if let Some(skill) = Self::unused_skill_with_property(game, &pid,
+                NamedProperties::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL)
+            {
+                crate::step::util_server_steps::mark_skill_used(game, &pid, skill);
+                Self::report_skill_use(game, Some(pid.clone()), skill, true, SkillUse::PASS_JUMP_WITHOUT_MODIFIERS);
+            }
+            let status = if self.using_diving_tackle.is_none() {
+                self.check_diving_tackle_1121(game, &pid, from, to, free_optional)
+            } else {
+                Status1121::Success
+            };
+            self.status_1121 = Some(status);
+            return status;
+        }
+        // :417-424
+        let successful = if self.use_ignore_modifier_skill {
+            self.succeeds_without_modifiers(game, &pid)
+        } else {
+            DiceInterpreter::is_skill_roll_successful(self.roll, minimum_roll)
+        };
+        if do_roll {
+            game.report_list.add(ffb_model::report::report_jump_roll::ReportJumpRoll::new(
+                Some(pid.clone()), successful, self.roll, minimum_roll, re_rolled,
+                jump_modifiers.iter().map(|m| m.name.clone()).collect()));
+            // Rust coverage event, one per rolled die (see `leap`).
+            events.push(ffb_model::events::GameEvent::JumpRoll {
+                player_id: pid.clone(), target: minimum_roll, roll: self.roll, success: successful,
+            });
+        }
+        let mut status;
+        if successful {
+            status = if self.using_diving_tackle.is_none() {
+                self.check_diving_tackle_1121(game, &pid, from, to, free_optional)
+            } else {
+                Status1121::Success
+            };
+        } else {
+            // :433-481
+            status = Status1121::Failure;
+            let ignore_skills = self.re_roll_skills_to_ignore(game, &pid);
+            // n264: the Diving Tackle an opponent could still declare
+            let pending_diving_tackle = if self.using_diving_tackle.is_none() {
+                jms::diving_tackle_jump_modifiers(game, &pid, from, to)
+            } else {
+                diving_tackle_modifiers.clone()
+            };
+            // n257: a declined free modifier fails the jump on purpose
+            let rescue_declined = !self.declined_free_skills.is_empty();
+            let options = if rescue_declined {
+                Vec::new()
+            } else {
+                self.find_options_1121(game, &pid, from, to, &pending_diving_tackle, free_optional)
+            };
+            let combinations = if options.is_empty() {
+                Vec::new()
+            } else {
+                jms::find_combinations(game, &pid, from, to, &self.selected_modifier_skills, &pending_diving_tackle, free_optional)
+            };
+            let messages = if options.is_empty() || self.using_diving_tackle.is_some() || pending_diving_tackle.is_empty() {
+                None
+            } else {
+                Some(vec![PENDING_DIVING_TACKLE_EXPLANATION.to_string()])
+            };
+            if self.ask_for_free_modifier_skill(game, &pid, from, to, &pending_diving_tackle, free_optional) {
+                status = Status1121::WaitingForSkillUse;
+            } else if rescue_declined {
+                status = Status1121::Failure;
+            } else if !self.is_jump_re_rolled_action() {
+                self.set_re_rolled_jump();
+                let skill_re_roll_source = crate::step::abstract_step_with_re_roll::get_unused_reroll_source(game, "JUMP");
+                // :467 (n260/n266) the declared Bounding Leap's re-roll is used by itself
+                let automatic_re_roll = skill_re_roll_source.is_some() && self.use_ignore_modifier_skill;
+                if automatic_re_roll {
+                    self.status_1121 = Some(Status1121::WaitingForReRoll);
+                    status = self.leap_1121(game, rng, events);
+                } else {
+                    let has_options = !options.is_empty();
+                    if self.ask_for_rescue(game, &pid, minimum_roll, options, combinations, true, &ignore_skills, messages) {
+                        self.modifier_choice_offered = has_options;
+                        status = Status1121::WaitingForReRoll;
+                    }
+                }
+            } else if !options.is_empty()
+                && self.ask_for_rescue(game, &pid, minimum_roll, options, combinations, false, &ignore_skills, messages)
+            {
+                // the re-roll is gone, but optional modifiers can still save the jump
+                self.modifier_choice_offered = true;
+                status = Status1121::WaitingForReRoll;
+            }
+        }
+        // :483-485
+        if self.use_ignore_modifier_skill {
+            if let Some(skill) = game.player(&pid).and_then(|p| p.all_skill_ids()
+                .find(|s| s.properties_for(game.rules).contains(&NamedProperties::CAN_IGNORE_JUMP_MODIFIERS)))
+            {
+                crate::step::util_server_steps::mark_skill_used(game, &pid, skill);
+            }
+        }
+        self.status_1121 = Some(status);
+        status
+    }
+
+    /// 1121 findOptions (:489-496).
+    fn find_options_1121(&self, game: &Game, player_id: &str, from: FieldCoordinate, to: FieldCoordinate,
+        extra: &[JumpMod], free_optional: bool) -> Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>
+    {
+        if self.modifier_choice_offered || self.use_ignore_modifier_skill {
+            return Vec::new();
+        }
+        jms::find_options(game, player_id, from, to, &self.selected_modifier_skills, extra, free_optional, self.roll)
+    }
+
+    /// 1121 reRollSkillsToIgnore (:509-517): the Bounding Leap is never offered after a roll (n260).
+    fn re_roll_skills_to_ignore(&self, game: &Game, player_id: &str) -> Vec<SkillId> {
+        Self::unused_skill_with_property(game, player_id, NamedProperties::CAN_IGNORE_JUMP_MODIFIERS).into_iter().collect()
+    }
+
+    /// 1121 askForRescue (:524-538): the modifier options and the re-rolls in one dialog, else the
+    /// plain re-roll request.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_for_rescue(&mut self, game: &mut Game, player_id: &str, minimum_roll: i32,
+        options: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+        combinations: Vec<ffb_model::model::modifier_choice_option::ModifierChoiceOption>,
+        re_roll_possible: bool, ignore_skills: &[SkillId], messages: Option<Vec<String>>) -> bool
+    {
+        let prompt = if !options.is_empty() || !re_roll_possible {
+            crate::step::util_server_re_roll::ask_for_re_roll_modifier_choice_for(game, player_id, "JUMP", minimum_roll,
+                None, ignore_skills, messages, self.roll, options, combinations, re_roll_possible)
+        } else {
+            crate::step::util_server_re_roll::ask_for_reroll_if_available_request_with_messages(game, player_id, "JUMP",
+                minimum_roll, false, ignore_skills, messages)
+        };
+        match prompt {
+            Some(prompt) => {
+                self.offered_re_roll_skill = match &prompt {
+                    ffb_model::prompts::AgentPrompt::ReRollOffer { re_roll_skill, team_re_roll_option: false, .. } => *re_roll_skill,
+                    _ => None,
+                };
+                self.last_prompt_1121 = Some(prompt);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 1121 askForFreeModifierSkill (:547-565, n255): Leap, Very Long Legs and Pogo, asked one by
+    /// one with a skill use dialog when failing the jump would skip a stalling roll.
+    fn ask_for_free_modifier_skill(&mut self, game: &mut Game, player_id: &str, from: FieldCoordinate,
+        to: FieldCoordinate, extra: &[JumpMod], free_optional: bool) -> bool
+    {
+        if self.pending_free_skill.is_some() || self.use_ignore_modifier_skill || !free_optional {
+            return false;
+        }
+        let candidate = jms::find_free_skills(game, player_id, from, to, &self.selected_modifier_skills, extra, true, self.roll)
+            .into_iter().find(|s| !self.declined_free_skills.contains(s));
+        let Some(skill) = candidate else { return false };
+        self.pending_free_skill = Some(skill);
+        let mut with_skill = self.selected_modifier_skills.clone();
+        if !with_skill.contains(&skill) {
+            with_skill.push(skill);
+        }
+        let minimum_roll = jms::minimum_roll(game, player_id, from, to, &with_skill, extra, true);
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(game,
+            ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                    player_id: Some(player_id.to_string()),
+                    skill: Some(skill),
+                    minimum_roll,
+                    messages: Some(vec![STALLING_EXPLANATION.to_string()]),
+                    ..Default::default()
+                }), false);
+        self.last_prompt_1121 = Some(ffb_model::prompts::AgentPrompt::SkillUse {
+            player_id: player_id.to_string(), skill_id: skill as u16, skill_name: format!("{skill:?}"),
+        });
+        true
+    }
+
+    /// 1121 freeModifiersOptional (:571-577, n250).
+    fn free_modifiers_optional(&mut self, game: &Game) -> bool {
+        if self.free_modifiers_optional.is_none() {
+            let pid = game.acting_player.player_id.clone();
+            self.free_modifiers_optional = Some(crate::step::bb2025::shared::stalling_extension::StallingExtension::new()
+                .would_end_of_turn_trigger_stalling_roll(game, pid.as_deref()));
+        }
+        self.free_modifiers_optional.unwrap_or(false)
+    }
+
+    /// 1121 checkDivingTackle (:579-645, n258): the opposing coach is always asked when a tackler
+    /// is eligible, the dialog saying whether Diving Tackle can still trip the jumper.
+    fn check_diving_tackle_1121(&mut self, game: &mut Game, player_id: &str, from: FieldCoordinate,
+        to: FieldCoordinate, free_optional: bool) -> Status1121
+    {
+        if game.player(player_id).is_some_and(|p|
+            p.has_skill_to_cancel_property_in(game.rules, NamedProperties::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER))
+        {
+            return Status1121::Success;
+        }
+        let tacklers: Vec<String> = ffb_model::util::util_player::UtilPlayer::find_eligible_jump_tacklers(game, from, to);
+        let Some(first) = tacklers.first() else { return Status1121::Success };
+        if game.player(first).and_then(|p|
+            p.skill_id_with_property_in(game.rules, NamedProperties::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER)).is_none()
+        {
+            return Status1121::Success;
+        }
+        let dt = [JumpMod::diving_tackle()];
+        let mut jump_modifiers = jms::find_declared(game, player_id, from, to, &self.selected_modifier_skills,
+            free_optional, jms::sum(&dt), 1);
+        jump_modifiers.extend(dt.iter().cloned());
+        let minimum_roll = jms::minimum_roll_jump(game, player_id, &jump_modifiers);
+        // :606-607 a skill ignoring the modifiers also ignores Diving Tackle's
+        let trips_jumper = !self.use_ignore_modifier_skill && !self.use_ignore_after_roll_1121
+            && !DiceInterpreter::is_skill_roll_successful(self.roll, minimum_roll);
+        if trips_jumper && !self.dt_reroll_asked && !self.modifier_choice_offered {
+            if self.ask_for_free_modifier_skill(game, player_id, from, to, &dt, free_optional) {
+                return Status1121::WaitingForSkillUse;
+            }
+            if self.declined_free_skills.is_empty() {
+                let options = self.find_options_1121(game, player_id, from, to, &dt, free_optional);
+                let combinations = if options.is_empty() {
+                    Vec::new()
+                } else {
+                    jms::find_combinations(game, player_id, from, to, &self.selected_modifier_skills, &dt, free_optional)
+                };
+                let re_roll_possible = !self.is_jump_re_rolled_action();
+                let messages = Some(vec![if options.is_empty() {
+                    "Diving Tackle can make this jump fail. Reroll the jump now?"
+                } else {
+                    "Diving Tackle can make this jump fail."
+                }.to_string()]);
+                let ignore_skills = self.re_roll_skills_to_ignore(game, player_id);
+                if (!options.is_empty() || re_roll_possible)
+                    && self.ask_for_rescue(game, player_id, minimum_roll, options, combinations, re_roll_possible,
+                        &ignore_skills, messages)
+                {
+                    self.dt_reroll_asked = true;
+                    self.modifier_choice_offered = true;
+                    return Status1121::WaitingForReRoll;
+                }
+            }
+        }
+        // :639-644
+        let description = if trips_jumper {
+            "This will trip the jumper."
+        } else {
+            "This will NOT trip the jumper, the jump will still succeed."
+        }.to_string();
+        let team_id = if game.home_playing { game.team_away.id.clone() } else { game.team_home.id.clone() };
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(game,
+            ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+                ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                    team_id: Some(team_id),
+                    player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::DIVING_TACKLE.get_name().to_string()),
+                    player_ids: tacklers.clone(),
+                    descriptions: vec![description.clone()],
+                    max_selects: 1,
+                    min_selects: 0,
+                }), true);
+        self.waiting_for_diving_tackle = true;
+        self.last_prompt_1121 = Some(ffb_model::prompts::AgentPrompt::PlayerChoice {
+            eligible_players: tacklers,
+            reason: "DIVING_TACKLE".into(),
+            descriptions: vec![description],
+        });
+        Status1121::WaitingForSkillUse
+    }
+
+    fn skill_names(rules: ffb_model::enums::Rules, skills: &[SkillId]) -> serde_json::Value {
+        serde_json::Value::Array(skills.iter().map(|s| serde_json::Value::from(s.category_and_name_for(rules).1)).collect())
+    }
+
+    /// 1121 toJsonValue (:656-681); USING_MODIFIER_IGNORING_SKILL_BEFORE_ROLL holds
+    /// `useIgnoreModifierSkill` (the n259 fix).
+    fn json_fields_1121(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("moveStart".into(), step_json::coordinate(self.move_start));
+        obj.insert("roll".into(), self.roll.into());
+        if let Some(v) = self.using_diving_tackle {
+            obj.insert("usingDivingTackle".into(), v.into());
+        }
+        obj.insert("alreadyReported".into(), self.already_reported.into());
+        obj.insert("usingModifierIgnoringSkillBeforeRoll".into(), self.use_ignore_modifier_skill.into());
+        obj.insert("usingModifierIgnoringSkill".into(), self.use_ignore_after_roll_1121.into());
+        if let Some(status) = self.status_1121 {
+            obj.insert("status".into(), status.name().into());
+        }
+        obj.insert("dtRerollAsked".into(), self.dt_reroll_asked.into());
+        obj.insert("modifierChoiceOffered".into(), self.modifier_choice_offered.into());
+        if let Some(v) = self.free_modifiers_optional {
+            obj.insert("freeModifiersOptional".into(), v.into());
+        }
+        obj.insert("selectedAgilityModifierSkills".into(), Self::skill_names(rules, &self.selected_modifier_skills));
+        obj.insert("declinedAgilityModifierSkills".into(), Self::skill_names(rules, &self.declined_free_skills));
+        obj.insert("pendingAgilityModifierSkill".into(), match self.pending_free_skill {
+            Some(s) => serde_json::Value::from(s.category_and_name_for(rules).1),
+            None => serde_json::Value::Null,
+        });
+    }
+
+    /// 1121 initFrom (:683-722).
+    fn init_json_fields_1121(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.rework = true;
+        self.re_roll_state.init_json(obj);
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.move_start = j.coordinate("moveStart");
+        self.roll = j.i32("roll");
+        self.using_diving_tackle = j.opt_bool("usingDivingTackle");
+        self.already_reported = j.bool("alreadyReported");
+        self.use_ignore_after_roll_1121 = j.bool("usingModifierIgnoringSkill");
+        self.use_ignore_modifier_skill = j.bool("usingModifierIgnoringSkillBeforeRoll");
+        self.status_1121 = obj.get("status").and_then(|v| v.as_str()).and_then(Status1121::for_name);
+        self.dt_reroll_asked = j.bool("dtRerollAsked");
+        self.modifier_choice_offered = j.bool("modifierChoiceOffered");
+        self.free_modifiers_optional = j.opt_bool("freeModifiersOptional");
+        let read = |key: &str| -> Vec<SkillId> {
+            obj.get(key).and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str())
+                    .filter_map(|n| ffb_model::factory::skill_factory::SkillFactory::for_name_in(rules, n)).collect())
+                .unwrap_or_default()
+        };
+        self.selected_modifier_skills = read("selectedAgilityModifierSkills");
+        self.declined_free_skills = read("declinedAgilityModifierSkills");
+        self.pending_free_skill = obj.get("pendingAgilityModifierSkill").and_then(|v| v.as_str())
+            .filter(|n| !n.is_empty())
+            .and_then(|n| ffb_model::factory::skill_factory::SkillFactory::for_name_in(rules, n));
+        self.waiting_for_diving_tackle = self.using_diving_tackle.is_none()
+            && self.status_1121 == Some(Status1121::WaitingForSkillUse) && self.pending_free_skill.is_none();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,16 +1309,17 @@ mod tests {
     use ffb_model::enums::SkillId;
     use ffb_model::util::rng::GameRng;
 
+    /// The 3.2.0 flow; the 1121 one is tested in `optional_jump_modifiers`.
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        let mut game = Game::new(home, away, Rules::Bb2025);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        game
     }
 
     fn make_game_with_leaper() -> Game {
-        let home = test_team("home", 0);
-        let away = test_team("away", 0);
-        let mut game = Game::new(home, away, Rules::Bb2025);
+        let mut game = make_game();
 
         let mut player = Player::default();
         player.id = "p1".into();
@@ -1053,5 +1733,277 @@ mod tests {
         assert!(matches!(game.dialog_parameter,
             Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollProperties(ref p))
                 if p.modifying_skill == Some(SkillId::SwiftAsTheBreeze)), "{:?}", game.dialog_parameter);
+    }
+}
+
+/// §U1.5 OPTIONAL_DODGE_MODIFIERS: the 1121 bb2025 StepJump (n250, n255, n257, n258, n262, n264).
+#[cfg(test)]
+mod optional_jump_modifiers {
+    use super::*;
+    use crate::step::framework::{test_team, StepAction, StepParameter};
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    use ffb_model::enums::{PlayerState, Rules, SkillId, TurnMode, PS_STANDING};
+    use ffb_model::model::player::Player;
+    use ffb_model::model::server_revision::ServerRevision;
+    use ffb_model::model::skill_def::SkillWithValue;
+    use ffb_model::prompts::AgentPrompt;
+    use ffb_model::report::report_id::ReportId;
+
+    fn add(game: &mut Game, home: bool, id: &str, skills: &[SkillId], at: FieldCoordinate) {
+        let mut p = Player::default();
+        p.id = id.into();
+        p.agility = 3;
+        p.movement = 6;
+        p.strength = 3;
+        p.armour = 8;
+        for s in skills {
+            p.starting_skills.push(SkillWithValue::new(*s));
+        }
+        if home { game.team_home.players.push(p) } else { game.team_away.players.push(p) }
+        game.field_model.set_player_coordinate(id, at);
+        game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(true));
+    }
+
+    /// p1 (AG3, `skills`) jumped from (3,3) to (5,5); `tz` opponents next to the landing square.
+    fn jump_game(skills: &[SkillId], tz: usize) -> Game {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.server_revision = ServerRevision::newest();
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 0;
+        add(&mut game, true, "p1", skills, FieldCoordinate::new(5, 5));
+        for (i, at) in [FieldCoordinate::new(5, 6), FieldCoordinate::new(6, 6)].into_iter().take(tz).enumerate() {
+            add(&mut game, false, &format!("o{i}"), &[], at);
+        }
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.jumping = true;
+        game
+    }
+
+    fn step(roll: i32) -> StepJump {
+        let mut s = StepJump::new("fail".into());
+        s.move_start = Some(FieldCoordinate::new(3, 3));
+        // a die already on the table: the first leap re-reads it (`status == null` rolls, so
+        // the test sets the roll through a seeded rng instead when it matters)
+        s.roll = roll;
+        s
+    }
+
+    /// The rng seed whose first d6 is `value`.
+    fn rng_for(value: i32) -> GameRng {
+        GameRng::new((0u64..10_000).find(|s| GameRng::new(*s).d6() == value).expect("seed"))
+    }
+
+    /// 1121 StepJump.leap :433-481 / askForRescue :524-538 (n250): a failed jump offers Consummate
+    /// Professional with the re-rolls in the reRollModifierChoice dialog; picking it re-reads the die
+    /// with the -1 (commitModifierChoice :206-236). At 3.2.0 there is no such dialog.
+    #[test]
+    fn consummate_professional_rescues_a_failed_jump() {
+        // one tackle zone: 4+; the die shows 3; with CP 3+
+        let mut game = jump_game(&[SkillId::Leap, SkillId::ConsummateProfessional], 1);
+        let mut s = step(0);
+        let out = s.start(&mut game, &mut rng_for(3));
+        assert_eq!(out.action, StepAction::Continue);
+        match &game.dialog_parameter {
+            Some(DialogParameter::ReRollModifierChoice(p)) => {
+                assert_eq!(p.roll, 3);
+                assert_eq!(p.re_rolled_action.as_deref(), Some("Jump"));
+                assert!(p.modifier_options.iter().any(|o| o.get_skills() == [SkillId::ConsummateProfessional]));
+            }
+            other => panic!("expected the modifier choice dialog, got {other:?}"),
+        }
+        let out = s.handle_command(&Action::ReRollModifierChoice {
+            player_id: Some("p1".into()), skills: vec![SkillId::ConsummateProfessional], re_rolled_action: Some("Jump".into()),
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::Jumped(true))));
+        assert!(game.acting_player.used_skills.contains(&SkillId::ConsummateProfessional));
+        assert_eq!(game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::JUMP_ROLL).count(), 1);
+
+        let mut game = jump_game(&[SkillId::Leap, SkillId::ConsummateProfessional], 1);
+        game.server_revision = ServerRevision::base();
+        let mut s = step(0);
+        s.start(&mut game, &mut rng_for(3));
+        assert!(!matches!(game.dialog_parameter, Some(DialogParameter::ReRollModifierChoice(_))));
+    }
+
+    /// 1121 executeStep :285-293: declining the rescue (no source) fails the jump.
+    #[test]
+    fn a_declined_rescue_fails_the_jump() {
+        let mut game = jump_game(&[SkillId::Leap, SkillId::ConsummateProfessional], 1);
+        let mut s = step(0);
+        s.start(&mut game, &mut rng_for(3));
+        let out = s.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("fail"));
+        assert!(!game.acting_player.used_skills.contains(&SkillId::ConsummateProfessional));
+    }
+
+    /// 1121 askForRescue / leap :462-475: with a team re-roll and no modifier option the plain
+    /// re-roll request is shown; accepting it spends the re-roll and rolls again.
+    #[test]
+    fn the_team_re_roll_is_offered_and_rolls_again() {
+        let mut game = jump_game(&[SkillId::Leap], 1);
+        game.turn_data_home.rerolls = 1;
+        let mut s = step(0);
+        let out = s.start(&mut game, &mut rng_for(3));
+        assert!(matches!(out.prompt, Some(AgentPrompt::ReRollOffer { .. })), "{:?}", out.prompt);
+        let out = s.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut rng_for(6));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.turn_data_home.rerolls, 0);
+        assert_eq!(game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::JUMP_ROLL).count(), 2);
+    }
+
+    /// 1121 leap :398-415 and commitModifierChoice :219-224 (n262): Swift As The Breeze is a
+    /// modifier option, accepted when the unmodified roll succeeds; it is spent and reported.
+    #[test]
+    fn swift_as_the_breeze_is_a_modifier_option() {
+        let mut game = jump_game(&[SkillId::Leap, SkillId::SwiftAsTheBreeze], 1);
+        let mut s = step(0);
+        s.start(&mut game, &mut rng_for(3));
+        match &game.dialog_parameter {
+            Some(DialogParameter::ReRollModifierChoice(p)) =>
+                assert!(p.modifier_options.iter().any(|o| o.get_skills() == [SkillId::SwiftAsTheBreeze])),
+            other => panic!("expected the modifier choice dialog, got {other:?}"),
+        }
+        let out = s.handle_command(&Action::ReRollModifierChoice {
+            player_id: Some("p1".into()), skills: vec![SkillId::SwiftAsTheBreeze], re_rolled_action: Some("Jump".into()),
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.acting_player.used_skills.contains(&SkillId::SwiftAsTheBreeze)
+            || game.team_home.players[0].used_skills.contains(&SkillId::SwiftAsTheBreeze));
+    }
+
+    /// Adds a Diving Tackler next to the square left (3,3).
+    fn add_diving_tackler(game: &mut Game) {
+        add(game, false, "dt", &[SkillId::DivingTackle], FieldCoordinate::new(2, 3));
+    }
+
+    /// 1121 checkDivingTackle :639-644 (n258): the opposing coach is asked even when Diving Tackle
+    /// cannot trip the jumper, and the dialog says so; 3.2.0 reports WOULD_NOT_HELP instead.
+    #[test]
+    fn diving_tackle_is_always_asked() {
+        let mut game = jump_game(&[SkillId::Leap], 0);
+        add_diving_tackler(&mut game);
+        let mut s = step(0);
+        let out = s.start(&mut game, &mut rng_for(6));
+        match &out.prompt {
+            Some(AgentPrompt::PlayerChoice { reason, descriptions, .. }) => {
+                assert_eq!(reason, "DIVING_TACKLE");
+                assert_eq!(descriptions, &vec!["This will NOT trip the jumper, the jump will still succeed.".to_string()]);
+            }
+            other => panic!("expected the Diving Tackle choice, got {other:?}"),
+        }
+        let out = s.handle_command(&Action::PlayerChoice { player_id: Some("dt".into()),
+            player_ids: vec!["dt".into()], mode: "DIVING_TACKLE".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingDivingTackle(true))));
+
+        let mut game = jump_game(&[SkillId::Leap], 0);
+        game.server_revision = ServerRevision::base();
+        add_diving_tackler(&mut game);
+        let mut s = step(0);
+        let out = s.start(&mut game, &mut rng_for(6));
+        assert_eq!(out.action, StepAction::NextStep, "3.2.0: WOULD_NOT_HELP, no dialog");
+    }
+
+    /// 1121 leap :437-455 (n264): on a failed jump the options are rated with the modifier of a
+    /// Diving Tackle not yet declared. A plain opponent next to the square left lets Consummate
+    /// Professional turn a 3 into a success (4+ -> 3+); the same opponent with Diving Tackle makes
+    /// it 5+, so nothing is offered and, without a re-roll, the jump fails.
+    #[test]
+    fn an_undeclared_diving_tackle_counts_in_the_rescue_options() {
+        for diving_tackle in [false, true] {
+            let mut game = jump_game(&[SkillId::Leap, SkillId::ConsummateProfessional], 0);
+            let skills: &[SkillId] = if diving_tackle { &[SkillId::DivingTackle] } else { &[] };
+            add(&mut game, false, "dt", skills, FieldCoordinate::new(2, 3));
+            let mut s = step(0);
+            s.start(&mut game, &mut rng_for(3));
+            let offered = matches!(&game.dialog_parameter, Some(DialogParameter::ReRollModifierChoice(p))
+                if p.modifier_options.iter().any(|o| o.get_skills() == [SkillId::ConsummateProfessional]));
+            assert_eq!(offered, !diving_tackle, "{:?}", game.dialog_parameter);
+        }
+    }
+
+    /// A team-mate carrying the ball with an open path to the end zone: the end of the turn would
+    /// trigger his stalling roll (StallingExtension.wouldEndOfTurnTriggerStallingRoll).
+    fn add_staller(game: &mut Game) {
+        add(game, true, "c1", &[], FieldCoordinate::new(21, 7));
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(21, 7));
+    }
+
+    /// 1121 freeModifiersOptional :571-577 / askForFreeModifierSkill :547-565 (n250, n255): when
+    /// failing would skip a stalling roll, Leap is not applied unless chosen and is asked for with a
+    /// skill use dialog carrying the explanation. Using it rescues the jump.
+    #[test]
+    fn a_free_jump_skill_is_asked_when_a_stalling_roll_is_at_stake() {
+        // two tackle zones: 5+, with Leap 4+; the die shows 4
+        let mut game = jump_game(&[SkillId::Leap], 2);
+        add_staller(&mut game);
+        let mut s = step(0);
+        let out = s.start(&mut game, &mut rng_for(4));
+        assert!(matches!(&out.prompt, Some(AgentPrompt::SkillUse { skill_name, .. }) if skill_name == "Leap"), "{:?}", out.prompt);
+        match &game.dialog_parameter {
+            Some(DialogParameter::SkillUse(p)) => {
+                assert_eq!(p.skill, Some(SkillId::Leap));
+                assert_eq!(p.minimum_roll, 4);
+                assert_eq!(p.messages, Some(vec![STALLING_EXPLANATION.to_string()]));
+            }
+            other => panic!("expected the skill use dialog, got {other:?}"),
+        }
+        let out = s.handle_command(&Action::UseSkill { skill_id: SkillId::Leap, use_skill: true }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.report_list.has_report(ReportId::SKILL_USE));
+
+        // without the stalling condition Leap simply applies: 4+ is made
+        let mut game = jump_game(&[SkillId::Leap], 2);
+        let out = step(0).start(&mut game, &mut rng_for(4));
+        assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// 1121 leap :443-461 (n257): declining the free skill is a deliberate failure, nothing else is
+    /// offered, not even the team re-roll.
+    #[test]
+    fn a_declined_free_skill_fails_the_jump() {
+        let mut game = jump_game(&[SkillId::Leap], 2);
+        game.turn_data_home.rerolls = 1;
+        add_staller(&mut game);
+        let mut s = step(0);
+        s.start(&mut game, &mut rng_for(4));
+        let out = s.handle_command(&Action::UseSkill { skill_id: SkillId::Leap, use_skill: false }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(game.turn_data_home.rerolls, 1);
+    }
+
+    /// 1121 toJsonValue / initFrom (:656-722).
+    #[test]
+    fn the_1121_state_round_trips_in_json() {
+        let mut s = step(4);
+        s.rework = true;
+        s.status_1121 = Some(Status1121::WaitingForSkillUse);
+        s.selected_modifier_skills = vec![SkillId::Catch];
+        s.declined_free_skills = vec![SkillId::Leap];
+        s.pending_free_skill = Some(SkillId::VeryLongLegs);
+        s.modifier_choice_offered = true;
+        s.free_modifiers_optional = Some(true);
+        s.use_ignore_modifier_skill = true;
+        let mut obj = serde_json::Map::new();
+        s.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["status"], "WAITING_FOR_SKILL_USE");
+        assert_eq!(obj["usingModifierIgnoringSkillBeforeRoll"], true);
+        assert_eq!(obj["usingModifierIgnoringSkill"], false);
+        let mut back = StepJump::new("x".into());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.status_1121, Some(Status1121::WaitingForSkillUse));
+        assert_eq!(back.selected_modifier_skills, vec![SkillId::Catch]);
+        assert_eq!(back.declined_free_skills, vec![SkillId::Leap]);
+        assert_eq!(back.pending_free_skill, Some(SkillId::VeryLongLegs));
+        assert!(back.modifier_choice_offered && back.use_ignore_modifier_skill && back.rework);
+        assert_eq!(back.free_modifiers_optional, Some(true));
+        assert_eq!(back.roll, 4);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
     }
 }
