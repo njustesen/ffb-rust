@@ -188,7 +188,8 @@ impl StepSelectBlitzTarget {
         }
         if props.contains(&NamedProperties::CAN_STEAL_BALL_FROM_OPPONENT) {
             return Some(gen::look_into_my_eyes::LookIntoMyEyes::build_sequence(&gen::look_into_my_eyes::LookIntoMyEyesParams {
-                push_select: false, goto_on_end: goto_label_on_end.into(), rules }));
+                push_select: false, goto_on_end: goto_label_on_end.into(), rules,
+                server_revision: game.server_revision }));
         }
         if props.contains(&NamedProperties::CAN_GAZE_AUTOMATICALLY) {
             let old_player_state = game.acting_player.player_id.as_deref()

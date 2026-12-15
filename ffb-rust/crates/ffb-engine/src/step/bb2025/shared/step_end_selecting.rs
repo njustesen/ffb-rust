@@ -677,6 +677,7 @@ impl StepEndSelecting {
                     push_select: true,
                     goto_on_end: String::new(),
                                     rules: game.rules,
+                    server_revision: game.server_revision,
                 });
                 StepOutcome::next().push_seq(seq)
             }

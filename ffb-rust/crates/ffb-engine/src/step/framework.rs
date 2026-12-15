@@ -408,6 +408,10 @@ pub enum StepParameter {
     /// upstream 5e31bd67d `StepParameterKey.BALL_OUT_OF_BOUNDS` (Boolean): bb2025
     /// StepCatchScatterThrowIn, a scatter left the field (throw-in); bb2025 StepEndPunt ends the turn.
     BallOutOfBounds(bool),
+    // ── §U1.5 u15kd ──
+    /// upstream 3251a6f1f `StepParameterKey.TRICKSTER_TRIGGER` (TricksterTrigger): bb2025
+    /// StepTrickster's init parameter, what the Trickster player is targeted by.
+    TricksterTrigger(crate::step::bb2025::block::trickster_trigger::TricksterTrigger),
     // … grow per 20_steps entries as steps are ported.
 }
 
