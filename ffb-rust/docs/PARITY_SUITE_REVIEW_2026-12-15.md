@@ -10,6 +10,10 @@ question and not applied. The running U1.8 chain (cert32h) finishes as the U1.8 
 reds are fixed in fix rounds, not a new cert. The cert29 cross view was stopped at 2,513 / 4,012
 (0 BAD).
 
+**Update 12-15 late evening:** section 8 revises the proposal after cert29 and the cert30 BC set.
+It is proposed, not applied; `TEST_STRATEGY.md` is unchanged by it. It also corrects the line
+above: the cert29 cross view has one BAD cell.
+
 ## 1. What a certification is today
 
 Wall times are cert27's chain (5 workers, `cert27_chain.log`). The views and the BC set ran
@@ -129,4 +133,44 @@ times per backlog group instead of several times a day.
 
 - The share of a cell's time that is Java.
 - The wall time of the BC set and of `gui_check`.
-- What cert28 to cert30 found (the table uses cert26 and cert27).
+- What cert28 to cert30 found (the table uses cert26 and cert27). Section 8 adds cert29 and the
+  cert30 BC set.
+
+## 8. Revision after cert29 and the cert30 BC set (12-15 late evening, for approval)
+
+What the newer runs showed (`cert_tally.py cert29`, `cert_tally.py cert30`):
+
+| run | result |
+|---|---|
+| cert29 mirror, cross, star, bias, skill, options, replay | all green |
+| cert29 view mirror, view star | green |
+| cert29 view cross | stopped; 1 BAD in the cells judged |
+| cert30 BC set | 5 reds in 214 games judged (209 green) |
+
+**Unchanged.** Cross at 1 seed (cross green in cert26, cert27 and cert29), no cert per fix, cross
+and star views out of the cert.
+
+**Three changes proposed:**
+
+| # | change | why |
+|---|---|---|
+| 8a | The fix round also plays about 100 BC games. The BC set stays at 1,000 at a certification. | On cert29 the game suites found nothing; the BC set found 5 reds in 214. The fix round as written (red cells, mirror, bias, skill) is built from the suites that find the least. |
+| 8b | A shorter time limit per BC game. | One of the five cert30 reds is a game that ran 3,600 s without finishing. The right limit is not measured; the finished games in the verdicts took 65 to 387 s. |
+| 8c | Two oracle points: the full chain runs on the head jar only. The 3.2.0 jar gets a fix-round-sized check (mirror, bias, skill, replay suite at its own profile). | The review assumed one jar. `UPSTREAM_BACKLOG.md` says both oracle points stay green after every group; taken literally that doubles every cert. cert29 already certified the suites on 3.2.0. |
+
+8c changes a ground rule of §U and needs an explicit yes.
+
+**Step 6 (recorded Java logs): hold.** Recommended in section 4; now deferred until step 1 has
+measured how much of a cell's time is Java. Two jars mean two recorded sets, and the head harness
+was still being changed on 12-15, which invalidates a recorded set each time.
+
+**Handled 12-15 ~20:50 (lead):** 8a and 8b are with the agent doing steps 1 and 5 (fix_round.py
+plays ~100 BC games; bc_set.py gets a time limit derived from the measured finished-game times).
+8c waits for the user's yes; meanwhile the running cert32h chain already runs the full suites on
+the head jar and only mirror and skill on 3.2.0. Step 6 on hold, the question to the user
+withdrawn. The BAD cell below is with the agent on the cert32h reds.
+
+**To re-check, not to drop:** the cert29 cross view's BAD cell,
+`bb2020_necromantic_vs_ogre`, seed 1301269 (`D:/ffb_view_cert29_cross/summary.txt`). Its PARITY,
+REPORTS and EVENTS lines differ, so it is a game difference and not a view-only one. The status
+line at the top says 0 BAD. It belongs in the next fix round on the head.
