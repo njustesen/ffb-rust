@@ -434,6 +434,10 @@ pub const SWITCHES: &[Switch] = &[
     // "command validation" n402 (master 12-09): bb2025 StepSwoop takes the skill answer once, for
     // an offered skill, from the active coach.
     Switch { name: "SWOOP_ANSWER", commit: "1a1594a2e7754498b3103902a09fde3c1ca8c0af", date: "2026-12-09" },
+    // u15kc n398 + n400 + n401 + n404 (3d4a1f1db .. 93d2af347, master 12-09): Bullseye is a choice to
+    // scatter a superb throw only twice (asked in StepInitScatterPlayer, or together with Swoop) and
+    // re-rolls one throw scatter; the old land-on-target Bullseye dialog is gone.
+    Switch { name: "BULLSEYE_SCATTER_CHOICE", commit: "93d2af347687e0286f127bafcfa1a934836a340f", date: "2026-12-09" },
     // u15j n405 (7cea3b6aa, PR #398 merged 12-12, before dbf7c0891 in it): UtilPlayer
     // findEligibleDivingTacklers (bb2025 callers) drops chomped or rooted tacklers.
     Switch { name: "DIVING_TACKLE_NOT_PINNED", commit: "7cea3b6aa0e79a359beefef97e1fd0537cc573ed", date: "2026-12-12" },
@@ -699,6 +703,8 @@ pub mod sw {
     pub const CUSTOM_KEYWORDS: usize = index_of("CUSTOM_KEYWORDS");
     /// n395: Steady Footing during the player's own activation only.
     pub const STEADY_FOOTING_OWN_ACTIVATION: usize = index_of("STEADY_FOOTING_OWN_ACTIVATION");
+    /// n398/n400/n401/n404: Bullseye reduces superb-throw scatters to two and re-rolls one scatter.
+    pub const BULLSEYE_SCATTER_CHOICE: usize = index_of("BULLSEYE_SCATTER_CHOICE");
     // ── end §U1.5 group C (u15kc) ──
     // ── §U1.5 ledger group B (u15kb) ──
     /// bb2025 StepMoveDodge: no ReportModifiedDodgeResultSuccessful with a null skill.
@@ -748,6 +754,7 @@ mod u15j_tests {
                            (sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER, "1121"), (sw::STRIP_BALL_NO_SAFE_PAIR_OF_HANDS, "1121"),
                            (sw::DECLINED_MODIFICATION_REPORTED_ONCE, "u14head"), (sw::INJURY_DIALOG_TO_ATTACKER, "0909"),
                            (sw::KICKOFF_RETURN_FROM_LOS, "0909"), (sw::MOVE_NEEDS_SERVER_MOVE_SQUARE, "1121"),
+                           (sw::BULLSEYE_SCATTER_CHOICE, "u14head"),
                            (sw::STEADY_FOOTING_OWN_ACTIVATION, "u14head"),
                            (sw::CUSTOM_KEYWORDS, "1121"),
                            (sw::BALL_AND_CHAIN_PITCH_INVASION, "0909"),

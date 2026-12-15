@@ -96,6 +96,13 @@ UPSTREAM_CLASS_KEYS = {
     ("StepMoveBallAndChain", "publish", "END_TURN"): "CROWD_TURNOVER_BB2025",
     ("StepApplyKickoffResult", "publish", "INJURY_RESULT"): "BALL_AND_CHAIN_PITCH_INVASION",
     ("StepThrowARock", "publish", "DROP_PLAYER_CONTEXT"): "STEADY_FOOTING_OWN_ACTIVATION",
+    ("StepDispatchScatterPlayer", "publish", "PASS_RESULT_PARAM"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepInitScatterPlayer", "accept", "PASS_RESULT_PARAM"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepInitScatterPlayer", "report", "REPORTSCATTERPLAYER"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepInitScatterPlayer", "report", "REPORTSKILLUSE"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepSwoop", "accept", "PASS_RESULT_PARAM"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepSwoop", "publish", "USING_BULLSEYE"): "BULLSEYE_SCATTER_CHOICE",
+    ("StepSwoop", "report", "REPORTSKILLUSE"): "BULLSEYE_SCATTER_CHOICE",
 }
 
 
