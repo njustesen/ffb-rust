@@ -94,8 +94,19 @@ pub struct StepRightStuff {
     pub old_player_state: Option<PlayerState>,
     /// AbstractStepWithReRoll state
     pub re_roll_state: ReRollState,
-    /// Cached dice roll (0 = not yet rolled — cleared to 0 on re-roll)
+    /// Cached dice roll (0 = not yet rolled — cleared to 0 on re-roll); 1121 `landingRoll`.
     pub roll: i32,
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS (n248 9e238e2e1; 1121 StepRightStuff.java:88-90): the 1121
+    /// rescue flow ran (bb2025 from the switch on); its JSON keys are written only then.
+    pub rework: bool,
+    /// 1121 `reRollUsed`.
+    pub re_roll_used: bool,
+    /// 1121 `awaitingRescue`.
+    pub awaiting_rescue: bool,
+    /// 1121 `selectedModifierSkills`.
+    pub selected_modifier_skills: Vec<SkillId>,
+    /// Rust bridge: the re-roll skill the open rescue dialog offered without a team re-roll.
+    pub offered_re_roll_skill: Option<SkillId>,
 }
 
 /// See `fumbled_kick_injury_type_is_edition_specific` — BB2025 and BB2020 name different types.
@@ -116,7 +127,63 @@ impl StepRightStuff {
             old_player_state: None,
             re_roll_state: ReRollState::new(),
             roll: 0,
+            rework: false,
+            re_roll_used: false,
+            awaiting_rescue: false,
+            selected_modifier_skills: Vec::new(),
+            offered_re_roll_skill: None,
         }
+    }
+
+    /// §U1.5 OPTIONAL_DODGE_MODIFIERS: the 1121 bb2025 StepRightStuff (n248 9e238e2e1, PR #323,
+    /// master 10-23). The step serves bb2020 too, so the rework is bb2025-gated.
+    fn rework_on(game: &Game) -> bool {
+        game.rules == Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS)
+    }
+
+    /// 1121 `offerRescue` (:343-363): the optional modifiers with the re-rolls; a lone Swoop
+    /// re-roll is used right away (REPEAT). Some(outcome) = the step waits or repeats; None = the
+    /// failed landing resolves.
+    fn offer_rescue(&mut self, game: &mut Game, rng: &mut GameRng, player_id: &str, minimum_roll: i32) -> Option<StepOutcome> {
+        use crate::util::right_stuff_modifier_selection_service as rms;
+        self.re_roll_state.set_re_rolled_action(ReRolledAction::new("RIGHT_STUFF"));
+        let pass_result = self.mechanic_pass_result();
+        let options = rms::find_options(game, player_id, pass_result, self.roll);
+        let swoop = !self.re_roll_used && self.using_swoop
+            && game.player(player_id).map(|p| p.has_skill_property(NamedProperties::TTM_SCATTERS_IN_SINGLE_DIRECTION)).unwrap_or(false);
+        if options.is_empty() && swoop {
+            self.re_roll_state.set_re_roll_source(ReRollSource::new("Swoop"));
+            self.awaiting_rescue = true;
+            return Some(self.execute_step(game, rng));
+        }
+        let combinations = rms::find_combinations(game, player_id, pass_result);
+        let skill = if swoop {
+            game.player(player_id).and_then(|p| p.all_skill_ids()
+                .find(|s| s.properties_for(game.rules).contains(&NamedProperties::TTM_SCATTERS_IN_SINGLE_DIRECTION)))
+        } else {
+            None
+        };
+        let prompt = crate::step::util_server_re_roll::ask_for_re_roll_modifier_choice_for(
+            game, player_id, "RIGHT_STUFF", minimum_roll, skill, &[], None, self.roll, options, combinations,
+            !self.re_roll_used);
+        self.awaiting_rescue = prompt.is_some();
+        let prompt = prompt?;
+        self.offered_re_roll_skill = match &prompt {
+            ffb_model::prompts::AgentPrompt::ReRollOffer { re_roll_skill: Some(s), team_re_roll_option: false, .. } => Some(*s),
+            _ => None,
+        };
+        self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
+        Some(StepOutcome::cont().with_prompt(prompt))
+    }
+
+    fn mechanic_pass_result(&self) -> Option<MechanicPassResult> {
+        self.pass_result.map(|r| match r {
+            ModelPassResult::Fumble | ModelPassResult::MissedCatch => MechanicPassResult::FUMBLE,
+            ModelPassResult::Inaccurate => MechanicPassResult::INACCURATE,
+            ModelPassResult::WildlyInaccurate => MechanicPassResult::WILDLY_INACCURATE,
+            ModelPassResult::Complete | ModelPassResult::Caught => MechanicPassResult::ACCURATE,
+        })
     }
 }
 
@@ -144,6 +211,15 @@ impl Step for StepRightStuff {
         obj.insert("isKickedPlayer".into(), self.kicked_player.into());
         obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
         obj.insert("usingSwoop".into(), self.using_swoop.into());
+        // 1121 toJsonValue (:378-383): RIGHT_STUFF_ROLL, RE_ROLL_USED, AWAITING_RESCUE,
+        // SELECTED_AGILITY_MODIFIER_SKILLS.
+        if self.rework {
+            obj.insert("rightStuffRoll".into(), self.roll.into());
+            obj.insert("reRollUsed".into(), self.re_roll_used.into());
+            obj.insert("awaitingRescue".into(), self.awaiting_rescue.into());
+            obj.insert("selectedAgilityModifierSkills".into(), serde_json::Value::Array(
+                self.selected_modifier_skills.iter().map(|s| serde_json::Value::from(s.category_and_name_for(_rules).1)).collect()));
+        }
     }
 
     /// Java bb2025 `StepRightStuff.initFrom` (:279-291).
@@ -164,6 +240,17 @@ impl Step for StepRightStuff {
         self.drop_thrown_player = j.bool("dropThrownPlayer");
         self.old_player_state = j.player_state("oldDefenderState");
         self.using_swoop = j.bool("usingSwoop");
+        // 1121 initFrom (:399-411).
+        if obj.contains_key("rightStuffRoll") || obj.contains_key("awaitingRescue") {
+            self.rework = true;
+            self.roll = obj.get("rightStuffRoll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            self.re_roll_used = j.bool("reRollUsed");
+            self.awaiting_rescue = j.bool("awaitingRescue");
+            self.selected_modifier_skills = obj.get("selectedAgilityModifierSkills").and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str())
+                    .filter_map(|n| ffb_model::factory::skill_factory::SkillFactory::for_name_in(_rules, n)).collect())
+                .unwrap_or_default();
+        }
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -171,6 +258,40 @@ impl Step for StepRightStuff {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        if Self::rework_on(game) {
+            match action {
+                // 1121 handleModifierChoice (:217-239; the accepted-answer checks :220-226 are
+                // command validation).
+                Action::ReRollModifierChoice { skills, .. } => {
+                    let pid = self.thrown_player_id.clone().unwrap_or_default();
+                    for skill in skills {
+                        if !self.selected_modifier_skills.contains(skill) {
+                            self.selected_modifier_skills.push(*skill);
+                            crate::step::util_server_steps::mark_skill_used(game, &pid, *skill);
+                            game.report_list.add(ReportSkillUse::new(Some(pid.clone()), *skill, true, SkillUse::ADD_AGILITY_MODIFIER));
+                        }
+                    }
+                    self.awaiting_rescue = false;
+                    return self.execute_step(game, rng);
+                }
+                // AbstractStepWithReRoll CLIENT_USE_RE_ROLL: the named source, a bare accept the
+                // offered team re-roll, else the offered re-roll skill.
+                Action::UseReRoll { use_reroll } => {
+                    self.re_roll_state.re_roll_source = if *use_reroll {
+                        Some(game.command_re_roll_source.clone().unwrap_or_else(|| {
+                            match self.offered_re_roll_skill.take() {
+                                Some(skill) => ReRollSource::new(format!("{:?}", skill)),
+                                None => ReRollSource::new("TRR"),
+                            }
+                        }))
+                    } else {
+                        None
+                    };
+                    return self.execute_step(game, rng);
+                }
+                _ => {}
+            }
+        }
         match action {
             Action::UseSkill { skill_id, use_skill: true } => {
                 // Java: CLIENT_USE_SKILL with ttmScattersInSingleDirection skill:
@@ -300,7 +421,24 @@ impl StepRightStuff {
             .as_ref()
             .map(|a| a.name == "RIGHT_STUFF")
             .unwrap_or(false);
-        if do_roll && already_rerolled {
+        let rework = Self::rework_on(game);
+        if rework {
+            self.rework = true;
+        }
+        if rework {
+            // 1121 :262-271: the answer to the rescue dialog (or the lone Swoop re-roll).
+            if do_roll && self.awaiting_rescue {
+                self.awaiting_rescue = false;
+                let used = !self.re_roll_used && self.re_roll_state.re_roll_source.clone()
+                    .map(|s| use_reroll(game, &s, &player_id, rng)).unwrap_or(false);
+                if used {
+                    self.re_roll_used = true;
+                    self.roll = 0;
+                } else {
+                    do_roll = false;
+                }
+            }
+        } else if do_roll && already_rerolled {
             let consumed = self.re_roll_state.re_roll_source
                 .as_ref()
                 .map(|s| use_reroll(game, s, &player_id, rng))
@@ -324,12 +462,20 @@ impl StepRightStuff {
                 let ctx = RightStuffContext::new_full(game, player, mechanic_pass_result, None);
                 let mods = factory.find_applicable(&ctx);
                 let names: Vec<String> = mods.iter().map(|m| m.get_name().to_string()).collect();
-                (RightStuffModifierFactory::minimum_roll(player.agility_with_modifiers(), &mods), names)
+                if rework {
+                    // 1121 :274-277: RightStuffContext with the selected skills.
+                    crate::util::right_stuff_modifier_selection_service::find_modifiers(
+                        game, &player_id, mechanic_pass_result, &self.selected_modifier_skills)
+                } else {
+                    (RightStuffModifierFactory::minimum_roll(player.agility_with_modifiers(), &mods), names)
+                }
             } else {
                 (4, Vec::new())
             };
 
-            if self.roll == 0 {
+            // 1121 :278-281: the landing die is rolled only when none is kept.
+            let roll_dice = self.roll == 0;
+            if roll_dice {
                 self.roll = rng.d6();
             }
             let mut successful = DiceInterpreter::is_skill_roll_successful(self.roll, minimum_roll);
@@ -345,16 +491,25 @@ impl StepRightStuff {
             };
             if thrower_lands_safely {
                 // Java: addReport(new ReportSkillUse(game.getThrowerId(), thrower.getSkillWithProperty(fumbledPlayerLandsSafely), true, FUMBLED_PLAYER_LANDS_SAFELY));
+                // 1121 :283-289: only on a fresh roll.
+                if !rework || roll_dice {
                 game.report_list.add(ReportSkillUse::new(
                     game.thrower_id.clone(),
                     SkillId::Reliable,
                     true,
                     SkillUse::FUMBLED_PLAYER_LANDS_SAFELY,
                 ));
+                }
                 successful = true;
+            } else if rework && !roll_dice {
+                // 1121 :290-293: a kept die is not reported again.
             } else {
                 // Java: getResult().addReport(new ReportRightStuffRoll(fThrownPlayerId, successful, roll, minimumRoll, reRolled, modifiers));
-                let re_rolled = already_rerolled && self.re_roll_state.re_roll_source.is_some();
+                let re_rolled = if rework {
+                    self.re_roll_used
+                } else {
+                    already_rerolled && self.re_roll_state.re_roll_source.is_some()
+                };
                 game.report_list.add(ReportRightStuffRoll::new(
                     self.thrown_player_id.clone(),
                     successful,
@@ -431,7 +586,12 @@ impl StepRightStuff {
             // if (getReRolledAction() != ReRolledActions.RIGHT_STUFF):
             //   setReRolledAction(RIGHT_STUFF)
             //   doRoll = UtilServerReRoll.askForReRollIfAvailable(...)
-            if !already_rerolled {
+            if rework {
+                // 1121 :322: doRoll = offerRescue(thrownPlayer, minimumRoll).
+                if let Some(out) = self.offer_rescue(game, rng, &player_id, minimum_roll) {
+                    return out;
+                }
+            } else if !already_rerolled {
                 self.re_roll_state.set_re_rolled_action(ReRolledAction::new("RIGHT_STUFF"));
 
                 // Java: usingSwoop path → setReRollSource(SWOOP); StepAction.REPEAT.
@@ -904,5 +1064,89 @@ mod tests {
         let mut obj = serde_json::Map::new();
         StepRightStuff::new("END_SELECTING".into()).json_fields(Rules::Bb2025, &mut obj);
         assert!(!obj.contains_key("thrownPlayerHasBall"));
+    }
+}
+
+
+/// §U1.5 OPTIONAL_DODGE_MODIFIERS (n248 9e238e2e1; 1121 bb2025 StepRightStuff executeStep
+/// :259-325, offerRescue :343-363, handleModifierChoice :217-239).
+#[cfg(test)]
+mod optional_right_stuff_modifiers {
+    use super::*;
+    use crate::step::framework::{test_team, StepAction};
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    use ffb_model::enums::PS_STANDING;
+    use ffb_model::model::server_revision::ServerRevision;
+    use ffb_model::model::skill_def::SkillWithValue;
+    use ffb_model::report::report_id::ReportId;
+    use ffb_model::types::FieldCoordinate;
+
+    fn landing(rev: ServerRevision, seed: u64) -> (Game, StepRightStuff, StepOutcome) {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.server_revision = rev;
+        game.home_playing = true;
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "p1".into(), agility: 3,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::ConsummateProfessional, value: None }],
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+        let mut step = StepRightStuff::new("success".into());
+        step.thrown_player_id = Some("p1".into());
+        step.thrown_player_has_ball = Some(false);
+        step.old_player_state = Some(PlayerState::new(PS_STANDING));
+        let out = step.start(&mut game, &mut GameRng::new(seed));
+        (game, step, out)
+    }
+
+    fn rolls(game: &Game) -> usize {
+        game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::RIGHT_STUFF_ROLL).count()
+    }
+
+    /// A landing failed by one (a 2 against 3+) is rescued by Consummate Professional's optional
+    /// -1 at 1121: the dialog lists it, the choice evaluates the kept die again (no new die, no
+    /// new report) and the player lands; at the base the step goes to the injury.
+    #[test]
+    fn consummate_professional_rescues_the_kept_landing_die() {
+        let seed = (0..300u64).find(|s| landing(ServerRevision::at("1121").unwrap(), *s).1.roll == 2)
+            .expect("a seed with a 2");
+        let (_, _, base_out) = landing(ServerRevision::base(), seed);
+        assert_ne!(base_out.action, StepAction::GotoLabel, "base: the failed landing is not rescued");
+        let (mut game, mut step, out) = landing(ServerRevision::at("1121").unwrap(), seed);
+        assert!(out.prompt.is_some());
+        match &game.dialog_parameter {
+            Some(DialogParameter::ReRollModifierChoice(p)) =>
+                assert_eq!(p.modifier_options[0].get_skills(), &[SkillId::ConsummateProfessional]),
+            other => panic!("expected the modifier choice dialog, got {other:?}"),
+        }
+        let mut rng = GameRng::new(0);
+        let out = step.handle_command(&Action::ReRollModifierChoice {
+            player_id: Some("p1".into()), skills: vec![SkillId::ConsummateProfessional], re_rolled_action: None,
+        }, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(rng.call_count, 0);
+        assert_eq!(rolls(&game), 1);
+    }
+
+    /// 1121 toJsonValue / initFrom (:378-383, :399-411); 3.2.0 writes none of the keys.
+    #[test]
+    fn the_rescue_state_round_trips_in_json() {
+        let mut step = StepRightStuff::new("success".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("rightStuffRoll"));
+        step.rework = true;
+        step.roll = 3;
+        step.re_roll_used = true;
+        step.awaiting_rescue = true;
+        step.selected_modifier_skills = vec![SkillId::Catch];
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepRightStuff::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.rework && back.re_roll_used && back.awaiting_rescue);
+        assert_eq!(back.roll, 3);
+        assert_eq!(back.selected_modifier_skills, vec![SkillId::Catch]);
     }
 }

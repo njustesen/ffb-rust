@@ -43,6 +43,8 @@ pub mod dodge_modifier_selection_service;
 pub mod pickup_modifier_selection_service;
 pub mod optional_roll_modifier_service;
 pub mod catch_modifier_selection_service;
+pub mod interception_modifier_selection_service;
+pub mod right_stuff_modifier_selection_service;
 
 pub use server_util_block::ServerUtilBlock;
 pub use util_server_player_move::UtilServerPlayerMove;

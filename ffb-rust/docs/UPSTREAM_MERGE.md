@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 165 | 0 | 16 | 52 | 233 |
+| behaviour | 167 | 0 | 16 | 50 | 233 |
 | refactor | 30 | 0 | 93 | 2 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 12 | 0 | 2 | 2 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
 | game-option | 2 | 5 | 0 | 1 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 214 | 5 | 143 | 58 | 420 |
+| all | 216 | 5 | 143 | 56 | 420 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 8 | 0 | 2 | 6 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
@@ -892,7 +892,16 @@ Notes: the 3.2.0 pick-up tests are pinned to `ServerRevision::base()` (`make_gam
 
 Notes: the 3.2.0 tests `accepting_a_catch_reroll_does_not_itself_spend_from_the_bank` and `consumed_catch_reroll_rolls_a_fresh_die_not_the_stale_failed_roll` are pinned to `ServerRevision::base()`. The Blast It prompts of the failure path (3.2.0 :580-596, 1121 :676-727) stay as the 3.2.0 Rust port has them (not raised headless; unchanged by these rows). check_step_parameters: StepCatchScatterThrowIn's REPORTSKILLUSE is already listed for Java.
 
-### Open rows (58)
+**Group u15kb-5, Right Stuff and interception (2 rows; open 58 -> 56).** n248 and n249 are PR #323 (master 10-23), the same PR as the dodge, pick-up and catch reworks, so they join OPTIONAL_DODGE_MODIFIERS (on at 1121), bb2025-gated because both Rust steps also serve the older editions. No intermediate state reaches an oracle point.
+
+| row | switch | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (1121) | Rust | tests |
+|---|---|---|---|---|---|
+| n248 | OPTIONAL_DODGE_MODIFIERS | bb2025 `ttm/StepRightStuff.java:168-262` executeStep (a re-roll rolls a fresh die; ReportRightStuffRoll on every evaluation :208; the Swoop re-roll used by itself, else `askForReRollIfAvailable(thrownPlayer, RIGHT_STUFF, ...)` :245), `:265-` JSON | `ttm/StepRightStuff.java:88-90` (landingRoll, reRollUsed, awaitingRescue, selectedModifierSkills), `:217-239` handleModifierChoice (ReportSkillUse ADD_AGILITY_MODIFIER; the accepted-answer checks are command validation), `:262-271` the rescue answer, `:278-293` the die kept, the roll and FUMBLED_PLAYER_LANDS_SAFELY reported only on a fresh die, `:322` / `:343-363` offerRescue (Swoop used by itself only when no option exists, else listed as the dialog's reRollSkill; `ReRollModifierChoiceDialogParameterFactory`), `:378-383` / `:399-411` JSON; `RightStuffModifierSelectionService.java`; `ConsummateProfessional.java` RightStuffModifier | `ttm/step_right_stuff.rs` (`rework_on`, `offer_rescue`, the rework branches of `handle_command` / `execute_step`, JSON keys written only by the rework); `util/right_stuff_modifier_selection_service.rs` (new) | `step_right_stuff::optional_right_stuff_modifiers` (`consummate_professional_rescues_the_kept_landing_die`, `the_rescue_state_round_trips_in_json`) |
+| n249 | OPTIONAL_DODGE_MODIFIERS | bb2025 `pass/StepIntercept.java:118-` executeStep, `:188-254` intercept (a fresh die every call; ReportInterceptionRoll :218; the interceptor's skill re-roll `UtilCards.getRerollSource(INTERCEPTION)` :237 used by itself, else `askForReRollIfAvailable` :243), `:256-` JSON | `pass/StepIntercept.java:78-80` (interceptionRoll, reRollUsed, awaitingRescue, selectedModifierSkills), `:177-197` handleModifierChoice (refused on an easy interception; the accepted-answer checks :182-189 are command validation), `:218-226` the rescue answer, `:283-337` intercept (the die kept; the report and EASY_INTERCEPT only on a fresh die), `:339-368` offerRescue (no options on an easy interception; the skill re-roll used by itself only when no option exists, else the ReRollService dialog for the interceptor), `:378-383` / `:393-405` JSON; `InterceptionModifierSelectionService.java`; `ConsummateProfessional.java` InterceptionModifier | `pass/step_intercept.rs` (`rework_on`, `intercept_1121`, the rework branches of `handle_command` / `execute_step`, JSON keys written only by the rework); `util/interception_modifier_selection_service.rs` (new) | `step_intercept::optional_interception_modifiers` (`consummate_professional_rescues_the_kept_interception_die`, `the_rescue_state_round_trips_in_json`) |
+
+Notes: the dialog goes through `ask_for_re_roll_modifier_choice_for` (group u15kb-3), so the thrown player or the interceptor (not the acting player) is asked; the agents answer it with the existing ReRollModifierChoice / UseReRoll actions. Consummate Professional is not fielded in bb2025 Rust (dropped from the star data), so the path is proven by unit tests only. The other lines of the 1121 StepRightStuff diff (END_TURN, DropPlayerContext, THROWN_PLAYER_COORDINATE) belong to other rows and are not ported here.
+
+### Open rows (56)
 
 - n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
 - n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
@@ -909,8 +918,6 @@ Notes: the 3.2.0 tests `accepting_a_catch_reroll_does_not_itself_spend_from_the_
 - n177 `2b9c0a9ee` (08-06, bb2025/common, ball and chain, behaviour): InjuryTypeBallAndChain (all editions): injury roll HARD-CODED to {5,5} (diceRoller.rollInjury() commented out, still so at upstream HEAD) -> no injury dice rolled for ...
 - n241 `b8da8b8b3` (10-23, bb2016/bb2020/bb2025/mixed, jump, behaviour): New bb2025 StepJumpUp + bb2025 JumpUpBehaviour (bb2016/bb2020 keep old StepJumpUp/JumpUpBehaviour, only moved to mixed/bb2020 packages): failed Jump Up keeps the die ...
 - n245 `9c8c8060c` (10-23, bb2025, jump, behaviour): bb2025 JumpUpBehaviour/StepJumpUp: failed Jump Up again offers team re-roll / Pro (via ReRollService + ReRollModifierChoiceDialogParameterFactory) together with ...
-- n248 `9e238e2e1` (10-23, bb2025/common, right stuff, behaviour): bb2025 StepRightStuff (TTM/KTM landing): failed landing keeps the die; Consummate Professional offered with re-rolls in reRollModifierChoice dialog (replaces ...
-- n249 `26f0b80dd` (10-23, bb2025/common, interception, behaviour): bb2025 StepIntercept: failed interception keeps the die; skill re-roll (Catch etc.) auto-used only when no Consummate Professional option; otherwise team ...
 - n250 `6124c73a1` (10-23, bb2020/bb2025/common/mixed, jump, behaviour): bb2025 StepJump: Consummate Professional optional jump modifier offered with re-rolls in reRollModifierChoice dialog (default reRollProperties dialog still used when ...
 - n255 `1a9a8aba5` (10-23, bb2016/bb2020/bb2025/common, jump, behaviour): bb2025 jump move-square preview (minimumRollJumpPreview) applies all available optional modifiers (e.g. Consummate Professional) and adds the Diving Tackle jump ...
 - n256 `92ffc6710` (10-23, bb2025/common, jump, refactor): Jump move-square preview moved from AgilityMechanic.minimumRollJumpPreview into bb2025 JumpModifierFactory: a JumpContext built with the 4-arg constructor is now ...
