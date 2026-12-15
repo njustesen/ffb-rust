@@ -40,6 +40,8 @@ pub mod feeding_victim_service;
 pub mod offered_skill_service;
 pub mod agility_modifier_selection_service;
 pub mod dodge_modifier_selection_service;
+/// Upstream after 3.2.0 (§U1.5 BRETONNIAN_PASTRIES): bb2025 KnockoutReserveService.
+pub mod knockout_reserve_service;
 
 pub use server_util_block::ServerUtilBlock;
 pub use util_server_player_move::UtilServerPlayerMove;

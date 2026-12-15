@@ -143,6 +143,7 @@ impl StepApothecary {
                                 player_state,
                                 serious_injury,
                                 apothecary_types,
+                                knockout_reserve_inducement: None,
                             },
                         ),
                         true,

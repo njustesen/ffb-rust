@@ -234,6 +234,11 @@ impl StepApothecary {
                         }
                         _ => Vec::new(),
                     };
+                    // §U1.5 BRETONNIAN_PASTRIES n381 (852ed6dec; u14head StepApothecary.java:368-375):
+                    // "a knocked out player can be given the pastries instead, they are offered in
+                    // the same dialog" -- `knockoutReserveService.inducementFor(fInjuryResult,
+                    // getTurnData().getInducementSet())`, the injured player's team.
+                    let knockout_reserve_inducement = self.knockout_reserve_inducement(game);
                     // Java: UtilServerDialog.showDialog(getGameState(), new DialogUseApothecaryParameter(defenderId,
                     //   playerState, seriousInjury, apothecaryTypes), true)
                     crate::util::util_server_dialog::UtilServerDialog::show_dialog(
@@ -244,6 +249,7 @@ impl StepApothecary {
                                 player_state,
                                 serious_injury,
                                 apothecary_types,
+                                knockout_reserve_inducement,
                             },
                         ),
                         true,
@@ -312,6 +318,15 @@ impl StepApothecary {
                         }
                     }
                 }
+                // §U1.5 BRETONNIAN_PASTRIES n381 (u14head StepApothecary.java:400-406):
+                // `if (offerKnockoutReserve()) return;` -- the pastries on their own for a knocked
+                // out player the coach is not asked about apothecaries for. (Java's null status,
+                // also offered at :354-357, is NO_APOTHECARY in Rust's InjuryContext.)
+                if let Some(prompt) = self.offer_knockout_reserve(game) {
+                    let mut out = StepOutcome::cont().with_prompt(prompt);
+                    for ev in pending_events { out = out.with_event(ev); }
+                    return out;
+                }
             }
             // WAIT_FOR_APOTHECARY_USE, WAIT_FOR_APOTHECARY_CHOICE, RESULT_CHOICE, etc. — fall through
             _ => {}
@@ -357,6 +372,52 @@ impl StepApothecary {
             return StepOutcome::cont();
         }
         self.finish_tail(game, pending_events)
+    }
+
+    /// §U1.5 BRETONNIAN_PASTRIES: on for bb2025 games from the switch on (the inducement exists
+    /// only in the bb2025 collection; this shared step also serves bb2016 / bb2020).
+    fn pastries_on(game: &Game) -> bool {
+        game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::BRETONNIAN_PASTRIES)
+    }
+
+    /// Java `getTurnData()` (u14head :557-561): the injured player's team's turn data.
+    fn injured_turn_data<'a>(&self, game: &'a Game) -> &'a ffb_model::model::turn_data::TurnData {
+        let defender = self.injury_result.as_ref().and_then(|ir| ir.injury_context.defender_id.as_deref()).unwrap_or("");
+        if game.team_home.has_player(defender) { &game.turn_data_home } else { &game.turn_data_away }
+    }
+
+    /// u14head :368-369 `knockoutReserveService.inducementFor(fInjuryResult,
+    /// getTurnData().getInducementSet()).orElse(null)`; None before the switch.
+    fn knockout_reserve_inducement(&self, game: &Game) -> Option<String> {
+        let ir = self.injury_result.as_ref()?;
+        if !Self::pastries_on(game) {
+            return None;
+        }
+        crate::util::knockout_reserve_service::inducement_for(ir, &self.injured_turn_data(game).inducement_set)
+    }
+
+    /// Java `offerKnockoutReserve()` (u14head :503-511): the pastries on their own
+    /// (`offerWithoutApothecary`, WAIT_FOR_PASTRIES_USE) when one is available; the prompt.
+    fn offer_knockout_reserve(&mut self, game: &mut Game) -> Option<AgentPrompt> {
+        let inducement_type = self.knockout_reserve_inducement(game)?;
+        let ir = self.injury_result.as_mut()?;
+        Some(crate::util::knockout_reserve_service::offer_without_apothecary(game, ir, &inducement_type))
+    }
+
+    /// Java `isWaitingForKnockoutReserve()` (u14head :516-520).
+    fn is_waiting_for_knockout_reserve(&self) -> bool {
+        self.injury_result.as_ref().is_some_and(|ir| match ir.injury_context.apothecary_status {
+            ApothecaryStatus::WaitForPastriesUse => true,
+            ApothecaryStatus::WaitForApothecaryUse => crate::util::knockout_reserve_service::is_eligible(ir),
+            _ => false,
+        })
+    }
+
+    /// The prompt of the apothecary dialog still shown after an answer Java leaves unhandled.
+    fn apothecary_prompt(&self) -> StepOutcome {
+        let player_id = self.injury_result.as_ref().and_then(|ir| ir.injury_context.defender_id.clone()).unwrap_or_default();
+        StepOutcome::cont().with_prompt(AgentPrompt::UseApothecary { player_id, apothecary_type: "team".to_string() })
     }
 
     /// Java `StepApothecary.java:382-407`: the `PlayerState.RIP` arm.
@@ -852,6 +913,18 @@ impl Step for StepApothecary {
                 let defender_id = self.injury_result.as_ref()
                     .and_then(|ir| ir.injury_context.defender_id.as_deref())
                     .unwrap_or("");
+                if self.injury_result.is_some() && player_id == defender_id
+                    && self.injury_result.as_ref().unwrap().injury_context.apothecary_status == ApothecaryStatus::WaitForPastriesUse
+                {
+                    // §U1.5 BRETONNIAN_PASTRIES n381 (u14head StepApothecary.java:157-165): "only the
+                    // pastries were offered, so this can only decline them"; an accepting answer is
+                    // left unhandled (the dialog stays up).
+                    if *use_apothecary {
+                        return self.apothecary_prompt();
+                    }
+                    crate::util::knockout_reserve_service::decline(self.injury_result.as_mut().unwrap());
+                    return self.execute_step(game, rng);
+                }
                 if self.injury_result.is_some() && player_id == defender_id {
                     // §Q2.1: answering the apothecary CHOICE dialog. Java CLIENT_APOTHECARY_CHOICE
                     // -> handleApothecaryChoice(chosen state, chosen serious injury) -> EXECUTE_STEP.
@@ -1008,6 +1081,26 @@ impl Step for StepApothecary {
                         }
                     }
                 }
+                let mut out = self.execute_step(game, rng);
+                for ev in std::mem::take(&mut self.pending_regeneration) { out = out.with_event(ev); }
+                return out;
+            }
+            // §U1.5 BRETONNIAN_PASTRIES n381/n384/n335 (u14head StepApothecary.java:213-218):
+            // CLIENT_USE_INDUCEMENT while the pastries are offered (alone, or in the apothecary
+            // dialog for a knock out): an answer for the injured player with a KNOCKOUT_RESERVE type
+            // (`isAnswer`) is used (`use`: d6, 2+ RESERVE / USE_PASTRIES, else the offer is reset to
+            // DO_REQUEST / NO_APOTHECARY and asked again), then EXECUTE_STEP; anything else is left
+            // unhandled. The sender check is the server's (APOTHECARY_SENDER).
+            Action::UseInducement { inducement_type, player_ids, .. }
+                if Self::pastries_on(game) && self.is_waiting_for_knockout_reserve() =>
+            {
+                let pid = self.injury_result.as_ref().and_then(|ir| ir.injury_context.defender_id.clone())
+                    .unwrap_or_default();
+                if !crate::util::knockout_reserve_service::is_answer(game, inducement_type.as_deref(), player_ids, &pid) {
+                    return self.apothecary_prompt();
+                }
+                let ir = self.injury_result.as_mut().unwrap();
+                crate::util::knockout_reserve_service::use_inducement(game, rng, ir, &pid, inducement_type.as_deref());
                 let mut out = self.execute_step(game, rng);
                 for ev in std::mem::take(&mut self.pending_regeneration) { out = out.with_event(ev); }
                 return out;
@@ -1298,6 +1391,132 @@ mod tests {
         ir.injury_context.defender_id = Some("d1".to_string());
         ir.injury_context.set_injury(PlayerState::new(PS_SERIOUS_INJURY));
         ir
+    }
+
+    /// A knocked out home player "ko" whose team holds `pastries` Bretonnian Pastries.
+    fn knocked_out_with_pastries(pastries: i32, status: ApothecaryStatus) -> (Game, StepApothecary) {
+        use ffb_model::inducement::inducement::Inducement;
+        use ffb_model::inducement::usage::Usage;
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::newest();
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "ko".into(), name: "ko".into(), ..Default::default()
+        });
+        game.field_model.set_player_state("ko", PlayerState::new(PS_KNOCKED_OUT));
+        game.turn_data_home.inducement_set.add_inducement(
+            Inducement::new("bretonnianPastries", pastries, vec![Usage::KNOCKOUT_RESERVE]));
+        let mut step = StepApothecary::new();
+        step.apothecary_mode = Some(ApothecaryMode::Defender);
+        let mut ir = InjuryResult::new(ApothecaryMode::Defender);
+        ir.injury_context.defender_id = Some("ko".into());
+        ir.injury_context.set_injury(PlayerState::new(PS_KNOCKED_OUT));
+        ir.injury_context.apothecary_status = status;
+        step.injury_result = Some(ir);
+        (game, step)
+    }
+
+    fn status(step: &StepApothecary) -> ApothecaryStatus {
+        step.injury_result.as_ref().unwrap().injury_context.apothecary_status
+    }
+
+    fn pastries(n: &[i32]) -> GameRng {
+        let mut r = GameRng::new(0);
+        n.iter().for_each(|d| r.add_test_roll(ffb_model::util::rng::GENERAL_DICE_CATEGORY, *d));
+        r
+    }
+
+    fn use_pastries() -> Action {
+        Action::UseInducement { inducement_type: Some("bretonnianPastries".into()), card_id: None, player_ids: vec!["ko".into()] }
+    }
+
+    /// §U1.5 BRETONNIAN_PASTRIES: u14head StepApothecary.java:400-406 (NO_APOTHECARY ->
+    /// offerKnockoutReserve) + KnockoutReserveService.offerWithoutApothecary :59-65: a knocked out
+    /// player with pastries left gets them offered alone (no apothecary types), WAIT_FOR_PASTRIES_USE.
+    /// 3.2.0 (:337-341) applies the knock out.
+    #[test]
+    fn a_knock_out_without_apothecary_is_offered_the_pastries_from_the_switch_on() {
+        let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::NoApothecary);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        assert_eq!(step.start(&mut game, &mut GameRng::new(0)).action, StepAction::NextStep);
+
+        let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::NoApothecary);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(status(&step), ApothecaryStatus::WaitForPastriesUse);
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::UseApothecary(d)) => {
+                assert!(d.apothecary_types.is_empty());
+                assert_eq!(d.get_knockout_reserve_inducement(), Some("bretonnianPastries"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// u14head StepApothecary.java:213-218 + KnockoutReserveService.use :111-130: a 2+ moves the
+    /// player to the Reserves box (USE_PASTRIES, applied); the pastries are spent.
+    #[test]
+    fn used_pastries_on_a_two_put_the_player_in_reserves() {
+        let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::NoApothecary);
+        step.start(&mut game, &mut GameRng::new(0));
+        let out = step.handle_command(&use_pastries(), &mut game, &mut pastries(&[2]));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(status(&step), ApothecaryStatus::UsePastries);
+        assert_eq!(game.field_model.player_state("ko").map(|s| s.base()), Some(PS_RESERVE));
+        assert!(!game.turn_data_home.inducement_set.has_uses_left("bretonnianPastries"));
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::BRETONNIAN_PASTRIES_ROLL));
+    }
+
+    /// u14head KnockoutReserveService.use + resetOffer (n384, 0368b7453): a failed roll resets the
+    /// offer, so it is made again while pastries are left; with none left the knock out stands.
+    #[test]
+    fn a_failed_pastries_roll_offers_them_again_while_any_are_left() {
+        let (mut game, mut step) = knocked_out_with_pastries(2, ApothecaryStatus::NoApothecary);
+        step.start(&mut game, &mut GameRng::new(0));
+        let out = step.handle_command(&use_pastries(), &mut game, &mut pastries(&[1]));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(status(&step), ApothecaryStatus::WaitForPastriesUse);
+        let out = step.handle_command(&use_pastries(), &mut game, &mut pastries(&[1]));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.field_model.player_state("ko").map(|s| s.base()), Some(PS_KNOCKED_OUT));
+    }
+
+    /// u14head StepApothecary.java:157-165: in WAIT_FOR_PASTRIES_USE a declining
+    /// CLIENT_USE_APOTHECARY declines the pastries (DO_NOT_USE_PASTRIES, the knock out applied); an
+    /// accepting one is left unhandled.
+    #[test]
+    fn declining_the_pastries_alone_applies_the_knock_out() {
+        let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::NoApothecary);
+        step.start(&mut game, &mut GameRng::new(0));
+        let yes = Action::UseApothecary { player_id: "ko".into(), use_apothecary: true, apothecary_type: None };
+        assert_eq!(step.handle_command(&yes, &mut game, &mut GameRng::new(0)).action, StepAction::Continue);
+        assert_eq!(status(&step), ApothecaryStatus::WaitForPastriesUse);
+        let no = Action::UseApothecary { player_id: "ko".into(), use_apothecary: false, apothecary_type: None };
+        assert_eq!(step.handle_command(&no, &mut game, &mut GameRng::new(0)).action, StepAction::NextStep);
+        assert_eq!(status(&step), ApothecaryStatus::DoNotUsePastries);
+        assert!(game.turn_data_home.inducement_set.has_uses_left("bretonnianPastries"));
+    }
+
+    /// u14head StepApothecary.java:362-375: DO_REQUEST offers the pastries in the apothecary dialog
+    /// for a knock out (`knockoutReserveInducement`); a pastries answer there is taken
+    /// (`isWaitingForKnockoutReserve`: WAIT_FOR_APOTHECARY_USE and eligible). Not before the switch.
+    #[test]
+    fn the_apothecary_dialog_carries_the_pastries_for_a_knock_out_from_the_switch_on() {
+        for (rev, offered) in [("3.2.0", false), ("u14head", true)] {
+            let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::DoRequest);
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+            step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(status(&step), ApothecaryStatus::WaitForApothecaryUse);
+            match &game.dialog_parameter {
+                Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::UseApothecary(d)) =>
+                    assert_eq!(d.get_knockout_reserve_inducement().is_some(), offered, "{rev}"),
+                other => panic!("{other:?}"),
+            }
+        }
+        let (mut game, mut step) = knocked_out_with_pastries(1, ApothecaryStatus::DoRequest);
+        step.start(&mut game, &mut GameRng::new(0));
+        step.handle_command(&use_pastries(), &mut game, &mut pastries(&[5]));
+        assert_eq!(status(&step), ApothecaryStatus::UsePastries);
+        assert_eq!(game.field_model.player_state("ko").map(|s| s.base()), Some(PS_RESERVE));
     }
 
     #[test]

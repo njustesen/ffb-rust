@@ -9,6 +9,10 @@ pub struct InjuryDescription {
     pub serious_injury: Option<String>,
     /// Java: apothecaryTypes (list of ApothecaryType names)
     pub apothecary_types: Vec<String>,
+    /// Java: knockoutReserveInducement (§U1.5 BRETONNIAN_PASTRIES n381, 852ed6dec; u14head
+    /// mixed/InjuryDescription.java:26) -- the inducement type name offered in the same dialog to
+    /// move the Knocked Out player to the Reserves box, None if none is offered.
+    pub knockout_reserve_inducement: Option<String>,
 }
 
 impl InjuryDescription {
@@ -25,8 +29,26 @@ impl InjuryDescription {
             player_state: Some(player_state),
             serious_injury,
             apothecary_types,
+            knockout_reserve_inducement: None,
         }
     }
+
+    /// Java `InjuryDescription(playerId, playerState, seriousInjury, apothecaryTypes,
+    /// knockoutReserveInducement)` (u14head mixed/InjuryDescription.java:42-46).
+    pub fn with_knockout_reserve(
+        player_id: impl Into<String>,
+        player_state: i32,
+        serious_injury: Option<String>,
+        apothecary_types: Vec<String>,
+        knockout_reserve_inducement: Option<String>,
+    ) -> Self {
+        Self {
+            knockout_reserve_inducement,
+            ..Self::with_all(player_id, player_state, serious_injury, apothecary_types)
+        }
+    }
+
+    pub fn get_knockout_reserve_inducement(&self) -> Option<&str> { self.knockout_reserve_inducement.as_deref() }
 
     pub fn get_player_id(&self) -> Option<&str> { self.player_id.as_deref() }
     pub fn get_player_state(&self) -> Option<i32> { self.player_state }
@@ -45,6 +67,10 @@ impl InjuryDescription {
         if jj::is_defined_in(obj, "apothecaryTypes") {
             self.apothecary_types.extend(read_apothecary_types(obj)?);
         }
+        // u14head :88-90: `if (INDUCEMENT_TYPE.isDefinedIn(..)) knockoutReserveInducement = getFrom(..)`.
+        if jj::is_defined_in(obj, "inducementType") {
+            self.knockout_reserve_inducement = read_inducement_type(rules, obj)?;
+        }
         Ok(())
     }
 
@@ -56,8 +82,23 @@ impl InjuryDescription {
         o.insert("playerState".into(), jj::player_state_or_null(self.player_state));
         o.insert("seriousInjury".into(), jj::string_or_null(self.serious_injury.as_deref()));
         o.insert("apothecaryTypes".into(), jj::string_array(&self.apothecary_types));
+        // u14head :74-76: written only when one is offered.
+        if let Some(t) = &self.knockout_reserve_inducement {
+            o.insert("inducementType".into(), serde_json::Value::from(t.as_str()));
+        }
         serde_json::Value::Object(o)
     }
+}
+
+/// `(InducementType) INDUCEMENT_TYPE.getFrom(source, json)`: the edition factory's `forName`
+/// (unknown -> null), kept as its canonical name.
+pub fn read_inducement_type(
+    rules: crate::enums::Rules,
+    obj: &crate::util::java_json::JsonObject,
+) -> Result<Option<String>, String> {
+    Ok(crate::util::java_json::get_string(obj, "inducementType")?
+        .and_then(|name| crate::factory::inducement_type_factory::for_name_in(rules, &name))
+        .map(|t| t.id))
 }
 
 /// `(SeriousInjury) JsonEnumWithNameOption(SERIOUS_INJURY..).getFrom`: absent/null -> null, else
@@ -109,5 +150,27 @@ mod tests {
         assert_eq!(d.get_player_state(), Some(2));
         assert_eq!(d.get_serious_injury(), Some("BADLY_HURT"));
         assert_eq!(d.get_apothecary_types().len(), 1);
+    }
+
+    /// u14head DialogUseApothecaryParameterJsonTest.legacyInjuryDescriptionWithoutInducement-
+    /// LoadsWithoutPastries / injuryDescriptionWithPastriesSurvivesJsonRoundTrip.
+    #[test]
+    fn the_knockout_reserve_inducement_is_optional_in_the_json() {
+        use crate::enums::Rules;
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let _loading = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        let reparse = |v: serde_json::Value| serde_json::from_str::<serde_json::Value>(&v.to_string()).unwrap();
+        let legacy = InjuryDescription::with_all("player1", 4, None, vec!["WANDERING".into()]).to_json_value();
+        assert!(legacy.get("inducementType").is_none());
+        let mut loaded = InjuryDescription::new();
+        loaded.init_from(Rules::Bb2025, &reparse(legacy)).unwrap();
+        assert_eq!(loaded.get_player_id(), Some("player1"));
+        assert_eq!(loaded.get_apothecary_types(), ["WANDERING".to_string()]);
+        assert_eq!(loaded.get_knockout_reserve_inducement(), None);
+        let with = InjuryDescription::with_knockout_reserve("player1", 4, None, vec![], Some("bretonnianPastries".into()));
+        let mut loaded = InjuryDescription::new();
+        loaded.init_from(Rules::Bb2025, &reparse(with.to_json_value())).unwrap();
+        assert!(loaded.get_apothecary_types().is_empty());
+        assert_eq!(loaded.get_knockout_reserve_inducement(), Some("bretonnianPastries"));
     }
 }

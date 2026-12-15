@@ -71,6 +71,11 @@ pub enum ApothecaryStatus {
     UseIgor,
     DoNotUseIgor,
     WaitForGettingEven,
+    // §U1.5 BRETONNIAN_PASTRIES (PR #381; u14head ApothecaryStatus.java, after
+    // WAIT_FOR_GETTING_EVEN): only the switch-on knockout-reserve flow sets them.
+    WaitForPastriesUse,
+    UsePastries,
+    DoNotUsePastries,
 }
 
 impl ApothecaryStatus {
@@ -82,6 +87,8 @@ impl ApothecaryStatus {
             ApothecaryStatus::ResultChoice, ApothecaryStatus::WaitForIgorUse,
             ApothecaryStatus::UseIgor, ApothecaryStatus::DoNotUseIgor,
             ApothecaryStatus::WaitForGettingEven,
+            ApothecaryStatus::WaitForPastriesUse, ApothecaryStatus::UsePastries,
+            ApothecaryStatus::DoNotUsePastries,
         ]
         .iter().copied().find(|v| v.name().eq_ignore_ascii_case(name))
     }
@@ -99,6 +106,9 @@ impl ApothecaryStatus {
             ApothecaryStatus::UseIgor => "useIgor",
             ApothecaryStatus::DoNotUseIgor => "doNotUseIgor",
             ApothecaryStatus::WaitForGettingEven => "waitForGettingEven",
+            ApothecaryStatus::WaitForPastriesUse => "waitForPastriesUse",
+            ApothecaryStatus::UsePastries => "usePastries",
+            ApothecaryStatus::DoNotUsePastries => "doNotUsePastries",
         }
     }
 }
