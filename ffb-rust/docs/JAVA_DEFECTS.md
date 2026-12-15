@@ -397,6 +397,19 @@ End Turn at that window with the window's END_MOVE (the acting player selected,
 
 ---
 
+## JD-013 — bb2025 head: a Diving Catch choice on a thrown-in ball is never asked
+
+| | |
+|---|---|
+| **Where** | Head oracle only (upstream DIVING_CATCH_CHOICE, c9f8dc6b4; 3.2.0 has the older declare flow). `ffb-server/.../step/bb2025/shared/StepCatchScatterThrowIn.java` (u14head): a throw-in re-runs the step through `pushCurrentStepOnStack()` + NEXT_STEP (:482-484, :513); the CATCH_THROW_IN run calls `askForDivingCatch` (:414-416, :517-579), which shows the CATCH player choice and returns without setting a next action. `StepResult.reset` (:33-37) keeps the old NEXT_STEP, so `StepExecutor` (:115-121, :146-148) moves on. |
+| **Surfaces as** | No exception: the step is dropped with its dialog unanswered, the next step's `hideDialog` clears it, and the ball stays where the throw-in landed, still moving: no catch, no bounce. |
+| **Effect** | A thrown-in ball landing next to an opposing (or own) Diving Catch player is never caught or bounced. Any re-run of the step that reaches `askForDivingCatch` behaves the same; a first run (kick-off, pass) waits for the answer as intended. |
+| **Found on** | cert33h skill suite, slann_sk bb2025 seed 1312930 i=32 (u14head, `ffb-ai-cert33h.jar`): Rust asked H6 (Diving Catch, adjacent to the landing square) and bounced the ball, Java ended the turn with the ball at (11,7). Confirmed with probes in a copy of the head jar (`D:/ffb_scratch/sk33h/u14_f7`, probes only, not an oracle): the dialog is shown, then the next CATCH_SCATTER_THROW_IN instance runs inside the same `StepExecutor.execute`. |
+| **Rust flag** | `diving_catch_dialog_keeps_step` (`step/bb2025/shared/step_catch_scatter_throw_in.rs` carries Java's next action in `java_next_step`); tests `java_defects/jd013_throw_in_diving_catch.rs` (flag off / on) and `the_step_carries_javas_next_action_across_runs`. |
+| **Java test** | None: the in-repo engine is 3.2.0, which has no catch-choice flow; the head behaviour is shown by the probe above. |
+
+---
+
 # Server defects
 
 Defects of the stock Java **server** (outside the engine, so no `Game::defect_fixes` flag): ported

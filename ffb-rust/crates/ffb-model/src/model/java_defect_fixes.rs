@@ -94,6 +94,17 @@ pub struct JavaDefectFixes {
     /// `false` (default): Rust stops the same way (the step returns having recorded the hatred, as
     /// JD-002). `true`: the hatred is recorded and the game goes on without the temporary skill.
     pub getting_even_survives_missing_skill: bool,
+
+    /// **JD-013.** bb2025 head (DIVING_CATCH_CHOICE): a Diving Catch dialog on a re-run catch
+    /// step keeps the step waiting.
+    ///
+    /// Java's `StepCatchScatterThrowIn.askForDivingCatch` shows the CATCH player choice and the
+    /// step returns without setting a next action. On a re-run after `pushCurrentStepOnStack()`
+    /// + NEXT_STEP (always so for a throw-in's CATCH_THROW_IN) the StepResult still says
+    /// NEXT_STEP (`StepResult.reset` keeps it), so the executor moves on: the dialog is never
+    /// answered, the next step's `hideDialog` clears it and the ball stays where it landed, still
+    /// moving, with no catch and no bounce. `true`: the step waits for the answer.
+    pub diving_catch_dialog_keeps_step: bool,
 }
 
 impl JavaDefectFixes {
@@ -111,6 +122,7 @@ impl JavaDefectFixes {
             modified_injury_interprets_alternate_context: true,
             pitch_invasion_applies_chain_injury: true,
             getting_even_survives_missing_skill: true,
+            diving_catch_dialog_keeps_step: true,
         }
     }
 }
@@ -133,6 +145,7 @@ mod tests {
         assert!(!d.modified_injury_interprets_alternate_context);
         assert!(!d.pitch_invasion_applies_chain_injury);
         assert!(!d.getting_even_survives_missing_skill);
+        assert!(!d.diving_catch_dialog_keeps_step);
     }
 
     #[test]
@@ -146,6 +159,7 @@ mod tests {
         assert!(a.modified_injury_interprets_alternate_context);
         assert!(a.pitch_invasion_applies_chain_injury);
         assert!(a.getting_even_survives_missing_skill);
+        assert!(a.diving_catch_dialog_keeps_step);
         assert_ne!(a, JavaDefectFixes::default());
     }
 }

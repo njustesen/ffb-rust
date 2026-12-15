@@ -142,6 +142,11 @@ pub struct StepCatchScatterThrowIn {
     pub selected_modifier_skills: Vec<SkillId>,
     /// Rust bridge: the re-roll skill the open rescue dialog offered without a team re-roll.
     offered_re_roll_skill: Option<SkillId>,
+    /// Java `getResult().getNextAction() == NEXT_STEP`: the step's StepResult keeps its next
+    /// action across executions (`StepResult.reset` :33-37 clears reports only; `AbstractStep.
+    /// repeat` :102-105 sets CONTINUE). It is NEXT_STEP when the step re-runs after
+    /// `pushCurrentStepOnStack()` + NEXT_STEP (:482-484, :513). JD-013.
+    java_next_step: bool,
 }
 
 impl StepCatchScatterThrowIn {
@@ -175,6 +180,7 @@ impl StepCatchScatterThrowIn {
             modifier_chosen: false,
             selected_modifier_skills: Vec::new(),
             offered_re_roll_skill: None,
+            java_next_step: false,
         }
     }
 }
@@ -609,6 +615,7 @@ impl StepCatchScatterThrowIn {
         self.pending_prompt = None;
 
         if self.catch_scatter_throw_in_mode.is_none() {
+            self.java_next_step = true;
             return StepOutcome::next();
         }
 
@@ -642,7 +649,18 @@ impl StepCatchScatterThrowIn {
                 | CatchScatterThrowInMode::CatchMissedPass))
             && self.ask_for_diving_catch(game)
         {
-            // Java `return;` with the dialog open: no next action, the step waits.
+            // Java `return;` with the dialog open sets no next action (head
+            // StepCatchScatterThrowIn.java:414-416 / :353-355 / :383-385, askForDivingCatch
+            // :558-562). JD-013: on a re-run after pushCurrentStepOnStack() + NEXT_STEP (a
+            // throw-in's CATCH_THROW_IN always is one) the StepResult still says NEXT_STEP, so
+            // StepExecutor (:115-121, :146-148) moves on: the step is dropped with its dialog on
+            // the game, unanswered, and the next step's hideDialog clears it. The ball stays
+            // where it landed, still moving (cert33h skill slann_sk bb2025 seed 1312930 i=32).
+            if self.java_next_step && !game.defect_fixes.diving_catch_dialog_keeps_step {
+                self.pending_prompt = None;
+                return StepOutcome::next().with_events(std::mem::take(&mut self.pending_events));
+            }
+            // Otherwise the step waits for the answer.
             let prompt = self.pending_prompt.take();
             let mut out = StepOutcome::cont().with_events(std::mem::take(&mut self.pending_events));
             if let Some(p) = prompt { out = out.with_prompt(p); }
@@ -785,6 +803,7 @@ impl StepCatchScatterThrowIn {
 
         // Java: if (getReRolledAction() != null || game.getDialogParameter() != null) CONTINUE
         if self.re_roll_state.re_rolled_action.is_some() || self.pending_prompt.is_some() {
+            self.java_next_step = false;
             let prompt = self.pending_prompt.take();
             let mut out = StepOutcome::cont().with_events(events);
             for p in published { out = out.publish(p); }
@@ -795,6 +814,8 @@ impl StepCatchScatterThrowIn {
         // Java: if (repeat) { repeat = false; REPEAT; return; }
         if self.repeat {
             self.repeat = false;
+            // Java REPEAT, then AbstractStep.repeat() (:102-105) sets CONTINUE before the re-run.
+            self.java_next_step = false;
             return StepOutcome {
                 action: StepAction::Repeat,
                 goto_label: None,
@@ -809,6 +830,7 @@ impl StepCatchScatterThrowIn {
         // Java: spiked-ball path → push SpikedBallApo then re-push CatchScatterThrowIn with next mode
         if self.pending_spiked_ball {
             self.pending_spiked_ball = false;
+            self.java_next_step = true;
             let mut next_mode = self.catch_scatter_throw_in_mode.take()
                 .unwrap_or(CatchScatterThrowInMode::ScatterBall);
             // Java :353-360: the step is already back on the stack when it publishes dropPlayer's
@@ -835,6 +857,7 @@ impl StepCatchScatterThrowIn {
         // Rust: StepAction::Repeat re-calls start() on the same instance (equivalent)
         if self.catch_scatter_throw_in_mode.is_some() {
             game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "pushCurrentStepOnStack()");
+            self.java_next_step = true;
             return StepOutcome {
                 action: StepAction::Repeat,
                 goto_label: None,
@@ -2416,6 +2439,40 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         let has_catcher_id = out.published.iter().any(|p| matches!(p, StepParameter::CatcherId(_)));
         assert!(has_catcher_id, "expected CatcherId to be published in terminal path");
+    }
+
+    /// Java's StepResult keeps its next action across runs (StepResult.java:33-37 `reset` clears
+    /// reports only): a fresh step starts at CONTINUE (:27-31), a run that pushes the step back
+    /// leaves NEXT_STEP (u14head StepCatchScatterThrowIn.java:482-484, :513), a run that waits
+    /// leaves CONTINUE (:473-474). A throw-in's CATCH_THROW_IN therefore always runs with
+    /// NEXT_STEP set (JD-013).
+    #[test]
+    fn the_step_carries_javas_next_action_across_runs() {
+        let mut game = make_game();
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = true;
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(11, 14));
+        let mut step = StepCatchScatterThrowIn::new();
+        assert!(!step.java_next_step, "a new StepResult says CONTINUE");
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ThrowIn);
+        step.throw_in_coordinate = Some(FieldCoordinate::new(11, 14));
+        let out = step.start(&mut game, &mut GameRng::new(3));
+        assert_eq!(out.action, StepAction::Repeat, "pushCurrentStepOnStack + NEXT_STEP");
+        assert!(step.java_next_step);
+        // A run that waits (the re-rolled action set) leaves CONTINUE.
+        let mut step = StepCatchScatterThrowIn::new();
+        step.java_next_step = true;
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ThrowIn);
+        step.throw_in_coordinate = Some(FieldCoordinate::new(11, 14));
+        step.re_roll_state.re_rolled_action = Some(ReRolledAction::new("CATCH"));
+        let out = step.start(&mut game, &mut GameRng::new(3));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(!step.java_next_step);
+    }
+
+    mod java_defect {
+        use super::*;
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/java_defects/jd013_throw_in_diving_catch.rs"));
     }
 }
 
