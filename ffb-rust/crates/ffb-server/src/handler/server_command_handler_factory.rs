@@ -2344,9 +2344,13 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
             dice_indexes: m.dice_indexes.iter().map(|i| usize::try_from(*i).map_err(|_| missing("diceIndexes")))
                 .collect::<Result<_, _>>()?,
         }),
+        // Java reads `reRolledAction` / `reRollSource` by their names (ReRolledActions /
+        // ReRollSources.forName); the engine steps compare the engine's names (StepFoulAppearance-
+        // Multiple :80 `== ReRolledActions.FOUL_APPEARANCE`, "FOUL_APPEARANCE"; "TRR").
         AnyClientCommand::ClientUseReRollForTarget(r) => Ok(Action::UseReRollForTarget {
-            re_rolled_action: r.re_rolled_action,
-            re_roll_source: r.re_roll_source,
+            re_rolled_action: r.re_rolled_action.map(|a| ffb_model::model::re_rolled_actions::engine_name(&a)
+                .map(str::to_string).unwrap_or(a)),
+            re_roll_source: r.re_roll_source.map(|s| ffb_model::model::re_roll_sources::engine_name(&s)),
             target_id: r.target_id,
         }),
         // Java StepInitSelecting CLIENT_SYNCHRONOUS_MULTI_BLOCK: the chosen block targets.

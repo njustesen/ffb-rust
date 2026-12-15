@@ -284,6 +284,22 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
             one(json!({"netCommandId": "clientPlayerChoice",
                 "playerChoiceMode": dialog.get("playerChoiceMode").cloned().unwrap_or(Value::Null), "playerIds": ids}))
         }
+        // Java DialogReRollForTargetsHandler.dialogClosed :47: CLIENT_USE_RE_ROLL_FOR_TARGET with the
+        // dialog's re-rolled action (`ReRolledAction.getName()`: a skill's class name, e.g.
+        // FOUL_APPEARANCE's com.fumbbl.ffb.skill.common.FoulAppearance), the source and the target;
+        // a decline names neither (bc RED s1271975).
+        Action::UseReRollForTarget { re_rolled_action: a, re_roll_source, target_id } => {
+            use ffb_model::model::{re_roll_sources, re_rolled_actions};
+            let a = a.as_deref().and_then(re_rolled_actions::java_name).map(str::to_string)
+                .or_else(|| re_rolled_action().as_str().map(str::to_string));
+            let source = match re_roll_source.as_deref() {
+                Some(s) => Some(re_roll_sources::java_name(s).ok_or_else(|| format!("no Java re-roll source {s}"))?.to_string()),
+                None => None,
+            };
+            one(ffb_protocol::commands::client_command_use_re_roll_for_target::ClientCommandUseReRollForTarget {
+                entropy: None, target_id: target_id.clone(), re_rolled_action: a, re_roll_source: source,
+            }.to_json_value())
+        }
         Action::InterceptWithSkill { player_id, skill_id } => one(json!({"netCommandId": "clientInterceptorChoice",
             "interceptorId": player_id, "skill": skill_name(*skill_id)?})),
         // U5.1, the model agent's last decisions with no command:
@@ -640,6 +656,30 @@ mod tests {
             let raw = FieldCoordinate::new(sent["x"].as_i64().unwrap() as i32, sent["y"].as_i64().unwrap() as i32);
             assert_eq!(field_coordinate_action(Some(&prompt), Some(raw), side), Some(a.clone()), "{side:?}");
         }
+    }
+
+    /// bc RED s1271975 (unencoded): a multiple block's Foul Appearance / Dauntless re-roll dialog
+    /// (DialogReRollForTargetsParameter) is answered with CLIENT_USE_RE_ROLL_FOR_TARGET
+    /// (DialogReRollForTargetsHandler.dialogClosed :47; ParityRunner's decline :2233-2235 sends
+    /// the dialog's action, no source, no target). The re-rolled action goes by its Java name
+    /// (ReRolledAction.java:20-23, the skill's class name; ReRolledActions.java:29) and reads back
+    /// as the constant StepFoulAppearanceMultiple :80 compares against.
+    #[test]
+    fn a_re_roll_for_target_is_the_clients_command() {
+        let g = game();
+        for a in [
+            Action::UseReRollForTarget { re_rolled_action: Some("FOUL_APPEARANCE".into()), re_roll_source: None, target_id: None },
+            Action::UseReRollForTarget { re_rolled_action: Some("DAUNTLESS".into()), re_roll_source: Some("TRR".into()),
+                target_id: Some("a1".into()) },
+        ] {
+            let cmds = encode(&g, None, TeamSide::Home, &a).unwrap();
+            assert_eq!(cmds[0]["netCommandId"], "clientUseReRollForTarget");
+            assert_eq!(decode(&cmds[0], TeamSide::Home), a);
+        }
+        let cmds = encode(&g, None, TeamSide::Home, &Action::UseReRollForTarget {
+            re_rolled_action: Some("FOUL_APPEARANCE".into()), re_roll_source: Some("TRR".into()), target_id: Some("a1".into()) }).unwrap();
+        assert_eq!((&cmds[0]["reRolledAction"], &cmds[0]["reRollSource"], &cmds[0]["playerId"]),
+            (&json!("com.fumbbl.ffb.skill.common.FoulAppearance"), &json!("Team ReRoll"), &json!("a1")));
     }
 
     /// U5.1: the model agent's last decisions without a command. Savage Blow's dice
