@@ -493,9 +493,15 @@ impl StepInitScatterPlayer {
                 game.team_home.has_player(&hit_player_id)
             };
             // 0909 :312 `lethalSpp = !isCarriedPlayer && ...` (always false without ILL_CARRY_YOU).
+            // Player.hasUsableSkillProperty(property, state) :368-370 = hasSkillProperty(property)
+            // && state.isStanding() && !state.isDistracted(), on the thrown player's state BEFORE the
+            // throw (OLD_DEFENDER_STATE, StepInitThrowTeamMate :161/:165): a prone or confused
+            // Lethal Flight player thrown onto an opponent is a plain TTMHitPlayer, no attacker.
+            // (Java NPEs on a null state for a skilled player; Rust takes it as not usable.)
             let lethal_spp = vs_opponent && !self.is_carried_player && game.player(thrown_player_id)
-                .map(|p| p.has_unused_skill_with_property(NamedProperties::GRANTS_SPP_WHEN_HITTING_OPPONENT_ON_TTM))
-                .unwrap_or(false);
+                .map(|p| p.has_skill_property(NamedProperties::GRANTS_SPP_WHEN_HITTING_OPPONENT_ON_TTM))
+                .unwrap_or(false)
+                && self.old_player_state.is_some_and(|s| s.is_standing() && !s.is_distracted());
             // violentSpp: thrower (actingPlayer) has grantsSppFromSpecialActionsCas
             let violent_spp = vs_opponent && self.is_kicked_player
                 && game.acting_player.player_id.as_deref()
@@ -1385,6 +1391,52 @@ mod tests {
         // Must not panic; DropThrownPlayer(true) should be published
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::DropThrownPlayer(true))));
+    }
+
+    /// bb2025 StepInitScatterPlayer.java:306-307 `lethalSpp = thrownPlayer.hasUsableSkillProperty(
+    /// grantsSppWhenHittingOpponentOnTtm, oldPlayerState)`; Player.java:368-370 makes that
+    /// `hasSkillProperty && state.isStanding() && !state.isDistracted()`, the state being the
+    /// thrown player's before the throw (StepInitThrowTeamMate :161/:165). A Lethal Flight player
+    /// thrown while PRONE (cert30 BC s1300635: a star declared a Move, deselected, then thrown)
+    /// lands on an opponent as InjuryTypeTTMHitPlayer with no attacker (:324-327); standing, as
+    /// TTMHitPlayerForSpp with the thrown player as attacker (:312-316).
+    #[test]
+    fn lethal_flight_counts_only_for_a_player_thrown_while_standing() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use crate::drop_player_context::SteadyFootingInner;
+        use ffb_model::enums::PS_PRONE;
+        let attacker_of = |old_state: PlayerState| -> Option<String> {
+            let mut game = make_game();
+            game.home_playing = true;
+            let land = FieldCoordinate::new(10, 7);
+            add_player(&mut game, "thrower", FieldCoordinate::new(7, 7));
+            add_player(&mut game, "thrown", FieldCoordinate::new(8, 7));
+            game.team_home.players.iter_mut().find(|p| p.id == "thrown").unwrap()
+                .starting_skills.push(SkillWithValue { skill_id: SkillId::LethalFlight, value: None });
+            add_away_player(&mut game, "opponent", land);
+            game.acting_player.player_id = Some("thrower".into());
+            game.pass_coordinate = Some(land);
+            let mut step = StepInitScatterPlayer::new();
+            step.thrown_player_id = Some("thrown".into());
+            step.thrown_player_state = Some(old_state.change_base(PS_PICKED_UP));
+            step.old_player_state = Some(old_state);
+            step.thrown_player_coordinate = Some(FieldCoordinate::new(8, 7));
+            step.using_bullseye = true;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let ctx = out.published.iter().find_map(|p| {
+                if let StepParameter::SteadyFootingContext(ctx) = p { Some(ctx) } else { None }
+            }).expect("landing on a player publishes the steady footing context");
+            match &ctx.inner {
+                SteadyFootingInner::InjuryResult(r) => r.injury_context.attacker_id.clone(),
+                SteadyFootingInner::DropPlayer(d) => d.injury_result.as_ref().unwrap().injury_context.attacker_id.clone(),
+                SteadyFootingInner::InjuryTypeName(_) => panic!("an injury result is expected"),
+            }
+        };
+        assert_eq!(attacker_of(PlayerState::new(PS_PRONE)), None,
+            "thrown while prone: hasUsableSkillProperty is false, TTMHitPlayer with no attacker");
+        assert_eq!(attacker_of(PlayerState::new(PS_STANDING)), Some("thrown".to_string()),
+            "thrown while standing: TTMHitPlayerForSpp with the thrown player as attacker");
     }
 
     // ── report wiring ─────────────────────────────────────────────────────────
