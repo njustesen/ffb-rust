@@ -76,6 +76,13 @@ impl StepStallingPlayer {
         // Java: boolean noStalling = !getGameState().isStalling() || gotRid || scored;
         let no_stalling = !game.stalling || got_rid || scored;
 
+        // STALLING_REPORT_ONLY_WHEN_STALLING (n23 58555bf7e, 04-03): the report needs
+        // `getGameState().isStalling()`, read before resetStalling (moved below the check,
+        // StepStallingPlayer.java:49-55 at 0909); 3.2.0 :49 resets first and reports on gotRid || scored.
+        let was_stalling = game.stalling;
+        let report_needs_stalling = game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::STALLING_REPORT_ONLY_WHEN_STALLING);
+
         // Java: getGameState().resetStalling();
         game.stalling = false;
 
@@ -87,7 +94,7 @@ impl StepStallingPlayer {
 
         if no_stalling || is_prone_or_stunned {
             // Java: if (gotRid || scored) { addReport(new ReportPlayerEvent(id, "did not stall after all")) }
-            if got_rid || scored {
+            if (was_stalling || !report_needs_stalling) && (got_rid || scored) {
                 game.report_list.add(ReportPlayerEvent::new(
                     Some(player_id.clone()),
                     Some("did not stall after all".into()),
@@ -290,6 +297,26 @@ mod tests {
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.report_list.has_report(ReportId::PLAYER_EVENT),
             "PLAYER_EVENT report expected when got_rid=true");
+    }
+
+    /// n23 (58555bf7e): a touchdown by a player who was never stalling reports "did not stall
+    /// after all" at 3.2.0 (StepStallingPlayer.java:49-53) and not from the switch on (0909 :49-53,
+    /// `getGameState().isStalling() && (gotRid || scored)`).
+    #[test]
+    fn a_scorer_who_was_not_stalling_gets_no_report_from_the_switch_on() {
+        use ffb_model::report::report_id::ReportId;
+        for (rev, want) in [("base", true), ("0909", false)] {
+            let mut game = make_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+            let pos = FieldCoordinate::new(25, 5);
+            add_player_to_home(&mut game, "h1", pos, PS_STANDING);
+            game.acting_player.set_player("h1".into(), PlayerAction::Move);
+            game.stalling = false;
+            game.field_model.ball_in_play = true;
+            game.field_model.ball_coordinate = Some(pos);
+            StepStallingPlayer::new().start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.report_list.has_report(ReportId::PLAYER_EVENT), want, "{rev}");
+        }
     }
 
     #[test]

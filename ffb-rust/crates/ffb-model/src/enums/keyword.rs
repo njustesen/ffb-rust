@@ -33,6 +33,8 @@ pub enum Keyword {
     SNOTLING,
     SPAWN,
     SPECIAL,
+    /// n34 (8385b50d2, 04-19): resolves by name only from KEYWORDS_SPITE_AND_ZOAT on.
+    SPITE,
     SQUIRREL,
     THRALL,
     THROWER,
@@ -43,6 +45,8 @@ pub enum Keyword {
     WEREWOLF,
     WRAITH,
     YHETEE,
+    /// n34 (8385b50d2, 04-19): resolves by name only from KEYWORDS_SPITE_AND_ZOAT on.
+    ZOAT,
     ZOMBIE,
     ALL,
     UNKNOWN,
@@ -82,6 +86,7 @@ impl Keyword {
             Keyword::SNOTLING      => "Snotling",
             Keyword::SPAWN         => "Spawn",
             Keyword::SPECIAL       => "Special",
+            Keyword::SPITE         => "Spite",
             Keyword::SQUIRREL      => "Squirrel",
             Keyword::THRALL        => "Thrall",
             Keyword::THROWER       => "Thrower",
@@ -92,16 +97,27 @@ impl Keyword {
             Keyword::WEREWOLF      => "Werewolf",
             Keyword::WRAITH        => "Wraith",
             Keyword::YHETEE        => "Yhetee",
+            Keyword::ZOAT          => "Zoat",
             Keyword::ZOMBIE        => "Zombie",
             Keyword::ALL           => "all",
             Keyword::UNKNOWN       => "Unknown",
         }
     }
 
-    /// Java: Keyword.forName(String) — case-insensitive lookup by display name.
+    /// Java: Keyword.forName(String) — case-insensitive lookup by display name, as the jar of the
+    /// loading revision knows it ([`crate::model::server_revision::loading_revision`]).
     pub fn for_name(name: &str) -> Keyword {
+        Self::for_name_at(name, crate::model::server_revision::loading_revision())
+    }
+
+    /// Keyword.forName at a server revision: Spite and Zoat exist from KEYWORDS_SPITE_AND_ZOAT
+    /// (n34 8385b50d2, `Keyword.java:39,50` at 0909); the 3.2.0 enum has neither (UNKNOWN).
+    pub fn for_name_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Keyword {
         let lower = name.to_lowercase();
+        let newer = revision.is_on(crate::model::server_revision::sw::KEYWORDS_SPITE_AND_ZOAT);
         match lower.as_str() {
+            "spite" if newer => Keyword::SPITE,
+            "zoat" if newer => Keyword::ZOAT,
             "master chef"  => Keyword::MASTER_CHEF,
             "vampire lord" => Keyword::VAMPIRE_LORD,
             "animal"       => Keyword::ANIMAL,
@@ -198,6 +214,21 @@ mod tests {
         assert_eq!(Keyword::for_name("Zoat"), Keyword::UNKNOWN);
         assert_eq!(Keyword::for_name("Spite"), Keyword::UNKNOWN);
         assert_eq!(Keyword::UNKNOWN.get_name(), "Unknown");
+    }
+
+    /// n34 (8385b50d2): from KEYWORDS_SPITE_AND_ZOAT the names resolve (Keyword.java:39,50 at 0909).
+    #[test]
+    fn zoat_and_spite_resolve_from_the_switch_on() {
+        use crate::model::server_revision::ServerRevision;
+        let at = |t| ServerRevision::at(t).unwrap();
+        assert_eq!(Keyword::for_name_at("Zoat", ServerRevision::base()), Keyword::UNKNOWN);
+        assert_eq!(Keyword::for_name_at("Zoat", at("0909")), Keyword::ZOAT);
+        assert_eq!(Keyword::for_name_at("spite", at("0909")), Keyword::SPITE);
+        assert_eq!(Keyword::ZOAT.get_name(), "Zoat");
+        assert!(Keyword::ZOAT.is_can_get_even_with() && Keyword::SPITE.is_can_get_even_with());
+        // declaration order (Getting Even sorts by ordinal): Spite after Special, Zoat before Zombie
+        assert!((Keyword::SPECIAL as usize) < (Keyword::SPITE as usize) && (Keyword::SPITE as usize) < (Keyword::SQUIRREL as usize));
+        assert!((Keyword::YHETEE as usize) < (Keyword::ZOAT as usize) && (Keyword::ZOAT as usize) < (Keyword::ZOMBIE as usize));
     }
 
     #[test]

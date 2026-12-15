@@ -165,10 +165,16 @@ impl StepProjectileVomit {
                 .unwrap_or(ffb_model::types::FieldCoordinate::new(0, 0));
 
             // Java: InjuryResult injuryResultAttacker = UtilServerInjury.handleInjury(null, actingPlayer, ...)
+            // SELF_INJURY_HAS_ATTACKER (n99 bc130db9d, 06-21; n100 keeps the bb2020 copy at null):
+            // the bb2025 step (mixed StepProjectileVomit.java:138 at 0909) passes the vomiter as
+            // attacker of his own injury.
+            let self_attacker = (game.rules == ffb_model::enums::Rules::Bb2025
+                && game.server_revision.is_on(ffb_model::model::server_revision::sw::SELF_INJURY_HAS_ATTACKER))
+                .then(|| acting_id.clone());
             let mut injury_type = InjuryTypeProjectileVomit::new();
             let injury_result = handle_injury(
                 game, rng, &mut injury_type,
-                None, &acting_id,
+                self_attacker.as_deref(), &acting_id,
                 attacker_coord, None, None, ApothecaryMode::Attacker,
             );
 
@@ -341,6 +347,42 @@ mod tests {
             if saw_hit && saw_self { return; }
         }
         panic!("did not reach both branches: hit={saw_hit} self={saw_self}");
+    }
+
+    /// n99 (bc130db9d): from SELF_INJURY_HAS_ATTACKER a bb2025 vomiter's own injury names him
+    /// as attacker (mixed StepProjectileVomit.java:138 at 0909); 3.2.0 :138 and the bb2020 copy
+    /// (n100) pass null.
+    #[test]
+    fn a_failed_vomit_names_the_vomiter_as_attacker_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rules, rev, want) in [(Rules::Bb2025, "base", None), (Rules::Bb2025, "0909", Some("att")),
+                                   (Rules::Bb2020, "0909", None)] {
+            let mut seen = false;
+            for seed in 0..200u64 {
+                let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+                game.server_revision = ServerRevision::at(rev).unwrap();
+                add_player(&mut game, "att", PS_STANDING, &[SkillId::ProjectileVomit]);
+                game.acting_player.set_player("att".into(), ffb_model::enums::PlayerAction::ProjectileVomit);
+                game.team_home.players.push(Player { id: "def".into(), name: "def".into(), nr: 2,
+                    armour: 9, ..Default::default() });
+                game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 5));
+                game.field_model.set_player_state("def", ffb_model::enums::PlayerState::new(PS_STANDING));
+                game.defender_id = Some("def".into());
+                let mut step = StepProjectileVomit {
+                    goto_label_on_success: "success".into(), goto_label_on_failure: "failure".into(),
+                    using_vomit: true, ..Default::default()
+                };
+                let out = step.start(&mut game, &mut GameRng::new(seed));
+                let Some(dpc) = out.published.iter().find_map(|p| match p {
+                    StepParameter::DropPlayerContext(c) => Some(c), _ => None }) else { continue };
+                if dpc.label.as_deref() != Some("failure") { continue; }
+                let ctx = dpc.injury_result.as_ref().unwrap().injury_context();
+                assert_eq!(ctx.attacker_id.as_deref(), want, "{rules:?} {rev}");
+                seen = true;
+                break;
+            }
+            assert!(seen, "no failed vomit for {rules:?}");
+        }
     }
 
     #[test]

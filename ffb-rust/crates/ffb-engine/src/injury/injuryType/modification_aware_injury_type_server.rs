@@ -74,6 +74,10 @@ pub trait ModificationAwareInjuryType: InjuryTypeServer {
     /// BreatheFire, ProjectileVomit, QuickBite, Stab, ThenIStartedBlastin, and their ForSpp twins).
     fn interprets_member_injury(&self) -> bool { false }
 
+    /// [`Self::interprets_member_injury`] at the game's server revision: Stab and StabForSpp pass
+    /// the given context to `setInjury` from STAB_INJURY_IN_GIVEN_CONTEXT on (n80).
+    fn interprets_member_injury_in(&self, _game: &Game) -> bool { self.interprets_member_injury() }
+
     /// Java: protected void savedByArmour(InjuryContext). Default: set PRONE.
     /// Override for Chainsaw/Stab (no injury), BlockStunned (STUNNED).
     fn saved_by_armour(&mut self) {
@@ -175,7 +179,7 @@ pub fn modification_aware_handle_injury<T: ModificationAwareInjuryType>(
             if this.injury_context().armor_broken {
                 // JD-007 (docs/JAVA_DEFECTS.md): with the fix the alternate's injury is
                 // interpreted on the alternate, as every other injury type does.
-                if this.interprets_member_injury()
+                if this.interprets_member_injury_in(game)
                     && !game.defect_fixes.modified_injury_interprets_alternate_context
                 {
                     // Java: `injuryRoll(..., alternateInjuryContext)` sets the alternate's dice and

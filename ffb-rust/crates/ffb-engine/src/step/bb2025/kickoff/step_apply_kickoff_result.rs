@@ -1127,6 +1127,7 @@ impl StepApplyKickoffResult {
                     game.field_model.set_player_state(id, state.change_base(PS_RESERVE));
                 }
                 UtilBox::put_player_into_box(game, id);
+                false
             } else {
                 // Java attaches the edition's PlayerStatLimit to every temporary modifier; without
                 // it a decrement can push a stat below the edition's floor. Read the limits before
@@ -1141,12 +1142,28 @@ impl StepApplyKickoffResult {
                     p.add_temporary_stat_mod_limited("Dodgy Snack", STAT_MA, -1, ma_limit);
                     p.add_temporary_stat_mod_limited("Dodgy Snack", STAT_AV, -1, av_limit);
                 }
+                true
             }
         };
         if let Some(id) = player_home.clone() { targeted_ids.push(id); }
         if let Some(id) = player_away.clone() { targeted_ids.push(id); }
-        if let Some(id) = player_home { apply_snack(game, &id, rng, &mut pending_events); }
-        if let Some(id) = player_away { apply_snack(game, &id, rng, &mut pending_events); }
+        let mut snacked = false;
+        if let Some(id) = player_home { snacked |= apply_snack(game, &id, rng, &mut pending_events); }
+        if let Some(id) = player_away { snacked |= apply_snack(game, &id, rng, &mut pending_events); }
+        {
+            use ffb_model::model::server_revision::sw;
+            if game.server_revision.is_on(sw::DODGY_SNACK_UPDATES_STATE_PROPERTIES) {
+                // n320 (462645d09, master 10-31; StepApplyKickoffResult.java:771-772 at 1121):
+                // always UtilServerGame.updatePlayerStateDependentProperties(this) (a benched
+                // leader loses the Leader re-roll) and gameState.updatePlayerMarkings().
+                crate::util::util_server_game::UtilServerGame::update_player_state_dependent_properties(game);
+                game.player_markings_update_pending = true;
+            } else if snacked && game.server_revision.is_on(sw::DODGY_SNACK_MARKINGS) {
+                // n29 (e94e50bd3, master 04-07; StepApplyKickoffResult.java:772-774 at 0909): a
+                // snacked (not benched) player asks for the player markings update.
+                game.player_markings_update_pending = true;
+            }
+        }
 
         // Java :730.
         Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_DODGY_SNACK);
@@ -1732,6 +1749,34 @@ mod tests {
                 "player should be sent to reserve or have -1 MA/-1 AV"
             );
         }
+    }
+
+    /// n29 (e94e50bd3): a snacked (not benched) player asks for the markings update from
+    /// DODGY_SNACK_MARKINGS (StepApplyKickoffResult.java:772-774 at 0909); n320 (462645d09):
+    /// always, from DODGY_SNACK_UPDATES_STATE_PROPERTIES (:771-772 at 1121).
+    #[test]
+    fn dodgy_snack_updates_the_markings_from_the_switches_on() {
+        use ffb_model::enums::{PS_STANDING, PlayerState};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::FieldCoordinate;
+        let mut seen = [false, false];
+        for seed in 0u64..60 {
+            for rev in ["base", "0909", "462645d09"] {
+                let mut game = make_game();
+                game.server_revision = ServerRevision::at(rev).unwrap();
+                let mut step = make_step();
+                game.team_home.players.push(make_min_player("hp"));
+                game.field_model.set_player_coordinate("hp", FieldCoordinate::new(13, 7));
+                game.field_model.set_player_state("hp", PlayerState::new(PS_STANDING));
+                step.kickoff_result = Some(KickoffResult::DodgySnack);
+                step.start(&mut game, &mut GameRng::new(seed));
+                let snacked = game.player("hp").unwrap().has_active_enhancement("Dodgy Snack");
+                seen[snacked as usize] = true;
+                let want = match rev { "base" => false, "0909" => snacked, _ => true };
+                assert_eq!(game.player_markings_update_pending, want, "seed {seed} {rev}");
+            }
+        }
+        assert!(seen[0] && seen[1]);
     }
 
     #[test]

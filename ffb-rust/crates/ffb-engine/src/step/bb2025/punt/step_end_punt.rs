@@ -58,6 +58,9 @@ impl Step for StepEndPunt {
             StepParameter::CatcherId(v) => { self.catcher_id = v.clone(); true }
             StepParameter::PlayerId(v) => { self.ball_snatcher_id = Some(v.clone()); true }
             StepParameter::EndTurn(v) => { self.end_turn = *v; true }
+            // n169 (5e31bd67d; StepEndPunt.java:45-49 at 0909): `case BALL_OUT_OF_BOUNDS: case
+            // END_TURN:`. Only published from PUNT_OUT_OF_BOUNDS_TURNOVER on.
+            StepParameter::BallOutOfBounds(v) => { self.end_turn = *v; true }
             _ => false,
         }
     }
@@ -65,7 +68,7 @@ impl Step for StepEndPunt {
     // Java: setParameter consume()s these keys.
     fn consumes_parameter(&self, param: &StepParameter) -> bool {
         matches!(param,
-            StepParameter::CatcherId(_) | StepParameter::EndTurn(_)
+            StepParameter::CatcherId(_) | StepParameter::EndTurn(_) | StepParameter::BallOutOfBounds(_)
             | StepParameter::PlayerId(_))
     }
 }
@@ -131,6 +134,15 @@ mod tests {
         let consumed = step.set_parameter(&StepParameter::EndTurn(true));
         assert!(consumed);
         assert!(step.end_turn);
+    }
+
+    /// n169: BALL_OUT_OF_BOUNDS sets endTurn (StepEndPunt.java:45-49 at 0909).
+    #[test]
+    fn ball_out_of_bounds_ends_the_turn() {
+        let mut step = StepEndPunt::new();
+        assert!(step.set_parameter(&StepParameter::BallOutOfBounds(true)));
+        assert!(step.end_turn);
+        assert!(step.consumes_parameter(&StepParameter::BallOutOfBounds(true)));
     }
 
     // 4. set_parameter PlayerId (ball_snatcher_id) is consumed

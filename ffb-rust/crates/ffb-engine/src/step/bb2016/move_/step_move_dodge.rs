@@ -554,6 +554,9 @@ mod tests {
         use ffb_model::model::skill_def::SkillWithValue;
         let dodger_with_tackle_neighbour = |tackle: bool| -> u64 {
             let mut game = make_game();
+            // 3.2.0: from RE_ROLL_SKILL_ALWAYS_RESOLVED on (0909 ReRollService.java:37-44) the
+            // null re-roll skill is resolved again with an empty ignore set and Dodge is offered.
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
             game.home_playing = true;
             game.set_turn_mode(TurnMode::Regular);
             game.turn_data_home.rerolls = 0; // no TRR -- isolate the skill re-roll

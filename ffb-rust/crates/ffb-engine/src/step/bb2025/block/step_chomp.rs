@@ -95,7 +95,15 @@ impl StepChomp {
             .map(|p| p.has_skill_property(NamedProperties::CAN_PIN_PLAYERS))
             .unwrap_or(false);
 
-        let is_standing_up = game.acting_player.standing_up;
+        let mut is_standing_up = game.acting_player.standing_up;
+        // CHOMP_AFTER_STAND_UP_IN_BLITZ (n417 ec2a9d6e8, master 12-12, net of n415 + n417;
+        // StepChomp.java:86-90 at u14head): a player that stood up may still chomp during a blitz.
+        if is_standing_up
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::CHOMP_AFTER_STAND_UP_IN_BLITZ)
+            && game.acting_player.player_action.is_some_and(|a| a.is_blitzing())
+        {
+            is_standing_up = false;
+        }
 
         if !attacker_has_chomp || !self.using_chomp || is_standing_up {
             return StepOutcome::next();
@@ -194,6 +202,31 @@ mod tests {
         assert!(back.using_chomp);
         assert_eq!(back.goto_label_on_end, "END_BLOCKING");
         assert_eq!(back.re_roll_source.as_deref(), Some("TRR"));
+    }
+
+    /// n417 (ec2a9d6e8): a player that stood up chomps during a blitz from
+    /// CHOMP_AFTER_STAND_UP_IN_BLITZ on, never during a block (StepChomp.java:86-90 at u14head);
+    /// 3.2.0 (:86-87) never lets a standing-up player chomp.
+    #[test]
+    fn a_stood_up_blitzer_chomps_from_the_switch_on() {
+        use ffb_model::enums::PlayerAction;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, action, chomps) in [("base", PlayerAction::Blitz, false), ("1121", PlayerAction::Blitz, false),
+                                      ("head", PlayerAction::Blitz, true), ("head", PlayerAction::Block, false)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.team_home.players.push(Player { id: "att".into(),
+                starting_skills: vec![SkillWithValue::new(ffb_model::enums::SkillId::MonstrousMouth)], ..Default::default() });
+            game.acting_player.set_player("att".into(), action);
+            game.acting_player.standing_up = true;
+            game.defender_id = Some("def".into());
+            let mut step = StepChomp::new("end".into());
+            step.using_chomp = true;
+            let out = step.start(&mut game, &mut GameRng::new(1));
+            assert_eq!(out.action != StepAction::NextStep, chomps, "{rev} {action:?}");
+        }
     }
 
     #[test]

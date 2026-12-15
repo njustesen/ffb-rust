@@ -281,9 +281,14 @@ impl StepBlockChainsaw {
         let player_has_ball = UtilPlayer::has_ball(game, attacker_id);
 
         // Java: UtilServerInjury.handleInjury(this, new InjuryTypeChainsaw(), null, attacker, ...)
+        // SELF_INJURY_HAS_ATTACKER (n99 bc130db9d, 06-21): the acting player is the attacker of his
+        // own kickback (bb2025 StepBlockChainsaw.java:179 at 0909).
+        let self_attacker = (game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::SELF_INJURY_HAS_ATTACKER))
+            .then_some(attacker_id);
         let injury_result_attacker = handle_injury_by_name(
             game, rng, "InjuryTypeChainsaw",
-            None, attacker_id,
+            self_attacker, attacker_id,
             attacker_coord, None, None, ApothecaryMode::Attacker,
         );
 

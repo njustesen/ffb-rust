@@ -112,7 +112,7 @@ impl SquigRageService {
     /// Java `isOnlyActivatedWhileProne(ActingPlayer)` (:114-116).
     pub fn is_only_activated_while_prone(&self, game: &Game) -> bool {
         self.has_rolled(game) && game.acting_player.standing_up
-            && !game.acting_player.has_acted_ignoring_negative_traits(game.rules)
+            && !game.acting_player.has_acted_ignoring_negative_traits(game.rules, game.server_revision)
     }
 
     /// Java `isBlockForced(ActingPlayer)` (:121-124).

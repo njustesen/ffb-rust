@@ -1190,11 +1190,18 @@ impl StepEndTurn {
                     // Java: filter(hasActiveEnhancement(DODGY_SNACK)) -> fieldModel.removeSkillEnhancements
                     // = player.removeEnhancements(name): all three client-visible maps, not just the
                     // modifiers (Rust left empty skill/property keys behind).
+                    let mut snack_removed = false;
                     for p in game.team_home.players.iter_mut()
                         .chain(game.team_away.players.iter_mut())
                         .filter(|p| p.has_active_enhancement("Dodgy Snack"))
                     {
                         p.remove_enhancements("Dodgy Snack");
+                        snack_removed = true;
+                    }
+                    // DODGY_SNACK_MARKINGS (n29 e94e50bd3, master 04-07; StepEndTurn.java:494-497
+                    // at 0909): each removal also calls gameState.updatePlayerMarkings().
+                    if snack_removed && game.server_revision.is_on(ffb_model::model::server_revision::sw::DODGY_SNACK_MARKINGS) {
+                        game.player_markings_update_pending = true;
                     }
                     // Java: removeReRollsLastingForDrive(true); removeReRollsLastingForDrive(false)
                     // — `StepEndTurn.java:497-498`, inside this same (fNewHalf || fTouchdown) block.
@@ -2180,6 +2187,26 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(game.turn_mode, TurnMode::Setup);
+    }
+
+    /// n29 (e94e50bd3): removing Dodgy Snack at the drive end asks for the player markings
+    /// update from DODGY_SNACK_MARKINGS on (StepEndTurn.java:494-497 at 0909).
+    #[test]
+    fn removing_dodgy_snack_updates_the_markings_from_the_switch_on() {
+        for (rev, want) in [("base", false), ("0909", true)] {
+            let mut game = make_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+            game.team_home.players.push(make_player("snacked"));
+            game.field_model.set_player_coordinate("snacked", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_state("snacked", PlayerState::new(PS_STANDING));
+            game.player_mut("snacked").unwrap().begin_enhancement("Dodgy Snack");
+            assert!(game.player("snacked").unwrap().has_active_enhancement("Dodgy Snack"));
+            game.turn_data_home.turn_nr = 8;
+            game.turn_data_away.turn_nr = 8;
+            StepEndTurn::new().start(&mut game, &mut GameRng::new(0));
+            assert!(!game.player("snacked").unwrap().has_active_enhancement("Dodgy Snack"), "{rev}");
+            assert_eq!(game.player_markings_update_pending, want, "{rev}");
+        }
     }
 
     #[test]

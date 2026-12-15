@@ -284,9 +284,14 @@ impl StepBreatheFire {
             Some(BreatheFireResult::FAILURE) => {
                 let attacker_coord = game.field_model.player_coordinate(&attacker_id)
                     .unwrap_or(FieldCoordinate::new(0, 0));
+                // SELF_INJURY_HAS_ATTACKER (n99 bc130db9d, 06-21): bb2025 StepBreatheFire.java:162
+                // at 0909 passes the acting player as attacker of his own failure (3.2.0: null).
+                let self_attacker = (game.rules == ffb_model::enums::Rules::Bb2025
+                    && game.server_revision.is_on(ffb_model::model::server_revision::sw::SELF_INJURY_HAS_ATTACKER))
+                    .then_some(attacker_id.as_str());
                 let injury_result = handle_injury_by_name(
                     game, rng, "InjuryTypeBreatheFire",
-                    None, &attacker_id,
+                    self_attacker, &attacker_id,
                     attacker_coord, None, None, ApothecaryMode::Attacker,
                 );
                 let dpc = DropPlayerContext {

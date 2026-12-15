@@ -179,6 +179,25 @@ pub fn ask_for_reroll_if_available_modifying(
         modification_skill, None, None, None)
 }
 
+/// §U1.5 RE_ROLL_SKILL_ALWAYS_RESOLVED (n195 89c9e67de 08-08, n216 d82393300 08-31, n217
+/// d56f686bf 09-02; end state shipped at 0909): every player overload of
+/// `UtilServerReRoll.askForReRollIfAvailable` goes through `ReRollService` (0909
+/// UtilServerReRoll.java:80-91), which resolves a null re-roll skill (0909 ReRollService.java:37-44):
+/// for the acting player `UtilCards.getUnusedRerollSource(actingPlayer, action, ignoreSkills)` (the
+/// request's ignore set, empty on every player overload), for anyone else
+/// `UtilCards.getRerollSource(player, action)` (no used check). 3.2.0 (UtilServerReRoll.java:55-89)
+/// passes null on, and only the mechanic's canRerollSingleDieOncePerPeriod term remains.
+fn resolve_re_roll_skill(game: &Game, player_id: Option<&str>, rerolled_action: &str) -> Option<ReRollSource> {
+    let acting = game.acting_player.player_id.as_deref();
+    match player_id {
+        None => crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, &[]),
+        Some(pid) if Some(pid) == acting =>
+            crate::step::abstract_step_with_re_roll::get_unused_reroll_source_ignoring(game, rerolled_action, &[]),
+        Some(pid) => game.player(pid)
+            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action)),
+    }
+}
+
 /// Java's PLAYER overload with a `modificationSkill` and no `reRollSkill`
 /// (`askForReRollIfAvailable(gameState, player, action, min, fumble, modificationSkill, null)`,
 /// bb2020 StepPass).
@@ -190,7 +209,16 @@ pub fn ask_for_reroll_if_available_for_modifying(
     fumble: bool,
     modification_skill: Option<ffb_model::enums::SkillId>,
 ) -> Option<AgentPrompt> {
-    ask_core(game, player_id, rerolled_action, minimum_roll, fumble, None, modification_skill,
+    // §U1.5 RE_ROLL_SKILL_ALWAYS_RESOLVED: 0909 UtilServerReRoll.java:56-62, this overload
+    // resolves `getReRollSkill(gameState, player, action)` = `UtilCards.getRerollSource(player,
+    // action)` for any player, the acting one included (no used check).
+    let reroll_skill = if game.server_revision.is_on(ffb_model::model::server_revision::sw::RE_ROLL_SKILL_ALWAYS_RESOLVED) {
+        player_id.and_then(|pid| game.player(pid))
+            .and_then(|p| crate::step::abstract_step_with_re_roll::find_player_reroll_source(p, rerolled_action))
+    } else {
+        None
+    };
+    ask_core(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill, modification_skill,
         None, None, None)
 }
 
@@ -207,6 +235,13 @@ fn ask_core(
     default_value_key: Option<&str>,
     messages: Option<Vec<Option<String>>>,
 ) -> Option<AgentPrompt> {
+    let reroll_skill = if reroll_skill.is_none()
+        && game.server_revision.is_on(ffb_model::model::server_revision::sw::RE_ROLL_SKILL_ALWAYS_RESOLVED)
+    {
+        resolve_re_roll_skill(game, player_id, rerolled_action)
+    } else {
+        reroll_skill
+    };
     let mut prompt = re_roll_offer(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill.clone());
     // Java `reRollSkill`: the caller-supplied (action-keyed) skill, resolved to its Skill.
     let dialog_re_roll_skill = reroll_skill.as_ref().and_then(|src| {
@@ -2181,6 +2216,43 @@ mod tests {
         );
         // `None` means "no particular player" and keeps the old unguarded behaviour.
         assert!(ask_for_reroll_if_available_for(&mut game, None, "CATCH", 4, false).is_some());
+    }
+
+    /// §U1.5 RE_ROLL_SKILL_ALWAYS_RESOLVED (n195 / n216 / n217): a catch by a non-acting Catch
+    /// player. 3.2.0 UtilServerReRoll.java:80-83 passes reRollSkill null, the bb2025 mechanic adds
+    /// only a canRerollSingleDieOncePerPeriod skill, so nothing is offered. From the switch on
+    /// (0909 ReRollService.java:37-44) the null skill resolves to
+    /// `UtilCards.getRerollSource(catcher, CATCH)` = Catch: the dialog is shown with Catch as its
+    /// re-roll skill. An acting player's skill already used this activation is not resolved.
+    #[test]
+    fn a_null_re_roll_skill_is_resolved_from_the_player_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        for (rev, offered) in [(ServerRevision::base(), false), (ServerRevision::at("0909").unwrap(), true)] {
+            let mut game = make_game();
+            game.server_revision = rev;
+            game.home_playing = true;
+            add_player_with_skill(&mut game, "home_01", SkillId::Block);
+            add_player_with_skill(&mut game, "c", SkillId::Catch);
+            let c = game.team_home.players.pop().unwrap();
+            game.team_away.players.push(c);
+            game.acting_player.player_id = Some("home_01".into());
+            let out = ask_for_reroll_if_available_for(&mut game, Some("c"), "CATCH", 4, false);
+            assert_eq!(out.is_some(), offered, "{rev:?}");
+            if offered {
+                match &game.dialog_parameter {
+                    Some(DialogParameter::ReRollProperties(p)) => assert_eq!(p.re_roll_skill, Some(SkillId::Catch)),
+                    other => panic!("expected the re-roll properties dialog, got {other:?}"),
+                }
+            }
+            // the acting player's own Catch, used this activation: getUnusedRerollSource finds none
+            game.dialog_parameter = None;
+            game.turn_data_home.rerolls = 0;
+            add_player_with_skill(&mut game, "a", SkillId::Catch);
+            game.acting_player.player_id = Some("a".into());
+            game.acting_player.used_skills.insert(SkillId::Catch);
+            assert!(ask_for_reroll_if_available_for(&mut game, Some("a"), "CATCH", 4, false).is_none(), "{rev:?}");
+        }
     }
 
     /// `reroll_used` -- the "one team re-roll per turn" latch -- is set by Java in exactly ONE

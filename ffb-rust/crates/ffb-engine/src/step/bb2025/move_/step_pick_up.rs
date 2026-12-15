@@ -120,6 +120,10 @@ impl Step for StepPickUp {
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
             StepParameter::GotoLabelOnFailure(v) => { self.goto_label_on_failure = v.clone(); true }
+            // n18 (0b530bc1d, 04-02; StepPickUp.java:97-99 at 0909): SKIP sets ignore. Only the
+            // bb2025 TentaclesBehaviour publishes it to a move sequence, from TENTACLES_HOLD_SKIPS_PICK_UP
+            // on (3.2.0 has no SKIP case; nothing publishes it there at the base revision).
+            StepParameter::Skip(v) => { self.ignore = *v; true }
             StepParameter::FollowupChoice(v) => { self.ignore = !v; true }
             StepParameter::PickUpOptional(v) => { self.optional_pick_up = *v; self.ignore = false; true }
             StepParameter::PlayerOnBallId(v) => { self.override_player_id = Some(v.clone()); true }
@@ -464,6 +468,14 @@ mod tests {
         assert!(rng.call_count >= 1, "the pick-up is rolled");
     }
 
+    /// n18 (0b530bc1d): StepPickUp.java:97-99 at 0909, SKIP sets ignore.
+    #[test]
+    fn set_parameter_skip_sets_ignore() {
+        let mut step = StepPickUp::new("fail".into());
+        assert!(step.set_parameter(&StepParameter::Skip(true)));
+        assert!(step.ignore);
+    }
+
     #[test]
     fn set_parameter_followup_choice_false_sets_ignore() {
         let mut step = StepPickUp::new("fail".into());
@@ -608,9 +620,12 @@ mod tests {
     /// Java StepPickUp :251-260: under Secure the Ball the player's PICK_UP skill (Sure Hands) is
     /// not used, and the re-roll question goes through the PLAYER overload, which adds no
     /// action-keyed skill -- so with no team re-roll there is no dialog and the pick-up fails.
+    /// 3.2.0 behaviour (from RE_ROLL_SKILL_ALWAYS_RESOLVED on, 0909 ReRollService.java:37-44
+    /// resolves Sure Hands into the dialog).
     #[test]
     fn secure_the_ball_with_sure_hands_and_no_team_re_roll_asks_nothing() {
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         game.set_turn_mode(TurnMode::Regular);
         game.home_playing = true;
         game.turn_data_home.rerolls = 0;

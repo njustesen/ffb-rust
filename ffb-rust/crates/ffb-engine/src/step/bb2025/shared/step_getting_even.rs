@@ -134,7 +134,7 @@ impl StepGettingEven {
             if successful {
                 // Java: game.addHatred(player, keyword) -- the gained hatred on the player result
                 // and Hatred(<keyword>) as the temporary "Getting Even <keyword>" enhancement.
-                let keyword = ffb_model::model::keyword::Keyword::for_name(self.keyword_name.as_deref().unwrap_or_default());
+                let keyword = ffb_model::model::keyword::Keyword::for_name_at(self.keyword_name.as_deref().unwrap_or_default(), game.server_revision);
                 // JD-010 (docs/JAVA_DEFECTS.md): outside bb2025 Java's FieldModel.addHatred finds no
                 // skill to grant and throws NullPointerException after the hatred is recorded; the
                 // game stops there. Mirror that outcome (return having touched nothing more, the

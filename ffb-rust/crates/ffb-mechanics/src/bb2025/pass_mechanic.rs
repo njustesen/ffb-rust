@@ -146,6 +146,11 @@ impl PassMechanicTrait for PassMechanic {
         let players = UtilPlayer::find_tacklezone_players(game, &player.id);
         let mut zones = players.len() as i32;
         let ap = &game.acting_player;
+        // DUMP_OFF_COUNTS_STOOD_UP_BLOCKER (n291 34f903640, master 10-27; PassMechanic.java:109-112
+        // at 1121): a blocker who stood up marks the dump-off thrower like any standing player.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER) {
+            return zones;
+        }
         if game.turn_mode == TurnMode::DumpOff {
             if let Some(ap_id) = ap.player_id.as_deref() {
                 if ap.standing_up && players.iter().any(|id| id.as_str() == ap_id) {
@@ -258,6 +263,43 @@ mod tests {
             "only the pass twin throwing to the block twin");
         game.acting_player.player_action = Some(PlayerAction::ThrowBomb);
         assert_ne!(m.find_passing_distance(&game, Some(v), Some(l), false), Some(PassingDistance::PassToPartner));
+    }
+
+    /// n291 (34f903640): the tackle zone of a blocker who stood up counts against the dump-off
+    /// thrower from DUMP_OFF_COUNTS_STOOD_UP_BLOCKER on (PassMechanic.java:109-112 at 1121; the
+    /// upstream PassMechanicTest expects 2); 3.2.0 discounts it.
+    #[test]
+    fn a_stood_up_blocker_marks_the_dump_off_thrower_from_the_switch_on() {
+        use ffb_model::enums::{PlayerState, PS_STANDING, Rules, TurnMode, PlayerAction};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::FieldCoordinate;
+        for (rev, want) in [("base", 1), ("0909", 1), ("1121", 2)] {
+            let bare = |id: &str| ffb_model::model::Team {
+                id: id.into(), name: id.into(), race: "elf".into(), roster_id: "elf".into(), coach: "c".into(),
+                rerolls: 0, apothecaries: 0, bribes: 0, master_chefs: 0, prayers_to_nuffle: 0,
+                bloodweiser_kegs: 0, riotous_rookies: 0, cheerleaders: 0, assistant_coaches: 0,
+                fan_factor: 0, dedicated_fans: 0, team_value: 0, treasury: 0,
+                special_rules: vec![], players: vec![], vampire_lord: false, roster: None, base_icon_path: None, logo_url: None, necromancer: false,
+            };
+            let mut game = Game::new(bare("home"), bare("away"), Rules::Bb2025);
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            let mut thrower = make_thrower();
+            thrower.id = "thrower".into();
+            game.team_away.players.push(thrower.clone());
+            for (id, x) in [("blocker", 4), ("marker", 6)] {
+                let mut p = make_thrower();
+                p.id = id.into();
+                game.team_home.players.push(p);
+                game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, 5));
+                game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+            }
+            game.field_model.set_player_coordinate("thrower", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_state("thrower", PlayerState::new(PS_STANDING));
+            game.acting_player.set_player("blocker".into(), PlayerAction::Block);
+            game.acting_player.standing_up = true;
+            game.turn_mode = TurnMode::DumpOff;
+            assert_eq!(PassMechanic::new().pass_modifiers(&game, &thrower), want, "{rev}");
+        }
     }
 
     #[test]
