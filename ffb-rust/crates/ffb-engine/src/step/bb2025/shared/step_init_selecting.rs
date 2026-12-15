@@ -493,13 +493,17 @@ impl StepInitSelecting {
         // StepEndFouling marks the continuation (`move_after_foul`): Java pushes it whether or not
         // the foul was made, so a deselect before the foul (has_fouled false) continues too
         // (FUMBBL 1963638 command 243).
+        // Java's start (:446-452) then only WAITS with the player acting on MOVE: the coach's next
+        // CLIENT_MOVE dispatches the move (:195-205), a deselect ends the action. The step parks
+        // on the move window as for a declared MOVE (`parked_move_prompt`); dispatching the MOVE
+        // at once put StepInitMoving on the stack where Java's has StepInitSelecting (bc RED
+        // s1245977, stack digest at tape line 770).
         if (game.acting_player.has_fouled || game.acting_player.move_after_foul)
             && game.acting_player.player_action == Some(PlayerAction::Move)
             && game.acting_player.player_id.is_some()
         {
             game.acting_player.move_after_foul = false;
-            self.dispatch_player_action = Some(PlayerAction::Move);
-            return self.execute_step(game, _rng);
+            return Self::parked_move_prompt(game);
         }
 
         // §U1.5 SQUIG_RAGE: after the Squig Rage roll the Select sequence comes back here with
@@ -3253,6 +3257,9 @@ mod tests {
     /// canMoveAfterFoul player whether or not he fouled (a deselect at StepInitFouling ends the
     /// foul with no victim); Java's StepInitSelecting keeps him acting. Rust's `acted` gate
     /// (has_moved) handed the activation away (FUMBBL 1963638 tape command 243).
+    /// Java's start (:446-452) only waits there: no dispatch until the coach's CLIENT_MOVE
+    /// (:195-205), which then dispatches MOVE with the path (bc RED s1245977: Rust dispatched at
+    /// once and had StepInitMoving on the stack where Java waits in StepInitSelecting).
     #[test]
     fn the_move_after_foul_continuation_keeps_an_unfouled_player_acting() {
         use ffb_model::types::FieldCoordinate;
@@ -3265,8 +3272,14 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
-        assert!(dispatches(&out, PlayerAction::Move), "{:?}", out.published);
+        assert_eq!(out.action, StepAction::Continue, "Java waits for the coach");
+        assert!(!dispatches(&out, PlayerAction::Move), "{:?}", out.published);
+        assert!(matches!(out.prompt, Some(AgentPrompt::Move { .. })), "{:?}", out.prompt);
         assert!(!game.acting_player.move_after_foul, "consumed by the start it was set for");
+        let path = vec![FieldCoordinate::new(11, 7)];
+        let out = step.handle_command(&Action::Move { path: path.clone() }, &mut game, &mut GameRng::new(0));
+        assert!(dispatches(&out, PlayerAction::Move), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::MoveStack(s) if *s == path)));
     }
 
     /// The `acted` gate (see `start_after_blitz_continuation`): an acting player who has acted

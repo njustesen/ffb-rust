@@ -189,7 +189,10 @@ pub fn apply_skill_selection(_prayer_state: &mut PrayerState, game: &mut Game, p
         player.add_prayer_skill(&source, skill_id, value);
     }
     // Java applySelection: reports.add(new ReportPlayerEvent(playerId, "gains " + skill.getName())).
-    let skill_name = skill_id.category_and_name_for(game.rules).1.to_string();
+    // `skill.getName()` of this ruleset's skill object (bb2020 / bb2025 mixed Claws.java:22
+    // "Claws", bb2016 Claw.java "Claw"; bc RED s1248082).
+    let skill_name = ffb_model::factory::skill_factory::SkillFactory::name_in(game.rules, skill_id)
+        .unwrap_or_else(|| skill_id.category_and_name_for(game.rules).1).to_string();
     game.report_list.add(ffb_model::report::mixed::report_player_event::ReportPlayerEvent::new(
         Some(player_id.to_string()), Some(format!("gains {}", skill_name))));
 }
@@ -337,6 +340,22 @@ mod tests {
         let ev = game.report_list.get_reports().iter().filter_map(|r| r.to_json())
             .find(|j| j["reportId"] == "playerEvent").expect("gains event");
         assert_eq!(ev["message"], "gains Block");
+    }
+
+    /// Java IntensiveTrainingHandler.applySelection :50 `"gains " + skill.getName()`: the
+    /// ruleset's skill object names Claws "Claws" (skill/mixed/Claws.java:22, bb2020 + bb2025),
+    /// not bb2016's "Claw" (bc RED s1248082: Rust wrote "gains Claw").
+    #[test]
+    fn the_gains_event_names_the_rulesets_skill() {
+        for rules in [Rules::Bb2020, Rules::Bb2025] {
+            let mut state = PrayerState::new();
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            add_reserve_player(&mut game, "h1");
+            apply_skill_selection(&mut state, &mut game, "h1", SkillId::Claw);
+            let ev = game.report_list.get_reports().iter().filter_map(|r| r.to_json())
+                .find(|j| j["reportId"] == "playerEvent").expect("gains event");
+            assert_eq!(ev["message"], "gains Claws", "{rules:?}");
+        }
     }
 
     #[test]

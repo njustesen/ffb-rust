@@ -774,9 +774,13 @@ pub(crate) fn getting_even_keywords(game: &Game, attacker_id: &str, defender_id:
             if let Some(v) = defender.skill_value_excluding_temporary_ones(ffb_model::enums::SkillId::Hatred) {
                 hated.push(v);
             }
+            // Java bb2025 Hatred.Evaluator.map (:81-84): each value is split on ';' ("orc;elf"
+            // hates both) and every part read with Keyword.forName (bc RED s1233359).
             for v in hated {
-                let k = Keyword::for_name_at(&v, game.server_revision);
-                keywords.retain(|kw| *kw != k);
+                for part in v.split(';') {
+                    let k = Keyword::for_name_at(part, game.server_revision);
+                    keywords.retain(|kw| *kw != k);
+                }
             }
         }
     }
@@ -1968,6 +1972,26 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(!out.pushes.iter().flatten().any(|s| s.step_id == StepId::GettingEven),
             "an already-hated keyword must not push StepGettingEven");
+    }
+
+    /// Java bb2025 Hatred.Evaluator.values / map (Hatred.java:68-84): a Hatred value names several
+    /// keywords split on ';' ("orc;elf"), each read with Keyword.forName (any case). StepApothecary
+    /// :364-367 removes them all, so an Elf attacker leaves nothing to get even with (bc RED
+    /// s1233359: Rust rolled a Getting Even d6 Java never rolled).
+    #[test]
+    fn a_hatred_value_naming_several_keywords_removes_each() {
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.team_home.players.push(Player {
+            id: "d1".into(),
+            starting_skills: vec![SkillWithValue { skill_id: ffb_model::enums::SkillId::Hatred, value: Some("orc;elf".into()) }],
+            ..Default::default()
+        });
+        game.team_away.players.push(Player { id: "a1".into(), keywords: vec!["Elf".into()], ..Default::default() });
+        game.team_away.players.push(Player { id: "a2".into(), keywords: vec!["Orc".into(), "Goblin".into()], ..Default::default() });
+        assert!(getting_even_keywords(&game, "a1", "d1").is_empty());
+        assert_eq!(getting_even_keywords(&game, "a2", "d1"), vec![Keyword::for_name_at("Goblin", game.server_revision)]);
     }
 
     /// n302 (36ffc0521): Getting Even offers an attacker's custom position keywords by their own
