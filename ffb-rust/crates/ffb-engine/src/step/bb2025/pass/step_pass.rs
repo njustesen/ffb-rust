@@ -445,9 +445,11 @@ impl StepPass {
                 // (`UtilCards.getRerollSource`, REGULAR usage only). The acting-player overload
                 // found Morg 'n' Thorg's ONCE-PER-GAME The Ballista and raised a re-roll dialog
                 // Java never shows (high_elf v black_orc bb2025 seed 2: two draws, rr=0).
-                let acting = game.acting_player.player_id.clone();
+                // U1.8 (12-15): from RE_ROLL_SKILL_ALWAYS_RESOLVED on, the thrower
+                // (StepPass.java:251, u14head) -- see `re_roll_player_for_pass`.
+                let re_roll_player = crate::step::bb2020::pass::step_pass::re_roll_player_for_pass(game);
                 ask_for_reroll_if_available_for(
-                    game, acting.as_deref(), "PASS", self.minimum_roll, fumble)
+                    game, re_roll_player.as_deref(), "PASS", self.minimum_roll, fumble)
             };
             if prompt.is_none() && modifying.is_some() {
                 let team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
@@ -461,9 +463,9 @@ impl StepPass {
             if prompt.is_some() && modifying.is_some() {
                 // Java: the same DialogReRollPropertiesParameter, carrying `modificationSkill`
                 // (`askForReRollIfAvailable(…, PASS, minimumRoll, fumble, modificationSkill, null)`).
-                let acting = game.acting_player.player_id.clone();
+                let re_roll_player = crate::step::bb2020::pass::step_pass::re_roll_player_for_pass(game);
                 crate::step::util_server_re_roll::show_re_roll_properties_dialog(
-                    game, acting.as_deref(), "PASS", self.minimum_roll, fumble, None, modifying, Vec::new());
+                    game, re_roll_player.as_deref(), "PASS", self.minimum_roll, fumble, None, modifying, Vec::new());
             }
             if let Some(prompt) = prompt {
                 self.re_rolled_action = Some("PASS".into());
@@ -1262,6 +1264,38 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         let fumble = out.published.iter().find(|p| matches!(p, StepParameter::PassFumble(true)));
         assert!(fumble.is_some(), "expected PassFumble(true) on natural 1");
+    }
+
+    /// Java bb2025 StepPass.java:251-252 (u14head) asks the failed pass's re-roll for
+    /// `game.getThrower()` through the 6-argument overload, which resolves the re-roll skill from
+    /// that player (UtilServerReRoll.java:55-61, `UtilCards.getRerollSource(thrower, PASS)`). On a
+    /// Dump-Off the thrower is the blocked defender, so the blocker's Pass skill is never offered
+    /// (the bb2020 twin of dark_elf v high_elf seed 1314617). At base no skill is resolved and the
+    /// offer is unchanged.
+    #[test]
+    fn a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head() {
+        use ffb_model::enums::{SkillId, TurnMode};
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::prompts::AgentPrompt;
+        for rev in ["base", "u14head"] {
+            let mut game = make_game_with_thrower(3);
+            let mut blocker = ffb_model::model::player::Player::default();
+            blocker.id = "b1".into();
+            blocker.passing = 3;
+            blocker.starting_skills.push(SkillWithValue { skill_id: SkillId::Pass, value: None });
+            game.team_away.players.push(blocker);
+            game.field_model.set_player_coordinate("b1", FieldCoordinate::new(2, 7));
+            game.server_revision = if rev == "base" { ServerRevision::base() } else { ServerRevision::at(rev).unwrap() };
+            game.acting_player.player_id = Some("b1".into());
+            game.home_playing = false;
+            game.set_turn_mode(TurnMode::DumpOff);
+            let mut step = make_step();
+            step.roll = 2; // minimum 3: INACCURATE, a failed pass
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert!(!matches!(out.prompt, Some(AgentPrompt::ReRollOffer { .. }) | Some(AgentPrompt::SkillUse { .. })),
+                "{rev}: no re-roll offer for the dump-off pass, got {:?}", out.prompt);
+        }
     }
 
     #[test]
