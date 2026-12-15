@@ -275,6 +275,12 @@ pub const SWITCHES: &[Switch] = &[
     // down (DropPlayerFromBombCommand), Steady Footing in the SpecialEffect sequence does not
     // revert it (end state 769f5eae1, master 08-06).
     Switch { name: "BOMB_TURNOVER_WHEN_DOWN", commit: "769f5eae16cd9c488b4fc38153bb96ab4ac219f5", date: "2026-08-06" },
+    // u15ka-4 n177 (2b9c0a9ee, PR #295 merged 29e7b0cfd 08-06 19:23, after #291): Ball & Chain /
+    // pitch invasion. InjuryTypeBallAndChain's injury roll is a fixed 5+5 (all editions); bb2025
+    // StepApplyKickoffResult pitch invasion pushes APOTHECARY + CONSUME_PARAMETER for each stunned
+    // player with that team's ApothecaryMode (was HOME); bb2025 StepApothecary DO_REQUEST with no
+    // apothecary left is treated as declined (no dialog).
+    Switch { name: "BALL_AND_CHAIN_PITCH_INVASION", commit: "2b9c0a9ee7c6f65a38d5d962a8d91b1c3790df41", date: "2026-08-06" },
     // u15kc n199 (4206851c2, master 08-08): bb2025 TentaclesBehaviour ends a held mover's action.
     Switch { name: "TENTACLES_HOLD_ENDS_ACTION", commit: "4206851c27b770420666088c63ed9d56b0c98fd1", date: "2026-08-08" },
     // u15kc n204 (08a7ec97d, master 08-14; net of n203 + n204): bb2025 StepHandleDropPlayerContext
@@ -634,6 +640,9 @@ pub mod sw {
     /// bb2025 Bretonnian Pastries: inducement type, knockout-reserve offer in the apothecary
     /// dialog(s), the d6 2+ roll, the local-game MAX default 5.
     pub const BRETONNIAN_PASTRIES: usize = index_of("BRETONNIAN_PASTRIES");
+    /// InjuryTypeBallAndChain fixed 5+5 injury roll; bb2025 pitch invasion apothecary steps with
+    /// the team's ApothecaryMode; bb2025 StepApothecary DO_REQUEST without apothecaries declines.
+    pub const BALL_AND_CHAIN_PITCH_INVASION: usize = index_of("BALL_AND_CHAIN_PITCH_INVASION");
     // ── end §U1.5 ledger groups (u15ka) ──
     // ── §U1.5 group C (u15kc) ──
     /// StepTouchback: an empty touchback square keeps the ball; turn mode REGULAR.
@@ -733,7 +742,9 @@ mod u15j_tests {
                            (sw::CATCH_MISSED_PASS_KEEPS_MODE, "u14head"), (sw::CATCH_MISSED_BOMB, "u14head"),
                            (sw::CATCH_ACCURATE_EMPTY_SQUARE_KEEPS_MODE, "u14head"),
                            // u15ka-3b
-                           (sw::BRETONNIAN_PASTRIES, "u14head")] {
+                           (sw::BRETONNIAN_PASTRIES, "u14head"),
+                           // u15ka-4
+                           (sw::BALL_AND_CHAIN_PITCH_INVASION, "0909")] {
             assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
             let points = ["0909", "1121", "u14head"];
             let from = points.iter().position(|p| *p == first).unwrap();

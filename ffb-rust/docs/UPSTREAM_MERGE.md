@@ -711,14 +711,14 @@ the base passes the attacker as 3.2.0 does.
 
 | kind | switch | option | none | open | total |
 |---|---|---|---|---|---|
-| behaviour | 164 | 1 | 16 | 52 | 233 |
+| behaviour | 165 | 1 | 16 | 51 | 233 |
 | refactor | 30 | 0 | 93 | 2 | 125 |
 | client-only | 1 | 0 | 25 | 0 | 26 |
 | protocol | 8 | 0 | 2 | 6 | 16 |
 | data | 4 | 0 | 4 | 1 | 9 |
 | game-option | 3 | 5 | 0 | 0 | 8 |
 | debug | 0 | 0 | 3 | 0 | 3 |
-| all | 210 | 6 | 143 | 61 | 420 |
+| all | 211 | 6 | 143 | 60 | 420 |
 
 ### Groups closed by u15j
 
@@ -882,7 +882,17 @@ is Java's `regenerationFailedResults`; the players whose pastries succeeded are 
 (`knockout_reserve_players`) instead of being removed, so their results are still applied as
 Java applies `injuryResults`.
 
-### Open rows (61)
+**Group u15ka-4, Ball & Chain pitch invasion (1 row: switch).** PR #295 (2b9c0a9ee) reaches master
+in 29e7b0cfd (08-06, after #291); on at 0909.
+
+| row | port | Java 3.2.0 (`ffb-java/ffb`) | Java oracle point (0909) | Rust | tests |
+|---|---|---|---|---|---|
+| n177 | BALL_AND_CHAIN_PITCH_INVASION | `InjuryTypeBallAndChain.java:28` rolls the injury; bb2025 `StepApplyKickoffResult.java` `stunPlayers` publishes `stunPlayer`'s parameters and nothing consumes the chain INJURY_RESULT (JD-008); bb2025 `StepApothecary.java:327-340` DO_REQUEST always shows the dialog | `InjuryTypeBallAndChain.java:28` injury roll fixed {5,5}; bb2025 `StepApplyKickoffResult.java:821-846` pushes APOTHECARY(team mode: HOME / AWAY) + CONSUME_PARAMETER(INJURY_RESULT) per stunned player (:835-841) and publishes the result; bb2025 `StepApothecary.java:327-351` DO_REQUEST with no apothecary / plague doctor left: DO_NOT_USE_APOTHECARY + its ReportApothecaryRoll, no dialog (u14head :362-386 also offers the pastries alone) | `injury/injuryType/injury_type_ball_and_chain.rs`, `step/bb2025/kickoff/step_apply_kickoff_result.rs` (`stun_players`, ordered push/publish), `step/bb2025/shared/step_apothecary.rs` (DoRequest arm) | `the_injury_roll_is_a_fixed_five_five_from_the_switch_on` (base: `injury_is_set`), `a_pitch_invasion_pushes_an_apothecary_step_per_stunned_player_from_the_switch_on`, `a_request_without_apothecaries_is_declined_from_the_switch_on`, `a_request_without_apothecaries_offers_the_pastries_alone`; pinned to base: `officious_ref_stun_rolls_the_ball_and_chain_injury`, `a_pitch_invasion_discards_scatter_parameters_and_bb2025_drops_the_chain_injury`, `jd008_bb2025_pitch_invasion_hands_on_the_chain_injury_only_when_fixed` |
+
+JD-008 (docs/JAVA_DEFECTS.md) is the 3.2.0 defect this row fixes upstream; the flag still applies
+before the switch. The bb2025 Kickoff.java change of the commit is a comment only.
+
+### Open rows (60)
 
 - n36 `5d6d29003` (06-06, bb2025/common, kickoff: cheering fans, protocol): bb2025 Cheering Fans block assist mirrored into TurnData (StepApplyKickoffResult, StepBlockRoll, StepBlockRollMultiple, StepEndTurn) for a scoreboard indicator; extra ...
 - n119 `b7a07e7f6` (07-06, bb2025, drop player context, behaviour): bb2025 StepFallDown publishes DROP_PLAYER_CONTEXT instead of dropping the player itself; HANDLE_DROP_PLAYER_CONTEXT added after FALL_DOWN in ...
@@ -896,7 +906,6 @@ Java applies `injuryResults`.
 - n128 `3d0276b19` (07-06, bb2025, bomb, behaviour): AbstractInjuryTypeBombWithModifier modification-aware; bb2025 StepSpecialEffect bomb victims wrapped in DropPlayerContext (with DropPlayerFromBombCommand kept)
 - n129 `34dd56ce8` (07-06, common, dwarfen grit, behaviour): InjuryTypeKegHit made modification-aware (equivalent without Dwarfen Grit)
 - n130 `47cdda727` (07-06, bb2025, dwarfen grit, behaviour): InjuryTypeSabotaged modification-aware; bb2025 StepDropFallingPlayers wraps attacker injury in DropPlayerContext; Block/BlitzBlock add HANDLE_DROP_PLAYER_CONTEXT ...
-- n177 `2b9c0a9ee` (08-06, bb2025/common, ball and chain, behaviour): InjuryTypeBallAndChain (all editions): injury roll HARD-CODED to {5,5} (diceRoller.rollInjury() commented out, still so at upstream HEAD) -> no injury dice rolled for ...
 - n239 `2717f2c61` (10-23, bb2025/common, optional roll modifiers, behaviour): bb2025 StepPickUp rework: failed pick-up keeps the die; Consummate Professional (optional PickupModifier) offered with the re-roll in a reRollModifierChoice dialog ...
 - n240 `8e93330c3` (10-23, bb2025, optional roll modifiers, behaviour): bb2025 StepPickUp: drops the stalling check from 239, Sure Hands re-roll is auto-used again whenever no Consummate Professional option exists
 - n241 `b8da8b8b3` (10-23, bb2016/bb2020/bb2025/mixed, jump, behaviour): New bb2025 StepJumpUp + bb2025 JumpUpBehaviour (bb2016/bb2020 keep old StepJumpUp/JumpUpBehaviour, only moved to mixed/bb2020 packages): failed Jump Up keeps the die ...
@@ -945,5 +954,4 @@ Java applies `injuryResults`.
 - n406 `268a985bb` (12-12, bb2025, chomp, behaviour): bb2025 Trickster and new bb2025 StepFirstMoveFuriousOutburst release all chomps the player is involved in (FieldModel.releaseAllChomps, ReportChompRemoved); mixed ...
 - n410 `3251a6f1f` (12-12, bb2025, skill: trickster, behaviour): bb2025 Trickster also usable vs Black Ink, "Excuse Me, Are You a Zoat?" (TricksterService pushes StepTrickster before confusion) and Look Into My Eyes (StepTrickster ...
 - n413 `3e260320d` (12-12, bb2025, chomp, behaviour): bb2025 StepTrickster/StepBlockRollMultiple: stored OLD_DEFENDER_STATE no longer restores a chomp released by Trickster (pushback no longer prevented)
-
 <!-- u15j ledger end -->
