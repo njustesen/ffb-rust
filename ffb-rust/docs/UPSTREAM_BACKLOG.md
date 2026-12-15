@@ -79,7 +79,9 @@ U1.4 (the Java merge on a branch, separate jar; head plus ~09-09 and ~11-21 orac
   330/330 green; mirror 329/330 judged -- the 330th cell (khemri_fumbbl bb2016 @0) is green in
   its own log, but `sweep_worker.ps1` lost its summary line to one unretried Add-Content; the
   worker now retries like the cross / star workers and falls back to `<log>.lost`, which
-  `cert_tally.py` reads. cert26's options and replay suites still run (they find reds early);
+  `cert_tally.py` reads. Options 128/129: the red (argueTheCall=false bb2020 dwarf_sk, seed
+  1226820, ACTIONS only: a saved fumble's pass re-roll offered with fumble=true) is the StepPass
+  bug already fixed on the head. cert26's replay suite still runs (it finds reds early);
   cert27 then freezes from the head with every fix since 0a3561f91.
 - Standing, from §R: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; `ffb-ai` (MCTS, simulation, strategy) is out of scope; the
