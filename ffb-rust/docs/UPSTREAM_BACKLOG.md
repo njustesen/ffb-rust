@@ -335,7 +335,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     the other 1121 rolls, DUMP_OFF_PASS_BLOCK, optional Consummate Professional, ...). Agent
     (u15j): a `port` column in `upstream_delta.csv` for all 420 rows (switch / option / none with
     a checkable reason / open), then the open rows ported.
-- [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
+- [~] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
   is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
   profile per replay. A middle oracle point is added if U1.4 showed its bucket.
 - [ ] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
