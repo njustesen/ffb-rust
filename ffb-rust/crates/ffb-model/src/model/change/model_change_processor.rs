@@ -751,6 +751,14 @@ impl ModelChangeProcessor {
             Id::ActingPlayerSetHeldInPlace => game.acting_player.held_in_place = unbox_bool(change)?,
             Id::ActingPlayerSetMustCompleteAction => game.acting_player.must_complete_action = unbox_bool(change)?,
             Id::ActingPlayerSetFellFromRush => game.acting_player.fell_from_rush = unbox_bool(change)?,
+            // §U1.7, head ModelChangeProcessor :131-136.
+            Id::ActingPlayerSetAwaitingActionDeclaration => game.acting_player.set_awaiting_action_declaration(unbox_bool(change)?),
+            Id::ActingPlayerSetInitialAdjacentPartnerIds => match &change.value {
+                // setInitialAdjacentPartnerIds(null): ArrayTool.isProvided false -> cleared.
+                V::Null => game.acting_player.set_initial_adjacent_partner_ids(&[]),
+                V::StringArray(ids) => game.acting_player.set_initial_adjacent_partner_ids(ids),
+                _ => return Err(cast_err(change)),
+            },
 
             Id::FieldModelAddBloodSpot => match &change.value {
                 V::Null => {}
