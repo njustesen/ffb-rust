@@ -256,6 +256,10 @@ impl StepBlockRoll {
             } else {
                 game.away_additional_assists = 0;
             }
+            // CHEERING_FANS_IN_TURN_DATA (n36; StepBlockRoll.java:237 at 0909).
+            if game.server_revision.is_on(ffb_model::model::server_revision::sw::CHEERING_FANS_IN_TURN_DATA) {
+                game.turn_data_mut().cheering_fans_block_assist = 0;
+            }
             let block_result = self.block_result.unwrap();
             // Coverage event: one BlockRoll per resolved block action, carrying the final
             // dice (post-reroll), the chosen die index (drives the Skull/BothDown/Pushback/
@@ -1356,6 +1360,26 @@ mod tests {
         game.home_additional_assists = 1;
         step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.home_additional_assists, 0);
+    }
+
+    /// n36: the spent assist is mirrored into the acting TurnData from
+    /// CHEERING_FANS_IN_TURN_DATA on (StepBlockRoll.java:237 at 0909).
+    #[test]
+    fn a_spent_cheering_fans_assist_clears_the_turn_data_mirror_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, left) in [("base", 1), ("0909", 0)] {
+            let mut step = StepBlockRoll::new();
+            step.block_result = Some(BlockResult::Pow);
+            step.block_roll = vec![6];
+            step.nr_of_dice = 1;
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            game.home_playing = true;
+            game.home_additional_assists = 1;
+            game.turn_data_home.cheering_fans_block_assist = 1;
+            step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.turn_data_home.cheering_fans_block_assist, left, "{rev}");
+        }
     }
 
     #[test]

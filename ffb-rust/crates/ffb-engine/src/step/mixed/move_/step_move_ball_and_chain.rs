@@ -131,7 +131,14 @@ impl StepMoveBallAndChain {
             // (Java bb2016's own StepMoveBallAndChain has no re-roll dialog at all; it is
             // `step/bb2016/move_/step_move_ball_and_chain.rs`.)
             if self.re_roll_state.re_roll_source.is_none() {
-                if should_ask_for_reroll(self.re_roll_setting.as_deref(), game, new_coord) {
+                // §U1.5 DODGE_BLOCK_SETTING (n338 a43be1b60; head bb2020 / bb2025
+                // StepMoveBallAndChain.java:191-195): without a reRollBallAndChain setting no
+                // re-roll is asked for.
+                let setting_missing = self.re_roll_setting.as_deref().map_or(true, str::is_empty);
+                let guard_missing = game.server_revision
+                    .is_on(ffb_model::model::server_revision::sw::DODGE_BLOCK_SETTING);
+                if !(guard_missing && setting_missing)
+                    && should_ask_for_reroll(self.re_roll_setting.as_deref(), game, new_coord) {
                     // Java: `ReRollSource reRollSource = UtilCards.getUnusedRerollSource(actingPlayer,
                     //   RE_ROLLED_ACTION); if (reRollSource != null) { showDialog(...); return; }
                     //   askForReRoll = ALLOW_BALL_AND_CHAIN_RE_ROLL.isEnabled(); if (askForReRoll && ...)`
@@ -529,7 +536,10 @@ mod tests {
     use ffb_model::types::FieldCoordinate;
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        // The re-roll prompts below are base behaviour (DODGE_BLOCK_SETTING asks none without a setting).
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        game
     }
 
     /// Install an acting player at (10,8) carrying the given skills. The step's whole body is
@@ -948,5 +958,40 @@ mod tests {
         let _ = step.handle_command(&Action::UseSkill { skill_id: SkillId::WhirlingDervish, use_skill: false }, &mut game, &mut rng);
         assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::SKILL_USE));
         assert!(step.re_roll_state.re_roll_source.is_none());
+    }
+
+    /// §U1.5 DODGE_BLOCK_SETTING (n338 a43be1b60; head bb2025 StepMoveBallAndChain.java:191-195):
+    /// without a reRollBallAndChain setting the Whirling Dervish re-roll is not asked for; with
+    /// one it is.
+    #[test]
+    fn whirling_dervish_reroll_needs_a_setting_from_the_switch_on() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::enums::{SkillId, PlayerType, PlayerGender, PS_STANDING};
+        use ffb_model::model::player::Player;
+        for (setting, asked) in [(None, false), (Some("reRollBallAndChainAlways"), true)] {
+            let mut step = StepMoveBallAndChain::new();
+            step.coordinate_from = Some(FieldCoordinate::new(10, 8));
+            step.coordinate_to = Some(FieldCoordinate::new(11, 8));
+            step.original_coordinate_to = Some(FieldCoordinate::new(11, 8));
+            step.goto_label_on_end = "end".into();
+            step.goto_label_on_fall_down = "fall".into();
+            step.re_roll_setting = setting.map(str::to_string);
+            let mut game = make_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at("a43be1b60").unwrap();
+            game.team_home.players.push(Player {
+                id: "mover".into(), name: "mover".into(), nr: 1, position_id: "lineman".into(),
+                player_type: PlayerType::Regular, gender: PlayerGender::Male,
+                movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+                starting_skills: vec![SkillWithValue::new(SkillId::BallAndChain), SkillWithValue::new(SkillId::WhirlingDervish)],
+                ..Default::default()
+            });
+            game.field_model.set_player_coordinate("mover", FieldCoordinate::new(10, 8));
+            game.field_model.set_player_state("mover", ffb_model::enums::PlayerState::new(PS_STANDING));
+            game.acting_player.set_player("mover".into(), ffb_model::enums::PlayerAction::Move);
+            game.home_playing = true;
+            game.set_turn_mode(ffb_model::enums::TurnMode::Regular);
+            let out = step.start(&mut game, &mut GameRng::new(2));
+            assert_eq!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })), asked, "{setting:?}: {:?}", out.prompt);
+        }
     }
 }

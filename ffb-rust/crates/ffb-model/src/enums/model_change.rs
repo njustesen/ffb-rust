@@ -429,6 +429,9 @@ pub enum ModelChangeId {
     TurnDataSetWanderingApothecaries,
     #[serde(rename = "turnDataSetCoachBanned")]
     TurnDataSetCoachBanned,
+    /// Upstream (n36 5d6d29003, CHEERING_FANS_IN_TURN_DATA); not in the 3.2.0 jar.
+    #[serde(rename = "turnDataSetCheeringFansBlockAssist")]
+    TurnDataSetCheeringFansBlockAssist,
 }
 
 impl ModelChangeId {
@@ -603,6 +606,7 @@ impl ModelChangeId {
         ModelChangeId::TurnDataSetTurnStarted,
         ModelChangeId::TurnDataSetWanderingApothecaries,
         ModelChangeId::TurnDataSetCoachBanned,
+        ModelChangeId::TurnDataSetCheeringFansBlockAssist,
     ];
 
     /// Java `getName()`.
@@ -777,6 +781,7 @@ impl ModelChangeId {
             ModelChangeId::TurnDataSetTurnStarted => "turnDataSetTurnStarted",
             ModelChangeId::TurnDataSetWanderingApothecaries => "turnDataSetWanderingApothecaries",
             ModelChangeId::TurnDataSetCoachBanned => "turnDataSetCoachBanned",
+            ModelChangeId::TurnDataSetCheeringFansBlockAssist => "turnDataSetCheeringFansBlockAssist",
         }
     }
 
@@ -957,6 +962,7 @@ impl ModelChangeId {
             ModelChangeId::TurnDataSetTurnStarted => ModelChangeDataType::Boolean,
             ModelChangeId::TurnDataSetWanderingApothecaries => ModelChangeDataType::Integer,
             ModelChangeId::TurnDataSetCoachBanned => ModelChangeDataType::Boolean,
+            ModelChangeId::TurnDataSetCheeringFansBlockAssist => ModelChangeDataType::Integer,
         }
     }
 }
@@ -1014,7 +1020,9 @@ mod tests {
         assert_eq!(ModelChangeId::for_name("notAField"), None);
         // newer-server ids the in-repo engine does not know (BACKLOG §O)
         assert_eq!(ModelChangeId::for_name("actingPlayerSetInitialAdjacentPartnerIds"), None);
-        assert_eq!(ModelChangeId::for_name("turnDataSetCheeringFansBlockAssist"), None);
+        // turnDataSetCheeringFansBlockAssist is known since §U1.5 n36 (CHEERING_FANS_IN_TURN_DATA).
+        assert_eq!(ModelChangeId::for_name("turnDataSetCheeringFansBlockAssist"),
+            Some(ModelChangeId::TurnDataSetCheeringFansBlockAssist));
     }
 
     /// The Java names that do not follow the constant name (ModelChangeId.java).
@@ -1030,7 +1038,8 @@ mod tests {
         assert_eq!(ModelChangeId::FieldModelRemovePlayer.data_type(), ModelChangeDataType::FieldCoordinate);
         assert_eq!(ModelChangeId::FieldModelAddWisdom.data_type(), ModelChangeDataType::Skill);
         assert_eq!(ModelChangeId::GameSetFinished.data_type(), ModelChangeDataType::Date);
-        assert_eq!(ModelChangeId::VALUES.len(), 169);
+        // 169 in 3.2.0, + TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST (n36).
+        assert_eq!(ModelChangeId::VALUES.len(), 170);
     }
 
     #[test]

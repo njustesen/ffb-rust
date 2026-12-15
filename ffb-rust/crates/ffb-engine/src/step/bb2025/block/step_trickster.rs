@@ -1,5 +1,5 @@
 use ffb_model::types::{FieldCoordinate, MoveSquare};
-use ffb_model::enums::TurnMode;
+use ffb_model::enums::{PlayerState, TurnMode};
 use ffb_model::util::util_player::UtilPlayer;
 use ffb_model::model::game::Game;
 use ffb_model::model::property::named_properties::NamedProperties;
@@ -27,6 +27,8 @@ pub struct StepTrickster {
     pub using_vomit: bool,
     pub using_breathe_fire: bool,
     pub using_chomp: bool,
+    /// Head `oldDefenderState` (§U1.5 TRICKSTER_RELEASES_CHOMPS, n413 3e260320d).
+    pub old_defender_state: Option<PlayerState>,
     pub last_turn_mode: Option<TurnMode>,
     pub eligible_squares: Vec<FieldCoordinate>,
     /// Java: usingTrickster (Boolean — tristate)
@@ -46,6 +48,7 @@ impl StepTrickster {
             using_vomit: false,
             using_breathe_fire: false,
             using_chomp: false,
+            old_defender_state: None,
             last_turn_mode: None,
             eligible_squares: Vec::new(),
             using_trickster: None,
@@ -73,6 +76,12 @@ impl Step for StepTrickster {
         obj.insert("usingVomit".into(), self.using_vomit.into());
         obj.insert("usingBreatheFire".into(), self.using_breathe_fire.into());
         obj.insert("usingChomp".into(), self.using_chomp.into());
+        // Head OLD_DEFENDER_STATE (n413), in data of a revision that has it only.
+        if ffb_model::model::server_revision::loading_revision()
+            .is_on(ffb_model::model::server_revision::sw::TRICKSTER_RELEASES_CHOMPS)
+        {
+            obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.old_defender_state));
+        }
         obj.insert("lastTurnMode".into(), self.last_turn_mode.map(|m| m.name()).into());
         obj.insert("fieldCoordinates".into(), step_json::coordinates(&self.eligible_squares));
         if let Some(v) = self.using_trickster {
@@ -114,6 +123,7 @@ impl Step for StepTrickster {
         self.using_breathe_fire = j.bool("usingBreatheFire");
         self.attempt_pick_up = j.opt_bool("attemptPickup");
         self.using_chomp = j.bool("usingChomp");
+        self.old_defender_state = j.player_state("oldDefenderState");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -157,6 +167,8 @@ impl Step for StepTrickster {
             StepParameter::UsingVomit(v) => { self.using_vomit = *v; false }
             StepParameter::UsingBreatheFire(v) => { self.using_breathe_fire = *v; false }
             StepParameter::UsingChomp(v) => { self.using_chomp = *v; false }
+            // Head (TRICKSTER_RELEASES_CHOMPS, n413) :90-92; Java still returns false.
+            StepParameter::OldDefenderState(v) => { self.old_defender_state = Some(*v); false }
             _ => false,
         }
     }
@@ -271,9 +283,29 @@ impl StepTrickster {
                         game.field_model.player_coordinate(&def_id), Some(to), Some(def_id.clone())));
                     self.action_status = TricksterPhase::SkillChoiceYes;
                 }
+                // §U1.5 TRICKSTER_RELEASES_CHOMPS (n406 268a985bb, n413 3e260320d; head
+                // StepTrickster.java:208-214): every chomp the defender is involved in ends
+                // (ReportChompRemoved each), and a stored OLD_DEFENDER_STATE must not bring a
+                // released chomp back.
+                let mut released_old_state = None;
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::TRICKSTER_RELEASES_CHOMPS) {
+                    for (pid, released) in game.field_model.release_all_chomps(&def_id) {
+                        game.report_list.add(ffb_model::report::bb2025::report_chomp_removed::ReportChompRemoved::new(pid, released));
+                    }
+                    let now_chomped = game.field_model.player_state(&def_id).is_some_and(|st| st.is_chomped());
+                    if let Some(old) = self.old_defender_state.filter(|o| o.is_chomped() && !now_chomped) {
+                        let changed = old.change_chomped(false);
+                        self.old_defender_state = Some(changed);
+                        released_old_state = Some(changed);
+                    }
+                }
                 // Java SKILL_CHOICE_YES branch: move the defender.
                 game.field_model.set_player_coordinate(&def_id, to);
-                let mut outcome = StepOutcome::next()
+                let mut outcome = StepOutcome::next();
+                if let Some(old) = released_old_state {
+                    outcome = outcome.publish(StepParameter::OldDefenderState(old));
+                }
+                let mut outcome = outcome
                     .publish(StepParameter::DefenderPosition(to));
                 // Java :204 `ServerUtilBlock.updateDiceDecorations(getGameState())` (FUMBBL 1963825).
                 crate::util::server_util_block::ServerUtilBlock::update_dice_decorations(game);
@@ -681,6 +713,35 @@ mod tests {
             assert_eq!(out.action, StepAction::NextStep);
             assert!(out.published.iter().any(|p| matches!(p, StepParameter::AttemptPickUp(b) if *b == pick_up)));
             assert_eq!(game.home_playing, home_playing, "turn handed back");
+        }
+    }
+
+    /// §U1.5 TRICKSTER_RELEASES_CHOMPS (n406 268a985bb, n413 3e260320d; head
+    /// StepTrickster.java:208-214): the Trickster defender's chomps end (both directions) with
+    /// a ReportChompRemoved each, and a stored chomped OLD_DEFENDER_STATE is republished
+    /// unchomped. Base: the chomp stays and nothing is republished.
+    #[test]
+    fn trickster_releases_all_chomps_from_the_switch_on() {
+        use ffb_model::report::report_id::ReportId;
+        for (rev, on) in [("base", false), ("3e260320d", true)] {
+            let mut game = make_game_with_trickster_defender();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+            game.field_model.add_chomp("att", "def");
+            let old = game.field_model.player_state("def").unwrap();
+            assert!(old.is_chomped());
+            let mut step = StepTrickster::new();
+            step.set_parameter(&StepParameter::OldDefenderState(old));
+            step.start(&mut game, &mut GameRng::new(0));
+            let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Trickster, use_skill: true },
+                &mut game, &mut GameRng::new(0));
+            let to = match out.prompt {
+                Some(AgentPrompt::TricksterMove { squares, .. }) => squares[0],
+                other => panic!("{other:?}"),
+            };
+            let out = step.handle_command(&Action::TricksterMove { coord: to }, &mut game, &mut GameRng::new(0));
+            assert_eq!(game.field_model.player_state("def").unwrap().is_chomped(), !on, "{rev}");
+            assert_eq!(game.report_list.has_report(ReportId::CHOMP_REMOVED), on, "{rev}");
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::OldDefenderState(s) if !s.is_chomped())), on, "{rev}");
         }
     }
 }

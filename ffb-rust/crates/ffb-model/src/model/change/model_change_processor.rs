@@ -1266,6 +1266,7 @@ impl ModelChangeProcessor {
             Id::TurnDataSetTurnNr => turn_data_mut(game, change).turn_nr = unbox_int(change)?,
             Id::TurnDataSetTurnStarted => turn_data_mut(game, change).turn_started = unbox_bool(change)?,
             Id::TurnDataSetCoachBanned => turn_data_mut(game, change).coach_banned = unbox_bool(change)?,
+            Id::TurnDataSetCheeringFansBlockAssist => turn_data_mut(game, change).cheering_fans_block_assist = unbox_int(change)?,
             Id::TurnDataSetWanderingApothecaries => turn_data_mut(game, change).wandering_apothecaries = unbox_int(change)?,
             Id::TurnDataSetPlagueDoctors => turn_data_mut(game, change).plague_doctors = unbox_int(change)?,
         }

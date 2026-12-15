@@ -529,6 +529,12 @@ impl StepApplyKickoffResult {
             game.away_additional_assists += 1;
             winner_ids.push(game.team_away.id.clone());
         }
+        // CHEERING_FANS_IN_TURN_DATA (n36 5d6d29003; StepApplyKickoffResult.java:512-513 at
+        // 0909): both TurnData mirror GameState.getAdditionalAssist.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::CHEERING_FANS_IN_TURN_DATA) {
+            game.turn_data_home.cheering_fans_block_assist = game.home_additional_assists;
+            game.turn_data_away.cheering_fans_block_assist = game.away_additional_assists;
+        }
         game.report_list.add(ReportCheeringFansBb2025::new(winner_ids, roll_home, roll_away, rerolled));
         // Java :496.
         Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_CHEERING_FANS);
@@ -1685,6 +1691,25 @@ mod tests {
         step.kickoff_result = Some(KickoffResult::CheeringFans);
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// n36 (5d6d29003): from CHEERING_FANS_IN_TURN_DATA on both TurnData mirror the Cheering
+    /// Fans assists (StepApplyKickoffResult.java:512-513 at 0909); 3.2.0 leaves them 0.
+    #[test]
+    fn cheering_fans_mirror_the_assist_into_turn_data_from_the_switch_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, on) in [("base", false), ("5d6d29003", true), ("0909", true)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            let mut step = make_step();
+            step.kickoff_result = Some(KickoffResult::CheeringFans);
+            step.start(&mut game, &mut GameRng::new(0));
+            let total = game.home_additional_assists + game.away_additional_assists;
+            assert!(total >= 1, "{rev}");
+            let mirrored = game.turn_data_home.cheering_fans_block_assist
+                + game.turn_data_away.cheering_fans_block_assist;
+            assert_eq!(mirrored, if on { total } else { 0 }, "{rev}");
+        }
     }
 
     #[test]

@@ -14,6 +14,8 @@ use crate::net::session_manager::SessionManager;
 pub struct ServerCommandHandlerUserSettings {
     session_manager: Arc<Mutex<SessionManager>>,
     db_connection_manager: Arc<Mutex<DbConnectionManager>>,
+    /// Java `getServer().getGameCache()` (head, n327); None in the unit tests that need no game.
+    pub game_cache: Option<Arc<Mutex<crate::game_cache::GameCache>>>,
 }
 
 impl ServerCommandHandlerUserSettings {
@@ -36,7 +38,7 @@ impl ServerCommandHandlerUserSettings {
         session_manager: Arc<Mutex<SessionManager>>,
         db_connection_manager: Arc<Mutex<DbConnectionManager>>,
     ) -> Self {
-        Self { session_manager, db_connection_manager }
+        Self { session_manager, db_connection_manager, game_cache: None }
     }
 
     /// Java: `getId()` — returns `NetCommandId.CLIENT_USER_SETTINGS`.
@@ -77,10 +79,36 @@ impl ServerCommandHandlerUserSettings {
             if !coach.is_empty() {
                 let transaction = Self::settings_transaction(&coach, user_settings_command);
                 self.db_connection_manager.lock().unwrap().queue_transaction(transaction);
+                self.update_gameplay_settings(session_id, user_settings_command);
             }
         }
 
         true
+    }
+
+    /// Upstream `updateGameplaySettings` (§U1.5 DODGE_BLOCK_SETTING, n327 6a4f0c052; head
+    /// ServerCommandHandlerUserSettings.java:59-77): the settings of a playing coach go to the
+    /// game's per-side gameplay settings; a coach playing against themselves sets both sides.
+    fn update_gameplay_settings(&self, session_id: SessionId, user_settings_command: &ClientCommandUserSettings) {
+        let Some(game_cache) = self.game_cache.as_ref() else { return };
+        let (game_id, home_session, away_session) = {
+            let sm = self.session_manager.lock().unwrap();
+            let game_id = sm.get_game_id_for_session(session_id);
+            (game_id, sm.get_session_of_home_coach(game_id), sm.get_session_of_away_coach(game_id))
+        };
+        let mut cache = game_cache.lock().unwrap();
+        let Some(game) = cache.get_game_state_by_id_mut(game_id).and_then(|gs| gs.get_game_mut()) else { return };
+        if !game.server_revision.is_on(ffb_model::model::server_revision::sw::DODGE_BLOCK_SETTING) {
+            return;
+        }
+        let settings: std::collections::BTreeMap<String, String> =
+            Self::canonical_settings(user_settings_command).into_iter().collect();
+        if home_session == Some(session_id) {
+            game.set_gameplay_settings(true, &settings);
+        }
+        if away_session == Some(session_id) {
+            game.set_gameplay_settings(false, &settings);
+        }
     }
 
     /// The transaction Java builds (:33-41): the coach's settings deleted, then one insert per

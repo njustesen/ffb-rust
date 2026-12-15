@@ -142,6 +142,16 @@ impl StepFirstMoveFuriousOutburst {
             game.step_animation = Some(ffb_model::model::animation::Animation::moving(
                 ffb_model::model::animation_type::AnimationType::TRICKSTER,
                 game.field_model.player_coordinate(pid), Some(coord), Some(pid.clone())));
+            // §U1.5 TRICKSTER_RELEASES_CHOMPS (n406 268a985bb; head bb2025
+            // StepFirstMoveFuriousOutburst.java:164-165, a bb2025 copy of this class): all chomps
+            // the player is involved in end before the teleport.
+            if game.rules == ffb_model::enums::Rules::Bb2025
+                && game.server_revision.is_on(ffb_model::model::server_revision::sw::TRICKSTER_RELEASES_CHOMPS)
+            {
+                for (id, released) in game.field_model.release_all_chomps(pid) {
+                    game.report_list.add(ffb_model::report::bb2025::report_chomp_removed::ReportChompRemoved::new(id, released));
+                }
+            }
             game.field_model.set_player_coordinate(pid, coord);
             if self.with_ball {
                 game.field_model.ball_coordinate = Some(coord);
@@ -445,5 +455,25 @@ mod tests {
         let mut rng = GameRng::new(0);
         step.start(&mut game, &mut rng);
         assert!(game.field_model.target_selection_state.as_ref().map(|ts| ts.is_committed()).unwrap_or(false));
+    }
+
+    /// §U1.5 TRICKSTER_RELEASES_CHOMPS (n406 268a985bb; head bb2025
+    /// StepFirstMoveFuriousOutburst.java:164-165): the teleporting player's chomps end first.
+    #[test]
+    fn furious_outburst_releases_all_chomps_from_the_switch_on() {
+        use ffb_model::report::report_id::ReportId;
+        for (rev, on) in [("base", false), ("3e260320d", true)] {
+            let mut game = make_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+            add_player(&mut game, "att", PS_STANDING);
+            game.field_model.set_player_coordinate("chomper", FieldCoordinate::new(5, 6));
+            game.field_model.set_player_state("chomper", ffb_model::enums::PlayerState::new(PS_STANDING));
+            game.field_model.add_chomp("chomper", "att");
+            let mut step = StepFirstMoveFuriousOutburst::new("end");
+            step.coordinate = Some(FieldCoordinate::new(9, 9));
+            step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.field_model.player_state("att").unwrap().is_chomped(), !on, "{rev}");
+            assert_eq!(game.report_list.has_report(ReportId::CHOMP_REMOVED), on, "{rev}");
+        }
     }
 }

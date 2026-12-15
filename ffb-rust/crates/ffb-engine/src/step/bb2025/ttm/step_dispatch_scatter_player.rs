@@ -94,7 +94,12 @@ impl Step for StepDispatchScatterPlayer {
         obj.insert("passResult".into(), step_json::pass_result(Some(self.pass_result), false));
         obj.insert("isKickedPlayer".into(), self.is_kicked_player.into());
         obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
-        obj.insert("usingBullseye".into(), self.using_bullseye.into());
+        // Head (BULLSEYE_SCATTER_CHOICE, :136-146) no longer writes USING_BULLSEYE.
+        if !ffb_model::model::server_revision::loading_revision()
+            .is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE)
+        {
+            obj.insert("usingBullseye".into(), self.using_bullseye.into());
+        }
     }
 
     /// Java bb2025 `StepDispatchScatterPlayer.initFrom` (:149-160). A null PASS_RESULT keeps the
@@ -166,10 +171,14 @@ impl StepDispatchScatterPlayer {
         // Java: INACCURATE/ACCURATE → throwScatter=true
         // Java: default -> IllegalStateException("Unexpected pass result for ttm"). BB2025's
         // evaluatePass never produces WILDLY_INACCURATE; `deviate` is always false (line 126).
+        // §U1.5 BULLSEYE_SCATTER_CHOICE (3d4a1f1db; head StepDispatchScatterPlayer.java:102-113):
+        // no Bullseye landing on the target any more, INACCURATE / ACCURATE always scatter.
+        let bullseye_choice = game.server_revision
+            .is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE);
         let (throw_scatter, has_swoop, deviates) = match self.pass_result {
             PassOutcome::Fumble => (false, false, false),
             PassOutcome::Inaccurate | PassOutcome::Complete => {
-                if self.using_bullseye { (false, false, false) }
+                if self.using_bullseye && !bullseye_choice { (false, false, false) }
                 else { (true, scatters_single_direction, false) }
             }
             other => panic!("Unexpected pass result for ttm: {other:?}"),
@@ -190,9 +199,14 @@ impl StepDispatchScatterPlayer {
         // IS_KICKED_PLAYER and OLD_DEFENDER_STATE after pushing the scatter sequence.
         // (This class serves BB2025 only; bb2020 has its own StepDispatchScatterPlayer, which
         // publishes nothing.)
-        let mut outcome = StepOutcome::next()
-            .push_seq(seq)
-            .publish(StepParameter::UsingBullseye(self.using_bullseye));
+        // From BULLSEYE_SCATTER_CHOICE head :120 publishes PASS_RESULT in USING_BULLSEYE's place
+        // (StepSwoop and StepInitScatterPlayer offer Bullseye on an ACCURATE throw).
+        let mut outcome = StepOutcome::next().push_seq(seq);
+        outcome = if bullseye_choice {
+            outcome.publish(StepParameter::PassResultParam(self.pass_result))
+        } else {
+            outcome.publish(StepParameter::UsingBullseye(self.using_bullseye))
+        };
         outcome = outcome.publish(StepParameter::IsKickedPlayer(self.is_kicked_player));
         outcome = outcome.publish(StepParameter::OldDefenderState(
             self.old_player_state.unwrap_or(PlayerState(0)),
@@ -424,5 +438,24 @@ mod tests {
         assert_eq!(back.old_player_state, Some(PlayerState::new(PS_PRONE)));
         assert!(back.thrown_player_has_ball && back.is_kicked_player && back.using_bullseye);
         assert_eq!(back.pass_result, PassOutcome::Inaccurate);
+    }
+
+    /// §U1.5 BULLSEYE_SCATTER_CHOICE (head StepDispatchScatterPlayer.java:102-120): PASS_RESULT
+    /// is published in USING_BULLSEYE's place and a legacy USING_BULLSEYE no longer skips the
+    /// throw scatter.
+    #[test]
+    fn the_pass_result_goes_on_to_the_scatter_from_the_switch_on() {
+        for (rev, on) in [("base", false), ("93d2af347", true)] {
+            let mut game = make_game();
+            game.server_revision = ffb_model::model::server_revision::ServerRevision::at(rev).unwrap();
+            let mut step = StepDispatchScatterPlayer::new();
+            step.pass_result = PassOutcome::Complete;
+            step.using_bullseye = true;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::PassResultParam(PassOutcome::Complete))), on, "{rev}");
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::UsingBullseye(_))), !on, "{rev}");
+            let init = out.pushes[0].iter().find(|s| s.step_id == StepId::InitScatterPlayer).unwrap();
+            assert!(init.params.iter().any(|p| matches!(p, StepParameter::ThrowScatter(v) if *v == on)), "{rev}");
+        }
     }
 }

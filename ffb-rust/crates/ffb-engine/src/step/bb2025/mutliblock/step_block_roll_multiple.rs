@@ -242,6 +242,17 @@ impl StepBlockRollMultiple {
                 if let Some(ref src) = single_die_source { roll.add_re_roll_source(src.clone()); }
                 // Java StepBlockRollMultiple:233, after addReRollData.
                 game.step_sound = Some(ffb_model::model::SoundId::BLOCK);
+                // Java :234 getGameState().removeAdditionalAssist(actingTeam) (3.2.0; Rust had
+                // dropped it, so a Cheering Fans assist survived a multiple block).
+                if game.home_playing {
+                    game.home_additional_assists = 0;
+                } else {
+                    game.away_additional_assists = 0;
+                }
+                // CHEERING_FANS_IN_TURN_DATA (n36; StepBlockRollMultiple.java:243 at 0909).
+                if game.server_revision.is_on(ffb_model::model::server_revision::sw::CHEERING_FANS_IN_TURN_DATA) {
+                    game.turn_data_mut().cheering_fans_block_assist = 0;
+                }
             }
 
             self.decide_next_step(game)
@@ -348,7 +359,7 @@ impl StepBlockRollMultiple {
         let any_unselected = self.block_rolls.iter().any(|r| r.needs_selection());
 
         if !any_unselected {
-            return self.next_step(game.rules);
+            return self.next_step(game);
         }
 
         // Java: update re-roll sources — remove unavailable, prune Brawler/Hatred when no trigger.
@@ -398,7 +409,7 @@ impl StepBlockRollMultiple {
         if self.block_rolls.iter().any(|r| r.needs_selection() && !r.is_own_choice()) {
             return self.ask_for_block_dice(game, false);
         }
-        self.next_step(game.rules)
+        self.next_step(game)
     }
 
     /// Java `showDialog(createAttackerDialogParameter(player, blockRolls), false)` /
@@ -486,7 +497,7 @@ impl StepBlockRollMultiple {
 
     /// Java: nextStep() — reverse rolls, push evaluation sequence for each. `rules` picks the
     /// edition's sequence (bb2020 games are routed to this file too).
-    fn next_step(&mut self, _rules: ffb_model::enums::Rules) -> StepOutcome {
+    fn next_step(&mut self, game: &Game) -> StepOutcome {
         // Java bb2025 :449-454 / bb2020 :373-378: Collections.reverse(state.blockRolls);
         // state.blockRolls.forEach(generateBlockEvaluationSequence); NEXT_STEP. Each generate
         // call PUSHES its evaluation sequence and THEN publishes that roll's parameters
@@ -500,7 +511,20 @@ impl StepBlockRollMultiple {
         for roll in self.block_rolls.clone() {
             let (seq, params) = generate_block_evaluation_sequence(&roll, &self.parameter_to_consume);
             outcome = outcome.then_push(seq);
+            // §U1.5 TRICKSTER_RELEASES_CHOMPS (n413 3e260320d; head StepBlockRollMultiple.java:459-468
+            // oldDefenderState): the state stored at target selection must not restore a chomp
+            // released since (by Trickster).
+            let release = game.server_revision
+                .is_on(ffb_model::model::server_revision::sw::TRICKSTER_RELEASES_CHOMPS);
+            let target_chomped = roll.target_id.as_deref()
+                .and_then(|id| game.field_model.player_state(id))
+                .is_some_and(|st| st.is_chomped());
             for p in params {
+                let p = match p {
+                    StepParameter::OldDefenderState(old) if release && old.is_chomped() && !target_chomped =>
+                        StepParameter::OldDefenderState(old.change_chomped(false)),
+                    other => other,
+                };
                 outcome = outcome.then_publish(p);
             }
         }

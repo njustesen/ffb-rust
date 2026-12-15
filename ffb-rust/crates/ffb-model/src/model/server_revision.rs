@@ -125,6 +125,9 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "PUNT_CLEARS_OUT_OF_BOUNDS", commit: "cd255e12bd7b8441962052af41bb015f9be9a92d", date: "2026-04-15" },
     // u15kc n34 (8385b50d2, master 04-19): Keyword SPITE and ZOAT.
     Switch { name: "KEYWORDS_SPITE_AND_ZOAT", commit: "8385b50d2767488ed5eb28f4fec998460bc9789d", date: "2026-04-19" },
+    // u15kc n36 (5d6d29003, master 06-06): bb2025 Cheering Fans block assist mirrored into
+    // TurnData.cheeringFansBlockAssist (model JSON + TURN_DATA_SET_CHEERING_FANS_BLOCK_ASSIST).
+    Switch { name: "CHEERING_FANS_IN_TURN_DATA", commit: "5d6d2900333c9f5f8d0512be704deb6592c222cd", date: "2026-06-06" },
     // u15kc n80 (ea3a52167, master 06-08): InjuryTypeStab(ForSpp).injuryRoll sets the injury on the
     // given context (a Master Assassin re-roll's alternate is interpreted on itself).
     Switch { name: "STAB_INJURY_IN_GIVEN_CONTEXT", commit: "ea3a5216733c7a5701b8288731055646ee376698", date: "2026-06-08" },
@@ -360,6 +363,9 @@ pub const SWITCHES: &[Switch] = &[
     // 18:32): CLIENT_APOTHECARY_CHOICE carries only `choiceNewInjury`; the apothecary steps take
     // the old or new injury from the shown DialogApothecaryChoiceParameter.
     Switch { name: "APOTHECARY_CHOICE_FROM_DIALOG", commit: "294f6a58e75091985eb81b78298b04970b013039", date: "2026-10-27" },
+    // u15kc n302 (36ffc0521, master 10-27): Keyword becomes a value class; a name that is no
+    // official keyword is a custom keyword keeping its spelling (was UNKNOWN), compared ignoring case.
+    Switch { name: "CUSTOM_KEYWORDS", commit: "36ffc0521e522c8b8255ff21297649b6f3ce922e", date: "2026-10-27" },
     // u15kc n320 (462645d09, master 10-31): bb2025 Dodgy Snack kickoff always updates the player
     // state dependent properties (Leader re-roll) and the markings.
     Switch { name: "DODGY_SNACK_UPDATES_STATE_PROPERTIES", commit: "462645d0987361149ec61e6fab9d97b219d70ee5", date: "2026-10-31" },
@@ -376,6 +382,10 @@ pub const SWITCHES: &[Switch] = &[
     // DRIVE_BONUS, CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK carries a Pro composition, and the bb2025
     // multi-block Dauntless / Foul Appearance dialog is reRollForTargetsProperties.
     Switch { name: "EXPLICIT_TEAM_RE_ROLL_SOURCES", commit: "b6fedf46600a0cd25239d4c921ccfe09cce6b505", date: "2026-11-04" },
+    // u15kc n326 n327 n337 n338 (fa3406ca3..a43be1b60, master 11-12): bb2025 Dodge / Watch Out! on a Stumble
+    // asks per the defending coach's setting.dodgeBlock (per-side gameplay settings in GameState, from
+    // the user-settings flow); a missing setting is Situational; Ball and Chain asks no re-roll without a setting.
+    Switch { name: "DODGE_BLOCK_SETTING", commit: "a43be1b608c3a051e480d4e1d4777e864ac44921", date: "2026-11-12" },
     // u15kc n341 (e5bfba150, master 11-12): bb2025 StepInitMoving recomputes the move squares
     // before each step and ends the move on a target without one.
     Switch { name: "MOVE_NEEDS_SERVER_MOVE_SQUARE", commit: "e5bfba1503adf2aa6927bf2aa4d4862b959fa74f", date: "2026-11-12" },
@@ -433,12 +443,22 @@ pub const SWITCHES: &[Switch] = &[
     // u15j n394 (1c5ceb093, PR #390 merged 12-09 before the Swoop PR): bb2025 PassMechanic, a
     // modified 1 is INACCURATE (only <= 0 or a natural 1 fumbles); Hail Mary minimum one lower.
     Switch { name: "PASS_MODIFIED_ONE_INACCURATE", commit: "1c5ceb0939c90a51ecdbee2ad8227ab27bd7645f", date: "2026-12-09" },
+    // u15kc n395 (d2e1502ec, master 12-09): Steady Footing only in the player's own activation
+    // (no pass block, kick-off return or bomb thrown back); a thrown rock bypasses it.
+    Switch { name: "STEADY_FOOTING_OWN_ACTIVATION", commit: "d2e1502ec74fd15bffda3a6d890257c34a209edd", date: "2026-12-09" },
     // "command validation" n402 (master 12-09): bb2025 StepSwoop takes the skill answer once, for
     // an offered skill, from the active coach.
     Switch { name: "SWOOP_ANSWER", commit: "1a1594a2e7754498b3103902a09fde3c1ca8c0af", date: "2026-12-09" },
+    // u15kc n398 + n400 + n401 + n404 (3d4a1f1db .. 93d2af347, master 12-09): Bullseye is a choice to
+    // scatter a superb throw only twice (asked in StepInitScatterPlayer, or together with Swoop) and
+    // re-rolls one throw scatter; the old land-on-target Bullseye dialog is gone.
+    Switch { name: "BULLSEYE_SCATTER_CHOICE", commit: "93d2af347687e0286f127bafcfa1a934836a340f", date: "2026-12-09" },
     // u15j n405 (7cea3b6aa, PR #398 merged 12-12, before dbf7c0891 in it): UtilPlayer
     // findEligibleDivingTacklers (bb2025 callers) drops chomped or rooted tacklers.
     Switch { name: "DIVING_TACKLE_NOT_PINNED", commit: "7cea3b6aa0e79a359beefef97e1fd0537cc573ed", date: "2026-12-12" },
+    // u15kc n406 + n413 (268a985bb, 3e260320d, master 12-12): bb2025 Trickster and Furious Outburst end
+    // all chomps the player is involved in; a stored chomped OLD_DEFENDER_STATE is not restored.
+    Switch { name: "TRICKSTER_RELEASES_CHOMPS", commit: "3e260320df8afc5bbb5e1c40b51d255635a85467", date: "2026-12-12" },
     // "command validation" n416 (master 12-12): BlockCommandValidator in StepInitSelecting /
     // StepInitMoving / StepInitBlocking of the three editions ignores a block of the acting player.
     Switch { name: "BLOCK_COMMAND_VALIDATOR", commit: "dbf7c089136c3702f0e46e75694444061e689e1a", date: "2026-12-12" },
@@ -696,6 +716,18 @@ pub mod sw {
     pub const KICKOFF_RETURN_FROM_LOS: usize = index_of("KICKOFF_RETURN_FROM_LOS");
     /// bb2025 StepInitMoving: a target without a server move square ends the move.
     pub const MOVE_NEEDS_SERVER_MOVE_SQUARE: usize = index_of("MOVE_NEEDS_SERVER_MOVE_SQUARE");
+    /// bb2025: TurnData.cheeringFansBlockAssist mirrors the Cheering Fans assist.
+    pub const CHEERING_FANS_IN_TURN_DATA: usize = index_of("CHEERING_FANS_IN_TURN_DATA");
+    /// n302: custom keywords (Keyword.forName at 1121).
+    pub const CUSTOM_KEYWORDS: usize = index_of("CUSTOM_KEYWORDS");
+    /// n395: Steady Footing during the player's own activation only.
+    pub const STEADY_FOOTING_OWN_ACTIVATION: usize = index_of("STEADY_FOOTING_OWN_ACTIVATION");
+    /// n398/n400/n401/n404: Bullseye reduces superb-throw scatters to two and re-rolls one scatter.
+    pub const BULLSEYE_SCATTER_CHOICE: usize = index_of("BULLSEYE_SCATTER_CHOICE");
+    /// n406/n413: Trickster / Furious Outburst release all chomps of the player.
+    pub const TRICKSTER_RELEASES_CHOMPS: usize = index_of("TRICKSTER_RELEASES_CHOMPS");
+    /// n326/n327/n337/n338: Dodge on Stumble follows the coach's setting; B&C re-roll needs a setting.
+    pub const DODGE_BLOCK_SETTING: usize = index_of("DODGE_BLOCK_SETTING");
     // ── end §U1.5 group C (u15kc) ──
     // ── §U1.5 ledger group B (u15kb) ──
     /// bb2025 StepMoveDodge: no ReportModifiedDodgeResultSuccessful with a null skill.
@@ -747,6 +779,12 @@ mod u15j_tests {
                            (sw::DUMP_OFF_COUNTS_STOOD_UP_BLOCKER, "1121"), (sw::STRIP_BALL_NO_SAFE_PAIR_OF_HANDS, "1121"),
                            (sw::DECLINED_MODIFICATION_REPORTED_ONCE, "u14head"), (sw::INJURY_DIALOG_TO_ATTACKER, "0909"),
                            (sw::KICKOFF_RETURN_FROM_LOS, "0909"), (sw::MOVE_NEEDS_SERVER_MOVE_SQUARE, "1121"),
+                           (sw::DODGE_BLOCK_SETTING, "1121"),
+                           (sw::TRICKSTER_RELEASES_CHOMPS, "u14head"),
+                           (sw::BULLSEYE_SCATTER_CHOICE, "u14head"),
+                           (sw::STEADY_FOOTING_OWN_ACTIVATION, "u14head"),
+                           (sw::CUSTOM_KEYWORDS, "1121"),
+                           (sw::CHEERING_FANS_IN_TURN_DATA, "0909"),
                            // u15kb (group B)
                            (sw::DODGE_NO_NULL_SKILL_REPORT, "0909"), (sw::RE_ROLL_SKILL_ALWAYS_RESOLVED, "0909"),
                            (sw::FORGONE_COUNTS_AS_ACTED, "u14head"),

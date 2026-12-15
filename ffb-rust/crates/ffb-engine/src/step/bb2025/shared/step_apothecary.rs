@@ -780,7 +780,8 @@ pub(crate) fn getting_even_keywords(game: &Game, attacker_id: &str, defender_id:
             }
         }
     }
-    keywords.sort_by_key(|k| *k as usize);
+    // Keyword.compareTo: ordinal for official keywords, custom ones after by name (n302).
+    keywords.sort_by_key(|k| k.sort_key());
     keywords.dedup();
     keywords
 }
@@ -1967,6 +1968,23 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(!out.pushes.iter().flatten().any(|s| s.step_id == StepId::GettingEven),
             "an already-hated keyword must not push StepGettingEven");
+    }
+
+    /// n302 (36ffc0521): Getting Even offers an attacker's custom position keywords by their own
+    /// spelling, sorted after the official ones (`Keyword.compareTo` at 1121); before
+    /// CUSTOM_KEYWORDS every custom keyword collapses into UNKNOWN.
+    #[test]
+    fn getting_even_keeps_custom_keywords_from_the_switch_on() {
+        use ffb_model::model::player::Player;
+        let mut game = make_game();
+        game.team_home.players.push(Player { id: "d1".into(), ..Default::default() });
+        game.team_away.players.push(Player { id: "a1".into(),
+            keywords: vec!["Kroxigor".into(), "Lizardman".into(), "Fungus".into()], ..Default::default() });
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
+        let names = |g: &Game| getting_even_keywords(g, "a1", "d1").iter().map(|k| k.get_name().to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&game), vec!["Lizardman", "Unknown"]);
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("36ffc0521").unwrap();
+        assert_eq!(names(&game), vec!["Lizardman", "Fungus", "Kroxigor"]);
     }
 
     #[test]
