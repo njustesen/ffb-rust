@@ -9,6 +9,7 @@ use ffb_model::prompts::agent_prompt::AgentPrompt;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
+use super::trickster_trigger::TricksterTrigger;
 
 /// Internal state machine phase for StepTrickster.
 /// Java: ActionStatus (WAITING_FOR_SKILL_USE / SKILL_CHOICE_YES).
@@ -38,6 +39,12 @@ pub struct StepTrickster {
     /// Java: attemptPickUp (Boolean — tristate)
     pub attempt_pick_up: Option<bool>,
     action_status: TricksterPhase,
+    /// Head `trigger` (§U1.5 TRICKSTER_GAZE, n410 3251a6f1f; StepTrickster.java:77), the
+    /// TRICKSTER_TRIGGER init parameter; BLOCK without it.
+    pub trigger: TricksterTrigger,
+    /// Head `targetPlayerId` (StepTrickster.java:78), the TARGET_PLAYER_ID init parameter; when
+    /// provided it is the targeted player instead of the game's defender (:203).
+    pub target_player_id: Option<String>,
 }
 
 impl StepTrickster {
@@ -56,6 +63,8 @@ impl StepTrickster {
             with_ball: false,
             attempt_pick_up: None,
             action_status: TricksterPhase::WaitingForSkillUse,
+            trigger: TricksterTrigger::BLOCK,
+            target_player_id: None,
         }
     }
 }
@@ -96,6 +105,14 @@ impl Step for StepTrickster {
         if let Some(v) = self.attempt_pick_up {
             obj.insert("attemptPickup".into(), v.into());
         }
+        // Head TRICKSTER_TRIGGER (`trigger.name()`) and TARGET_PLAYER_ID (StepTrickster.java:341-342,
+        // n410), in data of a revision that has them only.
+        if ffb_model::model::server_revision::loading_revision()
+            .is_on(ffb_model::model::server_revision::sw::TRICKSTER_GAZE)
+        {
+            obj.insert("tricksterTrigger".into(), self.trigger.name().into());
+            obj.insert("targetPlayerId".into(), self.target_player_id.as_deref().into());
+        }
     }
 
     /// Java `initFrom` (:263-287): USING_STAB, USING_CHAINSAW, USING_VOMIT; LAST_TURN_MODE only
@@ -124,6 +141,10 @@ impl Step for StepTrickster {
         self.attempt_pick_up = j.opt_bool("attemptPickup");
         self.using_chomp = j.bool("usingChomp");
         self.old_defender_state = j.player_state("oldDefenderState");
+        // Head :371-373: a missing trigger name is BLOCK.
+        self.trigger = j.opt_str("tricksterTrigger").as_deref()
+            .and_then(TricksterTrigger::value_of).unwrap_or(TricksterTrigger::BLOCK);
+        self.target_player_id = j.opt_str("targetPlayerId");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -172,11 +193,28 @@ impl Step for StepTrickster {
             _ => false,
         }
     }
+
+    /// Head `init(StepParameterSet)` (StepTrickster.java:84-100, n410): TRICKSTER_TRIGGER and
+    /// TARGET_PLAYER_ID are read at init only; `setParameter` does not take them, so a later
+    /// published TARGET_PLAYER_ID cannot overwrite the target. (3.2.0 has no `init`; its
+    /// generators attach no parameter to TRICKSTER, and `AbstractStep.init` ignores the set.)
+    fn init_parameter(&mut self, param: &StepParameter) -> bool {
+        match param {
+            StepParameter::TricksterTrigger(t) => { self.trigger = *t; true }
+            StepParameter::TargetPlayerId(v) => { self.target_player_id = v.clone(); true }
+            _ => false,
+        }
+    }
 }
 
 impl StepTrickster {
     fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        let defender_id = game.defender_id.clone();
+        // Head :203 (n410): `StringTool.isProvided(targetPlayerId) ? getPlayerById(targetPlayerId)
+        // : game.getDefender()`. Only TRICKSTER_GAZE paths attach TARGET_PLAYER_ID.
+        let defender_id = match self.target_player_id.as_deref().filter(|t| !t.is_empty()) {
+            Some(t) => game.player(t).map(|p| p.id.clone()),
+            None => game.defender_id.clone(),
+        };
         let defender_state = defender_id.as_deref()
             .and_then(|id| game.field_model.player_state(id))
             .unwrap_or_default();
@@ -198,9 +236,14 @@ impl StepTrickster {
                 .map(|p| UtilCards::has_skill_to_cancel_property_in(p, game.rules, NamedProperties::CAN_MOVE_BEFORE_BEING_BLOCKED))
                 .unwrap_or(false);
 
+            let replaces_block = self.using_chainsaw || self.using_vomit || self.using_stab
+                || self.using_breathe_fire || self.using_chomp;
+            // Head :211-213 (n393/n410): HYPNOTIC_GAZE only when the gaze is attempted; the
+            // attacker's cancelling skill counts only for a BLOCK. With the BLOCK default this is
+            // the 3.2.0 condition.
             if defender_has_trickster
-                && (self.using_chainsaw || self.using_vomit || self.using_stab
-                    || self.using_breathe_fire || self.using_chomp || !attacker_cancels)
+                && (self.trigger != TricksterTrigger::HYPNOTIC_GAZE || Self::is_gaze_attempted(game))
+                && (self.trigger != TricksterTrigger::BLOCK || replaces_block || !attacker_cancels)
             {
                 // Calculate eligible squares: adjacent to attacker, no player, not blocked for trickster
                 let attacker_coord = game.acting_player.player_id.as_deref()
@@ -305,8 +348,10 @@ impl StepTrickster {
                 if let Some(old) = released_old_state {
                     outcome = outcome.publish(StepParameter::OldDefenderState(old));
                 }
-                let mut outcome = outcome
-                    .publish(StepParameter::DefenderPosition(to));
+                // Head :253-255 (n410): DEFENDER_POSITION only for a BLOCK trigger.
+                if self.trigger == TricksterTrigger::BLOCK {
+                    outcome = outcome.publish(StepParameter::DefenderPosition(to));
+                }
                 // Java :204 `ServerUtilBlock.updateDiceDecorations(getGameState())` (FUMBBL 1963825).
                 crate::util::server_util_block::ServerUtilBlock::update_dice_decorations(game);
                 if self.with_ball {
@@ -326,19 +371,31 @@ impl StepTrickster {
                             true);
                         return StepOutcome::cont().with_prompt(AgentPrompt::PickUpChoice { player_id: def_id });
                     }
+                    let mut pick_up_params = Vec::new();
                     if self.attempt_pick_up == Some(true) {
-                        outcome = outcome.publish(StepParameter::AttemptPickUp(true));
+                        pick_up_params.push(StepParameter::AttemptPickUp(true));
                     } else {
-                        outcome = outcome
-                            .publish(StepParameter::AttemptPickUp(false))
-                            .publish(StepParameter::CatchScatterThrowInMode(
-                                crate::step::framework::CatchScatterThrowInMode::ScatterBall,
-                            ));
+                        pick_up_params.push(StepParameter::AttemptPickUp(false));
+                        pick_up_params.push(StepParameter::CatchScatterThrowInMode(
+                            crate::step::framework::CatchScatterThrowInMode::ScatterBall,
+                        ));
                     }
                     // Java: PLAYER_ON_BALL_ID = the DEFENDER, PICK_UP_OPTIONAL = true.
-                    outcome = outcome
-                        .publish(StepParameter::PlayerOnBallId(def_id.clone()))
-                        .publish(StepParameter::PickUpOptional(true));
+                    pick_up_params.push(StepParameter::PlayerOnBallId(def_id.clone()));
+                    pick_up_params.push(StepParameter::PickUpOptional(true));
+                    if self.trigger != TricksterTrigger::BLOCK {
+                        // Head :267-269 (n393/n410): outside a block sequence the pick-up steps
+                        // are pushed here, after the publishes above and before the ones below
+                        // (StepOutcome::ordered keeps that order).
+                        outcome = outcome.then_push(Self::pick_up_sequence());
+                        for p in pick_up_params {
+                            outcome = outcome.then_publish(p);
+                        }
+                    } else {
+                        for p in pick_up_params {
+                            outcome = outcome.publish(p);
+                        }
+                    }
                 }
                 return self.leave_outcome(game, outcome);
             }
@@ -349,13 +406,7 @@ impl StepTrickster {
     }
 
     fn leave(&mut self, game: &mut Game) -> StepOutcome {
-        game.field_model.clear_move_squares();
-        // Java: game.setHomePlaying(!game.isHomePlaying()) — switch back
-        game.home_playing = !game.home_playing;
-        if let Some(mode) = self.last_turn_mode {
-            game.set_turn_mode(mode);
-        }
-        StepOutcome::next()
+        self.leave_outcome(game, StepOutcome::next())
     }
 
     fn leave_outcome(&mut self, game: &mut Game, base: StepOutcome) -> StepOutcome {
@@ -365,7 +416,43 @@ impl StepTrickster {
         if let Some(mode) = self.last_turn_mode {
             game.set_turn_mode(mode);
         }
+        // Head :313-316 (n410): after a star player rule the acting player may continue the
+        // action, so the cleared move squares are restored.
+        if self.trigger == TricksterTrigger::STAR_PLAYER_RULE {
+            let jumping = game.acting_player.jumping;
+            crate::util::UtilServerPlayerMove::update_move_squares(game, jumping);
+        }
         base
+    }
+
+    /// Head `isGazeAttempted(game)` (StepTrickster.java:286-294, n393): the acting player is
+    /// on a GAZE action, the game's defender is an opponent, and the acting player has an
+    /// inflictsConfusion skill not cancelled.
+    fn is_gaze_attempted(game: &Game) -> bool {
+        if game.acting_player.player_action != Some(ffb_model::enums::PlayerAction::Gaze) {
+            return false;
+        }
+        let (Some(acting_id), Some(defender_id)) = (game.acting_player.player_id.as_deref(), game.defender_id.as_deref()) else {
+            return false;
+        };
+        let (Some(acting), Some(_)) = (game.player(acting_id), game.player(defender_id)) else {
+            return false;
+        };
+        let same_team = game.team_home.has_player(acting_id) == game.team_home.has_player(defender_id);
+        !same_team
+            && acting.skill_id_with_property(NamedProperties::INFLICTS_CONFUSION).is_some()
+            && !UtilCards::has_skill_to_cancel_property_in(acting, game.rules, NamedProperties::INFLICTS_CONFUSION)
+    }
+
+    /// Head `pushPickUpSequence()` (StepTrickster.java:300-305, n410; n393 had END_MOVING as the
+    /// failure label): PICK_UP (GOTO_LABEL_ON_FAILURE SCATTER_BALL), CATCH_SCATTER_THROW_IN
+    /// [SCATTER_BALL].
+    fn pick_up_sequence() -> Vec<crate::step::generator::sequence::SequenceStep> {
+        use crate::step::generator::sequence::{labels, Sequence};
+        let mut seq = Sequence::new();
+        seq.add(StepId::PickUp, vec![StepParameter::GotoLabelOnFailure(labels::SCATTER_BALL.into())]);
+        seq.add_labelled(StepId::CatchScatterThrowIn, labels::SCATTER_BALL, vec![]);
+        seq.build()
     }
 }
 
@@ -714,6 +801,167 @@ mod tests {
             assert!(out.published.iter().any(|p| matches!(p, StepParameter::AttemptPickUp(b) if *b == pick_up)));
             assert_eq!(game.home_playing, home_playing, "turn handed back");
         }
+    }
+
+    // ── §U1.5 TRICKSTER_GAZE (n393 15a4fc06e, n410 3251a6f1f) ─────────────────────────────
+
+    fn init(step: &mut StepTrickster, params: &[StepParameter]) {
+        for p in params {
+            step.init_parameter(p);
+        }
+    }
+
+    /// Head StepTrickster.java:84-100: TRICKSTER_TRIGGER and TARGET_PLAYER_ID are read at init
+    /// only; a published TARGET_PLAYER_ID (setParameter :107-133) does not change the target.
+    #[test]
+    fn trigger_and_target_are_init_parameters() {
+        let mut step = StepTrickster::new();
+        assert_eq!(step.trigger, TricksterTrigger::BLOCK, ":77 default");
+        init(&mut step, &[StepParameter::TricksterTrigger(TricksterTrigger::STAR_PLAYER_RULE),
+                          StepParameter::TargetPlayerId(Some("def".into()))]);
+        assert_eq!(step.trigger, TricksterTrigger::STAR_PLAYER_RULE);
+        assert_eq!(step.target_player_id.as_deref(), Some("def"));
+        step.set_parameter(&StepParameter::TargetPlayerId(Some("other".into())));
+        assert_eq!(step.target_player_id.as_deref(), Some("def"));
+    }
+
+    /// Head StepTrickster.java:211-212 + isGazeAttempted :286-294: with the HYPNOTIC_GAZE trigger
+    /// Trickster is offered only when the acting player is on a GAZE action with an
+    /// inflictsConfusion skill against an opposing defender.
+    #[test]
+    fn hypnotic_gaze_trigger_needs_an_attempted_gaze() {
+        use ffb_model::enums::{PlayerAction, SkillId};
+        use ffb_model::model::skill_def::SkillWithValue;
+        // Not a gaze action: no offer.
+        let mut game = make_game_with_trickster_defender();
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        let mut step = StepTrickster::new();
+        init(&mut step, &[StepParameter::TricksterTrigger(TricksterTrigger::HYPNOTIC_GAZE)]);
+        assert_eq!(step.start(&mut game, &mut GameRng::new(0)).action, StepAction::NextStep);
+        // A gaze action without a gaze skill: no offer.
+        game.acting_player.player_action = Some(PlayerAction::Gaze);
+        let mut step = StepTrickster::new();
+        init(&mut step, &[StepParameter::TricksterTrigger(TricksterTrigger::HYPNOTIC_GAZE)]);
+        assert_eq!(step.start(&mut game, &mut GameRng::new(0)).action, StepAction::NextStep);
+        // With Hypnotic Gaze: the skill-use dialog to the gazed player.
+        game.team_home.players[0].starting_skills.push(SkillWithValue { skill_id: SkillId::HypnoticGaze, value: None });
+        let mut step = StepTrickster::new();
+        init(&mut step, &[StepParameter::TricksterTrigger(TricksterTrigger::HYPNOTIC_GAZE)]);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(AgentPrompt::SkillUse { ref player_id, .. }) if player_id == "def"), "{:?}", out.prompt);
+    }
+
+    /// Plays the use-Trickster dialog and the square choice of a step that has offered Trickster.
+    fn use_trickster(step: &mut StepTrickster, game: &mut Game) -> (FieldCoordinate, StepOutcome) {
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Trickster, use_skill: true },
+            game, &mut GameRng::new(0));
+        let to = match out.prompt {
+            Some(AgentPrompt::TricksterMove { squares, .. }) => squares[0],
+            other => panic!("expected TricksterMove, got {other:?}"),
+        };
+        (to, step.handle_command(&Action::TricksterMove { coord: to }, game, &mut GameRng::new(0)))
+    }
+
+    /// Head StepTrickster.java:203, :253-255, :313-316: with TARGET_PLAYER_ID the named player
+    /// (not the game's defender) is offered Trickster and moved; outside BLOCK no
+    /// DEFENDER_POSITION is published; STAR_PLAYER_RULE recomputes the acting player's move
+    /// squares on leaving.
+    #[test]
+    fn star_player_rule_moves_the_target_and_restores_move_squares() {
+        let mut game = make_game_with_trickster_defender();
+        game.defender_id = None;
+        game.home_playing = true;
+        game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::Move);
+        game.field_model.set_player_state("att", ffb_model::enums::PlayerState::new(PS_STANDING).change_active(true));
+        let mut step = StepTrickster::new();
+        init(&mut step, &[StepParameter::TricksterTrigger(TricksterTrigger::STAR_PLAYER_RULE),
+                          StepParameter::TargetPlayerId(Some("def".into()))]);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(AgentPrompt::SkillUse { ref player_id, .. }) if player_id == "def"));
+        let home_playing = game.home_playing;
+        let (to, out) = use_trickster(&mut step, &mut game);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.field_model.player_coordinate("def"), Some(to));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DefenderPosition(_))));
+        assert_eq!(game.home_playing, home_playing);
+        assert!(!game.field_model.move_squares.is_empty(), "updateMoveSquares for the acting player");
+
+        // The BLOCK default keeps 3.2.0: DEFENDER_POSITION published, move squares left cleared.
+        let mut game = make_game_with_trickster_defender();
+        let mut step = StepTrickster::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        let (to, out) = use_trickster(&mut step, &mut game);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DefenderPosition(c) if *c == to)));
+        assert!(game.field_model.move_squares.is_empty());
+    }
+
+    /// Head StepTrickster.java:261-278 + pushPickUpSequence :300-305: outside BLOCK, a player
+    /// placed on the moving ball gets PICK_UP (failure -> SCATTER_BALL) and
+    /// CATCH_SCATTER_THROW_IN [SCATTER_BALL] pushed, before ATTEMPT_PICK_UP / PLAYER_ON_BALL_ID /
+    /// PICK_UP_OPTIONAL are published. A BLOCK trigger pushes nothing (its sequence has the steps).
+    #[test]
+    fn outside_a_block_the_pick_up_steps_are_pushed() {
+        use crate::step::framework::OrderedEffect;
+        use crate::step::generator::sequence::labels;
+        for trigger in [TricksterTrigger::BLOCK, TricksterTrigger::STAR_PLAYER_RULE] {
+            let mut game = make_game_with_trickster_defender();
+            let mut step = StepTrickster::new();
+            init(&mut step, &[StepParameter::TricksterTrigger(trigger)]);
+            step.start(&mut game, &mut GameRng::new(0));
+            let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Trickster, use_skill: true },
+                &mut game, &mut GameRng::new(0));
+            let to = match out.prompt { Some(AgentPrompt::TricksterMove { squares, .. }) => squares[0], o => panic!("{o:?}") };
+            game.field_model.ball_coordinate = Some(to);
+            game.field_model.ball_moving = true;
+            step.handle_command(&Action::TricksterMove { coord: to }, &mut game, &mut GameRng::new(0));
+            let out = step.handle_command(&Action::PickUpChoice { pick_up: true }, &mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep);
+            if trigger == TricksterTrigger::BLOCK {
+                assert!(out.ordered.is_empty() && out.pushes.is_empty());
+                assert!(out.published.iter().any(|p| matches!(p, StepParameter::AttemptPickUp(true))));
+                continue;
+            }
+            match out.ordered.as_slice() {
+                [OrderedEffect::Push(seq), OrderedEffect::Publish(StepParameter::AttemptPickUp(true)),
+                 OrderedEffect::Publish(StepParameter::PlayerOnBallId(p)), OrderedEffect::Publish(StepParameter::PickUpOptional(true))] => {
+                    assert_eq!(p, "def");
+                    assert_eq!(seq.len(), 2);
+                    assert_eq!(seq[0].step_id, StepId::PickUp);
+                    assert!(matches!(seq[0].params.as_slice(), [StepParameter::GotoLabelOnFailure(l)] if l == labels::SCATTER_BALL));
+                    assert_eq!(seq[1].step_id, StepId::CatchScatterThrowIn);
+                    assert_eq!(seq[1].label.as_deref(), Some(labels::SCATTER_BALL));
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// Head toJsonValue :341-342 / initFrom :371-373: TRICKSTER_TRIGGER (by name, BLOCK when
+    /// absent) and TARGET_PLAYER_ID, written for a revision with the switch only.
+    #[test]
+    fn trigger_and_target_in_the_json_from_the_switch_on() {
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let mut step = StepTrickster::new();
+        step.trigger = TricksterTrigger::HYPNOTIC_GAZE;
+        step.target_player_id = Some("def".into());
+        {
+            let _at = LoadingRevision::set(ServerRevision::base());
+            let mut obj = serde_json::Map::new();
+            step.json_fields(Rules::Bb2025, &mut obj);
+            assert!(!obj.contains_key("tricksterTrigger") && !obj.contains_key("targetPlayerId"));
+            let mut back = StepTrickster::new();
+            back.init_json_fields(Rules::Bb2025, &obj);
+            assert_eq!(back.trigger, TricksterTrigger::BLOCK);
+        }
+        let _at = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["tricksterTrigger"], "HYPNOTIC_GAZE");
+        assert_eq!(obj["targetPlayerId"], "def");
+        let mut back = StepTrickster::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.trigger, TricksterTrigger::HYPNOTIC_GAZE);
+        assert_eq!(back.target_player_id.as_deref(), Some("def"));
     }
 
     /// §U1.5 TRICKSTER_RELEASES_CHOMPS (n406 268a985bb, n413 3e260320d; head

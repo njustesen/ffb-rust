@@ -456,6 +456,12 @@ pub const SWITCHES: &[Switch] = &[
     // u15j n405 (7cea3b6aa, PR #398 merged 12-12, before dbf7c0891 in it): UtilPlayer
     // findEligibleDivingTacklers (bb2025 callers) drops chomped or rooted tacklers.
     Switch { name: "DIVING_TACKLE_NOT_PINNED", commit: "7cea3b6aa0e79a359beefef97e1fd0537cc573ed", date: "2026-12-12" },
+    // u15kd n393 + n410 (15a4fc06e, 3251a6f1f, master 12-12; end state 3251a6f1f): bb2025
+    // Trickster is offered before a Hypnotic Gaze (StepTrickster(HYPNOTIC_GAZE) in the Move
+    // sequence), before Black Ink and the Zoat gaze resolve (TricksterService) and before the Look
+    // Into My Eyes steal roll (StepTrickster(STAR_PLAYER_RULE)); outside a block the step pushes
+    // its own PICK_UP + CATCH_SCATTER_THROW_IN for a ball the player lands on.
+    Switch { name: "TRICKSTER_GAZE", commit: "3251a6f1f352a3232c64f34ec8715422d7b77d9e", date: "2026-12-12" },
     // u15kc n406 + n413 (268a985bb, 3e260320d, master 12-12): bb2025 Trickster and Furious Outburst end
     // all chomps the player is involved in; a stored chomped OLD_DEFENDER_STATE is not restored.
     Switch { name: "TRICKSTER_RELEASES_CHOMPS", commit: "3e260320df8afc5bbb5e1c40b51d255635a85467", date: "2026-12-12" },
@@ -726,6 +732,8 @@ pub mod sw {
     pub const BULLSEYE_SCATTER_CHOICE: usize = index_of("BULLSEYE_SCATTER_CHOICE");
     /// n406/n413: Trickster / Furious Outburst release all chomps of the player.
     pub const TRICKSTER_RELEASES_CHOMPS: usize = index_of("TRICKSTER_RELEASES_CHOMPS");
+    /// n393/n410: bb2025 Trickster against Hypnotic Gaze, Black Ink, the Zoat gaze and Look Into My Eyes.
+    pub const TRICKSTER_GAZE: usize = index_of("TRICKSTER_GAZE");
     /// n326/n327/n337/n338: Dodge on Stumble follows the coach's setting; B&C re-roll needs a setting.
     pub const DODGE_BLOCK_SETTING: usize = index_of("DODGE_BLOCK_SETTING");
     // ── end §U1.5 group C (u15kc) ──
@@ -781,6 +789,7 @@ mod u15j_tests {
                            (sw::KICKOFF_RETURN_FROM_LOS, "0909"), (sw::MOVE_NEEDS_SERVER_MOVE_SQUARE, "1121"),
                            (sw::DODGE_BLOCK_SETTING, "1121"),
                            (sw::TRICKSTER_RELEASES_CHOMPS, "u14head"),
+                           (sw::TRICKSTER_GAZE, "u14head"),
                            (sw::BULLSEYE_SCATTER_CHOICE, "u14head"),
                            (sw::STEADY_FOOTING_OWN_ACTIVATION, "u14head"),
                            (sw::CUSTOM_KEYWORDS, "1121"),

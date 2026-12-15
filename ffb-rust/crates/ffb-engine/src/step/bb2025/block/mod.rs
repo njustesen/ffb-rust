@@ -9,6 +9,8 @@ pub mod step_hit_and_run;
 pub mod step_init_blocking;
 pub mod step_pushback;
 pub mod step_trickster;
+/// Upstream after 3.2.0 (§U1.5 TRICKSTER_GAZE).
+pub mod trickster_trigger;
 
 pub use step_block_chainsaw::StepBlockChainsaw;
 pub use step_block_choice::StepBlockChoice;
