@@ -85,6 +85,13 @@ chain starts only at the next milestone, never because the last one had reds (us
 
 ### What is not done
 
+- **No slow run repeated without a reason (user, 2026-12-15: "Make it a really high priority to
+  avoid re-running slow tests over and over. It is a waste of time.").** Before a run of more
+  than about 10 minutes, name what changed since its last run; same exe, jar and inputs means the
+  old result stands. Run only the part the change can affect. Stop a long run on a build that
+  fixes have already superseded and run the rest once on the current build. Reuse Java output
+  from fixed inputs (replays, tapes) through its fingerprint. Merge all finished branches, then
+  run `cargo test --workspace` once.
 - No seed sweeps: no playing a schedule on more seeds to look for differences.
 - No suite or cert chain started to find work, or because the machine is free.
 - No re-running a whole suite because one cell was red: fix it, re-check that cell.
