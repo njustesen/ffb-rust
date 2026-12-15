@@ -39,8 +39,11 @@ UPSTREAM_BACKLOG U1.6: each replay is followed at the oracle point of its date
 (scripts/replay_profile.py): the follower runs that point's jar (--jar for 3.2.0, the U1.4
 oracle jars for 0909 / 1121 / u14head), the tape's meta.json names the point, Java's TapeReplay
 runs the jar that recorded the tape and Rust's tape_replay the matching ServerRevision.
-  --profile auto     (the manifest's "profile", else auto) a point per replay by its date
-  --profile <point>  every replay at one point (3.2.0: the pre-U1.6 single-jar run)
+  --profile auto     a point per replay by its date
+  --profile <point>  every replay at one point (3.2.0: the single-jar run)
+Without --profile the manifest's "profile" holds, else 3.2.0: docs/replay_suite.json was recorded
+on the 3.2.0 jar, and U1.6 measured that the date's point is not yet better everywhere
+(UPSTREAM_MERGE.md "U1.6").
 `check` also reports a tape whose meta revision is not the point its replay's date picks.
 """
 import concurrent.futures as cf
@@ -92,7 +95,7 @@ def java(jar):
 
 def profile_mode(manifest):
     """U1.6: 'auto' (a point per replay by its date) or one oracle point for every replay."""
-    mode = arg('--profile', manifest.get('profile', 'auto'))
+    mode = arg('--profile', manifest.get('profile', '3.2.0'))
     if mode != 'auto' and mode not in replay_profile.NAMES:
         sys.exit('--profile must be auto or one of %s' % replay_profile.NAMES)
     return mode

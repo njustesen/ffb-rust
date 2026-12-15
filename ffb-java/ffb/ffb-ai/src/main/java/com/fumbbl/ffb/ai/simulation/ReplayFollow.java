@@ -47,28 +47,6 @@ import java.util.Map;
  * tape load uses), and the first one whose syncs equal the replay's is played. A candidate list
  * with no match, or a waiting state with no candidates, ends the followed prefix with a named
  * cause.
- *
- * <p>UPSTREAM_BACKLOG U1.6: a replay is followed on the oracle jar of its date
- * (scripts/replay_profile.py: 3.2.0 this jar, 0909 / 1121 / u14head the U1.4 jars), so the
- * step-overs and drift exclusions whose cause is a ServerRevision switch are deleted: K1
- * (END_MOVING_CLEARS_DEFENDER), K2 (PV_BLITZ_ENDS_ACTIVATION), K7 and K20
- * (OPTIONAL_DODGE_MODIFIERS), K8 (GRAB_SIDESTEP_BLITZ_OPTION), the always-asked Dodge dialog and
- * its defaultValueKey (DODGE_BLOCK_SETTING), D1 (LEADER_MARKED_USED_ON_PITCH), D3
- * (OPTIONAL_DODGE_MODIFIERS, ReplayFollower), D7 / D15 (TEAM_CAPTAIN_SAVES_LEADER), D9
- * (PASS_BLOCK_KEEPS_OLD_PLAYER_STATE), D10 (SELF_INJURY_HAS_ATTACKER), D13
- * (EXPLICIT_TEAM_RE_ROLL_SOURCES), D16 (BALLISTA_RE_ROLL_OFFERED). Kept, one reason each:
- * <ul>
- * <li>D2 pushback squares, D4 7+ move squares, D11 / D12 move-square refreshes, D14 going-for-it
- * unset: display bookkeeping no upstream commit was matched to (UPSTREAM_MERGE.md), no switch.
- * <li>D5 Brilliant Coaching in reRollProperties: unmatched upstream, no switch.
- * <li>D6 "did not stall after all" (STALLING_REPORT_ONLY_WHEN_STALLING, 04-03) and D8 stand-up
- * confusion (STAND_UP_CONFUSION, 04-06): switches, but buckets A / B (04-12, 05-06, a 3.2.3
- * server) have no oracle point of their own and follow on this 3.2.0 jar.
- * <li>D17-D22: the 2011-era bb2016 servers; no jar of theirs exists, so no switch can carry them.
- * <li>The multiple-block dialog numbering / re-send, the late dialog close, the timer flag, the
- * marker syncs, the inducement-list order: no rule difference (hash-set order, wall clock,
- * display), or no upstream commit matched.
- * </ul>
  */
 final class ReplayFollow {
 
@@ -427,7 +405,7 @@ final class ReplayFollow {
             this.used.addAll(from.used);
             this.carry.putAll(from.carry);
             this.carryFrom.putAll(from.carryFrom);
-            this.savesSpent.addAll(from.savesSpent);
+            this.vomitMovedOn = from.vomitMovedOn;            this.savesSpent.addAll(from.savesSpent);
             this.invasionsSpent.addAll(from.invasionsSpent);
             this.mvpsSpent.addAll(from.mvpsSpent);
             this.snacksSpent.addAll(from.snacksSpent);
@@ -437,7 +415,21 @@ final class ReplayFollow {
 
         /** The game this attempt's command runs on (set by run). */
         GameState gs;
-        /** Replay syncs whose Pitch Invasion report has been inverted into dice. */
+        /**
+         * Java's Sidestep question was open when this command started (set by run). Then the
+         * replay's Sidestep round trip is Java's too and the coach's answer must be followed; the
+         * K8 step-over (onlySidestepChoice) is only for a Sidestep Java never asked (Grab).
+         * Without this the attacker's push answered the defender's question: Java takes it
+         * (StepPushback :91-98), the squares matched, but the defender's choice was not followed
+         * (1966055 tape command 512).
+         */
+        boolean javaAskedSidestep;
+        /**
+         * The last command was taken by the K2 step-over (onlyVomitBlitzMovesOn): Java's blitzer is
+         * on blitzMove with move squares the replay never had, so the coach's next command may
+         * end the activation against the replay's own deactivation sync (onlyVomitDeactivation).
+         */
+        boolean vomitMovedOn;        /** Replay syncs whose Pitch Invasion report has been inverted into dice. */
         final java.util.Set<Integer> invasionsSpent = new java.util.HashSet<>();
         /** The stunned players of the Pitch Invasion being inverted, in report order. */
         final java.util.ArrayDeque<String> invasionIds = new java.util.ArrayDeque<>();
@@ -825,6 +817,21 @@ final class ReplayFollow {
             }
             String method = rollingMethod();
             int ordinal = served - 1;
+            // K1, failed side: the blitz move's Foul Appearance roll the newer server never makes
+            // gets a passing die of its own (on the tape, so the Rust replay rolls it too); the
+            // replay's reported roll stays for Java's second roll at the block.
+            if (faPass && moveCommand && "rollSkill".equals(method) && gs != null
+                && gs.getGame().getActingPlayer() != null
+                && gs.getGame().getActingPlayer().getPlayerAction() == PlayerAction.BLITZ_MOVE
+                && askedByFoulAppearance()) {
+                faPassServed = true;
+                log.add(method + " d" + sides + "=" + sides + " (K1 pass)");
+                if (record) {
+                    tapeDice.append(sides).append(' ').append(sides).append('\n');
+                    diceServed++;
+                }
+                return sides;
+            }
             if ("randomPlayerId".equals(method)) {
                 Integer inverted = mvp(sides);
                 if (inverted != null) {
@@ -968,6 +975,53 @@ final class ReplayFollow {
         }
 
         /**
+         * Known limit K1 (server version): this Java rolls Foul Appearance when a blitzer moves
+         * against a Foul Appearance target (bb2025 Move sequence FOUL_APPEARANCE;
+         * FoulAppearanceBehaviour :47-73 takes the defender from the target selection) and again at
+         * the block (BlitzBlock :37); the newer replay server rolls once, at the block. A passed
+         * roll changes no state: the move command then differs from the replay by exactly that
+         * successful report, and its die was the block's reported roll. The command is taken and
+         * the die released for Java's second roll at the block (1963622 follower sync 373). A
+         * failed roll still differs (Java ends the blitz at the move).
+         */
+        boolean blitzMoveFoulAppearance(Map<String, Integer> balance) {
+            boolean one = faPassServed ? foulAppearanceTaken.isEmpty() : foulAppearanceTaken.size() == 1;
+            if (!one || gs == null || gs.getGame().getActingPlayer() == null
+                || gs.getGame().getActingPlayer().getPlayerAction() != PlayerAction.BLITZ_MOVE) {
+                return false;
+            }
+            String only = null;
+            for (Map.Entry<String, Integer> e : balance.entrySet()) {
+                if (e.getValue() == 0) {
+                    continue;
+                }
+                if (e.getValue() != 1 || only != null) {
+                    return false;
+                }
+                only = e.getKey();
+            }
+            return only != null && only.startsWith("{\"reportId\":\"foulAppearanceRoll\"")
+                && only.contains("\"successful\":true") && only.contains("\"reRolled\":false");
+        }
+
+        /** Serve the blitz move's Foul Appearance roll a passing die (K1 retry round). */
+        boolean faPass;
+        /** This attempt runs a move command (set by run). */
+        boolean moveCommand;
+        /** A K1 passing die was served. */
+        boolean faPassServed;
+
+        private boolean askedByFoulAppearance() {
+            for (StackTraceElement e : new Throwable().getStackTrace()) {
+                if (e.getClassName().endsWith(".FoulAppearanceBehaviour$1")
+                    || e.getClassName().endsWith(".FoulAppearanceBehaviour")) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
          * The only difference is the turn timer's flag in the replay (gameSetTimeoutPossible, set
          * by the wall clock, UtilServerTimer.syncTime :36-38), and Java's game already ends with
          * the replay's last value: true when the replay only sets it (1887699 sync 691: Java's
@@ -998,8 +1052,20 @@ final class ReplayFollow {
             return gs.getGame().isTimeoutPossible() == (up && !down);
         }
 
+        /** Replay dice this command's Foul Appearance rolls took (K1: see blitzMoveFoulAppearance). */
+        final List<Integer> foulAppearanceTaken = new ArrayList<>();
+
         private int take(String method, int sides, int k, int i) {
             used.add(k * 1000 + i);
+            if ("rollSkill".equals(method)) {
+                for (StackTraceElement e : new Throwable().getStackTrace()) {
+                    if (e.getClassName().endsWith(".FoulAppearanceBehaviour$1")
+                        || e.getClassName().endsWith(".FoulAppearanceBehaviour")) {
+                        foulAppearanceTaken.add(k * 1000 + i);
+                        break;
+                    }
+                }
+            }
             lastMethod = method;
             lastPos = k * 1000 + i;
             int v = (Integer) dice.get(k).get(i)[1];
@@ -1127,14 +1193,22 @@ final class ReplayFollow {
                     balance.merge(item, -1, Integer::sum);
                 }
                 int off = offWithNetMoveSquares(balance);
-                // UPSTREAM_BACKLOG U1.6: the server-version step-overs (K1 Foul Appearance at the
-                // blitz move, K2 Projectile Vomit blitz, K7 Break Tackle offered, K8 Sidestep
-                // against Grab, K20 Diving Tackle in the move squares, the always-asked Dodge
-                // round trip) are gone: a replay is followed on the oracle jar of its date
-                // (scripts/replay_profile.py), whose engine plays them as the replay's server did.
-                if (off == 0
+                if (off == 0 || onlyDodgeDialogRoundTrip(balance) || !javaAskedSidestep && onlySidestepChoice(balance)
+                    || onlyBreakTackleDodge(balance) || onlyVomitBlitzMovesOn(balance)
+                    || vomitMovedOn && onlyVomitDeactivation(balance)
                     || carry.getOrDefault(DIALOG_CLOSE, 0) > 0 && onlyLateDialogClose(balance)
-                    || onlyTimeoutFlag(balance)) {
+                    || onlyMoveSquareTargets(balance) || onlyTimeoutFlag(balance)) {
+                    vomitMovedOn = off != 0 && onlyVomitBlitzMovesOn(balance);
+                    r += m;
+                    carry.clear();
+                    javaItems.clear();
+                    return;
+                }
+                if (blitzMoveFoulAppearance(balance)) {
+                    // K1: the die goes back for the block's roll, which the replay reports
+                    vomitMovedOn = false;
+                    used.removeAll(foulAppearanceTaken);
+                    foulAppearanceTaken.clear();
                     r += m;
                     carry.clear();
                     javaItems.clear();
@@ -1177,6 +1251,7 @@ final class ReplayFollow {
                     }
                 });
                 cancelMoveSquareRefresh(carry);
+                cancelDialogRoundTrip(carry);
                 carryFrom.keySet().retainAll(carry.keySet());
                 r += partialM;
                 javaItems.clear();
@@ -1343,6 +1418,22 @@ final class ReplayFollow {
                     failed.add(new Object[]{c, probe.alternatives});
                 }
             }
+            // K1 round: a blitz move whose Foul Appearance roll (one the newer server never makes)
+            // failed on the replay's block-time die: retried with a passing die of its own.
+            boolean pickFaPass = false;
+            for (int f = 0; pick == null && f < candidates.size(); f++) {
+                Candidate c = candidates.get(f);
+                if (!"move".equals(c.kind)) {
+                    continue;
+                }
+                Attempt probe = new Attempt(real);
+                probe.faPass = true;
+                run(copy(gameState), probe, c);
+                if (probe.stop == null && probe.r > real.r && probe.faPassServed) {
+                    pick = c;
+                    pickFaPass = true;
+                }
+            }
             // Second round: the dice may have been served from the wrong report (two injury
             // reports, each with an armour roll). Retry the candidates with one die moved to its
             // next possible value.
@@ -1430,6 +1521,7 @@ final class ReplayFollow {
             Attempt next = new Attempt(real);
             next.allowPartial = partial;
             next.forced.putAll(pickForced);
+            next.faPass = pickFaPass;
             next.shuffleSeed = pickSeed;
             next.record = true;
             real = next;
@@ -1551,7 +1643,12 @@ final class ReplayFollow {
         }
     }
 
-    /** A dialog change as compared: the multiple-block re-roll dialog and inducement list normalised. */
+    /**
+     * A skill-use dialog's defaultValueKey is a client-setting hint ("dodgeBlockAlways", with a
+     * menuProperty this engine's parser drops) the newer server sends; Java 3.2.0 builds the
+     * Dodge dialog without one (AbstractDodgingBehaviour :47). Left out on both sides
+     * (1966137 file 1413 / 1426; 22 stops of stops25, all from the newest replays).
+     */
     static String withoutSkillUseDefaultKey(JsonValue mc) {
         if (!mc.isObject()) {
             return mc.toString();
@@ -1611,10 +1708,15 @@ final class ReplayFollow {
             copy.get("modelChangeValue").asObject().set("inducementTypeArray", sorted);
             return copy.toString();
         }
-        // UPSTREAM_BACKLOG U1.6: a skill-use dialog's defaultValueKey ("dodgeBlockAlways", the
-        // newer server's per-coach Dodge setting, switch DODGE_BLOCK_SETTING at 1121) is compared
-        // again: those replays are followed on the 1121 jar, which sends it too.
-        return mc.toString();
+        if (!"gameSetDialogParameter".equals(change.getString("modelChangeId", null))
+            || value == null || !value.isObject()
+            || !"skillUse".equals(value.asObject().getString("dialogId", null))
+            || value.asObject().get("defaultValueKey") == null) {
+            return mc.toString();
+        }
+        JsonObject copy = JsonValue.readFrom(mc.toString()).asObject();
+        copy.get("modelChangeValue").asObject().set("defaultValueKey", JsonValue.NULL);
+        return copy.toString();
     }
 
     /** A sync's comparison text as items: each model change, each report, the animation, the sound. */
@@ -1716,6 +1818,10 @@ final class ReplayFollow {
     private void run(GameState gs, Attempt attempt, Candidate c) {
         seedShuffle(attempt.shuffleSeed());
         attempt.gs = gs;
+        attempt.moveCommand = "move".equals(c.kind);
+        attempt.javaAskedSidestep = gs.getGame().getDialogParameter() instanceof com.fumbbl.ffb.dialog.DialogSkillUseParameter
+            && ((com.fumbbl.ffb.dialog.DialogSkillUseParameter) gs.getGame().getDialogParameter()).getSkill() != null
+            && "Sidestep".equals(((com.fumbbl.ffb.dialog.DialogSkillUseParameter) gs.getGame().getDialogParameter()).getSkill().getName());
         server.getFortuna().setDelegate(attempt);
         HeadlessFantasyFootballServer.SYNC_LISTENER = attempt::onSync;
         try {
@@ -3578,8 +3684,12 @@ final class ReplayFollow {
             }
             if ("modelChangeList".equals(key) && v.isObject() && v.asObject().get("modelChangeArray") != null) {
                 JsonArray kept = new JsonArray();
+                boolean passBlockEnd = endsPassBlock(v.asObject().get("modelChangeArray").asArray());
                 for (JsonValue mc : v.asObject().get("modelChangeArray").asArray()) {
                     String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
+                    if (passBlockEnd && "actingPlayerSetOldPlayerState".equals(id)) {
+                        continue; // drift D9
+                    }
                     if ("gameSetLastTurnMode".equals(id)) {
                         // drift D18: derived, Game.setTurnMode :183-186 sets it from the turn mode
                         // it replaces (its own gameSetTurnMode is compared); the 2011-era protocol
@@ -3593,7 +3703,7 @@ final class ReplayFollow {
                         continue;
                     }
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
-                        && !id.endsWith("PushbackSquare") && !impossibleSquare(id, mc)
+                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !impossibleSquare(id, mc)
                         && !goingForItUnset(id, mc)) {
                         // gameSetFinished carries the server's wall clock (Game.setFinished(new
                         // Date())): compared without its value.
@@ -3612,7 +3722,7 @@ final class ReplayFollow {
                 JsonArray reports = new JsonArray();
                 for (JsonValue rep : v.asObject().get("reports").asArray()) {
                     if (!notStalledAfterAll(rep)) {
-                        reports.add(rep.isObject() ? sortedModifiers(rep.asObject()) : rep);
+                        reports.add(rep.isObject() ? sortedModifiers(selfBreatheFireWithoutAttacker(mascotFallbackAsTeamReRoll(rep.asObject()))) : rep);
                     }
                 }
                 content |= !reports.isEmpty();
@@ -3728,6 +3838,192 @@ final class ReplayFollow {
         "{\"modelChangeId\":\"gameSetWaitingForOpponent\",\"modelChangeKey\":null,\"modelChangeValue\":false}";
 
     /**
+     * The newer server asks a defender's coach about Dodge on every block; Java 3.2.0 asks only
+     * when there is a choice (mixed StepBlockDodge :82-83 findDodgeChoice) and otherwise uses it
+     * with the same report and state. The replay's question -- a skill-use dialog, its close and
+     * the waiting flag on and off -- is left in the carry with nothing to match it and spoils a
+     * later comparison (1966060 file 72-73, carried for hundreds of decisions). A complete round
+     * trip in the carry cancels.
+     */
+    /**
+     * The newest replays ask the defender about Dodge on every Stumble (a client setting,
+     * defaultValueKey "dodgeBlockAlways"); Java asks only for a chain push, a sideline push or a
+     * push over the half (mixed StepBlockDodge.findDodgeChoice :103-143) and otherwise uses Dodge
+     * when the defender has tackle zones (AbstractDodgingBehaviour :43-55). When the coach chose
+     * to use it the outcome is the same: the replay's syncs then hold exactly one Dodge dialog
+     * round trip more (1966130 file 88-90). A coach who declined still differs: the skillUse
+     * report's "used" does not match.
+     */
+    static boolean onlyDodgeDialogRoundTrip(Map<String, Integer> balance) {
+        Map<String, Integer> extra = new HashMap<>();
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            if (e.getValue() > 0) {
+                return false;
+            }
+            if (e.getValue() < 0) {
+                extra.put(e.getKey(), -e.getValue());
+            }
+        }
+        if (extra.size() != 4 || extra.values().stream().anyMatch(n -> n != 1)
+            || !extra.containsKey(DIALOG_CLOSE) || !extra.containsKey(WAITING_ON) || !extra.containsKey(WAITING_OFF)) {
+            return false;
+        }
+        return extra.keySet().stream().anyMatch(item -> item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
+            && item.contains("\"dialogId\":\"skillUse\"") && item.contains("\"skill\":\"Dodge\""));
+    }
+
+    /**
+     * Known limit K8 (server version): this Java cancels Sidestep when the attacker has Grab
+     * (bb2025 SidestepBehaviour :43-58, Grab's CancelSkillProperty canChooseOwnPushedBackSquare,
+     * also for a chain push in the Grab player's block), so the attacker picks the square from the
+     * normal ones; the newer server asks the defender's coach (skillUse Sidestep dialog, waiting
+     * on/off, the sidestep squares, a pushback report with pushbackMode sideStep). When the
+     * defender's square is one Java offers too, the follower's push names it and the players end
+     * on the same squares. Then the two sides differ only in that dialog traffic and the pushback
+     * squares shown (1964473 file 2140-2142). A square Java does not offer still differs: the
+     * coordinates do not match.
+     */
+    static boolean onlySidestepChoice(Map<String, Integer> balance) {
+        boolean sidestep = false;
+        Map<String, Integer> rest = new HashMap<>();
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            if (e.getValue() == 0) {
+                continue;
+            }
+            if (e.getValue() < 0 && (item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
+                && item.contains("\"dialogId\":\"skillUse\"") && item.contains("\"skill\":\"Sidestep\"")
+                || item.startsWith("{\"reportId\":\"pushback\"") && item.contains("\"pushbackMode\":\"sideStep\""))) {
+                sidestep = true;
+                continue;
+            }
+            if (item.startsWith("{\"modelChangeId\":\"fieldModelAddPushbackSquare\"")
+                || item.startsWith("{\"modelChangeId\":\"fieldModelRemovePushbackSquare\"")
+                || item.startsWith("{\"reportId\":\"pushback\"")) {
+                continue;
+            }
+            if (e.getValue() < 0 && (item.equals(DIALOG_CLOSE) || item.equals(WAITING_ON) || item.equals(WAITING_OFF))) {
+                continue;
+            }
+            rest.put(item, e.getValue());
+        }
+        return sidestep && rest.isEmpty();
+    }
+
+    /**
+     * Known limit K7 (server version): this Java's bb2025 BreakTackle (ffb-common
+     * skill/bb2025/BreakTackle.java :28-45) is a dodge modifier applied whenever the skill is
+     * unused, so the dodgeRoll report carries "Break Tackle ST n" and the lower minimum and the
+     * skill is marked used. The newer server rolls the dodge plain and, on a failure, offers the
+     * modifier in a reRollModifierChoice dialog (1966116 file 386-388: dodgeRoll 2 vs 3 failed,
+     * the dialog, skillUse Break Tackle used). Same die, same outcome: the two sides then differ
+     * only in the dodge report and that dialog traffic. A plain success in the replay is taken
+     * too (Java has marked the skill used where the replay has not; a later dodge in the same
+     * action would differ and stop there).
+     */
+    static boolean onlyBreakTackleDodge(Map<String, Integer> balance) {
+        String javaDodge = null;
+        String replayDodge = null;
+        boolean replaySkillUse = false;
+        boolean replayDialog = false;
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            int n = e.getValue();
+            if (n == 0) {
+                continue;
+            }
+            if (n == 1 && javaDodge == null && item.startsWith("{\"reportId\":\"dodgeRoll\"")
+                && item.contains("\"successful\":true") && item.contains("Break Tackle")) {
+                javaDodge = item;
+            } else if (n == 1 && item.startsWith("{\"modelChangeId\":\"actingPlayerMarkSkillUsed\"")
+                && item.contains("Break Tackle")) {
+                // Java marked it; the replay did not (a plain success)
+            } else if (n == -1 && replayDodge == null && item.startsWith("{\"reportId\":\"dodgeRoll\"")
+                && !item.contains("Break Tackle")) {
+                replayDodge = item;
+            } else if (n == -1 && item.startsWith("{\"reportId\":\"skillUse\"")
+                && item.contains("\"skill\":\"Break Tackle\"") && item.contains("\"used\":true")) {
+                replaySkillUse = true;
+            } else if (n == -1 && item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
+                && item.contains("\"dialogId\":\"reRollModifierChoice\"")) {
+                replayDialog = true;
+            } else if (n == -1 && item.equals(DIALOG_CLOSE)) {
+                // the choice dialog closing
+            } else {
+                return false;
+            }
+        }
+        if (javaDodge == null || replayDodge == null
+            || !field(javaDodge, "playerId").equals(field(replayDodge, "playerId"))
+            || !field(javaDodge, "roll").equals(field(replayDodge, "roll"))) {
+            return false;
+        }
+        boolean replayPassed = replayDodge.contains("\"successful\":true");
+        return replayPassed ? !replaySkillUse && !replayDialog : replaySkillUse;
+    }
+
+    /**
+     * K2: a Projectile Vomit blitz. This engine's bb2025 StepEndBlocking :388 lets the blitzer
+     * move on (`canMoveOn`, :398-405: blitzMove, the target selection cleared, new move squares);
+     * the newer server ends the activation with its next sync (1965980 sync 206). The vomit and
+     * its outcome match; Java alone adds the move-on items. Taken when those are the only
+     * difference; the coach's next command (a deselect or the next player) ends the activation in
+     * Java too.
+     */
+    static boolean onlyVomitBlitzMovesOn(Map<String, Integer> balance) {
+        boolean vomit = false;
+        boolean blitzMove = false;
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            int n = e.getValue();
+            if (item.startsWith("{\"reportId\":\"projectileVomit\"")) {
+                vomit |= n == 0;
+                if (n != 0) {
+                    return false;
+                }
+                continue;
+            }
+            if (n == 0) {
+                continue;
+            }
+            if (n < 0) {
+                return false;
+            }
+            if (item.equals("{\"modelChangeId\":\"actingPlayerSetPlayerAction\",\"modelChangeKey\":null,\"modelChangeValue\":\"blitzMove\"}")) {
+                blitzMove = n == 1;
+            } else if (!item.equals("{\"modelChangeId\":\"fieldModelSetTargetSelectionState\",\"modelChangeKey\":null,\"modelChangeValue\":null}")
+                && !item.startsWith("{\"modelChangeId\":\"fieldModelAddMoveSquare\"")) {
+                return false;
+            }
+        }
+        return vomit && blitzMove;
+    }
+
+    /**
+     * K2, second half: the command after a vomit step-over ends the activation. Java takes back
+     * the move squares it added; the replay's deactivation sync carries what the newer server
+     * set when it ended the activation (actingPlayerSetHasTriggeredEffect, the target selection
+     * cleared -- Java cleared it with the vomit; 1963649 sync 397-398).
+     */
+    static boolean onlyVomitDeactivation(Map<String, Integer> balance) {
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            int n = e.getValue();
+            if (n == 0) {
+                continue;
+            }
+            boolean ok = n > 0
+                ? item.startsWith("{\"modelChangeId\":\"fieldModelRemoveMoveSquare\"")
+                : n == -1 && (item.equals("{\"modelChangeId\":\"actingPlayerSetHasTriggeredEffect\",\"modelChangeKey\":null,\"modelChangeValue\":true}")
+                    || item.equals("{\"modelChangeId\":\"fieldModelSetTargetSelectionState\",\"modelChangeKey\":null,\"modelChangeValue\":null}"));
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * The only difference is one dialog close an earlier partial pick left in the carry, which
      * Java had already sent (1966055 sync 883-886: every replay dialog there closes in place).
      * Taken only when the close is the carry's; both end with no dialog open.
@@ -3745,6 +4041,69 @@ final class ReplayFollow {
             }
         }
         return close;
+    }
+
+    /**
+     * K20: the newer server counts a possible Diving Tackle in a move square's minimumRollDodge;
+     * Java builds it from the dodge modifiers only (UtilServerPlayerMove :161-166) and offers
+     * Diving Tackle at the dodge (1966130 command 174: Java 4+, replay 6+). Move squares are the
+     * client's hints; taken when only their roll targets differ: the same squares added and
+     * removed on both sides.
+     */
+    static boolean onlyMoveSquareTargets(Map<String, Integer> balance) {
+        Map<String, Integer> squares = new HashMap<>();
+        boolean any = false;
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            int n = e.getValue();
+            if (n == 0) {
+                continue;
+            }
+            String kind;
+            if (item.startsWith("{\"modelChangeId\":\"fieldModelAddMoveSquare\"")) {
+                kind = "add";
+            } else if (item.startsWith("{\"modelChangeId\":\"fieldModelRemoveMoveSquare\"")) {
+                kind = "remove";
+            } else {
+                return false;
+            }
+            any = true;
+            squares.merge(kind + coordinateOf(item), n, Integer::sum);
+        }
+        return any && squares.values().stream().allMatch(v -> v == 0);
+    }
+
+    /** The "coordinate":[x,y] of an item, as text ("" when absent). */
+    private static String coordinateOf(String item) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"coordinate\":(\\[[-0-9]+,[-0-9]+\\])").matcher(item);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /** The raw value of a top-level "name": field of a JSON item ("" when absent). */
+    private static String field(String item, String name) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"" + name + "\":(\"[^\"]*\"|[-0-9]+)").matcher(item);
+        return m.find() ? m.group(1) : "";
+    }
+
+    static void cancelDialogRoundTrip(Map<String, Integer> carry) {
+        for (String item : new ArrayList<>(carry.keySet())) {
+            if (!item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
+                || !item.contains("\"dialogId\":\"skillUse\"")) {
+                continue;
+            }
+            if (!(carry.getOrDefault(DIALOG_CLOSE, 0) > 0 && carry.getOrDefault(WAITING_ON, 0) > 0
+                && carry.getOrDefault(WAITING_OFF, 0) > 0)) {
+                return;
+            }
+            for (String k : new String[]{item, DIALOG_CLOSE, WAITING_ON, WAITING_OFF}) {
+                int n = carry.get(k) - 1;
+                if (n == 0) {
+                    carry.remove(k);
+                } else {
+                    carry.put(k, n);
+                }
+            }
+        }
     }
 
     static void cancelMoveSquareRefresh(Map<String, Integer> carry) {
@@ -3850,6 +4209,49 @@ final class ReplayFollow {
             && "did not stall after all".equals(rep.asObject().getString("message", ""));
     }
 
+    /**
+     * Known drift D7: a failed Mascot that falls back to the team re-roll. This engine's bb2025
+     * RollMechanic.useTeamReRoll (:445) reports the source it was given, "Mascot TRR"; the newer
+     * FUMBBL server reports "Team ReRoll" (1965586 sync 452: mascotUsed reRollUsed=true, then the
+     * reRoll report). Compared as "Team ReRoll" on both sides.
+     * Known drift D15: the newer FUMBBL server names a spent team re-roll "Leader" (the same
+     * turnDataSetReRolls change as this engine's "Team ReRoll"; 1964459, 1963629, 1964809 sync
+     * 533). Also compared as "Team ReRoll": a real Leader re-roll against a team re-roll still
+     * differs in the team re-roll count.
+     */
+    static JsonObject mascotFallbackAsTeamReRoll(JsonObject rep) {
+        JsonValue source = rep.get("reRollSource");
+        String src = source != null && source.isString() ? source.asString() : "";
+        if ("reRoll".equals(rep.getString("reportId", ""))
+            && ("Mascot TRR".equals(src) || "Leader".equals(src))) {
+            JsonObject copy = new JsonObject(rep);
+            copy.set("reRollSource", "Team ReRoll");
+            return copy;
+        }
+        return rep;
+    }
+
+    /**
+     * Known drift D10: a Breathe Fire or Projectile Vomit that hits the player using it (a roll of
+     * 1). This engine's injury report has no attacker; the newer FUMBBL server names that player
+     * as the attacker of his own injury (1963679 sync 2767, 1965389 sync 941). Compared without the
+     * attacker on both sides when it is the defender. The Chainsaw kickback too: bb2025
+     * StepBlockChainsaw :179 and mixed StepFoulChainsaw :138 pass a null attacker, the newer
+     * server the wielder (17 stops on 12-13, e.g. 1964089, 1965958, 1964531).
+     */
+    static JsonObject selfBreatheFireWithoutAttacker(JsonObject rep) {
+        String injuryType = rep.getString("injuryType", "");
+        if ("injury".equals(rep.getString("reportId", ""))
+            && ("breatheFire".equals(injuryType) || "projectileVomit".equals(injuryType) || "chainsaw".equals(injuryType))
+            && rep.get("attackerId") != null && rep.get("attackerId").isString()
+            && rep.getString("attackerId", "").equals(rep.getString("defenderId", null))) {
+            JsonObject copy = new JsonObject(rep);
+            copy.set("attackerId", JsonValue.NULL);
+            return copy;
+        }
+        return rep;
+    }
+
     static List<JsonValue> reports(ServerCommandModelSync sync) {
         List<JsonValue> out = new ArrayList<>();
         JsonValue reports = sync.toJsonValue().get("reportList");
@@ -3951,6 +4353,13 @@ final class ReplayFollow {
      * confusionRoll reports.
      */
     /**
+     * Known drift D9: the end of a Pass Block. This engine's StepPassBlock (mixed :194-199) gives
+     * the turn back to the thrower with ActingPlayer.setPlayer, setPlayerAction, setHasPassed and
+     * the saved move, never setOldPlayerState; the newer FUMBBL server also sends
+     * actingPlayerSetOldPlayerState (1964114 sync 3188: 257, in the sync whose
+     * gameSetLastTurnMode is "passBlock"). That sync's old-state change is left out on both sides.
+     */
+    /**
      * Known drift D14: the newer FUMBBL server unsets the going-for-it flag before it lets go of
      * the acting player (1965813 file 1117: a failed Take Root, the re-roll declined, then
      * actingPlayerSetGoingForIt false and the acting player cleared); this engine sends no such
@@ -3966,6 +4375,17 @@ final class ReplayFollow {
         return v != null && v.isBoolean() && !v.asBoolean();
     }
 
+    static boolean endsPassBlock(JsonArray changes) {
+        for (JsonValue mc : changes) {
+            if (mc.isObject() && "gameSetLastTurnMode".equals(mc.asObject().getString("modelChangeId", ""))) {
+                JsonValue value = mc.asObject().get("modelChangeValue");
+                if (value != null && value.isString() && "passBlock".equals(value.asString())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
     /** The replay's last raw state per player, for confusedBitOnly. */
     final Map<String, Integer> replayStates = new HashMap<>();
@@ -4042,21 +4462,30 @@ final class ReplayFollow {
         if (props == null || !props.isArray()) {
             return mc;
         }
-        // U1.6: D13 (reRollProperties order, EXPLICIT_TEAM_RE_ROLL_SOURCES) and D16 (The Ballista
-        // named in the TTM re-roll dialog, BALLISTA_RE_ROLL_OFFERED) are compared again: their
-        // replays are followed on the oracle jar of their date. D5 stays (no upstream commit
-        // matched).
+        // Known drift D13: the order of reRollProperties. This engine adds TRR before MASCOT
+        // (bb2025 StepBlockRoll :333-345); the newer FUMBBL server lists MASCOT first (1966075
+        // sync 85: [MASCOT, TRR]). The dialog offers a set either way, so the list is compared
+        // sorted, on both sides.
         List<String> names = new ArrayList<>();
+        List<String> original = new ArrayList<>();
         boolean dropped = false;
         for (JsonValue p : props.asArray()) {
             String name = p.isString() ? p.asString() : p.toString();
+            original.add(name);
             if ("BRILLIANT_COACHING".equals(name)) {
                 dropped = true;
             } else {
                 names.add(name);
             }
         }
-        if (!dropped) {
+        java.util.Collections.sort(names);
+        // Known drift D16: the newer FUMBBL server names The Ballista in a Throw Team-Mate re-roll
+        // dialog; this engine asks with no skill (bb2025 ThrowTeamMateBehaviour :113,
+        // askForReRollIfAvailable(..., null, ...)) and takes The Ballista as a CLIENT_USE_SKILL
+        // (TheBallistaBehaviour). Compared without it on both sides (1965043 sync 115).
+        JsonValue skill = value.asObject().get("skill");
+        boolean ballista = skill != null && skill.isString() && "The Ballista".equals(skill.asString());
+        if (!dropped && !ballista && names.equals(original)) {
             return mc;
         }
         JsonArray kept = new JsonArray();
@@ -4065,9 +4494,26 @@ final class ReplayFollow {
         }
         JsonObject newValue = JsonValue.readFrom(value.toString()).asObject();
         newValue.set("reRollProperties", kept);
+        if (ballista) {
+            newValue.set("skill", JsonValue.NULL);
+        }
         JsonObject copy = JsonValue.readFrom(mc.toString()).asObject();
         copy.set("modelChangeValue", newValue);
         return copy;
+    }
+
+    /**
+     * Known drift D1: the newer FUMBBL server marks the Leader skill used when the Leader re-roll is
+     * not available (seen at the end of a setup and with Master Chef); this engine keeps that in
+     * {@code TurnData.leaderState} (bb2025 RollMechanic :441-443) and never marks the skill. No
+     * decision reads the mark, so it is left out of the comparison on both sides.
+     */
+    static boolean leaderMark(String id, JsonValue mc) {
+        if (!"playerMarkSkillUsed".equals(id) && !"playerMarkSkillUnused".equals(id)) {
+            return false;
+        }
+        JsonValue value = mc.asObject().get("modelChangeValue");
+        return value != null && value.isString() && "Leader".equals(value.asString());
     }
 
     /** The dice a sync's reports show, as (field, value), in report order. */

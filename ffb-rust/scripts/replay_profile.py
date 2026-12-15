@@ -39,7 +39,10 @@ import sys
 JAR_DIR = 'D:/ffb_star/bin'
 # The build of the oracle jars: -f<N> = the in-repo ffb-ai harness carried onto each u14 tree
 # (branches u14-head / u14-1121 / u14-0909 of D:/ffb_upstream, worktrees D:/ffb_scratch/u14_*).
-JAR_BUILD = 'f3'
+# f3 = the harness at u15 613d2fcf2 (u14-head 3392fe294, u14-1121 0c535df2a, u14-0909 3f97dc54b),
+# with every step-over and drift exclusion: U1.6 measured that the oracle jars still need them
+# (UPSTREAM_MERGE.md "U1.6"). FFB_ORACLE_JAR_BUILD names another build, to compare followers.
+JAR_BUILD = os.environ.get('FFB_ORACLE_JAR_BUILD', 'f3')
 # (point, first replay start it serves, jar or None for the base jar, the commit tapes name)
 POINTS = [
     ('3.2.0', '', None, '3.2.0'),

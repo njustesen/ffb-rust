@@ -1026,3 +1026,149 @@ Notes: the 3.2.0 tests of `step_pass_block.rs` are pinned to `ServerRevision::ba
 
 None.
 <!-- u15j ledger end -->
+
+## U1.6 Follower clean-up (2026-12-15)
+
+### Jar and profile per replay
+
+`scripts/replay_profile.py` picks a replay's oracle point from its date: the replay's
+`game.started` (the first `"started"` of the `.ffbr`) against the first start each point serves.
+The table, its reasons and the jar paths are in the script's docstring:
+
+| point | serves replays started from | jar |
+|---|---|---|
+| 3.2.0 | (before 0909; buckets A, B, bb2020, the 2011-era bb2016) | the base jar (`--jar`) |
+| 0909 | 2026-09-09T19:34 (b53c68235's commit time) | `D:/ffb_star/bin/ffb-ai-u14-0909-f3.jar` |
+| 1121 | 2026-11-21T09:00 (the deploy, between 08:36 and 09:47) | `D:/ffb_star/bin/ffb-ai-u14-1121-f3.jar` |
+| u14head | 2026-12-13T00:00 | `D:/ffb_star/bin/ffb-ai-u14-head-f3.jar` |
+
+The dates agree with `docs/upstream/replay_builds_bb2025.csv` on all 776 rows found (OLD → 0909
+690, NEW → 1121 82, the STR games by their start → 0909 4). The follower writes its point into
+the tape's `meta.json` (`revision`: "3.2.0" or the point's short commit), and Rust's
+`tape_replay` replays at that `ServerRevision`, so the jar chooses both sides' profile.
+
+`scripts/replay_suite.py` groups a run's replays by jar and runs at most `--workers` JVMs at a
+time, replays each tape with Java's TapeReplay on the jar that recorded it, and `check` lists a
+tape whose meta revision is not the point its date picks (`profile ... (N off)`).
+`--profile auto` picks a point per replay and `--profile <point>` uses one point for all. With
+no flag, the manifest's `profile` holds, else 3.2.0. `docs/replay_suite.json` was recorded on the
+3.2.0 jar, and auto is not better everywhere (below). `FFB_ORACLE_JAR_BUILD` selects another
+`-fN` build of the oracle jars, to compare followers.
+
+### Exclusions: none deleted
+
+Each exclusion was mapped to its switch (U1.4 table, "The named limits and drifts mapped to
+commits"). The ones with a switch were then deleted, in-repo and in the three u14 followers
+(`-f4` jars):
+
+- K1 (END_MOVING_CLEARS_DEFENDER)
+- K2 (PV_BLITZ_ENDS_ACTIVATION)
+- K7 and K20 (OPTIONAL_DODGE_MODIFIERS)
+- K8 (GRAB_SIDESTEP_BLITZ_OPTION)
+- the always-asked Dodge round trip and the defaultValueKey (DODGE_BLOCK_SETTING)
+- D1 (LEADER_MARKED_USED_ON_PITCH)
+- D3 (OPTIONAL_DODGE_MODIFIERS)
+- D7 and D15 (TEAM_CAPTAIN_SAVES_LEADER)
+- D9 (PASS_BLOCK_KEEPS_OLD_PLAYER_STATE)
+- D10 (SELF_INJURY_HAS_ATTACKER)
+- D13 (EXPLICIT_TEAM_RE_ROLL_SOURCES)
+- D16 (BALLISTA_RE_ROLL_OFFERED)
+
+The re-follow below showed that the oracle jars still need them, so every deletion was reverted.
+The follower is unchanged from a1c60c412, and the u14 branches went back to the f3 sources
+(revert commits on top: u14-0909 502ecb3a3, u14-1121 14ab8958f, u14-head 47a7152b4). Same jar,
+with and without the exclusions, on the 30 replays that stopped earlier:
+
+- 17 went further with the exclusions; 13 stopped at the same place.
+- On the 88 acceptance tapes, 73 reached the whistle without the exclusions and 88 with them.
+
+Evidence the mapping is wrong for the step-over, not that the step-over is wrong:
+
+- **K1.** The 0909 jar (after 9519cdc3f, 08-23) and the 1121 jar still roll Foul Appearance at
+  the blitz move (`foulAppearanceRoll` in the move's sync, then the blitz ends at the block).
+  The replays roll it once, at the block: 1965673 sync 84 and 1964135 sync 436 (OLD), 1966164
+  sync 327 (NEW), 1897800 (B, 3.2.0 jar).
+- **D15.** The 0909 jar reports "Team ReRoll" where the OLD replay reports "Leader" (1965883 sync
+  465).
+- **D7.** A failed Mascot followed by the team re-roll: the OLD replays report `mascotUsed`, then
+  "Team ReRoll" (1965062 sync 1728).
+
+Kept, by reason:
+
+| exclusion | why kept |
+|---|---|
+| K1, K2, K7, K8, K20, the Dodge round trip, D1, D3, D7, D9, D10, D13, D15, D16 | The switch exists in Rust, but the oracle jar of the replay's date does not reproduce the replay's server; deleting the exclusion stops replays earlier. |
+| D2, D4, D11, D12, D14 | Display bookkeeping, unmatched upstream, no switch. |
+| D5 | Unmatched upstream. |
+| D6, D8 | Switches exist (04-03, 04-06), but buckets A and B (a 3.2.3 server) have no oracle point and follow on 3.2.0. |
+| D17–D22 | 2011-era bb2016 servers; no jar exists. |
+| Multi-block numbering and re-send, late dialog close, timer flag, marker syncs, inducement order | No rule difference. |
+
+### Validation
+
+Sample: 139 replays. The 88 acceptance tapes of `U14_FIXED_BY_BUILD.txt`, plus 51 more
+(`random.Random(1216)`, not in the acceptance set):
+
+- bb2025: A 3, B 1, STR 3, NEW 12, OLD 21
+- 5 bb2020 and 5 bb2016 from the suite manifest
+- the one 2026-11 bb2016 replay
+
+Columns:
+
+- **old**: every replay on the 3.2.0 jar.
+- **auto f3**: a point per replay, all exclusions (what this item ships).
+- **auto f4**: a point per replay, exclusions deleted (reverted).
+
+| group | n | whistles old | auto f3 | auto f4 | f3 vs old: later / earlier / same |
+|---|---|---|---|---|---|
+| acceptance OLD (0909) | 67 | 0 | 67 | 55 | 67 / 0 / 0 |
+| acceptance NEW (1121) | 21 | 0 | 21 | 18 | 21 / 0 / 0 |
+| sample OLD (0909) | 21 | 16 | 7 | 3 | 3 / 11 / 7 |
+| sample NEW (1121) | 12 | 5 | 3 | 2 | 6 / 2 / 4 |
+| sample STR (0909) | 3 | 0 | 0 | 0 | 1 / 1 / 1 |
+| sample A, B (3.2.0) | 4 | 1 | 1 | 0 | 0 / 0 / 4 |
+| sample bb2020 / bb2016 (3.2.0) | 10 | 3 | 3 | 3 | 0 / 0 / 10 |
+| sample bb2016 2026-11 (0909) | 1 | 0 | 0 | 0 | 0 / 0 / 1 |
+| **total** | 139 | 25 | 102 | 81 | 98 / 14 / 27 |
+
+Tapes:
+
+- Both tapes OK on all 139 in every run: no tape got worse.
+- Auto f3 compared 143,931 commands per side; old compared 100,595.
+- `profile` 0 off.
+
+The Rust side is the u15 head (a1c60c412).
+
+On the jar of their date, the stops the acceptance replays were selected for (all 88) now pass.
+
+The 14 that stop earlier are not caused by exclusions: they stop at the same place with or without
+them. The replay's server played them the way 3.2.0 does, and the upstream point of its date does
+not. Examples:
+
+- **Re-roll source.** A block re-roll the replay takes as "Team ReRoll" or "Brilliant Coaching
+  ReRoll", where the 0909 engine offers Pro or Hatred (1963918, 1964597, 1964726, 1964861,
+  1964935, 1965510).
+- **Quick Snap.** The `kickoffSequenceActivations` reports (1963753 sync 44).
+- **Kick-off return.** 1964250 sync 64.
+
+### Middle oracle point
+
+Both buckets are mixed. The OLD replays show changes dated after 0909: the explicit re-roll
+sources (11-04) and Foul Appearance at the block. They also show 3.2.0 behaviour that master at
+0909 has lost (the 14 above).
+
+Moving OLD to the 1121 jar is no better. On 35 OLD-dated replays (25 sample, 10 acceptance) the
+1121 jar:
+
+- went further on 4;
+- stopped earlier on 8 (e.g. 1965041 1232 → 72, 1963966 1247 → 333);
+- left the rest within a few commands.
+
+So FUMBBL did not run master at any one commit. Its builds look like a release line (3.2.x)
+with cherry-picks. A middle point between two master commits would not fit. What would fit is
+the FUMBBL build itself: the 3.2.x release with the same cherry-picks, plus one for buckets A
+and B (3.2.3). That point needs an upstream jar built outside this repo, so it is a decision for
+U1.4's owner, not done here.
+
+Until then, auto is opt-in, used for re-follows that target the acceptance set, and the suite
+stays on 3.2.0.
