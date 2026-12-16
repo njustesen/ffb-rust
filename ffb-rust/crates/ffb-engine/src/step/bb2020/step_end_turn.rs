@@ -1516,9 +1516,9 @@ impl Step for StepEndTurn {
                     let player_id = if *use_reroll { self.player_ids_natural_ones.first().cloned() } else { None };
                     self.answer_natural_one(game, rng, is_home, player_id);
                 }
-                (Action::Acknowledge, P::BriberyAndCorruption { .. }) => {
-                    self.answer_natural_one(game, rng, is_home, None);
-                }
+                // No CLIENT_CONFIRM arm: Java bb2020 :165-217 answers the Bribery and Corruption
+                // dialog only with CLIENT_USE_RE_ROLL (ARGUE_THE_CALL, :178-190); a confirm is
+                // unhandled and the dialog stays.
                 (Action::PlayerChoice { player_id, .. }, P::PlayerChoice { reason, .. }) if reason == "BRIBERY_AND_CORRUPTION" => {
                     self.answer_natural_one(game, rng, is_home, player_id.clone());
                 }

@@ -1568,9 +1568,10 @@ impl Step for StepEndTurn {
                     let player_id = if *use_reroll { self.player_ids_natural_ones.first().cloned() } else { None };
                     self.answer_natural_one(game, rng, is_home, player_id);
                 }
-                (Action::Acknowledge, P::BriberyAndCorruption { .. }) => {
-                    self.answer_natural_one(game, rng, is_home, None);
-                }
+                // No CLIENT_CONFIRM arm: Java :159-213 answers the Bribery and Corruption dialog
+                // only with CLIENT_USE_RE_ROLL (ARGUE_THE_CALL, :172-184; the client's decline is
+                // a null source, DialogBriberyAndCorruptionHandler :40). A confirm is unhandled
+                // and the dialog stays (cert36 BC s1323272).
                 (Action::PlayerChoice { player_id, .. }, P::PlayerChoice { reason, .. }) if reason == "BRIBERY_AND_CORRUPTION" => {
                     self.answer_natural_one(game, rng, is_home, player_id.clone());
                 }
@@ -2124,6 +2125,43 @@ mod tests {
         assert!(!game.game_result.team_result_mut(true).player_result_mut("sw").has_used_secret_weapon);
         assert!(!game.turn_data_home.inducement_set.has_uses_left("briberyAndCorruption"),
             "the B&C re-roll charge was consumed");
+    }
+
+    /// cert36 BC s1323272: a Biased Referee saved a natural-1 argue from the ban, so bb2025
+    /// StepEndTurn.reRollArgueFailures (:561-565) asked DialogBriberyAndCorruptionParameter. The
+    /// coach answered with CLIENT_CONFIRM. Java's handleCommand (:159-213) has no CLIENT_CONFIRM
+    /// case: UNHANDLED_COMMAND, no executeStep, the dialog stays and nothing is rolled. Only
+    /// CLIENT_USE_RE_ROLL(ARGUE_THE_CALL) answers it (:172-184); a null source declines (no die).
+    /// Rust took the confirm as a decline and went on to the KO recovery and the kick-off.
+    #[test]
+    fn a_confirm_leaves_the_bribery_and_corruption_question_open() {
+        use ffb_model::inducement::inducement::Inducement as InducementModel;
+        use ffb_model::prompts::AgentPrompt;
+        let mut game = make_game();
+        game.team_home.players.push(make_player("sw"));
+        game.turn_data_home.inducement_set.add_inducement(
+            InducementModel::new("briberyAndCorruption", 1, vec![Usage::REROLL_ARGUE]));
+        game.turn_data_home.inducement_set.add_inducement(
+            InducementModel::new("biasedRef", 1, vec![Usage::ADD_TO_ARGUE_ROLL]));
+        let mut step = StepEndTurn::new();
+        step.player_ids_natural_ones = vec!["sw".into()];
+        assert!(step.re_roll_argue_failures(&mut game, &mut GameRng::new(0)), "the question is asked");
+        let asked = step.prompt.clone();
+        assert!(matches!(asked, Some(AgentPrompt::BriberyAndCorruption { .. })));
+
+        let mut rng = GameRng::new(0);
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue, "a confirm is unhandled");
+        assert!(matches!(out.prompt, Some(AgentPrompt::BriberyAndCorruption { .. })), "the dialog stays");
+        assert_eq!(rng.call_count, 0, "nothing is rolled");
+        assert_eq!(step.player_ids_natural_ones, vec!["sw".to_string()], "the natural one still waits");
+        assert!(game.turn_data_home.inducement_set.has_uses_left("briberyAndCorruption"));
+
+        // The client's decline, CLIENT_USE_RE_ROLL with no source: the natural one is dropped
+        // without a re-roll (:172-184).
+        step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
+        assert!(step.player_ids_natural_ones.is_empty(), "declined");
+        assert!(game.turn_data_home.inducement_set.has_uses_left("briberyAndCorruption"), "no use spent");
     }
 
     #[test]

@@ -526,6 +526,10 @@ impl Agent for UniformAgent {
             Some(AgentPrompt::BloodlustAction { .. }) => Action::BloodlustAction { change: self.pick_bool() },
             // Winnings re-roll: keep or re-roll, a genuine binary choice.
             Some(AgentPrompt::WinningsReRoll { .. }) => Action::UseReRoll { use_reroll: self.pick_bool() },
+            // Bribery and Corruption: declined, as before, but with the dialog's own command
+            // (CLIENT_USE_RE_ROLL with no source, DialogBriberyAndCorruptionHandler :40); the step
+            // takes no confirm here (bb2025 StepEndTurn :159-213).
+            Some(AgentPrompt::BriberyAndCorruption { .. }) => Action::UseReRoll { use_reroll: false },
             // Genuinely single-valid-response / informational prompts: Acknowledge is the only
             // legal action, not a shortcut.
             Some(AgentPrompt::KickoffReturn { .. })
@@ -538,7 +542,6 @@ impl Agent for UniformAgent {
             | Some(AgentPrompt::DefenderAction { .. })
             | Some(AgentPrompt::PettyCash { .. })
             | Some(AgentPrompt::UseInducement { .. })
-            | Some(AgentPrompt::BriberyAndCorruption { .. })
             | Some(AgentPrompt::ConcedeGame { .. })
             // WizardSpell / Journeymen: the prompt carries no enumerable option list (WizardSpell
             // has only an optional target coordinate, not a spell list; Journeymen only a count),

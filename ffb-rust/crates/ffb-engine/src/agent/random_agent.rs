@@ -2239,10 +2239,13 @@ impl Agent for RandomAgent {
             | Some(AgentPrompt::StartGame)
             | Some(AgentPrompt::GameStatistics)
             | Some(AgentPrompt::DefenderAction { .. })
-            | Some(AgentPrompt::BriberyAndCorruption { .. })
             | Some(AgentPrompt::ConcedeGame { .. })
             | Some(AgentPrompt::Journeymen { .. }) =>
                 Action::Acknowledge,
+            // Bribery and Corruption: declined (RandomStrategy :532-535) with the dialog's own
+            // command, CLIENT_USE_RE_ROLL with no source; the step takes no confirm here
+            // (bb2025 StepEndTurn :159-213). 0 RNG, as before.
+            Some(AgentPrompt::BriberyAndCorruption { .. }) => Action::UseReRoll { use_reroll: false },
             // ParityRunner leaves SELECT_POSITION / SELECT_KEYWORD to RandomStrategy, which picks
             // the FIRST listed position / keyword (no RNG).
             Some(AgentPrompt::SelectPosition { team_id, available_positions }) => Action::PositionSelection {
