@@ -1061,13 +1061,18 @@ impl StepInitSelecting {
                         Self::apply_avoid_dodging(game, skill);
                     }
                 }
+                let plain_move = pa == PlayerAction::Move && fired_declaration.is_none() && !shot_to_nothing;
                 if let Some(def_id) = block_defender_id {
                     game.defender_id = Some(def_id.clone());
-                } else {
+                } else if !plain_move {
                     // No target chosen this activation (e.g. a HandOver/Pass whose receiver list is
                     // empty, or a no-defender block). Clear any stale defender from an earlier
                     // activation so the dispatch below sees a reliable "no target" signal instead of
                     // publishing a stale coordinate/defender.
+                    // A plain MOVE parks below and dispatches no target, so it leaves the defender
+                    // as Java's CLIENT_ACTING_PLAYER(MOVE) does (:107-142 never sets defenderId; a
+                    // Shadowing player StepShadowing :90 made the defender keeps it, cert35
+                    // s1323165).
                     game.defender_id = None;
                 }
                 // A plain MOVE declaration PARKS, as Java's fold and GUI do. ParityRunner's
@@ -1080,7 +1085,7 @@ impl StepInitSelecting {
                 // StandUp and the Select sequence's negatrait block run only once the CLIENT_MOVE
                 // dispatches MOVE (:195-205, the `Action::Move` arm below); a deselect first never
                 // rolls them.
-                if pa == PlayerAction::Move && fired_declaration.is_none() && !shot_to_nothing {
+                if plain_move {
                     self.force_goto_on_dispatch = false;
                     self.dispatch_player_action = None;
                     Self::check_for_staller(game);
@@ -2597,6 +2602,34 @@ mod tests {
         assert!(!game.stalling, "resetStalling");
         assert!(!game.turn_data().turn_started);
         assert!(!game.acting_player.has_moved);
+    }
+
+    /// A plain MOVE declaration leaves `game.defenderId` alone. ParityRunner sends it as
+    /// `ClientCommandActingPlayer(pid, MOVE, false)` (:1325 random path, :1048 heuristic path);
+    /// bb2025 StepInitSelecting CLIENT_ACTING_PLAYER (:107-142: passState.reset,
+    /// changePlayerAction, checkForStaller) and executeStep (:479-486, prepareStandingUp) never
+    /// set it. cert35 s1323165: StepShadowing :90 made the shadower the defender, and the
+    /// shadower's pass-block MOVE (command 794) kept it in Java. The later CLIENT_MOVE dispatch
+    /// (:195-205) publishes no target from it either.
+    #[test]
+    fn a_plain_move_declaration_keeps_the_defender() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 7));
+        game.defender_id = Some("p1".into());
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::Move, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(AgentPrompt::Move { .. })), "{:?}", out.prompt);
+        assert_eq!(game.defender_id.as_deref(), Some("p1"), "CLIENT_ACTING_PLAYER(MOVE) keeps defenderId");
+        let out = step.handle_command(&Action::Move { path: vec![FieldCoordinate::new(13, 7)] },
+            &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Move)))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(_)
+            | StepParameter::FoulDefenderId(_) | StepParameter::GazeVictimId(_) | StepParameter::TargetCoordinate(_))),
+            "{:?}", out.published);
+        assert_eq!(game.defender_id.as_deref(), Some("p1"));
     }
 
     /// ParityRunner sendMoveAction DECLARE_JUMP (:5760-5778) at a parked MOVE: the

@@ -871,13 +871,17 @@ impl StepInitSelecting {
                 }
                 // (Java bb2020 has no canAvoidDodging arm: Incorporeal is bb2025's.)
                 let _ = incorporeal;
+                let plain_move = pa == PlayerAction::Move && fired_declaration.is_none() && !shot_to_nothing;
                 if let Some(def_id) = block_defender_id {
                     game.defender_id = Some(def_id.clone());
-                } else {
+                } else if !plain_move {
                     // No target chosen this activation (e.g. a HandOver/Pass whose receiver list is
                     // empty, or a no-defender block). Clear any stale defender from an earlier
                     // activation so the dispatch below sees a reliable "no target" signal instead of
                     // publishing a stale coordinate/defender.
+                    // A plain MOVE parks below and dispatches no target, so it leaves the defender
+                    // as Java's CLIENT_ACTING_PLAYER(MOVE) does (:102-139 never sets defenderId;
+                    // e.g. the Shadowing player StepShadowing :87 made the defender).
                     game.defender_id = None;
                 }
                 // A plain MOVE declaration PARKS, as Java's fold and GUI do: ParityRunner's
@@ -885,7 +889,7 @@ impl StepInitSelecting {
                 // the path or the deselect. bb2020 StepInitSelecting CLIENT_ACTING_PLAYER (:131-137)
                 // sets no dispatch for MOVE, and executeStep (:441-447) only runs prepareStandingUp;
                 // StandUp and the negatrait block wait for the CLIENT_MOVE (:177, `Action::Move`).
-                if pa == PlayerAction::Move && fired_declaration.is_none() && !shot_to_nothing {
+                if plain_move {
                     self.force_goto_on_dispatch = false;
                     self.dispatch_player_action = None;
                     Self::apply_moving_activation_updates(game, player_id, pa);
@@ -2198,6 +2202,33 @@ mod tests {
         assert_eq!(out.goto_label.as_deref(), Some("end_label"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(_))));
+    }
+
+    /// A plain MOVE declaration leaves `game.defenderId` alone. ParityRunner sends it as
+    /// `ClientCommandActingPlayer(pid, MOVE, false)` (:1325 random path, :1048 heuristic path);
+    /// bb2020 StepInitSelecting CLIENT_ACTING_PLAYER (:102-139: passState.reset,
+    /// changePlayerAction) and executeStep (prepareStandingUp) never set it, so a defender a
+    /// Shadowing roll left (bb2020 StepShadowing :87) survives the declaration and its CLIENT_MOVE
+    /// (:177), which publishes no target from it.
+    #[test]
+    fn a_plain_move_declaration_keeps_the_defender() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 7));
+        game.defender_id = Some("p1".into());
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::Move, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(AgentPrompt::Move { .. })), "{:?}", out.prompt);
+        assert_eq!(game.defender_id.as_deref(), Some("p1"), "CLIENT_ACTING_PLAYER(MOVE) keeps defenderId");
+        let out = step.handle_command(&Action::Move { path: vec![FieldCoordinate::new(13, 7)] },
+            &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Move)))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(_)
+            | StepParameter::FoulDefenderId(_) | StepParameter::GazeVictimId(_) | StepParameter::TargetCoordinate(_))),
+            "{:?}", out.published);
+        assert_eq!(game.defender_id.as_deref(), Some("p1"));
     }
 
     /// A hand-over's receiver IS parked in `game.defender_id` by the activation bridge, and must
