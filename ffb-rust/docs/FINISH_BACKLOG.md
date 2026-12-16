@@ -4232,6 +4232,18 @@ traced to the Java method, line by line.
     `loading_revision()` (dialog parameter, TURN_MODE model-change value, `Game.init_from`). Model
     reading only, no engine change. 1963972 states and actions identical; the 19-replay subset
     19/19; `cargo test --workspace` 16,938 passed.
+  - 12-16 **Audit: no other upstream enum value reaches an older loading revision** (agent).
+    Every Rust enum read from model JSON (model `init_from`, model-change values, dialog
+    parameters, reports, the step JSON of a resumed GameState, client commands) diffed against
+    the 3.2.0 enum in `ffb-java/`. Newly read as of `loading_revision()` on their existing §U1.5
+    switches: PlayerAction squigRage, ApothecaryMode squigRage, ApothecaryStatus pastries (3),
+    CatchScatterThrowInMode catchMissedBomb, SkillUse (4), ReRolledAction "Squig Rage" (+ the
+    step re-roll source), ReportId (3; ReportList fails below the switch as `forId(null)`),
+    ModelChangeId in `ModelChange.init_from`; TurnMode / PlayerChoiceMode also on the step resume
+    paths and the client commands. Left alone: NetCommandId (envelope), chat-text turn mode,
+    Usage, the dead `model/turn_mode.rs`. One unit test per family, each seen failing; workspace
+    16,962 passed; replay subset 19/19; 10 base cells 10/10 at base (cert35) and at u14head
+    (cert36h).
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
