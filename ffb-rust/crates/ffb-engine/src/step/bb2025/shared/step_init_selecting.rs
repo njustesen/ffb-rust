@@ -52,6 +52,21 @@ pub struct StepInitSelecting {
     /// CLIENT_THROW_TEAM_MATE (Java :290-308 publishes it and sets no defender), so the
     /// agents' no-defender deselect in execute_step does not apply.
     thrown_by_command: bool,
+    /// Rust bridging, live for one handle_command only: the target the agents fold into their
+    /// `ActivatePlayer` (`block_defender_id`), or the keg target of CLIENT_THROW_KEG. Java's
+    /// client sends it in the second command (CLIENT_BLOCK / CLIENT_FOUL / CLIENT_PASS /
+    /// CLIENT_HAND_OVER / CLIENT_GAZE / CLIENT_THROW_TEAM_MATE / CLIENT_THROW_KEG), whose arm only
+    /// PUBLISHES it (BLOCK_DEFENDER_ID, FOUL_DEFENDER_ID, TARGET_COORDINATE, GAZE_VICTIM_ID,
+    /// THROWN_PLAYER_ID, TARGET_PLAYER_ID); no line of StepInitSelecting (bb2025 :107-142,
+    /// :218-311, :430-434) calls `setDefenderId`. So the folded target rides here into
+    /// `execute_step`'s parameters and `game.defender_id` stays whatever it was (e.g. the
+    /// Shadowing player StepShadowing :90 made the defender).
+    folded_target: Option<String>,
+    /// Rust bridging, live for one handle_command only: the blitz's defender arrived in the
+    /// command itself (CLIENT_BLOCK :229-246, or CLIENT_USE_SKILL canAddBlockDie :378-398, which
+    /// publish BLOCK_DEFENDER_ID), so the agents' no-target blitz end in execute_step does not
+    /// apply. It used to read a `game.defender_id` left over from before.
+    block_by_command: bool,
 }
 
 impl StepInitSelecting {
@@ -65,6 +80,8 @@ impl StepInitSelecting {
             update_persistence: false,
             blitz_block_skill_pending: false,
             thrown_by_command: false,
+            folded_target: None,
+            block_by_command: false,
         }
     }
 }
@@ -178,7 +195,9 @@ impl Step for StepInitSelecting {
                 _ => {}
             }
         }
-        self.handle_command_inner(action, game, rng)
+        let out = self.handle_command_inner(action, game, rng);
+        self.folded_target = None;
+        out
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -230,7 +249,10 @@ impl StepInitSelecting {
     fn client_block_with(&mut self, flags: [bool; 5], defender_id: String, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let blitz = game.field_model.target_selection_state.is_some();
         self.dispatch_player_action = Some(if blitz { PlayerAction::Blitz } else { PlayerAction::Block });
-        self.execute_step(game, rng)
+        self.block_by_command = true;
+        let out = self.execute_step(game, rng);
+        self.block_by_command = false;
+        out
             .publish(StepParameter::BlockDefenderId(defender_id))
             .publish(StepParameter::UsingStab(flags[0]))
             .publish(StepParameter::UsingChainsaw(flags[1]))
@@ -812,7 +834,6 @@ impl StepInitSelecting {
                 if *player_action == PlayerActionChoice::MultipleBlock {
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::MultipleBlock, false);
-                    game.defender_id = None;
                     Self::check_for_staller(game);
                     return self.execute_step(game, rng);
                 }
@@ -825,7 +846,6 @@ impl StepInitSelecting {
                     game.original_bombardier = Some(player_id.clone());
                     game.throw_two_bombs = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::ThrowBomb, false);
-                    game.defender_id = None;
                     Self::check_for_staller(game);
                     return StepOutcome::cont()
                         .with_prompt(AgentPrompt::BombRethrow { player_id: player_id.clone() });
@@ -844,7 +864,6 @@ impl StepInitSelecting {
                     game.original_bombardier = None;
                     game.throw_two_bombs = None;
                     util_server_steps::change_player_action(game, player_id, pac_to_player_action(*player_action), false);
-                    game.defender_id = None;
                     Self::check_for_staller(game);
                     return StepOutcome::cont()
                         .with_prompt(AgentPrompt::BombRethrow { player_id: player_id.clone() });
@@ -856,7 +875,6 @@ impl StepInitSelecting {
                 if *player_action == PlayerActionChoice::BlackInk {
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::Move, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::BlackInk);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
@@ -888,7 +906,6 @@ impl StepInitSelecting {
                 {
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::BlitzMove, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::BlitzSelect);
                     self.force_goto_on_dispatch = true;
                     // Java's :114 arm does NOT return - it falls through to the shared tail of the
@@ -906,7 +923,6 @@ impl StepInitSelecting {
                 if *player_action == PlayerActionChoice::AutoGazeZoat {
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::Move, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::AutoGazeZoat);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
@@ -915,7 +931,6 @@ impl StepInitSelecting {
                 if *player_action == PlayerActionChoice::WisdomOfTheWhiteDwarf {
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::Move, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::WisdomOfTheWhiteDwarf);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
@@ -926,7 +941,6 @@ impl StepInitSelecting {
                     // CLIENT_USE_SKILL chain dispatches THEN_I_STARTED_BLASTIN with forceGoto.
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::Move, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::ThenIStartedBlastin);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
@@ -937,7 +951,6 @@ impl StepInitSelecting {
                     // CLIENT_USE_SKILL chain dispatches CATCH_OF_THE_DAY with forceGoto.
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::Move, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::CatchOfTheDay);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
@@ -948,7 +961,6 @@ impl StepInitSelecting {
                     // CLIENT_USE_SKILL chain dispatches BALEFUL_HEX with forceGoto.
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::Move, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::BalefulHex);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
@@ -959,7 +971,6 @@ impl StepInitSelecting {
                     // CLIENT_USE_SKILL chain dispatches LOOK_INTO_MY_EYES with forceGoto.
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::Move, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::LookIntoMyEyes);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
@@ -971,7 +982,6 @@ impl StepInitSelecting {
                     // dispatches RAIDING_PARTY with forceGotoOnDispatch.
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::Move, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::RaidingParty);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
@@ -980,7 +990,6 @@ impl StepInitSelecting {
                 if *player_action == PlayerActionChoice::Treacherous {
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::PassMove, false);
-                    game.defender_id = None;
                     self.dispatch_player_action = Some(PlayerAction::Treacherous);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
@@ -1012,7 +1021,6 @@ impl StepInitSelecting {
                 // player. Rust declared it and then deselected (star tier: Thorsson Stoutmead,
                 // bretonnian vs skaven bb2025 seeds 1/3/4).
                 if pa == PlayerAction::ThrowKeg && block_defender_id.is_none() {
-                    game.defender_id = None;
                     self.end_player_action = true;
                     return self.execute_step(game, rng);
                 }
@@ -1039,7 +1047,6 @@ impl StepInitSelecting {
                 if pa == PlayerAction::Gaze {
                     util_server_steps::change_player_action(game, player_id, PlayerAction::GazeMove, false);
                     if block_defender_id.is_none() {
-                        game.defender_id = None;
                         // Java: the GAZE_MOVE declaration is a CLIENT_ACTING_PLAYER, which runs
                         // `checkForStaller()` (a carrier with a free run reports stallerDetected),
                         // and the deselect that follows calls `getGameState().resetStalling()`
@@ -1062,19 +1069,15 @@ impl StepInitSelecting {
                     }
                 }
                 let plain_move = pa == PlayerAction::Move && fired_declaration.is_none() && !shot_to_nothing;
-                if let Some(def_id) = block_defender_id {
-                    game.defender_id = Some(def_id.clone());
-                } else if !plain_move {
-                    // No target chosen this activation (e.g. a HandOver/Pass whose receiver list is
-                    // empty, or a no-defender block). Clear any stale defender from an earlier
-                    // activation so the dispatch below sees a reliable "no target" signal instead of
-                    // publishing a stale coordinate/defender.
-                    // A plain MOVE parks below and dispatches no target, so it leaves the defender
-                    // as Java's CLIENT_ACTING_PLAYER(MOVE) does (:107-142 never sets defenderId; a
-                    // Shadowing player StepShadowing :90 made the defender keeps it, cert35
-                    // s1323165).
-                    game.defender_id = None;
-                }
+                // The folded target (the second command's target) rides on the step-local carrier
+                // into execute_step's parameters; `game.defender_id` is left alone, with or without
+                // a target, because neither CLIENT_ACTING_PLAYER (:107-142) nor the second
+                // command's arm (CLIENT_BLOCK :229-246, CLIENT_FOUL :218-227, CLIENT_GAZE :247-254,
+                // CLIENT_PASS :256-277, CLIENT_HAND_OVER :279-289, CLIENT_THROW_TEAM_MATE :290-311)
+                // sets it. A defender StepShadowing :90 left survives (cert35 s1323165); the
+                // action's own init step sets it where Java does (StepInitBlocking :220,
+                // StepInitFouling :141, StepInitThrowTeamMate :160, StepInitMoving :335).
+                self.folded_target = block_defender_id.clone();
                 // A plain MOVE declaration PARKS, as Java's fold and GUI do. ParityRunner's
                 // sendMoveAction (:5724-5803) sends the CLIENT_ACTING_PLAYER(MOVE) alone and, at
                 // phase 2, either the path (CLIENT_MOVE) or the deselect
@@ -1303,10 +1306,11 @@ impl StepInitSelecting {
             }
             // Java StepInitSelecting CLIENT_THROW_KEG (:430-434): TARGET_PLAYER_ID from the command,
             // dispatch THROW_KEG, executeStep. The target goes through the same channel as the
-            // agents' folded declaration (`defender_id`, turned into TARGET_PLAYER_ID by
-            // execute_step), so standing up and the dispatch are the folded path's.
+            // agents' folded declaration (`folded_target`, turned into TARGET_PLAYER_ID by
+            // execute_step), so standing up and the dispatch are the folded path's. Java sets no
+            // defender here.
             Action::ThrowKegAt { player_id } => {
-                game.defender_id = player_id.clone();
+                self.folded_target = player_id.clone();
                 self.dispatch_player_action = Some(PlayerAction::ThrowKeg);
                 return self.execute_step(game, rng);
             }
@@ -1440,7 +1444,9 @@ impl StepInitSelecting {
                         let selected = game.field_model.target_selection_state.as_ref()
                             .and_then(|t| t.get_selected_player_id().cloned());
                         self.dispatch_player_action = Some(PlayerAction::Blitz);
+                        self.block_by_command = selected.is_some();
                         let mut out = self.execute_step(game, rng);
+                        self.block_by_command = false;
                         if let Some(def) = selected {
                             out = out.publish(StepParameter::BlockDefenderId(def));
                         }
@@ -1710,7 +1716,7 @@ impl StepInitSelecting {
                         | PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate
                         | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb
                         | PlayerAction::HailMaryPass | PlayerAction::ThrowKeg)
-                    && game.defender_id.is_none()
+                    && self.folded_target.is_none()
                     && !(self.thrown_by_command
                         && matches!(dispatch, PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate))
                 {
@@ -1741,7 +1747,9 @@ impl StepInitSelecting {
                 } else {
                     None
                 };
-                if matches!(dispatch, PlayerAction::Blitz) && folded_target.is_none() && game.defender_id.is_none() {
+                if matches!(dispatch, PlayerAction::Blitz) && folded_target.is_none() && self.folded_target.is_none()
+                    && !self.block_by_command
+                {
                     return StepOutcome::goto(label)
                         .publish(StepParameter::EndTurn(true))
                         .publish(StepParameter::CheckForgo(true));
@@ -1792,12 +1800,13 @@ impl StepInitSelecting {
                         .publish(StepParameter::EndPlayerAction(true));
                 }
                 // Rust bridging: the agent chose its target at activation time
-                // (Action::ActivatePlayer.block_defender_id → game.defender_id), whereas Java's
+                // (Action::ActivatePlayer.block_defender_id → `self.folded_target`), whereas Java's
                 // client sends it later via CLIENT_BLOCK/CLIENT_FOUL/CLIENT_PASS/CLIENT_HAND_OVER.
                 // Thread it through to StepEndSelecting so the pushed action sequence starts with
                 // the target already set instead of waiting forever for a command nothing sends.
+                // Published only, as Java's arms do; `game.defender_id` is not the carrier.
                 let mut target_params: Vec<StepParameter> = Vec::new();
-                if let Some(def) = folded_target.or_else(|| game.defender_id.clone()) {
+                if let Some(def) = folded_target.or_else(|| self.folded_target.clone()) {
                     match dispatch {
                         PlayerAction::Block | PlayerAction::Blitz => {
                             target_params.push(StepParameter::BlockDefenderId(def));
@@ -1850,7 +1859,7 @@ impl StepInitSelecting {
                             }
                         }
                         // Throw/Kick Team-Mate: the agent chose the thrown player at activation time
-                        // (block_defender_id → game.defender_id). Hand it to StepInitThrowTeamMate,
+                        // (block_defender_id → folded_target). Hand it to StepInitThrowTeamMate,
                         // which picks it up and then prompts for the target square.
                         PlayerAction::ThrowTeamMate => {
                             target_params.push(StepParameter::ThrownPlayerId(Some(def)));
@@ -1870,20 +1879,6 @@ impl StepInitSelecting {
                         }
                         _ => {}
                     }
-                }
-                // Java never sets `defenderId` for a ball action: CLIENT_PASS / CLIENT_HAND_OVER
-                // carry the target in the command and `StepInitSelecting` only publishes it, so the
-                // client's `game.defenderId` stays null through the whole pass (incl. the pass-block
-                // window). The receiver was parked here only to be turned into TARGET_COORDINATE
-                // above -- clear it once it has been, so the client view matches (lizardman bb2025
-                // seed 10 i=86: passBlock window, Rust defenderId=home_09, Java null). The declared
-                // *_MOVE forms do not dispatch here and keep the parked target for the later give.
-                if matches!(dispatch,
-                        PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb
-                        | PlayerAction::HailMaryPass)
-                    && target_params.iter().any(|p| matches!(p, StepParameter::TargetCoordinate(_)))
-                {
-                    game.defender_id = None;
                 }
                 // A prone player (standing_up) must run the Select sequence's StandUp before its
                 // action, so it always proceeds via next() — even for Block/Blitz where
@@ -2632,6 +2627,77 @@ mod tests {
         assert_eq!(game.defender_id.as_deref(), Some("p1"));
     }
 
+    /// A folded ball action keeps `game.defenderId` and still gets its target. Java's client
+    /// sends CLIENT_ACTING_PLAYER(HAND_OVER_MOVE) then CLIENT_HAND_OVER; bb2025 StepInitSelecting
+    /// :107-142 and :279-289 publish the catcher's square as TARGET_COORDINATE and never call
+    /// `setDefenderId`, so a defender StepShadowing :90 left survives. A no-receiver hand-over is
+    /// ParityRunner's deselect (CLIENT_ACTING_PLAYER(null), :144-193), which keeps it too.
+    #[test]
+    fn a_folded_ball_action_keeps_the_defender_and_publishes_its_target() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 7));
+        game.field_model.set_player_coordinate("p2", FieldCoordinate::new(13, 7));
+        game.defender_id = Some("shadow".into());
+        let out = StepInitSelecting::new("end_label".into()).handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::HandOff,
+            block_defender_id: Some("p2".into()),
+        }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::HandOver)))),
+            "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::TargetCoordinate(c) if *c == FieldCoordinate::new(13, 7))),
+            "the receiver travels as TARGET_COORDINATE: {:?}", out.published);
+        assert_eq!(game.defender_id.as_deref(), Some("shadow"), "CLIENT_HAND_OVER sets no defender");
+
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 7));
+        game.defender_id = Some("shadow".into());
+        let out = StepInitSelecting::new("end_label".into()).handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::HandOff, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+            "no receiver: the deselect, not a hand-over at the stale defender: {:?}", out.published);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::TargetCoordinate(_))));
+        assert_eq!(game.defender_id.as_deref(), Some("shadow"), "the deselect sets no defender");
+    }
+
+    /// BLITZ: bb2025 StepInitSelecting :114-116 (`BLITZ_MOVE && targetSelectionState == null`)
+    /// sets fDispatchPlayerAction = BLITZ_SELECT, changeActingPlayer and forceGotoOnDispatch,
+    /// and no defender; the target is chosen later by StepSelectBlitzTarget.
+    #[test]
+    fn a_blitz_declaration_keeps_the_defender() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 7));
+        game.defender_id = Some("shadow".into());
+        let out = StepInitSelecting::new("end_label".into()).handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::Blitz, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::BlitzSelect)))),
+            "{:?}", out.published);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(_))));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::BlitzMove));
+        assert_eq!(game.defender_id.as_deref(), Some("shadow"), "the BLITZ_SELECT arm sets no defender");
+    }
+
+    /// A bridged skill declaration (Black Ink = CLIENT_ACTING_PLAYER(MOVE) + CLIENT_USE_SKILL):
+    /// bb2025 StepInitSelecting's CLIENT_USE_SKILL arm (:347-424, :400) sets fDispatchPlayerAction
+    /// = BLACK_INK with forceGotoOnDispatch and no defender; the gaze target is asked later.
+    #[test]
+    fn a_bridged_skill_declaration_keeps_the_defender() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 7));
+        game.defender_id = Some("shadow".into());
+        let out = StepInitSelecting::new("end_label".into()).handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::BlackInk, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::BlackInk)))),
+            "{:?}", out.published);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
+        assert_eq!(game.defender_id.as_deref(), Some("shadow"), "CLIENT_USE_SKILL(blackInk) sets no defender");
+    }
+
     /// ParityRunner sendMoveAction DECLARE_JUMP (:5760-5778) at a parked MOVE: the
     /// CLIENT_ACTING_PLAYER for the acting player with jumping = true reaches :107-142 again;
     /// the step stays parked, now jumping.
@@ -2652,38 +2718,23 @@ mod tests {
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
     }
 
-    /// A hand-over's receiver IS parked in `game.defender_id` by the activation bridge, and must
-    /// stay there — the pass sequence reads it downstream. Clearing it here was tried and measured
-    /// goblin 100/100 -> 4/100. The leak it caused (Animal Savagery lashing out at the receiver) is
-    /// fixed where Java's `getDefender()` would be null instead: see
-    /// `step_animal_savagery::adjacent_targets`.
+    /// A folded BLOCK publishes its defender as BLOCK_DEFENDER_ID (CLIENT_BLOCK :229-246) and sets
+    /// no game defender: StepInitBlocking (:220) does that, as in Java.
     #[test]
-    fn hand_over_keeps_its_receiver_as_the_bridged_defender() {
+    fn a_folded_block_publishes_its_defender_and_sets_none() {
         let mut game = make_game();
-        game.acting_player.player_id = Some("p1".into());
-        let mut step = StepInitSelecting::new("end_label".into());
-        let action = Action::ActivatePlayer {
-            player_id: "p1".into(),
-            player_action: PlayerActionChoice::HandOff,
-            block_defender_id: Some("p2".into()),
-        };
-        step.handle_command(&action, &mut game, &mut GameRng::new(0));
-        assert_eq!(game.defender_id.as_deref(), Some("p2"));
-    }
-
-    /// A BLOCK genuinely has a defender and must keep it.
-    #[test]
-    fn block_keeps_its_defender() {
-        let mut game = make_game();
-        game.acting_player.player_id = Some("p1".into());
+        game.defender_id = Some("shadow".into());
         let mut step = StepInitSelecting::new("end_label".into());
         let action = Action::ActivatePlayer {
             player_id: "p1".into(),
             player_action: PlayerActionChoice::Block,
             block_defender_id: Some("p2".into()),
         };
-        step.handle_command(&action, &mut game, &mut GameRng::new(0));
-        assert_eq!(game.defender_id.as_deref(), Some("p2"));
+        let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "p2")),
+            "{:?}", out.published);
+        assert_eq!(game.defender_id.as_deref(), Some("shadow"));
+        assert_eq!(step.folded_target, None, "the carrier lives for one command");
     }
 
     #[test]

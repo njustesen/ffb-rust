@@ -876,18 +876,15 @@ mod tests {
 
     // ── adjacent_targets ──────────────────────────────────────────────────────
 
-    /// Java's `game.getDefender()` is null during a pass or hand-over (the receiver rides in the
-    /// command), so its `adjacentTargets` defender branch contributes nothing. Rust's activation
-    /// bridge parks the receiver in `game.defender_id`, which previously let a confused thrower
-    /// lash out at its own receiver: chaos_dwarf vs chaos_pact seed 16 step 82.
-    /// ...and the DECLARED forms are the ones that actually reach this code. A negatrait rolled at
-    /// the start of an activation sees `HAND_OVER_MOVE`/`PASS_MOVE`; the bare `HandOver`/`Pass` are
-    /// what the action becomes only once the give is attempted, which a failed negatrait prevents.
-    /// Covering just the two bare variants therefore left the live path unguarded --
-    /// renegades_37733 bb2025 seed 23 i=63, where a HAND_OVER_MOVE Rat Ogre lashed out at its own
-    /// prone receiver and rolled 2 dice Java never rolled.
+    /// Java `AnimalSavageryBehaviour.adjacentTargets` (bb2025 :207-216, bb2020 the same) adds the
+    /// game's defender when it is an adjacent team-mate, whatever the action: no pass / hand-over
+    /// exception. (Rust had one while StepInitSelecting parked the folded receiver in
+    /// `game.defender_id` -- chaos_dwarf vs chaos_pact seed 16 step 82, renegades_37733 bb2025
+    /// seed 23 i=63; the receiver now rides on the step's own carrier, see
+    /// `a_folded_ball_action_keeps_the_defender_and_publishes_its_target`.) A defender Java holds
+    /// during a hand-over is a real one and counts.
     #[test]
-    fn adjacent_targets_ignores_the_bridged_receiver_on_a_hand_over() {
+    fn adjacent_targets_counts_the_defender_on_a_ball_action_too() {
         for action in [
             PlayerAction::HandOver,
             PlayerAction::HandOverMove,
@@ -896,14 +893,13 @@ mod tests {
         ] {
             let mut game = make_game();
             game.acting_player.player_action = Some(action);
-            add_player(&mut game, true, "receiver", vec![]);
-            game.defender_id = Some("receiver".into());
-            game.field_model.set_player_coordinate("receiver", FieldCoordinate::new(6, 5));
+            add_player(&mut game, true, "teammate", vec![]);
+            game.defender_id = Some("teammate".into());
+            game.field_model.set_player_coordinate("teammate", FieldCoordinate::new(6, 5));
             // PRONE: not blockable, so the defender branch is the only way it could be added.
-            game.field_model.set_player_state("receiver", ffb_model::enums::PlayerState::new(PS_PRONE));
+            game.field_model.set_player_state("teammate", ffb_model::enums::PlayerState::new(PS_PRONE));
             let targets = adjacent_targets(&game, &game.team_home, FieldCoordinate::new(5, 5));
-            assert!(!targets.contains("receiver"),
-                "{action:?} must not offer its receiver as an Animal Savagery lash-out target");
+            assert!(targets.contains("teammate"), "{action:?}: Java :211-214 adds the defender");
         }
     }
 
