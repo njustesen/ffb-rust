@@ -4244,6 +4244,12 @@ traced to the Java method, line by line.
     Usage, the dead `model/turn_mode.rs`. One unit test per family, each seen failing; workspace
     16,962 passed; replay subset 19/19; 10 base cells 10/10 at base (cert35) and at u14head
     (cert36h).
+  - 12-16 **Replays 1965996 (states line 1486) and 1966023 (line 1656), cert33r vs cert29_java:
+    already fixed by 4ca85b0eb** (agent). Java dumps (`D:/ffb_replay_parity/agent1965996`,
+    `agent1966023`) against the cert33r Rust dumps differ in one field only,
+    `dialogParameter/playerChoiceMode` = dwarfenWisdom (Rust) vs null (3.2.0): the same Dwarfen
+    Wisdom dialog as 1963972; cert33r's exe predates the fix. `ffb-replay` built from the cert13
+    head (cc8e81778): states 2/2 and actions 2/2 identical. No code change.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
