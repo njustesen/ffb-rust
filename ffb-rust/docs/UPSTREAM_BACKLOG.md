@@ -1347,6 +1347,11 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     Gates (`--n 3 --mask 0x1F`, fresh seeds): the 10 base cells plus goblin / halfling ×3 (bb2025
     ogre is the Kick Team-Mate team), base (bandc-base jar) 16/16, u14head (bandc-head jar) 16/16.
     `gui_check.py` has no TTM mode (scenarios: spectator / resume / admin / replay / timer), skipped.
+    **Decided 12-16 (me):** CLIENT_THROW_KEG with no player stays a deselect in Rust. Java
+    (:430-434) would dispatch and StepThrowKeg roll at a null target, but no Java client sends
+    that form (ThrowKegLogicModule :57 always names a player) and no agent does, so no game can
+    reach it; matching would port a null-target roll for an unreachable input. Revisit only if a
+    client or replay ever sends it.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
