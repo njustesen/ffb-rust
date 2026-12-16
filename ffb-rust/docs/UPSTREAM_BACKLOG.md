@@ -1180,6 +1180,25 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     ReRollService question (:75-79). The head file (`D:/ffb_scratch/u14_head`) is the same byte for
     byte. Rust marks at :243 and asks at :254, the same order. Only the pre-1121 mixed class asks
     first (:79-81 then :90), and today's fix covers that one. Code and tests unchanged, no gates run.
+  - 12-16 (agent, branch worktree-agent-a8a1fe73d95599e0e, commit d807e627d): **engine**, cert35
+    s1322284 (`replay`, Java DIVERGED before command 33 after 13 dice; binaries cert13 1ac83d8cb).
+    The first turn after a Cheering Fans tie (both teams +1 assist): the away Ball & Chain (ST 7)
+    starts its move at 13,7 next to its own ST 7 team-mate at 13,8. The only differing field
+    of the state is that team-mate's dice decoration: Java 2, Rust 1. Java
+    ServerUtilBlock.updateDiceDecorations :67-71 decorates a `canBlockSameTeamPlayer` attacker's
+    team-mates through the SAME addDiceDecorations (:90-122), so the count goes through
+    findNrOfBlockDice :146 -> bb2025 RollMechanic.getTotalAttackerStrength :565-578 (the acting
+    team's Cheering Fans assist; Horns; needsNoDiceDecorations, addBlockDie and the block kind as
+    for opponents). Rust had a separate team-mate loop with the bare findBlockStrength. Now one
+    loop over the opponents then the team-mates, `same_team` passed to `find_nr_of_block_dice`
+    (Java :164-167). Test `a_ball_and_chain_team_mate_decoration_counts_the_cheering_fans_assist`
+    (seen failing without the fix: 1 where 2). Found by dumping both states at line 33
+    (`FFB_TAPE_DUMP_AT=33 tape_replay`) and diffing the fields. Repro GREEN
+    (`D:/ffb_scratch/agentbc35_repro/bc35_repro`, cert35 jar: 1024 commands, SAME states=1025
+    reports=857 events=1378). `cargo test --workspace` green (16,946). Gate (`--mask 0x1F --n 3`,
+    fresh seeds): **13/13 at base** (cert35 jar, `D:/ffb_scratch/gate_agentbc35_base`) and **13/13
+    at u14head** (cert35h jar, `D:/ffb_scratch/gate_agentbc35_head`) -- the 10 base cells plus
+    goblin in all three editions (Ball & Chain); parity, reports, events and stack identical.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
