@@ -154,13 +154,11 @@ impl ModelChangeDataType {
                     |c| Ok(V::TrapDoor(c)),
                 )?
             }
-            // TurnModeFactory.forName: equalsIgnoreCase over values().
+            // TurnModeFactory.forName: equalsIgnoreCase over values() of the loading revision's
+            // enum (an upstream mode such as dwarfenWisdom is null to the 3.2.0 jar).
             T::TurnMode => {
                 let name = enum_name()?;
-                TurnMode::all()
-                    .iter()
-                    .copied()
-                    .find(|m| j::java_equals_ignore_case(m.name(), name))
+                TurnMode::for_name_at(name, crate::model::server_revision::loading_revision())
                     .map_or(V::Null, V::TurnMode)
             }
             T::Weather => Weather::for_name_ignore_case(enum_name()?).map_or(V::Null, V::Weather),
@@ -228,6 +226,23 @@ mod tests {
     fn null_is_null_for_every_type() {
         assert!(matches!(decode(ModelChangeDataType::Boolean, Value::Null).unwrap(), ModelChangeValue::Null));
         assert!(matches!(decode(ModelChangeDataType::Card, Value::Null).unwrap(), ModelChangeValue::Null));
+    }
+
+    /// 3.2.0 `TurnMode.java:23` ends at THEN_I_STARTED_BLASTIN, so `TurnModeFactory.forName`
+    /// (the TURN_MODE model-change value) is null on the 3.2.0 jar for an upstream mode: a
+    /// `gameSetTurnMode dwarfenWisdom` leaves Java's turnMode null (replay 1963972 states line 3328,
+    /// R8.1 2026-12-16); a game loaded as of the mode's switch keeps it.
+    #[test]
+    fn an_upstream_turn_mode_is_unknown_to_an_older_loading_revision() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        for name in ["dwarfenWisdom", "placeCarriedPlayer", "dumpOffPassBlock"] {
+            assert!(matches!(decode(ModelChangeDataType::TurnMode, json!(name)).unwrap(), ModelChangeValue::Null), "{name}");
+        }
+        assert!(matches!(decode(ModelChangeDataType::TurnMode, json!("thenIStartedBlastin")).unwrap(),
+                         ModelChangeValue::TurnMode(TurnMode::ThenIStartedBlastin)));
+        let _g = LoadingRevision::set(ServerRevision::newest());
+        assert!(matches!(decode(ModelChangeDataType::TurnMode, json!("dwarfenWisdom")).unwrap(),
+                         ModelChangeValue::TurnMode(TurnMode::DwarfenWisdom)));
     }
 
     #[test]

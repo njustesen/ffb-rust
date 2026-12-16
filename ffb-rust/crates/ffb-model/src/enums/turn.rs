@@ -93,6 +93,27 @@ impl TurnMode {
         Self::all().iter().copied().find(|v| v.name().eq_ignore_ascii_case(name))
     }
 
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this mode
+    /// to `TurnMode`; `None` for the modes of 3.2.0 (`ffb-common/.../TurnMode.java:23` ends at
+    /// THEN_I_STARTED_BLASTIN).
+    pub fn introduced_by(self) -> Option<usize> {
+        use crate::model::server_revision::sw;
+        match self {
+            TurnMode::PlaceCarriedPlayer => Some(sw::ILL_CARRY_YOU),
+            TurnMode::DwarfenWisdom => Some(sw::DWARFEN_WISDOM),
+            TurnMode::DumpOffPassBlock => Some(sw::DUMP_OFF_PASS_BLOCK),
+            _ => None,
+        }
+    }
+
+    /// `TurnModeFactory.forName` of the Java server at `revision`: `equalsIgnoreCase` over that
+    /// server's `values()`; a mode it does not have yet is unknown (`None` = Java null).
+    pub fn for_name_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Option<TurnMode> {
+        Self::all().iter().copied()
+            .filter(|m| m.introduced_by().map_or(true, |s| revision.is_on(s)))
+            .find(|m| crate::util::java_json::java_equals_ignore_case(m.name(), name))
+    }
+
     pub fn all() -> &'static [TurnMode] {
         &[
             TurnMode::Regular,
