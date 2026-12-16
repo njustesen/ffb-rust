@@ -688,6 +688,28 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     `--n 3 --mask 0x1F` **10/10 at base** (cert34 jar, 1322008-1322039) and **10/10 at u14head**
     (cert34h jar, 1322040-1322071); plus bb2020 renegades_sk, bb2025 renegades_37733_sk and
     renegades_sk 3/3 each at base (`D:/ffb_scratch/rg34/`).
+  - 2026-12-16 (view agent, branch worktree-agent-ae7b90fd9aafbd8e5): **cert35h views, 0 identical
+    steps in every cell** (`D:/ffb_view_cert35h_mirror1.0`; parity, reports, events and stack all
+    identical). `client_view_check.py` named one path: `turnData{Home,Away}.blitzingPlayerId`, Java
+    `null` (or the blitzer) where Rust had no key. Upstream d066a210b (PR #246 "blitz icon", merged
+    5faae79bd, master 06-21 19:41) adds `TurnData.fBlitzingPlayerId`: `setBlitzUsed` sets it to the
+    acting player when the flag changes (head TurnData.java:162-169), `startTurn` clears it
+    (:392-394), `toJsonValue` writes it, null included (:473), `initFrom` reads it (:513). No
+    ModelChangeId: the client's own setBlitzUsed fills it. The U1.2 ledger had it as client-only
+    (delta row 35), so no switch existed. Rust: new switch BLITZING_PLAYER_IN_TURN_DATA (before
+    n99; in 0909, 1121 and the head). Every engine write of the flag goes through
+    `Game::set_blitz_used` / `TurnData::set_blitz_used`; the key is written only from the switch on,
+    so the 3.2.0 JSON is unchanged. ModelChangeProcessor applies it like the Java client. The server
+    diff sends turnDataSetBlitzUsed after the acting-player changes where the key exists, which is
+    Java's order. Tests `blitzing_player_id_follows_set_blitz_used` and
+    `blitzing_player_id_is_in_the_json_from_the_switch_on` (turn_data.rs, red first: no setter or
+    key), plus `head_blitzing_player_travels_with_blitz_used` (model_change_diff.rs). No harness
+    change, no new jar. Gates: workspace **16,945 passed / 0 failed**. View suite, exe
+    `D:/ffb_scratch/agentview/ffb-parity-av.exe`, fresh seeds, at u14head (`ffb-ai-cert35h.jar`):
+    bb2016 amazon 322/322, bb2016 dwarf 266/266, bb2020 black_orc 264/264, bb2025 human 246/246
+    identical (1322270-1322277). At base (`ffb-ai-cert35.jar`): bb2016 amazon 264/264, bb2025
+    human 272/272 (1322279-1322282). All with parity, reports, events and stack clean
+    (`D:/ffb_scratch/agentview/{head,base}/summary.txt`).
 
 ## U2 — BB2025 replays on the head oracle
 
