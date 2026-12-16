@@ -49,7 +49,9 @@ fn reset_inducements(set: &mut InducementSet) {
 }
 
 fn known_model_change(name: &str) -> bool {
-    ModelChangeId::VALUES.iter().any(|id| id.get_name() == name)
+    // KNOWN_MODEL_CHANGES of the jar that loads (3.2.0: no upstream ids such as
+    // actingPlayerSetInitialAdjacentPartnerIds; R8.1 2026-12-15).
+    ModelChangeId::is_known_at(name, ffb_model::model::server_revision::loading_revision())
 }
 
 /// Replays one `.ffbr`; `keep_texts` also keeps every canonical text (for dumps).
@@ -176,6 +178,10 @@ fn replay_into(
     let want = end_tuple(&end_game);
     out.end_score = (want[0], want[1]);
     let mut game: Game = super::start_of_game::start_of_game(end_game)?;
+    // The game behaves as the jar that replays it (the 3.2.0 oracle unless a LoadingRevision is
+    // set), not as Game's default, the newest upstream: the MoveDecisionEngine records and every
+    // mechanic the records call read the switches from here (R8.1 2026-12-15).
+    game.server_revision = ffb_model::model::server_revision::loading_revision();
     let processor = ModelChangeProcessor::new();
 
     for (i, cmd) in commands.iter_mut().enumerate().skip(start_idx + 1) {

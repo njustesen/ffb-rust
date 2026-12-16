@@ -166,6 +166,16 @@ impl Prayer {
         }
     }
 
+    /// Java bb2025 `Prayer.valueOf(name)` of the server at `revision`: BLESSING_OF_NUFFLE is a
+    /// constant only from §U1.5 PRAYER_BLESSING_OF_NUFFLE on (44a4a49ff); the 3.2.0 enum
+    /// (`ffb-common/.../inducement/bb2025/Prayer.java`) has BLESSED_STATUE_OF_NUFFLE instead.
+    pub fn value_of_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Option<Self> {
+        Self::for_enum_name(name).filter(|p| {
+            *p != Prayer::BLESSING_OF_NUFFLE
+                || revision.is_on(crate::model::server_revision::sw::PRAYER_BLESSING_OF_NUFFLE)
+        })
+    }
+
     /// Java: name() — enum constant name used for serialization.
     pub fn name(self) -> &'static str {
         match self {

@@ -29,7 +29,7 @@ impl crate::xml::i_xml_readable::IXmlReadable for GameOptions {
         use crate::xml::util_xml::get_string_attribute;
         if tag == "option" {
             let name = get_string_attribute(atts, "name").unwrap_or_default();
-            if let Some(id) = GameOptionEnum::for_name(&name) {
+            if let Some(id) = GameOptionEnum::for_name_at(&name, crate::model::server_revision::loading_revision()) {
                 let mut option = GameOptionFactory::new().create_game_option(id);
                 if let (Some(o), Some(value)) = (option.as_mut(), get_string_attribute(atts, "value")) {
                     o.set_value(&value);
@@ -223,7 +223,11 @@ impl GameOptions {
             .ok_or("GameOptions.initFrom: gameOptionArray missing")?;
         let factory = GameOptionFactory::new();
         for element in option_array {
-            let id = element.get("gameOptionId").and_then(|v| v.as_str()).and_then(GameOptionEnum::for_name);
+            // The id as the loading revision's GameOptionId knows it (an upstream id is unknown
+            // to the 3.2.0 jar and dropped there).
+            let loading = crate::model::server_revision::loading_revision();
+            let id = element.get("gameOptionId").and_then(|v| v.as_str())
+                .and_then(|n| GameOptionEnum::for_name_at(n, loading));
             let Some(id) = id else { continue };
             let mut option = factory.create_game_option(id);
             if let Some(opt) = option.as_mut() {
@@ -336,6 +340,39 @@ mod tests {
         assert_eq!(opts.get("rulesVersion"), Some("BB2016"));
         let back = opts.to_json_value();
         assert_eq!(back["gameOptionArray"].as_array().unwrap().len(), 3);
+    }
+
+    /// 3.2.0 `GameOptionFactory.fromJsonValue` (`GameOptionFactory.java:406-409`) creates no
+    /// option for an id its `GameOptionId` lacks (`timeoutAllowed`, `enableGettingEven`, ... are
+    /// upstream), so a FUMBBL game loaded by the 3.2.0 jar does not carry them; a game loaded as of
+    /// a revision that has them keeps them. R8.1 2026-12-15: every replay's state hash differed at
+    /// sync 1 because Rust kept the four such ids the FUMBBL replays send.
+    #[test]
+    fn init_from_drops_option_ids_the_loading_revision_does_not_know() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let json = serde_json::json!({ "gameOptionArray": [
+            { "gameOptionId": "rulesVersion", "gameOptionValue": "BB2025" },
+            { "gameOptionId": "turntime", "gameOptionValue": "240" },
+            { "gameOptionId": "timeoutAllowed", "gameOptionValue": "true" },
+            { "gameOptionId": "enableGettingEven", "gameOptionValue": "true" },
+            { "gameOptionId": "inducementJosefBugmanMax", "gameOptionValue": "1" },
+            { "gameOptionId": "inducementsAllowUnderdogSpending", "gameOptionValue": "true" },
+            { "gameOptionId": "grabCancelsSidestepDuringBlitz", "gameOptionValue": "true" },
+            { "gameOptionId": "carriedPlayerBouncesFromCarrier", "gameOptionValue": "true" },
+            { "gameOptionId": "inducementBretonnianPastriesMax", "gameOptionValue": "5" },
+        ]});
+        let load = |rev: ServerRevision| {
+            let _g = LoadingRevision::set(rev);
+            let mut opts = GameOptions::new();
+            opts.init_from(&json).unwrap();
+            let mut ids: Vec<String> = opts.options.keys().cloned().collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(load(ServerRevision::base()), vec!["rulesVersion", "turntime"]);
+        // 0909: every upstream id but Bretonnian Pastries (master 12-05).
+        assert_eq!(load(ServerRevision::at("0909").unwrap()).len(), 8);
+        assert_eq!(load(ServerRevision::newest()).len(), 9);
     }
 
     #[test]

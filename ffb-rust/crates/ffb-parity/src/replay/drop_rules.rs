@@ -83,7 +83,9 @@ pub fn drop_unknown_values(rules: Rules, options: &GameOptions, mc: &mut Value) 
             if let (true, Some(Value::String(name))) = (has_prayer_factory, value.as_deref()) {
                 let known = match rules {
                     Rules::Bb2020 => ffb_model::inducement::bb2020::prayer::Prayer::for_enum_name(name).is_some(),
-                    _ => ffb_model::inducement::bb2025::prayer::Prayer::for_enum_name(name).is_some(),
+                    // the bb2025 enum of the jar that loads (3.2.0: no BLESSING_OF_NUFFLE)
+                    _ => ffb_model::inducement::bb2025::prayer::Prayer::value_of_at(
+                        name, ffb_model::model::server_revision::loading_revision()).is_some(),
                 };
                 if !known {
                     keys.push(format!("{id}={name}"));
@@ -173,6 +175,19 @@ mod tests {
 
         let mut mc = json!({"modelChangeId": "inducementSetAddPrayer", "modelChangeValue": "Blessing of Nuffle"});
         assert!(drop_unknown_values(Rules::Bb2025, &options, &mut mc).unwrap().0);
+        // FumbblReplayParser.dropUnknownValues: prayers.valueOf("BLESSING_OF_NUFFLE") throws on the
+        // 3.2.0 bb2025 Prayer enum (Prayer.java:93 has only BLESSED_STATUE_OF_NUFFLE), so the
+        // change is dropped (replay 1965894 sync 8, R8.1 2026-12-15); a head-loaded game keeps it.
+        let mut mc = json!({"modelChangeId": "fieldModelAddPrayer", "modelChangeKey": "p1", "modelChangeValue": "BLESSING_OF_NUFFLE"});
+        assert_eq!(drop_unknown_values(Rules::Bb2025, &options, &mut mc).unwrap(),
+                   (true, vec!["fieldModelAddPrayer=BLESSING_OF_NUFFLE".to_string()]));
+        {
+            let _g = ffb_model::model::server_revision::LoadingRevision::set(
+                ffb_model::model::server_revision::ServerRevision::newest());
+            assert!(!drop_unknown_values(Rules::Bb2025, &options, &mut mc).unwrap().0);
+        }
+        let mut mc = json!({"modelChangeId": "fieldModelAddPrayer", "modelChangeKey": "p1", "modelChangeValue": "BLESSED_STATUE_OF_NUFFLE"});
+        assert!(!drop_unknown_values(Rules::Bb2025, &options, &mut mc).unwrap().0);
         // BB2016 has no prayer factory: kept
         assert!(!drop_unknown_values(Rules::Bb2016, &options, &mut mc).unwrap().0);
     }

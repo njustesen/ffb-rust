@@ -445,6 +445,24 @@ pub enum ModelChangeId {
 }
 
 impl ModelChangeId {
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this id to
+    /// `ModelChangeId`; `None` for the ids of 3.2.0 (`ffb-common/.../model/change/ModelChangeId.java`).
+    pub fn introduced_by(self) -> Option<usize> {
+        use crate::model::server_revision::sw;
+        match self {
+            ModelChangeId::ActingPlayerSetInitialAdjacentPartnerIds => Some(sw::ILL_CARRY_YOU),
+            ModelChangeId::ActingPlayerSetAwaitingActionDeclaration => Some(sw::SQUIG_RAGE),
+            ModelChangeId::TurnDataSetCheeringFansBlockAssist => Some(sw::CHEERING_FANS_IN_TURN_DATA),
+            _ => None,
+        }
+    }
+
+    /// Whether `ModelChangeId` of the Java server at `revision` has a constant named `name`
+    /// (exact, as `valueOf` over the ids' names).
+    pub fn is_known_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> bool {
+        Self::VALUES.iter().any(|id| id.get_name() == name && id.introduced_by().map_or(true, |s| revision.is_on(s)))
+    }
+
     /// Every constant, Java `values()` order.
     pub const VALUES: &'static [ModelChangeId] = &[
         ModelChangeId::ActingPlayerMarkSkillUsed,
@@ -1044,6 +1062,22 @@ mod tests {
         // turnDataSetCheeringFansBlockAssist is known since §U1.5 n36 (CHEERING_FANS_IN_TURN_DATA).
         assert_eq!(ModelChangeId::for_name("turnDataSetCheeringFansBlockAssist"),
             Some(ModelChangeId::TurnDataSetCheeringFansBlockAssist));
+    }
+
+    /// The 3.2.0 `ModelChangeId.java` (169 ids) has none of the three upstream ids, so the
+    /// harness's KNOWN_MODEL_CHANGES on the 3.2.0 jar drops them (R8.1 2026-12-15: Rust kept
+    /// actingPlayerSetInitialAdjacentPartnerIds, and every replay's dropped-change count differed).
+    #[test]
+    fn upstream_model_change_ids_are_known_from_their_switch_on() {
+        use crate::model::server_revision::ServerRevision;
+        let base = ServerRevision::base();
+        for n in ["actingPlayerSetInitialAdjacentPartnerIds", "actingPlayerSetAwaitingActionDeclaration",
+                  "turnDataSetCheeringFansBlockAssist"] {
+            assert!(!ModelChangeId::is_known_at(n, base), "{n}");
+            assert!(ModelChangeId::is_known_at(n, ServerRevision::newest()), "{n}");
+        }
+        assert_eq!(ModelChangeId::VALUES.iter().filter(|id| ModelChangeId::is_known_at(id.get_name(), base)).count(), 169);
+        assert!(ModelChangeId::is_known_at("actingPlayerSetInitialAdjacentPartnerIds", ServerRevision::at("0909").unwrap()));
     }
 
     /// The Java names that do not follow the constant name (ModelChangeId.java).

@@ -492,7 +492,10 @@ impl DialogParameterFactory {
             return Ok(None);
         }
         let obj = crate::util::java_json::to_json_object(json)?;
-        let dialog_id = super::util_dialog_parameter::get_dialog_id(obj)?;
+        // DialogIdFactory of the jar that loads: an upstream id is unknown to 3.2.0 (null).
+        let loading = crate::model::server_revision::loading_revision();
+        let dialog_id = super::util_dialog_parameter::get_dialog_id(obj)?
+            .filter(|d| d.introduced_by().map_or(true, |s| loading.is_on(s)));
         let mut dialog_parameter = self.create_dialog_parameter(dialog_id);
         if let Some(p) = dialog_parameter.as_mut() {
             p.init_from(rules, json)?;
@@ -505,6 +508,23 @@ impl DialogParameterFactory {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// 3.2.0 `DialogId.java:35` ends at PUNT_TO_CROWD: `DialogIdFactory.forName("reRollModifierChoice")`
+    /// is null there and `DialogParameterFactory.forJsonValue` creates no parameter, so a game the
+    /// 3.2.0 jar loads has no dialog (replay 1966100 sync 377, R8.1 2026-12-15); a game loaded as
+    /// of OPTIONAL_DODGE_MODIFIERS has it.
+    #[test]
+    fn an_upstream_dialog_id_is_unknown_to_an_older_loading_revision() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let f = DialogParameterFactory::new();
+        let j = json!({"dialogId": "reRollModifierChoice", "playerId": "p1", "reRolledAction": "Pick Up",
+                       "minimumRoll": 3, "roll": 2, "fumble": false, "reRollProperties": ["TRR"],
+                       "messageArray": [], "modifierOptions": [], "modifierCombinations": [],
+                       "defaultValueKey": null, "skill": null});
+        assert!(f.for_json_value(Rules::Bb2025, &j).unwrap().is_none());
+        let _g = LoadingRevision::set(ServerRevision::newest());
+        assert_eq!(f.for_json_value(Rules::Bb2025, &j).unwrap().map(|p| p.get_id()), Some(DialogId::RE_ROLL_MODIFIER_CHOICE));
+    }
 
     #[test]
     fn known_dialog_id_creates_its_parameter() {
