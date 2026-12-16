@@ -229,6 +229,26 @@ impl PlayerChoiceMode {
         Self::all().iter().copied().find(|v| crate::util::java_json::java_equals_ignore_case(v.get_name(), name))
     }
 
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this mode
+    /// to `PlayerChoiceMode`; `None` for the modes of 3.2.0 (`ffb-common/.../PlayerChoiceMode.java:8-17`
+    /// ends at AUTO_GAZE_ZOAT).
+    pub fn introduced_by(self) -> Option<usize> {
+        use crate::model::server_revision::sw;
+        match self {
+            PlayerChoiceMode::ILL_CARRY_YOU => Some(sw::ILL_CARRY_YOU),
+            PlayerChoiceMode::DWARFEN_WISDOM => Some(sw::DWARFEN_WISDOM),
+            PlayerChoiceMode::SQUIG_RAGE => Some(sw::SQUIG_RAGE),
+            PlayerChoiceMode::CATCH => Some(sw::DIVING_CATCH_CHOICE),
+            _ => None,
+        }
+    }
+
+    /// `PlayerChoiceModeFactory.forName` of the Java server at `revision`: a mode that server's
+    /// enum does not have yet is unknown (`None` = Java null).
+    pub fn for_name_ignore_case_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Option<Self> {
+        Self::for_name_ignore_case(name).filter(|m| m.introduced_by().map_or(true, |s| revision.is_on(s)))
+    }
+
     fn all() -> &'static [PlayerChoiceMode] {
         &[
             PlayerChoiceMode::TENTACLES,

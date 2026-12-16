@@ -872,9 +872,9 @@ impl Game {
         self.concession_possible = j::get_boolean(obj, "concessionPossible")?;
         self.testing = j::get_boolean(obj, "testing")?;
         let turn_mode_for_name = |key: &str| -> Result<Option<TurnMode>, String> {
-            Ok(j::get_enum_name(obj, key)?.and_then(|name| {
-                TurnMode::all().iter().copied().find(|m| j::java_equals_ignore_case(m.name(), name))
-            }))
+            // TurnModeFactory.forName of the loading revision's enum
+            Ok(j::get_enum_name(obj, key)?
+                .and_then(|name| TurnMode::for_name_at(name, crate::model::server_revision::loading_revision())))
         };
         self.turn_mode = turn_mode_for_name("turnMode")?
             .ok_or_else(|| format!("turnMode: null ({:?}) -- the Rust Game cannot hold a null turn mode", obj.get("turnMode")))?;

@@ -56,9 +56,11 @@ impl DialogPlayerChoiceParameter {
         super::util_dialog_parameter::validate_dialog_id_json(DialogId::PLAYER_CHOICE, obj)?;
         self.team_id = jj::get_string(obj, "teamId")?;
         // JsonEnumWithNameOption over PlayerChoiceModeFactory: equalsIgnoreCase, unknown -> null
-        // (e.g. a newer server's mode), which toJsonValue then writes as null.
+        // (e.g. a newer server's mode), which toJsonValue then writes as null. The enum is the
+        // loading revision's: an upstream mode (dwarfenWisdom, ...) is null to the 3.2.0 jar.
+        let loading = crate::model::server_revision::loading_revision();
         self.player_choice_mode = jj::get_enum_name(obj, "playerChoiceMode")?
-            .and_then(crate::model::player_choice_mode::PlayerChoiceMode::for_name_ignore_case)
+            .and_then(|n| crate::model::player_choice_mode::PlayerChoiceMode::for_name_ignore_case_at(n, loading))
             .map(|mode| mode.get_name().to_string());
         self.max_selects = jj::get_int(obj, "maxSelects")?;
         Self::add_provided(&mut self.player_ids, jj::get_string_array(obj, "playerIds")?);
@@ -124,6 +126,24 @@ mod json_tests {
     #[test]
     fn unknown_mode_is_null_and_ids_are_filtered() {
         assert_eq!(round_trip(Rules::Bb2025, json!({"dialogId": "playerChoice", "teamId": "t1", "playerChoiceMode": "aNewerServerMode", "playerIds": ["p1", "", null], "descriptions": ["x", ""]})).unwrap(), json!({"dialogId": "playerChoice", "teamId": "t1", "playerChoiceMode": null, "maxSelects": 0, "minSelects": 0, "playerIds": ["p1"], "descriptions": ["x"]}));
+    }
+
+    /// 3.2.0 `PlayerChoiceMode.java:8-17` ends at AUTO_GAZE_ZOAT, so `DialogPlayerChoiceParameter.initFrom`
+    /// (`DialogPlayerChoiceParameter.java:142`, PlayerChoiceModeFactory.forName) reads an upstream
+    /// mode as null on the 3.2.0 jar (replay 1963972 states line 3327: a Dwarfen Wisdom dialog,
+    /// R8.1 2026-12-16); a game loaded as of DWARFEN_WISDOM keeps the mode.
+    #[test]
+    fn an_upstream_mode_is_unknown_to_an_older_loading_revision() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let input = json!({"dialogId": "playerChoice", "teamId": "t1", "playerChoiceMode": "dwarfenWisdom", "maxSelects": 3, "minSelects": 0, "playerIds": ["p1"], "descriptions": []});
+        for mode in ["dwarfenWisdom", "illCarryYou", "squigRage", "catch"] {
+            let mut i = input.clone();
+            i["playerChoiceMode"] = json!(mode);
+            assert_eq!(round_trip(Rules::Bb2025, i).unwrap()["playerChoiceMode"], Value::Null, "{mode}");
+        }
+        assert_eq!(round_trip(Rules::Bb2025, json!({"dialogId": "playerChoice", "playerChoiceMode": "autoGazeZoat"})).unwrap()["playerChoiceMode"], json!("autoGazeZoat"));
+        let _g = LoadingRevision::set(ServerRevision::newest());
+        assert_eq!(round_trip(Rules::Bb2025, input).unwrap()["playerChoiceMode"], json!("dwarfenWisdom"));
     }
 
     #[test]

@@ -4224,6 +4224,14 @@ traced to the Java method, line by line.
     running into `D:/ffb_replay_parity/cert29_java`) and at rules level; `cargo test` count; the
     census regenerated with cert29's step counts; then the verdict, push and merge to main; the
     human two-window game (the user's).
+  - 12-16 **Replay 1963972 (cert33r vs cert29_java, states line 3327 of 3,677): fixed** (4ca85b0eb).
+    A Dwarfen Wisdom player-choice dialog, then `gameSetTurnMode dwarfenWisdom`: the 3.2.0 enums
+    end at AUTO_GAZE_ZOAT (`PlayerChoiceMode.java:8-17`) and THEN_I_STARTED_BLASTIN
+    (`TurnMode.java:23`), so the jar reads both as null; Rust knew the §U1.5 modes. Same kind as
+    03342da7f: `PlayerChoiceMode` / `TurnMode` got `introduced_by` and read as of
+    `loading_revision()` (dialog parameter, TURN_MODE model-change value, `Game.init_from`). Model
+    reading only, no engine change. 1963972 states and actions identical; the 19-replay subset
+    19/19; `cargo test --workspace` 16,938 passed.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
