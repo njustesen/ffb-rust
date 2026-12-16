@@ -464,7 +464,7 @@ impl ActingPlayer {
         self.has_fouled = j::get_boolean(o, "hasFouled")?;
         self.has_moved = j::get_boolean(o, "hasMoved")?;
         self.has_passed = j::get_boolean(o, "hasPassed")?;
-        self.player_action = j::get_enum_name(o, "playerAction")?.and_then(PlayerAction::from_name);
+        self.player_action = j::get_enum_name(o, "playerAction")?.and_then(PlayerAction::for_name_loaded);
         self.standing_up = j::get_boolean(o, "standingUp")?;
         self.suffering_animosity = j::get_boolean(o, "sufferingAnimosity")?;
         self.suffering_blood_lust = j::get_boolean(o, "sufferingBloodlust")?;

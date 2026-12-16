@@ -49,7 +49,7 @@ impl ClientCommandActingPlayer {
         Self {
             entropy: base.entropy,
             player_id: json.get("playerId").and_then(|v| v.as_str()).map(|s| s.to_string()),
-            player_action: json.get("playerAction").and_then(|v| v.as_str()).and_then(PlayerAction::from_name),
+            player_action: json.get("playerAction").and_then(|v| v.as_str()).and_then(PlayerAction::for_name_loaded),
             jumping: json.get("leaping").and_then(|v| v.as_bool()).unwrap_or(false),
         }
     }

@@ -56,7 +56,7 @@ impl DialogReRollParameter {
         super::util_dialog_parameter::validate_dialog_id_json(DialogId::RE_ROLL, obj)?;
         self.player_id = jj::get_string(obj, "playerId")?;
         self.re_rolled_action = jj::get_enum_name(obj, "reRolledAction")?
-            .and_then(ReRolledActions::for_name_shared)
+            .and_then(|n| ReRolledActions::for_name_shared_at(n, crate::model::server_revision::loading_revision()))
             .map(|a| a.get_name().to_string());
         self.minimum_roll = jj::get_int(obj, "minimumRoll")?;
         self.team_re_roll_option = jj::get_boolean(obj, "teamReRollOption")?;
@@ -165,6 +165,19 @@ mod tests {
         let ok = json!({"dialogId": "reRoll", "teamReRollOption": false, "proReRollOption": false, "fumble": false,
             "menuProperty": "SETTING.reRollBallAndChain"});
         assert_eq!(round_trip(Rules::Bb2025, ok).unwrap()["menuProperty"], json!("setting.reRollBallAndChain"));
+    }
+
+    /// `DialogReRollParameter.initFrom` (:143, `RE_ROLLED_ACTION.getFrom` over the jar's
+    /// ReRolledActionFactory): 3.2.0 `ReRolledActions.java:53-54` has no SQUIG_RAGE ("Squig Rage",
+    /// §U1.5 SQUIG_RAGE), so the action is null there; the head keeps it.
+    #[test]
+    fn an_upstream_re_rolled_action_is_unknown_to_an_older_loading_revision() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let input = json!({"dialogId": "reRoll", "reRolledAction": "Squig Rage",
+            "teamReRollOption": true, "proReRollOption": false, "fumble": false});
+        assert_eq!(round_trip(Rules::Bb2025, input.clone()).unwrap()["reRolledAction"], json!(null));
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        assert_eq!(round_trip(Rules::Bb2025, input).unwrap()["reRolledAction"], json!("Squig Rage"));
     }
 
     #[test]

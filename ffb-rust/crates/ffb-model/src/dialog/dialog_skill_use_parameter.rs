@@ -84,7 +84,7 @@ impl DialogSkillUseParameter {
             self.show_never_use = jj::get_boolean(obj, "showNeverUse")?;
         }
         // Newer-server members (e.g. `messageArray`) are not read: they vanish.
-        self.skill_use = jj::get_enum_name(obj, "skillUse")?.and_then(SkillUse::for_name_java).map(|u| u.get_name().to_string());
+        self.skill_use = jj::get_enum_name(obj, "skillUse")?.and_then(|n| SkillUse::for_name_java_at(n, crate::model::server_revision::loading_revision())).map(|u| u.get_name().to_string());
         Ok(())
     }
 
@@ -159,6 +159,33 @@ mod tests {
         assert!(p.to_json_value(Rules::Bb2025).unwrap().get("playerCoordinate").is_none());
         p.thrown_player_coordinate = Some(crate::types::FieldCoordinate::new(10, 8));
         assert_eq!(p.to_json_value(Rules::Bb2025).unwrap()["playerCoordinate"], json!([10, 8]));
+    }
+
+    /// `DialogSkillUseParameter.initFrom` (:138) and `ReportSkillUse.initFrom` (:82) read
+    /// `skillUse` with the jar's SkillUseFactory: 3.2.0 `SkillUse.java:76` ends at
+    /// GRANT_SKILL_TO_TEAM_MATE, so the upstream illCarryYou (ILL_CARRY_YOU), addDodgeModifier /
+    /// addAgilityModifier (OPTIONAL_DODGE_MODIFIERS) and reduceTtmScatter (BULLSEYE_SCATTER_CHOICE)
+    /// are null there; the head keeps them.
+    #[test]
+    fn upstream_skill_uses_are_unknown_to_an_older_loading_revision() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        use crate::model::skill_use::SkillUse;
+        let names: Vec<&str> = [SkillUse::ILL_CARRY_YOU, SkillUse::ADD_DODGE_MODIFIER, SkillUse::ADD_AGILITY_MODIFIER,
+            SkillUse::REDUCE_TTM_SCATTER].iter().map(|u| u.get_name()).collect();
+        let read = |name: &str| round_trip(Rules::Bb2025, json!({"dialogId": "skillUse", "skillUse": name})).unwrap()["skillUse"].clone();
+        let report = |name: &str| crate::report::report_skill_use::ReportSkillUse::from_json(
+            &json!({"reportId": "skillUse", "skillUse": name})).to_json_value()["skillUse"].clone();
+        for n in &names {
+            assert_eq!(read(n), json!(null), "{n}");
+            assert_eq!(report(n), json!(null), "{n}");
+        }
+        assert_eq!(read("grantSkillToTeamMate"), json!("grantSkillToTeamMate"));
+        assert_eq!(report("grantSkillToTeamMate"), json!("grantSkillToTeamMate"));
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        for n in &names {
+            assert_eq!(read(n), json!(n), "{n}");
+            assert_eq!(report(n), json!(n), "{n}");
+        }
     }
 
     #[test]

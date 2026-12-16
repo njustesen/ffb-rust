@@ -69,7 +69,7 @@ impl Step for StepPlaceCarriedPlayer {
         if j.has("fieldCoordinates") {
             self.eligible_squares = j.coordinates("fieldCoordinates");
         }
-        self.saved_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+        self.saved_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::for_name_loaded(&m));
     }
 
     /// Java `start` (:80-84).

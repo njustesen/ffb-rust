@@ -908,7 +908,7 @@ impl Step for StepApothecary {
     fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
         let j = crate::step::step_json::JsonIn(obj);
         self.apothecary_mode = j.opt_str("apothecaryMode")
-            .and_then(|m| ffb_model::enums::ApothecaryMode::from_name(&m));
+            .and_then(|m| ffb_model::enums::ApothecaryMode::for_name_loaded(&m));
         self.injury_result = obj.get("injuryResult")
             .and_then(|v| crate::injury::InjuryResult::from_json(rules, v)).map(Into::into);
         self.show_report = j.bool("showReport");

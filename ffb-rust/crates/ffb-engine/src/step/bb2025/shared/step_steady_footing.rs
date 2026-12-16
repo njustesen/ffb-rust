@@ -209,7 +209,7 @@ impl Step for StepSteadyFooting {
         self.use_skill = j.opt_bool("skillUsed");
         self.old_defender_state = j.player_state("oldDefenderState");
         self.apothecary_mode = j.opt_str("apothecaryMode")
-            .and_then(|m| ffb_model::enums::ApothecaryMode::from_name(&m));
+            .and_then(|m| ffb_model::enums::ApothecaryMode::for_name_loaded(&m));
         self.goto_label_on_success = j.label("gotoLabelOnSuccess");
         self.goto_label_on_failure = j.label("gotoLabelOnFailure");
         self.player_id = j.opt_str("playerId");

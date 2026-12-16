@@ -11,9 +11,18 @@ use crate::report::i_report::IReport;
 use crate::report::report_factory_table::{construct, REGISTERED};
 use crate::report::report_id::ReportId;
 
-/// Java `ReportIdFactory.forName`: the id whose name equals `name` ignoring case.
+/// Java `ReportIdFactory.forName`: the id whose name equals `name` ignoring case, among the ids
+/// of the loading revision's `ReportId` (an upstream id is null to the 3.2.0 jar, and
+/// `ReportList.initFrom` then fails on `forId(null)`).
 pub fn report_id_for_name(name: &str) -> Option<ReportId> {
-    ReportId::for_name(name).or_else(|| REGISTERED.iter().copied().find(|id| id.get_name().eq_ignore_ascii_case(name)))
+    report_id_for_name_at(name, crate::model::server_revision::loading_revision())
+}
+
+/// [`report_id_for_name`] of the Java server at `revision`.
+pub fn report_id_for_name_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Option<ReportId> {
+    ReportId::for_name(name)
+        .or_else(|| REGISTERED.iter().copied().find(|id| id.get_name().eq_ignore_ascii_case(name)))
+        .filter(|id| id.introduced_by().map_or(true, |s| revision.is_on(s)))
 }
 
 /// Java `ReportFactory.forName(name)` (:22-24): `forId(ReportId.valueOf(name))` -- the enum
@@ -138,6 +147,25 @@ mod tests {
         }
         assert!(failures.is_empty(), "{} of {} differ:\n{}", failures.len(), checked + failures.len(), failures.join("\n"));
         assert!(checked > 250, "{checked}");
+    }
+
+    /// `ReportList.initFrom` (:97-104) takes each id from the loading jar's ReportIdFactory: 3.2.0
+    /// `ReportId.java:73` ends at SWOOP_DISTANCE_ROLL, so dwarfenWisdomRoll (DWARFEN_WISDOM),
+    /// squigRage (SQUIG_RAGE) and bretonnianPastriesRoll (BRETONNIAN_PASTRIES) are null and the
+    /// list fails there (`forId(null)`); the head decodes them.
+    #[test]
+    fn upstream_report_ids_are_unknown_to_an_older_loading_revision() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        for name in ["dwarfenWisdomRoll", "squigRage", "bretonnianPastriesRoll"] {
+            assert_eq!(report_id_for_name(name), None, "{name}");
+            let mut list = crate::report::report_list::ReportList::new();
+            assert!(list.init_from(Rules::Bb2025, &serde_json::json!({"reports": [{"reportId": name}]})).is_err(), "{name}");
+        }
+        assert_eq!(report_id_for_name("swoopDistanceRoll"), Some(ReportId::SWOOP_DISTANCE_ROLL));
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        assert_eq!(report_id_for_name("dwarfenWisdomRoll"), Some(ReportId::DWARFEN_WISDOM_ROLL));
+        assert_eq!(report_id_for_name("squigRage"), Some(ReportId::SQUIG_RAGE));
+        assert_eq!(report_id_for_name("bretonnianPastriesRoll"), Some(ReportId::BRETONNIAN_PASTRIES_ROLL));
     }
 
     /// Java `ReportIdFactory.forName` ignores case.

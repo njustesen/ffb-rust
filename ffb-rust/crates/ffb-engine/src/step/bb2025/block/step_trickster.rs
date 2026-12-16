@@ -125,7 +125,7 @@ impl Step for StepTrickster {
         self.using_chainsaw = j.bool("usingChainsaw");
         self.using_vomit = j.bool("usingVomit");
         if j.has("lastTurnMode") {
-            self.last_turn_mode = j.opt_str("lastTurnMode").and_then(|m| TurnMode::from_name(&m));
+            self.last_turn_mode = j.opt_str("lastTurnMode").and_then(|m| TurnMode::for_name_loaded(&m));
         }
         if obj.get("fieldCoordinates").map(|v| v.is_array()).unwrap_or(false) {
             self.eligible_squares = j.coordinates("fieldCoordinates");

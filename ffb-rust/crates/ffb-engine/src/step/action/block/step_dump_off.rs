@@ -62,7 +62,7 @@ impl Step for StepDumpOff {
         let j = crate::step::step_json::JsonIn(obj);
         self.using_dump_off = j.opt_bool("usingDumpOff");
         self.defender_position = j.coordinate("defenderPosition");
-        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::for_name_loaded(&m));
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {

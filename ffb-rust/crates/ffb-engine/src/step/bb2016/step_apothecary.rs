@@ -524,7 +524,7 @@ impl Step for StepApothecary {
     /// present), SHOW_REPORT.
     fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
         let j = crate::step::step_json::JsonIn(obj);
-        self.apothecary_mode = j.opt_str("apothecaryMode").and_then(|m| ApothecaryMode::from_name(&m));
+        self.apothecary_mode = j.opt_str("apothecaryMode").and_then(|m| ApothecaryMode::for_name_loaded(&m));
         self.injury_result = obj.get("injuryResult").filter(|v| !v.is_null())
             .and_then(|v| InjuryResult::from_json(rules, v));
         self.show_report = j.bool("showReport");

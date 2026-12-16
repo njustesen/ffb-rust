@@ -116,7 +116,7 @@ impl Step for StepEndPassing {
         self.passing_distance = j.opt_str("passingDistance")
             .and_then(|d| ffb_model::enums::PassingDistance::from_name(&d));
         self.bloodlust_action = j.opt_str("playerAction")
-            .and_then(|a| ffb_model::enums::PlayerAction::from_name(&a));
+            .and_then(|a| ffb_model::enums::PlayerAction::for_name_loaded(&a));
         self.ball_snatcher_id = j.opt_str("playerId");
     }
 

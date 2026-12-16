@@ -88,7 +88,7 @@ impl Step for StepInitSelecting {
         let j = crate::step::step_json::JsonIn(obj);
         self.goto_label_on_end = j.label("gotoLabelOnEnd");
         self.dispatch_player_action = j.opt_str("dispatchPlayerAction")
-            .and_then(|a| ffb_model::enums::PlayerAction::from_name(&a));
+            .and_then(|a| ffb_model::enums::PlayerAction::for_name_loaded(&a));
         self.end_turn = j.bool("endTurn");
         self.end_player_action = j.bool("endPlayerAction");
         self.force_goto_on_dispatch = j.bool("forceGotoOnDispatch");

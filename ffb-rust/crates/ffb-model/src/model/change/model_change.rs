@@ -39,7 +39,8 @@ impl ModelChange {
 
     /// Java `ModelChange.initFrom`: `modelChangeId` (ModelChangeIdFactory -- an unknown id is
     /// null, and Java then NPEs on `fChangeId.fromJsonValue`, so `Err` here), `modelChangeKey`
-    /// (string or null), `modelChangeValue` (kept as JSON; decoded by the data type).
+    /// (string or null), `modelChangeValue` (kept as JSON; decoded by the data type). The factory
+    /// is the loading revision's: an upstream id is null to the 3.2.0 jar.
     pub fn init_from(json: &serde_json::Value) -> Result<Self, String> {
         let obj = json.as_object().ok_or_else(|| "modelChange: not an object".to_string())?;
         let id_name = match obj.get("modelChangeId") {
@@ -48,7 +49,7 @@ impl ModelChange {
             Some(other) => return Err(format!("modelChangeId: not a string: {other}")),
         };
         let change_id = id_name
-            .and_then(ModelChangeId::for_name)
+            .and_then(|n| ModelChangeId::for_name_at(n, crate::model::server_revision::loading_revision()))
             .ok_or_else(|| format!("modelChangeId {id_name:?} unknown (Java NPE)"))?;
         let key = match obj.get("modelChangeKey") {
             None | Some(serde_json::Value::Null) => None,
@@ -89,9 +90,31 @@ mod tests {
         let mc = ModelChange::init_from(&serde_json::json!({"modelChangeId": "gameSetHalf", "modelChangeValue": 2})).unwrap();
         assert_eq!(mc.get_key(), None);
         assert!(ModelChange::init_from(&serde_json::json!({"modelChangeId": "notAModelChange"})).is_err());
-        // §U1.7: the upstream id is known (0909 ModelChangeId :25, STRING_ARRAY).
+        // §U1.7: the upstream id is known to a 0909 jar (0909 ModelChangeId :25, STRING_ARRAY).
+        let _g = crate::model::server_revision::LoadingRevision::set(
+            crate::model::server_revision::ServerRevision::at("0909").unwrap());
         let mc = ModelChange::init_from(&serde_json::json!({"modelChangeId": "actingPlayerSetInitialAdjacentPartnerIds",
             "modelChangeValue": ["p1"]})).unwrap();
         assert_eq!(mc.data_type, ModelChangeDataType::StringArray);
+    }
+
+    /// `ModelChange.initFrom` takes the id from the loading jar's ModelChangeIdFactory: the 3.2.0
+    /// `ModelChangeId.java` (169 ids) has none of the three upstream ids, so the id is null there
+    /// and Java fails on `fChangeId.fromJsonValue` (NPE); from each id's switch on it is read.
+    #[test]
+    fn upstream_model_change_ids_are_unknown_to_an_older_loading_revision() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let ids = [("actingPlayerSetInitialAdjacentPartnerIds", serde_json::json!(["p1"])),
+                   ("actingPlayerSetAwaitingActionDeclaration", serde_json::json!(true)),
+                   ("turnDataSetCheeringFansBlockAssist", serde_json::json!(1))];
+        let read = |id: &str, v: &serde_json::Value| ModelChange::init_from(
+            &serde_json::json!({"modelChangeId": id, "modelChangeKey": null, "modelChangeValue": v}));
+        for (id, v) in &ids {
+            assert!(read(id, v).is_err(), "{id}");
+        }
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        for (id, v) in &ids {
+            assert_eq!(read(id, v).unwrap().change_id.get_name(), *id);
+        }
     }
 }

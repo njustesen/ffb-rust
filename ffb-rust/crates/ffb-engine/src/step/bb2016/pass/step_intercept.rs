@@ -346,7 +346,7 @@ impl Step for StepIntercept {
         self.goto_label_on_failure = j.label("gotoLabelOnFailure");
         self.interceptor_id = j.opt_str("interceptorId");
         self.interceptor_chosen = j.bool("interceptorChosen");
-        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| ffb_model::enums::TurnMode::from_name(&m));
+        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| ffb_model::enums::TurnMode::for_name_loaded(&m));
     }
 
     /// R5.4e: the open re-roll offer (Java re-sends the dialog from the game's dialog parameter).

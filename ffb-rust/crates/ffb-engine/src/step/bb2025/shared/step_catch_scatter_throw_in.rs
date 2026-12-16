@@ -256,7 +256,7 @@ impl Step for StepCatchScatterThrowIn {
         self.scatter_bounds_set = bounds.is_some();
         self.scatter_bounds = bounds.unwrap_or(FieldCoordinateBounds::FIELD);
         self.catch_scatter_throw_in_mode = j.opt_str("catchScatterThrowInMode")
-            .and_then(|m| CatchScatterThrowInMode::for_name(&m));
+            .and_then(|m| CatchScatterThrowInMode::for_name_loaded(&m));
         self.throw_in_coordinate = j.coordinate("throwInCoordinate");
         self.bomb_mode = j.bool("bombMode");
         self.phase = match j.opt_str("stepPhase").as_deref() {

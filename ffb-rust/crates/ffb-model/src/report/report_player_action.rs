@@ -28,7 +28,7 @@ impl ReportPlayerAction {
     pub fn from_json(json: &serde_json::Value) -> Self {
         Self {
             acting_player_id: json["actingPlayerId"].as_str().unwrap_or("").to_string(),
-            player_action: json["playerAction"].as_str().and_then(PlayerAction::from_name).unwrap_or(PlayerAction::Move),
+            player_action: json["playerAction"].as_str().and_then(PlayerAction::for_name_loaded).unwrap_or(PlayerAction::Move),
         }
     }
 }

@@ -67,6 +67,23 @@ impl CatchScatterThrowInMode {
         Self::all().iter().copied().find(|v| v.get_name() == name)
     }
 
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this mode;
+    /// `None` for the modes of 3.2.0 (`ffb-common/.../CatchScatterThrowInMode.java:9-27`, no
+    /// CATCH_MISSED_BOMB).
+    pub fn introduced_by(self) -> Option<usize> {
+        match self {
+            CatchScatterThrowInMode::CatchMissedBomb => Some(crate::model::server_revision::sw::CATCH_MISSED_BOMB),
+            _ => None,
+        }
+    }
+
+    /// The JSON read (`IServerJsonOption.CATCH_SCATTER_THROW_IN_MODE`) of the loading revision's
+    /// enum: a mode it does not have yet is unknown (`None` = Java null).
+    pub fn for_name_loaded(name: &str) -> Option<Self> {
+        let loading = crate::model::server_revision::loading_revision();
+        Self::for_name(name).filter(|m| m.introduced_by().map_or(true, |s| loading.is_on(s)))
+    }
+
     pub fn all() -> &'static [Self] {
         &[
             CatchScatterThrowInMode::CatchAccurateBomb,

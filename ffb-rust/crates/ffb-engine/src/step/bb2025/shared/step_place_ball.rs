@@ -85,7 +85,7 @@ impl Step for StepPlaceBall {
         let j = crate::step::step_json::JsonIn(obj);
         self.player_id = j.opt_str("playerId");
         self.catch_scatter_throw_in_mode = j.opt_str("catchScatterThrowInMode")
-            .and_then(|m| ffb_model::model::catch_scatter_throw_in_mode::CatchScatterThrowInMode::for_name(&m));
+            .and_then(|m| ffb_model::model::catch_scatter_throw_in_mode::CatchScatterThrowInMode::for_name_loaded(&m));
         if let Some(phase) = j.opt_str("stepPhase") {
             self.phase_name = phase;
         }
@@ -307,6 +307,22 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// bb2025 StepPlaceBall.initFrom (:239, `CATCH_SCATTER_THROW_IN_MODE.getFrom` over the jar's
+    /// enum): 3.2.0 `CatchScatterThrowInMode.java:9-27` has no catchMissedBomb (§U1.5
+    /// CATCH_MISSED_BOMB), so a step resumed by the 3.2.0 jar reads null; the head keeps it.
+    #[test]
+    fn an_upstream_catch_mode_is_unknown_to_an_older_loading_revision() {
+        use crate::step::framework::Step;
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let obj = serde_json::json!({"catchScatterThrowInMode": "catchMissedBomb"});
+        let mut step = StepPlaceBall::new();
+        step.init_json_fields(Rules::Bb2025, obj.as_object().unwrap());
+        assert_eq!(step.catch_scatter_throw_in_mode, None);
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        step.init_json_fields(Rules::Bb2025, obj.as_object().unwrap());
+        assert_eq!(step.catch_scatter_throw_in_mode, Some(CatchScatterThrowInMode::CatchMissedBomb));
     }
 
     #[test]

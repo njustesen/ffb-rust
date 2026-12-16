@@ -62,12 +62,15 @@ impl ReportSkillUse {
     }
 
     pub fn from_json(json: &serde_json::Value) -> Self {
+        // Java initFrom :82, SkillUseFactory of the loading jar: an unknown name is null.
+        let skill_use = json["skillUse"].as_str()
+            .and_then(|n| SkillUse::for_name_java_at(n, crate::model::server_revision::loading_revision()));
         Self {
             player_id: json["playerId"].as_str().map(str::to_string),
             skill: json["skill"].as_str().and_then(SkillId::from_class_name).unwrap_or(SkillId::Block),
             used: json["used"].as_bool().unwrap_or(false),
-            skill_use: json["skillUse"].as_str().and_then(SkillUse::for_name).unwrap_or(SkillUse::WOULD_NOT_HELP),
-            skill_use_is_null: json["skillUse"].is_null(),
+            skill_use: skill_use.unwrap_or(SkillUse::WOULD_NOT_HELP),
+            skill_use_is_null: skill_use.is_none(),
             skill_is_null: json["skill"].is_null(),
         }
     }

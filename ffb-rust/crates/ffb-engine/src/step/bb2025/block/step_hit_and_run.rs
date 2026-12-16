@@ -57,7 +57,7 @@ impl Step for StepHitAndRun {
         self.end_player_action = j.bool("endPlayerAction");
         self.end_turn = j.bool("endTurn");
         self.coordinate = j.coordinate("fieldCoordinate");
-        self.saved_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+        self.saved_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::for_name_loaded(&m));
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {

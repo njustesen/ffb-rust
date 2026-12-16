@@ -138,7 +138,7 @@ impl Step for StepEndBlocking {
         self.using_vomit = j.bool("usingVomit");
         self.use_putrid_regurgitation = j.opt_bool("usingPutridRegurgitation");
         self.add_block_die_handled = j.bool("addBlockDieHandled");
-        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::from_name(&a));
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_loaded(&a));
         self.using_breathe_fire = j.bool("usingBreatheFire");
         self.old_defender_state = j.player_state("oldDefenderState");
         self.targets_regular_multi_block = j.strings("playerIdsHit").unwrap_or_default();

@@ -145,7 +145,7 @@ impl Step for StepBloodLust {
             _ => BloodLustStatus::None,
         };
         self.bloodlust_action = j.opt_str("playerAction")
-            .and_then(|a| ffb_model::enums::PlayerAction::from_name(&a));
+            .and_then(|a| ffb_model::enums::PlayerAction::for_name_loaded(&a));
     }
 }
 

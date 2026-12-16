@@ -822,6 +822,14 @@ impl ModelChangeId {
         Self::VALUES.iter().copied().find(|id| crate::util::java_json::java_equals_ignore_case(id.get_name(), name))
     }
 
+    /// [`Self::for_name`] over the `values()` of the Java server at `revision`: an id it does not
+    /// have yet is unknown (`None` = null).
+    pub fn for_name_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Option<Self> {
+        Self::VALUES.iter().copied()
+            .filter(|id| id.introduced_by().map_or(true, |s| revision.is_on(s)))
+            .find(|id| crate::util::java_json::java_equals_ignore_case(id.get_name(), name))
+    }
+
     /// Java `getDataType()`.
     pub fn data_type(self) -> ModelChangeDataType {
         match self {

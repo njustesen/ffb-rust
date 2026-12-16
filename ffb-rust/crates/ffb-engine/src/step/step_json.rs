@@ -191,12 +191,20 @@ impl<'a> JsonIn<'a> {
             .unwrap_or_else(|| name.to_string()))
     }
     /// The three AbstractStepWithReRoll keys in the engine's spellings
-    /// (`re_rolled_actions::engine_name`, `re_roll_sources::engine_name`).
+    /// (`re_rolled_actions::engine_name`, `re_roll_sources::engine_name`). A constant the loading
+    /// revision's `ReRolledActions` / `ReRollSources` does not have yet reads as null, as the
+    /// factories of that jar give (3.2.0 AbstractStepWithReRoll.initFrom :144-152 over
+    /// ReRolledActionFactory / ReRollSourceFactory.forName).
     pub fn re_roll(&self) -> (Option<String>, Option<String>, Option<String>) {
         use ffb_model::model::{re_roll_sources, re_rolled_actions};
+        let loading = ffb_model::model::server_revision::loading_revision();
         let action = self.opt_str("reRolledAction")
+            .filter(|a| re_rolled_actions::is_known_at(a, loading))
             .map(|a| re_rolled_actions::engine_name(&a).map(str::to_string).unwrap_or(a));
-        let source = self.opt_str("reRollSource").map(|s| re_roll_sources::engine_name(&s));
+        let source = self.opt_str("reRollSource")
+            .filter(|s| !re_roll_sources::is_upstream_source(s)
+                || loading.is_on(ffb_model::model::server_revision::sw::EXPLICIT_TEAM_RE_ROLL_SOURCES))
+            .map(|s| re_roll_sources::engine_name(&s));
         (action, source, self.opt_str("playerIdSingleUseReRoll"))
     }
 }
@@ -216,5 +224,22 @@ mod tests {
         assert_eq!(label(""), Value::Null);
         assert_eq!(opt_label(None), Value::Null);
         assert_eq!(opt_label(Some("RETRY_DODGE")), Value::from("dodgeAgain"));
+    }
+
+    /// `AbstractStepWithReRoll.initFrom` (:147-148) reads the re-rolled action and the re-roll
+    /// source through the loading jar's factories: 3.2.0 `ReRolledActions.java:53-54` has no
+    /// "Squig Rage" (§U1.5 SQUIG_RAGE) and `ReRollSources.java` no "Drive Bonus ReRoll" (§U1.5
+    /// EXPLICIT_TEAM_RE_ROLL_SOURCES), so a step resumed by the 3.2.0 jar has neither.
+    #[test]
+    fn upstream_re_rolled_actions_and_sources_are_unknown_to_an_older_loading_revision() {
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let json = serde_json::json!({"reRolledAction": "Squig Rage", "reRollSource": "Drive Bonus ReRoll",
+                                      "playerIdSingleUseReRoll": null});
+        let obj = json.as_object().unwrap();
+        assert_eq!(JsonIn(obj).re_roll(), (None, None, None));
+        let known = serde_json::json!({"reRolledAction": "Bloodlust", "reRollSource": "Team ReRoll"});
+        assert_eq!(JsonIn(known.as_object().unwrap()).re_roll(), (Some("BLOOD_LUST".into()), Some("TRR".into()), None));
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        assert_eq!(JsonIn(obj).re_roll(), (Some("SQUIG_RAGE".into()), Some("Drive Bonus ReRoll".into()), None));
     }
 }

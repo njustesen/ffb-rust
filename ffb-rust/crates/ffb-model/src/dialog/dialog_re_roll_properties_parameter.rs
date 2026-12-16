@@ -58,7 +58,7 @@ impl DialogReRollPropertiesParameter {
         super::util_dialog_parameter::validate_dialog_id_json(DialogId::RE_ROLL_PROPERTIES, obj)?;
         self.player_id = jj::get_string(obj, "playerId")?;
         self.re_rolled_action = jj::get_enum_name(obj, "reRolledAction")?
-            .and_then(ReRolledActions::for_name_shared)
+            .and_then(|n| ReRolledActions::for_name_shared_at(n, crate::model::server_revision::loading_revision()))
             .map(|a| a.get_name().to_string());
         self.minimum_roll = jj::get_int(obj, "minimumRoll")?;
         self.fumble = jj::get_boolean(obj, "fumble")?;

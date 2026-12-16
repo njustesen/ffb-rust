@@ -355,6 +355,19 @@ impl ReportId {
     pub fn value_of(name: &str) -> Option<ReportId> {
         Self::ALL.iter().copied().find(|id| format!("{id:?}") == name)
     }
+
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this id to
+    /// `ReportId`; `None` for the 164 ids of 3.2.0 (`ffb-common/.../report/ReportId.java:73`
+    /// ends at SWOOP_DISTANCE_ROLL).
+    pub fn introduced_by(self) -> Option<usize> {
+        use crate::model::server_revision::sw;
+        match self {
+            ReportId::DWARFEN_WISDOM_ROLL => Some(sw::DWARFEN_WISDOM),
+            ReportId::SQUIG_RAGE => Some(sw::SQUIG_RAGE),
+            ReportId::BRETONNIAN_PASTRIES_ROLL => Some(sw::BRETONNIAN_PASTRIES),
+            _ => None,
+        }
+    }
 }
 
 impl ReportId {

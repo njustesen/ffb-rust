@@ -44,7 +44,7 @@ impl ClientCommandPlayerChoice {
         let base = ClientCommand::base_from_json(json);
         Self {
             entropy: base.entropy,
-            player_choice_mode: json.get("playerChoiceMode").and_then(|v| v.as_str()).and_then(PlayerChoiceMode::for_name),
+            player_choice_mode: json.get("playerChoiceMode").and_then(|v| v.as_str()).and_then(|n| PlayerChoiceMode::for_name_ignore_case_at(n, ffb_model::model::server_revision::loading_revision())),
             player_ids: json
                 .get("playerIds")
                 .and_then(|v| v.as_array())
@@ -63,6 +63,24 @@ impl NetCommand for ClientCommandPlayerChoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ClientCommandPlayerChoice.initFrom` (:82, `PLAYER_CHOICE_MODE.getFrom` over the jar's
+    /// PlayerChoiceModeFactory) and `ClientCommandActingPlayer.initFrom` (:61, PLAYER_ACTION):
+    /// 3.2.0 `PlayerChoiceMode.java:8-17` has no dwarfenWisdom and `PlayerAction.java:8-37` no
+    /// squigRage, so both are null to a 3.2.0 server; a head server reads them.
+    #[test]
+    fn upstream_modes_and_actions_are_unknown_to_an_older_decoding_revision() {
+        use crate::commands::client_command_acting_player::ClientCommandActingPlayer;
+        use ffb_model::enums::PlayerAction;
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let choice = serde_json::json!({"netCommandId": "clientPlayerChoice", "playerChoiceMode": "dwarfenWisdom", "playerIds": []});
+        let acting = serde_json::json!({"netCommandId": "clientActingPlayer", "playerId": "p1", "playerAction": "squigRage"});
+        assert_eq!(ClientCommandPlayerChoice::from_json(&choice).player_choice_mode, None);
+        assert_eq!(ClientCommandActingPlayer::from_json(&acting).player_action, None);
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        assert_eq!(ClientCommandPlayerChoice::from_json(&choice).player_choice_mode, Some(PlayerChoiceMode::DWARFEN_WISDOM));
+        assert_eq!(ClientCommandActingPlayer::from_json(&acting).player_action, Some(PlayerAction::SquigRage));
+    }
 
     #[test]
     fn mode_stored_and_ids_added() {

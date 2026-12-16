@@ -147,7 +147,7 @@ impl Step for StepCatchScatterThrowIn {
             None => { self.scatter_bounds = FieldCoordinateBounds::FIELD; self.scatter_bounds_set = false; }
         }
         self.catch_scatter_throw_in_mode = j.opt_str("catchScatterThrowInMode")
-            .and_then(|m| CatchScatterThrowInMode::for_name(&m));
+            .and_then(|m| CatchScatterThrowInMode::for_name_loaded(&m));
         self.throw_in_coordinate = j.coordinate("throwInCoordinate");
         self.diving_catch_choice = j.opt_bool("divingCatchChoice");
         self.bomb_mode = j.bool("bombMode");

@@ -79,7 +79,7 @@ impl Step for StepThenIStartedBlastin {
         let j = crate::step::step_json::JsonIn(obj);
         self.roll = j.i32("roll");
         self.goto_label_on_end = j.label("gotoLabelOnEnd");
-        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::for_name_loaded(&m));
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -584,5 +584,23 @@ mod tests {
         assert_eq!(back.goto_label_on_end, "END_SELECTING");
         assert_eq!(back.old_turn_mode, Some(TurnMode::Blitz));
         assert_eq!(back.re_roll_state.player_id_single_use_re_roll.as_deref(), Some("h1"));
+    }
+
+    /// A step resumed from a saved game state (GameState.initFrom -> StepFactory.forJsonValue ->
+    /// initFrom :200-207, `OLD_TURN_MODE.getFrom` over TurnModeFactory) reads the turn mode with
+    /// the loading jar's enum: 3.2.0 `TurnMode.java:23` ends at THEN_I_STARTED_BLASTIN, so an
+    /// upstream dwarfenWisdom / placeCarriedPlayer / dumpOffPassBlock is null there.
+    #[test]
+    fn an_upstream_old_turn_mode_is_unknown_to_an_older_loading_revision() {
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        for mode in ["dwarfenWisdom", "placeCarriedPlayer", "dumpOffPassBlock"] {
+            let obj = serde_json::json!({"oldTurnMode": mode});
+            let mut back = StepThenIStartedBlastin::new();
+            back.init_json_fields(Rules::Bb2025, obj.as_object().unwrap());
+            assert_eq!(back.old_turn_mode, None, "{mode}");
+            let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+            back.init_json_fields(Rules::Bb2025, obj.as_object().unwrap());
+            assert_eq!(back.old_turn_mode.map(|m| m.name()), Some(mode));
+        }
     }
 }

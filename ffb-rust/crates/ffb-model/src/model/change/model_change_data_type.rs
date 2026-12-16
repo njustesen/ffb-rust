@@ -132,7 +132,7 @@ impl ModelChangeDataType {
             T::Long => V::Long(json.as_i64().ok_or_else(|| format!("asLong on {json}"))?),
             T::MoveSquare => V::MoveSquare(MoveSquare::init_from(json)?),
             T::Null => V::Null,
-            T::PlayerAction => PlayerAction::from_name(enum_name()?).map_or(V::Null, V::PlayerAction),
+            T::PlayerAction => PlayerAction::for_name_loaded(enum_name()?).map_or(V::Null, V::PlayerAction),
             T::PlayerMarker => V::PlayerMarker(PlayerMarker::init_from(json)?),
             T::PlayerState => {
                 let id = as_int(json)?;
@@ -243,6 +243,21 @@ mod tests {
         let _g = LoadingRevision::set(ServerRevision::newest());
         assert!(matches!(decode(ModelChangeDataType::TurnMode, json!("dwarfenWisdom")).unwrap(),
                          ModelChangeValue::TurnMode(TurnMode::DwarfenWisdom)));
+    }
+
+    /// 3.2.0 `PlayerAction.java:8-37` ends at PUNT_MOVE, so `PlayerActionFactory.forName` (the
+    /// PLAYER_ACTION model-change value, ActingPlayer.initFrom, Game.initFrom's defender / thrower
+    /// action) is null on the 3.2.0 jar for the upstream squigRage (§U1.5 SQUIG_RAGE); a game
+    /// loaded as of the head keeps it.
+    #[test]
+    fn an_upstream_player_action_is_unknown_to_an_older_loading_revision() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        assert!(matches!(decode(ModelChangeDataType::PlayerAction, json!("squigRage")).unwrap(), ModelChangeValue::Null));
+        assert!(matches!(decode(ModelChangeDataType::PlayerAction, json!("puntMove")).unwrap(),
+                         ModelChangeValue::PlayerAction(PlayerAction::PuntMove)));
+        let _g = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        assert!(matches!(decode(ModelChangeDataType::PlayerAction, json!("squigRage")).unwrap(),
+                         ModelChangeValue::PlayerAction(PlayerAction::SquigRage)));
     }
 
     #[test]

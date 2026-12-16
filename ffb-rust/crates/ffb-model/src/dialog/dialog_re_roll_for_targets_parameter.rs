@@ -61,7 +61,7 @@ impl DialogReRollForTargetsParameter {
         self.target_ids = jj::get_string_array(obj, "playerIds")?
             .ok_or("playerIds: NullPointerException (Arrays.asList(null))")?.into_iter().flatten().collect();
         self.re_rolled_action = jj::get_enum_name(obj, "reRolledAction")?
-            .and_then(ReRolledActions::for_name_shared)
+            .and_then(|n| ReRolledActions::for_name_shared_at(n, crate::model::server_revision::loading_revision()))
             .map(|a| a.get_name().to_string());
         self.re_roll_available_against = jj::get_string_array(obj, "reRollAvailableFor")?
             .ok_or("reRollAvailableFor: NullPointerException (Arrays.asList(null))")?.into_iter().flatten().collect();

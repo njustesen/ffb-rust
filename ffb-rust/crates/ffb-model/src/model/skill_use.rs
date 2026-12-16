@@ -203,6 +203,30 @@ impl SkillUse {
         Self::all().iter().copied().find(|v| crate::util::java_json::java_equals_ignore_case(name, v.get_name()))
     }
 
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this value
+    /// to `SkillUse`; `None` for the values of 3.2.0 (`ffb-common/.../SkillUse.java:76` ends at
+    /// GRANT_SKILL_TO_TEAM_MATE).
+    pub fn introduced_by(self) -> Option<usize> {
+        use crate::model::server_revision::sw;
+        match self {
+            SkillUse::ILL_CARRY_YOU => Some(sw::ILL_CARRY_YOU),
+            SkillUse::ADD_DODGE_MODIFIER | SkillUse::ADD_AGILITY_MODIFIER => Some(sw::OPTIONAL_DODGE_MODIFIERS),
+            SkillUse::REDUCE_TTM_SCATTER => Some(sw::BULLSEYE_SCATTER_CHOICE),
+            _ => None,
+        }
+    }
+
+    /// [`Self::for_name_java`] over the `values()` of the Java server at `revision`: a value it
+    /// does not have yet is unknown (`None` = null).
+    pub fn for_name_java_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Option<Self> {
+        if name.is_empty() {
+            return None;
+        }
+        Self::all().iter().copied()
+            .filter(|u| u.introduced_by().map_or(true, |s| revision.is_on(s)))
+            .find(|v| crate::util::java_json::java_equals_ignore_case(name, v.get_name()))
+    }
+
     fn all() -> &'static [Self] {
         &[
             Self::WOULD_NOT_HELP, Self::NO_TEAM_MATE_IN_RANGE, Self::STOP_OPPONENT,

@@ -89,7 +89,7 @@ impl Step for StepPlaceBall {
         let j = crate::step::step_json::JsonIn(obj);
         self.player_id = j.opt_str("playerId");
         self.catch_scatter_throw_in_mode = j.opt_str("catchScatterThrowInMode")
-            .and_then(|m| CatchScatterThrowInMode::for_name(&m));
+            .and_then(|m| CatchScatterThrowInMode::for_name_loaded(&m));
         if let Some(phase) = j.opt_str("stepPhase") {
             self.phase_name = phase;
         }

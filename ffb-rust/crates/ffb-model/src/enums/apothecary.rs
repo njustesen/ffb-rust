@@ -35,6 +35,23 @@ impl ApothecaryMode {
         .iter().copied().find(|v| v.name().eq_ignore_ascii_case(name))
     }
 
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this mode
+    /// to `ApothecaryMode`; `None` for the modes of 3.2.0 (`ffb-common/.../ApothecaryMode.java:8-11`
+    /// ends at QUICK_BITE).
+    pub fn introduced_by(self) -> Option<usize> {
+        match self {
+            ApothecaryMode::SquigRage => Some(crate::model::server_revision::sw::SQUIG_RAGE),
+            _ => None,
+        }
+    }
+
+    /// The JSON read (`IServerJsonOption.APOTHECARY_MODE`, ApothecaryModeFactory.forName) of the
+    /// loading revision's enum: a mode it does not have yet is unknown (`None` = Java null).
+    pub fn for_name_loaded(name: &str) -> Option<Self> {
+        let loading = crate::model::server_revision::loading_revision();
+        Self::from_name(name).filter(|m| m.introduced_by().map_or(true, |s| loading.is_on(s)))
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             ApothecaryMode::Attacker => "attacker",
@@ -91,6 +108,25 @@ impl ApothecaryStatus {
             ApothecaryStatus::DoNotUsePastries,
         ]
         .iter().copied().find(|v| v.name().eq_ignore_ascii_case(name))
+    }
+
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this status
+    /// to `ApothecaryStatus`; `None` for the statuses of 3.2.0 (`ffb-common/.../ApothecaryStatus.java:5-9`
+    /// ends at WAIT_FOR_GETTING_EVEN).
+    pub fn introduced_by(self) -> Option<usize> {
+        match self {
+            ApothecaryStatus::WaitForPastriesUse | ApothecaryStatus::UsePastries | ApothecaryStatus::DoNotUsePastries => {
+                Some(crate::model::server_revision::sw::BRETONNIAN_PASTRIES)
+            }
+            _ => None,
+        }
+    }
+
+    /// The JSON read (`IServerJsonOption.APOTHECARY_STATUS`) of the loading revision's enum: a
+    /// status it does not have yet is unknown (`None` = Java null).
+    pub fn for_name_loaded(name: &str) -> Option<Self> {
+        let loading = crate::model::server_revision::loading_revision();
+        Self::from_name(name).filter(|m| m.introduced_by().map_or(true, |s| loading.is_on(s)))
     }
 
     pub fn name(self) -> &'static str {

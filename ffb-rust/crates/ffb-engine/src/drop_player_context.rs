@@ -271,7 +271,7 @@ impl DropPlayerContext {
             end_turn_without_knockdown: j.bool("endTurnWithoutKnockdown"),
             label: j.opt_label("label"),
             player_id: j.opt_str("playerId"),
-            apothecary_mode: j.opt_str("apothecaryMode").and_then(|m| ApothecaryMode::from_name(&m)),
+            apothecary_mode: j.opt_str("apothecaryMode").and_then(|m| ApothecaryMode::for_name_loaded(&m)),
             victim_state_key: j.opt_str("stepParameterKey").and_then(|k| VictimStateKey::from_java_name(&k)),
             additional_victim_state_keys: j.strings("stepParameterKeys").unwrap_or_default().iter()
                 .filter_map(|k| VictimStateKey::from_java_name(k)).collect(),

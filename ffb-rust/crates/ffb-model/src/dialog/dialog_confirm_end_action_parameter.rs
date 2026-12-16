@@ -31,7 +31,7 @@ impl DialogConfirmEndActionParameter {
         super::util_dialog_parameter::validate_dialog_id_json(DialogId::CONFIRM_END_ACTION, obj)?;
         self.team_id = jj::get_string(obj, "teamId")?;
         // JsonEnumWithNameOption over PlayerActionFactory (unknown -> null), as in ActingPlayer.
-        self.player_action = jj::get_enum_name(obj, "playerAction")?.and_then(PlayerAction::from_name);
+        self.player_action = jj::get_enum_name(obj, "playerAction")?.and_then(PlayerAction::for_name_loaded);
         Ok(())
     }
 

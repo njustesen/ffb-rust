@@ -82,7 +82,7 @@ impl Step for StepRaidingParty {
         self.goto_label_on_success = j.label("gotoLabelOnSuccess");
         self.player_id = j.opt_str("playerId");
         self.coordinate = j.coordinate("fieldCoordinate");
-        self.saved_turn_mode = j.opt_str("oldTurnMode").and_then(|m| ffb_model::enums::TurnMode::from_name(&m));
+        self.saved_turn_mode = j.opt_str("oldTurnMode").and_then(|m| ffb_model::enums::TurnMode::for_name_loaded(&m));
     }
 
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {

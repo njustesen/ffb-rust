@@ -1497,7 +1497,7 @@ impl DriverGameState {
         game.interceptor_chosen = pass["interceptorChosen"].as_bool().unwrap_or(false);
         game.pass_deflection_successful = pass["interceptionSuccessfull"].as_bool().unwrap_or(false);
         game.original_bombardier = get_str(&pass["originalBomber"]);
-        game.pass_old_turn_mode = pass["oldTurnMode"].as_str().and_then(ffb_model::enums::TurnMode::from_name);
+        game.pass_old_turn_mode = pass["oldTurnMode"].as_str().and_then(ffb_model::enums::TurnMode::for_name_loaded);
         game.using_blast_it = pass["usingBlastIt"].as_bool();
         game.throw_two_bombs = pass["throwTwoBombs"].as_bool();
         game.allow_move_after_bomb = pass["allowMoveAfterBomb"].as_bool().unwrap_or(false);

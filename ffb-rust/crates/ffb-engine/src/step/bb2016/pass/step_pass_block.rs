@@ -373,7 +373,7 @@ impl Step for StepPassBlock {
         self.end_turn = j.bool("endTurn");
         self.end_player_action = j.bool("endPlayerAction");
         let (end_turn, end_player_action) = (self.end_turn, self.end_player_action);
-        self.resume = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m)).map(|old_turn_mode| {
+        self.resume = j.opt_str("oldTurnMode").and_then(|m| TurnMode::for_name_loaded(&m)).map(|old_turn_mode| {
             PassBlockResumeState {
                 old_turn_mode,
                 old_player_states: Vec::new(),

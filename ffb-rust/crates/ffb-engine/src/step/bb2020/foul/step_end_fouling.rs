@@ -56,7 +56,7 @@ impl Step for StepEndFouling {
         let j = crate::step::step_json::JsonIn(obj);
         self.end_turn = j.bool("endTurn");
         self.end_player_action = j.bool("endPlayerAction");
-        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_java(&a));
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_loaded(&a));
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {

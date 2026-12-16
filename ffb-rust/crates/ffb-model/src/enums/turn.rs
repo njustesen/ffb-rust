@@ -114,6 +114,11 @@ impl TurnMode {
             .find(|m| crate::util::java_json::java_equals_ignore_case(m.name(), name))
     }
 
+    /// [`Self::for_name_at`] the loading revision: the read of model / step / command JSON.
+    pub fn for_name_loaded(name: &str) -> Option<TurnMode> {
+        Self::for_name_at(name, crate::model::server_revision::loading_revision())
+    }
+
     pub fn all() -> &'static [TurnMode] {
         &[
             TurnMode::Regular,

@@ -118,7 +118,7 @@ impl Step for StepEndPassing {
         self.end_player_action = j.bool("endPlayerAction");
         self.dont_drop_fumble = j.bool("dontDropFumble");
         self.passing_distance = j.opt_str("passingDistance").and_then(|d| PassingDistance::from_name(&d));
-        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::from_name(&a));
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_loaded(&a));
         self.ball_snatcher_id = j.opt_str("playerId");
     }
 

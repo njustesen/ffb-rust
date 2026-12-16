@@ -89,7 +89,7 @@ impl Step for StepEndMoving {
         self.end_player_action = j.bool("endPlayerAction");
         self.feeding_allowed = j.opt_bool("feedingAllowed");
         self.move_stack = j.coordinates("moveStack");
-        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::for_name_java(&a));
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::for_name_loaded(&a));
         self.block_defender_id = j.opt_str("blockDefenderId");
     }
 

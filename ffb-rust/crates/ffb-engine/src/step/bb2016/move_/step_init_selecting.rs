@@ -87,7 +87,7 @@ impl Step for StepInitSelecting {
     fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
         let j = crate::step::step_json::JsonIn(obj);
         self.goto_label_on_end = j.label("gotoLabelOnEnd");
-        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::for_name_java(&a));
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::for_name_loaded(&a));
         self.end_turn = j.bool("endTurn");
         self.end_player_action = j.bool("endPlayerAction");
     }

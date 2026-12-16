@@ -880,10 +880,10 @@ impl Game {
             .ok_or_else(|| format!("turnMode: null ({:?}) -- the Rust Game cannot hold a null turn mode", obj.get("turnMode")))?;
         self.last_turn_mode = turn_mode_for_name("lastTurnMode")?;
         self.defender_id = j::get_string(obj, "defenderId")?;
-        self.defender_action = j::get_enum_name(obj, "defenderAction")?.and_then(PlayerAction::from_name);
+        self.defender_action = j::get_enum_name(obj, "defenderAction")?.and_then(PlayerAction::for_name_loaded);
         self.pass_coordinate = j::get_field_coordinate(obj, "passCoordinate")?;
         self.thrower_id = j::get_string(obj, "throwerId")?;
-        self.thrower_action = j::get_enum_name(obj, "throwerAction")?.and_then(PlayerAction::from_name);
+        self.thrower_action = j::get_enum_name(obj, "throwerAction")?.and_then(PlayerAction::for_name_loaded);
 
         let team_state = j::get_string(obj, "teamState")?;
         if j::is_provided(team_state.as_deref()) {

@@ -171,7 +171,7 @@ impl Step for StepEndSelecting {
         let j = crate::step::step_json::JsonIn(obj);
         self.end_turn = j.bool("endTurn");
         self.end_player_action = j.bool("endPlayerAction");
-        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::from_name(&a));
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::for_name_loaded(&a));
         self.move_stack = j.coordinates("moveStack");
         self.gaze_victim_id = j.opt_str("gazeVictimId");
         self.block_defender_id = j.opt_str("blockDefenderId");
@@ -189,7 +189,7 @@ impl Step for StepEndSelecting {
             .map(|a| a.iter().map(ffb_model::model::block_target::BlockTarget::from_json).collect())
             .unwrap_or_default();
         self.target_player_id = j.opt_str("targetPlayerId");
-        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::from_name(&a));
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_loaded(&a));
         self.check_forgo = j.bool("checkForgo");
         self.using_chomp = j.bool("usingChomp");
     }

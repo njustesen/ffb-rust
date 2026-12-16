@@ -457,6 +457,30 @@ impl PlayerAction {
         Self::all().iter().copied().find(|v| crate::util::java_json::java_equals_ignore_case(v.name(), name))
     }
 
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this action
+    /// to `PlayerAction`; `None` for the actions of 3.2.0 (`ffb-common/.../PlayerAction.java:8-37`
+    /// ends at PUNT_MOVE).
+    pub fn introduced_by(self) -> Option<usize> {
+        use crate::model::server_revision::sw;
+        match self {
+            PlayerAction::SquigRage => Some(sw::SQUIG_RAGE),
+            _ => None,
+        }
+    }
+
+    /// `PlayerActionFactory.forName` of the Java server at `revision` ([`Self::for_name_java`]
+    /// over that server's `values()`): an action it does not have yet is unknown (`None` = null).
+    pub fn for_name_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Option<Self> {
+        Self::all().iter().copied()
+            .filter(|a| a.introduced_by().map_or(true, |s| revision.is_on(s)))
+            .find(|v| crate::util::java_json::java_equals_ignore_case(v.name(), name))
+    }
+
+    /// [`Self::for_name_at`] the loading revision: the read of model / step / command JSON.
+    pub fn for_name_loaded(name: &str) -> Option<Self> {
+        Self::for_name_at(name, crate::model::server_revision::loading_revision())
+    }
+
     pub fn all() -> &'static [PlayerAction] {
         &[
             PlayerAction::Move, PlayerAction::Block, PlayerAction::Blitz,

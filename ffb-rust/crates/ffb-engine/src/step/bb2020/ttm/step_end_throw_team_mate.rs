@@ -82,7 +82,7 @@ impl Step for StepEndThrowTeamMate {
         self.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
         self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
         self.old_player_state = j.player_state("oldDefenderState");
-        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_java(&a));
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_loaded(&a));
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {

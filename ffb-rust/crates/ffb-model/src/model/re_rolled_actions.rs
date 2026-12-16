@@ -32,6 +32,12 @@ impl ReRolledActions {
         REGISTRY.get_or_init(ReRolledActions::new).for_name(name)
     }
 
+    /// [`Self::for_name_shared`] of the Java server at `revision`: an action its `ReRolledActions`
+    /// does not have yet is unknown (`None` = `ReRolledActionFactory.forName` null).
+    pub fn for_name_shared_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Option<&'static ReRolledAction> {
+        Self::for_name_shared(name).filter(|a| is_known_at(a.get_name(), revision))
+    }
+
     fn all_actions() -> Vec<ReRolledAction> {
         vec![
             ReRolledAction::new("Go For It"),
@@ -141,6 +147,24 @@ pub const JAVA_CONSTANTS: [(&str, &str); 63] = [
     ("PUNT_DIRECTION", "Punt Direction"), ("PUNT_DISTANCE", "Punt Distance"),
     ("SWOOP_DIRECTION", "Swoop Direction"), ("SWOOP_DISTANCE", "Swoop Distance"),
 ];
+
+/// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added the constant
+/// with this `getName()` to `ReRolledActions`; `None` for the 62 constants of 3.2.0
+/// (`ffb-common/.../ReRolledActions.java:21-82`, no SQUIG_RAGE between BLOOD_LUST :53 and
+/// HYPNOTIC_GAZE :54).
+pub fn introduced_by(java_value: &str) -> Option<usize> {
+    if java_value.eq_ignore_ascii_case("Squig Rage") {
+        Some(crate::model::server_revision::sw::SQUIG_RAGE)
+    } else {
+        None
+    }
+}
+
+/// Whether the `ReRolledActions` of the Java server at `revision` has a constant named `java_value`
+/// (an unknown name is not upstream, so it stays as the caller treats it).
+pub fn is_known_at(java_value: &str, revision: crate::model::server_revision::ServerRevision) -> bool {
+    introduced_by(java_value).map_or(true, |s| revision.is_on(s))
+}
 
 fn squash(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()

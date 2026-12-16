@@ -265,7 +265,7 @@ impl InjuryContext {
         use crate::step::step_json::JsonIn;
         let _ = rules;
         let j = JsonIn(obj);
-        let mode = j.opt_str("apothecaryMode").and_then(|m| ApothecaryMode::from_name(&m))
+        let mode = j.opt_str("apothecaryMode").and_then(|m| ApothecaryMode::for_name_loaded(&m))
             .unwrap_or(ApothecaryMode::Defender);
         let mut c = InjuryContext::new(mode);
         let pair = |key: &str| { let v = j.ints(key); (v.len() == 2).then(|| [v[0], v[1]]) };
@@ -289,7 +289,7 @@ impl InjuryContext {
         c.original_serious_injury = si("seriousInjuryOld");
         c.casualty_roll_decay = pair("casualtyRollDecay");
         c.serious_injury_decay = si("seriousInjuryDecay");
-        c.apothecary_status = j.opt_str("apothecaryStatus").and_then(|s| ApothecaryStatus::from_name(&s))
+        c.apothecary_status = j.opt_str("apothecaryStatus").and_then(|s| ApothecaryStatus::for_name_loaded(&s))
             .unwrap_or(ApothecaryStatus::NoApothecary);
         c.send_to_box_reason = j.opt_str("sendToBoxReason").and_then(|s| SendToBoxReason::from_name(&s));
         c.send_to_box_turn = j.i32("sendToBoxTurn");
@@ -1327,6 +1327,23 @@ mod tests {
             "apothecaryMode": "defender", "armorModifiers": [], "injuryModifiers": [],
             "casualtyModifiers": [],
         }));
+    }
+
+    /// 3.2.0 `InjuryContext.initFrom` (:403, :408) reads `apothecaryStatus` / `apothecaryMode`
+    /// through the jar's factories: `ApothecaryStatus.java:5-9` ends at WAIT_FOR_GETTING_EVEN and
+    /// `ApothecaryMode.java:8-11` at QUICK_BITE, so the upstream usePastries (BRETONNIAN_PASTRIES)
+    /// and squigRage (SQUIG_RAGE) are null there (the Rust defaults: no apothecary, defender); a
+    /// game loaded as of the head keeps them.
+    #[test]
+    fn upstream_apothecary_modes_and_statuses_are_unknown_to_an_older_loading_revision() {
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let json = serde_json::json!({"apothecaryMode": "squigRage", "apothecaryStatus": "usePastries"});
+        let obj = json.as_object().unwrap();
+        let base = InjuryContext::read_json(Rules::Bb2025, obj);
+        assert_eq!((base.apothecary_mode, base.apothecary_status), (ApothecaryMode::Defender, ApothecaryStatus::NoApothecary));
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        let head = InjuryContext::read_json(Rules::Bb2025, obj);
+        assert_eq!((head.apothecary_mode, head.apothecary_status), (ApothecaryMode::SquigRage, ApothecaryStatus::UsePastries));
     }
 
     fn make_player(id: &str) -> Player {

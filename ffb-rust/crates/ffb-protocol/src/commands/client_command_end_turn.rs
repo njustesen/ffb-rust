@@ -54,7 +54,7 @@ impl ClientCommandEndTurn {
             .unwrap_or_default();
         Self {
             entropy: base.entropy,
-            turn_mode: json.get("turnMode").and_then(|v| v.as_str()).and_then(TurnMode::from_name),
+            turn_mode: json.get("turnMode").and_then(|v| v.as_str()).and_then(TurnMode::for_name_loaded),
             player_coordinates,
         }
     }
@@ -116,6 +116,18 @@ mod tests {
         assert_eq!(restored.entropy, Some(9));
         assert_eq!(restored.turn_mode, Some(TurnMode::Regular));
         assert_eq!(restored.player_coordinates.get("p1"), Some(&FieldCoordinate::new(3, 4)));
+    }
+
+    /// `ClientCommandEndTurn.initFrom` (:52, `TURN_MODE.getFrom` over TurnModeFactory) of the
+    /// jar that decodes the command: 3.2.0 `TurnMode.java:23` has no dwarfenWisdom, so the turn
+    /// mode is null there; a server at the head keeps it (its END_TURN_COMMAND_VALIDATOR checks it).
+    #[test]
+    fn an_upstream_turn_mode_is_unknown_to_an_older_decoding_revision() {
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let json = serde_json::json!({"netCommandId": "clientEndTurn", "turnMode": "dwarfenWisdom"});
+        assert_eq!(ClientCommandEndTurn::from_json(&json).turn_mode, None);
+        let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        assert_eq!(ClientCommandEndTurn::from_json(&json).turn_mode, Some(TurnMode::DwarfenWisdom));
     }
 
     #[test]

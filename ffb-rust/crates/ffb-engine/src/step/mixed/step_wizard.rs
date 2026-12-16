@@ -280,7 +280,7 @@ impl Step for StepWizard {
         self.wizard_spell = j.opt_str("wizardSpell").and_then(|n| SpecialEffect::for_name(&n));
         self.target_coordinate = j.coordinate("targetCoordinate");
         self.end_inducement = j.bool("endInducement");
-        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::for_name_loaded(&m));
         self.home_team = j.bool("homeTeam");
     }
 
