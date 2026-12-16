@@ -93,6 +93,10 @@ pub const SWITCHES: &[Switch] = &[
     // with an unused canAddStrengthToDodge skill (`.isPresent()` for `!= null`; no bb2025 skill
     // has it).
     Switch { name: "DODGE_ARM_BAR_AND_BREAK_TACKLE_FIX", commit: "1179e94beae34a8938e359de301bff7f16bf1b6e", date: "2026-04-02" },
+    // n20 (c095b1f71, master 04-02 23:50): GameOptionId TIMEOUT_ALLOWED ("timeoutAllowed", default
+    // true). With the default nothing behaves differently; the switch says from when the id is
+    // known, so model JSON loaded at an older revision drops it as 3.2.0 GameOptionId.forName does.
+    Switch { name: "TIMEOUT_ALLOWED_OPTION", commit: "c095b1f7124f2b59b3a41b2f6de508c1cf72a131", date: "2026-04-02" },
     // u15kc n22 (e571c04ed, master 04-03): StepTouchback (all editions) leaves the ball on an
     // empty touchback square (no CATCH_KICKOFF) and sets TurnMode REGULAR (3.2.0: KICKOFF).
     Switch { name: "TOUCHBACK_NO_PLAYER_NO_BOUNCE", commit: "e571c04edf4928bed543e0335ae1251fb0581231", date: "2026-04-03" },
@@ -148,6 +152,10 @@ pub const SWITCHES: &[Switch] = &[
     // KnockoutRecovery JSON carries bugmansXXXXXXModifier (all editions).
     Switch { name: "BUGMANS_KO_RECOVERY_MODIFIER", commit: "f25ace7e0f3e0f72de11c1310f89b521316c8051", date: "2026-06-09" },
     // ── end §U1.5 ledger group u15ka-2 ──
+    // n53 (b7f707453, master 06-13): GameOptionId INDUCEMENTS_ALLOW_UNDERDOG_SPENDING (default
+    // true; off, bb2025 StepBuyInducements gives the underdog no treasury allowance). The switch
+    // says from when the id is known (model JSON loaded at an older revision drops it).
+    Switch { name: "UNDERDOG_SPENDING_OPTION", commit: "b7f707453d7cc95bfc2ea1f311c60153e151bf16", date: "2026-06-13" },
     // ── §U1.5 acceptance-driven groups (u15f, 06-19), in master merge order ──
     // projectile vomit n77 (778143d60, PR #256 merged 762e8ab06, master 06-19 18:49, K2): bb2025
     // StepEndBlocking: a Projectile Vomit blitz does not move on (canMoveOn excludes usingVomit).
@@ -705,6 +713,10 @@ pub mod sw {
     /// InjuryTypeBallAndChain fixed 5+5 injury roll; bb2025 pitch invasion apothecary steps with
     /// the team's ApothecaryMode; bb2025 StepApothecary DO_REQUEST without apothecaries declines.
     pub const BALL_AND_CHAIN_PITCH_INVASION: usize = index_of("BALL_AND_CHAIN_PITCH_INVASION");
+    /// GameOptionId TIMEOUT_ALLOWED known (model JSON keeps a `timeoutAllowed` option).
+    pub const TIMEOUT_ALLOWED_OPTION: usize = index_of("TIMEOUT_ALLOWED_OPTION");
+    /// GameOptionId INDUCEMENTS_ALLOW_UNDERDOG_SPENDING known.
+    pub const UNDERDOG_SPENDING_OPTION: usize = index_of("UNDERDOG_SPENDING_OPTION");
     // ── end §U1.5 ledger groups (u15ka) ──
     // ── §U1.5 group C (u15kc) ──
     /// StepTouchback: an empty touchback square keeps the ball; turn mode REGULAR.
@@ -834,7 +846,9 @@ mod u15j_tests {
                            // u15ka-3b
                            (sw::BRETONNIAN_PASTRIES, "u14head"),
                            // u15ka-4
-                           (sw::BALL_AND_CHAIN_PITCH_INVASION, "0909")] {
+                           (sw::BALL_AND_CHAIN_PITCH_INVASION, "0909"),
+                           // option ids
+                           (sw::TIMEOUT_ALLOWED_OPTION, "0909"), (sw::UNDERDOG_SPENDING_OPTION, "0909")] {
             assert!(!ServerRevision::base().is_on(s), "{}", SWITCHES[s].name);
             let points = ["0909", "1121", "u14head"];
             let from = points.iter().position(|p| *p == first).unwrap();

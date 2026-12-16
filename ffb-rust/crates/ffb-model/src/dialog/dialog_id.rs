@@ -103,6 +103,17 @@ impl DialogId {
         DialogId::VALUES.iter().copied().find(|d| crate::util::java_json::java_equals_ignore_case(d.get_name(), name))
     }
 
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this id to
+    /// `DialogId`; `None` for the ids of 3.2.0 (`ffb-common/.../dialog/DialogId.java`).
+    pub fn introduced_by(self) -> Option<usize> {
+        use crate::model::server_revision::sw;
+        match self {
+            DialogId::RE_ROLL_MODIFIER_CHOICE => Some(sw::OPTIONAL_DODGE_MODIFIERS),
+            DialogId::RE_ROLL_FOR_TARGETS_PROPERTIES => Some(sw::EXPLICIT_TEAM_RE_ROLL_SOURCES),
+            _ => None,
+        }
+    }
+
     pub fn get_name(self) -> &'static str {
         match self {
             DialogId::INFORMATION => "information",

@@ -455,6 +455,38 @@ impl GameOptionId {
         }
     }
 
+    /// The [`sw`](crate::model::server_revision::sw) switch whose upstream commit added this id to
+    /// `GameOptionId`; `None` for the ids of 3.2.0 (`ffb-java/.../option/GameOptionId.java`).
+    pub fn introduced_by(self) -> Option<usize> {
+        use crate::model::server_revision::sw;
+        match self {
+            // c095b1f71 GameOptionId.java:13
+            Self::TIMEOUT_ALLOWED => Some(sw::TIMEOUT_ALLOWED_OPTION),
+            // b7f707453
+            Self::INDUCEMENTS_ALLOW_UNDERDOG_SPENDING => Some(sw::UNDERDOG_SPENDING_OPTION),
+            // 358f20146, in PR #251 (master 06-09 with Dwarfen Wisdom)
+            Self::INDUCEMENT_JOSEF_BUGMAN_COST | Self::INDUCEMENT_JOSEF_BUGMAN_MAX => Some(sw::DWARFEN_WISDOM),
+            // 53edd9e15
+            Self::GRAB_CANCELS_SIDESTEP_DURING_BLITZ => Some(sw::GRAB_SIDESTEP_BLITZ_OPTION),
+            // 484de8a27 / ee5cf6c52
+            Self::ENABLE_GETTING_EVEN => Some(sw::ENABLE_GETTING_EVEN_OPTION),
+            // f8daae546, on the I'll Carry You branch
+            Self::CARRIED_PLAYER_BOUNCES_FROM_CARRIER => Some(sw::ILL_CARRY_YOU),
+            Self::INDUCEMENT_BRETONNIAN_PASTRIES_COST | Self::INDUCEMENT_BRETONNIAN_PASTRIES_MAX => {
+                Some(sw::BRETONNIAN_PASTRIES)
+            }
+            _ => None,
+        }
+    }
+
+    /// `GameOptionIdFactory.forName` of the Java server at `revision`: an id that server's
+    /// `GameOptionId` does not have yet is unknown (`None`), so `GameOptionFactory.fromJsonValue`
+    /// creates no option for it and the loaded game does not carry it (3.2.0
+    /// `ffb-common/.../factory/GameOptionIdFactory.java:18`, `GameOptionFactory.java:406-409`).
+    pub fn for_name_at(name: &str, revision: crate::model::server_revision::ServerRevision) -> Option<Self> {
+        Self::for_name(name).filter(|id| id.introduced_by().map_or(true, |s| revision.is_on(s)))
+    }
+
     /// Java: `GameOptionIdFactory.forName(String)` — case-insensitive match against
     /// `values()`, plus legacy backwards-compatibility aliases for old Fumbbl option names.
     pub fn for_name(name: &str) -> Option<Self> {

@@ -185,7 +185,10 @@ impl ModelChangeDataType {
             // `gameOptionId` with `gameOptionValue` set; an id the factory does not know is null.
             T::GameOption => {
                 let o = j::to_json_object(json)?;
-                let id = o.get("gameOptionId").and_then(|v| v.as_str()).and_then(crate::option::game_option_id::GameOptionId::for_name);
+                // (the id as the loading revision's GameOptionId knows it)
+                let loading = crate::model::server_revision::loading_revision();
+                let id = o.get("gameOptionId").and_then(|v| v.as_str())
+                    .and_then(|n| crate::option::game_option_id::GameOptionId::for_name_at(n, loading));
                 match id {
                     None => V::Null,
                     Some(id) => match o.get("gameOptionValue") {
