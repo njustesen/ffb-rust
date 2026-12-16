@@ -140,7 +140,13 @@ impl ServerUtilBlock {
                     .unwrap_or(false);
                 // Java addDiceDecorations: for putrid/chainsaw we skip the dice-count path.
                 // For normal blocks we compute per-target strengths via ServerUtilPlayer.findBlockStrength.
-                for target_id in &target_ids {
+                // Java :67-71: addDiceDecorations runs for the other team, then (canBlockSameTeamPlayer)
+                // the SAME method for the attacker's own team -- one path for both, so a Ball & Chain's
+                // team-mate decoration also counts the Cheering Fans assist (getTotalAttackerStrength),
+                // needsNoDiceDecorations and addBlockDie (BC set cert35 s1322284: Java 2 dice, Rust 1).
+                for (target_id, same_team) in target_ids.iter().map(|t| (t, false))
+                    .chain(same_team_ids.iter().map(|t| (t, true)))
+                {
                     if block_kind == BlockKind::BLOCK {
                         let bystander = blitz_target.as_ref()
                             .map(|sel| sel.as_deref() != Some(target_id.as_str()))
@@ -167,32 +173,11 @@ impl ServerUtilBlock {
                             let def_str = ServerUtilPlayer::find_block_strength_of(
                                 game, target_id, def_base_str, acting_id_str, is_multi_block,
                             );
-                            Self::find_nr_of_block_dice(att_str, def_str, false, is_multi_block, game.rules, add_block_die)
+                            Self::find_nr_of_block_dice(att_str, def_str, same_team, is_multi_block, game.rules, add_block_die)
                         } else {
                             0
                         };
                         game.field_model.add_dice_decoration(DiceDecoration::with_kind(target_coord, nr_of_dice, decoration_kind));
-                    }
-                }
-                for target_id in &same_team_ids {
-                    let bystander = blitz_target.as_ref()
-                        .map(|sel| sel.as_deref() != Some(target_id.as_str()))
-                        .unwrap_or(false);
-                    if bystander || game.last_defender_id.as_deref() == Some(target_id.as_str()) {
-                        continue;
-                    }
-                    if let Some(target_coord) = game.field_model.player_coordinate(target_id) {
-                        let att_str = ServerUtilPlayer::find_block_strength_of(
-                            game, acting_id_str, attacker_base_str, target_id, is_multi_block,
-                        );
-                        let def_base_str = game.player(target_id)
-                            .map(|p| p.strength_with_modifiers())
-                            .unwrap_or(1);
-                        let def_str = ServerUtilPlayer::find_block_strength_of(
-                            game, target_id, def_base_str, acting_id_str, is_multi_block,
-                        );
-                        let nr_of_dice = Self::find_nr_of_block_dice(att_str, def_str, true, is_multi_block, game.rules, false);
-                        game.field_model.add_dice_decoration(DiceDecoration::with_kind(target_coord, nr_of_dice, None));
                     }
                 }
             }
@@ -893,6 +878,32 @@ mod tests {
         game.home_additional_assists = 1;
         ServerUtilBlock::update_dice_decorations(&mut game);
         assert_eq!(game.field_model.dice_decorations[0].nr_of_dice, 3);
+    }
+
+    /// Java ServerUtilBlock.updateDiceDecorations :68-71 decorates a `canBlockSameTeamPlayer`
+    /// attacker's team-mates through the same addDiceDecorations (:114 findNrOfBlockDice ->
+    /// bb2025 RollMechanic.getTotalAttackerStrength :565-578), so the acting team's Cheering Fans
+    /// assist counts there too. Rust's team-mate loop took the bare findBlockStrength: a Ball &
+    /// Chain ST 7 (+1 Cheering Fans) next to a ST 7 team-mate showed 1 die where Java shows 2
+    /// (BC set cert35 s1322284, the state before command 33).
+    #[test]
+    fn a_ball_and_chain_team_mate_decoration_counts_the_cheering_fans_assist() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.rules = ffb_model::enums::Rules::Bb2025;
+        add_player(&mut game, true, "bc", FieldCoordinate::new(13, 7), 7);
+        add_player(&mut game, true, "mate", FieldCoordinate::new(13, 8), 7);
+        game.team_home.players[0].starting_skills.push(SkillWithValue::new(SkillId::BallAndChain));
+        game.acting_player.player_id = Some("bc".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        game.home_playing = true;
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert_eq!(game.field_model.dice_decorations.len(), 1);
+        assert_eq!(game.field_model.dice_decorations[0].nr_of_dice, 1, "ST 7 v 7");
+        game.home_additional_assists = 1;
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert_eq!(game.field_model.dice_decorations[0].nr_of_dice, 2, "ST 7 + 1 v 7");
     }
 
     /// Java ServerUtilBlock.addDiceDecorations :95-109: with a SELECTED blitz target every other
