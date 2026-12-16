@@ -1243,6 +1243,36 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     editions, and the Shadowing cells bb2025 lizardman / dark_elf and bb2020 lizardman (Shadowing
     reports in all three bb2025 lizardman games); parity, reports, events and stack identical. The
     BC bot's `server_view` route for the plain MOVE (96b9f6af8) is now redundant but harmless.
+  - 12-16 (agent, worktree commit c1a6d5c8a): **engine**, the clears left open above. No line of
+    Java StepInitSelecting calls `setDefenderId` (bb2025 :107-142, :218-311, :430-434; bb2020
+    :102-139, :200-292, :395-399): CLIENT_BLOCK / FOUL / GAZE / PASS / HAND_OVER /
+    THROW_TEAM_MATE / THROW_KEG only publish their target, and the action's init step sets the
+    defender (StepInitBlocking, StepInitFouling, StepInitThrowTeamMate, StepInitKickTeamMate,
+    StepInitMoving from GAZE_VICTIM_ID). Rust's bb2020 / bb2025 fold cleared `game.defender_id`
+    for every no-target declaration (ball actions, BLITZ, the bridged skill declarations Black
+    Ink / Wisdom / Zoat / Blastin' / Catch of the Day / Baleful Hex / Look Into My Eyes / Raiding
+    Party / Treacherous, MULTIPLE_BLOCK, the bomb / Hail Mary / keg declarations, a no-victim
+    gaze) and set it to the folded target otherwise, then cleared it again after a ball-action
+    dispatch. Readers of that carrier (grep): only `execute_step` of both files (the no-target
+    ball deselect, the no-target blitz end, the target parameters) plus `ThrowKegAt` and bb2020
+    `HypnoticGaze`, which wrote their command target into it; no agent, harness or server reads
+    it. Now the target rides on a step-local `folded_target` (live for one command, like
+    `thrown_by_command`) and is only published; `game.defender_id` is untouched by the step. The
+    blitz no-target end skips a blitz whose defender is in the command (`block_by_command`:
+    CLIENT_BLOCK, the Gored CLIENT_USE_SKILL), which used to pass on a left-over defender. And
+    AnimalSavageryBehaviour.adjacentTargets loses its pass / hand-over exception (Java :207-216
+    has none; it was there only because the fold parked the receiver). Tests, both editions:
+    `a_folded_ball_action_keeps_the_defender_and_publishes_its_target`,
+    `a_blitz_declaration_keeps_the_defender`, `a_bridged_skill_declaration_keeps_the_defender`
+    (the three seen failing without the fix in bb2025: `shadow` cleared),
+    `a_folded_block_publishes_its_defender_and_sets_none` (replaces the two tests that pinned the
+    parked defender), `adjacent_targets_counts_the_defender_on_a_ball_action_too`.
+    `cargo test --workspace` green (16,969). Gates (`--n 3 --mask 0x1F`, fresh seeds): base cert36
+    28/28 (10 base cells, goblin / khemri / undead / chaos_dwarf ×3, bb2025 lizardman, bb2025
+    dark_elf, bb2020 lizardman, plus the Animal Savagery cells chaos_dwarf:chaos_pact ×2 and
+    bb2025 renegades_37733), u14head cert36h 28/28; bridged-skill stars Kiroth (Black Ink)
+    dark_elf, Hakflem (Treacherous) skaven, Grombrindal (Wisdom) dwarf, bb2025 + bb2020, 10/10 at
+    both revisions. `bc_set.py --repro 1323165` GREEN (940 commands, SAME states=941).
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
