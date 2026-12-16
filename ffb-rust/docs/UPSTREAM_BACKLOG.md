@@ -1151,6 +1151,13 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     (cert34 jar, `D:/ffb_scratch/gate_agentbc34_base`) and **11/11 at u14head** (cert34h jar,
     `D:/ffb_scratch/gate_agentbc34_head`) -- the 10 base cells plus bb2025 imperial_nobility (Pro +
     Jump Up); parity, reports, events and stack identical.
+  - 12-16 (agent): the 1121 Jump Up flow left open above already matches Java, so nothing changed.
+    `execute_hook_1121` ports 1121 `server/skillbehaviour/bb2025/JumpUpBehaviour.java`
+    (`D:/ffb_scratch/u21/up_1121`). That class marks the skill used at :66
+    (`actingPlayer.markSkillUsed(skill)`), right after the roll and report (:57-65) and BEFORE the
+    ReRollService question (:75-79). The head file (`D:/ffb_scratch/u14_head`) is the same byte for
+    byte. Rust marks at :243 and asks at :254, the same order. Only the pre-1121 mixed class asks
+    first (:79-81 then :90), and today's fix covers that one. Code and tests unchanged, no gates run.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
