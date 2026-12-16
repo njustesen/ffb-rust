@@ -1,5 +1,5 @@
-{"java": {"tool": "D:/ffb_star/bin/ffb-ai-cert18.jar", "out": "D:/ffb_replay_parity/run7_java"},
- "rust": {"tool": "D:/ffb_replay_parity/bin/ffb-replay-r60.exe", "out": "D:/ffb_replay_parity/rust7"},
+{"java": {"tool": "D:/ffb_star/bin/ffb-ai-cert29.jar", "out": "D:/ffb_replay_parity/cert29_java", "fingerprint": "70901139fe66ebf8f6f0373c60131a0ac4db5fd46b941948403e21b38b460427"},
+ "rust": {"tool": "D:/ffb_star/bin/ffb-replay-cert36r.exe", "out": "D:/ffb_replay_parity/cert36r_rust"},
  "sets": {
   "bb2020_u31": {
     "what": "U3.1: 300 BB2020 FUMBBL replays, downloaded once 2026-12-13/14 (10 s apart), games 2026-03-05 .. 2026-04-12",
