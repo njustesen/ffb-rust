@@ -265,7 +265,14 @@ pub fn server_view(driver: Option<&DriverGameState>, side: TeamSide, action: &Ac
     if driver.current_step_id() != Some(ffb_engine::step::StepId::InitSelecting) || cmds.len() != 1 {
         return None;
     }
-    if !matches!(action, Action::Punt { .. } | Action::ThrowTeamMate { .. } | Action::KickTeamMate { .. }) {
+    // A plain MOVE declaration too: the fold's ActivatePlayer clears `game.defenderId`, where the
+    // server's CLIENT_ACTING_PLAYER(MOVE) parks and leaves it (bb2025 StepInitSelecting :107-142,
+    // `Action::DeclarePlayer`). cert35 s1323165 command 794: a Shadowing player (the defender
+    // StepShadowing :90 set) declared a pass-block move; the live game lost the defender, the
+    // tape's replays kept it.
+    let plain_move = matches!(action, Action::ActivatePlayer {
+        player_action: ffb_engine::action::PlayerActionChoice::Move, block_defender_id: None, .. });
+    if !plain_move && !matches!(action, Action::Punt { .. } | Action::ThrowTeamMate { .. } | Action::KickTeamMate { .. }) {
         return None;
     }
     let Some(AnyNetCommand::Client(cmd)) = NetCommandFactory::new().for_json_value(&cmds[0]) else { return None };
@@ -734,6 +741,30 @@ mod tests {
         // anything else, and any other waiting step, keeps the bot's own action
         assert_eq!(server_view(Some(&d), TeamSide::Home, &punt, &cmds), None);
         assert_eq!(server_view(Some(&selecting()), TeamSide::Home, &Action::EndPlayerAction, &cmds), None);
+    }
+
+    /// cert35 s1323165 command 794: after a pass whose passer a Shadowing player followed (bb2025
+    /// StepShadowing :90 `game.setDefenderId(shadower)`), the pass block lets that player declare
+    /// a MOVE. Java bb2025 StepInitSelecting CLIENT_ACTING_PLAYER (:107-142: changePlayerAction,
+    /// checkForStaller, EXECUTE_STEP) leaves `defenderId` alone, so the tape's replays kept it;
+    /// the live bot's folded ActivatePlayer cleared it. The plain MOVE now goes to the engine as
+    /// the server reads its command.
+    #[test]
+    fn a_plain_move_declaration_goes_as_the_server_reads_it_and_keeps_the_defender() {
+        use ffb_engine::action::PlayerActionChoice;
+        let mut d = selecting();
+        d.game.defender_id = Some("a".into());
+        let declare = Action::ActivatePlayer { player_id: "s".into(), player_action: PlayerActionChoice::Move, block_defender_id: None };
+        let cmds = crate::bot_wire::encode(&d.game, d.current_prompt(), TeamSide::Home, &declare).unwrap();
+        assert!(!declaration_alone(&declare, &cmds));
+        let server = server_view(Some(&d), TeamSide::Home, &declare, &cmds);
+        assert!(matches!(&server, Some(Action::DeclarePlayer { player_id, player_action: ffb_model::enums::PlayerAction::Move, .. }) if player_id == "s"),
+            "{server:?}");
+        d.apply(TeamSide::Home, server.unwrap()).unwrap();
+        assert_eq!(d.game.defender_id.as_deref(), Some("a"), "Java's declaration leaves the defender");
+        assert_eq!(d.game.acting_player.player_id.as_deref(), Some("s"));
+        assert!(matches!(d.current_prompt(), Some(AgentPrompt::Move { player_id, .. }) if player_id == "s"),
+            "{:?}", d.current_prompt());
     }
 
     /// cert30 BC s1293187: a Take Root failure turned a THROW_TEAM_MATE_MOVE into THROW_TEAM_MATE
