@@ -446,6 +446,25 @@ mod tests {
         assert_eq!(step.re_rolled_action.as_deref(), Some("JUMP_UP"));
     }
 
+    /// Java mixed JumpUpBehaviour :79-81 asks for the re-roll BEFORE `markSkillUsed` (:90), so the
+    /// standing-up player has not acted (`hasActedIgnoringNegativeTraits` false) and bb2025
+    /// SkillMechanic.eligibleForPro (:35) refuses Pro: with no team re-roll a Pro player's failed
+    /// Jump Up is not offered anything and fails at once (cert34 BC s1322062, command 778). The
+    /// skill is still marked used on the way out.
+    #[test]
+    fn a_failed_jump_up_offers_no_pro_re_roll_to_a_player_standing_up() {
+        let seed = seed_for_d6(1);
+        let (mut game, _) = make_game_block_standing_up(vec![SkillId::JumpUp, SkillId::Pro], 3);
+        game.turn_data_home.rerolls = 0;
+        let mut step = StepJumpUp::new();
+        step.goto_label_on_failure = "FAIL".into();
+        let out = step.start(&mut game, &mut GameRng::new(seed));
+        assert!(out.prompt.is_none(), "no Pro offer for a player standing up: {:?}", out.prompt);
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("FAIL"));
+        assert!(game.acting_player.used_skills.contains(&SkillId::JumpUp));
+    }
+
     #[test]
     fn successful_roll_adds_jump_up_roll_report() {
         let seed = seed_for_d6(4);

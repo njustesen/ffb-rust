@@ -1125,6 +1125,32 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     jar, `D:/ffb_scratch/gate_bc30b`): **12/12** -- the 10 base cells (human / vampire / ogre x3,
     bb2025 dwarf:elf) plus bb2025 halfling and goblin (TTM, Take Root); parity, reports, events and
     stack identical.
+  - 12-16 (agent, worktree commits c1c3e8342 + 9c85a331e): two cert34 BC reds (binaries at cert13
+    0bd1db8de). (1) **BC bot**, s1320331 (`unfinished commands=207`): not a stall in the engine. At
+    the first setup the formation policy (ml/setup_bc) placed eleven Humans and skipped the Team
+    Captain; bb2025 SetupMechanic :73-75 / :116-118 refuses ("Your Team Captain is in reserves.",
+    same in Rust), the scripted setup that takes over places nobody on a full field and confirms
+    again: 190 refused `clientEndTurn`s, then the bot's "stuck on TeamSetup" and the 1,200 s
+    timeout. Same shape as s1248363 (cert25, left open then). `ModelAgent::setup` now swaps each
+    `needsToBeSetUp` reserve the formation skips into the last placement of a player that need not
+    be set up (same square, so line / wide-zone / field counts stay the policy's), on a full field
+    only (short of eleven the refusal hands over to the scripted setup, whose must-field gate fields
+    the captain); test `a_full_formation_without_the_team_captain_takes_the_captain_in` (seen
+    failing without it). Repro GREEN (`D:/ffb_scratch/agentbc34_captain_repro`, SAME 892 states).
+    (2) **engine**, s1322062 (`replay`, STATES differ at line 779): a standing-up Imperial Noble
+    with Jump Up and Pro blocked, failed the Jump Up roll (1 v 2+) with the team re-rolls spent
+    (r -2). Rust offered a re-roll (Pro), Java went on to the end of the action. Mixed
+    JumpUpBehaviour asks for the re-roll (:79-81) BEFORE `markSkillUsed` (:90); Rust marked Jump
+    Up used first, so `hasActedIgnoringNegativeTraits` held and bb2025 SkillMechanic.eligibleForPro
+    (:35) let Pro in. The mark now comes after the question on every branch; test
+    `a_failed_jump_up_offers_no_pro_re_roll_to_a_player_standing_up` (seen failing without it, the
+    exact live offer). Repro GREEN (`D:/ffb_scratch/agentbc34_jumpup_repro`, the same Jump Up at
+    778, SAME 887 states). Not touched: the 1121 bb2025 Jump Up flow (`execute_hook_1121`) also
+    marks before its modifier-choice question; its Java class is not in `ffb-java/`.
+    `cargo test --workspace` green (16,941). Gate (`--mask 0x1F --n 3`): **11/11 at base**
+    (cert34 jar, `D:/ffb_scratch/gate_agentbc34_base`) and **11/11 at u14head** (cert34h jar,
+    `D:/ffb_scratch/gate_agentbc34_head`) -- the 10 base cells plus bb2025 imperial_nobility (Pro +
+    Jump Up); parity, reports, events and stack identical.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.

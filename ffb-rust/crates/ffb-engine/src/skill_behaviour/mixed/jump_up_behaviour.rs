@@ -174,27 +174,32 @@ impl StepJumpUpState {
             modifier_names,
         ));
 
-        mark_used(game, &player_id);
-
-        if successful {
+        // Java marks the skill used at the END of the block branch (`actingPlayer.markSkillUsed(skill)`,
+        // mixed JumpUpBehaviour :90), after the re-roll question (:79-81). Marked before it, the used
+        // Jump Up made `hasActedIgnoringNegativeTraits` true, so bb2025 `eligibleForPro` (SkillMechanic
+        // :35) let a Pro player standing up be offered Pro for its failed Jump Up, which Java does not
+        // offer (cert34 BC s1322062, command 778: Rust asked, Java's tape replay went on).
+        let outcome = if successful {
             game.acting_player.has_moved = true;
             game.acting_player.standing_up = false;
             StepOutcome::next().with_event(jump_up_event)
         } else {
             // Java: if (reRolledAction != JUMP_UP && askForReRollIfAvailable(...)) → CONTINUE
-            if !re_rolled {
-                if let Some(prompt) = ask_for_reroll_if_available(game, "JUMP_UP", min_roll, false) {
-                    self.re_rolled_action = Some("JUMP_UP".into());
-                    self.re_roll_source = Some("TRR".into());
-                    return StepOutcome::cont().with_event(jump_up_event).with_prompt(prompt);
-                }
+            let prompt = if re_rolled { None } else { ask_for_reroll_if_available(game, "JUMP_UP", min_roll, false) };
+            if let Some(prompt) = prompt {
+                self.re_rolled_action = Some("JUMP_UP".into());
+                self.re_roll_source = Some("TRR".into());
+                StepOutcome::cont().with_event(jump_up_event).with_prompt(prompt)
+            } else {
+                let ps = game.field_model.player_state(&player_id).unwrap_or_else(|| PlayerState::new(PS_PRONE));
+                game.field_model.set_player_state(&player_id, ps.change_base(PS_PRONE).change_active(false));
+                StepOutcome::goto(&self.goto_label_on_failure)
+                    .with_event(jump_up_event)
+                    .publish(StepParameter::EndPlayerAction(true))
             }
-            let ps = game.field_model.player_state(&player_id).unwrap_or_else(|| PlayerState::new(PS_PRONE));
-            game.field_model.set_player_state(&player_id, ps.change_base(PS_PRONE).change_active(false));
-            StepOutcome::goto(&self.goto_label_on_failure)
-                .with_event(jump_up_event)
-                .publish(StepParameter::EndPlayerAction(true))
-        }
+        };
+        mark_used(game, &player_id);
+        outcome
     }
 }
 
