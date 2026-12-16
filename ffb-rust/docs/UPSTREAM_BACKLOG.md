@@ -1208,6 +1208,21 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     fresh seeds): **13/13 at base** (cert35 jar, `D:/ffb_scratch/gate_agentbc35_base`) and **13/13
     at u14head** (cert35h jar, `D:/ffb_scratch/gate_agentbc35_head`) -- the 10 base cells plus
     goblin in all three editions (Ball & Chain); parity, reports, events and stack identical.
+  - 12-16 (agent, worktree commit 96b9f6af8): **BC bot**, cert35 s1323165 (`replay`, both
+    replays agree, the live tape differs before command 795; binaries cert13 1ac83d8cb). A
+    Shadowing player followed the passer (bb2025 StepShadowing :90 sets `defenderId` to it), the
+    pass block then let it declare a MOVE (command 794). `FFB_TAPE_DUMP_AT=795` on the repro: the
+    only differing field is the game defender (live `-`, replays `a07`). The replays take the
+    server's CLIENT_ACTING_PLAYER(MOVE) as `Action::DeclarePlayer`, which leaves the defender as
+    Java's StepInitSelecting :107-142 does; the live bot handed the engine its folded
+    `ActivatePlayer`, whose no-target branch clears `game.defender_id`. `bot::server_view` now
+    also turns a plain MOVE declaration into what the server reads from its command; test
+    `a_plain_move_declaration_goes_as_the_server_reads_it_and_keeps_the_defender` (fails without
+    the fix: `server_view` returned None for the move). Repro GREEN
+    (`D:/ffb_scratch/agentbc1323165/fix_repro`, cert35 jar: 940 commands, SAME states=941
+    reports=760 events=1333). `cargo test --workspace` green (16,952). Engine unchanged, so no
+    gate. Left as is: the fold's ActivatePlayer(MOVE) still clears the defender in the engine
+    (only the ParityRunner-mirrored agent path uses it now).
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
