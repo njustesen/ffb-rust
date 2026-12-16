@@ -667,6 +667,9 @@ impl ModelAgent {
                         Some((p[0].as_str()?.to_string(), FieldCoordinate::new(if home { x } else { 25 - x }, p[2].as_i64()? as i32)))
                     })
                     .collect();
+                if field_must_set_up(game, home, &mut self.queue) {
+                    self.note("setup: the formation left a Team Captain in reserve, swapped in".into());
+                }
                 self.setup = Setup::Placing;
             }
             Setup::Placing => {}
@@ -1679,6 +1682,34 @@ impl ModelAgent {
     }
 }
 
+/// The formation policy (ml/setup_bc) knows nothing of the bb2025 Team Captain: it may leave a
+/// `needsToBeSetUp` player in reserve with the field already full, a setup Java refuses ("Your
+/// Team Captain is in reserves.", bb2025 SetupMechanic :73-75 / :116-118). The scripted setup that
+/// takes over after a refusal places nobody on a full field and confirms again, for ever (cert34
+/// BC s1320331: 190 refused `clientEndTurn`s, then the 1,200 s timeout). So before placing, each
+/// such reserve the formation skips takes over the last placement of a player that need not be
+/// set up -- same square, so the line, wide-zone and field counts stay what the policy chose.
+/// Only on a full field: short of it the refusal hands over to the scripted setup, whose
+/// must-field gate puts the captain in (`setup_heuristic::enumerate`). True if it swapped.
+fn field_must_set_up(game: &Game, home: bool, queue: &mut VecDeque<(String, FieldCoordinate)>) -> bool {
+    use ffb_model::model::property::named_properties::NamedProperties;
+    let team = if home { &game.team_home } else { &game.team_away };
+    let max = ffb_model::option::util_game_option::get_int_option(game, ffb_model::option::game_option_id::MAX_PLAYERS_ON_FIELD);
+    let must = |id: &str| game.player(id).is_some_and(|p| p.has_skill_property(NamedProperties::NEEDS_TO_BE_SET_UP));
+    let mut swapped = false;
+    for p in &team.players {
+        let in_reserve = game.field_model.player_state(&p.id).is_some_and(|s| s.base() == ffb_model::enums::PS_RESERVE);
+        if !must(&p.id) || !in_reserve || queue.iter().any(|(id, _)| *id == p.id) || (queue.len() as i32) < max {
+            continue;
+        }
+        if let Some(slot) = queue.iter_mut().rev().find(|(id, _)| !must(id)) {
+            slot.0 = p.id.clone();
+            swapped = true;
+        }
+    }
+    swapped
+}
+
 impl Agent for ModelAgent {
     fn act(&mut self, gs: &GameState) -> Action {
         let modelled = gs.current_prompt().is_some_and(Self::modelled);
@@ -2236,6 +2267,42 @@ mod hire_tests {
             ffb_model::util::util_box::UtilBox::put_player_into_box(&mut game, &id);
         }
         game
+    }
+
+    /// bb2025 SetupMechanic :73-75 / :116-118: a `needsToBeSetUp` player (Team Captain) left in
+    /// reserve fails the setup. A full formation without the captain gets the captain on the last
+    /// placed square; a formation with the captain, or short of eleven, is left alone.
+    #[test]
+    fn a_full_formation_without_the_team_captain_takes_the_captain_in() {
+        let mut g = game();
+        let r = roster();
+        let mut extra = Player::from_position("home11", "home11", 12, r.position("lineman").expect("lineman"));
+        extra.extra_skills.push(SkillWithValue { skill_id: SkillId::TeamCaptain, value: None });
+        g.team_home.players.push(extra);
+        g.field_model.set_player_state("home11", PlayerState::new(PS_RESERVE));
+        ffb_model::util::util_box::UtilBox::put_player_into_box(&mut g, "home11");
+        let formation = |n: usize| -> VecDeque<(String, FieldCoordinate)> {
+            (0..n).map(|i| (format!("home{i}"), FieldCoordinate::new(if i < 3 { 12 } else { 9 }, 3 + i as i32))).collect()
+        };
+        // eleven placed, the captain skipped: it takes the last square (home10 at 9,13)
+        let mut q = formation(11);
+        assert!(field_must_set_up(&g, true, &mut q));
+        assert_eq!(q.len(), 11);
+        assert_eq!(q[10], ("home11".to_string(), FieldCoordinate::new(9, 13)));
+        assert!(q.iter().take(10).enumerate().all(|(i, (id, _))| *id == format!("home{i}")));
+        // ten placed: the refusal hands over to the scripted setup, which fields the captain
+        let mut q = formation(10);
+        assert!(!field_must_set_up(&g, true, &mut q));
+        assert_eq!(q, formation(10));
+        // the captain on the field already, or not in reserve: nothing changes
+        let mut q = formation(10);
+        q.push_back(("home11".into(), FieldCoordinate::new(9, 14)));
+        let before = q.clone();
+        assert!(!field_must_set_up(&g, true, &mut q));
+        assert_eq!(q, before);
+        g.field_model.set_player_state("home11", PlayerState::new(ffb_model::enums::PS_KNOCKED_OUT));
+        let mut q = formation(11);
+        assert!(!field_must_set_up(&g, true, &mut q));
     }
 
     fn names(options: &[Hire]) -> Vec<(&str, bool, i32)> {
