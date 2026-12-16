@@ -168,7 +168,7 @@ impl StepGoForIt {
         let is_blitz = game.acting_player.player_action == Some(PlayerAction::Blitz);
         let not_rerolled = self.re_roll_state.re_rolled_action.is_none();
         if is_blitz && not_rerolled {
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
             game.acting_player.current_move += 1;
             game.acting_player.goes_for_it = UtilPlayer::is_next_move_going_for_it(game);
         }
@@ -787,7 +787,7 @@ mod tests {
         game.acting_player.player_action = Some(PlayerAction::Blitz);
         game.acting_player.goes_for_it = true;
         game.acting_player.current_move = 5; // > ma(4) → GFI
-        game.turn_data_mut().blitz_used = false;
+        game.set_blitz_used(false);
         let mut step = StepGoForIt::new("fail".into());
         use ffb_model::model::re_rolled_action::ReRolledAction;
         step.re_roll_state.re_rolled_action = Some(ReRolledAction::new("GFI")); // already re-rolled

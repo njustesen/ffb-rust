@@ -560,7 +560,7 @@ mod tests {
             game.server_revision = revision;
             game.acting_player.player_id = Some("p1".into());
             game.acting_player.player_action = Some(PlayerAction::Block);
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
             step.handle_command(
                 &Action::ChangePlayerAction { player_id: "p1".into(), player_action: PlayerAction::Blitz, jumping: false },
                 &mut game, &mut GameRng::new(0));

@@ -42,6 +42,8 @@ impl TalkHandlerUsedActions {
         let Some(used_token) = commands.get(1) else { return Vec::new() };
         let used = used_token.eq_ignore_ascii_case("true");
 
+        // TurnData.setBlitzUsed takes the blitzing player from the game's acting player.
+        let acting = game.acting_player.player_id.clone();
         let turn_data = if team.id == game.team_home.id {
             &mut game.turn_data_home
         } else {
@@ -52,7 +54,7 @@ impl TalkHandlerUsedActions {
         for action in Self::find_actions(commands) {
             match action {
                 PlayerAction::Foul => turn_data.foul_used = used,
-                PlayerAction::Blitz => turn_data.blitz_used = used,
+                PlayerAction::Blitz => turn_data.set_blitz_used(used, acting.as_deref()),
                 PlayerAction::Pass => turn_data.pass_used = used,
                 PlayerAction::HandOver => turn_data.hand_over_used = used,
                 PlayerAction::ThrowBomb => turn_data.bomb_used = used,

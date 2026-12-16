@@ -609,7 +609,7 @@ pub(crate) fn fallback_action(
 pub(crate) fn cancel_player_action_bb2020(game: &mut Game, player_id: &str, lashed_out: bool) {
     match game.acting_player.player_action {
         Some(PlayerAction::Blitz) | Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz) => {
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
         }
         Some(PlayerAction::KickTeamMate) | Some(PlayerAction::KickTeamMateMove) => {
             game.turn_data_mut().ktm_used = true;

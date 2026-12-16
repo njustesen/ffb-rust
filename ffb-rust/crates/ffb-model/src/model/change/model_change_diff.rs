@@ -373,9 +373,23 @@ impl Differ {
                 self.list.add(change(id, av.as_str(), Value::Null));
             }
         }
+        // d066a210b (BLITZING_PLAYER_IN_TURN_DATA): blitzingPlayerId has no model change; the
+        // client's TurnData.setBlitzUsed takes it from its acting player. Java sets the acting
+        // player before the blitz, so where the JSON has the key, turnDataSetBlitzUsed goes after
+        // the acting-player changes; an id change without a blitzUsed change stays uncovered.
+        let mut deferred_blitz: Vec<(&str, Value)> = Vec::new();
         for (side, td, team) in [("home", "turnDataHome", "teamHome"), ("away", "turnDataAway", "teamAway")] {
             let (bt, at) = (obj(get(b, td), td)?, obj(get(a, td), td)?);
-            self.scalars(td, bt, at, TURN_DATA_KEYS, Some(side), &["homeData", "inducementSet"]);
+            if bt.contains_key("blitzingPlayerId") || at.contains_key("blitzingPlayerId") {
+                if get(bt, "blitzUsed") != get(at, "blitzUsed") {
+                    deferred_blitz.push((side, get(at, "blitzUsed").clone()));
+                } else if get(bt, "blitzingPlayerId") != get(at, "blitzingPlayerId") {
+                    self.uncovered.push(format!("{td}.blitzingPlayerId"));
+                }
+                self.scalars(td, bt, at, TURN_DATA_KEYS, Some(side), &["homeData", "inducementSet", "blitzUsed", "blitzingPlayerId"]);
+            } else {
+                self.scalars(td, bt, at, TURN_DATA_KEYS, Some(side), &["homeData", "inducementSet"]);
+            }
             if get(bt, "inducementSet") != get(at, "inducementSet") {
                 self.inducement_set(td, side, obj(get(bt, "inducementSet"), td)?, obj(get(at, "inducementSet"), td)?);
             }
@@ -384,6 +398,9 @@ impl Differ {
             }
         }
         self.acting_player(obj(get(b, "actingPlayer"), "actingPlayer")?, obj(get(a, "actingPlayer"), "actingPlayer")?);
+        for (side, used) in deferred_blitz {
+            self.list.add(change("turnDataSetBlitzUsed", Some(side), used));
+        }
         self.field_model(obj(get(b, "fieldModel"), "fieldModel")?, obj(get(a, "fieldModel"), "fieldModel")?)?;
         self.game_result(obj(get(b, "gameResult"), "gameResult")?, obj(get(a, "gameResult"), "gameResult")?)?;
         if get(b, "gameOptions") != get(a, "gameOptions") {
@@ -1023,6 +1040,35 @@ mod tests {
         }
         let _base = LoadingRevision::set(ServerRevision::at("3.2.0").unwrap());
         assert!(diff(&before, &after).unwrap().is_empty());
+    }
+
+    /// d066a210b: head TurnData.blitzingPlayerId has no ModelChangeId; the client's setBlitzUsed
+    /// (TurnData.java:162-169, applied by ModelChangeProcessor) takes it from its acting player.
+    /// A blitz declared in one command (new acting player + blitzUsed) is covered: the blitz
+    /// change goes after the acting player's. At 3.2.0 the key is absent and the order unchanged.
+    #[test]
+    fn head_blitzing_player_travels_with_blitz_used() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let before = game();
+        let mut after = before.clone();
+        after.acting_player.player_id = Some("h1".into());
+        after.set_blitz_used(true);
+        assert_eq!(after.turn_data_home.blitzing_player_id.as_deref(), Some("h1"));
+        {
+            let _head = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+            let list = diff(&before, &after).unwrap();
+            let ids: Vec<ModelChangeId> = list.iter().map(|c| c.change_id).collect();
+            let acting = ids.iter().position(|i| *i == ModelChangeId::ActingPlayerSetPlayerId).unwrap();
+            let blitz = ids.iter().position(|i| *i == ModelChangeId::TurnDataSetBlitzUsed).unwrap();
+            assert!(acting < blitz, "{ids:?}");
+            self_check(&before, &after, &list).unwrap();
+        }
+        let _base = LoadingRevision::set(ServerRevision::base());
+        let list = diff(&before, &after).unwrap();
+        let ids: Vec<ModelChangeId> = list.iter().map(|c| c.change_id).collect();
+        let acting = ids.iter().position(|i| *i == ModelChangeId::ActingPlayerSetPlayerId).unwrap();
+        let blitz = ids.iter().position(|i| *i == ModelChangeId::TurnDataSetBlitzUsed).unwrap();
+        assert!(blitz < acting, "{ids:?}");
     }
 
     #[test]

@@ -59,7 +59,7 @@ impl DeclaredActionChange {
             }
             // the blitz only counts as used once a target has been selected
             if game.acting_player.player_action.is_some_and(|a| a.is_blitzing()) {
-                game.turn_data_mut().blitz_used = false;
+                game.set_blitz_used(false);
             }
             let rules = game.rules;
             if let Some(p) = game.player_mut(&player_id) {

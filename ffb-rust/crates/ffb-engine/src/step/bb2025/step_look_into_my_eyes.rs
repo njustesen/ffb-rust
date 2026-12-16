@@ -271,7 +271,7 @@ impl StepLookIntoMyEyes {
     fn cancel_player_action(game: &mut Game) -> bool {
         match game.acting_player.player_action {
             Some(PlayerAction::Blitz) | Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz) => {
-                game.turn_data_mut().blitz_used = true;
+                game.set_blitz_used(true);
                 game.set_turn_mode(game.last_turn_mode.unwrap_or(game.turn_mode));
                 true
             }

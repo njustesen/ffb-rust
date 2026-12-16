@@ -156,7 +156,7 @@ impl StepSelectBlitzTargetEnd {
                             crate::step::util_server_steps::change_player_action(game, &pid, bl, false);
                         }
                     }
-                    game.turn_data_mut().blitz_used = true;
+                    game.set_blitz_used(true);
                     let seq = crate::step::generator::bb2025::move_::Move::build_sequence(
                         &crate::step::generator::bb2025::move_::MoveParams { server_revision: crate::step::generator::bb2025::bb2025_revision(game),
                             bloodlust_action: self.bloodlust_action,
@@ -165,7 +165,7 @@ impl StepSelectBlitzTargetEnd {
                         });
                     return StepOutcome::next().push_seq(seq);
                 }
-                game.turn_data_mut().blitz_used = true;
+                game.set_blitz_used(true);
                 let seq = Select::build_sequence(&SelectParams {
                     update_persistence: false,
                     is_blitz_move: false,
@@ -196,7 +196,7 @@ impl StepSelectBlitzTargetEnd {
                     rules: game.rules,
                     ..Default::default()
                 });
-                game.turn_data_mut().blitz_used = true;
+                game.set_blitz_used(true);
                 game.acting_player.has_moved = true;
                 game.step_sound = Some(ffb_model::model::SoundId::CLICK);
                 return StepOutcome::next().push_seq(seq);

@@ -559,7 +559,7 @@ impl StepEndSelecting {
             // ── STAND_UP_BLITZ ────────────────────────────────────────────────
             PlayerAction::StandUpBlitz => {
                 // Java: game.getTurnData().setBlitzUsed(true); endGenerator.pushSequence(endParams)
-                game.turn_data_mut().blitz_used = true;
+                game.set_blitz_used(true);
                 let seq = EndPlayerAction::build_sequence(&end_params);
                 StepOutcome::next().push_seq(seq)
             }

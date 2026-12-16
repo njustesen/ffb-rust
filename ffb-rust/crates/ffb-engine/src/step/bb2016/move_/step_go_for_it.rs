@@ -135,7 +135,7 @@ impl StepGoForIt {
         let is_blitz = game.acting_player.player_action == Some(PlayerAction::Blitz);
         let not_rerolled = self.re_roll_state.re_rolled_action.is_none();
         if is_blitz && not_rerolled {
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
             game.acting_player.current_move += 1;
             // Java: actingPlayer.setGoingForIt(UtilPlayer.isNextMoveGoingForIt(game))
             let ma = player_id.as_deref()

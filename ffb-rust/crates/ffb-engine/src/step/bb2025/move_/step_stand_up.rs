@@ -296,7 +296,7 @@ impl StepStandUp {
             Some(PlayerAction::Blitz)
             | Some(PlayerAction::BlitzMove)
             | Some(PlayerAction::KickEmBlitz) => {
-                game.turn_data_mut().blitz_used = true;
+                game.set_blitz_used(true);
                 // Java: if (getFieldModel().getTargetSelectionState() != null) → .failed()
                 if let Some(ref mut ts) = game.field_model.target_selection_state {
                     ts.failed();

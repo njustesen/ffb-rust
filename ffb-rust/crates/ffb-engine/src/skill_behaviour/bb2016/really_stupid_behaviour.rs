@@ -51,7 +51,7 @@ fn cancel_bb2016_negatrait(game: &mut Game, player_id: &str) {
         | Some(PlayerAction::BlitzMove)
         | Some(PlayerAction::KickTeamMate)
         | Some(PlayerAction::KickTeamMateMove) => {
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
         }
         Some(PlayerAction::Pass)
         | Some(PlayerAction::PassMove)

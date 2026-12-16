@@ -188,9 +188,10 @@ impl StepTreacherous {
             && game.player(player_id)
                 .map(|p| p.has_skill_property(ffb_model::model::property::NamedProperties::ALLOWS_ADDITIONAL_FOUL))
                 .unwrap_or(false);
+        let acting = game.acting_player.player_id.clone();
         let turn = game.turn_data_mut();
         match action {
-            Some(PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::KickEmBlitz) => turn.blitz_used = true,
+            Some(PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::KickEmBlitz) => turn.set_blitz_used(true, acting.as_deref()),
             Some(PlayerAction::KickTeamMate | PlayerAction::KickTeamMateMove) => turn.ktm_used = true,
             Some(PlayerAction::Pass | PlayerAction::PassMove) => turn.pass_used = true,
             Some(PlayerAction::HandOver | PlayerAction::HandOverMove) => turn.hand_over_used = true,

@@ -108,7 +108,7 @@ fn cancel_bb2020_bone_head(game: &mut Game, player_id: &str) {
         Some(PlayerAction::Blitz)
         | Some(PlayerAction::BlitzMove)
         | Some(PlayerAction::KickEmBlitz) => {
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
         }
         Some(PlayerAction::KickTeamMate) | Some(PlayerAction::KickTeamMateMove) => {
             game.turn_data_mut().ktm_used = true;

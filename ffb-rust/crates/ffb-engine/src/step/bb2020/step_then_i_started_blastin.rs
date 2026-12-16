@@ -217,7 +217,7 @@ impl StepThenIStartedBlastin {
             // once-per-turn action it rode on.
             use ffb_model::enums::PlayerAction as PA;
             match game.acting_player.player_action {
-                Some(PA::BlitzMove) | Some(PA::KickEmBlitz) => game.turn_data_mut().blitz_used = true,
+                Some(PA::BlitzMove) | Some(PA::KickEmBlitz) => game.set_blitz_used(true),
                 Some(PA::FoulMove) => {
                     let additional_foul = game.player(&acting_id).map(|p| p.has_skill_property(
                         ffb_model::model::property::named_properties::NamedProperties::ALLOWS_ADDITIONAL_FOUL)).unwrap_or(false);

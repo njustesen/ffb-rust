@@ -165,6 +165,11 @@ pub const SWITCHES: &[Switch] = &[
     // saves the thrower's ActingPlayer.oldPlayerState when the window opens and restores it when
     // it closes.
     Switch { name: "PASS_BLOCK_KEEPS_OLD_PLAYER_STATE", commit: "f6129738af325c050f0ee6284486901bd750c02f", date: "2026-06-19" },
+    // n35 blitz icon (d066a210b, PR #246 merged 5faae79bd, master 06-21 19:41, before n99):
+    // TurnData.blitzingPlayerId, set by setBlitzUsed to the acting player, cleared by startTurn,
+    // written in the TurnData JSON (no ModelChangeId). All editions. Found by the cert35h head
+    // client-view suite (2026-12-16): every step differed on the missing key.
+    Switch { name: "BLITZING_PLAYER_IN_TURN_DATA", commit: "d066a210ba5b7292db528234c0b93f95f3ce23a9", date: "2026-06-21" },
     // u15kc n99 (bc130db9d, master 06-21): bb2025 chainsaw kickback, Breathe Fire failure and
     // Projectile Vomit self-hit name the acting player as attacker of his own injury.
     Switch { name: "SELF_INJURY_HAS_ATTACKER", commit: "bc130db9d6ec8ee30d240b850f4927f658a13747", date: "2026-06-21" },
@@ -746,6 +751,8 @@ pub mod sw {
     pub const MOVE_NEEDS_SERVER_MOVE_SQUARE: usize = index_of("MOVE_NEEDS_SERVER_MOVE_SQUARE");
     /// bb2025: TurnData.cheeringFansBlockAssist mirrors the Cheering Fans assist.
     pub const CHEERING_FANS_IN_TURN_DATA: usize = index_of("CHEERING_FANS_IN_TURN_DATA");
+    /// d066a210b: TurnData.blitzingPlayerId in the TurnData JSON.
+    pub const BLITZING_PLAYER_IN_TURN_DATA: usize = index_of("BLITZING_PLAYER_IN_TURN_DATA");
     /// n302: custom keywords (Keyword.forName at 1121).
     pub const CUSTOM_KEYWORDS: usize = index_of("CUSTOM_KEYWORDS");
     /// n395: Steady Footing during the player's own activation only.
@@ -816,6 +823,7 @@ mod u15j_tests {
                            (sw::STEADY_FOOTING_OWN_ACTIVATION, "u14head"),
                            (sw::CUSTOM_KEYWORDS, "1121"),
                            (sw::CHEERING_FANS_IN_TURN_DATA, "0909"),
+                           (sw::BLITZING_PLAYER_IN_TURN_DATA, "0909"),
                            // u15kb (group B)
                            (sw::DODGE_NO_NULL_SKILL_REPORT, "0909"), (sw::RE_ROLL_SKILL_ALWAYS_RESOLVED, "0909"),
                            (sw::FORGONE_COUNTS_AS_ACTED, "u14head"),

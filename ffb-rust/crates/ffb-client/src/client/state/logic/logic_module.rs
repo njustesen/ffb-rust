@@ -1448,7 +1448,7 @@ mod tests {
     fn is_blitz_action_available_false_when_blitz_used() {
         let mut game = make_game();
         add_player(&mut game, true, "p1", FieldCoordinate::new(1, 1));
-        game.turn_data_mut().blitz_used = true;
+        game.set_blitz_used(true);
         let player = game.player("p1").unwrap().clone();
         assert!(!is_blitz_action_available(&game, &player));
     }

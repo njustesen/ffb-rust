@@ -97,7 +97,7 @@ mod tests {
         let s = TurnActionLimitService::new();
         assert!(s.is_action_available(&g, Some("x"), Some(PlayerAction::Move)));
         assert!(s.is_action_available(&g, Some("x"), Some(PlayerAction::BlitzMove)));
-        g.turn_data_mut().blitz_used = true;
+        g.set_blitz_used(true);
         g.turn_data_mut().ktm_used = true;
         assert!(!s.is_action_available(&g, Some("x"), Some(PlayerAction::BlitzMove)));
         assert!(!s.is_action_available(&g, Some("x"), Some(PlayerAction::FuriousOutburst)));
@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn the_gate_is_open_before_the_switch() {
         let mut g = game();
-        g.turn_data_mut().blitz_used = true;
+        g.set_blitz_used(true);
         assert!(!TurnActionLimitService::allows(&g, Some("x"), Some(PlayerAction::Blitz)));
         g.server_revision = ffb_model::model::server_revision::ServerRevision::at("0909").unwrap();
         assert!(TurnActionLimitService::allows(&g, Some("x"), Some(PlayerAction::Blitz)), "0909 predates 49b73d029");

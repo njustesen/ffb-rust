@@ -359,7 +359,7 @@ pub fn fail_fa(game: &mut Game, hs: &mut StepFoulAppearanceHookState, ed: FoulAp
     if let Some(ref mut ts) = game.field_model.target_selection_state {
         ts.failed();
         if is_blitzing {
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
         }
     }
 

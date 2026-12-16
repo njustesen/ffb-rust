@@ -656,7 +656,7 @@ impl StepInitMoving {
             use ffb_model::model::property::named_properties::NamedProperties;
             match player_action {
                 Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz) => {
-                    game.turn_data_mut().blitz_used = true;
+                    game.set_blitz_used(true);
                 }
                 Some(PlayerAction::FoulMove) => {
                     let allows_extra = game.acting_player.player_id.as_deref()

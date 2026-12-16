@@ -467,6 +467,13 @@ impl Game {
         if self.home_playing { &mut self.turn_data_home } else { &mut self.turn_data_away }
     }
 
+    /// Java: `game.getTurnData().setBlitzUsed(used)` (head TurnData.java:162-169): the playing
+    /// team's flag, and its blitzing player from this game's acting player.
+    pub fn set_blitz_used(&mut self, used: bool) {
+        let acting = self.acting_player.player_id.clone();
+        self.turn_data_mut().set_blitz_used(used, acting.as_deref());
+    }
+
     /// Find a player by id (searches both teams).
     pub fn player(&self, id: &str) -> Option<&crate::model::player::Player> {
         self.team_home.player(id).or_else(|| self.team_away.player(id))

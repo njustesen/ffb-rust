@@ -1098,7 +1098,7 @@ mod tests {
         game.acting_player.player_id = Some("p1".into());
         game.acting_player.player_action = Some(PlayerAction::KickTeamMateMove);
         // Simulate a blitz already used this turn — must not block KickTeamMateMove.
-        game.turn_data_mut().blitz_used = true;
+        game.set_blitz_used(true);
 
         let mut step = StepEndMoving::new();
         let out = step.start(&mut game, &mut GameRng::new(0));

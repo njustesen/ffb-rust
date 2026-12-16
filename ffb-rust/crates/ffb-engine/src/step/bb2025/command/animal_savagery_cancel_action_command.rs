@@ -14,7 +14,7 @@ impl DeferredCommand for AnimalSavageryCancelActionCommand {
         if let Some(action) = game.acting_player.player_action {
             match action {
                 PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::KickEmBlitz => {
-                    game.turn_data_mut().blitz_used = true;
+                    game.set_blitz_used(true);
                 }
                 PlayerAction::KickTeamMate | PlayerAction::KickTeamMateMove => {
                     game.turn_data_mut().ktm_used = true;

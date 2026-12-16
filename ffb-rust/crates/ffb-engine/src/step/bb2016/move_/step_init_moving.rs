@@ -365,7 +365,7 @@ impl StepInitMoving {
 
                 match game.acting_player.player_action {
                     Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickTeamMateMove) => {
-                        game.turn_data_mut().blitz_used = true;
+                        game.set_blitz_used(true);
                     }
                     Some(PlayerAction::FoulMove) => {
                         game.turn_data_mut().foul_used = true;

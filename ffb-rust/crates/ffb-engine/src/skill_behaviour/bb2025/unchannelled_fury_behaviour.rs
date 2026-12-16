@@ -277,10 +277,10 @@ impl StepUnchannelledFuryState {
 pub fn cancel_unchannelled_fury_action(game: &mut Game, player_id: &str, is_bb2025: bool) {
     match game.acting_player.player_action {
         Some(PlayerAction::Blitz) | Some(PlayerAction::BlitzMove) => {
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
         }
         Some(PlayerAction::KickEmBlitz) if is_bb2025 => {
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
         }
         Some(PlayerAction::KickTeamMate) | Some(PlayerAction::KickTeamMateMove) => {
             game.turn_data_mut().ktm_used = true;

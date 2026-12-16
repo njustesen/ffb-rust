@@ -38,6 +38,11 @@ pub struct TurnData {
     /// mirrored from `GameState.getAdditionalAssist` for the client scoreboard.
     #[serde(default)]
     pub cheering_fans_block_assist: i32,
+    /// Upstream `TurnData.fBlitzingPlayerId` (d066a210b, PR #246, §U1.5
+    /// BLITZING_PLAYER_IN_TURN_DATA): the acting player when the blitz was used, for the client's
+    /// blitz marker. Set only through [`TurnData::set_blitz_used`]; no model change carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blitzing_player_id: Option<String>,
 
     pub leader_state: LeaderState,
     pub lord_of_chaos_state: LeaderState,
@@ -79,6 +84,7 @@ impl TurnData {
             punt_used: false,
             coach_banned: false,
             cheering_fans_block_assist: 0,
+            blitzing_player_id: None,
             leader_state: LeaderState::None,
             lord_of_chaos_state: LeaderState::None,
             quick_snap_bonus: 0,
@@ -106,8 +112,22 @@ impl TurnData {
         }
     }
 
+    /// Java: `TurnData.setBlitzUsed` (head TurnData.java:162-169). `acting_player_id` is
+    /// `getGame().getActingPlayer().getPlayerId()`; the blitzing player follows the flag only when
+    /// the flag changes. The id is written to the JSON from BLITZING_PLAYER_IN_TURN_DATA on, so
+    /// keeping it at every revision leaves the 3.2.0 JSON unchanged.
+    pub fn set_blitz_used(&mut self, blitz_used: bool, acting_player_id: Option<&str>) {
+        if blitz_used == self.blitz_used {
+            return;
+        }
+        self.blitz_used = blitz_used;
+        self.blitzing_player_id = if blitz_used { acting_player_id.map(str::to_string) } else { None };
+    }
+
     pub fn reset_for_turn(&mut self) {
+        // Java startTurn (head :393-394): setBlitzUsed(false); setBlitzingPlayerId(null).
         self.blitz_used = false;
+        self.blitzing_player_id = None;
         self.foul_used = false;
         self.reroll_used = false;
         self.hand_over_used = false;
@@ -159,6 +179,13 @@ impl TurnData {
             .is_on(crate::model::server_revision::sw::CHEERING_FANS_IN_TURN_DATA)
         {
             v["cheeringFansBlockAssist"] = serde_json::json!(self.cheering_fans_block_assist);
+        }
+        // Upstream TurnData.toJsonValue (d066a210b, head :473): BLITZING_PLAYER_ID, a
+        // JsonStringOption written as null when unset; the 3.2.0 jar has no such key.
+        if crate::model::server_revision::loading_revision()
+            .is_on(crate::model::server_revision::sw::BLITZING_PLAYER_IN_TURN_DATA)
+        {
+            v["blitzingPlayerId"] = serde_json::json!(self.blitzing_player_id);
         }
         Ok(v)
     }
@@ -214,6 +241,8 @@ impl TurnData {
         self.plague_doctors = get_int(obj, "plagueDoctors")?;
         // Upstream TurnData.initFrom (n36): JsonIntOption, absent -> 0.
         self.cheering_fans_block_assist = get_int(obj, "cheeringFansBlockAssist")?;
+        // Upstream TurnData.initFrom (d066a210b, head :513): JsonStringOption, absent -> null.
+        self.blitzing_player_id = crate::util::java_json::get_string(obj, "blitzingPlayerId")?;
         Ok(())
     }
 }
@@ -247,6 +276,52 @@ mod tests {
         let mut back = TurnData::new();
         back.init_from(Rules::Bb2025, &GameOptions::new(), &out).unwrap();
         assert_eq!(back.cheering_fans_block_assist, 2);
+    }
+
+    /// Upstream TurnData.setBlitzUsed (head TurnData.java:162-169): the id follows the blitz flag
+    /// only on a change of it (a second setBlitzUsed(true) keeps the first blitzer); startTurn
+    /// (:392-394) clears it.
+    #[test]
+    fn blitzing_player_id_follows_set_blitz_used() {
+        let mut td = TurnData::new();
+        td.set_blitz_used(true, Some("p1"));
+        assert!(td.blitz_used);
+        assert_eq!(td.blitzing_player_id.as_deref(), Some("p1"));
+        td.set_blitz_used(true, Some("p2"));
+        assert_eq!(td.blitzing_player_id.as_deref(), Some("p1"));
+        td.set_blitz_used(false, Some("p2"));
+        assert!(!td.blitz_used);
+        assert_eq!(td.blitzing_player_id, None);
+        td.set_blitz_used(true, Some("p3"));
+        td.reset_for_turn();
+        assert_eq!(td.blitzing_player_id, None);
+    }
+
+    /// d066a210b: `blitzingPlayerId` is in TurnData.toJsonValue (:473, written as null when unset)
+    /// and initFrom (:513) from BLITZING_PLAYER_IN_TURN_DATA on; the 3.2.0 JSON has no such key.
+    /// The cert35h head view suite failed every step on the missing key (2026-12-16).
+    #[test]
+    fn blitzing_player_id_is_in_the_json_from_the_switch_on() {
+        use crate::enums::Rules;
+        use crate::model::game_options::GameOptions;
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        let mut td = TurnData::new();
+        {
+            let _g = LoadingRevision::set(ServerRevision::base());
+            assert!(td.to_json_value(Rules::Bb2016).unwrap().get("blitzingPlayerId").is_none());
+        }
+        let _g = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        let out = td.to_json_value(Rules::Bb2016).unwrap();
+        assert_eq!(out.get("blitzingPlayerId"), Some(&serde_json::Value::Null));
+        td.set_blitz_used(true, Some("home_04"));
+        let out = td.to_json_value(Rules::Bb2016).unwrap();
+        assert_eq!(out["blitzingPlayerId"], "home_04");
+        let mut back = TurnData::new();
+        back.init_from(Rules::Bb2016, &GameOptions::new(), &out).unwrap();
+        assert_eq!(back.blitzing_player_id.as_deref(), Some("home_04"));
+        // 0909 (b53c68235, after the 06-21 merge of PR #246) has it too.
+        let _g2 = LoadingRevision::set(ServerRevision::at("0909").unwrap());
+        assert!(td.to_json_value(Rules::Bb2016).unwrap().get("blitzingPlayerId").is_some());
     }
 
     #[test]

@@ -37,7 +37,7 @@ pub fn cancel_negatrait_player_action(game: &mut Game, player_id: &str) {
     match game.acting_player.player_action {
         Some(PlayerAction::Blitz) | Some(PlayerAction::BlitzMove)
         | Some(PlayerAction::KickEmBlitz) | Some(PlayerAction::StandUpBlitz) => {
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
         }
         Some(PlayerAction::KickTeamMate) | Some(PlayerAction::KickTeamMateMove) => {
             game.turn_data_mut().ktm_used = true;

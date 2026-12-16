@@ -390,7 +390,7 @@ impl StepInitSelecting {
                     return StepOutcome::cont().with_prompt(AgentPrompt::ConfirmEndAction { team_id });
                 }
                 if action.map_or(false, |a| a.is_blitzing()) {
-                    game.turn_data_mut().blitz_used = false;
+                    game.set_blitz_used(false);
                 }
                 if let Some(old_state) = state.get_old_acting_player_state() {
                     let old_state = if only_marked_as_standing_up {
@@ -2442,7 +2442,7 @@ mod tests {
         let mut game = make_game();
         game.acting_player.player_id = Some("p1".into());
         game.acting_player.player_action = Some(PlayerAction::BlitzMove);
-        game.turn_data_mut().blitz_used = true;
+        game.set_blitz_used(true);
         let mut state = TargetSelectionState::new("a1");
         state.set_old_acting_player_state(Some(ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true)));
         if committed {

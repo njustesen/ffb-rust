@@ -1246,7 +1246,12 @@ impl ModelChangeProcessor {
             Id::TeamResultSetWinnings => team_result_mut(game, change).winnings = unbox_int(change)?,
 
             Id::TurnDataSetApothecaries => turn_data_mut(game, change).apothecaries = unbox_int(change)?,
-            Id::TurnDataSetBlitzUsed => turn_data_mut(game, change).blitz_used = unbox_bool(change)?,
+            // TurnData.setBlitzUsed (head :162-169): the blitzing player is the client's acting player.
+            Id::TurnDataSetBlitzUsed => {
+                let used = unbox_bool(change)?;
+                let acting = game.acting_player.player_id.clone();
+                turn_data_mut(game, change).set_blitz_used(used, acting.as_deref());
+            }
             Id::TurnDataSetBombUsed => turn_data_mut(game, change).bomb_used = unbox_bool(change)?,
             Id::TurnDataSetFirstTurnAfterKickoff => turn_data_mut(game, change).first_turn_after_kickoff = unbox_bool(change)?,
             Id::TurnDataSetFoulUsed => turn_data_mut(game, change).foul_used = unbox_bool(change)?,

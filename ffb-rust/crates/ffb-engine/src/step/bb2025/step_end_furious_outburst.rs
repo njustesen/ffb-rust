@@ -121,7 +121,7 @@ impl StepEndFuriousOutburst {
                     crate::step::util_server_steps::mark_skill_used(game, &pid, sid);
                 }
             }
-            game.turn_data_mut().blitz_used = true;
+            game.set_blitz_used(true);
         }
 
         // Java: endPlayerAction.pushSequence(new EndPlayerAction.SequenceParams(gs, true, true, endTurn, checkForgo))
