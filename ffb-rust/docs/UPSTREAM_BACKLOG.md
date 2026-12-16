@@ -1274,6 +1274,30 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     jar, `D:/ffb_scratch/gate_agentbc36_head`) -- the 10 base cells plus goblin in all three
     editions (Secret Weapons, Bribes, Bribery and Corruption); parity, reports, events and stack
     identical.
+  - 12-16 (agent, branch worktree-agent-a730449358bc73a17): **harness**, the open item above
+    closed. RandomStrategy (ParityRunner's B&C answer, :533-541) now declines with
+    `sendUseReRoll(ARGUE_THE_CALL, null)`, the Java client's command, 0 RNG like the Rust
+    RandomAgent / UniformAgent `UseReRoll(false)`; `(null, null)` was ignored by bb2025 / bb2020
+    StepEndTurn.handleCommand (:172-184 / :178-190), a stall. Audit: ScriptedStrategy already
+    sends it (:576-577); ParityRunner's heuristic path has no B&C arm of its own (its
+    BRIBERY_AND_CORRUPTION_RE_ROLL case, :2989-3009, calls RandomStrategy); no other ffb-ai
+    strategy answers the dialog. StepBribes' own B&C dialog (bb2025 / bb2020 :221-228) cannot
+    be shown (a natural 1 is always a ban there, so the re-roll is taken at once); there too
+    `(ARGUE_THE_CALL, null)` is the decline Rust's StepBribes ports (:243-246). Test
+    `HarnessBriberyAndCorruptionTest` (ffb-ai, stock ffb-server): goblins end the first half
+    with a used Secret Weapon, Biased Referee and B&C; the argue is a natural 1; StepEndTurn
+    asks; RandomStrategy's answer is CLIENT_USE_RE_ROLL(ARGUE_THE_CALL, null), Java takes it with
+    no die (the weapon is banned, the re-roll unspent), and the old `(null, null)` leaves the
+    question open -- bb2025 and bb2020, 4/4. At u14head bb2025 judges the ban on the natural roll
+    (:817), so a natural 1 is re-rolled at once and the question never comes there (the head
+    copy of the test asserts that; bb2020 still asks, 3/3). Jars, not built in-repo:
+    `D:/ffb_star/bin/ffb-ai-bandc-base.jar` (this branch, 12cf2f3e1) and
+    `D:/ffb_star/bin/ffb-ai-bandc-head.jar` (`D:/ffb_scratch/agbandc_head`, branch agbandc-head
+    of D:/ffb_upstream, 45ff0dc89 = u14-head f7 33e3d6e24 + the same patch). Gate (`--mask 0x1F
+    --n 3`, fresh seeds, exe cert13 d7ce33597 in `D:/ffb_scratch/target-agentbandc`): **13/13 at
+    base** (1323571-1323612, `D:/ffb_scratch/gate_agbandc_base`) and **13/13 at u14head**
+    (1323614-1323654, `D:/ffb_scratch/gate_agbandc_head`), the 10 base cells plus goblin in all
+    three editions; parity, reports, events and stack identical.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
