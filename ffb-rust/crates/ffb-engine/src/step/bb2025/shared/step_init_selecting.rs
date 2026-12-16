@@ -48,9 +48,9 @@ pub struct StepInitSelecting {
     /// the Bull). Java's client sends either CLIENT_BLOCK or CLIENT_USE_SKILL(gored) here; Rust's
     /// fold has no command at that point, so it raises `AgentPrompt::BlitzBlockSkill` instead.
     pub blitz_block_skill_pending: bool,
-    /// Rust bridging, live for one handle_command only: the thrown player arrived in the GUI's
-    /// CLIENT_THROW_TEAM_MATE (Java :290-308 publishes it and sets no defender), so the
-    /// agents' no-defender deselect in execute_step does not apply.
+    /// Rust bridging, live for one handle_command only: the throw arrived as the GUI's
+    /// CLIENT_THROW_TEAM_MATE (Java :290-308 publishes THROWN_PLAYER_ID, null or not, and sets
+    /// no defender), so the agents' no-defender deselect in execute_step does not apply.
     thrown_by_command: bool,
     /// Rust bridging, live for one handle_command only: the target the agents fold into their
     /// `ActivatePlayer` (`block_defender_id`), or the keg target of CLIENT_THROW_KEG. Java's
@@ -669,7 +669,10 @@ impl StepInitSelecting {
                     // No defender here (Java :290-308): StepEndSelecting dispatches with the
                     // published THROWN_PLAYER_ID, and StepInitThrowTeamMate sets the defender after
                     // the Really Stupid / Bone Head check (FUMBBL 1964394 tape command 696).
-                    self.thrown_by_command = thrown_player_id.is_some();
+                    // Java has no thrown-player condition here: a command without one (a field
+                    // click with THROW_TEAM_MATE, ThrowTeamMateLogicModule :58-59) dispatches too,
+                    // THROWN_PLAYER_ID null, and StepInitThrowTeamMate (:151) waits for the player.
+                    self.thrown_by_command = true;
                     let mut out = self.execute_step(game, rng);
                     self.thrown_by_command = false;
                     if let Some(c) = target {
@@ -3493,6 +3496,34 @@ mod tests {
             "{:?}", out.published);
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
             "the throw must not end the action: {:?}", out.published);
+    }
+
+    /// Java bb2025 StepInitSelecting CLIENT_THROW_TEAM_MATE (:290-311) has no thrown-player
+    /// condition: with the acting player and `!isTtmUsed() || isKicked()` it publishes
+    /// THROWN_PLAYER_ID (here null), IS_KICKED_PLAYER and the square if any (:294-302), changes
+    /// the action and dispatches it; executeStep (:466-477) dispatches because the acting player
+    /// and its action are set. StepInitThrowTeamMate (:151) then waits for the thrown player.
+    /// A GUI field click with the action THROW_TEAM_MATE sends exactly this
+    /// (ThrowTeamMateLogicModule.fieldInteraction :58-59). Rust deselected it after c1a6d5c8a
+    /// (no stale `game.defender_id` any more); a kick (:303) the same.
+    #[test]
+    fn a_throw_team_mate_command_without_a_thrown_player_still_dispatches() {
+        use ffb_model::types::FieldCoordinate;
+        for (kicked, pa) in [(false, PlayerAction::ThrowTeamMate), (true, PlayerAction::KickTeamMate)] {
+            let (mut game, mut step, _) = declared(if kicked { PlayerAction::KickTeamMateMove } else { PlayerAction::ThrowTeamMateMove });
+            game.home_playing = true;
+            let out = step.handle_command(&Action::ThrowTeamMateCommand {
+                thrown_player_id: None, target_coordinate: Some(FieldCoordinate::new(14, 7)), kicked,
+            }, &mut game, &mut GameRng::new(0));
+            assert!(dispatches(&out, pa), "{:?}", out.published);
+            assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+                "no deselect: {:?}", out.published);
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerId(None))), "{:?}", out.published);
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::IsKickedPlayer(k) if *k == kicked)));
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::TargetCoordinate(c) if *c == FieldCoordinate::new(14, 7))));
+            assert_eq!(game.acting_player.player_action, Some(pa));
+            assert_eq!(game.defender_id, None, ":290-311 sets no defender");
+        }
     }
 
     /// Java :132-135: a forceDispatch declaration (PUNT, FORGO, FURIOUS_OUTBURST) dispatches itself.

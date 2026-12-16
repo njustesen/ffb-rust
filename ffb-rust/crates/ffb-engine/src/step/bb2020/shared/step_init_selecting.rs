@@ -46,9 +46,9 @@ pub struct StepInitSelecting {
     /// the Bull). Java's client sends either CLIENT_BLOCK or CLIENT_USE_SKILL(gored) here; Rust's
     /// fold has no command at that point, so it raises `AgentPrompt::BlitzBlockSkill` instead.
     pub blitz_block_skill_pending: bool,
-    /// Rust bridging, live for one handle_command only: the thrown player arrived in the GUI's
-    /// CLIENT_THROW_TEAM_MATE (Java :271-292 publishes it and sets no defender), so the
-    /// agents' no-defender deselect in execute_step does not apply.
+    /// Rust bridging, live for one handle_command only: the throw arrived as the GUI's
+    /// CLIENT_THROW_TEAM_MATE (Java :271-292 publishes THROWN_PLAYER_ID, null or not, and sets
+    /// no defender), so the agents' no-defender deselect in execute_step does not apply.
     thrown_by_command: bool,
     /// Rust bridging, live for one handle_command only: the target the agents fold into their
     /// `ActivatePlayer` (`block_defender_id`), or the target of CLIENT_THROW_KEG / CLIENT_GAZE.
@@ -560,7 +560,9 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(ttm_action);
                     // No defender here (Java :271-292): StepEndSelecting dispatches with the
                     // published THROWN_PLAYER_ID, and StepInitThrowTeamMate sets the defender.
-                    self.thrown_by_command = thrown_player_id.is_some();
+                    // No thrown-player condition in Java (:271-292): a command without one
+                    // dispatches too, THROWN_PLAYER_ID null, and StepInitThrowTeamMate waits.
+                    self.thrown_by_command = true;
                     let mut out = self.execute_step(game, rng);
                     self.thrown_by_command = false;
                     if let Some(c) = target {
@@ -2693,6 +2695,38 @@ mod tests {
             thrown_player_id: Some("tm".into()), target_coordinate: None, kicked: false,
         }, &mut game, &mut GameRng::new(0));
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(_))));
+    }
+
+    /// Java bb2020 StepInitSelecting.java:271-292 has no thrown-player condition: with the acting
+    /// player and `!isPassUsed() || isKicked()` it publishes THROWN_PLAYER_ID (here null),
+    /// IS_KICKED_PLAYER and the square (:275-283), changes the action and dispatches it;
+    /// executeStep (:428-430) dispatches because the acting player and its action are set, and
+    /// bb2020 StepInitThrowTeamMate then waits for the thrown player. Rust deselected it after
+    /// c1a6d5c8a (no stale `game.defender_id` any more); a kick (:284) the same.
+    #[test]
+    fn a_throw_team_mate_command_without_a_thrown_player_still_dispatches() {
+        use ffb_model::types::FieldCoordinate;
+        for (kicked, pa, declared) in [
+            (false, PlayerAction::ThrowTeamMate, PlayerAction::ThrowTeamMateMove),
+            (true, PlayerAction::KickTeamMate, PlayerAction::KickTeamMateMove),
+        ] {
+            let mut game = gored_second_pass(4);
+            game.field_model.target_selection_state = None;
+            game.defender_id = None;
+            game.acting_player.player_action = Some(declared);
+            let mut step = StepInitSelecting::new("end_label".into());
+            let out = step.handle_command(&Action::ThrowTeamMateCommand {
+                thrown_player_id: None, target_coordinate: Some(FieldCoordinate::new(14, 7)), kicked,
+            }, &mut game, &mut GameRng::new(0));
+            assert!(out.published.iter().any(|p|
+                matches!(p, StepParameter::DispatchPlayerAction(Some(a)) if *a == pa)), "{:?}", out.published);
+            assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+                "no deselect: {:?}", out.published);
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerId(None))));
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::IsKickedPlayer(k) if *k == kicked)));
+            assert_eq!(game.acting_player.player_action, Some(pa));
+            assert_eq!(game.defender_id, None, ":271-292 sets no defender");
+        }
     }
 
     /// Java bb2020 StepInitSelecting.java:211-227: CLIENT_BLOCK publishes the command's own Stab /
