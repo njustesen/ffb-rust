@@ -1328,6 +1328,25 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     bb2025 renegades_37733), u14head cert36h 28/28; bridged-skill stars Kiroth (Black Ink)
     dark_elf, Hakflem (Treacherous) skaven, Grombrindal (Wisdom) dwarf, bb2025 + bb2020, 10/10 at
     both revisions. `bc_set.py --repro 1323165` GREEN (940 commands, SAME states=941).
+  - 12-16 (agent, worktree commit 386495e59): **engine**, the GUI side of c1a6d5c8a. Java
+    StepInitSelecting CLIENT_THROW_TEAM_MATE (bb2025 :290-311, bb2020 :271-292) has no
+    thrown-player condition: with the acting player and the turn's TTM free (bb2025 `isTtmUsed`,
+    bb2020 `isPassUsed`) or a kick, it publishes THROWN_PLAYER_ID (null or not), IS_KICKED_PLAYER
+    and the square, changes the action and dispatches; executeStep (bb2025 :466-477, bb2020
+    :428-430) dispatches, and StepInitThrowTeamMate (:151) waits for the thrown player. A GUI
+    field click while the action is THROW_TEAM_MATE sends such a command
+    (ThrowTeamMateLogicModule :58-59). Rust set `thrown_by_command` only when the command named a
+    player, so since c1a6d5c8a (no stale `game.defender_id`) the agents' no-target deselect ended
+    the action; now every taken CLIENT_THROW_TEAM_MATE skips it. bb2016 StepInitSelecting had no
+    such deselect. Siblings: CLIENT_PASS / CLIENT_HAND_OVER without a target are refused by the
+    server decoder (`missing`) and their arms dispatch directly; CLIENT_THROW_KEG without a player
+    (:430-434 dispatches, StepThrowKeg would roll at a null target) deselects in Rust as it did
+    before c1a6d5c8a; the client never sends one (ThrowKegLogicModule :57), left as is. Test
+    `a_throw_team_mate_command_without_a_thrown_player_still_dispatches` (bb2025 + bb2020, throw
+    and kick), seen failing first (EndPlayerAction). `cargo test --workspace` green (16,973).
+    Gates (`--n 3 --mask 0x1F`, fresh seeds): the 10 base cells plus goblin / halfling ×3 (bb2025
+    ogre is the Kick Team-Mate team), base (bandc-base jar) 16/16, u14head (bandc-head jar) 16/16.
+    `gui_check.py` has no TTM mode (scenarios: spectator / resume / admin / replay / timer), skipped.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
