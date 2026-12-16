@@ -484,33 +484,10 @@ pub(crate) fn adjacent_targets(game: &Game, team: &Team, player_coordinate: Fiel
         .into_iter()
         .cloned()
         .collect();
-    // Java's `game.getDefender()` is NULL during a pass or hand-over: the receiver travels in the
-    // command (`ClientCommandHandOver(playerId, receiverId)`), never in the game state. Rust's
-    // harness bridge instead parks the agent's activation-time target in `game.defender_id` and
-    // leaves it there, because the pass sequence reads it downstream. Without this guard that
-    // bridging value reaches Java's `adjacentTargets` defender branch and a confused thrower lashes
-    // out at its own RECEIVER instead of losing the action — chaos_dwarf vs chaos_pact seed 16
-    // step 82, Rust players={away_03} against Java {}. The receiver there is PRONE, so
-    // find_adjacent_blockable_players had already (correctly) excluded it; the defender branch was
-    // the only way in. Scoped to this read rather than clearing defender_id at dispatch: that was
-    // measured and took goblin from 100/100 to 4/100, since the pass path needs the value.
-    // The DECLARED forms count too. `PlayerAction::HandOver`/`Pass` are what the action becomes
-    // once the give is actually attempted; what the agent activates is `HAND_OVER_MOVE` /
-    // `PASS_MOVE`, and a negatrait rolled at the START of the activation sees that declared form.
-    // Java has no defender for either, so all four must be excluded -- renegades_37733 bb2025
-    // seed 23 i=63, where a HAND_OVER_MOVE Rat Ogre failed Animal Savagery and lashed out at its
-    // own PRONE receiver: 2 dice Java never rolled, which shifted the NEXT player's Bone Head
-    // from die 98 (=1, fail) to die 100 (=2, pass) and cost the turnover.
-    let action_has_no_java_defender = matches!(
-        game.acting_player.player_action,
-        Some(PlayerAction::Pass)
-            | Some(PlayerAction::PassMove)
-            | Some(PlayerAction::HandOver)
-            | Some(PlayerAction::HandOverMove)
-    );
-    if action_has_no_java_defender {
-        return set;
-    }
+    // Java :211-214: the game's defender, whatever the action. (Rust used to skip this for
+    // pass / hand-over actions because StepInitSelecting parked the folded receiver in
+    // `game.defender_id`; the receiver now rides on the step's own carrier and is only
+    // published, as Java's CLIENT_PASS / CLIENT_HAND_OVER do, so the read is Java's again.)
     if let Some(defender_id) = game.defender_id.clone() {
         if team.has_player(&defender_id) {
             if let Some(defender_coord) = game.field_model.player_coordinate(&defender_id) {
