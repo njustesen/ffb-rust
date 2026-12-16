@@ -1223,6 +1223,26 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     reports=760 events=1333). `cargo test --workspace` green (16,952). Engine unchanged, so no
     gate. Left as is: the fold's ActivatePlayer(MOVE) still clears the defender in the engine
     (only the ParityRunner-mirrored agent path uses it now).
+  - 12-16 (agent, worktree commit 667eb392a): **engine**, the fold left open above. Java's harness
+    declares a plain MOVE as `ClientCommandActingPlayer(pid, MOVE, false)` alone (ParityRunner
+    :1325 random path, :1048 heuristic path), the same command the server reads. StepInitSelecting
+    CLIENT_ACTING_PLAYER (bb2025 :107-142, bb2020 :102-139; bb2016 the same shape) and executeStep
+    never set `defenderId`; in the whole Java StepInitSelecting no line does (it only publishes
+    BLOCK/FOUL_DEFENDER_ID). So a defender StepShadowing left (bb2025 :90, bb2020 :87) survives
+    the declaration in every edition. Rust bb2020 and bb2025 cleared it in the fold's no-target
+    branch before the plain-MOVE park; now the plain MOVE (no fired declaration, no Shot to
+    Nothing) skips the clear. Nothing downstream reads it as a folded target for MOVE (execute_step
+    publishes none for a MOVE dispatch). The bb2016 fold never touched it. The other no-target
+    branches (ball actions, BLITZ, the bridged skill declarations) keep their clear: there
+    `game.defender_id` is the folded-target channel execute_step reads. Tests
+    `a_plain_move_declaration_keeps_the_defender` in both editions (seen failing without the fix:
+    `None` where `p1`). `cargo test --workspace` green (16,965). Gate (`--mask 0x1F --n 3`, fresh
+    seeds): **25/25 at base** (cert36 jar, `D:/ffb_scratch/gate_agentfoldmove_base`, seeds
+    1323292-1323372) and **25/25 at u14head** (cert36h jar, `D:/ffb_scratch/gate_agentfoldmove_head`,
+    1323373-1323451) -- the 10 base cells, goblin / khemri / undead / chaos_dwarf in all three
+    editions, and the Shadowing cells bb2025 lizardman / dark_elf and bb2020 lizardman (Shadowing
+    reports in all three bb2025 lizardman games); parity, reports, events and stack identical. The
+    BC bot's `server_view` route for the plain MOVE (96b9f6af8) is now redundant but harmless.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
