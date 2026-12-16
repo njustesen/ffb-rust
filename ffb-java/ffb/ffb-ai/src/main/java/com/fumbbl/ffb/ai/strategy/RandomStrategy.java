@@ -6,6 +6,7 @@ import com.fumbbl.ffb.IDialogParameter;
 import com.fumbbl.ffb.PlayerChoiceMode;
 import com.fumbbl.ffb.ReRollSource;
 import com.fumbbl.ffb.ReRollSources;
+import com.fumbbl.ffb.ReRolledActions;
 import com.fumbbl.ffb.TurnMode;
 import com.fumbbl.ffb.bb2020.InjuryDescription;
 import com.fumbbl.ffb.client.net.ClientCommunication;
@@ -530,8 +531,13 @@ public final class RandomStrategy {
 
             // ── Bribery and corruption ───────────────────────────────────────────
             case BRIBERY_AND_CORRUPTION_RE_ROLL:
-                // Decline
-                comm.sendUseReRoll(null, null);
+                // Decline as the Java client does (DialogBriberyAndCorruptionHandler :40):
+                // CLIENT_USE_RE_ROLL(ARGUE_THE_CALL, null). bb2025 / bb2020 StepEndTurn.handleCommand
+                // accepts only ARGUE_THE_CALL (a null action is ignored and the dialog stays), and
+                // StepBribes takes (ARGUE_THE_CALL, null) as the decline (:160 ban) where
+                // (null, null) re-rolled the argue for free (:144). Zero RNG; the Rust
+                // RandomAgent / UniformAgent answer UseReRoll(false) the same way.
+                comm.sendUseReRoll(ReRolledActions.ARGUE_THE_CALL, null);
                 break;
 
             // ── Defender action (informational only) ─────────────────────────────
