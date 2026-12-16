@@ -1223,6 +1223,37 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     reports=760 events=1333). `cargo test --workspace` green (16,952). Engine unchanged, so no
     gate. Left as is: the fold's ActivatePlayer(MOVE) still clears the defender in the engine
     (only the ParityRunner-mirrored agent path uses it now).
+  - 12-16 (agent, branch worktree-agent-a82a82b914f050960): **engine + BC bot**, cert36 s1323272
+    (`replay`, Java DIVERGED before command 496, 226 dice where the tape has 233; binaries cert13
+    441aa1940). End of the first half: the away goblins argued for three Secret Weapons with a
+    Biased Referee (+1); one argue was a natural 1, kept from the ban by the +1, so bb2025
+    StepEndTurn.reRollArgueFailures (:561-565) asked DialogBriberyAndCorruptionParameter. The bot
+    declined it with CLIENT_CONFIRM (command 494; the fallback agent's `Acknowledge`, RandomAgent's answer for this prompt, which
+    `bot_wire` sends as clientConfirm). Java's handleCommand (:159-213) has no CLIENT_CONFIRM case:
+    unhandled, the dialog stays, and after the bribes (495, 2 dice) `reRollArgueFailures` asks
+    again, so the half's KO recovery and kick-off (7 more dice) never came. Rust's StepEndTurn
+    took `Acknowledge` as a decline, an arm with no Java line. Found from the streams' first
+    differing state (line 496: Java's stack still `endturn`, Rust's at the setup) and
+    `FFB_TAPE_TRACE` / `FFB_ET_TRACE` on TapeReplay (`ones=1` after 494 and 495). Fixes: the
+    `Acknowledge` arm is gone from bb2025 / bb2020 / bb2016 StepEndTurn (Java bb2020 :165-217 the
+    same); `bot_wire` sends the Java client's answer, CLIENT_USE_RE_ROLL(ARGUE_THE_CALL, the
+    BRIBERY_AND_CORRUPTION source or null) (DialogBriberyAndCorruptionHandler :40; an accepted
+    re-roll went as "Team ReRoll" with no action before); RandomAgent / UniformAgent decline with
+    `UseReRoll(false)` (0 RNG, the same decline as before). Tests
+    `a_confirm_leaves_the_bribery_and_corruption_question_open` (engine) and
+    `a_bribery_and_corruption_answer_is_the_argue_re_roll_command` (wire). Left open: the Java
+    harness's RandomStrategy :532-535 (ParityRunner's B&C answer) sends `sendUseReRoll(null, null)`,
+    which Java ignores the same way (needs ARGUE_THE_CALL, as ScriptedStrategy :576-577); not
+    changed here, no jar may be built in-repo during a cert.
+    The engine test was seen failing with the old arm put back (NextStep where Continue). Code
+    commit e130735e7. Repro GREEN (`D:/ffb_scratch/agentbc1323272/fix_repro`, cert36 jar: 957
+    commands, SAME states=958 reports=795 events=1347; command 494 is now clientUseReRoll(Argue
+    the Call, null), and a second B&C decline at 707 replays the same on both engines).
+    `cargo test --workspace` green (16,965). Gate (`--mask 0x1F --n 3`, fresh seeds): **13/13 at
+    base** (cert36 jar, `D:/ffb_scratch/gate_agentbc36_base`) and **13/13 at u14head** (cert36h
+    jar, `D:/ffb_scratch/gate_agentbc36_head`) -- the 10 base cells plus goblin in all three
+    editions (Secret Weapons, Bribes, Bribery and Corruption); parity, reports, events and stack
+    identical.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
