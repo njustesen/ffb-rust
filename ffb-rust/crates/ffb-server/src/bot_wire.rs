@@ -82,6 +82,15 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
         // dialog), the die choice that follows is the decline. Nothing is sent.
         Action::UseReRoll { use_reroll: false }
             if dialog["dialogId"].as_str().is_some_and(|id| id.starts_with("blockRoll")) => Ok(vec![]),
+        // The Bribery and Corruption re-roll of a natural-one argue: the Java client's
+        // DialogBriberyAndCorruptionHandler :40 sends CLIENT_USE_RE_ROLL(ARGUE_THE_CALL, the
+        // BRIBERY_AND_CORRUPTION source or null), the only answer bb2025 / bb2020 StepEndTurn
+        // :172-184 / :178-190 and StepBribes take; a confirm leaves the dialog open (cert36 s1323272).
+        Action::UseReRoll { .. } | Action::Acknowledge if dialog["dialogId"] == "briberyAndCorruptionReRoll" => {
+            let used = matches!(action, Action::UseReRoll { use_reroll: true });
+            one(json!({"netCommandId": "clientUseReRoll", "reRolledAction": "Argue the Call",
+                "reRollSource": if used { json!("Bribery and Corruption") } else { Value::Null }}))
+        }
         Action::UseReRoll { use_reroll } => one(json!({"netCommandId": "clientUseReRoll",
             "reRolledAction": re_rolled_action(), "reRollSource": if *use_reroll { json!("Team ReRoll") } else { Value::Null }})),
         Action::UseNamedReRoll { source } => one(json!({"netCommandId": "clientUseReRoll",
@@ -630,6 +639,28 @@ mod tests {
                 "blockRoll": [3], "reRollProperties": ["TRR"], "reRollActionToSourceMap": {}})).unwrap();
         assert_eq!(encode(&g, None, TeamSide::Home, &Action::UseReRoll { use_reroll: false }).unwrap(), Vec::<Value>::new());
         assert_eq!(encode(&g, None, TeamSide::Home, &Action::UseReRoll { use_reroll: true }).unwrap().len(), 1);
+    }
+
+    /// bc RED s1323272 (cert36): the bot declined the Bribery and Corruption re-roll of a natural-1
+    /// argue with a CLIENT_CONFIRM, which Java bb2025 StepEndTurn (:159-213) leaves unhandled: its
+    /// dialog stayed open and the 9 dice of the half's KO recovery and kick-off were never rolled.
+    /// The Java client's answer (DialogBriberyAndCorruptionHandler :40) is CLIENT_USE_RE_ROLL with
+    /// ARGUE_THE_CALL and the BRIBERY_AND_CORRUPTION source or null (StepEndTurn :172-184).
+    #[test]
+    fn a_bribery_and_corruption_answer_is_the_argue_re_roll_command() {
+        let mut g = game();
+        g.dialog_parameter = ffb_model::dialog::dialog_parameter_factory::DialogParameterFactory::new().for_json_value(
+            g.rules, &json!({"dialogId": "briberyAndCorruptionReRoll", "teamId": "home"})).unwrap();
+        let prompt = AgentPrompt::BriberyAndCorruption { team_id: "home".into() };
+        let declined = json!({"netCommandId": "clientUseReRoll", "reRolledAction": "Argue the Call", "reRollSource": null});
+        for decline in [Action::Acknowledge, Action::UseReRoll { use_reroll: false }] {
+            assert_eq!(encode(&g, Some(&prompt), TeamSide::Home, &decline).unwrap(), vec![declined.clone()], "{decline:?}");
+        }
+        assert_eq!(decode(&declined, TeamSide::Home), Action::UseReRoll { use_reroll: false });
+        let used = encode(&g, Some(&prompt), TeamSide::Home, &Action::UseReRoll { use_reroll: true }).unwrap();
+        assert_eq!(used, vec![json!({"netCommandId": "clientUseReRoll", "reRolledAction": "Argue the Call",
+            "reRollSource": "Bribery and Corruption"})]);
+        assert_eq!(decode(&used[0], TeamSide::Home), Action::UseReRoll { use_reroll: true });
     }
 
     /// StepIntercept's yes/no, StepHitAndRun's square and the two Throw Team-Mate commands

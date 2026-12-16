@@ -1357,9 +1357,8 @@ impl Step for StepEndTurn {
                     let player_id = if *use_reroll { self.player_ids_natural_ones.first().cloned() } else { None };
                     self.answer_natural_one(game, rng, is_home, player_id);
                 }
-                (Action::Acknowledge, P::BriberyAndCorruption { .. }) => {
-                    self.answer_natural_one(game, rng, is_home, None);
-                }
+                // No CLIENT_CONFIRM arm (as bb2025 / bb2020 StepEndTurn, which take only
+                // CLIENT_USE_RE_ROLL here): a confirm leaves the dialog open.
                 (Action::PlayerChoice { player_id, .. }, P::PlayerChoice { reason, .. }) if reason == "BRIBERY_AND_CORRUPTION" => {
                     self.answer_natural_one(game, rng, is_home, player_id.clone());
                 }
