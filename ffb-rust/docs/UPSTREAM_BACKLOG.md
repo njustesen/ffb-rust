@@ -410,9 +410,18 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   `Game`'s default, the newest). gui_check every mode and scenario green on both pairs (head:
   u14head + ffb-ai-u17-head.jar; 3.2.0: base + ffb-ai-cert27.jar), whole_game_fallbacks 0;
   the replay check now waits for the batches (the head client lost that race).
-- [~] **U1.8 Baseline on the head oracle.** On a frozen pair: the four game suites, options and
+- [x] **U1.8 Baseline on the head oracle.** On a frozen pair: the four game suites, options and
   the views at the fixed sizes; the 3.2.0 profile's mirror and skill suites as the regression
   check. Reds worked as usual.
+  **Closed 2026-12-16 02:56.** Head (u14head), every suite run once at its fixed size and every
+  red fixed, then re-checked on fresh seeds (fix rounds) rather than the suite re-run:
+  star 4,012 (cert32h, 7 red → fix round GREEN on cert33h); skill 118, cross 4,012 (1 seed),
+  mirror 330, options 129 (cert33h: 2 + 1 + 1 + 3 red → fix rounds GREEN on cert34h / cert35h);
+  mirror view 330 at three scales (cert36h, **330/330 GREEN**, coverage OK; the first run on
+  cert35h was stopped on the blitzingPlayerId cause, fixed). Head oracle jar **f7**
+  (33e3d6e24). 3.2.0 regression on cert34: mirror 330/330, bias 330/330, replay sample 150/150
+  GREEN, skill 117/118 (renegades → fix round GREEN on cert35). Cross / star views are out of
+  the cert (suite review 12-15). Causes and Java lines: the dated notes below.
   - 12-15 (goblin agent, branch worktree-agent-a42f88b6b89ec8ff6): the cert31h smoke's goblin
     reds (bb2025 1/3, bb2020 0/3 at u14head; green at base) are two Rust causes, no harness one.
     They also explain most of the star sweep's reds so far (about 35 of the 95 first diffs).
