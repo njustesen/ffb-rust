@@ -242,6 +242,15 @@ pub fn tape_revision(meta: &serde_json::Value, force: Option<&str>)
     }
 }
 
+/// A tape line's client command as the Java server at `revision` decodes it: TapeReplay runs in
+/// that point's jar, so `ClientCommandPlayerChoice.initFrom` (:82) reads `playerChoiceMode` through
+/// that jar's PlayerChoiceModeFactory, `ClientCommandEndTurn` its TurnMode, and so on.
+pub fn decode_command(cmd: &serde_json::Value, revision: ffb_model::model::server_revision::ServerRevision)
+                      -> Option<ffb_protocol::net_command_factory::AnyNetCommand> {
+    let _loading_revision = ffb_model::model::server_revision::LoadingRevision::set(revision);
+    ffb_protocol::net_command_factory::NetCommandFactory::new().for_json_value(cmd)
+}
+
 pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
     replay_at(dir, None).await
 }
@@ -366,7 +375,7 @@ pub async fn replay_at(dir: &Path, force: Option<&str>) -> Result<ReplayOutcome,
             outcome.commands += 1;
             continue;
         }
-        let Some(AnyNetCommand::Client(command)) = NetCommandFactory::new().for_json_value(&entry["cmd"]) else {
+        let Some(AnyNetCommand::Client(command)) = decode_command(&entry["cmd"], revision) else {
             return Err(format!("command {}: not a client command: {}", outcome.commands, entry["cmd"]));
         };
         let session = if entry["home"].as_bool() == Some(true) { 1 } else { 2 };
@@ -570,6 +579,26 @@ fn team_setup_from_json(json: &serde_json::Value) -> Result<ffb_model::model::te
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// U2.1 replays 1963972 / 1965996 (0909 tapes): the coach's Dwarfen Wisdom choice. The 0909
+    /// jar's PlayerChoiceMode has DWARFEN_WISDOM (cddbe82fd, 06-09), so its
+    /// ClientCommandPlayerChoice.initFrom (:82) reads the mode; the 3.2.0 jar's
+    /// (PlayerChoiceMode.java:8-17) reads null. A tape's commands are decoded at its revision.
+    #[test]
+    fn a_tape_command_is_decoded_at_the_tape_revision() {
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::model::PlayerChoiceMode;
+        use ffb_protocol::commands::any_client_command::AnyClientCommand;
+        use ffb_protocol::net_command_factory::AnyNetCommand;
+        let cmd = serde_json::json!({"netCommandId": "clientPlayerChoice", "playerChoiceMode": "dwarfenWisdom",
+            "playerIds": ["p1"]});
+        let mode = |rev: ServerRevision| match decode_command(&cmd, rev) {
+            Some(AnyNetCommand::Client(AnyClientCommand::ClientPlayerChoice(c))) => c.player_choice_mode,
+            _ => panic!("not a player choice"),
+        };
+        assert_eq!(mode(ServerRevision::at("0909").unwrap()), Some(PlayerChoiceMode::DWARFEN_WISDOM));
+        assert_eq!(mode(ServerRevision::base()), None);
+    }
 
     /// UtilServerTimer.syncTime :36-38: the timer's event makes a timeout possible; an event the
     /// replayer does not know is an error, never skipped.
