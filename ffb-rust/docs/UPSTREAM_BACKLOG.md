@@ -1507,6 +1507,15 @@ Findings of U1 to U6 that need an item of their own.
   level. The certificate names the upstream commit and reports, per edition and per oracle
   point: suite cells, tape commands compared, census reached / reachable, the remaining named
   limits, and what rests on a unit test alone. Then the speed backlog.
+  - 2026-12-21, cert37h star reds `dark_elf_vs_goblin [jordell_freshbreeze|morg_n_thorg]`
+    s1326974 and `goblin_vs_nurgle [ripper_bolgrot|lord_borak]` s1327020 (both bb2025): hashes,
+    reports, events and stack identical; the action tape differed at a Swoop skillUse dialog on
+    a superb throw by a Bullseye thrower: Java's carries `messageArray` "Swoop replaces the
+    scatter, Bullseye scatters the player only twice." (head `StepSwoop.java:256-263`), Rust's
+    none. Fixed in the Rust StepSwoop (651aa2ef1, off at base with the Bullseye lookup); test
+    `swoop_or_bullseye_is_one_choice_from_the_switch_on` seen failing. Both seeds green on
+    repro; 10 base cells x 3 green at base (cert37 jar) and u14head (cert37h jar); the two red
+    cells x 3 green at u14head; workspace 16,977 passed / 0 failed.
 
 ---
 
