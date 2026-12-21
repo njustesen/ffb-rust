@@ -175,9 +175,15 @@ def tape_one(out, i, side, base_jar, rust, redo_rust):
             return base_jar
 
     res = os.path.join(tdir, i + '.' + side)
-    if os.path.exists(res) and not (side == 'rust' and redo_rust):
-        return
     d = os.path.join(out, i)
+    # A result older than its tape is stale: the chunk was followed again (a run restarted after
+    # the chunk's tapes were written; U2.1 12-21: 48 Java results of an earlier follow)
+    try:
+        stale = os.path.getmtime(res) < os.path.getmtime(os.path.join(d, 'commands.jsonl'))
+    except OSError:
+        stale = False
+    if os.path.exists(res) and not stale and not (side == 'rust' and redo_rust):
+        return
     if side == 'java':
         wait_memory()
         cmd, cwd = java(tape_jar(d), '3g') + ['com.fumbbl.ffb.ai.parity.TapeReplay', '.', d], SERVER_DIR
