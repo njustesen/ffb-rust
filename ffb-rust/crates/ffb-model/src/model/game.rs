@@ -635,6 +635,15 @@ impl Game {
             p.armour = zapped.position.armour;
             p.starting_skills = ZappedPosition::get_skills_for(rules);
             p.extra_skills.clear();
+            // The zapped player's position is a ZappedPosition: no keywords (ZappedPosition.java
+            // :205-207 `getKeywords` = emptyList) and not a thrall (:179-182). Animosity's catcher
+            // check reads `catcher.getPosition().getKeywords()` (bb2025 SkillMechanic :104), so a
+            // frog is no Goblin to an Orc's Animosity (goblin) (bc cert38 s80074 command 522).
+            // The unzap puts the original back with its keywords (`restore_original`).
+            p.keywords.clear();
+            p.is_big_guy = false;
+            p.is_lineman = false;
+            p.is_thrall = false;
             // The temporary skills stay: Java ZappedPlayer.getTemporarySkills (:291-294), like its
             // temporary modifiers (:276-289) and properties (:311-324), is the original player's,
             // so a prayer's skill (Bad Habits) outlives the zap (bc8 s1198747 command 268).
@@ -990,6 +999,28 @@ mod tests {
         assert!(g.unzap_player("p1"));
         let p = g.player("p1").unwrap();
         assert!(p.temporary_skills.is_empty() && !p.has_active_enhancement("Bad Habits"));
+    }
+
+    /// Java ZappedPosition.java:205-207: `getKeywords()` is `Collections.emptyList()`, and
+    /// :179-182 `isThrall()` false; the unzap puts the original position back (StepEndTurn).
+    /// bc cert38 s80074: Rust's frog kept "Goblin" and an Orc's Animosity (goblin) rolled.
+    #[test]
+    fn a_zapped_player_has_no_keywords_until_the_unzap() {
+        use crate::model::zapped_player::ZappedPlayer;
+        use crate::model::zapped_position::ZappedPosition;
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        g.team_home.players.push(crate::model::player::Player {
+            id: "p1".into(), nr: 1, keywords: vec!["Goblin".into(), "Lineman".into()], is_lineman: true,
+            ..Default::default()
+        });
+        let original = g.team_home.players[0].clone();
+        g.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020("p".into(), "P".into())));
+        let frog = g.player("p1").unwrap();
+        assert!(frog.keywords.is_empty() && !frog.is_lineman, "{:?}", frog.keywords);
+        assert!(g.unzap_player("p1"));
+        let back = g.player("p1").unwrap();
+        assert_eq!(back.keywords, vec!["Goblin".to_string(), "Lineman".to_string()]);
+        assert!(back.is_lineman);
     }
 
     fn empty_team(id: &str) -> Team {
