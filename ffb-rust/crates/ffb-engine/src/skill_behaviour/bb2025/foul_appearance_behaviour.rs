@@ -165,15 +165,17 @@ pub fn execute(game: &mut Game, rng: &mut GameRng, hs: &mut StepFoulAppearanceHo
     // PLAYER_CHOICE arm sets `game.setDefenderId(shadower)`, and the next square's move sequence
     // runs this step against it — a Foul-Appearance shadower costs the mover a d6 on every
     // square (star tier: Gretchen Wächter, elf vs vampire bb2025 seed 1). A shadower is always
-    // an OPPONENT, while the receiver channel above carries a team-mate. The foul victim that
-    // channel also carries is an opponent Java has not made the defender yet (StepInitFouling
-    // does), so fouls stay excluded. A GAZE victim IS Java's defender here: the bb2025 Move
-    // sequence runs SET_DEFENDER (`withEventualDefender(gazeVictimId)`) before this step
-    // (star tier: Count Luthor gazing a Nurgle player, vampire vs nurgle bb2025 seed 1).
+    // an OPPONENT, while the receiver channel above carries a team-mate. A FOUL / FOUL_MOVE mover
+    // pays it too: Java's hook (:46-55) reads `game.getDefender()` whatever the action, and the
+    // folded foul victim no longer lands in `game.defender_id` (StepInitSelecting keeps it on the
+    // step-local `folded_target`; StepInitFouling :141 sets the defender, as Java's does) -- BC
+    // cert38 s80229 tape command 531: a fouler dodging on after Shadowing, Java die 200 is this
+    // roll, Rust skipped it and re-rolled the dodge with the Dodge skill instead. A GAZE victim IS
+    // Java's defender here: the bb2025 Move sequence runs SET_DEFENDER
+    // (`withEventualDefender(gazeVictimId)`) before this step (star tier: Count Luthor gazing a
+    // Nurgle player, vampire vs nurgle bb2025 seed 1).
     let shadower_defender = !action_can_block
-        && !game.acting_player.player_action
-            .map(|pa| matches!(pa, PlayerAction::Foul | PlayerAction::FoulMove))
-            .unwrap_or(true)
+        && game.acting_player.player_action.is_some()
         && defender_id.as_deref().map(|d| {
             let acting_home = game.home_playing;
             if acting_home { game.team_away.has_player(d) } else { game.team_home.has_player(d) }
@@ -401,6 +403,44 @@ mod tests {
             let sb = reg.get(SkillId::FoulAppearance).expect("registered");
             let hook = sb.get_step_modifiers().iter().find(|m| m.applies_to(StepId::FoulAppearance)).expect("hook");
             assert!(hook.type_name().contains(module), "{rules:?}: {}", hook.type_name());
+        }
+    }
+
+    /// bb2025 FoulAppearanceBehaviour.java:46-55: the hook rolls against `game.getDefender()`
+    /// whatever the acting player's action, so a FOUL_MOVE mover whose defender is the opposing
+    /// Foul-Appearance shadower StepShadowing left there rolls the d6 (1 fails: :78-80
+    /// handleFailure, the defender cleared :119). BC cert38 s80229 tape command 531.
+    #[test]
+    fn a_foul_move_mover_rolls_foul_appearance_against_the_shadower_defender() {
+        use ffb_model::enums::{PlayerState, Rules, PS_STANDING};
+        use ffb_model::model::skill_def::SkillWithValue;
+        for action in [PlayerAction::FoulMove, PlayerAction::Foul] {
+            let mut game = Game::new(crate::step::framework::test_team("home", 0),
+                crate::step::framework::test_team("away", 0), Rules::Bb2025);
+            let mover = Player { id: "fouler".into(), name: "f".into(), nr: 1, position_id: "pos".into(),
+                movement: 7, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default() };
+            let mut shadower = Player { id: "shadower".into(), name: "s".into(), nr: 2,
+                position_id: "pos".into(), movement: 7, strength: 3, agility: 2, passing: 4, armour: 9,
+                ..Default::default() };
+            shadower.starting_skills.push(SkillWithValue { skill_id: SkillId::FoulAppearance, value: None });
+            shadower.starting_skills.push(SkillWithValue { skill_id: SkillId::Shadowing, value: None });
+            game.team_home.players.push(mover);
+            game.team_away.players.push(shadower);
+            game.field_model.set_player_state("fouler", PlayerState::new(PS_STANDING).change_active(true));
+            game.field_model.set_player_state("shadower", PlayerState::new(PS_STANDING));
+            game.home_playing = true;
+            game.acting_player.set_player("fouler".into(), action);
+            game.defender_id = Some("shadower".into());
+            let mut hs = StepFoulAppearanceHookState {
+                goto_label_on_failure: "FAIL".into(),
+                re_roll_state: crate::step::abstract_step_with_re_roll::ReRollState::new(),
+                roll: 1,
+                outcome: None,
+            };
+            let out = execute(&mut game, &mut GameRng::new(0), &mut hs, FoulAppearanceEdition::BB2025);
+            assert_eq!(out.action, crate::step::framework::StepAction::GotoLabel, "{action:?}: the roll of 1 fails");
+            assert!(game.defender_id.is_none(), "{action:?}: handleFailure clears the defender (:119)");
+            assert!(game.acting_player.has_blocked, "{action:?}: handleFailure :104");
         }
     }
 
