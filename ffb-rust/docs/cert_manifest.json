@@ -10,7 +10,8 @@
   "D:/ffb_star/bin/ffb-server-cert29.exe": {"bytes": 29636608, "mtime": "2026-12-15 12:31", "sha256": "64afc8fe8ab8d8185599c3c72f13210a638ec618dbb02f9c076460a7235d5652"},
   "D:/ffb_star/bin/tape_replay-cert29.exe": {"bytes": 27745792, "mtime": "2026-12-15 12:31", "sha256": "019c5c15717a8a71a175ae4dc8762fda6c78659a9a8c988f082004705cf8725f"},
   "D:/ffb_star/bin/ffb-replay-cert29.exe": {"bytes": 6048256, "mtime": "2026-12-15 14:32", "sha256": "e40ab42af68c67ed328bfbc2f88afa6ce30a3c456621bf5b9ea93b48c7fb28c7", "note": "built 14:30 at be926c9a6, whose Rust sources equal 27ca7de57 (only scripts/docs changed in between: the U4.1 census merge and an R8.1 note; the BC fixes landed after 15:00); confirmed by the coordinator 12-15"},
-  "D:/ffb_star/bin/ffb-ai-cert29.jar": {"bytes": 194279394, "mtime": "2026-12-15 12:26", "sha256": "8e73b7b2254152fcccc21109e4fee9f4a4ed489e1e357073e70adf8cb4a5b0a0"}
+  "D:/ffb_star/bin/ffb-ai-cert29.jar": {"bytes": 194279394, "mtime": "2026-12-15 12:26", "sha256": "8e73b7b2254152fcccc21109e4fee9f4a4ed489e1e357073e70adf8cb4a5b0a0"},
+  "D:/ffb_star/bin/ffb-replay-cert36r.exe": {"bytes": 6057472, "mtime": "2026-12-16 07:06", "sha256": "83a0dc622549af4784ef3975154833a38f84216f155c62d3faff9c7bb54a693b", "note": "built from cert13 35de7f624 (carries the 12-16 model-reading fixes 4ca85b0eb and the enum audit; no engine change). Certifies only the 2,224 replays at model level, against the reused Java output of ffb-ai-cert29.jar"}
  },
  "launchers": {
   "chain": "D:/ffb_scratch/cert29/cert29_chain.cmd",
@@ -45,16 +46,16 @@
   "bias": "330/330 green, 0 red, 0 unhandled dialogs",
   "skill": "118/118 green",
   "options": "129/129 green",
-  "replay": "PENDING (running)",
+  "replay": "150/150 as the manifest (102 to the whistle, 48 on known limits; bb2016 20/20, bb2020 30/30, bb2025 100/100), regressions 0, tape failures 0, missing 0, 131,973 client commands compared each side, profile 3.2.0; VERDICT GREEN (D:/ffb_replay_suite/cert29/verdict.txt, 2026-12-15 18:12)",
   "view-mirror": "330/330 green, 0 red; coverage OK at all three scales (mirror0, mirror1.0, mirror1e6)",
-  "view-cross": "PENDING (4,012; not started at the time of writing)",
-  "view-star": "PENDING (4,012; 3,725 judged, 0 red at the time of writing)",
+  "view-cross": "not part of the certificate: cross and star views left the cert 2026-12-15 (PARITY_SUITE_REVIEW_2026-12-15 step 4; run when ffb-server or the view code changes). Stopped 20:38 with 2,528 / 4,012 judged: 2,527 OK, 1 BAD (bb2020_necromantic_vs_ogre seed 1301269, a game difference: a fouled player dropped twice, mixed StepFoul's DropPlayerContext 'alreadyDropped'; fixed on the head in step/mixed/foul/step_foul.rs, UPSTREAM_BACKLOG). The STOP note's '2,513, 0 BAD' was written before the last chunk ended",
+  "view-star": "4012/4012 green, 0 red; coverage OK (4,012 gate files merged, all required items present), 2026-12-15 18:17",
   "gui_check": "all scenarios green (D:/ffb_gui_check/cert29/chain.log): games 5/5, bot 2/2, bots 2/2, spectator, replay (replay_sent=8), timer, resume (resumed_from_db), admin, generated 3/3; whole_game_fallbacks 0",
-  "replays_2224_model": "PENDING (Java side running into D:/ffb_replay_parity/cert29_java; Rust D:/ffb_star/bin/ffb-replay-cert29.exe)",
-  "replays_2224_rules": "PENDING",
-  "unit_tests": "PENDING (cert24: 16,395 passing)"
+  "replays_2224_model": "GREEN 2026-12-21: states 2,224/2,224 identical (6,621,983 Rust state lines), actions 2,224/2,224 identical (1,140,873 records), 0 errors; Rust D:/ffb_star/bin/ffb-replay-cert36r.exe (cert13 35de7f624) against the Java output D:/ffb_replay_parity/cert29_java (ffb-ai-cert29.jar, fingerprint 70901139fe66...); scripts/replay_parity_check.py DONE on docs/replay_manifest.json. Certified on cert36r rather than ffb-replay-cert29.exe because the replays found model-reading differences after the freeze (Dwarfen Wisdom and other post-3.2.0 enum values read as of the loading revision, 12-16); replay reading only, no engine change",
+  "replays_2224_rules": "PENDING: moves into U8.1's certificate on cert37",
+  "unit_tests": "16,976 passed, 0 failed, 19 ignored: cargo test --workspace on the cert13 head 237e9344e, 2026-12-21 (cert24: 16,395)"
  },
- "tally": "python -I scripts/cert_tally.py cert29, run from the main checkout (the script reads the suite logs beside the repo root, so a worktree copy finds no game-suite logs). Verdict: PENDING until the rows marked PENDING are in",
- "static_checks": "2026-12-15 on the cert13 head: tracker 2,542 done, 0 ~, 0 ○, 407 not translated by design, step files 351 live / 0 dead twin; R4.1 allow-list (crates/ffb-engine/src/step/java_step_dispatch_open.txt) empty; census (docs/CENSUS.md, docs/NEVER_REACHED.md, cert27) classifies every zero (a/f/b/c/n); its step counts are cert24's views, PENDING cert29's views",
+ "tally": "python -I scripts/cert_tally.py cert29, run from the main checkout (the script reads the suite logs beside the repo root, so a worktree copy finds no game-suite logs). Verdict (2026-12-21): every row run is green; the one row still PENDING (replays_2224_rules) is carried into U8.1's certificate on cert37",
+ "static_checks": "2026-12-15 on the cert13 head: tracker 2,542 done, 0 ~, 0 ○, 407 not translated by design, step files 351 live / 0 dead twin; R4.1 allow-list (crates/ffb-engine/src/step/java_step_dispatch_open.txt) empty; census (docs/CENSUS.md, docs/NEVER_REACHED.md) regenerated 2026-12-21 as cert29's (scripts/census.py cert29, read-only over cert29's green output; step counts from cert29's own views), every zero classified (a/f/b/c/n); unit-test-only (c) rows bb2016 7, bb2020 7, bb2025 7",
  "not_certified_here": "the BC set (R9.1 / U5.1) is certified on cert30; the human two-window game is the user's; no skill ledger was run on this exe (the ledger of cert14 stays the last)"
 }

@@ -1,6 +1,6 @@
-# Never reached (cert27 census)
+# Never reached (cert29 census)
 
-UPSTREAM_BACKLOG U4.2. Every zero of `docs/CENSUS.md` (`python -I scripts/census.py cert27`, per-edition
+UPSTREAM_BACKLOG U4.2. Every zero of `docs/CENSUS.md` (`python -I scripts/census.py cert29`, per-edition
 denominators: the StepIds Java's StepFactory registers for the edition, Java's ReportFactory per edition,
 the roll events tied to an edition's Java report or step, the DialogIds the Java server builds a
 parameter for in the edition), classified. Ids Java does not register in an edition are listed in
@@ -21,6 +21,14 @@ U6.2 dialog `decision` lines, the bb2020 300 and bb2016 92 tapes and the cert's 
 replay suite. cert27 ran no client-view suite, so the Rust step run counts are cert24's views; a step
 the cert27 logs prove fielded (by its report or dialog) is class f.
 
+Carried to the cert29 census on 2026-12-21 (R8.1 close-out; `census.py cert29` read what cert29's green
+runs kept, nothing was played). The Rust step run counts are now cert29's own views (mirror x 3 scales,
+star 4,012, and the 2,527 green cells of the stopped cross view). The zeros are the cert27 set but for:
+now reached, bb2020 step QuickBite and bb2020 reports modifiedDodgeResultSuccessful and prayerWasted
+(three c rows fewer); new zeros, bb2020 report throwAtStallingPlayer and bb2025 steps Pro,
+InitLookIntoMyEyes, LookIntoMyEyes, each fielded in an earlier green run (class f, the run named). The
+per-row counts quoted from cert27 below stay as that run's evidence.
+
 ## Counts
 
 | Edition | column | zeros | a | f | b | c | n |
@@ -31,13 +39,13 @@ the cert27 logs prove fielded (by its report or dialog) is class f.
 | bb2016 | dialogs (of 32) | 11 | 3 | 3 | 4 | 1 | |
 | bb2016 | inducements on tapes (of 11) | 1 | 0 | 1 | 0 | 0 | |
 | bb2016 | client commands on tapes (of 67) | 41 | 34 | | 7 | 0 | |
-| bb2020 | step ids (of 174) | 15 | 5 | 6 | 0 | 4 | |
-| bb2020 | report kinds (of 138) | 18 | 12 | | 1 | 5 | |
+| bb2020 | step ids (of 174) | 14 | 5 | 6 | 0 | 3 | |
+| bb2020 | report kinds (of 138) | 17 | 12 | 1 | 1 | 3 | |
 | bb2020 | roll events (of 44) | 6 | 3 | | 0 | 1 | 2 |
 | bb2020 | dialogs (of 45) | 14 | 1 | 3 | 10 | 0 | |
 | bb2020 | inducements on tapes (of 20) | 4 | 1 | | 3 | 0 | |
 | bb2020 | client commands on tapes (of 67) | 25 | 9 | | 16 | 0 | |
-| bb2025 | step ids (of 178) | 12 | 4 | 7 | 0 | 1 | |
+| bb2025 | step ids (of 178) | 15 | 4 | 10 | 0 | 1 | |
 | bb2025 | report kinds (of 148) | 24 | 17 | | 2 | 5 | |
 | bb2025 | roll events (of 46) | 6 | 3 | | 0 | 1 | 2 |
 | bb2025 | dialogs (of 46) | 14 | 0 | 3 | 11 | 0 | |
@@ -47,8 +55,8 @@ the cert27 logs prove fielded (by its report or dialog) is class f.
 Prayers: 0 zeros in bb2020 and bb2025 (rolled in the engine suites: bb2020 2,139 prayer rolls, bb2025
 110; bb2016 has no prayer table). Stars: 0 zeros in every edition.
 
-**Unit test only (c), for the certificate:** bb2016 7 (5 reports, 1 roll event, 1 dialog); bb2020 10
-(4 steps, 5 reports, 1 roll event); bb2025 7 (1 step, 5 reports, 1 roll event). Roll events repeat their
+**Unit test only (c), for the certificate:** bb2016 7 (5 reports, 1 roll event, 1 dialog); bb2020 7
+(3 steps, 3 reports, 1 roll event; cert27: 10); bb2025 7 (1 step, 5 reports, 1 roll event). Roll events repeat their
 report's mechanic. (cert24: 23 / 32 / 32; most of the difference is evidence the cert24 census did not
 read, and U4.3's cells.)
 
@@ -132,7 +140,7 @@ Client commands on the 92 tapes (41):
 
 ## bb2020
 
-Steps (15):
+Steps (14):
 
 | id | class | evidence / what fields it |
 |---|---|---|
@@ -142,12 +150,11 @@ Steps (15):
 | WeatherMage | f | report weatherMageRoll 70 / 70 in cert27 |
 | Wizard | f | report wizardUse 60 / 60 in cert27 |
 | PileDriver, DropActingPlayer | f | the pileDriver cell: dialog pileDriver 14 in cert27 (generator/mixed/PileDriver.java:25,38 from bb2020/block/StepEndBlocking.java:201) |
-| StallingPlayer | f | report throwAtStallingPlayer 1 in cert27 (bb2020/StepEndTurn.java:621-634) |
+| StallingPlayer | f | report throwAtStallingPlayer 1 in cert27's game suites, 0 in cert29's (bb2020/StepEndTurn.java:621-634) |
 | InitLookIntoMyEyes, LookIntoMyEyes | c | step/mixed/step_init_look_into_my_eyes.rs (5), step/bb2020/step_look_into_my_eyes.rs (16); the U4.3 lookIntoMyEyes cell declares it, but Boa is never next to the carrier (report lookIntoMyEyesRoll 0) |
-| QuickBite | c | step/mixed/step_quick_bite.rs (16); an opponent catches next to Guffle Pussmaw (bb2020/shared/StepCatchScatterThrowIn.java:410) |
 | ReportStabInjury | c | step/bb2020/multiblock/step_report_stab_injury.rs (7); bb2020 StepMultipleBlockFork.java:119 for a Stab target of a Multiple Block (squad dark_elf_stabmb_sk, U4.3) |
 
-Reports (18):
+Reports (17):
 
 | kind | class | evidence / what fields it |
 |---|---|---|
@@ -161,9 +168,8 @@ Reports (18):
 | weepingDaggerRoll | a | Java-proved unreachable in bb2020 (U4.3 note) |
 | defectingPlayers | c | bb2020/end/step_player_loss.rs::defecting_players_report_added_when_eligible_player_exists; post-match player loss |
 | lookIntoMyEyesRoll | c | bb2020/step_look_into_my_eyes.rs::successful_roll_adds_look_into_my_eyes_roll_report_and_skill_use_report |
-| modifiedDodgeResultSuccessful | c | bb2020/move_/step_move_dodge.rs::swift_as_the_breeze_is_offered_before_the_dodge_reroll_and_passes_the_dodge; Gretchen Wächter's Incorporeal saving a dodge (bb2020/move/StepMoveDodge.java:359-440) |
-| prayerWasted | c | inducements/mixed/prayers/intensive_training_handler.rs tests; a prayer with no target |
 | showStarReRollLost | c | bb2020/step_end_turn.rs::one_drive_rerolls_are_taken_back_out_of_the_pool_at_end_of_drive; Count Luthor's re-roll unused at drive end |
+| throwAtStallingPlayer | f | 1 in cert27's game suites, 0 in cert29's draw; a player stalling with the ball at turn end (bb2020/StepEndTurn.java:621-634) |
 | passBlock | b | a Pass Block player moving in the window (step/mixed/pass/StepPassBlock.java) |
 
 Roll events (6): cardEffectRoll a (empty card set); safeThrowRoll a (no bb2020 producer);
@@ -209,7 +215,7 @@ Client commands on the 300 bb2020 tapes (25):
 
 ## bb2025
 
-Steps (12):
+Steps (15):
 
 | id | class | evidence / what fields it |
 |---|---|---|
@@ -220,6 +226,7 @@ Steps (12):
 | Wizard | f | report wizardUse 60 / 60 in cert27; StepInitInducement.java:131-133 |
 | Prayer | f | report prayerRoll 110 / 110 in cert27 (bb2025/start/StepPrayers.java:120) |
 | PileDriver, DropActingPlayer | f | the pileDriver cell: dialog pileDriver 6 in cert27 (bb2025/block/StepEndBlocking.java:209) |
+| Pro, InitLookIntoMyEyes, LookIntoMyEyes | f | each ran once in cert24's green client views (the cert27 census's step counts), none in cert29's views (the cross view stopped at 1,013 of 1,640 bb2025 cells); the U4.3 lookIntoMyEyes cell declares Look Into My Eyes |
 | QuickBite | c | step/mixed/step_quick_bite.rs (16); bb2025/shared/StepCatchScatterThrowIn.java:413; Guffle Pusmaw fielded |
 
 Reports (24):

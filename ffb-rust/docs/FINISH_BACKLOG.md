@@ -4259,6 +4259,18 @@ traced to the Java method, line by line.
     "2,224 replays at model level" row. Still PENDING for R8.1: the rest of the docs close-out
     (README / manifest / HISTORY rows, census, test count) and the human two-window game (the
     user's). The rules-level and replay-suite rows move into U8.1's certificate on cert37.
+  - 12-21 **Docs close-out (agent, no runs).** Every PENDING in README, `cert_manifest.json` and
+    HISTORY resolved from what is on disk, except one. Resolved: the replay suite (cert29's own
+    run had finished green: 150 / 150 as the manifest, 0 regressions,
+    `D:/ffb_replay_suite/cert29/verdict.txt`); the 2,224 at model level (the 16:45 numbers;
+    `ffb-replay-cert36r.exe` sha256 83a0dc62… in the manifest); view-star 4,012 / 4,012, coverage
+    OK; view-cross out of the certificate per PARITY_SUITE_REVIEW step 4 (stopped at 2,528 / 4,012:
+    2,527 OK, 1 BAD = necromantic v ogre 1301269, the StepFoul alreadyDropped fix since); unit tests
+    16,976 passed (`cargo test --workspace` at 237e9344e); census regenerated as cert29's
+    (`census.py cert29`, read-only; `docs/CENSUS.md`, `NEVER_REACHED.md` reconciled: 3 zeros now
+    reached, 4 new zeros each class f from an earlier green run; c rows bb2020 10 -> 7); the README
+    verdict. **Still PENDING:** the 2,224 replays at rules level, moved into U8.1's certificate on
+    cert37. R8.1 stays `[~]` for the human two-window game (the user's).
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 

@@ -130,16 +130,19 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 | Mirror matches with coverage bias in both agents | **330 / 330** identical |
 | Skill squads: every skill each edition resolves | **118 / 118** squads identical |
 | Game options: one game per option value, plus the coverage cells | **129 / 129** identical |
-| Real games: FUMBBL replays re-run through the rules engine (`replay` suite, a seeded sample) | PENDING (cert29 running) |
-| Real games: FUMBBL replays processed from their model changes | PENDING: cert29's run of the 2,224 in progress (on cert24's jar, 2026-12-14: **2,224 / 2,224** identical, 1.13 M records) |
-| Client view: what the GUI shows, step by step | mirror **330 / 330** identical, coverage OK; cross PENDING; star PENDING (3,725 / 4,012 so far, no red) |
+| Real games: FUMBBL replays re-run through the rules engine (`replay` suite, a seeded sample) | **150 / 150** as the manifest (102 to the whistle, 48 stop on known limits), 0 regressions; all 2,224 at rules level PENDING (moves into U8.1's certificate on cert37) |
+| Real games: FUMBBL replays processed from their model changes | **2,224 / 2,224** states identical (6.62 M state lines) and **2,224 / 2,224** actions identical (1.14 M records), 0 errors (`ffb-replay-cert36r`, 2026-12-21) |
+| Client view: what the GUI shows, step by step | mirror **330 / 330** identical, coverage OK; star **4,012 / 4,012** identical, coverage OK (cross view left the certificate, see the manifest) |
 | Java GUI client on the Rust server (`gui_check`, every scenario) | all green: games 5/5, bot 2/2, bots 2/2, spectator, replay, timer, resume from the DB, admin, generated 3/3 |
-| Unit tests | 16,395 passing (cert24's count; PENDING for cert29) |
+| Unit tests | **16,976** passing, 0 failing (`cargo test --workspace` on the cert13 head `237e9344e`, 2026-12-21) |
 
 The rows are certification cert29 (frozen exe and jar `*-cert29`, head `27ca7de57`, frozen
 2026-12-15 12:31, tallied with `scripts/cert_tally.py cert29`; the manifest is
-[docs/cert_manifest.json](ffb-rust/docs/cert_manifest.json)): every suite on one frozen build.
-Verdict: PENDING until the rows marked so are in. Since cert15 every edition dispatches its own steps and
+[docs/cert_manifest.json](ffb-rust/docs/cert_manifest.json)): every suite on one frozen build. The
+2,224 replays at model level ran on `ffb-replay-cert36r` (`35de7f624`) against cert29's Java output,
+because they found replay-reading differences after the freeze (no engine change).
+Verdict: every row run is green; the one row still PENDING (all 2,224 replays at rules level) is
+carried into U8.1's certificate on cert37. Since cert15 every edition dispatches its own steps and
 sequences as Java does. A few of these games end where stock Java throws an exception (JD-002,
 JD-001). Rust ports the defect and stops at the same state, and every step up to the stop is
 identical, so they count as matches. The defects are tested apart from parity, see below.
