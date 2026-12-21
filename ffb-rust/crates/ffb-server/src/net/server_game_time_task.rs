@@ -61,8 +61,11 @@ impl ServerGameTimeTask {
             // Java: `UtilServerTimer.syncTime(gameState, currentTimeMillis)`.
             {
                 let mut gc = game_cache.lock().unwrap();
-                if let Some(game) = gc.get_game_state_by_id_mut(game_id).and_then(|gs| gs.get_game_mut()) {
-                    UtilServerTimer::sync_time(game, now);
+                if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
+                    if let Some(game) = gs.get_game_mut() {
+                        UtilServerTimer::sync_time(game, now);
+                    }
+                    record_timeout_possible(gs, timeout_possible_before);
                 }
             }
 
@@ -100,6 +103,27 @@ impl ServerGameTimeTask {
                 }
             }
         }
+    }
+}
+
+/// Harness (tape, R6.1a): the timer made a timeout possible -- a change to the game no client
+/// command makes, so the tape carries it as an event line (`TapeRecorder::record_event`) with
+/// the state before it. syncTime changes nothing else the state hash covers (UtilServerTimer
+/// :36-38), so that state is the present one with the flag still down.
+fn record_timeout_possible(gs: &mut crate::game_state::GameState, before: Option<bool>) {
+    if gs.tape.is_none() || before != Some(false) {
+        return;
+    }
+    let Some(game) = gs.get_game_mut() else { return };
+    if !game.timeout_possible {
+        return;
+    }
+    game.timeout_possible = false;
+    let hash = ffb_model::util::state_hash::state_hash(game);
+    game.timeout_possible = true;
+    let dice = gs.driver.as_ref().map_or(0, |d| d.rng.call_count);
+    if let Some(tape) = gs.tape.as_mut() {
+        tape.record_event("timeoutPossible", &hash, dice);
     }
 }
 
@@ -246,6 +270,49 @@ mod tests {
         while let Ok(m) = rx.try_recv() { syncs.push(m); }
         assert!(!syncs.is_empty(), "a model sync follows the game time");
         assert!(syncs.iter().any(|m| m.contains("\"sound\":\"whistle\"")), "{syncs:?}");
+    }
+
+    /// ServerGameTimeTask :25-30 / UtilServerTimer.syncTime :36-38 on a taped game: the timer's
+    /// timeoutPossible goes on the tape as an event line carrying the state before it, which both
+    /// replays apply (tape.rs `apply_event`, TapeReplay.applyEvent). cert36 s1324157: the machine
+    /// slept mid-turn, the live timer raised the flag, the tape did not say so and both replays
+    /// stopped at the next command.
+    #[test]
+    fn a_timeout_made_possible_by_the_timer_goes_on_the_tape() {
+        let gc = Arc::new(Mutex::new(GameCache::new()));
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let dir = std::env::temp_dir().join(format!("ffb_tape_timer_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game_id = {
+            let mut cache = gc.lock().unwrap();
+            let id = cache.create_game_state();
+            let gs = cache.get_game_state_by_id_mut(id).unwrap();
+            gs.start_game(empty_team("home"), empty_team("away"), Rules::Bb2025, 1);
+            let g = gs.get_game_mut().unwrap();
+            g.started = Some(ffb_model::util::java_json::format_date_millis(1_000));
+            g.turn_mode = ffb_model::enums::TurnMode::Regular;
+            g.options.set("turntime", "2");
+            g.turn_time_started = 5_000;
+            g.timeout_possible = false;
+            let (recorder, _source) = crate::tape::TapeRecorder::start(dir.clone(), 1, None).unwrap();
+            gs.tape = Some(recorder);
+            id
+        };
+        let before = ffb_model::util::state_hash::state_hash(
+            gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().get_game().unwrap());
+
+        ServerGameTimeTask::tick(&gc, &sm, 8_000);
+        // the flag is up now; a second tick records nothing more
+        ServerGameTimeTask::tick(&gc, &sm, 9_000);
+
+        drop(gc);
+        let text = std::fs::read_to_string(dir.join("commands.jsonl")).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 1, "{text}");
+        assert_eq!(lines[0]["event"], "timeoutPossible");
+        assert_eq!(lines[0]["hash"], before.as_str());
+        assert_eq!(lines[0]["n"], 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

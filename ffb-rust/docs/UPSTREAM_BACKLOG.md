@@ -1352,6 +1352,38 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     that form (ThrowKegLogicModule :57 always names a player) and no agent does, so no game can
     reach it; matching would port a null-target roll for an unreachable input. Revisit only if a
     client or replay ever sends it.
+  - 12-21 (agent, worktree commits 17edf2c7c + 418020318): the three open cert36 reds (binaries
+    cert13 441aa1940). Repros on the worktree head (`bc_set.py --repro`, bandc-base jar,
+    `D:/ffb_scratch/agentbc36b/repro/*/verdicts.txt`): **all three GREEN**, states / reports /
+    events SAME.
+    (1) **engine**, s1324140 (`replay`, Java DIVERGED before command 196, same 57 dice). The one
+    differing field (`FFB_TAPE_DUMP_AT=196`, both replays) is the acting player's used skills:
+    Karina von Riesz fed on an opponent; Java `Bloodlust;Hypnotic Gaze;Tasty Morsel`, Rust without
+    Tasty Morsel. bb2025 / bb2020 StepInitFeeding (:112-115 / :136-138) call
+    `actingPlayer.markSkillUsed(canBiteOpponents)`, which ActingPlayer :219-229 puts into the
+    ACTING PLAYER's used skills (and the player's, ONCE_PER_GAME); Rust's helper marked the
+    player's only. It now goes through `util_server_steps::mark_skill_used`. Test
+    `biting_an_opponent_marks_tasty_morsel_on_the_acting_player` (bb2025 + bb2020; seen failing
+    without the fix). Not one of the five newer merged fixes; the repro is GREEN only with this.
+    (2) **sleep artefact**, s1324156 (`java="FAIL timeout"`, compare SAME 864 states). The Java
+    replay started 12-16 07:52:17; its streams were written 12-21 10:49:55, after the machine's
+    5-day sleep, and complete (hence SAME). `subprocess.run`'s 3,600 s timeout counts the sleep.
+    The cert36 jar replays the same tape OK in seconds; the repro is GREEN (65 s). No change.
+    (3) **sleep artefact, harness gap**, s1324157 (both replays DIVERGED before command 197,
+    secs=442,719). server.log: game start 12-16 06:52 UTC, then dozens of keep-alive ticks at
+    12-21 09:49:52 and the end at 09:50:41 -- the sleep fell mid-turn between tape lines 196 and
+    197. On waking, ServerGameTimeTask (:25-30, UtilServerTimer.syncTime :36-38) found the turn
+    over its limit and set `timeoutPossible` (in the state hash's `g` part); the tape had no line
+    for it. Proof: the cert36 tape with `{"event":"timeoutPossible"}` inserted before line 197
+    replays OK to the end on both cert36 replayers (743 lines). Fix (harness, ours): the timer
+    task writes that event onto the tape when it raises the flag (`TapeRecorder::record_event`,
+    the state before it as the line's hash), the line both replays already apply
+    (`apply_event`, TapeReplay.applyEvent); a genuinely long live turn is now taped faithfully
+    too. Test `a_timeout_made_possible_by_the_timer_goes_on_the_tape`. Repro GREEN (742).
+    `cargo test --workspace` green (16,976). Gates (`--n 3 --mask 0x1F`, fresh seeds): the 10
+    base cells at base (bandc-base jar) **10/10** and u14head (bandc-head jar) **10/10**, plus
+    bb2025 / bb2020 vampire with `FFB_HOME_STAR=star.captain_karina_von_riesz` (Tasty Morsel)
+    **2/2**; parity, reports, events and stack identical.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.

@@ -316,12 +316,13 @@ fn acting_player_has_unused_property(game: &Game, acting_id: &str, property: &st
         .unwrap_or(false)
 }
 
+/// Java `actingPlayer.markSkillUsed(property)` (ActingPlayer :231-234 -> :219-229): into the
+/// ACTING PLAYER's used skills, and the player's own when tracked outside the activation.
 fn mark_property_used(game: &mut Game, acting_id: &str, property: &str) {
-    use ffb_model::util::util_cards::UtilCards;
-    if let Some(player) = game.player(acting_id) {
-        if let Some(skill_id) = UtilCards::get_unused_skill_with_property(player, property) {
-            game.mark_skill_used(acting_id, skill_id);
-        }
+    let skill = game.player(acting_id)
+        .and_then(|p| p.all_skill_ids().find(|s| s.properties_for(game.rules).contains(&property)));
+    if let Some(skill_id) = skill {
+        crate::step::util_server_steps::mark_skill_used(game, acting_id, skill_id);
     }
 }
 
@@ -378,6 +379,29 @@ mod tests {
         if is_home { game.team_home.players.push(player); } else { game.team_away.players.push(player); }
         game.field_model.set_player_coordinate(id, coord);
         game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+    }
+
+    /// bb2020 StepInitFeeding :136-138: biting an opponent is `actingPlayer.markSkillUsed
+    /// (canBiteOpponents)`, ActingPlayer :219-229 -- the acting player's used skills, and the
+    /// player's (Tasty Morsel is ONCE_PER_GAME). Rust marked the player's only.
+    #[test]
+    fn biting_an_opponent_marks_tasty_morsel_on_the_acting_player() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        add_player(&mut game, "vamp", FieldCoordinate::new(5, 5), true);
+        game.team_home.players[0].starting_skills.push(SkillWithValue::new(SkillId::TastyMorsel));
+        add_player(&mut game, "opp", FieldCoordinate::new(6, 5), false);
+        game.home_playing = true;
+        game.acting_player.player_id = Some("vamp".into());
+        game.acting_player.suffering_blood_lust = true;
+        let mut step = StepInitFeeding::new();
+        step.goto_label_on_end = Some("lbl".into());
+        step.feeding_allowed = Some(true);
+        step.handle_command(&Action::SelectPlayer { player_id: "opp".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.defender_id.as_deref(), Some("opp"));
+        assert!(game.acting_player.used_skills.contains(&SkillId::TastyMorsel));
+        assert!(game.player("vamp").unwrap().used_skills.contains(&SkillId::TastyMorsel));
     }
 
     #[test]

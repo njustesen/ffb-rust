@@ -302,11 +302,16 @@ fn acting_player_has_unused_property(game: &Game, acting_id: &str, property: &st
         .unwrap_or(false)
 }
 
+/// Java `actingPlayer.markSkillUsed(property)` (ActingPlayer :231-234 -> :219-229): the player's
+/// skill with the property goes into the ACTING PLAYER's used skills, and into the player's own
+/// when its usage is tracked outside the activation (Tasty Morsel is ONCE_PER_GAME). Rust marked
+/// the player's only (cert36 s1324140: the bitten opponent's state differed at the acting
+/// player's used skills).
 fn mark_property_used(game: &mut Game, acting_id: &str, property: &str) {
-    if let Some(player) = game.player(acting_id) {
-        if let Some(skill_id) = UtilCards::get_unused_skill_with_property(player, property) {
-            game.mark_skill_used(acting_id, skill_id);
-        }
+    let skill = game.player(acting_id)
+        .and_then(|p| p.all_skill_ids().find(|s| s.properties_for(game.rules).contains(&property)));
+    if let Some(skill_id) = skill {
+        crate::step::util_server_steps::mark_skill_used(game, acting_id, skill_id);
     }
 }
 
@@ -601,6 +606,24 @@ mod tests {
         let out = step.handle_command(&Action::SelectPlayer { player_id: String::new() }, &mut game, &mut GameRng::new(0));
         assert_eq!(step.feed_on_player_choice, Some(false));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+    }
+
+    /// bb2025 StepInitFeeding :112-115: biting an opponent marks Tasty Morsel through
+    /// `actingPlayer.markSkillUsed(canBiteOpponents)`, which ActingPlayer :219-229 puts into the
+    /// ACTING PLAYER's used skills (the state's `aq` part) and, ONCE_PER_GAME being tracked
+    /// outside the activation, the player's. cert36 s1324140: Rust marked the player's only.
+    #[test]
+    fn biting_an_opponent_marks_tasty_morsel_on_the_acting_player() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = feed_game(ffb_model::model::server_revision::ServerRevision::base());
+        game.team_home.players[0].starting_skills.push(SkillWithValue::new(SkillId::TastyMorsel));
+        add_player(&mut game, "opp", FieldCoordinate::new(6, 5), false);
+        let mut step = feed_step();
+        step.handle_command(&Action::SelectPlayer { player_id: "opp".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.defender_id.as_deref(), Some("opp"));
+        assert!(game.acting_player.used_skills.contains(&SkillId::TastyMorsel));
+        assert!(game.player("vamp").unwrap().used_skills.contains(&SkillId::TastyMorsel));
     }
 
     /// Java StepInitFeeding.toJsonValue (:218-225) / initFrom (:228-236).

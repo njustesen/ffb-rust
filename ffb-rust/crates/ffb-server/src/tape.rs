@@ -128,6 +128,21 @@ impl TapeRecorder {
         self.ended = true;
     }
 
+    /// A change to the game no client command made, with the state it met: `timeoutPossible`
+    /// when the server's turn timer runs out (ServerGameTimeTask :25-30). Both replays apply it
+    /// as the Java replay follower's event (`apply_event`, TapeReplay.applyEvent). Without it a
+    /// live game whose turn ran past the limit (cert36 s1324157: the machine slept mid-turn)
+    /// carries a state no replay can reach.
+    pub fn record_event(&mut self, event: &str, hash: &str, dice: u64) {
+        if self.ended {
+            return;
+        }
+        let line = serde_json::json!({"n": self.n, "event": event, "hash": hash, "dice": dice});
+        let _ = writeln!(self.commands, "{line}");
+        let _ = self.commands.flush();
+        self.n += 1;
+    }
+
     /// The number the next tape line gets.
     pub fn next_n(&self) -> u64 {
         self.n
