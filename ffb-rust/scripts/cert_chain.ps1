@@ -32,9 +32,17 @@
 # (cert6 itself ran with the mirror dirs named mirror_cert6b; that run is complete.)
 # -startHour / -endHour move the window (user, 2026-12-03: the machine is free 16:00-09:00 on
 # weekdays; pass -startHour 16 -endHour 8 to use it and be done before 09:00).
+# SEEDS (user, 2026-12-21, replaces the 12-05 rule): "we need a stable test set to see that we
+#   are progressing ... the same set of seeds per parity suite run". By default every suite plays
+#   FIXED seeds, the same in every cell on every run: mirror / bias / star 1-2, cross 1-1, skill
+#   and options 1-10. -fresh restores the old never-played draw.
 param([string[]]$suites = @("mirror","cross","star","skill"), [int]$maxRun = 4, [switch]$anytime,
-      [string]$name = "cert6", [int]$startHour = 21, [int]$endHour = 7)
+      [string]$name = "cert6", [int]$startHour = 21, [int]$endHour = 7, [switch]$fresh)
 $suites = @($suites | ForEach-Object { $_ -split "," })
+function FixedSeeds($suite) {
+  if ($fresh) { return $null }
+  switch ($suite) { "cross" { "1-1" } "skill" { "1-10" } "options" { "1-10" } default { "1-2" } }
+}
 $exe   = "D:/ffb_star/bin/ffb-parity-$name.exe"
 $repo  = "C:\Users\Admin\niels\ffb-rust\ffb-rust"
 $outer = "C:\Users\Admin\niels\ffb-rust"
@@ -90,15 +98,18 @@ foreach ($suite in $suites) {
       "--jar",$env:PARITY_CP,"--rust",$tr)
   }
   if ($suite -eq "options") {
-    $procs += Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @(
-      "-I","$repo\scripts\options_gate.py","--exe",$exe,"--jar",$env:PARITY_CP,
+    $oargs = @("-I","$repo\scripts\options_gate.py","--exe",$exe,"--jar",$env:PARITY_CP,
       "--root","D:/ffb_options/$name","--n","10","--workers",$maxRun,"--mask",$mask)
+    $os = FixedSeeds "options"
+    if ($os) { $oargs += @("--seeds",$os) }
+    $procs += Start-Process python -PassThru -WindowStyle Hidden -ArgumentList $oargs
   }
   if ($suite -eq "skill") {
     # §M 2b(h): the stat-increase squads (data/teams_stats) belong to the skill suite too.
     $env:SKSWEEP_DIRS = "teams_skills,teams_stats"
     $procs += Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @(
-      "-I","$repo\scripts\sksweep.py",$exe,"D:/ffb_sksweep/$name","fresh:10","1.0","0","$maxRun")
+      "-I","$repo\scripts\sksweep.py",$exe,"D:/ffb_sksweep/$name",
+      $(if (FixedSeeds "skill") { FixedSeeds "skill" } else { "fresh:10" }),"1.0","0","$maxRun")
   }
   "[" + (Get-Date) + "] started $suite (" + $jobs.Count + " job files, max $maxRun at once)"
   $next = 0
@@ -110,6 +121,8 @@ foreach ($suite in $suites) {
         $wargs = @("-NoProfile","-File","$repo\scripts\$script","-jobfile",$jobs[$next],
           "-mask",$mask,"-tag",$tag,"-scratch",$scratch,"-root",$root,"-exe",$exe)
         if ($suite -eq "bias") { $wargs += @("-bias","1") }
+        $ws = FixedSeeds $suite
+        if ($ws) { $wargs += @("-seeds",$ws) }
         $p = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList $wargs
         $procs += $p; $running += $p; $next++
         "[" + (Get-Date) + "]   $suite $tag started"

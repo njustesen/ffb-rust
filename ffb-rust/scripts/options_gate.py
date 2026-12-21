@@ -193,6 +193,10 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--editions", default="bb2016,bb2020,bb2025")
     ap.add_argument("--n", default="5")
+    # User, 2026-12-21: "we need a stable test set ... the same set of seeds per parity suite
+    # run". --seeds a-b plays the same seeds in every cell on every run (passed to gate.py);
+    # without it each cell draws --n fresh seeds as before.
+    ap.add_argument("--seeds", default=None)
     ap.add_argument("--extra", default="", help="passed to gate.py --extra (e.g. \"--coverage-bias 1\")")
     ap.add_argument("--set", default="", help="option list replacing OPTIONS: name=value:skill,...")
     ap.add_argument("--workers", type=int, default=1,
@@ -265,6 +269,8 @@ def main():
                 continue
             cmd = [sys.executable, "-I", os.path.join(HERE, "gate.py"), "--exe", a.exe, "--root", root,
                    "--mask", a.mask, "--n", a.n]
+            if a.seeds:
+                cmd += ["--seeds", a.seeds]
             extra = (a.extra + (f" {cell_extra}" if cell_extra else "")
                      + (f" --home-star {star}" if star else "")).strip()
             if extra:
