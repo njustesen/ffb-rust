@@ -112,7 +112,14 @@ To refresh: `python scripts/download_rules.py`
 - **Unit tests in Rust** prove a change; each is derived from the Java class it ports (cite the
   Java file and line). Java-side tests are optional. Do not propose another test approach.
 - **Parity match suites** compare behaviour across teams, at **fixed sizes**: mirror 2 seeds per
-  cell, cross 2, star 2, skill squads 10. Do not raise them.
+  cell, cross 1, star 2, skill squads 10. Do not raise them.
+- **A fixed seed set (user, 2026-12-21: "a stable test set to see that we are progressing").**
+  Every suite plays the SAME seeds in every cell on every run (`cert_chain.ps1` default: mirror,
+  bias, star `1-2`, cross `1-1`, skill, options `1-10`); Java's side comes from the Java-output
+  cache (`scripts/java_cache.py`), so a re-run after a Rust fix is Rust-only. Reds are fixed and
+  re-checked on their own seeds; when the fixed set is all green the testing round is done
+  (commit, push, plan the next phase with the user). No fresh-seed exploration runs.
+  `docs/TEST_STRATEGY.md` "How a test iteration works".
 - **Replay parity tests** (the 2,224 FUMBBL replays, `scripts/replay_parity_check.py`) are the
   third tool; they run at the same milestones.
 - **Never** start a seed sweep, a full suite or a cert chain to look for work. The suites run

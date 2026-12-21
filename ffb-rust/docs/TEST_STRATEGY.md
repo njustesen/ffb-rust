@@ -101,7 +101,8 @@ chain starts only at the next milestone, never because the last one had reds (us
   the server revision, the cell and the seeds, and fails closed (`docs/PARITY_PROCESS.md`).
 
 This gives something up, knowingly: a difference that shows only on particular seeds stays
-undetected until a suite seed or a real game reaches it. That is accepted.
+undetected until a suite seed or a real game reaches it. That is accepted, and since 12-21 the
+suites play a fixed seed set on purpose (below): a stable test set to measure progress against.
 
 ### Seeds: a fixed set, the same every run (2026-12-21)
 
@@ -115,6 +116,36 @@ fixed. `-fresh` restores the never-played draw. Because a cell's Java side then 
 output comes from the Java-output cache when nothing Java depends on changed
 (`scripts/java_cache.py`, `docs/PARITY_PROCESS.md` "Java-output cache"): a run after a Rust-only
 fix plays Java for no cell. Verdict lines keep `seeds=a-b` and add `java=hit|miss|...`.
+
+**The BC set** (`scripts/bc_set.py`) is a parity suite too and plays fixed seeds from its next
+run: `--fixed`, game i plays seed i. Its Java side cannot come from the cache: Java replays the tape the Rust
+server recorded, so it changes whenever Rust does. The cert37 BC run started 12-21 on fresh seeds
+before this rule and finishes as it is.
+
+### How a test iteration works (2026-12-21)
+
+1. **Freeze** one build: the Rust exes and the two jars (`D:/ffb_star/bin/*certN*`), from a commit
+   whose `cargo test --workspace` is green.
+2. **Run every suite once** on the fixed seed set (`cert_chain.ps1`; the chain file
+   `D:/ffb_scratch/certN/certN_chain.cmd`). Java plays a cell only when the cache has no entry
+   for it (`java=miss`); everything else is `java=hit`.
+3. **A red goes to an agent the turn it appears;** the suite keeps running. The agent reproduces
+   the cell on its own seed, finds the first differing field and the Java line, writes a Rust
+   unit test that fails, fixes Rust until it passes, and gates the fix (the red cell, the 10 base
+   cells at both revisions, the mechanic's own cells).
+4. **Merge** the fix (`cert13`), push.
+5. **Re-run only the red cells**, on the same seeds, on the next freeze. Java comes from the cache,
+   so this is a Rust-only run. A whole suite is never re-run because a cell was red.
+6. **Repeat 3-5 until every suite is green on the fixed set.**
+
+### When the testing is done (user, 2026-12-21)
+
+> "It's okay if we stop finding bugs. That just means we are done with this backlog, can commit and
+> push and plan for the next phase of testing."
+
+The fixed set all green is the finish line. There are no exploration runs on fresh seeds to look
+for more differences. When every suite is green: write the certificate, close the backlog items,
+commit, merge, push, and plan the next phase of testing with the user.
 
 ### Seeds before 2026-12-21: never the same twice
 

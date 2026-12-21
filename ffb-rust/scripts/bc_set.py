@@ -4,7 +4,8 @@ replays the same game.
     python scripts/bc_set.py --name bc1 --games 1000 --workers 4
 
 Per game:
-  1. a fresh seed (seed_alloc.py; never reused);
+  1. a seed: with --fixed game i plays seed i, the same set every run (user 2026-12-21: "the same
+     set of seeds per parity suite run"); without it a fresh one (seed_alloc.py; never reused);
   2. two teams sampled with that seed from the FUMBBL replays' teams (D:/ffb_scratch/stops25/*/
      init.json, home and away from different replays), the hired stars / mercenaries / riotous
      rookies taken out (the team as it was before the game's inducements);
@@ -23,7 +24,7 @@ A game is GREEN when both replays reach the end line with the recorded hash and 
 comparison is SAME. `--reverdict SET` judges an earlier set's tapes again without new games.
 
 One verdict line per game in <root>/<name>/verdicts.txt (ending with the seed), a summary in
-<root>/<name>/summary.txt. Resumable: a rerun plays the games still missing (on fresh seeds).
+<root>/<name>/summary.txt. Resumable: a rerun plays the games still missing (with --fixed the seeds not yet judged).
 """
 import argparse
 import concurrent.futures
@@ -272,6 +273,8 @@ def main():
                     help='seconds the live game may run before it is cut off (RED unfinished)')
     ap.add_argument('--port', type=int, default=None,
                     help='first server port; worker i uses port + i (default 22400; a --repro takes a free port)')
+    ap.add_argument('--fixed', action='store_true',
+                    help='game i plays seed i (the fixed set, user 12-21); default: a fresh seed per game')
     ap.add_argument('--repro', type=int, default=None, help='play this seed again (verdict in <name>_repro)')
     ap.add_argument('--target', default=TARGET, help='cargo target dir holding release/ffb-server.exe and tape_replay.exe')
     # A frozen pair names its binaries (D:/ffb_star/bin/ffb-server-<cert>.exe, tape_replay-<cert>.exe);
@@ -301,13 +304,22 @@ def main():
     free = threading.Semaphore(args.workers)
     port_lock = threading.Lock()
 
-    def job(k):
+    # User 2026-12-21: "the same set of seeds per parity suite run". --fixed: game i plays seed i
+    # (1..--games); a rerun plays the seeds not judged yet. Without it each game draws a fresh seed.
+    seeds = [None] * todo
+    if args.fixed:
+        vpath = os.path.join(out, 'verdicts.txt')
+        vtext = open(vpath, encoding='utf-8').read() if os.path.exists(vpath) else ''
+        judged = {int(s) for s in re.findall(r'seed=s?(\d+)', vtext)}
+        seeds = [s for s in range(1, args.games + 1) if s not in judged]
+
+    def job_seed(k, seed):
         with port_lock:
             port = ports.pop()
         try:
-            return play(args, pool, out, k, port)
+            return play(args, pool, out, k, port, seed)
         except Exception as e:  # a harness failure is a verdict too, never a silent gap
-            line = f'bc RED harness "{str(e)[:160]}" seed=none'
+            line = f'bc RED harness "{str(e)[:160]}" seed={seed if seed is not None else "none"}'
             with LOCK:
                 with open(os.path.join(out, 'verdicts.txt'), 'a', encoding='utf-8') as f:
                     f.write(line + '\n')
@@ -318,9 +330,9 @@ def main():
             free.release()
 
     with concurrent.futures.ThreadPoolExecutor(args.workers) as pool_x:
-        for k in range(todo):
+        for k, seed in enumerate(seeds):
             free.acquire()
-            pool_x.submit(job, k)
+            pool_x.submit(job_seed, k, seed)
     summarise(out, args.games)
     return 0
 

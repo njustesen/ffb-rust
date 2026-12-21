@@ -1516,6 +1516,17 @@ Findings of U1 to U6 that need an item of their own.
     `swoop_or_bullseye_is_one_choice_from_the_switch_on` seen failing. Both seeds green on
     repro; 10 base cells x 3 green at base (cert37 jar) and u14head (cert37h jar); the two red
     cells x 3 green at u14head; workspace 16,977 passed / 0 failed.
+  - 2026-12-21 evening, **the test paradigm changed** (user: "we need a stable test set to see
+    that we are progressing ... the same set of seeds per parity suite run"; "It's okay if we stop
+    finding bugs. That just means we are done with this backlog"). The suites now play a FIXED
+    seed set (`cert_chain.ps1` default: mirror / bias / star 1-2, cross 1-1, skill and options
+    1-10; the BC set `bc_set.py --fixed`, game i = seed i), and Java's side comes from the
+    Java-output cache (`scripts/java_cache.py`, 607c64a0d), so a re-run after a Rust fix is
+    Rust-only. The cert37 fresh-seed chain was stopped (star 4,010/4,012, cross 2,079 green, 0
+    open red); **U8.1 is now cert38 / cert38h** (47dfbd7aa: the Swoop fix in, the cert37 jars),
+    chain `D:/ffb_scratch/cert38/cert38_chain.cmd`, started 21:54 with the cache on. Done when
+    every suite is green on the fixed set, reds fixed and re-checked on their own seeds (the
+    iteration: `docs/TEST_STRATEGY.md` "How a test iteration works").
 
 ---
 
