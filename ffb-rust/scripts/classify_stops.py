@@ -52,10 +52,22 @@ def classify(step, dialog, text, jonly, ronly):
         # (1963627 file 178: Secure the Ball without Sure Hands, upstream 658695091; 1963628 file
         # 2220: Dodge, upstream beeff0090 / d93a19f48, merged after b53c68235).
         return 'N1 the point\'s re-roll dialog names a skill re-roll the replay\'s server does not (%s)' % CARRY['skill_reroll']
+    if len(jonly) == 1 and not ronly and '"dialogId":"playerChoice"' in jonly[0] \
+            and '"playerChoiceMode":"catch"' in jonly[0]:
+        # U2.2 12-21 (1964863 1965089 1964250 1965031): the point asks the catching team for its
+        # catcher (DIVING_CATCH_CHOICE, upstream c9f8dc6b4 08-28; bb2025 StepCatchScatterThrowIn
+        # :475 DialogPlayerChoiceParameter CATCH); the replay's server shows no dialog.
+        return 'catch choice dialog the replay\'s server does not show (DIVING_CATCH_CHOICE)'
     if diving_tackle_squares(jonly, ronly):
         return 'K20 diving tackle counted in the move squares'
     if 'foulAppearanceRoll' in jr and 'foulAppearanceRoll' not in rr:
         return 'K1 foul appearance in blitz'
+    if jr == rr == ['foulAppearanceRoll'] and len(jonly) == len(ronly) == 1 and not jm and not rm:
+        # K1 after a dodging blitz move (U2.2 12-21, 1964380 1965053 1965664): Java rolled Foul
+        # Appearance on the blitz move as well (the tape's move takes 2 dice: the dodge and the
+        # roll), the follower released that die for the block (blitzMoveFoulAppearance), and the
+        # block's roll then takes another replay die: the two reports differ in the roll only.
+        return 'K1 foul appearance in blitz (after a dodge the block\'s roll takes another die)'
     if step == 'PUSHBACK' and re.search(r'hidden die d6 \(rollBlockDice\)[^|]*StepBlockRoll:92', text.split(' | ')[0]):
         # K1 at a Frenzy second block: all 3 (1963721, 1964385, 1965984) are a Frenzy blocker
         # against a Foul Appearance defender; the replay rolls Foul Appearance again before the
@@ -92,6 +104,12 @@ def classify(step, dialog, text, jonly, ronly):
         # K17: Java bb2025 StepApothecary :357-372 rolls Getting Even for any seriously injured
         # player; the replay server never does for a Star or a Mercenary (0 of 931 rolls).
         return 'K17 getting even for a star or mercenary'
+    if step == 'SWOOP' and 'no sync' in text.split(' | ')[0] and CARRY.get('replay') \
+            and replay_has(CARRY['replay'], b'swoopDirectionRoll'):
+        # K14 one command earlier: the point waits in StepSwoop for the coach's square (bb2025
+        # StepSwoop :76-82), the replay's server rolled the direction, so no square answer
+        # syncs (1964954 1965426 1965475, each with a swoopDirectionRoll in the file).
+        return 'K14 swoop direction rolled (no sync at the point\'s square dialog)'
     if step == 'SWOOP' and 'swoopDirectionRoll' in rr:
         # K14: Java bb2025 StepSwoop :246-248 puts up the orthogonal squares for the coach;
         # the replay server rolls a direction (swoopDirectionRoll) and offers one square.
@@ -224,6 +242,14 @@ def tape_point(d):
     except Exception:
         return '3.2.0'
     return rev or '3.2.0'
+
+
+def replay_has(replay, needle):
+    import gzip
+    try:
+        return needle in gzip.decompress(open(replay, 'rb').read())
+    except OSError:
+        return False
 
 
 def offers_dwarfen_wisdom(replay):
@@ -519,6 +545,12 @@ def write_doc(dst, head, classes, closures, min_bucket=3):
 
 # How each bucket of 3 or more closed (U2.2): the first regex that matches the bucket's label.
 CLOSURES = [
+    (r'catch choice dialog',
+     'named limit "the server is a 3.2.x release build": since upstream c9f8dc6b4 (08-28, switch '
+     'DIVING_CATCH_CHOICE) the point asks the catching team for its catcher among the direct catcher and '
+     'the adjacent Diving Catch players (bb2025 StepCatchScatterThrowIn.java:475, DialogPlayerChoiceParameter '
+     'PlayerChoiceMode.CATCH), also with one candidate; the replay\'s 3.2.x server has the old Diving Catch '
+     'flow and shows no dialog (1964250 sync 74, 1965031 sync 1839: a kick-off return move)'),
     # U2.2 12-15 (second pass, jars ffb-ai-u22-{0909,1121}-f8): follower fixes, matched before the
     # R label they used to carry.
     (r'N1 .*\((Dodge with Dodge|Pick Up with Sure Hands)\)|(INIT_MOVING|INIT_SELECTING) J\[gameSetDialogParameter\] R\[\]',
@@ -549,6 +581,18 @@ CLOSURES = [
      'path continuation (U1.4) was ported to the 0909 jar (u22-0909-f8, also after a Shadowing or '
      're-roll answer); none of the 8 moved: each starts at an earlier partial pick (1964105 sync 3436: '
      'the replay\'s move squares carry dodge minimums the point does not send)'),
+    (r'^carried from: choose (named )?# SHADOWING',
+     'named limit, move path (U2.2 12-21: 1965011 1965185 1965226): the same carry as the R bucket above '
+     '(a Shadowing answer taken as a partial pick after the point trimmed the move path, upstream 2986325bc, '
+     'UtilServerPlayerMove.trimUnsafeMoveStack :238-268); here the 3.2.0 jar stopped no later on the same '
+     'replay, so it carries no R. The f8 path continuation is in; the Java-only items are the move\'s track '
+     'numbers and move squares (1965226 sync 814: track 5 at (14,10) where the replay has 7 at (14,8))'),
+    (r'^K1 foul appearance in blitz \(after a dodge',
+     'named limit K1 (server version): Java rolls Foul Appearance on the blitz move (bb2025 Move sequence '
+     'FOUL_APPEARANCE, FoulAppearanceBehaviour :47-73) and again at the block (BlitzBlock :37); the replay\'s '
+     'server rolls once, at the block. When the blitz move also dodges, the follower\'s die release '
+     '(ReplayFollow.blitzMoveFoulAppearance) leaves the block\'s roll another replay die (1964380: the tape\'s '
+     'last move takes 2 dice, dodge 3 and Foul Appearance 3; the block then rolls 4 where the replay has 3)'),
     (r'^no sync INIT_SELECTING',
      'not one cause (U2.2 12-15, 1963915 1964092 1964324 1964293 1964007): the replay is already in a '
      'setup, a turn end or a stand-up while the point waits in REGULAR INIT_SELECTING; each follows an '

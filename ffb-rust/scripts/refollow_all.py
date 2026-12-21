@@ -4,8 +4,8 @@ work is cut into chunks (one follower JVM per chunk) and per-tape results; a fin
 tape is never redone, so the same command continues an interrupted run.
 
 usage:
-  refollow_all.py follow <list.txt> <outdir> --base-jar J [--workers 2] [--chunk 25] [--xmx 4g]
-  refollow_all.py tapes  <list.txt> <outdir> --base-jar J --rust EXE [--workers 2] [--redo-rust]
+  refollow_all.py follow <list.txt> <outdir> --base-jar J [--workers 2] [--chunk 25] [--xmx 4g] [--tag T]
+  refollow_all.py tapes  <list.txt> <outdir> --base-jar J --rust EXE [--workers 2] [--redo-rust] [--rust-only]
   refollow_all.py tally  <list.txt> <outdir>
 
 <list.txt>: one .ffbr path per line. <outdir>/<id>/ holds each tape (the follower's), and
@@ -15,7 +15,11 @@ usage:
 <outdir>/follow.log (all follower lines, the replay_suite / classify_stops format) and
 <outdir>/tapes.log ('=== java' / '=== rust' sections).
 --base-jar: the 3.2.0 point's jar (a replay before 09-09). --redo-rust: replay every Rust tape
-again (after a Rust fix), keeping the Java side.
+again (after a Rust fix), keeping the Java side. --rust-only: never run a Java tape (a Rust
+build's re-run over Java tapes that exist; a missing Java tape stays missing).
+--tag T: chunk logs are <outdir>/follow/T_<point>_<k>.log, e.g. a re-follow of a sub-list into
+the same out dir on newer jars. The tag sorts after the digits, so its lines win in `tally`
+(first move the old tapes/<id>.* of the re-followed replays away, or they are kept).
 Free memory is checked before each JVM: under 5 GB, a job waits.
 """
 import concurrent.futures as cf
@@ -91,7 +95,8 @@ def rid(path):
     return os.path.basename(path)[:-5]
 
 
-def follow(lst, out, base_jar, workers, chunk, xmx, rust=None):
+def follow(lst, out, base_jar, workers, chunk, xmx, rust=None, tag=''):
+    pre = tag + '_' if tag else ''
     groups = {}
     for p in replays(lst):
         groups.setdefault(replay_profile.profile(p), []).append(p)
@@ -104,7 +109,7 @@ def follow(lst, out, base_jar, workers, chunk, xmx, rust=None):
             jobs.append((point, k // chunk, jar, ps[k:k + chunk]))
     jobs.sort(key=lambda j: (j[1], j[0]))  # the points interleaved, so every point shows early
     os.makedirs(os.path.join(out, 'follow'), exist_ok=True)
-    todo =[j for j in jobs if not os.path.exists(os.path.join(out, 'follow', '%s_%03d.done' % j[:2]))]
+    todo = [j for j in jobs if not os.path.exists(os.path.join(out, 'follow', pre + '%s_%03d.done' % j[:2]))]
     print('profile auto: %s; chunks %d, to do %d' % (
         ', '.join('%s %d' % (k, len(v)) for k, v in sorted(groups.items())), len(jobs), len(todo)), flush=True)
 
@@ -133,7 +138,7 @@ def follow(lst, out, base_jar, workers, chunk, xmx, rust=None):
 
     def run_chunk(job):
         point, k, jar, ps = job
-        base = os.path.join(out, 'follow', '%s_%03d' % (point, k))
+        base = os.path.join(out, 'follow', pre + '%s_%03d' % (point, k))
         wait_memory()
         t0 = time.time()
         with open(base + '.log', 'w', encoding='utf-8') as f:
@@ -149,7 +154,7 @@ def follow(lst, out, base_jar, workers, chunk, xmx, rust=None):
                     tape_one(out, i, side, base_jar, rust, False)
         if got == len(ps):
             open(base + '.done', 'w').close()
-        print('%s_%03d: %d/%d lines, follow %.0f s, tapes %.0f s' % (point, k, got, len(ps), t1 - t0,
+        print(pre + '%s_%03d: %d/%d lines, follow %.0f s, tapes %.0f s' % (point, k, got, len(ps), t1 - t0,
                                                                    time.time() - t1), flush=True)
 
     with cf.ThreadPoolExecutor(workers) as pool:
@@ -187,7 +192,7 @@ def tape_one(out, i, side, base_jar, rust, redo_rust):
     os.replace(res + '.tmp', res)
 
 
-def tapes(lst, out, base_jar, rust, workers, redo_rust):
+def tapes(lst, out, base_jar, rust, workers, redo_rust, rust_only=False):
     tdir = os.path.join(out, 'tapes')
     os.makedirs(tdir, exist_ok=True)
     # only tapes whose follow has finished (its verdict line is in a chunk log): a chunk still
@@ -202,7 +207,7 @@ def tapes(lst, out, base_jar, rust, workers, redo_rust):
                     done.add(m.group(1))
     ids = [rid(p) for p in replays(lst)
            if rid(p) in done and os.path.exists(os.path.join(out, rid(p), 'meta.json'))]
-    for side in ('rust', 'java'):
+    for side in ('rust',) if rust_only else ('rust', 'java'):
         with cf.ThreadPoolExecutor(workers) as pool:
             list(pool.map(lambda i: tape_one(out, i, side, base_jar, rust, redo_rust), ids))
         print('tapes %s done (%d)' % (side, len(ids)), flush=True)
@@ -267,10 +272,10 @@ if __name__ == '__main__':
     mode, lst, out = sys.argv[1:4]
     if mode == 'follow':
         follow(lst, out, arg('--base-jar', None), int(arg('--workers', '2')), int(arg('--chunk', '25')),
-               arg('--xmx', '4g'), arg('--rust', None))
+               arg('--xmx', '4g'), arg('--rust', None), arg('--tag', ''))
     elif mode == 'tapes':
         tapes(lst, out, arg('--base-jar', None), arg('--rust', None), int(arg('--workers', '2')),
-              '--redo-rust' in sys.argv)
+              '--redo-rust' in sys.argv, '--rust-only' in sys.argv)
     elif mode == 'tally':
         tally(lst, out)
     else:
