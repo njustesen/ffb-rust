@@ -135,6 +135,9 @@ def replay_verdict(args, tape, streams, commands, secs):
             f'rust="{short(rust)}" java="{short(java)}" compare="{same[:300]}"')
 
 
+BC_SEED_BASE = 80000  # --fixed: game i plays seed 80,000 + i (the BC block of scripts/seed_map.py)
+
+
 def play(args, pool, out, k, port, seed=None):
     # a red game is played again with its own seed (--repro); every other game takes a fresh one
     seed = seed if seed is not None else int(allocate(1).split('-')[0])
@@ -274,7 +277,7 @@ def main():
     ap.add_argument('--port', type=int, default=None,
                     help='first server port; worker i uses port + i (default 22400; a --repro takes a free port)')
     ap.add_argument('--fixed', action='store_true',
-                    help='game i plays seed i (the fixed set, user 12-21); default: a fresh seed per game')
+                    help='game i plays seed 80,000+i (the fixed set, user 12-21); default: a fresh seed per game')
     ap.add_argument('--repro', type=int, default=None, help='play this seed again (verdict in <name>_repro)')
     ap.add_argument('--target', default=TARGET, help='cargo target dir holding release/ffb-server.exe and tape_replay.exe')
     # A frozen pair names its binaries (D:/ffb_star/bin/ffb-server-<cert>.exe, tape_replay-<cert>.exe);
@@ -311,7 +314,8 @@ def main():
         vpath = os.path.join(out, 'verdicts.txt')
         vtext = open(vpath, encoding='utf-8').read() if os.path.exists(vpath) else ''
         judged = {int(s) for s in re.findall(r'seed=s?(\d+)', vtext)}
-        seeds = [s for s in range(1, args.games + 1) if s not in judged]
+        # The BC set's block in the suite seed map (user 12-21: every game its own seed): 80,001+.
+        seeds = [s for s in range(BC_SEED_BASE + 1, BC_SEED_BASE + args.games + 1) if s not in judged]
 
     def job_seed(k, seed):
         with port_lock:
