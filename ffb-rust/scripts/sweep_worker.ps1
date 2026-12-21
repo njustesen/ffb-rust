@@ -25,7 +25,12 @@ param(
   # the agents always reach for the skill). Empty = the plain mirror suite. Every cell of one
   # worker gets the same value, so its persistent Java server (which reads FFB_COVERAGE_BIAS from
   # the environment the first cell's ffb-parity gives it) agrees with every Rust run.
-  [string]$bias = ""
+  [string]$bias = "",
+  # User, 2026-12-21 (fixed seeds, a stable test set): a Java-output cache dir
+  # (scripts/java_cache.py, e.g. D:/ffb_java_cache). Set, each cell runs through java_cache.py:
+  # Java's logs come from the cache when jar, data, revision, cell and seeds match, else Java plays
+  # and they are stored. The verdict line ends with java=hit|miss|bypass|none. Empty = no cache.
+  [string]$javaCache = ""
 )
 $repo = "C:\Users\Admin\niels\ffb-rust\ffb-rust"
 if (-not $exe) { $exe = Join-Path $repo "target\release\ffb-parity.exe" }
@@ -74,7 +79,12 @@ foreach ($line in (Get-Content $jobfile)) {
   $gargs = @("--home",$race,"--away",$race,"--edition",$ed,"--tier","3",
        "--seeds",$gs,"--no-abort","--agent","heuristic","--heur-scale",$sc,"--heur-classes","all")
   if ($bias) { $gargs += @("--coverage-bias",$bias) }
-  $p = Start-Process -FilePath $exe -WorkingDirectory $repo `
+  $fp = $exe
+  if ($javaCache -and -not $seeds.StartsWith("fresh:")) {   # fresh seeds never repeat
+    $fp = "python"
+    $gargs = @("-I",(Join-Path $PSScriptRoot "java_cache.py"),"run","--cache",$javaCache,"--mask",$mask,"--",$exe) + $gargs
+  }
+  $p = Start-Process -FilePath $fp -WorkingDirectory $repo `
      -NoNewWindow -PassThru -ArgumentList $gargs `
      -RedirectStandardOutput $out -RedirectStandardError "$out.err"
   Start-Sleep -Milliseconds 300
@@ -82,10 +92,11 @@ foreach ($line in (Get-Content $jobfile)) {
   $p.WaitForExit()
   # Scrape the verdict from BOTH streams, preferring the "games match" line; the REPORTS line
   # too, because report identity is the bar (§J) and a steps-only verdict hid 120 report diffs.
-  $v = $null; $rep = $null; $evs = $null; $stk = $null; $unhandled = 0
+  $v = $null; $rep = $null; $evs = $null; $stk = $null; $unhandled = 0; $jc = $null
   foreach ($g in @($out,"$out.err")) {
     if (Test-Path $g) {
       $c = Get-Content $g -ErrorAction SilentlyContinue
+      if (-not $jc) { $jc = ($c | Where-Object {$_ -match '^JAVA-CACHE \S+'} | Select-Object -First 1) }
       $h = ($c | Where-Object {$_ -match '^PARITY: '} | Select-Object -Last 1)
       if ($h) { if (-not $v -or $h -match 'games match') { $v = $h } }
       if (-not $rep) { $rep = ($c | Where-Object {$_ -match '^REPORTS: '} | Select-Object -Last 1) }
@@ -102,6 +113,7 @@ foreach ($line in (Get-Content $jobfile)) {
   if ($stk) { $v = $v + '  ' + $stk }
   if ($unhandled -gt 0) { $v = $v + "  unhandled=" + $unhandled }
   $v = $v + "  seeds=" + $gs
+  if ($jc -and $jc -match '^JAVA-CACHE (\S+)') { $v = $v + "  java=" + $matches[1] }
   Write-Verdict $log ("{0,-34} {1,5}m  {2}" -f ("$race $ed @$sc"), [math]::Round(((Get-Date)-$t0).TotalMinutes,1), $v)
 }
 Write-Verdict $log ("[" + $tag + "] shard done")

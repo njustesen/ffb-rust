@@ -62,8 +62,13 @@ def run(job):
     # inherit that cell's output handle; a pipe held open by it would never reach end-of-file and
     # subprocess.run would wait forever. A file has no such wait.
     raw = os.path.join(out, f"raw_{ed}_{lab.replace('@', '_at_')}.txt")
+    # User, 2026-12-21: FFB_JAVA_CACHE=<dir> runs the cell through scripts/java_cache.py (Java's
+    # output from the cache when jar, data, revision, cell and seeds match).
+    jc = os.environ.get("FFB_JAVA_CACHE", "")
+    wrap = ([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "java_cache.py"), "run", "--cache", jc, "--"]
+            if jc and jc.lower() not in ("off", "none", "0") and not seeds.startswith("fresh:") else [])
     with open(raw, "w", encoding="utf-8", errors="replace") as fh:
-        p = subprocess.run([exe, "--home", sq, "--away", sq, "--edition", ed, "--tier", "3", "--seeds", rng,
+        p = subprocess.run(wrap + [exe, "--home", sq, "--away", sq, "--edition", ed, "--tier", "3", "--seeds", rng,
                             "--no-abort", "--agent", "heuristic", "--heur-scale", scale, "--heur-classes", "all",
                             "--coverage-bias", cb, "--quiet"] + star, cwd=ROOT, env=env, stdout=fh,
                            stderr=subprocess.STDOUT)
@@ -74,8 +79,10 @@ def run(job):
     # U0.1: the REPORTS / EVENTS / STACK lines go into the result whole (cert_tally needs their
     # "0 differ, 0 skipped"); a missing one is written as NONE and tallies red.
     full = "  ".join((re.findall(rf"^{k}: .*$", txt, re.M) or [f"{k}: NONE"])[-1] for k in ("REPORTS", "EVENTS", "STACK"))
+    jcm = re.search(r"^JAVA-CACHE (\S+)", txt, re.M)
     line = f"{ed} {lab} parity={par.group(1)+'/'+par.group(2) if par else 'NONE'} " \
-           f"reports={rep.group(1)+'/'+rep.group(2) if rep else 'NONE'} rc={p.returncode} seeds={rng}  {full}"
+           f"reports={rep.group(1)+'/'+rep.group(2) if rep else 'NONE'} rc={p.returncode} seeds={rng}  {full}" \
+           + (f"  java={jcm.group(1)}" if jcm else "")
     with lock:
         with open(res_path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")

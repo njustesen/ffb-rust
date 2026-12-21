@@ -26,8 +26,9 @@ state hashes step for step. The first differing step is the "frontier".
 in the fast mode (one persistent JVM per worker), a red cell is re-run only with
 `scripts/repro_cell.py`, and everything is pinned to the 70 % mask while a suite runs. The raw
 harness (from `ffb-rust/ffb-rust`, after `cargo build --release -p ffb-parity`) needs `--seeds`
-and refuses unknown flags; a bare number is a COUNT, one seed is `S-S`, and seeds come from
-`scripts/seed_alloc.py` (never-played) unless a red is being reproduced:
+and refuses unknown flags; a bare number is a COUNT, one seed is `S-S`. The suites play a fixed
+seed set since 2026-12-21 (the same seeds every run, `docs/TEST_STRATEGY.md`); a gate outside the
+suites may still draw never-played seeds from `scripts/seed_alloc.py`:
 
 ```bash
 ./target/release/ffb-parity --help
@@ -38,6 +39,61 @@ and refuses unknown flags; a bare number is a COUNT, one seed is `S-S`, and seed
 The harness stops at the first failing seed and prints `PARITY FAIL seed=N ... step S:` with
 the Java and Rust `state_hash`/`post_hash` for the diverging step. `state_hash(step N)` is the
 state entering step N; `post_hash(step N)` is the state after it resolves (== `state_hash(N+1)`).
+
+## Java-output cache (2026-12-21)
+
+> "we need a stable test set to see that we are progressing. I.e. we should use the same set of
+> seeds per parity suite run." (user, 2026-12-21)
+
+With fixed seeds a cell's Java side is the same game every run, so it is played once and kept:
+`scripts/java_cache.py` (tests: `scripts/test_java_cache.py`). It wraps one cell,
+`python -I scripts/java_cache.py run --cache D:/ffb_java_cache [--mask M] -- <ffb-parity.exe> <args>`,
+and serves the harness's Java request itself through the persistent-JVM protocol (S1,
+`FFB_JAVA_SERVER`), so it needs no harness change and works with frozen exes too.
+
+**The key** is a sha256 over everything Java's output depends on:
+- the jar's bytes (sha256 of `PARITY_CP`; remembered per path, size and mtime in
+  `D:/ffb_java_cache/_jar_sha256.json`, so a rebuilt jar is always re-read);
+- the Java-side data: every file under the server dir's `teams/` and `rosters/` (what
+  `HeadlessGameSetup` loads; a star cell's private server dir included), by content, and the skill
+  policy file (`FFB_SKILL_POLICY`) by content -- CRLF read as LF, which neither parser sees, so the
+  main checkout and an autocrlf worktree of the same commit share entries;
+- the java executable (path, size, mtime) and `JAVA_TOOL_OPTIONS`;
+- `FFB_SERVER_REVISION` and every other `FFB_*` variable of the request (game options, stars,
+  coverage bias, inducement cash, cards, ...); only path-only variables (`FFB_PARITY_ROOT`,
+  `FFB_JAVA_SERVE_DIR`, `FFB_COVERAGE_JSON`, ...) are left out, so an unknown variable can only
+  cause a miss, never a wrong hit;
+- the ParityRunner arguments: team ids, first seed, `--seed-end`, tier, ruleset, agent, scale,
+  class mask (output paths reduced to file names).
+
+**Hit:** the entry `D:/ffb_java_cache/<key[:2]>/<key>/` has its manifest (which repeats the full
+key material and must equal it), every file, and every file's sha256 right: the Java logs
+(`seed_N_java.jsonl`, `seed_N_java_reports.jsonl`) are written where the harness reads them, Java's
+recorded output lines are replayed (the workers count `UNHANDLED_DIALOG` in them), and no JVM
+starts. **Anything else is a miss**: a partial or corrupt entry is deleted, the batch goes to the
+worker's persistent JVM (`FFB_JAVA_SERVE_DIR`, started exactly as `runner.rs` starts it) and is
+stored only if it returned rc 0 with a log for every seed. An entry is built in a temp dir and
+renamed into place; nothing is stored with less than 5 GB free on the disk. A cell that makes Java
+write other files (`FFB_CLIENT_VIEW_DIR`, `FFB_GAMESTATE_DIR`, ...: the view suites) is passed
+through uncached, and a traced cell starts its own JVM as before.
+
+**Every cell says where Java came from:** the wrapper prints `JAVA-CACHE hit|miss|bypass|none ...`
+after the harness, and the verdict lines of `sweep_worker.ps1`, `cross_worker.ps1`,
+`star_worker.ps1`, `sksweep.py` and `gate.py` end with `java=hit|miss|bypass|none`.
+
+**Where it is on:** `cert_chain.ps1 -javaCache D:/ffb_java_cache` is the default (mirror, bias,
+cross, star through the workers' `-javaCache`; skill and options through `FFB_JAVA_CACHE`);
+`-javaCache none` turns it off and `-fresh` does too (fresh seeds never repeat). `gate.py` and
+`sksweep.py` use it when `FFB_JAVA_CACHE` is set and the seeds are fixed. Not used by the view
+suites, the replay suite (it has its own fingerprint) or `repro_cell.py`. Size: see
+`python -I scripts/java_cache.py stats`; delete entries of jars no longer in use with the jar's
+sha256 from a manifest (`material.jar_sha256`).
+
+Why this is safe where `--reuse-java` was not: `--reuse-java` trusted a jar's size and mtime and
+the data files' stamps, kept one manifest per matchup directory, and did not cover the game
+options, stars, bias or server revision -- a stale log could be compared and turn a red green
+(2026-08-27, "--reuse-java can be silently stale"). The cache keys on the jar's bytes and the data
+files' content, carries every `FFB_*` input, is per (cell, seeds), and fails closed.
 
 ## The iteration loop
 

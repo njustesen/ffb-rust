@@ -95,18 +95,34 @@ chain starts only at the next milestone, never because the last one had reds (us
 - No seed sweeps: no playing a schedule on more seeds to look for differences.
 - No suite or cert chain started to find work, or because the machine is free.
 - No re-running a whole suite because one cell was red: fix it, re-check that cell.
-- No verdict from a reused Java process (`--reuse-java`), and never two runs of one edition and
-  match-up at the same time.
+- No verdict from `--reuse-java` (it trusted jar stamps and missed inputs), and never two runs of
+  one edition and match-up at the same time. Java output from the Java-output cache
+  (`scripts/java_cache.py`, 12-21) is allowed: it is keyed on the jar's sha256, the Java-side data,
+  the server revision, the cell and the seeds, and fails closed (`docs/PARITY_PROCESS.md`).
 
 This gives something up, knowingly: a difference that shows only on particular seeds stays
 undetected until a suite seed or a real game reaches it. That is accepted.
 
-### Seeds: never the same twice
+### Seeds: a fixed set, the same every run (2026-12-21)
+
+> "we need a stable test set to see that we are progressing. I.e. we should use the same set of
+> seeds per parity suite run. E.g. 1, 2, 3, .. for match 1, 2, 3, .." (user, 2026-12-21)
+
+This replaces the 12-05 rule below for the suites. `scripts/cert_chain.ps1` passes fixed seeds by
+default: mirror, bias and star `1-2`, cross `1-1`, skill and options `1-10`, the same in every cell
+on every run, so a suite's verdicts are comparable from run to run and a red stays red until it is
+fixed. `-fresh` restores the never-played draw. Because a cell's Java side then repeats, its
+output comes from the Java-output cache when nothing Java depends on changed
+(`scripts/java_cache.py`, `docs/PARITY_PROCESS.md` "Java-output cache"): a run after a Rust-only
+fix plays Java for no cell. Verdict lines keep `seeds=a-b` and add `java=hit|miss|...`.
+
+### Seeds before 2026-12-21: never the same twice
 
 > "Make sure that the order of seeds are not the same over and over in the parity matches. One
 > unique seed per run." (user, 2026-12-05)
 
-Every run plays seeds no earlier run played: `scripts/seed_alloc.py` hands out consecutive
+Every run played seeds no earlier run played (still how `-fresh` and `gate.py` without `--seeds`
+work): `scripts/seed_alloc.py` hands out consecutive
 ranges from a counter (`D:/ffb_scratch/parity_seed_counter.txt`, from 1,000,001 up, locked for
 parallel workers). The suite workers (`sweep_worker.ps1`, `cross_worker.ps1`, `star_worker.ps1`
 default `fresh:2`), `sksweep.py` (`fresh:10` from `cert_chain.ps1`), `view_suite.py`

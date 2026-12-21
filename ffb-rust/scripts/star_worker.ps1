@@ -22,7 +22,9 @@ param(
   # cell (scripts/seed_alloc.py); an explicit "a-b" reproduces a run.
   [string]$seeds = "fresh:2",
   [string]$scale = "1.0",
-  [string]$exe = ""
+  [string]$exe = "",
+  # User, 2026-12-21: a Java-output cache dir (scripts/java_cache.py); see sweep_worker.ps1.
+  [string]$javaCache = ""
 )
 $repo = "C:\Users\Admin\niels\ffb-rust\ffb-rust"
 if (-not $exe) { $exe = Join-Path $repo "target\release\ffb-parity.exe" }
@@ -59,18 +61,25 @@ foreach ($line in (Get-Content $jobfile)) {
     if ($gs -notmatch '^\d+-\d+$') { ($key + "  0m  NO VERDICT seed allocation failed") | Add-Content $log; continue }
   }
   $t0 = Get-Date
-  $p = Start-Process -FilePath $exe -WorkingDirectory $repo `
-     -NoNewWindow -PassThru -ArgumentList @("--home",$hm,"--away",$aw,"--home-star",$hs,"--away-star",$as,
+  $fp = $exe
+  $gargs = @("--home",$hm,"--away",$aw,"--home-star",$hs,"--away-star",$as,
        "--edition",$ed,"--tier","3","--seeds",$gs,"--no-abort","--agent","heuristic",
-       "--heur-scale",$scale,"--heur-classes","all") `
+       "--heur-scale",$scale,"--heur-classes","all")
+  if ($javaCache -and -not $seeds.StartsWith("fresh:")) {   # fresh seeds never repeat
+    $fp = "python"
+    $gargs = @("-I",(Join-Path $PSScriptRoot "java_cache.py"),"run","--cache",$javaCache,"--mask",$mask,"--",$exe) + $gargs
+  }
+  $p = Start-Process -FilePath $fp -WorkingDirectory $repo `
+     -NoNewWindow -PassThru -ArgumentList $gargs `
      -RedirectStandardOutput $out -RedirectStandardError "$out.err"
   Start-Sleep -Milliseconds 300
   try { $p.ProcessorAffinity = [IntPtr]$mask } catch {}
   $p.WaitForExit()
-  $v = $null; $ff = $null; $rep = $null; $evs = $null; $stk = $null; $unhandled = 0
+  $v = $null; $ff = $null; $rep = $null; $evs = $null; $stk = $null; $unhandled = 0; $jc = $null
   foreach ($g in @($out,"$out.err")) {
     if (Test-Path $g) {
       $c = Get-Content $g -ErrorAction SilentlyContinue
+      if (-not $jc) { $jc = ($c | Where-Object {$_ -match '^JAVA-CACHE \S+'} | Select-Object -First 1) }
       $h = ($c | Where-Object {$_ -match '^PARITY: '} | Select-Object -Last 1)
       if ($h) { if (-not $v -or $h -match 'games match') { $v = $h } }
       if (-not $ff) { $ff = ($c | Where-Object {$_ -match '^PARITY FAIL seed='} | Select-Object -First 1) }
@@ -89,6 +98,7 @@ foreach ($line in (Get-Content $jobfile)) {
   if ($stk) { $v = $v + '  ' + $stk }
   if ($unhandled -gt 0) { $v = $v + "  unhandled=" + $unhandled }
   $v = $v + "  seeds=" + $gs
+  if ($jc -and $jc -match '^JAVA-CACHE (\S+)') { $v = $v + "  java=" + $matches[1] }
   $line = ("{0,-50} {1,5}m  {2}" -f ("$cell $ed @$scale [$hs|$as] #$tag/$n"), [math]::Round(((Get-Date)-$t0).TotalMinutes,1), $v)
   $ok = $false
   for ($try = 0; $try -lt 20 -and -not $ok; $try++) {

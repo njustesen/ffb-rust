@@ -36,9 +36,18 @@
 #   are progressing ... the same set of seeds per parity suite run". By default every suite plays
 #   FIXED seeds, the same in every cell on every run: mirror / bias / star 1-2, cross 1-1, skill
 #   and options 1-10. -fresh restores the old never-played draw.
+# JAVA CACHE (12-21, docs/PARITY_PROCESS.md "Java-output cache"): with fixed seeds a cell's Java
+#   side repeats, so mirror / bias / cross / star / skill / options run through
+#   scripts/java_cache.py: Java's logs come from -javaCache when jar sha256, Java-side data,
+#   FFB_SERVER_REVISION, cell and seeds all match, else Java plays and is stored. Verdict lines end
+#   with java=hit|miss|bypass|none. -javaCache none (and -fresh, whose seeds never repeat) turn it off.
 param([string[]]$suites = @("mirror","cross","star","skill"), [int]$maxRun = 4, [switch]$anytime,
-      [string]$name = "cert6", [int]$startHour = 21, [int]$endHour = 7, [switch]$fresh)
+      [string]$name = "cert6", [int]$startHour = 21, [int]$endHour = 7, [switch]$fresh,
+      [string]$javaCache = "D:/ffb_java_cache")
 $suites = @($suites | ForEach-Object { $_ -split "," })
+if ($fresh -or $javaCache -eq "none" -or $javaCache -eq "off") { $javaCache = "" }
+# sksweep.py and options_gate.py (via gate.py) read the cache dir from the environment.
+if ($javaCache) { $env:FFB_JAVA_CACHE = $javaCache } else { Remove-Item Env:FFB_JAVA_CACHE -ErrorAction SilentlyContinue }
 function FixedSeeds($suite) {
   if ($fresh) { return $null }
   switch ($suite) { "cross" { "1-1" } "skill" { "1-10" } "options" { "1-10" } default { "1-2" } }
@@ -123,6 +132,7 @@ foreach ($suite in $suites) {
         if ($suite -eq "bias") { $wargs += @("-bias","1") }
         $ws = FixedSeeds $suite
         if ($ws) { $wargs += @("-seeds",$ws) }
+        if ($javaCache) { $wargs += @("-javaCache",$javaCache) }
         $p = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList $wargs
         $procs += $p; $running += $p; $next++
         "[" + (Get-Date) + "]   $suite $tag started"

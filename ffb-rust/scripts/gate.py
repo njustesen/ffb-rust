@@ -65,6 +65,13 @@ for g in gates:
     seeds = a.seeds or allocate(a.n)
     cmd = [str(exe), "--home", home, "--away", away, "--edition", ed, "--tier", "3", "--seeds", seeds,
            "--no-abort", "--agent", "heuristic", "--heur-scale", scale, "--heur-classes", "all"] + a.extra.split()
+    # User, 2026-12-21: FFB_JAVA_CACHE=<dir> (or a NAME=VALUE argument) runs the gate through
+    # scripts/java_cache.py: Java's output from the cache when jar, data, revision, cell and seeds match.
+    # Only with fixed --seeds: fresh seeds never repeat, so their entries would never be hit.
+    jc = env.get("FFB_JAVA_CACHE", "")
+    if a.seeds and jc and jc.lower() not in ("off", "none", "0"):
+        cmd = [sys.executable, "-I", str(REPO / "scripts" / "java_cache.py"), "run", "--cache", jc,
+               "--mask", hex(mask), "--"] + cmd
     out = root / "gate.log"
     t0 = time.time()
     with out.open("w", encoding="utf-8", errors="replace") as fh:
@@ -101,7 +108,9 @@ for g in gates:
                  and all(re.search(r", 0 skipped\.", t) for t in (r, e, s))
                  and "JAVA-CRASH" not in v and unhandled == 0)
     uh = f"  unhandled={unhandled}" if unhandled else ""
-    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}  {s}{uh}  seeds={seeds}", flush=True)
+    jcl = next((l for l in lines if l.startswith("JAVA-CACHE ")), None)
+    jcs = f"  java={jcl.split()[1]}" if jcl else ""
+    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}  {s}{uh}  seeds={seeds}{jcs}", flush=True)
     if not green:
         bad += 1
         for l in [l for l in lines if re.search(r"PARITY FAIL|ACTIONS DIFF|EVENTS DIFF|STACK DIFF|panicked|JAVA-CRASH|stalled|UNHANDLED", l)][:6]:
