@@ -722,8 +722,32 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U2 — BB2025 replays on the head oracle
 
-- [~] **U2.1** Re-follow all 2,201; every Rust tape to its end (per red: the Java class, a unit
+- [x] **U2.1** Re-follow all 2,201; every Rust tape to its end (per red: the Java class, a unit
   test red first, the fix).
+  - 2026-12-21/22 (U2.1/U2.2 close agent, branch worktree-agent-a9f0b4da7bb2029ba): **done.**
+    The follow had finished (`D:/ffb_scratch/u21/run`). **Reused:** every follow and every Java
+    tape it held. **Re-run:** only (a) the Rust side, all 2,200 tapes on a cert13 build
+    (`D:/ffb_scratch/target-agentu21b/release/tape_replay.exe`; new `refollow_all.py tapes
+    --rust-only`); (b) the one planned re-follow: the f4 chunks' 154 stops in the D26 / concede /
+    Pro TRR buckets on the f8 jars. Of those, 19 were already followed on the same f8 jars in
+    `D:/ffb_scratch/u22/f8` and copied in, and 135 were followed new (`follow --tag f8re`; the f4
+    output is kept in `D:/ffb_scratch/u21/f4_saved`). 134 of the 154 now reach the whistle.
+    (c) 48 stale Java results: a chunk restart had followed them again after their Java tapes
+    were written, so the Java verdict belonged to an old tape. `tape_one` now replays a result
+    older than its tape. **Result:** 2,201 replays (0909 2,053, 1121 144, 3.2.0 4); 1966104 has
+    no kick-off. Followed 2,200: **1,747 to the whistle, 37 to the end of a replay file that ends
+    early, 416 stops** (buckets in U2.2). **Tapes Java = Rust 2,200/2,200 OK, 2,251,641
+    commands compared on each side**, and every replay has the same count on both sides.
+    **Reds:** 3 Rust reds. 1965182 was red on the old build and is already OK on cert13. 1963972
+    and 1965996 were new with cert13 (Dwarfen Wisdom: turn mode setup where Java has
+    dwarfenWisdom). Cause: `tape_replay` decoded each client command at the 3.2.0 base, because
+    the LoadingRevision guard covered only init.json. The Java TapeReplay runs in the point's
+    jar, and its ClientCommandPlayerChoice.initFrom (:82) reads the mode through that jar's
+    PlayerChoiceModeFactory (0909 has DWARFEN_WISDOM, cddbe82fd). Since a75ef58cd an upstream
+    mode is unknown to an older loading revision, so the coach's choice was dropped. Fix:
+    `tape::decode_command` decodes at the tape's revision (804e7d7f2). Test
+    `a_tape_command_is_decoded_at_the_tape_revision`, red first. Workspace **16,974 passed / 0
+    failed**. The engine did not change (ffb-server tape harness only), so no gate was run.
   - 12-15 (U2.1/U2.2/U3.2 agent, branch worktree-agent-acb11b920b8bdd9c7): **partial, 155 of
     2,201 followed** with `--profile auto` (`scripts/refollow_all.py`, `D:/ffb_scratch/u21/run`;
     the 2,201 split by date: 0909 2,053, 1121 144, 3.2.0 4). Result: 99 to the whistle, 2 to the
@@ -751,9 +775,32 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     sources on branches `u22-0909-f8` / `u22-1121-f8` in `D:/ffb_scratch/u22/up_{0909,1121}`).
     When the run ends, the f4 chunks' stops in the D26 / concede / Pro TRR buckets are
     re-followed once on f8, not the whole run.
-- [~] **U2.2 Stops by bucket.** `classify_stops.py` regenerates `docs/REPLAY_STOPS_BB2025.md`. A
+- [x] **U2.2 Stops by bucket.** `classify_stops.py` regenerates `docs/REPLAY_STOPS_BB2025.md`. A
   bucket closes as a Rust fix, a follower fix, a switch (U1.5) or a named limit with its Java
   line. No per-replay work below a bucket of 3.
+  - 2026-12-21/22 (same agent as the U2.1 close): **done.** `docs/REPLAY_STOPS_BB2025.md` was
+    regenerated from the finished run: **416 stops; 28 buckets of 3 or more (288 stops), none OPEN**, plus
+    128 stops in 111 signatures below the bucket size. By class: R 214 (3.2.x release build), K
+    123, T1 22, T2 17, T3 4, T4 35, T5 1. The largest buckets: K3 52, K8 28, catch choice 20 (R),
+    R carried from block 14, R Shadowing 14 + 13, R deselect 13, K14 11 + 4, K1 10 + 3. The
+    follower fixes D26 / D27 / Pro TRR (f8) closed by the re-follow: 134 of the f4 chunks' 154
+    stops in those buckets now reach the whistle. No Rust fix was needed (no Rust tape red from
+    the engine); no new switch. New labels and closures:
+    - **Catch choice dialog (R 20, plus R-further 2 and 2 below the size): named limit, 3.2.x
+      release build.** Since c9f8dc6b4 (08-28, switch DIVING_CATCH_CHOICE) the point asks the
+      catching team for its catcher (bb2025 StepCatchScatterThrowIn.java:475,
+      DialogPlayerChoiceParameter CATCH), also with one candidate. The replay's server shows no
+      dialog, and the 3.2.0 jar went to the whistle on all 20. The D26 regex used to take these
+      stops as "follower fix D26".
+    - **K1 after a dodging blitz move (3): named limit K1.** Java rolls Foul Appearance on the
+      blitz move and again at the block (FoulAppearanceBehaviour :47-73, BlitzBlock :37). After
+      the move's dodge, the follower's die release (blitzMoveFoulAppearance) leaves the block
+      another die. In 1964380 the tape's last move takes 2 dice (dodge 3, Foul Appearance 3), and
+      the block then rolls 4 where the replay has 3.
+    - **K14 with no sync at the point's square dialog (4).** StepSwoop :76-82; every replay has a
+      swoopDirectionRoll.
+    - **Shadowing carry without R (3).** The same move-path limit as the R bucket (2986325bc,
+      UtilServerPlayerMove.trimUnsafeMoveStack :238-268); here the 3.2.0 jar stopped no later.
   - 12-15 (same agent): `docs/REPLAY_STOPS_BB2025.md` regenerated from the partial U2.1 run
     (54 stops; the 3.2.0-jar 791-stop table is in git history). A stop where the 3.2.0 jar went
     further is class `R`, the named limit "server is a 3.2.x release build" (31 stops, via
