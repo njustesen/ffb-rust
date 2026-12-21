@@ -33,7 +33,11 @@ The backlog's "Ground rules" apply in full. In addition:
   fail without the change. A parity gate is a small check beside it (15-game smoke plus the
   affected match-up). Java-side tests are optional; no other test approach.
 - **No seed sweeps; suites and cert chains at milestones, by your own judgement.** Suite sizes
-  are fixed (mirror 2 seeds, cross 2, star 2, skill 10). The suites, the replay runs, the final
+  are fixed (mirror 2 seeds, cross 1, star 2, skill 10). **Seeds (user, 2026-12-21): every game
+  of every suite has its own seed from `scripts/seed_map.py`, never shared, the same on every
+  run; Java comes from the Java-output cache, so a re-run after a Rust fix is Rust-only. Reds
+  are fixed and re-checked on their own seeds; the fixed set all green = the round is done
+  (commit, push, ask the user to plan the next phase). No fresh-seed exploration.** The suites, the replay runs, the final
   certification R8.1 and the BC set R9.1 run when you judge a milestone reached and the machine
   time is worth it (user, 2026-12-13: "use your own judgement, considering what makes sense at
   the time"). Never to look for work. Progress is backlog items

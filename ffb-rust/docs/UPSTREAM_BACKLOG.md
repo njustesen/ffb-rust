@@ -1527,6 +1527,11 @@ Findings of U1 to U6 that need an item of their own.
     chain `D:/ffb_scratch/cert38/cert38_chain.cmd`, started 21:54 with the cache on. Done when
     every suite is green on the fixed set, reds fixed and re-checked on their own seeds (the
     iteration: `docs/TEST_STRATEGY.md` "How a test iteration works").
+  - 2026-12-21 22:20, **refined** (user: "all the thousand matches across all parity suites all
+    use a unique seed ... 1,2,3... and then 1001, 1002"; "when we run all the tests again, each
+    match use the same seed again"): no seed is shared by two games; each suite owns a seed
+    block and cell i its own range in it (`scripts/seed_map.py`), the same every run. The cert38
+    chain (every cell on 1-2) was stopped after ~25 min; cert38 starts again on the seed map.
 
 ---
 

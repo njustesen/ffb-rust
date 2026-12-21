@@ -113,10 +113,12 @@ To refresh: `python scripts/download_rules.py`
   Java file and line). Java-side tests are optional. Do not propose another test approach.
 - **Parity match suites** compare behaviour across teams, at **fixed sizes**: mirror 2 seeds per
   cell, cross 1, star 2, skill squads 10. Do not raise them.
-- **A fixed seed set (user, 2026-12-21: "a stable test set to see that we are progressing").**
-  Every suite plays the SAME seeds in every cell on every run (`cert_chain.ps1` default: mirror,
-  bias, star `1-2`, cross `1-1`, skill, options `1-10`); Java's side comes from the Java-output
-  cache (`scripts/java_cache.py`), so a re-run after a Rust fix is Rust-only. Reds are fixed and
+- **A fixed seed set (user, 2026-12-21: "a stable test set to see that we are progressing";
+  "all the thousand matches across all parity suites all use a unique seed"; "when we run all the
+  tests again, each match use the same seed again").** Every game of every suite has its OWN
+  seed from the seed map (`scripts/seed_map.py`: each suite a fixed block, cell i its own range),
+  never shared with another game, and the same seed on every run; Java's side comes from the
+  Java-output cache (`scripts/java_cache.py`), so a re-run after a Rust fix is Rust-only. Reds are fixed and
   re-checked on their own seeds; when the fixed set is all green the testing round is done
   (commit, push, plan the next phase with the user). No fresh-seed exploration runs.
   `docs/TEST_STRATEGY.md` "How a test iteration works".
