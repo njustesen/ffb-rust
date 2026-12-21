@@ -19,7 +19,9 @@ param(
   [string]$exe = "",
   # Seeds per gate. User, 2026-12-04: the mirror suite plays 2 seeds per cell. User, 2026-12-05:
   # "One unique seed per run" -- "fresh:N" draws N seeds no earlier run played
-  # (scripts/seed_alloc.py), per cell; an explicit "a-b" reproduces a run.
+  # (scripts/seed_alloc.py), per cell; an explicit "a-b" reproduces a run. User, 2026-12-21:
+  # "map:<suite>" (cert_chain.ps1's default) gives each cell its own range from the suite seed map
+  # (scripts/seed_map.py): every game in the whole test set its own seed, the same on every run.
   [string]$seeds = "fresh:2",
   # UPSTREAM_BACKLOG U5.2, the `bias` suite: the mirror schedule with `--coverage-bias <x>` (1 =
   # the agents always reach for the skill). Empty = the plain mirror suite. Every cell of one
@@ -65,6 +67,12 @@ foreach ($line in (Get-Content $jobfile)) {
   # path and both engines create the directory tree under it.
   $env:FFB_PARITY_ROOT = $root + "/parity_" + $race + "_" + $ed + "_" + $sc
   $gs = $seeds
+  if ($seeds.StartsWith("map:")) {
+    # User, 2026-12-21: every game its own seed, the same on every run -- the cell's range from
+    # the suite seed map (scripts/seed_map.py), looked up by the job line; unmapped = NO VERDICT.
+    $gs = ("" + (& python -I (Join-Path $PSScriptRoot "seed_map.py") seeds $seeds.Substring(4) $t 2>&1)).Trim()
+    if ($gs -notmatch '^\d+-\d+$') { Write-Verdict $log ($key + "  0m  NO VERDICT seed map: " + $gs); continue }
+  }
   if ($seeds.StartsWith("fresh:")) {
     # a range "a-b" or nothing: an allocation that failed is retried, never passed on as "fresh:N"
     for ($try = 0; $try -lt 5; $try++) {

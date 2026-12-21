@@ -34,8 +34,7 @@
 # weekdays; pass -startHour 16 -endHour 8 to use it and be done before 09:00).
 # SEEDS (user, 2026-12-21, replaces the 12-05 rule): "we need a stable test set to see that we
 #   are progressing ... the same set of seeds per parity suite run". By default every suite plays
-#   FIXED seeds, the same in every cell on every run: mirror / bias / star 1-2, cross 1-1, skill
-#   and options 1-10. -fresh restores the old never-played draw.
+#   FIXED seeds, each cell its own from the seed map (below). -fresh restores the old never-played draw.
 # JAVA CACHE (12-21, docs/PARITY_PROCESS.md "Java-output cache"): with fixed seeds a cell's Java
 #   side repeats, so mirror / bias / cross / star / skill / options run through
 #   scripts/java_cache.py: Java's logs come from -javaCache when jar sha256, Java-side data,
@@ -48,9 +47,17 @@ $suites = @($suites | ForEach-Object { $_ -split "," })
 if ($fresh -or $javaCache -eq "none" -or $javaCache -eq "off") { $javaCache = "" }
 # sksweep.py and options_gate.py (via gate.py) read the cache dir from the environment.
 if ($javaCache) { $env:FFB_JAVA_CACHE = $javaCache } else { Remove-Item Env:FFB_JAVA_CACHE -ErrorAction SilentlyContinue }
+# SEED MAP (user, 2026-12-21, replaces "1-2 in every cell"): "Make sure that all the thousand
+#   matches across all parity suites all use a unique seed. I.e. not 1,2,3... for star players,
+#   1,2,3.. for cross, etc. It should be 1,2,3... and then 1001, 1002, ..." and "And still make
+#   sure that when we run all the tests again, each match use the same seed again". Every cell
+#   plays its own range from scripts/seed_map.py (each suite + revision a fixed block; the block
+#   follows FFB_SERVER_REVISION: set = head, unset = base). `python -I scripts/seed_map.py table`
+#   prints the blocks; `seed_map.py --check <name>` (run by cert_tally.py) flags any verdict whose
+#   seeds differ from the map.
 function FixedSeeds($suite) {
   if ($fresh) { return $null }
-  switch ($suite) { "cross" { "1-1" } "skill" { "1-10" } "options" { "1-10" } default { "1-2" } }
+  switch ($suite) { "starrest" { "map:star" } "options" { "map" } default { "map:$suite" } }
 }
 $exe   = "D:/ffb_star/bin/ffb-parity-$name.exe"
 $repo  = "C:\Users\Admin\niels\ffb-rust\ffb-rust"

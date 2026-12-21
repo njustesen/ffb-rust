@@ -19,7 +19,8 @@ param(
   [Parameter(Mandatory=$true)][string]$scratch,
   [string]$root = "D:/ffb_star/sweep",
   # User, 2026-12-05: "One unique seed per run" -- "fresh:N" draws N never-played seeds per
-  # cell (scripts/seed_alloc.py); an explicit "a-b" reproduces a run.
+  # cell (scripts/seed_alloc.py); an explicit "a-b" reproduces a run. User, 2026-12-21:
+  # "map:star" = each cell's own range from scripts/seed_map.py (see sweep_worker.ps1).
   [string]$seeds = "fresh:2",
   [string]$scale = "1.0",
   [string]$exe = "",
@@ -50,6 +51,11 @@ foreach ($line in (Get-Content $jobfile)) {
   $cell = $hm + "_vs_" + $aw
   $out = Join-Path $scratch ("sw_" + $tag + "_" + $n + ".log")
   $gs = $seeds
+  if ($seeds.StartsWith("map:")) {
+    # User, 2026-12-21: every game its own seed, the same on every run (scripts/seed_map.py).
+    $gs = ("" + (& python -I (Join-Path $PSScriptRoot "seed_map.py") seeds $seeds.Substring(4) $t 2>&1)).Trim()
+    if ($gs -notmatch '^\d+-\d+$') { ($key + "  0m  NO VERDICT seed map: " + $gs) | Add-Content $log; continue }
+  }
   if ($seeds.StartsWith("fresh:")) {
     # a range "a-b" or nothing: an allocation that failed is retried, never passed on as "fresh:N"
     for ($try = 0; $try -lt 5; $try++) {

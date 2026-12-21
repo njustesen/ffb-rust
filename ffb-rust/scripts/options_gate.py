@@ -185,6 +185,34 @@ def squad_for(edition, skill, fuzzy=True):
     return None
 
 
+def plan(options=None, option_sets=None, coverage_cells=None, editions=("bb2016", "bb2020", "bb2025"), only=()):
+    """The schedule in order: (tag, tag_name, assignments, skill, stem, env, extra, edition, squad,
+    star) per cell; squad None = a SKIP. tag = "<tag_name> <edition>" names the cell
+    (scripts/seed_map.py maps it to the cell's seeds)."""
+    options = OPTIONS if options is None else options
+    option_sets = OPTION_SETS if option_sets is None else option_sets
+    coverage_cells = COVERAGE_CELLS if coverage_cells is None else coverage_cells
+    for tag_name, assignments, skill, stem, cell_env, cell_extra, squads in cells(options, option_sets, coverage_cells):
+        if only and tag_name.split("=")[0] not in only:
+            continue
+        for ed in editions:
+            star = None
+            if squads is not None:
+                # A U4.3 cell names its squad per edition and runs only there.
+                if ed not in squads:
+                    continue
+                squad, _, star = squads[ed].partition("+")
+                star = star or None
+            else:
+                # exact squad match, then a star carrier, then the spelling-tolerant match.
+                squad = squad_for(ed, skill, fuzzy=False)
+                if squad is None and (ed, skill) in STAR_CARRIERS:
+                    squad, star = STAR_CARRIERS[(ed, skill)]
+                if squad is None:
+                    squad = squad_for(ed, skill)
+            yield f"{tag_name} {ed}", tag_name, assignments, skill, stem, cell_env, cell_extra, ed, squad, star
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe")
@@ -195,7 +223,8 @@ def main():
     ap.add_argument("--n", default="5")
     # User, 2026-12-21: "we need a stable test set ... the same set of seeds per parity suite
     # run". --seeds a-b plays the same seeds in every cell on every run (passed to gate.py);
-    # without it each cell draws --n fresh seeds as before.
+    # without it each cell draws --n fresh seeds as before. --seeds map (cert_chain.ps1's default,
+    # user 12-21 "all use a unique seed"): each cell its own range from scripts/seed_map.py.
     ap.add_argument("--seeds", default=None)
     ap.add_argument("--extra", default="", help="passed to gate.py --extra (e.g. \"--coverage-bias 1\")")
     ap.add_argument("--set", default="", help="option list replacing OPTIONS: name=value:skill,...")
@@ -225,25 +254,8 @@ def main():
     lines = []
     tasks = []
     runnable = 0
-    for tag_name, assignments, skill, stem, cell_env, cell_extra, squads in cells(options, option_sets, coverage_cells):
-        if only and tag_name.split("=")[0] not in only:
-            continue
-        for ed in a.editions.split(","):
-            star = None
-            if squads is not None:
-                # A U4.3 cell names its squad per edition and runs only there.
-                if ed not in squads:
-                    continue
-                squad, _, star = squads[ed].partition("+")
-                star = star or None
-            else:
-                # exact squad match, then a star carrier, then the spelling-tolerant match.
-                squad = squad_for(ed, skill, fuzzy=False)
-                if squad is None and (ed, skill) in STAR_CARRIERS:
-                    squad, star = STAR_CARRIERS[(ed, skill)]
-                if squad is None:
-                    squad = squad_for(ed, skill)
-            tag = f"{tag_name} {ed}"
+    for tag, tag_name, assignments, skill, stem, cell_env, cell_extra, ed, squad, star in plan(
+            options, option_sets, coverage_cells, a.editions.split(","), only):
             if squad is None:
                 lines.append(f"SKIP {tag} (no {ed} squad fields {skill})")
                 print(lines[-1], flush=True)
@@ -269,7 +281,13 @@ def main():
                 continue
             cmd = [sys.executable, "-I", os.path.join(HERE, "gate.py"), "--exe", a.exe, "--root", root,
                    "--mask", a.mask, "--n", a.n]
-            if a.seeds:
+            if a.seeds == "map":
+                # User, 2026-12-21: every game its own seed, the same on every run -- the cell's
+                # range from the suite seed map (scripts/seed_map.py, looked up by the cell tag).
+                sys.path.insert(0, HERE)
+                import seed_map
+                cmd += ["--seeds", seed_map.seeds_str("options", tag)]
+            elif a.seeds:
                 cmd += ["--seeds", a.seeds]
             extra = (a.extra + (f" {cell_extra}" if cell_extra else "")
                      + (f" --home-star {star}" if star else "")).strip()

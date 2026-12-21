@@ -73,7 +73,7 @@ and the sksweep call in `scripts/cert_chain.ps1`. A new suite (for example the p
 |---|---|---|---|
 | smoke | 3 match-ups, one per edition, 5 seeds each (15 games), plus the one or two match-ups that exercise the change | after each backlog item, before the push | the developer |
 | re-check | the one match-up a suite showed red, 2 to 5 seeds | after its fix | the developer |
-| fix round | every cell red in the open cert (2 fresh seeds each) plus mirror, bias and skill, about 35 min (`scripts/fix_round.py`) | after a batch of fixes, **instead of a new cert** | the developer |
+| fix round | every cell red in the open cert (each on its own mapped seeds) plus mirror, bias and skill, about 35 min (`scripts/fix_round.py`) | after a batch of fixes, **instead of a new cert** | the developer |
 | certification | the full chain at the sizes above (view mirror in; view cross / star only if server or view code changed) | only at a real milestone: a baseline, the end of a backlog group (U1.5, U8.1), before a merge to main | the developer (user, 2026-12-13: "use your own judgement, considering what makes sense at the time") |
 
 Two oracle points (§U): the full chain runs on the head jar only; the 3.2.0 profile gets the
@@ -109,24 +109,62 @@ suites play a fixed seed set on purpose (below): a stable test set to measure pr
 > "we need a stable test set to see that we are progressing. I.e. we should use the same set of
 > seeds per parity suite run. E.g. 1, 2, 3, .. for match 1, 2, 3, .." (user, 2026-12-21)
 
-This replaces the 12-05 rule below for the suites. `scripts/cert_chain.ps1` passes fixed seeds by
-default: mirror, bias and star `1-2`, cross `1-1`, skill and options `1-10`, the same in every cell
-on every run, so a suite's verdicts are comparable from run to run and a red stays red until it is
-fixed. `-fresh` restores the never-played draw. Because a cell's Java side then repeats, its
-output comes from the Java-output cache when nothing Java depends on changed
-(`scripts/java_cache.py`, `docs/PARITY_PROCESS.md` "Java-output cache"): a run after a Rust-only
-fix plays Java for no cell. Verdict lines keep `seeds=a-b` and add `java=hit|miss|...`.
+> "Make sure that all the thousand matches across all parity suites all use a unique seed. I.e.
+> not 1,2,3... for star players, 1,2,3.. for cross, etc. It should be 1,2,3... and then 1001,
+> 1002, ..." (user, 2026-12-21)
+>
+> "And still make sure that when we run all the tests again, each match use the same seed again"
+> (user, 2026-12-21)
 
-**The BC set** (`scripts/bc_set.py`) is a parity suite too and plays fixed seeds from its next
-run: `--fixed`, game i plays seed i. Its Java side cannot come from the cache: Java replays the tape the Rust
-server recorded, so it changes whenever Rust does. The cert37 BC run started 12-21 on fresh seeds
-before this rule and finishes as it is.
+This replaces the 12-05 rule below for the suites. **Every game in the whole test set has its own
+seed, no seed is shared by two games of any suite or revision, and every game gets the same seed
+on every run.** The seed map `scripts/seed_map.py` gives each suite (and server revision) a fixed
+block of 10,000 seeds; the suite's cells, in schedule order, are numbered 1..N, and cell i with k
+seeds per cell plays `start + (i-1)k .. start + ik - 1`:
+
+| suite | revision | cells x seeds | games | seeds |
+|---|---|---|---|---|
+| star | head | 4,012 x 2 | 8,024 | 1-8,024 |
+| cross | head | 4,012 x 1 | 4,012 | 10,001-14,012 |
+| mirror | head | 330 x 2 | 660 | 20,001-20,660 |
+| skill | head | 118 x 10 | 1,180 | 30,001-31,180 |
+| options | head | 129 x 10 | 1,290 | 40,001-41,290 |
+| view mirror @1.0 / @0 / @1e6 | head | 110 x 2 each | 220 each | 50,001- / 60,001- / 70,001-70,220 |
+| BC set | (any) | 1,000 x 1 | 1,000 | 80,001-81,000 |
+| mirror | base (3.2.0) | 330 x 2 | 660 | 90,001-90,660 |
+| bias | base | 330 x 2 | 660 | 100,001-100,660 |
+| skill | base | 118 x 10 | 1,180 | 110,001-111,180 |
+| bias | head | 330 x 2 | 660 | 120,001-120,660 |
+
+`python -I scripts/seed_map.py table` prints the current table. Head = `FFB_SERVER_REVISION` set,
+base = unset; a suite with no block for the revision is an error (the worker writes NO VERDICT),
+never a fallback. A cell is looked up by what it is (its job line, squad or option tag), not by a
+worker's line number, so a subset (starrest, the fix round's reds, `--only`) plays each cell's own
+seeds; the blocks start on round numbers so a suite gaining a cell never moves another suite's
+seeds. `scripts/test_seed_map.py` builds the whole map from the real job files and asserts no seed
+appears twice, the map is identical when built twice and each suite fits its block.
+`seed_map.py --check <cert>` (run by `cert_tally.py`, which then fails) lists every verdict whose
+`seeds=` is not its cell's range. The replay suite has no seeds. Fresh seeds (`seed_alloc.py`,
+from 1,000,001 up) never reach the map.
+
+`scripts/cert_chain.ps1` passes the map by default (`-seeds map:<suite>` to the workers,
+`map:skill` to `sksweep.py`, `--seeds map` to `options_gate.py`; `view_suite.py` takes
+`map:view_mirror_<scale>`); `-fresh` restores the never-played draw. Because a cell's Java side
+then repeats, its output comes from the Java-output cache when nothing Java depends on changed
+(`scripts/java_cache.py`, `docs/PARITY_PROCESS.md` "Java-output cache"): a run after a Rust-only
+fix plays Java for no cell. Verdict lines keep `seeds=a-b` and add `java=hit|miss|...`. Only runs
+on the map count (user, 12-21: "Don't use historic data"); verdicts, caches and runs from before it
+are not compared against.
+
+**The BC set** (`scripts/bc_set.py --fixed`) plays game i on seed 80,000 + i (`BC_SEED_BASE`, the
+map's BC block). Its Java side cannot come from the cache: Java replays the tape the Rust server
+recorded, so it changes whenever Rust does.
 
 ### How a test iteration works (2026-12-21)
 
 1. **Freeze** one build: the Rust exes and the two jars (`D:/ffb_star/bin/*certN*`), from a commit
    whose `cargo test --workspace` is green.
-2. **Run every suite once** on the fixed seed set (`cert_chain.ps1`; the chain file
+2. **Run every suite once** on the seed map, every game its own seed (`cert_chain.ps1`; the chain file
    `D:/ffb_scratch/certN/certN_chain.cmd`). Java plays a cell only when the cache has no entry
    for it (`java=miss`); everything else is `java=hit`.
 3. **A red goes to an agent the turn it appears;** the suite keeps running. The agent reproduces
@@ -134,7 +172,7 @@ before this rule and finishes as it is.
    unit test that fails, fixes Rust until it passes, and gates the fix (the red cell, the 10 base
    cells at both revisions, the mechanic's own cells).
 4. **Merge** the fix (`cert13`), push.
-5. **Re-run only the red cells**, on the same seeds, on the next freeze. Java comes from the cache,
+5. **Re-run only the red cells**, each on its own mapped seeds, on the next freeze. Java comes from the cache,
    so this is a Rust-only run. A whole suite is never re-run because a cell was red.
 6. **Repeat 3-5 until every suite is green on the fixed set.**
 

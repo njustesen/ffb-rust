@@ -5,7 +5,7 @@ A gate line is green when it matches
 (the "required coverage items are MISSING" note on some mirror gates is not a parity red).
 
 Usage:
-  python -I scripts/cert_tally.py cert9
+  python -I scripts/cert_tally.py cert9 [--revision head|base]
     -> mirror ../mirror_<name>, cross ../cross_<name>, star ../starjobs_<name> (scratch/sweep_w*.log,
        expected 330 / 4012 / 4012) and skill D:/ffb_sksweep/<name>/results.txt (expected 116,
        lines 'parity=n/n reports=n/n rc=0').
@@ -167,6 +167,13 @@ def main():
     # per game), 1,000 games, part of ALL GREEN.
     bc = os.path.join("D:/ffb_bcset", name, "verdicts.txt")
     ok &= tally("bc", [bc] if os.path.exists(bc) else [], " seed=", BC_GREEN, 1000)
+    # User, 2026-12-21: every game its own seed, the same on every run. A verdict whose seeds are
+    # not the cell's range in the seed map (scripts/seed_map.py; block by FFB_SERVER_REVISION, or
+    # --revision head|base after the cert name) fails the tally: a wrong block is never silent.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import seed_map
+    rev = sys.argv[sys.argv.index("--revision") + 1] if "--revision" in sys.argv else seed_map.revision()
+    ok &= seed_map.check(name, rev, ROOT) == 0
     print("ALL SUITES GREEN (incl. client view)" if ok else "NOT ALL GREEN")
 
 

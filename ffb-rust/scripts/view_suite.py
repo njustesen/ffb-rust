@@ -3,6 +3,8 @@
     python -I scripts/view_suite.py <root> <seeds> <exe> <workers> [--minutes=N] [--scale=S]
                                     [--jar=PATH] jobfile [jobfile ...]
 
+<seeds>: "a-b", "fresh:N" or "map:view_mirror_<scale>" (each job its own range from
+scripts/seed_map.py, user 2026-12-21; an unmapped job raises and gets no check.txt).
 Job lines: "<edition> <home> <away>" (mirror / cross) or
            "<edition> <home> <home_star> <away> <away_star>" (star).
 Each job runs ffb-parity with FFB_CLIENT_VIEW_DIR set, then scripts/client_view_check.py on the
@@ -92,6 +94,13 @@ def run(ed, home, away, hs, aws):
         sys.path.insert(0, os.path.join(REPO, "scripts"))
         from seed_alloc import allocate
         job_seeds = allocate(int(seeds[6:]))
+    # User, 2026-12-21: "map:<suite>" (e.g. map:view_mirror_1.0) -- every game its own seed, the
+    # same on every run: the job's range from the suite seed map (scripts/seed_map.py).
+    if seeds.startswith("map:"):
+        sys.path.insert(0, os.path.join(REPO, "scripts"))
+        import seed_map
+        cell = f"{ed} {home} {hs} {away} {aws}" if hs else f"{ed} {home} {away}"
+        job_seeds = seed_map.seeds_str(seeds[4:], cell)
     with open(logp, "w") as log:
         subprocess.run([exe, "--home", home, "--away", away] + stars + [
             "--edition", ed, "--tier", "3", "--seeds", job_seeds, "--no-abort", "--agent", "heuristic",

@@ -1,5 +1,6 @@
 """§M phase 2 skill sweep: every skilled squad mirror x edition, parity-gated against Java.
 usage: python sksweep.py <frozen-exe> <out-dir> <seeds> <scale> <coverage-bias> [workers]
+<seeds>: "a-b" (every squad), "fresh:N" or "map:skill" (each squad its own range, scripts/seed_map.py).
 Resumable: a squad whose result line is already in <out>/results.txt is skipped."""
 import concurrent.futures, glob, os, re, subprocess, sys, threading
 
@@ -53,6 +54,18 @@ def run(job):
         sys.path.insert(0, os.path.join(ROOT, "scripts"))
         from seed_alloc import allocate
         rng = allocate(int(rng[6:]))
+    # User, 2026-12-21: "map:skill" -- every game its own seed, the same on every run: the squad's
+    # range from the suite seed map (scripts/seed_map.py; head/base block by FFB_SERVER_REVISION).
+    if rng.startswith("map:"):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import seed_map
+        try:
+            rng = seed_map.seeds_str(rng[4:], f"{ed} {sq}")
+        except KeyError as e:
+            with lock:
+                with open(res_path, "a", encoding="utf-8") as fh:
+                    fh.write(f"{ed} {lab} parity=NONE reports=NONE rc=-1 NO VERDICT {e}\n")
+            return
     # FINISH_BACKLOG S1: one persistent Java parity server per pool thread (the thread runs its
     # squads one after another; the server exits 10 min after its last request).
     env = dict(os.environ, FFB_PARITY_ROOT=f"{out}/root_{ed}_{lab.replace('@', '_at_')}", PARITY_JVM_CORES="2",

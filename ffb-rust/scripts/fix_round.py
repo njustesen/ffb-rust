@@ -9,12 +9,14 @@ instead of a new certification, check the open cert's reds and the quick suites 
 1. reds: every cell red in the open cert -- the mirror / cross / star / bias sweep logs
    (../<suite>_<cert>/scratch/sweep_w*.log), the skill results (D:/ffb_sksweep/<cert>/results.txt)
    and the options summary (D:/ffb_options/<cert>/summary.txt), judged as cert_tally.py judges
-   them -- each played again on 2 fresh seeds (scripts/gate.py; an options cell through
-   scripts/options_gate.py --only). A red BC game (D:/ffb_bcset/<cert>/verdicts.txt) is played
-   again on its own seed (bc_set.py --repro): its teams and the model's draws come from the seed.
-2. mirror and bias: the whole suites (sweep_worker.ps1 over sweepjobs/w1-6.txt, 2 fresh seeds).
-3. skill: the whole suite (sksweep.py, teams_skills + teams_stats, 10 fresh seeds).
-4. bc: --bc-games fresh BC games (bc_set.py; the certification plays 1,000).
+   them -- each played again on its own mapped seeds (scripts/seed_map.py, user 2026-12-21:
+   every game its own seed, the same on every run; scripts/gate.py, an options cell through
+   scripts/options_gate.py --only --seeds map). A red BC game (D:/ffb_bcset/<cert>/verdicts.txt)
+   is played again on its own seed (bc_set.py --repro).
+2. mirror and bias: the whole suites (sweep_worker.ps1 over sweepjobs/w1-6.txt, -seeds map:<suite>).
+3. skill: the whole suite (sksweep.py, teams_skills + teams_stats, map:skill).
+4. bc: the first --bc-games games of the BC set (bc_set.py --fixed; the certification plays 1,000).
+The seed map's block follows --revision (set = head, unset = base).
 
 Everything runs under <root>/<name> (default D:/ffb_fixround/<cert>_<date-time>), and every part
 is resumable: a rerun with the same --name plays only what has no verdict yet. One verdict line at
@@ -36,6 +38,20 @@ REPO = os.path.dirname(HERE)                       # ffb-rust/
 OUTER = os.path.dirname(REPO)                      # the cert scratch dirs live beside it
 sys.path.insert(0, HERE)
 from cert_tally import BC_GREEN, strict  # noqa: E402
+import seed_map  # noqa: E402
+
+
+def own_seeds(suite, line, rev):
+    """User, 2026-12-21 (every game its own seed, the same on every run): a red is played again
+    on its own mapped seeds (scripts/seed_map.py), else on the seeds its verdict line names."""
+    cell = seed_map.line_cell(suite, line)
+    try:
+        if cell:
+            return seed_map.seeds_str(suite, cell, rev)
+    except KeyError:
+        pass
+    m = seed_map.SEEDS.search(line)
+    return f"{m.group(1)}-{m.group(2)}" if m else None
 
 SUITE_DIRS = {"mirror": "mirror_{}", "cross": "cross_{}", "star": "starjobs_{}", "bias": "bias_{}"}
 STAR_LINE = re.compile(r"^(\S+?)_vs_(\S+) (bb20\d\d) @(\S+) \[(\S+)\|(\S+)\]")
@@ -50,9 +66,9 @@ def read_lines(path):
     return open(path, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(path) else []
 
 
-def collect_reds(cert, outer):
-    """(kind, label, gate spec, gate --extra) for every red cell of the open cert, plus the red
-    option cells as (tag, edition) and the red BC seeds."""
+def collect_reds(cert, outer, rev="head"):
+    """(kind, label, gate spec, gate --extra, own seeds) for every red cell of the open cert, plus
+    the red option cells as (tag, edition) and the red BC seeds."""
     cells, options, bc = [], [], []
     for suite, d in SUITE_DIRS.items():
         scratch = os.path.join(outer, d.format(cert), "scratch")
@@ -69,18 +85,19 @@ def collect_reds(cert, outer):
                     if m:
                         h, a, ed, sc, hs, as_ = m.groups()
                         cells.append((suite, line.split("#")[0].strip(), f"{ed}:{h}:{a}@{sc}",
-                                      f"--home-star {hs} --away-star {as_}"))
+                                      f"--home-star {hs} --away-star {as_}", own_seeds(suite, line, rev)))
                 elif suite == "cross":
                     m = CROSS_LINE.match(line)
                     if m:
                         h, a, ed, sc = m.groups()
-                        cells.append((suite, f"{h}_vs_{a} {ed} @{sc}", f"{ed}:{h}:{a}@{sc}", ""))
+                        cells.append((suite, f"{h}_vs_{a} {ed} @{sc}", f"{ed}:{h}:{a}@{sc}", "",
+                                      own_seeds(suite, line, rev)))
                 else:
                     m = MIRROR_LINE.match(line)
                     if m:
                         race, ed, sc = m.groups()
                         cells.append((suite, f"{race} {ed} @{sc}", f"{ed}:{race}@{sc}",
-                                      "--coverage-bias 1" if suite == "bias" else ""))
+                                      "--coverage-bias 1" if suite == "bias" else "", own_seeds(suite, line, rev)))
     hires = json.load(open(os.path.join(REPO, "data", "teams_skills", "star_hires.json"), encoding="utf-8"))
     for line in read_lines(os.path.join("D:/ffb_sksweep", cert, "results.txt")):
         m = SKILL_LINE.match(line)
@@ -91,7 +108,7 @@ def collect_reds(cert, outer):
         star = hires.get(ed, {}).get(squad)
         # the skill suite plays scale 1.0 with --coverage-bias 0 (cert_chain.ps1's sksweep call)
         cells.append(("skill", line.split(" parity=")[0], f"{ed}:{squad}@1.0",
-                      "--coverage-bias 0" + (f" --home-star {star}" if star else "")))
+                      "--coverage-bias 0" + (f" --home-star {star}" if star else ""), own_seeds("skill", line, rev)))
     for line in read_lines(os.path.join("D:/ffb_options", cert, "summary.txt")):
         m = OPTION_LINE.match(line)
         if m and not line.startswith("SKIP") and not strict(line, None, False):
@@ -105,17 +122,20 @@ def collect_reds(cert, outer):
 
 
 def run_reds(a, out, env, cells, options, bc):
-    """Phase 1: each red cell on 2 fresh seeds. One line per cell in <out>/reds.txt."""
+    """Phase 1: each red cell on its own mapped seeds (scripts/seed_map.py; 2 fresh ones only for a
+    line that names none and is on no map). One line per cell in <out>/reds.txt."""
     path = os.path.join(out, "reds.txt")
     done = {l.split(" | ")[0] for l in read_lines(path)}
     gate = os.path.join(HERE, "gate.py")
     jobs = []
-    for kind, label, spec, extra in cells:
+    for kind, label, spec, extra, seeds in cells:
         key = f"{kind} {label}"
         if key in done:
             continue
         root = os.path.join(out, "reds", re.sub(r"[^\w.@-]+", "_", key))
         cmd = [sys.executable, "-I", gate, "--exe", a.exe, "--root", root, "--mask", a.mask, "--n", "2"]
+        if seeds:
+            cmd += ["--seeds", seeds]
         if extra:
             cmd += ["--extra", extra]
         cmd += [spec]
@@ -127,7 +147,7 @@ def run_reds(a, out, env, cells, options, bc):
         root = os.path.join(out, "reds", re.sub(r"[^\w.@-]+", "_", key))
         jobs.append((key, [sys.executable, "-I", os.path.join(HERE, "options_gate.py"), "--exe", a.exe,
                            "--jar", a.jar, "--root", root, "--only", opt, "--editions", ed, "--n", "2",
-                           "--mask", a.mask]))
+                           "--seeds", "map", "--mask", a.mask]))
 
     def one(job):
         key, cmd = job
@@ -181,7 +201,7 @@ def run_mirror_bias(a, out, env, suites):
             wargs = ["powershell", "-NoProfile", "-File", os.path.join(HERE, "sweep_worker.ps1"),
                      "-jobfile", jf, "-mask", str(int(a.mask, 0)), "-tag", f"w{k}",
                      "-scratch", os.path.join(out, suite, "scratch"), "-root", f"{out}/{suite}/games".replace("\\", "/"),
-                     "-exe", a.exe]
+                     "-exe", a.exe, "-seeds", f"map:{suite}"]
             if suite == "bias":
                 wargs += ["-bias", "1"]
             queue.append(wargs)
@@ -195,7 +215,7 @@ def run_skill(a, out, env):
     if a.limit:
         e["SKSWEEP_LIMIT"] = str(a.limit)
     subprocess.run([sys.executable, "-I", os.path.join(HERE, "sksweep.py"), a.exe, f"{out}/skill",
-                    "fresh:10", "1.0", "0", str(a.workers)], env=e, cwd=REPO, stdout=subprocess.DEVNULL)
+                    "map:skill", "1.0", "0", str(a.workers)], env=e, cwd=REPO, stdout=subprocess.DEVNULL)
 
 
 def tally_sweep(scratch, per_cell):
@@ -276,13 +296,13 @@ def main():
         env["FFB_SERVER_REVISION"] = a.revision
     print(f"fix round {out}: {a.cert} on {a.exe} + {a.jar}", flush=True)
 
-    cells, options, bc = collect_reds(a.cert, a.outer)
+    cells, options, bc = collect_reds(a.cert, a.outer, "head" if a.revision else "base")
     if a.limit:
         cells, options, bc = cells[: a.limit], options[: a.limit], bc[: a.limit]
     print(f"reds of {a.cert}: {len(cells)} game-suite cells, {len(options)} option cells, {len(bc)} BC games", flush=True)
     if a.list:
-        for kind, label, spec, extra in cells:
-            print(f"  {kind:<6} {label:<60} gate {spec} {extra}")
+        for kind, label, spec, extra, seeds in cells:
+            print(f"  {kind:<6} {label:<60} gate {spec} {extra} seeds {seeds}")
         for opt, ed, tag in options:
             print(f"  option {tag}")
         for seed in bc:
@@ -299,7 +319,7 @@ def main():
         run_skill(a, out, env)
     if "bc" in suites:
         print(f"bc: {a.bc_games} games", flush=True)
-        subprocess.run(bc_cmd(a, out, "bc") + ["--games", str(a.bc_games)], env=env, cwd=REPO)
+        subprocess.run(bc_cmd(a, out, "bc") + ["--games", str(a.bc_games), "--fixed"], env=env, cwd=REPO)
     return 0 if verdict(a, out, suites, len(cells) + len(options), bc) else 1
 
 

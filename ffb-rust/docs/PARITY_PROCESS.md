@@ -26,9 +26,27 @@ state hashes step for step. The first differing step is the "frontier".
 in the fast mode (one persistent JVM per worker), a red cell is re-run only with
 `scripts/repro_cell.py`, and everything is pinned to the 70 % mask while a suite runs. The raw
 harness (from `ffb-rust/ffb-rust`, after `cargo build --release -p ffb-parity`) needs `--seeds`
-and refuses unknown flags; a bare number is a COUNT, one seed is `S-S`. The suites play a fixed
-seed set since 2026-12-21 (the same seeds every run, `docs/TEST_STRATEGY.md`); a gate outside the
-suites may still draw never-played seeds from `scripts/seed_alloc.py`:
+and refuses unknown flags; a bare number is a COUNT, one seed is `S-S`.
+
+**The suite seed map (2026-12-21).**
+
+> "Make sure that all the thousand matches across all parity suites all use a unique seed. I.e.
+> not 1,2,3... for star players, 1,2,3.. for cross, etc. It should be 1,2,3... and then 1001,
+> 1002, ..." and "And still make sure that when we run all the tests again, each match use the
+> same seed again" (user, 2026-12-21)
+
+Every game of every suite has its own seed, never shared with another game of any suite or server
+revision, and the same seed on every run: `scripts/seed_map.py` gives each suite + revision a fixed
+10,000-seed block (star 1-, cross 10,001-, mirror 20,001-, skill 30,001-, options 40,001-, view
+mirror 50,001- / 60,001- / 70,001-, BC 80,001-, base mirror 90,001-, base bias 100,001-, base skill
+110,001-, head bias 120,001-) and cell i of the suite's schedule its own range in it (table and
+rules: `docs/TEST_STRATEGY.md` "Seeds"). Workers look the cell up by its job line (`-seeds
+map:<suite>`, `python -I scripts/seed_map.py seeds <suite> <job line>`); head = `FFB_SERVER_REVISION`
+set, base = unset; an unmapped cell is a NO VERDICT, never a fallback. `seed_map.py --check <cert>`
+(and `cert_tally.py`) flags every verdict whose `seeds=` is not its cell's range. A red is reproduced
+and re-checked on its own mapped seeds (`repro_cell.py` reads them from the line; `fix_round.py`
+looks them up). A gate outside the suites may still draw never-played seeds from
+`scripts/seed_alloc.py` (1,000,001 up, clear of the map):
 
 ```bash
 ./target/release/ffb-parity --help
@@ -45,7 +63,7 @@ state entering step N; `post_hash(step N)` is the state after it resolves (== `s
 > "we need a stable test set to see that we are progressing. I.e. we should use the same set of
 > seeds per parity suite run." (user, 2026-12-21)
 
-With fixed seeds a cell's Java side is the same game every run, so it is played once and kept:
+With fixed seeds (the seed map above) a cell's Java side is the same game every run, so it is played once and kept:
 `scripts/java_cache.py` (tests: `scripts/test_java_cache.py`). It wraps one cell,
 `python -I scripts/java_cache.py run --cache D:/ffb_java_cache [--mask M] -- <ffb-parity.exe> <args>`,
 and serves the harness's Java request itself through the persistent-JVM protocol (S1,
