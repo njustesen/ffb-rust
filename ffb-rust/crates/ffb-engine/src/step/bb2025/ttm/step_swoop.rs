@@ -356,8 +356,9 @@ impl StepSwoop {
                 .and_then(|p| p.skill_id_with_property(NamedProperties::TTM_SCATTERS_IN_SINGLE_DIRECTION));
             let stop = !game.active_team().has_player(&player_id);
             // §U1.5 BULLSEYE_SCATTER_CHOICE (head StepSwoop.java:256-263): the thrower's Bullseye
-            // is the dialog's modifying skill (the alternative answer). The dialog's `messages`
-            // text is client display only.
+            // is the dialog's modifying skill (the alternative answer), and with it the dialog
+            // carries one message (head :258-259: "Swoop replaces the scatter, " +
+            // bullseye.getName() + " scatters the player only twice."), which the tape records.
             let modifying_skill = if game.server_revision
                 .is_on(ffb_model::model::server_revision::sw::BULLSEYE_SCATTER_CHOICE)
             {
@@ -365,6 +366,9 @@ impl StepSwoop {
             } else {
                 None
             };
+            let messages = modifying_skill.map(|b| vec![format!(
+                "Swoop replaces the scatter, {} scatters the player only twice.",
+                b.category_and_name_for(game.rules).1)]);
             crate::util::util_server_dialog::UtilServerDialog::show_dialog(
                 game,
                 ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
@@ -373,6 +377,7 @@ impl StepSwoop {
                         skill: dialog_skill,
                         minimum_roll: 0,
                         modifying_skill,
+                        messages,
                         ..Default::default()
                     },
                 ),
@@ -852,6 +857,9 @@ mod tests {
             Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(d)) => {
                 assert_eq!(d.skill, Some(SkillId::Swoop));
                 assert_eq!(d.modifying_skill, Some(SkillId::Bullseye));
+                // head StepSwoop.java:258-259: the dialog's one message names the thrower's skill
+                assert_eq!(d.messages, Some(vec![
+                    "Swoop replaces the scatter, Bullseye scatters the player only twice.".to_string()]));
             }
             other => panic!("{other:?}"),
         }
