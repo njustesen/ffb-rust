@@ -4250,6 +4250,15 @@ traced to the Java method, line by line.
     `dialogParameter/playerChoiceMode` = dwarfenWisdom (Rust) vs null (3.2.0): the same Dwarfen
     Wisdom dialog as 1963972; cert33r's exe predates the fix. `ffb-replay` built from the cert13
     head (cc8e81778): states 2/2 and actions 2/2 identical. No code change.
+  - 12-21 16:45 **The 2,224 replays at model level: GREEN.** `ffb-replay-cert36r.exe` (cert13
+    35de7f624, which carries 4ca85b0eb and the enum audit) against the reused Java output
+    `cert29_java` (fingerprint 70901139fe66…, jar `ffb-ai-cert29.jar`; the Java engine is
+    unchanged, so no new Java run): states 2,224 / 2,224 identical (6,621,983 Rust state lines),
+    actions 2,224 / 2,224 identical (1,140,873 records), 0 errors; `replay_parity_check.py` DONE
+    on `docs/replay_manifest.json` (now cert36r; merged 78979f885). This closes the PENDING
+    "2,224 replays at model level" row. Still PENDING for R8.1: the rest of the docs close-out
+    (README / manifest / HISTORY rows, census, test count) and the human two-window game (the
+    user's). The rules-level and replay-suite rows move into U8.1's certificate on cert37.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
