@@ -1633,7 +1633,7 @@ and the unit tests; the test set stays deterministic and grows only if necessary
 played only by the never-ending background soak, which is no suite and no certificate part and
 caches its Java output; the repo and D: are cleaned up; the progress window stays live.
 
-- [~] **U9.1 Unit tests for the rows no game plays.** Every engine-side class b row of
+- [x] **U9.1 Unit tests for the rows no game plays.** (closed 2026-12-23: engine-side b = 0) Every engine-side class b row of
   `docs/NEVER_REACHED.md` to class c: a Rust unit test from the Java class (file:line cited).
   - 2026-12-22 (`25fc9d1a5`): 29 rows to c, 3 to a; engine-side b is 0 (left b: the tape-only
     client-command rows). Unit-test-only now bb2016 10, bb2020 16, bb2025 23. **The tests found
@@ -1667,7 +1667,7 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
   chain-pushed player, naming another player (both end on one square, as Java), the locked square
   asks again, `PushTo`. Named limit: an unknown player id throws in Java (NullPointerException in
   `pushPlayer`), Rust places the id; no client or harness sends it.
-- [~] **U9.3 The soak script and the head census.** `scripts/soak.py` (game n -> one cell and
+- [x] **U9.3 The soak script and the head census.** (closed 2026-12-23) `scripts/soak.py` (game n -> one cell and
   one seed from its own block, Java cached, STOP / PAUSE files, reds with a repro line), tried on
   a few games only; `census.py --revision head` reads its denominators from the head sources.
   - 2026-12-22 (`f6b2fd68b`, `72f5c82eb`): `soak.py` built: game n -> suite `n % 5` (mirror,
@@ -1679,9 +1679,16 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
     head Java. On cert40h's evidence it adds head-only zeros (bb2025 steps SquigRage,
     EndSquigRage, IllCarryYou; reports bretonnianPastriesRoll, dwarfenWisdomRoll, squigRage;
     dialogs reRollModifierChoice, reRollProperties in bb2016 / bb2020; command
-    clientReRollModifierChoice) and drops two (the renamed prayer, bb2025 reRollForTargets). Open:
-    an agent classifies the new zeros (unit tests, or a named port gap).
-- [ ] **U9.4 Merge, workspace tests, freeze cert41.** `cargo test --workspace` green, then exe,
+    clientReRollModifierChoice) and drops two (the renamed prayer, bb2025 reRollForTargets).
+  - 2026-12-23 (`b61c5c816`, merged `ff83d881e`): the head-only zeros classified in
+    `NEVER_REACHED.md` "Head denominators (U9.3)". No port gap: Squig Rage, I'll Carry You,
+    Bretonnian Pastries and Dwarfen Wisdom are ported and live behind their revision switches; 7
+    unit tests from the head Java found no difference. No suite fields them because the data or
+    the agents cannot (no roster names Squig Rage; "I'll Carry You" is in the star catalog's
+    `dropped_skills`; the pastries and `josefBugman` inducements are not in the purchase lists).
+    Head counts: engine-side b = 0 in every column; unit-test-only bb2016 10, bb2020 16, bb2025
+    29. ffb-engine 9,061 passed.
+- [~] **U9.4 Merge, workspace tests, freeze cert41.** `cargo test --workspace` green, then exe,
   server, tape_replay, replay and both jars frozen.
 - [ ] **U9.5 cert41: every suite once.** As cert40, plus bias on head and the skill ledger: game
   suites, views, the `replay` suite, the 2,224 + 300 replays, all 2,789 tapes, the BC set 1,000,
