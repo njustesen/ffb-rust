@@ -592,7 +592,7 @@ def main():
         # column is too short for both (certification 108 + questions >= 70 below it)
         show_r61 = ry + 162 + 108 + 70 <= top + ph
         if show_r61:
-            x, y, w = panel(rx, ry, col_w, 150, "FUMBBL replays (R6.1)")
+            x, y, w = panel(rx, ry, col_w, 150, "History 12-12: Java follower, 791 replays (not re-run)")
         else:
             x, y, w = rx + 14, -10000, col_w - 28  # drawn off screen
         full_pts = data.get("whistle_full", [])
