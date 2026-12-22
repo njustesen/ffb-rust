@@ -1,4 +1,4 @@
-# Never reached (cert29 census)
+# Never reached (cert40h census, U8.1)
 
 UPSTREAM_BACKLOG U4.2. Every zero of `docs/CENSUS.md` (`python -I scripts/census.py cert29`, per-edition
 denominators: the StepIds Java's StepFactory registers for the edition, Java's ReportFactory per edition,
@@ -29,6 +29,51 @@ now reached, bb2020 step QuickBite and bb2020 reports modifiedDodgeResultSuccess
 InitLookIntoMyEyes, LookIntoMyEyes, each fielded in an earlier green run (class f, the run named). The
 per-row counts quoted from cert27 below stay as that run's evidence.
 
+Carried to the cert40h census on 2026-12-22 (U8.1, the clean run on the head oracle: FFB_SERVER_REVISION=u14head,
+upstream 45ff0dc89; `census.py cert40h --bc-set D:/ffb_bcset/cert40 --replay-suite D:/ffb_replay_suite/cert40`,
+17:24, read-only). What changed in the evidence:
+
+- **Oracle.** Every engine column is the head oracle's (views, star, cross, mirror, skill, options games); cert29
+  certified 3.2.0. The census still takes its denominators from the 3.2.0 sources (`ffb-java/`: StepFactory
+  registry, dialog sites, ReportFactory table, `data/prayers`), so an id the head renamed or replaced is a zero
+  here (class a, the head line named) while the head's own id shows as "seen but not built" (bb2025
+  `reRollModifierChoice` 28,709, `reRollForTargetsProperties` 1) or as an unlisted prayer (`BLESSING_OF_NUFFLE`).
+- **Seeds.** cert29 played fresh seeds; cert40h plays the fixed seed set (`scripts/seed_map.py`, 12-21). A
+  mechanic one cert29 game drew can be absent from the fixed set's game for the same cell.
+- **Views.** `--views-cert` defaults to the cert itself when its five view roots exist, so the Rust step counts
+  are cert40h's own views (head; star 4,012 and cross 4,012 complete, mirror x 3); cert29's were cert29's own
+  (3.2.0; cross stopped at 2,527 cells).
+- **Game suites.** The bias suite ran on 3.2.0 only (`bias_cert40`, `D:/ffb_scratch/cert40/cert40_chain.cmd`
+  line 16), so the head census has no bias column; the cross suite's 4,012 green games were dropped by the
+  census (it filtered every suite's verdict lines at 2 games per cell, the fixed set plays cross at 1; fixed in
+  `census.py` after the run). A read-only scan of the green games of `cross_cert40h` and `bias_cert40` finds
+  none of the zero report kinds, dialogs or roll events below, so neither gap changes a zero.
+- **Tapes.** The BC set (1,000 bb2025 games) and the cert40 replay suite are read; they field the bb2025 client
+  commands, inducements and prayers listed as reached below.
+
+Reached at cert40h that were zeros at cert29: bb2020 report showStarReRollLost, report and roll event
+lookIntoMyEyesRoll (1); bb2025 step Pro, report showStarReRollLost, dialog useApothecaries, inducements
+mortuaryAssistant, plagueDoctor, prayers, client commands clientBlockOrReRollChoiceForTarget,
+clientBuyInducements, clientPileDriver, clientPrayerSelection, clientPuntToCrowd, clientStartGame, clientSwoop,
+clientSynchronousMultiBlock, clientUseMultiBlockDiceReRoll. bb2016 is unchanged.
+
+New zeros at cert40h, each with its cause (the four causes the U8.1 review asked for: **head** = the head
+oracle no longer reaches it or routes it otherwise; **source** = the evidence source changed; **draw** = a real
+coverage loss of the fixed seed set; **census** = a denominator / script issue):
+
+| edition | column | id | class | cause | reason |
+|---|---|---|---|---|---|
+| bb2020 | step | CatchOfTheDay | f | source | ran in two cert29 star-view games (gnome_vs_ogre rodney\|helmut, wood_elf_vs_halfling zolcath\|rodney); the cert40h views' games for those cells draw no Catch of the Day, but the cert40h engine suites report catchOfTheDay 5 / 5, whose only producer is bb2020/StepCatchOfTheDay.java:144 (head = 3.2.0, file identical) |
+| bb2020 | step | QuickBite | f | draw | ran once in cert29's green star view (renegades_37730_vs_underworld guffle_pussmaw\|akhorne); no cert40h green game shows skillUse quickBite (star, cross, mirror, skill, options scanned). Head mixed/StepQuickBite.java is identical to 3.2.0's; Rust tests step/mixed/step_quick_bite.rs (16) |
+| bb2020 | report | prayerWasted | c | draw | 2 / 2 in cert29's fresh-seed game suites (not its views, skill or options); the fixed set rolls 2,127 bb2020 prayers, none with nobody eligible (RandomSelectionPrayerHandler.java:23-24, DialogPrayerHandler.java:31-32, IntensiveTrainingHandler.java:42; same lines at head). Test inducements/mixed/prayers/intensive_training_handler.rs::a_player_with_nothing_to_learn_reports_the_prayer_wasted |
+| bb2025 | steps | MultipleBlockFork, BlockRollMultiple, DauntlessMultiple, DoubleStrength, FoulAppearanceMultiple, DispatchDumpOff, ApothecaryMultiple | f | source | cert29's counts came from one star-view game (dwarf_vs_norse grim_ironjaw\|lord_borak); that cell's cert40h view game declares no Multiple Block. The skill suite fields it at head: dialog reRollBlockForTargetsProperties 16 (built only by bb2025/mutliblock/StepBlockRollMultiple.java:448 head, :446 at 3.2.0) and useApothecaries 1 (StepApothecaryMultiple.java:667 head, :366 at 3.2.0), in khemri_sk, nippon_sk and undead_sk games; the sequence is generator/bb2025/MultiBlock.java:32-41 and StepMultipleBlockFork.java:90-99 (head = 3.2.0, files identical); the census counts Rust steps from views only |
+| bb2025 | step | Treacherous | f | draw | ran once in cert29's green star view (vampire_vs_goblin skrull_halfheight\|hakflem_skuttlespike); no cert40h green bb2025 game shows skillUse treacherous (bb2020 star games show 4). Head bb2025/StepTreacherous.java is identical to 3.2.0's (pushed from shared/StepInitSelecting.java:414, StepEndSelecting.java:404-407); Rust tests step/bb2025/step_treacherous.rs (16) |
+| bb2025 | report | modifiedDodgeResultSuccessful | a | head | 3.2.0 bb2025/move/StepMoveDodge.java:463-553 adds it (6 sites); the head's StepMoveDodge has none: the modifier skill is chosen in the reRollModifierChoice dialog (:529-530) and reported as skillUse ADD_DODGE_MODIFIER / PASS_DODGE_WITHOUT_MODIFIERS (:543-546), upstream 0391fa3ec. Only bb2020/move/StepMoveDodge.java still adds it (:361-442) |
+| bb2025 | report + roll event | teamCaptainRoll | a | head | 3.2.0 mechanic/bb2025/RollMechanic.java:411, :416-428, :435 roll Team Captain on every team re-roll; the head's useTeamReRoll (:411-418) has no Team Captain roll (upstream 5f36d8db7 "Remove re-roll saving from Team Captain"; head test RollMechanicTeamCaptainTest.java:113-115 asserts no TEAM_CAPTAIN_ROLL). cert29 had 1,734 |
+| bb2025 | dialog | reRollForTargets | a | head | 3.2.0 builds it for both editions at skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175; the head builds DialogReRollForTargetsPropertiesParameter for bb2025 (skillbehaviour/bb2025/AbstractStepModifierMultipleBlock.java:33, upstream 4f32a2865), seen once (reRollForTargetsProperties 1), and keeps reRollForTargets for bb2020 only (bb2020/AbstractStepModifierMultipleBlock.java:20; bb2020 reached 5) |
+| bb2025 | dialog | opponentBlockSelectionProperties | b | draw | 2 in cert29, both one skill-suite game (bb2025 nippon_sk seed 1279555, fresh seed); the fixed nippon_sk seeds play Multiple Block but never leave the defender the die choice. Head bb2025/mutliblock/StepBlockRollMultiple.java:444 (3.2.0 :442), unchanged; no Rust test builds it |
+| bb2025 | prayer | BLESSED_STATUE_OF_NUFFLE | f | census | rolled 6 times under the head's id BLESSING_OF_NUFFLE (head inducement/bb2025/Prayer.java:93, Prayers.java:15 roll 8; upstream 44a4a49ff "Fix blessing of nuffle"; 3.2.0 Prayer.java:93 is BLESSED_STATUE_OF_NUFFLE); the census denominator `data/prayers/bb2025_prayers.json` keeps the 3.2.0 id (U4.2) |
+
 ## Counts
 
 | Edition | column | zeros | a | f | b | c | n |
@@ -39,26 +84,32 @@ per-row counts quoted from cert27 below stay as that run's evidence.
 | bb2016 | dialogs (of 32) | 11 | 3 | 3 | 4 | 1 | |
 | bb2016 | inducements on tapes (of 11) | 1 | 0 | 1 | 0 | 0 | |
 | bb2016 | client commands on tapes (of 67) | 41 | 34 | | 7 | 0 | |
-| bb2020 | step ids (of 174) | 14 | 5 | 6 | 0 | 3 | |
-| bb2020 | report kinds (of 138) | 17 | 12 | 1 | 1 | 3 | |
-| bb2020 | roll events (of 44) | 6 | 3 | | 0 | 1 | 2 |
+| bb2020 | step ids (of 174) | 16 | 5 | 10 | 0 | 1 | |
+| bb2020 | report kinds (of 138) | 16 | 12 | 1 | 1 | 2 | |
+| bb2020 | roll events (of 44) | 5 | 3 | | 0 | 0 | 2 |
 | bb2020 | dialogs (of 45) | 14 | 1 | 3 | 10 | 0 | |
 | bb2020 | inducements on tapes (of 20) | 4 | 1 | | 3 | 0 | |
 | bb2020 | client commands on tapes (of 67) | 25 | 9 | | 16 | 0 | |
-| bb2025 | step ids (of 178) | 15 | 4 | 10 | 0 | 1 | |
-| bb2025 | report kinds (of 148) | 24 | 17 | | 2 | 5 | |
-| bb2025 | roll events (of 46) | 6 | 3 | | 0 | 1 | 2 |
-| bb2025 | dialogs (of 46) | 14 | 0 | 3 | 11 | 0 | |
-| bb2025 | inducements on tapes (of 24) | 8 | 0 | | 8 | 0 | |
-| bb2025 | client commands on tapes (of 67) | 27 | 6 | | 21 | 0 | |
+| bb2025 | step ids (of 178) | 22 | 4 | 17 | 0 | 1 | |
+| bb2025 | report kinds (of 148) | 25 | 19 | | 1 | 5 | |
+| bb2025 | roll events (of 46) | 7 | 4 | | 0 | 1 | 2 |
+| bb2025 | dialogs (of 46) | 15 | 1 | 3 | 11 | 0 | |
+| bb2025 | inducements on tapes (of 24) | 5 | 0 | | 5 | 0 | |
+| bb2025 | client commands on tapes (of 67) | 18 | 6 | | 12 | 0 | |
+| bb2025 | prayers (of 16) | 1 | 0 | 1 | 0 | 0 | |
 
-Prayers: 0 zeros in bb2020 and bb2025 (rolled in the engine suites: bb2020 2,139 prayer rolls, bb2025
-110; bb2016 has no prayer table). Stars: 0 zeros in every edition.
+Prayers: 0 zeros in bb2020 (2,127 prayer rolls in the engine suites); bb2025's one zero is the head's rename
+(BLESSING_OF_NUFFLE rolled 6; 110 bb2025 prayer rolls in all); bb2016 has no prayer table. Stars: 0 zeros in
+every edition.
 
-**Unit test only (c), for the certificate:** bb2016 7 (5 reports, 1 roll event, 1 dialog); bb2020 7
-(3 steps, 3 reports, 1 roll event; cert27: 10); bb2025 7 (1 step, 5 reports, 1 roll event). Roll events repeat their
+**Unit test only (c), for the certificate:** bb2016 7 (5 reports, 1 roll event, 1 dialog); bb2020 3
+(1 step, 2 reports; cert29: 7); bb2025 7 (1 step, 5 reports, 1 roll event). Roll events repeat their
 report's mechanic. (cert24: 23 / 32 / 32; most of the difference is evidence the cert24 census did not
 read, and U4.3's cells.)
+
+**Head-only ids the 3.2.0 denominators do not list** (reached, not zeros): bb2025 dialogs
+reRollModifierChoice 28,709 (the head's dodge-modifier / re-roll choice) and reRollForTargetsProperties 1;
+bb2025 prayer BLESSING_OF_NUFFLE 6.
 
 **Dialogs the decision log cannot see** (class f below): the start-game dialog is answered before the
 logged loop (ParityRunner.java:524-525; every game shows it, GameCache.java:220), and a dialog shown
@@ -108,7 +159,7 @@ Dialogs (11):
 | selectSkill | a | only site inducements/mixed/prayers/IntensiveTrainingHandler.java:40, a prayer; bb2016 has no prayers |
 | swarming, swarmingError | a | only sites skillbehaviour/bb2016/SwarmingBehaviour.java:64, :126; Swarming is not a bb2016 skill (user ruling 11-20) |
 | startGame | f | every game; answered before the logged loop (ParityRunner.java:524-525) |
-| kickoffReturn | f | StepKickoffReturn.java:167; KickoffReturn on the Java stack at 13 logged decisions (the return's own Select sequence); shown under INIT_SELECTING, not logged (ParityRunner.java:549) |
+| kickoffReturn | f | StepKickoffReturn.java:167; KickoffReturn on the Java stack at 25 logged decisions in cert40h (cert27: 13) (the return's own Select sequence); shown under INIT_SELECTING, not logged (ParityRunner.java:549) |
 | concedeGame | f | AbstractStep.java:260 on a CLIENT_CONCEDE_GAME request; the agents never concede, the green tapes do (clientConcedeGame 2); tapes keep no dialog log |
 | useIgor | c | bb2016/step_apothecary.rs::a_failed_regeneration_offers_the_igor_and_its_answer_is_applied; a bought Igor and a failed regeneration (bb2016/StepApothecary.java:252) |
 | passBlock | b | a Pass Block player able to move in the pass window (bb2016/pass/StepPassBlock.java:270) |
@@ -140,21 +191,23 @@ Client commands on the 92 tapes (41):
 
 ## bb2020
 
-Steps (14):
+Steps (16):
 
 | id | class | evidence / what fields it |
 |---|---|---|
 | InitKickTeamMate, KickTeamMate, KickTeamMateDoubleRolled, EndKickTeamMate | a | only pusher generator/bb2016/KickTeamMate.java:25-43 (`@RulesCollection(BB2016)` :14); a bb2020 kick runs the TTM sequence (bb2020/move/StepInitMoving.java:222, bb2020/ttm/StepInitThrowTeamMate.java:171) |
 | PlayCard | a | bb2020's card set is empty (ffb-common inducement/bb2020/Cards.java:11) |
-| Prayers | f | the U4.3 purchase / prayer cells: reports prayerAmount 10, prayerRoll 2,139 in cert27 (bb2020/start/StepBuyCardsAndInducements.java:677 pushes it) |
-| WeatherMage | f | report weatherMageRoll 70 / 70 in cert27 |
-| Wizard | f | report wizardUse 60 / 60 in cert27 |
-| PileDriver, DropActingPlayer | f | the pileDriver cell: dialog pileDriver 14 in cert27 (generator/mixed/PileDriver.java:25,38 from bb2020/block/StepEndBlocking.java:201) |
-| StallingPlayer | f | report throwAtStallingPlayer 1 in cert27's game suites, 0 in cert29's (bb2020/StepEndTurn.java:621-634) |
-| InitLookIntoMyEyes, LookIntoMyEyes | c | step/mixed/step_init_look_into_my_eyes.rs (5), step/bb2020/step_look_into_my_eyes.rs (16); the U4.3 lookIntoMyEyes cell declares it, but Boa is never next to the carrier (report lookIntoMyEyesRoll 0) |
+| Prayers | f | the U4.3 purchase / prayer cells: reports prayerAmount 10, prayerRoll 2,127 in cert40h (bb2020/start/StepBuyCardsAndInducements.java:677 pushes it) |
+| WeatherMage | f | report weatherMageRoll 70 / 70 in cert40h |
+| Wizard | f | report wizardUse 60 / 60 in cert40h |
+| PileDriver, DropActingPlayer | f | the pileDriver cell: dialog pileDriver 15 in cert40h (generator/mixed/PileDriver.java:25,38 from bb2020/block/StepEndBlocking.java:201) |
+| StallingPlayer | f | report throwAtStallingPlayer 1 in cert27's game suites, 0 in cert29's and cert40h's (bb2020/StepEndTurn.java:621-634) |
+| InitLookIntoMyEyes, LookIntoMyEyes | f | report lookIntoMyEyesRoll 1 / 1 in cert40h's engine suites, produced only by bb2020/StepLookIntoMyEyes.java:137 (no view game ran it); tests step/mixed/step_init_look_into_my_eyes.rs (5), step/bb2020/step_look_into_my_eyes.rs (16) |
+| CatchOfTheDay | f | report catchOfTheDay 5 / 5 in cert40h's engine suites; only producer bb2020/StepCatchOfTheDay.java:144. cert29 counted it in two star-view games, cert40h's view games for those cells draw none |
+| QuickBite | f | ran once in cert29's green star view (renegades_37730_vs_underworld guffle_pussmaw\|akhorne_the_squirrel); none in cert40h's green games (fixed seed set). Head mixed/StepQuickBite.java = 3.2.0's; tests step/mixed/step_quick_bite.rs (16); pushed from bb2020/shared/StepCatchScatterThrowIn.java:447 |
 | ReportStabInjury | c | step/bb2020/multiblock/step_report_stab_injury.rs (7); bb2020 StepMultipleBlockFork.java:119 for a Stab target of a Multiple Block (squad dark_elf_stabmb_sk, U4.3) |
 
-Reports (17):
+Reports (16):
 
 | kind | class | evidence / what fields it |
 |---|---|---|
@@ -167,14 +220,13 @@ Reports (17):
 | pilingOn | a | skillbehaviour/bb2020/PilingOnBehaviour.java: its `eligible()` is false (U4.3) |
 | weepingDaggerRoll | a | Java-proved unreachable in bb2020 (U4.3 note) |
 | defectingPlayers | c | bb2020/end/step_player_loss.rs::defecting_players_report_added_when_eligible_player_exists; post-match player loss |
-| lookIntoMyEyesRoll | c | bb2020/step_look_into_my_eyes.rs::successful_roll_adds_look_into_my_eyes_roll_report_and_skill_use_report |
-| showStarReRollLost | c | bb2020/step_end_turn.rs::one_drive_rerolls_are_taken_back_out_of_the_pool_at_end_of_drive; Count Luthor's re-roll unused at drive end |
-| throwAtStallingPlayer | f | 1 in cert27's game suites, 0 in cert29's draw; a player stalling with the ball at turn end (bb2020/StepEndTurn.java:621-634) |
+| prayerWasted | c | inducements/mixed/prayers/intensive_training_handler.rs::a_player_with_nothing_to_learn_reports_the_prayer_wasted; a prayer with nobody eligible (RandomSelectionPrayerHandler.java:23-24, DialogPrayerHandler.java:31-32, IntensiveTrainingHandler.java:42). Reached 2 / 2 in cert29's fresh-seed game suites; the fixed seed set's 2,127 bb2020 prayer rolls draw none |
+| throwAtStallingPlayer | f | 1 in cert27's game suites, 0 in cert29's and cert40h's draws; a player stalling with the ball at turn end (bb2020/StepEndTurn.java:621-634) |
 | passBlock | b | a Pass Block player moving in the window (step/mixed/pass/StepPassBlock.java) |
 
-Roll events (6): cardEffectRoll a (empty card set); safeThrowRoll a (no bb2020 producer);
-weepingDaggerRoll a (as the report); lookIntoMyEyesRoll c (as the report); balefulHexRoll n (report
-balefulHex reached); specialEffectRoll n (spellEffectRoll reached).
+Roll events (5): cardEffectRoll a (empty card set); safeThrowRoll a (no bb2020 producer);
+weepingDaggerRoll a (as the report); balefulHexRoll n (report balefulHex reached); specialEffectRoll n
+(spellEffectRoll reached).
 
 Dialogs (14):
 
@@ -182,7 +234,7 @@ Dialogs (14):
 |---|---|---|
 | pilingOn | a | only site skillbehaviour/bb2020/PilingOnBehaviour.java:141, whose `eligible()` is false (as the report) |
 | startGame | f | as bb2016 |
-| kickoffReturn | f | KickoffReturn on the Java stack at 150 logged decisions; shown under INIT_SELECTING (as bb2016) |
+| kickoffReturn | f | KickoffReturn on the Java stack at 91 logged decisions in cert40h (cert27: 150); shown under INIT_SELECTING (as bb2016) |
 | concedeGame | f | the green bb2020 tapes concede (clientConcedeGame 10); the agents never do |
 | briberyAndCorruptionReRoll | b | a failed bribe with Bribery and Corruption bought (bb2020/foul/StepBribes.java:227, StepEndTurn.java:546) |
 | confirmEndAction | b | ending an action with moves left under the client's confirm option (bb2020/StepSelectBlitzTarget.java:233, gaze/StepSelectGazeTarget.java:214); the StepInitSelecting site (:149) is not logged |
@@ -215,21 +267,25 @@ Client commands on the 300 bb2020 tapes (25):
 
 ## bb2025
 
-Steps (15):
+Steps (22):
 
 | id | class | evidence / what fields it |
 |---|---|---|
 | InitKickTeamMate, KickTeamMate, KickTeamMateDoubleRolled, EndKickTeamMate | a | only pusher generator/bb2016/KickTeamMate.java:25-43; a bb2025 kick runs the TTM sequence (bb2025/move/StepInitMoving.java:228, bb2025/ttm/StepInitThrowTeamMate.java:172) |
 | KickoffScatterRollAskAfter | f | generator/bb2025/Kickoff.java:39-40 pushes it at every kick-off when askForKickAfterRoll is on; the green options cell askForKickAfterRoll=true bb2025 runs it; the options suite keeps no step counts |
-| ThrowARock | f | green bb2025 tapes use Throw a Rock; bb2025/inducements/StepInitInducement.java:138-140 pushes it |
-| WeatherMage | f | report weatherMageRoll 60 / 60 in cert27; StepInitInducement.java:135-136 |
-| Wizard | f | report wizardUse 60 / 60 in cert27; StepInitInducement.java:131-133 |
-| Prayer | f | report prayerRoll 110 / 110 in cert27 (bb2025/start/StepPrayers.java:120) |
-| PileDriver, DropActingPlayer | f | the pileDriver cell: dialog pileDriver 6 in cert27 (bb2025/block/StepEndBlocking.java:209) |
-| Pro, InitLookIntoMyEyes, LookIntoMyEyes | f | each ran once in cert24's green client views (the cert27 census's step counts), none in cert29's views (the cross view stopped at 1,013 of 1,640 bb2025 cells); the U4.3 lookIntoMyEyes cell declares Look Into My Eyes |
+| ThrowARock | f | green bb2025 tapes use Throw a Rock (throwARock used 65); bb2025/inducements/StepInitInducement.java:138-140 pushes it |
+| WeatherMage | f | report weatherMageRoll 60 / 60 in cert40h; StepInitInducement.java:135-136 |
+| Wizard | f | report wizardUse 60 / 60 in cert40h; StepInitInducement.java:131-133 |
+| Prayer | f | report prayerRoll 110 / 110 in cert40h (bb2025/start/StepPrayers.java:120) |
+| PileDriver, DropActingPlayer | f | the pileDriver cell: dialog pileDriver 13 in cert40h (bb2025/block/StepEndBlocking.java:209) |
+| InitLookIntoMyEyes, LookIntoMyEyes | f | each ran once in cert24's green client views (the cert27 census's step counts), none in cert29's or cert40h's views; the U4.3 lookIntoMyEyes cell declares Look Into My Eyes |
+| MultipleBlockFork, BlockRollMultiple, DauntlessMultiple, DoubleStrength, FoulAppearanceMultiple, DispatchDumpOff, ApothecaryMultiple | f | the cert40h skill suite plays Multiple Block at head: dialog reRollBlockForTargetsProperties 16 (only site bb2025/mutliblock/StepBlockRollMultiple.java:448 head, :446 at 3.2.0) and useApothecaries 1 (StepApothecaryMultiple.java:667 head, :366 at 3.2.0) in khemri_sk, nippon_sk and undead_sk games; the sequence generator/bb2025/MultiBlock.java:32-41 + StepMultipleBlockFork.java:90-99 (identical at head and 3.2.0) runs all seven before that dialog. cert29's counts were one star-view game (dwarf_vs_norse grim_ironjaw\|lord_borak_the_despoiler); the census counts Rust steps from the views only |
+| Treacherous | f | ran once in cert29's green star view (vampire_vs_goblin skrull_halfheight\|hakflem_skuttlespike); no cert40h green bb2025 game shows skillUse treacherous. Head bb2025/StepTreacherous.java = 3.2.0's (pushed from shared/StepInitSelecting.java:414, StepEndSelecting.java:404-407); tests step/bb2025/step_treacherous.rs (16) |
 | QuickBite | c | step/mixed/step_quick_bite.rs (16); bb2025/shared/StepCatchScatterThrowIn.java:413; Guffle Pusmaw fielded |
 
-Reports (24):
+Pro is reached in cert40h (2 runs, star view; cert29's zero row is dropped).
+
+Reports (25):
 
 | kind | class | evidence / what fields it |
 |---|---|---|
@@ -243,24 +299,28 @@ Reports (24):
 | gameOptions, nervesOfSteel, teamEvent | a | no `new` anywhere in ffb-server |
 | fumbblResultUpload, timeoutEnforced | a | FUMBBL mode only; wall-clock timer |
 | cardDeactivated, playCard | a | bb2025 has no cards |
+| modifiedDodgeResultSuccessful | a | head: the head's bb2025/move/StepMoveDodge.java adds no such report (3.2.0 adds it at :463-553); the modifier skill is picked in the reRollModifierChoice dialog (:529-530) and reported as skillUse ADD_DODGE_MODIFIER / PASS_DODGE_WITHOUT_MODIFIERS (:543-546), upstream 0391fa3ec. cert29: 5 / 5 |
+| teamCaptainRoll | a | head: the head's mechanic/bb2025/RollMechanic.java useTeamReRoll (:411-418) rolls no Team Captain (3.2.0 :411, :416-428, :435); upstream 5f36d8db7 "Remove re-roll saving from Team Captain", head test RollMechanicTeamCaptainTest.java:113-115. cert29: 1,734 / 1,734 |
 | defectingPlayers | c | bb2025/end/step_player_loss.rs::defecting_players_report_added_when_eligible_player_exists |
 | lookIntoMyEyesRoll | c | bb2025/step_look_into_my_eyes.rs::successful_roll_adds_look_into_my_eyes_roll_report_and_skill_use_report; Boa never next to the carrier (U4.3) |
 | prayerEnd | c | factory/mixed/prayer_handler_factory.rs tests; a drive / half prayer ending |
 | prayerWasted | c | inducements/mixed/prayers/intensive_training_handler.rs tests |
 | skillWasted | c | bb2025/step_baleful_hex.rs::skill_wasted_report_on_end_player_action; a declared special with no target |
 | passBlock | b | a Pass Block player moving in the window |
-| showStarReRollLost | b | Count Luthor's Star of the Show re-roll unused at drive end (bb2025/StepEndTurn, ReportShowStarReRollsLost in step_end_turn.rs:223); no Rust test names it |
 
-Roll events (6): cardEffectRoll a (no cards); safeThrowRoll, weepingDaggerRoll a (no bb2025 producer);
-lookIntoMyEyesRoll c (as the report); balefulHexRoll n (report balefulHex reached); specialEffectRoll n
-(spellEffectRoll reached).
+showStarReRollLost is reached in cert40h (1 / 1; cert29's b row is dropped).
 
-Dialogs (14):
+Roll events (7): cardEffectRoll a (no cards); safeThrowRoll, weepingDaggerRoll a (no bb2025 producer);
+teamCaptainRoll a (head, as the report); lookIntoMyEyesRoll c (as the report); balefulHexRoll n (report
+balefulHex reached); specialEffectRoll n (spellEffectRoll reached).
+
+Dialogs (15):
 
 | id | class | evidence / what fields it |
 |---|---|---|
 | startGame | f | as bb2016 |
-| kickoffReturn | f | KickoffReturn on the Java stack at 163 logged decisions; shown under INIT_SELECTING |
+| reRollForTargets | a | head: the head builds DialogReRollForTargetsPropertiesParameter for bb2025 (skillbehaviour/bb2025/AbstractStepModifierMultipleBlock.java:33, upstream 4f32a2865; reached as reRollForTargetsProperties 1) and reRollForTargets for bb2020 only (skillbehaviour/bb2020/AbstractStepModifierMultipleBlock.java:20); 3.2.0 built it for both at skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175. cert29: 1 |
+| kickoffReturn | f | KickoffReturn on the Java stack at 93 logged decisions in cert40h (cert27: 163); shown under INIT_SELECTING |
 | concedeGame | f | the green bb2025 tapes concede (clientConcedeGame 41); the agents never do |
 | briberyAndCorruptionReRoll | b | a failed bribe with Bribery and Corruption bought (bb2025/foul/StepBribes.java:227, StepEndTurn.java:564) |
 | confirmEndAction | b | bb2025/StepSelectBlitzTarget.java:225 (StepInitSelecting :153 is not logged) |
@@ -268,31 +328,39 @@ Dialogs (14):
 | kickOffResult | b | bb2025/kickoff/StepKickoffResultRoll.java:92 |
 | kickSkill | b | a Kick player when the kick-off scatter is asked after the roll (bb2025/kickoff/StepKickoffScatterRollAskAfter.java:132) |
 | passBlock | b | as the report |
-| reRollRegenerationMultiple, useApothecaries | b | two casualties of one Multiple Block (bb2025/mutliblock/StepApothecaryMultiple.java:366, :684) |
+| opponentBlockSelectionProperties | b | a Multiple Block whose defender picks the die (bb2025/mutliblock/StepBlockRollMultiple.java:444 head, :442 at 3.2.0; unchanged). cert29's 2 were one skill-suite game on a fresh seed (bb2025 nippon_sk s1279555); the fixed nippon_sk seeds play Multiple Block but never hand the defender the choice; no Rust test builds the dialog |
+| reRollRegenerationMultiple | b | a failed regeneration of a Multiple Block casualty (bb2025/mutliblock/StepApothecaryMultiple.java:684 at 3.2.0, :964-969 head); useApothecaries is reached in cert40h (1) |
 | setupError | b | an illegal setup (mechanic/bb2025/SetupMechanic.java:122) |
 | swarmingError | b | too many Swarming players (bb2025/kickoff/StepSwarming.java:118) |
 | useChainsaw | b | a Pile Driver by a Chainsaw player (step/mixed/foul/StepPileDriver.java:106) |
 
-Inducements on the green tapes (8): bretonnianPastries, bugmansXXXXXX, dwarfenWisdom, infamousStaff,
-josefBugman, mortuaryAssistant, plagueDoctor, prayers b: no green bb2025 tape holds one (the pregame
-purchase cells buy through COVERAGE_INDUCEMENTS / coverageStaff; their reports name no kind).
+Inducements on the green tapes (5): bretonnianPastries, bugmansXXXXXX, dwarfenWisdom, infamousStaff,
+josefBugman b: no green bb2025 tape holds one (the pregame purchase cells buy through COVERAGE_INDUCEMENTS /
+coverageStaff; their reports name no kind). mortuaryAssistant, plagueDoctor and prayers are reached in
+cert40h (the BC set's tapes start at the pregame).
 
-Client commands on the green tapes (27):
+Prayers (1): BLESSED_STATUE_OF_NUFFLE f: the head renamed roll 8 BLESSING_OF_NUFFLE (head
+inducement/bb2025/Prayer.java:93, Prayers.java:15; upstream 44a4a49ff), rolled 6 times in cert40h; the
+census denominator `data/prayers/bb2025_prayers.json` keeps 3.2.0's id (Prayer.java:93 at 3.2.0).
+
+Client commands on the green tapes (18):
 - a, no Java handler: blitzTargetSelected, clientJourneymen.
 - a, handled only by other editions' classes: clientPettyCash, clientBuyCard (bb2016),
   clientSelectCardToBuy, clientUseIgors (bb2020).
-- b, pregame (FUMBBL tapes start after it): clientStartGame, clientBuyInducements.
 - b, handled in bb2025, not on the tapes: clientBlitzMove, clientUseReRollForTarget, clientKickTeamMate
-  (bb2025/move/StepEndMoving.java:163; bb2025 clients kick with clientThrowTeamMate), clientSwoop,
-  clientUseApothecaries, clientSetBlockTargetSelection, clientUnsetBlockTargetSelection,
-  clientSynchronousMultiBlock, clientBlockOrReRollChoiceForTarget, clientPileDriver, clientUseChainsaw,
-  clientUseFumblerooskie, clientPrayerSelection, clientUseTeamMatesWisdom, clientThrowKeg,
-  clientKickOffResultChoice, clientUseMultiBlockDiceReRoll, clientPickUpChoice, clientPuntToCrowd.
+  (bb2025/move/StepEndMoving.java:163; bb2025 clients kick with clientThrowTeamMate),
+  clientUseApothecaries, clientSetBlockTargetSelection, clientUnsetBlockTargetSelection, clientUseChainsaw,
+  clientUseFumblerooskie, clientUseTeamMatesWisdom, clientThrowKeg, clientKickOffResultChoice,
+  clientPickUpChoice.
+- Reached in cert40h (BC set and cert40 replay suite): clientStartGame, clientBuyInducements, clientSwoop,
+  clientSynchronousMultiBlock, clientBlockOrReRollChoiceForTarget, clientPileDriver, clientPrayerSelection,
+  clientUseMultiBlockDiceReRoll, clientPuntToCrowd.
 
 ## Open b rows
 
 Left as reached-but-not-fielded at the suites' fixed sizes (U4.3 added the cells that could field the
 cert24 list): passBlock (all editions), the setup / swarming error dialogs (both agents play legal
 setups), pettyCash (bb2016 treasury), the Bribery and Corruption re-roll and kick-off-result choice
-dialogs, the Multiple Block apothecary dialogs, Mortuary Assistant, Chainsaw Pile Driver,
-showStarReRollLost (bb2025), the tape-only inducement kinds and client commands (more tapes).
+dialogs, the Multiple Block apothecary dialogs, Mortuary Assistant, Chainsaw Pile Driver, the bb2025
+defender's die choice of a Multiple Block (opponentBlockSelectionProperties, a fixed-seed-set loss at
+cert40h), the tape-only inducement kinds and client commands (more tapes).
