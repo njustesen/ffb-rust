@@ -6,7 +6,7 @@
   "n": 100,
   "corpus": 2178
  },
- "recorded": "2026-12-14 from run D:/ffb_scratch/replay_suite_u24 (cert13 head, in-repo jar, 3 workers, 56 min): 80 whistles, 20 stops with signatures, labelled UNLABELLED until U2.2 buckets them; 0 tape failures, 102,855 commands each side",
+ "recorded": "2026-12-14 from run D:/ffb_scratch/replay_suite_u24 (cert13 head, in-repo jar, 3 workers, 56 min): 80 whistles, 20 stops with signatures, labelled UNLABELLED until U2.2 buckets them; 0 tape failures, 102,855 commands each side. 2026-12-22: the three bb2020 improvements of the cert38 run taken (D:/ffb_replay_suite/cert38, profile 3.2.0, 133,875 commands each side): 1875516 and 1875810 now reach the whistle, 1874932 stops later (332 -> 341)",
  "replays": [
   {
    "id": "1963650",
@@ -547,8 +547,8 @@
    "edition": "bb2020",
    "path": "D:/ffb_replays/bb2020_u31/1874932.ffbr",
    "end": "UNLABELLED",
-   "sync": 332,
-   "sig": "step BLOOD_LUST turnMode REGULAR dialog DialogBloodlustActionParameter acting 17509859"
+   "sync": 341,
+   "sig": "step INIT_MOVING turnMode REGULAR dialog null acting 17509859"
   },
   {
    "id": "1874965",
@@ -649,9 +649,8 @@
    "id": "1875516",
    "edition": "bb2020",
    "path": "D:/ffb_replays/bb2020_u31/1875516.ffbr",
-   "end": "UNLABELLED",
-   "sync": 806,
-   "sig": "step WEATHER_MAGE turnMode REGULAR dialog DialogInformationOkayParameter acting null"
+   "end": "whistle",
+   "sync": 2385
   },
   {
    "id": "1875556",
@@ -699,9 +698,8 @@
    "id": "1875810",
    "edition": "bb2020",
    "path": "D:/ffb_replays/bb2020_u31/1875810.ffbr",
-   "end": "UNLABELLED",
-   "sync": 39,
-   "sig": "step KICKOFF_SCATTER_ROLL turnMode KICKOFF dialog DialogKickSkillParameter acting null"
+   "end": "whistle",
+   "sync": 3315
   },
   {
    "id": "1875821",
@@ -922,5 +920,6 @@
    "source": "the ids of D:/ffb_scratch/bb2016_92h",
    "about": "U3.4: 20 bb2016 replays drawn by random.Random(2412).sample from 91 (the ids of D:/ffb_scratch/bb2016_92h)"
   }
- }
+ },
+ "profile": "3.2.0"
 }
