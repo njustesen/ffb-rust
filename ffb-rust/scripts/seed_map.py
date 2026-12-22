@@ -47,7 +47,9 @@ BLOCKS = {
     "view_mirror_1.0": (2,  {"head": 50001}),
     "view_mirror_0":   (2,  {"head": 60001}),
     "view_mirror_1e6": (2,  {"head": 70001}),
-    "bc":              (1,  {"head": 80001}),     # bc_set.py BC_SEED_BASE = 80000
+    # bc_set.py BC_SEED_BASE = 80000; the BC set plays BB2025 at the BASE revision (bc_set never
+    # sets FFB_SERVER_REVISION), so its block is the base one (a head block made cert_tally crash).
+    "bc":              (1,  {"base": 80001}),
     "bias":            (2,  {"head": 120001, "base": 100001}),
 }
 

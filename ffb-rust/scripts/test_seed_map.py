@@ -43,8 +43,8 @@ def test_blocks():
         assert s <= a and b < s + seed_map.BLOCK, f"{suite}/{rev} {cell} {a}-{b} outside its block"
     # bc_set.py --fixed plays game i on BC_SEED_BASE + i: the map's BC block must agree.
     base = int(re.search(r"^BC_SEED_BASE = (\d+)", open(os.path.join(HERE, "bc_set.py"), encoding="utf-8").read(), re.M).group(1))
-    assert seed_map.seeds_for("bc", "1", "head") == (base + 1, base + 1)
-    assert seed_map.seeds_for("bc", "1000", "head") == (base + 1000, base + 1000)
+    assert seed_map.seeds_for("bc", "1", "base") == (base + 1, base + 1)
+    assert seed_map.seeds_for("bc", "1000", "base") == (base + 1000, base + 1000)
     print(f"ok  {len(spans)} blocks disjoint, every suite inside its block, BC = bc_set.py BC_SEED_BASE {base}")
 
 
