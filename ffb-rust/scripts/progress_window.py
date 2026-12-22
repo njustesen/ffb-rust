@@ -786,11 +786,11 @@ def main():
                 yb = max(py(pending), py(pts[-1][1])) + 5
                 screen.blit(lab, (min(px(now) + 8, gx + gw - lab.get_width()), yb))
 
-        plot(20, f"R6.1 (closed): replays to whistle, of {FULL_SET}", wpts, FULL_SET,
+        plot(20, f"History 12-12: replays to whistle, of {FULL_SET}", wpts, FULL_SET,
              (0, 200, 400, 600, 800), str, str, target=FULL_SET, pending=live_whistle)
         top_dec = max([v for _, v in dpts] + [d_target, 1])
         dmax = max(100000, -(-int(top_dec * 1.1) // 100000) * 100000)
-        plot(40 + bw3, f"R6.1 (closed): decisions in the {FULL_SET}", dpts, dmax, range(0, dmax + 1, 200000),
+        plot(40 + bw3, f"History 12-12: decisions in the {FULL_SET}", dpts, dmax, range(0, dmax + 1, 200000),
              lambda v: f"{v // 1000}k" if v else "0", lambda v: f"{v / 1000:.0f}k", target=d_target or None,
              pending=live_dec)
         # what "not counted" means, under the plots' row when a finished run was not saved
