@@ -637,12 +637,15 @@ def star_suite(cen, cert, suite_root):
 # U4.1: the game suites keep each game's logs (ffb-parity's --out root per cell) on D:; the verdict
 # lines in <suite-root>/<suite>_<cert>/scratch/sweep_w*.log name each cell's seeds, and seeds are
 # unique across runs (seed_alloc.py), so a green line's seeds find its games under the suite's root.
-GAME_SUITES = (('mirror', 'mirror_%s', 'D:/ffb_star/mirror_%s'), ('bias', 'bias_%s', 'D:/ffb_star/bias_%s'),
-               ('cross', 'cross_%s', 'D:/ffb_star/cross_%s'), ('star', 'starjobs_%s', 'D:/ffb_star/%s'))
+# Games per cell a green line may name: mirror / bias / star 2; cross 1 on the fixed seed set
+# (scripts/seed_map.py, 2026-12-21), 2 before it. cert40h's census passed 2 for every suite and so
+# dropped all 4,012 one-game cross cells.
+GAME_SUITES = (('mirror', 'mirror_%s', 'D:/ffb_star/mirror_%s', 2), ('bias', 'bias_%s', 'D:/ffb_star/bias_%s', 2),
+               ('cross', 'cross_%s', 'D:/ffb_star/cross_%s', (1, 2)), ('star', 'starjobs_%s', 'D:/ffb_star/%s', 2))
 
 
 def game_suites(cen, cert, suite_root):
-    for label, logdir, root in GAME_SUITES:
+    for label, logdir, root, per_cell in GAME_SUITES:
         logs = sorted(glob.glob(os.path.join(suite_root, logdir % cert, 'scratch', 'sweep_w*.log')) +
                       glob.glob(os.path.join(suite_root, logdir % cert, 'scratch', 'sweep_w*.lost')))
         root = root % cert
@@ -653,7 +656,7 @@ def game_suites(cen, cert, suite_root):
         src = 'game-' + label
         for f in logs:
             for line in open(f, encoding='utf-8', errors='replace'):
-                if 'PARITY:' not in line or not cert_tally.strict(line, 2, False):
+                if 'PARITY:' not in line or not cert_tally.strict(line, per_cell, False):
                     continue
                 m = re.search(r' (bb20\d\d) ', line)
                 if not m:
@@ -911,8 +914,8 @@ def main():
          % (a.bb2016_tapes, a.bb2016_verdicts),
          '| bb2020 tapes (U3.2 `bb2020_u31`) | the directory each verdict line names | `OK` line in `%s` (Rust '
          'tape_replay; Java recorded the tape) | as above |' % '`, `'.join(a.bb2020_verdicts.split(',')),
-         '| BC tapes | `D:/ffb_bcset/%s/games/s<seed>/tape/*/` | `bc GREEN` verdict | as above, plus the '
-         'pregame (clientBuyInducements) |' % a.bc_set, '',
+         '| BC tapes | `%s/games/s<seed>/tape/*/` | `bc GREEN` verdict | as above, plus the '
+         'pregame (clientBuyInducements) |' % os.path.join('D:/ffb_bcset', a.bc_set).replace('\\', '/'), '',
          'A replay is counted once: its replay-suite tape before the same id in a tape set. '
          '**Gaps in the evidence:** steps, reports and dice events have no tape source (the tapes keep '
          'commands and dice, not what the engines did with them); a bb2020 tape starts before the '
