@@ -46,6 +46,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Decision engine for the AI client.
@@ -110,7 +111,15 @@ public class AiDecisionEngine implements Runnable {
     public void run() {
         while (running) {
             try {
-                tick();
+                // The model is read under the lock the network thread applies server commands
+                // with: a tick never sees a command half-applied. pause() lets go of it.
+                ReentrantLock modelLock = client.modelLock();
+                modelLock.lock();
+                try {
+                    tick();
+                } finally {
+                    modelLock.unlock();
+                }
                 Thread.sleep(POLL_INTERVAL_MS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -118,6 +127,22 @@ public class AiDecisionEngine implements Runnable {
             } catch (Exception e) {
                 System.err.println("[AiDecisionEngine] Error in tick: " + e.getMessage());
                 e.printStackTrace(System.err);
+            }
+        }
+    }
+
+    /** Sleeps inside a tick with the model lock released, so server commands go on being applied. */
+    private void pause(long millis) throws InterruptedException {
+        ReentrantLock modelLock = client.modelLock();
+        int holds = modelLock.getHoldCount();
+        for (int i = 0; i < holds; i++) {
+            modelLock.unlock();
+        }
+        try {
+            Thread.sleep(millis);
+        } finally {
+            for (int i = 0; i < holds; i++) {
+                modelLock.lock();
             }
         }
     }
@@ -202,11 +227,11 @@ public class AiDecisionEngine implements Runnable {
                     // Log game result immediately when GAME_STATISTICS is confirmed —
                     // the game is over and SPECTATE state may never be reached.
                     if (dialogParam.getId() == DialogId.GAME_STATISTICS) {
-                        Thread.sleep(POST_DIALOG_WAIT_MS);
+                        pause(POST_DIALOG_WAIT_MS);
                         logGameResult(game);
                         return;
                     }
-                    Thread.sleep(POST_DIALOG_WAIT_MS);
+                    pause(POST_DIALOG_WAIT_MS);
                     if (isErrorAcknowledgement(dialogParam)) {
                         // fall through to active state (e.g. SETUP_ERROR → fix setup)
                     } else {
@@ -254,7 +279,7 @@ public class AiDecisionEngine implements Runnable {
             boolean requiresBothSides = (stateId == ClientStateId.START_GAME);
             if (requiresBothSides || homePlaying) {
                 handleActiveState(stateId, game);
-                Thread.sleep(POST_ACTION_WAIT_MS);
+                pause(POST_ACTION_WAIT_MS);
             }
         }
     }

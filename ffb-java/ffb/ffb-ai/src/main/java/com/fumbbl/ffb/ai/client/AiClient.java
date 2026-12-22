@@ -5,8 +5,10 @@ import com.fumbbl.ffb.IClientPropertyValue;
 import com.fumbbl.ffb.ai.mcts.BbMctsSearch;
 import com.fumbbl.ffb.client.ClientParameters;
 import com.fumbbl.ffb.client.FantasyFootballClientAwt;
+import com.fumbbl.ffb.client.handler.ClientCommandHandlerFactory;
 
 import java.io.IOException;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Headless AI client that extends the standard AWT client.
@@ -42,6 +44,32 @@ public class AiClient extends FantasyFootballClientAwt {
 
     public boolean isHome() {
         return home;
+    }
+
+    /** Created on first use: the superclass constructor may already ask for the factory, before
+     *  this class's fields are initialised (so no initialiser here). */
+    private volatile ModelLockingCommandHandlerFactory lockingFactory;
+
+    /** Every server command runs through this factory, under {@link #modelLock()}. */
+    @Override
+    public ClientCommandHandlerFactory getCommandHandlerFactory() {
+        ModelLockingCommandHandlerFactory factory = lockingFactory;
+        if (factory == null) {
+            synchronized (AiClient.class) {
+                factory = lockingFactory;
+                if (factory == null) {
+                    factory = new ModelLockingCommandHandlerFactory(this);
+                    lockingFactory = factory;
+                }
+            }
+        }
+        return factory;
+    }
+
+    /** Held by the network thread while it applies a server command to the model; the
+     *  decision engine holds it while it reads the model and decides. */
+    public ReentrantLock modelLock() {
+        return ((ModelLockingCommandHandlerFactory) getCommandHandlerFactory()).modelLock();
     }
 
     /** Set by AiMain's -nosound: the sound setting reads "off" whatever the ini or the server's user settings say. */
