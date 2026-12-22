@@ -616,6 +616,31 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
     }
 
+    /// Java bb2020/gaze/StepSelectGazeTarget.java, the twin of StepSelectBlitzTarget's own
+    /// team-mate case: a selected player of the acting team who is not the gazer fails :212 and
+    /// :220, so the else at :240-243 puts the turn mode back (:241) and ends with NEXT_STEP
+    /// (:242); no target selection state, no player marked.
+    #[test]
+    fn selecting_an_own_team_mate_restores_the_turn_mode_and_goes_on() {
+        use ffb_model::model::player::Player;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::Regular);
+        game.acting_player.player_id = Some("home_p1".into());
+        game.team_home.players.push(Player { id: "home_p2".into(), nr: 2, ..Default::default() });
+        let mut step = StepSelectGazeTarget::new();
+        step.goto_label_on_end = "END".into();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.turn_mode, TurnMode::SelectGazeTarget);
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "home_p2".into() },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep, ":242 NEXT_STEP");
+        assert!(out.prompt.is_none());
+        assert_eq!(game.turn_mode, TurnMode::Regular, ":241 setTurnMode(getLastTurnMode())");
+        assert!(game.field_model.target_selection_state.is_none());
+    }
+
     #[test]
     fn set_parameter_goto_label_on_end() {
         let mut step = StepSelectGazeTarget::new();

@@ -79,6 +79,13 @@ impl SetupMechanicTrait for SetupMechanic {
                 available_players += 1;
             }
 
+            // Java :73-75 reads the skill property and the state only, never the coordinate: the
+            // check runs for a player with no coordinate too (:52-71 count nothing for null,
+            // FieldCoordinateBounds.isInBounds(null) is false).
+            if *needs_to_be_set_up && state.map(|s| s.base()).unwrap_or(0) == PS_RESERVE {
+                must_field_captain = true;
+            }
+
             let Some(coord) = coord else { continue };
 
             let in_home_half = FieldCoordinateBounds::HALF_HOME.is_in_bounds(coord);
@@ -108,14 +115,6 @@ impl SetupMechanicTrait for SetupMechanic {
             let on_los_away = FieldCoordinateBounds::LOS_AWAY.is_in_bounds(coord);
             if (home_team && on_los_home) || (!home_team && on_los_away) {
                 players_on_los += 1;
-            }
-
-            // BB2025 captain rule: if player has needsToBeSetUp and is in reserve, must field.
-            if *needs_to_be_set_up {
-                let base = state.map(|s| s.base()).unwrap_or(0);
-                if base == PS_RESERVE {
-                    must_field_captain = true;
-                }
             }
         }
 
@@ -449,6 +448,30 @@ mod tests {
             "You placed 1 Players on the field. You have to put all players (except Keen Players) on the field.".to_string(),
             "You placed 0 Players on the Line of Scrimmage. You have to put all your Players there.".to_string(),
         ]);
+    }
+
+    /// Java mechanic/bb2025/SetupMechanic.java:73-75: the Team Captain check reads only the
+    /// skill property and the player state. A reserve captain without a coordinate (:51 null;
+    /// `FieldCoordinateBounds.isInBounds(null)` is false, FieldCoordinateBounds.java:82-85, so
+    /// :52-71 count nothing) still sets mustFieldCaptain, and :116-123 show the dialog.
+    #[test]
+    fn a_reserve_captain_without_a_coordinate_must_still_be_fielded() {
+        use ffb_model::enums::PS_RESERVE;
+        let mut game = make_game();
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "1");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "0");
+        add_player(&mut game, "home", "p1", FieldCoordinate::new(5, 7));
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "captain".into(), name: "captain".into(), nr: 2,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::TeamCaptain, value: None }],
+            ..Default::default()
+        });
+        game.field_model.set_player_state("captain", PlayerState::new(PS_RESERVE));
+        assert!(game.field_model.player_coordinate("captain").is_none());
+        assert!(!mechanic().check_setup(&mut game, true));
+        assert_eq!(setup_errors(&game), (Some("home".to_string()),
+            vec!["Your Team Captain is in reserves.".to_string()]));
     }
 
     #[test]

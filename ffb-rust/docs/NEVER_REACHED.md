@@ -93,7 +93,7 @@ coverage loss of the fixed seed set; **census** = a denominator / script issue):
 | bb2025 | step ids (of 178) | 22 | 4 | 17 | 0 | 1 | |
 | bb2025 | report kinds (of 148) | 25 | 20 | | 0 | 5 | |
 | bb2025 | roll events (of 46) | 7 | 4 | | 0 | 1 | 2 |
-| bb2025 | dialogs (of 46) | 15 | 1 | 3 | 0 | 11 | |
+| bb2025 | dialogs (of 46) | 15 | 2 | 3 | 0 | 10 | |
 | bb2025 | inducements on tapes (of 24) | 5 | 0 | | 0 | 5 | |
 | bb2025 | client commands on tapes (of 67) | 18 | 6 | | 12 | 0 | |
 | bb2025 | prayers (of 16) | 1 | 0 | 1 | 0 | 0 | |
@@ -103,8 +103,8 @@ Prayers: 0 zeros in bb2020 (2,127 prayer rolls in the engine suites); bb2025's o
 every edition.
 
 **Unit test only (c), for the certificate:** bb2016 10 (5 reports, 1 roll event, 4 dialogs); bb2020 16
-(1 step, 2 reports, 10 dialogs, 3 inducement kinds; cert29: 7); bb2025 23 (1 step, 5 reports, 1 roll event,
-11 dialogs, 5 inducement kinds). Before the 12-22 unit tests of the open b rows: 7 / 3 / 8. Roll events repeat their
+(1 step, 2 reports, 10 dialogs, 3 inducement kinds; cert29: 7); bb2025 22 (1 step, 5 reports, 1 roll event,
+10 dialogs, 5 inducement kinds; briberyAndCorruptionReRoll is class a at the head). Before the 12-22 unit tests of the open b rows: 7 / 3 / 8. Roll events repeat their
 report's mechanic. (cert24: 23 / 32 / 32; most of the difference is evidence the cert24 census did not
 read, and U4.3's cells.)
 
@@ -327,7 +327,7 @@ Dialogs (15):
 | reRollForTargets | a | head: the head builds DialogReRollForTargetsPropertiesParameter for bb2025 (skillbehaviour/bb2025/AbstractStepModifierMultipleBlock.java:33, upstream 4f32a2865; reached as reRollForTargetsProperties 1) and reRollForTargets for bb2020 only (skillbehaviour/bb2020/AbstractStepModifierMultipleBlock.java:20); 3.2.0 built it for both at skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175. cert29: 1 |
 | kickoffReturn | f | KickoffReturn on the Java stack at 93 logged decisions in cert40h (cert27: 163); shown under INIT_SELECTING |
 | concedeGame | f | the green bb2025 tapes concede (clientConcedeGame 41); the agents never do |
-| briberyAndCorruptionReRoll | c | bb2025/step_end_turn.rs::a_natural_one_saved_by_a_biased_ref_asks_for_the_bribery_and_corruption_re_roll (bb2025/StepEndTurn.java:172-184, :551-565, :807-842, dialog :564), at 3.2.0, where :821 bans on the modified roll and a Biased Referee keeps a natural 1 from a ban. From the Rust switch ARGUE_THE_CALL_NATURAL_BAN on (upstream 5f95b1d62, the head oracle) a natural 1 always bans and is re-rolled at once (:832-833), so the head does not show this dialog (bb2025/step_end_turn.rs::a_natural_one_bans_the_coach_despite_a_biased_referee_from_the_switch_on). The bb2025/foul/StepBribes.java:227 site is not reachable: :218 bans on the natural roll, so a 1 with Bribery and Corruption left is always re-rolled at :223-225 |
+| briberyAndCorruptionReRoll | a | head: neither bb2025 site can build it at the head (D:/ffb_scratch/u14_head, read 12-22). bb2025/StepEndTurn.java: the dialog (:566) needs `playerIdsNaturalOnes` non-empty (:554), and its only `add` (:834) sits in the else of `if (canBeReRolled && coachBanned) … else if (coachBanned)` (:828-836) under `if (canBeReRolled)`; canBeReRolled needs `roll == 1` (:825-826) and coachBanned is `isCoachBanned(roll)` on the natural roll (:817; DiceInterpreter.java:234-236 `roll < 2`), so a re-rollable 1 always takes :828-829 (`reRollArgue`, the re-roll used at once) and :834 is dead. bb2025/foul/StepBribes.java: the dialog (:227) is the `else if (couldReRoll)` of `if (couldReRoll && coachBanned)` (:223-226); couldReRoll needs `roll == 1` (:221) and coachBanned is `isCoachBanned(roll)` (:218), so :224-225 always re-roll. Upstream 5f95b1d62 (Rust switch ARGUE_THE_CALL_NATURAL_BAN; bb2025/step_end_turn.rs::a_natural_one_bans_the_coach_despite_a_biased_referee_from_the_switch_on). At 3.2.0 StepEndTurn.java:821 banned on the modified roll and a Biased Referee kept a natural 1 from a ban, which showed the dialog (:564): that path keeps its unit test, bb2025/step_end_turn.rs::a_natural_one_saved_by_a_biased_ref_asks_for_the_bribery_and_corruption_re_roll. bb2020 stays c: the head's bb2020 classes still ban on the modified roll (bb2020/StepEndTurn.java:820, bb2020/foul/StepBribes.java:218) |
 | confirmEndAction | c | bb2025/step_select_blitz_target.rs::deselecting_an_acted_blitzer_asks_to_confirm_first (bb2025/StepSelectBlitzTarget.java:165-168, :223-229) (StepInitSelecting :153 is not logged) |
 | invalidSolidDefence | c | bb2025/kickoff/step_apply_kickoff_result.rs::a_moved_player_that_was_not_chosen_shows_the_invalid_solid_defence_dialog (bb2025/kickoff/StepApplyKickoffResult.java:286-297, :365-376) |
 | kickOffResult | c | bb2025/kickoff/step_kickoff_result_roll.rs::the_overtime_kick_off_result_dialog_and_both_answers (bb2025/kickoff/StepKickoffResultRoll.java:58, :72, :88-99) |
