@@ -15,6 +15,7 @@ import time
 
 COUNTER = os.environ.get("FFB_SEED_COUNTER", "D:/ffb_scratch/parity_seed_counter.txt")
 FIRST = 1_000_001
+LAST = 1_000_000_000  # scripts/seed_map.py SOAK_FIRST - 1: the soak's seeds start above (test_seed_map.py)
 
 
 def allocate(n: int) -> str:
@@ -47,6 +48,8 @@ def allocate(n: int) -> str:
                 start = max(int(f.read().strip() or FIRST), FIRST)
         except FileNotFoundError:
             start = FIRST
+        if start + n > LAST + 1:
+            raise SystemExit(f"seed_alloc: the fresh range {FIRST}-{LAST} is used up (the soak block starts above it)")
         with open(COUNTER, "w", encoding="utf-8") as f:
             f.write(str(start + n))
     finally:

@@ -122,6 +122,12 @@ To refresh: `python scripts/download_rules.py`
   re-checked on their own seeds; when the fixed set is all green the testing round is done
   (commit, push, plan the next phase with the user). No fresh-seed exploration runs.
   `docs/TEST_STRATEGY.md` "How a test iteration works".
+- **The soak (user, 2026-12-22)** is the only place fresh seeds are played: `scripts/soak.py`
+  plays new games for ever in the background (the suites' cells in turn, game n on seed
+  1,000,000,001 + n at the head, Java through the cache; `D:/ffb_soak/<name>/`, stop with a `STOP`
+  file). It is not part of any suite or certificate and gates nothing. A soak red is fixed with a
+  Rust unit test from the Java class; its seed joins the fixed set only if no unit test can hold
+  the bug. `docs/TEST_STRATEGY.md` "The soak".
 - **Replay parity tests** (the 2,224 FUMBBL replays, `scripts/replay_parity_check.py`) are the
   third tool; they run at the same milestones.
 - **Never** start a seed sweep, a full suite or a cert chain to look for work. The suites run
