@@ -440,6 +440,42 @@ mod tests {
         }
     }
 
+    /// U9.3: u14head StepDwarfenWisdom.java:251-257: one d3, `allowedAmount = min(roll, eligible)`,
+    /// ReportDwarfenWisdomRoll(teamId, roll, allowedAmount), then the DWARFEN_WISDOM player choice
+    /// over the players on the pitch with max `allowedAmount` and min 1.
+    #[test]
+    fn the_wisdom_roll_report_and_dialog_carry_the_d3_and_the_allowed_amount() {
+        use ffb_model::report::i_report::IReport;
+        use ffb_model::report::report_id::ReportId;
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..30u64 {
+            let mut g = game("u14head", true);
+            let mut rng = GameRng::new(seed);
+            let mut step = StepDwarfenWisdom::new();
+            step.start(&mut g, &mut rng);
+            assert!(!g.report_list.has_report(ReportId::DWARFEN_WISDOM_ROLL), "no roll before the inducement is used");
+            step.handle_command(&Action::UseInducement { inducement_type: Some("dwarfenWisdom".into()),
+                card_id: None, player_ids: vec![] }, &mut g, &mut rng);
+            let reports: Vec<_> = g.report_list.get_reports().iter()
+                .filter(|r| r.get_id() == ReportId::DWARFEN_WISDOM_ROLL).filter_map(|r| r.to_json()).collect();
+            assert_eq!(reports.len(), 1);
+            let roll = reports[0]["roll"].as_i64().unwrap();
+            assert!((1..=3).contains(&roll));
+            seen.insert(roll);
+            assert_eq!(reports[0]["nrOfPlayers"].as_i64(), Some(roll.min(2)), "two players on the pitch");
+            assert_eq!(reports[0]["teamId"].as_str(), Some(g.team_home.id.as_str()));
+            match &g.dialog_parameter {
+                Some(DialogParameter::PlayerChoice(p)) => {
+                    assert_eq!(p.player_choice_mode.as_deref(), Some("dwarfenWisdom"));
+                    assert_eq!(p.player_ids, vec!["h1".to_string(), "h2".to_string()]);
+                    assert_eq!((p.max_selects as i64, p.min_selects), (roll.min(2), 1));
+                }
+                other => panic!("expected the player choice, got {:?}", other.as_ref().map(|d| d.get_id())),
+            }
+        }
+        assert_eq!(seen.len(), 3, "every d3 face in 30 seeds");
+    }
+
     /// Java `validDwarfenWisdom`: more players moved than allowed, or an unchosen one moved, keeps
     /// the re-setup waiting.
     #[test]

@@ -74,42 +74,91 @@ coverage loss of the fixed seed set; **census** = a denominator / script issue):
 | bb2025 | dialog | opponentBlockSelectionProperties | c | draw | 2 in cert29, both one skill-suite game (bb2025 nippon_sk seed 1279555, fresh seed); the fixed nippon_sk seeds play Multiple Block but never leave the defender the die choice. Head bb2025/mutliblock/StepBlockRollMultiple.java:444 (3.2.0 :442), unchanged. Test bb2025/mutliblock/step_block_roll_multiple.rs::the_defender_picks_the_die_of_a_roll_that_is_not_the_attackers_choice (decideNextStep :317-325, createDefenderDialogParameter :441-443 at 3.2.0) |
 | bb2025 | prayer | BLESSED_STATUE_OF_NUFFLE | f | census | rolled 6 times under the head's id BLESSING_OF_NUFFLE (head inducement/bb2025/Prayer.java:93, Prayers.java:15 roll 8; upstream 44a4a49ff "Fix blessing of nuffle"; 3.2.0 Prayer.java:93 is BLESSED_STATUE_OF_NUFFLE); the census denominator `data/prayers/bb2025_prayers.json` keeps the 3.2.0 id (U4.2) |
 
+**Head denominators (U9.3), 2026-12-22.** The census can take its denominators from the head Java sources
+(`python -I scripts/census.py cert40h --revision head`, head checkout `D:/ffb_scratch/u14_head`, upstream
+45ff0dc89, read-only; output `D:/ffb_scratch/census_head/CENSUS_head.md` + `census_head.json`, 23:00; nothing
+was played and `docs/CENSUS.md` is not regenerated until the next certificate). The evidence is cert40h's, with
+the cross suite's green games now counted (the census.py fix after the U8.1 run), so some reached counts are
+higher than in the paragraph above (bb2025 dialog reRollModifierChoice 39,508, reRollProperties 65,558). From
+here on the Counts table, the unit-test-only line and the per-edition sections are on the head denominators;
+`path:line` in the rows below marked "head" is under `D:/ffb_scratch/u14_head/ffb-server/src/main/java/com/fumbbl/ffb/server/`
+(or `ffb-common/.../ffb/` for skills, reports and inducements). What the head denominators change:
+
+- **Leave the zero list.** bb2025 prayer BLESSED_STATUE_OF_NUFFLE (the head's table lists BLESSING_OF_NUFFLE,
+  rolled 6; bb2025 prayers 0 zeros of 16) and bb2025 dialog reRollForTargets (the head builds it for bb2020
+  only, skillbehaviour/bb2020/AbstractStepModifierMultipleBlock.java:20; bb2020 reached 5). In bb2016
+  reRollForTargets leaves the denominator too (3.2.0's site was the shared
+  skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175, a b row; the head has no bb2016 site).
+- **New zeros**, all upstream mechanics added after 3.2.0 that the Rust engine serves behind revision switches
+  (`ffb-model/src/model/server_revision.rs`: SQUIG_RAGE, ILL_CARRY_YOU, DWARFEN_WISDOM, BRETONNIAN_PASTRIES,
+  OPTIONAL_DODGE_MODIFIERS). Every one is ported and dispatched (`driver.rs` `make_step_for` builds StepSquigRage,
+  StepEndSquigRage, StepIllCarryYou for bb2025); none is a parity gap, and no test below found a difference
+  from the head Java (no engine change in U9.3).
+
+| edition | column | id | class | why the 4,012 star + cross + mirror + skill + options games at head never field it |
+|---|---|---|---|---|
+| bb2025 | steps + report | SquigRage, EndSquigRage; report squigRage | c | **No carrier in `data/`**: no roster, star, team or skill-squad file names Squig Rage or Squig Restraint (the skill classes exist only at head, skill/bb2025/SquigRage.java:19-29, SquigRestraint.java:18; the head checkout's own `ffb-server/rosters/*.xml` carry neither, FUMBBL serves the roster). **And the agents cannot trigger it**: the roll is its own declaration, PlayerAction.SQUIG_RAGE, which the head accepts only for a player that must roll and refuses every other action for him (bb2025/shared/StepInitSelecting.java:145, util/bb2025/SquigRageService.java:32-50); neither harness declares it (no SQUIG_RAGE in `ffb-ai/.../parity` or `strategy`; Rust `agent/random_agent.rs` maps it to Move, "only the GUI declares it"). Pushed only from bb2025/shared/StepEndSelecting.java:410-414 (generator/bb2025/SquigRage.java:22-31); the report only from bb2025/StepSquigRage.java:170, :193, :211. Fielding it needs a roster position with the trait plus a declaring policy in both agents |
+| bb2025 | step | IllCarryYou | c | **The carrier's skill is dropped in `data/`**: Grak and Crumbleberry are fielded (star suite), but `data/star_players/bb2025.json` lists "I'll Carry You" under `dropped_skills` (`scripts/build_star_catalog.py` drops what the 3.2.0 oracle cannot resolve; the head resolves it, skill/bb2025/special/IllCarryYou.java:52-69), so neither player has canCarryPartner and UtilPlayer.findPickUpPartners (ffb-common util/UtilPlayer.java:746-749) is empty. **And the agents cannot trigger it**: the step is pushed only by a CLIENT_USE_SKILL for a canCarryPartner skill (bb2025/shared/StepInitSelecting.java:475-483, generator/bb2025/IllCarryYou.java:19), which neither harness sends. StepPlaceCarriedPlayer (same mechanic) runs in every EndPlayerAction and is reached (512,436). Fielding it needs the star catalog rebuilt against the head skill set plus a use-skill policy in both agents |
+| bb2025 | report | bretonnianPastriesRoll | c | **Never bought**: the only producer is util/bb2025/KnockoutReserveService.java:124, behind an inducement with Usage.KNOCKOUT_RESERVE and uses left (:38-39). The type exists only at head (ffb-common inducement/bb2025/InducementCollection.java:110-112; INDUCEMENT_BRETONNIAN_PASTRIES_MAX defaults to 0, factory/GameOptionFactory.java:119-120, 5 in local games, util/UtilServerStartGame.java:325-327); `data/inducements/bb2025_inducements.json` has no such entry and the agents' purchase list COVERAGE_INDUCEMENTS (ParityRunner.java:6759-6769 at head, Rust `agent/random_agent.rs`) does not name it, so no team's inducement set ever holds one. Fielding it needs "bretonnianPastries" in both purchase lists and a use answer to the apothecary dialog |
+| bb2025 | report | dwarfenWisdomRoll | c | **Never bought**: StepDwarfenWisdom runs at every kick-off (16,652 runs in the views) and passes at bb2025/kickoff/StepDwarfenWisdom.java:203-209 because no inducement has Usage.RESETUP_D3_PLAYERS; the report is :253. dwarfenWisdom has no cost option (INDUCEMENT_DUMMY, InducementCollection.java:147-149) and enters a set only when a bought josefBugman inducement (Usage.BUGMAN, :139-141) is replaced at bb2025/start/StepBuyInducements.java:659-665, :713-725; josefBugman is not in COVERAGE_INDUCEMENTS, and the Josef Bugman the purchase cells hire is the roster's Infamous Staff position (coverageStaff, ParityRunner.java:7036-7059; an infamousStaff inducement, Usage.STAFF), which is not replaced. Fielding it needs "josefBugman" in both purchase lists and a use answer to the kick-off dialog |
+| bb2016, bb2020 | dialogs | reRollModifierChoice, reRollProperties | a | the census lists them for every edition because their sites are in `util/` (util/bb2025/ReRollModifierChoiceDialogParameterFactory.java:66, ReRollPropertiesDialogParameterFactory.java:19), but the two factories are instantiated only by classes annotated `@RulesCollection(BB2025)`: mechanic/bb2025/RollMechanic.java:252 (:61), skillbehaviour/bb2025/JumpUpBehaviour.java:77 (:33), step/bb2025/move/StepJump.java:535, StepMoveDodge.java:530, StepPickUp.java:347, pass/StepIntercept.java:364, shared/StepCatchScatterThrowIn.java:794, ttm/StepRightStuff.java:359. bb2016 and bb2020 ask with DialogReRollParameter (reRoll reached 46,703 / 92,303). Rust the same: `ask_for_re_roll_modifier_choice*` is called from `step/bb2025/` and the bb2025-gated jump-up only, and `step/util_server_re_roll.rs::pro_raises_the_offer_when_the_team_reroll_bank_is_spent` asserts the bb2016 / bb2020 dialog is ReRoll. In bb2025 both are reached (39,508 / 65,558) |
+| bb2016, bb2020 | client command | clientReRollModifierChoice | a | handled only by bb2025 classes: step/bb2025/move/StepMoveDodge.java:191, StepJump.java:168, StepPickUp.java:150, action/select/StepJumpUp.java:101, pass/StepIntercept.java:128, shared/StepCatchScatterThrowIn.java:224, ttm/StepRightStuff.java:170 (the answer to a dialog those editions never build, row above) |
+| bb2025 | client command | clientReRollModifierChoice | c | the answer that picks a modifier combination in the reRollModifierChoice dialog (handlers as the row above). The dialog is reached 39,508 times, but the harness "never picks a modifier combination" and answers with CLIENT_USE_RE_ROLL / CLIENT_USE_SKILL (ParityRunner.java:2299-2318 at head; Rust agents the same), and the tapes (FUMBBL replays, BC set) were recorded by clients older than the command (upstream 0391fa3ec). Test `step/bb2025/move_/step_move_dodge.rs::optional_dodge_modifiers::break_tackle_is_an_option_of_the_rescue_dialog_at_1121` |
+
+Tests for the c rows (each from the head Java lines it cites; the U9.3 ones are new, the others date from the
+U1.5 ports): `step/bb2025/step_squig_rage.rs` (11; U9.3: `the_squig_rage_report_names_each_outcome_as_java_does`,
+`a_used_team_re_roll_rolls_again_and_a_declined_one_rages`,
+`the_squig_rage_sequence_runs_both_steps_on_the_live_driver`), `step/bb2025/step_end_squig_rage.rs` (3),
+`step/bb2025/shared/step_end_selecting.rs::dispatch_squig_rage_pushes_select_first_squig_rage_last` (U9.3),
+`step/bb2025/step_ill_carry_you.rs` (7),
+`step/bb2025/shared/step_init_selecting.rs::using_ill_carry_you_pushes_select_and_its_sequence_from_the_switch_on`
+(U9.3), `util/knockout_reserve_service.rs::the_pastries_roll_report_carries_team_player_roll_and_success` (U9.3;
+`step/bb2025/shared/step_apothecary.rs` and `mutliblock/step_apothecary_multiple.rs` reach the roll through
+both apothecary steps), `step/bb2025/kickoff/step_dwarfen_wisdom.rs::the_wisdom_roll_report_and_dialog_carry_the_d3_and_the_allowed_amount`
+(U9.3).
+
 ## Counts
+
+On the head denominators (zero counts from `D:/ffb_scratch/census_head/census_head.json`). The 3.2.0 denominators
+gave: bb2016 dialogs 11 of 32, client commands 41 of 67; bb2020 dialogs 14 of 45, client commands 25 of 67;
+bb2025 step ids 22 of 178, report kinds 25 of 148, dialogs 15 of 46, client commands 18 of 67, prayers 1 of 16;
+the other rows are the same.
 
 | Edition | column | zeros | a | f | b | c | n |
 |---|---|---:|---:|---:|---:|---:|---:|
 | bb2016 | step ids (of 120) | 9 | 3 | 6 | 0 | 0 | |
 | bb2016 | report kinds (of 88) | 13 | 8 | | 0 | 5 | |
 | bb2016 | roll events (of 34) | 5 | 2 | | 0 | 1 | 2 |
-| bb2016 | dialogs (of 32) | 11 | 3 | 3 | 4 | 1 | |
+| bb2016 | dialogs (of 33) | 12 | 5 | 3 | 3 | 1 | |
 | bb2016 | inducements on tapes (of 11) | 1 | 0 | 1 | 0 | 0 | |
-| bb2016 | client commands on tapes (of 67) | 41 | 34 | | 7 | 0 | |
+| bb2016 | client commands on tapes (of 68) | 42 | 35 | | 7 | 0 | |
 | bb2020 | step ids (of 174) | 16 | 5 | 10 | 0 | 1 | |
 | bb2020 | report kinds (of 138) | 16 | 12 | 1 | 1 | 2 | |
 | bb2020 | roll events (of 44) | 5 | 3 | | 0 | 0 | 2 |
-| bb2020 | dialogs (of 45) | 14 | 1 | 3 | 10 | 0 | |
+| bb2020 | dialogs (of 47) | 16 | 3 | 3 | 10 | 0 | |
 | bb2020 | inducements on tapes (of 20) | 4 | 1 | | 3 | 0 | |
-| bb2020 | client commands on tapes (of 67) | 25 | 9 | | 16 | 0 | |
-| bb2025 | step ids (of 178) | 22 | 4 | 17 | 0 | 1 | |
-| bb2025 | report kinds (of 148) | 25 | 19 | | 1 | 5 | |
+| bb2020 | client commands on tapes (of 68) | 26 | 10 | | 16 | 0 | |
+| bb2025 | step ids (of 185) | 25 | 4 | 17 | 0 | 4 | |
+| bb2025 | report kinds (of 151) | 28 | 19 | | 1 | 8 | |
 | bb2025 | roll events (of 46) | 7 | 4 | | 0 | 1 | 2 |
-| bb2025 | dialogs (of 46) | 15 | 1 | 3 | 10 | 1 | |
+| bb2025 | dialogs (of 47) | 14 | 0 | 3 | 10 | 1 | |
 | bb2025 | inducements on tapes (of 24) | 5 | 0 | | 5 | 0 | |
-| bb2025 | client commands on tapes (of 67) | 18 | 6 | | 12 | 0 | |
-| bb2025 | prayers (of 16) | 1 | 0 | 1 | 0 | 0 | |
+| bb2025 | client commands on tapes (of 68) | 19 | 6 | | 12 | 1 | |
+| bb2025 | prayers (of 16) | 0 | 0 | 0 | 0 | 0 | |
 
-Prayers: 0 zeros in bb2020 (2,127 prayer rolls in the engine suites); bb2025's one zero is the head's rename
-(BLESSING_OF_NUFFLE rolled 6; 110 bb2025 prayer rolls in all); bb2016 has no prayer table. Stars: 0 zeros in
-every edition.
+Prayers: 0 zeros in bb2020 (2,127 prayer rolls in the engine suites) and, on the head's table, in bb2025
+(110 prayer rolls, BLESSING_OF_NUFFLE 6); bb2016 has no prayer table. Stars: 0 zeros in every edition.
 
-**Unit test only (c), for the certificate:** bb2016 7 (5 reports, 1 roll event, 1 dialog); bb2020 3
-(1 step, 2 reports; cert29: 7); bb2025 8 (1 step, 5 reports, 1 roll event, 1 dialog). Roll events repeat their
-report's mechanic. (cert24: 23 / 32 / 32; most of the difference is evidence the cert24 census did not
-read, and U4.3's cells.)
+**Unit test only (c), for the certificate (head denominators):** bb2016 7 (5 reports, 1 roll event, 1 dialog);
+bb2020 3 (1 step, 2 reports; cert29: 7); bb2025 15 (4 steps, 8 reports, 1 roll event, 1 dialog, 1 client
+command; 8 on the 3.2.0 denominators: the 7 more are the head's Squig Rage, I'll Carry You, Bretonnian Pastries,
+Dwarfen Wisdom and modifier-choice ids). Roll events repeat their report's mechanic. (cert24: 23 / 32 / 32; most
+of the difference is evidence the cert24 census did not read, and U4.3's cells.)
 
-**Head-only ids the 3.2.0 denominators do not list** (reached, not zeros): bb2025 dialogs
-reRollModifierChoice 28,709 (the head's dodge-modifier / re-roll choice) and reRollForTargetsProperties 1;
-bb2025 prayer BLESSING_OF_NUFFLE 6.
+**Head-only ids** (reached; in the head denominators, absent from the 3.2.0 ones): bb2025 dialogs
+reRollModifierChoice 39,508 (the head's dodge-modifier / re-roll choice; 28,709 before the cross suite was
+counted) and reRollForTargetsProperties 1; bb2025 prayer BLESSING_OF_NUFFLE 6; bb2025 steps PlaceCarriedPlayer
+512,436 and DwarfenWisdom 16,652 runs in the views.
 
 **Dialogs the decision log cannot see** (class f below): the start-game dialog is answered before the
 logged loop (ParityRunner.java:524-525; every game shows it, GameCache.java:220), and a dialog shown
@@ -152,10 +201,12 @@ Roll events (5): swarmingPlayersRoll, weepingDaggerRoll a (as the reports); anim
 report); cardEffectRoll n (report cardEffectRoll reached 10); specialEffectRoll n (Java's
 ReportSpecialEffectRoll is counted as spellEffectRoll).
 
-Dialogs (11):
+Dialogs (12; head denominators, U9.3: reRollForTargets, a b row on the 3.2.0 denominators, has no bb2016 site
+at head):
 
 | id | class | evidence / what fields it |
 |---|---|---|
+| reRollModifierChoice, reRollProperties | a | head: built only by util/bb2025/ReRollModifierChoiceDialogParameterFactory.java:66 and ReRollPropertiesDialogParameterFactory.java:19, which only `@RulesCollection(BB2025)` classes instantiate (mechanic/bb2025/RollMechanic.java:252, skillbehaviour/bb2025/JumpUpBehaviour.java:77, six step/bb2025 classes; the U9.3 table above); bb2016 asks with DialogReRollParameter (reRoll 46,703) |
 | selectSkill | a | only site inducements/mixed/prayers/IntensiveTrainingHandler.java:40, a prayer; bb2016 has no prayers |
 | swarming, swarmingError | a | only sites skillbehaviour/bb2016/SwarmingBehaviour.java:64, :126; Swarming is not a bb2016 skill (user ruling 11-20) |
 | startGame | f | every game; answered before the logged loop (ParityRunner.java:524-525) |
@@ -164,15 +215,15 @@ Dialogs (11):
 | useIgor | c | bb2016/step_apothecary.rs::a_failed_regeneration_offers_the_igor_and_its_answer_is_applied; a bought Igor and a failed regeneration (bb2016/StepApothecary.java:252) |
 | passBlock | b | a Pass Block player able to move in the pass window (bb2016/pass/StepPassBlock.java:270) |
 | pettyCash | b | a team with 50k+ treasury and forceTreasuryToPettyCash off (bb2016/start/StepPettyCash.java:95-155); the suites' teams transfer without the dialog (report pettyCash 1,480) |
-| reRollForTargets | b | a re-roll for a Multiple Block target (skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175) |
 | setupError | b | an illegal setup ended (mechanic/mixed/SetupMechanic.java:112); both agents place legal setups |
 
 Inducements on tapes (1): card f (no bb2016 tape holds one; the cards cell buys and plays them,
 playCard 60).
 
-Client commands on the 92 tapes (41):
+Client commands on the 92 tapes (42; head denominators):
 - a, no Java handler in any edition: blitzTargetSelected, clientJourneymen.
-- a, handled only by classes bb2016 does not register: targetSelected, clientUseReRollForTarget,
+- a, handled only by classes bb2016 does not register: clientReRollModifierChoice (head: seven step/bb2025
+  classes, the U9.3 table above), targetSelected, clientUseReRollForTarget,
   clientUseConsummateReRollForBlock, clientUseProReRollForBlock, clientConfirm, clientSelectCardToBuy,
   clientUseApothecaries, clientUseIgors, clientSetBlockTargetSelection, clientUnsetBlockTargetSelection,
   clientSynchronousMultiBlock, clientBlockOrReRollChoiceForTarget, clientPileDriver, clientUseChainsaw,
@@ -228,10 +279,11 @@ Roll events (5): cardEffectRoll a (empty card set); safeThrowRoll a (no bb2020 p
 weepingDaggerRoll a (as the report); balefulHexRoll n (report balefulHex reached); specialEffectRoll n
 (spellEffectRoll reached).
 
-Dialogs (14):
+Dialogs (16; head denominators):
 
 | id | class | evidence / what fields it |
 |---|---|---|
+| reRollModifierChoice, reRollProperties | a | head: as bb2016 (util/bb2025 factories, instantiated only by `@RulesCollection(BB2025)` classes); bb2020 asks with DialogReRollParameter (reRoll 92,303) |
 | pilingOn | a | only site skillbehaviour/bb2020/PilingOnBehaviour.java:141, whose `eligible()` is false (as the report) |
 | startGame | f | as bb2016 |
 | kickoffReturn | f | KickoffReturn on the Java stack at 91 logged decisions in cert40h (cert27: 150); shown under INIT_SELECTING (as bb2016) |
@@ -250,10 +302,11 @@ Inducements on the bb2020 tapes (4): card a (empty card set, inducement/bb2020/C
 mortuaryAssistant, plagueDoctor, prayers b (no green bb2020 tape holds one; prayers are rolled in the
 engine suites, the other two are in COVERAGE_INDUCEMENTS).
 
-Client commands on the 300 bb2020 tapes (25):
+Client commands on the 300 bb2020 tapes (26; head denominators):
 - a, no Java handler: blitzTargetSelected, clientJourneymen.
 - a, handled only by other editions' classes: clientPettyCash, clientBuyCard (bb2016); clientPickUpChoice,
-  clientKeywordSelection, clientUseHatred, clientPositionSelection, clientPuntToCrowd (bb2025).
+  clientKeywordSelection, clientUseHatred, clientPositionSelection, clientPuntToCrowd,
+  clientReRollModifierChoice (bb2025; head, the U9.3 table above).
 - b, pregame (FUMBBL tapes start after it): clientStartGame (game/start/StepInitStartGame.java:65),
   clientBuyInducements, clientSelectCardToBuy (bb2020/start/StepBuyCardsAndInducements.java:128-134).
 - b, handled in bb2020, not in the 300 replays: clientBlitzMove (bb2020/move/StepInitMoving.java:146),
@@ -267,10 +320,12 @@ Client commands on the 300 bb2020 tapes (25):
 
 ## bb2025
 
-Steps (22):
+Steps (25; head denominators, of 185):
 
 | id | class | evidence / what fields it |
 |---|---|---|
+| SquigRage, EndSquigRage | c | head only (U9.3). No roster, star or squad in `data/` carries Squig Rage, and neither agent declares PlayerAction.SQUIG_RAGE (head bb2025/shared/StepInitSelecting.java:145 takes no other action from such a player); pushed from bb2025/shared/StepEndSelecting.java:410-414. Tests step/bb2025/step_squig_rage.rs (11, with `the_squig_rage_sequence_runs_both_steps_on_the_live_driver`), step_end_squig_rage.rs (3), shared/step_end_selecting.rs::dispatch_squig_rage_pushes_select_first_squig_rage_last |
+| IllCarryYou | c | head only (U9.3). Grak and Crumbleberry are fielded without the skill (`data/star_players/bb2025.json` `dropped_skills`: "I'll Carry You"), and neither agent sends the CLIENT_USE_SKILL that pushes it (head bb2025/shared/StepInitSelecting.java:475-483). Tests step/bb2025/step_ill_carry_you.rs (7), shared/step_init_selecting.rs::using_ill_carry_you_pushes_select_and_its_sequence_from_the_switch_on |
 | InitKickTeamMate, KickTeamMate, KickTeamMateDoubleRolled, EndKickTeamMate | a | only pusher generator/bb2016/KickTeamMate.java:25-43; a bb2025 kick runs the TTM sequence (bb2025/move/StepInitMoving.java:228, bb2025/ttm/StepInitThrowTeamMate.java:172) |
 | KickoffScatterRollAskAfter | f | generator/bb2025/Kickoff.java:39-40 pushes it at every kick-off when askForKickAfterRoll is on; the green options cell askForKickAfterRoll=true bb2025 runs it; the options suite keeps no step counts |
 | ThrowARock | f | green bb2025 tapes use Throw a Rock (throwARock used 65); bb2025/inducements/StepInitInducement.java:138-140 pushes it |
@@ -285,10 +340,13 @@ Steps (22):
 
 Pro is reached in cert40h (2 runs, star view; cert29's zero row is dropped).
 
-Reports (25):
+Reports (28; head denominators, of 151):
 
 | kind | class | evidence / what fields it |
 |---|---|---|
+| squigRage | c | head only (U9.3); only producer bb2025/StepSquigRage.java:170, :193, :211 (as the steps). step/bb2025/step_squig_rage.rs::the_squig_rage_report_names_each_outcome_as_java_does |
+| bretonnianPastriesRoll | c | head only (U9.3); only producer util/bb2025/KnockoutReserveService.java:124, a bought Bretonnian Pastries used on a knocked-out player; not in `data/inducements` nor in the agents' purchase list (ParityRunner.java:6759-6769). util/knockout_reserve_service.rs::the_pastries_roll_report_carries_team_player_roll_and_success |
+| dwarfenWisdomRoll | c | head only (U9.3); only producer bb2025/kickoff/StepDwarfenWisdom.java:253, a Dwarfen Wisdom inducement, which only a bought josefBugman inducement yields (bb2025/start/StepBuyInducements.java:659-665); not in the agents' purchase list. step/bb2025/kickoff/step_dwarfen_wisdom.rs::the_wisdom_roll_report_and_dialog_carry_the_d3_and_the_allowed_amount |
 | biteSpectator, pettyCash, safeThrowRoll | a | only producers are bb2016 steps (StepInitFeeding, StepPettyCash, StepSafeThrow) |
 | bombExplodesAfterCatch | a | only producer step/bb2020/special/StepInitBomb.java |
 | cardEffectRoll | a | only producers inducements/bb2016 and bb2020 WitchBrewHandler |
@@ -314,12 +372,16 @@ Roll events (7): cardEffectRoll a (no cards); safeThrowRoll, weepingDaggerRoll a
 teamCaptainRoll a (head, as the report); lookIntoMyEyesRoll c (as the report); balefulHexRoll n (report
 balefulHex reached); specialEffectRoll n (spellEffectRoll reached).
 
-Dialogs (15):
+Dialogs (14; head denominators, of 47). reRollForTargets is not in the head's bb2025 denominator (an a row on
+the 3.2.0 denominators): the head builds DialogReRollForTargetsPropertiesParameter for bb2025
+(skillbehaviour/bb2025/AbstractStepModifierMultipleBlock.java:33, upstream 4f32a2865; reached as
+reRollForTargetsProperties 1) and reRollForTargets for bb2020 only
+(skillbehaviour/bb2020/AbstractStepModifierMultipleBlock.java:20); 3.2.0 built it for both at
+skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175 (cert29: 1).
 
 | id | class | evidence / what fields it |
 |---|---|---|
 | startGame | f | as bb2016 |
-| reRollForTargets | a | head: the head builds DialogReRollForTargetsPropertiesParameter for bb2025 (skillbehaviour/bb2025/AbstractStepModifierMultipleBlock.java:33, upstream 4f32a2865; reached as reRollForTargetsProperties 1) and reRollForTargets for bb2020 only (skillbehaviour/bb2020/AbstractStepModifierMultipleBlock.java:20); 3.2.0 built it for both at skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175. cert29: 1 |
 | kickoffReturn | f | KickoffReturn on the Java stack at 93 logged decisions in cert40h (cert27: 163); shown under INIT_SELECTING |
 | concedeGame | f | the green bb2025 tapes concede (clientConcedeGame 41); the agents never do |
 | briberyAndCorruptionReRoll | b | a failed bribe with Bribery and Corruption bought (bb2025/foul/StepBribes.java:227, StepEndTurn.java:564) |
@@ -339,11 +401,15 @@ josefBugman b: no green bb2025 tape holds one (the pregame purchase cells buy th
 coverageStaff; their reports name no kind). mortuaryAssistant, plagueDoctor and prayers are reached in
 cert40h (the BC set's tapes start at the pregame).
 
-Prayers (1): BLESSED_STATUE_OF_NUFFLE f: the head renamed roll 8 BLESSING_OF_NUFFLE (head
-inducement/bb2025/Prayer.java:93, Prayers.java:15; upstream 44a4a49ff), rolled 6 times in cert40h; the
-census denominator `data/prayers/bb2025_prayers.json` keeps 3.2.0's id (Prayer.java:93 at 3.2.0).
+Prayers (0; head denominators): the head's table lists roll 8 as BLESSING_OF_NUFFLE (head
+inducement/bb2025/Prayer.java:93, Prayers.java:15; upstream 44a4a49ff), rolled 6 times in cert40h. On the 3.2.0
+denominators (`data/prayers/bb2025_prayers.json`, Prayer.java:93 at 3.2.0) its old id BLESSED_STATUE_OF_NUFFLE
+was the one zero (class f).
 
-Client commands on the green tapes (18):
+Client commands on the green tapes (19; head denominators):
+- c, handled in bb2025, answered otherwise by the agents and newer than the tapes: clientReRollModifierChoice
+  (head bb2025/move/StepMoveDodge.java:191 and six more step/bb2025 classes, the U9.3 table above); test
+  step/bb2025/move_/step_move_dodge.rs::optional_dodge_modifiers::break_tackle_is_an_option_of_the_rescue_dialog_at_1121.
 - a, no Java handler: blitzTargetSelected, clientJourneymen.
 - a, handled only by other editions' classes: clientPettyCash, clientBuyCard (bb2016),
   clientSelectCardToBuy, clientUseIgors (bb2020).
@@ -364,3 +430,10 @@ setups), pettyCash (bb2016 treasury), the Bribery and Corruption re-roll and kic
 dialogs, the Multiple Block apothecary dialogs, Mortuary Assistant, Chainsaw Pile Driver, the tape-only
 inducement kinds and client commands (more tapes). The bb2025 defender's die choice of a Multiple Block
 (opponentBlockSelectionProperties, a fixed-seed-set loss at cert40h) is c since its unit test (12-22).
+
+Head mechanics that are c only because the suites' setup cannot field them (U9.3, 12-22; each needs a data or
+agent change in BOTH harnesses, then a re-certification): Squig Rage (a roster position with the trait, and
+agents that declare the SQUIG_RAGE roll), I'll Carry You (the star catalog rebuilt against the head skill set
+so Grak and Crumbleberry keep the skill, and agents that send its use-skill), Bretonnian Pastries and Josef
+Bugman / Dwarfen Wisdom (both names in the agents' purchase lists, with their dialog answers), and a modifier
+pick in the reRollModifierChoice dialog (clientReRollModifierChoice).

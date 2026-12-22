@@ -202,6 +202,28 @@ mod tests {
         assert_eq!(ir.injury_context.apothecary_status, ApothecaryStatus::NoApothecary);
     }
 
+    /// U9.3: u14head KnockoutReserveService.java:120-124 with ReportBretonnianPastriesRoll
+    /// .MINIMUM_ROLL = 2 (:23): the report carries the injured player's team, the player, the d6
+    /// and `roll >= 2`.
+    #[test]
+    fn the_pastries_roll_report_carries_team_player_roll_and_success() {
+        use ffb_model::report::i_report::IReport;
+        use ffb_model::report::report_id::ReportId;
+        let _loading = LoadingRevision::set(ServerRevision::at("u14head").unwrap());
+        for (roll, successful) in [(1, false), (2, true), (6, true)] {
+            let mut game = game_with_pastries(1);
+            game.server_revision = ServerRevision::at("u14head").unwrap();
+            let mut ir = knocked_out("home_0");
+            assert_eq!(use_inducement(&mut game, &mut rng(roll), &mut ir, "home_0", Some("bretonnianPastries")), successful);
+            let reports: Vec<_> = game.report_list.get_reports().iter()
+                .filter(|r| r.get_id() == ReportId::BRETONNIAN_PASTRIES_ROLL).filter_map(|r| r.to_json()).collect();
+            assert_eq!(reports.len(), 1);
+            let r = &reports[0];
+            assert_eq!((r["teamId"].as_str(), r["playerId"].as_str(), r["roll"].as_i64(), r["successful"].as_bool()),
+                (Some(game.team_home.id.as_str()), Some("home_0"), Some(roll as i64), Some(successful)), "roll {roll}");
+        }
+    }
+
     /// Java `isAnswer`: for the injured player, with a KNOCKOUT_RESERVE type.
     #[test]
     fn an_answer_names_the_injured_player_and_the_pastries() {

@@ -881,6 +881,31 @@ mod tests {
             "the special sequence must be pushed LAST so it runs FIRST");
     }
 
+    /// U9.3: u14head bb2025 StepEndSelecting.java:410-414 (SQUIG_RAGE): the Select sequence is
+    /// pushed first and the SquigRage sequence (generator/bb2025/SquigRage.java:22-31) last, so
+    /// the roll runs before the coach is asked again; SQUIG_RAGE and END_SQUIG_RAGE carry
+    /// GOTO_LABEL_ON_FAILURE = END_SELECTING.
+    #[test]
+    fn dispatch_squig_rage_pushes_select_first_squig_rage_last() {
+        let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::at("u14head").unwrap();
+        let mut step = StepEndSelecting::new();
+        step.dispatch_player_action = Some(PlayerAction::SquigRage);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(out.pushes.len(), 2, "select + squig rage sequences");
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitSelecting);
+        let squig = &out.pushes[1];
+        assert_eq!(squig.len(), 8);
+        assert_eq!(squig[0].step_id, StepId::InitActivation);
+        assert_eq!(squig[1].step_id, StepId::SquigRage);
+        assert_eq!(squig[7].step_id, StepId::EndSquigRage);
+        for i in [1, 7] {
+            assert!(squig[i].params.iter().any(|p| matches!(p,
+                StepParameter::GotoLabelOnFailure(l) if l == labels::END_SELECTING)), "step {i}");
+        }
+    }
+
     #[test]
     fn dispatch_player_action_block_pushes_block_sequence() {
         let mut game = make_game();

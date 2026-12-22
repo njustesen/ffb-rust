@@ -380,6 +380,126 @@ mod tests {
         assert_eq!(g.step_sound, Some(ffb_model::model::SoundId::DUH));
     }
 
+    fn reports(g: &Game, id: ReportId) -> Vec<serde_json::Value> {
+        use ffb_model::report::i_report::IReport;
+        g.report_list.get_reports().iter().filter(|r| r.get_id() == id).filter_map(|r| r.to_json()).collect()
+    }
+
+    /// u14head StepSquigRage.java:170, :193-194, :211 (U9.3): each failed roll adds one
+    /// ReportSquigRage after the ReportConfusionRoll of :148-149, with the acting player, the
+    /// outcome and (KNOCKS_DOWN_TEAM_MATE only) the chosen team-mate.
+    #[test]
+    fn the_squig_rage_report_names_each_outcome_as_java_does() {
+        let head = ffb_model::model::server_revision::ServerRevision::at("u14head").unwrap();
+        // :169-176 an opponent is marked
+        let mut g = game();
+        g.server_revision = head;
+        add(&mut g, false, "a1", (11, 7), vec![]);
+        step().start(&mut g, &mut GameRng::new(seed_for_d6(2)));
+        let ids: Vec<_> = g.report_list.get_reports().iter().map(|r| r.get_id()).collect();
+        // the forced BLOCK is a declaration after an activation without one: UtilServerGame
+        // .changeActingPlayer :86-94 (`declaredAfterActivation`) adds the ReportPlayerAction
+        assert_eq!(ids, vec![ReportId::CONFUSION_ROLL, ReportId::SQUIG_RAGE, ReportId::PLAYER_ACTION]);
+        let r = reports(&g, ReportId::SQUIG_RAGE);
+        assert_eq!((r[0]["playerId"].as_str(), r[0]["status"].as_str(), r[0]["defenderId"].as_str()),
+            (Some("h1"), Some("MUST_BLOCK"), None));
+        let roll = reports(&g, ReportId::CONFUSION_ROLL);
+        assert_eq!((roll[0]["roll"].as_i64(), roll[0]["reRolled"].as_bool()), (Some(2), Some(false)));
+
+        // :178-185 + :190-194 only a team-mate is adjacent and he is chosen
+        let mut g = game();
+        g.server_revision = head;
+        add(&mut g, true, "h2", (11, 7), vec![]);
+        let mut s = step();
+        s.start(&mut g, &mut GameRng::new(seed_for_d6(1)));
+        assert!(reports(&g, ReportId::SQUIG_RAGE).is_empty(), "nothing is reported before the choice");
+        s.handle_command(&Action::SelectPlayer { player_id: "h2".into() }, &mut g, &mut GameRng::new(3));
+        let r = reports(&g, ReportId::SQUIG_RAGE);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0]["playerId"].as_str(), r[0]["status"].as_str(), r[0]["defenderId"].as_str()),
+            (Some("h1"), Some("KNOCKS_DOWN_TEAM_MATE"), Some("h2")));
+
+        // :187 + :207-217 nobody adjacent
+        let mut g = game();
+        g.server_revision = head;
+        step().start(&mut g, &mut GameRng::new(seed_for_d6(1)));
+        let r = reports(&g, ReportId::SQUIG_RAGE);
+        assert_eq!((r[0]["playerId"].as_str(), r[0]["status"].as_str(), r[0]["defenderId"].as_str()),
+            (Some("h1"), Some("DISTRACTED"), None));
+    }
+
+    /// u14head StepSquigRage.java:134-140, :145-149, :155-161 (U9.3): a team re-roll taken rolls
+    /// again (the second ReportConfusionRoll is `reRolled`) and a pass ends the step with no
+    /// ReportSquigRage; a declined re-roll (no source) rages at once without a second roll.
+    #[test]
+    fn a_used_team_re_roll_rolls_again_and_a_declined_one_rages() {
+        let mut g = game();
+        g.turn_data_home.rerolls = 1;
+        let mut s = step();
+        assert_eq!(s.start(&mut g, &mut GameRng::new(seed_for_d6(1))).action, StepAction::Continue);
+        let out = s.handle_command(&Action::UseReRoll { use_reroll: true }, &mut g, &mut GameRng::new(seed_for_d6(5)));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(g.turn_data_home.rerolls, 0);
+        let rolls = reports(&g, ReportId::CONFUSION_ROLL);
+        assert_eq!(rolls.len(), 2);
+        assert_eq!((rolls[1]["roll"].as_i64(), rolls[1]["reRolled"].as_bool()), (Some(5), Some(true)));
+        assert!(reports(&g, ReportId::SQUIG_RAGE).is_empty());
+
+        // a failed re-roll rages (:155 `!reRolling` keeps it from asking again)
+        let mut g = game();
+        g.turn_data_home.rerolls = 2;
+        let mut s = step();
+        s.start(&mut g, &mut GameRng::new(seed_for_d6(1)));
+        let out = s.handle_command(&Action::UseReRoll { use_reroll: true }, &mut g, &mut GameRng::new(seed_for_d6(2)));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(reports(&g, ReportId::SQUIG_RAGE)[0]["status"], "DISTRACTED");
+
+        // declined: :137 `getReRollSource() == null` -> rage(), no second die
+        let mut g = game();
+        g.turn_data_home.rerolls = 1;
+        let mut s = step();
+        s.start(&mut g, &mut GameRng::new(seed_for_d6(1)));
+        let out = s.handle_command(&Action::UseReRoll { use_reroll: false }, &mut g, &mut GameRng::new(seed_for_d6(6)));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(g.turn_data_home.rerolls, 1);
+        assert_eq!(reports(&g, ReportId::CONFUSION_ROLL).len(), 1);
+        assert_eq!(reports(&g, ReportId::SQUIG_RAGE)[0]["status"], "DISTRACTED");
+    }
+
+    /// U9.3, the live path: u14head generator/bb2025/SquigRage.java:22-31 pushed on the driver
+    /// (`make_step_for` builds StepSquigRage / StepEndSquigRage for bb2025). A failed roll next to
+    /// an opponent turns the activation into a forced BLOCK (StepSquigRage :169-176) and
+    /// StepEndSquigRage :74-78 then leaves the declaration alone; a pass leaves the player on
+    /// SQUIG_RAGE awaiting his declaration.
+    #[test]
+    fn the_squig_rage_sequence_runs_both_steps_on_the_live_driver() {
+        use crate::step::driver::{take_step_counts, DriverGameState};
+        use crate::step::generator::bb2025::squig_rage::{SquigRage, SquigRageParams};
+        let (mut raged, mut passed) = (false, false);
+        for seed in 0..40u64 {
+            let mut g = game();
+            g.server_revision = ffb_model::model::server_revision::ServerRevision::at("u14head").unwrap();
+            add(&mut g, false, "a1", (11, 7), vec![]);
+            let mut gs = DriverGameState::from_game(g, seed);
+            let _ = take_step_counts();
+            gs.push_sequence(SquigRage::build_sequence(&SquigRageParams { failure_label: "END_SELECTING".into() }));
+            gs.run_until_prompt();
+            let counts = take_step_counts();
+            assert_eq!((counts.get("SquigRage"), counts.get("EndSquigRage")), (Some(&1), Some(&1)), "seed {seed}: {counts:?}");
+            assert!(gs.game.acting_player.used_skills.contains(&SkillId::SquigRage));
+            if gs.game.acting_player.player_action == Some(PlayerAction::Block) {
+                raged = true;
+                assert!(gs.game.acting_player.is_must_complete_action());
+                assert!(!gs.game.acting_player.is_awaiting_action_declaration());
+            } else {
+                passed = true;
+                assert_eq!(gs.game.acting_player.player_action, Some(PlayerAction::SquigRage));
+                assert!(gs.game.acting_player.is_awaiting_action_declaration());
+            }
+        }
+        assert!(raged && passed, "both a 1-2 and a 3+ in 40 seeds");
+    }
+
     /// StepSquigRage :220-234: `initFrom` reads back what `toJsonValue` writes.
     #[test]
     fn json_round_trip() {
