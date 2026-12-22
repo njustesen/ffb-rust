@@ -178,6 +178,10 @@ def start_client(args, tag, coach, extra, log_name=None):
 
 
 def start_server(args, log, env):
+    # Another run's server on the port: this server would fail to bind, yet print `listening`
+    # first, and the clients would join the other run's server (cert40gf 12-22 did; --port).
+    if not wait_for(lambda: not port_open(PORT), 120):
+        sys.exit(f'port {PORT} is held by another server (another gui_check run?): pass --port')
     server_err = open(log, 'w')
     server = subprocess.Popen([args.exe, f'127.0.0.1:{PORT}', '-override', args.override], cwd=SERVER_ROOT,
                               stderr=server_err, stdout=subprocess.DEVNULL, env=env)
@@ -507,6 +511,7 @@ def wait_for_free_memory(min_gb):
 
 
 def main():
+    global PORT
     ap = argparse.ArgumentParser()
     ap.add_argument('--games', type=int, default=5)
     ap.add_argument('--start', type=int, default=0, help='first team-pair index')
@@ -539,7 +544,10 @@ def main():
                     help='with --generate-setups: play only the teams whose setup was generated')
     ap.add_argument('--min-free-gb', type=float, default=4.0,
                     help='wait (up to an hour) until this much physical memory is free before starting')
+    ap.add_argument('--port', type=int, default=PORT,
+                    help='the server port; give each concurrent gui_check run its own')
     args = ap.parse_args()
+    PORT = args.port
     wait_for_free_memory(args.min_free_gb)
     if args.scenario in DB_SCENARIOS and not override_has_db(args.override):
         # Without a database these two cannot pass on either server: the restarted server has no
