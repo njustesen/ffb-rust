@@ -1626,6 +1626,34 @@ Findings of U1 to U6 that need an item of their own.
     `docs/REPLAY_STOPS_BB2025.md`. After the freeze cert13 adds only that test and harness / script
     / doc changes (no engine change).
 
+## U9 — the last gaps, the cert41 full re-run, clean-up, the soak (user, 2026-12-22)
+
+Approved 2026-12-22 after cert40. User rules: an engine change means a full re-run of the suites
+and the unit tests; the test set stays deterministic and grows only if necessary; fresh seeds are
+played only by the never-ending background soak, which is no suite and no certificate part and
+caches its Java output; the repo and D: are cleaned up; the progress window stays live.
+
+- [~] **U9.1 Unit tests for the rows no game plays.** Every engine-side class b row of
+  `docs/NEVER_REACHED.md` to class c: a Rust unit test from the Java class (file:line cited).
+- [~] **U9.2 Pushback pushes the player the client names.** As `StepPushback.java:213-216`; Rust
+  pushed the square's occupant (`step_pushback.rs:232-240`). Tests first, all three editions.
+- [~] **U9.3 The soak script and the head census.** `scripts/soak.py` (game n -> one cell and
+  one seed from its own block, Java cached, STOP / PAUSE files, reds with a repro line), tried on
+  a few games only; `census.py --revision head` reads its denominators from the head sources.
+- [ ] **U9.4 Merge, workspace tests, freeze cert41.** `cargo test --workspace` green, then exe,
+  server, tape_replay, replay and both jars frozen.
+- [ ] **U9.5 cert41: every suite once.** As cert40, plus bias on head and the skill ledger: game
+  suites, views, the `replay` suite, the 2,224 + 300 replays, all 2,789 tapes, the BC set 1,000,
+  `gui_check` 18, census. A red that needs an engine fix means the run again.
+- [ ] **U9.6 The cert41 certificate.** Written here, README, `cert_manifest.json`, HISTORY;
+  cert13, u15 and main pushed.
+- [ ] **U9.7 Repo clean-up.** Run folders and chain logs out of the repo root into one ignored
+  `runs/`; merged agent branches deleted; a docs index, closed backlogs archived; README checked.
+- [ ] **U9.8 D: clean-up.** Only this project's `D:/ffb_*` folders: superseded cert output
+  deleted, listed with sizes first; replays, BC data, Java cache and the last cert kept.
+- [ ] **U9.9 The soak started.** On the cert41 pair, in the background, with its row in the
+  progress window; it has no end.
+
 ---
 
 ## Log
