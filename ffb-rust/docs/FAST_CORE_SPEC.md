@@ -1,25 +1,44 @@
 # Fast BB2025 core: specification and backlog (§F)
 
-Status: **specification only, nothing implemented** (written 2026-12-07, against engine commit
-`50706ee0f` on `cert13`). Web rendering of this document: see the link in the session that wrote
-it; figure: `docs/img/fast_core_architecture.png`.
+Status: **specification and backlog only, nothing implemented** (written 2026-12-07 against
+`50706ee0f`; backlog rewritten 2026-12-22 against `aaeb262b1` on `cert13`, the engine certified
+by cert40 / cert40h). Figure: `docs/img/fast_core_architecture.png`.
 
 This document specifies `ffb-fast`, a second BB2025 game simulation written for search. It plays
 the same game as the existing Rust engine, die for die, and is built so that an AlphaGo-style
-algorithm can fork, step and evaluate millions of positions per second.
+algorithm can fork, step and evaluate millions of positions per second. When it is done and
+certified it **replaces the existing engine for BB2025** (decision N1); until then both exist,
+so that parity can be tested.
 
-Sections 1–13 are the specification. Section 14 is an optional later step: how the fast core
-attaches to the rest of the pipeline, so a full BB2025 server can be hosted on it. Section 15 is the ordered backlog, in the form of
-`FINISH_BACKLOG.md`, so a `/loop` can work it.
+Sections 1–13 are the specification. Section 14 is the closing step: how the fast engine takes
+the existing engine's place for BB2025 in the server, the agents and the tools. Section 15 is
+the ordered backlog, in the form of `FINISH_BACKLOG.md`, so a `/loop` can work it.
+
+**Item numbers.** Sections 1–14 still cite the item numbers of 2026-12-07 (for example "F0.3
+measures", "F12.2"), except in the rows edited on 2026-12-22. The table "Old → new item
+numbers" at the end of §15 translates them.
 
 ---
 
 ## RESUME HERE
 
-Nothing is started. The first open item is **F0.1**. F0 and F1 only measure and read; they can
-start while `FINISH_BACKLOG` §R is still changing the engine. F2 and later should start from an
-engine commit that has a published cert, because the fast core is certified against one named
-commit (§11.6).
+Nothing is started except the worktree (`C:/Users/Admin/niels/ffb-fast-wt`, branch
+`fast-core`). The first open item is **F0.1**. Read the ground rules of §15 first: no JVM,
+work only in the worktree, the machine is shared with another agent.
+
+## Decisions (user, 2026-12-22)
+
+These override the 2026-12-07 table below where they differ.
+
+| # | Decision |
+|---|---|
+| N1 | The new engine **replaces** the existing engine for BB2025, but only when it is done. Until then both exist so parity can be tested. Supersedes D9. |
+| N2 | **BB2025 only.** The existing engine stays in the repository for BB2016 and BB2020. |
+| N3 | Parity means **states and actions are never semantically different**. Data structures are free. (This is D2 and §1.3.) |
+| N4 | The engine is built for **AlphaGo / AlphaZero-style search on many cores**; whatever that needs is in scope. |
+| N5 | The goal metric is **engine time per game**, agent time excluded. |
+| N6 | **Never run the Java engine.** Parity is tested only against the existing Rust engine. |
+| N7 | Work happens in a **new git worktree**; another agent is working in the repository. |
 
 ## Decisions (user, 2026-12-07)
 
@@ -33,7 +52,7 @@ commit (§11.6).
 | D6 | The plan is exhaustive and the engine is to be **as fast as possible**; parity is the constraint. |
 | D7 | Bermell's `botbowl_rust` is inspiration only; it is not fully rule compliant. |
 | D8 | The engine is designed for parallel search (AlphaGo style). |
-| D9 | (2026-12-08) The specification includes an **optional** step that makes the fast core **attachable** to the rest of the pipeline (server, GUI connection, agents, replay tools), so a full BB2025 server can be hosted on it (§14, backlog F14). This is not a replacement: the existing engine stays. It is not part of the main plan and starts only on the user's word. |
+| D9 | (2026-12-08) The specification includes an **optional** step that makes the fast core **attachable** to the rest of the pipeline (server, GUI connection, agents, replay tools), so a full BB2025 server can be hosted on it (§14, backlog F14). This is not a replacement: the existing engine stays. It is not part of the main plan and starts only on the user's word. **Superseded 2026-12-22 by N1:** the step is part of the main plan (backlog F17) and ends with the fast engine as the BB2025 default. |
 
 ---
 
@@ -59,10 +78,11 @@ commit (§11.6).
 | Chance control, hashing, observation encoding, a vector environment, a search layer | Report text, JSON save and resume format, replay files |
 | A recorder that can reproduce the event and report *kinds* for parity runs | A simulation on the GPU (§9.8 gives the reason) |
 
-The existing engine stays the reference implementation and the only engine behind the server.
-The fast core does not replace it; it is a second implementation certified against it. In the
-main plan (F0–F13) it serves search only. §14 describes the optional step that lets the server
-and the other tools run on it as well, as a choice of engine.
+While the fast engine is being built, the existing engine is the reference implementation and
+the only engine behind the server; the fast engine is a second implementation certified against
+it. Once certified (F14) and attached (F17, §14), the fast engine becomes the BB2025 default
+for the server, the agents and the tools (N1). The existing engine is not deleted: it keeps
+BB2016 and BB2020 (N2) and remains the oracle for any later BB2025 change.
 
 **Relation to the 1:1 rule in `CLAUDE.md`.** The existing engine is a file-for-file port of Java
 and stays that way. The fast core is deliberately not 1:1 in structure. Its rule is different:
@@ -672,12 +692,14 @@ agent for an action (the existing `RandomAgent` or `HeuristicAgent`, acting on t
 engine's state); apply it to both. At the first difference it stops and writes both canonical
 forms, the last steps of each engine and the dice of each stream.
 
-- No JVM is involved, so a game costs about what the existing engine costs: roughly 0.1–1 s with
-  the agents in use. A group of 1,000 games is minutes on a few cores.
-- Sizes follow the house budget: the existing cells (mirror, cross, star, skill) at their fixed
-  sizes, about 1,000 games per group, **fresh seeds from `scripts/seed_alloc.py`**, fixed seeds
-  only to reproduce a red cell. No sweeps.
-- Heavy runs only inside the machine hours (weekdays 16:00–08:00, at most 70 % of the cores).
+- No JVM is involved and none may be (N6): the runner links both Rust engines and has no code
+  path that starts a process. A game costs about what the existing engine costs: roughly
+  0.1–1 s with the agents in use. A group of 1,000 games is minutes on a few cores.
+- Sizes follow the house budget: the BB2025 cells of the existing suites (mirror, cross, star,
+  skill, options, bias) at their fixed sizes, on **the fixed seed map** (`scripts/seed_map.py`),
+  the same seed for a game on every run. No fresh seeds, no sweeps.
+- The machine is shared with another agent (N7): capped job count, memory watched, nothing
+  heavy while a cert of theirs is frozen or running (§15 ground rule 4).
 - A mid-game entry mode converts the existing engine's state at a random decision and continues
   in the fast core alone to the end, to prove the conversion is complete in both directions.
 
@@ -784,7 +806,8 @@ rollouts, endgame solving of a turn, data generation, and tests.
 | Shared squares and id tie-breaks | Wrong `player_at` | Overflow list with arrival order; id rank | F2.3, F3 |
 | Hash-map iteration order in the existing engine | The existing engine itself is nondeterministic in a spot, so no fast core can match it | Inventory every iteration over a map or set on a live BB2025 path; fix the engine first (a known class: `feedback_flaky_gate_hashmap`) | F1.7 |
 | Two random streams | Dice drift on the collections stream | Both streams in the state; both counters in the canonical form | F2.5 |
-| The engine keeps changing (§R) | Certified against a moving target | Named commit, reopen rule, step-to-fast map | §11.7, F13.2 |
+| The engine keeps changing (§R, then §V: cert41 on `cert13` while this is built in a worktree) | Certified against a moving target | Named oracle commit in the manifest; re-base procedure that regenerates the inventories and reopens the items whose cited files changed; step-to-fast map | F0.4, F17.14 |
+| A tool starts a JVM by accident (N6) | The user's rule is broken | List of forbidden tools in §15 ground rule 2; source check on the new crates | F0.2 |
 | Conditional generators | Wrong sequence shape | Per-generator decision and a test that expands frames to the existing stack digest | F1.2 |
 | Outcome classes merge faces wrongly | Search explores a wrong game | Property test on the exact hash | F12.2 |
 | Encoder differs from the Python features | The BC prior misreads positions | Value-for-value check | F12.3 |
@@ -792,14 +815,23 @@ rollouts, endgame solving of a turn, data generation, and tests.
 
 ---
 
-## 14. Optional: attaching the fast core to the rest of the pipeline
+## 14. Replacement for BB2025: attaching the fast engine to the rest of the pipeline
 
-This section is optional (D9). Nothing in F0–F13 depends on it. Its aim is that the fast core
-can be **plugged in wherever the existing engine sits today** (the server and its GUI
-connection, the agents, the parity and replay tools), so a complete BB2025 server can be hosted
-on the fast core. It is a choice of engine per game, not a replacement:
+**Changed 2026-12-22 (N1, N6).** This section was optional (D9). It is now the closing phase of
+the main plan (backlog F17): the fast engine is **plugged in wherever the existing engine sits
+today** (the server and its GUI connection, the agents, the bench and replay tools) and, after
+the shadow check and on the user's word, becomes the default for BB2025. Where the text below
+says "optional", "not a replacement" or "stays the default", read it with these changes:
 
-- The existing engine stays, stays the default, and stays the file-for-file port of Java.
+- The engine seam (stage A) is done first, as backlog group F4.
+- Stage G, the Java-direct certificate, is deleted: Java is never run (N6). The line "a
+  stronger certificate" in §14.3 and the Java row of §14.1 no longer apply.
+- Stage H (replay tools) is required, from saved data only.
+- The default becomes `fast` for BB2025 at F17.13.
+
+What stays true:
+
+- The existing engine stays in the repository and stays the file-for-file port of Java.
 - BB2016 and BB2020 games always run on the existing engine.
 - Nothing is deleted, no test is moved, and the 1:1 rule of `CLAUDE.md` is untouched.
 - D4 still holds for the simulation itself: nothing server-related enters `ffb-fast`.
@@ -918,230 +950,756 @@ Until one of these is wanted, the main plan is complete without this section.
 
 ## 15. Backlog (§F)
 
+Rewritten 2026-12-22 on decisions N1–N7. It overrides the backlog of 2026-12-07 (old F0–F14);
+the mapping from the old numbers is at the end. Nothing is started. Items are worked in order
+inside a group; groups in order unless an item's **Dep** says otherwise.
+
 ### Ground rules (every item)
 
-- The existing Rust engine at the named commit is the oracle. A difference is fixed in the fast
-  core. If the existing engine is found wrong against Java, that is a `FINISH_BACKLOG` item, not
-  a fast-core change.
-- Dice order is sacred, on both streams.
-- A fast function cites the engine file it re-expresses. An item is closed by unit tests derived
-  from that file's tests **and** a green differential smoke on the match-ups it touches.
-- No new test approach. Unit tests, parity match suites (the differential runner is one), replay
-  parity.
-- Seeds are fresh from `scripts/seed_alloc.py`; fixed seeds only to reproduce a red cell. About
-  1,000 games per group. No sweeps, no full chains without the user's word.
-- Heavy runs only weekdays 16:00–08:00, at most 70 % of the cores, resumable.
-- One bare command per shell call; stage files explicitly; remove scratch output.
-- No number in §12 is edited without a measurement behind it; record the command and the commit.
-- Sizes: S (one sitting), M (a few), L (many), XL (a campaign of its own).
+1. **Oracle.** The existing Rust engine at the commit named in `docs/fast_cert_manifest.json`
+   (first value: head of `cert13` when F0.1 is done; cert40 is its certificate). A difference
+   is fixed in the fast engine. A suspected defect of the existing engine is reported to the
+   user; it is never fixed on this branch. The oracle moves forward only through F0.4.
+2. **No JVM, ever (N6).** Forbidden in every item: `ffb-parity` in its default parity mode (it
+   fetches Java output and falls back to starting `java` on a cache miss,
+   `ffb-parity/src/runner.rs` `run_java_headless_range`; `scripts/java_cache.py`
+   `ensure_server`), `cert_chain.ps1`, `final_cert.ps1`, `gate.py`, `sksweep.py`,
+   `options_gate.py`, `view_suite.py`, `replay_suite.py`, `bc_set.py`, Maven, anything under
+   `ffb-java/`. Allowed: `cargo`, `ffb-parity --bench` (`runner::run_bench_game`),
+   `scripts/determinism_check.py`, `scripts/seed_map.py`, `scripts/cert_tapes.py` and
+   `scripts/replay_parity_check.py` (both read saved data only), and the differential runner of
+   F5, which links both Rust engines into one process and has no code path that starts one.
+3. **Workspace (N7).** Worktree `C:/Users/Admin/niels/ffb-fast-wt`, branch `fast-core`, its own
+   Cargo target directory, output only under `D:/ffb_fast/`. The existing crates are read-only
+   until F17, except F4 and behaviour-neutral accessors for the bridge, each in its own commit.
+   Commits name their paths. No push and no merge into `cert13` or `main` without the user's
+   word.
+4. **Shared machine.** Another agent runs certs and the soak. Runs here use a capped job count
+   (start at 4), watch free memory, and never start while that agent freezes or runs a cert.
+5. **Dice order is sacred, on both streams** (`GameRng`, `ffb-model/src/util/rng.rs`;
+   `Game.collections_rng`).
+6. **Tests.** Only the three tools of `docs/TEST_STRATEGY.md`: unit tests, parity match suites
+   (the differential runner is the one for this engine), replay tests from saved data.
+7. **Seeds.** The BB2025 cells of the fixed seed map (`python -I scripts/seed_map.py seeds
+   <suite> <cell>`), the same seed on every run, at the fixed suite sizes (mirror 2 per cell,
+   cross 1, star 2, skill squads 10). No sweeps, no fresh seeds.
+8. **Citation.** Every fast function names the engine file it re-expresses. Every unit test
+   names the engine test it is derived from.
+9. **Numbers.** No figure in §12 changes without a measurement, its command and its commit.
+10. **One bare command per shell call**; scratch output removed when an item closes.
 
-### F0 — Baseline (measure before designing further)
+**Item form.** `Steps:` the live BB2025 StepIds the item makes native (class per id in
+`ffb-engine/src/step/java_step_dispatch.tsv`). `Skills:` the skill names it makes native.
+`Cites:` engine code re-expressed. `Dep:` items that must be closed first. `Done:` the closing
+proof. Size: S (one sitting), M (a few), L (many), XL (a campaign).
 
-- [ ] **F0.1 Bench harness.** A `--bench-fast` mode beside `ffb-parity --bench`
-  (`ffb-parity/src/runner.rs`) that reports games/s, decisions/s, steps/s and ns per step for any
-  engine behind one trait. Done when it reproduces the §2.1 numbers for the existing engine
-  within 10 %. (S)
-- [ ] **F0.2 Steps per decision.** Count steps, pushes, publishes and reports per decision by
-  prompt kind over 100 games. Done when the table is in this file and §12.1 is updated. (S)
-- [ ] **F0.3 Maxima.** Over the same games plus the star and skill cells: maximum players per
-  team, stack depth, live sequences, players sharing a square, temporary skills, action-list
-  length. Done when §4.1 has measured values. (S)
-- [ ] **F0.4 Route cost.** Time the three searches of §8.2 per call and per prompt. Done when
-  §12.3 "today" is measured. (S)
-- [ ] **F0.5 Outside reference.** Build `bermell/botbowl_rust` (`master`) in a scratch folder
-  and run its random-game bench. Done when its ms per game on this machine is recorded with a
-  note on what it does and does not simulate. (S)
-- [ ] **F0.6 Profile.** A sampling profile of the existing engine on a random game. Done when
-  the top 20 functions are listed here against §2.2. (S)
-- [ ] **F0.7 Cheap wins in the existing engine (optional, parity-neutral).** Cache the
-  environment flags read in `drive()` and in hot steps behind `OnceLock`, and drop the "before"
-  id clones when no trace is on. This speeds the oracle and therefore every differential run.
-  Done when the unit tests and the smoke are unchanged and F0.1 shows the gain. (S)
+**Done shorthand.**
+- **U** — unit tests derived from the cited files' tests pass in `cargo test -p ffb-fast -p
+  ffb-fast-bridge`.
+- **D(cells)** — the differential runner is green on the named cells at their mapped seeds, and
+  the coverage ledger (F5.7) shows the item's steps and skills ran in the fast engine, not
+  handed back. Cells: `lineman` = BB2025 lineman v lineman; `mirror25`, `cross25`, `star25`,
+  `options25`, `bias25` = the BB2025 cells of that suite; `skill:<name>` = the skill squad that
+  fields the skill.
+- **Smoke** — `D(lineman)` on 25 mapped seeds plus the cells an item names; the check after any
+  change.
+- **GATE** — the user decides before the next item starts.
 
-### F1 — Inventories (generated from the existing source, checked in as tables)
+**Counts, re-derived from the source on 2026-12-22** (`aaeb262b1`): 178 live BB2025 StepIds;
+174 BB2025 skill names in `RULESET_SKILL_NAMES` (the 12-07 text said 176); 63 stars; 17
+inducements; 16 prayers; 11 kick-off results; 36 rosters; 74 prompt kinds over all editions.
+Every StepId and every skill name appears in exactly one `Steps:` / `Skills:` field below;
+`scripts/fast_backlog_check.py` (F0.5) holds that.
 
-- [ ] **F1.1 Parameter flow.** For every `StepParameter` variant: publishers, acceptors,
-  consumers, under BB2025. (M)
-- [ ] **F1.2 Generators.** For each of the 32 BB2025 generators and the shared ones: the step
-  list, labels, conditions; decision "variants" or "skip predicate". (M)
-- [ ] **F1.3 Flow controls.** Every use of `Repeat`, `push_self`, `clear_stack`,
-  `cleanup_to_label`, cross-sequence gotos. (S)
-- [ ] **F1.4 Step-local fields.** Per live step: fields, which survive a repeat or a wait. (M)
-- [ ] **F1.5 Dice sites.** Every draw, its stream, its shape, its `RollKind`. (M)
-- [ ] **F1.6 State actually read.** Fields of `Game`, `FieldModel`, `Player`, `TurnData`,
-  `ActingPlayer`, `GameResult` and the options read on a live BB2025 path; used-once skills. (M)
-- [ ] **F1.7 Nondeterminism.** Every iteration over a `HashMap` or `HashSet` on a live path;
-  each either proved order-free or filed against the engine. (S)
-- [ ] **F1.8 Routes in the data.** Which search writes the routes in the decision records and
-  the model's options; every caller of the three searches. (S)
-- [ ] **F1.9 Prompts and actions.** Live prompt kinds and action variants under BB2025 with
-  their payloads; the action encoding of §7.1 fixed. (S)
-- [ ] **F1.10 Hooks and modifiers.** The 51 hook sites with their skills in priority order;
-  every modifier per roll type with its condition. (M)
+---
 
-Done for each: the table is generated by a script under `scripts/`, checked in under
-`docs/fast/`, and the script fails if the source changes without the table.
+### F0 — Workspace and rules
 
-### F2 — Foundation
+- [ ] **F0.1 Worktree and manifest.** Branch `fast-core` in the worktree (created 2026-12-22);
+  `D:/ffb_fast/` for output; `docs/fast_cert_manifest.json` with the oracle commit. **Cites:**
+  ground rules 1, 3. **Dep:** none. **Done:** manifest committed; main checkout untouched. (S)
+- [ ] **F0.2 No-JVM check.** A test that fails if any file of `ffb-fast`, `ffb-fast-bridge`,
+  `ffb-fast-host` or `ffb-search` contains `Command::new`, `std::process` or the string
+  `java`. **Cites:** ground rule 2. **Dep:** F3.1. **Done:** the test runs in `cargo test` and
+  fails on a planted line. (S)
+- [ ] **F0.3 Machine protocol.** A one-page note in this file: how to see that the other agent
+  is freezing or running a cert, the job cap, the memory floor, where output goes. **Dep:**
+  none. **Done:** note written; first heavy run follows it. (S)
+- [ ] **F0.4 Re-base procedure.** When `cert13` publishes a new certificate (cert41): merge it
+  into `fast-core`, regenerate the F2 tables (their scripts fail on drift and name the changed
+  steps), reopen the items whose cited files changed, re-run Smoke, update the manifest.
+  **Dep:** F2. **Done:** procedure written; exercised once on the cert41 merge. (S)
+- [ ] **F0.5 Backlog check.** `scripts/fast_backlog_check.py`: every live BB2025 StepId and
+  every BB2025 skill name is in exactly one `Steps:` / `Skills:` field; every `Dep:` names an
+  earlier item; no forbidden tool name appears in a `Done:`. **Dep:** none. **Done:** green on
+  this file. (S)
 
-- [ ] **F2.1 Crates and profiles.** `ffb-fast`, `ffb-fast-bridge`, release profile of §10. (S)
-- [ ] **F2.2 `Rules25` generation.** `build.rs` reads `data/` and the F1 tables; emits skill
-  and property sets, values, sequence tables, neighbour masks, Zobrist keys. Test: every skill
-  property of `properties_for(Bb2025)` matches. (M)
-- [ ] **F2.3 `State` and `MatchStatic`.** Layout of §4 with the measured maxima; size
-  assertion; setters; debug invariant check. (M)
-- [ ] **F2.4 Bridge.** `Game` + driver → fast state, and back, at any decision point. Test:
-  round trip is the identity on the canonical form. (L)
-- [ ] **F2.5 Canonical form and dice.** §11.2 on both sides; `SeededDice` with both streams.
-  Test: 10⁶ draws equal on each stream. (M)
-- [ ] **F2.6 Source checks.** No field write outside setters; no generator use outside `Dice`;
-  no `std::env`, `String`, `Vec`, `Box`, `HashMap` in `ffb-fast/src` outside build and test. (S)
-- [ ] **F2.7 Fork benchmark.** Copy and hash costs recorded in §12.2. (S)
+### F1 — Baseline measurements
 
-### F3 — Spike and gate
+All on the oracle commit, `[profile.fast]` build, one core, BB2025 lineman v lineman on a fixed
+list of mapped seeds, plus the star and skill cells where the item says so.
 
-- [ ] **F3.1 Driver loop, frames, contexts.** §5.1–5.3, 5.6. (M)
-- [ ] **F3.2 Turn loop.** Init and end of turn, activation, select, end of activation,
-  turnover, for a game entered after setup through the bridge. (M)
-- [ ] **F3.3 Move.** Move, dodge, rush, pick-up, with their modifiers and re-rolls. (M)
-- [ ] **F3.4 Block.** Block roll, choice, push and follow-up, knock-down, armour, injury,
-  casualty without apothecary. (L)
-- [ ] **F3.5 Differential runner.** §11.3 with mid-game entry and hand-back: when the fast core
-  meets an unported step it returns the state to the existing engine. (M)
-- [ ] **F3.6 Measure.** Decisions/s and games/s on the ported slice. (S)
-- [ ] **F3.7 Gate.** Go if the slice is green on about 1,000 lineman games and at least 30×
-  the existing engine on the same steps. Otherwise revise §4–§5 before continuing. **User
-  decision point.** (S)
+- [ ] **F1.1 Engine seam bench.** `--bench-engine` beside `ffb-parity --bench`: games/s, engine
+  ms per game, µs per decision, steps/s, ns per step, with agent time excluded, for any engine
+  behind the trait of F4. **Cites:** `ffb-parity/src/runner.rs` `run_bench_game`. **Dep:** F4.1.
+  **Done:** reproduces §2.1 (36–80 ms per game, about 99 µs per decision) within 10 %. (S)
+- [ ] **F1.2 Steps per decision.** Steps, sequence pushes, parameter publishes, reports and
+  events per decision, by prompt kind, over 100 games. **Dep:** F1.1. **Done:** table in §2.1;
+  §12.1 updated. (S)
+- [ ] **F1.3 Maxima.** Over the same games plus `star25` and the skill squads: players per
+  team, stack depth, live sequences, players sharing a square, temporary skills per player,
+  legal-action list length, report list length. **Dep:** F1.1. **Done:** §4.1 holds measured
+  values. (S)
+- [ ] **F1.4 Route cost.** Time per call and per prompt of the three searches of §8.2.
+  **Cites:** `ffb-model/src/util/pathfinding/`, `ffb-parity/src/replay/mde.rs` `find_routes`,
+  `ffb-mechanics/src/mechanics/path_probability.rs`. **Dep:** F1.1. **Done:** §12.3 "today"
+  measured. (S)
+- [ ] **F1.5 Profile.** A sampling profile of the existing engine on 100 games. **Dep:** F1.1.
+  **Done:** top 20 functions listed against §2.2; §2.2 corrected where the profile disagrees.
+  (S)
+- [ ] **F1.6 Clone and JSON fork cost.** Cost of the only fork the existing engine has (the
+  JSON round trip, `driver.rs`). **Dep:** F1.1. **Done:** number in §12.2 "today". (S)
+- [ ] **F1.7 Outside reference.** Build `bermell/botbowl_rust` (`master`) in `D:/ffb_fast/ref`
+  and run its random-game bench. **Dep:** none. **Done:** its ms per game on this machine
+  recorded with what it does and does not simulate. (S)
 
-### F4 — Match structure
+### F2 — Inventories
 
-- [ ] **F4.1** Setup phase and its legality checks. (M)
-- [ ] **F4.2** Kick-off: kick, scatter, touchback, the 11 events. (L)
-- [ ] **F4.3** Touchdown, end of drive, knock-out recovery, secret weapons. (M)
-- [ ] **F4.4** Halves, overtime and its options, end of game, MVP, winnings. (M)
-- [ ] **F4.5** Stalling, including its route search. (M)
+Each is a table under `docs/fast/`, generated by a script under `scripts/fast_inv_*.py` that
+exits non-zero when the source no longer matches the checked-in table. BB2025 live paths only
+(a step counts as live when `driver.rs` `make_step_for` builds it for BB2025).
 
-### F5 — Actions
+- [ ] **F2.1 Parameter flow.** Per `StepParameter` variant: publishers, acceptors, consumers.
+  **Cites:** `step/framework.rs`, `step/driver.rs` (publish walk). **Dep:** none. **Done:**
+  table + drift check. (M)
+- [ ] **F2.2 Generators.** Per BB2025 generator (the 34 files of `step/generator/bb2025/` and
+  the shared ones they call): the step list, labels, conditions; per generator the decision
+  "table variants" or "skip predicate" (§5.2). **Dep:** none. **Done:** table + drift check.
+  (M)
+- [ ] **F2.3 Flow controls.** Every use of `Repeat`, `push_self`, `re_pushed`, `clear_stack`,
+  `cleanup_to_label`, and every goto that leaves its sequence. **Dep:** F2.2. **Done:** table +
+  drift check. (S)
+- [ ] **F2.4 Step-local fields.** Per live step: its fields, and which survive a repeat or a
+  wait for a command. **Dep:** none. **Done:** table + drift check. (M)
+- [ ] **F2.5 Dice sites.** Every draw: file, stream, shape, `RollKind`, re-roll path. **Dep:**
+  none. **Done:** table + drift check; every site reached by a unit test or a cell. (M)
+- [ ] **F2.6 State read and written.** Fields of `Game`, `FieldModel`, `Player`, `TurnData`,
+  `ActingPlayer`, `GameResult`, `PlayerResult` and the options touched on a live path; the
+  skills tracked as used. **Dep:** none. **Done:** table + drift check; §4 lists a home for
+  each field. (M)
+- [ ] **F2.7 Nondeterminism.** Every iteration over a `HashMap` or `HashSet` on a live path,
+  each proved order-free or reported to the user as an engine item. **Dep:** none. **Done:**
+  table; zero open rows. (S)
+- [ ] **F2.8 Route callers.** Every caller of the three searches; which search writes the
+  routes in the decision records. **Dep:** none. **Done:** table + drift check. (S)
+- [ ] **F2.9 Prompts and actions.** Of the 74 prompt kinds and the `Action` variants, those
+  live under BB2025, with payload fields; the `u32` encoding of §7.1 fixed. **Cites:**
+  `ffb-model/src/prompts/agent_prompt.rs`, `ffb-engine/src/action/`. **Dep:** none. **Done:**
+  table + drift check. (S)
+- [ ] **F2.10 Hooks and modifiers.** Each skill-hook call site with its skills in priority
+  order; every modifier per roll type with its condition. Confirms or regroups the `Skills:`
+  fields of F9 and F10. **Cites:** `skill_behaviour/dispatch.rs`, `skill_behaviour/bb2025/`.
+  **Dep:** none. **Done:** table + drift check; F9 / F10 skill lists agree with it. (M)
+- [ ] **F2.11 Reports and events.** Every report kind and `GameEvent` kind live under BB2025
+  with all fields; marks the key fields the recorder compares. **Cites:**
+  `ffb-model/src/report/`, `ffb-model/src/events/game_event.rs`. **Dep:** none. **Done:** table
+  + drift check. (M)
+- [ ] **F2.12 Data tables.** From `data/`: rosters (36), stars (63), inducements (17), prayers
+  (16), infamous staff, team special rules in use, injuries; which fields a live path reads.
+  **Dep:** none. **Done:** table + drift check. (S)
+- [ ] **F2.13 Options.** Every game option read on a live BB2025 path, its type and default,
+  and the `options25` cells that vary it. **Cites:** `ffb-model/src/model/game_options.rs`.
+  **Dep:** none. **Done:** table + drift check. (S)
+- [ ] **F2.14 Server revision switches.** Every `ServerRevision` gate on a live BB2025 path; the
+  fast engine implements the revision the oracle certifies as default, others listed. **Dep:**
+  none. **Done:** table; decision per switch recorded. (S)
 
-- [ ] **F5.1** Pass, interception, catch, scatter, bounce, throw-in, hand-off. (L)
-- [ ] **F5.2** Foul, argue the call, bribes. (M)
-- [ ] **F5.3** Blitz and its move, jump and leap with the multi-jump search. (M)
-- [ ] **F5.4** Throw team-mate, kick team-mate, swoop, landing. (L)
-- [ ] **F5.5** Special actions: stab, chainsaw, bomb, projectile vomit, breathe fire, hypnotic
-  gaze, multiple block, and the rest of the live special-action steps (list from F1.2). (L)
+### F3 — Foundation
 
-### F6 — Skills
+- [ ] **F3.1 Crates and profile.** `ffb-fast` (no dependency on this workspace at run time),
+  `ffb-fast-bridge`; `[profile.fast]` inheriting `release` with fat LTO, one codegen unit,
+  `panic = "unwind"`; default `release` unchanged. **Cites:** §3.1, §10. **Dep:** F0.1.
+  **Done:** workspace builds; `cargo test` of the existing crates unchanged. (S)
+- [ ] **F3.2 `Rules25` generation.** `build.rs` reads `data/` and the F2 tables; emits skill
+  ids, property sets, skill values, rosters, stars, tables for block dice, injuries, range
+  ruler, neighbour masks, Zobrist keys. **Cites:** `ffb-model/src/enums/skill_id.rs`
+  `properties_for`, `ffb-model/src/data/loader.rs`. **Dep:** F2.10, F2.12. **Done:** U; a bridge
+  test shows every skill property and every roster stat equal to the existing engine's. (M)
+- [ ] **F3.3 `State` layout.** Hot and cold parts of §4 with the F1.3 maxima; `Copy`; size
+  assertion (4 KB cap); no padding read by hash or equality. **Dep:** F1.3, F2.6. **Done:** U;
+  size recorded in §4.1. (M)
+- [ ] **F3.4 `MatchStatic`.** Teams as fielded, slots in `Team.players` order, id rank, base
+  skill sets, skill values, typed options. **Dep:** F3.2, F2.13. **Done:** U. (M)
+- [ ] **F3.5 Setters and invariants.** `set_square`, `set_player_state`, `set_ball` and the
+  rest; grid, bitboards, shared-square overflow and Zobrist updated together; debug build
+  recomputes and asserts after every step. **Cites:** `ffb-model/src/model/field_model.rs`.
+  **Dep:** F3.3. **Done:** U, including shared-square order tests derived from `player_at`. (M)
+- [ ] **F3.6 Dice.** `Dice` trait; `SeededDice` with both streams, same seeding, rejection
+  sampling and call counters. **Cites:** `ffb-model/src/util/rng.rs`. **Dep:** F2.5. **Done:**
+  10⁶ draws equal on each stream for 100 seeds. (M)
+- [ ] **F3.7 Canonical form.** One byte string from either engine: everything in
+  `state_string` (`ffb-model/src/util/state_hash.rs`), what that hash does not see (players
+  beyond 11, used and temporary skills, stat changes, turn counters, re-rolls, inducement and
+  prayer state, result counters), the step-stack digest (`DriverGameState::step_stack_digest`),
+  both RNG call counters. **Dep:** F3.3, F3.6. **Done:** U; a test mutates each state field and
+  sees the bytes change. (M)
+- [ ] **F3.8 Bridge, engine → fast.** `Game` + driver stack → `State` at any decision. **Dep:**
+  F3.4, F3.7. **Done:** canonical forms equal at every decision of 100 lineman games. (L)
+- [ ] **F3.9 Bridge, fast → engine.** `State` → `Game` + driver stack. **Dep:** F3.8. **Done:**
+  round trip is the identity on the canonical form at every decision of the same games; the
+  existing engine continues to the same end from the converted game. (L)
+- [ ] **F3.10 Source checks.** No `String`, `Vec`, `Box`, `HashMap`, `Rc`, `std::env`, `format!`
+  in `ffb-fast/src` outside build and tests; no field write outside the setter module; no
+  generator use outside `Dice`. **Dep:** F3.1. **Done:** check in `cargo test`, fails on a
+  planted line each. (S)
+- [ ] **F3.11 Fork and hash bench.** Copy cost, position hash and exact hash cost. **Dep:**
+  F3.5. **Done:** §12.2 "fork" row measured. (S)
 
-Waves grouped by hook site, so each wave touches few steps. Each wave: skills listed from
-F1.10, unit tests, the skill-squad cells that field them.
+### F4 — Engine seam
 
-- [ ] **F6.1** Block skills (Block, Dodge, Wrestle, Tackle, Guard, Stand Firm, Side Step,
-  Grab, Frenzy, Juggernaut, Mighty Blow, Claws, ...). (L)
-- [ ] **F6.2** Movement and agility skills. (L)
-- [ ] **F6.3** Ball skills: passing, catching, kicking. (L)
-- [ ] **F6.4** Negative traits and big-guy traits (Bone Head, Really Stupid, Wild Animal,
-  Animal Savagery, Take Root, Unchannelled Fury, Bloodlust, ...). (L)
-- [ ] **F6.5** Injury-side skills (Regeneration, Thick Skull, Stunty, Decay, Nurgle's Rot,
-  ...). (M)
-- [ ] **F6.6** The 63 stars' special rules. (XL)
-- [ ] **F6.7** Remaining skills until all 176 are listed as done against
-  `RULESET_SKILL_NAMES`. (L)
+The one planned change to existing crates before F17. It changes no behaviour.
 
-### F7 — Casualties and bench
+- [ ] **F4.1 `GameEngine` trait.** The trait of §14.2 in `ffb-engine`; `DriverGameState`
+  implements it by forwarding. **Cites:** `ffb-engine/src/step/driver.rs`. **Dep:** F0.1.
+  **Done:** existing unit tests unchanged; `scripts/determinism_check.py` in a two-executable
+  form shows byte-identical `--bench --bench-harness` logs before and after on 25 seeds of 3
+  match-ups. (M)
+- [ ] **F4.2 Bench and runner on the trait.** `--bench` and the F5 runner name only the trait.
+  **Dep:** F4.1. **Done:** source check finds no concrete engine type in them. (S)
 
-- [ ] **F7.1** Apothecary of every kind, regeneration, raised players, plague. (M)
-- [ ] **F7.2** Sent-off, secret weapons, substitutes, swarming, journeymen on the pitch. (M)
+### F5 — Differential runner
 
-### F8 — Pregame
+- [ ] **F5.1 Core loop.** One process, per seed: build the game in the existing engine, convert,
+  then at every decision compare prompt (kind, coach, canonical payload), canonical form, both
+  dice counters; ask the agent (acting on the existing engine's state) and apply to both.
+  **Cites:** `runner::run_bench_game`, `agent/random_agent.rs`, `agent/heuristic_agent.rs`.
+  **Dep:** F3.9, F4.2. **Done:** runs 100 lineman games with the fast side fully handed back
+  (F5.3) and reports green. (M)
+- [ ] **F5.2 First-difference dump.** Both canonical forms as text, the field that differs, the
+  last 20 steps of each engine, the dice of each stream since the last decision. **Dep:** F5.1.
+  **Done:** a planted difference is reported at the right field and step. (S)
+- [ ] **F5.3 Hand-back.** When the fast engine meets a step it has not ported it returns the
+  state through the bridge; the existing engine plays on to the next decision; the fast engine
+  resumes. **Dep:** F5.1. **Done:** U; games stay comparable end to end with any subset of
+  steps native. (M)
+- [ ] **F5.4 Mid-game entry.** Convert at a random decision and finish in the fast engine alone;
+  compare the end state and the dice counters. **Dep:** F5.3. **Done:** green on the slice of
+  F6. (S)
+- [ ] **F5.5 Events and reports.** `RecordingSink`; the bridge maps its records to the event
+  kinds and report kinds of F2.11 and compares order and key fields. **Dep:** F2.11, F5.1.
+  **Done:** green on the slice of F6; a planted missing modifier name is caught. (M)
+- [ ] **F5.6 Cells, seeds, resume.** Cell lists for `mirror25`, `cross25`, `star25`, skill
+  squads, `options25`, `bias25` with seeds from `scripts/seed_map.py`; a run is resumable;
+  verdict lines per cell in `D:/ffb_fast/<run>/`; job cap from F0.3. **Dep:** F5.1. **Done:** a
+  killed run resumes without replaying finished cells. (M)
+- [ ] **F5.7 Coverage ledger.** Per run: which StepIds, skills, prompt kinds, report kinds ran
+  natively and which were handed back. This ledger is what "D(cells)" reads. **Dep:** F5.3.
+  **Done:** ledger file per run; a table in this file updated from it. (S)
+- [ ] **F5.8 Progress window.** The fast-engine runs appear in the progress plots (status JSON
+  `suites` rows). **Dep:** F5.6. **Done:** a run shows live. (S)
 
-- [ ] **F8.1** Weather, coin toss, kick or receive, fan factor. (S)
-- [ ] **F8.2** Inducement purchase: the 17 inducements, 20 staff, stars and mercenaries, with
-  the purchase prompts. (L)
-- [ ] **F8.3** The 16 prayers, their rolls and durations. (L)
-- [ ] **F8.4** The 13 team special rules. (M)
-- [ ] **F8.5** Start a game in the fast core alone, from two team specifications and a seed,
-  with no existing-engine object in the process. (M)
+### F6 — Spike and gate
 
-### F9 — Legal actions and routes
+- [ ] **F6.1 Driver loop, frames, contexts.** §5.1–5.3, §5.6; sequence tables from F2.2.
+  **Steps:** `GOTO_LABEL`, `NEXT_STEP`, `NEXT_STEP_AND_REPEAT`, `CONSUME_PARAMETER`.
+  **Cites:** `step/driver.rs`, `step/framework.rs`. **Dep:** F2.1–F2.4, F3. **Done:** U; frames
+  expand to the existing stack digest. (M)
+- [ ] **F6.2 Turn loop and activation.** Start and end of turn, turnover, select, end of
+  activation, for a game entered after setup. **Steps:** `END_TURN`, `INIT_SELECTING`,
+  `END_SELECTING`, `INIT_ACTIVATION`. **Cites:** `generator/bb2025/select.rs`, `end_turn.rs`,
+  `activation_sequence_builder.rs`. **Dep:** F6.1. **Done:** U; D(lineman). (L)
+- [ ] **F6.3 Move.** Move, dodge, rush, stand up, fall. **Steps:** `INIT_MOVING`, `MOVE`,
+  `MOVE_DODGE`, `GO_FOR_IT`, `END_MOVING`, `STAND_UP`, `RESET_TO_MOVE`, `FALL_DOWN`.
+  **Cites:** `generator/bb2025/move_.rs`, `end_player_action.rs`. **Dep:** F6.2. **Done:** U;
+  D(lineman). (L)
+- [ ] **F6.4 Pick-up and loose ball.** **Steps:** `PICK_UP`, `CATCH_SCATTER_THROW_IN`.
+  **Dep:** F6.3. **Done:** U; D(lineman). (M)
+- [ ] **F6.5 Block.** Roll, choice, both down, push, follow-up. **Steps:** `INIT_BLOCKING`,
+  `BLOCK_ROLL`, `BLOCK_CHOICE`, `BOTH_DOWN`, `BLOCK_DODGE`, `PUSHBACK`, `FOLLOWUP`,
+  `END_BLOCKING`, `BLOCK_STATISTICS`, `SET_DEFENDER`. **Cites:** `generator/bb2025/block.rs`.
+  **Dep:** F6.2. **Done:** U; D(lineman). (L)
+- [ ] **F6.6 Knock-down, armour, injury.** Without apothecary use. **Steps:**
+  `DROP_FALLING_PLAYERS`, `HANDLE_DROP_PLAYER_CONTEXT`, `DROP_ACTING_PLAYER`. **Cites:**
+  `ffb-engine/src/injury/`, `ffb-mechanics` injury mechanics. **Dep:** F6.5. **Done:** U;
+  D(lineman). (L)
+- [ ] **F6.7 Measure.** Decisions/s and games/s on the native slice against the existing engine
+  on the same steps. **Dep:** F6.2–F6.6, F1.1. **Done:** numbers in §12.2 with command and
+  commit. (S)
+- [ ] **F6.8 GATE.** Go if D(lineman) is green on the full lineman cell set (about 1,000 games
+  over the mapped mirror seeds of the lineman tier) and F6.7 shows at least 30×. Otherwise §4–§5
+  are revised and F6 repeated. **Dep:** F6.7. **Done:** the user's decision recorded in the
+  Log. (S)
 
-- [ ] **F9.1** `legal()` for every live prompt kind, in canonical order. (L)
-- [ ] **F9.2** The three route searches in array form (§8.3). (L)
-- [ ] **F9.3** Pre-filter and exact-input cache (§8.4). (M)
-- [ ] **F9.4** Route differential on parity positions and replay positions (§8.5). (M)
-- [ ] **F9.5** Soundness and completeness checks (§11.5); route costs recorded in §12.3. (M)
+### F7 — Match structure
 
-### F10 — Certification
+- [ ] **F7.1 Setup.** Placement and its legality checks, swarming excluded. **Steps:** `SETUP`.
+  **Dep:** F6.8. **Done:** U; D(lineman) from setup on. (M)
+- [ ] **F7.2 Kick-off core.** Kick, scatter, touchback, return, result roll and dispatch.
+  **Steps:** `INIT_KICKOFF`, `KICKOFF`, `KICKOFF_SCATTER_ROLL`, `KICKOFF_SCATTER_ROLL_ASK_AFTER`,
+  `KICKOFF_ANIMATION`, `KICKOFF_RETURN`, `TOUCHBACK`, `END_KICKOFF`, `KICKOFF_RESULT_ROLL`,
+  `APPLY_KICKOFF_RESULT`. **Cites:** `generator/bb2025/kickoff.rs`. **Dep:** F7.1. **Done:** U;
+  D(lineman). (L)
+- [ ] **F7.3 Kick-off: Get the Ref.** **Dep:** F7.2. **Done:** U from the engine's test of that
+  result; seen native in the ledger. (S)
+- [ ] **F7.4 Kick-off: Time-out.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [ ] **F7.5 Kick-off: Solid Defence.** **Dep:** F7.2. **Done:** as F7.3. (M)
+- [ ] **F7.6 Kick-off: High Kick.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [ ] **F7.7 Kick-off: Cheering Fans.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [ ] **F7.8 Kick-off: Weather Change.** **Dep:** F7.2, F7.19. **Done:** as F7.3. (S)
+- [ ] **F7.9 Kick-off: Brilliant Coaching.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [ ] **F7.10 Kick-off: Quick Snap.** **Dep:** F7.2. **Done:** as F7.3. (M)
+- [ ] **F7.11 Kick-off: Charge.** **Steps:** `BLITZ_TURN`. **Dep:** F7.2. **Done:** as F7.3.
+  (M)
+- [ ] **F7.12 Kick-off: Dodgy Snack.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [ ] **F7.13 Kick-off: Pitch Invasion.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [ ] **F7.14 Touchdown and end of drive.** Scoring in either turn, knock-out recovery, drive
+  reset. **Cites:** `step/bb2025/step_end_turn.rs`. **Dep:** F6.2, F7.2. **Done:** U;
+  D(lineman). (M)
+- [ ] **F7.15 Halves and overtime.** Half-time, re-roll reset, overtime and its options, sudden
+  death. **Steps:** `PENALTY_SHOOTOUT`. **Dep:** F7.14. **Done:** U; D(lineman, options25 cells
+  that set overtime). (M)
+- [ ] **F7.16 End of game.** **Steps:** `INIT_END_GAME`, `END_GAME`, `MVP`, `PLAYER_LOSS`,
+  `WINNINGS`, `DEDICATED_FANS`. **Cites:** `generator/bb2025/end_game.rs`. **Dep:** F7.15.
+  **Done:** U; D(lineman) to the last step. (M)
+- [ ] **F7.17 Stalling.** With its route search. **Steps:** `STALLING_PLAYER`,
+  `FORGONE_STALLING`. **Dep:** F13.3 for the native search; before that the search is called
+  through the bridge. **Done:** U; D(mirror25). (M)
+- [ ] **F7.18 Turn limits and illegal procedure.** Turn counters, blitz / pass / hand-off / foul
+  once per turn, concede and timeouts as the existing engine treats them headless. **Dep:**
+  F6.2. **Done:** U. (S)
+- [ ] **F7.19 Weather in play.** The five weather kinds' effects on rushes, passes, catches,
+  KO recovery. **Cites:** `ffb-model/src/enums/weather.rs` and its readers (F2.6). **Dep:**
+  F6.3. **Done:** U; D(options25 weather cells). (S)
 
-- [ ] **F10.1** Hand-back removed: the fast core refuses nothing the existing engine plays. (S)
-- [ ] **F10.2** Mirror, cross, star and skill groups green on one frozen build, with events
-  and reports; manifest `docs/fast_cert_manifest.json` written. **Run only with the user's
-  word.** (L)
-- [ ] **F10.3** Unit-test ledger: every live engine step maps to fast tests. (M)
+### F8 — Actions
 
-### F11 — Tuning
+- [ ] **F8.1 Ball placement.** **Steps:** `PLACE_BALL`. **Dep:** F6.4. **Done:** U. (S)
+- [ ] **F8.2 Scatter, bounce, throw-in in full.** Crowd, throw-in template, chained bounces,
+  catch attempts by any player. **Cites:** the engine file of `CATCH_SCATTER_THROW_IN`. **Dep:**
+  F6.4. **Done:** U; D(mirror25). (M)
+- [ ] **F8.3 Pass.** **Steps:** `INIT_PASSING`, `DISPATCH_PASSING`, `PASS`, `MISSED_PASS`,
+  `RESOLVE_PASS`, `END_PASSING`. **Cites:** `generator/bb2025/pass.rs`. **Dep:** F8.2. **Done:**
+  U; D(mirror25). (L)
+- [ ] **F8.4 Interception and pass block.** **Steps:** `INTERCEPT`, `PASS_BLOCK`. **Dep:**
+  F8.3. **Done:** U; D(mirror25). (M)
+- [ ] **F8.5 Hand-off.** **Steps:** `HAND_OVER`. **Dep:** F8.3. **Done:** U; D(mirror25). (S)
+- [ ] **F8.6 Foul.** **Steps:** `INIT_FOULING`, `FOUL`, `REFEREE`, `EJECT_PLAYER`,
+  `END_FOULING`. **Cites:** `generator/bb2025/foul.rs`. **Dep:** F6.6. **Done:** U;
+  D(mirror25). (M)
+- [ ] **F8.7 Argue the call and bribes.** **Steps:** `BRIBES`. **Dep:** F8.6. **Done:** U;
+  D(cells that buy bribes). (M)
+- [ ] **F8.8 Blitz.** Target selection, the move, the block. **Steps:** `SELECT_BLITZ_TARGET`,
+  `SELECT_BLITZ_TARGET_END`, `REMOVE_TARGET_SELECTION_STATE`. **Cites:**
+  `generator/bb2025/select_blitz_target.rs`, `blitz_move.rs`, `blitz_block.rs`. **Dep:** F6.3,
+  F6.5. **Done:** U; D(lineman). (M)
+- [ ] **F8.9 Jump.** Over prone players, with the multi-jump search. **Steps:** `JUMP`. **Dep:**
+  F6.3. **Done:** U; D(mirror25). (M)
+- [ ] **F8.10 Throw team-mate.** **Steps:** `INIT_THROW_TEAM_MATE`, `THROW_TEAM_MATE`,
+  `END_THROW_TEAM_MATE`, `DISPATCH_SCATTER_PLAYER`, `INIT_SCATTER_PLAYER`, `END_SCATTER_PLAYER`,
+  `RIGHT_STUFF`, `ALWAYS_HUNGRY`, `EAT_TEAM_MATE`. **Cites:**
+  `generator/bb2025/throw_team_mate.rs`, `scatter_player.rs`, `carried_player_scatter.rs`.
+  **Dep:** F8.3. **Done:** U; D(skill:throw team-mate squads, the mirror cells of ogre,
+  goblin, halfling, snotling, orc). (L)
+- [ ] **F8.11 Kick team-mate.** **Steps:** `INIT_KICK_TEAM_MATE`, `KICK_TEAM_MATE`,
+  `KICK_TM_DOUBLE_ROLLED`, `END_KICK_TEAM_MATE`. **Dep:** F8.10. **Done:** U; D(its skill
+  squad). (M)
+- [ ] **F8.12 Swoop.** **Steps:** `SWOOP`. **Dep:** F8.10. **Done:** U; D(its skill squad). (S)
+- [ ] **F8.13 Punt.** **Steps:** `INIT_PUNT`, `PUNT_DIRECTION`, `PUNT_DISTANCE`, `END_PUNT`.
+  **Cites:** `generator/bb2025/punt.rs`. **Dep:** F8.2. **Done:** U; D(its skill squad). (M)
+- [ ] **F8.14 Bomb.** **Steps:** `INIT_BOMB`, `RESOLVE_BOMB`, `END_BOMB`, `BOMBARDIER`.
+  **Cites:** `generator/bb2025/bomb.rs`. **Dep:** F8.3, F8.4. **Done:** U; D(its skill squad,
+  goblin mirror). (L)
+- [ ] **F8.15 Multiple block.** **Steps:** `MULTI_BLOCK_FORK`, `BLOCK_ROLL_MULTIPLE`,
+  `APOTHECARY_MULTIPLE`, `DAUNTLESS_MULTIPLE`, `FOUL_APPEARANCE_MULTIPLE`, `DOUBLE_STRENGTH`,
+  `DISPATCH_DUMP_OFF`. **Cites:** `generator/bb2025/multi_block.rs`. **Dep:** F6.6, F11.1.
+  **Done:** U; D(its skill squad). (L)
+- [ ] **F8.16 Stab.** **Steps:** `STAB`. **Dep:** F6.6. **Done:** U; D(its skill squad). (S)
+- [ ] **F8.17 Chainsaw.** **Steps:** `BLOCK_CHAINSAW`, `FOUL_CHAINSAW`. **Dep:** F6.6, F8.6.
+  **Done:** U; D(its skill squad). (M)
+- [ ] **F8.18 Projectile vomit.** **Steps:** `PROJECTILE_VOMIT`. **Dep:** F6.6. **Done:** U;
+  D(its skill squad). (S)
+- [ ] **F8.19 Breathe fire.** **Steps:** `BREATHE_FIRE`. **Dep:** F6.6. **Done:** U; D(its
+  skill squad). (S)
+- [ ] **F8.20 Hypnotic gaze.** **Steps:** `HYPNOTIC_GAZE`. **Dep:** F6.3. **Done:** U; D(its
+  skill squad, vampire mirror). (S)
+- [ ] **F8.21 Ball and chain.** **Steps:** `MOVE_BALL_AND_CHAIN`, `BLOCK_BALL_AND_CHAIN`.
+  **Dep:** F6.3, F6.5. **Done:** U; D(its skill squad). (M)
+- [ ] **F8.22 Chomp.** **Steps:** `CHOMP`. **Dep:** F6.5. **Done:** U; D(its skill squad). (S)
+- [ ] **F8.23 Remaining action sequences.** Any BB2025 generator of F2.2 not named in F6–F8,
+  F10 or F12 gets an item here before F14. **Dep:** F2.2. **Done:** F2.2 has no generator
+  without an item. (S)
 
-- [ ] **F11.1** Benchmarks of §12.2 on the certified build. (S)
-- [ ] **F11.2** Counting-allocator test: zero allocations per game. (S)
-- [ ] **F11.3** Profile; hot and cold split; `#[cold]`; inlining review. (M)
-- [ ] **F11.4** Profile-guided optimisation; decide on the delta journal. (M)
-- [ ] **F11.5** Core scaling curve from 1 to all permitted cores. (S)
-- [ ] **F11.6** Close or revise each target of §12.2 with the measured number. (S)
+### F9 — Skills
 
-### F12 — Search layer
+One row per skill is added under each item when it is opened (behaviour file, hook site, unit
+test, skill squad), from F2.10. The grouping below was made from the names; F2.10 may move a
+skill to another wave, never drop one. Each wave's **Done** is: U for every row; D(skill:<squad>)
+for every row's squad; D(mirror25) still green.
 
-- [ ] **F12.1** `ChanceDice`, `TapeDice`, `PolicyDice`. (M)
-- [ ] **F12.2** Outcome classes with the property test. (M)
-- [ ] **F12.3** Observation encoder, value for value against the Python features. (L)
-- [ ] **F12.4** `VecEnv` and the Python binding. (M)
-- [ ] **F12.5** Tree, transpositions, state slab; memory trade-off measured. (L)
-- [ ] **F12.6** Batching queue and the in-process inference back end. (L)
-- [ ] **F12.7** Reference search with the BC model as prior; simulations per second and the
-  engine-to-network balance recorded in §12.4. (L)
-- [ ] **F12.8** `MCTS_SEARCH_SPEC.md` rewritten on top of this core. (S)
+- [ ] **F9.1 Stat increases.** **Skills:** +AG; +AV; +MA; +PA; +ST. **Dep:** F3.4. (S)
+- [ ] **F9.2 Block skills.** **Steps:** `DAUNTLESS`, `HORNS`, `JUGGERNAUT`, `WRESTLE`,
+  `DUMP_OFF`, `FOUL_APPEARANCE`, `TRICKSTER`, `HIT_AND_RUN`, `PILE_DRIVER`. **Skills:** Block;
+  Wrestle; Tackle; Dauntless; Horns; Juggernaut; Brawler; Frenzy; Foul Appearance; Dump-Off;
+  Hatred; Guard; Defensive; Multiple Block; Trickster; Hit And Run; Pile Driver. **Dep:** F6.5,
+  F8.15 for Multiple Block. (XL)
+- [ ] **F9.3 Push and follow-up skills.** **Skills:** Stand Firm; Sidestep; Grab; Fend; Strip
+  Ball; Eye Gouge; Taunt; Unsteady. **Dep:** F6.5. (L)
+- [ ] **F9.4 Armour, injury and foul skills.** **Skills:** Mighty Blow; Claws; Iron Hard Skin;
+  Thick Skull; Stunty; Decay; Regeneration; Plague Ridden; Slashing Nails; Lethal Flight; Dirty
+  Player; Sneaky Git; Lone Fouler; Quick Foul; Put the Boot In; Violent Innovator; Saboteur;
+  Krump and Smash; Chainsaw; Secret Weapon; Stab; Monstrous Mouth. **Dep:** F6.6, F8.6, F8.16,
+  F8.17, F11.2. (XL)
+- [ ] **F9.5 Movement and agility skills.** **Steps:** `JUMP_UP`, `DIVING_TACKLE`,
+  `DROP_DIVING_TACKLER`, `TENTACLES`, `SHADOWING`, `STEADY_FOOTING`. **Skills:** Dodge; Break
+  Tackle; Sprint; Sure Feet; Leap; Pogo; Very Long Legs; Jump Up; Diving Tackle; Tentacles;
+  Shadowing; Prehensile Tail; Titchy; Arm Bar; Steady Footing; Two Heads; Big Hand; Extra Arms;
+  Sure Hands; Ball and Chain. **Dep:** F6.3, F6.4, F8.9, F8.21. (XL)
+- [ ] **F9.6 Ball, pass and special-action skills.** **Steps:** `HAIL_MARY_PASS`, `ANIMOSITY`,
+  `RESET_FUMBLEROOSKIE`. **Skills:** Pass; Accurate; Cannoneer; Cloud Burster; Strong Arm; Safe
+  Pass; Safe Pair Of Hands; Nerves of Steel; Hail Mary Pass; Catch; Diving Catch; On The Ball;
+  Kick; Punt; Fumblerooski; Give and Go; Animosity; Disturbing Presence; No Ball; My Ball;
+  Bullseye; Throw Team-Mate; Kick Team-Mate; Right Stuff; Swoop; Always Hungry; Bombardier;
+  Projectile Vomit; Breathe Fire; Hypnotic Gaze. **Dep:** F8.1–F8.5, F8.10–F8.14, F8.18–F8.20.
+  (XL)
+- [ ] **F9.7 Negative and big-guy traits.** **Steps:** `BONE_HEAD`, `REALLY_STUPID`,
+  `TAKE_ROOT`, `UNCHANNELLED_FURY`, `ANIMAL_SAVAGERY`, `BLOOD_LUST`, `INIT_FEEDING`,
+  `END_FEEDING`. **Skills:** Bone Head; Really Stupid; Take Root; Timmm-ber!; Unchannelled Fury;
+  Animal Savagery; Bloodlust; Drunkard; Loner; Insignificant; Keen Player. **Dep:** F6.2. Extra
+  Done: the vampire and negative-trait mirror cells are green. (L)
+- [ ] **F9.8 Re-rolls and team skills.** Team re-rolls, skill re-rolls, the re-roll offer and
+  its order. **Steps:** `PRO`, `PICK_ME_UP`. **Skills:** Pro; Leader; Team Captain; Halfling
+  Luck; Old Pro; Pick-me-up. **Cites:** `step/util_server_re_roll.rs`. **Dep:** F6.3. (L)
+- [ ] **F9.9 Skill ledger closed.** Every one of the 174 names is ticked in a row of F9 or F10
+  with its unit test and squad. **Dep:** F9.1–F9.8, F10. **Done:** ledger script green. (S)
 
-### F13 — Adoption
+### F10 — Stars
 
-- [ ] **F13.1** Arena and model agent run on the fast core; strength numbers unchanged within
-  noise against the existing-engine arena. (M)
-- [ ] **F13.2** Sync rule in force: step-to-fast map generated; differential smoke in the
-  engine's item check. (S)
-- [ ] **F13.3** Replay parity on the fast core once the rules-level follower exists. (L)
+Each star is a row (stats and skills from `data/star_players/bb2025.json`, its special rule,
+the unit test, its `star25` cells). Batch **Done**: U for each special rule; D(star25 cells of
+the batch's stars), native in the ledger.
 
-### F14 — Optional: attach the fast core to the rest of the pipeline (§14)
+- [ ] **F10.1 Star hiring and fielding.** Slots, pairs hired together, stars that count as two
+  players. **Cites:** `ffb-parity/src/stars.rs` (how the cells field them), the inducement
+  step. **Dep:** F12.4. **Done:** U; D(star25 smoke of 25 cells). (M)
+- [ ] **F10.2 Star special steps.** **Steps:** `AUTO_GAZE_ZOAT`, `BALEFUL_HEX`, `BLACK_INK`,
+  `CATCH_OF_THE_DAY`, `INIT_FURIOUS_OUTBURST`, `FIRST_MOVE_FURIOUS_OUTBURST`,
+  `SECOND_MOVE_FURIOUS_OUTBURST`, `END_FURIOUS_OUTBURST`, `INIT_LOOK_INTO_MY_EYES`,
+  `LOOK_INTO_MY_EYES`, `RAIDING_PARTY`, `THEN_I_STARTED_BLASTIN`, `END_THEN_I_STARTED_BLASTIN`,
+  `TREACHEROUS`, `WISDOM_OF_THE_WHITE_DWARF`, `THROW_KEG`, `END_THROW_KEG`, `QUICK_BITE`,
+  `ALL_YOU_CAN_EAT`, `GETTING_EVEN`. **Cites:** the 14 special-rule generators of
+  `generator/bb2025/` (`auto_gaze_zoat.rs` … `treacherous.rs`). **Dep:** F6–F8. **Done:** U per
+  step; each step native in a `star25` cell. (XL)
+- [ ] **F10.3 Star special skills.** **Skills:** A Sneaky Pair; All You Can Eat; Baleful Hex;
+  Beer Barrel Bash!; Black Ink; Blast It!; Blind Rage; Bounding Leap; Bugman's XXXXXX; Catch of
+  the Day; Crushing Blow; Dwarven Scourge; Frenzied Rush; Furious Outburst; Fury of the Blood
+  God; Gored By The Bull; I'll be back!; Incorporeal; Indomitable; Kaboom!; Kick 'em while
+  they're down!; Look Into My Eyes; Lord of Chaos; Master Assassin; Maximum Carnage; Mesmerising
+  Dance; Primal Savagery; Pump Up The Crowd; Putrid Regurgitation; Quick Bite; Raiding Party;
+  Ram; Reliable; Savage Blow; Savage Mauling; Shot to Nothing; Slayer; Sneakiest of the Lot;
+  Star of the Show; Strong Passing Game; Swift As The Breeze; Tasty Morsel; The Ballista; The
+  Flashing Blade; Thinking Man's Troll; Toxin Connoisseur; Treacherous; Unstoppable Momentum;
+  Vicious Vines; Watch Out!; Whirling Dervish; Wisdom of the White Dwarf; Woodland Fury;
+  Working in Tandem; Yoink!. One row per skill; worked inside the batch of the star that owns
+  it. **Dep:** F10.2. **Done:** every row ticked by a batch below. (XL)
+- [ ] **F10.4 Batch 1.** Akhorne The Squirrel; Anqi Panqi; Barik Farblast; Bilerot Vomitflesh;
+  Boa Kon'ssstriktr; Bomber Dribblesnot; Captain Karina von Riesz; Cindy Piewhistle; Count
+  Luthor von Drakenborg. **Dep:** F10.1–F10.3. (L)
+- [ ] **F10.5 Batch 2.** Deeproot Strongbranch; Dribl and Drull; Eldril Sidewinder; Estelle la
+  Veneaux; Fungus the Loon; Glart Smashrip; Gloriel Summerbloom; Glotl Stop; Grak and
+  Crumbleberry. **Dep:** F10.1–F10.3. (L)
+- [ ] **F10.6 Batch 3.** Grashnak Blackhoof; Gretchen Wächter; Griff Oberwald; Grim Ironjaw;
+  Grombrindal; Guffle Pusmaw; H'thark the Unstoppable; Hakflem Skuttlespike; Helmut Wulf.
+  **Dep:** F10.1–F10.3. (L)
+- [ ] **F10.7 Batch 4.** Ivan 'the Animal' Deathshroud; Ivar Eriksson; Jeremiah Kool; Jordell
+  Freshbreeze; Josef Bugman; Karla von Kill; Kiroth Krakeneye; Kreek Rustgouger; Lord Borak the
+  Despoiler. **Dep:** F10.1–F10.3. (L)
+- [ ] **F10.8 Batch 5.** Maple Highgrove; Max Spleenripper; Morg 'n' Thorg; Nobbla Blackwart;
+  Puggy Baconbreath; Rashnak Backstabber; Ripper Bolgrot; Rodney Roachbait; Rowana Forestfoot.
+  **Dep:** F10.1–F10.3. (L)
+- [ ] **F10.9 Batch 6.** Roxanna Darknail; Rumbelow Sheepskin; Scrappa Sorehead; Scyla
+  Anfingrimm; Skitter Stab-Stab; Skrorg Snowpelt; Skrull Halfheight; Swiftvine Glimmershard; The
+  Black Gobbo. **Dep:** F10.1–F10.3. (L)
+- [ ] **F10.10 Batch 7.** The Mighty Zug; The Swift Twins; Thorsson Stoutmead; Varag
+  Ghoul-Chewer; Wilhelm Chaney; Willow Rosebark; Withergrasp Doubledrool; Zolcath the Zoat;
+  Zzharg Madeye. **Dep:** F10.1–F10.3. (L)
 
-Not part of the main plan. Starts only on the user's word. Nothing here removes or replaces the
-existing engine; it stays the default. F14.1 may be taken early, with F3.
+### F11 — Casualties and bench
 
-- [ ] **F14.1 Engine seam (stage A).** The `GameEngine` trait; `DriverGameState` implements
-  it; `ffb-server`, the agents, the parity runner and the replay tools use the trait. Done when
-  the unit tests and the smoke are unchanged and a source check finds no consumer naming the
-  concrete type. (M)
-- [ ] **F14.2 Report and event inventory.** Every report kind and event kind live under
-  BB2025 with all fields; the full recorder's record types are derived from it. (M)
-- [ ] **F14.3 Views (stage B).** `ffb-fast-host`: model view and full recorder. Done when each
-  equals the existing engine's own `Game`, reports, events and prompts at every decision of the
-  differential suites. (L)
-- [ ] **F14.4 Adapter (stage C).** `FastEngine` implements `GameEngine`; the differential
-  runner compares the two engines through the trait. (M)
-- [ ] **F14.5 Agents (stage D).** `RandomAgent`, `HeuristicAgent` and `ModelAgent` on
-  `FastEngine`: same action and same agent dice on both engines. (M)
-- [ ] **F14.6 Server switch (stage E).** `engine = classic | fast` per server and per game,
-  default `classic`; BB2016 and BB2020 always `classic`. GUI integration tests and client-view
-  check on both settings. (L)
-- [ ] **F14.7 Save and resume.** Versioned binary form of the fast state, tagged with its
-  engine; resume at each phase of a match gives the same canonical form. (M)
-- [ ] **F14.8 Search bot in a seat.** The server's bot seat can hold a search agent that reads
-  the server's own fast state. Done when a person can play a full game against it through the
-  Java GUI. (M)
-- [ ] **F14.9 Shadow check (stage F).** Optional server mode with both engines in step; zero
-  differences over the period the user sets. (M)
-- [ ] **F14.10 Java-direct certificate (stage G, optional).** The Java harness against
-  `FastEngine`; the BB2025 cells of the four groups green on one frozen build. **Run only with
-  the user's word.** (L)
-- [ ] **F14.11 Replays (stage H, optional).** Replay tools and decision records on
-  `FastEngine`; replay parity green on all 2,224. (L)
-- [ ] **F14.12 Model view kept incrementally (optional).** Update the `Game` view from the
-  recorder's changes, not by rebuilding. Only if a profile of the server path asks for it. (M)
+- [ ] **F11.1 Apothecary.** Team apothecary, its re-roll of the casualty, the choice prompt.
+  **Steps:** `APOTHECARY`. **Dep:** F6.6. **Done:** U; D(mirror25). (M)
+- [ ] **F11.2 Regeneration and its re-rolls.** **Dep:** F11.1. **Done:** U; D(undead,
+  necromantic, khemri mirrors). (S)
+- [ ] **F11.3 Raised players and plague.** Masters of Undeath, Plague Ridden; new players
+  enter free slots. **Dep:** F11.1. **Done:** U; D(their mirror cells). (M)
+- [ ] **F11.4 Casualty table and lasting injuries.** `data/injuries/serious_injuries.json`,
+  stat reductions, miss-next-game, death. **Dep:** F6.6. **Done:** U against the table. (S)
+- [ ] **F11.5 Sent-off and secret weapons.** Ejection at drive end, bans. **Dep:** F8.6, F7.14.
+  **Done:** U; D(goblin, snotling mirrors). (S)
+- [ ] **F11.6 Substitutes, journeymen, short teams.** Fewer than 11, reserves order. **Dep:**
+  F7.1. **Done:** U; D(mirror25). (M)
+- [ ] **F11.7 Swarming.** **Steps:** `SWARMING`. **Dep:** F7.1. **Done:** U; D(the mirror cells
+  of rosters with the Swarming rule). (S)
+
+### F12 — Pregame and inducements
+
+- [ ] **F12.1 Start of game.** **Steps:** `INIT_START_GAME`, `WEATHER`, `SPECTATORS`.
+  **Cites:** `generator/bb2025/start_game.rs`. **Dep:** F6.8. **Done:** U; D(lineman) from the
+  first step. (M)
+- [ ] **F12.2 Coin toss and receive choice.** **Steps:** `COIN_CHOICE`, `RECEIVE_CHOICE`.
+  **Dep:** F12.1. **Done:** U; D(lineman). (S)
+- [ ] **F12.3 Petty cash and treasury.** **Steps:** `PETTY_CASH`. **Dep:** F12.1. **Done:** U;
+  D(cross25 cells with unequal team value). (S)
+- [ ] **F12.4 Inducement purchase.** The purchase prompt and its limits per roster and special
+  rule. **Steps:** `BUY_INDUCEMENTS`. **Dep:** F12.3. **Done:** U; D(cross25). (L)
+- [ ] **F12.5 Inducement use in play.** **Steps:** `INIT_INDUCEMENT`, `END_INDUCEMENT`. **Dep:**
+  F12.4. **Done:** U. (M)
+- [ ] **F12.6 Team Mascot.** **Dep:** F12.4. **Done:** U; native in the ledger. (S)
+- [ ] **F12.7 Blitzer's Best Kegs.** **Dep:** F12.4. **Done:** as F12.6. (S)
+- [ ] **F12.8 Bribes (purchase side).** **Dep:** F12.4, F8.7. **Done:** as F12.6. (S)
+- [ ] **F12.9 Bribery and Corruption re-roll.** **Dep:** F12.8. **Done:** as F12.6. (S)
+- [ ] **F12.10 Halfling Master Chef.** **Steps:** `MASTER_CHEF`. **Dep:** F12.4. **Done:** as
+  F12.6. (S)
+- [ ] **F12.11 Mortuary Assistant.** **Dep:** F12.4, F11.2. **Done:** as F12.6. (S)
+- [ ] **F12.12 Plague Doctor.** **Dep:** F12.4, F11.2. **Done:** as F12.6. (S)
+- [ ] **F12.13 Riotous Rookies.** **Steps:** `RIOTOUS_ROOKIES`. **Dep:** F12.4, F11.6.
+  **Done:** as F12.6. (S)
+- [ ] **F12.14 Temp Agency Cheerleaders and Part-time Assistant Coaches.** **Dep:** F12.4,
+  F7.7, F7.9. **Done:** as F12.6. (S)
+- [ ] **F12.15 Weather Mage.** **Steps:** `WEATHER_MAGE`. **Dep:** F12.5, F7.19. **Done:** as
+  F12.6. (S)
+- [ ] **F12.16 Biased Referee.** **Dep:** F12.4, F8.6. **Done:** as F12.6. (S)
+- [ ] **F12.17 Bugman's XXXXXX (inducement).** **Dep:** F12.4. **Done:** as F12.6. (S)
+- [ ] **F12.18 Throw a Rock (inducement).** **Steps:** `THROW_A_ROCK`. **Cites:**
+  `generator/bb2025/throw_a_rock.rs`. **Dep:** F12.5. **Done:** as F12.6. (S)
+- [ ] **F12.19 Wizard and special effects.** **Steps:** `WIZARD`, `SPECIAL_EFFECT`. **Cites:**
+  `generator/bb2025/special_effect.rs`. **Dep:** F12.5. **Done:** U; native where a cell buys
+  one, else U only with the reason recorded. (M)
+- [ ] **F12.20 Infamous coaching staff.** One row per staff member of
+  `data/infamous_staff/bb2025.json`. **Dep:** F12.4. **Done:** U per row; D(cells that hire
+  them). (L)
+- [ ] **F12.21 Star Player and mercenary purchase.** **Dep:** F12.4, F10.1. **Done:** U;
+  D(star25 smoke). (M)
+- [ ] **F12.22 Prayers: roll and dispatch.** **Steps:** `PRAYERS`, `PRAYER`. **Dep:** F12.4.
+  **Done:** U; D(cross25). (M)
+- [ ] **F12.23 Prayers, part 1.** Treacherous Trapdoor (**Steps:** `TRAP_DOOR`); Friends with
+  the Ref; Stiletto; Iron Man; Knuckle Dusters; Bad Habits; Greasy Cleats; Blessing of Nuffle.
+  One row each with duration. **Dep:** F12.22. **Done:** U per row; each native in the ledger.
+  (L)
+- [ ] **F12.24 Prayers, part 2.** Moles under the Pitch; Perfect Passing; Dazzling Catching; Fan
+  Interaction; Fouling Frenzy; Throw a Rock; Under Scrutiny; Intensive Training. One row each
+  with duration. **Dep:** F12.22. **Done:** as F12.23. (L)
+- [ ] **F12.25 Team special rules.** One row per `SpecialRule` in use by a BB2025 roster
+  (`ffb-model/src/model/special_rule.rs`; list from F2.12). **Dep:** F12.4. **Done:** U per row;
+  D(the mirror cell of a roster with the rule). (M)
+- [ ] **F12.26 Rosters.** All 36 rosters of `data/rosters/bb2025/` load into `Rules25` and
+  field through `MatchStatic` with no existing-engine object. **Dep:** F3.2. **Done:** U;
+  D(mirror25) all cells. (M)
+- [ ] **F12.27 Stand-alone start.** A game starts in the fast engine from two team
+  specifications, options and a seed, with no existing-engine object in the process. **Dep:**
+  F12.1–F12.26, F7.1. **Done:** the game equals the bridged game at every decision on
+  D(mirror25). (M)
+
+### F13 — Legal actions and routes
+
+- [ ] **F13.1 Action encoding and prompt payloads.** §7.1, §7.2 from F2.9; mapping to and from
+  the existing `Action` and `AgentPrompt`. **Dep:** F2.9, F6.1. **Done:** U; round trip on every
+  prompt of D(lineman). (M)
+- [ ] **F13.2 `legal()` for turn decisions.** Activation, action type, single-square moves,
+  block, blitz, foul, pass, hand-off targets, in canonical order. **Cites:**
+  `ffb-engine/src/legal_actions/mod.rs`, `decision_record::turn_options`. **Dep:** F13.1, F8.
+  **Done:** U; F13.9 on D(mirror25). (L)
+- [ ] **F13.3 Route search 1: the client path finder.** `PathFinderWithPassBlockSupport` and
+  multi-jump in array form, same expansion order and tie-breaks. **Cites:**
+  `ffb-model/src/util/pathfinding/`. **Dep:** F3.5. **Done:** U; F13.7. (L)
+- [ ] **F13.4 Route search 2: `find_routes`.** **Cites:** `ffb-parity/src/replay/mde.rs`.
+  **Dep:** F13.3. **Done:** U; F13.7. (L)
+- [ ] **F13.5 Path probability.** **Cites:** `ffb-mechanics/src/mechanics/path_probability.rs`.
+  **Dep:** F13.3. **Done:** U; equal to the last bit on F13.7's positions. (M)
+- [ ] **F13.6 Pre-filter and exact-input cache.** §8.4; debug builds recompute on every hit.
+  **Dep:** F13.3, F13.4. **Done:** U; F13.7 unchanged with the cache on. (M)
+- [ ] **F13.7 Route differential.** Square-by-square equality for every mover and every target
+  on positions sampled from D(mirror25) games and from the 2,224 saved replays (saved data
+  under `D:/ffb_replays/`, read only). **Dep:** F13.3–F13.5. **Done:** zero differences; count
+  of positions recorded. (M)
+- [ ] **F13.8 `legal()` for every other live prompt kind.** One row per kind from F2.9 (setup,
+  kick-off, re-roll offers, skill use, apothecary, inducements, pushback, follow-up, and the
+  rest). **Dep:** F13.1, F7–F12. **Done:** U per row; F13.9. (L)
+- [ ] **F13.9 Soundness and completeness.** Every listed action is accepted by the existing
+  engine and leads to the same canonical form; every action the agents take is in the list; the
+  list equals `turn_options` where that defines the model's options. **Dep:** F13.2, F13.8.
+  **Done:** green on D(mirror25, cross25, star25). (M)
+- [ ] **F13.10 Two-level generator.** Players and action types without routes; targets of one
+  player on demand (§7.4). **Dep:** F13.2. **Done:** U; equals the flat list. (S)
+- [ ] **F13.11 Route costs.** **Dep:** F13.6. **Done:** §12.3 measured. (S)
+
+### F14 — Certification
+
+- [ ] **F14.1 Hand-back removed.** The ledger shows every StepId, skill, prompt kind and report
+  kind native on the suites; the hand-back path is compiled out of the certification build.
+  **Dep:** F6–F13. **Done:** build without hand-back passes Smoke. (S)
+- [ ] **F14.2 Determinism.** The fast engine against itself: two runs, byte-identical canonical
+  streams. **Dep:** F14.1. **Done:** identical on 100 games of 5 match-ups. (S)
+- [ ] **F14.3 Unit-test ledger.** Every live engine step, generator and behaviour file maps to
+  fast unit tests. **Dep:** F14.1. **Done:** generated table, no empty row. (M)
+- [ ] **F14.4 GATE: certification run.** On one frozen build and one named oracle commit:
+  `mirror25`, `cross25`, `star25`, all skill squads, `options25`, `bias25`, at their fixed sizes
+  and mapped seeds, with events and reports compared, plus mid-game entry on `mirror25`.
+  **Dep:** F14.1–F14.3; the user's word. **Done:** all green;
+  `docs/fast_cert_manifest.json` records build hash, oracle commit, cells, seeds, verdict
+  files. (L)
+- [ ] **F14.5 Never-played rows.** Any step, skill or report kind no cell reaches is listed with
+  its unit test as its only proof, as the existing engine's ledger does. **Dep:** F14.4.
+  **Done:** list in this file. (S)
+
+### F15 — Tuning (the N5 goal)
+
+After each item: Smoke, and before F15.8 closes, F14.4 repeated on the tuned build.
+
+- [ ] **F15.1 Benchmarks on the certified build.** Engine ms per game, µs per decision, ns per
+  step, games/s, by agent. **Dep:** F14.4. **Done:** §12.2 "measured" column filled. (S)
+- [ ] **F15.2 Zero allocations.** Counting allocator in a test. **Dep:** F14.4. **Done:** zero
+  allocations per game with `NoSink`. (S)
+- [ ] **F15.3 Profile and hot/cold split.** `#[cold]` on rare steps, inlining review, state
+  field order. **Dep:** F15.1. **Done:** gain recorded. (M)
+- [ ] **F15.4 Hook and modifier masks.** §5.4, §5.5 verified to cost nothing when no skill
+  applies. **Dep:** F15.3. **Done:** gain recorded. (M)
+- [ ] **F15.5 Bounds checks.** Removed only where a profile shows them and a proof exists.
+  **Dep:** F15.3. **Done:** each one listed with its reason. (S)
+- [ ] **F15.6 Profile-guided optimisation.** `target-cpu=native`, PGO from a self-play run.
+  **Dep:** F15.3. **Done:** gain recorded; build recipe in the file. (M)
+- [ ] **F15.7 Core scaling.** 1 to the permitted number of cores. **Dep:** F15.1. **Done:**
+  curve in §12.2. (S)
+- [ ] **F15.8 Targets closed.** Each row of §12.2 and §12.3 closed or revised with its
+  measurement; the tuned build re-certified. **Dep:** F15.1–F15.7. **Done:** §12 has no
+  estimate left for the simulation. (S)
+
+### F16 — Search layer (N4)
+
+- [ ] **F16.1 `TapeDice`.** **Dep:** F3.6. **Done:** U; a recorded game replays identically.
+  (S)
+- [ ] **F16.2 `ChanceDice`.** Stop at each roll with kind, sides, target. **Dep:** F2.5, F3.6.
+  **Done:** U; supplying the seeded values reproduces the seeded game. (M)
+- [ ] **F16.3 `PolicyDice`.** **Dep:** F16.2. **Done:** U. (S)
+- [ ] **F16.4 Outcome classes.** Per `RollKind`, with the property test: every face in a class
+  gives the same exact hash. **Dep:** F16.2. **Done:** property test green for every declared
+  class. (M)
+- [ ] **F16.5 Crate `ffb-search`, state slab, `VecEnv`.** `reset`, `step`, `observe`, `legal`
+  over N games per thread. **Dep:** F14.4. **Done:** U; games/s per core recorded. (M)
+- [ ] **F16.6 Observation encoder.** Player-embedding inputs, global features, legal mask,
+  written into the batch tensor. **Cites:** `decision_record::state_json`,
+  `ml/game_bc/gfeatures.py`. **Dep:** F16.5, F13. **Done:** value for value equal to the Python
+  features on 10,000 positions. (L)
+- [ ] **F16.7 Action index.** Stable policy-head index mapped to the BC model's outputs. **Dep:**
+  F16.6. **Done:** the BC model's top action through the index equals the present pipeline's on
+  the same positions. (M)
+- [ ] **F16.8 Python binding.** `pyo3`, zero-copy views. **Dep:** F16.5. **Done:** a Python
+  loop steps 1,000 games. (M)
+- [ ] **F16.9 Tree.** Decision and chance nodes, arenas, transpositions on the position hash,
+  state slab policy. **Dep:** F16.4, F16.5. **Done:** U; memory per million nodes measured. (L)
+- [ ] **F16.10 Parallel search.** Root- and tree-parallel, virtual loss, lock-free statistics.
+  **Dep:** F16.9. **Done:** scaling curve. (L)
+- [ ] **F16.11 Batched evaluation.** Shared pinned batch buffer, inference threads. **Dep:**
+  F16.6, F16.9. **Done:** U with a stub network. (L)
+- [ ] **F16.12 Inference back end.** In-process ONNX Runtime with a GPU provider. **Dep:**
+  F16.11. **Done:** the BC model evaluates in process; outputs equal `ml/game_bc/serve.py`
+  within float tolerance. (L)
+- [ ] **F16.13 Reference search.** AlphaZero-style search with the BC model as prior. **Dep:**
+  F16.10, F16.12. **Done:** simulations per second and the engine-to-network balance in §12.4.
+  (L)
+- [ ] **F16.14 Self-play data writer.** Positions, policies, outcomes in the training format.
+  **Dep:** F16.13. **Done:** a file the training script reads. (M)
+- [ ] **F16.15 `MCTS_SEARCH_SPEC.md` rewritten** on this engine. **Dep:** F16.13. **Done:**
+  document updated. (S)
+
+### F17 — Replacement for BB2025 (N1)
+
+The existing engine is not deleted and keeps BB2016 and BB2020.
+
+- [ ] **F17.1 Crate `ffb-fast-host` and the full recorder.** A third `Sink` keeping every field
+  of every report and event of F2.11. **Dep:** F14.4. **Done:** reports and events rebuilt equal
+  to the existing engine's, text included, at every decision of D(mirror25). (L)
+- [ ] **F17.2 Model view.** A `Game` kept in step with the fast state. **Dep:** F17.1. **Done:**
+  equal to the existing engine's `Game` (full state string and JSON form) at every decision of
+  D(mirror25, cross25, star25). (L)
+- [ ] **F17.3 `FastEngine` adapter.** Implements `GameEngine`. **Dep:** F17.2, F13.1. **Done:**
+  the differential runner compares the two engines through the trait, green on Smoke. (M)
+- [ ] **F17.4 Agents on `FastEngine`.** `RandomAgent`, `HeuristicAgent`, `ModelAgent`. **Dep:**
+  F17.3. **Done:** same action and same agent dice on both engines over D(mirror25). (M)
+- [ ] **F17.5 `ffb-parity --bench` and arena on `FastEngine`.** **Dep:** F17.4. **Done:**
+  `--bench --bench-harness` logs byte-identical between the engines
+  (`scripts/determinism_check.py`, two-engine form); arena strength unchanged within noise. (M)
+- [ ] **F17.6 Save and resume.** Versioned binary form, tagged with its engine. **Dep:** F17.3.
+  **Done:** a game saved at each phase resumes to the same canonical form. (M)
+- [ ] **F17.7 Server switch.** `engine = classic | fast` per server and per game; default
+  `classic`; BB2016 and BB2020 always `classic`. **Cites:** `ffb-server/src/game_state.rs`.
+  **Dep:** F17.3, F17.6. **Done:** server unit tests green on both settings; a scripted
+  two-client game completes on `fast`. (L)
+- [ ] **F17.8 Tape replay on `fast`.** `tape_replay` runs the saved BB2025 tape sets through
+  the fast engine. **Dep:** F17.7. **Done:** `scripts/cert_tapes.py` shows the same Rust
+  verdicts as the cert40 run for every BB2025 set, zero `REGRESSION`. (M)
+- [ ] **F17.9 Replay tools on `fast`.** `ffb-replay actions` and the decision records. **Dep:**
+  F17.4. **Done:** new Rust output for the BB2025 replays equals the saved cert40 Rust output
+  (`scripts/replay_parity_check.py`, saved data only). (L)
+- [ ] **F17.10 GUI check.** The Java GUI client (a client, not the Java engine) plays a game on
+  a `fast` server, muted. **Dep:** F17.7; the user's word that a GUI client counts as allowed
+  under N6. **Done:** one full game; client-view check as for `classic`. (M)
+- [ ] **F17.11 Search bot in a seat.** **Dep:** F17.7, F16.13. **Done:** a person can play a
+  full game against it. (M)
+- [ ] **F17.12 Shadow mode.** Optional server mode with both engines in step, logging any
+  difference in canonical form, prompt or view. **Dep:** F17.7. **Done:** zero differences over
+  the period the user sets. (M)
+- [ ] **F17.13 GATE: default `fast` for BB2025.** **Dep:** F17.5, F17.8, F17.9, F17.12; the
+  user's word. **Done:** default switched; `CLAUDE.md` and `docs/TEST_STRATEGY.md` say which
+  engine runs what. (S)
+- [ ] **F17.14 Sync rule.** While both engines exist: a generated map from each engine step
+  file to the fast function citing it; Smoke is part of the existing engine's item check.
+  **Dep:** F14.3. **Done:** map generated; rule written into `CLAUDE.md`. (S)
+- [ ] **F17.15 Model view kept incrementally.** Only if a profile of the server path asks for
+  it. **Dep:** F17.2. **Done:** gain recorded, or closed as not needed. (M)
+
+---
+
+### Risks carried by group
+
+| Group | Risk | Retired by |
+|---|---|---|
+| F0 | The oracle changes under cert41 while the fast engine is built | F0.4 |
+| F2 | Parameter flow is implicit; a context field is missed | F2.1, F6.1 digest test |
+| F2 | The existing engine iterates a hash map on a live path | F2.7 |
+| F3 | Shared squares and id tie-breaks | F3.5 |
+| F5 | Hand-back hides an unported rule | F5.7 ledger, F14.1 |
+| F6 | Effort before the speed is proven | F6.8 |
+| F7–F12 | Long tail of rare rules no cell reaches | F14.5 |
+| F13 | A route differs for a pair the BC model plays | F13.7 |
+| F15 | A tuning change alters behaviour | Smoke after each item, F15.8 |
+| F16 | Encoder differs from the Python features | F16.6 |
+| F17 | The views drift from what the GUI expects | F17.2, F17.12 |
+
+### Old → new item numbers
+
+| Old (2026-12-07) | New |
+|---|---|
+| F0.1–F0.6 | F1.1–F1.7 (F1.6 is new) |
+| F0.7 cheap wins in the existing engine | dropped: it would change the oracle |
+| F1.1–F1.10 | F2.1–F2.10; F2.11–F2.14 are new |
+| F2.1–F2.7 | F3.1–F3.11 |
+| F3.1–F3.7 | F6.1–F6.8; F3.5 became group F5 |
+| F4 | F7 |
+| F5 | F8 |
+| F6.1–F6.5, F6.7 | F9; F6.6 became group F10 |
+| F7 | F11 |
+| F8 | F12 |
+| F9 | F13 |
+| F10 | F14 |
+| F11 | F15 |
+| F12 | F16 |
+| F13.1 | F17.4, F17.5 |
+| F13.2 | F17.14 |
+| F13.3 | F17.9 |
+| F14.1 | F4.1 |
+| F14.2 | F2.11 |
+| F14.3–F14.9, F14.11, F14.12 | F17.1–F17.15 |
+| F14.10 Java-direct certificate | deleted (N6) |
 
 ### Log
 
@@ -1149,3 +1707,7 @@ existing engine; it stays the default. F14.1 may be taken early, with F3.
 - 2026-12-08 — §14 and F14 added, then reframed on the user's word: the optional step makes
   the fast core attachable to the server, agents and tools as a choice of engine. It does not
   replace the existing engine.
+- 2026-12-22 — Decisions N1–N7. The fast engine replaces the existing one for BB2025 when it
+  is done; never run Java; parity against the existing Rust engine only; work in the worktree
+  `ffb-fast-wt` on branch `fast-core`. §15 rewritten as this backlog (17 groups); §§1, 11, 13,
+  14 edited to match. Nothing implemented.
