@@ -125,6 +125,11 @@ pub struct StepBlockRollMultiple {
     pub player_id_for_single_use_re_roll: Option<String>,
     /// Java: parameterToConsume — Set<StepParameterKey> of parameters to consume when evaluating.
     pub parameter_to_consume: Vec<std::mem::Discriminant<StepParameter>>,
+    /// The non-actual re-roll property each roll (by BlockRoll id) carries from Java 3.2.0
+    /// `addReRollData`'s `mechanic.findAdditionalReRollProperty(game.getTurnData()).ifPresent(roll::add)`
+    /// (StepBlockRollMultiple.java:341): BRILLIANT_COACHING / PUMP_UP_THE_CROWD / SHOW_STAR. It stays
+    /// on the roll until Java's `roll.clearReRolls()` (:264, :275) and is re-added with the rest.
+    pub additional_re_roll_properties: std::collections::BTreeMap<i32, ffb_model::enums::ReRollProperty>,
 }
 
 impl StepBlockRollMultiple {
@@ -137,7 +142,40 @@ impl StepBlockRollMultiple {
             selected_target: None,
             player_id_for_single_use_re_roll: None,
             parameter_to_consume: Vec::new(),
+            additional_re_roll_properties: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// Java 3.2.0 bb2025 `addReRollData` :341 `mechanic.findAdditionalReRollProperty(game.getTurnData())`
+    /// (the acting team's turn data). bb2020's StepBlockRollMultiple has no such call; with
+    /// EXPLICIT_TEAM_RE_ROLL_SOURCES on, head's addReRollData lists `findTeamReRollProperties`
+    /// instead (ask_for_block_dice), which carries no additional property.
+    fn additional_re_roll_property(game: &Game) -> Option<ffb_model::enums::ReRollProperty> {
+        if game.rules != ffb_model::enums::Rules::Bb2025
+            || crate::step::util_server_re_roll::explicit_team_re_roll_sources(game)
+        {
+            return None;
+        }
+        crate::mechanic::roll_mechanic_for(game.rules).find_additional_re_roll_property(game.turn_data())
+    }
+
+    /// Java `addReRollData`'s additional property for one roll (:341): set when present, else none
+    /// (the roll's `clearReRolls()` before it removed the old one).
+    fn set_additional_re_roll_property(&mut self, game: &Game, roll_id: i32) {
+        match Self::additional_re_roll_property(game) {
+            Some(p) => { self.additional_re_roll_properties.insert(roll_id, p); }
+            None => { self.additional_re_roll_properties.remove(&roll_id); }
+        }
+    }
+
+    /// `block_roll_properties` plus the roll's additional re-roll property (Java :336-341 order:
+    /// TRR, then the additional one).
+    fn roll_properties(&self, roll: &BlockRoll) -> ffb_model::model::block_roll_properties::BlockRollProperties {
+        let mut p = Self::block_roll_properties(roll);
+        if let Some(extra) = self.additional_re_roll_properties.get(&roll.id) {
+            p.re_roll_properties.push(Some(*extra));
+        }
+        p
     }
 
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -255,9 +293,25 @@ impl StepBlockRollMultiple {
                 }
             }
 
+            // Java :231 addReRollData for every roll: its additional property (:341).
+            let ids: Vec<i32> = self.block_rolls.iter().map(|r| r.id).collect();
+            for id in ids {
+                self.set_additional_re_roll_property(game, id);
+            }
+
             self.decide_next_step(game)
         } else {
             if self.selected_target.is_some() {
+                // Java :264 the selected roll's clearReRolls(); :274-277 every roll with re-rolls
+                // left (judged on its sources before this pass's pruning) is cleared and gets
+                // addReRollData again. A roll with none left keeps what it had.
+                let selected = self.selected_target.clone();
+                let refreshed: Vec<i32> = self.block_rolls.iter()
+                    .filter(|r| r.target_id != selected && r.has_re_rolls_left())
+                    .map(|r| r.id).collect();
+                if let Some(r) = self.block_rolls.iter().find(|r| r.target_id == selected) {
+                    self.additional_re_roll_properties.remove(&r.id);
+                }
                 let acting_player_id = game.acting_player.player_id.clone().unwrap_or_default();
                 if let Some(target) = self.selected_target.clone() {
                     if let Some(roll) = self.block_rolls.iter_mut().find(|r| r.target_id.as_deref() == Some(target.as_str())) {
@@ -347,6 +401,11 @@ impl StepBlockRollMultiple {
                         }
                     }
                 }
+                // Java :267-278: addReRollData after the re-roll (a spent Brilliant Coaching
+                // re-roll is no longer found).
+                for id in refreshed {
+                    self.set_additional_re_roll_property(game, id);
+                }
                 self.re_roll_source = None;
                 self.selected_target = None;
             }
@@ -421,7 +480,7 @@ impl StepBlockRollMultiple {
         let team_id = if attacker == acting_home { game.team_home.id.clone() } else { game.team_away.id.clone() };
         let rolls: Vec<&BlockRoll> = self.block_rolls.iter().filter(|r| attacker || !r.is_own_choice()).collect();
         let mut properties: Vec<ffb_model::model::block_roll_properties::BlockRollProperties> =
-            rolls.iter().map(|r| Self::block_roll_properties(r)).collect();
+            rolls.iter().map(|r| self.roll_properties(r)).collect();
         // §U1.5 EXPLICIT_TEAM_RE_ROLL_SOURCES: 1121 StepBlockRollMultiple.java:228-229 / :277-278
         // and addReRollData (`teamReRollProperties.forEach(roll::add)`): a roll that offers the
         // team re-roll lists every team re-roll property (MASCOT, TRR, DRIVE_BONUS, LEADER).
@@ -602,7 +661,10 @@ impl Step for StepBlockRollMultiple {
         use ffb_model::model::re_roll_sources;
         let mut state = serde_json::Map::new();
         state.insert("blockRolls".into(), Value::Array(self.block_rolls.iter()
-            .map(|r| Self::block_roll_properties(r).to_json_value().unwrap_or(Value::Null)).collect()));
+            // Java writes the reRollProperties HashSet; with TRR plus the additional property
+            // (or head's team list) the strict writer refuses two members, so the set is
+            // written in insertion order, which init_json_fields reads back as a set.
+            .map(|r| self.roll_properties(r).to_json_value_in_any_order().unwrap_or(Value::Null)).collect()));
         state.insert("playerId".into(), self.selected_target.as_deref().into());
         state.insert("firstRun".into(), self.first_run.into());
         state.insert("reRollSource".into(), self.re_roll_source.as_deref()
@@ -621,12 +683,19 @@ impl Step for StepBlockRollMultiple {
         use ffb_model::model::re_roll_sources;
         use crate::step::step_json::JsonIn;
         if let Some(state) = obj.get("stepState").and_then(serde_json::Value::as_object) {
-            self.block_rolls = state.get("blockRolls").and_then(serde_json::Value::as_array)
+            use ffb_model::enums::ReRollProperty;
+            let props: Vec<ffb_model::model::block_roll_properties::BlockRollProperties> =
+                state.get("blockRolls").and_then(serde_json::Value::as_array)
                 .map(|a| a.iter().filter_map(|v| {
                     let mut p = ffb_model::model::block_roll_properties::BlockRollProperties::new();
-                    p.init_from(rules, v).ok().map(|_| block_roll_from_properties(&p))
+                    p.init_from(rules, v).ok().map(|_| p)
                 }).collect())
                 .unwrap_or_default();
+            self.block_rolls = props.iter().map(block_roll_from_properties).collect();
+            self.additional_re_roll_properties = props.iter().filter_map(|p| p.re_roll_properties.iter().flatten()
+                .find(|rp| matches!(rp, ReRollProperty::BrilliantCoaching | ReRollProperty::PumpUpTheCrowd | ReRollProperty::ShowStar))
+                .map(|rp| (p.id, *rp)))
+                .collect();
             let j = JsonIn(state);
             self.selected_target = j.opt_str("playerId");
             self.first_run = j.bool("firstRun");
@@ -1186,5 +1255,73 @@ mod tests {
         assert_eq!(b.nr_of_dice, 2);
         assert!(b.has_re_roll_source(&ReRollSource::new("Team ReRoll")));
         assert!(b.has_re_roll_source(&ReRollSource::new("Brawler")));
+    }
+
+    /// Java 3.2.0 bb2025 StepBlockRollMultiple.addReRollData (:332-341): every roll gets TRR when
+    /// a team re-roll is available AND `mechanic.findAdditionalReRollProperty(game.getTurnData())`
+    /// -- BRILLIANT_COACHING while the drive's Brilliant Coaching re-roll is unused. executeStep
+    /// :231 adds it to every roll on the first run; :264 clears the selected roll; :274-277 re-adds
+    /// it to the rolls with re-rolls left. Head (EXPLICIT_TEAM_RE_ROLL_SOURCES) lists
+    /// findTeamReRollProperties instead. (cert38 skill nippon_sk bb2025 seeds 110981 / 110985:
+    /// Java's reRollBlockForTargetsProperties carried BRILLIANT_COACHING, Rust's did not.)
+    #[test]
+    fn the_dialog_lists_brilliant_coaching_on_each_roll_at_base() {
+        use ffb_model::enums::ReRollProperty;
+        use ffb_model::types::FieldCoordinate;
+        let setup = |revision: Option<&str>| {
+            let mut game = make_game();
+            game.server_revision = match revision {
+                Some(r) => ffb_model::model::server_revision::ServerRevision::at(r).unwrap(),
+                None => ffb_model::model::server_revision::ServerRevision::base(),
+            };
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 2;
+            game.turn_data_home.rerolls_brilliant_coaching_one_drive = 1;
+            add_player(&mut game, true, "att", 4);
+            add_player(&mut game, false, "d1", 3);
+            add_player(&mut game, false, "d2", 3);
+            for (id, x, y) in [("att", 5, 5), ("d1", 6, 5), ("d2", 6, 6)] {
+                game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, y));
+                game.field_model.set_player_state(id, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
+            }
+            game.acting_player.player_id = Some("att".into());
+            game
+        };
+        let props = |game: &Game| match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollBlockForTargetsProperties(p)) =>
+                p.block_rolls.iter().map(|r| (r.target_id.clone().unwrap(), r.re_roll_properties.clone())).collect::<Vec<_>>(),
+            other => panic!("expected the attacker's dialog, got {other:?}"),
+        };
+        let both = vec![Some(ReRollProperty::Trr), Some(ReRollProperty::BrilliantCoaching)];
+
+        let mut game = setup(None);
+        let mut step = StepBlockRollMultiple::new();
+        step.set_parameter(&StepParameter::BlockTargets(vec!["d1".into(), "d2".into()]));
+        step.start(&mut game, &mut GameRng::new(0));
+        for (t, p) in props(&game) {
+            assert_eq!(p, both, "first run, roll {t}");
+        }
+        // The coach takes a die of d1 without a re-roll: d1 is cleared, d2 (re-rolls left) keeps both.
+        step.handle_command(&Action::BlockChoice { die_index: 0, target_id: Some("d1".into()) }, &mut game, &mut GameRng::new(0));
+        for (t, p) in props(&game) {
+            let want = if t == "d1" { vec![] } else { both.clone() };
+            assert_eq!(p, want, "after the pick, roll {t}");
+        }
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepBlockRollMultiple::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.block_rolls.len(), 2, "no roll lost in the step state");
+        assert_eq!(back.additional_re_roll_properties, step.additional_re_roll_properties, "JSON round trip");
+
+        // Head: the explicit team re-roll properties, no additional property.
+        let mut game = setup(Some("head"));
+        let mut step = StepBlockRollMultiple::new();
+        step.set_parameter(&StepParameter::BlockTargets(vec!["d1".into(), "d2".into()]));
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(step.additional_re_roll_properties.is_empty());
+        for (t, p) in props(&game) {
+            assert!(!p.contains(&Some(ReRollProperty::BrilliantCoaching)), "head roll {t}: {p:?}");
+        }
     }
 }
