@@ -644,7 +644,7 @@ GAME_SUITES = (('mirror', 'mirror_%s', 'D:/ffb_star/mirror_%s'), ('bias', 'bias_
 def game_suites(cen, cert, suite_root):
     for label, logdir, root in GAME_SUITES:
         logs = sorted(glob.glob(os.path.join(suite_root, logdir % cert, 'scratch', 'sweep_w*.log')) +
-                      glob.glob(os.path.join(suite_root, logdir % cert, 'scratch', 'sweep_w*.log.lost')))
+                      glob.glob(os.path.join(suite_root, logdir % cert, 'scratch', 'sweep_w*.lost')))
         root = root % cert
         if not logs or not os.path.isdir(root):
             cen.notes.append('%s suite: no verdict logs or no game root (%s)' % (label, root))

@@ -72,7 +72,7 @@ def collect_reds(cert, outer, rev="head"):
     cells, options, bc = [], [], []
     for suite, d in SUITE_DIRS.items():
         scratch = os.path.join(outer, d.format(cert), "scratch")
-        files = sorted(glob.glob(os.path.join(scratch, "sweep_w*.log")) + glob.glob(os.path.join(scratch, "sweep_w*.log.lost")))
+        files = sorted(glob.glob(os.path.join(scratch, "sweep_w*.log")) + glob.glob(os.path.join(scratch, "sweep_w*.lost")))
         for f in files:
             for line in read_lines(f):
                 if "PARITY:" not in line and "NO VERDICT" not in line:
@@ -220,7 +220,7 @@ def run_skill(a, out, env):
 
 def tally_sweep(scratch, per_cell):
     judged = green = 0
-    for f in glob.glob(os.path.join(scratch, "sweep_w*.log")) + glob.glob(os.path.join(scratch, "sweep_w*.log.lost")):
+    for f in glob.glob(os.path.join(scratch, "sweep_w*.log")) + glob.glob(os.path.join(scratch, "sweep_w*.lost")):
         for line in read_lines(f):
             if "PARITY:" in line or "NO VERDICT" in line:
                 judged += 1

@@ -181,7 +181,7 @@ def verdict_files(cert, outer):
     out = []
     for suite, d in (("mirror", "mirror_"), ("bias", "bias_"), ("cross", "cross_"), ("star", "starjobs_")):
         sc = os.path.join(outer, d + cert, "scratch")
-        out.append((suite, sorted(glob.glob(os.path.join(sc, "sweep_w*.log")) + glob.glob(os.path.join(sc, "sweep_w*.log.lost")))))
+        out.append((suite, sorted(glob.glob(os.path.join(sc, "sweep_w*.log")) + glob.glob(os.path.join(sc, "sweep_w*.lost")))))
     out.append(("skill", [os.path.join("D:/ffb_sksweep", cert, "results.txt")]))
     out.append(("options", [os.path.join("D:/ffb_options", cert, "summary.txt")]))
     for s in ("1.0", "0", "1e6"):

@@ -118,9 +118,11 @@ def main():
     if not m or int(m.group(1)) >= 25 or os.path.isdir(os.path.join(ROOT, "bias_" + name)):
         suites.append(("bias", "bias_" + name, 330))
     for label, d, expect in suites:
-        # sweep_worker.ps1 puts a verdict line it could not append to its log into <log>.lost
+        # a verdict line a worker could not append to its log goes to a .lost file: sweep_worker.ps1
+        # writes <log>.lost (sweep_w1.log.lost), star_worker.ps1 / cross_worker.ps1 sweep_<tag>.lost
+        # (sweep_w1.lost); sweep_w*.lost matches both
         files = sorted(glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log")) +
-                       glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log.lost")))
+                       glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.lost")))
         raw = [f for f in glob.glob(os.path.join(ROOT, d, "scratch", "*.log")) if "sweep_w" not in os.path.basename(f)]
         # User, 2026-12-15 (suite review step 3): cross plays 1 seed per cell (cross_worker.ps1
         # "fresh:1"); a cross run started before the change played 2, and both are judged.
