@@ -348,4 +348,55 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::KickoffResult(KickoffResult::Charge))));
     }
+
+    /// NEVER_REACHED bb2020 dialog kickOffResult. Java bb2020/kickoff/StepKickoffResultRoll.java: in
+    /// overtime (half 3) with OVERTIME_KICK_OFF_RESULTS neither all, random, blitz nor solid
+    /// defence (:79-91) the step shows `DialogKickOffResultParameter(actingTeam)` and CONTINUEs
+    /// (:92-94): no dice, no report. CLIENT_KICK_OFF_RESULT_CHOICE (:58-62) stores the chosen
+    /// result and runs the step again: hideDialog (:72), `ReportKickoffResult(result, {})` with
+    /// no roll (:74, :99), KICKOFF_RESULT published (:100), NEXT_STEP (:101). Any other command
+    /// leaves the dialog open.
+    #[test]
+    fn the_overtime_kick_off_result_dialog_and_both_answers() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::prompts::AgentPrompt;
+        use ffb_model::report::report_id::ReportId;
+        for choice in [KickoffResult::Blitz, KickoffResult::SolidDefence] {
+            let mut game = make_game();
+            game.rules = Rules::Bb2020;
+            game.half = 3;
+            game.home_playing = false;
+            game.options.set(game_option_id::OVERTIME_KICK_OFF_RESULTS, "blitzOrSolidDefence");
+            let mut step = crate::step::driver::make_step_for(StepId::KickoffResultRoll, Rules::Bb2020);
+            assert!(step.type_name().contains("::bb2020::kickoff::step_kickoff_result_roll::"), "{}", step.type_name());
+            let mut rng = GameRng::new(0);
+
+            let out = step.start(&mut game, &mut rng);
+            assert_eq!(out.action, StepAction::Continue);
+            assert_eq!(out.prompt, Some(AgentPrompt::KickOffResult { team_id: "away".into() }));
+            match &game.dialog_parameter {
+                Some(DialogParameter::KickOffResult(p)) => assert_eq!(p.team_id.as_deref(), Some("away")),
+                other => panic!("no kickOffResult dialog: {other:?}"),
+            }
+            assert_eq!(game.dialog_id, Some(DialogId::KICK_OFF_RESULT));
+            assert!(!game.report_list.has_report(ReportId::KICKOFF_RESULT));
+            assert!(out.published.is_empty());
+
+            // An unrelated command does not answer it.
+            let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+            assert_eq!(out.action, StepAction::Continue);
+            assert!(matches!(game.dialog_parameter, Some(DialogParameter::KickOffResult(_))));
+            assert!(!game.report_list.has_report(ReportId::KICKOFF_RESULT));
+
+            let out = step.handle_command(&Action::KickOffResultChoice { result: choice }, &mut game, &mut rng);
+            assert_eq!(out.action, StepAction::NextStep);
+            assert!(game.dialog_parameter.is_none(), ":72 hideDialog");
+            assert_eq!(rng.call_count, 0, "the choice rolls nothing");
+            assert!(game.report_list.has_report(ReportId::KICKOFF_RESULT));
+            assert_eq!(out.published.len(), 1);
+            assert!(matches!(out.published[0], StepParameter::KickoffResult(r) if r == choice));
+            assert!(out.events.contains(&GameEvent::KickoffResultEvent { result: choice }));
+        }
+    }
 }

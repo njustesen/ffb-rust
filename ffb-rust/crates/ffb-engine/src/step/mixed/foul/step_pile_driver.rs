@@ -121,9 +121,12 @@ impl Step for StepPileDriver {
             if *skill_id == SkillId::Chainsaw {
                 self.using_chainsaw = *use_skill;
                 self.phase = Phase::Done;
+                return self.execute_step(game);
             }
         }
-        self.execute_step(game)
+        // Java :78-89: any other command stays UNHANDLED_COMMAND -- `executeStep()` runs only on
+        // EXECUTE_STEP, so the dialog is not shown again and the step keeps waiting.
+        StepOutcome::cont()
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -258,6 +261,59 @@ mod tests {
         assert_eq!(game.defender_id, Some("def".into()));
         let has_chainsaw = outcome.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true)));
         assert!(has_chainsaw);
+    }
+
+    /// NEVER_REACHED bb2020 / bb2025 dialog useChainsaw. Java mixed/foul/StepPileDriver.java
+    /// (`@RulesCollection` BB2020 + BB2025, :29-30): with a target and an acting player holding
+    /// an unused blocksLikeChainsaw skill (:105) the step shows
+    /// `DialogUseChainsawParameter(actingTeam)` (:106) and sets no next action: no defender yet,
+    /// nothing published. CLIENT_USE_CHAINSAW (:79-83) stores the answer, phase DONE, and
+    /// `leaveStep` (:121-125) sets the defender, publishes USING_CHAINSAW with the answer and
+    /// goes to NEXT_STEP. Another command is UNHANDLED_COMMAND (:78-85): the step is not
+    /// executed, so the dialog is not shown a second time.
+    #[test]
+    fn a_chainsaw_player_is_asked_and_both_answers_leave_the_step() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        for rules in [Rules::Bb2020, Rules::Bb2025] {
+            for answer in [true, false] {
+                let mut step = crate::step::driver::make_step_for(StepId::PileDriver, rules);
+                assert!(step.type_name().contains("::mixed::foul::step_pile_driver::"), "{}", step.type_name());
+                step.set_parameter(&StepParameter::TargetPlayerId(Some("def".into())));
+                step.set_parameter(&StepParameter::GotoLabelOnEnd("end".into()));
+                let mut game = make_game();
+                game.rules = rules;
+                game.home_playing = true;
+                add_player_with_chainsaw(&mut game, "att");
+                let mut rng = GameRng::new(0);
+
+                let out = step.start(&mut game, &mut rng);
+                assert_eq!(out.action, StepAction::Continue);
+                match &game.dialog_parameter {
+                    Some(DialogParameter::UseChainsaw(p)) => assert_eq!(p.team_id.as_deref(), Some("home")),
+                    other => panic!("no useChainsaw dialog: {other:?}"),
+                }
+                assert_eq!(game.dialog_id, Some(DialogId::USE_CHAINSAW));
+                assert!(game.defender_id.is_none(), "the defender is set on leaving only (:122)");
+                assert!(out.published.is_empty());
+                let shown = game.dialog_set_count;
+
+                // :78-85 an unrelated command is not handled: no executeStep, no second showDialog.
+                let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+                assert_eq!(out.action, StepAction::Continue);
+                assert_eq!(game.dialog_set_count, shown, "{rules:?}: the dialog is not shown again");
+                assert!(game.defender_id.is_none());
+                assert!(out.published.is_empty());
+
+                let out = step.handle_command(
+                    &Action::UseSkill { skill_id: MSkillId::Chainsaw, use_skill: answer }, &mut game, &mut rng);
+                assert_eq!(out.action, StepAction::NextStep);
+                assert_eq!(game.defender_id.as_deref(), Some("def"));
+                assert_eq!(out.published.len(), 1);
+                assert!(matches!(out.published[0], StepParameter::UsingChainsaw(a) if a == answer));
+                assert_eq!(rng.call_count, 0);
+            }
+        }
     }
 
     #[test]

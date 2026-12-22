@@ -365,6 +365,106 @@ mod tests {
         assert!(!mechanic().check_setup(&mut game, true));
     }
 
+    fn setup_errors(game: &Game) -> (Option<String>, Vec<String>) {
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SetupError(p)) =>
+                (p.team_id.clone(), p.setup_errors.clone()),
+            other => panic!("no setupError dialog: {other:?}"),
+        }
+    }
+
+    /// NEVER_REACHED bb2016 / bb2020 dialog setupError. Java mechanic/mixed/SetupMechanic.java
+    /// (the SetupMechanic of BB2016 and BB2020): too many players on the field (:74-76), too
+    /// many in the lower (:92-95) and upper (:96-99) wide zone and too few on the line of
+    /// scrimmage with enough available (:101-103) each add a message; :110-113 show
+    /// `DialogSetupErrorParameter(team.getId(), messages)` and return false. A legal setup shows
+    /// nothing and returns true (:114-116).
+    #[test]
+    fn an_illegal_setup_shows_the_setup_error_dialog_with_each_message() {
+        for (rules, home) in [(Rules::Bb2016, true), (Rules::Bb2020, true), (Rules::Bb2016, false)] {
+            let mut game = make_game();
+            game.rules = rules;
+            game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "2");
+            game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "1");
+            game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "1");
+            let team = if home { "home" } else { "away" };
+            // Home half is x 0..12, away half x 13..25; wide zones are y 0..3 and y 11..14.
+            let x = if home { 5 } else { 18 };
+            add_player(&mut game, team, "p1", FieldCoordinate::new(x, 1));
+            add_player(&mut game, team, "p2", FieldCoordinate::new(x + 1, 2));
+            add_player(&mut game, team, "p3", FieldCoordinate::new(x, 12));
+            add_player(&mut game, team, "p4", FieldCoordinate::new(x + 1, 13));
+            assert!(!mechanic().check_setup(&mut game, home), "{rules:?}");
+            assert_eq!(game.dialog_id, Some(DialogId::SETUP_ERROR));
+            let (team_id, errors) = setup_errors(&game);
+            assert_eq!(team_id.as_deref(), Some(team));
+            assert_eq!(errors, vec![
+                "You placed 4 Players on the field. Maximum are 2 players.".to_string(),
+                "You placed 2 Players in the lower wide zone. Only 1 allowed there.".to_string(),
+                "You placed 2 Players in the upper wide zone. Only 1 allowed there.".to_string(),
+                "You placed 0 Players on the Line of Scrimmage. You have to put 1 there.".to_string(),
+            ], "{rules:?} home={home}");
+        }
+    }
+
+    /// Java mechanic/mixed/SetupMechanic.java: too few players fielded with enough available
+    /// (:82-84), or fewer than available (:86-88); the same pair for the line of scrimmage
+    /// (:101-103, :105-107); with extra swarmers the maximum message gets its second line
+    /// (:77-80). Fixing the setup makes the check pass without a new dialog (:114-116).
+    #[test]
+    fn the_too_few_players_messages_and_the_swarming_line() {
+        use ffb_model::enums::PS_RESERVE;
+        // :82-84 and :101-103: 3 available, 1 fielded off the line, maximum 2, line minimum 2.
+        let mut game = make_game();
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "2");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "2");
+        add_player(&mut game, "home", "p1", FieldCoordinate::new(5, 7));
+        for id in ["p2", "p3"] {
+            add_player(&mut game, "home", id, FieldCoordinate::new(-1, 0));
+            game.field_model.set_player_state(id, PlayerState::new(PS_RESERVE));
+        }
+        assert!(!mechanic().check_setup(&mut game, true));
+        assert_eq!(setup_errors(&game).1, vec![
+            "You placed 1 Players on the field. You have to put 2 players on the field (except Keen Players).".to_string(),
+            "You placed 0 Players on the Line of Scrimmage. You have to put 2 there.".to_string(),
+        ]);
+        // The coach fixes it: two on the line of scrimmage (x 12, y 4..10).
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 6));
+        game.field_model.set_player_coordinate("p2", FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state("p2", PlayerState::new(PS_STANDING));
+        game.dialog_parameter = None;
+        assert!(mechanic().check_setup(&mut game, true));
+        assert!(game.dialog_parameter.is_none());
+
+        // :86-88 and :105-107: 2 available, 1 fielded off the line, maximum 11, line minimum 3.
+        let mut game = make_game();
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "11");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "3");
+        add_player(&mut game, "home", "p1", FieldCoordinate::new(5, 7));
+        add_player(&mut game, "home", "p2", FieldCoordinate::new(-1, 0));
+        game.field_model.set_player_state("p2", PlayerState::new(PS_RESERVE));
+        assert!(!mechanic().check_setup(&mut game, true));
+        assert_eq!(setup_errors(&game).1, vec![
+            "You placed 1 Players on the field. You have to put all players (except Keen Players) on the field.".to_string(),
+            "You placed 0 Players on the Line of Scrimmage. You have to put all your Players there.".to_string(),
+        ]);
+
+        // :74-80: one regular player over the maximum while one swarmer is allowed.
+        let mut game = make_game();
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "1");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "0");
+        add_player(&mut game, "home", "p1", FieldCoordinate::new(5, 7));
+        add_player(&mut game, "home", "p2", FieldCoordinate::new(6, 7));
+        assert!(!mechanic().check_setup_with_swarmers(&mut game, true, 1));
+        assert_eq!(setup_errors(&game).1, vec![
+            "You placed 2 Players on the field. Maximum are 2 players.".to_string(),
+            "Maximum 1 regular Players and maximum 1 Swarming Players.".to_string(),
+        ]);
+    }
+
     #[test]
     fn pin_players_pins_player_adjacent_to_opponent_with_tacklezone() {
         let mut game = make_game();
