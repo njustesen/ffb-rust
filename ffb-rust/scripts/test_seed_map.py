@@ -86,10 +86,34 @@ def test_line_cell():
     assert seed_map.line_cell("options", f"{tag} {ed} human_sk: ok  bb2016:human_sk ...") == op
     vm = seed_map.cells("view_mirror_1.0")[0].split()
     assert seed_map.line_cell("view_mirror_1.0", f"OK  {vm[0]}_{vm[1]}_vs_{vm[2]} | PARITY: 2/2") == seed_map.cells("view_mirror_1.0")[0]
+    vc = seed_map.cells("view_cross")[0].split()
+    assert seed_map.line_cell("view_cross", f"BAD {vc[0]}_{vc[1]}_vs_{vc[2]} | PARITY: 0/1 | seeds=1-1") == seed_map.cells("view_cross")[0]
     print("ok  verdict lines map back to their cells")
 
 
+def test_view_cross_star():
+    """The cross / star client views (view_suite.py map:view_cross / map:view_star): one game per
+    job line of D:/ffb_view_jobs/cert11/{cross,star}.txt, blocks 130001 / 140001; the summary
+    name of every job (view_suite.job_name) is unique, so each verdict finds its own cell."""
+    assert len(seed_map.cells("view_cross")) == 4012 and len(seed_map.cells("view_star")) == 4012
+    assert seed_map.seeds_str("view_cross", seed_map.cells("view_cross")[0], "head") == "130001-130001"
+    assert seed_map.seeds_str("view_star", seed_map.cells("view_star")[-1], "head") == "144012-144012"
+    for suite in ("view_cross", "view_star"):
+        names = {seed_map._view_name(c) for c in seed_map.cells(suite)}
+        assert len(names) == 4012, f"{suite}: two jobs share a summary name"
+    st = seed_map.cells("view_star")[0].split()
+    strip = lambda s: s[len("star."):] if s.startswith("star.") else s
+    line = f"OK  {st[0]}_{st[1]}_vs_{st[3]}__{strip(st[2])}__{strip(st[4])} | PARITY: 1/1 | seeds=140001-140001"
+    assert seed_map.line_cell("view_star", line) == seed_map.cells("view_star")[0]
+    # every other suite keeps the seeds it had before these blocks were added: 19,986 games
+    old = [g for g in build() if g[0] not in ("view_cross", "view_star")]
+    assert sum(b - a + 1 for *_, a, b in old) == 19986, sum(b - a + 1 for *_, a, b in old)
+    assert sum(b - a + 1 for *_, a, b in build()) == 19986 + 8024
+    print("ok  view_cross / view_star: 4,012 + 4,012 games, own blocks, the other 19,986 unchanged")
+
+
 if __name__ == "__main__":
-    for t in (test_every_seed_once, test_stable, test_blocks, test_lookup_and_errors, test_line_cell):
+    for t in (test_every_seed_once, test_stable, test_blocks, test_lookup_and_errors, test_line_cell,
+              test_view_cross_star):
         t()
     print("all seed_map tests passed")

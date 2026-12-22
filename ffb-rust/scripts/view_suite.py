@@ -3,7 +3,8 @@
     python -I scripts/view_suite.py <root> <seeds> <exe> <workers> [--minutes=N] [--scale=S]
                                     [--jar=PATH] jobfile [jobfile ...]
 
-<seeds>: "a-b", "fresh:N" or "map:view_mirror_<scale>" (each job its own range from
+<seeds>: "a-b", "fresh:N" or "map:<suite>" with <suite> view_mirror_<scale>, view_cross or
+view_star (each job its own range from
 scripts/seed_map.py, user 2026-12-21; an unmapped job raises and gets no check.txt).
 Job lines: "<edition> <home> <away>" (mirror / cross) or
            "<edition> <home> <home_star> <away> <away_star>" (star).
@@ -94,7 +95,8 @@ def run(ed, home, away, hs, aws):
         sys.path.insert(0, os.path.join(REPO, "scripts"))
         from seed_alloc import allocate
         job_seeds = allocate(int(seeds[6:]))
-    # User, 2026-12-21: "map:<suite>" (e.g. map:view_mirror_1.0) -- every game its own seed, the
+    # User, 2026-12-21: "map:<suite>" (map:view_mirror_1.0, map:view_cross, map:view_star, ...) --
+    # every game its own seed, the
     # same on every run: the job's range from the suite seed map (scripts/seed_map.py).
     if seeds.startswith("map:"):
         sys.path.insert(0, os.path.join(REPO, "scripts"))

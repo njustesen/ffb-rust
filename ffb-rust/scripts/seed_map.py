@@ -51,6 +51,10 @@ BLOCKS = {
     # sets FFB_SERVER_REVISION), so its block is the base one (a head block made cert_tally crash).
     "bc":              (1,  {"base": 80001}),
     "bias":            (2,  {"head": 120001, "base": 100001}),
+    # The cross and star client-view suites (view_suite.py, 4,012 jobs each, one game per job as
+    # they always ran with fresh:1); they run at the head revision like the mirror views.
+    "view_cross":      (1,  {"head": 130001}),
+    "view_star":       (1,  {"head": 140001}),
 }
 
 
@@ -95,6 +99,8 @@ def cells(suite):
         c = _options_cells()
     elif suite.startswith("view_mirror_"):
         c = _job_lines([f"{VIEW_JOBS}/mirror{suite[len('view_mirror_'):]}.txt"])
+    elif suite in ("view_cross", "view_star"):
+        c = _job_lines([f"{VIEW_JOBS}/{suite[len('view_'):]}.txt"])
     elif suite == "bc":
         c = [str(i) for i in range(1, BC_GAMES + 1)]
     else:
@@ -186,6 +192,8 @@ def verdict_files(cert, outer):
     out.append(("options", [os.path.join("D:/ffb_options", cert, "summary.txt")]))
     for s in ("1.0", "0", "1e6"):
         out.append((f"view_mirror_{s}", [os.path.join("D:/", f"ffb_view_{cert}_mirror{s}", "summary.txt")]))
+    for s in ("cross", "star"):
+        out.append((f"view_{s}", [os.path.join("D:/", f"ffb_view_{cert}_{s}", "summary.txt")]))
     out.append(("bc", [os.path.join("D:/ffb_bcset", cert, "verdicts.txt")]))
     return [(s, [f for f in fs if os.path.exists(f)]) for s, fs in out]
 
@@ -209,12 +217,14 @@ def line_cell(suite, line):
             return None
         m = OPTION_LINE.match(line)
         return m and f"{m.group(1)} {m.group(2)}"
-    if suite.startswith("view_mirror_"):
+    if suite.startswith("view_"):
         m = VIEW_LINE.match(line)
         if not m:
             return None
-        names = {_view_name(c): c for c in cells(suite)}
-        return names.get(m.group(1), "?" + m.group(1))
+        key = ("names", suite)
+        if key not in _CACHE:
+            _CACHE[key] = {_view_name(c): c for c in cells(suite)}
+        return _CACHE[key].get(m.group(1), "?" + m.group(1))
     return None
 
 
