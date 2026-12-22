@@ -1610,7 +1610,7 @@ Findings of U1 to U6 that need an item of their own.
     | FUMBBL bb2020 replays (`bb2020_u31`) | `u31_java_u32r` | 300 / 300 states and actions identical (159,491 action records), DONE |
     | BC set (U5.1 / R9.1) | 3.2.0 | 1,000 / 1,000 GREEN: states, reports and events SAME in every game |
     | all saved follower tapes (BB2025, the 791-set, bb2020, bb2016) on `tape_replay-cert40` | Java follower output, reused | 2,789 / 2,789 OK to the end, each as its earlier verdict: BB2025 `u21_run` 2,200 (2,251,641 commands); bb2020 `u31_bb2020` 300, `u32_b20` 66, `r61_bb2020_39` 39; bb2016 `u33_bb2016_92` 92 and `92h` 92 (`D:/ffb_scratch/cert40/tapes/summary.txt`) |
-    | `gui_check`, every mode | both | 18 / 18 PASS on the final AI-client jars (`ffb-ai-cert40gg` d4c06660 / `cert40ggh` 700429f8, `ffb-server-cert40.exe`, `D:/ffb_gui_check/cert40gg_full`), 0 client exceptions, 0 panics, 48 sessions, no foreign ones. The AI client (harness) was fixed three times during the run: a model race (`e2b923e1b`), a login race (`7a4a28bb6`), a chain-push answer that named the locked first square and the defender (`0f2858532`, `PushbackChoice` as Java's `PushbackLogicModule`; head `5b8498cdc`). Parity used the cert40 jars, which differ from these only in the AI-client classes. Found for the next phase, not a red here: Rust `StepPushback` pushes the square's occupant and ignores the player the client names (`step_pushback.rs:232-240`), Java pushes the named player (`StepPushback.java:213-216`); only a malformed client answer shows it. |
+    | `gui_check`, every mode | both | 18 / 18 PASS on the final AI-client jars (`ffb-ai-cert40gg` d4c06660 / `cert40ggh` 700429f8, `ffb-server-cert40.exe`, `D:/ffb_gui_check/cert40gg_full`), 0 client exceptions, 0 panics, 48 sessions, no foreign ones. The AI client (harness) was fixed three times during the run: a model race (`e2b923e1b`), a login race (`7a4a28bb6`), a chain-push answer that named the locked first square and the defender (`0f2858532`, `PushbackChoice` as Java's `PushbackLogicModule`; head `5b8498cdc`). Parity used the cert40 jars, which differ from these only in the AI-client classes. Found for the next phase, not a red here: Rust `StepPushback` pushes the square's occupant and ignores the player the client names (`step_pushback.rs:232-240`), Java pushes the named player (`StepPushback.java:213-216`); only a malformed client answer shows it. (Checked in U9.2: not a difference; that is the harness shorthand `PushTo`, a client's command moves the named player as Java.) |
 
     Census (`census.py cert40h`, `docs/CENSUS.md`; cross counted 812 / 1,560 / 1,640 games): zeros
     bb2016 steps 9, reports 13, dialogs 11, dice 5, commands 41; bb2020 steps 16, reports 16,
@@ -1635,8 +1635,16 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
 
 - [~] **U9.1 Unit tests for the rows no game plays.** Every engine-side class b row of
   `docs/NEVER_REACHED.md` to class c: a Rust unit test from the Java class (file:line cited).
-- [~] **U9.2 Pushback pushes the player the client names.** As `StepPushback.java:213-216`; Rust
-  pushed the square's occupant (`step_pushback.rs:232-240`). Tests first, all three editions.
+- [x] **U9.2 Pushback pushes the player the client names.** (closed 2026-12-22, no engine
+  change) The finding was wrong: a client's CLIENT_PUSHBACK is decoded to
+  `Action::Pushback { player_id, coord }` (`server_command_handler_factory.rs:2067-2073`) and all
+  three edition steps stack it as sent and move the named player, as Java (bb2025 / bb2020
+  `StepPushback.java:91-98, :133-161, :210-218`; bb2016 `:105-113, :147-175, :208-216`). The
+  occupant is used only for the harness shorthand `Action::PushTo`, where it is the player
+  `ParityRunner.sendPushback` names. 12 tests added (4 per edition, `1c1baeb1d`): naming the
+  chain-pushed player, naming another player (both end on one square, as Java), the locked square
+  asks again, `PushTo`. Named limit: an unknown player id throws in Java (NullPointerException in
+  `pushPlayer`), Rust places the id; no client or harness sends it.
 - [~] **U9.3 The soak script and the head census.** `scripts/soak.py` (game n -> one cell and
   one seed from its own block, Java cached, STOP / PAUSE files, reds with a repro line), tried on
   a few games only; `census.py --revision head` reads its denominators from the head sources.
