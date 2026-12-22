@@ -114,6 +114,7 @@ VERDICT_RE = re.compile(r"PARITY: (\d+)/(\d+)")
 DIFFER_RE = re.compile(r"(?:REPORTS|EVENTS|STACK): \d+/\d+ games \w+, (\d+) differ")
 SKILL_RE = re.compile(r"parity=(\d+)/(\d+) reports=(\d+)/(\d+)")
 FOLLOW_RE = re.compile(r"^\d+ (EQUAL|DIFF) sync ")
+GUI_EXIT_RE = re.compile(r"^\[[^\]]*\] \S+ \S+ exit (-?\d+)")
 
 
 def read_suite_progress(pattern):
@@ -125,9 +126,10 @@ def read_suite_progress(pattern):
     done = red = 0
     newest = 0.0
     for path in _glob.glob(pattern):
-        if path.endswith((".status.json", ".ffbr")):
+        if path.endswith((".status.json", ".ffbr", ".states")):
             # replay check (R8.1 model level): one status file per processed replay; a download
-            # (U3.1): one .ffbr per kept replay
+            # (U3.1): one .ffbr per kept replay; the model-level replay run (U8.1): one .states
+            # per replay (never read: they are large)
             done += 1
             try:
                 newest = max(newest, Path(path).stat().st_mtime)
@@ -145,6 +147,12 @@ def read_suite_progress(pattern):
             if line.startswith(("OK ", "BAD ", "bc GREEN", "bc RED")):
                 done += 1
                 red += line.startswith(("BAD ", "bc RED"))
+                continue
+            # gui_check chain log: one "[time] <revision> <mode> exit <code>" line per mode run
+            m = GUI_EXIT_RE.search(line)
+            if m:
+                done += 1
+                red += m.group(1) != "0"
                 continue
             # replay suite (replay_suite.py verdict.txt): one VERDICT line for the whole suite
             if line.startswith("VERDICT "):
@@ -513,7 +521,8 @@ def main():
         if suites is not None:
             # An empty list is "no suite running": the title says so, never the old star log.
             # the sizes the user set: one row per suite, "cells x seeds = games"
-            shown = suites[:10]
+            # up to 16 rows (12-22: the clean run has 15 parts; at 10 the BC set fell off the end)
+            shown = suites[:16]
             suites_h = 50 + 20 * len(shown) if suites else 44
             x, y, w = panel(rx, top, col_w, suites_h, st.get("suites_title", "Parity suites"))
             for i, row in enumerate(shown):
