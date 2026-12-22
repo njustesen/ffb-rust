@@ -1635,6 +1635,15 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
 
 - [~] **U9.1 Unit tests for the rows no game plays.** Every engine-side class b row of
   `docs/NEVER_REACHED.md` to class c: a Rust unit test from the Java class (file:line cited).
+  - 2026-12-22 (`25fc9d1a5`): 29 rows to c, 3 to a; engine-side b is 0 (left b: the tape-only
+    client-command rows). Unit-test-only now bb2016 10, bb2020 16, bb2025 23. **The tests found
+    five Rust differences, fixed:** bb2020 StepSelectBlitzTarget had no confirm-end-action dialog
+    (`:173-176, :232-233`); bb2025 StepKickoffScatterRollAskAfter resolved the kick on any
+    command (`:90-102`); StepPileDriver re-showed useChainsaw on an unrelated command (`:78-89`);
+    bb2020 StepApplyKickoffResult ran checkSetup before the moved-player check (`:283`); bb2020
+    StepSelectGazeTarget's confirm dialog carried no agent prompt (`:213-214`). ffb-engine 9,034
+    passed. Open: four observed differences with an agent (blitz target on a team-mate, bb2025
+    setup Team Captain, bb2016 petty-cash dialog on the game, Pile Driver prompt).
 - [x] **U9.2 Pushback pushes the player the client names.** (closed 2026-12-22, no engine
   change) The finding was wrong: a client's CLIENT_PUSHBACK is decoded to
   `Action::Pushback { player_id, coord }` (`server_command_handler_factory.rs:2067-2073`) and all
