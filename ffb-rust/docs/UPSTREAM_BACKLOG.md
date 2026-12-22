@@ -1610,7 +1610,7 @@ Findings of U1 to U6 that need an item of their own.
     | FUMBBL bb2020 replays (`bb2020_u31`) | `u31_java_u32r` | 300 / 300 states and actions identical (159,491 action records), DONE |
     | BC set (U5.1 / R9.1) | 3.2.0 | 1,000 / 1,000 GREEN: states, reports and events SAME in every game |
     | all saved follower tapes (BB2025, the 791-set, bb2020, bb2016) on `tape_replay-cert40` | Java follower output, reused | 2,789 / 2,789 OK to the end, each as its earlier verdict: BB2025 `u21_run` 2,200 (2,251,641 commands); bb2020 `u31_bb2020` 300, `u32_b20` 66, `r61_bb2020_39` 39; bb2016 `u33_bb2016_92` 92 and `92h` 92 (`D:/ffb_scratch/cert40/tapes/summary.txt`) |
-    | `gui_check`, every mode | both | 18 / 18 PASS on the final AI-client jars (`ffb-ai-cert40gg` d4c06660 / `cert40ggh` 700429f8, `ffb-server-cert40.exe`, `D:/ffb_gui_check/cert40gg_full`), 0 client exceptions, 0 panics, 48 sessions, no foreign ones. The AI client (harness) was fixed three times during the run: a model race (`e2b923e1b`), a login race (`7a4a28bb6`), a chain-push answer that named the locked first square and the defender (`0f2858532`, `PushbackChoice` as Java's `PushbackLogicModule`; head `5b8498cdc`). Parity used the cert40 jars, which differ from these only in the AI-client classes. Found for the next phase, not a red here: Rust `StepPushback` pushes the square's occupant and ignores the player the client names (`step_pushback.rs:232-240`), Java pushes the named player (`StepPushback.java:213-216`); only a malformed client answer shows it. |
+    | `gui_check`, every mode | both | 18 / 18 PASS on the final AI-client jars (`ffb-ai-cert40gg` d4c06660 / `cert40ggh` 700429f8, `ffb-server-cert40.exe`, `D:/ffb_gui_check/cert40gg_full`), 0 client exceptions, 0 panics, 48 sessions, no foreign ones. The AI client (harness) was fixed three times during the run: a model race (`e2b923e1b`), a login race (`7a4a28bb6`), a chain-push answer that named the locked first square and the defender (`0f2858532`, `PushbackChoice` as Java's `PushbackLogicModule`; head `5b8498cdc`). Parity used the cert40 jars, which differ from these only in the AI-client classes. Found for the next phase, not a red here: Rust `StepPushback` pushes the square's occupant and ignores the player the client names (`step_pushback.rs:232-240`), Java pushes the named player (`StepPushback.java:213-216`); only a malformed client answer shows it. (Checked in U9.2: not a difference; that is the harness shorthand `PushTo`, a client's command moves the named player as Java.) |
 
     Census (`census.py cert40h`, `docs/CENSUS.md`; cross counted 812 / 1,560 / 1,640 games): zeros
     bb2016 steps 9, reports 13, dialogs 11, dice 5, commands 41; bb2020 steps 16, reports 16,
@@ -1625,6 +1625,75 @@ Findings of U1 to U6 that need an item of their own.
     census denominators are still read from the 3.2.0 sources; the replay suite's 46 limits as
     `docs/REPLAY_STOPS_BB2025.md`. After the freeze cert13 adds only that test and harness / script
     / doc changes (no engine change).
+
+## U9 — the last gaps, the cert41 full re-run, clean-up, the soak (user, 2026-12-22)
+
+Approved 2026-12-22 after cert40. User rules: an engine change means a full re-run of the suites
+and the unit tests; the test set stays deterministic and grows only if necessary; fresh seeds are
+played only by the never-ending background soak, which is no suite and no certificate part and
+caches its Java output; the repo and D: are cleaned up; the progress window stays live.
+
+- [~] **U9.1 Unit tests for the rows no game plays.** Every engine-side class b row of
+  `docs/NEVER_REACHED.md` to class c: a Rust unit test from the Java class (file:line cited).
+  - 2026-12-22 (`25fc9d1a5`): 29 rows to c, 3 to a; engine-side b is 0 (left b: the tape-only
+    client-command rows). Unit-test-only now bb2016 10, bb2020 16, bb2025 23. **The tests found
+    five Rust differences, fixed:** bb2020 StepSelectBlitzTarget had no confirm-end-action dialog
+    (`:173-176, :232-233`); bb2025 StepKickoffScatterRollAskAfter resolved the kick on any
+    command (`:90-102`); StepPileDriver re-showed useChainsaw on an unrelated command (`:78-89`);
+    bb2020 StepApplyKickoffResult ran checkSetup before the moved-player check (`:283`); bb2020
+    StepSelectGazeTarget's confirm dialog carried no agent prompt (`:213-214`). ffb-engine 9,034
+    passed.
+  - 2026-12-23 (`19e13ea63`): the four observed differences. Three were real and are ported:
+    selecting an own team-mate as blitz target restores the turn mode and goes on (bb2020
+    `StepSelectBlitzTarget.java:263-266`, bb2025 `:259-262`; the gaze twin was already right);
+    the bb2025 Team Captain setup check runs before the no-coordinate skip
+    (`SetupMechanic.java:73-75`); bb2016 petty cash puts `DialogPettyCashParameter` on the game
+    (`StepPettyCash.java:137-157`); the Pile Driver useChainsaw wait hands the agent a prompt
+    (`StepPileDriver.java:78-85, :105-106`; both Rust agents answer it yes with no draw). bb2025
+    briberyAndCorruptionReRoll is class a at head (a natural 1 always bans, head
+    `bb2025/StepEndTurn.java:817, :828-834`). ffb-engine 9,054 passed.
+  - **Named limit (for the next harness jar):** `ParityRunner.handleDialog` has no `USE_CHAINSAW`
+    case; it answers through the unseeded RandomStrategy (`ParityRunner.java:3107-3112`). No suite
+    game reaches the dialog. The twin is `sendUseChainsaw(true)`; it is not added now because a new
+    jar empties the Java-output cache for every suite game (user: Java games are the slow ones).
+    It goes in with the next jar build that is needed anyway, or the first soak red that shows it.
+- [x] **U9.2 Pushback pushes the player the client names.** (closed 2026-12-22, no engine
+  change) The finding was wrong: a client's CLIENT_PUSHBACK is decoded to
+  `Action::Pushback { player_id, coord }` (`server_command_handler_factory.rs:2067-2073`) and all
+  three edition steps stack it as sent and move the named player, as Java (bb2025 / bb2020
+  `StepPushback.java:91-98, :133-161, :210-218`; bb2016 `:105-113, :147-175, :208-216`). The
+  occupant is used only for the harness shorthand `Action::PushTo`, where it is the player
+  `ParityRunner.sendPushback` names. 12 tests added (4 per edition, `1c1baeb1d`): naming the
+  chain-pushed player, naming another player (both end on one square, as Java), the locked square
+  asks again, `PushTo`. Named limit: an unknown player id throws in Java (NullPointerException in
+  `pushPlayer`), Rust places the id; no client or harness sends it.
+- [~] **U9.3 The soak script and the head census.** `scripts/soak.py` (game n -> one cell and
+  one seed from its own block, Java cached, STOP / PAUSE files, reds with a repro line), tried on
+  a few games only; `census.py --revision head` reads its denominators from the head sources.
+  - 2026-12-22 (`f6b2fd68b`, `72f5c82eb`): `soak.py` built: game n -> suite `n % 5` (mirror,
+    cross, star, skill, options; the BC set is left out, its Java side replays Rust's tape and
+    cannot be cached), the cell by a coprime stride, seed 1,000,000,001 + n at head; Java through
+    `java_cache.py`; STOP / PAUSE, 45 min timeout per game, resume from `state.json`. Trial on
+    cert40h: 21 games GREEN, a replay of game 5 was a cache hit with no JVM. `census.py
+    --revision head` reads steps, dialogs, commands, reports, inducements and prayers from the
+    head Java. On cert40h's evidence it adds head-only zeros (bb2025 steps SquigRage,
+    EndSquigRage, IllCarryYou; reports bretonnianPastriesRoll, dwarfenWisdomRoll, squigRage;
+    dialogs reRollModifierChoice, reRollProperties in bb2016 / bb2020; command
+    clientReRollModifierChoice) and drops two (the renamed prayer, bb2025 reRollForTargets). Open:
+    an agent classifies the new zeros (unit tests, or a named port gap).
+- [ ] **U9.4 Merge, workspace tests, freeze cert41.** `cargo test --workspace` green, then exe,
+  server, tape_replay, replay and both jars frozen.
+- [ ] **U9.5 cert41: every suite once.** As cert40, plus bias on head and the skill ledger: game
+  suites, views, the `replay` suite, the 2,224 + 300 replays, all 2,789 tapes, the BC set 1,000,
+  `gui_check` 18, census. A red that needs an engine fix means the run again.
+- [ ] **U9.6 The cert41 certificate.** Written here, README, `cert_manifest.json`, HISTORY;
+  cert13, u15 and main pushed.
+- [ ] **U9.7 Repo clean-up.** Run folders and chain logs out of the repo root into one ignored
+  `runs/`; merged agent branches deleted; a docs index, closed backlogs archived; README checked.
+- [ ] **U9.8 D: clean-up.** Only this project's `D:/ffb_*` folders: superseded cert output
+  deleted, listed with sizes first; replays, BC data, Java cache and the last cert kept.
+- [ ] **U9.9 The soak started.** On the cert41 pair, in the background, with its row in the
+  progress window; it has no end.
 
 ---
 

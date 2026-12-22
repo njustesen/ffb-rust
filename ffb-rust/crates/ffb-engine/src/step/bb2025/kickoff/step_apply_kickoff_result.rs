@@ -2036,6 +2036,71 @@ mod tests {
         assert_eq!(game.turn_mode, TurnMode::SolidDefence, "invalid setup must not leave Solid Defence");
     }
 
+    /// NEVER_REACHED bb2025 dialog invalidSolidDefence. Java
+    /// bb2025/kickoff/StepApplyKickoffResult.java: CLIENT_END_TURN in SOLID_DEFENCE sets
+    /// fEndKickoff (:180-189); `handleSolidDefense` collects the recorded players that no longer
+    /// stand on their square (:286-288) and `validSolidDefence` (:365-376) removes the chosen
+    /// ones: a moved player that was not chosen shows
+    /// `DialogInvalidSolidDefenceParameter(actingTeam, movedNotChosen, nrOfPlayersAllowed)`
+    /// (:369-371), `checkSetup` is not evaluated (:292 `&&`), fEndKickoff is cleared (:296) and
+    /// the step keeps waiting in SOLID_DEFENCE. With only chosen players moved the next
+    /// END_TURN leaves: KICKOFF, NEXT_STEP (:294, :353-356).
+    #[test]
+    fn a_moved_player_that_was_not_chosen_shows_the_invalid_solid_defence_dialog() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::option::game_option_id;
+        let mut game = make_game();
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "2");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "0");
+        for (id, y) in [("a", 5), ("b", 8)] {
+            game.team_home.players.push(make_min_player(id));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(true));
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(5, y));
+        }
+        game.home_playing = true;
+        let mut step = crate::step::driver::make_step_for(StepId::ApplyKickoffResult, Rules::Bb2025);
+        assert!(step.type_name().contains("::bb2025::kickoff::step_apply_kickoff_result::"), "{}", step.type_name());
+        step.set_parameter(&StepParameter::KickoffResult(KickoffResult::SolidDefence));
+        let mut rng = GameRng::new(0);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(rng.call_count, 1, "the d3 (:339)");
+        // The coach chooses `a` only: it goes to the reserves box (:306-309).
+        step.handle_command(&Action::PlayerChoice { player_id: Some("a".into()),
+            player_ids: vec!["a".into()], mode: "SOLID_DEFENCE".into() }, &mut game, &mut rng);
+        assert_eq!(game.turn_mode, TurnMode::SolidDefence);
+
+        // `b`, not chosen, stands somewhere else at END_TURN.
+        game.field_model.set_player_coordinate("b", FieldCoordinate::new(6, 8));
+        let shown = game.dialog_set_count;
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        match &game.dialog_parameter {
+            Some(DialogParameter::InvalidSolidDefence(d)) => {
+                assert_eq!(d.team_id.as_deref(), Some("home"));
+                assert_eq!(d.amount, 1, "the moved players that were not chosen (:367, :370)");
+                assert_eq!(d.limit, 2, "min(roll + 3, eligible) (:340)");
+            }
+            other => panic!("no invalidSolidDefence dialog: {other:?}"),
+        }
+        assert_eq!(game.dialog_id, Some(DialogId::INVALID_SOLID_DEFENCE));
+        assert_eq!(game.dialog_set_count, shown + 1, ":292 checkSetup is not reached, one dialog only");
+        assert_eq!(game.turn_mode, TurnMode::SolidDefence);
+        assert_eq!(rng.call_count, 1);
+
+        // `b` back on its square and `a` set up again on its own: a legal Solid Defence.
+        game.field_model.set_player_coordinate("b", FieldCoordinate::new(5, 8));
+        game.field_model.set_player_coordinate("a", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("a", PlayerState::new(PS_STANDING).change_active(true));
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.turn_mode, TurnMode::Kickoff);
+        assert_eq!(game.kicking_swarmers, 0);
+    }
+
     /// Java bb2025 handleSolidDefense: an empty choice (the parity agents' answer) leaves at
     /// once -- KICKOFF, NEXT_STEP, the reserves back to RESERVE.
     #[test]

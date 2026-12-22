@@ -79,6 +79,13 @@ impl SetupMechanicTrait for SetupMechanic {
                 available_players += 1;
             }
 
+            // Java :73-75 reads the skill property and the state only, never the coordinate: the
+            // check runs for a player with no coordinate too (:52-71 count nothing for null,
+            // FieldCoordinateBounds.isInBounds(null) is false).
+            if *needs_to_be_set_up && state.map(|s| s.base()).unwrap_or(0) == PS_RESERVE {
+                must_field_captain = true;
+            }
+
             let Some(coord) = coord else { continue };
 
             let in_home_half = FieldCoordinateBounds::HALF_HOME.is_in_bounds(coord);
@@ -108,14 +115,6 @@ impl SetupMechanicTrait for SetupMechanic {
             let on_los_away = FieldCoordinateBounds::LOS_AWAY.is_in_bounds(coord);
             if (home_team && on_los_home) || (!home_team && on_los_away) {
                 players_on_los += 1;
-            }
-
-            // BB2025 captain rule: if player has needsToBeSetUp and is in reserve, must field.
-            if *needs_to_be_set_up {
-                let base = state.map(|s| s.base()).unwrap_or(0);
-                if base == PS_RESERVE {
-                    must_field_captain = true;
-                }
             }
         }
 
@@ -363,6 +362,116 @@ mod tests {
         assert!(mechanic().check_setup_with_swarmers(&mut game, true, 1), "the third is a swarmer");
         for p in &mut game.team_home.players { p.is_lineman = false; }
         assert!(!mechanic().check_setup_with_swarmers(&mut game, true, 1), "regulars cap at 2");
+    }
+
+    fn setup_errors(game: &Game) -> (Option<String>, Vec<String>) {
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SetupError(p)) =>
+                (p.team_id.clone(), p.setup_errors.clone()),
+            other => panic!("no setupError dialog: {other:?}"),
+        }
+    }
+
+    /// NEVER_REACHED bb2025 dialog setupError. Java mechanic/bb2025/SetupMechanic.java: too many
+    /// players on the field (:79-81) with the swarming line when swarmers are allowed (:82-85),
+    /// too many in the lower (:97-100) and upper (:101-104) wide zone, too few on the line of
+    /// scrimmage (:106-108) and the Team Captain left in reserve (:73-75, :116-118) each add a
+    /// message; :120-123 show `DialogSetupErrorParameter(team.getId(), messages)` and return
+    /// false.
+    #[test]
+    fn an_illegal_setup_shows_the_setup_error_dialog_with_each_message() {
+        use ffb_model::enums::PS_RESERVE;
+        for home in [true, false] {
+            let mut game = make_game();
+            game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "2");
+            game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "1");
+            game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "1");
+            let team = if home { "home" } else { "away" };
+            let x = if home { 5 } else { 18 };
+            add_player(&mut game, team, "p1", FieldCoordinate::new(x, 1));
+            add_player(&mut game, team, "p2", FieldCoordinate::new(x + 1, 2));
+            add_player(&mut game, team, "p3", FieldCoordinate::new(x, 12));
+            add_player(&mut game, team, "p4", FieldCoordinate::new(x + 1, 13));
+            add_player_with_skill(&mut game, team, "captain", FieldCoordinate::new(-1, 0), SkillId::TeamCaptain);
+            game.field_model.set_player_state("captain", PlayerState::new(PS_RESERVE));
+            assert!(!mechanic().check_setup_with_swarmers(&mut game, home, 1));
+            assert_eq!(game.dialog_id, Some(DialogId::SETUP_ERROR));
+            let (team_id, errors) = setup_errors(&game);
+            assert_eq!(team_id.as_deref(), Some(team));
+            assert_eq!(errors, vec![
+                "You placed 4 Players on the field. Maximum are 3 players.".to_string(),
+                "Maximum 2 regular Players and maximum 1 Swarming Players.".to_string(),
+                "You placed 2 Players in the lower wide zone. Only 1 allowed there.".to_string(),
+                "You placed 2 Players in the upper wide zone. Only 1 allowed there.".to_string(),
+                "You placed 0 Players on the Line of Scrimmage. You have to put 1 there.".to_string(),
+                "Your Team Captain is in reserves.".to_string(),
+            ], "home={home}");
+        }
+    }
+
+    /// Java mechanic/bb2025/SetupMechanic.java: too few players fielded with enough available
+    /// (:87-89) or fewer than available (:91-93), the same pair for the line of scrimmage
+    /// (:106-108, :110-112). A fixed setup passes and shows no dialog (:124-126).
+    #[test]
+    fn the_too_few_players_messages_and_a_fixed_setup() {
+        use ffb_model::enums::PS_RESERVE;
+        let mut game = make_game();
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "2");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "2");
+        add_player(&mut game, "home", "p1", FieldCoordinate::new(5, 7));
+        for id in ["p2", "p3"] {
+            add_player(&mut game, "home", id, FieldCoordinate::new(-1, 0));
+            game.field_model.set_player_state(id, PlayerState::new(PS_RESERVE));
+        }
+        assert!(!mechanic().check_setup(&mut game, true));
+        assert_eq!(setup_errors(&game).1, vec![
+            "You placed 1 Players on the field. You have to put 2 players on the field (except Keen Players).".to_string(),
+            "You placed 0 Players on the Line of Scrimmage. You have to put 2 there.".to_string(),
+        ]);
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(12, 6));
+        game.field_model.set_player_coordinate("p2", FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state("p2", PlayerState::new(PS_STANDING));
+        game.dialog_parameter = None;
+        assert!(mechanic().check_setup(&mut game, true));
+        assert!(game.dialog_parameter.is_none());
+
+        let mut game = make_game();
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "11");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "3");
+        add_player(&mut game, "home", "p1", FieldCoordinate::new(5, 7));
+        add_player(&mut game, "home", "p2", FieldCoordinate::new(-1, 0));
+        game.field_model.set_player_state("p2", PlayerState::new(PS_RESERVE));
+        assert!(!mechanic().check_setup(&mut game, true));
+        assert_eq!(setup_errors(&game).1, vec![
+            "You placed 1 Players on the field. You have to put all players (except Keen Players) on the field.".to_string(),
+            "You placed 0 Players on the Line of Scrimmage. You have to put all your Players there.".to_string(),
+        ]);
+    }
+
+    /// Java mechanic/bb2025/SetupMechanic.java:73-75: the Team Captain check reads only the
+    /// skill property and the player state. A reserve captain without a coordinate (:51 null;
+    /// `FieldCoordinateBounds.isInBounds(null)` is false, FieldCoordinateBounds.java:82-85, so
+    /// :52-71 count nothing) still sets mustFieldCaptain, and :116-123 show the dialog.
+    #[test]
+    fn a_reserve_captain_without_a_coordinate_must_still_be_fielded() {
+        use ffb_model::enums::PS_RESERVE;
+        let mut game = make_game();
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "1");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "0");
+        add_player(&mut game, "home", "p1", FieldCoordinate::new(5, 7));
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "captain".into(), name: "captain".into(), nr: 2,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::TeamCaptain, value: None }],
+            ..Default::default()
+        });
+        game.field_model.set_player_state("captain", PlayerState::new(PS_RESERVE));
+        assert!(game.field_model.player_coordinate("captain").is_none());
+        assert!(!mechanic().check_setup(&mut game, true));
+        assert_eq!(setup_errors(&game), (Some("home".to_string()),
+            vec!["Your Team Captain is in reserves.".to_string()]));
     }
 
     #[test]

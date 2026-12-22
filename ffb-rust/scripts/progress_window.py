@@ -51,6 +51,7 @@ GROUPS = {
     "U5": "Off-policy sets",
     "U6": "The comparison and the 1:1 rule",
     "U8": "Certification on the head",
+    "U9": "Last gaps, cert41, clean-up, soak",
 }
 
 BG = (18, 20, 26)

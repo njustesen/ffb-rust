@@ -68,12 +68,25 @@ impl StepPileDriver {
                         ),
                         false,
                     );
-                    StepOutcome::cont()
+                    // The dialog is the agent's question: a bare cont() parks the step with
+                    // nothing asked (the driver's stall shape).
+                    StepOutcome::cont().with_prompt(Self::use_chainsaw_prompt(game))
                 } else {
                     self.leave_step(game)
                 }
             }
             Phase::Done => self.leave_step(game),
+        }
+    }
+
+    /// The agent's side of `DialogUseChainsawParameter` (:106): a yes/no on the acting player's
+    /// Chainsaw, answered with `Action::UseSkill { skill_id: Chainsaw, use_skill }` (what the
+    /// server decodes CLIENT_USE_CHAINSAW to, :79-83).
+    fn use_chainsaw_prompt(game: &Game) -> ffb_model::prompts::AgentPrompt {
+        ffb_model::prompts::AgentPrompt::SkillUse {
+            player_id: game.acting_player.player_id.clone().unwrap_or_default(),
+            skill_id: SkillId::Chainsaw as u16,
+            skill_name: SkillId::Chainsaw.class_name().to_string(),
         }
     }
 
@@ -121,9 +134,13 @@ impl Step for StepPileDriver {
             if *skill_id == SkillId::Chainsaw {
                 self.using_chainsaw = *use_skill;
                 self.phase = Phase::Done;
+                return self.execute_step(game);
             }
         }
-        self.execute_step(game)
+        // Java :78-89: any other command stays UNHANDLED_COMMAND -- `executeStep()` runs only on
+        // EXECUTE_STEP, so the dialog is not shown again and the step keeps waiting on the same
+        // question (the driver keeps only the prompt of the last outcome).
+        StepOutcome::cont().with_prompt(Self::use_chainsaw_prompt(game))
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -258,6 +275,101 @@ mod tests {
         assert_eq!(game.defender_id, Some("def".into()));
         let has_chainsaw = outcome.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true)));
         assert!(has_chainsaw);
+    }
+
+    /// NEVER_REACHED bb2020 / bb2025 dialog useChainsaw. Java mixed/foul/StepPileDriver.java
+    /// (`@RulesCollection` BB2020 + BB2025, :29-30): with a target and an acting player holding
+    /// an unused blocksLikeChainsaw skill (:105) the step shows
+    /// `DialogUseChainsawParameter(actingTeam)` (:106) and sets no next action: no defender yet,
+    /// nothing published. CLIENT_USE_CHAINSAW (:79-83) stores the answer, phase DONE, and
+    /// `leaveStep` (:121-125) sets the defender, publishes USING_CHAINSAW with the answer and
+    /// goes to NEXT_STEP. Another command is UNHANDLED_COMMAND (:78-85): the step is not
+    /// executed, so the dialog is not shown a second time.
+    #[test]
+    fn a_chainsaw_player_is_asked_and_both_answers_leave_the_step() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        for rules in [Rules::Bb2020, Rules::Bb2025] {
+            for answer in [true, false] {
+                let mut step = crate::step::driver::make_step_for(StepId::PileDriver, rules);
+                assert!(step.type_name().contains("::mixed::foul::step_pile_driver::"), "{}", step.type_name());
+                step.set_parameter(&StepParameter::TargetPlayerId(Some("def".into())));
+                step.set_parameter(&StepParameter::GotoLabelOnEnd("end".into()));
+                let mut game = make_game();
+                game.rules = rules;
+                game.home_playing = true;
+                add_player_with_chainsaw(&mut game, "att");
+                let mut rng = GameRng::new(0);
+
+                let out = step.start(&mut game, &mut rng);
+                assert_eq!(out.action, StepAction::Continue);
+                match &game.dialog_parameter {
+                    Some(DialogParameter::UseChainsaw(p)) => assert_eq!(p.team_id.as_deref(), Some("home")),
+                    other => panic!("no useChainsaw dialog: {other:?}"),
+                }
+                assert_eq!(game.dialog_id, Some(DialogId::USE_CHAINSAW));
+                assert!(game.defender_id.is_none(), "the defender is set on leaving only (:122)");
+                assert!(out.published.is_empty());
+                let shown = game.dialog_set_count;
+
+                // :78-85 an unrelated command is not handled: no executeStep, no second showDialog.
+                let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+                assert_eq!(out.action, StepAction::Continue);
+                assert_eq!(game.dialog_set_count, shown, "{rules:?}: the dialog is not shown again");
+                assert!(game.defender_id.is_none());
+                assert!(out.published.is_empty());
+
+                let out = step.handle_command(
+                    &Action::UseSkill { skill_id: MSkillId::Chainsaw, use_skill: answer }, &mut game, &mut rng);
+                assert_eq!(out.action, StepAction::NextStep);
+                assert_eq!(game.defender_id.as_deref(), Some("def"));
+                assert_eq!(out.published.len(), 1);
+                assert!(matches!(out.published[0], StepParameter::UsingChainsaw(a) if a == answer));
+                assert_eq!(rng.call_count, 0);
+            }
+        }
+    }
+
+    /// Java mixed/foul/StepPileDriver.java:105-106: the wait is a question to the acting coach,
+    /// `showDialog(DialogUseChainsawParameter(actingTeam))`, answered by CLIENT_USE_CHAINSAW
+    /// (:79-83) and by nothing else (:78-85). In Rust the dialog is the agent's prompt
+    /// (CLAUDE.md "Engine output channels"): a SkillUse for the acting player's Chainsaw, whose
+    /// answer `Action::UseSkill { Chainsaw, .. }` is what the server decodes CLIENT_USE_CHAINSAW
+    /// to. A wait without a prompt is the driver's stall shape. The answer leaves the step
+    /// (:121-125).
+    #[test]
+    fn the_use_chainsaw_wait_hands_the_agent_a_prompt() {
+        use ffb_model::prompts::AgentPrompt;
+        let mut step = StepPileDriver::new();
+        step.set_parameter(&StepParameter::TargetPlayerId(Some("def".into())));
+        step.set_parameter(&StepParameter::GotoLabelOnEnd("end".into()));
+        let mut game = make_game();
+        game.home_playing = true;
+        add_player_with_chainsaw(&mut game, "att");
+        let mut rng = GameRng::new(0);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        let prompt = AgentPrompt::SkillUse {
+            player_id: "att".into(),
+            skill_id: MSkillId::Chainsaw as u16,
+            skill_name: "Chainsaw".into(),
+        };
+        assert_eq!(out.prompt, Some(prompt.clone()));
+
+        // :78-85 an unhandled command keeps the same question open, without a second showDialog
+        let shown = game.dialog_set_count;
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(out.prompt, Some(prompt.clone()));
+        assert_eq!(game.dialog_set_count, shown);
+
+        // the parity agent's answer to this prompt (agent/random_agent.rs
+        // ::the_use_chainsaw_question_is_answered_with_the_chainsaw_skill) leaves the step
+        let answer = Action::UseSkill { skill_id: MSkillId::Chainsaw, use_skill: true };
+        let out = step.handle_command(&answer, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.prompt.is_none());
+        assert!(matches!(out.published[0], StepParameter::UsingChainsaw(true)));
     }
 
     #[test]

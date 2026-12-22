@@ -109,6 +109,14 @@ impl Step for StepSelectBlitzTarget {
             Action::UseSkill { skill_id, use_skill: true } => {
                 self.used_skill = Some(*skill_id);
             }
+            // Java :173-176 CLIENT_CONFIRM, "confirms ending blitz action". The server decodes
+            // several commands to Acknowledge; here it is the confirm only while that dialog is up.
+            Action::Acknowledge if matches!(
+                game.dialog_parameter,
+                Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(_))
+            ) => {
+                self.confirmed = true;
+            }
             _ => {}
         }
         self.execute_step(game)
@@ -203,7 +211,23 @@ impl StepSelectBlitzTarget {
                 })
             }
             Some(selected) if selected == acting_id => {
-                // Java: selecting the acting player himself cancels the selection.
+                // Java :232-233: a player who has already acted is asked to confirm first
+                // (DialogConfirmEndActionParameter(actingTeam, playerAction)); the step keeps
+                // waiting (CONTINUE, :212) until CLIENT_CONFIRM sets `confirmed` (:173-176).
+                if game.acting_player.acted() && !self.confirmed {
+                    let team_id = game.active_team().id.clone();
+                    let parameter = ffb_model::dialog::dialog_confirm_end_action_parameter::DialogConfirmEndActionParameter {
+                        team_id: Some(team_id.clone()),
+                        player_action: game.acting_player.player_action,
+                    };
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(parameter),
+                        false,
+                    );
+                    return StepOutcome::cont().with_prompt(AgentPrompt::ConfirmEndAction { team_id });
+                }
+                // Java :235-237: selecting the acting player himself cancels the selection.
                 if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }
                 let mut ts = TargetSelectionState::default();
                 ts.cancel();
@@ -211,7 +235,14 @@ impl StepSelectBlitzTarget {
                 StepOutcome::goto(&self.goto_label_on_end)
             }
             Some(selected) => {
-                // Java: only an OPPOSING player is a legal target.
+                // Java :239 `!game.getActingTeam().hasPlayer(...)` is the target branch; its else
+                // (:263-266), a player of the acting team other than the acting player, puts the
+                // turn mode back and goes to NEXT_STEP with no target selection state.
+                if game.active_team().player(&selected).is_some() {
+                    if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }
+                    return StepOutcome::next();
+                }
+                // An id of neither team: Java's :242 throws on the null player; keep waiting.
                 if game.inactive_team().player(&selected).is_none() {
                     return StepOutcome::cont();
                 }
@@ -491,6 +522,80 @@ mod tests {
     fn skill_uses(game: &Game) -> usize {
         use ffb_model::report::report_id::ReportId;
         game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::SKILL_USE).count()
+    }
+
+    /// NEVER_REACHED bb2020 dialog confirmEndAction. Java bb2020/StepSelectBlitzTarget.java:
+    /// selecting the acting player himself (:231) after he has acted and before a confirm (:232)
+    /// shows `DialogConfirmEndActionParameter(actingTeam, playerAction)` (:233) and keeps the
+    /// step waiting (CONTINUE, :212): no cancelled selection yet. CLIENT_CONFIRM (:173-176) sets
+    /// `confirmed` and runs the step again: the turn mode goes back, the selection is cancelled
+    /// and the step goes to the end label (:235-237). A player who has not acted is not asked.
+    #[test]
+    fn deselecting_an_acted_blitzer_asks_to_confirm_first() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::PlayerAction;
+        let mut game = blitz_game(Rules::Bb2020, None);
+        game.acting_player.player_action = Some(PlayerAction::Blitz);
+        game.acting_player.has_moved = true;
+        let mut step = StepSelectBlitzTarget::new();
+        step.goto_label_on_end = "end".into();
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "h1".into() },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(out.prompt, Some(AgentPrompt::ConfirmEndAction { team_id: "home".into() }));
+        match &game.dialog_parameter {
+            Some(DialogParameter::ConfirmEndAction(d)) => {
+                assert_eq!(d.team_id.as_deref(), Some("home"));
+                assert_eq!(d.player_action, Some(PlayerAction::Blitz));
+            }
+            other => panic!("no confirmEndAction dialog: {other:?}"),
+        }
+        assert_eq!(game.dialog_id, Some(DialogId::CONFIRM_END_ACTION));
+        assert!(game.field_model.target_selection_state.is_none(), "nothing is cancelled before the confirm");
+
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
+        assert!(step.confirmed);
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("end"));
+        assert!(game.field_model.target_selection_state.as_ref().is_some_and(|t| t.is_canceled()));
+
+        // :232 not acted: no question, the selection is cancelled at once.
+        let mut game = blitz_game(Rules::Bb2020, None);
+        let mut step = StepSelectBlitzTarget::new();
+        step.goto_label_on_end = "end".into();
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "h1".into() },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(game.dialog_parameter.is_none());
+    }
+
+    /// Java bb2020/StepSelectBlitzTarget.java: CLIENT_TARGET_SELECTED (:94-97) naming a player
+    /// of the acting team who is not the acting player fails :231 and :239
+    /// (`!getActingTeam().hasPlayer(...)`), so the else at :263-266 runs: the turn mode goes back
+    /// to the last one (:264) and the step ends with NEXT_STEP (:265). No target selection state,
+    /// no report, no player marked.
+    #[test]
+    fn selecting_an_own_team_mate_restores_the_turn_mode_and_goes_on() {
+        use ffb_model::report::report_id::ReportId;
+        let mut game = blitz_game(Rules::Bb2020, None);
+        game.team_home.players.push(blitz_test_player("h2"));
+        game.set_turn_mode(TurnMode::Regular);
+        let mut step = StepSelectBlitzTarget::new();
+        step.goto_label_on_end = "end".into();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.turn_mode, TurnMode::SelectBlitzTarget);
+
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "h2".into() },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep, ":265 NEXT_STEP");
+        assert!(out.prompt.is_none());
+        assert_eq!(game.turn_mode, TurnMode::Regular, ":264 setTurnMode(getLastTurnMode())");
+        assert!(game.field_model.target_selection_state.is_none());
+        assert!(!game.report_list.has_report(ReportId::SELECT_BLITZ_TARGET));
+        assert!(!game.field_model.player_state("a1").unwrap().is_selected_blitz_target());
+        assert_eq!(game.folded_blitz_target, None);
     }
 
     /// Java bb2020 StepSelectBlitzTarget sets the TargetSelectionState and the target's state,

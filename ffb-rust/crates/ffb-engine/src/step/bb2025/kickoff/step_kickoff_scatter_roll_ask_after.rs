@@ -111,12 +111,16 @@ impl Step for StepKickoffScatterRollAskAfter {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java CLIENT_USE_SKILL with canReduceKickDistance: capture the choice.
-        if let Action::UseSkill { use_skill, .. } = action {
-            if self.use_kick_choice.is_none() {
+        // Java :90-102: only that command is EXECUTE_STEP. Any other command (or a CLIENT_USE_SKILL
+        // of another skill) stays UNHANDLED_COMMAND -- `executeStep()` does not run, so the
+        // kick-off is not resolved without the coach's Kick answer.
+        if let Action::UseSkill { skill_id, use_skill } = action {
+            if skill_id.has_property_in(game.rules, NamedProperties::CAN_REDUCE_KICK_DISTANCE) {
                 self.use_kick_choice = Some(*use_skill);
+                return self.execute_step(game, rng);
             }
         }
-        self.execute_step(game, rng)
+        StepOutcome::cont()
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -438,6 +442,77 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue, "player with Kick skill should wait for choice");
         assert_eq!(step.kicking_player_id.as_deref(), Some("kicker"));
+    }
+
+    /// NEVER_REACHED bb2025 dialog kickSkill. Java
+    /// bb2025/kickoff/StepKickoffScatterRollAskAfter.java: the scatter is rolled first (:116-118)
+    /// and reported (:122-123); a kicking player with canReduceKickDistance (:127) gets
+    /// `DialogKickSkillParameter(kicker, ballEnd, ballEndWithKick)` with the halved distance
+    /// rounded up (:128-132) and the step waits: fUseKickChoice stays null, so nothing is placed
+    /// or published (:147). Only CLIENT_USE_SKILL of that skill is handled (:91-96); the answer
+    /// places the ball at the full or the halved distance (:148-158), a used Kick is reported
+    /// (:168-171), and the step publishes and goes on (:178-181). No further dice.
+    #[test]
+    fn a_kick_player_is_asked_after_the_roll_and_both_answers_place_the_ball() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerState, SkillId, PS_STANDING};
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::report::report_id::ReportId;
+        for use_kick in [true, false] {
+            let mut game = make_game();
+            let mut p = ffb_model::model::player::Player { id: "kicker".into(), ..Default::default() };
+            p.starting_skills = vec![SkillWithValue { skill_id: SkillId::Kick, value: None }];
+            game.team_home.players.push(p);
+            game.field_model.set_player_coordinate("kicker", FieldCoordinate::new(12, 7));
+            game.field_model.set_player_state("kicker", PlayerState::new(PS_STANDING));
+            game.home_playing = true;
+            let mut step = crate::step::driver::make_step_for(StepId::KickoffScatterRollAskAfter, Rules::Bb2025);
+            assert!(step.type_name().contains("::bb2025::kickoff::step_kickoff_scatter_roll_ask_after::"), "{}", step.type_name());
+            let start = FieldCoordinate::new(19, 7);
+            step.set_parameter(&StepParameter::KickoffStartCoordinate(start));
+            let mut rng = GameRng::new(3);
+
+            let out = step.start(&mut game, &mut rng);
+            assert_eq!(out.action, StepAction::Continue);
+            assert_eq!(out.prompt, Some(ffb_model::prompts::AgentPrompt::KickSkill { player_id: "kicker".into() }));
+            assert_eq!(rng.call_count, 2, "direction and distance (:116-118)");
+            assert!(game.report_list.has_report(ReportId::KICKOFF_SCATTER));
+            assert!(out.published.is_empty());
+            assert!(game.field_model.ball_coordinate.is_none());
+            let (full, halved) = match &game.dialog_parameter {
+                Some(DialogParameter::KickSkill(d)) => {
+                    assert_eq!(d.player_id.as_deref(), Some("kicker"));
+                    (d.ball_coordinate.unwrap(), d.ball_coordinate_with_kick.unwrap())
+                }
+                other => panic!("no kickSkill dialog: {other:?}"),
+            };
+            assert_eq!(game.dialog_id, Some(DialogId::KICK_SKILL));
+            // Both ends lie on one line from the start; the Kick end at ceil(distance / 2).
+            let dist = |c: FieldCoordinate| (c.x - start.x).abs().max((c.y - start.y).abs());
+            assert!((1..=6).contains(&dist(full)));
+            assert_eq!(dist(halved), (dist(full) + 1) / 2);
+
+            // :90-102 another command is not handled: the kick-off is not resolved without the answer.
+            let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+            assert_eq!(out.action, StepAction::Continue);
+            assert!(out.published.is_empty());
+            assert!(game.field_model.ball_coordinate.is_none());
+            let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Block, use_skill: true }, &mut game, &mut rng);
+            assert_eq!(out.action, StepAction::Continue, ":93 another skill is not the Kick answer");
+            assert!(game.field_model.ball_coordinate.is_none());
+
+            let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Kick, use_skill: use_kick }, &mut game, &mut rng);
+            assert_eq!(out.action, StepAction::NextStep);
+            assert_eq!(rng.call_count, 2, "the answer rolls nothing");
+            let end = if use_kick { halved } else { full };
+            if FieldCoordinateBounds::FIELD.is_in_bounds(end) {
+                assert_eq!(game.field_model.ball_coordinate, Some(end));
+            }
+            assert_eq!(game.report_list.has_report(ReportId::SKILL_USE), use_kick, ":168-171");
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::KickingPlayerCoordinate(c) if *c == FieldCoordinate::new(12, 7))));
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::Touchback(_))));
+        }
     }
 
     #[test]
