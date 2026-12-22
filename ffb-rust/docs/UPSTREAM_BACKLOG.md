@@ -1642,8 +1642,21 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
     command (`:90-102`); StepPileDriver re-showed useChainsaw on an unrelated command (`:78-89`);
     bb2020 StepApplyKickoffResult ran checkSetup before the moved-player check (`:283`); bb2020
     StepSelectGazeTarget's confirm dialog carried no agent prompt (`:213-214`). ffb-engine 9,034
-    passed. Open: four observed differences with an agent (blitz target on a team-mate, bb2025
-    setup Team Captain, bb2016 petty-cash dialog on the game, Pile Driver prompt).
+    passed.
+  - 2026-12-23 (`19e13ea63`): the four observed differences. Three were real and are ported:
+    selecting an own team-mate as blitz target restores the turn mode and goes on (bb2020
+    `StepSelectBlitzTarget.java:263-266`, bb2025 `:259-262`; the gaze twin was already right);
+    the bb2025 Team Captain setup check runs before the no-coordinate skip
+    (`SetupMechanic.java:73-75`); bb2016 petty cash puts `DialogPettyCashParameter` on the game
+    (`StepPettyCash.java:137-157`); the Pile Driver useChainsaw wait hands the agent a prompt
+    (`StepPileDriver.java:78-85, :105-106`; both Rust agents answer it yes with no draw). bb2025
+    briberyAndCorruptionReRoll is class a at head (a natural 1 always bans, head
+    `bb2025/StepEndTurn.java:817, :828-834`). ffb-engine 9,054 passed.
+  - **Named limit (for the next harness jar):** `ParityRunner.handleDialog` has no `USE_CHAINSAW`
+    case; it answers through the unseeded RandomStrategy (`ParityRunner.java:3107-3112`). No suite
+    game reaches the dialog. The twin is `sendUseChainsaw(true)`; it is not added now because a new
+    jar empties the Java-output cache for every suite game (user: Java games are the slow ones).
+    It goes in with the next jar build that is needed anyway, or the first soak red that shows it.
 - [x] **U9.2 Pushback pushes the player the client names.** (closed 2026-12-22, no engine
   change) The finding was wrong: a client's CLIENT_PUSHBACK is decoded to
   `Action::Pushback { player_id, coord }` (`server_command_handler_factory.rs:2067-2073`) and all
