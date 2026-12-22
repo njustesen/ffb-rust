@@ -13,6 +13,7 @@ The status file is D:/ffb_scratch/progress_status.json; whoever works the backlo
 Close the window with Esc or the close button; it holds no state.
 """
 import json
+import os
 import re
 import subprocess
 import time
@@ -176,6 +177,46 @@ def read_suite_progress(pattern):
                 differ = any(n != "0" for n in DIFFER_RE.findall(line))
                 red += m.group(1) != m.group(2) or differ
     return done, red, newest
+
+
+_REPLAY_CACHE = {}  # (java path, rust path) -> ((rust mtime, rust size), verdict)
+
+
+def read_replay_set(spec):
+    """A model-level replay run in progress (status row "replay_strip": {"name", "java", "rust"}):
+    one verdict per replay of the Java side's out dir. A replay is done when the Rust side has
+    written its <id>.status.json (the tool writes it last); it is "same" when its .states (one
+    sha256 per model sync) is byte-identical to Java's. The .actions are left to
+    replay_parity_check.py (several MB each). Verdicts are cached per Rust file (mtime, size)."""
+    import glob as _glob
+    java, rust = spec.get("java", ""), spec.get("rust", "")
+    same = differ = pending = 0
+    for jp in _glob.glob(java + "/*.states"):
+        rid = os.path.basename(jp)[:-len(".states")]
+        rp = rust + "/" + rid + ".states"
+        try:
+            st = os.stat(rust + "/" + rid + ".status.json")
+            rs = os.stat(rp)
+        except OSError:
+            pending += 1
+            continue
+        key = (jp, rp)
+        stamp = (rs.st_mtime, rs.st_size, st.st_mtime)
+        hit = _REPLAY_CACHE.get(key)
+        if hit is None or hit[0] != stamp:
+            try:
+                with open(jp, "rb") as a, open(rp, "rb") as b:
+                    ok = a.read() == b.read()
+            except OSError:
+                pending += 1
+                continue
+            hit = (stamp, ok)
+            _REPLAY_CACHE[key] = hit
+        if hit[1]:
+            same += 1
+        else:
+            differ += 1
+    return {"name": spec.get("name", ""), "same": same, "differ": differ, "pending": pending}
 
 
 FOLLOW_LOG = Path("D:/ffb_scratch/follow40.log")
@@ -356,7 +397,9 @@ def wrap(font, text, width, max_lines):
 
 def main():
     pygame.init()
-    screen = pygame.display.set_mode((1200, 860), pygame.RESIZABLE)
+    # --size WxH: render at another size (to check a --png the way a larger window draws it)
+    size = tuple(int(v) for v in sys.argv[sys.argv.index("--size") + 1].split("x")) if "--size" in sys.argv else (1200, 860)
+    screen = pygame.display.set_mode(size, pygame.RESIZABLE)
     pygame.display.set_caption("FFB-Rust finishing campaign")
     big = pygame.font.SysFont("segoeui", 26, bold=True)
     mid = pygame.font.SysFont("segoeui", 19, bold=True)
@@ -411,6 +454,7 @@ def main():
             data["follow_mtime"] = max(file_mtime(FOLLOW_LOG), file_mtime(TAPES_LOG))
             data["live"] = {row["glob"]: read_suite_progress(row["glob"])
                             for row in data["status"].get("suites", []) if row.get("glob")}
+            data["replay_strip"] = [read_replay_set(s) for s in data["status"].get("replay_strip", [])]
             if now - commits_at > 30 or "commits" not in data:
                 commits_at = now
                 data["commits"] = read_commits()
@@ -591,7 +635,38 @@ def main():
         # the R6.1 strip is history (the 12-12 full run); live run rows take its place when the
         # column is too short for both (certification 108 + questions >= 70 below it)
         show_r61 = ry + 162 + 108 + 70 <= top + ph
-        if show_r61:
+        strip = data.get("replay_strip") or []
+        if show_r61 and strip:
+            # 12-22 (user: "make the wide bar chart show the current replay progress"): the
+            # model-level replay run in progress, one column per replay: green = states identical
+            # to Java's, red = differ, grey = not run yet; one segment per set
+            n_all = sum(s["same"] + s["differ"] + s["pending"] for s in strip)
+            n_same = sum(s["same"] for s in strip)
+            n_diff = sum(s["differ"] for s in strip)
+            x, y, w = panel(rx, ry, col_w, 150, "FUMBBL replays at model level, Rust vs Java (live)")
+            t = f"{n_same:,} of {n_all:,} replays identical to Java" + (f", {n_diff} differ" if n_diff else "")
+            screen.blit(mid.render(fit(mid, t, w), True, RED if n_diff else TEXT), (x, y - 6))
+            ch = 34
+            pygame.draw.rect(screen, BAR, (x, y + 22, w, ch), border_radius=3)
+            cw = w / max(1, n_all)
+            i = 0
+            labels = []
+            for s in strip:
+                start = i
+                for colour, k in ((GREEN, s["same"]), (RED, s["differ"])):
+                    if k:
+                        pygame.draw.rect(screen, colour, (int(x + i * cw), y + 22, max(1, int(k * cw + 0.999)), ch))
+                    i += k
+                i += s["pending"]
+                if start:
+                    pygame.draw.line(screen, TEXT, (int(x + start * cw), y + 18), (int(x + start * cw), y + 22 + ch + 4), 2)
+                total = s["same"] + s["differ"] + s["pending"]
+                labels.append(f"{s['name']}: {s['same']}/{total} same" + (f", {s['differ']} differ" if s["differ"] else ""))
+            screen.blit(font.render(fit(font, "   |   ".join(labels), w), True, TEXT), (x, y + 62))
+            screen.blit(font.render(fit(font, "green = every model sync identical to Java;  grey = not run yet;  actions are checked at the end",
+                                        w), True, DIM), (x, y + 84))
+            x, y, w = rx + 14, -10000, col_w - 28  # the history strip below is drawn off screen
+        elif show_r61:
             x, y, w = panel(rx, ry, col_w, 150, "History 12-12: Java follower, 791 replays (not re-run)")
         else:
             x, y, w = rx + 14, -10000, col_w - 28  # drawn off screen
