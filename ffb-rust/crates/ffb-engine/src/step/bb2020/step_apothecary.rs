@@ -778,6 +778,92 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep, "a mercenary is never offered it");
     }
 
+    /// NEVER_REACHED bb2020 dialog useMortuaryAssistant and inducements mortuaryAssistant /
+    /// plagueDoctor. Java bb2020/StepApothecary.java: a dead player with Regeneration fails the
+    /// roll (:255-260); with a REGENERATION inducement left and the player neither star nor
+    /// mercenary (:261-266) the step shows `DialogUseMortuaryAssistantParameter(playerId)` (:267),
+    /// sets WAIT_FOR_IGOR_USE (:268) and waits. CLIENT_USE_INDUCEMENT of a REGENERATION type
+    /// (:133-144): naming the player is USE_IGOR, which spends the inducement of the lowest
+    /// priority, reports it and rolls Regeneration again (:237-248), a Plague Doctor also leaving
+    /// the turn data's count (:249-251); not naming him is DO_NOT_USE_IGOR (:235-236): nothing
+    /// spent, no die. Both end with NEXT_STEP (:278-281).
+    #[test]
+    fn the_mortuary_assistant_and_plague_doctor_question_and_both_answers() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{SkillId, PS_RIP, PS_RESERVE};
+        use ffb_model::inducement::inducement::Inducement;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::report::report_id::ReportId;
+        use ffb_model::types::FieldCoordinate;
+        use ffb_model::util::rng::GENERAL_DICE_CATEGORY;
+        fn rng(dice: &[i32]) -> GameRng {
+            let mut r = GameRng::new(0);
+            dice.iter().for_each(|d| r.add_test_roll(GENERAL_DICE_CATEGORY, *d));
+            r
+        }
+        for (kind, usages) in [
+            ("mortuaryAssistant", vec![Usage::REGENERATION]),
+            ("plagueDoctor", vec![Usage::REGENERATION, Usage::APOTHECARY_JOURNEYMEN]),
+        ] {
+            for accept in [true, false] {
+                let mut game = make_game();
+                let mut p = Player { id: "d1".into(), ..Default::default() };
+                p.starting_skills = vec![SkillWithValue::new(SkillId::Regeneration)];
+                game.team_home.players.push(p);
+                game.field_model.set_player_coordinate("d1", FieldCoordinate::new(5, 5));
+                game.field_model.set_player_state("d1", PlayerState::new(PS_RIP));
+                game.turn_data_home.inducement_set.add_inducement(Inducement::new(kind, 1, usages.clone()));
+                game.turn_data_home.plague_doctors = 1;
+                let mut step = StepApothecary::default();
+                step.apothecary_mode = Some(ApothecaryMode::Defender);
+                let mut ir = InjuryResult::new(ApothecaryMode::Defender);
+                ir.injury_context.defender_id = Some("d1".into());
+                ir.injury_context.set_injury(PlayerState::new(PS_RIP));
+                ir.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
+                ir.injury_context.can_use_apo = true;
+                step.injury_result = Some(ir);
+
+                // The failed Regeneration (1) and the question.
+                let out = step.start(&mut game, &mut rng(&[1]));
+                assert_eq!(out.action, StepAction::Continue, "{kind}");
+                match &game.dialog_parameter {
+                    Some(DialogParameter::UseMortuaryAssistant(d)) => assert_eq!(d.player_id.as_deref(), Some("d1")),
+                    other => panic!("{kind}: no useMortuaryAssistant dialog: {other:?}"),
+                }
+                assert_eq!(out.prompt, Some(AgentPrompt::RegenerationReRolls {
+                    team_id: "home".into(), player_ids: vec!["d1".into()], inducement_type: Some(kind.into()) }));
+                assert_eq!(step.injury_result.as_ref().unwrap().injury_context.apothecary_status,
+                    ApothecaryStatus::WaitForIgorUse);
+                assert!(game.turn_data_home.inducement_set.has_uses_left(kind));
+                assert!(!game.report_list.has_report(ReportId::INDUCEMENT));
+                let _ = DialogId::USE_MORTUARY_ASSISTANT;
+
+                // The answer.
+                let player_ids = if accept { vec!["d1".to_string()] } else { vec![] };
+                let mut answer_rng = rng(&[6]);
+                let out = step.handle_command(&Action::UseInducement {
+                    inducement_type: Some(kind.into()), card_id: None, player_ids }, &mut game, &mut answer_rng);
+                assert_eq!(out.action, StepAction::NextStep, "{kind} accept={accept}");
+                assert!(game.dialog_parameter.is_none(), ":192 hideDialog");
+                if accept {
+                    assert!(!game.turn_data_home.inducement_set.has_uses_left(kind));
+                    assert!(game.report_list.has_report(ReportId::INDUCEMENT));
+                    assert_eq!(game.field_model.player_state("d1").map(|s| s.base()), Some(PS_RESERVE),
+                        "{kind}: Regeneration is rolled again and the 6 regenerates the player");
+                    assert_eq!(game.turn_data_home.plague_doctors, if kind == "plagueDoctor" { 0 } else { 1 });
+                } else {
+                    assert!(game.turn_data_home.inducement_set.has_uses_left(kind));
+                    assert!(!game.report_list.has_report(ReportId::INDUCEMENT));
+                    assert_eq!(game.field_model.player_state("d1").map(|s| s.base()), Some(PS_RIP),
+                        "no second Regeneration roll: the queued 6 would have regenerated him");
+                    assert_eq!(game.turn_data_home.plague_doctors, 1);
+                }
+            }
+        }
+    }
+
     /// Java StepFactory: a BB2020 game builds `bb2020.StepApothecary`.
     #[test]
     fn the_driver_builds_this_class_for_bb2020() {

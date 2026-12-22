@@ -643,6 +643,57 @@ mod tests {
         assert_eq!(step.old_player_state_ids.as_ref().map(|v| v.len()), Some(2));
     }
 
+    /// NEVER_REACHED bb2020 / bb2025 dialog passBlock. Java mixed/pass/StepPassBlock.java
+    /// (`@RulesCollection` BB2020 + BB2025, :50-51) :224-267: an On The Ball player with
+    /// tacklezones opens the window and :262 `game.setDialogParameter(new
+    /// DialogPassBlockParameter())` shows the notice; :264-265 push the step and the Select
+    /// sequence, :271 NEXT_STEP. The dialog has no answer: the blockers' END_TURN ends the window
+    /// (:183-220). The driver builds this class for both editions.
+    ///
+    /// The report passBlock is unreachable here: `ReportPassBlock(team, false)` (:227) needs
+    /// `findPassBlockers(.., true)` empty while `findPassBlockers(.., false)` (:142-146) is not,
+    /// and mixed/OnTheBallMechanic.java:19-28 ignores `pCheckCanReach`.
+    #[test]
+    fn an_on_the_ball_player_shows_the_pass_block_dialog_in_bb2020_and_bb2025() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        for rules in [Rules::Bb2020, Rules::Bb2025] {
+            let built = crate::step::driver::make_step_for(StepId::PassBlock, rules);
+            assert!(built.type_name().contains("::mixed::pass::step_pass_block::"), "{rules:?}");
+
+            let mut game = game_with_on_the_ball_defender();
+            game.rules = rules;
+            assert!(game.dialog_parameter.is_none());
+            let mut step = StepPassBlock::new();
+            step.set_parameter(&StepParameter::GotoLabelOnEnd("endPassing".into()));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            // :262
+            assert!(matches!(game.dialog_parameter, Some(DialogParameter::PassBlock(_))), "{rules:?}");
+            assert_eq!(game.dialog_id, Some(DialogId::PASS_BLOCK));
+            // :227 is the other branch
+            assert!(!game.report_list.has_report(ReportId::PASS_BLOCK), "{rules:?}");
+            // :231-237, :264-265, :271
+            assert_eq!(out.action, StepAction::NextStep);
+            assert!(out.prompt.is_none(), "the dialog is a notice; the Select sequence asks");
+            assert!(out.push_self);
+            assert_eq!(out.pushes.len(), 1);
+            assert_eq!(out.pushes[0][0].step_id, StepId::InitSelecting);
+            assert_eq!(game.turn_mode, TurnMode::PassBlock);
+            assert!(!game.home_playing);
+
+            // The window's end, :183-220.
+            step.set_parameter(&StepParameter::EndTurn(true));
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep);
+            assert!(out.pushes.is_empty() && !out.push_self);
+            assert_eq!(game.turn_mode, TurnMode::Regular);
+            assert!(game.home_playing);
+            assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
+            assert!(game.acting_player.has_passed);
+            assert!(!game.report_list.has_report(ReportId::PASS_BLOCK), "{rules:?}");
+        }
+    }
+
     /// Java: END_TURN in PASS_BLOCK mode → restore saved states, thrower becomes acting
     /// player again with hasPassed, turn mode + homePlaying restored.
     #[test]

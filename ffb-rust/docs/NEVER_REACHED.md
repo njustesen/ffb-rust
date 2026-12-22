@@ -81,20 +81,20 @@ coverage loss of the fixed seed set; **census** = a denominator / script issue):
 | bb2016 | step ids (of 120) | 9 | 3 | 6 | 0 | 0 | |
 | bb2016 | report kinds (of 88) | 13 | 8 | | 0 | 5 | |
 | bb2016 | roll events (of 34) | 5 | 2 | | 0 | 1 | 2 |
-| bb2016 | dialogs (of 32) | 11 | 3 | 3 | 4 | 1 | |
+| bb2016 | dialogs (of 32) | 11 | 4 | 3 | 0 | 4 | |
 | bb2016 | inducements on tapes (of 11) | 1 | 0 | 1 | 0 | 0 | |
 | bb2016 | client commands on tapes (of 67) | 41 | 34 | | 7 | 0 | |
 | bb2020 | step ids (of 174) | 16 | 5 | 10 | 0 | 1 | |
-| bb2020 | report kinds (of 138) | 16 | 12 | 1 | 1 | 2 | |
+| bb2020 | report kinds (of 138) | 16 | 13 | 1 | 0 | 2 | |
 | bb2020 | roll events (of 44) | 5 | 3 | | 0 | 0 | 2 |
-| bb2020 | dialogs (of 45) | 14 | 1 | 3 | 10 | 0 | |
-| bb2020 | inducements on tapes (of 20) | 4 | 1 | | 3 | 0 | |
+| bb2020 | dialogs (of 45) | 14 | 1 | 3 | 0 | 10 | |
+| bb2020 | inducements on tapes (of 20) | 4 | 1 | | 0 | 3 | |
 | bb2020 | client commands on tapes (of 67) | 25 | 9 | | 16 | 0 | |
 | bb2025 | step ids (of 178) | 22 | 4 | 17 | 0 | 1 | |
-| bb2025 | report kinds (of 148) | 25 | 19 | | 1 | 5 | |
+| bb2025 | report kinds (of 148) | 25 | 20 | | 0 | 5 | |
 | bb2025 | roll events (of 46) | 7 | 4 | | 0 | 1 | 2 |
-| bb2025 | dialogs (of 46) | 15 | 1 | 3 | 10 | 1 | |
-| bb2025 | inducements on tapes (of 24) | 5 | 0 | | 5 | 0 | |
+| bb2025 | dialogs (of 46) | 15 | 1 | 3 | 0 | 11 | |
+| bb2025 | inducements on tapes (of 24) | 5 | 0 | | 0 | 5 | |
 | bb2025 | client commands on tapes (of 67) | 18 | 6 | | 12 | 0 | |
 | bb2025 | prayers (of 16) | 1 | 0 | 1 | 0 | 0 | |
 
@@ -102,8 +102,9 @@ Prayers: 0 zeros in bb2020 (2,127 prayer rolls in the engine suites); bb2025's o
 (BLESSING_OF_NUFFLE rolled 6; 110 bb2025 prayer rolls in all); bb2016 has no prayer table. Stars: 0 zeros in
 every edition.
 
-**Unit test only (c), for the certificate:** bb2016 7 (5 reports, 1 roll event, 1 dialog); bb2020 3
-(1 step, 2 reports; cert29: 7); bb2025 8 (1 step, 5 reports, 1 roll event, 1 dialog). Roll events repeat their
+**Unit test only (c), for the certificate:** bb2016 10 (5 reports, 1 roll event, 4 dialogs); bb2020 16
+(1 step, 2 reports, 10 dialogs, 3 inducement kinds; cert29: 7); bb2025 23 (1 step, 5 reports, 1 roll event,
+11 dialogs, 5 inducement kinds). Before the 12-22 unit tests of the open b rows: 7 / 3 / 8. Roll events repeat their
 report's mechanic. (cert24: 23 / 32 / 32; most of the difference is evidence the cert24 census did not
 read, and U4.3's cells.)
 
@@ -162,10 +163,10 @@ Dialogs (11):
 | kickoffReturn | f | StepKickoffReturn.java:167; KickoffReturn on the Java stack at 25 logged decisions in cert40h (cert27: 13) (the return's own Select sequence); shown under INIT_SELECTING, not logged (ParityRunner.java:549) |
 | concedeGame | f | AbstractStep.java:260 on a CLIENT_CONCEDE_GAME request; the agents never concede, the green tapes do (clientConcedeGame 2); tapes keep no dialog log |
 | useIgor | c | bb2016/step_apothecary.rs::a_failed_regeneration_offers_the_igor_and_its_answer_is_applied; a bought Igor and a failed regeneration (bb2016/StepApothecary.java:252) |
-| passBlock | b | a Pass Block player able to move in the pass window (bb2016/pass/StepPassBlock.java:270) |
-| pettyCash | b | a team with 50k+ treasury and forceTreasuryToPettyCash off (bb2016/start/StepPettyCash.java:95-155); the suites' teams transfer without the dialog (report pettyCash 1,480) |
-| reRollForTargets | b | a re-roll for a Multiple Block target (skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175) |
-| setupError | b | an illegal setup ended (mechanic/mixed/SetupMechanic.java:112); both agents place legal setups |
+| passBlock | c | bb2016/pass/step_pass_block.rs::an_available_blocker_shows_the_pass_block_dialog (and ::a_blocker_out_of_reach_reports_no_pass_block_and_shows_no_dialog); a Pass Block player able to move in the pass window (bb2016/pass/StepPassBlock.java:234-275, dialog :270) |
+| pettyCash | c | bb2016/start/step_petty_cash.rs::both_teams_with_treasury_are_asked_in_turn_and_their_answers_are_reported (and ::the_higher_valued_away_team_is_asked_first); a team with 50k+ treasury and forceTreasuryToPettyCash off (bb2016/start/StepPettyCash.java:57-68, :95-159); the suites' teams transfer without the dialog (report pettyCash 1,480) |
+| reRollForTargets | a | the only site is skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175, and its only subclasses are mixed/DauntlessBehaviour.java (`@RulesCollection` BB2020 + BB2025, :39-40) and the bb2020 / bb2025 FoulAppearanceBehaviour; the step they modify, mixed/multiblock/StepDauntlessMultiple, is registered for BB2020 + BB2025 only. No bb2016 class builds it |
+| setupError | c | mechanic/mixed/setup_mechanic.rs::an_illegal_setup_shows_the_setup_error_dialog_with_each_message, ::the_too_few_players_messages_and_the_swarming_line (mechanic/mixed/SetupMechanic.java:74-116, dialog :112) and bb2016/step_setup.rs::an_illegal_setup_shows_the_setup_error_dialog_and_asks_again (bb2016/StepSetup.java:107-157); an illegal setup ended, both agents place legal setups |
 
 Inducements on tapes (1): card f (no bb2016 tape holds one; the cards cell buys and plays them,
 playCard 60).
@@ -222,7 +223,7 @@ Reports (16):
 | defectingPlayers | c | bb2020/end/step_player_loss.rs::defecting_players_report_added_when_eligible_player_exists; post-match player loss |
 | prayerWasted | c | inducements/mixed/prayers/intensive_training_handler.rs::a_player_with_nothing_to_learn_reports_the_prayer_wasted; a prayer with nobody eligible (RandomSelectionPrayerHandler.java:23-24, DialogPrayerHandler.java:31-32, IntensiveTrainingHandler.java:42). Reached 2 / 2 in cert29's fresh-seed game suites; the fixed seed set's 2,127 bb2020 prayer rolls draw none |
 | throwAtStallingPlayer | f | 1 in cert27's game suites, 0 in cert29's and cert40h's draws; a player stalling with the ball at turn end (bb2020/StepEndTurn.java:621-634) |
-| passBlock | b | a Pass Block player moving in the window (step/mixed/pass/StepPassBlock.java) |
+| passBlock | a | mixed/pass/StepPassBlock.java:224-227 adds ReportPassBlock only when `findPassBlockers(.., true)` is empty while `findPassBlockers(.., false)` (:142-146) is not; ffb-common mechanics/mixed/OnTheBallMechanic.java:19-28 ignores `pCheckCanReach`, so the two sets are the same and the report is never added |
 
 Roll events (5): cardEffectRoll a (empty card set); safeThrowRoll a (no bb2020 producer);
 weepingDaggerRoll a (as the report); balefulHexRoll n (report balefulHex reached); specialEffectRoll n
@@ -236,19 +237,23 @@ Dialogs (14):
 | startGame | f | as bb2016 |
 | kickoffReturn | f | KickoffReturn on the Java stack at 91 logged decisions in cert40h (cert27: 150); shown under INIT_SELECTING (as bb2016) |
 | concedeGame | f | the green bb2020 tapes concede (clientConcedeGame 10); the agents never do |
-| briberyAndCorruptionReRoll | b | a failed bribe with Bribery and Corruption bought (bb2020/foul/StepBribes.java:227, StepEndTurn.java:546) |
-| confirmEndAction | b | ending an action with moves left under the client's confirm option (bb2020/StepSelectBlitzTarget.java:233, gaze/StepSelectGazeTarget.java:214); the StepInitSelecting site (:149) is not logged |
-| invalidSolidDefence | b | an illegal Solid Defence re-setup (bb2020/StepApplyKickoffResult.java:326) |
-| kickOffResult | b | a choice of kick-off result (bb2020/kickoff/StepKickoffResultRoll.java:92) |
-| passBlock | b | as the report |
-| setupError | b | as bb2016 |
-| swarmingError | b | too many Swarming players placed (skillbehaviour/bb2020/SwarmingBehaviour.java:64); the agents place within the limit |
-| useChainsaw | b | a Pile Driver by a Chainsaw player (step/mixed/foul/StepPileDriver.java:106) |
-| useMortuaryAssistant, useMortuaryAssistants | b | a bought Mortuary Assistant and a dead player (bb2020/StepApothecary.java:267, multiblock/StepApothecaryMultiple.java:344) |
+| briberyAndCorruptionReRoll | c | bb2020/foul/step_bribes.rs::a_natural_one_saved_by_a_biased_ref_asks_for_the_bribery_and_corruption_re_roll (bb2020/foul/StepBribes.java:149-163, :207-242, dialog :227) and bb2020/step_end_turn.rs::a_natural_one_saved_by_a_biased_ref_asks_for_the_bribery_and_corruption_re_roll (bb2020/StepEndTurn.java:178-190, :533-547, :806-841); an argue-the-call 1 that a Biased Referee keeps from a ban, with Bribery and Corruption left |
+| confirmEndAction | c | bb2020/step_select_blitz_target.rs::deselecting_an_acted_blitzer_asks_to_confirm_first (bb2020/StepSelectBlitzTarget.java:173-176, :231-237) and bb2020/gaze/step_select_gaze_target.rs::deselecting_an_acted_gazer_asks_to_confirm_first (gaze/StepSelectGazeTarget.java:159-160, :213-218); the acting player deselected after he has acted; the StepInitSelecting site (:149) is not logged |
+| invalidSolidDefence | c | bb2020/step_apply_kickoff_result.rs::more_moved_players_than_allowed_show_the_invalid_solid_defence_dialog (bb2020/StepApplyKickoffResult.java:277-296, :324-328); more players moved in a Solid Defence than rolled |
+| kickOffResult | c | bb2020/kickoff/step_kickoff_result_roll.rs::the_overtime_kick_off_result_dialog_and_both_answers (bb2020/kickoff/StepKickoffResultRoll.java:58-62, :72, :79-101); overtime with a kick-off result the coach chooses |
+| passBlock | c | mixed/pass/step_pass_block.rs::an_on_the_ball_player_shows_the_pass_block_dialog_in_bb2020_and_bb2025 (step/mixed/pass/StepPassBlock.java:224-267, dialog :262); an On the Ball player able to move in the pass window |
+| setupError | c | mechanic/mixed/setup_mechanic.rs (as bb2016) and bb2020/kickoff/step_setup.rs::an_illegal_setup_shows_the_setup_error_dialog_and_asks_again (bb2020/kickoff/StepSetup.java:99-145) |
+| swarmingError | c | skill_behaviour/bb2020/swarming_behaviour.rs::more_swarmers_than_allowed_show_the_swarming_error_dialog (skillbehaviour/bb2020/SwarmingBehaviour.java:49-69, :131-148, dialog :64); the agents place within the limit |
+| useChainsaw | c | mixed/foul/step_pile_driver.rs::a_chainsaw_player_is_asked_and_both_answers_leave_the_step (step/mixed/foul/StepPileDriver.java:76-125, dialog :106); a Pile Driver by a Chainsaw player |
+| useMortuaryAssistant, useMortuaryAssistants | c | bb2020/step_apothecary.rs::the_mortuary_assistant_and_plague_doctor_question_and_both_answers (bb2020/StepApothecary.java:133-144, :235-270, dialog :267) and bb2020/multiblock/step_apothecary_multiple.rs::failed_regenerations_are_put_to_the_mortuary_assistant, ::a_selected_casualty_re_rolls_its_regeneration_with_the_inducement (multiblock/StepApothecaryMultiple.java:344); a bought Mortuary Assistant and a failed Regeneration |
 
 Inducements on the bb2020 tapes (4): card a (empty card set, inducement/bb2020/Cards.java:11);
-mortuaryAssistant, plagueDoctor, prayers b (no green bb2020 tape holds one; prayers are rolled in the
-engine suites, the other two are in COVERAGE_INDUCEMENTS).
+mortuaryAssistant, plagueDoctor, prayers c (no green bb2020 tape holds one; prayers are rolled in the
+engine suites, the other two are in COVERAGE_INDUCEMENTS): mortuaryAssistant and plagueDoctor by
+bb2020/step_apothecary.rs::the_mortuary_assistant_and_plague_doctor_question_and_both_answers and
+::a_plague_apothecary_spends_the_plague_doctor_inducement (bb2020/StepApothecary.java:237-252, :285-292);
+prayers by bb2020/start/step_buy_cards_and_inducements.rs::tv_is_published_only_with_the_prayers_sequence
+(bb2020/start/StepBuyCardsAndInducements.java:677).
 
 Client commands on the 300 bb2020 tapes (25):
 - a, no Java handler: blitzTargetSelected, clientJourneymen.
@@ -306,7 +311,7 @@ Reports (25):
 | prayerEnd | c | factory/mixed/prayer_handler_factory.rs tests; a drive / half prayer ending |
 | prayerWasted | c | inducements/mixed/prayers/intensive_training_handler.rs tests |
 | skillWasted | c | bb2025/step_baleful_hex.rs::skill_wasted_report_on_end_player_action; a declared special with no target |
-| passBlock | b | a Pass Block player moving in the window |
+| passBlock | a | as bb2020: mixed/pass/StepPassBlock.java:224-227 with OnTheBallMechanic.java:19-28 (both blocker sets are the same) |
 
 showStarReRollLost is reached in cert40h (1 / 1; cert29's b row is dropped).
 
@@ -322,21 +327,28 @@ Dialogs (15):
 | reRollForTargets | a | head: the head builds DialogReRollForTargetsPropertiesParameter for bb2025 (skillbehaviour/bb2025/AbstractStepModifierMultipleBlock.java:33, upstream 4f32a2865; reached as reRollForTargetsProperties 1) and reRollForTargets for bb2020 only (skillbehaviour/bb2020/AbstractStepModifierMultipleBlock.java:20); 3.2.0 built it for both at skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175. cert29: 1 |
 | kickoffReturn | f | KickoffReturn on the Java stack at 93 logged decisions in cert40h (cert27: 163); shown under INIT_SELECTING |
 | concedeGame | f | the green bb2025 tapes concede (clientConcedeGame 41); the agents never do |
-| briberyAndCorruptionReRoll | b | a failed bribe with Bribery and Corruption bought (bb2025/foul/StepBribes.java:227, StepEndTurn.java:564) |
-| confirmEndAction | b | bb2025/StepSelectBlitzTarget.java:225 (StepInitSelecting :153 is not logged) |
-| invalidSolidDefence | b | bb2025/kickoff/StepApplyKickoffResult.java:370 |
-| kickOffResult | b | bb2025/kickoff/StepKickoffResultRoll.java:92 |
-| kickSkill | b | a Kick player when the kick-off scatter is asked after the roll (bb2025/kickoff/StepKickoffScatterRollAskAfter.java:132) |
-| passBlock | b | as the report |
+| briberyAndCorruptionReRoll | c | bb2025/step_end_turn.rs::a_natural_one_saved_by_a_biased_ref_asks_for_the_bribery_and_corruption_re_roll (bb2025/StepEndTurn.java:172-184, :551-565, :807-842, dialog :564), at 3.2.0, where :821 bans on the modified roll and a Biased Referee keeps a natural 1 from a ban. From the Rust switch ARGUE_THE_CALL_NATURAL_BAN on (upstream 5f95b1d62, the head oracle) a natural 1 always bans and is re-rolled at once (:832-833), so the head does not show this dialog (bb2025/step_end_turn.rs::a_natural_one_bans_the_coach_despite_a_biased_referee_from_the_switch_on). The bb2025/foul/StepBribes.java:227 site is not reachable: :218 bans on the natural roll, so a 1 with Bribery and Corruption left is always re-rolled at :223-225 |
+| confirmEndAction | c | bb2025/step_select_blitz_target.rs::deselecting_an_acted_blitzer_asks_to_confirm_first (bb2025/StepSelectBlitzTarget.java:165-168, :223-229) (StepInitSelecting :153 is not logged) |
+| invalidSolidDefence | c | bb2025/kickoff/step_apply_kickoff_result.rs::a_moved_player_that_was_not_chosen_shows_the_invalid_solid_defence_dialog (bb2025/kickoff/StepApplyKickoffResult.java:286-297, :365-376) |
+| kickOffResult | c | bb2025/kickoff/step_kickoff_result_roll.rs::the_overtime_kick_off_result_dialog_and_both_answers (bb2025/kickoff/StepKickoffResultRoll.java:58, :72, :88-99) |
+| kickSkill | c | bb2025/kickoff/step_kickoff_scatter_roll_ask_after.rs::a_kick_player_is_asked_after_the_roll_and_both_answers_place_the_ball (bb2025/kickoff/StepKickoffScatterRollAskAfter.java:88-103, :115-181, dialog :132); a Kick player when the kick-off scatter is asked after the roll |
+| passBlock | c | mixed/pass/step_pass_block.rs::an_on_the_ball_player_shows_the_pass_block_dialog_in_bb2020_and_bb2025 (step/mixed/pass/StepPassBlock.java:224-267, dialog :262) |
 | opponentBlockSelectionProperties | c | bb2025/mutliblock/step_block_roll_multiple.rs::the_defender_picks_the_die_of_a_roll_that_is_not_the_attackers_choice; a Multiple Block whose defender picks the die (bb2025/mutliblock/StepBlockRollMultiple.java:444 head, :442 at 3.2.0; unchanged). cert29's 2 were one skill-suite game on a fresh seed (bb2025 nippon_sk s1279555); the fixed nippon_sk seeds play Multiple Block but never hand the defender the choice |
-| reRollRegenerationMultiple | b | a failed regeneration of a Multiple Block casualty (bb2025/mutliblock/StepApothecaryMultiple.java:684 at 3.2.0, :964-969 head); useApothecaries is reached in cert40h (1) |
-| setupError | b | an illegal setup (mechanic/bb2025/SetupMechanic.java:122) |
-| swarmingError | b | too many Swarming players (bb2025/kickoff/StepSwarming.java:118) |
-| useChainsaw | b | a Pile Driver by a Chainsaw player (step/mixed/foul/StepPileDriver.java:106) |
+| reRollRegenerationMultiple | c | bb2025/mutliblock/step_apothecary_multiple.rs::several_failed_regenerations_are_asked_together, ::a_chosen_regeneration_is_re_rolled_with_the_inducement, ::a_mascot_re_rolls_a_multi_block_regeneration_from_the_switch_on; a failed regeneration of a Multiple Block casualty (bb2025/mutliblock/StepApothecaryMultiple.java:684 at 3.2.0, :964-969 head); useApothecaries is reached in cert40h (1) |
+| setupError | c | mechanic/bb2025/setup_mechanic.rs::an_illegal_setup_shows_the_setup_error_dialog_with_each_message, ::the_too_few_players_messages_and_a_fixed_setup (mechanic/bb2025/SetupMechanic.java:73-126, dialog :122) and bb2025/kickoff/step_setup.rs::an_illegal_setup_shows_the_setup_error_dialog_and_asks_again (bb2025/kickoff/StepSetup.java:65-109) |
+| swarmingError | c | bb2025/kickoff/step_swarming.rs::more_swarmers_than_rolled_show_the_swarming_error_dialog (bb2025/kickoff/StepSwarming.java:79-82, :100-122, :177-197, dialog :118) |
+| useChainsaw | c | mixed/foul/step_pile_driver.rs::a_chainsaw_player_is_asked_and_both_answers_leave_the_step (step/mixed/foul/StepPileDriver.java:76-125, dialog :106) |
 
 Inducements on the green tapes (5): bretonnianPastries, bugmansXXXXXX, dwarfenWisdom, infamousStaff,
-josefBugman b: no green bb2025 tape holds one (the pregame purchase cells buy through COVERAGE_INDUCEMENTS /
-coverageStaff; their reports name no kind). mortuaryAssistant, plagueDoctor and prayers are reached in
+josefBugman c: no green bb2025 tape holds one (the pregame purchase cells buy through COVERAGE_INDUCEMENTS /
+coverageStaff; their reports name no kind). Tests: bretonnianPastries
+bb2025/shared/step_apothecary.rs::used_pastries_on_a_two_put_the_player_in_reserves (and
+util/knockout_reserve_service.rs); bugmansXXXXXX
+bb2025/step_end_turn.rs::bugmans_xxxxxx_re_rolls_a_natural_one_ko_recovery_once,
+::bugmans_xxxxxx_adds_to_ko_recovery_from_the_switch_on; dwarfenWisdom
+bb2025/kickoff/step_dwarfen_wisdom.rs::the_re_setup_reactivates_locked_players_only_from_its_switch;
+infamousStaff bb2025/start/step_buy_inducements.rs::infamous_staff_join_and_are_lost_to_both_when_hired_twice;
+josefBugman bb2025/start/step_buy_inducements.rs::a_bought_josef_bugman_is_replaced_from_the_dwarfen_wisdom_switch_on. mortuaryAssistant, plagueDoctor and prayers are reached in
 cert40h (the BC set's tapes start at the pregame).
 
 Prayers (1): BLESSED_STATUE_OF_NUFFLE f: the head renamed roll 8 BLESSING_OF_NUFFLE (head
@@ -358,9 +370,14 @@ Client commands on the green tapes (18):
 
 ## Open b rows
 
-Left as reached-but-not-fielded at the suites' fixed sizes (U4.3 added the cells that could field the
-cert24 list): passBlock (all editions), the setup / swarming error dialogs (both agents play legal
-setups), pettyCash (bb2016 treasury), the Bribery and Corruption re-roll and kick-off-result choice
-dialogs, the Multiple Block apothecary dialogs, Mortuary Assistant, Chainsaw Pile Driver, the tape-only
-inducement kinds and client commands (more tapes). The bb2025 defender's die choice of a Multiple Block
+Still b: the client commands of the tape columns only (bb2016 7, bb2020 16, bb2025 12). They count a net
+command id on recorded tapes; the decoding is crates/ffb-server, and the engine path behind each is
+tested with its step. More tapes field them.
+
+Closed on 2026-12-22 with Rust unit tests from the Java classes (class c, the test named in each row):
+the passBlock dialog (all editions), the setup / swarming error dialogs, pettyCash (bb2016), the Bribery
+and Corruption re-roll, kick-off-result, invalid Solid Defence, confirm-end-action and kick-skill dialogs,
+the Multiple Block regeneration dialog, Mortuary Assistant, Chainsaw Pile Driver and the tape-only
+inducement kinds. Three rows became class a on the Java evidence: the passBlock report (bb2020, bb2025)
+and bb2016's reRollForTargets dialog. The bb2025 defender's die choice of a Multiple Block
 (opponentBlockSelectionProperties, a fixed-seed-set loss at cert40h) is c since its unit test (12-22).
