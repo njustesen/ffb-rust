@@ -71,7 +71,7 @@ coverage loss of the fixed seed set; **census** = a denominator / script issue):
 | bb2025 | report | modifiedDodgeResultSuccessful | a | head | 3.2.0 bb2025/move/StepMoveDodge.java:463-553 adds it (6 sites); the head's StepMoveDodge has none: the modifier skill is chosen in the reRollModifierChoice dialog (:529-530) and reported as skillUse ADD_DODGE_MODIFIER / PASS_DODGE_WITHOUT_MODIFIERS (:543-546), upstream 0391fa3ec. Only bb2020/move/StepMoveDodge.java still adds it (:361-442) |
 | bb2025 | report + roll event | teamCaptainRoll | a | head | 3.2.0 mechanic/bb2025/RollMechanic.java:411, :416-428, :435 roll Team Captain on every team re-roll; the head's useTeamReRoll (:411-418) has no Team Captain roll (upstream 5f36d8db7 "Remove re-roll saving from Team Captain"; head test RollMechanicTeamCaptainTest.java:113-115 asserts no TEAM_CAPTAIN_ROLL). cert29 had 1,734 |
 | bb2025 | dialog | reRollForTargets | a | head | 3.2.0 builds it for both editions at skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java:175; the head builds DialogReRollForTargetsPropertiesParameter for bb2025 (skillbehaviour/bb2025/AbstractStepModifierMultipleBlock.java:33, upstream 4f32a2865), seen once (reRollForTargetsProperties 1), and keeps reRollForTargets for bb2020 only (bb2020/AbstractStepModifierMultipleBlock.java:20; bb2020 reached 5) |
-| bb2025 | dialog | opponentBlockSelectionProperties | b | draw | 2 in cert29, both one skill-suite game (bb2025 nippon_sk seed 1279555, fresh seed); the fixed nippon_sk seeds play Multiple Block but never leave the defender the die choice. Head bb2025/mutliblock/StepBlockRollMultiple.java:444 (3.2.0 :442), unchanged; no Rust test builds it |
+| bb2025 | dialog | opponentBlockSelectionProperties | c | draw | 2 in cert29, both one skill-suite game (bb2025 nippon_sk seed 1279555, fresh seed); the fixed nippon_sk seeds play Multiple Block but never leave the defender the die choice. Head bb2025/mutliblock/StepBlockRollMultiple.java:444 (3.2.0 :442), unchanged. Test bb2025/mutliblock/step_block_roll_multiple.rs::the_defender_picks_the_die_of_a_roll_that_is_not_the_attackers_choice (decideNextStep :317-325, createDefenderDialogParameter :441-443 at 3.2.0) |
 | bb2025 | prayer | BLESSED_STATUE_OF_NUFFLE | f | census | rolled 6 times under the head's id BLESSING_OF_NUFFLE (head inducement/bb2025/Prayer.java:93, Prayers.java:15 roll 8; upstream 44a4a49ff "Fix blessing of nuffle"; 3.2.0 Prayer.java:93 is BLESSED_STATUE_OF_NUFFLE); the census denominator `data/prayers/bb2025_prayers.json` keeps the 3.2.0 id (U4.2) |
 
 ## Counts
@@ -93,7 +93,7 @@ coverage loss of the fixed seed set; **census** = a denominator / script issue):
 | bb2025 | step ids (of 178) | 22 | 4 | 17 | 0 | 1 | |
 | bb2025 | report kinds (of 148) | 25 | 19 | | 1 | 5 | |
 | bb2025 | roll events (of 46) | 7 | 4 | | 0 | 1 | 2 |
-| bb2025 | dialogs (of 46) | 15 | 1 | 3 | 11 | 0 | |
+| bb2025 | dialogs (of 46) | 15 | 1 | 3 | 10 | 1 | |
 | bb2025 | inducements on tapes (of 24) | 5 | 0 | | 5 | 0 | |
 | bb2025 | client commands on tapes (of 67) | 18 | 6 | | 12 | 0 | |
 | bb2025 | prayers (of 16) | 1 | 0 | 1 | 0 | 0 | |
@@ -103,7 +103,7 @@ Prayers: 0 zeros in bb2020 (2,127 prayer rolls in the engine suites); bb2025's o
 every edition.
 
 **Unit test only (c), for the certificate:** bb2016 7 (5 reports, 1 roll event, 1 dialog); bb2020 3
-(1 step, 2 reports; cert29: 7); bb2025 7 (1 step, 5 reports, 1 roll event). Roll events repeat their
+(1 step, 2 reports; cert29: 7); bb2025 8 (1 step, 5 reports, 1 roll event, 1 dialog). Roll events repeat their
 report's mechanic. (cert24: 23 / 32 / 32; most of the difference is evidence the cert24 census did not
 read, and U4.3's cells.)
 
@@ -328,7 +328,7 @@ Dialogs (15):
 | kickOffResult | b | bb2025/kickoff/StepKickoffResultRoll.java:92 |
 | kickSkill | b | a Kick player when the kick-off scatter is asked after the roll (bb2025/kickoff/StepKickoffScatterRollAskAfter.java:132) |
 | passBlock | b | as the report |
-| opponentBlockSelectionProperties | b | a Multiple Block whose defender picks the die (bb2025/mutliblock/StepBlockRollMultiple.java:444 head, :442 at 3.2.0; unchanged). cert29's 2 were one skill-suite game on a fresh seed (bb2025 nippon_sk s1279555); the fixed nippon_sk seeds play Multiple Block but never hand the defender the choice; no Rust test builds the dialog |
+| opponentBlockSelectionProperties | c | bb2025/mutliblock/step_block_roll_multiple.rs::the_defender_picks_the_die_of_a_roll_that_is_not_the_attackers_choice; a Multiple Block whose defender picks the die (bb2025/mutliblock/StepBlockRollMultiple.java:444 head, :442 at 3.2.0; unchanged). cert29's 2 were one skill-suite game on a fresh seed (bb2025 nippon_sk s1279555); the fixed nippon_sk seeds play Multiple Block but never hand the defender the choice |
 | reRollRegenerationMultiple | b | a failed regeneration of a Multiple Block casualty (bb2025/mutliblock/StepApothecaryMultiple.java:684 at 3.2.0, :964-969 head); useApothecaries is reached in cert40h (1) |
 | setupError | b | an illegal setup (mechanic/bb2025/SetupMechanic.java:122) |
 | swarmingError | b | too many Swarming players (bb2025/kickoff/StepSwarming.java:118) |
@@ -361,6 +361,6 @@ Client commands on the green tapes (18):
 Left as reached-but-not-fielded at the suites' fixed sizes (U4.3 added the cells that could field the
 cert24 list): passBlock (all editions), the setup / swarming error dialogs (both agents play legal
 setups), pettyCash (bb2016 treasury), the Bribery and Corruption re-roll and kick-off-result choice
-dialogs, the Multiple Block apothecary dialogs, Mortuary Assistant, Chainsaw Pile Driver, the bb2025
-defender's die choice of a Multiple Block (opponentBlockSelectionProperties, a fixed-seed-set loss at
-cert40h), the tape-only inducement kinds and client commands (more tapes).
+dialogs, the Multiple Block apothecary dialogs, Mortuary Assistant, Chainsaw Pile Driver, the tape-only
+inducement kinds and client commands (more tapes). The bb2025 defender's die choice of a Multiple Block
+(opponentBlockSelectionProperties, a fixed-seed-set loss at cert40h) is c since its unit test (12-22).

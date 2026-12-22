@@ -1324,4 +1324,68 @@ mod tests {
             assert!(!p.contains(&Some(ReRollProperty::BrilliantCoaching)), "head roll {t}: {p:?}");
         }
     }
+
+    /// Java 3.2.0 bb2025 StepBlockRollMultiple.decideNextStep (:299-330): with no re-roll left and
+    /// the attacker's own-choice roll picked, `attackerTeamSelects` turns false (:317); a roll that
+    /// is not the attacker's choice is still open (:323), so the server shows
+    /// `createDefenderDialogParameter(otherTeam, defender)` (:324-325, :441-443) -- a
+    /// DialogOpponentBlockSelectionPropertiesParameter carrying the OTHER team's id and only the
+    /// `!isOwnChoice()` rolls (:321-322) -- with stopTurnTimer true. (U8.1 census: the
+    /// opponentBlockSelectionProperties dialog is zero on the fixed seed set.)
+    #[test]
+    fn the_defender_picks_the_die_of_a_roll_that_is_not_the_attackers_choice() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.home_playing = true;
+        add_player(&mut game, true, "att", 4);
+        add_player(&mut game, false, "weak", 1);   // the attacker's choice
+        add_player(&mut game, false, "strong", 6); // the defender's choice
+        for (id, x, y) in [("att", 5, 5), ("weak", 6, 5), ("strong", 6, 6)] {
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, y));
+            game.field_model.set_player_state(id, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
+        }
+        game.acting_player.player_id = Some("att".into());
+        assert_eq!(game.turn_data().rerolls, 0, "no team re-roll: nothing keeps the attacker selecting");
+        let mut step = StepBlockRollMultiple::new();
+        step.set_parameter(&StepParameter::BlockTargets(vec!["weak".into(), "strong".into()]));
+        let mut rng = GameRng::new(0);
+        let out = step.start(&mut game, &mut rng);
+        let roll = |s: &StepBlockRollMultiple, id: &str| s.block_rolls.iter().find(|r| r.target_id.as_deref() == Some(id)).cloned().unwrap();
+        assert!(roll(&step, "weak").is_own_choice() && !roll(&step, "strong").is_own_choice());
+        // :313-315 first: the attacker picks his own-choice roll.
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::BlockRollsForTargets { attacker: true, .. })));
+        assert!(matches!(game.dialog_parameter, Some(DialogParameter::ReRollBlockForTargetsProperties(_))));
+
+        let out = step.handle_command(&Action::BlockChoice { die_index: 0, target_id: Some("weak".into()) }, &mut game, &mut rng);
+        assert!(!step.attacker_team_selects, ":317");
+        assert_eq!(out.action, StepAction::Continue, "waits on the defending coach");
+        match out.prompt {
+            Some(ffb_model::prompts::AgentPrompt::BlockRollsForTargets { ref team_id, attacker: false, ref targets }) => {
+                assert_eq!(team_id, &game.team_away.id);
+                assert_eq!(targets, &vec![("strong".to_string(), true)]);
+            }
+            ref other => panic!("expected the defender's prompt, got {other:?}"),
+        }
+        assert_eq!(game.dialog_id, Some(ffb_model::dialog::dialog_id::DialogId::OPPONENT_BLOCK_SELECTION_PROPERTIES));
+        assert!(game.waiting_for_opponent, "showDialog(..., true): stopTurnTimer");
+        let p = match &game.dialog_parameter {
+            Some(DialogParameter::OpponentBlockSelectionProperties(p)) => p.clone(),
+            other => panic!("expected opponentBlockSelectionProperties, got {other:?}"),
+        };
+        // DialogOpponentBlockSelectionPropertiesParameter(teamId, blockRolls): the other team.
+        assert_eq!(p.get_team_id(), Some(game.team_away.id.as_str()));
+        // Only the !isOwnChoice() rolls, as the step holds them.
+        let strong = roll(&step, "strong");
+        assert_eq!(p.get_block_rolls().len(), 1, "the attacker's own-choice roll is left out");
+        let r = &p.get_block_rolls()[0];
+        assert_eq!(r.target_id.as_deref(), Some("strong"));
+        assert!(!r.own_choice);
+        assert_eq!(r.nr_of_dice, strong.get_nr_of_dice());
+        assert!(r.nr_of_dice >= 2, "a defender-choice block rolls 2+ dice");
+        assert_eq!(r.block_roll.as_deref(), Some(strong.get_block_roll()));
+        assert_eq!(r.selected_index, -1, "no die picked yet");
+        assert_eq!(r.id, strong.id);
+        assert!(r.re_roll_properties.is_empty() && r.rr_action_to_source.is_empty(), "no re-roll offered");
+    }
 }
