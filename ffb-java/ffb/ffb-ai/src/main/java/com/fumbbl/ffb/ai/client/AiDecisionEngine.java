@@ -694,8 +694,11 @@ public class AiDecisionEngine implements Runnable {
     // ── PUSHBACK ──────────────────────────────────────────────────────────────────
 
     private void handlePushback(Game game) {
-        PushbackSquare[] squares = game.getFieldModel().getPushbackSquares();
-        if (squares == null || squares.length == 0) {
+        // A chain push keeps the first push's square, locked, beside the new ones: only unlocked
+        // squares are answerable, each pushing the player one step back along its direction
+        // (PushbackLogicModule :78-147, see PushbackChoice).
+        PushbackSquare[] squares = PushbackChoice.selectable(game.getFieldModel().getPushbackSquares());
+        if (squares.length == 0) {
             return;
         }
 
@@ -710,21 +713,32 @@ public class AiDecisionEngine implements Runnable {
         if (weAreAttacker) {
             // Case A: push the opponent — choose worst square for them
             PushbackSquare chosen = choosePushbackForOpponent(squares);
-            String pushedId = game.getDefender() != null ? game.getDefender().getId() : null;
+            String pushedId = pushedPlayerId(game, chosen);
             if (pushedId != null) {
                 client.getCommunication().sendPushback(new Pushback(pushedId, chosen.getCoordinate()));
             }
         } else {
             // Case B: Side Step — our player chooses their own square
-            Player<?> pushedPlayer = game.getDefender();
+            String pushedBefore = pushedPlayerId(game, squares[0]);
+            Player<?> pushedPlayer = (pushedBefore != null) ? game.getPlayerById(pushedBefore) : null;
             boolean isBallCarrier = (pushedPlayer != null) && (ballCoord != null)
                 && ballCoord.equals(game.getFieldModel().getPlayerCoordinate(pushedPlayer));
             PushbackSquare chosen = choosePushbackForOurPlayer(squares, isBallCarrier, game);
-            String pushedId = (pushedPlayer != null) ? pushedPlayer.getId() : null;
+            String pushedId = pushedPlayerId(game, chosen);
             if (pushedId != null) {
                 client.getCommunication().sendPushback(new Pushback(pushedId, chosen.getCoordinate()));
             }
         }
+    }
+
+    /** PushbackLogicModule.findPushback :108-147; game.getDefender() only if no player stands there. */
+    private static String pushedPlayerId(Game game, PushbackSquare square) {
+        FieldModel fieldModel = game.getFieldModel();
+        String fallback = (game.getDefender() != null) ? game.getDefender().getId() : null;
+        return PushbackChoice.pushedPlayerId(square, c -> {
+            Player<?> p = fieldModel.getPlayer(c);
+            return (p != null) ? p.getId() : null;
+        }, fallback);
     }
 
     private PushbackSquare choosePushbackForOpponent(PushbackSquare[] squares) {
@@ -1355,10 +1369,10 @@ public class AiDecisionEngine implements Runnable {
             }
 
             case PUSHBACK: {
-                PushbackSquare[] psquares = game.getFieldModel().getPushbackSquares();
-                if (psquares != null && psquares.length > 0) {
+                PushbackSquare[] psquares = PushbackChoice.selectable(game.getFieldModel().getPushbackSquares());
+                if (psquares.length > 0) {
                     PushbackSquare chosen = psquares[random.nextInt(psquares.length)];
-                    String pushedId = game.getDefender() != null ? game.getDefender().getId() : null;
+                    String pushedId = pushedPlayerId(game, chosen);
                     if (pushedId != null) {
                         client.getCommunication().sendPushback(new Pushback(pushedId, chosen.getCoordinate()));
                     }
