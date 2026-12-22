@@ -4,6 +4,16 @@
                                        [--bb2020-verdicts F1,F2] [--views-cert CERT]
                                        [--bc-set NAME] [--suite-root DIR] [--out docs/CENSUS.md]
                                        [--json D:/ffb_scratch/census_<cert>.json]
+                                       [--revision head|base] [--head-src D:/ffb_scratch/u14_head]
+
+--revision base (default) reads the denominators as described below: the 3.2.0 Java sources in
+ffb-java/ and the tables the engine loads. --revision head (a cert run with FFB_SERVER_REVISION set)
+reads every Java-source denominator from the head checkout --head-src (read only): the StepFactory
+registry, the dialog sites, DialogId and NetCommandId; and derives from the same sources the lists
+that otherwise come from a Rust table or a data file: report kinds (java_report_tables, not
+report_factory_table.rs), inducements (java_inducement_tables, not the Rust InducementCollection)
+and prayers (java_prayer_tables: the edition's Prayers.java, not data/prayers). No file the engine
+loads is changed. Stars stay data/star_players (Java has no star list in its sources).
 
 Counts what green runs kept on disk; plays nothing. The evidence and what each kept:
 
@@ -350,6 +360,82 @@ def report_tables():
         for e in eds:
             per[e].add(name)
     return {e: sorted(v) for e, v in per.items()}, sorted(set(const_to_name.values()) - {'none'})
+
+
+def java_report_tables():
+    """report_tables() read from the Java sources (JAVA_COMMON/report) instead of the Rust table: what
+    ReportFactory registers per edition (scripts/gen_report_factory_table.py's reading: every
+    concrete class under report/, its @RulesCollection editions, the ReportId of its getId() or of
+    its superclass's). Used for the head oracle, whose report classes the generated Rust table
+    (written from ffb-java/, 3.2.0) need not list. Returns as report_tables()."""
+    rdir = os.path.join(JAVA_COMMON, 'report')
+    const_to_name = dict(re.findall(r'\b([A-Z][A-Z_0-9]+)\(\s*"(\w+)"', read(os.path.join(rdir, 'ReportId.java'))))
+    get_id = re.compile(r'getId\(\)\s*\{\s*return\s+ReportId\.(\w+)')
+    per = {e: set() for e in EDITIONS}
+    for dp, _, fns in os.walk(rdir):
+        for fn in sorted(fns):
+            if not fn.endswith('.java'):
+                continue
+            src = read(os.path.join(dp, fn))
+            if re.search(r'\babstract\s+class\b', src) or 'interface ' + fn[:-5] in src:
+                continue
+            rules = [r for g in re.findall(r'@RulesCollection\(([^)]*)\)', src) for r in re.findall(r'Rules\.(\w+)', g)]
+            idm = get_id.search(src)
+            if not idm:
+                ext = re.search(r'extends\s+(?:[\w.]+\.)?(\w+)', src)
+                sup = os.path.join(rdir, ext.group(1) + '.java') if ext else ''
+                idm = get_id.search(read(sup)) if sup and os.path.exists(sup) else None
+            name = const_to_name.get(idm.group(1)) if idm else None
+            if not name:
+                continue
+            for e in EDITIONS:
+                if 'COMMON' in rules or e.upper() in rules:
+                    per[e].add(name)
+    return {e: sorted(v) for e, v in per.items()}, sorted(set(const_to_name.values()) - {'none'})
+
+
+def java_inducement_tables():
+    """inducement_tables() read from the Java sources: the `new InducementType("<id>"` entries of the
+    common InducementCollection and of the edition's (ffb-common/.../inducement[/<ed>])."""
+    d = os.path.join(JAVA_COMMON, 'inducement')
+    rx = re.compile(r'new\s+InducementType\(\s*"(\w+)"')
+    base = rx.findall(_strip_keep_strings(read(os.path.join(d, 'InducementCollection.java'))))
+    return {e: sorted(set(base) | set(rx.findall(_strip_keep_strings(read(os.path.join(d, e, 'InducementCollection.java'))))))
+            for e in EDITIONS}
+
+
+def java_prayer_tables():
+    """prayer_tables() read from the Java sources: the edition's Prayers.java roll table
+    (`put(<roll>, Prayer.<ID>)`, ffb-common/.../inducement/<ed>/) with each prayer's name from the
+    Prayer enum beside it. An edition without a Prayers.java (bb2016) has none."""
+    out = {}
+    for e in EDITIONS:
+        d = os.path.join(JAVA_COMMON, 'inducement', e)
+        if not os.path.exists(os.path.join(d, 'Prayers.java')):
+            out[e] = []
+            continue
+        names = dict(re.findall(r'\b([A-Z][A-Z_0-9]+)\(\s*"([^"]*)"', read(os.path.join(d, 'Prayer.java'))))
+        rolls = re.findall(r'put\(\s*(\d+)\s*,\s*Prayer\.(\w+)\s*\)', _strip_keep_strings(read(os.path.join(d, 'Prayers.java'))))
+        out[e] = [{'roll': int(r), 'id': p, 'name': names.get(p, p)} for r, p in sorted(rolls, key=lambda x: int(x[0]))]
+    return out
+
+
+def _strip_keep_strings(t):
+    """Java comments blanked, string literals kept."""
+    return re.sub(r'/\*.*?\*/|//[^\n]*|("(?:\\.|[^"\\\n])*")', lambda m: m.group(1) or '', t, flags=re.S)
+
+
+def use_java_sources(root):
+    """Point every Java-source denominator at another checkout: `root` holds ffb-common/ and
+    ffb-server/ (the head oracle: D:/ffb_scratch/u14_head). Read-only."""
+    global JAVA_COMMON, JAVA_SERVER
+    common = os.path.join(root, 'ffb-common', 'src', 'main', 'java', 'com', 'fumbbl', 'ffb')
+    server = os.path.join(root, 'ffb-server', 'src', 'main', 'java')
+    for p in (common, server):
+        if not os.path.isdir(p):
+            sys.exit('census: no Java sources at %s' % p)
+    JAVA_COMMON, JAVA_SERVER = common, server
+    del _SERVER_FILES[:]
 
 
 def roll_events():
@@ -822,7 +908,18 @@ def main():
                          'else C:/Users/Admin/niels/ffb-rust)')
     ap.add_argument('--out', default=os.path.join(ROOT, 'docs', 'CENSUS.md'))
     ap.add_argument('--json', default=None)
+    ap.add_argument('--revision', choices=('head', 'base'), default='base',
+                    help='the oracle the cert ran on. base (default): the denominators as before, from the '
+                         '3.2.0 sources in ffb-java/ and the tables the engine loads. head: every Java-source '
+                         'denominator (StepFactory registry, dialog sites, DialogId, NetCommandId) from '
+                         '--head-src, and the report, inducement and prayer lists from the same sources '
+                         'instead of report_factory_table.rs, the Rust InducementCollection and data/prayers')
+    ap.add_argument('--head-src', default='D:/ffb_scratch/u14_head',
+                    help='the head Java checkout (ffb-common/, ffb-server/; read only), for --revision head')
     a = ap.parse_args()
+    head = a.revision == 'head'
+    if head:
+        use_java_sources(a.head_src)
     a.json = a.json or 'D:/ffb_scratch/census_%s.json' % a.cert
     if a.replay_suite is None:
         own = 'D:/ffb_replay_suite/%s' % a.cert
@@ -844,7 +941,7 @@ def main():
     java_reg, unannotated = java_step_registry()
     java_steps = {e: {java_to_rust_step(j, step_by_norm) or 'unmapped:' + j: srcs for j, srcs in java_reg[e].items()}
                   for e in EDITIONS}
-    reports, all_reports = report_tables()
+    reports, all_reports = java_report_tables() if head else report_tables()
     rolls = roll_events()
     roll_eds = roll_event_editions(rolls, reports, all_reports, java_steps)
     dialogs = java_ids(os.path.join('dialog', 'DialogId.java'))
@@ -852,9 +949,13 @@ def main():
     commands = [c for c in java_ids(os.path.join('net', 'NetCommandId.java'))
                 if c.startswith('client') or c in ('targetSelected', 'blitzTargetSelected')]
     game_commands = [c for c in commands if c not in SESSION_COMMANDS]
-    inducements = inducement_tables()
-    prayers = prayer_tables()
+    inducements = java_inducement_tables() if head else inducement_tables()
+    prayers = java_prayer_tables() if head else prayer_tables()
     stars = star_tables()
+    src_java = a.head_src.replace('\\', '/') if head else 'ffb-java/ffb'
+    den_report = ('Java ReportFactory read from %s/ffb-common/.../report' % src_java if head
+                  else 'report_factory_table.rs (Java ReportFactory')
+    den_report += ' for %s; %d report ids in all' + ('' if head else ')')
 
     cen = Census()
     if unannotated:   # Scanner.java:164-166 throws on these; none expected
@@ -884,12 +985,16 @@ def main():
         cen.c[ed]['step_java_stack'] = js
 
     out = {'cert': a.cert, 'generated': time.strftime('%Y-%m-%d %H:%M'), 'timing_s': timing,
-           'notes': cen.notes, 'editions': {}}
+           'notes': cen.notes, 'editions': {}, 'revision': a.revision, 'denominator_java_sources': src_java}
     L = ['# Census (%s)' % a.cert, '',
-         'UPSTREAM_BACKLOG U4.1. Generated by `python -I scripts/census.py %s` (%s); machine-readable copy'
-         % (a.cert, out['generated']),
+         'UPSTREAM_BACKLOG U4.1. Generated by `python -I scripts/census.py %s%s` (%s); machine-readable copy'
+         % (a.cert, ' --revision head' if head else '', out['generated']),
          '`%s`. Counts of what green runs kept on disk; nothing was played for it. Counts, not' % a.json,
          'verdicts: `docs/NEVER_REACHED.md` classifies every zero (U4.2).', '',
+         ('Denominators: the head oracle\'s Java sources, `%s` (`--revision head`): StepFactory registry, dialog '
+          'sites, DialogId, NetCommandId, and the report, inducement and prayer lists read from the same sources '
+          '(not from report_factory_table.rs, the Rust InducementCollection or data/prayers).' % src_java) if head else
+         'Denominators: the 3.2.0 Java sources in `ffb-java/` and the tables the engine loads (`--revision base`).', '',
          '## Evidence', '',
          '| Source | Where | Green filter | What it kept |', '|---|---|---|---|',
          ('| views | `D:/ffb_view_%s_{%s}` | `OK` line in summary.txt | one `<job>.coverage.json` per game: '
@@ -981,8 +1086,8 @@ def main():
                              'one_engine_only': differ, 'outside_table': outside,
                              'evidence': 'views report_kinds_java/_rust; skill/options/game-suite *_reports.jsonl'}
         L += ['### Report kinds: %d of %d registered reached, %d zero' % (len(den) - len(zero), len(den), len(zero)), '',
-              'Denominator: report_factory_table.rs (Java ReportFactory for %s; %d report ids in all). '
-              'Evidence: views, skill, options, game suites; counts are Java / Rust.' % (ed, len(all_reports)), '',
+              'Denominator: ' + den_report % (ed, len(all_reports)) + '. '
+              'Evidence: views, skill, options, game suites; counts are Java / Rust.', '',
               '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '']
         if differ:
             L += ['Reached by one engine only: %s' % ', '.join('%s %d/%d' % (r, rj[r], rr[r]) for r in differ), '']
@@ -1088,8 +1193,10 @@ def main():
                         'evidence': 'views prayer_rolls; skill/options/game-suite prayerRoll events; tapes inducementSet prayers'}
         if den:
             L += ['### Prayers: %d of %d reached, %d zero' % (len(den) - len(zero), len(den), len(zero)), '',
-                  'Denominator: data/prayers/%s_prayers.json. Evidence: prayer rolls in views, skill, options, game suites; '
-                  'prayers in force at a green tape\'s start.' % ed, '',
+                  'Denominator: %s. Evidence: prayer rolls in views, skill, options, game suites; '
+                  'prayers in force at a green tape\'s start.'
+                  % ('the roll table of %s/ffb-common/.../inducement/%s/Prayers.java' % (src_java, ed) if head
+                     else 'data/prayers/%s_prayers.json' % ed), '',
                   '**Zero (%d of %d):** %s' % (len(zero), len(den), ', '.join(zero) or 'none'), '',
                   'Rolled (engine suites): %s' % fmt(pr), '', 'In force on tapes: %s' % fmt(pt), '']
         else:
