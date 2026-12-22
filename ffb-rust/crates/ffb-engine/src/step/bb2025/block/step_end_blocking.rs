@@ -761,7 +761,10 @@ impl StepEndBlocking {
             && next_move_possible
         {
             game.defender_id = None;
-            // Java: newAction = flashesBlade ? MOVE : (hasPutridVomitSkill ? PUTRID_REGU_MOVE : BLITZ_MOVE)
+            // Java :393-398: newAction = flashesBlade ? MOVE
+            //   : (UtilCards.hasUnusedSkillWithProperty(actingPlayer, canUseVomitAfterBlock) ? PUTRID_REGURGITATION_MOVE : BLITZ_MOVE)
+            // -- an UNUSED skill (ActingPlayer.isSkillUsed: acting or player used set); a spent
+            // Putrid Regurgitation moves on as BLITZ_MOVE (BC cert39c s80718).
             // Java: UtilServerGame.changeActingPlayer(this, actingPlayerId, newAction, jumping)
             // Java: UtilServerPlayerMove.updateMoveSquares; ServerUtilBlock.updateDiceDecorations
             // Java :400-404: fieldModel.setTargetSelectionState(null) comes BEFORE the decoration
@@ -773,7 +776,8 @@ impl StepEndBlocking {
                 let new_action = if flashes_blade {
                     PlayerAction::Move
                 } else if game.player(pid)
-                    .map(|p| p.has_skill_property(NamedProperties::CAN_USE_VOMIT_AFTER_BLOCK))
+                    .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_USE_VOMIT_AFTER_BLOCK)
+                        .map(|sk| !p.used_skills.contains(&sk) && !game.acting_player.used_skills.contains(&sk)))
                     .unwrap_or(false)
                 {
                     PlayerAction::PutridRegurgitationMove
@@ -1454,6 +1458,35 @@ mod tests {
         assert!(game.field_model.target_selection_state.is_none());
         assert!(game.field_model.get_dice_decoration_at(FieldCoordinate::new(9, 5)).is_some(),
             "the team-mate is decorated: the selection was gone before the update");
+    }
+
+    /// Java bb2025 StepEndBlocking :395-398: a blitzer moving on becomes PUTRID_REGURGITATION_MOVE
+    /// only with an UNUSED canUseVomitAfterBlock skill (UtilCards.hasUnusedSkillWithProperty,
+    /// UtilCards.java:129-136, ActingPlayer.isSkillUsed :215-217); once Putrid Regurgitation is
+    /// spent it is a plain BLITZ_MOVE. BC cert39c s80718: Rust read the skill, used or not.
+    #[test]
+    fn a_blitzer_with_a_spent_putrid_regurgitation_moves_on_as_blitz_move() {
+        use ffb_model::model::skill_def::{SkillId, SkillWithValue};
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        for (used, want) in [(false, PlayerAction::PutridRegurgitationMove), (true, PlayerAction::BlitzMove)] {
+            let mut game = make_game();
+            game.home_playing = true;
+            let mut atk = Player { id: "home_atk".into(), nr: 1, movement: 6, strength: 4, ..Default::default() };
+            atk.starting_skills.push(SkillWithValue { skill_id: SkillId::PutridRegurgitation, value: None });
+            if used {
+                atk.used_skills.insert(SkillId::PutridRegurgitation);
+            }
+            game.team_home.players.push(atk);
+            game.field_model.set_player_state("home_atk", PlayerState::new(PS_MOVING).change_active(true));
+            game.field_model.set_player_coordinate("home_atk", FieldCoordinate::new(10, 5));
+            game.acting_player.player_id = Some("home_atk".into());
+            game.acting_player.player_action = Some(PlayerAction::Blitz);
+            game.acting_player.has_blocked = true;
+            let mut step = StepEndBlocking::new();
+            step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.acting_player.player_action, Some(want), "skill used: {used}");
+        }
     }
 
     #[test]
