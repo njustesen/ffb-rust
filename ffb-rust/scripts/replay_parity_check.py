@@ -125,7 +125,8 @@ def java_fingerprint_ok(cfg, corpus, lines):
 
 
 def side(name, cfg, ids, lines, corpus=None):
-    """Validate one engine's outputs; return {id: (states bytes, actions bytes)} for the good ones."""
+    """Validate one engine's outputs; return {id: (states sha256, actions sha256, out dir)} for the
+    good ones."""
     tool, out = cfg.get('tool'), cfg.get('out')
     if name == 'java' and cfg.get('fingerprint'):
         if not java_fingerprint_ok(cfg, corpus, lines):
@@ -156,7 +157,9 @@ def side(name, cfg, ids, lines, corpus=None):
         probs = status_problems(st)
         if probs:
             bad.append((rid, probs))
-        good[rid] = (states, actions)
+        # Digests, not the bytes: both sides' 2,224 outputs held whole took ~13 GB (U8.1, 12-22).
+        # A differing replay is re-read from <out> for its first differing line.
+        good[rid] = (hashlib.sha256(states).digest(), hashlib.sha256(actions).digest(), out)
     clean = len(ids) - len(missing) - len(bad)
     tag = 'ok  ' if clean == len(ids) else 'TODO'
     lines.append('%s %s processes %d/%d replays completely (missing outputs %d, incomplete %d)'
@@ -177,7 +180,10 @@ def side(name, cfg, ids, lines, corpus=None):
     return good if clean == len(ids) else {k: v for k, v in good.items() if k not in dict(bad)}
 
 
-def first_diff(a, b):
+def first_diff(rid, ext, java, rust):
+    """The first differing line of <rid><ext> between the two sides' out dirs."""
+    a = (read(os.path.join(java[rid][2], rid + ext)) or b'').decode()
+    b = (read(os.path.join(rust[rid][2], rid + ext)) or b'').decode()
     al, bl = a.splitlines(), b.splitlines()
     for i in range(min(len(al), len(bl))):
         if al[i] != bl[i]:
@@ -239,11 +245,11 @@ def main():
         lines.append('%s states identical: %d/%d replays' % ('ok  ' if not sdiff and len(both) == n else 'TODO',
                                                              len(both) - len(sdiff), n))
         for r in sdiff[:SHOW if not verbose else None]:
-            lines.append('       states %s differ at %s' % (r, first_diff(java[r][0].decode(), rust[r][0].decode())))
+            lines.append('       states %s differ at %s' % (r, first_diff(r, '.states', java, rust)))
         lines.append('%s actions identical: %d/%d replays' % ('ok  ' if not adiff and len(both) == n else 'TODO',
                                                               len(both) - len(adiff), n))
         for r in adiff[:SHOW if not verbose else None]:
-            lines.append('       actions %s differ at %s' % (r, first_diff(java[r][1].decode(), rust[r][1].decode())))
+            lines.append('       actions %s differ at %s' % (r, first_diff(r, '.actions.jsonl', java, rust)))
         done = done and not sdiff and not adiff
     print('\n'.join(lines))
     print('DONE' if done else 'NOT DONE')
