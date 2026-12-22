@@ -1657,6 +1657,17 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
 - [~] **U9.3 The soak script and the head census.** `scripts/soak.py` (game n -> one cell and
   one seed from its own block, Java cached, STOP / PAUSE files, reds with a repro line), tried on
   a few games only; `census.py --revision head` reads its denominators from the head sources.
+  - 2026-12-22 (`f6b2fd68b`, `72f5c82eb`): `soak.py` built: game n -> suite `n % 5` (mirror,
+    cross, star, skill, options; the BC set is left out, its Java side replays Rust's tape and
+    cannot be cached), the cell by a coprime stride, seed 1,000,000,001 + n at head; Java through
+    `java_cache.py`; STOP / PAUSE, 45 min timeout per game, resume from `state.json`. Trial on
+    cert40h: 21 games GREEN, a replay of game 5 was a cache hit with no JVM. `census.py
+    --revision head` reads steps, dialogs, commands, reports, inducements and prayers from the
+    head Java. On cert40h's evidence it adds head-only zeros (bb2025 steps SquigRage,
+    EndSquigRage, IllCarryYou; reports bretonnianPastriesRoll, dwarfenWisdomRoll, squigRage;
+    dialogs reRollModifierChoice, reRollProperties in bb2016 / bb2020; command
+    clientReRollModifierChoice) and drops two (the renamed prayer, bb2025 reRollForTargets). Open:
+    an agent classifies the new zeros (unit tests, or a named port gap).
 - [ ] **U9.4 Merge, workspace tests, freeze cert41.** `cargo test --workspace` green, then exe,
   server, tape_replay, replay and both jars frozen.
 - [ ] **U9.5 cert41: every suite once.** As cert40, plus bias on head and the skill ledger: game
