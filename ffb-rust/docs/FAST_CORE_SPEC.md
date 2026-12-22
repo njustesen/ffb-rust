@@ -1709,5 +1709,5 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
   replace the existing engine.
 - 2026-12-22 — Decisions N1–N7. The fast engine replaces the existing one for BB2025 when it
   is done; never run Java; parity against the existing Rust engine only; work in the worktree
-  `ffb-fast-wt` on branch `fast-core`. §15 rewritten as this backlog (17 groups); §§1, 11, 13,
+  `ffb-fast-wt` on branch `fast-core`. §15 rewritten as this backlog (204 items, groups F0–F17); §§1, 11, 13,
   14 edited to match. Nothing implemented.
