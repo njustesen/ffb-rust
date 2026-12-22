@@ -225,6 +225,12 @@ def check(cert, rev, outer, quiet=False):
         ok = bad = 0
         shown = []
         if suite == "bc":
+            if rev not in BLOCKS["bc"][1]:
+                # the BC set plays at the base revision only; a head cert has no BC block
+                if files:
+                    problems += 1
+                    print(f"SEEDS bc  a BC verdict file under a {rev} cert, but BC has no {rev} block")
+                continue
             a, b = seeds_for("bc", "1", rev)[0], seeds_for("bc", str(BC_GAMES), rev)[1]
             seen = set()
             for f in files:
