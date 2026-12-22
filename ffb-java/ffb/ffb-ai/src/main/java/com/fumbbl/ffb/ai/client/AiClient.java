@@ -72,6 +72,30 @@ public class AiClient extends FantasyFootballClientAwt {
         return ((ModelLockingCommandHandlerFactory) getCommandHandlerFactory()).modelLock();
     }
 
+    /**
+     * Connects and enters the login state under {@link #modelLock()}.
+     *
+     * {@code FantasyFootballClient.updateClientState} (:143-157) publishes the new state
+     * ({@code fState = newState}) before it calls {@code enterState()}, whose
+     * {@code ClientStateLogin.setUp} -> {@code LoginLogicModule.initCommunication} (:78-89) copies
+     * {@code -teamId} into {@code teamHomeId} and sends the version request. Unlocked, the decision
+     * engine could see the LOGIN state in that gap and send its join with no team id: the server
+     * answers with a team list (a Swing team-choice dialog the AI never answers) and the client
+     * stays in login for good (gui_check cert40g u14head replay, session 1 sent ClientJoin before
+     * ClientRequestVersion). Held here, the engine's first login tick sees the state set up.
+     * Server commands are applied on ClientCommunication's own thread, which only waits.
+     */
+    @Override
+    public void startClient() {
+        ReentrantLock lock = modelLock();
+        lock.lock();
+        try {
+            super.startClient();
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** Set by AiMain's -nosound: the sound setting reads "off" whatever the ini or the server's user settings say. */
     private static volatile boolean muted;
 
