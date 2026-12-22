@@ -134,7 +134,7 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 | Real games: FUMBBL replays processed from their model changes | **2,224 / 2,224** states identical and **2,224 / 2,224** actions identical (1.14 M records) |
 | BC set: matches played by the behaviour-cloned model | **1,000 / 1,000** identical (states, reports and events) |
 | Client view: what the GUI shows, step by step | mirror **330 / 330** at all three scales, cross **4,012 / 4,012**, star **4,012 / 4,012** identical, coverage OK in each |
-| Java GUI client on the Rust server (`gui_check`, every scenario) | GUI_PENDING |
+| Java GUI client on the Rust server (`gui_check`, every scenario) | 18 / 18 PASS, both revisions (final AI-client jars `cert40gg` / `cert40ggh`), 0 client exceptions, 0 panics |
 | Unit tests | **16,983** passing, 0 failing (`cargo test --workspace` at `479c5a709`) |
 
 The rows are certification cert40 / cert40h (frozen exe, server, tape_replay and replay
@@ -144,7 +144,7 @@ reds; tallied with `scripts/cert_tally.py`; the manifest is
 against two Java oracle points, Java 3.2.0 (`cert40`) and the upstream head (`cert40h`, upstream
 `45ff0dc89`). The harness jars are cert39's byte for byte; the GUI check runs on two jars that add
 only the harness's AI-client race and login fixes. Every game of every suite plays its own seed
-from the seed map (0 off-map). Verdict: every parity row is green; the GUI check row waits for its final run (`cert40gf`).
+from the seed map (0 off-map). Verdict: every row is green. The GUI check passed 18 / 18 on its final run (`cert40gg_full`), after three fixes to the AI client that plays the Java GUI (harness only; the Rust server and engine are the frozen cert40 build).
 The certification task stays open only for the human two-window game. Since cert15 every edition dispatches its own steps and
 sequences as Java does. A few of these games end where stock Java throws an exception (JD-002,
 JD-001). Rust ports the defect and stops at the same state, and every step up to the stop is

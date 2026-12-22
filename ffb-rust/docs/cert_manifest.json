@@ -69,9 +69,9 @@
   "bcset": "1,000/1,000 GREEN, states, reports and events SAME (D:/ffb_bcset/cert40)",
   "seed_map": "OK, 0 off-map",
   "unit_tests": "16,983 passed, 0 failed: cargo test --workspace at 479c5a709",
-  "gui_check": "GUI_PENDING"
+  "gui_check": "18 / 18 PASS on ffb-ai-cert40gg.jar (sha256 d4c0666004063e43627c6e26ad79a9647d324e98edce90d4423aff08f9389617) / ffb-ai-cert40ggh.jar (700429f8496a46564ad0939820e2911d438913c6e48fd75afdb0e7a445d58d66) with ffb-server-cert40.exe, D:/ffb_gui_check/cert40gg_full; 0 client exceptions, 0 panics; jars differ from the parity jars only in the AI-client classes (fixes e2b923e1b, 7a4a28bb6, 0f2858532)"
  },
- "gui_check_runs": "first run (D:/ffb_gui_check/cert40) 17/18: the head resume scenario, an AI-client race, fixed in the harness by e2b923e1b; re-run cert40g (D:/ffb_gui_check/cert40g) 17/18: the head replay scenario, an AI-client login race, fixed in the harness by 7a4a28bb6; final run cert40gf (D:/ffb_gui_check/cert40gf) on ffb-ai-cert40gf.jar / ffb-ai-cert40gfh.jar with the same frozen ffb-server-cert40.exe",
+ "gui_check_runs": "first run (D:/ffb_gui_check/cert40) 17/18: the head resume scenario, an AI-client race, fixed in the harness by e2b923e1b; re-run cert40g (D:/ffb_gui_check/cert40g) 17/18: the head replay scenario, an AI-client login race, fixed in the harness by 7a4a28bb6; re-run cert40gf (D:/ffb_gui_check/cert40gf) 17/18: head games game02 stalled at a chain push, the AI client answered with the locked first square, fixed in the harness by 0f2858532 (head 5b8498cdc); final run cert40gg_full (D:/ffb_gui_check/cert40gg_full) 18/18 on ffb-ai-cert40gg.jar / ffb-ai-cert40ggh.jar with the same frozen ffb-server-cert40.exe",
  "tally": "python -I scripts/cert_tally.py cert40h (and cert40 for the 3.2.0 suites), run from the main checkout (the script reads the suite logs beside the repo root, so a worktree copy finds no game-suite logs). Verdict (2026-12-22): every parity row green, 0 parity reds; gui_check waits for its final run (cert40gf)",
  "static_checks": "census regenerated with python -I scripts/census.py cert40h (docs/CENSUS.md, 2026-12-22 17:24), every zero classified in docs/NEVER_REACHED.md",
  "not_certified_here": "R8.1 stays open only for the user's human two-window game; no skill ledger was run on this exe (the ledger of cert14 stays the last)"

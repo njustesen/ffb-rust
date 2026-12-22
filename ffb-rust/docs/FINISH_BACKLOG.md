@@ -30,6 +30,12 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-22 evening: the backlog is closed.** The cert40 / cert40h clean run certified
+the port (U8.1 in `docs/UPSTREAM_BACKLOG.md`): every suite once on one frozen pair and the seed
+map, all green; R9.1 and U5.1 closed with the BC set 1,000 / 1,000. Open: only R8.1's human
+two-window game (the user's). Next: the next phase, planned with the user (the speed backlog §S
+only on the user's go).
+
 **Update 2026-12-14 ~20:35 (R8.1): the 2,224 replays at model level are 2,224 / 2,224
 identical** (states and actions, 1,128,000+ records, 0 errors; Java = frozen cert24 jar, Rust =
 frozen `ffb-replay-r61.exe`; four lanes `D:/ffb_scratch/replay8/lane.cmd`, logs
@@ -4271,10 +4277,18 @@ traced to the Java method, line by line.
     reached, 4 new zeros each class f from an earlier green run; c rows bb2020 10 -> 7); the README
     verdict. **Still PENDING:** the 2,224 replays at rules level, moved into U8.1's certificate on
     cert37. R8.1 stays `[~]` for the human two-window game (the user's).
+  - **2026-12-22, the certificate: the cert40 / cert40h clean run** (user: "I need a full clean
+    re-run before we can close the backlog"; written in full under U8.1 in
+    `docs/UPSTREAM_BACKLOG.md`). Every suite once on one frozen pair and the seed map: mirror,
+    cross, star, skill squads, options, the views (mirror x3, cross, star), bias, the `replay`
+    suite, the 2,224 replays at model level and the bb2020 300, the BC set 1,000, `gui_check`
+    every mode; all green, 0 parity reds; census zeros all classified in `NEVER_REACHED.md`.
+    Everything R8.1 asks for is done but the human two-window game (`docs/HUMAN_GAME.md`), which
+    is the user's; R8.1 stays `[~]` for that game alone.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
-- [~] **R9.1 A new parity set driven by the BC model.** Not an option on the existing suites:
+- [x] **R9.1 A new parity set driven by the BC model.** (closed 2026-12-22: cert40 1,000 / 1,000, last entry) Not an option on the existing suites:
   its own set, more expensive and run occasionally (a milestone run I start when it makes sense,
   user 2026-12-13, like the
   other suites). Each game: two teams sampled from the FUMBBL replays (the home and away team need
@@ -4388,6 +4402,9 @@ traced to the Java method, line by line.
     GREEN; gate 10 cells x 3 all ok. **bc9 (12-14 12:20, head with the zap + dialog fixes, 20
     new seeds): 20/20 GREEN -- the clean 20.** bc10 (100 games) running. Before that, bc7, 20 new seeds, 19 GREEN; the one red, s1197958, was the kick-off PlaceBallSquare with no client command, now CLIENT_FIELD_COORDINATE + test, merged into cert13 with rounds 2-3);
   - reports and events in the verdict.
+  - **2026-12-22, closed:** the 1,000-game set on the frozen cert40 binaries, 1,000 / 1,000
+    GREEN with states, reports and events SAME in every game (U5.1, U8.1's certificate in
+    `docs/UPSTREAM_BACKLOG.md`).
 
 ---
 

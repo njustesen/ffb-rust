@@ -1050,7 +1050,7 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
 ## U5 — Off-policy sets
 
-- [~] **U5.1 The BC set to done** (what R9.1 leaves open): no `unencoded` decision; the
+- [x] **U5.1 The BC set to done** (closed 2026-12-22: cert40 1,000 / 1,000, last entry) (what R9.1 leaves open): no `unencoded` decision; the
   folded-path `turn_started` red fixed with a Java-derived test; reports, events and the stack in
   the tape verdict (`scripts/bc_set.py`, `tape_replay`, Java `TapeReplay`); the two unchecked
   kinds of decision checked or listed; the `bc` line inside ALL GREEN; then the 1,000 games.
@@ -1431,6 +1431,11 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
     base cells at base (bandc-base jar) **10/10** and u14head (bandc-head jar) **10/10**, plus
     bb2025 / bb2020 vampire with `FFB_HOME_STAR=star.captain_karina_von_riesz` (Tasty Morsel)
     **2/2**; parity, reports, events and stack identical.
+  - **2026-12-22, closed by the cert40 clean run (U8.1's certificate):** the 1,000-game set on
+    the frozen cert40 binaries (`bc_set.py --name cert40 --games 1000 --fixed`, seeds 80001-81000
+    of the seed map, `D:/ffb_bcset/cert40`): **1,000 / 1,000 GREEN**, every game's Rust and Java
+    replay of its tape OK to the end and states, reports and events SAME; no `unencoded`
+    decision; the `bc` line inside `cert_tally.py cert40` GREEN.
 - [x] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
   `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
   cert chain.
@@ -1549,7 +1554,7 @@ Findings of U1 to U6 that need an item of their own.
 
 ## U8 — Certification on the head oracle
 
-- [ ] **U8.1** On one frozen exe and jar: the game suites, options and bias; the views; the
+- [x] **U8.1** (closed 2026-12-22: the certificate is cert40 / cert40h, last entry below) On one frozen exe and jar: the game suites, options and bias; the views; the
   `replay` suite in three editions; all tapes; the BC set; `gui_check`; the replays at model
   level. The certificate names the upstream commit and reports, per edition and per oracle
   point: suite cells, tape commands compared, census reached / reachable, the remaining named
@@ -1579,6 +1584,47 @@ Findings of U1 to U6 that need an item of their own.
     match use the same seed again"): no seed is shared by two games; each suite owns a seed
     block and cell i its own range in it (`scripts/seed_map.py`), the same every run. The cert38
     chain (every cell on 1-2) was stopped after ~25 min; cert38 starts again on the seed map.
+  - **2026-12-22, THE CERTIFICATE: cert40 / cert40h, the clean run** (user 12-22: "I need a full
+    clean re-run before we can close the backlog"). One frozen pair, every suite once on the seed
+    map (`scripts/seed_map.py`, 0 off-map games), started 09:04, parity done 17:20, 0 parity reds.
+    Rust 479c5a709 (sha256: `ffb-parity-cert40.exe` 06883d49, `ffb-server-cert40.exe` ec248e00,
+    `tape_replay-cert40.exe` 4f3d4a25, `ffb-replay-cert40.exe` df46c6ed); jars = cert39 byte for
+    byte (base 93511f97, head 674e8ae3). Oracle points: 3.2.0 and the upstream head (`u14head`,
+    upstream 45ff0dc89). Workspace on 479c5a709: 16,983 passed / 0 failed.
+
+    | part | oracle | result |
+    |---|---|---|
+    | star | head | 4,012 / 4,012 |
+    | cross | head | 4,012 / 4,012 |
+    | mirror | head | 330 / 330 |
+    | skill squads | head | 118 / 118 |
+    | options | head | 129 / 129 |
+    | mirror views x3 (1.0 / 0 / 1e6) | head | 330 / 330, coverage OK x3 |
+    | cross view | head | 4,012 / 4,012, coverage OK |
+    | star view | head | 4,012 / 4,012, coverage OK |
+    | mirror | 3.2.0 | 330 / 330 |
+    | bias | 3.2.0 | 330 / 330 |
+    | skill squads | 3.2.0 | 118 / 118 |
+    | `replay` suite, three editions | 3.2.0 | GREEN: 150 / 150 as the manifest (104 to the whistle, 46 on named limits), 0 regressions |
+    | FUMBBL replays at model level | Java output `cert29_java` (reused by fingerprint) | 2,224 / 2,224 states and actions identical (1,140,873 action records), `replay_parity_check.py` DONE (manifest 46a2426db) |
+    | FUMBBL bb2020 replays (`bb2020_u31`) | `u31_java_u32r` | 300 / 300 states and actions identical (159,491 action records), DONE |
+    | BC set (U5.1 / R9.1) | 3.2.0 | 1,000 / 1,000 GREEN: states, reports and events SAME in every game |
+    | all saved follower tapes (BB2025, the 791-set, bb2020, bb2016) on `tape_replay-cert40` | Java follower output, reused | 2,789 / 2,789 OK to the end, each as its earlier verdict: BB2025 `u21_run` 2,200 (2,251,641 commands); bb2020 `u31_bb2020` 300, `u32_b20` 66, `r61_bb2020_39` 39; bb2016 `u33_bb2016_92` 92 and `92h` 92 (`D:/ffb_scratch/cert40/tapes/summary.txt`) |
+    | `gui_check`, every mode | both | 18 / 18 PASS on the final AI-client jars (`ffb-ai-cert40gg` d4c06660 / `cert40ggh` 700429f8, `ffb-server-cert40.exe`, `D:/ffb_gui_check/cert40gg_full`), 0 client exceptions, 0 panics, 48 sessions, no foreign ones. The AI client (harness) was fixed three times during the run: a model race (`e2b923e1b`), a login race (`7a4a28bb6`), a chain-push answer that named the locked first square and the defender (`0f2858532`, `PushbackChoice` as Java's `PushbackLogicModule`; head `5b8498cdc`). Parity used the cert40 jars, which differ from these only in the AI-client classes. Found for the next phase, not a red here: Rust `StepPushback` pushes the square's occupant and ignores the player the client names (`step_pushback.rs:232-240`), Java pushes the named player (`StepPushback.java:213-216`); only a malformed client answer shows it. |
+
+    Census (`census.py cert40h`, `docs/CENSUS.md`; cross counted 812 / 1,560 / 1,640 games): zeros
+    bb2016 steps 9, reports 13, dialogs 11, dice 5, commands 41; bb2020 steps 16, reports 16,
+    dialogs 14, dice 5, commands 25; bb2025 steps 22, reports 25, dialogs 15, dice 7, commands 18,
+    prayers 1. Every zero classified in `docs/NEVER_REACHED.md` (44998bec0). The 17 new against
+    cert29: 5 the head oracle (Team Captain roll gone, upstream 5f36d8db7; the modified-dodge
+    report, 0391fa3ec; `reRollForTargets` now `reRollForTargetsProperties`, 4f32a2865), 1 the
+    census denominator (prayer 8 renamed `BLESSING_OF_NUFFLE` at head, 44a4a49ff), 7 the evidence
+    source (the Multiple Block steps, played in the skill suite), 4 the fixed seed set (QuickBite,
+    Treacherous, `prayerWasted`, `opponentBlockSelectionProperties`; the last now unit-tested,
+    515b14063). Rests on a unit test alone: bb2016 7, bb2020 3, bb2025 8. Named limits: the
+    census denominators are still read from the 3.2.0 sources; the replay suite's 46 limits as
+    `docs/REPLAY_STOPS_BB2025.md`. After the freeze cert13 adds only that test and harness / script
+    / doc changes (no engine change).
 
 ---
 
