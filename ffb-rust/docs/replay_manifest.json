@@ -1,12 +1,12 @@
 {"java": {"tool": "D:/ffb_star/bin/ffb-ai-cert29.jar", "out": "D:/ffb_replay_parity/cert29_java", "fingerprint": "70901139fe66ebf8f6f0373c60131a0ac4db5fd46b941948403e21b38b460427"},
- "rust": {"tool": "D:/ffb_star/bin/ffb-replay-cert39.exe", "out": "D:/ffb_replay_parity/cert39r_rust"},
+ "rust": {"tool": "D:/ffb_star/bin/ffb-replay-cert40.exe", "out": "D:/ffb_replay_parity/cert40r_rust"},
  "sets": {
   "bb2020_u31": {
     "what": "U3.1: 300 BB2020 FUMBBL replays, downloaded once 2026-12-13/14 (10 s apart), games 2026-03-05 .. 2026-04-12",
     "corpus": ["D:/ffb_replays/bb2020_u31"],
     "java": {"tool": "D:/ffb_star/bin/ffb-ai-u32r.jar", "out": "D:/ffb_replay_parity/u31_java_u32r",
              "fingerprint": "84cadff746977fd75fe83142f3dc9de3e1bc1d56036dba74e8edff8d1fded639"},
-    "rust": {"tool": "D:/ffb_star/bin/ffb-replay-cert39.exe", "out": "D:/ffb_replay_parity/u31_rust_cert39"},
+    "rust": {"tool": "D:/ffb_star/bin/ffb-replay-cert40.exe", "out": "D:/ffb_replay_parity/u31_rust_cert40"},
     "ids": [
       1874872, 1874875, 1874881, 1874882, 1874887, 1874900, 1874901, 1874907, 1874909, 1874910,
       1874911, 1874916, 1874920, 1874921, 1874925, 1874932, 1874943, 1874948, 1874950, 1874951,
