@@ -237,8 +237,8 @@ impl StepDropFallingPlayers {
         // ── Defender fall ──────────────────────────────────────────────────────
 
         let mut defender_state = game.field_model.player_state(&defender_id);
-        let defender_coord = game.field_model.player_coordinate(&defender_id)
-            .unwrap_or(FieldCoordinate::new(0, 0));
+        let defender_coord_opt = game.field_model.player_coordinate(&defender_id);
+        let defender_coord = defender_coord_opt.unwrap_or(FieldCoordinate::new(0, 0));
 
         // Java :127-129: if (FALLING && isRooted) changeRooted(false) -- on the LOCAL state only;
         // the field keeps the bit until the drop (FUMBBL 1964641).
@@ -263,7 +263,9 @@ impl StepDropFallingPlayers {
 
         // (Piling On -- BB2016 / BB2020 -- is `step/action/block/step_drop_falling_players.rs`,
         // Java's `action.block.StepDropFallingPlayers` with the PilingOnBehaviour hooks.)
-        if defender_is_falling && self.injury_result_defender.is_none() {
+        // Java :133: `FALLING && defenderCoordinate != null` -- a target pushed into the crowd is
+        // off the field (StepPushback `fieldModel.remove`) and gets no block injury here.
+        if defender_is_falling && defender_coord_opt.is_some() && self.injury_result_defender.is_none() {
             // Java: pick injuryType based on oldDefenderState
             // Java :139-142, Ball and Chain + Violent Innovator: grantsSpp = attacker has movesRandomly
             // && grantsSppFromSpecialActionsCas && the defender is on the other team.
@@ -341,8 +343,8 @@ impl StepDropFallingPlayers {
         // ── Attacker fall ──────────────────────────────────────────────────────
 
         let mut attacker_state = game.field_model.player_state(&attacker_id);
-        let attacker_coord = game.field_model.player_coordinate(&attacker_id)
-            .unwrap_or(FieldCoordinate::new(0, 0));
+        let attacker_coord_opt = game.field_model.player_coordinate(&attacker_id);
+        let attacker_coord = attacker_coord_opt.unwrap_or(FieldCoordinate::new(0, 0));
 
         // Java :124-126: if (FALLING && isRooted) changeRooted(false) -- on the LOCAL state only;
         // the field keeps the bit until the deferred drop runs (FUMBBL 1964641).
@@ -352,7 +354,9 @@ impl StepDropFallingPlayers {
             }
         }
 
-        let attacker_is_falling = attacker_state.map(|s| s.base() == PS_FALLING).unwrap_or(false);
+        // Java :185: `FALLING && attackerCoordinate != null`.
+        let attacker_is_falling = attacker_state.map(|s| s.base() == PS_FALLING).unwrap_or(false)
+            && attacker_coord_opt.is_some();
 
         if attacker_is_falling {
             if !(self.saboteur_triggered_defender || self.saboteur_triggered_attacker) {
@@ -727,6 +731,27 @@ mod tests {
         // Executing the deferred command performs the drop → ball-carrier drops → ball scatters.
         let _ = ctx.execute_deferred_commands(&mut game, &mut GameRng::new(0));
         assert!(game.field_model.ball_moving, "executing the deferred drop must set the carried ball moving");
+    }
+
+    /// Java bb2025 StepDropFallingPlayers :133 (`defenderCoordinate != null`) and :185
+    /// (`attackerCoordinate != null`): a FALLING player off the field (a multiple-block target
+    /// pushed into the crowd, bb2025 StepPushback `fieldModel.remove`) gets no block injury.
+    #[test]
+    fn a_falling_player_off_the_field_gets_no_block_injury() {
+        let mut game = make_game();
+        add_player(&mut game, "home", "atk", FieldCoordinate::new(5, 5), PS_FALLING);
+        add_player(&mut game, "away", "def", FieldCoordinate::new(6, 5), PS_FALLING);
+        game.field_model.remove_player_coordinate("def");
+        game.field_model.remove_player_coordinate("atk");
+        game.acting_player.player_id = Some("atk".into());
+        game.defender_id = Some("def".into());
+        let mut rng = GameRng::new(7);
+        let mut step = StepDropFallingPlayers::new();
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(step.injury_result_defender.is_none());
+        assert!(out.published.is_empty(), "got {:?}", out.published);
+        assert_eq!(rng.call_count, 0, "no dice consumed");
     }
 
     #[test]

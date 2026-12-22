@@ -158,8 +158,8 @@ impl StepDropFallingPlayers {
         // ── Defender fall ──────────────────────────────────────────────────────
 
         let mut defender_state = game.field_model.player_state(&defender_id);
-        let defender_coord = game.field_model.player_coordinate(&defender_id)
-            .unwrap_or(FieldCoordinate::new(0, 0));
+        let defender_coord_opt = game.field_model.player_coordinate(&defender_id);
+        let defender_coord = defender_coord_opt.unwrap_or(FieldCoordinate::new(0, 0));
 
         // Java PilingOnBehaviour (bb2020 :61-66, bb2016 :66-71): changeRooted(false) on the LOCAL
         // state only; the field keeps the bit until the drop (bb2025 twin: FUMBBL 1964641).
@@ -181,6 +181,13 @@ impl StepDropFallingPlayers {
         }
 
         let defender_is_falling = defender_state.map(|s| s.base() == PS_FALLING).unwrap_or(false);
+        // Java bb2020 PilingOnBehaviour :70-71 (bb2016 :72-73): the injury and the Piling On offer
+        // need `defenderState FALLING && defenderCoordinate != null`. A multiple-block target
+        // pushed into the crowd is off the field (StepPushback :192 `fieldModel.remove`) while
+        // still FALLING -- its crowd-push injury is applied later by StepApothecaryMultiple -- so
+        // it gets no block injury (options overtime bb2020 human_sk seed 40971: Rust rolled armour
+        // for it). `droppedOwnTeam` (:152) has no coordinate test and keeps `defender_is_falling`.
+        let defender_falls_on_field = defender_is_falling && defender_coord_opt.is_some();
 
         // Java: `PilingOn` exists for BB2016 and BB2020 (`skill/bb2016/PilingOn.java`,
         // `skill/bb2020/PilingOn.java`); its behaviour hooks are registered on this class.
@@ -195,7 +202,7 @@ impl StepDropFallingPlayers {
         // AFTER the block injury; the parameters are stashed here and published at the original site.
         let mut defender_drop_params: Vec<StepParameter> = Vec::new();
 
-        if defender_is_falling && self.injury_result_defender.is_none() {
+        if defender_falls_on_field && self.injury_result_defender.is_none() {
             if game.rules == Rules::Bb2016 {
                 defender_drop_params =
                     drop_player_rng(game, rng, &defender_id, false, ApothecaryMode::Defender);
@@ -315,7 +322,7 @@ impl StepDropFallingPlayers {
                         out = out.publish(StepParameter::InjuryResult(Box::new(ko)));
                     }
                 }
-            } else if defender_is_falling {
+            } else if defender_falls_on_field {
                 // Phase 1: check PilingOn eligibility (mirrors the just-computed initial drop).
                 let uses_a_team_reroll = is_option_enabled(game, PILING_ON_USES_A_TEAM_REROLL);
                 let armor_broken = self.injury_result_defender.as_ref()
@@ -439,8 +446,8 @@ impl StepDropFallingPlayers {
         // ── Attacker fall ──────────────────────────────────────────────────────
 
         let mut attacker_state = game.field_model.player_state(&attacker_id);
-        let attacker_coord = game.field_model.player_coordinate(&attacker_id)
-            .unwrap_or(FieldCoordinate::new(0, 0));
+        let attacker_coord_opt = game.field_model.player_coordinate(&attacker_id);
+        let attacker_coord = attacker_coord_opt.unwrap_or(FieldCoordinate::new(0, 0));
 
         // Local only, as above.
         if let Some(s) = attacker_state {
@@ -449,7 +456,10 @@ impl StepDropFallingPlayers {
             }
         }
 
-        let attacker_is_falling = attacker_state.map(|s| s.base() == PS_FALLING).unwrap_or(false);
+        // Java bb2020 PilingOnBehaviour :163-164 (bb2016 :160-161): `attackerState FALLING &&
+        // attackerCoordinate != null`.
+        let attacker_is_falling = attacker_state.map(|s| s.base() == PS_FALLING).unwrap_or(false)
+            && attacker_coord_opt.is_some();
 
         if attacker_is_falling {
             out = out.publish(StepParameter::EndTurn(true));
@@ -598,6 +608,30 @@ mod tests {
         let mut step = StepDropFallingPlayers::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.field_model.player_state("def").unwrap().is_rooted());
+    }
+
+    /// Java bb2020 PilingOnBehaviour :70-71: the block injury needs `defenderCoordinate != null`.
+    /// A multiple-block target pushed into the crowd is removed from the field (bb2020
+    /// StepPushback :192) but stays FALLING until StepApothecaryMultiple applies its crowd-push
+    /// injury, so no armour is rolled for it here (options overtime bb2020 human_sk seed 40971).
+    #[test]
+    fn a_falling_defender_off_the_field_gets_no_block_injury() {
+        for rules in [Rules::Bb2016, Rules::Bb2020] {
+            let mut game = make_game_with_rules(rules);
+            add_player(&mut game, "home", "atk", FieldCoordinate::new(5, 5), PS_STANDING);
+            add_player(&mut game, "away", "def", FieldCoordinate::new(6, 5), PS_FALLING);
+            game.field_model.remove_player_coordinate("def");
+            game.acting_player.player_id = Some("atk".into());
+            game.defender_id = Some("def".into());
+            let mut rng = GameRng::new(7);
+            let mut step = StepDropFallingPlayers::new();
+            let out = step.start(&mut game, &mut rng);
+            assert_eq!(out.action, StepAction::NextStep, "{rules:?}");
+            assert!(step.injury_result_defender.is_none(), "{rules:?}: no block injury off the field");
+            assert!(out.published.is_empty(), "{rules:?}: nothing published, got {:?}", out.published);
+            assert_eq!(rng.call_count, 0, "{rules:?}: no dice consumed");
+            assert_eq!(game.field_model.player_state("def").unwrap().base(), PS_FALLING);
+        }
     }
 
     #[test]
