@@ -527,13 +527,14 @@ def main():
             x, y, w = panel(rx, top, col_w, suites_h, st.get("suites_title", "Parity suites"))
             for i, row in enumerate(shown):
                 yy = y + i * 20
-                screen.blit(font.render(fit(font, str(row.get("name", "")), 150), True, TEXT), (x, yy))
+                # 12-22: names to 205 px (the user could not read "FUMBBL replays 2,224" at 150)
+                screen.blit(font.render(fit(font, str(row.get("name", "")), 205), True, TEXT), (x, yy))
                 live = data.get("live", {}).get(row.get("glob")) if row.get("glob") else None
                 if live is not None:
                     # live: a bar of verdicts over the suite's size, reds in red, minutes idle
                     done, red, newest = live
                     want = max(1, int(row.get("want", 1)))
-                    bx, bw = x + 158, w - 158 - 215
+                    bx, bw = x + 212, w - 212 - 175
                     pygame.draw.rect(screen, BAR, (bx, yy + 4, bw, 12), border_radius=4)
                     pygame.draw.rect(screen, GREEN, (bx, yy + 4, int(bw * min(done, want) / want), 12), border_radius=4)
                     # status-row options (12-15): "red_word" names what a red is for this row
