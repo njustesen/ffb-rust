@@ -127,24 +127,37 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 | Mirror matches: every roster against itself, 3 editions | **330 / 330** identical (head and 3.2.0) |
 | Cross matches: roster against roster, 3 editions | **4,012 / 4,012** identical |
 | Star-player matches | **4,012 / 4,012** identical |
-| Mirror matches with coverage bias in both agents | **330 / 330** identical (3.2.0) |
+| Mirror matches with coverage bias in both agents | **330 / 330** identical (head and 3.2.0) |
 | Skill squads: every skill each edition resolves | **118 / 118** squads identical (head and 3.2.0) |
 | Game options: one game per option value, plus the coverage cells | **129 / 129** identical |
 | Real games: FUMBBL replays re-run through the rules engine (`replay` suite, a seeded sample) | **150 / 150** as the manifest (104 to the whistle, 46 stop on named limits), 0 regressions (3.2.0); the 300 bb2020 tapes (`bb2020_u31`) **300 / 300** |
-| Real games: FUMBBL replays processed from their model changes | **2,224 / 2,224** states identical and **2,224 / 2,224** actions identical (1.14 M records) |
-| BC set: matches played by the behaviour-cloned model | **1,000 / 1,000** identical (states, reports and events) |
+| Real games: FUMBBL replays processed from their model changes | **2,224 / 2,224** states identical and **2,224 / 2,224** actions identical |
+| Real games: every saved follower tape re-run through the Rust rules engine | **2,789 / 2,789** OK to the end (BB2025 2,200, bb2020 405, bb2016 184) |
+| BC set: matches played by the behaviour-cloned model | **1,000 / 1,000** identical (states, reports and events; fixed seeds 80001-81000) |
 | Client view: what the GUI shows, step by step | mirror **330 / 330** at all three scales, cross **4,012 / 4,012**, star **4,012 / 4,012** identical, coverage OK in each |
-| Java GUI client on the Rust server (`gui_check`, every scenario) | 18 / 18 PASS, both revisions (final AI-client jars `cert40gg` / `cert40ggh`), 0 client exceptions, 0 panics |
-| Unit tests | **16,983** passing, 0 failing (`cargo test --workspace` at `479c5a709`) |
+| Java GUI client on the Rust server (`gui_check`, every scenario) | 18 / 18 runs passed (both revisions, AI-client jars `cert41g` / `cert41gh`) |
+| Unit tests | **17,037** passing, 0 failing (`cargo test --workspace` at `ff83d881e`) |
 
-The rows are certification cert40 / cert40h (frozen exe, server, tape_replay and replay
-`*-cert40`, built from `479c5a709`; run 2026-12-22, started 09:04, parity done 17:20, 0 parity
-reds; tallied with `scripts/cert_tally.py`; the manifest is
+The rows are certification cert41 / cert41h (frozen exe, server, tape_replay and replay
+`*-cert41`, built from `ff83d881e`; frozen 2026-12-22 23:32, run started 23:56, game suites and
+views done 2026-12-23, 0 parity reds; tallied with `scripts/cert_tally.py`; the manifest is
 [docs/cert_manifest.json](ffb-rust/docs/cert_manifest.json)): every suite on one frozen Rust build,
-against two Java oracle points, Java 3.2.0 (`cert40`) and the upstream head (`cert40h`, upstream
-`45ff0dc89`). The harness jars are cert39's byte for byte; the GUI check runs on two jars that add
-only the harness's AI-client race and login fixes. Every game of every suite plays its own seed
-from the seed map (0 off-map). Verdict: every row is green. The GUI check passed 18 / 18 on its final run (`cert40gg_full`), after three fixes to the AI client that plays the Java GUI (harness only; the Rust server and engine are the frozen cert40 build).
+against two Java oracle points, Java 3.2.0 (`cert41`) and the upstream head (`cert41h`, upstream
+`45ff0dc89`). cert41 is a full re-run after engine changes: new unit tests for the rows no game
+plays found nine differences from Java in the Rust engine (five fixed in `25fc9d1a5`, four in
+`19e13ea63`), all in
+paths no suite game reaches, and an engine change means every suite again. It follows cert40
+(`ece942a7e`), whose results it repeats row for row; new is the bias suite on the head. The harness
+jars are cert40's byte for byte, the GUI check jars cert40's final ones (`cert40gg` / `cert40ggh`).
+Every game of every suite plays its own seed from the seed map (0 off-map). Verdict (2026-12-23 14:32): every game suite, view, replay suite and model-level replay row, the
+saved tapes, the BC set and the GUI check are green; 0 parity reds. In the BC set one game (seed 80694) was cut off
+by the 1,200 s game limit on the first pass, while the saved-tape check held about 14 of the 16
+cores; its commands and dice were a prefix of cert40's green game of the same seed, and replayed
+it is green (alone and inside the set), with no engine change. Named limit of this run: the Java
+harness has no answer for the Pile Driver chainsaw dialog (`ParityRunner` has no `USE_CHAINSAW`
+case), which no suite game reaches. Not certified here: the skill ledger was run and is not done,
+406 / 411 skills firing (5 silent, none an engine difference; see U9.5 in
+[UPSTREAM_BACKLOG.md](ffb-rust/docs/UPSTREAM_BACKLOG.md)).
 The certification task stays open only for the human two-window game. Since cert15 every edition dispatches its own steps and
 sequences as Java does. A few of these games end where stock Java throws an exception (JD-002,
 JD-001). Rust ports the defect and stops at the same state, and every step up to the stop is

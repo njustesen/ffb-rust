@@ -118,6 +118,34 @@ U1.5 ports): `step/bb2025/step_squig_rage.rs` (11; U9.3: `the_squig_rage_report_
 both apothecary steps), `step/bb2025/kickoff/step_dwarfen_wisdom.rs::the_wisdom_roll_report_and_dialog_carry_the_d3_and_the_allowed_amount`
 (U9.3).
 
+**Carried to the cert41h census (U9.5), 2026-12-23.** cert41 is the full re-run after the U9.1 engine fixes
+(`python -I scripts/census.py cert41h --revision head --replay-suite D:/ffb_replay_suite/cert41`, read-only,
+06:31, output `D:/ffb_scratch/cert41/census_cert41h.md` + `.json`; run before the BC set had finished, so
+without its tapes). Compared with the cert40h head census above (`census_head.json`):
+
+- **Denominators:** identical in every column and edition.
+- **Engine-side zeros** (step ids, report kinds, roll events, dialogs, prayers, stars): the same sets, id for
+  id, in all three editions. No new zero, none now reached. The Rust step run counts from the views are equal
+  for every step of every edition (the fixed seed set, and the nine fixes of U9.1, five in `25fc9d1a5` and four
+  in `19e13ea63`, are in paths no suite game reaches).
+- **Counts:** no report or dialog count is lower. They are higher only by the bias suite, which cert41 ran on
+  the head for the first time (a `game-bias` column: 174 / 240 / 246 games), so the counts quoted above from
+  cert40h read at cert41h: bb2025 dialogs reRollModifierChoice 40,851 and reRollProperties 67,770; reRoll bb2016
+  48,839, bb2020 95,540; bb2020 prayer rolls 2,643 (2,563 in `census_head.json`). Unchanged: bb2025 reRollForTargetsProperties 1, bb2020
+  reRollForTargets 5, PlaceCarriedPlayer 512,436, DwarfenWisdom 16,652, bb2025 prayer rolls 110,
+  BLESSING_OF_NUFFLE 6.
+- **Tape columns:** bb2016 (client commands 42, inducements 1) and bb2020 (26, 4) unchanged. bb2025 with the
+  BC set (1,000 / 1,000 green, done 12:53): client commands 19, inducements 5, the cert40h sets id for id.
+  Without the BC tapes the 06:31 census showed 28 and 8: the 9 commands and 3 inducement kinds that only the BC
+  set fields (clientBlockOrReRollChoiceForTarget, clientBuyInducements, clientPileDriver,
+  clientPrayerSelection, clientPuntToCrowd, clientStartGame, clientSwoop, clientSynchronousMultiBlock,
+  clientUseMultiBlockDiceReRoll; mortuaryAssistant, plagueDoctor, prayers). `docs/CENSUS.md` was regenerated
+  with the BC set at 13:04 (`python -I scripts/census.py cert41h --revision head --bc-set cert41 --replay-suite
+  D:/ffb_replay_suite/cert41 --out docs/CENSUS.md --json D:/ffb_scratch/cert41/census_cert41h.json`); its zero
+  sets equal `census_head.json`'s in every column of every edition.
+
+The classes, the Counts table and the unit-test-only figures below are therefore unchanged at cert41h.
+
 ## Counts
 
 On the head denominators (zero counts from `D:/ffb_scratch/census_head/census_head.json`). The 3.2.0 denominators

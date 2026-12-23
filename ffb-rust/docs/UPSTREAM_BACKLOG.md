@@ -1643,8 +1643,8 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
     bb2020 StepApplyKickoffResult ran checkSetup before the moved-player check (`:283`); bb2020
     StepSelectGazeTarget's confirm dialog carried no agent prompt (`:213-214`). ffb-engine 9,034
     passed.
-  - 2026-12-23 (`19e13ea63`): the four observed differences. Three were real and are ported:
-    selecting an own team-mate as blitz target restores the turn mode and goes on (bb2020
+  - 2026-12-22 23:18 (`19e13ea63`): the four differences still open, all four ported (with the
+    five above, nine in U9.1): selecting an own team-mate as blitz target restores the turn mode and goes on (bb2020
     `StepSelectBlitzTarget.java:263-266`, bb2025 `:259-262`; the gaze twin was already right);
     the bb2025 Team Captain setup check runs before the no-coordinate skip
     (`SetupMechanic.java:73-75`); bb2016 petty cash puts `DialogPettyCashParameter` on the game
@@ -1688,13 +1688,127 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
     `dropped_skills`; the pastries and `josefBugman` inducements are not in the purchase lists).
     Head counts: engine-side b = 0 in every column; unit-test-only bb2016 10, bb2020 16, bb2025
     29. ffb-engine 9,061 passed.
-- [~] **U9.4 Merge, workspace tests, freeze cert41.** `cargo test --workspace` green, then exe,
+- [x] **U9.4 Merge, workspace tests, freeze cert41.** (closed 2026-12-22 23:32) `cargo test --workspace` green, then exe,
   server, tape_replay, replay and both jars frozen.
-- [ ] **U9.5 cert41: every suite once.** As cert40, plus bias on head and the skill ledger: game
+  - 2026-12-22 23:32: frozen in `D:/ffb_star/bin` from Rust `ff83d881e` (cert13, the U9.1 and U9.3
+    merges in; workspace 17,037 passed / 0 failed). sha256: `ffb-parity-cert41.exe` =
+    `ffb-parity-cert41h.exe` 01d8fa84c342963c85f9041a9f776bbdd93d3029b79c22181cac737ad98ba6f8,
+    `ffb-server-cert41.exe` 9b8cc00e15a4b8cbcd0eeb4058742a9eab2a60a344ed0b736eaaceeb0990358b,
+    `tape_replay-cert41.exe` d8ab4d2557272ffe3439d3b4d2ffd9619343930b485d2ca89418ca657424f0cf,
+    `ffb-replay-cert41.exe` 05981d79b7492f99182d01b88c20701cbc28d67cfc02c5e196b01abfa47ed637.
+    The jars are cert40's byte for byte (no Java change since): `ffb-ai-cert41.jar` 93511f97 (3.2.0),
+    `ffb-ai-cert41h.jar` 674e8ae3 (u14head, upstream 45ff0dc89), and for the GUI check
+    `ffb-ai-cert41g.jar` d4c06660 / `ffb-ai-cert41gh.jar` 700429f8 (= `cert40gg` / `cert40ggh`).
+    Because the jars did not change, Java's game-suite output comes from the Java-output cache.
+    Smoke roots (one cell at each oracle point): `D:/ffb_scratch/cert41/smoke_base`, `smoke_head`.
+- [x] **U9.5 cert41: every suite once.** (done 2026-12-23 14:32; the skill ledger is run and NOT DONE, 406 / 411, see below) As cert40, plus bias on head and the skill ledger: game
   suites, views, the `replay` suite, the 2,224 + 300 replays, all 2,789 tapes, the BC set 1,000,
   `gui_check` 18, census. A red that needs an engine fix means the run again.
-- [ ] **U9.6 The cert41 certificate.** Written here, README, `cert_manifest.json`, HISTORY;
+  - **2026-12-23, THE CERTIFICATE: cert41 / cert41h, the full re-run after engine changes.** One
+    frozen pair (U9.4), every suite once on the seed map (`scripts/seed_map.py`, 0 off-map games
+    at head and at base), started 2026-12-22 23:56 (`D:/ffb_scratch/cert41/cert41_chain.cmd` and the
+    view, BC, replay, tape and GUI launchers beside it); head game suites done 02:35, head bias
+    02:52, the 3.2.0 suites and the replay suite 04:23, mirror views 05:40, star view 05:50, cross
+    view 06:08, the model-level replays 06:06, the saved tapes about 12:45, the BC set 12:53.
+    **0 parity reds.** Why it
+    was run: the U9.1 unit tests found nine differences from Java in the Rust engine
+    (five fixed in `25fc9d1a5`, four in `19e13ea63`), and an engine change means every suite again. All nine are in
+    paths no suite game reaches (the rows of `docs/NEVER_REACHED.md` no game plays), which is why
+    cert40 was green with them in and why cert41 repeats cert40's numbers row for row. Oracle
+    points: 3.2.0 and the upstream head (`u14head`, upstream 45ff0dc89). Java's game-suite output
+    came from the Java-output cache (same jars as cert40); of the sweep suites Java played only
+    the new head bias suite (330 cells `java=miss`, 660 games, seed block 120,001-120,660).
+
+    | part | oracle | result |
+    |---|---|---|
+    | star | head | 4,012 / 4,012 |
+    | cross | head | 4,012 / 4,012 |
+    | mirror | head | 330 / 330 |
+    | bias (new at head) | head | 330 / 330 |
+    | skill squads | head | 118 / 118 |
+    | options | head | 129 / 129 |
+    | mirror views x3 (1.0 / 0 / 1e6) | head | 330 / 330, coverage OK x3 |
+    | cross view | head | 4,012 / 4,012, coverage OK |
+    | star view | head | 4,012 / 4,012, coverage OK |
+    | mirror | 3.2.0 | 330 / 330 |
+    | bias | 3.2.0 | 330 / 330 |
+    | skill squads | 3.2.0 | 118 / 118 |
+    | `replay` suite, three editions | 3.2.0 | GREEN: 150 / 150 as the manifest (104 to the whistle, 46 on named limits), 0 regressions; commands compared 133,875 / 133,875 |
+    | FUMBBL replays at model level | Java output `cert29_java` (reused by fingerprint) | 2,224 / 2,224 states and actions identical, `replay_parity_check.py` DONE on `ffb-replay-cert41.exe` (`D:/ffb_replay_parity/check_cert41.txt`; the tracked `docs/replay_manifest.json` names it) |
+    | FUMBBL bb2020 replays (`bb2020_u31`) | `u31_java_u32r` | 300 / 300 states and actions identical, DONE (`check_cert41_u31.txt`) |
+    | BC set (U5.1 / R9.1) | 3.2.0 | 1,000 / 1,000 GREEN, 0 RED, fixed seeds 80001-81000, done 12:53 (`D:/ffb_bcset/cert41/verdicts.txt`, `summary.txt`); one game needed a second pass, see below |
+    | all saved follower tapes (BB2025, the 791-set, bb2020, bb2016) on `tape_replay-cert41` | Java follower output, reused | 2,789 / 2,789 OK to the end, 0 not OK: BB2025 `u21_run` 2,200 (2,251,641 commands); bb2020 `u31_bb2020` 300, `u32_b20` 66, `r61_bb2020_39` 39; bb2016 `u33_bb2016_92` 92 and `92h` 92 (`D:/ffb_scratch/v/cert41_tapes.txt`). The summary lists 29 sets, every one with 0 not OK (`D:/ffb_scratch/cert41/tapes/summary.txt`; the other 23, the `r61_bb25_c*`, `r61_791`, `r61f_follow*` and `replay_suite_*` sets, are not in the 2,789 count; 6,816 tape runs in all) |
+    | `gui_check`, every mode | both | 18 / 18 runs passed, 28 games, 0 failed (9 runs per revision: games 3, bot 2, bots 2, spectator, replay, timer, resume, admin, generated 2; `ffb-ai-cert41g` d4c06660 / `cert41gh` 700429f8 with `ffb-server-cert41.exe`, `D:/ffb_gui_check/cert41/chain.log`, 12:51 to 14:31) |
+
+    Tally: `python -I scripts/cert_tally.py cert41h --revision head` and `cert41 --revision base`,
+    every row above as printed, `SEED MAP OK` in both (re-run by an agent 2026-12-23 06:25).
+    BC set, seed 80694: on the first pass the game was cut off by the 1,200 s game limit while the
+    machine was overloaded (the saved-tape check used about 14 of 16 cores): `RED unfinished
+    commands=866`. Its commands and dice were a prefix of cert40's green game of the same seed.
+    Replayed alone it was green (`D:/ffb_bcset/cert41_repro`), and replayed inside the set it is
+    GREEN (999 commands, compare SAME states=1000 reports=824 events=1160). The first-pass verdict
+    file with the time-out line is kept as `D:/ffb_bcset/cert41/verdicts_with_timeout_80694.txt`.
+    No engine change.
+    Census (`census.py cert41h --revision head`, head denominators, 06:31, without the BC tapes;
+    `D:/ffb_scratch/cert41/census_cert41h.md` + `.json`): against the cert40h head census
+    (`D:/ffb_scratch/census_head/census_head.json`) the denominators are identical and every
+    engine-side zero set is the same id for id: bb2016 steps 9, reports 13, roll events 5,
+    dialogs 12; bb2020 steps 16, reports 16, roll events 5, dialogs 16; bb2025 steps 25, reports
+    28, roll events 7, dialogs 14, prayers 0; stars 0. The Rust step run counts of the views are
+    equal for every step; no report or dialog count is lower, they rise only by the head bias
+    suite (new `game-bias` column, 174 / 240 / 246 games). Tape columns: bb2016 (commands 42,
+    inducements 1) and bb2020 (26, 4) unchanged; bb2025 with the BC tapes: commands 19,
+    inducements 5, as cert40h (without the BC tapes 28 and 8, the 12 more being
+    exactly what only the BC set fields). `docs/CENSUS.md` regenerated with the BC set
+    2026-12-23 13:04 (`python -I scripts/census.py cert41h --revision head --bc-set cert41
+    --replay-suite D:/ffb_replay_suite/cert41 --out docs/CENSUS.md --json
+    D:/ffb_scratch/cert41/census_cert41h.json`): every zero set, tape columns included, equals
+    the cert40h head census id for id; prayers 0 and stars 0 in every edition. Classes and unit-test-only counts
+    as `docs/NEVER_REACHED.md` (head denominators): bb2016 10, bb2020 16, bb2025 29; engine-side
+    class b 0.
+    Skill ledger: **run, NOT DONE: 406 / 411** (`D:/ffb_ledger/cert41`, 2026-12-23, 8,354
+    mirror / cross / star jobs + 123 skill jobs on the frozen exe; `skill_parity_check.py`:
+    suites ok, skill 118 / 118, 5 skills silent; cert14 was 410 / 411). `scripts/skill_ledger.py`
+    reads no suite log: `run` plays its own Rust-only bench schedule (about 55,000 games on the
+    old seeds 1-100 / 1-3 / 1-2 / 1-20, none on the seed map), and `--bench` always plays at the
+    head revision (`crates/ffb-parity/src/runner.rs:3370-3386` sets no revision), so cert14's
+    count (3.2.0 behaviour) and this one are not the same measurement. None of the five is an
+    engine difference (Java 3.2.0 and head classes compared; the certified games' own
+    `seed_N_rust_skills.json` agree, e.g. Break Tackle 3,473 touches in the 3.2.0 suites and 0 in
+    the head suites):
+    - bb2025 Break Tackle: at the head an optional dodge modifier picked in the
+      reRollModifierChoice dialog (head `skill/bb2025/BreakTackle.java:27-46`); neither harness
+      picks one (`ParityRunner.java:2299-2318`).
+    - bb2025 Whirling Dervish: the head asks the Ball and Chain re-roll only when the move
+      carries a reRollBallAndChain setting (head bb2025 `StepMoveBallAndChain.java:191`); the
+      harness sends none.
+    - bb2025 Swift as the Breeze: the dodge and jump uses moved into the same modifier dialog;
+      the rush use is rare.
+    - bb2025 Bugman's XXXXXX: the head server takes it from a bought josefBugman inducement
+      (head `StepBuyInducements.java:713-725`), not in the purchase lists.
+    - bb2020 Yoink: chance in the ledger's seeds; it fires in the certified head star games.
+    Also seen: the bb2025 Team Captain roll is gone at the head (upstream 5f36d8db7), and bb2020
+    Quick Bite fires only in the ledger's 5 hunted-seed jobs (`data/teams_skills/seed_hunts.json`),
+    which left the skill suite on 12-05 and are not on the seed map (the check now expects 118
+    suite verdicts). Open for the next jar (user's call): harness rules that pick a modifier and
+    send the Ball and Chain setting; the ledger read from the certified games at both oracle
+    points; `--bench` honouring `--server-revision`.
+    Named limits: `ParityRunner.handleDialog` has no `USE_CHAINSAW` case (U9.1; no suite game
+    reaches the Pile Driver chainsaw dialog; it goes in with the next jar); a client pushback
+    naming an unknown player id (U9.2; no client or harness sends it); and cert40's: the replay
+    suite's 46 limits as `docs/REPLAY_STOPS_BB2025.md`.
+- [x] **U9.6 The cert41 certificate.** (2026-12-23) Written here, README, `cert_manifest.json`, HISTORY;
   cert13, u15 and main pushed.
+  - 2026-12-23, drafted: the U9.5 entry above is the certificate; `README.md` (the results table
+    and the paragraph under it name cert41 / cert41h), `docs/cert_manifest.json` (the cert41
+    entry, sha256 of the five binaries and four jars; cert40's is in git history, `ece942a7e`),
+    `docs/HISTORY.md` (the 2026-12-23 row), `docs/replay_manifest.json` (both `rust` entries on
+    `ffb-replay-cert41.exe`), `docs/NEVER_REACHED.md` (the paragraph "Carried to the cert41h
+    census"); `docs/CENSUS.md` is cert41h's, regenerated with the BC set 2026-12-23 13:04. What
+    the certificate says: cert41 is a full re-run after engine
+    changes; the nine differences (five in `25fc9d1a5`, four in `19e13ea63`) were in paths no
+    suite game reaches; every number equals cert40's, plus bias on the head; the skill ledger is
+    not done (406 / 411). Open: the `gui_check` row. Not pushed yet.
 - [ ] **U9.7 Repo clean-up.** Run folders and chain logs out of the repo root into one ignored
   `runs/`; merged agent branches deleted; a docs index, closed backlogs archived; README checked.
 - [ ] **U9.8 D: clean-up.** Only this project's `D:/ffb_*` folders: superseded cert output
