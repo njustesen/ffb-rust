@@ -10,6 +10,7 @@ pub mod census;
 pub mod convert;
 pub mod enum_maps;
 pub mod harness;
+pub mod runner;
 pub mod stack_convert;
 
 #[cfg(test)]

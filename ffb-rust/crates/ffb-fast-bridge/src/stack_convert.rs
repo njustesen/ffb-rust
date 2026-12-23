@@ -40,7 +40,7 @@ fn step_of_name(name: &str) -> Result<StepId, String> {
         .ok_or_else(|| format!("unknown step id {name}"))
 }
 
-fn label_of_java(java: &str) -> Result<Label, String> {
+pub fn label_of_java(java: &str) -> Result<Label, String> {
     let rust = labels::from_java(java);
     Label::ALL
         .iter()
