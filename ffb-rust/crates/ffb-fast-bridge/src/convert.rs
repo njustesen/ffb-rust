@@ -11,7 +11,8 @@ use ffb_fast::board::{Board, Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
 use ffb_fast::enums as fe;
 use ffb_fast::geom::Coord;
 use ffb_fast::pstate::PState;
-use ffb_fast::state::{ap, td, Acting, Position, Scalars, SkillSet, TurnData};
+use ffb_fast::props::{PropSet, PROP_KEYS};
+use ffb_fast::state::{ap, td, Acting, PlayerData, Position, Scalars, SkillSet, TurnData};
 use ffb_model::model::acting_player::ActingPlayer;
 use ffb_model::model::game::Game;
 use ffb_model::types::FieldCoordinate;
@@ -237,12 +238,44 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         ball_in_play: fm.ball_in_play,
         out_of_bounds: fm.out_of_bounds,
     };
+    let mut players = [PlayerData::EMPTY; SLOTS];
+    for s in 0..SLOTS {
+        let Some(id) = map.id(s as Slot) else { continue };
+        let p = game.player(id).ok_or_else(|| format!("player {id} not found"))?;
+        players[s] = player_data(p)?;
+    }
     Ok(Position {
         g,
         acting: acting(&game.acting_player, map)?,
         turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
         board,
+        players,
     })
+}
+
+/// What the rules read of a model `Player` (F3.2).
+pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, String> {
+    let stats = [
+        small(p.movement_with_modifiers(), "MA")?,
+        small(p.strength_with_modifiers(), "ST")?,
+        small(p.agility_with_modifiers(), "AG")?,
+        small(p.passing_with_modifiers(), "PA")?,
+        small(p.armour_with_modifiers(), "AV")?,
+    ];
+    let mut skills = SkillSet::EMPTY;
+    for s in p.all_skill_ids() {
+        skills.insert(fe::SkillId::from_u8(s as u8));
+    }
+    let mut used = SkillSet::EMPTY;
+    for s in &p.used_skills {
+        used.insert(fe::SkillId::from_u8(*s as u8));
+    }
+    let mut temp = PropSet::EMPTY;
+    for (_, key) in &p.temporary_properties {
+        let i = PROP_KEYS.iter().position(|k| k == key).ok_or_else(|| format!("unknown property {key}"))?;
+        temp.0[i >> 6] |= 1u64 << (i & 63);
+    }
+    Ok(PlayerData::new(stats, skills, used, temp))
 }
 
 /// The fields in which two positions differ, as text; empty when they are equal.
@@ -271,6 +304,16 @@ pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
         let f = (fast.board.coord(s), fast.board.state(s), fast.board.arrival(s));
         if e != f {
             out.push(format!("player {} (slot {s}): engine {e:?} | fast {f:?}", map.id(s).unwrap_or("-")));
+        }
+    }
+    for s in 0..SLOTS {
+        if engine.players[s] != fast.players[s] {
+            out.push(format!(
+                "player data {} (slot {s}): engine {:?} | fast {:?}",
+                map.id(s as Slot).unwrap_or("-"),
+                engine.players[s],
+                fast.players[s]
+            ));
         }
     }
     if let Err(e) = fast.board.check() {

@@ -228,6 +228,13 @@ def generate():
         m.append(f"    (EngineStepId::{v}, StepId::{v}),")
     m.append("];")
     m.append("")
+    skill_ids = next(vs for name, _, vs in enums if name == "SkillId")
+    m.append("/// Every engine skill id with its fast-core copy.")
+    m.append(f"pub const SKILL_IDS: [(ffb_model::enums::SkillId, ffb_fast::enums::SkillId); {len(skill_ids)}] = [")
+    for v in skill_ids:
+        m.append(f"    (ffb_model::enums::SkillId::{v}, ffb_fast::enums::SkillId::{v}),")
+    m.append("];")
+    m.append("")
     return "\n".join(e), "\n".join(t), "\n".join(m)
 
 

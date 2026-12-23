@@ -12,6 +12,7 @@
 use crate::board::{Board, Slot, NO_SLOT, TEAM_SLOTS};
 use crate::enums::{GameStatus, LeaderState, PlayerAction, SkillId, TurnMode, Weather};
 use crate::geom::Coord;
+use crate::props::{skill_props, Prop, PropSet};
 use crate::pstate::PState;
 
 /// A set of skills by `SkillId` number (204 ids).
@@ -185,6 +186,112 @@ impl Acting {
     }
 }
 
+/// Stat indices of [`PlayerData::stats`] (the model's `STAT_MA..STAT_AV`).
+pub mod stat {
+    pub const MA: usize = 0;
+    pub const ST: usize = 1;
+    pub const AG: usize = 2;
+    pub const PA: usize = 3;
+    pub const AV: usize = 4;
+}
+
+/// What the rules read of one `Player` (F3.2). Stats are the model's `*_with_modifiers()`
+/// values: whoever changes a temporary modifier writes the new value here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PlayerData {
+    /// MA, ST, AG, PA, AV with modifiers.
+    pub stats: [i8; 5],
+    /// `all_skill_ids()`: starting, extra and temporary skills.
+    skills: SkillSet,
+    /// `Player.used_skills`.
+    pub used: SkillSet,
+    /// `Player.temporary_properties`: properties granted without a skill.
+    temp_props: PropSet,
+    /// The properties of `skills` and `temp_props` together (kept by the setters).
+    props: PropSet,
+}
+
+impl PlayerData {
+    pub const EMPTY: PlayerData = PlayerData {
+        stats: [0; 5],
+        skills: SkillSet::EMPTY,
+        used: SkillSet::EMPTY,
+        temp_props: PropSet::EMPTY,
+        props: PropSet::EMPTY,
+    };
+
+    pub fn new(stats: [i8; 5], skills: SkillSet, used: SkillSet, temp_props: PropSet) -> PlayerData {
+        let mut p = PlayerData { stats, skills, used, temp_props, props: PropSet::EMPTY };
+        p.refresh();
+        p
+    }
+
+    fn refresh(&mut self) {
+        let mut props = self.temp_props;
+        let mut i = 0;
+        while i < SkillId::COUNT {
+            let s = SkillId::ALL[i];
+            if self.skills.has(s) {
+                props.add(skill_props(s));
+            }
+            i += 1;
+        }
+        self.props = props;
+    }
+
+    #[inline]
+    pub const fn skills(&self) -> &SkillSet {
+        &self.skills
+    }
+
+    #[inline]
+    pub const fn temp_props(&self) -> &PropSet {
+        &self.temp_props
+    }
+
+    /// `Player::has_skill`.
+    #[inline]
+    pub const fn has_skill(&self, s: SkillId) -> bool {
+        self.skills.has(s)
+    }
+
+    /// `Player::has_skill_property_in(Rules::Bb2025, ..)`.
+    #[inline]
+    pub const fn has_prop(&self, p: Prop) -> bool {
+        self.props.has(p)
+    }
+
+    /// `Player::has_unused_skill_property`: an unused skill with the property, or a temporary
+    /// property grant.
+    pub fn has_unused_prop(&self, p: Prop) -> bool {
+        if self.temp_props.has(p) {
+            return true;
+        }
+        if !self.props.has(p) {
+            return false;
+        }
+        let mut i = 0;
+        while i < SkillId::COUNT {
+            let s = SkillId::ALL[i];
+            if self.skills.has(s) && !self.used.has(s) && skill_props(s).has(p) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn set_skills(&mut self, skills: SkillSet) {
+        self.skills = skills;
+        self.refresh();
+    }
+
+    pub fn set_temp_props(&mut self, temp_props: PropSet) {
+        self.temp_props = temp_props;
+        self.refresh();
+    }
+}
+
 /// `Game` and `FieldModel` scalars.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Scalars {
@@ -226,6 +333,8 @@ pub struct Position {
     /// Home, away.
     pub turn: [TurnData; 2],
     pub board: Board,
+    /// By slot.
+    pub players: [PlayerData; crate::board::SLOTS],
 }
 
 impl Position {

@@ -10,6 +10,13 @@ use std::time::Instant;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--gen-props") {
+        // F3.2: write the skill-property table of the fast core from the engine's own data.
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../ffb-fast/src/props.rs");
+        std::fs::write(path, ffb_fast_bridge::props_gen::generate()).expect("write props.rs");
+        println!("fast-bench: wrote {path}");
+        return;
+    }
     let mut home = "lineman".to_string();
     let mut away = "lineman".to_string();
     let (mut first, mut last) = (1u64, 10u64);
