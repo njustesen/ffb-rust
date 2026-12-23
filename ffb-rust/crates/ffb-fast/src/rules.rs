@@ -61,6 +61,12 @@ pub mod act {
     pub const PUSH_TO: u8 = 8;
     /// `Action::Followup { follow }`: `a` = 0 / 1.
     pub const FOLLOWUP: u8 = 9;
+    /// `Action::SelectPlayer { player_id }`: `a` = the player's slot.
+    pub const SELECT_PLAYER: u8 = 10;
+    /// `Action::Block { defender_id }`: `a` = the defender's slot.
+    pub const BLOCK: u8 = 11;
+    /// `Action::BlitzMove { path }`.
+    pub const BLITZ_MOVE: u8 = 12;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

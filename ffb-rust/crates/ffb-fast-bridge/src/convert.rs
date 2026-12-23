@@ -12,7 +12,7 @@ use ffb_fast::enums as fe;
 use ffb_fast::geom::Coord;
 use ffb_fast::pstate::PState;
 use ffb_fast::props::{PropSet, PROP_KEYS};
-use ffb_fast::state::{ap, ind, opt, td, Acting, MoveSq, MoveSquares, PlayerData, Position, Scalars, SkillSet, TurnData};
+use ffb_fast::state::{ap, ind, opt, td, ts, Acting, MoveSq, MoveSquares, PlayerData, Position, Scalars, SkillSet, TargetSel, TurnData};
 use ffb_model::model::acting_player::ActingPlayer;
 use ffb_model::model::game::Game;
 use ffb_model::types::FieldCoordinate;
@@ -124,6 +124,7 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
         flags,
         acted,
         inducements: inducement_bits(&t.inducement_set),
+        blitzing: map.opt(&t.blitzing_player_id, "blitzing player")?,
     })
 }
 
@@ -209,9 +210,30 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     if fm.carried_player.is_some() {
         return Err("a carried player".into());
     }
-    if fm.target_selection_state.is_some() || game.folded_blitz_target.is_some() {
-        return Err("a target selection".into());
-    }
+    let target = match &fm.target_selection_state {
+        None => None,
+        Some(t) => {
+            use ffb_model::model::target_selection_state::TargetSelectionStatus as S;
+            let mut used_skills = SkillSet::EMPTY;
+            for s in &t.used_skills {
+                used_skills.insert(fe::SkillId::from_u8(*s as u8));
+            }
+            Some(TargetSel {
+                status: match t.status {
+                    S::STARTED => ts::STARTED,
+                    S::CANCELED => ts::CANCELED,
+                    S::SELECTED => ts::SELECTED,
+                    S::SKIPPED => ts::SKIPPED,
+                    S::FAILED => ts::FAILED,
+                },
+                selected: map.opt(&t.selected_player_id, "blitz target")?,
+                committed: t.committed,
+                old_state: t.old_acting_player_state.map(|p| PState(p.id())),
+                used_skills,
+            })
+        }
+    };
+    let folded_blitz_target = map.opt(&game.folded_blitz_target, "folded blitz target")?;
     if game.original_bombardier.is_some() || game.throw_two_bombs.is_some() {
         return Err("bomb pass state".into());
     }
@@ -299,6 +321,8 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         players[s] = player_data(p)?;
     }
     Ok(Position {
+        target,
+        folded_blitz_target,
         g,
         acting: acting(&game.acting_player, map)?,
         turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
@@ -353,6 +377,15 @@ pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
     let mut out = Vec::new();
     if engine.g != fast.g {
         out.push(format!("scalars: engine {:?} | fast {:?}", engine.g, fast.g));
+    }
+    if engine.target != fast.target {
+        out.push(format!("target selection: engine {:?} | fast {:?}", engine.target, fast.target));
+    }
+    if engine.folded_blitz_target != fast.folded_blitz_target {
+        out.push(format!(
+            "folded blitz target: engine {} | fast {}",
+            engine.folded_blitz_target, fast.folded_blitz_target
+        ));
     }
     if engine.acting != fast.acting {
         out.push(format!("acting: engine {:?} | fast {:?}", engine.acting, fast.acting));
@@ -412,7 +445,7 @@ mod tests {
     fn every_decision_of_a_lineman_game_converts() {
         let mut g = new_oracle_game(3, "lineman", "lineman");
         let mut p = Player::new(AgentKind::Random, 3);
-        let (mut ok, mut refused) = (0, 0);
+        let (mut ok, refused) = (0, 0);
         while !g.is_finished() && g.current_prompt().is_some() {
             let map = SlotMap::of(g.game()).unwrap();
             match position_of(g.game(), &map) {
@@ -428,11 +461,8 @@ mod tests {
                         assert_eq!(pos.board.player_at(c), want, "square {c:?}");
                     }
                 }
-                // The one state of a lineman game the position does not hold yet.
-                Err(why) => {
-                    assert_eq!(why, "a target selection");
-                    refused += 1;
-                }
+                // A lineman game has no state the position does not hold.
+                Err(why) => panic!("not converted: {why}"),
             }
             let side = g.active_side();
             let action = p.act(&g);
@@ -466,6 +496,30 @@ mod tests {
             ("rerolls", Box::new(|x| x.turn_data_home.rerolls += 1)),
             ("blitz_used", Box::new(|x| x.turn_data_away.blitz_used = !x.turn_data_away.blitz_used)),
             ("turn_nr", Box::new(|x| x.turn_data_away.turn_nr += 1)),
+            ("blitzing player", Box::new(|x| {
+                x.turn_data_home.blitzing_player_id = match x.turn_data_home.blitzing_player_id {
+                    Some(_) => None,
+                    None => Some(x.team_home.players[2].id.clone()),
+                };
+            })),
+            ("target selection", Box::new(|x| {
+                x.field_model.target_selection_state = match x.field_model.target_selection_state {
+                    Some(_) => None,
+                    None => Some(Default::default()),
+                };
+            })),
+            ("target committed", Box::new(|x| {
+                let mut t = x.field_model.target_selection_state.clone().unwrap_or_default();
+                t.committed = !t.committed;
+                t.select();
+                x.field_model.target_selection_state = Some(t);
+            })),
+            ("folded blitz target", Box::new(|x| {
+                x.folded_blitz_target = match x.folded_blitz_target {
+                    Some(_) => None,
+                    None => Some(x.team_away.players[1].id.clone()),
+                };
+            })),
             ("wizard", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(
                 ffb_model::inducement::inducement::Inducement::new("wizard", 1, vec![ffb_model::inducement::usage::Usage::SPELL])))),
             ("rock", Box::new(|x| x.turn_data_away.inducement_set.add_inducement(

@@ -133,6 +133,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !pos.players[slot as usize].has_skill(SkillId::TakeRoot) || pos.acting.used_skills.has(SkillId::TakeRoot) {
         return Flow::Next;
     }
+    // `step.commitTargetSelection()`
+    pos.commit_target();
     let roll = ctx.dice.d6(RollKind::Other);
     pos.acting.used_skills.insert(SkillId::TakeRoot);
     // `minimum_roll_confusion(true)`

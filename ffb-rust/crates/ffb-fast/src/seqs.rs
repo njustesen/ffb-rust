@@ -274,6 +274,172 @@ pub fn block(fx: &mut Fx, params: &BlockParams) {
     push(fx, &seq);
 }
 
+/// `generator/bb2025/select_blitz_target.rs` `SelectBlitzTarget::build_sequence`.
+pub fn select_blitz_target(fx: &mut Fx) {
+    let mut seq = Seq::new();
+    let fl = Label::END_BLITZING;
+    seq.add_labelled(StepId::SelectBlitzTarget, Label::SELECT, &[(K::GotoLabelOnEnd, fl as i32)]);
+    Activation::new(fl).add_to(&mut seq);
+    seq.add(StepId::JumpUp, &[(K::GotoLabelOnFailure, fl as i32)]);
+    seq.add(StepId::StandUp, &[(K::GotoLabelOnFailure, fl as i32)]);
+    seq.add_labelled(StepId::SelectBlitzTargetEnd, fl, &[]);
+    push(fx, &seq);
+}
+
+/// The one-step sequence of a failed blitz target selection (`StepSelectBlitzTargetEnd`):
+/// END_MOVING with END_PLAYER_ACTION.
+pub fn end_moving_ending_the_action(fx: &mut Fx) {
+    let mut seq = Seq::new();
+    seq.add(StepId::EndMoving, &[(K::EndPlayerAction, 1)]);
+    push(fx, &seq);
+}
+
+/// `generator/bb2025/blitz_move.rs` `BlitzMoveParams`. The path itself is `Ctx::path`.
+pub struct BlitzMoveParams {
+    /// The path has squares (`!move_stack.is_empty()`); its length.
+    pub move_stack_len: usize,
+    pub gaze_victim: Slot,
+    pub move_start: Coord,
+}
+
+/// `BlitzMove::build_sequence`: the Move sequence without the activation block, the foul
+/// appearance, the dump-off and the gaze.
+pub fn blitz_move(fx: &mut Fx, params: &BlitzMoveParams) {
+    let mut seq = Seq::new();
+    let fl = Label::END_MOVING as i32;
+    let fall = Label::STEADY_FOOTING as i32;
+    let victim = if params.gaze_victim == crate::board::NO_SLOT { NO_PLAYER as i32 } else { params.gaze_victim as i32 };
+    let init = [(K::GotoLabelOnEnd, fl), (K::GazeVictimId, victim), (K::MoveStack, params.move_stack_len as i32)];
+    seq.add(StepId::InitMoving, if params.move_stack_len > 0 { &init[..] } else { &init[..2] });
+    seq.add(
+        StepId::MoveBallAndChain,
+        &[(K::GotoLabelOnEnd, fl), (K::GotoLabelOnFallDown, Label::FALL_DOWN as i32)],
+    );
+    seq.add(StepId::Move, &[]);
+    seq.add(StepId::GoForIt, &[(K::GotoLabelOnFailure, fall)]);
+    seq.add(StepId::GoForIt, &[(K::GotoLabelOnFailure, fall), (K::BallAndChainGfi, 1)]);
+    seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
+    seq.add(StepId::Tentacles, &[(K::GotoLabelOnSuccess, fl)]);
+    let jump = [(K::GotoLabelOnFailure, fall), (K::MoveStart, params.move_start.pack() as i32)];
+    seq.add(StepId::Jump, if params.move_start.is_some() { &jump[..] } else { &jump[..1] });
+    seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
+    seq.add(StepId::MoveDodge, &[(K::GotoLabelOnFailure, fall)]);
+    seq.add(StepId::DivingTackle, &[(K::GotoLabelOnSuccess, Label::RETRY_DODGE as i32)]);
+    seq.jump(Label::SHADOWING);
+    seq.add_labelled(StepId::MoveDodge, Label::RETRY_DODGE, &[(K::GotoLabelOnFailure, fall)]);
+    seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
+    seq.add(StepId::DropDivingTackler, &[]);
+    seq.add_labelled(StepId::Shadowing, Label::SHADOWING, &[]);
+    seq.add(StepId::PickUp, &[(K::GotoLabelOnFailure, Label::SCATTER_BALL as i32)]);
+    seq.jump(Label::SCATTER_BALL);
+    seq.add_labelled(StepId::DropDivingTackler, Label::FALL_DOWN, &[]);
+    seq.add(StepId::Shadowing, &[]);
+    seq.add(StepId::FallDown, &[]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::PlaceBall, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
+    seq.add_labelled(StepId::TrapDoor, Label::SCATTER_BALL, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::TrapDoor as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::EndMoving, Label::END_MOVING, &[]);
+    push(fx, &seq);
+}
+
+/// `generator/bb2025/blitz_block.rs` `BlitzBlockParams` for a regular block: the five block
+/// kinds, `ask_for_block_kind` and `publish_defender` are false.
+pub struct BlitzBlockParams {
+    /// `block_defender_id`; `NO_SLOT` for none.
+    pub block_defender: Slot,
+}
+
+/// `BlitzBlock::build_sequence`: no activation block; the rush of the blitz and HORNS first,
+/// REMOVE_TARGET_SELECTION_STATE (retaining the model data) after the pushback, after the
+/// falls and at the end.
+pub fn blitz_block(fx: &mut Fx, params: &BlitzBlockParams) {
+    let mut seq = Seq::new();
+    let fl = Label::END_BLOCKING as i32;
+    let defender_dropped = Label::DEFENDER_DROPPED as i32;
+    let attacker_dropped = Label::ATTACKER_DROPPED as i32;
+    let drop_falling = Label::DROP_FALLING_PLAYERS;
+    let init = [
+        (K::GotoLabelOnEnd, fl),
+        (K::UsingStab, 0),
+        (K::UsingChainsaw, 0),
+        (K::UsingVomit, 0),
+        (K::UsingBreatheFire, 0),
+        (K::UsingChomp, 0),
+        (K::AskForBlockKind, 0),
+        (K::PublishDefender, 0),
+        (K::BlockDefenderId, params.block_defender as i32),
+    ];
+    let has_defender = params.block_defender != crate::board::NO_SLOT;
+    seq.add(StepId::InitBlocking, if has_defender { &init[..] } else { &init[..8] });
+    seq.add(StepId::GoForIt, &[(K::GotoLabelOnFailure, Label::STEADY_FOOTING as i32)]);
+    seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
+    seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, fl)]);
+    seq.add(StepId::DumpOff, &[]);
+    seq.add(StepId::BlockStatistics, &[]);
+    seq.add(StepId::Dauntless, &[]);
+    seq.add(StepId::Horns, &[]);
+    seq.add(StepId::Trickster, &[]);
+    seq.add(StepId::PickUp, &[(K::GotoLabelOnFailure, drop_falling as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::Stab, &[(K::GotoLabelOnSuccess, defender_dropped)]);
+    seq.add(StepId::BlockChainsaw, &[(K::GotoLabelOnSuccess, defender_dropped), (K::GotoLabelOnFailure, attacker_dropped)]);
+    seq.add(StepId::SteadyFooting, &[(K::GotoLabelOnSuccess, fl)]);
+    seq.add(StepId::ProjectileVomit, &[(K::GotoLabelOnSuccess, defender_dropped), (K::GotoLabelOnFailure, attacker_dropped)]);
+    seq.add(
+        StepId::BreatheFire,
+        &[(K::GotoLabelOnSuccess, defender_dropped), (K::GotoLabelOnFailure, attacker_dropped), (K::GotoLabelOnEnd, fl)],
+    );
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32), (K::GotoLabelOnSuccess, fl)]);
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32), (K::GotoLabelOnSuccess, fl)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Chomp, &[(K::GotoLabelOnEnd, fl)]);
+    seq.add(StepId::BlockRoll, &[]);
+    seq.add(
+        StepId::BlockChoice,
+        &[
+            (K::GotoLabelOnDodge, Label::DODGE_BLOCK as i32),
+            (K::GotoLabelOnJuggernaut, Label::JUGGERNAUT as i32),
+            (K::GotoLabelOnPushback, Label::PUSHBACK as i32),
+        ],
+    );
+    seq.jump(drop_falling);
+    seq.add_labelled(StepId::Juggernaut, Label::JUGGERNAUT, &[(K::GotoLabelOnSuccess, Label::PUSHBACK as i32)]);
+    seq.add(StepId::BothDown, &[]);
+    seq.add(StepId::Wrestle, &[]);
+    seq.jump(drop_falling);
+    seq.add_labelled(StepId::BlockDodge, Label::DODGE_BLOCK, &[]);
+    seq.add_labelled(StepId::Pushback, Label::PUSHBACK, &[]);
+    seq.add(StepId::RemoveTargetSelectionState, &[(K::Retain, 1)]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::CrowdPush as i32)]);
+    seq.add(StepId::Followup, &[]);
+    seq.add(StepId::PickUp, &[(K::GotoLabelOnFailure, drop_falling as i32)]);
+    seq.jump(drop_falling);
+    seq.add_labelled(StepId::FallDown, Label::FALL_DOWN, &[]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.jump(Label::ATTACKER_DROPPED);
+    seq.add_labelled(StepId::DropFallingPlayers, drop_falling, &[]);
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::RemoveTargetSelectionState, &[(K::Retain, 1)]);
+    seq.add(StepId::ResetFumblerooskie, &[(K::ResetForFailedBlock, 1)]);
+    seq.add_labelled(StepId::PlaceBall, Label::DEFENDER_DROPPED, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add_labelled(StepId::SteadyFooting, Label::ATTACKER_DROPPED, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add_labelled(StepId::PlaceBall, Label::ATTACKER_DROPPED, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
+    seq.add_labelled(StepId::TrapDoor, Label::SCATTER_BALL, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::TrapDoor as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::RemoveTargetSelectionState, Label::END_BLOCKING, &[(K::Retain, 1)]);
+    seq.add(StepId::EndBlocking, &[]);
+    push(fx, &seq);
+}
+
 /// `generator/bb2025/end_player_action.rs` `EndPlayerActionParams`.
 pub struct EndPlayerActionParams {
     pub feeding_allowed: bool,
@@ -453,6 +619,71 @@ mod tests {
         let fall = id.iter().position(|i| *i == StepId::FallDown).unwrap();
         assert_eq!(id[fall + 1], StepId::HandleDropPlayerContext);
         assert_eq!(s.len(), 46);
+    }
+
+    /// generator/bb2025/select_blitz_target.rs tests: 17 steps with the activation block, the
+    /// SELECT and END_BLITZING labels, JUMP_UP and STAND_UP.
+    #[test]
+    fn the_select_blitz_target_sequence_has_the_engines_shape() {
+        let s = pushed(select_blitz_target);
+        let id = ids(&s);
+        assert_eq!(s.len(), 17);
+        assert_eq!((id[0], s[0].label), (StepId::SelectBlitzTarget, Label::SELECT));
+        assert_eq!(id[1], StepId::InitActivation);
+        assert_eq!((id[14], id[15]), (StepId::JumpUp, StepId::StandUp));
+        assert_eq!((id[16], s[16].label), (StepId::SelectBlitzTargetEnd, Label::END_BLITZING));
+        assert_eq!(s[0].p[crate::steps::select_blitz_target::GOTO_ON_END], Label::END_BLITZING as i16);
+    }
+
+    /// generator/bb2025/blitz_move.rs tests: INIT_MOVING first, END_MOVING last with its label,
+    /// no activation block, no FOUL_APPEARANCE or DUMP_OFF, HANDLE_DROP_PLAYER_CONTEXT after
+    /// FALL_DOWN.
+    #[test]
+    fn the_blitz_move_sequence_has_the_engines_shape() {
+        let s = pushed(|fx| {
+            blitz_move(fx, &BlitzMoveParams { move_stack_len: 0, gaze_victim: crate::board::NO_SLOT, move_start: Coord::NONE })
+        });
+        let id = ids(&s);
+        assert_eq!(s.len(), 29);
+        assert_eq!(id[0], StepId::InitMoving);
+        assert_eq!((s[28].step, s[28].label), (StepId::EndMoving, Label::END_MOVING));
+        for absent in [StepId::InitActivation, StepId::BoneHead, StepId::FoulAppearance, StepId::DumpOff] {
+            assert!(!id.contains(&absent), "{absent:?}");
+        }
+        let fall = id.iter().position(|i| *i == StepId::FallDown).unwrap();
+        assert_eq!((id[fall + 1], id[fall + 2]), (StepId::HandleDropPlayerContext, StepId::PlaceBall));
+        assert_eq!(s[0].p[crate::steps::init_moving::MOVE_STACK], 0);
+        let s = pushed(|fx| {
+            blitz_move(fx, &BlitzMoveParams { move_stack_len: 2, gaze_victim: crate::board::NO_SLOT, move_start: Coord::new(3, 3) })
+        });
+        assert_eq!(s[0].p[crate::steps::init_moving::MOVE_STACK], 1);
+    }
+
+    /// generator/bb2025/blitz_block.rs tests: INIT_BLOCKING first, no activation block, the rush
+    /// and HORNS, three REMOVE_TARGET_SELECTION_STATE with the last labelled END_BLOCKING before
+    /// END_BLOCKING, two PICK_UP.
+    #[test]
+    fn the_blitz_block_sequence_has_the_engines_shape() {
+        use crate::steps::init_blocking;
+        let s = pushed(|fx| blitz_block(fx, &BlitzBlockParams { block_defender: 40 }));
+        let id = ids(&s);
+        assert_eq!(s.len(), 53);
+        assert_eq!(id[0], StepId::InitBlocking);
+        assert_eq!(s[0].p[init_blocking::DEFENDER], 41);
+        assert_eq!((id[1], id[2], s[2].label), (StepId::GoForIt, StepId::SteadyFooting, Label::STEADY_FOOTING));
+        assert!(!id.contains(&StepId::InitActivation) && !id.contains(&StepId::BlockBallAndChain));
+        let horns = id.iter().position(|i| *i == StepId::Horns).unwrap();
+        assert_eq!((id[horns - 1], id[horns + 1]), (StepId::Dauntless, StepId::Trickster));
+        assert_eq!(id.iter().filter(|i| **i == StepId::RemoveTargetSelectionState).count(), 3);
+        assert_eq!(id.iter().filter(|i| **i == StepId::PickUp).count(), 2);
+        assert_eq!((s[51].step, s[51].label), (StepId::RemoveTargetSelectionState, Label::END_BLOCKING));
+        assert_eq!(s[51].p[crate::steps::remove_target_selection_state::RETAIN], 1);
+        assert_eq!(s[52].step, StepId::EndBlocking);
+        let push = id.iter().position(|i| *i == StepId::Pushback).unwrap();
+        assert_eq!(id[push + 1], StepId::RemoveTargetSelectionState);
+        assert_eq!(s.iter().filter(|e| e.label == Label::ATTACKER_DROPPED).count(), 2);
+        let s = pushed(|fx| blitz_block(fx, &BlitzBlockParams { block_defender: crate::board::NO_SLOT }));
+        assert_eq!((s.len(), s[0].p[init_blocking::DEFENDER]), (53, 0));
     }
 
     /// generator/bb2025/end_player_action.rs and end_turn.rs tests.

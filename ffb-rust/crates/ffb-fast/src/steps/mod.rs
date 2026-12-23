@@ -116,6 +116,10 @@ pub mod dauntless;
 pub mod end_blocking;
 pub mod init_blocking;
 pub mod projectile_vomit;
+// The blitz.
+pub mod horns;
+pub mod select_blitz_target;
+pub mod select_blitz_target_end;
 pub mod stab;
 
 pub mod end_inducement;
@@ -341,6 +345,9 @@ wired! {
     Pushback => pushback,
     Followup => followup,
     DropFallingPlayers => drop_falling_players,
+    SelectBlitzTarget => select_blitz_target,
+    SelectBlitzTargetEnd => select_blitz_target_end,
+    Horns => horns,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -362,6 +369,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::BlockRoll => block_roll::command(ctx, e, a, fx),
         StepId::Pushback => pushback::command(ctx, e, a, fx),
         StepId::Followup => followup::command(ctx, e, a, fx),
+        StepId::SelectBlitzTarget => select_blitz_target::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }

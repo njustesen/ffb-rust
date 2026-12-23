@@ -144,6 +144,11 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Move, block_defender_id: None } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Move as i16))
         }
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, block_defender_id: None } => {
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Blitz as i16))
+        }
+        EngineAction::SelectPlayer { player_id } => Some(Action::new(act::SELECT_PLAYER, map.slot(player_id)? as i16, 0)),
+        EngineAction::Block { defender_id } => Some(Action::new(act::BLOCK, map.slot(defender_id)? as i16, 0)),
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Block, block_defender_id } => {
             let defender = match block_defender_id {
                 Some(id) => map.slot(id)? as i16,
@@ -161,6 +166,10 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::Move { path } => {
             let squares: Vec<_> = path.iter().map(|c| crate::convert::coord(*c).ok()).collect::<Option<_>>()?;
             Some(Action { path: Path::from_slice(&squares)?, ..Action::new(act::MOVE, 0, 0) })
+        }
+        EngineAction::BlitzMove { path } => {
+            let squares: Vec<_> = path.iter().map(|c| crate::convert::coord(*c).ok()).collect::<Option<_>>()?;
+            Some(Action { path: Path::from_slice(&squares)?, ..Action::new(act::BLITZ_MOVE, 0, 0) })
         }
         EngineAction::EndPlayerAction => Some(Action::new(act::END_PLAYER_ACTION, 0, 0)),
         EngineAction::EndTurn => Some(Action::new(act::END_TURN, 0, 0)),

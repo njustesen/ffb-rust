@@ -140,6 +140,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if pos.acting.used_skills.has(SkillId::AnimalSavagery) || player.used.has(SkillId::AnimalSavagery) {
         return Flow::Next;
     }
+    // `step.commitTargetSelection()`
+    pos.commit_target();
     let roll = ctx.dice.d6(RollKind::Other);
     // `minimum_roll_confusion`
     let minimum = if good_conditions(pos.acting.action) { 2 } else { 4 };

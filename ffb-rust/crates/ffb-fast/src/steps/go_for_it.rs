@@ -4,7 +4,9 @@
 //! against `ball_and_chain_gfi`), the no-rush exit, and a rush roll that succeeds, with the
 //! second roll of a jump.
 //!
-//! Unported: the BLITZ action (its turn data change), a failed roll (drawn first: the re-roll
+//! The rush of a BLITZ (the block of a blitz) uses up the blitz and counts one square first.
+//!
+//! Unported: a jumping BLITZ (the second roll would repeat the step), a failed roll (drawn first: the re-roll
 //! sources, the modifier-ignoring skill dialog, the fall), and a step whose
 //! `ball_and_chain_gfi` is not known while it matters (see below).
 //!
@@ -19,7 +21,7 @@ use crate::dice::{Dice, RollKind};
 use crate::enums::{ParamKey, PlayerAction};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::moves::minimum_roll_gfi;
+use crate::moves::{is_next_move_going_for_it, minimum_roll_gfi};
 use crate::props::prop;
 use crate::rules::Ctx;
 use crate::stack::Entry;
@@ -60,7 +62,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     if pos.acting.action == Some(PlayerAction::Blitz) {
-        return Flow::Unported;
+        // Which of the two steps this is decides whether it counts the square; the second
+        // roll of a jump would count it again.
+        if !known || pos.acting.flag(ap::JUMPING) {
+            return Flow::Unported;
+        }
+        // No re-rolled action is held (`UNSET`).
+        pos.set_blitz_used(true);
+        pos.acting.current_move += 1;
+        let rush = is_next_move_going_for_it(pos);
+        pos.acting.set_flag(ap::GOES_FOR_IT, rush);
     }
     let ma = if slot == NO_SLOT { 4 } else { pos.players[slot as usize].stats[stat::MA] as i16 };
     if !pos.acting.flag(ap::GOES_FOR_IT) || pos.acting.current_move <= ma {
@@ -242,10 +253,36 @@ mod tests {
     }
 
     #[test]
-    fn the_blitz_action_is_unported() {
+    fn the_block_of_a_blitz_counts_a_square_and_uses_the_blitz() {
+        // step_go_for_it.rs `execute_step` :159-169. Within the MA: no roll.
         let mut c = ctx(&[]);
         c.pos.acting.action = Some(PlayerAction::Blitz);
+        c.pos.acting.current_move = 3;
+        assert_eq!(run(&mut c, &mut first()), Flow::Next);
+        assert_eq!(c.pos.acting.current_move, 4);
+        c.pos.g.home_playing = true;
+        assert!(c.pos.active_turn().flag(crate::state::td::BLITZ_USED));
+        assert_eq!(c.pos.active_turn().blitzing, 3);
+        assert_eq!(c.dice.main_calls(), 0);
+        // The step of the other kind changes nothing.
+        let mut c = ctx(&[]);
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        c.pos.acting.current_move = 6;
+        assert_eq!(run(&mut c, &mut second()), Flow::Next);
+        assert_eq!(c.pos.acting.current_move, 6);
+        // At the MA the block is a rush.
+        c.pos.acting.set_flag(ap::GOES_FOR_IT, true);
+        let mut c2 = ctx(&[3]);
+        c2.pos.acting = c.pos.acting;
+        assert_eq!(run(&mut c2, &mut first()), Flow::Next);
+        assert_eq!((c2.pos.acting.current_move, c2.dice.main_calls()), (7, 1));
+        // A loaded entry or a jumping blitzer: unported before anything changes.
+        let mut c = ctx(&[]);
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        assert_eq!(run(&mut c, &mut Entry::new(StepId::GoForIt)), Flow::Unported);
+        c.pos.acting.set_flag(ap::JUMPING, true);
         assert_eq!(run(&mut c, &mut first()), Flow::Unported);
+        assert_eq!(c.pos.acting.current_move, 0);
     }
 
     #[test]

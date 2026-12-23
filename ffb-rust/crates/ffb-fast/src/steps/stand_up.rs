@@ -5,8 +5,8 @@
 //! has moved; `standingUp` stays set, as in the engine.
 //!
 //! Unported: the rolled stand-up (MA below 3 without such a skill, or no acting player), at the
-//! branch that decides it: it commits the target selection (not carried), and a failed roll
-//! offers a re-roll. The re-roll continuation (`reRolledAction == STAND_UP`) is never entered:
+//! branch that decides it: it commits the target selection, and a failed roll offers a
+//! re-roll. The re-roll continuation (`reRolledAction == STAND_UP`) is never entered:
 //! the re-roll fields are `UNSET`.
 //!
 //! Payload: the label to go to on failure. The engine step's kept roll is not serialized and

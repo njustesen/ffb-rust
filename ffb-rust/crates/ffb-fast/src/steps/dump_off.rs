@@ -12,7 +12,7 @@
 //! too, is told apart by the bit. A stack loaded through `FIELDS` has no bit: there a position
 //! of square (0, 0) reads as "none".
 //!
-//! Not carried, so read as absent: the target selection (`commit`); the bridge enters no
+//! A declined offer commits the target selection. Formerly read as absent; the bridge entered no
 //! position that has one.
 
 use crate::board::NO_SLOT;
@@ -82,7 +82,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             Flow::Next
         }
         // Declined: a report only.
-        PH_NOT_USING => Flow::Next,
+        PH_NOT_USING => {
+            ctx.pos.commit_target();
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }

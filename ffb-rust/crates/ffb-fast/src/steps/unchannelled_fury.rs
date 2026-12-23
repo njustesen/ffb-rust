@@ -125,7 +125,9 @@ fn cancel_player_action(pos: &mut Position) {
         Some(PlayerAction::Punt | PlayerAction::PuntMove) => td::PUNT_USED,
         _ => 0,
     };
-    if used != 0 {
+    if used == td::BLITZ_USED {
+        pos.set_blitz_used(true);
+    } else if used != 0 {
         pos.active_turn().set_flag(used, true);
     }
     if let Some(state) = pos.board.state(slot) {
@@ -133,6 +135,8 @@ fn cancel_player_action(pos: &mut Position) {
         pos.board.set_state(slot, state.change_base(base).change_active(false));
     }
     pos.g.pass_coordinate = Coord::NONE;
+    // `targetSelectionState.failed()`
+    pos.fail_target();
 }
 
 /// `start` (`execute_step`).
@@ -154,6 +158,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if pos.acting.used_skills.has(SkillId::UnchannelledFury) {
         return Flow::Next;
     }
+    // `step.commitTargetSelection()`
+    pos.commit_target();
     let roll = ctx.dice.d6(RollKind::Other);
     let action = pos.acting.action;
     // `minimum_roll_confusion`

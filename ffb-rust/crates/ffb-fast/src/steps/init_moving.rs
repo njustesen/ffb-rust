@@ -9,9 +9,6 @@
 //! are `Ctx::path`), the gaze victim ([`NO_PLAYER`] = none; the Move sequence always gives it),
 //! end turn, end player action. The ball and chain re-roll setting (a string) is not held.
 //! The engine step's `move_stack_emptied` lives for one command only.
-//!
-//! Not carried, so read as absent: the target selection (`commit`, and the committed check of
-//! the deselect); the bridge enters no position that has one.
 
 use crate::acting::Unported;
 use crate::board::NO_SLOT;
@@ -103,8 +100,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             if !took_square && (pos.acting.flag(ap::STANDING_UP) || was_prone) {
                 pos.acting.set_flag(ap::HAS_MOVED, false);
             }
-            // No target selection is carried, so none is committed.
-            if !took_square {
+            // `resetStalling()`, but not with a committed target selection.
+            if !took_square && !pos.target.is_some_and(|t| t.committed) {
                 pos.g.stalling = false;
             }
             e.p[END_PLAYER_ACTION] = 1;
@@ -167,17 +164,12 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, taken: Op
         };
         pos.acting.set_flag(ap::DODGING, square.dodge > 0 && !jumping);
         pos.acting.set_flag(ap::GOES_FOR_IT, square.gfi > 0);
+        pos.commit_target();
         pos.acting.set_flag(ap::HAS_MOVED, true);
         pos.acting.set_flag(ap::TOOK_SQUARE, true);
         pos.active_turn().set_flag(td::TURN_STARTED, true);
         match pos.acting.action {
-            Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz) => {
-                // `set_blitz_used(true)` also records the blitzing player, which `TurnData`
-                // does not hold; nothing changes when the blitz is already used.
-                if !pos.active_turn().flag(td::BLITZ_USED) {
-                    return Flow::Unported;
-                }
-            }
+            Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz) => pos.set_blitz_used(true),
             Some(PlayerAction::FoulMove) => {
                 let allows_extra = slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::ALLOWS_ADDITIONAL_FOUL);
                 if !allows_extra {
@@ -497,18 +489,24 @@ mod tests {
         assert_eq!(ctx.pos.turn[0].flags, td::TURN_STARTED);
     }
 
-    /// The blitzing player is not held by `TurnData`: the first blitz square is unported
-    /// unless the blitz is already marked used.
+    /// The first blitz square uses up the blitz, names the blitzing player and commits the
+    /// target selection; with the blitz already used the blitzing player stays.
     #[test]
-    fn a_first_blitz_square_is_unported() {
+    fn a_first_blitz_square_uses_up_the_blitz() {
         let mut ctx = mover(PlayerAction::BlitzMove);
+        ctx.pos.target = Some(crate::state::TargetSel::NEW);
+        let slot = ctx.pos.acting.slot;
         let (mut m, mut fx) = waiting(&mut ctx, entry());
-        assert_eq!(m.apply::<T>(&mut ctx, path(&[(6, 5)]), &mut fx), Halt::Unported(StepId::InitMoving));
+        assert_eq!(m.apply::<T>(&mut ctx, path(&[(6, 5)]), &mut fx), Halt::Decision);
+        assert!(ctx.pos.turn[0].flag(td::BLITZ_USED));
+        assert_eq!(ctx.pos.turn[0].blitzing, slot);
+        assert!(ctx.pos.target.unwrap().committed);
         let mut ctx = mover(PlayerAction::BlitzMove);
         ctx.pos.turn[0].set_flag(td::BLITZ_USED, true);
         let (mut m, mut fx) = waiting(&mut ctx, entry());
         assert_eq!(m.apply::<T>(&mut ctx, path(&[(6, 5)]), &mut fx), Halt::Decision);
         assert_eq!(m.current().unwrap().p[0], 0);
+        assert_eq!(ctx.pos.turn[0].blitzing, NO_SLOT);
     }
 
     /// END_TURN: END_TURN and CHECK_FORGO at the end label.

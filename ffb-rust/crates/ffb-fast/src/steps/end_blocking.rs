@@ -7,9 +7,13 @@
 //! taken back, the rush flag is set for the next move, the defender and the last defender are
 //! cleared and the EndPlayerAction sequence pushed).
 //!
-//! Unported, each before the step changes anything:
-//! - any action other than BLOCK (a blitz moves on, Kick 'em, Vicious Vines, The Flashing Blade,
-//!   a Ball and Chain move, Multiple Block);
+//! The same for a BLITZ, whose blitzer moves on when he has tackle zones and a move left: the
+//! target selection goes, the action is BLITZ_MOVE and the Move sequence is pushed (the last
+//! defender stays).
+//!
+//! Unported:
+//! - any action other than BLOCK and BLITZ (Kick 'em, Vicious Vines, The Flashing Blade, a Ball
+//!   and Chain move, Multiple Block);
 //! - a block kind (stab, chainsaw, vomit, fire, chomp) on the normal end, and
 //!   ALLOW_SECOND_BLOCK_ACTION;
 //! - a defender with an unused skill that ignores the first Defender Stumbles (it is marked
@@ -31,7 +35,8 @@ use crate::board::{Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::moves::is_next_move_going_for_it;
+use crate::moves::{is_next_move_going_for_it, is_next_move_possible};
+use crate::select::change_player_action;
 use crate::props::prop;
 use crate::pstate::{PState, BLOCKED, STANDING};
 use crate::rules::Ctx;
@@ -114,7 +119,8 @@ pub fn remove_player_block_states(pos: &mut Position, old_defender_state: PState
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let attacker = pos.acting.slot;
-    if pos.acting.action != Some(PlayerAction::Block) || attacker == NO_SLOT {
+    let is_blitz = pos.acting.action == Some(PlayerAction::Blitz);
+    if !(is_blitz || pos.acting.action == Some(PlayerAction::Block)) || attacker == NO_SLOT {
         return Flow::Unported;
     }
     let regular_block = e.p[FLAGS] & KINDS == 0;
@@ -150,6 +156,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     {
         return Flow::Unported;
     }
+    // The attacker's state as it is before the BLOCKED states are taken back.
+    let attacker_tacklezones = pos.board.state(attacker).unwrap_or(PState(0)).has_tacklezones();
     if e.p[OLD_DEFENDER_STATE] != 0 {
         remove_player_block_states(pos, PState(e.p[OLD_DEFENDER_STATE] as u32));
     }
@@ -157,6 +165,21 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.acting.set_flag(ap::GOES_FOR_IT, rush);
     // No skill of the three: each answer is "no".
     e.p[FLAGS] = (e.p[FLAGS] & 0xff) | (1 << 8) | (1 << 10) | (1 << 12);
+    // A blitzer who can still move moves on: the selection goes, the action is BLITZ_MOVE and
+    // the Move sequence follows. The last defender stays.
+    if is_blitz && attacker_tacklezones && is_next_move_possible(pos, false) {
+        pos.g.defender = NO_SLOT;
+        pos.target = None;
+        let jumping = pos.acting.flag(ap::JUMPING);
+        if change_player_action(pos, attacker, PlayerAction::BlitzMove, jumping).is_err() {
+            return Flow::Unported;
+        }
+        seqs::move_(
+            fx,
+            &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
+        );
+        return Flow::Next;
+    }
     pos.g.defender = NO_SLOT;
     pos.g.last_defender = NO_SLOT;
     seqs::end_player_action(fx, &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn: false, check_forgo: false });
@@ -301,6 +324,36 @@ mod tests {
         }
     }
 
+    /// `blitz_with_move_left_pushes_move`: the selection goes, the action is BLITZ_MOVE, the
+    /// defender is cleared and the last defender stays. A blitzer with no move left ends his
+    /// action like a blocker.
+    #[test]
+    fn a_blitzer_moves_on_when_he_can() {
+        use crate::state::{ts, TargetSel};
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        c.pos.acting.current_move = 2;
+        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
+        let (flow, pushed) = run(&mut c, &mut step());
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[0].step, StepId::InitMoving);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::BlitzMove));
+        assert!(c.pos.target.is_none());
+        assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, DEF));
+        assert_eq!(c.pos.board.state(DEF), Some(PState(STANDING | BIT_ACTIVE)));
+
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        c.pos.acting.current_move = 8;
+        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
+        let (flow, pushed) = run(&mut c, &mut step());
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, end_seq(false, false));
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Blitz));
+        assert!(c.pos.target.is_some());
+        assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
+    }
+
     #[test]
     fn the_unported_branches_change_nothing() {
         let skilled = |id: SkillId, slot: Slot| {
@@ -316,7 +369,7 @@ mod tests {
             (skilled(SkillId::PileDriver, ATT), step()),
         ];
         let mut c = game();
-        c.pos.acting.action = Some(PlayerAction::Blitz);
+        c.pos.acting.action = Some(PlayerAction::BlitzMove);
         cases.push((c, step()));
         let mut c = game();
         c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);

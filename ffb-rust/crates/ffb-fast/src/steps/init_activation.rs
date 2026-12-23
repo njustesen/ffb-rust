@@ -1,8 +1,8 @@
 //! bb2025 `StepInitActivation`: `ffb-engine/src/step/bb2025/shared/step_init_activation.rs`.
 //!
 //! Ported whole: the acting player's state gets its tackle zones back (hypnotized and confused
-//! cleared) and loses the eye gouge; next step. The engine also notes the old state on the
-//! target selection state; a position with one is not entered, so there is nothing to note.
+//! cleared) and loses the eye gouge; next step. With a target selection state the state the
+//! player had before is noted on it.
 //!
 //! No payload: the engine step has no fields and takes no parameter.
 
@@ -22,6 +22,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
     let slot = pos.acting.slot;
     if slot != NO_SLOT {
         if let Some(state) = pos.board.state(slot) {
+            // `targetSelectionState.setOldActingPlayerState(playerState)`
+            if let Some(t) = pos.target.as_mut() {
+                t.old_state = Some(state);
+            }
             // `recover_tacklezones().clear_eye_gouge()`
             pos.board.set_state(slot, state.recover_tacklezones().change_eye_gouged(false));
         }
@@ -82,6 +86,20 @@ mod tests {
         assert_eq!(flow, Flow::Next);
         assert_eq!(c.pos.board.state(3), Some(PState(STANDING | BIT_ACTIVE | BIT_ROOTED)));
         assert_eq!(c.dice.calls, 0);
+    }
+
+    /// `records_old_state_in_target_selection_state`: the state before the recovery is noted.
+    #[test]
+    fn the_old_state_is_noted_on_the_target_selection() {
+        let mut c = ctx();
+        c.pos.board.set_coord(3, Coord::new(5, 5));
+        c.pos.board.set_state(3, PState(STANDING | BIT_ACTIVE | BIT_CONFUSED));
+        c.pos.acting.slot = 3;
+        c.pos.target = Some(crate::state::TargetSel::NEW);
+        let (flow, _) = run(&mut c);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.pos.target.unwrap().old_state, Some(PState(STANDING | BIT_ACTIVE | BIT_CONFUSED)));
+        assert_eq!(c.pos.board.state(3), Some(PState(STANDING | BIT_ACTIVE)));
     }
 
     /// An acting player without a state (not on the board) is left alone.

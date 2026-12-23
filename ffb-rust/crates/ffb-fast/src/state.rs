@@ -96,6 +96,10 @@ pub struct TurnData {
     pub acted: u32,
     /// The `ind::*` bits.
     pub inducements: u8,
+    /// `blitzing_player_id`: the acting player when the blitz of the turn was used up
+    /// (`TurnData::set_blitz_used`), `NO_SLOT` for none. No rule reads it; it is carried so the
+    /// two engines can be compared.
+    pub blitzing: Slot,
 }
 
 impl TurnData {
@@ -424,9 +428,47 @@ pub struct Scalars {
     pub moles: [bool; 2],
 }
 
+/// `TargetSelectionState.Status`, in the order of the model enum.
+pub mod ts {
+    pub const STARTED: u8 = 0;
+    pub const CANCELED: u8 = 1;
+    pub const SELECTED: u8 = 2;
+    pub const SKIPPED: u8 = 3;
+    pub const FAILED: u8 = 4;
+}
+
+/// `ffb-model` `TargetSelectionState`: the blitz (or gaze) target a player chose before moving.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TargetSel {
+    /// One of `ts::*`.
+    pub status: u8,
+    /// `selected_player_id`, `NO_SLOT` for none.
+    pub selected: Slot,
+    pub committed: bool,
+    /// `old_acting_player_state`.
+    pub old_state: Option<PState>,
+    pub used_skills: SkillSet,
+}
+
+impl TargetSel {
+    /// `TargetSelectionState::default()`.
+    pub const NEW: TargetSel =
+        TargetSel { status: ts::STARTED, selected: NO_SLOT, committed: false, old_state: None, used_skills: SkillSet::EMPTY };
+
+    #[inline]
+    pub const fn is_selected(&self) -> bool {
+        self.status == ts::SELECTED
+    }
+}
+
 /// Everything two engines must agree on at a decision, apart from the step stack and the dice.
 #[derive(Clone, Copy)]
 pub struct Position {
+    /// `FieldModel.target_selection_state`.
+    pub target: Option<TargetSel>,
+    /// `Game.folded_blitz_target`: the chosen blitz target on its way to the block
+    /// (`NO_SLOT` for none).
+    pub folded_blitz_target: Slot,
     pub g: Scalars,
     pub acting: Acting,
     /// Home, away.
@@ -453,6 +495,7 @@ impl TurnData {
         flags: 0,
         acted: 0,
         inducements: 0,
+        blitzing: NO_SLOT,
     };
 }
 
@@ -497,6 +540,8 @@ impl Position {
                 options: 0,
                 moles: [false; 2],
             },
+            target: None,
+            folded_blitz_target: NO_SLOT,
             acting: Acting::NONE,
             turn: [TurnData::BLANK; 2],
             board: Board::new(id_rank),
@@ -509,6 +554,34 @@ impl Position {
     #[inline]
     pub fn active_turn(&mut self) -> &mut TurnData {
         &mut self.turn[!self.g.home_playing as usize]
+    }
+
+    /// `Game::set_blitz_used` (`TurnData::set_blitz_used` with the acting player): nothing when
+    /// the flag already has the value; else the flag, and the blitzing player with it.
+    pub fn set_blitz_used(&mut self, used: bool) {
+        let slot = self.acting.slot;
+        let t = self.active_turn();
+        if t.flag(td::BLITZ_USED) == used {
+            return;
+        }
+        t.set_flag(td::BLITZ_USED, used);
+        t.blitzing = if used { slot } else { NO_SLOT };
+    }
+
+    /// `step.commitTargetSelection()`: `TargetSelectionState::commit` when there is a state.
+    #[inline]
+    pub fn commit_target(&mut self) {
+        if let Some(t) = self.target.as_mut() {
+            t.committed = true;
+        }
+    }
+
+    /// `mark_target_selection_failed`: `TargetSelectionState::failed` when there is a state.
+    #[inline]
+    pub fn fail_target(&mut self) {
+        if let Some(t) = self.target.as_mut() {
+            t.status = ts::FAILED;
+        }
     }
 
     /// `Game::is_active_team_player`: the slot belongs to the team that is playing.
@@ -560,7 +633,7 @@ mod tests {
             turn_nr: 1, rerolls: 0, single_use_rerolls: 0, rerolls_brilliant_coaching_one_drive: 0,
             reroll_show_star_one_drive: 0, rerolls_pump_up_the_crowd_one_drive: 0, apothecaries: 0,
             wandering_apothecaries: 0, plague_doctors: 0, leader_state: LeaderState::ALL[0], flags: 0, acted: 0,
-            inducements: 0,
+            inducements: 0, blitzing: NO_SLOT,
         };
         t.mark_acted(35);
         assert!(t.has_acted(35));

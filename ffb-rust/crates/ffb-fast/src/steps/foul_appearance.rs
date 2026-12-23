@@ -6,9 +6,10 @@
 //! gate, the defender's skill, the attacker's cancelling skill). The roll itself with its
 //! re-roll and its failure is unported.
 //!
-//! Payload: the label to go to on failure. The re-roll fields are not held. Not carried, so
-//! read as absent: the target selection (the bridge enters no position that has one), so the
-//! defender is the game's.
+//! With a target selection its selected player is the defender, whatever the action; without
+//! one the game's defender behind the action gate.
+//!
+//! Payload: the label to go to on failure. The re-roll fields are not held.
 
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::Dice;
@@ -54,14 +55,18 @@ fn action_can_block(a: PlayerAction) -> bool {
 /// `start` (`execute_step` → `foul_appearance_behaviour::execute`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
     let pos = &ctx.pos;
-    let defender = pos.g.defender;
+    // A target selection is the only source while it exists, even without a selected player.
+    let (defender, from_target) = match pos.target {
+        Some(t) => (t.selected, true),
+        None => (pos.g.defender, false),
+    };
     let action = pos.acting.action;
     let can_block = action.is_some_and(action_can_block);
     // An opposing defender under any other action (a shadower, a gaze victim).
     let shadower_defender =
         !can_block && action.is_some() && defender != NO_SLOT && is_home_slot(defender) != pos.g.home_playing;
     let move_defender = action == Some(PlayerAction::Move);
-    if !can_block && !shadower_defender && !move_defender {
+    if !from_target && !can_block && !shadower_defender && !move_defender {
         return Flow::Next;
     }
     let defender_has_fa = defender != NO_SLOT && pos.players[defender as usize].has_skill(SkillId::FoulAppearance);
@@ -120,6 +125,24 @@ mod tests {
         let flow = start(ctx, &mut Entry::new(StepId::FoulAppearance), &mut Box::new(Fx::new()));
         assert_eq!(ctx.dice.calls, before, "the ported paths draw no die");
         flow
+    }
+
+    /// foul_appearance_behaviour.rs `execute`: with a target selection its selected player is
+    /// the defender, whatever the action and whoever the game's defender is.
+    #[test]
+    fn a_target_selection_names_the_defender() {
+        use crate::state::{ts, TargetSel};
+        // The game's defender has the skill, the selected player has not: no roll.
+        let mut c = game(PlayerAction::Blitz, OPP);
+        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: OPP + 1, ..TargetSel::NEW });
+        assert_eq!(run(&mut c), Flow::Next);
+        // No selected player: no roll.
+        c.pos.target = Some(TargetSel { status: ts::SKIPPED, ..TargetSel::NEW });
+        assert_eq!(run(&mut c), Flow::Next);
+        // The selected player has the skill, under an action that cannot block.
+        let mut c = game(PlayerAction::PassMove, NO_SLOT);
+        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: OPP, ..TargetSel::NEW });
+        assert_eq!(run(&mut c), Flow::Unported);
     }
 
     /// step_foul_appearance.rs `no_defender_returns_next_step`,

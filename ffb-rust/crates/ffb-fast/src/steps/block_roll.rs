@@ -14,8 +14,7 @@
 //! multi-dice skills); their commands have no action kind, and a step that holds a re-rolled
 //! action or source is not entered.
 //!
-//! Not carried, so read as absent: the target selection state (its `canAddBlockDie` skill adds
-//! a die); the bridge enters no position that has one.
+//! Unported too: a target selection that used a skill (its `canAddBlockDie` skill adds a die).
 //!
 //! Payload: the number of dice (negative: the defender's coach chooses), the dice
 //! ([`pack_dice`]), the chosen index, the result (discriminant + 1, 0 = none), the index of a
@@ -198,6 +197,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // of dice is not known.
         let (a, d) = (pos.acting.slot, pos.g.defender);
         if a != NO_SLOT && d != NO_SLOT && is_home_slot(a) == is_home_slot(d) {
+            return Flow::Unported;
+        }
+        // A skill of the target selection adds a block die: not ported.
+        if pos.target.is_some_and(|t| !t.used_skills.is_empty()) {
             return Flow::Unported;
         }
         let dauntless = e.p[SUCCESSFUL_DAUNTLESS] != 0;

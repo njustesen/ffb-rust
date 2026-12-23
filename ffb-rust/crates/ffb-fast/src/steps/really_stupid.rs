@@ -102,7 +102,9 @@ fn cancel_player_action(pos: &mut Position) {
         Some(PlayerAction::Punt | PlayerAction::PuntMove) => td::PUNT_USED,
         _ => 0,
     };
-    if used != 0 {
+    if used == td::BLITZ_USED {
+        pos.set_blitz_used(true);
+    } else if used != 0 {
         pos.active_turn().set_flag(used, true);
     }
     if let Some(state) = pos.board.state(slot) {
@@ -169,6 +171,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         || has_helping_adjacent_teammate(pos, slot);
     // `minimum_roll_confusion`
     let minimum = if good_conditions { 2 } else { 4 };
+    // `step.commitTargetSelection()`
+    pos.commit_target();
     let roll = ctx.dice.d6(RollKind::Other);
     let successful = skill_roll_successful(roll, minimum);
     mark_skill_used(pos, SkillId::ReallyStupid);
@@ -179,6 +183,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     cancel_player_action(pos);
+    // `mark_target_selection_failed`
+    pos.fail_target();
     fx.publish(ParamKey::EndPlayerAction, 1);
     Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
 }

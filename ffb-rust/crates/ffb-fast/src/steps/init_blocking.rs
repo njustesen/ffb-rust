@@ -2,15 +2,15 @@
 //! first step of the Block sequence.
 //!
 //! Ported: the end of the turn or of the action; a failed Blood Lust on a move; a plain BLOCK
-//! without a defender and without anyone to block (the action ends); and the block itself: the
+//! without a defender and without anyone to block (the action ends); a blitz without a defender
+//! (the turn ends); and the block itself: the
 //! defender becomes the game's defender and is shown BLOCKED, the acting player's strength is
 //! set, a BLITZ_MOVE becomes a BLITZ, and the old defender state, the defender's square and the
 //! five block kinds are published.
 //!
 //! Unported, each at its branch: the return from the block-kind choice (turn mode
 //! SELECT_BLOCK_KIND) and the question itself (`ask_for_block_kind`); a block without a
-//! defender that has to wait for one (the commands of this step are not ported) or that is a
-//! blitz; the Kick 'em and Putrid Regurgitation actions (they mark a skill used).
+//! defender that has to wait for one (the commands of this step are not ported); the Kick 'em and Putrid Regurgitation actions (they mark a skill used).
 //!
 //! Payload: the label, the defender (slot + 1, 0 = none) and one word of flags. The multiple
 //! block defender has no word; MULTI_BLOCK_DEFENDER_ID with a player is `Recv::Unknown`.
@@ -114,7 +114,20 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Goto(label);
     }
     if e.p[DEFENDER] == 0 {
-        // A blitz ends the turn (which actions blitz was not read), every re-block waits.
+        // `PlayerAction::is_blitzing`: a blitz without a defender ends the turn.
+        if matches!(
+            action,
+            Some(PlayerAction::Blitz)
+                | Some(PlayerAction::BlitzSelect)
+                | Some(PlayerAction::BlitzMove)
+                | Some(PlayerAction::PutridRegurgitationMove)
+                | Some(PlayerAction::KickEmBlitz)
+        ) {
+            fx.publish(ParamKey::EndTurn, 1);
+            fx.publish(ParamKey::CheckForgo, 1);
+            return Flow::Goto(label);
+        }
+        // Every re-block waits.
         if action != Some(PlayerAction::Block) || flag(e, F_PUBLISH_DEFENDER) {
             return Flow::Unported;
         }
@@ -329,11 +342,13 @@ mod tests {
         c.pos.board.set_coord(2, Coord::new(6, 5));
         c.pos.board.set_state(2, PState(STANDING));
         assert_eq!(run(&mut c, &mut step()).0, Flow::Goto(Label::END_BLOCKING));
-        // A blitz or a re-block without a defender is unported.
+        // A blitz without a defender ends the turn.
         let mut c = game();
         c.pos.board.set_state(DEF, PState(PRONE));
         c.pos.acting.action = Some(PlayerAction::Blitz);
-        assert_eq!(run(&mut c, &mut step()).0, Flow::Unported);
+        let (flow, out) = run(&mut c, &mut step());
+        assert_eq!(flow, Flow::Goto(Label::END_BLOCKING));
+        assert_eq!(keys(&out), vec![(ParamKey::EndTurn, 1), (ParamKey::CheckForgo, 1)]);
     }
 
     /// A BLITZ_MOVE becomes a BLITZ.

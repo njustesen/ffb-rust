@@ -1,23 +1,21 @@
 //! `StepRemoveTargetSelectionState` (mixed/blitz, the BB2025 dispatch):
 //! `ffb-engine/src/step/mixed/blitz/step_remove_target_selection_state.rs`.
 //!
-//! Ported: the step with no target selection state (`FieldModel.target_selection_state` is
-//! `None`), which does nothing and goes on. `Position` holds no target selection state, a
-//! position that has one is not entered (`ffb-fast-bridge` `convert.rs`), and no ported step
-//! makes one (a blitz or gaze declaration is unported in `init_selecting`).
-//!
-//! With a target selection state the step would need: the state itself (selected player,
-//! committed), `remove_all_target_selections` on that player's state word,
-//! `mark_skills_tracked_outside_of_activation_and_remove_effects` (enhancement sources), and
-//! `ap::HAS_TRIGGERED_EFFECT` for a committed selection.
+//! Ported whole: the selected player loses its target marks; unless the model data is retained
+//! a committed selection marks the acting player as having triggered an effect and the state
+//! goes. `mark_skills_tracked_outside_of_activation_and_remove_effects` has nothing to do: a
+//! position that holds an enhancement of such a skill is not entered (`ffb-fast-bridge`
+//! `convert.rs`), and no ported step adds one.
 //!
 //! Payload: retain the model data.
 
+use crate::board::NO_SLOT;
 use crate::dice::Dice;
 use crate::enums::ParamKey;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::{Action, Ctx};
 use crate::stack::Entry;
+use crate::state::ap;
 use crate::steps::Field;
 
 pub const RETAIN: usize = 0;
@@ -25,8 +23,22 @@ pub const RETAIN: usize = 0;
 pub const FIELDS: &[Field] = &[Field::flag("retainModelData", RETAIN)];
 pub const UNSET: &[&str] = &[];
 
-/// `start` → `execute_step`: no target selection state, next step.
-pub fn start<D: Dice>(_ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+/// `start` → `execute_step`.
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
+    if let Some(t) = pos.target {
+        if t.selected != NO_SLOT {
+            if let Some(state) = pos.board.state(t.selected) {
+                pos.board.set_state(t.selected, state.remove_all_target_selections());
+            }
+        }
+        if e.p[RETAIN] == 0 {
+            if t.committed {
+                pos.acting.set_flag(ap::HAS_TRIGGERED_EFFECT, true);
+            }
+            pos.target = None;
+        }
+    }
     Flow::Next
 }
 
@@ -49,7 +61,7 @@ mod tests {
     use crate::dice::SeededDice;
     use crate::enums::StepId;
     use crate::geom::Path;
-    use crate::state::Position;
+    use crate::state::{ts, Position, TargetSel};
 
     /// `no_target_selection_state_returns_next`.
     #[test]
@@ -62,6 +74,45 @@ mod tests {
             assert_eq!(e.p[RETAIN], retain);
         }
         assert!(fx.pushed().is_empty());
+    }
+
+    fn selected(committed: bool) -> Ctx<SeededDice> {
+        use crate::geom::Coord;
+        use crate::pstate::{PState, BIT_SELECTED_BLITZ_TARGET, STANDING};
+        let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY };
+        c.pos.board.set_coord(40, Coord::new(6, 5));
+        c.pos.board.set_state(40, PState(STANDING | BIT_SELECTED_BLITZ_TARGET));
+        c.pos.acting.slot = 1;
+        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: 40, committed, ..TargetSel::NEW });
+        c
+    }
+
+    /// `clears_target_selection_state_when_retain_false` and `committed_state_is_cleared`: the
+    /// target loses its mark, the state goes, a committed one leaves the triggered effect.
+    #[test]
+    fn without_retain_the_state_goes() {
+        for committed in [false, true] {
+            let mut c = selected(committed);
+            let mut fx = Box::new(Fx::new());
+            let mut e = Entry::new(StepId::RemoveTargetSelectionState);
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            assert!(c.pos.target.is_none());
+            assert!(!c.pos.board.state(40).unwrap().is_selected_blitz_target());
+            assert_eq!(c.pos.acting.flag(ap::HAS_TRIGGERED_EFFECT), committed);
+        }
+    }
+
+    /// `retains_target_selection_state_when_retain_true`: only the mark on the target goes.
+    #[test]
+    fn with_retain_the_state_stays() {
+        let mut c = selected(true);
+        let before = c.pos.target;
+        let mut fx = Box::new(Fx::new());
+        let mut e = Entry::new(StepId::RemoveTargetSelectionState).with(RETAIN, 1);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(c.pos.target, before);
+        assert!(!c.pos.board.state(40).unwrap().is_selected_blitz_target());
+        assert!(!c.pos.acting.flag(ap::HAS_TRIGGERED_EFFECT));
     }
 
     /// `set_parameter_retain_stores_value`.

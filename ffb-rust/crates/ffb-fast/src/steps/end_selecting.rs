@@ -6,12 +6,13 @@
 //! THROW_TEAM_MATE_MOVE, KICK_TEAM_MATE_MOVE, HAND_OVER_MOVE, GAZE, GAZE_MOVE, PUNT_MOVE,
 //! SECURE_THE_BALL), with the path and its start or without; a pinned MOVE (the Select
 //! sequence again for a player that can gaze, else EndPlayerAction); REMOVE_CONFUSION,
-//! STAND_UP, FORGO, and STAND_UP_BLITZ once the blitz is used; the Blood Lust arm for those
-//! actions.
+//! STAND_UP, FORGO, STAND_UP_BLITZ (the blitz is used up); the blitz: BLITZ_SELECT (the
+//! SelectBlitzTarget sequence), BLITZ_MOVE and KICK_EM_BLITZ (the BlitzMove sequence with the
+//! path and its start) and BLITZ (the BlitzBlock sequence with the defender); the Blood Lust
+//! arm for the moving actions.
 //!
 //! Unported, each at its branch: every other action (their generators are not there); a
-//! STAND_UP_BLITZ that would use up the blitz (`TurnData.blitzing_player_id` is not carried);
-//! clearing the multi-block targets while a player is marked as one (the lists are not
+//! dispatched BLITZ or BLOCK under Blood Lust; clearing the multi-block targets while a player is marked as one (the lists are not
 //! carried).
 //!
 //! Also ported: the dispatch of BLOCK (the Block sequence, with the defender InitSelecting
@@ -35,7 +36,7 @@ use crate::rules::Ctx;
 use crate::select::change_player_action;
 use crate::seqs;
 use crate::stack::Entry;
-use crate::state::{ap, td, Position};
+use crate::state::{ap, Position};
 use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
 
 pub const END_TURN: usize = 0;
@@ -297,12 +298,27 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
         }
         PlayerAction::StandUp => end_action(fx),
         PlayerAction::StandUpBlitz => {
-            // `set_blitz_used(true)` changes nothing when the blitz is used; else it also
-            // names the blitzing player, which is not carried.
-            if !pos.active_turn().flag(td::BLITZ_USED) {
-                return Flow::Unported;
-            }
+            pos.set_blitz_used(true);
             end_action(fx)
+        }
+        PlayerAction::BlitzSelect => {
+            seqs::select_blitz_target(fx);
+            Flow::Next
+        }
+        // The gaze victim is never held: none.
+        PlayerAction::BlitzMove | PlayerAction::KickEmBlitz => {
+            let m = move_params(e, &ctx.path, with_param);
+            seqs::blitz_move(
+                fx,
+                &seqs::BlitzMoveParams { move_stack_len: m.move_stack_len, gaze_victim: NO_SLOT, move_start: m.move_start },
+            );
+            Flow::Next
+        }
+        // The BlitzBlock sequence and nothing else; the block kinds are false as for BLOCK.
+        PlayerAction::Blitz => {
+            let defender = if with_param && e.phase != 0 { (e.phase - 1) as Slot } else { NO_SLOT };
+            seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: defender });
+            Flow::Next
         }
         PlayerAction::Forgo => {
             pos.acting.set_flag(ap::FORGONE, true);
@@ -661,6 +677,10 @@ mod tests {
             PlayerAction::StandUpBlitz,
             PlayerAction::Forgo,
             PlayerAction::Block,
+            PlayerAction::Blitz,
+            PlayerAction::BlitzMove,
+            PlayerAction::BlitzSelect,
+            PlayerAction::KickEmBlitz,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {
@@ -676,7 +696,7 @@ mod tests {
             assert_eq!((c.pos.acting, c.pos.turn, c.pos.board.state(P1)), position);
         }
         assert_eq!(n, PlayerAction::COUNT - ported.len());
-        for a in [PlayerAction::Blitz, PlayerAction::BlitzMove, PlayerAction::Pass, PlayerAction::Foul] {
+        for a in [PlayerAction::Pass, PlayerAction::Foul] {
             assert!(!ported.contains(&a));
         }
     }
@@ -730,19 +750,62 @@ mod tests {
         }
     }
 
-    /// `dispatch_player_action_stand_up_blitz_sets_blitz_used`: with the blitz unused the step
-    /// would also name the blitzing player, which is not carried.
+    /// `dispatch_player_action_stand_up_blitz_sets_blitz_used`: the blitz is used and the
+    /// acting player is the blitzing player; a used blitz changes nothing.
     #[test]
-    fn a_stand_up_blitz_is_ported_only_once_the_blitz_is_used() {
+    fn a_stand_up_blitz_uses_up_the_blitz() {
+        use crate::state::td;
         let mut c = acting(PlayerAction::StandUpBlitz);
-        assert_eq!(run(&mut c, &mut dispatching(PlayerAction::StandUpBlitz)).0, Flow::Unported);
-        assert!(!c.pos.turn[0].flag(td::BLITZ_USED));
-        c.pos.turn[0].set_flag(td::BLITZ_USED, true);
-        let turn = c.pos.turn;
         let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::StandUpBlitz));
         assert_eq!(flow, Flow::Next);
         assert_eq!(pushed, end_seq(false, false));
+        let t = *c.pos.active_turn();
+        assert!(t.flag(td::BLITZ_USED));
+        assert_eq!(t.blitzing, P1);
+        let turn = c.pos.turn;
+        c.pos.acting.slot = P1 + 1;
+        run(&mut c, &mut dispatching(PlayerAction::StandUpBlitz));
         assert_eq!(c.pos.turn, turn);
+    }
+
+    /// `dispatch_player_action_blitz_select_pushes_select_blitz_target`,
+    /// `dispatch_player_action_blitz_move_pushes_blitz_move_sequence`,
+    /// `dispatch_player_action_blitz_pushes_the_blitz_block_sequence_only`.
+    #[test]
+    fn the_blitz_dispatches_push_their_sequences() {
+        let mut c = acting(PlayerAction::BlitzMove);
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::BlitzSelect));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, pushed_by(seqs::select_blitz_target));
+        assert_eq!(pushed[0].step, StepId::SelectBlitzTarget);
+
+        c.path = Path::from_slice(&[Coord::new(6, 5), Coord::new(7, 5)]).unwrap();
+        let mut e = dispatching(PlayerAction::BlitzMove);
+        give(&mut e, ParamKey::MoveStack, 2);
+        give(&mut e, ParamKey::MoveStart, Coord::new(5, 5).pack() as i32);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        let want = |len, start| {
+            pushed_by(|fx| seqs::blitz_move(fx, &seqs::BlitzMoveParams { move_stack_len: len, gaze_victim: NO_SLOT, move_start: start }))
+        };
+        assert_eq!(pushed, want(2, Coord::new(5, 5)));
+        assert_eq!((pushed.len(), pushed[0].step), (29, StepId::InitMoving));
+        // The acting player's own BLITZ_MOVE, without the parameters.
+        let mut held = step();
+        give(&mut held, ParamKey::MoveStack, 2);
+        assert_eq!(run(&mut c, &mut held).1, want(0, Coord::NONE));
+
+        let mut e = dispatching(PlayerAction::Blitz);
+        assert_eq!(give(&mut e, ParamKey::BlockDefenderId, 41), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::BlockDefenderId, 40), Recv::Consumed);
+        for key in [ParamKey::UsingStab, ParamKey::UsingChainsaw, ParamKey::UsingVomit, ParamKey::UsingBreatheFire, ParamKey::UsingChomp] {
+            assert_eq!(give(&mut e, key, 0), Recv::Consumed);
+        }
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, pushed_by(|fx| seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: 40 })));
+        assert_eq!((pushed.len(), pushed[0].step), (53, StepId::InitBlocking));
+        assert!(!pushed.iter().any(|p| p.step == StepId::InitActivation));
     }
 
     /// The Blood Lust arm with no Blood Lust action held: the dispatched action with its

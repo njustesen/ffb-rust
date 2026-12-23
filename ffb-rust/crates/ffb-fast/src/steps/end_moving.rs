@@ -5,8 +5,11 @@
 //! of the path as the next Move sequence (branch 4), the next Move sequence while a move is
 //! possible (branch 5) and the end of the action (branch 6).
 //!
+//! A BLITZ_MOVE gets the BlitzMove sequence in branch 4 and 5, where it also goes on while the
+//! chosen target is adjacent.
+//!
 //! Unported: a dispatched player action, a block defender (branch 2), a non-moving player
-//! action (branch 3), the blitz move actions, and in branch 5 the actions whose own test needs
+//! action (branch 3), KICK_EM_BLITZ and PUTRID_REGURGITATION_MOVE, and in branch 5 the actions whose own test needs
 //! state that is not carried (hand over, foul, gaze, throw and kick team-mate).
 //!
 //! Payload: end turn, end player action, feeding allowed (only `Some(true)` is 1; `None` and
@@ -25,7 +28,7 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::{is_moving, is_next_move_possible, update_move_squares};
 use crate::rules::Ctx;
 use crate::select::has_ball;
-use crate::seqs::{self, EndPlayerActionParams, MoveParams};
+use crate::seqs::{self, BlitzMoveParams, EndPlayerActionParams, MoveParams};
 use crate::stack::Entry;
 use crate::state::{ap, Position};
 use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
@@ -127,17 +130,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
         }
     }
-    // The blitz kinds push the BlitzMove sequence in branch 4 and 5.
-    let blitz_kind = matches!(
-        action,
-        Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz) | Some(PlayerAction::PutridRegurgitationMove)
-    );
+    // `is_blitz_move`: BLITZ_MOVE alone is ported.
+    let blitz_move = action == Some(PlayerAction::BlitzMove);
+    let blitz_kind = matches!(action, Some(PlayerAction::KickEmBlitz) | Some(PlayerAction::PutridRegurgitationMove));
     // Branch 4: the rest of the path.
     if e.p[MOVE_STACK] != 0 {
         if blitz_kind || ctx.path.is_empty() || e.phase == START_UNHELD {
             return Flow::Unported;
         }
         let move_start = if e.phase == 0 { Coord::NONE } else { Coord::from_index(e.phase as usize - 1) };
+        if blitz_move {
+            seqs::blitz_move(fx, &BlitzMoveParams { move_stack_len: ctx.path.len(), gaze_victim: NO_SLOT, move_start });
+            return Flow::Next;
+        }
         seqs::move_(
             fx,
             &MoveParams { move_stack_len: ctx.path.len(), gaze_victim: NO_SLOT, move_start, bloodlust_action: None },
@@ -148,7 +153,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if blitz_kind {
         return Flow::Unported;
     }
-    let can_make_next_move = if is_next_move_possible(pos, false) {
+    // `adjacent_target`: the selected player of the target selection stands next to the
+    // acting player.
+    let adjacent_target = slot != NO_SLOT
+        && pos.target.is_some_and(|t| {
+            t.selected != NO_SLOT && {
+                let (at, own) = (pos.board.coord(t.selected), pos.board.coord(slot));
+                at.is_some() && own.is_some() && at.is_adjacent(own)
+            }
+        });
+    let can_make_next_move = if is_next_move_possible(pos, false) || (blitz_move && adjacent_target) {
         true
     } else {
         match action {
@@ -165,6 +179,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let jumping = pos.acting.flag(ap::JUMPING);
         if let Err(Unported(_)) = update_move_squares(pos, jumping) {
             return Flow::Unported;
+        }
+        if blitz_move {
+            // `update_dice_decorations` is display.
+            seqs::blitz_move(fx, &BlitzMoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE });
+            return Flow::Next;
         }
         seqs::move_(
             fx,
@@ -364,13 +383,26 @@ mod tests {
     }
 
     #[test]
-    fn a_non_moving_action_and_a_blitz_move_are_unported() {
+    fn a_non_moving_action_and_the_other_blitz_kinds_are_unported() {
         let mut c = ctx();
         mover(&mut c, Coord::new(5, 5), 6, 1);
         c.pos.acting.action = Some(PlayerAction::Block);
         assert_eq!(run(&mut c, &mut Entry::new(StepId::EndMoving)).0, Flow::Unported);
-        c.pos.acting.action = Some(PlayerAction::BlitzMove);
+        c.pos.acting.action = Some(PlayerAction::KickEmBlitz);
         assert_eq!(run(&mut c, &mut Entry::new(StepId::EndMoving)).0, Flow::Unported);
+    }
+
+    /// A BLITZ_MOVE with a move left goes on with the BlitzMove sequence.
+    #[test]
+    fn a_blitz_move_goes_on_with_the_blitz_move_sequence() {
+        let mut c = ctx();
+        mover(&mut c, Coord::new(5, 5), 6, 1);
+        c.pos.acting.action = Some(PlayerAction::BlitzMove);
+        let (flow, pushed) = run(&mut c, &mut Entry::new(StepId::EndMoving));
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::blitz_move(&mut want, &seqs::BlitzMoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE });
+        assert_eq!(pushed, want.pushed().to_vec());
     }
 
     #[test]

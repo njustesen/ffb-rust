@@ -5,12 +5,21 @@
 //! (`Action::Move`), the deselect (`Action::EndPlayerAction`), `Action::EndTurn`, and
 //! `execute_step` for the end of the turn, the end of the action and a MOVE dispatch; the
 //! declaration of a plain BLOCK with its folded defender (`act::ACTIVATE_BLOCK`) and its
-//! dispatch. Every other command and dispatch reports itself unported.
+//! dispatch. The blitz: its declaration (`Action::ActivatePlayer` with
+//! `PlayerActionChoice::Blitz`: BLITZ_MOVE with a BLITZ_SELECT dispatch), the wait of the second
+//! pass (BLITZ_MOVE with a target selection), the block that ends it (`Action::Block`: a BLITZ
+//! dispatch with the folded blitz target, or BLOCK without a selection), `Action::BlitzMove`,
+//! and the deselect that hands an unused blitz back. Every other command and dispatch reports
+//! itself unported.
+//!
+//! Unported on the blitz: a blitzer with an unused skill that adds a block die (the engine asks
+//! which block to throw and keeps the answer pending in a field that is in no JSON); a blitz
+//! declared while a target selection exists; BLITZ_MOVE at `start` without a target selection;
+//! the deselect of a gaze with a target selection.
 //!
 //! Payload: the label to go to at the end, the action to dispatch ([`NO_ACTION`] = none), end
 //! turn, end player action, force goto on dispatch (the five fields of the engine step's JSON).
-//! The engine step's other fields live for one command only or belong to states that are not
-//! entered (a chosen blitz target).
+//! The engine step's other fields live for one command only.
 
 use crate::acting::Unported;
 use crate::board::{Slot, NO_SLOT};
@@ -20,7 +29,7 @@ use crate::limits;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::{is_pass_block, trim_unsafe_move_stack};
 use crate::props::prop;
-use crate::pstate::MOVING;
+use crate::pstate::{MOVING, PRONE};
 use crate::rules::{act, Action, Ctx};
 use crate::select::{apply_moving_activation_updates, change_player_action, check_for_staller};
 use crate::stack::Entry;
@@ -61,10 +70,43 @@ fn rage_player(pos: &Position) -> bool {
     s != NO_SLOT && pos.players[s as usize].has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION)
 }
 
+/// Stands for `blitz_block_skill_prompt(game).is_some()`: the acting player has a skill that
+/// adds a block die. (The engine also asks that the skill is unused and a target selected;
+/// the wider test only hands more positions back.)
+fn blitz_block_skill(pos: &Position) -> bool {
+    let slot = pos.acting.slot;
+    slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::CAN_ADD_BLOCK_DIE)
+}
+
+/// The second pass of a blitz: BLITZ_MOVE with a target selection.
+fn blitz_wait(pos: &Position) -> bool {
+    pos.acting.action == Some(PlayerAction::BlitzMove) && pos.target.is_some()
+}
+
+/// `PlayerAction::is_blitzing`.
+fn is_blitzing(a: PlayerAction) -> bool {
+    matches!(
+        a,
+        PlayerAction::Blitz
+            | PlayerAction::BlitzSelect
+            | PlayerAction::BlitzMove
+            | PlayerAction::PutridRegurgitationMove
+            | PlayerAction::KickEmBlitz
+    )
+}
+
 /// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
-    // The blitz continuation needs the target selection, which is not carried.
+    // The second pass of a blitz waits for the block or the move, whatever the player has done.
+    if blitz_wait(pos) {
+        // The choice of the block (plain, or with the skill's die) stays pending in the step.
+        if blitz_block_skill(pos) {
+            return Flow::Unported;
+        }
+        return Flow::Continue;
+    }
+    // BLITZ_MOVE without a target selection: the continuation after the blitz is not ported.
     if pos.acting.action == Some(PlayerAction::BlitzMove) {
         return Flow::Unported;
     }
@@ -87,7 +129,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             Some(PlayerAction::PassMove) | Some(PlayerAction::MultipleBlock) => return Flow::Continue,
             Some(PlayerAction::Move) => {
                 e.p[DISPATCH] = dispatch_word(PlayerAction::Move);
-                return execute_step(pos, e, fx, NO_PLAYER);
+                return execute_step(pos, e, fx, NO_PLAYER, false);
             }
             _ => {}
         }
@@ -105,19 +147,69 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
 /// `handle_command`.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    // `BlockCommandValidator::refuses`: a block that names the acting player is not handled.
+    if a.kind == act::BLOCK && ctx.pos.acting.slot != NO_SLOT && a.a == ctx.pos.acting.slot as i16 {
+        return Flow::Continue;
+    }
+    if blitz_wait(&ctx.pos) {
+        // The answer to the block choice of `start` is pending in the engine step.
+        if blitz_block_skill(&ctx.pos) {
+            return Flow::Unported;
+        }
+        // Only the commands the second pass is known to take are ported.
+        if !matches!(a.kind, act::BLOCK | act::MOVE | act::BLITZ_MOVE | act::END_PLAYER_ACTION | act::END_TURN) {
+            return Flow::Unported;
+        }
+        if rage_player(&ctx.pos) {
+            return Flow::Unported;
+        }
+        // The first command of the second pass settles the Blood Lust discard.
+        ctx.pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, false);
+    } else if ctx.pos.target.is_some() && a.kind != act::ACTIVATE {
+        // A target selection outside the second pass of a blitz: only the blitz declaration
+        // looks at it (and refuses).
+        return Flow::Unported;
+    }
     match a.kind {
-        act::ACTIVATE => activate(&mut ctx.pos, e, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
+        act::ACTIVATE => activate(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
         act::ACTIVATE_BLOCK => activate_block(&mut ctx.pos, e, fx, a.a as Slot, a.b),
-        act::MOVE if !a.path.is_empty() => {
-            // `Action::Move { path }`: dispatch MOVE, publish the trimmed path and its start.
+        act::BLOCK => {
+            // `client_block`: BLITZ with a target selection, else BLOCK; the defender, the five
+            // block kinds (all false) and the alternate label of the Select sequence's jump
+            // follow what the dispatch publishes.
+            if a.a < 0 || a.a >= crate::board::SLOTS as i16 {
+                return Flow::Unported;
+            }
+            let pos = &mut ctx.pos;
+            // Without a target selection the block of a parked player: not ported.
+            if pos.target.is_none() {
+                return Flow::Unported;
+            }
+            e.p[DISPATCH] = dispatch_word(PlayerAction::Blitz);
+            let flow = execute_step(pos, e, fx, NO_PLAYER, true);
+            if flow == Flow::Unported {
+                return flow;
+            }
+            fx.publish(ParamKey::BlockDefenderId, a.a as i32);
+            fx.publish(ParamKey::UsingStab, 0);
+            fx.publish(ParamKey::UsingChainsaw, 0);
+            fx.publish(ParamKey::UsingVomit, 0);
+            fx.publish(ParamKey::UsingBreatheFire, 0);
+            fx.publish(ParamKey::UsingChomp, 0);
+            fx.publish(ParamKey::UseAlternateLabel, 1);
+            flow
+        }
+        act::MOVE | act::BLITZ_MOVE if !a.path.is_empty() => {
+            // `Action::Move { path }` / `Action::BlitzMove { path }`: dispatch MOVE or
+            // BLITZ_MOVE, publish the trimmed path and its start.
             let pos = &mut ctx.pos;
             let from = if pos.acting.slot == NO_SLOT { crate::geom::Coord::NONE } else { pos.board.coord(pos.acting.slot) };
-            e.p[DISPATCH] = dispatch_word(PlayerAction::Move);
+            e.p[DISPATCH] = dispatch_word(if a.kind == act::MOVE { PlayerAction::Move } else { PlayerAction::BlitzMove });
             let path = match trim_unsafe_move_stack(pos, from, &a.path, pos.acting.flag(ap::JUMPING)) {
                 Ok(p) => p,
                 Err(Unported(_)) => return Flow::Unported,
             };
-            let flow = execute_step(pos, e, fx, NO_PLAYER);
+            let flow = execute_step(pos, e, fx, NO_PLAYER, false);
             if flow == Flow::Unported {
                 return flow;
             }
@@ -133,7 +225,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 return Flow::Unported;
             }
             e.p[END_TURN] = 1;
-            execute_step(&mut ctx.pos, e, fx, NO_PLAYER)
+            execute_step(&mut ctx.pos, e, fx, NO_PLAYER, false)
         }
         act::END_PLAYER_ACTION => {
             if rage_player(&ctx.pos) {
@@ -145,9 +237,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
 }
 
-/// `deselect`: the acting player's action is given up. With a target selection (not carried)
-/// a blitz or gaze would be handed back; the Incorporeal enhancement and a carried partner are
-/// unported.
+/// `deselect`: the acting player's action is given up. A blitz whose target is chosen but which
+/// has neither blocked nor moved is handed back (the blitz is unused again, the player gets the
+/// state from before the activation and has not moved), unless the selection is committed: then
+/// the coach is asked to confirm and the step waits. The Incorporeal enhancement, a carried
+/// partner and a gaze with a target selection are unported.
 fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = pos.acting.slot;
     // `skip_inactive_selection`
@@ -158,9 +252,34 @@ fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     if p.has_prop(prop::CAN_AVOID_DODGING) || p.has_prop(prop::CAN_CARRY_PARTNER) {
         return Flow::Unported;
     }
+    if let Some(t) = pos.target {
+        let action = pos.acting.action;
+        // `unused_gaze` needs the gaze skill's use.
+        if matches!(action, Some(PlayerAction::Gaze) | Some(PlayerAction::GazeMove) | Some(PlayerAction::GazeSelect)) {
+            return Flow::Unported;
+        }
+        let unused_blitz = action.is_some_and(is_blitzing) && !pos.acting.flag(ap::HAS_BLOCKED);
+        // `has_only_standing_up_move`
+        let only_standing_up = pos.acting.flag(ap::STANDING_UP) && pos.acting.current_move == 3;
+        let unmoved = pos.acting.current_move == 0 || only_standing_up;
+        if unused_blitz && unmoved {
+            if t.committed {
+                // The confirmation dialog.
+                return Flow::Continue;
+            }
+            pos.set_blitz_used(false);
+            if let Some(old) = t.old_state {
+                // (A Squig Rage player does not come here: `command` turns him away.)
+                pos.board.set_state(slot, if only_standing_up { old.change_base(PRONE) } else { old });
+            }
+            pos.acting.set_flag(ap::HAS_MOVED, false);
+            pos.acting.current_move = 0;
+            pos.acting.set_flag(ap::STANDING_UP, false);
+        }
+    }
     pos.g.stalling = false;
     e.p[END_PLAYER_ACTION] = 1;
-    execute_step(pos, e, fx, NO_PLAYER)
+    execute_step(pos, e, fx, NO_PLAYER, false)
 }
 
 /// The `Action::ActivatePlayer` arm for `PlayerActionChoice::Block` with its folded defender
@@ -186,7 +305,7 @@ fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, de
     if apply_moving_activation_updates(pos, slot, PlayerAction::Block).is_err() || check_for_staller(pos).is_err() {
         return Flow::Unported;
     }
-    let flow = execute_step(pos, e, fx, defender);
+    let flow = execute_step(pos, e, fx, defender, false);
     if flow != Flow::Unported && defender != NO_PLAYER {
         fx.publish(ParamKey::UseAlternateLabel, 1);
     }
@@ -194,13 +313,23 @@ fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, de
 }
 
 /// The `Action::ActivatePlayer` arm for a choice that declares `declared` and nothing else.
-fn activate(pos: &mut Position, e: &mut Entry, slot: Slot, declared: PlayerAction) -> Flow {
+fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction) -> Flow {
     let selectable = pos.is_active_team(slot)
         && pos.board.state(slot).is_some_and(|ps| ps.is_active())
         && !interrupted_by_dump_off(pos, slot);
     // `skip_inactive_selection`: nothing changes, the step waits again.
     if !selectable || !limits::allows(pos, slot, Some(declared)) {
         return Flow::Continue;
+    }
+    if declared == PlayerAction::Blitz {
+        // With a target selection the declaration takes the engine's other arms.
+        if pos.target.is_some() {
+            return Flow::Unported;
+        }
+        return match declare_blitz(pos, e, slot) {
+            Ok(()) => execute_step(pos, e, fx, NO_PLAYER, false),
+            Err(Unported(_)) => Flow::Unported,
+        };
     }
     if declared != PlayerAction::Move {
         return Flow::Unported;
@@ -209,6 +338,18 @@ fn activate(pos: &mut Position, e: &mut Entry, slot: Slot, declared: PlayerActio
         Ok(()) => Flow::Continue,
         Err(Unported(_)) => Flow::Unported,
     }
+}
+
+/// A BLITZ declared without a target selection: the action is BLITZ_MOVE, BLITZ_SELECT is
+/// dispatched at once (`forceGotoOnDispatch`), then the stand-up movement, the move squares and
+/// the stalling check.
+fn declare_blitz(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
+    // `original_bombardier = None`: pass state is not carried (see `plain_move`).
+    change_player_action(pos, slot, PlayerAction::BlitzMove, false)?;
+    e.p[DISPATCH] = dispatch_word(PlayerAction::BlitzSelect);
+    e.p[FORCE_GOTO] = 1;
+    apply_moving_activation_updates(pos, slot, PlayerAction::BlitzMove)?;
+    check_for_staller(pos)
 }
 
 /// A plain MOVE declaration parks: no dispatch, the stalling check, the stand-up movement and
@@ -241,8 +382,8 @@ fn no_step(pos: &Position, slot: Slot) -> Result<bool, Unported> {
 }
 
 /// `execute_step`. `target`: the folded target of the command that runs it (`folded_target`),
-/// `NO_PLAYER` for none.
-fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16) -> Flow {
+/// `NO_PLAYER` for none. `block_by_command`: the command is `Action::Block`.
+fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, block_by_command: bool) -> Flow {
     let label = Label::from_u8(e.p[GOTO_ON_END] as u8);
     if pos.g.timeout_enforced && e.p[END_TURN] == 0 {
         fx.publish(ParamKey::CheckForgo, 1);
@@ -268,6 +409,47 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16) -> 
             if target != NO_PLAYER {
                 fx.publish(ParamKey::BlockDefenderId, target as i32);
             }
+            return if standing_up { Flow::Next } else { Flow::Goto(label) };
+        }
+        if e.p[DISPATCH] == dispatch_word(PlayerAction::Blitz) {
+            let folded = pos.folded_blitz_target;
+            let defender = if folded != NO_SLOT { folded as i16 } else { target };
+            // With a defender the block kind the acting action names is published too.
+            if defender != NO_PLAYER
+                && matches!(
+                    pos.acting.action,
+                    Some(PlayerAction::Stab)
+                        | Some(PlayerAction::TheFlashingBlade)
+                        | Some(PlayerAction::Chainsaw)
+                        | Some(PlayerAction::KickEmBlock)
+                        | Some(PlayerAction::ProjectileVomit)
+                        | Some(PlayerAction::BreatheFire)
+                        | Some(PlayerAction::Chomp)
+                )
+            {
+                return Flow::Unported;
+            }
+            // `folded_blitz_target.take()`
+            pos.folded_blitz_target = NO_SLOT;
+            // A blitz with nobody to block ends the turn.
+            if defender == NO_PLAYER && !block_by_command {
+                fx.publish(ParamKey::EndTurn, 1);
+                fx.publish(ParamKey::CheckForgo, 1);
+                return Flow::Goto(label);
+            }
+            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Blitz as i32);
+            if defender != NO_PLAYER {
+                fx.publish(ParamKey::BlockDefenderId, defender as i32);
+            }
+            return if standing_up { Flow::Next } else { Flow::Goto(label) };
+        }
+        if e.p[DISPATCH] == dispatch_word(PlayerAction::BlitzSelect) {
+            // The stand-up runs in the Select sequence of the second pass: always the label.
+            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::BlitzSelect as i32);
+            return Flow::Goto(label);
+        }
+        if e.p[DISPATCH] == dispatch_word(PlayerAction::BlitzMove) {
+            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::BlitzMove as i32);
             return if standing_up { Flow::Next } else { Flow::Goto(label) };
         }
         if e.p[DISPATCH] != dispatch_word(PlayerAction::Move) {
@@ -314,7 +496,7 @@ mod tests {
     use crate::dice::SeededDice;
     use crate::enums::StepId;
     use crate::geom::{Coord, Path};
-    use crate::pstate::{PState, BIT_ACTIVE, PRONE, STANDING};
+    use crate::pstate::{PState, BIT_ACTIVE, STANDING};
 
     const ATT: Slot = 1;
     const DEF: Slot = 40;
@@ -376,6 +558,148 @@ mod tests {
         assert_eq!(flow, Flow::Goto(Label::END_SELECTING));
         assert_eq!(out, vec![(ParamKey::DispatchPlayerAction, PlayerAction::Block as i32)]);
         assert!(!c.pos.acting.flag(ap::STANDING_UP));
+    }
+
+    fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        out
+    }
+
+    /// The second pass of a blitz: ATT is acting with BLITZ_MOVE, DEF is the chosen target.
+    fn second_pass() -> Ctx<SeededDice> {
+        use crate::state::{ts, TargetSel};
+        let mut c = game();
+        c.pos.acting.slot = ATT;
+        c.pos.acting.action = Some(PlayerAction::BlitzMove);
+        c.pos.board.set_state(ATT, PState(MOVING | BIT_ACTIVE));
+        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
+        c.pos.folded_blitz_target = DEF;
+        c
+    }
+
+    /// `activate_player_blitz_without_target_dispatches_blitz_select`: the action is BLITZ_MOVE,
+    /// BLITZ_SELECT is dispatched and the step jumps to its label, also for a prone player.
+    #[test]
+    fn a_blitz_declaration_dispatches_the_target_selection() {
+        for prone in [false, true] {
+            let mut c = game();
+            if prone {
+                c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
+            }
+            let mut e = step();
+            let mut fx = Box::new(Fx::new());
+            let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Blitz as i16);
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+            assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::BlitzMove)));
+            assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::BlitzSelect as i32)]);
+            assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(PlayerAction::BlitzSelect)));
+            assert_eq!(c.pos.acting.flag(ap::STANDING_UP), prone);
+            assert!(c.pos.target.is_none());
+            assert!(!c.pos.active_turn().flag(crate::state::td::BLITZ_USED));
+            assert_eq!(c.dice.calls, 0);
+        }
+        // With the blitz of the turn used the player is skipped.
+        let mut c = game();
+        c.pos.active_turn().set_flag(crate::state::td::BLITZ_USED, true);
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Blitz as i16);
+        assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Continue);
+        assert_eq!(c.pos.acting.slot, NO_SLOT);
+    }
+
+    /// `blitz_move_with_target_waits`, `client_block_with_target_selection_dispatches_blitz`:
+    /// the second pass waits; the block dispatches BLITZ with the folded target (taken), then
+    /// the command's defender, the five block kinds and the alternate label.
+    #[test]
+    fn the_block_of_a_blitz_dispatches_the_blitz() {
+        let mut c = second_pass();
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((c.pos.acting.slot, c.pos.folded_blitz_target), (ATT, DEF));
+        // A block that names the acting player is refused.
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK, ATT as i16, 0), &mut fx), Flow::Continue);
+        assert!(published(&fx).is_empty());
+        assert_eq!(c.pos.folded_blitz_target, DEF);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK, DEF as i16, 0), &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(
+            published(&fx),
+            vec![
+                (ParamKey::DispatchPlayerAction, PlayerAction::Blitz as i32),
+                (ParamKey::BlockDefenderId, DEF as i32),
+                (ParamKey::BlockDefenderId, DEF as i32),
+                (ParamKey::UsingStab, 0),
+                (ParamKey::UsingChainsaw, 0),
+                (ParamKey::UsingVomit, 0),
+                (ParamKey::UsingBreatheFire, 0),
+                (ParamKey::UsingChomp, 0),
+                (ParamKey::UseAlternateLabel, 1),
+            ]
+        );
+        assert_eq!(c.pos.folded_blitz_target, NO_SLOT);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::BlitzMove));
+        assert!(c.pos.target.is_some());
+        assert_eq!(c.dice.calls, 0);
+    }
+
+    /// A blitzer with a skill that adds a block die is asked which block to throw: unported.
+    #[test]
+    fn a_block_die_skill_on_the_second_pass_is_unported() {
+        let mut c = second_pass();
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(crate::enums::SkillId::GoredByTheBull);
+        c.pos.players[ATT as usize].set_skills(skills);
+        assert!(c.pos.players[ATT as usize].has_prop(prop::CAN_ADD_BLOCK_DIE));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Unported);
+    }
+
+    /// `deselect_hands_an_unused_blitz_back`: the blitz is unused again, the player has the
+    /// state from before the activation and has not moved; the selection itself stays. A
+    /// committed selection asks for the confirmation and changes nothing.
+    #[test]
+    fn the_deselect_hands_an_unused_blitz_back() {
+        let old = PState(PRONE | BIT_ACTIVE);
+        let mut c = second_pass();
+        c.pos.set_blitz_used(true);
+        c.pos.acting.set_flag(ap::STANDING_UP, true);
+        c.pos.acting.set_flag(ap::HAS_MOVED, true);
+        c.pos.acting.current_move = 3;
+        c.pos.target.as_mut().unwrap().old_state = Some(old);
+        c.pos.g.stalling = true;
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_PLAYER_ACTION, 0, 0), &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(published(&fx), vec![(ParamKey::EndPlayerAction, 1)]);
+        let t = *c.pos.active_turn();
+        assert!(!t.flag(crate::state::td::BLITZ_USED));
+        assert_eq!(t.blitzing, NO_SLOT);
+        assert_eq!(c.pos.board.state(ATT), Some(old));
+        assert_eq!(c.pos.acting.current_move, 0);
+        assert!(!c.pos.acting.flag(ap::HAS_MOVED) && !c.pos.acting.flag(ap::STANDING_UP));
+        assert!(c.pos.target.is_some());
+        assert!(!c.pos.g.stalling);
+
+        let mut c = second_pass();
+        c.pos.set_blitz_used(true);
+        c.pos.target.as_mut().unwrap().committed = true;
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_PLAYER_ACTION, 0, 0), &mut fx), Flow::Continue);
+        assert!(published(&fx).is_empty());
+        assert!(c.pos.active_turn().flag(crate::state::td::BLITZ_USED));
+        assert_eq!(e, step());
+
+        // A blitzer who has moved keeps the blitz used.
+        let mut c = second_pass();
+        c.pos.set_blitz_used(true);
+        c.pos.acting.current_move = 2;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut step(), &Action::new(act::END_PLAYER_ACTION, 0, 0), &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert!(c.pos.active_turn().flag(crate::state::td::BLITZ_USED));
     }
 
     /// `skip_inactive_selection`: a player who is not active, or of the other team, changes

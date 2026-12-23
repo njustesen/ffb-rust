@@ -172,9 +172,9 @@ pub const PER_TURN_SKILLS: SkillSet = {
     SkillSet(m)
 };
 
-/// `TurnData::reset_for_turn` (the quick snap bonus, the blitzing player and the eligibility
-/// cache are not held).
+/// `TurnData::reset_for_turn` (the quick snap bonus and the eligibility cache are not held).
 fn reset_for_turn(t: &mut TurnData) {
+    t.blitzing = crate::board::NO_SLOT;
     t.flags &= !(td::BLITZ_USED
         | td::FOUL_USED
         | td::REROLL_USED
