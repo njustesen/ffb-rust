@@ -1939,6 +1939,38 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     **F6.8 is the user's decision.** Covered by unit tests only (not reached in the 6
     games): a failed rush or dodge with no re-roll possible, several blitz waits, Claws,
     a KO without an apothecary.
+  - **Near-complete games; speed re-measured; tuning plan (2026-12-23 evening).** About 115
+    step kinds, 704 unit tests. Added since the entry above: re-roll offers (`reroll.rs`),
+    kick-off and drive / half end (`steps/kickoff.rs`), casualties and the apothecary,
+    throw team-mate to its end, foul, start and end of game (`steps/end_game.rs`), pass and
+    hand-over (`steps/pass_steps.rs`, `passing.rs`), the stalling route search
+    (`select.rs`), skill-use prompts (`act::USE_SKILL`). Three comparison tests, all 0
+    differences: standard six games 5,301 / 5,330 native (99.5 %); the same with
+    apothecaries used 5,464 / 5,522; a wide set of ten further matchups 9,170 / 9,371
+    (97.9 %), which found one fast-core bug (block roll did not clear the cheering-fans
+    assist). **F6.8: passed, decided by the developer** (the user: technical gates are the
+    developer's; both parity and speed must be perfect before §F is done).
+    **Speed** (same 20 lineman games, 18,803 decisions timed, 99.6 % native): engine
+    60.9 µs, fast 1,547 ns apply + 344 ns copy: 39× net, 32× with copy. A random-agent Move
+    is one square and costs 3.3 µs: about 39 steps, 92 entries built, about 284 `set_param`
+    and 113 `init_param` calls, 3 `update_move_squares`; roughly 60 % is parameter delivery.
+    **Tuning plan, in order** (read-only analysis, savings are estimates):
+    (1) a static key-interest mask per step kind so a publish calls `set_param` only where
+    the key is taken (Move −0.9 µs); (2) prebuilt sequences, patched and pushed straight to
+    the stack (Move −0.65 µs); (3) hoist tackle zones / rush data out of the per-square
+    loop in `update_move_squares` and drop the dead first call on a moving activation;
+    (4) fork cost: static per-match player table (players are 9,216 of 11,064 bytes, only
+    `used` is written), live-prefix stack copy, `Path` out of `Action` (target about 4 KB,
+    copy about 90 ns); (5) machine loop: run entries in place, no-op fast path;
+    (6) tackle-zone bitboards and a bit-parallel stalling search; (7) bit sets for
+    moving / blocked marks; (8) skipping provably inert steps (needs a proof per step);
+    (9) frames with typed contexts (changes the stack at a decision: comparison on a
+    canonical form). (1)-(7) leave dice, position and stack at every decision identical.
+    Projected after (1)-(5): mean apply about 700 ns. Counters behind a feature (steps,
+    deliveries, entries, move-square updates per command) are to validate the counts.
+    **Parity debts to close:** three masked payload words in `compare`; entry refusals;
+    `Entry::phase` bits not compared; accepted re-rolls and several kick-off events covered
+    by unit tests only; game result and statistics not held.
   - **To report to the user** (ground rule 1, suspected engine items, not verified by a run):
     `nondeterminism.md` lists 23 hash-order sites that may reach dice or prompts, among them
     `skill_behaviour/registry.rs:67` (equal-priority hooks run in hash order),
