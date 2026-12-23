@@ -207,7 +207,7 @@ which is legal under the rules but means Java cannot replay its own card draws.
 - [PARITY_PROCESS.md](ffb-rust/docs/PARITY_PROCESS.md): how parity is measured and debugged.
 - [PARITY_STATE_HASH.md](ffb-rust/docs/PARITY_STATE_HASH.md): what the per-step hash covers.
 - [cert_manifest.json](ffb-rust/docs/cert_manifest.json): the latest certification;
-  [MILESTONE_SKILL_COVERAGE.md](ffb-rust/docs/MILESTONE_SKILL_COVERAGE.md) describes cert9.
+  [MILESTONE_SKILL_COVERAGE.md](ffb-rust/docs/archive/MILESTONE_SKILL_COVERAGE.md) describes cert9.
 - [JAVA_DEFECTS.md](ffb-rust/docs/JAVA_DEFECTS.md): Java bugs found along the way.
 - [MCTS_SEARCH_SPEC.md](ffb-rust/docs/MCTS_SEARCH_SPEC.md): the plan for tree search on the engine.
 - [FINISH_BACKLOG.md](ffb-rust/docs/FINISH_BACKLOG.md): the live queue, what is left before the

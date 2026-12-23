@@ -904,8 +904,8 @@ def main():
                          'cert when its five view roots exist, else the newest earlier one that has them)')
     ap.add_argument('--bc-set', default='bc8')
     ap.add_argument('--suite-root', default=None,
-                    help='directory holding <suite>_<cert>/ (default: the checkout root cert_tally uses, '
-                         'else C:/Users/Admin/niels/ffb-rust)')
+                    help='directory holding <suite>_<cert>/ (default: the runs/ directory cert_tally uses, '
+                         'else C:/Users/Admin/niels/ffb-rust/runs)')
     ap.add_argument('--out', default=os.path.join(ROOT, 'docs', 'CENSUS.md'))
     ap.add_argument('--json', default=None)
     ap.add_argument('--revision', choices=('head', 'base'), default='base',
@@ -927,12 +927,14 @@ def main():
     if a.views_cert is None:
         a.views_cert = a.cert if views_complete(a.cert) else (views_fallback(a.cert) or a.cert)
     if a.suite_root is None:
-        for cand in (REPO, 'C:/Users/Admin/niels/ffb-rust'):
+        # U9.7: the run folders live in <checkout root>/runs (scripts/run_paths.py)
+        import run_paths
+        for cand in (run_paths.RUNS, run_paths.runs_of('C:/Users/Admin/niels/ffb-rust')):
             if os.path.isdir(os.path.join(cand, 'starjobs_' + a.cert)):
                 a.suite_root = cand
                 break
         else:
-            a.suite_root = REPO
+            a.suite_root = run_paths.RUNS
     t0 = time.time()
 
     dispatch = dispatch_tables()

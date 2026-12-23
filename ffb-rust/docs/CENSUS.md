@@ -14,7 +14,7 @@ Denominators: the head oracle's Java sources, `D:/ffb_scratch/u14_head` (`--revi
 | game suites | `D:/ffb_star/{mirror,bias,cross}_cert41h`, `D:/ffb_star/cert41h` (star) | the seeds of a `cert_tally.strict` line in `<suite>_cert41h/scratch/sweep_w*.log` | per game as skill (each cell's `--out` root) |
 | skill | `D:/ffb_sksweep/cert41h` | results.txt `parity=n/n reports=n/n rc=0`, that line's seeds | per seed Java / Rust decision logs (Java step stack at each logged decision), report JSONL both engines, Rust events |
 | options | `D:/ffb_options/cert41h` | summary.txt line passing `cert_tally.strict`, its seeds | as skill |
-| star suite | `C:/Users/Admin/niels/ffb-rust/starjobs_cert41h/scratch/sweep_w*.log` | `cert_tally.GREEN` | the two stars each gate fielded |
+| star suite | `C:/Users/Admin/niels/ffb-rust/runs/starjobs_cert41h/scratch/sweep_w*.log` | `cert_tally.GREEN` | the two stars each gate fielded |
 | replay-suite tapes | `D:/ffb_replay_suite/cert41/<id>/` | Java and Rust `OK` in tapes.log | client commands, dice (sides), game at the tape start (inducements, prayers, hired stars) |
 | earlier replay-suite tapes | `D:/ffb_scratch/replay_suite_d22b` | as above | other replays than the cert's suite (recorded on an earlier pair, both engines OK then) |
 | bb2016 tapes | `D:/ffb_scratch/bb2016_92h/<id>/` | `OK` line in `D:/ffb_scratch/u33_tapes/all92h.txt` (Rust tape_replay; Java recorded the tape) | as above |

@@ -24,7 +24,7 @@ full report stream (which carries the roll-modifier names, the only place a pass
 
 ## The frozen pair
 
-Recorded in [`cert_manifest.json`](cert_manifest.json), re-hashed after the run, unchanged:
+Recorded in [`cert_manifest.json`](../cert_manifest.json), re-hashed after the run, unchanged:
 
 - Rust: `D:/ffb_star/bin/ffb-parity-cert9.exe`, sha256 `f6a78d36f7fe0708…` (release build of `93bf58936`)
 - Java: `D:/ffb_star/bin/ffb-ai-cert9.jar`, sha256 `71371e62af0b7039…`
@@ -86,7 +86,7 @@ the agents' behaviour, and the state hash is not the whole game state.
    - cert9: everything green.
 
 The last stretch ran unattended through `scripts/skill_parity_loop.py`, with the work log in
-[`BACKLOG.md`](BACKLOG.md) §M.
+[`BACKLOG.md`](../BACKLOG.md) §M.
 
 ## Parked follow-ups
 
@@ -94,5 +94,5 @@ The last stretch ran unattended through `scripts/skill_parity_loop.py`, with the
 - `step/bb2020/ttm/step_init_scatter_player.rs:152`: the same early `apply_to` in a file that is
   never dispatched. It is dead code, but it should be fixed before anything wires it up.
 - The known usage-type mismatches listed in BACKLOG §M phase 5. None has been observed in a game.
-- Next tier candidate: §N, FUMBBL replay parity ([`REPLAY_PARITY_PLAN.md`](REPLAY_PARITY_PLAN.md)).
+- Next tier candidate: §N, FUMBBL replay parity ([`REPLAY_PARITY_PLAN.md`](../REPLAY_PARITY_PLAN.md)).
   2,178 replays have been downloaded and are kept outside git.

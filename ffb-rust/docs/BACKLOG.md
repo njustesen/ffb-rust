@@ -9716,7 +9716,7 @@ injury branch wherever Java calls the full dropPlayer -- latent, unreached by an
 
 ## §M — 2026-11-17: SKILL COVERAGE TIER — the agents use every skill (🏁 COMPLETE 2026-11-22)
 
-**Milestone write-up: [`MILESTONE_SKILL_COVERAGE.md`](MILESTONE_SKILL_COVERAGE.md)**. cert9 green on one
+**Milestone write-up: [`MILESTONE_SKILL_COVERAGE.md`](archive/MILESTONE_SKILL_COVERAGE.md)**. cert9 green on one
 frozen exe+jar, 411/411 ruleset skills firing, `skill_parity_check.py` DONE (`78f317ab5`).
 
 > **Supervisor directive DONE (loop iteration 11, 2026-11-20 ~19:40):** full skill suite on HEAD
@@ -11078,7 +11078,7 @@ fumbbl.com contact. Do NOT start N1+ while the §M cert8 chain is running.
 
 ## §O — 2026-11-22: REPLAY PROCESSING PARITY — every downloaded replay, all states + actions, Rust == Java (ACTIVE)
 
-**Progress report 2026-11-23:** [PROGRESS_REPLAY_PROCESSING.md](PROGRESS_REPLAY_PROCESSING.md) — O1 + O2
+**Progress report 2026-11-23:** [PROGRESS_REPLAY_PROCESSING.md](archive/PROGRESS_REPLAY_PROCESSING.md) — O1 + O2
 complete on the whole corpus, O3 identical on 63/63 checked, O4 proof run scheduled for the 11-23 night.
 
 **Goal (user, 2026-11-22, after §M closed):** "check all the downloaded replays and make sure we can
@@ -12413,5 +12413,5 @@ Next units, in order:
 The port review of 2026-11-27 found validation holes (final-hash-only verdict, narrow state hash, aborts
 counted green, client view outside the cert, replay parity is model-level only) and missing pieces
 (overtime, in-game inducements, cards, 33 undecoded client commands, ...). The ordered queue, ground
-rules and done-criteria live in [HARDENING_BACKLOG.md](HARDENING_BACKLOG.md); work it from its
+rules and done-criteria live in [HARDENING_BACKLOG.md](archive/HARDENING_BACKLOG.md); work it from its
 RESUME HERE pointer.

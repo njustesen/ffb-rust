@@ -21,7 +21,8 @@ block is an error, never a silent fallback.
     python -I scripts/seed_map.py table                            -> the block table
     python -I scripts/seed_map.py --check <cert> [--revision head|base] [--outer DIR]
         every verdict line of the cert's suites whose seeds= differ from the map is listed;
-        exit 1 if any (cert_tally.py runs it too).
+        exit 1 if any (cert_tally.py runs it too). DIR holds <suite>_<cert>/scratch (default
+        scripts/run_paths.py RUNS = <checkout root>/runs).
 """
 import glob
 import json
@@ -324,7 +325,8 @@ def main(argv):
         return 0
     if argv[:1] == ["--check"] and len(argv) >= 2:
         rev = revision()
-        outer = os.path.dirname(REPO)
+        sys.path.insert(0, HERE)
+        from run_paths import RUNS as outer   # <checkout root>/runs, where the suite logs live
         rest = argv[2:]
         for i, a in enumerate(rest):
             if a == "--revision":

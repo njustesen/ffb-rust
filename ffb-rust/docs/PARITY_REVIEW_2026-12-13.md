@@ -108,7 +108,7 @@ measurement itself has holes:
   `apothecaryChoice`. The tapes very likely reach several of these (Fumblerooskie, Leader, the
   apothecary choice were followed on 12-12 / 12-13); nobody has counted.
 - Three skills are counted green without firing (TheBallista, Unsteady, Insignificant,
-  `docs/MILESTONE_SKILL_COVERAGE.md:47-50`); The Ballista has since been followed in a replay.
+  `docs/archive/MILESTONE_SKILL_COVERAGE.md:47-50`); The Ballista has since been followed in a replay.
 
 ### 3.3 Should we proceed with the current replay suites?
 

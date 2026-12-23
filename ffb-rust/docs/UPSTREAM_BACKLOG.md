@@ -1809,8 +1809,34 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
     changes; the nine differences (five in `25fc9d1a5`, four in `19e13ea63`) were in paths no
     suite game reaches; every number equals cert40's, plus bias on the head; the skill ledger is
     not done (406 / 411). Open: the `gui_check` row. Not pushed yet.
-- [ ] **U9.7 Repo clean-up.** Run folders and chain logs out of the repo root into one ignored
+- [x] **U9.7 Repo clean-up.** Run folders and chain logs out of the repo root into one ignored
   `runs/`; merged agent branches deleted; a docs index, closed backlogs archived; README checked.
+  - 2026-12-23, done (nothing was running against the repo; no build, no game played):
+    - `runs/` (ignored) holds the 11 run folders and 9 logs of cert40 / cert40h / cert41 / cert41h
+      (76 MB); the 108 run folders and logs of cert14 to cert39 and view14 to view36h are deleted
+      (636 MB, 303,261 files), with the root's `seed1_sampled_frames/` (46 MB), `.pytest_cache/`,
+      `progress.html`, `t3_coverage.html`, `T3_COVERAGE.md` (output of a harness run from the wrong
+      directory). Left in the root: the job files `crossjobs_cert2/`, `starjobs_full/`,
+      `starjobs_cert6/` (schedule inputs of `seed_map.py` and `cert_chain.ps1`, also read by the
+      other worktrees), `parity/` (the harness's default root relative to its working directory,
+      `log_format.rs:144`; ignored) and `target-fix/` (the side build dir the scripts name).
+    - One place says where the runs are: `scripts/run_paths.py` (`RUNS` = `<checkout>/runs`,
+      `FFB_RUNS_DIR` overrides). `cert_tally.py`, `seed_map.py --check`, `fix_round.py` and
+      `census.py` read through it, `cert_chain.ps1` writes to `$runs`; `docs/cert_manifest.json`
+      "suites" and the progress window's globs name `runs/`. `soak.py` needed no change (it
+      writes only under `D:/ffb_soak/<name>/`).
+    - Proof: `cert_tally.py cert41h --revision head`, `cert_tally.py cert41 --revision base` and
+      `skill_parity_check.py` print byte for byte the same before and after the move (every row
+      GREEN as in U9.5, SEED MAP OK, suites 330 / 4012 / 4012 / 118); `test_cert_tally.py`,
+      `test_seed_map.py`, `soak.py --help`, `fix_round.py --list` (0 reds) run.
+    - Git: the 5 merged agent worktrees removed, 99 `worktree-agent-*` branches deleted with
+      `git branch -d` (none refused), 3 leftover worktree folders deleted (2 empty ones are held
+      open by another process and stay).
+    - Docs: `docs/README.md` is the index; `docs/archive/` holds `HARDENING_BACKLOG.md`,
+      `MILESTONE_FULL_PARITY.md`, `MILESTONE_SKILL_COVERAGE.md`, `PROGRESS_REPLAY_PROCESSING.md`
+      (links to and from them fixed). `BACKLOG.md` and `FINISH_BACKLOG.md` stay: slash commands,
+      `progress_window.py` and code comments name them. `CLAUDE.md` names this backlog as the
+      live queue; the tracker is regenerated.
 - [ ] **U9.8 D: clean-up.** Only this project's `D:/ffb_*` folders: superseded cert output
   deleted, listed with sizes first; replays, BC data, Java cache and the last cert kept.
 - [ ] **U9.9 The soak started.** On the cert41 pair, in the background, with its row in the

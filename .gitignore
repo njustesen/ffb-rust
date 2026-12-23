@@ -52,6 +52,8 @@ ffb-rust/target-*/
 ffb-rust/target_*/
 
 # Parity gate and sweep outputs: per-run roots, cert/job scratch, logs. Regenerable.
+# A certification's run folders and chain logs live in runs/ (scripts/run_paths.py; U9.7).
+/runs/
 /parity/
 ffb-rust/parity_*/
 ffb-rust/parity/

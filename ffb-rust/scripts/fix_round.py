@@ -7,7 +7,7 @@ instead of a new certification, check the open cert's reds and the quick suites 
         [--suites reds,mirror,bias,skill,bc] [--limit N]
 
 1. reds: every cell red in the open cert -- the mirror / cross / star / bias sweep logs
-   (../<suite>_<cert>/scratch/sweep_w*.log), the skill results (D:/ffb_sksweep/<cert>/results.txt)
+   (../runs/<suite>_<cert>/scratch/sweep_w*.log), the skill results (D:/ffb_sksweep/<cert>/results.txt)
    and the options summary (D:/ffb_options/<cert>/summary.txt), judged as cert_tally.py judges
    them -- each played again on its own mapped seeds (scripts/seed_map.py, user 2026-12-21:
    every game its own seed, the same on every run; scripts/gate.py, an options cell through
@@ -35,8 +35,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)                       # ffb-rust/
-OUTER = os.path.dirname(REPO)                      # the cert scratch dirs live beside it
 sys.path.insert(0, HERE)
+from run_paths import RUNS as OUTER  # noqa: E402  (the cert scratch dirs: <checkout root>/runs)
 from cert_tally import BC_GREEN, strict  # noqa: E402
 import seed_map  # noqa: E402
 
@@ -275,7 +275,7 @@ def main():
     ap.add_argument("--bc-port", type=int, default=22600, help="first server port of the BC games")
     ap.add_argument("--suites", default="reds,mirror,bias,skill,bc")
     ap.add_argument("--limit", type=int, default=0, help="only the first N cells / squads / games of each suite (a smoke)")
-    ap.add_argument("--outer", default=OUTER, help="where ../<suite>_<cert>/scratch live")
+    ap.add_argument("--outer", default=OUTER, help="where <suite>_<cert>/scratch live (default ../runs)")
     ap.add_argument("--jobs-dir", default=os.path.join(REPO, "sweepjobs"), help="the mirror schedule (w1-6.txt)")
     ap.add_argument("--list", action="store_true", help="print the open cert's reds and stop")
     a = ap.parse_args()
