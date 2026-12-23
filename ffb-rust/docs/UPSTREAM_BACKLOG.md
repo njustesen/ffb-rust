@@ -1859,6 +1859,44 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
     `ffb-parity-cert41h.exe` / `ffb-ai-cert41h.jar`, output `D:/ffb_soak/cert41/`. It gates
     nothing; a red goes to an agent with a Rust unit test from the Java class. Milestones to
     report: the first 1,000 games, every red, 5,000 games in a row green.
+- [x] **U9.10 The first soak run: two engine bugs found and fixed.** 2026-12-23, 15:29 to 21:32,
+  on the cert41 pair at the head revision: 27,509 new games (about 5,500 per suite kind), 2 reds,
+  both engine differences, both fixed with unit tests from the Java classes and merged
+  (`worktree-agent-a41aaa3ae96970a1a`). 10,788 games in a row green after the second red. The
+  soak was stopped by its `STOP` file for the wrap-up (user, 21:25).
+  - **A false start first (harness, not engine).** The run of 14:54 showed 36 reds in 2,380
+    games, every game of the ten option cells that run with `--coverage-bias 1`. The soak's
+    persistent JVM reads the bias once (`HeuristicDriver.COVERAGE_BIAS`, a static final), so
+    Java played those cells unbiased and Rust biased. `scripts/soak.py` now gives a biased cell
+    its own server folder (`ee32c55a8`); the 36 wrong Java cache entries (soak seeds only) were
+    deleted and the soak restarted from game 0. The record is in
+    `D:/ffb_soak/cert41/first_run_false_reds/`. Reading the bias per game in the Java harness
+    needs a new jar and is left for the next jar.
+  - **Red 1, game 4022** (star, bb2020 Black Orc with Zzharg Madeye v Renegades, seed
+    1000004023). Java `bb2020/shared/StepEndFeeding.java:105` pushes the Pass sequence when the
+    player action did not end and the thrower action is a passing one; it never reads who the
+    thrower is. Rust also required the thrower to be the acting player. After a pass earlier in
+    the turn and a failed Then I Started Blastin', Java's Pass sequence parks and the harness
+    ends the turn; Rust went on with the turn. Base and head. The same non-Java guard is removed
+    in bb2025 and bb2016 (`StepEndFeeding.java:118` / `:91`), and five bb2016
+    `move_/step_end_selecting.rs` pushes now pass Java's parameters
+    (`bb2016/move/StepEndSelecting.java:158-161`, `:200`).
+  - **Red 2, game 16720** (mirror, bb2025 High Elf at scale 1e6, seed 1000016721). At the head
+    the stalling rock is published as DROP_PLAYER_CONTEXT and bypasses Steady Footing
+    (`bb2025/shared/StallingExtension.java:138-141` at the head; no STEADY_FOOTING step in the
+    head `EndPlayerAction` / `EndTurn` generators). Rust still offered Steady Footing to the
+    staller. bb2025 from the switch STEADY_FOOTING_OWN_ACTIVATION on; 3.2.0 unchanged.
+  - **Checked:** `cargo test --workspace` on the merge: 17,050 passed, 0 failed (17,037 at cert41, 13 new); both red games and 40 other cached
+    soak games replay green on the fixed build against the soak's own cached Java output.
+  - **NOT certified.** These are engine changes after cert41, so the rule of U9 applies: every
+    suite and the unit tests again on a new frozen pair (cert42) before a new certificate.
+    cert41 stays the certificate of record, for `ff83d881e`. Not run.
+  - **Open, from the fix review (analysis only, no game or test):** at the 3.2.0 revision in
+    bb2020, after a dump-off earlier in the turn and then a failed Then I Started Blastin' or
+    Look Into My Eyes, Rust's `mixed/pass/step_init_passing.rs:112-140` parks without a prompt
+    where Java's harness answers with a pass. Watch the 3.2.0 suites of cert42 for a hang there.
+    Not exercised on a real game: the forgone-stalling rock at the end of a turn.
+  - **Next:** cert42 (the full re-run), then the soak again on the cert42 pair.
 
 ---
 

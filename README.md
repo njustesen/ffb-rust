@@ -138,6 +138,14 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 | Java GUI client on the Rust server (`gui_check`, every scenario) | 18 / 18 runs passed (both revisions, AI-client jars `cert41g` / `cert41gh`) |
 | Unit tests | **17,037** passing, 0 failing (`cargo test --workspace` at `ff83d881e`) |
 
+**After cert41 (2026-12-23): the branch head is two engine fixes ahead of the certified build.**
+The soak, a background run that plays the suites' cells on new seeds, played 27,509 games on the
+cert41 pair and found two differences from Java (a pass continuation after an action that does
+not end the activation; the stalling rock and Steady Footing at the upstream head). Both are fixed
+with unit tests and merged, and both red games replay green. The suites have not been re-run on
+the fixed build, so the table below describes `ff83d881e`, not the head; the full re-run (cert42)
+is the next step ([docs/UPSTREAM_BACKLOG.md](ffb-rust/docs/UPSTREAM_BACKLOG.md) U9.10).
+
 The rows are certification cert41 / cert41h (frozen exe, server, tape_replay and replay
 `*-cert41`, built from `ff83d881e`; frozen 2026-12-22 23:32, run started 23:56, game suites and
 views done 2026-12-23, 0 parity reds; tallied with `scripts/cert_tally.py`; the manifest is
