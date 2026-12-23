@@ -12,6 +12,7 @@ pub mod enum_maps;
 pub mod harness;
 pub mod props_gen;
 pub mod runner;
+pub mod speed;
 pub mod stack_convert;
 
 #[cfg(test)]

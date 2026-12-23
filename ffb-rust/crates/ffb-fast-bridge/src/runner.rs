@@ -20,7 +20,7 @@ use ffb_fast::steps::FieldKind;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-type Rules = Bb25<SeededDice>;
+pub(crate) type Rules = Bb25<SeededDice>;
 
 /// What ran where (the coverage ledger).
 #[derive(Default, Debug)]
@@ -215,9 +215,9 @@ pub fn action_name(a: &EngineAction) -> String {
     }
 }
 
-struct Fast {
-    m: Machine<Action>,
-    ctx: Ctx<SeededDice>,
+pub(crate) struct Fast {
+    pub(crate) m: Machine<Action>,
+    pub(crate) ctx: Ctx<SeededDice>,
 }
 
 /// The one path the stack steps hold (`moveStack`), for `Ctx::path`. Steps with different
@@ -264,7 +264,7 @@ fn loaded(os: &OracleStack, map: &SlotMap) -> Result<(Stack, Option<Entry>), Str
     Ok((stack, os.current.as_ref().map(|s| load_payload(s, map)).transpose()?))
 }
 
-fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, String> {
+pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, String> {
     let os = oracle_stack(g)?;
     let (stack, current) = loaded(&os, map)?;
     let current = current.ok_or("no waiting step")?;
@@ -280,7 +280,7 @@ fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, String> {
 }
 
 /// The fast core against the engine at a decision both reached.
-fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), String> {
+pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), String> {
     let want = position_of(g.game(), map)?;
     let d = diff(&want, &f.ctx.pos, map);
     if !d.is_empty() {

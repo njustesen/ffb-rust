@@ -1,6 +1,7 @@
 //! F1.1: engine time per game through the engine seam, one thread, no other process.
 //!
 //! `fast-bench [--home R] [--away R] [--seeds A-B] [--agent random|heuristic] [--scale F] [--census]`
+//! `fast-bench --speed [--matchup HOME,AWAY] [--seeds A-B] [--reps N]` (F6.7, see `speed.rs`)
 //!
 //! Prints one line of totals: games, decisions, engine ms per game, engine µs per decision,
 //! agent ms per game, setup ms per game, dice per game.
@@ -23,10 +24,23 @@ fn main() {
     let mut agent = "random".to_string();
     let mut scale = 1.0f32;
     let mut census = false;
+    let mut speed = false;
+    let mut reps = 1000u32;
     let mut i = 1;
     while i < args.len() {
         let value = args.get(i + 1).cloned().unwrap_or_default();
         match args[i].as_str() {
+            "--speed" => {
+                speed = true;
+                i += 1;
+                continue;
+            }
+            "--reps" => reps = value.parse().expect("--reps N"),
+            "--matchup" => {
+                let (h, a) = value.split_once(',').expect("--matchup HOME,AWAY");
+                home = h.to_string();
+                away = a.to_string();
+            }
             "--census" => {
                 census = true;
                 i += 1;
@@ -58,6 +72,18 @@ fn main() {
             ffb_fast_bridge::census::census_game(seed, &home, &away, kind, &mut c);
         }
         c.print();
+        return;
+    }
+
+    if speed {
+        // F6.7: the fast core against the engine on the decisions the fast core answers natively.
+        let mut s = ffb_fast_bridge::speed::Speed::default();
+        let wall = Instant::now();
+        for seed in first..=last {
+            ffb_fast_bridge::speed::speed_game(seed, &home, &away, kind, reps, &mut s);
+        }
+        s.print(&format!("{home} v {away} agent={agent} seeds={first}-{last}"), reps);
+        println!("SPEED wall_s={:.1}", wall.elapsed().as_secs_f64());
         return;
     }
 

@@ -1912,6 +1912,33 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     inducement generator) are to be merged into shared modules.
     **Next:** the `EndFeeding` and `InitInducement` outs, base agility for the pick-up, then
     the Block sequence (F6.5 / F6.6), then F6.7 measure and the F6.8 gate.
+  - **Block, blitz, falls, setup; F6.7 measured (2026-12-24).** 67 step kinds wired, 511
+    unit tests. Added since the entry above: inducement bits per team and base agility;
+    the Block sequence (`seqs::block`, block roll, die choice, push, follow-up, end of
+    block); the blitz (target selection state and blitzing player in `Position`,
+    `SelectBlitzTarget`, blitz move and block); falls (`injury.rs`: armour and injury rolls
+    to prone / stunned / KO, drop contexts packed into parameter words, block knock-downs);
+    `Setup` with its legality check. Runner over the same 6 games: 5,330 decisions,
+    **5,000 native (93.8 %), 0 differences.** Out reasons, largest first: `EndTurn` 32 (end
+    of half), the apothecary prompt 23, `MoveDodge` 23 + 20 (re-roll offers),
+    `InitThrowTeamMate` 18, throw-team-mate and foul declarations with a target 16 + 10,
+    `BoneHead` 15 + 14 (re-roll), `DropFallingPlayers` 12, `DwarfenWisdom` 12, `Kickoff` 12,
+    `Mvp` 12.
+    **F6.7** (`fast-bench --speed`, `speed.rs`; `--profile fast`, one thread, random agent,
+    both engines in one executable; 20 lineman games, 18,304 native decisions timed):
+    engine 68.7 µs per decision (mean of two engine-only passes), fast core 1.49 µs net of
+    the state copy, 1.93 µs with it: **46× net, 36× with the copy**; skaven v dwarf and
+    ogre v wood elf (2 games each) 48× / 37×. Two runs agree within 2 %. By kind: the move
+    command (54 % of engine time) 39× net; deselect 56×; move declaration 63×; blitz
+    declaration and target above 100×; setup confirm 17×. Caveats: the fast side builds no
+    reports, events, prompt or legal-action list (§12.1 prices the list at 100-500 ns: with
+    500 ns the ratio is about 35× net, 28× with the copy); the fast run is repeated on a hot
+    cache, the engine runs once; only natively completed decisions are timed and the
+    unported branches are the heavier ones; the state is 14 KB per fork (`Position` 11 KB,
+    machine 3.2 KB) against the 3-4 KB §12.1 assumes; nothing is tuned yet (F15).
+    **F6.8 is the user's decision.** Covered by unit tests only (not reached in the 6
+    games): a failed rush or dodge with no re-roll possible, several blitz waits, Claws,
+    a KO without an apothecary.
   - **To report to the user** (ground rule 1, suspected engine items, not verified by a run):
     `nondeterminism.md` lists 23 hash-order sites that may reach dice or prompts, among them
     `skill_behaviour/registry.rs:67` (equal-priority hooks run in hash order),
