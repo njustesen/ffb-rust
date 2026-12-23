@@ -211,10 +211,8 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     let mut e = s.entry;
     let Some(def) = ffb_fast::steps::def(e.step) else { return Ok(e) };
     // The engine's InitFeeding holds `end_player_action` but does not write it to its JSON
-    // (as in Java), so a waiting InitFeeding cannot be loaded.
-    if e.step == StepId::InitFeeding {
-        return Err("InitFeeding.endPlayerAction is not in the stack JSON".into());
-    }
+    // (as in Java): the fast step keeps it in `Entry::phase`, which is not loaded here, and
+    // `enter` refuses a stack with an InitFeeding.
     let obj = s.json.as_object().ok_or("step JSON is not an object")?;
     // `null`, `false`, an empty list or string: the field is not set.
     let unset = |v: &Value| match v {
@@ -231,6 +229,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         }
         // A key the engine step writes and never reads.
         if e.step == StepId::MoveDodge && ffb_fast::steps::move_dodge::WRITTEN_ONLY.contains(&key.as_str()) {
+            continue;
+        }
+        // Checked against the eligible players and the position (`kickoff_coordinates`).
+        if e.step == StepId::ApplyKickoffResult && key == "playersAtCoordinates" {
             continue;
         }
         // A field the payload does not hold (listed in the step's `UNSET` or not known at all).
@@ -258,6 +260,24 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 e.p[f.at] = w[0];
                 e.p[f.at + 1] = w[1];
                 e.p[f.at + 2] |= w[2];
+            }
+            continue;
+        }
+        if f.kind == FieldKind::PlayerSet {
+            if !v.is_null() {
+                let mut bits = 0u32;
+                let mut team = None;
+                for id in v.as_array().ok_or_else(bad)? {
+                    let s = map.slot(id.as_str().ok_or_else(bad)?).ok_or_else(bad)?;
+                    let home = ffb_fast::board::is_home_slot(s);
+                    if team.is_some_and(|t| t != home) {
+                        return Err(bad());
+                    }
+                    team = Some(home);
+                    bits |= 1 << (s as usize % ffb_fast::board::TEAM_SLOTS);
+                }
+                e.p[f.at] = bits as u16 as i16;
+                e.p[f.at + 1] = (bits >> 16) as u16 as i16;
             }
             continue;
         }
@@ -322,7 +342,19 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 | FieldKind::PushbackSquare
                 | FieldKind::Injury
                 | FieldKind::FoulFacts
+                | FieldKind::PlayerSet
                 | FieldKind::SteadyFooting => 0,
+                FieldKind::Bounds => {
+                    let corner = |key: &str| -> Option<(i64, i64)> {
+                        let xy = v.get(key)?.as_array().filter(|a| a.len() == 2)?;
+                        Some((xy[0].as_i64()?, xy[1].as_i64()?))
+                    };
+                    match (corner("topLeft"), corner("bottomRight")) {
+                        (Some((0, 0)), Some((12, 14))) => ffb_fast::steps::kickoff::BOUNDS_HALF_HOME as i16,
+                        (Some((13, 0)), Some((25, 14))) => ffb_fast::steps::kickoff::BOUNDS_HALF_AWAY as i16,
+                        _ => return Err(bad()),
+                    }
+                }
                 FieldKind::Bool => v.as_bool().ok_or_else(bad)? as i16,
                 FieldKind::Int => i16::try_from(v.as_i64().ok_or_else(bad)?).map_err(|_| bad())?,
                 FieldKind::Label => match v.as_str().ok_or_else(bad)? {
@@ -379,6 +411,10 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, block_defender_id: None } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Blitz as i16))
         }
+        // A gaze declared without its victim: the declaration and the deselect.
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::HypnoticGaze, block_defender_id: None } => {
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Gaze as i16))
+        }
         // A ball or team-mate throw declared without its target: the declaration alone.
         EngineAction::ActivatePlayer {
             player_id,
@@ -430,7 +466,27 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ThrowTeamMate { player_id, coord } => {
             Some(Action::new(act::THROW_TEAM_MATE, map.slot(player_id)? as i16, crate::convert::coord(*coord).ok()?.pack()))
         }
-        EngineAction::SelectPlayer { player_id } => Some(Action::new(act::SELECT_PLAYER, map.slot(player_id)? as i16, 0)),
+        // An id no player has (the agents' empty answer): nobody.
+        EngineAction::SelectPlayer { player_id } => Some(match map.slot(player_id) {
+            Some(s) => Action::new(act::SELECT_PLAYER, s as i16, 0),
+            None => Action::new(act::SELECT_NONE, 0, 0),
+        }),
+        // `StepBribes::handle_command` asks only whether the list holds the acting player: a
+        // list of at most one player says it with that player.
+        EngineAction::ArgueTheCall { player_ids } if player_ids.len() <= 1 => {
+            let named = match player_ids.first() {
+                Some(id) => map.slot(id)? as i16 + 1,
+                None => 0,
+            };
+            Some(Action::new(act::ARGUE_THE_CALL, named, 0))
+        }
+        EngineAction::UseInducement { inducement_type: Some(t), card_id: None, player_ids } if t == "bribes" && player_ids.len() <= 1 => {
+            let named = match player_ids.first() {
+                Some(id) => map.slot(id)? as i16 + 1,
+                None => 0,
+            };
+            Some(Action::new(act::USE_BRIBE, named, 0))
+        }
         EngineAction::Block { defender_id } => Some(Action::new(act::BLOCK, map.slot(defender_id)? as i16, 0)),
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Block, block_defender_id } => {
             let defender = match block_defender_id {
@@ -443,6 +499,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::BlockChoice { die_index, target_id: None } => {
             Some(Action::new(act::BLOCK_CHOICE, i16::try_from(*die_index).ok()?, 0))
         }
+        EngineAction::BloodlustAction { change } => Some(Action::new(act::BLOODLUST_ACTION, *change as i16, 0)),
         EngineAction::UseReRoll { use_reroll: false } => Some(Action::new(act::DECLINE_RE_ROLL, 0, 0)),
         // The bare accept: the source the step recorded. `UseNamedReRoll` / `UseSkillReRoll`
         // (a source the command names) stay unmapped.
@@ -554,7 +611,41 @@ fn collections_seed(g: &GameState) -> Result<u64, String> {
     digits.parse::<u64>().map_err(|_| format!("collections stream: {d}"))
 }
 
-fn loaded(os: &OracleStack, map: &SlotMap) -> Result<(Stack, Option<Entry>), String> {
+/// `StepApplyKickoffResult::players_at_coordinates` is not held by the fast step: on every path
+/// it plays, the map is the eligible players (the playing team's) on the squares they stand on.
+/// (The engine fills the map together with the eligible list, from the players' squares, and
+/// the fast step leaves or hands back before a player of that list moves.) A step whose map is
+/// anything else is refused.
+fn kickoff_coordinates(s: &OracleStep, game: &ffb_model::model::game::Game) -> Result<(), String> {
+    if s.entry.step != StepId::ApplyKickoffResult {
+        return Ok(());
+    }
+    let bad = || "ApplyKickoffResult.playersAtCoordinates is not the eligible players on their squares".to_string();
+    let empty = serde_json::Map::new();
+    let at = match s.json.get("playersAtCoordinates") {
+        None | Some(Value::Null) => &empty,
+        Some(v) => v.as_object().ok_or_else(bad)?,
+    };
+    let none = Vec::new();
+    let eligible = s.json.get("eligiblePlayerIds").and_then(Value::as_array).unwrap_or(&none);
+    if at.len() != eligible.len() {
+        return Err(bad());
+    }
+    for id in eligible {
+        let id = id.as_str().ok_or_else(bad)?;
+        let xy = at.get(id).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or_else(bad)?;
+        let c = game.field_model.player_coordinate(id).ok_or_else(bad)?;
+        if xy[0].as_i64() != Some(c.x as i64) || xy[1].as_i64() != Some(c.y as i64) || !game.active_team().has_player(id) {
+            return Err(bad());
+        }
+    }
+    Ok(())
+}
+
+fn loaded(os: &OracleStack, map: &SlotMap, game: &ffb_model::model::game::Game) -> Result<(Stack, Option<Entry>), String> {
+    for s in os.steps.iter().chain(os.current.iter()) {
+        kickoff_coordinates(s, game)?;
+    }
     let mut stack = Stack::new();
     for s in os.steps.iter().rev() {
         if !stack.push(load_payload(s, map)?) {
@@ -566,13 +657,32 @@ fn loaded(os: &OracleStack, map: &SlotMap) -> Result<(Stack, Option<Entry>), Str
 
 pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, String> {
     let os = oracle_stack(g)?;
-    let (stack, current) = loaded(&os, map)?;
-    let current = current.ok_or("no waiting step")?;
+    let (stack, current) = loaded(&os, map, g.game())?;
+    let mut current = current.ok_or("no waiting step")?;
     if !rules::ported(current.step) {
         return Err(format!("{:?}", current.step));
     }
+    // The waiting step is also the stack top: only Swarming's wait does that
+    // (`F_SELF_ON_STACK`).
     if os.self_on_stack {
-        return Err("self on stack".into());
+        if current.step != StepId::Swarming {
+            return Err("self on stack".into());
+        }
+        current.flags |= ffb_fast::machine::F_SELF_ON_STACK;
+    }
+    // `StepBribes` holds the argue choice, the argue result and FOULER_HAS_BALL outside its
+    // JSON (`unsaved_json` only): a waiting Bribes step cannot be loaded. (Below a waiting
+    // step it has not run yet and holds none of them.)
+    if current.step == StepId::Bribes {
+        return Err("Bribes: the argue state is not in the stack JSON".into());
+    }
+    // `StepInitFeeding::end_player_action` has no JSON key. The EndPlayerAction generator gives
+    // it to the step, whose pusher has left the stack; `StepEndPassing` passes its own flag
+    // (false for a hungry thrower), every other pusher `true`, so the stack does not say
+    // which. An InitFeeding that waits, or that lies below a waiting step of its sequence,
+    // cannot be loaded.
+    if current.step == StepId::InitFeeding || stack.entries().iter().any(|e| e.step == StepId::InitFeeding) {
+        return Err("InitFeeding.endPlayerAction is not in the stack JSON".into());
     }
     // The two results of the apothecary's choice prompt are outside the step's JSON: a step
     // waiting for that choice (it has its apothecary type) cannot be loaded.
@@ -644,7 +754,7 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
     if !want.is_empty() && want != f.ctx.path {
         return Err(format!("move stack: engine {:?} fast {:?}", want.as_slice(), f.ctx.path.as_slice()));
     }
-    let (stack, current) = loaded(&os, map)?;
+    let (stack, current) = loaded(&os, map, g.game())?;
     // What the engine's step JSON does not carry cannot be compared: `StepEndSelecting` holds
     // `move_start` with no JSON key (the fast step keeps it above bit 0 of its MOVE word). It
     // shows once a step between InitSelecting and EndSelecting waits (a re-roll offer of a
@@ -673,6 +783,10 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
         // The end of the game: no step waits on either side.
         (None, None) => {}
         (a, b) => return Err(format!("waiting step: engine {a:?} fast {b:?}")),
+    }
+    let fast_self_on_stack = f.m.current().is_some_and(|e| e.flags & ffb_fast::machine::F_SELF_ON_STACK != 0);
+    if os.self_on_stack != fast_self_on_stack {
+        return Err(format!("self on stack: engine {} fast {fast_self_on_stack}", os.self_on_stack));
     }
     if stack.len() != f.m.stack.len() {
         return Err(format!("stack depth: engine {} fast {}", stack.len(), f.m.stack.len()));
@@ -938,7 +1052,7 @@ mod tests {
             json!({"reRolledAction": "Throw Team-Mate", "reRollSource": "Team ReRoll", "thrownPlayerId": id,
                 "thrownPlayerState": 272, "thrownPlayerHasBall": true, "passResult": "INACCURATE", "isKickedPlayer": false}),
         );
-        assert_eq!(e.p[tt::RR], 12 | 1 << 4 | tt::F_HAS_BALL | 2 << 10);
+        assert_eq!(e.p[tt::RR], 12 | 1 << 5 | tt::F_HAS_BALL | 2 << 10);
         assert_eq!((e.p[tt::THROWN_STATE], e.p[tt::THROWN]), (272, 3));
         let bullseye = OracleStep { entry: Entry::new(StepId::ThrowTeamMate), json: json!({"usingBullseye": true}) };
         assert!(load_payload(&bullseye, &map).is_err());
@@ -1003,7 +1117,7 @@ mod tests {
                 "awaitingRescue": true, "selectedAgilityModifierSkills": []}),
         );
         assert_eq!((e.p[rs::OLD_STATE], e.p[rs::THROWN], e.p[rs::FLAGS], e.phase), (257, 3, 1 | 2 << 5, rs::PH_OLD));
-        assert_eq!(e.p[rs::STATE], 2 | 1 << 4 | 13 << rs::RR_SHIFT | 1 << (rs::RR_SHIFT + 4));
+        assert_eq!(e.p[rs::STATE], 2 | 1 << 4 | 13 << rs::RR_SHIFT | 1 << (rs::RR_SHIFT + 5));
         let e = ld(StepId::RightStuff, json!({"thrownPlayerHasBall": true, "passResult": null}));
         assert_eq!(e.p[rs::FLAGS], 2);
         let e = ld(StepId::TrapDoor, json!({"thrownPlayerHasBall": false}));

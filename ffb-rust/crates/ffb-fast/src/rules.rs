@@ -109,6 +109,20 @@ pub mod act {
     /// 0 / 1 (the skill is used), `b` = the skill the command names (`SkillId` discriminant;
     /// most steps do not read it: the agents name a placeholder).
     pub const USE_SKILL: u8 = 25;
+    /// `Action::SelectPlayer` with an id no player has (the agents' empty answer to a player
+    /// choice: nobody). Only the steps `steps::command` lists take it; at any other step it is
+    /// unported.
+    pub const SELECT_NONE: u8 = 26;
+    /// `Action::ArgueTheCall { player_ids }` with at most one player: `a` = the player's slot
+    /// + 1, 0 for the empty list. Only `StepBribes` takes it.
+    pub const ARGUE_THE_CALL: u8 = 27;
+    /// `Action::UseInducement` naming the inducement type "bribes" and no card, with at most
+    /// one player: `a` = the player's slot + 1, 0 for the empty list. Only `StepBribes` takes it.
+    pub const USE_BRIBE: u8 = 28;
+    /// `Action::BloodlustAction`, the answer to the action-change dialog of a failed Blood
+    /// Lust roll: `a` = 1 to change to the alternate action, 0 to keep the declared one. Only
+    /// `StepBloodLust` takes it.
+    pub const BLOODLUST_ACTION: u8 = 29;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

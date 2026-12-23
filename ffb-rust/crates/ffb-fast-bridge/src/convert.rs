@@ -140,6 +140,32 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
         blitzing: map.opt(&t.blitzing_player_id, "blitzing player")?,
         chefs: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::STEAL_REROLL), "chefs")?,
         bribes: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::AVOID_BAN), "bribes")?,
+        bribes_used: {
+            use ffb_model::inducement::usage::Usage;
+            let all = t.inducement_set.get_inducements();
+            let avoid: Vec<_> = all.iter().filter(|i| i.has_usage(Usage::AVOID_BAN)).collect();
+            let odd = avoid.len() > 1
+                || avoid.iter().any(|i| i.type_id != "bribes")
+                || all.iter().any(|i| i.type_id == "bribes" && !i.has_usage(Usage::AVOID_BAN));
+            if odd {
+                -1
+            } else {
+                let uses = avoid.first().map_or(0, |i| i.get_uses());
+                if uses < 0 {
+                    return Err(format!("bribes used = {uses}"));
+                }
+                small(uses, "bribes used")?
+            }
+        },
+        argue_bonus: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::ADD_TO_ARGUE_ROLL), "argue bonus")?,
+        bribery_left: small(
+            t.inducement_set
+                .get_inducements()
+                .iter()
+                .find(|i| i.has_usage(ffb_model::inducement::usage::Usage::REROLL_ARGUE))
+                .map_or(0, |i| i.get_uses_left()),
+            "bribery and corruption",
+        )?,
         add_cheerleaders: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::ADD_CHEERLEADER), "cheerleaders")?,
         add_coaches: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::ADD_COACH), "coaches")?,
         cheering_fans_block_assist: small(t.cheering_fans_block_assist, "cheering fans assist")?,
@@ -341,6 +367,8 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 (opt::ENABLE_GETTING_EVEN, id::ENABLE_GETTING_EVEN),
                 (opt::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM, id::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM),
                 (opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION, id::ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION),
+                (opt::ARGUE_THE_CALL, id::ARGUE_THE_CALL),
+                (opt::ONLY_ONE_BRIBE_PER_SEND_OFF, id::ONLY_ONE_BRIBE_PER_SEND_OFF),
             ] {
                 if ffb_model::option::util_game_option::is_option_enabled(game, key) {
                     bits |= bit;
@@ -486,6 +514,18 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 || game.turn_data_home.inducement_set.value(Usage::SPOT_FOUL) > 0
                 || game.turn_data_away.inducement_set.value(Usage::SPOT_FOUL) > 0
         },
+        // What `StepBribes::roll_argue` reads outside the position.
+        friends_with_ref: [
+            game.prayer_state.is_friends_with_ref(&game.team_home.id),
+            game.prayer_state.is_friends_with_ref(&game.team_away.id),
+        ],
+        argue_unheld: {
+            use ffb_model::inducement::usage::Usage;
+            [&game.turn_data_home, &game.turn_data_away].into_iter().any(|t| {
+                let n = |u: Usage| t.inducement_set.get_inducements().iter().filter(|i| i.has_usage(u)).count();
+                n(Usage::ADD_TO_ARGUE_ROLL) > 1 || n(Usage::REROLL_ARGUE) > 1
+            })
+        },
         secret_weapon_used: {
             let mut bits = [0u32; 2];
             for (t, result) in [&game.game_result.home, &game.game_result.away].into_iter().enumerate() {
@@ -574,6 +614,7 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
     d.base_agility = small(p.agility, "base AG")?;
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
     d.lineman = p.is_lineman;
+    d.thrall = p.is_thrall;
     d.can_pass = p.passing != 0;
     d.niggling = small(p.niggling_injury_count(), "niggling injuries")?;
     // `getting_even_keywords`: the attacker's half (the newest revision's keyword table).
@@ -770,6 +811,7 @@ mod tests {
             ("weather mage", Box::new(|x| x.turn_data_away.inducement_set.add_inducement(
                 ffb_model::inducement::inducement::Inducement::new("weatherMage", 1, vec![ffb_model::inducement::usage::Usage::CHANGE_WEATHER])))),
             ("base agility", Box::new(|x| x.team_home.players[0].agility += 1)),
+            ("thrall", Box::new(|x| x.team_home.players[1].is_thrall ^= true)),
             ("pastries", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(
                 ffb_model::inducement::inducement::Inducement::new("bretonnianPastries", 1, vec![ffb_model::inducement::usage::Usage::KNOCKOUT_RESERVE])))),
             ("mascot", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(

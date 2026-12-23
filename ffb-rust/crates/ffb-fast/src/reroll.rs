@@ -50,7 +50,7 @@
 //! # The payload convention (`AbstractStepWithReRoll`)
 //!
 //! A re-rolling step keeps `reRolledAction` and `reRollSource` in eight bits of one payload
-//! word: the action in the low four ([`action`], 0 = none), the source in the next four
+//! word: the action in the low five ([`action`], 0 = none), the source in the next three
 //! ([`source`], 0 = none). The step's `FIELDS` name them with [`action_field`] and
 //! [`source_field`]; every other field of that word is a packed field too.
 //! `playerIdSingleUseReRoll` is never set by a bb2025 step (Lord of Chaos's single-use re-roll
@@ -65,8 +65,11 @@ use crate::steps::{Field, FieldKind};
 
 /// Bits of a payload word the two fields take together.
 pub const BITS: u8 = 8;
-const PART: u8 = 4;
-const MASK: i16 = 0xf;
+/// The action takes the low five bits, the source the three above them.
+const ACTION_BITS: u8 = 5;
+const SOURCE_BITS: u8 = 3;
+const MASK: i16 = 0x1f;
+const SOURCE_MASK: i16 = 0x7;
 
 /// `reRolledAction` values: the index in [`ACTION_NAMES`] + 1.
 pub mod action {
@@ -97,6 +100,14 @@ pub mod action {
     /// The engine's "PASS": the pass roll of the thrower. Pass and The Ballista register a
     /// source for it, which [`skill_for`] does not name: the step turns such a thrower away.
     pub const PASS: i16 = 15;
+    /// The engine's "ALWAYS_HUNGRY": the thrower's roll not to eat the team-mate. No skill
+    /// registers a source for it.
+    pub const ALWAYS_HUNGRY: i16 = 16;
+    /// The engine's "ESCAPE": the roll of the team-mate to get away, who is not the acting
+    /// player. No skill registers a source for it.
+    pub const ESCAPE: i16 = 17;
+    /// The engine's "BLOOD_LUST". No skill registers a source for it.
+    pub const BLOOD_LUST: i16 = 18;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -116,6 +127,9 @@ pub const ACTION_NAMES: &[&str] = &[
     "Right Stuff",
     "Catch",
     "com.fumbbl.ffb.skill.common.Pass",
+    "Always Hungry",
+    "Escape",
+    "Bloodlust",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -133,12 +147,12 @@ pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Dodge", "Sure Feet", "Sure H
 
 /// The `reRolledAction` field of a step that keeps its re-roll state at `shift` of word `at`.
 pub const fn action_field(at: usize, shift: u8) -> Field {
-    Field::new("reRolledAction", at, FieldKind::Names(ACTION_NAMES), 0).plus_one().packed(shift, PART)
+    Field::new("reRolledAction", at, FieldKind::Names(ACTION_NAMES), 0).plus_one().packed(shift, ACTION_BITS)
 }
 
 /// The `reRollSource` field of a step that keeps its re-roll state at `shift` of word `at`.
 pub const fn source_field(at: usize, shift: u8) -> Field {
-    Field::new("reRollSource", at, FieldKind::Names(SOURCE_NAMES), 0).plus_one().packed(shift + PART, PART)
+    Field::new("reRollSource", at, FieldKind::Names(SOURCE_NAMES), 0).plus_one().packed(shift + ACTION_BITS, SOURCE_BITS)
 }
 
 /// The re-rolled action of a payload word ([`action`]).
@@ -150,7 +164,7 @@ pub const fn action_of(w: i16, shift: u8) -> i16 {
 /// The re-roll source of a payload word ([`source`]).
 #[inline]
 pub const fn source_of(w: i16, shift: u8) -> i16 {
-    (w >> (shift + PART)) & MASK
+    (w >> (shift + ACTION_BITS)) & SOURCE_MASK
 }
 
 #[inline]
@@ -160,7 +174,8 @@ pub fn set_action(w: &mut i16, shift: u8, v: i16) {
 
 #[inline]
 pub fn set_source(w: &mut i16, shift: u8, v: i16) {
-    set_action(w, shift + PART, v);
+    let at = shift + ACTION_BITS;
+    *w = (*w & !(SOURCE_MASK << at)) | ((v & SOURCE_MASK) << at);
 }
 
 /// `SkillId::reroll_sources_for(Rules::Bb2025)` for the actions above: the one skill that
@@ -790,14 +805,17 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::PASS);
+        assert_eq!(ACTION_NAMES.len() as i16, action::BLOOD_LUST);
+        assert_eq!(ACTION_NAMES[action::ALWAYS_HUNGRY as usize - 1], "Always Hungry");
+        assert_eq!(ACTION_NAMES[action::ESCAPE as usize - 1], "Escape");
+        assert_eq!(ACTION_NAMES[action::BLOOD_LUST as usize - 1], "Bloodlust");
         assert_eq!(ACTION_NAMES[action::PASS as usize - 1], "com.fumbbl.ffb.skill.common.Pass");
         assert_eq!(ACTION_NAMES[action::CATCH as usize - 1], "Catch");
         assert_eq!(ACTION_NAMES[action::RIGHT_STUFF as usize - 1], "Right Stuff");
         assert_eq!(ACTION_NAMES[action::THROW_TEAM_MATE as usize - 1], "Throw Team-Mate");
         assert_eq!(SOURCE_NAMES.len() as i16, source::SURE_HANDS);
         let f = source_field(2, 3);
-        assert_eq!((f.at, f.shift, f.bits, f.bias, f.json), (2, 7, 4, 1, "reRollSource"));
+        assert_eq!((f.at, f.shift, f.bits, f.bias, f.json), (2, 8, 3, 1, "reRollSource"));
         for a in [action::DODGE, action::RUSH, action::PICK_UP] {
             let skill = skill_for(a).unwrap();
             assert_eq!(skill_of_source(source_of_skill(skill)), Some(skill));

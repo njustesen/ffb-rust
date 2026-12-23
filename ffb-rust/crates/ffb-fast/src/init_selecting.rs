@@ -351,6 +351,21 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             Err(Unported(_)) => Flow::Unported,
         };
     }
+    if declared == PlayerAction::Gaze {
+        // A gaze declared without a victim (the agents found nobody to gaze at): the
+        // declaration GAZE_MOVE with its stalling check, then the deselect, which resets the
+        // stalling mark and ends the action. `passState.reset()`: not carried (see
+        // `plain_move`).
+        if pos.target.is_some() {
+            return Flow::Unported;
+        }
+        if change_player_action(pos, slot, PlayerAction::GazeMove, false).is_err() || check_for_staller(pos).is_err() {
+            return Flow::Unported;
+        }
+        pos.g.stalling = false;
+        e.p[END_PLAYER_ACTION] = 1;
+        return execute_step(pos, e, fx, NO_PLAYER, false);
+    }
     if declared != PlayerAction::Move {
         return Flow::Unported;
     }
@@ -733,6 +748,23 @@ mod tests {
         let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Blitz as i16);
         assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Continue);
         assert_eq!(c.pos.acting.slot, NO_SLOT);
+    }
+
+    /// A gaze declared without a victim: the action is GAZE_MOVE, the stalling mark is reset
+    /// and the action ends.
+    #[test]
+    fn a_gaze_without_a_victim_is_declared_and_given_up() {
+        let mut c = game();
+        c.pos.g.stalling = true;
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Gaze as i16);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::GazeMove)));
+        assert_eq!(published(&fx), vec![(ParamKey::EndPlayerAction, 1)]);
+        assert_eq!(e.p[END_PLAYER_ACTION], 1);
+        assert!(!c.pos.g.stalling);
+        assert_eq!(c.dice.calls, 0);
     }
 
     /// `blitz_move_with_target_waits`, `client_block_with_target_selection_dispatches_blitz`:

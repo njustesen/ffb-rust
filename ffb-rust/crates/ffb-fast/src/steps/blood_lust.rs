@@ -7,21 +7,33 @@
 //! the skill - 1 on a blitz or block action)` (`PlayerData::blood_lust`), the skill is used
 //! for this activation, the next step runs.
 //!
-//! Unported: the failed roll, after its die (the re-roll offer, the action-change dialog, the
-//! failure label). The answer to the action-change dialog and a pending re-roll (`status`, the
-//! re-roll fields) are not held (`UNSET`); the engine looks at a WAIT_FOR_ACTION_CHANGE status
-//! before anything else.
+//! The failed roll: the re-roll offer (`reroll::offer`; the step waits with the status
+//! WAITING_FOR_RE_ROLL; accepted, the team re-roll is spent and the die rolled again; declined
+//! or not available, the failure stands), then the player suffers Blood Lust and either the
+//! action-change dialog is raised (the actions of `shows_action_dialog`; the step waits with
+//! the status WAIT_FOR_ACTION_CHANGE) or the failure branch runs: the discard of the first
+//! path is owed (`owe_move_stack_discard`), MOVE_STACK empty and a held BLOOD_LUST_ACTION are
+//! published, and the step goes to its failure label (the next step without one). The answer
+//! "keep the action" to the dialog: a stand-up publishes its action for dispatch, any other
+//! action MOVE_STACK empty with the discard owed; BLOOD_LUST_ACTION is published; a passing
+//! action (or a held blood-lust action) goes to the failure label, else the next step.
 //!
-//! Payload: the failure label (none = the engine's `None`, which goes to the next step) and
-//! the BLOOD_LUST_ACTION as discriminant + 1 (0 = none). Neither is read on a ported path.
+//! Unported, each at its branch: an offer `reroll::offer` does not decide (a pass-block or
+//! bomb turn mode never gets here; an unused Pro), a re-roll source other than the team
+//! re-roll, the answer "change the action" (the alternate action and what follows it), every
+//! other command.
+//!
+//! Payload: the failure label (none = the engine's `None`, which goes to the next step), the
+//! BLOOD_LUST_ACTION as discriminant + 1 (0 = none), the re-roll state with the status.
 
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
-use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
+use crate::enums::{Label, ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::reroll::skill_roll_successful;
-use crate::rules::Ctx;
+use crate::reroll::{self, action, skill_roll_successful, source, Offer};
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
+use crate::state::{ap, Position};
 use crate::steps::{Field, FieldKind, NONE};
 
 pub const GOTO_ON_FAILURE: usize = 0;
@@ -29,13 +41,94 @@ pub const GOTO_ON_FAILURE: usize = 0;
 pub const ACTION: usize = 1;
 
 /// `playerAction` is held as discriminant + 1, so the loader must add 1 (0 when absent).
+/// Bits 0 to 7: the re-roll state (`reroll` payload convention, shift 0). Bits 8 to 10: the
+/// status ([`STATUS_NAMES`] index + 1, 0 = none).
+pub const RR: usize = 2;
+const STATUS_SHIFT: u8 = 8;
+const STATUS_MASK: i16 = 7 << STATUS_SHIFT;
+pub const WAITING_FOR_RE_ROLL: i16 = 1;
+pub const WAIT_FOR_ACTION_CHANGE: i16 = 2;
+
+/// The engine's `BloodLustStatus` names, in the order of the status values.
+pub const STATUS_NAMES: &[&str] = &["WAITING_FOR_RE_ROLL", "WAIT_FOR_ACTION_CHANGE", "SUCCESS", "FAILURE"];
+
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
     Field::new("playerAction", ACTION, FieldKind::PlayerAction, 0).plus_one(),
+    reroll::action_field(RR, 0),
+    reroll::source_field(RR, 0),
+    Field::new("status", RR, FieldKind::Names(STATUS_NAMES), 0).plus_one().packed(STATUS_SHIFT, 3),
 ];
-/// `AbstractStepWithReRoll`'s keys and the action status: set only while the step waits (the
-/// step leaves the stack in the execution that sets SUCCESS or FAILURE).
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll", "status"];
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
+
+fn status(e: &Entry) -> i16 {
+    (e.p[RR] & STATUS_MASK) >> STATUS_SHIFT
+}
+
+fn set_status(e: &mut Entry, v: i16) {
+    e.p[RR] = e.p[RR] & !STATUS_MASK | v << STATUS_SHIFT;
+}
+
+/// `shows_action_dialog` (Java bb2025 :114-116).
+fn shows_action_dialog(a: PlayerAction) -> bool {
+    use PlayerAction::*;
+    matches!(
+        a,
+        ViciousVines | Block | Pass | HandOver | ThrowBomb | ThrowTeamMate | KickTeamMate | Foul | StandUp | StandUpBlitz
+            | MultipleBlock | SecureTheBall | Punt
+    )
+}
+
+/// `PlayerAction::is_passing`.
+fn is_passing(a: PlayerAction) -> bool {
+    use PlayerAction::*;
+    matches!(a, Pass | DumpOff | HandOver | HailMaryPass | ThrowBomb | HailMaryBomb)
+}
+
+/// `owe_move_stack_discard`.
+fn owe_move_stack_discard(pos: &mut Position) {
+    if pos.acting.flag(ap::MOVE_STACK_AT_SELECTION) {
+        pos.acting.set_flag(ap::MOVE_STACK_AT_SELECTION, false);
+        return;
+    }
+    if !pos.acting.flag(ap::HAS_MOVED) && !matches!(pos.acting.action, Some(PlayerAction::Gaze | PlayerAction::RemoveConfusion)) {
+        pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, true);
+    }
+}
+
+fn label_or_next(e: &Entry, goto: bool) -> Flow {
+    if goto && e.p[GOTO_ON_FAILURE] != Label::None as i16 {
+        Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
+    } else {
+        Flow::Next
+    }
+}
+
+/// The answer to the action-change dialog (the engine looks at the status before anything
+/// else): the declared action is kept. A changed action is not ported (`command`).
+fn action_kept(pos: &mut Position, e: &Entry, fx: &mut Fx) -> Flow {
+    let action = pos.acting.action;
+    if action.is_some_and(|a| matches!(a, PlayerAction::StandUp | PlayerAction::StandUpBlitz)) {
+        fx.publish(ParamKey::DispatchPlayerAction, action.map_or(NONE as i32, |a| a as i32));
+    } else {
+        fx.publish(ParamKey::MoveStack, 0);
+        if e.p[ACTION] == 0 {
+            owe_move_stack_discard(pos);
+        }
+    }
+    fx.publish(ParamKey::BloodLustAction, if e.p[ACTION] == 0 { NONE as i32 } else { e.p[ACTION] as i32 - 1 });
+    label_or_next(e, e.p[ACTION] != 0 || action.is_some_and(is_passing))
+}
+
+/// `fail_blood_lust`.
+fn fail(pos: &mut Position, e: &Entry, fx: &mut Fx) -> Flow {
+    owe_move_stack_discard(pos);
+    fx.publish(ParamKey::MoveStack, 0);
+    if e.p[ACTION] != 0 {
+        fx.publish(ParamKey::BloodLustAction, e.p[ACTION] as i32 - 1);
+    }
+    label_or_next(e, true)
+}
 
 /// `TurnMode::check_negatraits`.
 fn check_negatraits(m: TurnMode) -> bool {
@@ -52,18 +145,38 @@ fn check_negatraits(m: TurnMode) -> bool {
 }
 
 /// `start` (`execute_step`): the hook of `BloodLustBehaviour`.
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
-    let pos = &mut ctx.pos;
-    if !check_negatraits(pos.g.turn_mode) {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if status(e) == WAIT_FOR_ACTION_CHANGE {
+        return action_kept(&mut ctx.pos, e, fx);
+    }
+    if !check_negatraits(ctx.pos.g.turn_mode) {
         return Flow::Next;
     }
-    let slot = pos.acting.slot;
+    let slot = ctx.pos.acting.slot;
     if slot == NO_SLOT {
         return Flow::Next;
     }
-    // `hasUnusedSkill(actingPlayer, skill)`: the activation's set.
-    let do_roll =
-        pos.players[slot as usize].has_skill(SkillId::BloodLust) && !pos.acting.used_skills.has(SkillId::BloodLust);
+    let re_rolled = reroll::action_of(e.p[RR], 0) == action::BLOOD_LUST;
+    let mut failure = false;
+    let do_roll = if re_rolled {
+        let used = match reroll::source_of(e.p[RR], 0) {
+            source::NONE => false,
+            source::TEAM => match reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot) {
+                Some(used) => used,
+                None => return Flow::Unported,
+            },
+            _ => return Flow::Unported,
+        };
+        if !used {
+            failure = true;
+            ctx.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        }
+        used
+    } else {
+        // `hasUnusedSkill(actingPlayer, skill)`: the activation's set.
+        ctx.pos.players[slot as usize].has_skill(SkillId::BloodLust) && !ctx.pos.acting.used_skills.has(SkillId::BloodLust)
+    };
+    let pos = &mut ctx.pos;
     if do_roll {
         pos.commit_target();
         let good_conditions = pos.acting.action.is_some_and(|a| {
@@ -89,12 +202,43 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         let minimum = (pos.players[slot as usize].blood_lust as i32 - good_conditions as i32).max(2);
         pos.acting.used_skills.insert(SkillId::BloodLust);
         if !skill_roll_successful(roll, minimum) {
-            // The re-roll offer, the action-change dialog, the failure.
-            return Flow::Unported;
+            failure = true;
+            if !re_rolled {
+                match reroll::offer(pos, action::BLOOD_LUST, false) {
+                    Offer::Unknown => return Flow::Unported,
+                    Offer::Asked => {
+                        reroll::set_action(&mut e.p[RR], 0, action::BLOOD_LUST);
+                        reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                        set_status(e, WAITING_FOR_RE_ROLL);
+                        return Flow::Continue;
+                    }
+                    Offer::None => {}
+                }
+            }
+            pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
         }
     }
-    // No failure: status SUCCESS, next step.
-    Flow::Next
+    if !failure {
+        // Status SUCCESS, next step.
+        return Flow::Next;
+    }
+    if pos.acting.action.is_some_and(shows_action_dialog) {
+        set_status(e, WAIT_FOR_ACTION_CHANGE);
+        return Flow::Continue;
+    }
+    fail(pos, e, fx)
+}
+
+/// `handle_command`: a declined re-roll clears the source; the kept action answers the
+/// action-change dialog; the step runs again. A changed action is not ported.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    match (status(e), a.kind) {
+        (WAITING_FOR_RE_ROLL, act::DECLINE_RE_ROLL) => reroll::set_source(&mut e.p[RR], 0, source::NONE),
+        (WAITING_FOR_RE_ROLL, act::USE_RE_ROLL) => {}
+        (WAIT_FOR_ACTION_CHANGE, act::BLOODLUST_ACTION) if a.a == 0 => {}
+        _ => return Flow::Unported,
+    }
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`: GOTO_LABEL_ON_FAILURE and BLOOD_LUST_ACTION are stored; nothing is
@@ -129,6 +273,7 @@ mod tests {
         pos.players[P as usize].set_skills(skills);
         pos.acting.slot = P;
         pos.acting.action = Some(PlayerAction::Move);
+        pos.g.home_playing = true;
         Ctx { pos, dice: SeededDice::new(1), path: Path::EMPTY }
     }
 
@@ -223,21 +368,23 @@ mod tests {
     /// on, a failure is unported after its die.
     #[test]
     fn the_roll_succeeds_on_the_skills_value() {
-        for (value, action, roll, flow) in [
-            (2, PlayerAction::Move, 2, Flow::Next),
-            (2, PlayerAction::Move, 1, Flow::Unported),
-            (3, PlayerAction::Move, 2, Flow::Unported),
-            (3, PlayerAction::Move, 3, Flow::Next),
-            (3, PlayerAction::Blitz, 2, Flow::Next),
-            (3, PlayerAction::Block, 2, Flow::Next),
-            (3, PlayerAction::BlitzMove, 2, Flow::Next),
-            (2, PlayerAction::Block, 1, Flow::Unported),
-            (4, PlayerAction::Pass, 3, Flow::Unported),
-            (4, PlayerAction::StandUpBlitz, 3, Flow::Next),
+        // A failure without a re-roll: the player suffers; a Move goes on (no label here), a
+        // Block or a Pass waits for the action-change dialog.
+        for (value, action, roll, flow, suffers) in [
+            (2, PlayerAction::Move, 2, Flow::Next, false),
+            (2, PlayerAction::Move, 1, Flow::Next, true),
+            (3, PlayerAction::Move, 2, Flow::Next, true),
+            (3, PlayerAction::Move, 3, Flow::Next, false),
+            (3, PlayerAction::Blitz, 2, Flow::Next, false),
+            (3, PlayerAction::Block, 2, Flow::Next, false),
+            (3, PlayerAction::BlitzMove, 2, Flow::Next, false),
+            (2, PlayerAction::Block, 1, Flow::Continue, true),
+            (4, PlayerAction::Pass, 3, Flow::Continue, true),
+            (4, PlayerAction::StandUpBlitz, 3, Flow::Next, false),
         ] {
             let (got, c) = rolled(value, action, roll);
             assert_eq!(got, flow, "{value} {action:?} {roll}");
-            assert!(!c.pos.acting.flag(crate::state::ap::SUFFERING_BLOOD_LUST));
+            assert_eq!(c.pos.acting.flag(crate::state::ap::SUFFERING_BLOOD_LUST), suffers, "{value} {action:?} {roll}");
         }
         // A target selection is committed by the roll.
         let mut c = ctx();
@@ -247,6 +394,102 @@ mod tests {
         assert_eq!(run(&mut c), Flow::Next);
         assert!(c.pos.target.unwrap().committed);
         assert_eq!(c.dice.calls, 1);
+    }
+
+    fn failing(action: PlayerAction, dice: i32, rerolls: i8) -> (Ctx<Fixed>, Entry) {
+        let mut c = Ctx { pos: ctx().pos, dice: Fixed(dice, 0), path: Path::EMPTY };
+        c.pos.acting.action = Some(action);
+        c.pos.turn[0].rerolls = rerolls;
+        let mut e = Entry::new(StepId::BloodLust);
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFailure, v: Label::END_SELECTING as i32 });
+        (c, e)
+    }
+
+    fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        out
+    }
+
+    /// `fail_blood_lust`: MOVE_STACK null, the failure label, the discard of the first path
+    /// owed (not for a GAZE, nor after a move, nor when the path came with the selection).
+    #[test]
+    fn a_failed_roll_without_a_dialog_goes_to_the_failure_label() {
+        let (mut c, mut e) = failing(PlayerAction::Move, 1, 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(published(&fx), vec![(ParamKey::MoveStack, 0)]);
+        assert!(c.pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK));
+        assert_eq!(c.dice.1, 1);
+
+        let (mut c, mut e) = failing(PlayerAction::Gaze, 1, 0);
+        set_param(&mut e, &Param { key: ParamKey::BloodLustAction, v: PlayerAction::Move as i32 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(published(&fx), vec![(ParamKey::MoveStack, 0), (ParamKey::BloodLustAction, PlayerAction::Move as i32)]);
+        assert!(!c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK));
+
+        let (mut c, mut e) = failing(PlayerAction::Move, 1, 0);
+        c.pos.acting.set_flag(ap::HAS_MOVED, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Goto(Label::END_SELECTING));
+        assert!(!c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK));
+
+        let (mut c, mut e) = failing(PlayerAction::Move, 1, 0);
+        c.pos.acting.set_flag(ap::MOVE_STACK_AT_SELECTION, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Goto(Label::END_SELECTING));
+        assert!(!c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK) && !c.pos.acting.flag(ap::MOVE_STACK_AT_SELECTION));
+    }
+
+    /// The re-roll offer (`ask_for_reroll_if_available`, WAITING_FOR_RE_ROLL): accepted, the
+    /// team re-roll is spent and the die rolled again; declined, the player suffers.
+    #[test]
+    fn the_team_re_roll_is_offered_and_answered() {
+        let (mut c, mut e) = failing(PlayerAction::Move, 1, 1);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((status(&e), reroll::action_of(e.p[RR], 0), reroll::source_of(e.p[RR], 0)), (WAITING_FOR_RE_ROLL, action::BLOOD_LUST, source::TEAM));
+        assert!(!c.pos.acting.flag(ap::SUFFERING_BLOOD_LUST));
+        assert!(published(&fx).is_empty());
+        let (mut d, mut declined) = (Ctx { pos: c.pos, dice: Fixed(1, 1), path: Path::EMPTY }, e);
+        assert_eq!(command(&mut d, &mut declined, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!((d.dice.1, d.pos.turn[0].rerolls), (1, 1));
+        assert!(d.pos.acting.flag(ap::SUFFERING_BLOOD_LUST));
+        // Accepted: re-rolled (the same failing die), no second offer.
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
+        assert!(c.pos.acting.flag(ap::SUFFERING_BLOOD_LUST));
+        assert_eq!(published(&fx), vec![(ParamKey::MoveStack, 0)]);
+        // Any other command is not ported.
+        let (mut c, mut e) = failing(PlayerAction::Move, 1, 1);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOODLUST_ACTION, 0, 0), &mut fx), Flow::Unported);
+    }
+
+    /// The action-change dialog (WAIT_FOR_ACTION_CHANGE) and its answer "keep": a block goes
+    /// on, a pass goes to the failure label, a stand-up dispatches its action again; a
+    /// changed action is not ported.
+    #[test]
+    fn the_action_change_dialog_is_answered_with_the_kept_action() {
+        let keep = Action::new(act::BLOODLUST_ACTION, 0, 0);
+        for (action, flow, first) in [
+            (PlayerAction::Block, Flow::Next, (ParamKey::MoveStack, 0)),
+            (PlayerAction::Pass, Flow::Goto(Label::END_SELECTING), (ParamKey::MoveStack, 0)),
+            (PlayerAction::StandUp, Flow::Next, (ParamKey::DispatchPlayerAction, PlayerAction::StandUp as i32)),
+        ] {
+            let (mut c, mut e) = failing(action, 1, 0);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue, "{action:?}");
+            assert_eq!(status(&e), WAIT_FOR_ACTION_CHANGE);
+            assert!(c.pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && published(&fx).is_empty());
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOODLUST_ACTION, 1, 0), &mut fx), Flow::Unported);
+            assert_eq!(command(&mut c, &mut e, &keep, &mut fx), flow, "{action:?}");
+            assert_eq!(published(&fx), vec![first, (ParamKey::BloodLustAction, NONE as i32)], "{action:?}");
+            assert_eq!(c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK), action != PlayerAction::StandUp, "{action:?}");
+            assert_eq!(c.dice.1, 1);
+        }
     }
 
     /// `set_parameter`: the label and the action; a new entry holds none of either.

@@ -354,7 +354,7 @@ mod tests {
         let mut e = entry();
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
-        assert_eq!(e.p[RR], action::STAND_UP | reroll::source::TEAM << 4);
+        assert_eq!(e.p[RR], action::STAND_UP | reroll::source::TEAM << 5);
         assert_eq!(c.pos.board.state(P1), Some(PState(PRONE | BIT_ACTIVE)));
         assert_eq!(answer(&mut c, &mut e, crate::rules::act::USE_RE_ROLL), Flow::Next);
         assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));

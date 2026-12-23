@@ -237,7 +237,7 @@ fn mark_played_and_secret_weapons(pos: &mut Position) {
 
 /// `UtilPlayer::refresh_players_for_turn_start` with the BB2025 enhancement lists (Wisdom of
 /// the White Dwarf for everybody, Baleful Hex for a player that is not set active).
-fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), Unported> {
+pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), Unported> {
     let home_playing = pos.g.home_playing;
     let mut s = 0;
     while s < SLOTS {
@@ -502,7 +502,7 @@ fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
 }
 
 /// `UtilBox::put_player_into_box`: the first free row of the box column of the player's state.
-fn put_player_into_box(pos: &mut Position, slot: Slot) {
+pub(crate) fn put_player_into_box(pos: &mut Position, slot: Slot) {
     use crate::geom::*;
     use crate::pstate::{BADLY_HURT, BANNED, EXHAUSTED, KNOCKED_OUT, MISSING, RIP, SERIOUS_INJURY, SETUP_PREVENTED};
     let home = is_home_slot(slot);

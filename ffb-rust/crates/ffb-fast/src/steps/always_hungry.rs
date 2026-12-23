@@ -1,20 +1,42 @@
 //! bb2025 `StepAlwaysHungry`: `ffb-engine/src/step/bb2025/ttm/step_always_hungry.rs`.
 //!
-//! Ported: the step of a thrower without a skill that might eat the player to throw (and
-//! without a thrown player or an acting player): the next step.
+//! Ported, in the engine's order:
 //!
-//! Unported: a thrower with such a skill (the Always Hungry roll, its re-roll and the escape
-//! roll).
+//! 1. no thrown player or no acting player: the next step;
+//! 2. the Always Hungry roll, while the thrower has a skill that might eat the player to throw
+//!    which the activation has not used: the team-mate action of the turn is marked used
+//!    (kicked: the kick), the answered re-roll is spent first (a team re-roll with its Loner
+//!    roll; declined or not available: on to the escape without a roll), one d6, 2 or more
+//!    goes on to the next step; a failed first roll offers the re-roll (`reroll::offer`) and
+//!    waits; with none, or after the re-roll, the escape follows;
+//! 3. the escape (the skill is there and used, or the roll above failed for good): the skill
+//!    is marked used (the activation's set, and the player's own when it is tracked outside
+//!    the activation), the answered escape re-roll is spent first (declined or not available:
+//!    the failure label), one d6, 2 or more publishes the pass result FUMBLE and goes to the
+//!    success label; a failed first roll offers the team re-roll for the thrown player and
+//!    waits; else the failure label;
+//! 4. neither: the next step.
 //!
-//! Payload: the two labels, the thrown player (slot + 1, 0 = none), `is_kicked`.
+//! Unported, each at its branch: a thrower with two such skills (which one is marked is the
+//! engine's skill order); an offer `reroll::offer` / `reroll::team_offer` does not decide (a
+//! pass-block or bomb turn mode, an unused Pro); a thrown player with Pro or an unused
+//! single-die re-roll skill (they shape his dialog); a re-roll source other than the team
+//! re-roll; every command but the two re-roll answers.
+//!
+//! Payload: the two labels, the thrown player (slot + 1, 0 = none), `is_kicked`, the re-roll
+//! state (`reroll` payload convention, shift 0).
 
-use crate::board::{NO_SLOT, SLOTS};
-use crate::dice::Dice;
-use crate::enums::ParamKey;
+use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{Label, ParamKey, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::props::prop;
-use crate::rules::Ctx;
+use crate::passing::TtmResult;
+use crate::props::{prop, skill_props};
+use crate::reroll::{self, action, source, Offer};
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
+use crate::state::{td, Position};
+use crate::steps::throw_team_mate::result_value;
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_FAILURE: usize = 0;
@@ -22,30 +44,148 @@ pub const GOTO_ON_SUCCESS: usize = 1;
 /// `thrown_player_id`: slot + 1, 0 = none.
 pub const THROWN: usize = 2;
 pub const KICKED: usize = 3;
+/// Bits 0 to 7: the re-roll state.
+pub const RR: usize = 4;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
     Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
     Field::new("thrownPlayerId", THROWN, FieldKind::Player, 0).plus_one(),
     Field::flag("isKickedPlayer", KICKED),
+    reroll::action_field(RR, 0),
+    reroll::source_field(RR, 0),
 ];
-/// `AbstractStepWithReRoll`'s keys: set only while the roll's re-roll is offered.
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
+
+/// The thrower's skills that might eat the player to throw and that the activation has not
+/// used: the first, and whether there is a second.
+fn unused_eat_skill(pos: &Position, thrower: Slot) -> (Option<SkillId>, bool) {
+    let p = &pos.players[thrower as usize];
+    let mut first = None;
+    let mut i = 0;
+    while i < SkillId::COUNT {
+        let s = SkillId::ALL[i];
+        if p.has_skill(s) && skill_props(s).has(prop::MIGHT_EAT_PLAYER_TO_THROW) && !pos.acting.used_skills.has(s) {
+            if first.is_some() {
+                return (first, true);
+            }
+            first = Some(s);
+        }
+        i += 1;
+    }
+    (first, false)
+}
+
+/// The answered re-roll of a roll of `slot`: spent or not; `None` is not decided here.
+fn spend<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, slot: Slot) -> Option<bool> {
+    match reroll::source_of(e.p[RR], 0) {
+        source::NONE => Some(false),
+        source::TEAM => reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot),
+        _ => None,
+    }
+}
 
 /// `start` (`execute_step`).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[THROWN] == 0 {
         return Flow::Next;
     }
+    let thrown = (e.p[THROWN] - 1) as Slot;
     let thrower = ctx.pos.acting.slot;
     if thrower == NO_SLOT {
         return Flow::Next;
     }
-    // Neither the roll (the skill unused) nor the escape (the skill used) without the skill.
-    if ctx.pos.players[thrower as usize].has_prop(prop::MIGHT_EAT_PLAYER_TO_THROW) {
+    let (unused, second) = unused_eat_skill(&ctx.pos, thrower);
+    if second {
         return Flow::Unported;
     }
-    Flow::Next
+    let mut do_always_hungry = unused.is_some();
+    let mut do_escape = ctx.pos.players[thrower as usize].has_prop(prop::MIGHT_EAT_PLAYER_TO_THROW) && !do_always_hungry;
+    if do_always_hungry {
+        let used = if e.p[KICKED] != 0 { td::KTM_USED } else { td::TTM_USED };
+        ctx.pos.active_turn().set_flag(used, true);
+        let rerolling = reroll::action_of(e.p[RR], 0) == action::ALWAYS_HUNGRY;
+        if rerolling {
+            match spend(ctx, e, thrower) {
+                Some(true) => {}
+                Some(false) => {
+                    do_escape = true;
+                    do_always_hungry = false;
+                }
+                None => return Flow::Unported,
+            }
+        }
+        if do_always_hungry {
+            let roll = ctx.dice.d6(RollKind::Other);
+            if roll >= 2 {
+                return Flow::Next;
+            }
+            do_escape = true;
+            if !rerolling {
+                match reroll::offer(&ctx.pos, action::ALWAYS_HUNGRY, false) {
+                    Offer::Unknown => return Flow::Unported,
+                    Offer::Asked => {
+                        reroll::set_action(&mut e.p[RR], 0, action::ALWAYS_HUNGRY);
+                        reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                        return Flow::Continue;
+                    }
+                    Offer::None => {}
+                }
+            }
+        }
+    }
+    if !do_escape {
+        return Flow::Next;
+    }
+    if let Some(skill) = unused {
+        reroll::mark_skill_used(&mut ctx.pos, thrower, skill);
+    }
+    let rerolling = reroll::action_of(e.p[RR], 0) == action::ESCAPE;
+    if rerolling {
+        match spend(ctx, e, thrown) {
+            Some(true) => {}
+            Some(false) => return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)),
+            None => return Flow::Unported,
+        }
+    }
+    let roll = ctx.dice.d6(RollKind::Other);
+    if roll >= 2 {
+        fx.publish(ParamKey::PassResultParam, result_value(TtmResult::Fumble));
+        return Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8));
+    }
+    if !rerolling {
+        let p = &ctx.pos.players[thrown as usize];
+        if thrown == thrower
+            || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+            || reroll::has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+        {
+            return Flow::Unported;
+        }
+        match reroll::team_offer(&ctx.pos, thrown) {
+            Offer::Unknown => return Flow::Unported,
+            Offer::Asked => {
+                reroll::set_action(&mut e.p[RR], 0, action::ESCAPE);
+                reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                return Flow::Continue;
+            }
+            Offer::None => {}
+        }
+    }
+    Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
+}
+
+/// `handle_command`: a declined re-roll clears the source; the step runs again.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let asked = reroll::action_of(e.p[RR], 0);
+    if (asked != action::ALWAYS_HUNGRY && asked != action::ESCAPE) || reroll::source_of(e.p[RR], 0) != source::TEAM {
+        return Flow::Unported;
+    }
+    match a.kind {
+        act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::NONE),
+        act::USE_RE_ROLL => {}
+        _ => return Flow::Unported,
+    }
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -72,12 +212,70 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 mod tests {
     use super::*;
     use crate::dice::SeededDice;
-    use crate::enums::{SkillId, StepId};
-    use crate::geom::Path;
-    use crate::state::{Position, SkillSet};
+    use crate::enums::StepId;
+    use crate::geom::{Coord, Path};
+    use crate::pstate::{PState, BIT_ACTIVE, MOVING, STANDING};
+    use crate::state::SkillSet;
 
-    /// `no_thrown_player_returns_next`, `no_always_hungry_skill_returns_next`: no die; a
-    /// thrower with the skill is unported.
+    const THROWER: Slot = 1;
+    const MATE: Slot = 2;
+    const FAIL: Flow = Flow::Goto(Label::EAT_TEAM_MATE);
+    const OK: Flow = Flow::Goto(Label::END_THROW_TEAM_MATE);
+
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    /// `make_game_with_always_hungry`: a thrower with the skill and a team-mate, no re-roll.
+    fn game(dice: &'static [i32]) -> Ctx<Fixed> {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.board.set_coord(THROWER, Coord::new(4, 6));
+        pos.board.set_state(THROWER, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(MATE, Coord::new(5, 6));
+        pos.board.set_state(MATE, PState(STANDING | BIT_ACTIVE));
+        pos.acting.slot = THROWER;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::AlwaysHungry);
+        pos.players[THROWER as usize].set_skills(skills);
+        Ctx { pos, dice: Fixed(dice, 0), path: Path::EMPTY }
+    }
+
+    fn step() -> Entry {
+        let mut e = Entry::new(StepId::AlwaysHungry);
+        for (key, v) in [
+            (ParamKey::GotoLabelOnFailure, Label::EAT_TEAM_MATE as i32),
+            (ParamKey::GotoLabelOnSuccess, Label::END_THROW_TEAM_MATE as i32),
+            (ParamKey::ThrownPlayerId, MATE as i32),
+        ] {
+            assert_eq!(set_param(&mut e, &Param { key, v }), Recv::Pass);
+        }
+        e
+    }
+
+    fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        out
+    }
+
+    fn state(e: &Entry) -> (i16, i16) {
+        (reroll::action_of(e.p[RR], 0), reroll::source_of(e.p[RR], 0))
+    }
+
+    /// `no_thrown_player_returns_next_step`, `no_always_hungry_skill_returns_next_step`: no die.
     #[test]
     fn a_thrower_who_is_not_always_hungry_goes_on() {
         let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY };
@@ -89,11 +287,138 @@ mod tests {
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         c.pos.acting.slot = 1;
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
-        let mut skills = SkillSet::EMPTY;
-        skills.insert(SkillId::AlwaysHungry);
-        c.pos.players[1].set_skills(skills);
-        assert!(c.pos.players[1].has_prop(prop::MIGHT_EAT_PLAYER_TO_THROW));
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
         assert_eq!(c.dice.calls, 0);
+        assert!(!c.pos.active_turn().flag(td::TTM_USED));
+    }
+
+    /// `successful_always_hungry_roll_returns_next_step`, `ttm_used_set_on_always_hungry_path`,
+    /// `ktm_used_set_when_is_kicked`.
+    #[test]
+    fn a_roll_of_two_or_more_goes_on_and_marks_the_team_mate_action() {
+        let mut c = game(&[2]);
+        let mut fx = Box::new(Fx::new());
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(c.pos.active_turn().flag(td::TTM_USED) && !c.pos.active_turn().flag(td::KTM_USED));
+        assert!(!c.pos.acting.used_skills.has(SkillId::AlwaysHungry));
+        assert_eq!(state(&e), (action::NONE, source::NONE));
+        assert!(published(&fx).is_empty());
+
+        let mut c = game(&[6]);
+        let mut e = step();
+        set_param(&mut e, &Param { key: ParamKey::IsKickedPlayer, v: 1 });
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(c.pos.active_turn().flag(td::KTM_USED) && !c.pos.active_turn().flag(td::TTM_USED));
+    }
+
+    /// `failed_roll_no_trr_goes_straight_to_escape`, `successful_escape_publishes_pass_result_fumble`:
+    /// without a re-roll the escape roll follows at once; the skill is marked used.
+    #[test]
+    fn a_failed_roll_without_a_re_roll_goes_to_the_escape() {
+        let mut c = game(&[1, 2]);
+        let mut fx = Box::new(Fx::new());
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), OK);
+        assert_eq!(c.dice.1, 2);
+        assert!(c.pos.acting.used_skills.has(SkillId::AlwaysHungry));
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, result_value(TtmResult::Fumble))]);
+        assert_eq!(state(&e), (action::NONE, source::NONE));
+
+        let mut c = game(&[1, 1]);
+        let mut fx = Box::new(Fx::new());
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), FAIL);
+        assert!(published(&fx).is_empty());
+
+        // The skill already used: the escape alone, one die.
+        let mut c = game(&[6]);
+        c.pos.acting.used_skills.insert(SkillId::AlwaysHungry);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(), &mut fx), OK);
+        assert_eq!(c.dice.1, 1);
+        assert!(!c.pos.active_turn().flag(td::TTM_USED));
+    }
+
+    /// `failed_roll_with_trr_offers_always_hungry_reroll`, then the accepted re-roll: spent,
+    /// rolled again; a second failure goes to the escape, whose failure offers again.
+    #[test]
+    fn a_failed_roll_offers_the_team_re_roll_and_the_answer_is_used() {
+        let mut c = game(&[1, 3]);
+        c.pos.turn[0].rerolls = 2;
+        let mut fx = Box::new(Fx::new());
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(state(&e), (action::ALWAYS_HUNGRY, source::TEAM));
+        assert!(!c.pos.acting.used_skills.has(SkillId::AlwaysHungry));
+        let accept = Action::new(act::USE_RE_ROLL, 0, 0);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Next);
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, 2));
+
+        // Re-rolled and failed again: the escape roll, failed, offers the escape re-roll (the
+        // turn's re-roll is marked used only by the engine's `reroll_used`, not held here: a
+        // second team re-roll is offered when the turn data says so).
+        let mut c = game(&[1, 1, 1]);
+        c.pos.turn[0].rerolls = 2;
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let flow = command(&mut c, &mut e, &accept, &mut fx);
+        assert!(c.pos.acting.used_skills.has(SkillId::AlwaysHungry));
+        assert_eq!(c.dice.1, 3);
+        match reroll::team_offer(&c.pos, MATE) {
+            Offer::Asked => {
+                assert_eq!(flow, Flow::Continue);
+                assert_eq!(state(&e), (action::ESCAPE, source::TEAM));
+            }
+            _ => assert_eq!(flow, FAIL),
+        }
+    }
+
+    /// `decline_always_hungry_reroll_falls_to_escape`: no re-roll spent, the escape roll.
+    #[test]
+    fn a_declined_re_roll_falls_to_the_escape() {
+        let mut c = game(&[1, 4]);
+        c.pos.turn[0].rerolls = 1;
+        let mut fx = Box::new(Fx::new());
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let decline = Action::new(act::DECLINE_RE_ROLL, 0, 0);
+        assert_eq!(command(&mut c, &mut e, &decline, &mut fx), OK);
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, 2));
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, result_value(TtmResult::Fumble))]);
+    }
+
+    /// `failed_escape_with_trr_offers_escape_reroll`, `decline_escape_reroll_gotos_failure`,
+    /// and the accepted escape re-roll.
+    #[test]
+    fn a_failed_escape_offers_the_team_re_roll() {
+        let mut c = game(&[1, 5]);
+        c.pos.acting.used_skills.insert(SkillId::AlwaysHungry);
+        c.pos.turn[0].rerolls = 1;
+        let mut fx = Box::new(Fx::new());
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(state(&e), (action::ESCAPE, source::TEAM));
+        let mut declined = e;
+        let decline = Action::new(act::DECLINE_RE_ROLL, 0, 0);
+        assert_eq!(command(&mut c, &mut declined, &decline, &mut fx), FAIL);
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, 1));
+        let accept = Action::new(act::USE_RE_ROLL, 0, 0);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), OK);
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (0, 2));
+
+        // A second failure after the re-roll: the failure label, no further offer.
+        let mut c = game(&[1, 1]);
+        c.pos.acting.used_skills.insert(SkillId::AlwaysHungry);
+        c.pos.turn[0].rerolls = 2;
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), FAIL);
+
+        // Any other command is not ported.
+        let mut c = game(&[1]);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
     }
 }

@@ -120,6 +120,18 @@ pub struct TurnData {
     pub chefs: i8,
     /// `inducement_set.value(Usage::AVOID_BAN)`: the team's bribes (Get the Ref adds one).
     pub bribes: i8,
+    /// `uses` of the team's AVOID_BAN inducement (the bribes used up): the uses left are
+    /// `max(0, bribes - bribes_used)` (`Inducement::get_uses_left`). -1: the set does not hold
+    /// its bribes as the one inducement "bribes" (several AVOID_BAN inducements, one of another
+    /// name, a "bribes" without the usage); `StepBribes` is unported then where it asks for a
+    /// bribe.
+    pub bribes_used: i8,
+    /// `inducement_set.value(Usage::ADD_TO_ARGUE_ROLL)`: what a Biased Referee adds to the
+    /// argue-the-call roll.
+    pub argue_bonus: i8,
+    /// The uses left of the inducement with usage REROLL_ARGUE (Bribery and Corruption), 0
+    /// without one.
+    pub bribery_left: i8,
     /// `inducement_set.value(Usage::ADD_CHEERLEADER)` and `value(Usage::ADD_COACH)`.
     pub add_cheerleaders: i8,
     pub add_coaches: i8,
@@ -285,11 +297,15 @@ pub struct PlayerData {
     /// `player_can_pass`. [`PlayerData::new`] sets it from the passing of `stats`; the bridge
     /// writes the player's own.
     pub can_pass: bool,
+    /// `Player.is_thrall`: a team-mate a hungry player may feed on
+    /// (`UtilPlayer::find_adjacent_players_to_feed_on`). [`PlayerData::new`] sets it to false.
+    pub thrall: bool,
 }
 
 impl PlayerData {
     pub const EMPTY: PlayerData = PlayerData {
         can_pass: false,
+        thrall: false,
         lineman: false,
         loner: 0,
         niggling: 0,
@@ -321,6 +337,7 @@ impl PlayerData {
             niggling: 0,
             get_even_with: false,
             can_pass: stats[stat::PA] != 0,
+            thrall: false,
         };
         p.refresh();
         p
@@ -417,6 +434,10 @@ pub mod opt {
     /// `spikedBall`, or an active card with `droppedBallCausesArmourRoll`: a ball dropped onto
     /// a player stabs him (`StepCatchScatterThrowIn::handle_failed_catch`).
     pub const SPIKED_BALL: u16 = 1 << 10;
+    /// `argueTheCall` (`StepBribes::ask_for_argue_the_call`).
+    pub const ARGUE_THE_CALL: u16 = 1 << 11;
+    /// `onlyOneBribePerSendOff` (`StepBribes::roll_bribes`).
+    pub const ONLY_ONE_BRIBE_PER_SEND_OFF: u16 = 1 << 12;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and
@@ -558,6 +579,13 @@ pub struct Scalars {
     /// active card that breaks armour without a roll, the prayers Fouling Frenzy and Under
     /// Scrutiny, a Biased Referee. `StepFoul` and `StepReferee` are unported while it is set.
     pub foul_unheld: bool,
+    /// `PrayerState::is_friends_with_ref` of the home / the away team.
+    pub friends_with_ref: [bool; 2],
+    /// State the argue-the-call roll reads that `Position` does not hold: a team with more
+    /// than one inducement of the usage ADD_TO_ARGUE_ROLL or of the usage REROLL_ARGUE (the
+    /// engine then reads the first of an unordered map). `StepBribes` is unported at the roll
+    /// while it is set.
+    pub argue_unheld: bool,
     /// `PlayerResult::has_used_secret_weapon`, a bit per team slot.
     pub secret_weapon_used: [u32; 2],
     /// The home / the away team has the special rule Masters of Undeath (`can_raise_dead`).
@@ -635,6 +663,9 @@ impl TurnData {
         blitzing: NO_SLOT,
         chefs: 0,
         bribes: 0,
+        bribes_used: 0,
+        argue_bonus: 0,
+        bribery_left: 0,
         add_cheerleaders: 0,
         add_coaches: 0,
         cheering_fans_block_assist: 0,
@@ -702,6 +733,8 @@ impl Position {
                 mvp_ineligible: [0; 2],
                 drive_end_unheld: false,
                 foul_unheld: false,
+                friends_with_ref: [false; 2],
+                argue_unheld: false,
                 secret_weapon_used: [0; 2],
                 masters_of_undeath: [false; 2],
             },

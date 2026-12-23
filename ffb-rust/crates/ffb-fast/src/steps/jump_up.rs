@@ -382,7 +382,7 @@ mod tests {
         let mut e = step();
         assert_eq!(go(&mut c, &mut e).0, Flow::Continue);
         assert_eq!((e.p[ROLL], e.p[AWAITING_RESCUE], e.p[RE_ROLL_USED], e.p[END_PLAYER_ACTION]), (1, 1, 0, 0));
-        assert_eq!(e.p[RR], action::JUMP_UP | source::TEAM << 4);
+        assert_eq!(e.p[RR], action::JUMP_UP | source::TEAM << 5);
         assert_eq!(c.pos.board.state(P1), Some(PState(STANDING | BIT_ACTIVE)));
         assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL), Flow::Next);
         assert_eq!((e.p[ROLL], e.p[AWAITING_RESCUE], e.p[RE_ROLL_USED]), (3, 0, 1));

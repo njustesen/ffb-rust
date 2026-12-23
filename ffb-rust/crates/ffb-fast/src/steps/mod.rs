@@ -150,6 +150,8 @@ pub mod init_throw_team_mate;
 pub mod coin_choice;
 pub mod receive_choice;
 // The foul.
+pub mod bribes;
+pub mod eject_player;
 pub mod end_fouling;
 pub mod foul;
 pub mod foul_chainsaw;
@@ -215,6 +217,12 @@ pub enum FieldKind {
     /// A boolean whose engine default is `true` → the field's `phase` bits are set when the
     /// JSON holds `false`; no payload word is written.
     PhaseWhenFalse,
+    /// A list of player ids of one team → a bit a player (slot % TEAM_SLOTS), the low 16 bits
+    /// in this word and the high 16 in the next; `null` or `[]` → 0.
+    PlayerSet,
+    /// A `FieldCoordinateBounds` object → `kickoff::BOUNDS_HALF_HOME` / `BOUNDS_HALF_AWAY`;
+    /// `null` or absent → 0. Other bounds refuse the step.
+    Bounds,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
@@ -444,6 +452,8 @@ wired! {
     FoulChainsaw => foul_chainsaw,
     Foul => foul,
     Referee => referee,
+    Bribes => bribes,
+    EjectPlayer => eject_player,
     EndFouling => end_fouling,
     AlwaysHungry => always_hungry,
     ThrowTeamMate => throw_team_mate,
@@ -472,7 +482,21 @@ pub const fn ported(step: StepId) -> bool {
 
 /// `Step::handle_command`. Only the kinds that wait for an action on a ported path.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    // The empty player choice: only where the step's `command` was written for it.
+    if a.kind == crate::rules::act::SELECT_NONE && !matches!(e.step, StepId::ApplyKickoffResult | StepId::InitFeeding) {
+        return Flow::Unported;
+    }
+    // The answers to the argue and bribe questions: only StepBribes reads them.
+    if matches!(a.kind, crate::rules::act::ARGUE_THE_CALL | crate::rules::act::USE_BRIBE) && e.step != StepId::Bribes {
+        return Flow::Unported;
+    }
+    // The answer to the action-change dialog: only StepBloodLust reads it.
+    if a.kind == crate::rules::act::BLOODLUST_ACTION && e.step != StepId::BloodLust {
+        return Flow::Unported;
+    }
     match e.step {
+        StepId::BloodLust => blood_lust::command(ctx, e, a, fx),
+        StepId::Bribes => bribes::command(ctx, e, a, fx),
         // step_goto_label.rs `handle_command` = `start`.
         StepId::GotoLabel => goto_label::flow(e),
         StepId::InitSelecting => crate::init_selecting::command(ctx, e, a, fx),
@@ -488,6 +512,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::SelectBlitzTarget => select_blitz_target::command(ctx, e, a, fx),
         StepId::Setup => setup::command(ctx, e, a, fx),
         StepId::Kickoff => kick::command(ctx, e, a, fx),
+        StepId::ApplyKickoffResult => apply_kickoff_result::command(ctx, e, a, fx),
+        StepId::Swarming => swarming::command(ctx, e, a, fx),
         StepId::Touchback => touchback::command(ctx, e, a, fx),
         StepId::InitThrowTeamMate => init_throw_team_mate::command(ctx, e, a, fx),
         StepId::InitFouling => init_fouling::command(ctx, e, a, fx),
@@ -497,6 +523,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
         StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
         StepId::RightStuff => right_stuff::command(ctx, e, a, fx),
+        StepId::AlwaysHungry => always_hungry::command(ctx, e, a, fx),
         StepId::CatchScatterThrowIn => catch_scatter_throw_in::command(ctx, e, a, fx),
         StepId::Pass => pass::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),

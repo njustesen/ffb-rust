@@ -733,8 +733,8 @@ mod tests {
         );
         assert_eq!((s[5].p[swarming::HANDLE_RECEIVING_TEAM], s[6].p[swarming::HANDLE_RECEIVING_TEAM]), (0, 1));
         assert_eq!((s[3].p[0], s[4].p[0]), (0, 1));
-        assert_eq!(s[12].p[apply_kickoff_result::GOTO_ON_END], Label::END_KICKOFF as i16);
-        assert_eq!(s[12].p[apply_kickoff_result::GOTO_ON_BLITZ], Label::BLITZ_TURN as i16);
+        assert_eq!(apply_kickoff_result::goto_on_end(&s[12]), Label::END_KICKOFF);
+        assert_eq!(apply_kickoff_result::goto_on_blitz(&s[12]), Label::BLITZ_TURN);
         assert_eq!((s[14].label, s[15].label, s[19].label), (Label::BLITZ_TURN, Label::KICKOFF_ANIMATION, Label::END_KICKOFF));
         let s = pushed(|fx| kickoff(fx, true, true));
         assert_eq!(ids(&s)[..3], [CoinChoice, ReceiveChoice, InitKickoff]);
