@@ -6,8 +6,8 @@
 //! pass block).
 //!
 //! Unported: an acting player without a square, and an injury `handle_fall` does not hold
-//! (drawn first): a casualty, a knock-out of a team with an apothecary, a defender who is not
-//! plain.
+//! (drawn first): a casualty, or a knock-out or casualty of a team with an apothecary, while a
+//! zapped player may be in the game; a defender who is not plain.
 //!
 //! Payload: the square left (`Coord::pack`, 0 = none). The injury type (`injury::fall`) rests
 //! in a word the engine's JSON has no field for, from INJURY_TYPE to `start` in the same run;
@@ -41,8 +41,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     // No type is DropGFI; the two types roll alike.
+    let kind = if e.p[TYPE] as i32 == fall::DODGE { crate::injury::kind::DODGE } else { crate::injury::kind::GFI };
     e.p[TYPE] = 0;
-    let Some(injury) = handle_fall(ctx, slot, ApothecaryMode::Attacker) else { return Flow::Unported };
+    let Some(injury) = handle_fall(ctx, slot, ApothecaryMode::Attacker, kind) else { return Flow::Unported };
     // Both types are a turnover outside a pass block.
     let context = DropCtx {
         injury,
@@ -108,7 +109,7 @@ mod tests {
         use crate::dice::RollKind;
         use crate::enums::TurnMode;
         use crate::injury::Injury;
-        use crate::pstate::{PState, BIT_ACTIVE, MOVING, PRONE};
+        use crate::pstate::{PState, BIT_ACTIVE, MOVING};
         struct Fixed(&'static [i32], usize);
         impl Dice for Fixed {
             fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
@@ -139,7 +140,7 @@ mod tests {
             assert_eq!(c.dice.main_calls(), 2);
             assert_eq!(c.pos.board.state(3), before);
             let want = DropCtx {
-                injury: Injury { defender: 3, mode: ApothecaryMode::Attacker, base: PRONE, armor_broken: false },
+                injury: Injury { defender: 3, kind: crate::injury::kind::DODGE, ..Injury::FALL },
                 end_turn: mode == TurnMode::Regular,
                 eligible_for_safe_pair_of_hands: true,
                 requires_armour_break: false,

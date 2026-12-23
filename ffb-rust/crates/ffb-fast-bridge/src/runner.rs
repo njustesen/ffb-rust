@@ -37,6 +37,130 @@ pub struct Ledger {
     pub differences: Vec<String>,
 }
 
+/// An engine `InjuryResult` (its JSON object) as the fast core holds one: `Injury::words` and
+/// the status and regeneration bits of `apothecary::STATE`. Refused: an injury type, state or
+/// apothecary status the fast core does not make, a modified injury context, a Decay result.
+///
+/// Not read, because the fast core keeps no such thing and no rule it plays reads it: the
+/// dice (`armorRoll`, `injuryRoll`, `casualtyRoll`, `casualtyRollDecay`), the modifier lists,
+/// `seriousInjury` / `seriousInjuryOld` (the lasting injury of the casualty table),
+/// `defenderPosition`, `sendToBox*`, `sound`, `alreadyReported`.
+fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
+    use ffb_fast::injury::{kind, Injury};
+    use ffb_fast::steps::apothecary::{status, ST_PASSED};
+    let o = v.as_object().ok_or("injuryResult is not an object")?;
+    let bad = |key: &str| format!("Apothecary.injuryResult.{key}: {}", o.get(key).unwrap_or(&Value::Null));
+    let text = |key: &str| o.get(key).and_then(Value::as_str);
+    for key in ["modifiedInjuryContext", "injuryDecay", "seriousInjuryDecay"] {
+        if o.get(key).is_some_and(|v| !v.is_null()) {
+            return Err(bad(key));
+        }
+    }
+    let k = match text("injuryType") {
+        Some("dropGfi") => kind::GFI,
+        Some("dropDodge") => kind::DODGE,
+        Some("block") => kind::BLOCK,
+        _ => return Err(bad("injuryType")),
+    };
+    let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
+    let attacker = match o.get("attackerId") {
+        None | Some(Value::Null) => ffb_fast::board::NO_SLOT,
+        Some(id) => id.as_str().and_then(|id| map.slot(id)).ok_or_else(|| bad("attackerId"))?,
+    };
+    let base = o.get("injury").and_then(Value::as_i64).ok_or_else(|| bad("injury"))?;
+    if !(ffb_fast::pstate::PRONE as i64..=ffb_fast::pstate::RESERVE as i64).contains(&base)
+        || base == ffb_fast::pstate::BANNED as i64
+    {
+        return Err(bad("injury"));
+    }
+    let mode = text("apothecaryMode")
+        // The list is by discriminant + 1 (its first entry is "none").
+        .and_then(|m| ffb_fast::steps::steady_footing::APOTHECARY_MODE_NAMES.iter().position(|n| *n == m))
+        .and_then(|i| i.checked_sub(1))
+        .ok_or_else(|| bad("apothecaryMode"))?;
+    let (request, held) = match text("apothecaryStatus") {
+        Some("noApothecary") => (false, status::FRESH),
+        Some("doRequest") => (true, status::FRESH),
+        Some("waitForApothecaryUse") => (true, status::WAIT_FOR_APOTHECARY_USE),
+        Some("useApothecary") => (true, status::USE_APOTHECARY),
+        Some("doNotUseApothecary") => (true, status::DO_NOT_USE_APOTHECARY),
+        Some("resultChoice") => (true, status::RESULT_CHOICE),
+        _ => return Err(bad("apothecaryStatus")),
+    };
+    let injury = Injury {
+        defender,
+        mode: ffb_fast::enums::ApothecaryMode::from_u8(mode as u8),
+        base: base as u32,
+        armor_broken: o.get("armorBroken").and_then(Value::as_bool).ok_or_else(|| bad("armorBroken"))?,
+        attacker,
+        request,
+        kind: k,
+    };
+    // The packing must hold the value (a state outside its table would not come back).
+    if Injury::unpack(injury.pack()) != Some(injury) {
+        return Err(bad("injury"));
+    }
+    let passed = !o.get("preRegeneration").and_then(Value::as_bool).unwrap_or(true);
+    let w = injury.words();
+    Ok([w[0], w[1], held | if passed { ST_PASSED } else { 0 }])
+}
+
+/// An engine `SteadyFootingContext` (its JSON object) as `Sfc::pack`. Held: a drop-player
+/// context with no deferred command or with the one DROP_PLAYER, and an injury type of a fall.
+/// Refused: any other deferred command, a bare injury result, and a drop-player context with
+/// a label, a victim state key, `modifiedInjuryEndsTurn`, a player or mode that is not its
+/// result's, or a result the apothecary step has already worked on.
+fn steady_footing_context(v: &Value, map: &SlotMap) -> Result<i32, String> {
+    use ffb_fast::injury::{fall, DropCtx, Injury, Sfc};
+    let o = v.as_object().ok_or("steadyFootingContext is not an object")?;
+    let bad = |what: &str| format!("SteadyFooting.steadyFootingContext.{what}: {v}");
+    let commands = o.get("deferredCommands").and_then(Value::as_array).ok_or_else(|| bad("deferredCommands"))?;
+    let deferred = match commands.as_slice() {
+        [] => false,
+        [one] if one.as_str() == Some("DROP_PLAYER") => true,
+        _ => return Err(bad("deferredCommands")),
+    };
+    if o.get("injuryResult").is_some_and(|r| !r.is_null()) {
+        return Err(bad("injuryResult"));
+    }
+    let Some(d) = o.get("dropPlayerContext").filter(|d| !d.is_null()) else {
+        let t = match o.get("injuryType").and_then(Value::as_str) {
+            Some("dropGfi") if !deferred => fall::GFI,
+            Some("dropDodge") if !deferred => fall::DODGE,
+            _ => return Err(bad("injuryType")),
+        };
+        return Ok(Sfc::Type(t).pack());
+    };
+    let d = d.as_object().ok_or_else(|| bad("dropPlayerContext"))?;
+    let flag = |key: &str| d.get(key).and_then(Value::as_bool).ok_or_else(|| bad(key));
+    let set = |key: &str| d.get(key).is_some_and(|x| !x.is_null() && x.as_str() != Some("") && x.as_array().map_or(true, |a| !a.is_empty()));
+    if set("label") || set("stepParameterKey") || set("stepParameterKeys") || flag("modifiedInjuryEndsTurn")? {
+        return Err(bad("dropPlayerContext"));
+    }
+    let w = injury_words(d.get("injuryResult").ok_or_else(|| bad("injuryResult"))?, map)?;
+    let injury = Injury::of_words(w[0], w[1]).ok_or_else(|| bad("injuryResult"))?;
+    // The context's result is as `handle_injury` left it.
+    if w[2] != 0 {
+        return Err(bad("injuryResult status"));
+    }
+    let player = d.get("playerId").and_then(Value::as_str).and_then(|id| map.slot(id));
+    let mode = d.get("apothecaryMode").and_then(Value::as_str);
+    if player != Some(injury.defender)
+        || mode != Some(ffb_fast::steps::steady_footing::APOTHECARY_MODE_NAMES[injury.mode as usize + 1])
+    {
+        return Err(bad("playerId / apothecaryMode"));
+    }
+    let context = DropCtx {
+        injury,
+        end_turn: flag("endTurn")?,
+        eligible_for_safe_pair_of_hands: flag("eligibleForSafePairOfHands")?,
+        requires_armour_break: flag("requiresArmourBreak")?,
+        already_dropped: flag("alreadyDropped")?,
+        end_turn_without_knockdown: flag("endTurnWithoutKnockdown")?,
+    };
+    Ok(if deferred { Sfc::DropDeferred(context) } else { Sfc::Drop(context) }.pack())
+}
+
 /// The payload of a ported kind from the engine step's JSON. An unported kind keeps an empty
 /// payload: the machine halts before it runs.
 pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
@@ -76,6 +200,21 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         if !v.is_null() {
             e.phase |= f.phase;
         }
+        if f.kind == FieldKind::Injury {
+            if !v.is_null() {
+                let w = injury_words(v, map)?;
+                e.p[f.at] = w[0];
+                e.p[f.at + 1] = w[1];
+                e.p[f.at + 2] |= w[2];
+            }
+            continue;
+        }
+        if f.kind == FieldKind::SteadyFooting {
+            if !v.is_null() {
+                ffb_fast::steps::steady_footing::set_context(&mut e, steady_footing_context(v, map)?);
+            }
+            continue;
+        }
         let word = if f.kind == FieldKind::NonEmpty {
             v.as_array().is_some_and(|a| !a.is_empty()) as i16
         } else if f.kind == FieldKind::Dice {
@@ -104,7 +243,11 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             f.absent
         } else {
             f.bias + match f.kind {
-                FieldKind::NonEmpty | FieldKind::Dice | FieldKind::PushbackSquare => 0,
+                FieldKind::NonEmpty
+                | FieldKind::Dice
+                | FieldKind::PushbackSquare
+                | FieldKind::Injury
+                | FieldKind::SteadyFooting => 0,
                 FieldKind::Bool => v.as_bool().ok_or_else(bad)? as i16,
                 FieldKind::Int => i16::try_from(v.as_i64().ok_or_else(bad)?).map_err(|_| bad())?,
                 FieldKind::Label => match v.as_str().ok_or_else(bad)? {
@@ -204,6 +347,17 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ConfirmSetup => Some(Action::new(act::CONFIRM_SETUP, 0, 0)),
         EngineAction::KickBall { coord } => Some(Action::new(act::KICK_BALL, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::Touchback { player_id } => Some(Action::new(act::TOUCHBACK, map.slot(player_id)? as i16, 0)),
+        EngineAction::UseApothecary { player_id, use_apothecary, apothecary_type } => {
+            use ffb_fast::steps::apothecary::apo;
+            use ffb_model::enums::ApothecaryType;
+            let named = match apothecary_type {
+                None => 0,
+                Some(ApothecaryType::Team) => apo::TEAM,
+                Some(ApothecaryType::Wandering) => apo::WANDERING,
+                Some(ApothecaryType::Plague) => apo::PLAGUE,
+            };
+            Some(Action::new(act::USE_APOTHECARY, map.slot(player_id)? as i16, *use_apothecary as i16 | named << 1))
+        }
         _ => None,
     }
 }
@@ -283,6 +437,17 @@ pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, Str
     if os.self_on_stack {
         return Err("self on stack".into());
     }
+    // The two results of the apothecary's choice prompt are outside the step's JSON: a step
+    // waiting for that choice (it has its apothecary type) cannot be loaded.
+    {
+        use ffb_fast::steps::apothecary::{status, STATE, ST_STATUS, ST_TYPE};
+        if current.step == StepId::Apothecary
+            && current.p[STATE] & ST_STATUS == status::WAIT_FOR_APOTHECARY_USE
+            && current.p[STATE] & ST_TYPE != 0
+        {
+            return Err("Apothecary choice between two results (not in the stack JSON)".into());
+        }
+    }
     // `StepEndSelecting::move_start` has no JSON key: once InitSelecting has published it, an
     // EndSelecting on the stack cannot be loaded.
     if current.step != StepId::InitSelecting && stack.entries().iter().any(|e| e.step == StepId::EndSelecting) {
@@ -326,6 +491,11 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
         if e.step == StepId::TakeRoot {
             p[ffb_fast::steps::take_root::OLD_BASE] = 0;
         }
+        // `StepApothecary::apothecary_choice_pending` (the second casualty result while the
+        // coach chooses between two) is outside the step's JSON.
+        if e.step == StepId::Apothecary {
+            p[ffb_fast::steps::apothecary::STATE] &= !ffb_fast::steps::apothecary::ST_NEW;
+        }
         p
     };
     let same = |a: &Entry, b: &Entry| {
@@ -347,6 +517,19 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
 }
 
 pub fn diff_game(seed: u64, home: &str, away: &str, agent: AgentKind, ledger: &mut Ledger) {
+    diff_game_with(seed, home, away, agent, ledger, |_, a| a)
+}
+
+/// [`diff_game`] with the agent's action passed through `tweak` (the decision's index and the
+/// action) before both engines get it: for answers the agents never give.
+pub fn diff_game_with(
+    seed: u64,
+    home: &str,
+    away: &str,
+    agent: AgentKind,
+    ledger: &mut Ledger,
+    tweak: impl Fn(usize, EngineAction) -> EngineAction,
+) {
     let mut g = new_oracle_game(seed, home, away);
     let mut p = Player::new(agent, seed);
     let mut fx = Box::new(Fx::new());
@@ -384,7 +567,7 @@ pub fn diff_game(seed: u64, home: &str, away: &str, agent: AgentKind, ledger: &m
             }
         }
         let side = g.active_side();
-        let action = p.act(&g);
+        let action = tweak(d, p.act(&g));
         if let Some(f) = fast.as_mut() {
             let halt = match action_of(&action, mp) {
                 Some(a) => f.m.apply::<Rules>(&mut f.ctx, a, &mut fx),
@@ -467,6 +650,30 @@ mod tests {
         assert!(l.native > 1_000, "native {}", l.native);
     }
 
+    /// The agents always decline the apothecary. Here two of three answers accept (which is
+    /// also "take the second result" at the choice between two casualties): the healed
+    /// knock-out and BADLY HURT, the second casualty roll and the choice run next to the engine.
+    #[test]
+    fn a_used_apothecary_runs_natively_without_a_difference() {
+        let mut l = Ledger::default();
+        let answers = std::cell::Cell::new(0u32);
+        for (home, away) in [("lineman", "lineman"), ("skaven", "dwarf"), ("ogre", "wood_elf")] {
+            for seed in [5, 6] {
+                diff_game_with(seed, home, away, AgentKind::Random, &mut l, |d, a| match a {
+                    EngineAction::UseApothecary { player_id, apothecary_type, .. } => {
+                        answers.set(answers.get() + 1);
+                        EngineAction::UseApothecary { player_id, use_apothecary: d % 3 != 0, apothecary_type }
+                    }
+                    a => a,
+                });
+            }
+        }
+        l.print();
+        println!("APOTHECARY answers={}", answers.get());
+        assert!(l.differences.is_empty(), "{:?}", l.differences);
+        assert!(answers.get() > 5, "answers {}", answers.get());
+    }
+
     fn a_map() -> SlotMap {
         SlotMap::of(new_oracle_game(1, "lineman", "lineman").game()).unwrap()
     }
@@ -485,6 +692,94 @@ mod tests {
         // An unported kind is taken as it is.
         let unported = OracleStep { entry: Entry::new(StepId::Pass), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
+    }
+
+    /// The Apothecary step's `injuryResult` and the Steady Footing step's context load into
+    /// the packed forms of the fast core; what the fast core does not make is refused.
+    #[test]
+    fn an_injury_result_and_a_steady_footing_context_load_from_the_engine_json() {
+        use ffb_fast::enums::ApothecaryMode;
+        use ffb_fast::injury::{kind, DropCtx, Injury, Sfc};
+        use ffb_fast::pstate::{KNOCKED_OUT, STUNNED};
+        use ffb_fast::steps::apothecary as s;
+        let g = new_oracle_game(1, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let (home, away) = (g.game().team_home.players[0].id.clone(), g.game().team_away.players[1].id.clone());
+        // The engine's own sample (`ffb-engine/src/injury.rs`, the round-trip test).
+        let result = |status: &str, injury: u32, kind: &str| {
+            serde_json::json!({
+                "alreadyReported": true, "preRegeneration": true, "injuryType": kind,
+                "defenderId": home, "defenderPosition": [11, 10], "attackerId": away, "armorRoll": [6, 3],
+                "armorBroken": true, "injuryRoll": [4, 5], "injury": injury, "injuryDecay": null, "casualtyRoll": null,
+                "seriousInjury": null, "seriousInjuryDecay": null, "apothecaryStatus": status,
+                "apothecaryMode": "defender", "armorModifiers": [], "injuryModifiers": []
+            })
+        };
+        let apothecary = |result: Value, ty: Value| {
+            let json = serde_json::json!({"apothecaryMode": "defender", "injuryResult": result, "showReport": true, "apothecaryType": ty});
+            load_payload(&OracleStep { entry: Entry::new(StepId::Apothecary), json }, &map)
+        };
+        let want = |base, request| Injury {
+            defender: map.slot(&home).unwrap(),
+            mode: ApothecaryMode::Defender,
+            base,
+            armor_broken: true,
+            attacker: map.slot(&away).unwrap(),
+            request,
+            kind: kind::BLOCK,
+        };
+        let e = apothecary(result("waitForApothecaryUse", KNOCKED_OUT, "block"), Value::Null).unwrap();
+        assert_eq!(Injury::of_words(e.p[s::RESULT], e.p[s::RESULT + 1]), Some(want(KNOCKED_OUT, true)));
+        assert_eq!(e.p[s::STATE], s::status::WAIT_FOR_APOTHECARY_USE);
+        assert_eq!(e.p[s::APOTHECARY_MODE], ApothecaryMode::Defender as i16 + 1);
+        let e = apothecary(result("noApothecary", STUNNED, "block"), Value::Null).unwrap();
+        assert_eq!(Injury::of_words(e.p[s::RESULT], e.p[s::RESULT + 1]), Some(want(STUNNED, false)));
+        assert_eq!(e.p[s::STATE], 0);
+        let e = apothecary(result("waitForApothecaryUse", KNOCKED_OUT, "block"), "WANDERING".into()).unwrap();
+        assert_eq!((e.p[s::STATE] & s::ST_TYPE) >> s::ST_TYPE_SHIFT, s::apo::WANDERING);
+        assert_eq!(e.p[s::STATE] & s::ST_STATUS, s::status::WAIT_FOR_APOTHECARY_USE);
+        // No result: the fresh entry with its mode.
+        let e = apothecary(Value::Null, Value::Null).unwrap();
+        assert_eq!(e.p, [ApothecaryMode::Defender as i16 + 1, 0, 0, 0, 0, 0]);
+        // Refused: another injury type, a status of a prompt that is not ported, a state with
+        // flag bits.
+        assert!(apothecary(result("doRequest", KNOCKED_OUT, "ttmLanding"), Value::Null).is_err());
+        assert!(apothecary(result("waitForGettingEven", KNOCKED_OUT, "block"), Value::Null).is_err());
+        assert!(apothecary(result("doRequest", KNOCKED_OUT | 0x100, "block"), Value::Null).is_err());
+
+        let steady = |context: Value| {
+            let json = serde_json::json!({"apothecaryMode": "defender", "skip": true, "steadyFootingContext": context});
+            load_payload(&OracleStep { entry: Entry::new(StepId::SteadyFooting), json }, &map)
+        };
+        let drop = |label: Value| {
+            serde_json::json!({"playerId": home, "injuryResult": result("doRequest", KNOCKED_OUT, "block"), "endTurn": true,
+                "apothecaryMode": "defender", "label": label, "eligibleForSafePairOfHands": false,
+                "requiresArmourBreak": false, "alreadyDropped": true, "modifiedInjuryEndsTurn": false,
+                "endTurnWithoutKnockdown": false})
+        };
+        let context = DropCtx {
+            injury: want(KNOCKED_OUT, true),
+            end_turn: true,
+            eligible_for_safe_pair_of_hands: false,
+            requires_armour_break: false,
+            already_dropped: true,
+            end_turn_without_knockdown: false,
+        };
+        let held = |e: &Entry| {
+            use ffb_fast::steps::steady_footing::{CONTEXT, SKIP};
+            (e.p[CONTEXT] as u16 as i32 | ((e.p[SKIP] as u16 >> 1) as i32) << 16, e.p[SKIP] & 1)
+        };
+        let e = steady(serde_json::json!({"deferredCommands": ["DROP_PLAYER"], "dropPlayerContext": drop(Value::Null)})).unwrap();
+        assert_eq!(held(&e), (Sfc::DropDeferred(context).pack(), 1));
+        let e = steady(serde_json::json!({"deferredCommands": [], "dropPlayerContext": drop(Value::Null)})).unwrap();
+        assert_eq!(held(&e), (Sfc::Drop(context).pack(), 1));
+        let e = steady(serde_json::json!({"deferredCommands": [], "injuryType": "dropDodge"})).unwrap();
+        assert_eq!(held(&e), (Sfc::Type(ffb_fast::injury::fall::DODGE).pack(), 1));
+        assert_eq!(held(&steady(Value::Null).unwrap()), (0, 1));
+        // Refused: another deferred command, a label, a bare injury result.
+        assert!(steady(serde_json::json!({"deferredCommands": ["STAND_UP"], "dropPlayerContext": drop(Value::Null)})).is_err());
+        assert!(steady(serde_json::json!({"deferredCommands": [], "dropPlayerContext": drop("fallDown".into())})).is_err());
+        assert!(steady(serde_json::json!({"deferredCommands": [], "injuryResult": result("doRequest", KNOCKED_OUT, "block")})).is_err());
     }
 
     #[test]

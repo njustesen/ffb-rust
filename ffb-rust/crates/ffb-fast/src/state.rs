@@ -272,12 +272,20 @@ pub struct PlayerData {
     /// `Player::get_skill_int_value(hasToRollToUseTeamReroll)`: the minimum of the Loner roll
     /// (`RollMechanic::minimum_loner_roll`), 0 without a value (and without the skill).
     pub loner: i8,
+    /// `Player::niggling_injury_count`: what the casualty roll adds for the player's niggling
+    /// injuries (`CasualtyModifierFactory`).
+    pub niggling: i8,
+    /// The player's position carries a keyword a seriously injured opponent can get even with
+    /// (`Keyword::is_can_get_even_with`, the first half of `getting_even_keywords`).
+    pub get_even_with: bool,
 }
 
 impl PlayerData {
     pub const EMPTY: PlayerData = PlayerData {
         lineman: false,
         loner: 0,
+        niggling: 0,
+        get_even_with: false,
         stats: [0; 5],
         base_agility: 0,
         skills: SkillSet::EMPTY,
@@ -300,6 +308,8 @@ impl PlayerData {
             mighty_blow: 1,
             lineman: false,
             loner: 0,
+            niggling: 0,
+            get_even_with: false,
         };
         p.refresh();
         p
@@ -385,6 +395,8 @@ pub mod opt {
     pub const OVERTIME: u16 = 1 << 4;
     /// `overtimeKickOffResults` is "all" (the default).
     pub const OVERTIME_KICKOFF_ALL: u16 = 1 << 5;
+    /// `enableGettingEven`.
+    pub const ENABLE_GETTING_EVEN: u16 = 1 << 6;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and
@@ -509,6 +521,9 @@ pub struct Scalars {
     pub drive_end_unheld: bool,
     /// `PlayerResult::has_used_secret_weapon`, a bit per team slot.
     pub secret_weapon_used: [u32; 2],
+    /// The home / the away team has the special rule Masters of Undeath (`can_raise_dead`).
+    /// Fixed for a game.
+    pub masters_of_undeath: [bool; 2],
 }
 
 /// `TargetSelectionState.Status`, in the order of the model enum.
@@ -643,6 +658,7 @@ impl Position {
                 extra_rerolls: [0; 2],
                 drive_end_unheld: false,
                 secret_weapon_used: [0; 2],
+                masters_of_undeath: [false; 2],
             },
             target: None,
             folded_blitz_target: NO_SLOT,

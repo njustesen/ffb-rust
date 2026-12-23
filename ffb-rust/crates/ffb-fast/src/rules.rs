@@ -82,6 +82,11 @@ pub mod act {
     pub const KICK_BALL: u8 = 16;
     /// `Action::Touchback { player_id }`: `a` = the player's slot.
     pub const TOUCHBACK: u8 = 17;
+    /// `Action::UseApothecary`: the answer to the apothecary prompt and to the choice between
+    /// two casualty results. `a` = the injured player's slot; `b` bit 0 = use (or: take the
+    /// second result), the bits above = the apothecary type named + 1 (0 = none; see
+    /// `steps::apothecary::apo`).
+    pub const USE_APOTHECARY: u8 = 18;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

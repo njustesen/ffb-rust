@@ -321,6 +321,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 (opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE, id::STAND_FIRM_NO_DROP_ON_FAILED_DODGE),
                 (opt::ASK_FOR_KICK_AFTER_ROLL, id::ASK_FOR_KICK_AFTER_ROLL),
                 (opt::OVERTIME, id::OVERTIME),
+                (opt::ENABLE_GETTING_EVEN, id::ENABLE_GETTING_EVEN),
             ] {
                 if ffb_model::option::util_game_option::is_option_enabled(game, key) {
                     bits |= bit;
@@ -410,6 +411,11 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             }
             bits
         },
+        // `InjuryMechanic::can_raise_dead`: the team's special rules.
+        masters_of_undeath: {
+            let rule = ffb_model::model::SpecialRule::MASTERS_OF_UNDEATH.get_rule_name();
+            [game.team_home.special_rules.iter().any(|r| r == rule), game.team_away.special_rules.iter().any(|r| r == rule)]
+        },
     };
     let mut move_squares = MoveSquares::EMPTY;
     if fm.move_squares.len() > MoveSquares::CAP {
@@ -478,6 +484,12 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
     d.base_agility = small(p.agility, "base AG")?;
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
     d.lineman = p.is_lineman;
+    d.niggling = small(p.niggling_injury_count(), "niggling injuries")?;
+    // `getting_even_keywords`: the attacker's half (the newest revision's keyword table).
+    d.get_even_with = p
+        .keywords
+        .iter()
+        .any(|k| ffb_model::enums::Keyword::for_name_at(k, ffb_model::model::server_revision::ServerRevision::newest()).is_can_get_even_with());
     d.mighty_blow = small(p.get_skill_value_int(ffb_model::enums::SkillId::MightyBlow, 1), "Mighty Blow value")?;
     d.loner = small(
         p.get_skill_int_value(ffb_model::model::property::named_properties::NamedProperties::HAS_TO_ROLL_TO_USE_TEAM_REROLL),
@@ -672,6 +684,9 @@ mod tests {
                 ffb_model::inducement::inducement::Inducement::new("teamMascot", 1, vec![ffb_model::inducement::usage::Usage::CONDITIONAL_REROLL])))),
             ("loner value", Box::new(|x| x.team_away.players[3].starting_skills.push(
                 ffb_model::model::skill_def::SkillWithValue::with_value(ffb_model::enums::SkillId::Loner, "4")))),
+            ("masters of undeath", Box::new(|x| x.team_away.special_rules.push(
+                ffb_model::model::SpecialRule::MASTERS_OF_UNDEATH.get_rule_name().into()))),
+            ("get-even keyword", Box::new(|x| x.team_home.players[1].keywords.push("Troll".into()))),
             ("acting move", Box::new(|x| x.acting_player.current_move += 1)),
             ("acting flag", Box::new(|x| x.acting_player.has_blocked = !x.acting_player.has_blocked)),
             ("acted", Box::new(|x| {

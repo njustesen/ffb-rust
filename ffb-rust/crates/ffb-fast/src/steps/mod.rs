@@ -163,6 +163,12 @@ pub enum FieldKind {
     Dice,
     /// A `PushbackSquare` object → `pushback::square_word`; `null` or absent → 0.
     PushbackSquare,
+    /// An `InjuryResult` object → `Injury::words` in this word and the next, and the status
+    /// and regeneration bits of the word after them (`apothecary::STATE`); `null` or absent → 0.
+    Injury,
+    /// A `SteadyFootingContext` object → `Sfc::pack`, its low 16 bits in this word and the
+    /// rest above bit 0 of `steady_footing::SKIP`; `null` or absent → 0.
+    SteadyFooting,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
@@ -403,6 +409,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Touchback => touchback::command(ctx, e, a, fx),
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
+        StepId::Apothecary => apothecary::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),
         StepId::GoForIt => go_for_it::command(ctx, e, a, fx),
         StepId::JumpUp => jump_up::command(ctx, e, a, fx),

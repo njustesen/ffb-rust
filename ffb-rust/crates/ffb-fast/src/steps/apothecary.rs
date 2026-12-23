@@ -1,38 +1,105 @@
 //! `StepApothecary`: `ffb-engine/src/step/bb2025/shared/step_apothecary.rs`.
 //!
-//! Ported: the step without an injury result, which goes on and changes nothing; the
-//! parameters it stores while it waits on the stack; and a result the fast core made
-//! (`injury::Injury`: PRONE, STUNNED, or a KNOCKED OUT nobody can be asked about), which is
-//! applied (`injury::apply`).
+//! Ported (`execute_step` and `handle_command` for `Action::UseApothecary`):
 //!
-//! Unported: a knock-out while the team has an apothecary or the Bretonnian Pastries (the
-//! prompts), a poisoned player, a result `apply` does not hold (a knock-out with a Leader or
-//! partner property in play, a stun of the other team in a bomb turn), and a result of
-//! another kind (`Recv::Unknown`: casualties, regeneration).
+//! - no injury result: the next step, nothing changes;
+//! - the parameters the step stores while it waits on the stack;
+//! - a result the fast core made (`injury::Injury`):
+//!   - the pre-regeneration block for a player without Regeneration (it only marks the result
+//!     as past regeneration);
+//!   - DO_REQUEST with an apothecary or plague doctor left: the prompt (WAIT_FOR_APOTHECARY_USE);
+//!     without one the request counts as declined;
+//!   - the answer: not used (DO_NOT_USE_APOTHECARY) or used (USE_APOTHECARY, `roll_apothecary`):
+//!     the team's apothecary is spent; a KNOCKED OUT becomes STUNNED and a BADLY HURT a
+//!     RESERVE; a SERIOUS INJURY or RIP rolls the casualty again (**D16, D6**): BADLY HURT is a
+//!     RESERVE, anything else is put to the coach next to the first result (the second prompt),
+//!     and his answer picks one of the two;
+//!   - `InjuryResult::apply_to` (`injury::apply`) and the tail of the step: no Getting Even, no
+//!     raised player and no Pump Up the Crowd re-roll for the players that cannot have them.
 //!
-//! The result is stored when its mode is the step's (not consumed) and rests in a word the
-//! engine's JSON has no field for, from INJURY_RESULT to `start` in the same run.
+//! Unported (`Flow::Unported` at that branch):
+//!
+//! - a poisoned player (the flags belong to steps that are not ported);
+//! - a casualty of a player with Regeneration (the roll, its inducements and its re-roll offer);
+//! - a knock-out the Bretonnian Pastries could be offered for on their own (no apothecary left,
+//!   or none at all);
+//! - a Plague Doctor as the apothecary used (the inducement's uses are not held);
+//! - the second casualty roll while a zapped player may be in the game;
+//! - a result `injury::apply` does not hold (a Leader or partner property in play when a
+//!   player goes to a box, a stun of the other team in a bomb turn);
+//! - the tail: a SERIOUS INJURY by an attacker whose position has a keyword the defender can
+//!   get even with (the Getting Even step and its keyword prompt); a RIP when the other team has
+//!   Masters of Undeath or the attacker can raise linemen (the raised player); a casualty of a
+//!   block by an attacker with Pump Up the Crowd;
+//! - any other command than `Action::UseApothecary` for the injured player while the step waits
+//!   (the pastries answer, the keyword and position selections), and a result of another kind
+//!   (`Recv::Unknown`).
+//!
+//! The result is stored when its mode is the step's (not consumed).
 //!
 //! Payload (a fresh entry is all zeros, which is the engine step's `new()`): the apothecary
-//! mode (discriminant + 1, 0 = none). `showReport` (default true) is kept in `Entry::phase` as
-//! a "differs from the default" bit, next to the two poisoned flags the engine's JSON does not
-//! write. Nothing is consumed.
+//! mode (discriminant + 1, 0 = none); the injury result in two words (`Injury::words`, 0 =
+//! none); and the state word: what the step changes of the result's apothecary status and
+//! regeneration mark, the apothecary type of the answer, and the second casualty result while
+//! the coach chooses. `showReport` (default true) is kept in `Entry::phase` as a "differs from
+//! the default" bit, next to the two poisoned flags the engine's JSON does not write.
+//!
+//! The engine keeps the two results of the choice prompt outside its JSON
+//! (`apothecary_choice_pending`), so [`ST_NEW`] cannot be loaded from an engine stack or
+//! compared with one.
 
-use crate::dice::Dice;
+use crate::board::{is_home_slot, NO_SLOT};
+use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, ParamKey};
-use crate::injury::{apply, knockout_reserve_on_offer, team_has_apothecary, Injury};
+use crate::injury::{apply, casualty_modifier, kind, knockout_reserve_on_offer, Injury};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::pstate::KNOCKED_OUT;
-use crate::rules::Ctx;
+use crate::props::prop;
+use crate::pstate::{BADLY_HURT, KNOCKED_OUT, RESERVE, RIP, SERIOUS_INJURY, STUNNED};
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
+use crate::state::{opt, Position};
 use crate::steps::steady_footing::APOTHECARY_MODE_NAMES;
 use crate::steps::{Field, FieldKind};
 
 /// `ApothecaryMode as i16 + 1`; 0 = none.
 pub const APOTHECARY_MODE: usize = 0;
-/// The injury result taken (`Injury::word`, 0 = none); 0 at every decision the fast core
-/// plays (see `crate::injury`).
+/// The injury result taken (`Injury::words`, two words; 0 = none).
 pub const RESULT: usize = 1;
+/// The state word: [`ST_STATUS`], [`ST_PASSED`], [`ST_TYPE`], [`ST_NEW`].
+pub const STATE: usize = 3;
+
+/// Bits 0 to 2: the result's apothecary status where the step changed it (one of [`status`]).
+pub const ST_STATUS: i16 = 7;
+/// Bit 3: `InjuryResult::pre_regeneration` is false.
+pub const ST_PASSED: i16 = 1 << 3;
+/// Bits 4 and 5: `apothecaryType` + 1 (one of [`apo`]); 0 = none.
+pub const ST_TYPE_SHIFT: u8 = 4;
+pub const ST_TYPE: i16 = 3 << ST_TYPE_SHIFT;
+/// Bits 6 to 8: the second casualty result of the choice prompt (1 SERIOUS INJURY, 2 RIP);
+/// 0 = no choice is open.
+pub const ST_NEW_SHIFT: u8 = 6;
+pub const ST_NEW: i16 = 7 << ST_NEW_SHIFT;
+
+/// `ApothecaryStatus` as the state word holds it.
+pub mod status {
+    /// As `handle_injury` left it: DO_REQUEST when the result asks for the apothecary
+    /// (`Injury::request`), else NO_APOTHECARY.
+    pub const FRESH: i16 = 0;
+    pub const WAIT_FOR_APOTHECARY_USE: i16 = 1;
+    pub const USE_APOTHECARY: i16 = 2;
+    pub const DO_NOT_USE_APOTHECARY: i16 = 3;
+    pub const RESULT_CHOICE: i16 = 4;
+}
+
+/// `ApothecaryType` + 1.
+pub mod apo {
+    pub const TEAM: i16 = 1;
+    pub const WANDERING: i16 = 2;
+    pub const PLAGUE: i16 = 3;
+}
+
+/// `ApothecaryType::name` in the order of [`apo`].
+pub const APOTHECARY_TYPE_NAMES: &[&str] = &["TEAM", "WANDERING", "PLAGUE"];
 
 /// `Entry::phase`: `showReport` is false.
 pub const PH_HIDE_REPORT: u8 = 1 << 0;
@@ -42,12 +109,15 @@ pub const PH_DEFENDER_POISONED: u8 = 1 << 1;
 pub const PH_ATTACKER_POISONED: u8 = 1 << 2;
 
 /// `showReport` is a known key whose value no payload word takes: it is listed first on the
-/// word the next field overwrites (`FieldKind::NonEmpty` loads 0 for it).
+/// word the next field overwrites (`FieldKind::NonEmpty` loads 0 for it). `injuryResult` fills
+/// the two result words and the status and regeneration bits of the state word.
 pub const FIELDS: &[Field] = &[
     Field::new("showReport", APOTHECARY_MODE, FieldKind::NonEmpty, 0),
     Field::new("apothecaryMode", APOTHECARY_MODE, FieldKind::Names(APOTHECARY_MODE_NAMES), 0),
+    Field::new("injuryResult", RESULT, FieldKind::Injury, 0),
+    Field::new("apothecaryType", STATE, FieldKind::Names(APOTHECARY_TYPE_NAMES), 0).plus_one().packed(ST_TYPE_SHIFT, 2),
 ];
-pub const UNSET: &[&str] = &["injuryResult", "apothecaryType"];
+pub const UNSET: &[&str] = &[];
 
 fn mode_is(e: &Entry, mode: ApothecaryMode) -> bool {
     e.p[APOTHECARY_MODE] == mode as i16 + 1
@@ -61,25 +131,199 @@ fn set_bit(e: &mut Entry, bit: u8, on: bool) {
     }
 }
 
-/// `start` (`execute_step`): no injury result, the next step. With one (PRONE, STUNNED, or a
-/// KNOCKED OUT without an apothecary to ask): no regeneration, no apothecary, the result is
-/// applied.
+fn result(e: &Entry) -> Option<Injury> {
+    Injury::of_words(e.p[RESULT], e.p[RESULT + 1])
+}
+
+fn set_result(e: &mut Entry, injury: Injury) {
+    let w = injury.words();
+    e.p[RESULT] = w[0];
+    e.p[RESULT + 1] = w[1];
+}
+
+fn set_status(e: &mut Entry, s: i16) {
+    e.p[STATE] = e.p[STATE] & !ST_STATUS | s;
+}
+
+/// The second casualty result as the state word holds it, and back.
+const fn new_code(base: u32) -> i16 {
+    match base {
+        SERIOUS_INJURY => 1,
+        RIP => 2,
+        _ => 0,
+    }
+}
+
+/// `ApothecaryMechanic::apothecary_types` (bb2025), the first type: what the answer uses when
+/// it names none (`dialog_apothecary_type`); TEAM when the list is empty.
+fn first_type(pos: &Position, home: bool) -> i16 {
+    let t = &pos.turn[!home as usize];
+    if t.apothecaries > t.wandering_apothecaries {
+        apo::TEAM
+    } else if t.wandering_apothecaries > 0 {
+        apo::WANDERING
+    } else if t.plague_doctors > 0 {
+        apo::PLAGUE
+    } else {
+        apo::TEAM
+    }
+}
+
+/// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-    let Some(injury) = Injury::of_word(e.p[RESULT]) else { return Flow::Next };
+    execute(ctx, e)
+}
+
+/// `handle_command`: the answer to the apothecary prompt, or to the choice between the two
+/// casualty results (`use` picks the second).
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
+    let Some(mut injury) = result(e) else { return Flow::Unported };
+    if a.kind != act::USE_APOTHECARY || a.a != injury.defender as i16 {
+        return Flow::Unported;
+    }
+    if e.p[STATE] & ST_STATUS != status::WAIT_FOR_APOTHECARY_USE || knockout_reserve_on_offer(&ctx.pos, injury) {
+        return Flow::Unported;
+    }
+    let use_it = a.b & 1 != 0;
+    let pending = (e.p[STATE] & ST_NEW) >> ST_NEW_SHIFT;
+    if pending != 0 {
+        // `handle_apothecary_choice` with the second result (never BADLY HURT) or the first.
+        if use_it {
+            injury.base = if pending == 2 { RIP } else { SERIOUS_INJURY };
+        }
+        if injury.base == BADLY_HURT {
+            injury.base = RESERVE;
+        }
+        set_result(e, injury);
+        e.p[STATE] &= !ST_NEW;
+        set_status(e, status::RESULT_CHOICE);
+    } else {
+        // The type the command names, else the first the dialog offered.
+        let named = a.b >> 1;
+        let ty = if named != 0 { named } else { first_type(&ctx.pos, is_home_slot(injury.defender)) };
+        e.p[STATE] = e.p[STATE] & !ST_TYPE | ty << ST_TYPE_SHIFT;
+        set_status(e, if use_it { status::USE_APOTHECARY } else { status::DO_NOT_USE_APOTHECARY });
+    }
+    execute(ctx, e)
+}
+
+fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> Flow {
+    let Some(mut injury) = result(e) else { return Flow::Next };
     // The poisoned flags belong to steps that are not ported.
     if e.phase & (PH_DEFENDER_POISONED | PH_ATTACKER_POISONED) != 0 {
         return Flow::Unported;
     }
-    // A knock-out with an apothecary is the apothecary prompt; one with the Bretonnian
-    // Pastries is their prompt.
-    if injury.base == KNOCKED_OUT && (team_has_apothecary(&ctx.pos, injury.defender) || knockout_reserve_on_offer(&ctx.pos, injury)) {
+    // A knock-out with the Bretonnian Pastries left: they are offered in the apothecary dialog
+    // or on their own.
+    if knockout_reserve_on_offer(&ctx.pos, injury) {
         return Flow::Unported;
     }
+    let defender = injury.defender;
+    let home = is_home_slot(defender);
+    // The pre-regeneration block (every kind of injury held here can use the apothecary).
+    if e.p[STATE] & ST_PASSED == 0 {
+        if injury.is_casualty() && ctx.pos.players[defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY) {
+            return Flow::Unported;
+        }
+        e.p[STATE] |= ST_PASSED;
+    }
+    let held = e.p[STATE] & ST_STATUS;
+    if held == status::FRESH && injury.request {
+        let t = &ctx.pos.turn[!home as usize];
+        if t.apothecaries + t.plague_doctors <= 0 {
+            // Counts as declined.
+            set_status(e, status::DO_NOT_USE_APOTHECARY);
+        } else {
+            set_status(e, status::WAIT_FOR_APOTHECARY_USE);
+            return Flow::Continue;
+        }
+    } else if held == status::WAIT_FOR_APOTHECARY_USE {
+        // Reached only from an entry loaded in this state and started: the prompt stays.
+        return Flow::Unported;
+    } else if held == status::USE_APOTHECARY {
+        // `roll_apothecary`. `use_apo`: a Plague Doctor also spends his inducement.
+        let ty = (e.p[STATE] & ST_TYPE) >> ST_TYPE_SHIFT;
+        if ty == apo::PLAGUE || ty == 0 {
+            return Flow::Unported;
+        }
+        let t = &mut ctx.pos.turn[!home as usize];
+        if (t.apothecaries <= t.wandering_apothecaries || ty == apo::WANDERING) && t.wandering_apothecaries > 0 {
+            t.wandering_apothecaries -= 1;
+        }
+        if t.apothecaries > 0 {
+            t.apothecaries -= 1;
+        }
+        let first = injury.base;
+        if first != BADLY_HURT && first != KNOCKED_OUT {
+            // The casualty again, on a new context: the same modifiers of the player.
+            let d16 = ctx.dice.die(16, RollKind::Casualty);
+            let _lasting = ctx.dice.d6(RollKind::Casualty);
+            if ctx.pos.g.drive_end_unheld {
+                return Flow::Unported;
+            }
+            let total = d16 + casualty_modifier(&ctx.pos.players[defender as usize]);
+            if total >= 9 {
+                // Not BADLY HURT: the coach chooses between the two.
+                let second = if total >= 15 { RIP } else { SERIOUS_INJURY };
+                e.p[STATE] = e.p[STATE] & !ST_NEW | new_code(second) << ST_NEW_SHIFT;
+                set_status(e, status::WAIT_FOR_APOTHECARY_USE);
+                return Flow::Continue;
+            }
+        }
+        // Healed: a knock-out is a stun (every kind held here allows it), anything else a
+        // reserve.
+        injury.base = if first == KNOCKED_OUT { STUNNED } else { RESERVE };
+        set_result(e, injury);
+        set_status(e, status::RESULT_CHOICE);
+    }
+    // DO_NOT_USE_APOTHECARY, RESULT_CHOICE and the statuses above that go on:
+    // `InjuryResult::apply_to`.
     if apply(&mut ctx.pos, injury).is_err() {
         return Flow::Unported;
     }
+    if !tail_held(&ctx.pos, injury) {
+        return Flow::Unported;
+    }
     e.p[RESULT] = 0;
+    e.p[RESULT + 1] = 0;
+    e.p[STATE] = 0;
     Flow::Next
+}
+
+/// `finish_tail` does nothing the fast core would have to do: no Getting Even, no raised
+/// player, no Pump Up the Crowd re-roll.
+fn tail_held(pos: &Position, injury: Injury) -> bool {
+    let attacker = injury.attacker;
+    let state = pos.board.state(injury.defender);
+    let is_si = state.is_some_and(|s| s.base() == SERIOUS_INJURY);
+    // Getting Even: the keywords of the attacker's position the defender can get even with
+    // (what the defender already hates only takes keywords away).
+    if is_si
+        && attacker != NO_SLOT
+        && pos.g.options & opt::ENABLE_GETTING_EVEN != 0
+        && pos.players[attacker as usize].get_even_with
+    {
+        return false;
+    }
+    // The dead player raised by the other team (`can_raise_dead`) or by the attacker
+    // (`can_raise_infected_players`).
+    if injury.base == RIP {
+        if pos.g.masters_of_undeath[is_home_slot(injury.defender) as usize] {
+            return false;
+        }
+        if attacker != NO_SLOT && pos.players[attacker as usize].has_prop(prop::ALLOWS_RAISING_LINEMAN) {
+            return false;
+        }
+    }
+    // `handle_pump_up`: a casualty of a block by a player with the skill.
+    if attacker != NO_SLOT
+        && injury.is_casualty()
+        && injury.kind == kind::BLOCK
+        && pos.players[attacker as usize].has_prop(prop::GRANTS_TEAM_RE_ROLL_WHEN_CAUSING_BLOCK_CAS)
+    {
+        return false;
+    }
+    true
 }
 
 /// `set_parameter`; the step consumes nothing.
@@ -91,7 +335,8 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::InjuryResult => {
             let Some(injury) = Injury::unpack(p.v) else { return Recv::Unknown };
             if mode_is(e, injury.mode) {
-                e.p[RESULT] = injury.word();
+                set_result(e, injury);
+                e.p[STATE] = 0;
             }
         }
         ParamKey::UsingPilingOn => {
@@ -109,11 +354,29 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::Slot;
     use crate::dice::SeededDice;
     use crate::enums::StepId;
-    use crate::geom::{Coord, Path};
-    use crate::pstate::{PState, BIT_ACTIVE, PRONE, STUNNED};
-    use crate::state::Position;
+    use crate::geom::{Coord, Path, BH_HOME_X, KO_HOME_X, RIP_HOME_X, RSV_HOME_X, SI_HOME_X};
+    use crate::pstate::{PState, BIT_ACTIVE, PRONE};
+
+    /// Dice in the order they are asked for.
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            0
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    const P: Slot = 3;
+    const A: Slot = 40;
 
     fn give(e: &mut Entry, key: ParamKey, v: i32) -> Recv {
         set_param(e, &Param { key, v })
@@ -146,30 +409,43 @@ mod tests {
         assert_eq!(give(&mut Entry::new(StepId::Apothecary), ParamKey::InjuryResult, 0), Recv::Unknown);
     }
 
-    fn result(base: u32) -> Injury {
-        Injury { defender: 3, mode: ApothecaryMode::Attacker, base, armor_broken: base != PRONE }
+    fn result_of(base: u32) -> Injury {
+        Injury { defender: P, base, armor_broken: base != PRONE, ..Injury::FALL }
     }
 
-    fn fallen() -> Ctx<SeededDice> {
-        let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY };
+    fn fallen(rolls: &'static [i32]) -> Ctx<Fixed> {
+        let mut c = Ctx { pos: Position::blank(), dice: Fixed(rolls, 0), path: Path::EMPTY };
         c.pos.g.home_playing = true;
-        c.pos.board.set_coord(3, Coord::new(5, 5));
-        c.pos.board.set_state(3, PState(PRONE));
+        c.pos.board.set_coord(P, Coord::new(5, 5));
+        c.pos.board.set_state(P, PState(PRONE));
         c
+    }
+
+    fn started(c: &mut Ctx<Fixed>, injury: Injury) -> (Entry, Flow) {
+        let mut e = with_mode(injury.mode);
+        give(&mut e, ParamKey::InjuryResult, injury.pack());
+        let mut fx = Box::new(Fx::new());
+        let flow = start(c, &mut e, &mut fx);
+        (e, flow)
+    }
+
+    fn answer(c: &mut Ctx<Fixed>, e: &mut Entry, use_it: bool) -> Flow {
+        let mut fx = Box::new(Fx::new());
+        command(c, e, &Action::new(act::USE_APOTHECARY, P as i16, use_it as i16), &mut fx)
     }
 
     /// `set_parameter_injury_result_wrong_mode_ignored`: only the step of the result's mode
     /// takes it, and nothing is consumed.
     #[test]
     fn a_result_is_taken_by_the_step_of_its_mode() {
-        let v = result(STUNNED).pack();
+        let v = result_of(STUNNED).pack();
         let mut e = with_mode(ApothecaryMode::Defender);
         let before = e;
         assert_eq!(give(&mut e, ParamKey::InjuryResult, v), Recv::Pass);
         assert_eq!(e, before);
         let mut e = with_mode(ApothecaryMode::Attacker);
         assert_eq!(give(&mut e, ParamKey::InjuryResult, v), Recv::Pass);
-        assert_eq!(Injury::of_word(e.p[RESULT]), Some(result(STUNNED)));
+        assert_eq!(result(&e), Some(result_of(STUNNED)));
     }
 
     /// `prone_or_stunned_no_apothecary_applies_injury`: the state is the injury's, a stunned
@@ -177,40 +453,177 @@ mod tests {
     #[test]
     fn a_result_is_applied() {
         for (base, want) in [(PRONE, PState(PRONE | BIT_ACTIVE)), (STUNNED, PState(STUNNED))] {
-            let mut c = fallen();
-            c.pos.board.set_state(3, PState(PRONE | BIT_ACTIVE));
-            let mut e = with_mode(ApothecaryMode::Attacker);
-            give(&mut e, ParamKey::InjuryResult, result(base).pack());
-            let mut fx = Box::new(Fx::new());
-            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            let mut c = fallen(&[]);
+            c.pos.board.set_state(P, PState(PRONE | BIT_ACTIVE));
+            let (e, flow) = started(&mut c, result_of(base));
+            assert_eq!(flow, Flow::Next);
             assert_eq!(e, with_mode(ApothecaryMode::Attacker));
-            assert_eq!(c.pos.board.state(3), Some(want));
-            assert_eq!(c.pos.board.coord(3), Coord::new(5, 5));
-            assert_eq!(c.dice.calls, 0);
+            assert_eq!(c.pos.board.state(P), Some(want));
+            assert_eq!(c.pos.board.coord(P), Coord::new(5, 5));
+            assert_eq!(c.dice.main_calls(), 0);
         }
     }
 
-    /// A knocked-out player goes to the box; with an apothecary or the pastries the coach is
-    /// asked, which is not held.
+    /// `no_apothecary_status_returns_next`: a knocked-out player or a casualty nobody is asked
+    /// about goes to the box of his state; the pastries on their own are not held.
     #[test]
-    fn a_knock_out_goes_to_the_box_unless_someone_is_asked() {
-        let ko = |c: &mut Ctx<SeededDice>| {
-            let mut e = with_mode(ApothecaryMode::Attacker);
-            give(&mut e, ParamKey::InjuryResult, result(KNOCKED_OUT).pack());
-            let mut fx = Box::new(Fx::new());
-            start(c, &mut e, &mut fx)
-        };
-        let mut c = fallen();
-        assert_eq!(ko(&mut c), Flow::Next);
-        assert_eq!(c.pos.board.state(3), Some(PState(KNOCKED_OUT)));
-        assert_eq!(c.pos.board.coord(3), Coord::new(crate::geom::KO_HOME_X, 0));
-        let mut c = fallen();
-        c.pos.turn[0].apothecaries = 1;
-        assert_eq!(ko(&mut c), Flow::Unported);
-        let mut c = fallen();
+    fn without_an_apothecary_the_player_goes_to_his_box() {
+        for (base, x) in [(KNOCKED_OUT, KO_HOME_X), (BADLY_HURT, BH_HOME_X), (SERIOUS_INJURY, SI_HOME_X), (RIP, RIP_HOME_X)] {
+            let mut c = fallen(&[]);
+            let (_, flow) = started(&mut c, result_of(base));
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(c.pos.board.state(P), Some(PState(base)));
+            assert_eq!(c.pos.board.coord(P), Coord::new(x, 0));
+        }
+        let mut c = fallen(&[]);
         c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
-        assert_eq!(ko(&mut c), Flow::Unported);
-        assert_eq!(c.pos.board.state(3), Some(PState(PRONE)));
+        assert_eq!(started(&mut c, result_of(KNOCKED_OUT)).1, Flow::Unported);
+        assert_eq!(c.pos.board.state(P), Some(PState(PRONE)));
+    }
+
+    /// `do_request_status_shows_prompt_and_continues`, `use_apothecary_command_false_sets_do_not_use`.
+    #[test]
+    fn a_request_waits_and_a_refusal_applies_the_result() {
+        let mut c = fallen(&[]);
+        c.pos.turn[0].apothecaries = 1;
+        let (mut e, flow) = started(&mut c, Injury { request: true, ..result_of(SERIOUS_INJURY) });
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.p[STATE], status::WAIT_FOR_APOTHECARY_USE | ST_PASSED);
+        assert_eq!(c.pos.board.state(P), Some(PState(PRONE)));
+        // Another player's answer is not held.
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e.clone(), &Action::new(act::USE_APOTHECARY, 4, 0), &mut fx), Flow::Unported);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Next);
+        assert_eq!(c.pos.turn[0].apothecaries, 1);
+        assert_eq!(c.pos.board.state(P), Some(PState(SERIOUS_INJURY)));
+        assert_eq!(c.pos.board.coord(P), Coord::new(SI_HOME_X, 0));
+        assert_eq!(e, with_mode(ApothecaryMode::Attacker));
+        assert_eq!(c.dice.main_calls(), 0);
+    }
+
+    /// `a_request_without_apothecaries_is_declined_from_the_switch_on`.
+    #[test]
+    fn a_request_without_an_apothecary_left_counts_as_declined() {
+        let mut c = fallen(&[]);
+        let (_, flow) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.pos.board.state(P), Some(PState(KNOCKED_OUT)));
+        assert_eq!(c.pos.board.coord(P), Coord::new(KO_HOME_X, 0));
+    }
+
+    /// `roll_apothecary`: a knock-out becomes a stun, a BADLY HURT a reserve; the apothecary is
+    /// spent and no die is rolled.
+    #[test]
+    fn a_used_apothecary_heals_a_knock_out_and_a_badly_hurt() {
+        for (base, want, at) in
+            [(KNOCKED_OUT, PState(STUNNED), Coord::new(5, 5)), (BADLY_HURT, PState(RESERVE), Coord::new(RSV_HOME_X, 0))]
+        {
+            let mut c = fallen(&[]);
+            c.pos.board.set_state(P, PState(PRONE | BIT_ACTIVE));
+            c.pos.turn[0].apothecaries = 1;
+            let (mut e, flow) = started(&mut c, Injury { request: true, ..result_of(base) });
+            assert_eq!(flow, Flow::Continue);
+            assert_eq!(answer(&mut c, &mut e, true), Flow::Next);
+            assert_eq!(c.pos.turn[0].apothecaries, 0);
+            assert_eq!(c.pos.board.state(P), Some(want));
+            assert_eq!(c.pos.board.coord(P), at);
+            assert_eq!(c.dice.main_calls(), 0);
+        }
+    }
+
+    /// `roll_apothecary` for a SERIOUS INJURY or RIP: the casualty again (D16, D6); BADLY HURT
+    /// heals to a reserve, anything else is the coach's choice between the two results.
+    #[test]
+    fn a_used_apothecary_rolls_a_serious_injury_again() {
+        let ask = |rolls: &'static [i32], first: u32| {
+            let mut c = fallen(rolls);
+            c.pos.turn[0].apothecaries = 1;
+            let (mut e, _) = started(&mut c, Injury { request: true, ..result_of(first) });
+            let flow = answer(&mut c, &mut e, true);
+            (c, e, flow)
+        };
+        // 8 is BADLY HURT: healed.
+        let (c, _, flow) = ask(&[8, 3], RIP);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!((c.pos.board.state(P), c.pos.board.coord(P)), (Some(PState(RESERVE)), Coord::new(RSV_HOME_X, 0)));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].apothecaries), (2, 0));
+        // 9 is a SERIOUS INJURY against the RIP: the choice, the second result taken.
+        let (mut c, mut e, flow) = ask(&[9, 3], RIP);
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_APOTHECARY_USE);
+        assert_eq!((e.p[STATE] & ST_NEW) >> ST_NEW_SHIFT, 1);
+        assert_eq!((e.p[STATE] & ST_TYPE) >> ST_TYPE_SHIFT, apo::TEAM);
+        assert_eq!(c.pos.board.state(P), Some(PState(PRONE)));
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Next);
+        assert_eq!((c.pos.board.state(P), c.pos.board.coord(P)), (Some(PState(SERIOUS_INJURY)), Coord::new(SI_HOME_X, 0)));
+        // 15 is RIP against the SERIOUS INJURY: the first result kept.
+        let (mut c, mut e, flow) = ask(&[15, 3], SERIOUS_INJURY);
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Next);
+        assert_eq!(c.pos.board.state(P), Some(PState(SERIOUS_INJURY)));
+        assert_eq!(c.dice.main_calls(), 2);
+        // A niggling injury moves the roll: 14 + 1 is RIP.
+        let mut c = fallen(&[14, 1]);
+        c.pos.turn[0].apothecaries = 1;
+        c.pos.players[P as usize].niggling = 1;
+        let (mut e, _) = started(&mut c, Injury { request: true, ..result_of(SERIOUS_INJURY) });
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Continue);
+        assert_eq!((e.p[STATE] & ST_NEW) >> ST_NEW_SHIFT, 2);
+    }
+
+    /// The wandering apothecary is the one spent when the team has no other
+    /// (`TurnData::use_apothecary`), and a Plague Doctor is not held.
+    #[test]
+    fn the_apothecary_type_of_the_answer() {
+        let mut c = fallen(&[]);
+        c.pos.turn[0].apothecaries = 1;
+        c.pos.turn[0].wandering_apothecaries = 1;
+        let (mut e, _) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Next);
+        assert_eq!((c.pos.turn[0].apothecaries, c.pos.turn[0].wandering_apothecaries), (0, 0));
+        let mut c = fallen(&[]);
+        c.pos.turn[0].plague_doctors = 1;
+        let (mut e, flow) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Unported);
+    }
+
+    /// The tail and the regeneration: what the fast core does not hold.
+    #[test]
+    fn regeneration_getting_even_raising_and_pump_up_are_not_held() {
+        let block = |base| Injury { attacker: A, kind: kind::BLOCK, mode: ApothecaryMode::Defender, ..result_of(base) };
+        // Regeneration.
+        let mut c = fallen(&[]);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(crate::enums::SkillId::Regeneration);
+        c.pos.players[P as usize].set_skills(skills);
+        assert_eq!(started(&mut c, result_of(BADLY_HURT)).1, Flow::Unported);
+        assert_eq!(started(&mut c, result_of(KNOCKED_OUT)).1, Flow::Next);
+        // Getting Even: only with the option, an attacker and his keyword.
+        let mut c = fallen(&[]);
+        c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
+        assert_eq!(started(&mut c, block(SERIOUS_INJURY)).1, Flow::Next);
+        let mut c = fallen(&[]);
+        c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
+        c.pos.players[A as usize].get_even_with = true;
+        assert_eq!(started(&mut c, block(BADLY_HURT)).1, Flow::Next);
+        let mut c = fallen(&[]);
+        c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
+        c.pos.players[A as usize].get_even_with = true;
+        assert_eq!(started(&mut c, block(SERIOUS_INJURY)).1, Flow::Unported);
+        let mut c = fallen(&[]);
+        c.pos.players[A as usize].get_even_with = true;
+        assert_eq!(started(&mut c, block(SERIOUS_INJURY)).1, Flow::Next);
+        // A dead player and Masters of Undeath on the other team.
+        let mut c = fallen(&[]);
+        c.pos.g.masters_of_undeath = [true, false];
+        assert_eq!(started(&mut c, block(RIP)).1, Flow::Next);
+        let mut c = fallen(&[]);
+        c.pos.g.masters_of_undeath = [false, true];
+        assert_eq!(started(&mut c, block(SERIOUS_INJURY)).1, Flow::Next);
+        let mut c = fallen(&[]);
+        c.pos.g.masters_of_undeath = [false, true];
+        assert_eq!(started(&mut c, block(RIP)).1, Flow::Unported);
     }
 
     /// USING_PILING_ON: `if (DEFENDER && !pilingOn) fShowReport = false`.

@@ -84,7 +84,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 mod tests {
     use super::*;
     use crate::dice::SeededDice;
-    use crate::enums::{ApothecaryMode, StepId};
+    use crate::enums::StepId;
     use crate::geom::{Coord, Path};
     use crate::injury::Injury;
     use crate::pstate::{PState, BIT_ACTIVE, MOVING, PRONE, STUNNED};
@@ -104,7 +104,7 @@ mod tests {
 
     fn fallen(base: u32, armor_broken: bool) -> DropCtx {
         DropCtx {
-            injury: Injury { defender: 3, mode: ApothecaryMode::Attacker, base, armor_broken },
+            injury: Injury { defender: 3, base, armor_broken, ..Injury::FALL },
             end_turn: true,
             eligible_for_safe_pair_of_hands: true,
             requires_armour_break: false,

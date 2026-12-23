@@ -427,8 +427,7 @@ mod tests {
         let injury = crate::injury::Injury {
             defender: DEF,
             mode: crate::enums::ApothecaryMode::Defender,
-            base: PRONE,
-            armor_broken: false,
+            ..crate::injury::Injury::FALL
         };
         assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Consumed);
         assert_eq!(e.p, [0, 0, 1, 0, 0, F_KNOCKED_DOWN]);

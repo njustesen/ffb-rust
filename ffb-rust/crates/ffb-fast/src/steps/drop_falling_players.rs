@@ -17,8 +17,9 @@
 //!   BlockProne / BlockStunned injury types);
 //! - an attacker or a defender with Saboteur (its hook asks before anything is rolled);
 //! - a fall from a rush (Ball and Chain: a DropGFI with an attacker);
-//! - an injury `handle_block` does not hold (drawn first): a casualty, a knock-out of a team
-//!   with an apothecary, the skills listed there.
+//! - an injury `handle_block` does not hold (drawn first): a casualty, or a knock-out or
+//!   casualty of a team with an apothecary, while a zapped player may be in the game; the
+//!   skills listed there.
 //!
 //! Payload: the old defender state (`PlayerState` id) and `ball_knocked_loose`. The defender's
 //! injury result is not kept (the entry leaves the stack in the same run; only the Saboteur
@@ -199,7 +200,15 @@ mod tests {
 
     fn drop_ctx(defender: Slot, mode: ApothecaryMode, base: u32, armor_broken: bool) -> DropCtx {
         DropCtx {
-            injury: crate::injury::Injury { defender, mode, base, armor_broken },
+            injury: crate::injury::Injury {
+                defender,
+                mode,
+                base,
+                armor_broken,
+                attacker: if defender == DEF { ATT } else { DEF },
+                kind: crate::injury::kind::BLOCK,
+                ..crate::injury::Injury::FALL
+            },
             end_turn: false,
             eligible_for_safe_pair_of_hands: mode == ApothecaryMode::Defender,
             requires_armour_break: false,
@@ -246,11 +255,15 @@ mod tests {
         assert_eq!(fx.published(2), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
     }
 
-    /// Saboteur asks before the rolls; a casualty is not held.
+    /// A casualty rolls the casualty dice after the injury; Saboteur asks before the rolls.
     #[test]
-    fn saboteur_and_a_casualty_are_unported() {
+    fn a_casualty_is_rolled_and_saboteur_is_unported() {
         let mut e = Entry::new(StepId::DropFallingPlayers);
-        assert_eq!(fall(MOVING, FALLING, &[6, 6, 6, 6], &mut e).0, Flow::Unported);
+        set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
+        let (flow, fx, calls) = fall(MOVING, FALLING, &[6, 6, 6, 6, 9, 3], &mut e);
+        assert_eq!((flow, calls), (Flow::Next, 6));
+        let want = Sfc::Drop(drop_ctx(DEF, ApothecaryMode::Defender, crate::pstate::SERIOUS_INJURY, true));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
         let mut c = game(MOVING, FALLING);
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(crate::enums::SkillId::Saboteur);

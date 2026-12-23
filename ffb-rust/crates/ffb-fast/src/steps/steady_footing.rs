@@ -12,8 +12,10 @@
 //! (`Recv::Unknown`).
 //!
 //! The context is taken (consumed) when the step has no mode or the context's mode, and rests
-//! in word 5 and four `Entry::phase` bits, which the engine's JSON has no field for, from
-//! STEADY_FOOTING_CONTEXT to `start` in the same run.
+//! in word 5 and above the `skip` bit of word 4 until the step's `start`. That is mostly the
+//! same run; the ATTACKER step of a block in which both players fall waits with its context
+//! below the defender's apothecary prompt, so the bridge loads `steadyFootingContext`
+//! (`FieldKind::SteadyFooting`).
 //!
 //! Payload (a fresh entry is all zeros, which is the engine step's `new()`): the old defender
 //! state (the `PlayerState` id, 0 = none), the apothecary mode (discriminant + 1, 0 = none),
@@ -39,6 +41,7 @@ pub const OLD_DEFENDER_STATE: usize = 0;
 pub const APOTHECARY_MODE: usize = 1;
 pub const GOTO_ON_FAILURE: usize = 2;
 pub const GOTO_ON_SUCCESS: usize = 3;
+/// Bit 0: `skip`. Bits 1 to 15: bits 16 to 30 of the context taken (0 at every decision).
 pub const SKIP: usize = 4;
 /// The low 16 bits of the context taken (`Sfc::pack`); 0 at every decision the fast core
 /// plays (see `crate::injury`).
@@ -48,8 +51,6 @@ pub const CONTEXT: usize = 5;
 pub const PH_KEEP_CATCH_MODE: u8 = 1 << 0;
 /// `Entry::phase`: `revertEndTurn` is false.
 pub const PH_KEEP_END_TURN: u8 = 1 << 1;
-/// `Entry::phase`: bits 2 to 6 are bits 16 to 20 of the context taken.
-pub const PH_CONTEXT_SHIFT: u8 = 2;
 
 /// `ApothecaryMode::get_name` by discriminant + 1; the first entry stands for "none".
 pub const APOTHECARY_MODE_NAMES: &[&str] = &[
@@ -81,25 +82,30 @@ pub const FIELDS: &[Field] = &[
     Field::new("apothecaryMode", APOTHECARY_MODE, FieldKind::Names(APOTHECARY_MODE_NAMES), 0),
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
     Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
-    Field::flag("skip", SKIP),
+    Field::bit("skip", SKIP, 0),
+    Field::new("steadyFootingContext", CONTEXT, FieldKind::SteadyFooting, 0),
 ];
-/// `AbstractStepWithReRoll`'s keys, the context and the skill-use answer.
-pub const UNSET: &[&str] =
-    &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll", "steadyFootingContext", "skillUsed"];
+/// `AbstractStepWithReRoll`'s keys and the skill-use answer.
+pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll", "skillUsed"];
 
 fn mode_is(e: &Entry, mode: ApothecaryMode) -> bool {
     e.p[APOTHECARY_MODE] == mode as i16 + 1
 }
 
-/// The context taken and not yet handled (`Sfc::pack`, 21 bits): 16 in the word, 5 in the
-/// phase.
+/// The context taken and not yet handled (`Sfc::pack`, 31 bits): 16 in its word, 15 above
+/// the `skip` bit.
 fn context(e: &Entry) -> Option<Sfc> {
-    Sfc::unpack(e.p[CONTEXT] as u16 as i32 | ((e.phase >> PH_CONTEXT_SHIFT & 0x1f) as i32) << 16)
+    Sfc::unpack(e.p[CONTEXT] as u16 as i32 | ((e.p[SKIP] as u16 >> 1) as i32) << 16)
 }
 
-fn set_context(e: &mut Entry, v: i32) {
+/// Stores a packed context (`Sfc::pack`; 0 = none) in the entry.
+pub fn set_context(e: &mut Entry, v: i32) {
     e.p[CONTEXT] = v as u16 as i16;
-    e.phase = e.phase & (PH_KEEP_CATCH_MODE | PH_KEEP_END_TURN) | ((v >> 16 & 0x1f) as u8) << PH_CONTEXT_SHIFT;
+    e.p[SKIP] = (e.p[SKIP] as u16 & 1 | ((v >> 16 & 0x7fff) as u16) << 1) as i16;
+}
+
+fn skip(e: &Entry) -> bool {
+    e.p[SKIP] & 1 != 0
 }
 
 /// `start` (`execute_step`): no context, the next step; with one, the fall (`fail`) of a
@@ -116,7 +122,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // The Steady Footing roll (its skill-use prompt and re-roll) is not held. `skip` and the
     // other reasons not to ask only ever lead to `fail`.
-    if e.p[SKIP] == 0 && ctx.pos.players[slot as usize].has_prop(prop::CAN_AVOID_FALLING_DOWN) {
+    if !skip(e) && ctx.pos.players[slot as usize].has_prop(prop::CAN_AVOID_FALLING_DOWN) {
         return Flow::Unported;
     }
     // `fail`: the deferred drop first, its parameters before the context's.
@@ -164,7 +170,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         }
         ParamKey::AttackerAlreadyDown => {
             if mode_is(e, ApothecaryMode::Attacker) {
-                e.p[SKIP] = (p.v != 0) as i16;
+                e.p[SKIP] = e.p[SKIP] & !1 | (p.v != 0) as i16;
             }
         }
         ParamKey::PushedOnBall | ParamKey::BallKnockedLoose => {
@@ -245,7 +251,7 @@ mod tests {
 
     fn drop_ctx(mode: ApothecaryMode) -> DropCtx {
         DropCtx {
-            injury: Injury { defender: 40, mode, base: crate::pstate::STUNNED, armor_broken: true },
+            injury: Injury { defender: 40, mode, base: crate::pstate::STUNNED, armor_broken: true, ..Injury::FALL },
             end_turn: true,
             eligible_for_safe_pair_of_hands: true,
             requires_armour_break: true,

@@ -20,8 +20,9 @@
 //!    - not broken: the injury is PRONE;
 //!    - broken, injury roll: **D6, D6**; total up to 7 STUNNED, 8 or 9 KNOCKED OUT, 10 and more
 //!      a casualty (Stunty: 7 KNOCKED OUT, 9 BADLY HURT; Thick Skull: 8, or a Stunty 7, STUNNED);
-//!    - a casualty, casualty roll: **D16, D6** (BADLY HURT 1-8, SERIOUS INJURY 9-12 with the
-//!      D6 for its kind, RIP 13-16);
+//!    - a casualty, casualty roll: **D16, D6** (the D16 with the casualty modifiers: BADLY HURT
+//!      up to 8, SERIOUS INJURY 9-14 with the D6 for its kind, RIP from 15;
+//!      `map_casualty_roll_bb2025`);
 //!    - KNOCKED OUT or a casualty: the apothecary status is DO_REQUEST when the team has an
 //!      apothecary type for the player, else NO_APOTHECARY; the send-to-box turn, half and
 //!      reason are noted.
@@ -48,20 +49,26 @@
 //!
 //! # What is held
 //!
-//! An injury result is four values: the defender, the apothecary mode, the injury (PRONE,
-//! STUNNED or KNOCKED OUT) and whether the armour broke. They pack into 14 bits ([`Injury`]),
-//! so a result travels as a parameter value and rests in one payload word; no side store is
-//! needed. A drop-player context is the result plus its five flags ([`DropCtx`], 19 bits; no
-//! label and no victim state key are held). A steady-footing context is an injury type
-//! ([`fall`]) or a drop-player context ([`Sfc`], 21 bits).
+//! An injury result is seven values: the defender, the apothecary mode, the injury (PRONE,
+//! STUNNED, KNOCKED OUT, a casualty, or RESERVE after an apothecary), whether the armour
+//! broke, the attacker, whether the apothecary is asked for (DO_REQUEST), and the injury type.
+//! They pack into 25 bits ([`Injury`]), so a result travels as a parameter value and rests in
+//! two payload words. No side store (in the machine or in `Position`) is used: everything a
+//! rule the fast core plays reads of a result fits these bits, a store would have to be
+//! filled, emptied and compared at every decision, and `Ctx` is built by a struct literal in
+//! every test module. What the engine's result holds beyond this (dice, modifier names, the
+//! lasting injury, the send-to-box turn) is report data. A drop-player context is the result
+//! plus its five flags ([`DropCtx`], 30 bits; no label and no victim state key are held). A
+//! steady-footing context is an injury type ([`fall`]) or a drop-player context ([`Sfc`], 31
+//! bits).
 //!
 //! The contexts rest in the step that took them only from the publish to that step's own
-//! `start`, inside one run between two decisions: in words (and `Entry::phase` bits) the
-//! engine step's JSON has no field for, cleared before the step goes on. The engine's JSON
-//! keys for them (`steadyFootingContext`, `dropPlayerContext`, `injuryResult`, `injuryType`)
-//! stay "must be unset" for the bridge: a decision taken while one is set is a prompt of the
-//! fall itself (Steady Footing, an injury modification, the apothecary), and those are
-//! unported.
+//! `start`, inside one run between two decisions: in words the engine step's JSON has no
+//! field for, cleared before the step goes on. The engine's JSON keys for them
+//! (`steadyFootingContext`, `dropPlayerContext`, `injuryType`) stay "must be unset" for the
+//! bridge: a decision taken while one is set is a prompt of the fall itself (Steady Footing,
+//! an injury modification), and those are unported. The Apothecary step's `injuryResult` is
+//! loaded (`FieldKind::Injury`): the step waits with it at the apothecary prompt.
 //!
 //! A knock-down in a block (`StepDropFallingPlayers`, [`handle_block`]) is the same with
 //! `InjuryTypeBlock`: the other player of the block is the injury's attacker, and when he is
@@ -70,8 +77,9 @@
 //! goes to the Steady Footing step of mode DEFENDER, the attacker's (with the drop deferred to
 //! that step) to the one of mode ATTACKER.
 //!
-//! Not held, so `None` / `Err` here and `Flow::Unported` at the caller: a casualty (and a
-//! Stunty BADLY HURT), a knock-out the apothecary could be asked about, an injury with an
+//! Not held, so `None` / `Err` here and `Flow::Unported` at the caller: a casualty, or a
+//! knock-out or casualty the apothecary could be asked about, while a zapped player may be in
+//! the game (`drive_end_unheld`); an injury with an
 //! attacker's or the defender's injury modification skill (Old Pro, Dwarfen Grit, ...), a
 //! defender whose properties change the rolls or the fall (Ball and Chain, Lucky Charm, Iron
 //! Hard Skin, chainsaw, stun-to-KO, the armour and injury modification blockers), and a
@@ -81,11 +89,13 @@ use crate::acting::Unported;
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, LeaderState, ParamKey, SkillId, TurnMode};
-use crate::geom::{Coord, KO_AWAY_X, KO_HOME_X};
+use crate::geom::{
+    Coord, BH_AWAY_X, BH_HOME_X, KO_AWAY_X, KO_HOME_X, RIP_AWAY_X, RIP_HOME_X, RSV_AWAY_X, RSV_HOME_X, SI_AWAY_X, SI_HOME_X,
+};
 use crate::machine::Fx;
 use crate::moves::update_move_squares;
 use crate::props::prop;
-use crate::pstate::{BANNED, HIT_ON_GROUND, KNOCKED_OUT, PRONE, RESERVE, STUNNED};
+use crate::pstate::{BADLY_HURT, BANNED, HIT_ON_GROUND, KNOCKED_OUT, PRONE, RESERVE, RIP, SERIOUS_INJURY, STUNNED};
 use crate::rules::Ctx;
 use crate::select::has_ball;
 use crate::state::{ind, stat, PlayerData, Position};
@@ -100,52 +110,120 @@ pub mod fall {
     pub const DODGE: i32 = 2;
 }
 
-/// An injury result the fast core can hold.
+/// The injury types the fast core makes (`InjuryContext::injury_type_name`), as
+/// [`Injury::kind`].
+pub mod kind {
+    /// `InjuryTypeDropGFI`.
+    pub const GFI: u8 = 0;
+    /// `InjuryTypeDropDodge`.
+    pub const DODGE: u8 = 1;
+    /// `InjuryTypeBlock`.
+    pub const BLOCK: u8 = 2;
+}
+
+/// An injury result the fast core can hold: what the rules read of the engine's `InjuryResult`
+/// after `handle_injury`. Not held, because no rule the fast core plays reads it: the armour,
+/// injury and casualty dice, the modifier names, the serious injury of the casualty table, the
+/// send-to-box turn, half and reason, the sound.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Injury {
     pub defender: Slot,
     pub mode: ApothecaryMode,
-    /// `injury_context.injury`: PRONE, STUNNED or KNOCKED_OUT.
+    /// `injury_context.injury`: PRONE, STUNNED, KNOCKED_OUT, BADLY_HURT, SERIOUS_INJURY, RIP,
+    /// and RESERVE once an apothecary healed the player.
     pub base: u32,
     pub armor_broken: bool,
+    /// `injury_context.attacker_id`; `NO_SLOT` for none.
+    pub attacker: Slot,
+    /// `injury_context.apothecary_status` as `handle_injury` left it: DO_REQUEST (true) or
+    /// NO_APOTHECARY.
+    pub request: bool,
+    /// One of [`kind`].
+    pub kind: u8,
 }
 
 impl Injury {
-    /// 14 bits: bit 0 set, the injury (2 bits: 0 PRONE, 1 STUNNED, 2 KNOCKED_OUT), armour
-    /// broken, the mode (4 bits), the defender (6 bits). Never 0.
+    /// A fall without an attacker and without an apothecary to ask, for struct updates.
+    pub const FALL: Injury = Injury {
+        defender: 0,
+        mode: ApothecaryMode::Attacker,
+        base: PRONE,
+        armor_broken: false,
+        attacker: NO_SLOT,
+        request: false,
+        kind: kind::GFI,
+    };
+
+    /// 25 bits: bit 0 set, the injury (3 bits), armour broken, the mode (4 bits), the defender
+    /// (6 bits), the attacker + 1 (7 bits), the request, the kind (2 bits). Never 0.
     pub const fn pack(self) -> i32 {
         let o = match self.base {
             STUNNED => 1,
             KNOCKED_OUT => 2,
+            BADLY_HURT => 3,
+            SERIOUS_INJURY => 4,
+            RIP => 5,
+            RESERVE => 6,
             _ => 0,
         };
-        1 | o << 1 | (self.armor_broken as i32) << 3 | (self.mode as i32) << 4 | (self.defender as i32) << 8
+        let attacker = if self.attacker == NO_SLOT { 0 } else { self.attacker as i32 + 1 };
+        1 | o << 1
+            | (self.armor_broken as i32) << 4
+            | (self.mode as i32) << 5
+            | (self.defender as i32 & 0x3f) << 9
+            | attacker << 15
+            | (self.request as i32) << 22
+            | (self.kind as i32 & 3) << 23
     }
 
     /// The result of a packed value; `None` for 0 ("no result") and for a value [`Injury::pack`]
     /// does not make.
     pub const fn unpack(v: i32) -> Option<Injury> {
-        if v & 1 == 0 || v >> 14 != 0 {
+        if v & 1 == 0 || v >> 25 != 0 {
             return None;
         }
-        let base = match v >> 1 & 3 {
+        let base = match v >> 1 & 7 {
             0 => PRONE,
             1 => STUNNED,
             2 => KNOCKED_OUT,
+            3 => BADLY_HURT,
+            4 => SERIOUS_INJURY,
+            5 => RIP,
+            6 => RESERVE,
             _ => return None,
         };
-        let defender = (v >> 8 & 0x3f) as Slot;
-        Some(Injury { defender, mode: ApothecaryMode::from_u8((v >> 4 & 15) as u8), base, armor_broken: v >> 3 & 1 == 1 })
+        let attacker = v >> 15 & 0x7f;
+        if attacker > SLOTS as i32 || v >> 23 & 3 > kind::BLOCK as i32 {
+            return None;
+        }
+        Some(Injury {
+            defender: (v >> 9 & 0x3f) as Slot,
+            mode: ApothecaryMode::from_u8((v >> 5 & 15) as u8),
+            base,
+            armor_broken: v >> 4 & 1 == 1,
+            attacker: if attacker == 0 { NO_SLOT } else { (attacker - 1) as Slot },
+            request: v >> 22 & 1 == 1,
+            kind: (v >> 23 & 3) as u8,
+        })
     }
 
-    /// The packed value as a payload word.
-    pub const fn word(self) -> i16 {
-        self.pack() as u16 as i16
+    /// The packed value as two payload words: the low 16 bits and the rest.
+    pub const fn words(self) -> [i16; 2] {
+        let v = self.pack();
+        [v as u16 as i16, (v >> 16) as i16]
     }
 
-    /// The result of a payload word.
-    pub const fn of_word(w: i16) -> Option<Injury> {
-        Injury::unpack(w as u16 as i32)
+    /// The result of two payload words.
+    pub const fn of_words(low: i16, high: i16) -> Option<Injury> {
+        if high < 0 {
+            return None;
+        }
+        Injury::unpack(low as u16 as i32 | (high as i32) << 16)
+    }
+
+    /// `InjuryContext::is_casualty`.
+    pub const fn is_casualty(self) -> bool {
+        matches!(self.base, BADLY_HURT | SERIOUS_INJURY | RIP)
     }
 }
 
@@ -163,13 +241,13 @@ pub struct DropCtx {
 }
 
 impl DropCtx {
-    const END_TURN: i32 = 1 << 14;
-    const ELIGIBLE: i32 = 1 << 15;
-    const ARMOUR_BREAK: i32 = 1 << 16;
-    const DROPPED: i32 = 1 << 17;
-    const WITHOUT_KNOCKDOWN: i32 = 1 << 18;
+    const END_TURN: i32 = 1 << 25;
+    const ELIGIBLE: i32 = 1 << 26;
+    const ARMOUR_BREAK: i32 = 1 << 27;
+    const DROPPED: i32 = 1 << 28;
+    const WITHOUT_KNOCKDOWN: i32 = 1 << 29;
 
-    /// The injury in the low 14 bits, a flag per bit above: 19 bits. Never 0.
+    /// The injury in the low 25 bits, a flag per bit above: 30 bits. Never 0.
     pub const fn pack(self) -> i32 {
         let mut v = self.injury.pack();
         if self.end_turn {
@@ -191,10 +269,10 @@ impl DropCtx {
     }
 
     pub const fn unpack(v: i32) -> Option<DropCtx> {
-        if v >> 19 != 0 {
+        if v >> 30 != 0 {
             return None;
         }
-        let Some(injury) = Injury::unpack(v & 0x3fff) else { return None };
+        let Some(injury) = Injury::unpack(v & 0x1ff_ffff) else { return None };
         Some(DropCtx {
             injury,
             end_turn: v & DropCtx::END_TURN != 0,
@@ -221,19 +299,23 @@ pub enum Sfc {
 
 impl Sfc {
     /// Two bits of kind (1 the type, 2 the drop-player context, 3 the same with the deferred
-    /// drop) and the value above them: 21 bits. Never 0.
+    /// drop) and the value above them (a drop-player context without its bit 0, which is
+    /// always set): 31 bits. Never 0 and never negative.
     pub const fn pack(self) -> i32 {
         match self {
             Sfc::Type(t) => 1 | t << 2,
-            Sfc::Drop(d) => 2 | d.pack() << 2,
-            Sfc::DropDeferred(d) => 3 | d.pack() << 2,
+            Sfc::Drop(d) => 2 | (d.pack() >> 1) << 2,
+            Sfc::DropDeferred(d) => 3 | (d.pack() >> 1) << 2,
         }
     }
 
     pub const fn unpack(v: i32) -> Option<Sfc> {
+        if v < 0 {
+            return None;
+        }
         match v & 3 {
             1 if v >> 2 == fall::GFI || v >> 2 == fall::DODGE => Some(Sfc::Type(v >> 2)),
-            2 | 3 => match DropCtx::unpack(v >> 2) {
+            2 | 3 => match DropCtx::unpack((v >> 2) << 1 | 1) {
                 Some(d) => Some(if v & 3 == 2 { Sfc::Drop(d) } else { Sfc::DropDeferred(d) }),
                 None => None,
             },
@@ -313,9 +395,38 @@ pub fn armour_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, modifier: i32) -> 
     d1 + d2 + modifier >= ctx.pos.players[defender as usize].stats[stat::AV] as i32
 }
 
+/// `CasualtyModifierFactory::find_modifiers`, summed: Decay adds one, and each niggling injury
+/// one.
+pub fn casualty_modifier(p: &PlayerData) -> i32 {
+    p.has_skill(SkillId::Decay) as i32 + if p.niggling > 0 { p.niggling as i32 } else { 0 }
+}
+
+/// `RollMechanic::roll_casualty` and `interpret_casualty_roll_and_add_modifiers` (bb2025): a
+/// **D16** and a **D6**; the D16 with the casualty modifiers gives BADLY HURT (up to 8),
+/// SERIOUS INJURY (9 to 14) or RIP. The D6 picks the lasting injury of the serious-injury
+/// table (`interpret_serious_injury_roll` draws nothing more), which is not held.
+///
+/// `None`: a zapped player may be in the game (he is BADLY HURT whatever the dice say, and
+/// `Position` does not say who is zapped).
+pub fn casualty_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<u32> {
+    let d16 = ctx.dice.die(16, RollKind::Casualty);
+    let _lasting = ctx.dice.d6(RollKind::Casualty);
+    if ctx.pos.g.drive_end_unheld {
+        return None;
+    }
+    let total = d16 + casualty_modifier(&ctx.pos.players[defender as usize]);
+    Some(if total >= 15 {
+        RIP
+    } else if total >= 9 {
+        SERIOUS_INJURY
+    } else {
+        BADLY_HURT
+    })
+}
+
 /// `do_injury_roll_for_player` with the summed injury modifiers: two D6 and
-/// `interpret_injury_total_bb2020`. `None` for a BADLY HURT or a casualty, which are not held
-/// (the casualty dice are not drawn).
+/// `interpret_injury_total_bb2020`; a casualty rolls the casualty dice ([`casualty_roll`]), a
+/// Stunty player's 9 is BADLY HURT without them. `None` as [`casualty_roll`].
 pub fn injury_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, modifier: i32) -> Option<u32> {
     let d1 = ctx.dice.d6(RollKind::Injury);
     let d2 = ctx.dice.d6(RollKind::Injury);
@@ -329,17 +440,26 @@ pub fn injury_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, modifier: i32) -> 
     if total == 8 && thick_skull && !stunty {
         return Some(STUNNED);
     }
-    if total > 9 || (total == 9 && stunty) {
-        return None;
+    if total == 9 && stunty {
+        return Some(BADLY_HURT);
+    }
+    if total > 9 {
+        return casualty_roll(ctx, defender);
     }
     Some(if total > 7 { KNOCKED_OUT } else { STUNNED })
 }
 
-/// The part of `handle_injury` after the injury type: a knock-out is held only when the
-/// apothecary status is NO_APOTHECARY.
-fn evaluated(pos: &Position, injury: Injury) -> Option<Injury> {
-    if injury.base == KNOCKED_OUT && team_has_apothecary(pos, injury.defender) {
-        return None;
+/// The part of `handle_injury` after the injury type (`evaluate_injury_context`): a knock-out
+/// or a casualty asks for the apothecary (DO_REQUEST) when the team has an apothecary type
+/// for the player. `None`: the team has one and a zapped player, who has none, may be in the
+/// game.
+fn evaluated(pos: &Position, mut injury: Injury) -> Option<Injury> {
+    if injury.base == KNOCKED_OUT || injury.is_casualty() {
+        let has = team_has_apothecary(pos, injury.defender);
+        if has && pos.g.drive_end_unheld {
+            return None;
+        }
+        injury.request = has;
     }
     Some(injury)
 }
@@ -347,15 +467,16 @@ fn evaluated(pos: &Position, injury: Injury) -> Option<Injury> {
 /// `handle_injury` for a fall without an attacker (`InjuryTypeDropGFI`, and
 /// `InjuryTypeDropDodge` built without arm bar modifiers; the two differ in the send-to-box
 /// reason only). `None`: an outcome or a defender that is not held.
-pub fn handle_fall<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
+pub fn handle_fall<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMode, kind: u8) -> Option<Injury> {
     if defender as usize >= SLOTS || !plain_defender(&ctx.pos.players[defender as usize]) {
         return None;
     }
+    let fallen = Injury { defender, mode, kind, ..Injury::FALL };
     if !armour_roll(ctx, defender, 0) {
-        return Some(Injury { defender, mode, base: PRONE, armor_broken: false });
+        return Some(fallen);
     }
     let base = injury_roll(ctx, defender, 0)?;
-    evaluated(&ctx.pos, Injury { defender, mode, base, armor_broken: true })
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
 }
 
 /// `handle_injury` for `InjuryTypeBlock` (REGULAR, the attacker's chainsaw not allowed): a
@@ -400,11 +521,12 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     } else {
         (false, 0)
     };
+    let fallen = Injury { defender, mode, attacker, kind: kind::BLOCK, ..Injury::FALL };
     if !broken {
-        return Some(Injury { defender, mode, base: PRONE, armor_broken: false });
+        return Some(fallen);
     }
     let base = injury_roll(ctx, defender, injury_modifier)?;
-    evaluated(&ctx.pos, Injury { defender, mode, base, armor_broken: true })
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
 }
 
 /// `drop_player_rng`: the player goes PRONE and the ball he stands on comes loose. The
@@ -453,10 +575,23 @@ pub fn drop_player(pos: &mut Position, fx: &mut Fx, slot: Slot, eligible_for_saf
     update_move_squares(pos, false)
 }
 
-/// `UtilBox::put_player_into_box` for a knocked-out player: the first free row of his team's
-/// KO column.
-fn put_into_ko_box(pos: &mut Position, slot: Slot) {
-    let x = if is_home_slot(slot) { KO_HOME_X } else { KO_AWAY_X };
+/// `UtilBox::put_player_into_box` for a reserve, a knocked-out player or a casualty: the first
+/// free row of the column of his state and team. Nothing for another state.
+fn put_into_box(pos: &mut Position, slot: Slot) {
+    let home = is_home_slot(slot);
+    let x = match pos.board.state(slot).map(|s| s.base()) {
+        Some(RESERVE) if home => RSV_HOME_X,
+        Some(RESERVE) => RSV_AWAY_X,
+        Some(KNOCKED_OUT) if home => KO_HOME_X,
+        Some(KNOCKED_OUT) => KO_AWAY_X,
+        Some(BADLY_HURT) if home => BH_HOME_X,
+        Some(BADLY_HURT) => BH_AWAY_X,
+        Some(SERIOUS_INJURY) if home => SI_HOME_X,
+        Some(SERIOUS_INJURY) => SI_AWAY_X,
+        Some(RIP) if home => RIP_HOME_X,
+        Some(RIP) => RIP_AWAY_X,
+        _ => return,
+    };
     pos.board.remove_coord(slot);
     let mut y = 0;
     while pos.board.player_at(Coord::new(x, y)) != NO_SLOT {
@@ -502,8 +637,7 @@ fn update_single_use_rerolls(pos: &mut Position) {
 }
 
 /// The base states `InjuryResult::apply_to` ranks, in its order.
-const PRECEDENCE: [u32; 7] =
-    [PRONE, STUNNED, KNOCKED_OUT, crate::pstate::BADLY_HURT, crate::pstate::SERIOUS_INJURY, crate::pstate::RIP, RESERVE];
+const PRECEDENCE: [u32; 7] = [PRONE, STUNNED, KNOCKED_OUT, BADLY_HURT, SERIOUS_INJURY, RIP, RESERVE];
 
 fn rank(base: u32) -> Option<usize> {
     let mut i = 0;
@@ -520,6 +654,11 @@ fn rank(base: u32) -> Option<usize> {
 /// suffered counters and the blood spots are not).
 pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
     let slot = injury.defender;
+    // First of all: a defender who is sent off at the end of the drive has used his secret
+    // weapon.
+    if pos.players[slot as usize].has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE) {
+        pos.g.secret_weapon_used[slot as usize / TEAM_SLOTS] |= 1 << (slot as usize % TEAM_SLOTS);
+    }
     let current = pos.board.state(slot);
     let set = match current.and_then(|c| rank(c.base())) {
         None => true,
@@ -528,8 +667,10 @@ pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
     if !set {
         return Ok(());
     }
-    if injury.base == KNOCKED_OUT && !state_dependent_properties_held(pos) {
-        return Err(Unported("leader or partner at a knock-out"));
+    // The states that go to a box (`put_player_into_box`, then the state-dependent properties).
+    let boxed = injury.base == KNOCKED_OUT || injury.base == RESERVE || injury.is_casualty();
+    if boxed && !state_dependent_properties_held(pos) {
+        return Err(Unported("leader or partner at a knock-out or casualty"));
     }
     if injury.base == STUNNED && !pos.is_active_team(slot) && is_bomb_turn(pos.g.turn_mode) {
         // The original bombardier's team decides, and he is not held.
@@ -540,8 +681,8 @@ pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
     if injury.base == STUNNED && pos.is_active_team(slot) {
         pos.board.set_state(slot, state.change_active(false));
     }
-    if injury.base == KNOCKED_OUT {
-        put_into_ko_box(pos, slot);
+    if boxed {
+        put_into_box(pos, slot);
         // No Leader and no partner (`state_dependent_properties_held`): the single-use
         // re-rolls are what is left of `update_player_state_dependent_properties`.
         update_single_use_rerolls(pos);
@@ -600,13 +741,16 @@ mod tests {
 
     #[test]
     fn a_result_packs_into_a_word_and_back() {
-        for base in [PRONE, STUNNED, KNOCKED_OUT] {
+        for base in [PRONE, STUNNED, KNOCKED_OUT, BADLY_HURT, SERIOUS_INJURY, RIP, RESERVE] {
             for (defender, mode) in [(0, ApothecaryMode::Attacker), (63, ApothecaryMode::SquigRage), (40, ApothecaryMode::Defender)] {
                 for armor_broken in [false, true] {
-                    let i = Injury { defender, mode, base, armor_broken };
+                    let attacker = if armor_broken { 63 - defender } else { NO_SLOT };
+                    let k = if base == RIP { kind::BLOCK } else { kind::DODGE };
+                    let i = Injury { defender, mode, base, armor_broken, attacker, request: armor_broken, kind: k };
                     assert_eq!(Injury::unpack(i.pack()), Some(i));
-                    assert_eq!(Injury::of_word(i.word()), Some(i));
-                    assert_ne!(i.word(), 0);
+                    let w = i.words();
+                    assert_eq!(Injury::of_words(w[0], w[1]), Some(i));
+                    assert!(i.pack() > 0);
                     let d = DropCtx {
                         injury: i,
                         end_turn: armor_broken,
@@ -617,12 +761,14 @@ mod tests {
                     };
                     assert_eq!(DropCtx::unpack(d.pack()), Some(d));
                     assert_eq!(Sfc::unpack(Sfc::Drop(d).pack()), Some(Sfc::Drop(d)));
+                    assert_eq!(Sfc::unpack(Sfc::DropDeferred(d).pack()), Some(Sfc::DropDeferred(d)));
+                    assert!(Sfc::DropDeferred(d).pack() > 0);
                     assert_eq!(Sfc::Drop(d).mode(), mode);
                 }
             }
         }
         assert_eq!(Injury::unpack(0), None);
-        assert_eq!(Injury::of_word(0), None);
+        assert_eq!(Injury::of_words(0, 0), None);
         assert_eq!(DropCtx::unpack(0), None);
         assert_eq!(Sfc::unpack(0), None);
         for t in [fall::GFI, fall::DODGE] {
@@ -637,7 +783,7 @@ mod tests {
     #[test]
     fn armour_that_holds_gives_prone() {
         let mut c = ctx(&[3, 4], 8);
-        let i = handle_fall(&mut c, P, ApothecaryMode::Attacker).unwrap();
+        let i = handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap();
         assert_eq!((i.base, i.armor_broken, i.defender, i.mode), (PRONE, false, P, ApothecaryMode::Attacker));
         assert_eq!(c.dice.main_calls(), 2);
     }
@@ -647,16 +793,35 @@ mod tests {
     #[test]
     fn broken_armour_rolls_the_injury() {
         let mut c = ctx(&[4, 4, 3, 4], 8);
-        let i = handle_fall(&mut c, P, ApothecaryMode::Attacker).unwrap();
+        let i = handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap();
         assert_eq!((i.base, i.armor_broken), (STUNNED, true));
         assert_eq!(c.dice.main_calls(), 4);
         let mut c = ctx(&[6, 6, 4, 4], 8);
-        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker).unwrap().base, KNOCKED_OUT);
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().base, KNOCKED_OUT);
         let mut c = ctx(&[6, 6, 4, 5], 8);
-        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker).unwrap().base, KNOCKED_OUT);
-        let mut c = ctx(&[6, 6, 5, 5], 8);
-        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker), None);
-        assert_eq!(c.dice.main_calls(), 4);
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().base, KNOCKED_OUT);
+        // A casualty (`roll_casualty`, `interpret_casualty_roll_and_add_modifiers`): a D16 and a
+        // D6; up to 8 BADLY HURT, 9 to 14 a SERIOUS INJURY, 15 and 16 RIP.
+        for (d16, want) in [(1, BADLY_HURT), (8, BADLY_HURT), (9, SERIOUS_INJURY), (14, SERIOUS_INJURY), (15, RIP), (16, RIP)] {
+            let rolls: &'static [i32] = Box::leak(Box::new([6, 6, 5, 5, d16, 3]));
+            let mut c = ctx(rolls, 8);
+            let i = handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::DODGE).unwrap();
+            assert_eq!((i.base, i.request, i.attacker, i.kind), (want, false, NO_SLOT, kind::DODGE), "{d16}");
+            assert_eq!(c.dice.main_calls(), 6);
+        }
+        // The casualty modifiers: a niggling injury and Decay add one each.
+        let mut c = ctx(&[6, 6, 5, 5, 8, 3], 8);
+        c.pos.players[P as usize].niggling = 1;
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().base, SERIOUS_INJURY);
+        let mut c = ctx(&[6, 6, 5, 5, 13, 3], 8);
+        c.pos.players[P as usize].niggling = 1;
+        with_skill(&mut c, SkillId::Decay);
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().base, RIP);
+        // A zapped player may be in the game: not held, after the dice.
+        let mut c = ctx(&[6, 6, 5, 5, 8, 3], 8);
+        c.pos.g.drive_end_unheld = true;
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI), None);
+        assert_eq!(c.dice.main_calls(), 6);
     }
 
     /// `interpret_injury_total_bb2020` (ffb-mechanics `mechanics/injury.rs`).
@@ -669,33 +834,40 @@ mod tests {
                 set.insert(*s);
             }
             c.pos.players[P as usize].set_skills(set);
-            handle_fall(&mut c, P, ApothecaryMode::Attacker).map(|i| i.base)
+            handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).map(|i| i.base)
         };
         assert_eq!(roll(&[1, 1, 3, 4], &[SkillId::Stunty]), Some(KNOCKED_OUT));
         assert_eq!(roll(&[1, 1, 3, 4], &[SkillId::Stunty, SkillId::ThickSkull]), Some(STUNNED));
         assert_eq!(roll(&[1, 1, 4, 4], &[SkillId::ThickSkull]), Some(STUNNED));
         assert_eq!(roll(&[1, 1, 4, 4], &[SkillId::Stunty, SkillId::ThickSkull]), Some(KNOCKED_OUT));
         assert_eq!(roll(&[1, 1, 4, 5], &[SkillId::ThickSkull]), Some(KNOCKED_OUT));
-        assert_eq!(roll(&[1, 1, 4, 5], &[SkillId::Stunty]), None);
+        // A Stunty player's 9 is BADLY HURT without the casualty dice.
+        assert_eq!(roll(&[1, 1, 4, 5], &[SkillId::Stunty]), Some(BADLY_HURT));
         assert_eq!(roll(&[1, 1, 3, 3], &[SkillId::Stunty]), Some(STUNNED));
     }
 
     #[test]
-    fn a_knock_out_with_an_apothecary_and_a_changed_defender_are_not_held() {
+    fn a_knock_out_with_an_apothecary_asks_and_a_changed_defender_is_not_held() {
+        // `evaluate_injury_context`: DO_REQUEST for a knock-out of a team with an apothecary.
         let mut c = ctx(&[6, 6, 4, 4], 8);
         c.pos.turn[0].apothecaries = 1;
-        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker), None);
+        assert!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().request);
+        // Not held while a zapped player may be in the game.
+        let mut c = ctx(&[6, 6, 4, 4], 8);
+        c.pos.turn[0].apothecaries = 1;
+        c.pos.g.drive_end_unheld = true;
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI), None);
         // The other team's apothecary does not matter, nor does it for a stun.
         let mut c = ctx(&[6, 6, 4, 4], 8);
         c.pos.turn[1].apothecaries = 1;
-        assert!(handle_fall(&mut c, P, ApothecaryMode::Attacker).is_some());
+        assert!(!handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().request);
         let mut c = ctx(&[6, 6, 1, 1], 8);
         c.pos.turn[0].plague_doctors = 1;
-        assert!(handle_fall(&mut c, P, ApothecaryMode::Attacker).is_some());
+        assert!(!handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().request);
         for s in [SkillId::DwarfenGrit, SkillId::BallAndChain] {
             let mut c = ctx(&[1, 1], 8);
             with_skill(&mut c, s);
-            assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker), None, "{s:?}");
+            assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI), None, "{s:?}");
             assert_eq!(c.dice.main_calls(), 0);
         }
     }
@@ -820,7 +992,7 @@ mod tests {
     /// turn, the knocked-out player in the first free row of the box.
     #[test]
     fn a_result_is_applied_by_precedence() {
-        let inj = |base| Injury { defender: P, mode: ApothecaryMode::Attacker, base, armor_broken: base != PRONE };
+        let inj = |base| Injury { defender: P, base, armor_broken: base != PRONE, ..Injury::FALL };
         let mut c = ctx(&[], 8);
         c.pos.board.set_state(P, PState(PRONE));
         apply(&mut c.pos, inj(PRONE)).unwrap();
@@ -854,9 +1026,31 @@ mod tests {
         assert!(c.pos.board.check().is_ok());
     }
 
+    /// `apply_to_sets_secret_weapon_flag_...` (engine `injury.rs`): the flag is set first,
+    /// whatever the injury. And a casualty goes to the box of its state.
+    #[test]
+    fn a_secret_weapon_is_marked_used_and_a_casualty_is_boxed() {
+        let mut c = ctx(&[], 8);
+        with_skill(&mut c, SkillId::SecretWeapon);
+        assert!(c.pos.players[P as usize].has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE));
+        c.pos.board.set_state(P, PState(PRONE));
+        apply(&mut c.pos, Injury { defender: P, ..Injury::FALL }).unwrap();
+        let mut want = [0u32; 2];
+        want[P as usize / TEAM_SLOTS] = 1 << (P as usize % TEAM_SLOTS);
+        assert_eq!(c.pos.g.secret_weapon_used, want);
+        assert_eq!(c.pos.board.state(P), Some(PState(PRONE)));
+        for (base, x) in [(BADLY_HURT, BH_HOME_X), (SERIOUS_INJURY, SI_HOME_X), (RIP, RIP_HOME_X), (RESERVE, RSV_HOME_X)] {
+            let mut c = ctx(&[], 8);
+            c.pos.board.set_state(P, PState(PRONE));
+            apply(&mut c.pos, Injury { defender: P, base, armor_broken: true, ..Injury::FALL }).unwrap();
+            assert_eq!((c.pos.board.state(P), c.pos.board.coord(P)), (Some(PState(base)), Coord::new(x, 0)));
+            assert_eq!(c.pos.g.secret_weapon_used, [0, 0]);
+        }
+    }
+
     #[test]
     fn a_knock_out_next_to_a_leader_is_not_held() {
-        let inj = Injury { defender: P, mode: ApothecaryMode::Attacker, base: KNOCKED_OUT, armor_broken: true };
+        let inj = Injury { defender: P, base: KNOCKED_OUT, armor_broken: true, ..Injury::FALL };
         let mut c = ctx(&[], 8);
         c.pos.turn[1].leader_state = LeaderState::Available;
         assert!(apply(&mut c.pos, inj).is_err());

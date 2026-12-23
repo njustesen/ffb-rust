@@ -8,7 +8,8 @@
 //! Payload: the action status (0 = waiting for the skill use) and the trigger (0 = BLOCK, as
 //! `seqs::trickster_trigger`). `phase` bits 0-1: `using_trickster` (0 not asked, 1 no, 2 yes);
 //! bits 2-6: using stab, chainsaw, vomit, breathe fire, chomp; bit 7: a TARGET_PLAYER_ID was
-//! given. OLD_DEFENDER_STATE is read only after the skill was used and is not held.
+//! given. OLD_DEFENDER_STATE is read only after the skill was used; it is held (word 2) because
+//! the engine step shows it in its JSON.
 
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::Dice;
@@ -24,6 +25,9 @@ use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const STATUS: usize = 0;
 pub const TRIGGER: usize = 1;
+/// `old_defender_state` (the `PlayerState` id, 0 = none): stored as the engine step stores it.
+/// The step waits below a re-roll offer of the activation (Bone Head in a block) with it.
+pub const OLD_DEFENDER_STATE: usize = 2;
 
 pub const PH_USING_MASK: u8 = 0b11;
 pub const PH_NOT_ASKED: u8 = 0;
@@ -41,6 +45,7 @@ const PH_REPLACES_BLOCK: u8 = PH_STAB | PH_CHAINSAW | PH_VOMIT | PH_BREATHE_FIRE
 pub const FIELDS: &[Field] = &[
     Field::new("status", STATUS, FieldKind::Names(&["WAITING_FOR_SKILL_USE", "SKILL_CHOICE_YES"]), 0),
     Field::new("tricksterTrigger", TRIGGER, FieldKind::Names(&["BLOCK", "HYPNOTIC_GAZE", "STAR_PLAYER_RULE"]), 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
 ];
 /// `usingTrickster: false` loads as "not asked": the engine step never stays on the stack
 /// with it (it is set on the way to the next step).
@@ -50,7 +55,6 @@ pub const UNSET: &[&str] = &[
     "usingVomit",
     "usingBreatheFire",
     "usingChomp",
-    "oldDefenderState",
     "lastTurnMode",
     "fieldCoordinates",
     "usingTrickster",
@@ -130,7 +134,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::UsingVomit => set_bit(e, PH_VOMIT, p.v),
         ParamKey::UsingBreatheFire => set_bit(e, PH_BREATHE_FIRE, p.v),
         ParamKey::UsingChomp => set_bit(e, PH_CHOMP, p.v),
-        // OLD_DEFENDER_STATE: read only after the skill was used, which is unported.
+        // OLD_DEFENDER_STATE: stored; read only after the skill was used, which is unported.
+        ParamKey::OldDefenderState => match crate::steps::block_ball_and_chain::state_word(p.v) {
+            Some(w) => e.p[OLD_DEFENDER_STATE] = w,
+            None => return Recv::Unknown,
+        },
         _ => {}
     }
     Recv::Pass
@@ -288,10 +296,15 @@ mod tests {
             assert_eq!(e.phase & bit, bit);
         }
         let before = e;
-        for key in [ParamKey::TricksterTrigger, ParamKey::TargetPlayerId, ParamKey::OldDefenderState] {
+        for key in [ParamKey::TricksterTrigger, ParamKey::TargetPlayerId] {
             assert_eq!(set_param(&mut e, &Param { key, v: 1 }), Recv::Pass);
         }
         assert_eq!(e, before);
+        // OLD_DEFENDER_STATE is stored as the engine step stores it (`set_parameter`, :192).
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x101 }), Recv::Pass);
+        assert_eq!(e.p[OLD_DEFENDER_STATE], 0x101);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x1_0000 }), Recv::Unknown);
+        e.p[OLD_DEFENDER_STATE] = 0;
         init_param(&mut e, &Param { key: ParamKey::UsingStab, v: 0 });
         assert_eq!(e, before);
         init_param(&mut e, &Param { key: ParamKey::TricksterTrigger, v: trickster_trigger::HYPNOTIC_GAZE });
