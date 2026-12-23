@@ -87,6 +87,8 @@ pub fn generate() -> String {
         &|u| u == ffb_model::enums::SkillUsageType::Regular, &mut s);
     usage_set("SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN", "Skills whose usage type removes its effects at end of turn.",
         &|u| u.remove_effects_at_end_of_turn(), &mut s);
+    usage_set("SKILLS_USABLE_EVERY_TURN", "Skills whose usage type is usable every turn (REGULAR or ONCE_PER_TURN).",
+        &|u| u.is_usable_every_turn(), &mut s);
     s.push_str("#[inline]\npub const fn skill_props(s: SkillId) -> &'static PropSet {\n    &SKILL_PROPS[s as usize]\n}\n");
     s
 }

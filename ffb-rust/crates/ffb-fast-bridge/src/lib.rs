@@ -19,7 +19,11 @@ mod acting_tests;
 #[cfg(test)]
 mod enum_tests;
 #[cfg(test)]
+mod limits_tests;
+#[cfg(test)]
 mod moves_tests;
+#[cfg(test)]
+mod select_tests;
 
 #[cfg(test)]
 mod dice_tests;

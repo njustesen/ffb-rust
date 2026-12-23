@@ -4,8 +4,10 @@
 //! `set_jumping` of `ffb-model/src/model/acting_player.rs`.
 //!
 //! Not carried here: the report and sound of `change_player_action` (recorder, F17), the
-//! client markers of `clear_activation_markers` (track numbers, dice decorations, pushback and
-//! move squares are derived in the fast core, never stored).
+//! client markers of `clear_activation_markers` (track numbers, dice decorations and pushback
+//! squares are derived in the fast core, never stored). Move squares are stored
+//! (`Position::move_squares`): `change_acting_player` clears them when the player changes, the
+//! caller's `moves::update_move_squares` fills them.
 
 use crate::board::{Slot, NO_SLOT, SLOTS};
 use crate::enums::{PlayerAction, SkillId, TurnMode};
@@ -192,6 +194,8 @@ pub fn change_acting_player(pos: &mut Position, slot: Slot, action: PlayerAction
         if keep {
             p.used.insert(SkillId::IllBeBack);
         }
+        // `clear_activation_markers`: of the four, only the move squares are stored.
+        pos.move_squares.clear();
         reset_blocked_and_moving_players(pos);
     }
     Ok(())

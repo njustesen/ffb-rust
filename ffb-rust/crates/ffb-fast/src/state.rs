@@ -297,6 +297,69 @@ impl PlayerData {
     }
 }
 
+/// Game options the rules read, one bit each (`Scalars::options`). Fixed for a game.
+pub mod opt {
+    /// `divingTackleLeavingTzOnly`.
+    pub const DIVING_TACKLE_LEAVING_TZ_ONLY: u16 = 1 << 0;
+    /// `enableStallingCheck`.
+    pub const ENABLE_STALLING_CHECK: u16 = 1 << 1;
+}
+
+/// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and
+/// the minimum rush roll (0 = no roll).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MoveSq {
+    pub c: Coord,
+    pub dodge: u8,
+    pub gfi: u8,
+}
+
+/// `FieldModel.move_squares`. The engine keys them by coordinate and never reads their order;
+/// here they stand in the order they were added, and [`MoveSquares::sorted`] gives the form to
+/// compare.
+#[derive(Clone, Copy, Debug)]
+pub struct MoveSquares {
+    n: u8,
+    sq: [MoveSq; MoveSquares::CAP],
+}
+
+impl MoveSquares {
+    /// A jump reaches the 24 squares within two steps.
+    pub const CAP: usize = 24;
+    const NO_SQ: MoveSq = MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 };
+    pub const EMPTY: MoveSquares = MoveSquares { n: 0, sq: [MoveSquares::NO_SQ; MoveSquares::CAP] };
+
+    #[inline]
+    pub fn clear(&mut self) {
+        *self = MoveSquares::EMPTY;
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[MoveSq] {
+        &self.sq[..self.n as usize]
+    }
+
+    /// `FieldModel::get_move_square`.
+    pub fn get(&self, c: Coord) -> Option<MoveSq> {
+        self.as_slice().iter().copied().find(|m| m.c == c)
+    }
+
+    /// `FieldModel::add_move_square`: the first square added for a coordinate stays.
+    pub fn add(&mut self, m: MoveSq) {
+        if self.get(m.c).is_none() && (self.n as usize) < MoveSquares::CAP {
+            self.sq[self.n as usize] = m;
+            self.n += 1;
+        }
+    }
+
+    /// The squares ordered by coordinate, unused entries last.
+    pub fn sorted(&self) -> [MoveSq; MoveSquares::CAP] {
+        let mut out = self.sq;
+        out[..self.n as usize].sort_unstable_by_key(|m| (m.c.x, m.c.y));
+        out
+    }
+}
+
 /// `Game` and `FieldModel` scalars.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Scalars {
@@ -328,6 +391,10 @@ pub struct Scalars {
     pub ball_moving: bool,
     pub ball_in_play: bool,
     pub out_of_bounds: bool,
+    /// The `opt::*` bits.
+    pub options: u16,
+    /// `PrayerState.moles_under_the_pitch` holds the home / the away team.
+    pub moles: [bool; 2],
 }
 
 /// Everything two engines must agree on at a decision, apart from the step stack and the dice.
@@ -340,6 +407,7 @@ pub struct Position {
     pub board: Board,
     /// By slot.
     pub players: [PlayerData; crate::board::SLOTS],
+    pub move_squares: MoveSquares,
 }
 
 impl Position {

@@ -12,7 +12,7 @@ use ffb_fast::enums as fe;
 use ffb_fast::geom::Coord;
 use ffb_fast::pstate::PState;
 use ffb_fast::props::{PropSet, PROP_KEYS};
-use ffb_fast::state::{ap, td, Acting, PlayerData, Position, Scalars, SkillSet, TurnData};
+use ffb_fast::state::{ap, opt, td, Acting, MoveSq, MoveSquares, PlayerData, Position, Scalars, SkillSet, TurnData};
 use ffb_model::model::acting_player::ActingPlayer;
 use ffb_model::model::game::Game;
 use ffb_model::types::FieldCoordinate;
@@ -237,7 +237,35 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         ball_moving: fm.ball_moving,
         ball_in_play: fm.ball_in_play,
         out_of_bounds: fm.out_of_bounds,
+        options: {
+            use ffb_model::option::game_option_id as id;
+            let mut bits = 0;
+            for (bit, key) in [
+                (opt::DIVING_TACKLE_LEAVING_TZ_ONLY, id::DIVING_TACKLE_LEAVING_TZ_ONLY),
+                (opt::ENABLE_STALLING_CHECK, id::ENABLE_STALLING_CHECK),
+            ] {
+                if ffb_model::option::util_game_option::is_option_enabled(game, key) {
+                    bits |= bit;
+                }
+            }
+            bits
+        },
+        moles: {
+            let moles = game.prayer_state.get_moles_under_the_pitch();
+            [moles.contains(&game.team_home.id), moles.contains(&game.team_away.id)]
+        },
     };
+    let mut move_squares = MoveSquares::EMPTY;
+    if fm.move_squares.len() > MoveSquares::CAP {
+        return Err(format!("{} move squares", fm.move_squares.len()));
+    }
+    for m in fm.move_squares.values() {
+        move_squares.add(MoveSq {
+            c: opt_coord(Some(m.coordinate))?,
+            dodge: small(m.minimum_roll_dodge, "minimum dodge roll")?,
+            gfi: small(m.minimum_roll_gfi, "minimum rush roll")?,
+        });
+    }
     let mut players = [PlayerData::EMPTY; SLOTS];
     for s in 0..SLOTS {
         let Some(id) = map.id(s as Slot) else { continue };
@@ -250,6 +278,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
         board,
         players,
+        move_squares,
     })
 }
 
@@ -317,6 +346,13 @@ pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
                 fast.players[s]
             ));
         }
+    }
+    if engine.move_squares.sorted() != fast.move_squares.sorted() {
+        out.push(format!(
+            "move squares: engine {:?} | fast {:?}",
+            engine.move_squares.as_slice(),
+            fast.move_squares.as_slice()
+        ));
     }
     if let Err(e) = fast.board.check() {
         out.push(format!("fast board: {e}"));

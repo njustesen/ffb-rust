@@ -753,6 +753,9 @@ pub const SKILLS_USAGE_REGULAR: [u64; 4] = [0x3affffffffffffff, 0x7ffffffff3da20
 /// Skills whose usage type removes its effects at end of turn.
 pub const SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN: [u64; 4] = [0xfbffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xfff];
 
+/// Skills whose usage type is usable every turn (REGULAR or ONCE_PER_TURN).
+pub const SKILLS_USABLE_EVERY_TURN: [u64; 4] = [0x3bffffffffffffff, 0xfffffffff3da6000, 0x221110945f07ff7f, 0xc60];
+
 #[inline]
 pub const fn skill_props(s: SkillId) -> &'static PropSet {
     &SKILL_PROPS[s as usize]

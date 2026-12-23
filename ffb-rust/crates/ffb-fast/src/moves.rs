@@ -2,12 +2,19 @@
 //! `find_adjacent_players_with_tacklezones`, `is_next_move_possible`, `has_move_left`,
 //! `is_next_move_going_for_it`.
 
-use crate::acting::acted;
+//!
+//! Move squares: `ffb-engine/src/util/util_server_player_move.rs` `update_move_squares` /
+//! `add_move_square`, with the minimum rolls they store: the dodge preview of
+//! `ffb-engine/src/util/dodge_modifier_selection_service.rs` (`minimum_roll_dodge_preview`,
+//! `find_modifiers`, `eligible_diving_tacklers`) over `ffb-mechanics` `DodgeModifierFactory`, and
+//! the rush minimum of `GoForItModifierFactory` (bb2025 collection, Drunkard).
+
+use crate::acting::{acted, Unported};
 use crate::board::{is_home_slot, Slot, NO_SLOT};
-use crate::enums::TurnMode;
+use crate::enums::{PlayerAction, SkillId, TurnMode, Weather};
 use crate::geom::Coord;
-use crate::props::prop;
-use crate::state::{ap, stat, Position};
+use crate::props::{prop, Prop, SKILLS_USABLE_EVERY_TURN};
+use crate::state::{ap, opt, stat, MoveSq, Position, SkillSet};
 
 /// `TurnMode::is_pass_block`.
 #[inline]
@@ -100,4 +107,193 @@ pub fn is_next_move_going_for_it(pos: &Position) -> bool {
     } else {
         a.current_move >= ma
     }
+}
+
+/// `PlayerAction::is_moving`.
+pub fn is_moving(a: PlayerAction) -> bool {
+    matches!(
+        a,
+        PlayerAction::Move
+            | PlayerAction::BlitzMove
+            | PlayerAction::HandOverMove
+            | PlayerAction::PassMove
+            | PlayerAction::FoulMove
+            | PlayerAction::ThrowTeamMateMove
+            | PlayerAction::KickTeamMateMove
+            | PlayerAction::GazeMove
+            | PlayerAction::PutridRegurgitationMove
+            | PlayerAction::KickEmBlitz
+            | PlayerAction::SecureTheBall
+            | PlayerAction::PuntMove
+    )
+}
+
+/// `SkillUsageType::is_usable_every_turn` of the skill.
+#[inline]
+fn every_turn(s: SkillId) -> bool {
+    SkillSet(SKILLS_USABLE_EVERY_TURN).has(s)
+}
+
+/// Players of the home (or away) team with tackle zones next to `coord` that hold (`want`) or
+/// lack (`!want`) the property.
+fn adjacent_with_tacklezones_and(pos: &Position, home_team: bool, coord: Coord, p: Prop, want: bool) -> i16 {
+    let mut n = 0;
+    for c in coord.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s != NO_SLOT
+            && is_home_slot(s) == home_team
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones())
+            && pos.players[s as usize].has_prop(p) == want
+        {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// `UtilPlayer::find_eligible_diving_tacklers(game, from, to, leaving_tz_only)` is not empty:
+/// an opponent with tackle zones next to `from` that can tackle a dodging player, is not the
+/// thrower (nor, during a dump-off, the attacker or defender), is not pinned, and, under
+/// `divingTackleLeavingTzOnly`, is not next to `to`.
+pub fn has_eligible_diving_tackler(pos: &Position, from: Coord, to: Coord) -> bool {
+    let a = pos.acting.slot;
+    if a == NO_SLOT {
+        return false;
+    }
+    let leaving_only = pos.g.options & opt::DIVING_TACKLE_LEAVING_TZ_ONLY != 0;
+    for c in from.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s == NO_SLOT || is_home_slot(s) == is_home_slot(a) {
+            continue;
+        }
+        let Some(st) = pos.board.state(s) else { continue };
+        if !st.has_tacklezones() || !pos.players[s as usize].has_prop(prop::CAN_ATTEMPT_TO_TACKLE_DODGING_PLAYER) {
+            continue;
+        }
+        if s == pos.g.thrower || (pos.g.turn_mode == TurnMode::DumpOff && s == pos.g.defender) {
+            continue;
+        }
+        if st.is_pinned() || (leaving_only && c.is_adjacent(to)) {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+/// bb2025 `AgilityMechanic.minimumRollDodgePreview` for the acting player stepping `from` →
+/// `to`: `max(2, AG + modifiers)`. The modifiers: one per opposing tackle zone on `to` (unless
+/// the player ignores tackle zones when dodging); 1 when an opponent marking `from` makes
+/// dodging harder (the engine adds the modifier value 1 whatever the count); the bonuses of
+/// every-turn skills (Two Heads, Titchy, an unused Break Tackle by strength); 2 for a pending
+/// Diving Tackle.
+pub fn minimum_roll_dodge_preview(pos: &Position, from: Coord, to: Coord) -> u8 {
+    let slot = pos.acting.slot;
+    let p = &pos.players[slot as usize];
+    let opp_home = !is_home_slot(slot);
+    let mut sum: i16 = 0;
+    if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_DODGING) {
+        sum += adjacent_with_tacklezones_and(pos, opp_home, to, prop::HAS_NO_TACKLEZONE_FOR_DODGING, false);
+    }
+    if adjacent_with_tacklezones_and(pos, opp_home, from, prop::MAKES_DODGING_HARDER, true) > 0 {
+        sum += 1;
+    }
+    for s in [SkillId::TwoHeads, SkillId::Titchy] {
+        if p.has_skill(s) && every_turn(s) {
+            sum -= 1;
+        }
+    }
+    let bt = SkillId::BreakTackle;
+    if p.has_skill(bt) && every_turn(bt) && !pos.acting.used_skills.has(bt) && !p.used.has(bt) {
+        sum -= match p.stats[stat::ST] {
+            5.. => 3,
+            4 => 2,
+            _ => 1,
+        };
+    }
+    if has_eligible_diving_tackler(pos, from, to) {
+        sum += 2;
+    }
+    (p.stats[stat::AG] as i16 + sum).max(2) as u8
+}
+
+/// The rush minimum of the acting player: `max(2, 2 + modifiers)` with Blizzard, Moles under
+/// the Pitch (the other team is listed) and Drunkard, 1 each. BB2025 has no cards.
+pub fn minimum_roll_gfi(pos: &Position) -> u8 {
+    let slot = pos.acting.slot;
+    let mut total = 0;
+    if pos.g.weather == Weather::Blizzard {
+        total += 1;
+    }
+    if pos.g.moles[is_home_slot(slot) as usize] {
+        total += 1;
+    }
+    if pos.players[slot as usize].has_skill(SkillId::Drunkard) {
+        total += 1;
+    }
+    2 + total
+}
+
+/// `add_move_square(game, false, coordinate)`.
+fn add_move_square(pos: &mut Position, from: Coord, to: Coord) {
+    let slot = pos.acting.slot;
+    let dodging = !pos.players[slot as usize].has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING) && find_tacklezones(pos, slot) > 0;
+    let dodge = if dodging { minimum_roll_dodge_preview(pos, from, to) } else { 0 };
+    let gfi = if is_next_move_going_for_it(pos) { minimum_roll_gfi(pos) } else { 0 };
+    pos.move_squares.add(MoveSq { c: to, dodge, gfi });
+}
+
+/// `UtilServerPlayerMove::update_move_squares(game, jumping)`. Unported: jumping, and the pass
+/// block turn modes.
+pub fn update_move_squares(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return Ok(());
+    }
+    pos.move_squares.clear();
+    let from = pos.board.coord(slot);
+    if from == Coord::NONE {
+        return Ok(());
+    }
+    if !pos.acting.action.is_some_and(is_moving) || !is_next_move_possible(pos, jumping) || !from.is_on_pitch() {
+        return Ok(());
+    }
+    if pos.players[slot as usize].has_prop(prop::MOVES_RANDOMLY) {
+        // The engine adds the four orthogonal squares without looking at who stands there.
+        if jumping {
+            return Err(Unported("jump move squares"));
+        }
+        for to in [from.add(-1, 0), from.add(1, 0), from.add(0, -1), from.add(0, 1)] {
+            if to.is_on_pitch() {
+                add_move_square(pos, from, to);
+            }
+        }
+        return Ok(());
+    }
+    if jumping {
+        return Err(Unported("jump move squares"));
+    }
+    if is_pass_block(pos.g.turn_mode) {
+        return Err(Unported("pass block move squares"));
+    }
+    for to in from.neighbours() {
+        if !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
+            continue;
+        }
+        if pos.g.turn_mode == TurnMode::KickoffReturn {
+            // HALF_HOME is x 0..=12, HALF_AWAY x 13..=25.
+            let in_own_half = if pos.g.home_playing { to.x <= 12 } else { to.x >= 13 };
+            if !in_own_half {
+                continue;
+            }
+        }
+        add_move_square(pos, from, to);
+    }
+    Ok(())
 }
