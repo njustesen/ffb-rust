@@ -28,8 +28,11 @@
 //! field model (both cleared here).
 //!
 //! Payload: three flags, the old defender state (`PlayerState` id, 0 = none), the Blood Lust
-//! action (discriminant + 1) and one packed word. The three player lists have no word: an
-//! INJURY_RESULT or a TARGET_PLAYER_ID with a player is `Recv::Unknown`.
+//! action (discriminant + 1) and one packed word. Of the three player lists only "the
+//! knocked-down players are not empty" is held (bit 14 of the flags word, set by an
+//! INJURY_RESULT the fast core made, which is consumed; the list is read for Pile Driver
+//! only, which is unported). A TARGET_PLAYER_ID with a player and an INJURY_RESULT of another
+//! kind are `Recv::Unknown`.
 
 use crate::board::{Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
@@ -83,8 +86,13 @@ pub const FIELDS: &[Field] = &[
     Field::flag("usingPileDriver", FLAGS).plus_one().packed(8, 2),
     Field::flag("usingHitAndRun", FLAGS).plus_one().packed(10, 2),
     Field::flag("usingPutridRegurgitation", FLAGS).plus_one().packed(12, 2),
+    // `knocked_down_players`: whether there is one. Who they are is read only for Pile Driver,
+    // which is unported.
+    Field::new("playerIds", FLAGS, FieldKind::NonEmpty, 0).packed(14, 1),
 ];
-pub const UNSET: &[&str] = &["playerIds", "playerId", "playerIdsHit"];
+pub const UNSET: &[&str] = &["playerId", "playerIdsHit"];
+/// `knocked_down_players` is not empty.
+pub const F_KNOCKED_DOWN: i16 = 1 << 14;
 
 fn flag(e: &Entry, bit: i16) -> bool {
     e.p[FLAGS] & bit != 0
@@ -164,7 +172,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let rush = is_next_move_going_for_it(pos);
     pos.acting.set_flag(ap::GOES_FOR_IT, rush);
     // No skill of the three: each answer is "no".
-    e.p[FLAGS] = (e.p[FLAGS] & 0xff) | (1 << 8) | (1 << 10) | (1 << 12);
+    e.p[FLAGS] = (e.p[FLAGS] & (0xff | F_KNOCKED_DOWN)) | (1 << 8) | (1 << 10) | (1 << 12);
     // A blitzer who can still move moves on: the selection goes, the action is BLITZ_MOVE and
     // the Move sequence follows. The last defender stays.
     if is_blitz && attacker_tacklezones && is_next_move_possible(pos, false) {
@@ -214,7 +222,14 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             Some(w) if w != 0 => e.p[OLD_DEFENDER_STATE] = w,
             _ => return Recv::Unknown,
         },
-        ParamKey::InjuryResult => return Recv::Unknown,
+        // The defender of the result joins the knocked-down players. Only a result the fast
+        // core made is held.
+        ParamKey::InjuryResult => {
+            if crate::injury::Injury::unpack(p.v).is_none() {
+                return Recv::Unknown;
+            }
+            set_flag(e, F_KNOCKED_DOWN, true);
+        }
         ParamKey::TargetPlayerId => {
             if p.v != NO_PLAYER as i32 {
                 return Recv::Unknown;
@@ -408,5 +423,14 @@ mod tests {
         assert_eq!(give(&mut e, ParamKey::NrOfDice, 2), Recv::Pass);
         assert_eq!(give(&mut e, ParamKey::StartingPushbackSquare, 2), Recv::Pass);
         assert_eq!(e.p, [0, 0, 1, 0, 0, 0]);
+        // INJURY_RESULT: the defender joins the knocked-down players; consumed.
+        let injury = crate::injury::Injury {
+            defender: DEF,
+            mode: crate::enums::ApothecaryMode::Defender,
+            base: PRONE,
+            armor_broken: false,
+        };
+        assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Consumed);
+        assert_eq!(e.p, [0, 0, 1, 0, 0, F_KNOCKED_DOWN]);
     }
 }

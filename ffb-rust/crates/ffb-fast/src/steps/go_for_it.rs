@@ -6,8 +6,12 @@
 //!
 //! The rush of a BLITZ (the block of a blitz) uses up the blitz and counts one square first.
 //!
-//! Unported: a jumping BLITZ (the second roll would repeat the step), a failed roll (drawn first: the re-roll
-//! sources, the modifier-ignoring skill dialog, the fall), and a step whose
+//! A failed roll with nothing to offer falls: no re-roll offer (`injury::no_re_roll_offer`), no
+//! Sure Feet, no modifier-ignoring skill, not jumping. END_TURN and the steady-footing context
+//! "fall of type DropGFI" are published and the step goes to its failure label.
+//!
+//! Unported: a jumping BLITZ (the second roll would repeat the step), every other failed roll
+//! (drawn first: the re-roll sources, the modifier-ignoring skill dialog), and a step whose
 //! `ball_and_chain_gfi` is not known while it matters (see below).
 //!
 //! Payload: the failure label, second go for it, the move start (0 = none), the roll.
@@ -18,8 +22,9 @@
 
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
-use crate::enums::{ParamKey, PlayerAction};
+use crate::enums::{Label, ParamKey, PlayerAction, SkillId};
 use crate::geom::Coord;
+use crate::injury::{fall, no_re_roll_offer, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::{is_next_move_going_for_it, minimum_roll_gfi};
 use crate::props::prop;
@@ -53,7 +58,7 @@ fn skill_roll_successful(roll: i32, minimum: i32) -> bool {
 }
 
 /// `start` / `execute_step`.
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let slot = pos.acting.slot;
     let after_block = slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::GO_FOR_IT_AFTER_BLOCK);
@@ -87,7 +92,25 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     let minimum = if slot == NO_SLOT { 2 } else { minimum_roll_gfi(pos) as i32 };
     if !skill_roll_successful(e.p[ROLL] as i32, minimum) {
-        return Flow::Unported;
+        // A re-roll (Sure Feet, the team's, a single-die skill, Pro) and the dialog of the
+        // skill that ignores the rush modifiers are not held: the fall only when none can come.
+        if slot == NO_SLOT || !no_re_roll_offer(pos) {
+            return Flow::Unported;
+        }
+        let p = &pos.players[slot as usize];
+        if p.has_skill(SkillId::SureFeet) || p.has_prop(prop::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL) {
+            return Flow::Unported;
+        }
+        // `fail_gfi`. A jumper goes back to the square he left.
+        if pos.acting.flag(ap::JUMPING) {
+            return Flow::Unported;
+        }
+        fx.publish(ParamKey::EndTurn, 1);
+        if e.phase & BALL_AND_CHAIN != 0 {
+            pos.acting.set_flag(ap::FELL_FROM_RUSH, true);
+        }
+        fx.publish(ParamKey::SteadyFootingContext, Sfc::Type(fall::GFI).pack());
+        return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
     }
     if pos.acting.flag(ap::JUMPING) && e.p[SECOND_GO_FOR_IT] == 0 && pos.acting.current_move > ma + 1 {
         e.p[SECOND_GO_FOR_IT] = 1;
@@ -225,6 +248,44 @@ mod tests {
         // a blizzard makes the 2 fail
         c.pos.g.weather = Weather::Blizzard;
         assert_eq!(run(&mut c, &mut first()), Flow::Unported);
+    }
+
+    /// `failed_gfi_no_reroll_goes_to_failure_label` and `fail_gfi`: END_TURN, the context of
+    /// the DropGFI fall, the failure label; the Ball and Chain step notes the fall.
+    #[test]
+    fn a_failed_rush_without_a_re_roll_falls() {
+        let fallen = |c: &mut Ctx<Fixed>, e: &mut Entry| {
+            c.pos.g.home_playing = true;
+            c.pos.active_turn().set_flag(crate::state::td::REROLL_USED, true);
+            c.pos.acting.set_flag(ap::GOES_FOR_IT, true);
+            c.pos.acting.current_move = 7;
+            let mut fx = Box::new(Fx::new());
+            let flow = start(c, e, &mut fx);
+            (flow, fx.published(0), fx.published(1))
+        };
+        let mut c = ctx(&[1]);
+        let (flow, a, b) = fallen(&mut c, &mut first());
+        assert_eq!(flow, Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!(a, Some(Param { key: ParamKey::EndTurn, v: 1 }));
+        assert_eq!(b, Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Type(fall::GFI).pack() }));
+        assert!(!c.pos.acting.flag(ap::FELL_FROM_RUSH));
+        // Ball and Chain: the second step.
+        let mut c = ctx(&[1]);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::BallAndChain);
+        c.pos.players[3].set_skills(skills);
+        let (flow, ..) = fallen(&mut c, &mut second());
+        assert_eq!(flow, Flow::Goto(Label::STEADY_FOOTING));
+        assert!(c.pos.acting.flag(ap::FELL_FROM_RUSH));
+        // Sure Feet would re-roll; a jumper goes back.
+        let mut c = ctx(&[1]);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::SureFeet);
+        c.pos.players[3].set_skills(skills);
+        assert_eq!(fallen(&mut c, &mut first()).0, Flow::Unported);
+        let mut c = ctx(&[1]);
+        c.pos.acting.set_flag(ap::JUMPING, true);
+        assert_eq!(fallen(&mut c, &mut first()).0, Flow::Unported);
     }
 
     #[test]

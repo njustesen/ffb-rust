@@ -143,6 +143,9 @@ fn inducement_bits(set: &ffb_model::model::inducement_set::InducementSet) -> u8 
         if i.has_usage(Usage::CHANGE_WEATHER) {
             bits |= ind::WEATHER;
         }
+        if i.has_usage(Usage::KNOCKOUT_RESERVE) {
+            bits |= ind::KNOCKOUT_RESERVE;
+        }
     }
     bits
 }
@@ -291,6 +294,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             for (bit, key) in [
                 (opt::DIVING_TACKLE_LEAVING_TZ_ONLY, id::DIVING_TACKLE_LEAVING_TZ_ONLY),
                 (opt::ENABLE_STALLING_CHECK, id::ENABLE_STALLING_CHECK),
+                (opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE, id::STAND_FIRM_NO_DROP_ON_FAILED_DODGE),
             ] {
                 if ffb_model::option::util_game_option::is_option_enabled(game, key) {
                     bits |= bit;
@@ -369,6 +373,7 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
     let mut d = PlayerData::new(stats, skills, used, temp);
     d.base_agility = small(p.agility, "base AG")?;
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
+    d.mighty_blow = small(p.get_skill_value_int(ffb_model::enums::SkillId::MightyBlow, 1), "Mighty Blow value")?;
     Ok(d)
 }
 
@@ -527,6 +532,8 @@ mod tests {
             ("weather mage", Box::new(|x| x.turn_data_away.inducement_set.add_inducement(
                 ffb_model::inducement::inducement::Inducement::new("weatherMage", 1, vec![ffb_model::inducement::usage::Usage::CHANGE_WEATHER])))),
             ("base agility", Box::new(|x| x.team_home.players[0].agility += 1)),
+            ("pastries", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(
+                ffb_model::inducement::inducement::Inducement::new("bretonnianPastries", 1, vec![ffb_model::inducement::usage::Usage::KNOCKOUT_RESERVE])))),
             ("acting move", Box::new(|x| x.acting_player.current_move += 1)),
             ("acting flag", Box::new(|x| x.acting_player.has_blocked = !x.acting_player.has_blocked)),
             ("acted", Box::new(|x| {

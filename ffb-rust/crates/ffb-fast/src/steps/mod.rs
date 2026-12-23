@@ -110,6 +110,9 @@ pub mod drop_falling_players;
 pub mod followup;
 pub mod pushback;
 pub mod block_statistics;
+pub mod both_down;
+pub mod juggernaut;
+pub mod wrestle;
 pub mod breathe_fire;
 pub mod chomp;
 pub mod dauntless;
@@ -345,6 +348,9 @@ wired! {
     Pushback => pushback,
     Followup => followup,
     DropFallingPlayers => drop_falling_players,
+    Juggernaut => juggernaut,
+    BothDown => both_down,
+    Wrestle => wrestle,
     SelectBlitzTarget => select_blitz_target,
     SelectBlitzTargetEnd => select_blitz_target_end,
     Horns => horns,

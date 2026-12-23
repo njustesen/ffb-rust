@@ -74,6 +74,9 @@ pub mod ind {
     pub const SPELL_OR_ROCK: u8 = 1 << 0;
     /// An inducement with usage CHANGE_WEATHER has a use left (`weatherMage`).
     pub const WEATHER: u8 = 1 << 1;
+    /// An inducement with usage KNOCKOUT_RESERVE has a use left (the Bretonnian Pastries,
+    /// `knockout_reserve_service::available_inducement`).
+    pub const KNOCKOUT_RESERVE: u8 = 1 << 2;
 }
 
 /// `ffb-model` `TurnData`, the rules fields. Of the inducement set only the `ind::*` bits are
@@ -235,6 +238,9 @@ pub struct PlayerData {
     /// (`has_active_enhancement`). Enhancement sources are not carried yet; code that would
     /// remove this one reports itself unported.
     pub wisdom_granted: bool,
+    /// `Player::get_skill_value_int(SkillId::MightyBlow, 1)`: the value of the player's Mighty
+    /// Blow, 1 without a value (and without the skill).
+    pub mighty_blow: i8,
 }
 
 impl PlayerData {
@@ -246,6 +252,7 @@ impl PlayerData {
         temp_props: PropSet::EMPTY,
         props: PropSet::EMPTY,
         wisdom_granted: false,
+        mighty_blow: 1,
     };
 
     pub fn new(stats: [i8; 5], skills: SkillSet, used: SkillSet, temp_props: PropSet) -> PlayerData {
@@ -257,6 +264,7 @@ impl PlayerData {
             temp_props,
             props: PropSet::EMPTY,
             wisdom_granted: false,
+            mighty_blow: 1,
         };
         p.refresh();
         p
@@ -334,6 +342,8 @@ pub mod opt {
     pub const DIVING_TACKLE_LEAVING_TZ_ONLY: u16 = 1 << 0;
     /// `enableStallingCheck`.
     pub const ENABLE_STALLING_CHECK: u16 = 1 << 1;
+    /// `standFirmNoDropOnFailedDodge`.
+    pub const STAND_FIRM_NO_DROP_ON_FAILED_DODGE: u16 = 1 << 2;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and

@@ -15,6 +15,7 @@ pub mod dice;
 pub mod enums;
 pub mod geom;
 pub mod init_selecting;
+pub mod injury;
 pub mod limits;
 pub mod machine;
 pub mod moves;

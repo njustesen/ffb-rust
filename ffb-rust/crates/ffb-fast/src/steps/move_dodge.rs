@@ -7,7 +7,12 @@
 //! into a failure; the second evaluation of the kept die after Diving Tackle was decided, when
 //! it still succeeds.
 //!
-//! Unported: a failed roll (drawn first: re-roll, modifier choice, arm bar, the fall), a
+//! A failed roll with nothing to offer falls: no re-roll offer (`injury::no_re_roll_offer`), no
+//! Dodge, Break Tackle or modifier-ignoring skill, the option `standFirmNoDropOnFailedDodge`
+//! off and no opposing arm bar player next to the square left. The steady-footing context
+//! "fall of type DropDodge" is published and the step goes to its failure label.
+//!
+//! Unported: every other failed roll (drawn first: re-roll, modifier choice, arm bar), a
 //! success that Diving Tackle could flip (the rescue offer), a dodger that ignores tackle zones
 //! when dodging (whether the property is cancelled is not carried), no acting player, and an
 //! entry loaded from JSON whose `usingDivingTackle` reads false (absent and false load alike).
@@ -20,14 +25,15 @@
 
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
-use crate::enums::{ParamKey, SkillId};
+use crate::enums::{Label, ParamKey, SkillId};
 use crate::geom::Coord;
+use crate::injury::{fall, no_re_roll_offer, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::has_eligible_diving_tackler;
 use crate::props::prop;
 use crate::rules::Ctx;
 use crate::stack::Entry;
-use crate::state::{ap, stat, Position};
+use crate::state::{ap, opt, stat, Position};
 use crate::steps::{Field, FieldKind};
 
 pub const GOTO_ON_FAILURE: usize = 0;
@@ -151,7 +157,34 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let roll = e.p[ROLL] as i32;
     let minimum = (base + if using_dt { 2 } else { 0 }).max(2);
     if !skill_roll_successful(roll, minimum) {
-        return Flow::Unported;
+        // `offer_rescue`: a modifier choice (Break Tackle, the skill that ignores the dodge
+        // modifiers) and a re-roll (Dodge, the team's, a single-die skill, Pro) are not held:
+        // the fall only when none can come.
+        if !no_re_roll_offer(pos)
+            || p.has_skill(SkillId::Dodge)
+            || p.has_skill(SkillId::BreakTackle)
+            || p.has_prop(prop::CAN_CHOOSE_TO_IGNORE_DODGE_MODIFIER_AFTER_ROLL)
+        {
+            return Flow::Unported;
+        }
+        // `handle_status`: with the option the dodger stays up.
+        if pos.g.options & opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE != 0 {
+            return Flow::Unported;
+        }
+        // `fail_dodge`: an opponent next to the square left who adds to the armour or injury
+        // roll (Arm Bar) is not held.
+        let opp_home = !is_home_slot(slot);
+        for c in from.neighbours() {
+            if !c.is_on_pitch() {
+                continue;
+            }
+            let s = pos.board.player_at(c);
+            if s != NO_SLOT && is_home_slot(s) == opp_home && pos.players[s as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE) {
+                return Flow::Unported;
+            }
+        }
+        fx.publish(ParamKey::SteadyFootingContext, Sfc::Type(fall::DODGE).pack());
+        return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
     }
     // `diving_tackle_look_ahead`
     if !decided && has_eligible_diving_tackler(pos, from, to) && !skill_roll_successful(roll, (base + 2).max(2)) {
@@ -259,6 +292,43 @@ mod tests {
         c.pos.acting.set_flag(ap::DODGING, false);
         assert_eq!(run(&mut c, &mut entry()), Flow::Next);
         assert_eq!(c.dice.main_calls(), 0);
+    }
+
+    /// `fail_dodge` (`failed_dodge_goes_to_failure_label`): the roll, the context of the
+    /// DropDodge fall, the failure label; no END_TURN from this step.
+    #[test]
+    fn a_failed_dodge_without_a_re_roll_falls() {
+        let used = |c: &mut Ctx<Fixed>| {
+            c.pos.g.home_playing = true;
+            c.pos.active_turn().set_flag(crate::state::td::REROLL_USED, true);
+        };
+        let mut c = ctx(&[2]);
+        used(&mut c);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::DodgeRoll, v: 2 }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::ModifierChoiceOffered, v: 0 }));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Type(fall::DODGE).pack() }));
+        assert!(fx.published(3).is_none());
+        // The Dodge skill re-rolls, Break Tackle offers a modifier, Arm Bar adds to the roll,
+        // the option keeps the dodger up.
+        for skill in [SkillId::Dodge, SkillId::BreakTackle] {
+            let mut c = ctx(&[2]);
+            used(&mut c);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(skill);
+            c.pos.players[3].set_skills(skills);
+            assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        }
+        let mut c = ctx(&[2]);
+        used(&mut c);
+        opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::ArmBar));
+        assert!(c.pos.players[40].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE));
+        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        let mut c = ctx(&[2]);
+        used(&mut c);
+        c.pos.g.options |= opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE;
+        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
     }
 
     #[test]
