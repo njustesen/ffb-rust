@@ -61,21 +61,13 @@ pub mod jump_up;
 pub mod reset_fumblerooskie;
 pub mod stand_up;
 // Group B: the activation rolls.
-#[cfg(feature = "wip_b")]
 pub mod animal_savagery;
-#[cfg(feature = "wip_b")]
 pub mod blood_lust;
-#[cfg(feature = "wip_b")]
 pub mod bone_head;
-#[cfg(feature = "wip_b")]
 pub mod init_activation;
-#[cfg(feature = "wip_b")]
 pub mod really_stupid;
-#[cfg(feature = "wip_b")]
 pub mod set_defender;
-#[cfg(feature = "wip_b")]
 pub mod take_root;
-#[cfg(feature = "wip_b")]
 pub mod unchannelled_fury;
 // Group C: falls, injuries and the loose ball.
 #[cfg(feature = "wip_c")]
@@ -166,11 +158,18 @@ pub struct Field {
     /// optional coordinate or player whose payload word cannot show "none" (square (0,0) and
     /// slot 0 are both 0, the value of a fresh entry).
     pub phase: u8,
+    /// Added to a value the JSON holds (0 for most fields; 1 for a word stored as slot + 1 or
+    /// discriminant + 1, so that 0 means "none").
+    pub bias: i16,
 }
 
 impl Field {
     pub const fn new(json: &'static str, at: usize, kind: FieldKind, absent: i16) -> Field {
-        Field { json, at, kind, absent, phase: 0 }
+        Field { json, at, kind, absent, phase: 0, bias: 0 }
+    }
+    /// The same field, stored as value + 1.
+    pub const fn plus_one(self) -> Field {
+        Field { bias: 1, ..self }
     }
     /// The same field, with `bits` of `Entry::phase` set when the JSON holds a value.
     pub const fn written(self, bits: u8) -> Field {
@@ -263,6 +262,14 @@ wired! {
     Trickster => trickster,
     HypnoticGaze => hypnotic_gaze,
     MoveBallAndChain => move_ball_and_chain,
+    InitActivation => init_activation,
+    AnimalSavagery => animal_savagery,
+    BoneHead => bone_head,
+    ReallyStupid => really_stupid,
+    TakeRoot => take_root,
+    UnchannelledFury => unchannelled_fury,
+    BloodLust => blood_lust,
+    SetDefender => set_defender,
 }
 
 pub const fn ported(step: StepId) -> bool {

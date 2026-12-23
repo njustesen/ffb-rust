@@ -77,7 +77,7 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         } else if v.is_null() {
             f.absent
         } else {
-            match f.kind {
+            f.bias + match f.kind {
                 FieldKind::NonEmpty => 0,
                 FieldKind::Bool => v.as_bool().ok_or_else(bad)? as i16,
                 FieldKind::Int => i16::try_from(v.as_i64().ok_or_else(bad)?).map_err(|_| bad())?,
