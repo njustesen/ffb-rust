@@ -1798,3 +1798,35 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     `harness_api`. Reported to the user as a looser reading of ground rule 2.
   - Next: F6.1 (frames, sequence tables, driver loop) from `generators.md`, then the runner
     with drop-out and re-entry (F5.1, F5.3), then the spike steps.
+- 2026-12-23 (evening) — All fourteen F2 tables committed. **Design decisions for F6.1**
+  (they revise §5.2 and §5.3; the reasons are in `ffb-fast/src/stack.rs`):
+  - **Flat stack first.** The fast step stack is the engine's stack in small form: one 16-byte
+    `Entry` per step (id, label, flags, six payload words), a sequence pushed whole, the
+    engine's goto, cleanup, insert and publish walk kept as they are. Frames and typed contexts
+    (§5.2, §5.3) become a tuning step under F15, taken when the differential runner covers the
+    steps. Reason: publish/consume order is the largest semantic risk (§5.3), `params.md` shows
+    `EndTurn` / `EndPlayerAction` published by about 40 steps across sequences, and the cost the
+    flat form keeps (a table copy per push, a short walk per publish) is small beside what it
+    removes (boxed steps, strings, hash maps, the driver's environment reads per step).
+    Deepest stack at a decision in two lineman games: 45 entries; cap 192.
+  - **Revision.** The fast engine implements the newest `ServerRevision` (all 111 switches on),
+    which is what `new_full_pregame` gives the oracle games of the harness (F2.14).
+  - **Step payload from the engine.** `DriverGameState::step_stack_json` (new accessor, own
+    commit) gives each engine step's fields; a ported step kind reads its payload from them at
+    entry, and the same conversion is the comparison at every decision. An unported kind on the
+    stack carries no payload and makes the fast engine drop out when it is reached.
+  - **Parameters.** `ParamKey` (165, generated from `StepParameter`) with a small value; list
+    values (`MoveStack`, `BlockTargets`) go to side buffers in the state. For unported kinds the
+    publish walk uses the consumer column of `params.md`.
+  - **Drop-out and re-entry (F5.3).** The oracle always plays the whole game. The fast engine
+    enters at a decision by conversion, plays natively while every step it reaches is ported,
+    drops out otherwise, and re-enters at a later decision. No fast → engine conversion is
+    needed before F17.
+  - Done so far of F6.1: `stack.rs` (unit-tested), `stack_convert.rs` (the fast entries print
+    `step_stack_digest` at every decision of two lineman games). Open: the driver loop, the
+    outcome type with pushes and publishes in the engine's order, sequence tables, the first
+    steps.
+  - **To report to the user** (ground rule 1, suspected engine items, not verified by a run):
+    `nondeterminism.md` lists 23 hash-order sites that may reach dice or prompts, among them
+    `skill_behaviour/registry.rs:67` (equal-priority hooks run in hash order),
+    `step_pick_me_up.rs:103`, the Swoop target list, `inducement_set.rs` first-with-usage.
