@@ -150,6 +150,16 @@ impl Fx {
         self.seq(seq, true)
     }
 
+    /// Every entry pushed so far, in push order.
+    pub fn pushed(&self) -> &[Entry] {
+        &self.entries[..self.n_entries as usize]
+    }
+
+    /// A sequence did not fit its builder: the machine halts with `Halt::Overflow`.
+    pub fn mark_overflow(&mut self) {
+        self.overflow = true;
+    }
+
     /// `StepOutcome::then_publish`.
     pub fn then_publish(&mut self, key: ParamKey, v: i32) {
         self.op(Op::Publish { p: Param { key, v }, ordered: true });

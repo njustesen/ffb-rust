@@ -25,6 +25,7 @@ ENUMS = [
     ("Weather", "enums/weather.rs", "ffb_model::enums::Weather"),
     ("GameStatus", "enums/game.rs", "ffb_model::enums::GameStatus"),
     ("LeaderState", "enums/reroll.rs", "ffb_model::enums::LeaderState"),
+    ("ApothecaryMode", "enums/apothecary.rs", "ffb_model::enums::ApothecaryMode"),
     ("SkillId", "enums/skill_id.rs", "ffb_model::enums::SkillId"),
     ("StepId", "../../ffb-engine/src/step/framework.rs", "ffb_engine::step::StepId"),
 ]

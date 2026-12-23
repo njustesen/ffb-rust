@@ -10,6 +10,7 @@
 
 pub mod acting;
 pub mod board;
+pub mod consumers;
 pub mod dice;
 pub mod enums;
 pub mod geom;
@@ -21,5 +22,8 @@ pub mod props;
 pub mod pstate;
 pub mod rules;
 pub mod select;
+pub mod seq;
+pub mod seqs;
 pub mod stack;
+pub mod steps;
 pub mod state;

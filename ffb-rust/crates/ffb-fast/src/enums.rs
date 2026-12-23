@@ -318,6 +318,56 @@ impl LeaderState {
 #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
+pub enum ApothecaryMode {
+    Attacker,
+    Away,
+    CrowdPush,
+    Defender,
+    Feeding,
+    Home,
+    SpecialEffect,
+    ThrownPlayer,
+    KickedPlayer,
+    HitPlayer,
+    Catcher,
+    TrapDoor,
+    AnimalSavagery,
+    DroppedByOwnPlayer,
+    QuickBite,
+    SquigRage,
+}
+
+impl ApothecaryMode {
+    pub const COUNT: usize = 16;
+    pub const ALL: [ApothecaryMode; 16] = [
+        ApothecaryMode::Attacker,
+        ApothecaryMode::Away,
+        ApothecaryMode::CrowdPush,
+        ApothecaryMode::Defender,
+        ApothecaryMode::Feeding,
+        ApothecaryMode::Home,
+        ApothecaryMode::SpecialEffect,
+        ApothecaryMode::ThrownPlayer,
+        ApothecaryMode::KickedPlayer,
+        ApothecaryMode::HitPlayer,
+        ApothecaryMode::Catcher,
+        ApothecaryMode::TrapDoor,
+        ApothecaryMode::AnimalSavagery,
+        ApothecaryMode::DroppedByOwnPlayer,
+        ApothecaryMode::QuickBite,
+        ApothecaryMode::SquigRage,
+    ];
+
+    /// The variant of a discriminant; panics above `COUNT`.
+    #[inline]
+    pub const fn from_u8(n: u8) -> ApothecaryMode {
+        Self::ALL[n as usize]
+    }
+}
+
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
 pub enum SkillId {
     Block,
     Catch,

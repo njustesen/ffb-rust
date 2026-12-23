@@ -1,0 +1,282 @@
+//! The ported BB2025 step kinds, one module each, and the tables that tie them to the machine
+//! (`rules.rs`) and to the bridge.
+//!
+//! # What a step module holds
+//!
+//! - The payload layout: `pub const NAME: usize` per payload word (`Entry::p`), one word per
+//!   field of the engine step that lives longer than one execution.
+//! - `pub const FIELDS: &[Field]`: every such field as the engine step's JSON names it, so the
+//!   bridge can load an entry from the engine's stack. `pub const UNSET: &[&str]`: JSON keys of
+//!   fields the payload cannot hold (lists, injury results); a stack with one of them set is
+//!   not entered.
+//! - `pub fn start(ctx, e, fx) -> Flow` (`Step::start`), `pub fn command(ctx, e, a, fx) -> Flow`
+//!   (`Step::handle_command`, only for a step that waits), `pub fn set_param(e, p) -> Recv`
+//!   (`Step::set_parameter` with `consumes_parameter`; also called for the parameters a
+//!   sequence gives the step when it is built), and `pub fn init_param(e, p)` only when the
+//!   engine step overrides `init_parameter`.
+//!
+//! A rule path that is not ported returns `Flow::Unported`; a parameter the payload cannot
+//! hold returns `Recv::Unknown`. Both stop native play at that point and never guess.
+//!
+//! # Porting a step (the rules every module follows)
+//!
+//! 1. **The source is the engine's live BB2025 step**, the one `make_step_for` in
+//!    `ffb-engine/src/step/driver.rs` builds for `Rules::Bb2025` (several editions have a file
+//!    of the same name). The game runs on the newest server revision: every
+//!    `server_revision.is_on(..)` is true, `game.rules` is BB2025. Other editions are not
+//!    ported.
+//! 2. **Same state, same dice, same order.** Every change to the game the engine step makes is
+//!    made here, in the same order; every die is drawn in the same order on the same stream
+//!    (`Dice`). What is not state is left out: reports, sounds, animations, dialogs, debug
+//!    logs, statistics that no rule reads, the prompt object itself.
+//! 3. **Flow.** `StepOutcome::next()` → `Flow::Next`, `goto(l)` → `Flow::Goto(l)`, `cont()`
+//!    (with or without a prompt) → `Flow::Continue`, a repeat → `Flow::Repeat`;
+//!    `.publish(P)` → `fx.publish(key, value)`, `.then_publish` / `.then_push` likewise,
+//!    `push_self` → `fx.push_self()`, a pushed sequence → the generator in `seqs.rs`. A
+//!    generator that is not there yet: `Flow::Unported`.
+//! 4. **Parameter values** (`Param::v`, and the same in a payload word): boolean 0 / 1, label
+//!    `Label as i32`, player a slot ([`NO_PLAYER`] for none), coordinate `Coord::pack`, enum
+//!    its discriminant ([`NONE`] for none). MOVE_STACK carries only the path's length; the
+//!    squares are `Ctx::path`, which the publisher writes before it publishes.
+//! 5. **Unported is exact.** Port every condition that decides whether the step does anything;
+//!    return `Flow::Unported` at the branch that needs something the fast core does not hold
+//!    (an injury, a re-roll offer, a skill use prompt, a model field `Position` lacks), never
+//!    earlier and never by guessing. The cheap path (the step has nothing to do) must be
+//!    exact, because it is what runs for most players.
+//! 6. **No heap, no strings, no formatting** outside the unit tests (`tests/source_checks.rs`);
+//!    the unit-test module is the last item of the file.
+//! 7. **Unit tests** come from the engine step's own tests, for the paths that are ported, on
+//!    `Position::blank()` with players placed by hand. The differential runner of
+//!    `ffb-fast-bridge` then compares whole games.
+
+use crate::dice::Dice;
+use crate::enums::StepId;
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::rules::{goto_label, Action, Ctx};
+use crate::stack::Entry;
+
+// Group A: the tail of the Select sequence.
+#[cfg(feature = "wip_a")]
+pub mod end_selecting;
+#[cfg(feature = "wip_a")]
+pub mod jump_up;
+#[cfg(feature = "wip_a")]
+pub mod reset_fumblerooskie;
+#[cfg(feature = "wip_a")]
+pub mod stand_up;
+// Group B: the activation rolls.
+#[cfg(feature = "wip_b")]
+pub mod animal_savagery;
+#[cfg(feature = "wip_b")]
+pub mod blood_lust;
+#[cfg(feature = "wip_b")]
+pub mod bone_head;
+#[cfg(feature = "wip_b")]
+pub mod init_activation;
+#[cfg(feature = "wip_b")]
+pub mod really_stupid;
+#[cfg(feature = "wip_b")]
+pub mod set_defender;
+#[cfg(feature = "wip_b")]
+pub mod take_root;
+#[cfg(feature = "wip_b")]
+pub mod unchannelled_fury;
+// Group C: falls, injuries and the loose ball.
+#[cfg(feature = "wip_c")]
+pub mod apothecary;
+#[cfg(feature = "wip_c")]
+pub mod catch_scatter_throw_in;
+#[cfg(feature = "wip_c")]
+pub mod handle_drop_player_context;
+#[cfg(feature = "wip_c")]
+pub mod place_ball;
+#[cfg(feature = "wip_c")]
+pub mod steady_footing;
+#[cfg(feature = "wip_c")]
+pub mod trap_door;
+// Group D: the head of the Move sequence.
+#[cfg(feature = "wip_d")]
+pub mod dump_off;
+#[cfg(feature = "wip_d")]
+pub mod foul_appearance;
+#[cfg(feature = "wip_d")]
+pub mod hypnotic_gaze;
+#[cfg(feature = "wip_d")]
+pub mod init_moving;
+#[cfg(feature = "wip_d")]
+pub mod move_;
+#[cfg(feature = "wip_d")]
+pub mod move_ball_and_chain;
+#[cfg(feature = "wip_d")]
+pub mod trickster;
+// Group E: the tail of the Move sequence.
+#[cfg(feature = "wip_e")]
+pub mod diving_tackle;
+#[cfg(feature = "wip_e")]
+pub mod drop_diving_tackler;
+#[cfg(feature = "wip_e")]
+pub mod end_moving;
+#[cfg(feature = "wip_e")]
+pub mod fall_down;
+#[cfg(feature = "wip_e")]
+pub mod go_for_it;
+#[cfg(feature = "wip_e")]
+pub mod jump;
+#[cfg(feature = "wip_e")]
+pub mod move_dodge;
+#[cfg(feature = "wip_e")]
+pub mod pick_up;
+#[cfg(feature = "wip_e")]
+pub mod shadowing;
+#[cfg(feature = "wip_e")]
+pub mod tentacles;
+// Group F: the end of a player's action.
+#[cfg(feature = "wip_f")]
+pub mod end_feeding;
+#[cfg(feature = "wip_f")]
+pub mod init_feeding;
+#[cfg(feature = "wip_f")]
+pub mod place_carried_player;
+#[cfg(feature = "wip_f")]
+pub mod remove_target_selection_state;
+#[cfg(feature = "wip_f")]
+pub mod stalling_player;
+// Group G: the end of a turn.
+#[cfg(feature = "wip_g")]
+pub mod end_inducement;
+#[cfg(feature = "wip_g")]
+pub mod end_turn;
+#[cfg(feature = "wip_g")]
+pub mod forgone_stalling;
+#[cfg(feature = "wip_g")]
+pub mod init_inducement;
+#[cfg(feature = "wip_g")]
+pub mod pick_me_up;
+
+/// How a JSON field of an engine step maps to a payload word.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FieldKind {
+    /// `true` / `false` → 1 / 0.
+    Bool,
+    /// A JSON number.
+    Int,
+    /// A goto label (Java label string) → `Label as i16`.
+    Label,
+    /// A player id → slot.
+    Player,
+    /// `[x, y]` → `Coord::pack`.
+    Coord,
+    /// A `PlayerAction` name → its discriminant.
+    PlayerAction,
+    /// One of these JSON strings → its index in the list.
+    Names(&'static [&'static str]),
+    /// A list → 1 when it has elements, else 0. For a `moveStack`: the squares are in
+    /// `Ctx::path`, the step holds only whether it has them.
+    NonEmpty,
+}
+
+/// One field of an engine step: its JSON key, the payload word, the kind, and the payload value
+/// for a JSON `null` or a missing key.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Field {
+    pub json: &'static str,
+    pub at: usize,
+    pub kind: FieldKind,
+    pub absent: i16,
+}
+
+impl Field {
+    pub const fn new(json: &'static str, at: usize, kind: FieldKind, absent: i16) -> Field {
+        Field { json, at, kind, absent }
+    }
+    /// A boolean, `false` when absent.
+    pub const fn flag(json: &'static str, at: usize) -> Field {
+        Field::new(json, at, FieldKind::Bool, 0)
+    }
+    /// A goto label, `Label::None` when absent.
+    pub const fn label(json: &'static str, at: usize) -> Field {
+        Field::new(json, at, FieldKind::Label, 0)
+    }
+    /// A player id, `NO_PLAYER` when absent.
+    pub const fn player(json: &'static str, at: usize) -> Field {
+        Field::new(json, at, FieldKind::Player, NO_PLAYER)
+    }
+    /// A coordinate, `Coord::NONE` packed when absent.
+    pub const fn coord(json: &'static str, at: usize) -> Field {
+        Field::new(json, at, FieldKind::Coord, crate::geom::Coord::NONE.pack())
+    }
+}
+
+/// The payload and parameter value of "no player" (`NO_SLOT`).
+pub const NO_PLAYER: i16 = crate::board::NO_SLOT as i16;
+/// The payload and parameter value of "no value" for enums and numbers that have one
+/// (`Option::None`).
+pub const NONE: i16 = -1;
+
+/// The JSON description of a ported step kind.
+#[derive(Clone, Copy)]
+pub struct StepDef {
+    pub fields: &'static [Field],
+    pub unset: &'static [&'static str],
+}
+
+/// The ported kinds. A kind listed here may still report single paths unported.
+pub const fn def(step: StepId) -> Option<StepDef> {
+    Some(match step {
+        StepId::GotoLabel => StepDef { fields: goto_label::FIELDS, unset: &[] },
+        StepId::InitSelecting => StepDef { fields: crate::init_selecting::FIELDS, unset: crate::init_selecting::UNSET },
+        _ => return None,
+    })
+}
+
+pub const fn ported(step: StepId) -> bool {
+    def(step).is_some()
+}
+
+/// `Step::start`.
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    match e.step {
+        StepId::GotoLabel => goto_label::flow(e),
+        StepId::InitSelecting => crate::init_selecting::start(ctx, e, fx),
+        _ => Flow::Unported,
+    }
+}
+
+/// `Step::handle_command`.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    match e.step {
+        // step_goto_label.rs `handle_command` = `start`.
+        StepId::GotoLabel => goto_label::flow(e),
+        StepId::InitSelecting => crate::init_selecting::command(ctx, e, a, fx),
+        _ => Flow::Unported,
+    }
+}
+
+/// `Step::init_parameter`: a parameter a sequence gives its step when it is built. The engine's
+/// default is `set_parameter`; a step that overrides `init_parameter` gets its own arm here.
+pub fn init_param(e: &mut Entry, p: &Param) {
+    #[allow(clippy::match_single_binding)]
+    match e.step {
+        _ => {
+            let _ = set_param(e, p);
+        }
+    }
+}
+
+/// `Step::set_parameter` with `consumes_parameter`, for a published parameter.
+///
+/// A kind that is not ported cannot store the value. That is harmless (the machine halts before
+/// such a step runs, and the entry is marked stale) unless the engine step may consume the
+/// parameter or change the game on receiving it (`consumers::opaque_receiver`): then nobody
+/// here knows where the delivery stops, and the answer is `Recv::Unknown`.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    match e.step {
+        StepId::GotoLabel => goto_label::set_param(e, p),
+        StepId::InitSelecting => crate::init_selecting::set_param(e, p),
+        step if crate::consumers::opaque_receiver(step) => Recv::Unknown,
+        _ => {
+            e.flags |= crate::stack::F_STALE;
+            Recv::Pass
+        }
+    }
+}

@@ -5,9 +5,11 @@
 //! Payload layouts (`Entry::p`) are documented at each kind.
 
 use crate::dice::Dice;
-use crate::enums::{GameStatus, ParamKey, StepId};
+use crate::enums::{GameStatus, StepId};
+use crate::geom::Path;
 use crate::machine::{Flow, Fx, Param, Recv, Steps};
 use crate::stack::Entry;
+use crate::steps;
 use crate::state::Position;
 use core::marker::PhantomData;
 
@@ -15,6 +17,11 @@ use core::marker::PhantomData;
 pub struct Ctx<D: Dice> {
     pub pos: Position,
     pub dice: D,
+    /// The value of the last MOVE_STACK publish. The steps that keep the engine's `move_stack`
+    /// field hold only whether they have one; the squares are here. (Every change of a step's
+    /// copy in the engine is published, so the copies never differ; a position whose stack
+    /// steps hold different paths is not entered.)
+    pub path: Path,
 }
 
 /// A command from a coach. The kinds grow with the ported steps.
@@ -23,6 +30,13 @@ pub struct Action {
     pub kind: u8,
     pub a: i16,
     pub b: i16,
+    pub path: Path,
+}
+
+impl Action {
+    pub const fn new(kind: u8, a: i16, b: i16) -> Action {
+        Action { kind, a, b, path: Path::EMPTY }
+    }
 }
 
 /// `Action::kind` values.
@@ -30,6 +44,12 @@ pub mod act {
     /// `Action::ActivatePlayer` with a choice that declares one action and nothing else:
     /// `a` = the player's slot, `b` = the declared `PlayerAction`.
     pub const ACTIVATE: u8 = 1;
+    /// `Action::Move { path }`.
+    pub const MOVE: u8 = 2;
+    /// `Action::EndPlayerAction` (the deselect).
+    pub const END_PLAYER_ACTION: u8 = 3;
+    /// `Action::EndTurn`.
+    pub const END_TURN: u8 = 4;
 }
 
 pub struct Bb25<D>(PhantomData<D>);
@@ -37,9 +57,34 @@ pub struct Bb25<D>(PhantomData<D>);
 /// `StepGotoLabel` payload: the label, the alternate label (`Label::None` = none), and whether
 /// the alternate is used.
 pub mod goto_label {
+    use crate::enums::ParamKey;
+    use crate::machine::{Param, Recv};
+    use crate::stack::Entry;
+    use crate::steps::Field;
+
     pub const GOTO: usize = 0;
     pub const ALTERNATE: usize = 1;
     pub const USE_ALTERNATE: usize = 2;
+
+    pub const FIELDS: &[Field] = &[
+        Field::label("gotoLabel", GOTO),
+        Field::label("gotoLabelOnBlock", ALTERNATE),
+        Field::flag("useAlternateLabel", USE_ALTERNATE),
+    ];
+
+    /// step_goto_label.rs `set_parameter` / `consumes_parameter`.
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        match p.key {
+            ParamKey::GotoLabel => e.p[GOTO] = p.v as i16,
+            ParamKey::AlternateGotoLabel => e.p[ALTERNATE] = p.v as i16,
+            ParamKey::UseAlternateLabel => {
+                e.p[USE_ALTERNATE] = p.v as i16;
+                return Recv::Consumed;
+            }
+            _ => {}
+        }
+        Recv::Pass
+    }
 
     /// step_goto_label.rs `start`.
     pub fn flow(e: &crate::stack::Entry) -> crate::machine::Flow {
@@ -50,10 +95,9 @@ pub mod goto_label {
     }
 }
 
-/// The ported step kinds. A kind listed here may still report single paths unported
-/// (`Flow::Unported`).
+/// The ported step kinds (`steps::def`).
 pub const fn ported(step: StepId) -> bool {
-    matches!(step, StepId::GotoLabel | StepId::InitSelecting)
+    steps::ported(step)
 }
 
 impl<D: Dice> Steps for Bb25<D> {
@@ -61,46 +105,19 @@ impl<D: Dice> Steps for Bb25<D> {
     type Action = Action;
 
     fn ported(step: StepId) -> bool {
-        ported(step)
+        steps::ported(step)
     }
 
-    fn start(_ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-        match e.step {
-            // step_goto_label.rs `start`.
-            StepId::GotoLabel => goto_label::flow(e),
-            _ => Flow::Unported,
-        }
+    fn start(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        steps::start(ctx, e, fx)
     }
 
     fn command(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
-        match e.step {
-            // step_goto_label.rs `handle_command` = `start`.
-            StepId::GotoLabel => Self::start(ctx, e, fx),
-            StepId::InitSelecting => crate::init_selecting::command(&mut ctx.pos, e, a),
-            _ => Flow::Unported,
-        }
+        steps::command(ctx, e, a, fx)
     }
 
     fn set_param(_ctx: &mut Ctx<D>, e: &mut Entry, p: &Param) -> Recv {
-        match (e.step, p.key) {
-            // step_goto_label.rs `set_parameter` / `consumes_parameter`.
-            (StepId::GotoLabel, ParamKey::GotoLabel) => {
-                e.p[goto_label::GOTO] = p.v as i16;
-                Recv::Pass
-            }
-            (StepId::GotoLabel, ParamKey::AlternateGotoLabel) => {
-                e.p[goto_label::ALTERNATE] = p.v as i16;
-                Recv::Pass
-            }
-            (StepId::GotoLabel, ParamKey::UseAlternateLabel) => {
-                e.p[goto_label::USE_ALTERNATE] = p.v as i16;
-                Recv::Consumed
-            }
-            (StepId::GotoLabel, _) => Recv::Pass,
-            (StepId::InitSelecting, _) => crate::init_selecting::set_param(e, p),
-            // An unported kind: which keys it takes is not known here.
-            _ => Recv::Unknown,
-        }
+        steps::set_param(e, p)
     }
 
     fn on_push(_ctx: &mut Ctx<D>, _seq: &[Entry]) {}
@@ -114,7 +131,7 @@ impl<D: Dice> Steps for Bb25<D> {
 mod tests {
     use super::*;
     use crate::dice::SeededDice;
-    use crate::enums::Label;
+    use crate::enums::{Label, ParamKey};
     use crate::machine::Param;
 
     type R = Bb25<SeededDice>;

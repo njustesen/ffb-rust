@@ -410,7 +410,73 @@ pub struct Position {
     pub move_squares: MoveSquares,
 }
 
+impl TurnData {
+    /// A team's turn data with nothing used and nothing owned.
+    pub const BLANK: TurnData = TurnData {
+        turn_nr: 0,
+        rerolls: 0,
+        single_use_rerolls: 0,
+        rerolls_brilliant_coaching_one_drive: 0,
+        reroll_show_star_one_drive: 0,
+        rerolls_pump_up_the_crowd_one_drive: 0,
+        apothecaries: 0,
+        wandering_apothecaries: 0,
+        plague_doctors: 0,
+        leader_state: LeaderState::ALL[0],
+        flags: 0,
+        acted: 0,
+    };
+}
+
 impl Position {
+    /// An empty pitch in a regular home turn: no player placed, no ball, nobody acting, every
+    /// player with no stats and no skills. For unit tests and for building a position by hand.
+    pub fn blank() -> Position {
+        let mut id_rank = [0u8; crate::board::SLOTS];
+        let mut i = 0;
+        while i < crate::board::SLOTS {
+            id_rank[i] = i as u8;
+            i += 1;
+        }
+        Position {
+            g: Scalars {
+                status: GameStatus::Active,
+                turn_mode: TurnMode::Regular,
+                turn_mode_null: false,
+                last_turn_mode: None,
+                half: 1,
+                home_playing: true,
+                home_first_offense: true,
+                setup_offense: false,
+                defender: NO_SLOT,
+                defender_action: None,
+                thrower: NO_SLOT,
+                thrower_action: None,
+                pass_coordinate: Coord::NONE,
+                last_defender: NO_SLOT,
+                timeout_enforced: false,
+                concession_possible: false,
+                conceded_legally: false,
+                stalling: false,
+                home_additional_assists: 0,
+                away_additional_assists: 0,
+                score: [0; 2],
+                weather: Weather::Nice,
+                ball: Coord::NONE,
+                ball_moving: false,
+                ball_in_play: false,
+                out_of_bounds: false,
+                options: 0,
+                moles: [false; 2],
+            },
+            acting: Acting::NONE,
+            turn: [TurnData::BLANK; 2],
+            board: Board::new(id_rank),
+            players: [PlayerData::EMPTY; crate::board::SLOTS],
+            move_squares: MoveSquares::EMPTY,
+        }
+    }
+
     /// The turn data of the team that is playing (`home_playing`).
     #[inline]
     pub fn active_turn(&mut self) -> &mut TurnData {
@@ -445,6 +511,19 @@ mod tests {
         assert!(!s.intersects(&o));
         s.remove(first);
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn a_blank_position_is_an_empty_pitch_with_a_sound_board() {
+        let mut pos = Position::blank();
+        assert!(pos.board.check().is_ok());
+        assert_eq!(pos.acting.slot, NO_SLOT);
+        assert_eq!(pos.board.player_at(Coord::new(5, 5)), NO_SLOT);
+        pos.board.set_coord(3, Coord::new(5, 5));
+        pos.board.set_state(3, PState(crate::pstate::STANDING | crate::pstate::BIT_ACTIVE));
+        assert_eq!(pos.board.player_at(Coord::new(5, 5)), 3);
+        assert!(pos.is_active_team(3) && !pos.is_active_team(40));
+        assert!(pos.board.check().is_ok());
     }
 
     #[test]

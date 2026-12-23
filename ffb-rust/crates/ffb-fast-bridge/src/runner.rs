@@ -12,9 +12,12 @@ use ffb_engine::game_engine::GameEngine;
 use ffb_engine::step::GameState;
 use ffb_fast::dice::SeededDice;
 use ffb_fast::enums::{Label, StepId};
+use ffb_fast::geom::Path;
 use ffb_fast::machine::{Fx, Halt, Machine};
-use ffb_fast::rules::{self, act, goto_label, Action, Bb25, Ctx};
+use ffb_fast::rules::{self, act, Action, Bb25, Ctx};
 use ffb_fast::stack::{Entry, Stack};
+use ffb_fast::steps::FieldKind;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 type Rules = Bb25<SeededDice>;
@@ -36,32 +39,59 @@ pub struct Ledger {
 
 /// The payload of a ported kind from the engine step's JSON. An unported kind keeps an empty
 /// payload: the machine halts before it runs.
-pub fn load_payload(s: &OracleStep) -> Result<Entry, String> {
+pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     let mut e = s.entry;
-    let j = &s.json;
-    let label = |key: &str| -> Result<i16, String> {
-        match j.get(key).and_then(|v| v.as_str()) {
-            Some(l) if !l.is_empty() => Ok(label_of_java(l)? as i16),
-            _ => Ok(Label::None as i16),
-        }
+    let Some(def) = ffb_fast::steps::def(e.step) else { return Ok(e) };
+    let obj = s.json.as_object().ok_or("step JSON is not an object")?;
+    // `null`, `false`, an empty list or string: the field is not set.
+    let unset = |v: &Value| match v {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(a) => a.is_empty(),
+        Value::String(t) => t.is_empty(),
+        Value::Object(o) => o.is_empty(),
+        Value::Bool(true) | Value::Number(_) => false,
     };
-    if e.step == StepId::GotoLabel {
-        e.p[goto_label::GOTO] = label("gotoLabel")?;
-        e.p[goto_label::ALTERNATE] = label("gotoLabelOnBlock")?;
-        e.p[goto_label::USE_ALTERNATE] = j.get("useAlternateLabel").and_then(|v| v.as_bool()).unwrap_or(false) as i16;
+    for (key, v) in obj {
+        // `stepResult` is the same for every step that waits on the stack.
+        if key == "stepId" || key == "label" || key == "stepResult" || def.fields.iter().any(|f| f.json == key) {
+            continue;
+        }
+        // A field the payload does not hold (listed in the step's `UNSET` or not known at all).
+        if !unset(v) {
+            return Err(format!("{:?}.{key} is set", e.step));
+        }
     }
-    if e.step == StepId::InitSelecting {
-        use ffb_fast::init_selecting as s;
-        let flag = |key: &str| j.get(key).and_then(|v| v.as_bool()).unwrap_or(false) as i16;
-        e.p[s::GOTO_ON_END] = label("gotoLabelOnEnd")?;
-        e.p[s::DISPATCH] = match j.get("dispatchPlayerAction").and_then(|v| v.as_str()) {
-            Some(name) => ffb_model::enums::PlayerAction::for_name_loaded(name)
-                .ok_or_else(|| format!("unknown player action {name}"))? as i16,
-            None => s::NO_ACTION,
+    for f in def.fields {
+        let v = obj.get(f.json).unwrap_or(&Value::Null);
+        let bad = || format!("{:?}.{}: {v}", e.step, f.json);
+        e.p[f.at] = if f.kind == FieldKind::NonEmpty {
+            v.as_array().is_some_and(|a| !a.is_empty()) as i16
+        } else if v.is_null() {
+            f.absent
+        } else {
+            match f.kind {
+                FieldKind::NonEmpty => 0,
+                FieldKind::Bool => v.as_bool().ok_or_else(bad)? as i16,
+                FieldKind::Int => i16::try_from(v.as_i64().ok_or_else(bad)?).map_err(|_| bad())?,
+                FieldKind::Label => match v.as_str().ok_or_else(bad)? {
+                    "" => f.absent,
+                    l => label_of_java(l)? as i16,
+                },
+                FieldKind::Player => map.slot(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16,
+                FieldKind::Coord => {
+                    let xy = v.as_array().filter(|a| a.len() == 2).ok_or_else(bad)?;
+                    let (x, y) = (xy[0].as_i64().ok_or_else(bad)?, xy[1].as_i64().ok_or_else(bad)?);
+                    ffb_fast::geom::Coord::new(x as i8, y as i8).pack()
+                }
+                FieldKind::PlayerAction => {
+                    ffb_model::enums::PlayerAction::for_name_loaded(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16
+                }
+                FieldKind::Names(names) => {
+                    let name = v.as_str().ok_or_else(bad)?;
+                    names.iter().position(|n| *n == name).ok_or_else(bad)? as i16
+                }
+            }
         };
-        e.p[s::END_TURN] = flag("endTurn");
-        e.p[s::END_PLAYER_ACTION] = flag("endPlayerAction");
-        e.p[s::FORCE_GOTO] = flag("forceGotoOnDispatch");
     }
     Ok(e)
 }
@@ -70,8 +100,14 @@ pub fn load_payload(s: &OracleStep) -> Result<Entry, String> {
 pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
     match a {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Move, block_defender_id: None } => {
-            Some(Action { kind: act::ACTIVATE, a: map.slot(player_id)? as i16, b: ffb_fast::enums::PlayerAction::Move as i16 })
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Move as i16))
         }
+        EngineAction::Move { path } => {
+            let squares: Vec<_> = path.iter().map(|c| crate::convert::coord(*c).ok()).collect::<Option<_>>()?;
+            Some(Action { path: Path::from_slice(&squares)?, ..Action::new(act::MOVE, 0, 0) })
+        }
+        EngineAction::EndPlayerAction => Some(Action::new(act::END_PLAYER_ACTION, 0, 0)),
+        EngineAction::EndTurn => Some(Action::new(act::END_TURN, 0, 0)),
         _ => None,
     }
 }
@@ -81,6 +117,33 @@ struct Fast {
     ctx: Ctx<SeededDice>,
 }
 
+/// The one path the stack steps hold (`moveStack`), for `Ctx::path`. Steps with different
+/// paths cannot be held.
+fn stack_path(os: &OracleStack) -> Result<Path, String> {
+    let mut found: Option<Vec<ffb_fast::geom::Coord>> = None;
+    for s in os.current.iter().chain(os.steps.iter()) {
+        let Some(list) = s.json.get("moveStack").and_then(|v| v.as_array()) else { continue };
+        if list.is_empty() {
+            continue;
+        }
+        let mut squares = Vec::new();
+        for c in list {
+            // Java `FieldCoordinate.toJsonValue`: `[x, y]`.
+            let xy = c.as_array().filter(|a| a.len() == 2).ok_or("moveStack square")?;
+            let (x, y) = (xy[0].as_i64().ok_or("moveStack x")?, xy[1].as_i64().ok_or("moveStack y")?);
+            squares.push(ffb_fast::geom::Coord::new(x as i8, y as i8));
+        }
+        match &found {
+            Some(have) if *have != squares => return Err("two move stacks".into()),
+            _ => found = Some(squares),
+        }
+    }
+    match found {
+        Some(squares) => Path::from_slice(&squares).ok_or_else(|| "a long move stack".to_string()),
+        None => Ok(Path::EMPTY),
+    }
+}
+
 fn collections_seed(g: &GameState) -> Result<u64, String> {
     // `JavaRandom` keeps its state private and prints it.
     let d = format!("{:?}", g.game().collections_rng);
@@ -88,19 +151,19 @@ fn collections_seed(g: &GameState) -> Result<u64, String> {
     digits.parse::<u64>().map_err(|_| format!("collections stream: {d}"))
 }
 
-fn loaded(os: &OracleStack) -> Result<(Stack, Option<Entry>), String> {
+fn loaded(os: &OracleStack, map: &SlotMap) -> Result<(Stack, Option<Entry>), String> {
     let mut stack = Stack::new();
     for s in os.steps.iter().rev() {
-        if !stack.push(load_payload(s)?) {
+        if !stack.push(load_payload(s, map)?) {
             return Err("stack overflow".into());
         }
     }
-    Ok((stack, os.current.as_ref().map(load_payload).transpose()?))
+    Ok((stack, os.current.as_ref().map(|s| load_payload(s, map)).transpose()?))
 }
 
 fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, String> {
     let os = oracle_stack(g)?;
-    let (stack, current) = loaded(&os)?;
+    let (stack, current) = loaded(&os, map)?;
     let current = current.ok_or("no waiting step")?;
     if !rules::ported(current.step) {
         return Err(format!("{:?}", current.step));
@@ -110,7 +173,7 @@ fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, String> {
     }
     let pos = position_of(g.game(), map)?;
     let dice = SeededDice::resume(seed, g.rng_call_count(), collections_seed(g)?);
-    Ok(Fast { m: Machine::at_decision(stack, current), ctx: Ctx { pos, dice } })
+    Ok(Fast { m: Machine::at_decision(stack, current), ctx: Ctx { pos, dice, path: stack_path(&os)? } })
 }
 
 /// The fast core against the engine at a decision both reached.
@@ -126,8 +189,14 @@ fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), String> {
     if f.ctx.dice.java_seed() != collections_seed(g)? {
         return Err("collections stream differs".into());
     }
-    let (stack, current) = loaded(&oracle_stack(g)?)?;
-    let same = |a: &Entry, b: &Entry| a.step == b.step && a.label == b.label && (!rules::ported(a.step) || a.p == b.p);
+    let os = oracle_stack(g)?;
+    // The squares matter only while a step holds a path (the payloads say which do).
+    let want = stack_path(&os)?;
+    if !want.is_empty() && want != f.ctx.path {
+        return Err(format!("move stack: engine {:?} fast {:?}", want.as_slice(), f.ctx.path.as_slice()));
+    }
+    let (stack, current) = loaded(&os, map)?;
+    let same =|a: &Entry, b: &Entry| a.step == b.step && a.label == b.label && (!rules::ported(a.step) || a.p == b.p);
     match (current.as_ref(), f.m.current()) {
         (Some(a), Some(b)) if same(a, b) => {}
         (a, b) => return Err(format!("waiting step: engine {a:?} fast {b:?}")),
@@ -263,9 +332,31 @@ mod tests {
         assert!(l.native > 1_000, "native {}", l.native);
     }
 
+    fn a_map() -> SlotMap {
+        SlotMap::of(new_oracle_game(1, "lineman", "lineman").game()).unwrap()
+    }
+
+    fn load(s: &OracleStep) -> Result<Entry, String> {
+        load_payload(s, &a_map())
+    }
+
+    /// A field the step's table does not name stops the entry when it is set, and only then.
+    #[test]
+    fn an_unknown_set_field_refuses_the_step() {
+        let step = |json| OracleStep { entry: Entry::new(StepId::GotoLabel), json };
+        assert!(load(&step(serde_json::json!({"stepId": "gotoLabel", "gotoLabel": "next", "other": null, "list": []}))).is_ok());
+        assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
+        assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
+        // An unported kind is taken as it is.
+        let unported = OracleStep { entry: Entry::new(StepId::Pass), json: serde_json::json!({"other": 3}) };
+        assert!(load(&unported).is_ok());
+    }
+
     #[test]
     fn an_init_selecting_payload_loads_from_the_engine_json() {
         use ffb_fast::init_selecting as s;
+        use ffb_fast::rules::goto_label;
+        let load_payload = |s: &OracleStep| load(s);
         let step = OracleStep {
             entry: Entry::new(StepId::InitSelecting),
             json: serde_json::json!({"gotoLabelOnEnd": "endSelecting", "dispatchPlayerAction": null, "endTurn": false,
@@ -285,6 +376,8 @@ mod tests {
 
     #[test]
     fn a_goto_label_payload_loads_from_the_engine_json() {
+        use ffb_fast::rules::goto_label;
+        let load_payload = |s: &OracleStep| load(s);
         let s = OracleStep {
             entry: Entry::new(StepId::GotoLabel),
             json: serde_json::json!({"gotoLabel": "next", "gotoLabelOnBlock": "endSelecting", "useAlternateLabel": true}),

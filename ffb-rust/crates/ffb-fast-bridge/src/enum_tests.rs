@@ -220,6 +220,32 @@ fn leader_state_has_the_engine_discriminants() {
 
 #[test]
 #[allow(non_snake_case)]
+fn apothecary_mode_has_the_engine_discriminants() {
+    let pairs: [(u8, u8, &str); 16] = [
+        (ffb_model::enums::ApothecaryMode::Attacker as u8, ffb_fast::enums::ApothecaryMode::Attacker as u8, "Attacker"),
+        (ffb_model::enums::ApothecaryMode::Away as u8, ffb_fast::enums::ApothecaryMode::Away as u8, "Away"),
+        (ffb_model::enums::ApothecaryMode::CrowdPush as u8, ffb_fast::enums::ApothecaryMode::CrowdPush as u8, "CrowdPush"),
+        (ffb_model::enums::ApothecaryMode::Defender as u8, ffb_fast::enums::ApothecaryMode::Defender as u8, "Defender"),
+        (ffb_model::enums::ApothecaryMode::Feeding as u8, ffb_fast::enums::ApothecaryMode::Feeding as u8, "Feeding"),
+        (ffb_model::enums::ApothecaryMode::Home as u8, ffb_fast::enums::ApothecaryMode::Home as u8, "Home"),
+        (ffb_model::enums::ApothecaryMode::SpecialEffect as u8, ffb_fast::enums::ApothecaryMode::SpecialEffect as u8, "SpecialEffect"),
+        (ffb_model::enums::ApothecaryMode::ThrownPlayer as u8, ffb_fast::enums::ApothecaryMode::ThrownPlayer as u8, "ThrownPlayer"),
+        (ffb_model::enums::ApothecaryMode::KickedPlayer as u8, ffb_fast::enums::ApothecaryMode::KickedPlayer as u8, "KickedPlayer"),
+        (ffb_model::enums::ApothecaryMode::HitPlayer as u8, ffb_fast::enums::ApothecaryMode::HitPlayer as u8, "HitPlayer"),
+        (ffb_model::enums::ApothecaryMode::Catcher as u8, ffb_fast::enums::ApothecaryMode::Catcher as u8, "Catcher"),
+        (ffb_model::enums::ApothecaryMode::TrapDoor as u8, ffb_fast::enums::ApothecaryMode::TrapDoor as u8, "TrapDoor"),
+        (ffb_model::enums::ApothecaryMode::AnimalSavagery as u8, ffb_fast::enums::ApothecaryMode::AnimalSavagery as u8, "AnimalSavagery"),
+        (ffb_model::enums::ApothecaryMode::DroppedByOwnPlayer as u8, ffb_fast::enums::ApothecaryMode::DroppedByOwnPlayer as u8, "DroppedByOwnPlayer"),
+        (ffb_model::enums::ApothecaryMode::QuickBite as u8, ffb_fast::enums::ApothecaryMode::QuickBite as u8, "QuickBite"),
+        (ffb_model::enums::ApothecaryMode::SquigRage as u8, ffb_fast::enums::ApothecaryMode::SquigRage as u8, "SquigRage"),
+    ];
+    for (engine, fast, name) in pairs {
+        assert_eq!(engine, fast, "{name}");
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
 fn skill_id_has_the_engine_discriminants() {
     let pairs: [(u8, u8, &str); 204] = [
         (ffb_model::enums::SkillId::Block as u8, ffb_fast::enums::SkillId::Block as u8, "Block"),

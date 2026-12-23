@@ -33,12 +33,89 @@ pub struct Coord {
     pub y: i8,
 }
 
+/// A list of squares in order: a move path (the engine's `MOVE_STACK`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Path {
+    n: u8,
+    sq: [Coord; Path::CAP],
+}
+
+impl Path {
+    pub const CAP: usize = 32;
+    pub const EMPTY: Path = Path { n: 0, sq: [Coord::NONE; Path::CAP] };
+
+    /// `None` when the squares do not fit.
+    pub fn from_slice(squares: &[Coord]) -> Option<Path> {
+        if squares.len() > Path::CAP {
+            return None;
+        }
+        let mut p = Path::EMPTY;
+        p.sq[..squares.len()].copy_from_slice(squares);
+        p.n = squares.len() as u8;
+        Some(p)
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[Coord] {
+        &self.sq[..self.n as usize]
+    }
+
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.n as usize
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.n == 0
+    }
+
+    /// The first `len` squares.
+    pub fn truncated(&self, len: usize) -> Path {
+        let mut p = *self;
+        if len < p.n as usize {
+            let mut i = len;
+            while i < p.n as usize {
+                p.sq[i] = Coord::NONE;
+                i += 1;
+            }
+            p.n = len as u8;
+        }
+        p
+    }
+
+    /// Takes the first square off (`Vec::remove(0)`).
+    pub fn pop_front(&mut self) -> Option<Coord> {
+        if self.n == 0 {
+            return None;
+        }
+        let first = self.sq[0];
+        let n = self.n as usize;
+        self.sq.copy_within(1..n, 0);
+        self.sq[n - 1] = Coord::NONE;
+        self.n -= 1;
+        Some(first)
+    }
+}
+
 impl Coord {
     pub const NONE: Coord = Coord { x: i8::MIN, y: i8::MIN };
 
     #[inline]
     pub const fn new(x: i8, y: i8) -> Coord {
         Coord { x, y }
+    }
+
+    /// The coordinate in one payload word (`Entry::p`, `Param::v`).
+    #[inline]
+    pub const fn pack(self) -> i16 {
+        ((self.x as i16) << 8) | (self.y as u8 as i16)
+    }
+
+    /// The coordinate of [`Coord::pack`].
+    #[inline]
+    pub const fn unpack(v: i16) -> Coord {
+        Coord { x: (v >> 8) as i8, y: v as i8 }
     }
 
     #[inline]

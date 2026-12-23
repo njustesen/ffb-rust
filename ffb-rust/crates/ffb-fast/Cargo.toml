@@ -7,3 +7,14 @@ description = "Fast BB2025 simulation core (docs/FAST_CORE_SPEC.md). No dependen
 # No dependencies on purpose (FAST_CORE_SPEC §3.1): sharing types with ffb-model would pull the
 # string ids and maps back in. Agreement with the existing engine is proven in ffb-fast-bridge.
 [dependencies]
+
+# Step modules that are written but not yet wired into `steps::def` compile only under their
+# group's feature, so unfinished work in one group never breaks the build of another.
+[features]
+wip_a = []
+wip_b = []
+wip_c = []
+wip_d = []
+wip_e = []
+wip_f = []
+wip_g = []

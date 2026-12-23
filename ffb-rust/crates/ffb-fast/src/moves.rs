@@ -109,6 +109,47 @@ pub fn is_next_move_going_for_it(pos: &Position) -> bool {
     }
 }
 
+/// `UtilServerPlayerMove::trim_unsafe_move_stack` (TRIM_UNSAFE_MOVE_STACK on): the first square
+/// must be next to `from`, else the path is emptied; every later square that would need a roll
+/// (not adjacent, a dodge, a rush) is cut together with the rest. A jump's first square is
+/// unported.
+pub fn trim_unsafe_move_stack(pos: &Position, from: Coord, path: &crate::geom::Path, jumping: bool) -> Result<crate::geom::Path, Unported> {
+    let slot = pos.acting.slot;
+    if from == Coord::NONE || path.is_empty() || slot == NO_SLOT {
+        return Ok(*path);
+    }
+    if jumping {
+        return Err(Unported("jump path"));
+    }
+    let squares = path.as_slice();
+    if from.distance_in_steps(squares[0]) != 1 {
+        return Ok(crate::geom::Path::EMPTY);
+    }
+    let p = &pos.players[slot as usize];
+    let ma = p.stats[stat::MA] as i16;
+    let mut previous = squares[0];
+    let mut simulated_current_move = pos.acting.current_move + 1;
+    for (i, &c) in squares.iter().enumerate().skip(1) {
+        // `step_requires_roll`
+        let dodging = !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING)
+            && adjacent_with_tacklezones(pos, !is_home_slot(slot), previous) > 0;
+        // `simulated_go_for_it`
+        let rush = if pos.g.turn_mode == TurnMode::KickoffReturn || is_pass_block(pos.g.turn_mode) {
+            false
+        } else if pos.acting.flag(ap::STANDING_UP) && !acted(pos) && !p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
+            3 >= ma
+        } else {
+            simulated_current_move >= ma
+        };
+        if previous.distance_in_steps(c) != 1 || dodging || rush {
+            return Ok(path.truncated(i));
+        }
+        simulated_current_move += 1;
+        previous = c;
+    }
+    Ok(*path)
+}
+
 /// `PlayerAction::is_moving`.
 pub fn is_moving(a: PlayerAction) -> bool {
     matches!(

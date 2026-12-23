@@ -1,0 +1,330 @@
+//! The BB2025 sequence generators (`ffb-engine/src/step/generator/bb2025/`), for the newest
+//! server revision (every switch on). One function per generator; each pushes its sequence
+//! through the effects of the running step (`Fx::push`).
+//!
+//! Parameter values: a label is `Label as i32`, a boolean 0 / 1, a player a slot
+//! (`steps::NO_PLAYER` for none), a coordinate `Coord::pack`, an enum its discriminant
+//! (`steps::NONE` for none). A MOVE_STACK parameter says only that there is a path (its
+//! length); the squares are in `Ctx::path`.
+
+use crate::board::Slot;
+use crate::enums::{ApothecaryMode, Label, ParamKey as K, PlayerAction, StepId};
+use crate::geom::Coord;
+use crate::machine::Fx;
+use crate::seq::Seq;
+use crate::steps::{NONE, NO_PLAYER};
+
+/// `TricksterTrigger`, in the engine's order.
+pub mod trickster_trigger {
+    pub const BLOCK: i32 = 0;
+    pub const HYPNOTIC_GAZE: i32 = 1;
+    pub const STAR_PLAYER_RULE: i32 = 2;
+}
+
+fn push(fx: &mut Fx, seq: &Seq) {
+    // A sequence that did not fit must not run as if it were whole.
+    if seq.overflow {
+        fx.mark_overflow();
+    } else {
+        fx.push(seq.as_slice());
+    }
+}
+
+/// `ActivationSequenceBuilder::add_to`.
+pub struct Activation {
+    pub failure_label: Label,
+    /// `with_old_defender`.
+    pub old_defender: Slot,
+    /// `with_eventual_defender`.
+    pub eventual_defender: Slot,
+    pub prevent_null_defender: bool,
+    /// `with_target_coordinate`.
+    pub target_coordinate: Coord,
+}
+
+impl Activation {
+    pub const fn new(failure_label: Label) -> Activation {
+        Activation {
+            failure_label,
+            old_defender: crate::board::NO_SLOT,
+            eventual_defender: crate::board::NO_SLOT,
+            prevent_null_defender: false,
+            target_coordinate: Coord::NONE,
+        }
+    }
+
+    pub fn add_to(&self, seq: &mut Seq) {
+        let fl = self.failure_label as i32;
+        seq.add(StepId::InitActivation, &[]);
+        // The engine gives ANIMAL_SAVAGERY the old defender and the target only when there is
+        // one.
+        let mut savagery = [(K::GotoLabelOnFailure, fl); 3];
+        let mut n = 1;
+        if self.old_defender != crate::board::NO_SLOT {
+            savagery[n] = (K::BlockDefenderId, self.old_defender as i32);
+            n += 1;
+        }
+        if self.target_coordinate.is_some() {
+            savagery[n] = (K::TargetCoordinate, self.target_coordinate.pack() as i32);
+            n += 1;
+        }
+        seq.add(StepId::AnimalSavagery, &savagery[..n]);
+        seq.add(StepId::SteadyFooting, &[]);
+        seq.add(StepId::HandleDropPlayerContext, &[]);
+        seq.add(StepId::PlaceBall, &[]);
+        seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::AnimalSavagery as i32)]);
+        seq.add(StepId::CatchScatterThrowIn, &[]);
+        if self.eventual_defender != crate::board::NO_SLOT {
+            seq.add(
+                StepId::SetDefender,
+                &[(K::BlockDefenderId, self.eventual_defender as i32), (K::IgnoreNullValue, self.prevent_null_defender as i32)],
+            );
+        }
+        seq.add(StepId::GotoLabel, &[(K::GotoLabel, Label::NEXT as i32), (K::AlternateGotoLabel, fl)]);
+        seq.add_labelled(StepId::BoneHead, Label::NEXT, &[(K::GotoLabelOnFailure, fl)]);
+        seq.add(StepId::ReallyStupid, &[(K::GotoLabelOnFailure, fl)]);
+        seq.add(StepId::TakeRoot, &[]);
+        seq.add(StepId::UnchannelledFury, &[(K::GotoLabelOnFailure, fl)]);
+        seq.add(StepId::BloodLust, &[(K::GotoLabelOnFailure, fl)]);
+    }
+}
+
+/// `generator/bb2025/select.rs` `SelectParams`. Block targets (a list) are not held: the
+/// sequence is built with none.
+pub struct SelectParams {
+    pub update_persistence: bool,
+    pub is_blitz_move: bool,
+}
+
+/// `Select::build_sequence`.
+pub fn select(fx: &mut Fx, params: &SelectParams) {
+    let mut seq = Seq::new();
+    let fl = Label::END_SELECTING;
+    seq.add(
+        StepId::InitSelecting,
+        &[(K::GotoLabelOnEnd, fl as i32), (K::UpdatePersistence, params.update_persistence as i32)],
+    );
+    Activation::new(fl).add_to(&mut seq);
+    seq.add(StepId::GotoLabel, &[(K::GotoLabel, Label::NEXT as i32), (K::AlternateGotoLabel, fl as i32)]);
+    seq.add_labelled(StepId::JumpUp, Label::NEXT, &[(K::GotoLabelOnFailure, fl as i32)]);
+    seq.add(StepId::StandUp, &[(K::GotoLabelOnFailure, fl as i32)]);
+    seq.add_labelled(
+        StepId::ResetFumblerooskie,
+        fl,
+        &[(K::InSelect, 1), (K::ResetForFailedBlock, params.is_blitz_move as i32)],
+    );
+    seq.add(StepId::EndSelecting, &[(K::BlockTargets, 0)]);
+    push(fx, &seq);
+}
+
+/// `generator/bb2025/move_.rs` `MoveParams`. The path itself is `Ctx::path`; the ball and
+/// chain re-roll setting (a string) is not held.
+pub struct MoveParams {
+    /// The path has squares (`!move_stack.is_empty()`); its length.
+    pub move_stack_len: usize,
+    pub gaze_victim: Slot,
+    pub move_start: Coord,
+    pub bloodlust_action: Option<PlayerAction>,
+}
+
+/// `Move::build_sequence`.
+pub fn move_(fx: &mut Fx, params: &MoveParams) {
+    let mut seq = Seq::new();
+    let fl = Label::END_MOVING as i32;
+    let fall = Label::STEADY_FOOTING as i32;
+    let victim = if params.gaze_victim == crate::board::NO_SLOT { NO_PLAYER as i32 } else { params.gaze_victim as i32 };
+    let init = [
+        (K::GotoLabelOnEnd, fl),
+        (K::GazeVictimId, victim),
+        (K::BallAndChainRrSetting, NONE as i32),
+        (K::MoveStack, params.move_stack_len as i32),
+    ];
+    seq.add(StepId::InitMoving, if params.move_stack_len > 0 { &init[..] } else { &init[..3] });
+    let mut activation = Activation::new(Label::END_MOVING);
+    activation.eventual_defender = params.gaze_victim;
+    activation.prevent_null_defender = true;
+    activation.add_to(&mut seq);
+    seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, fl)]);
+    seq.add(StepId::DumpOff, &[]);
+    seq.add(StepId::Trickster, &[(K::TricksterTrigger, trickster_trigger::HYPNOTIC_GAZE)]);
+    seq.add_labelled(StepId::HypnoticGaze, Label::HYPNOTIC_GAZE, &[(K::GotoLabelOnEnd, fl)]);
+    seq.add(
+        StepId::MoveBallAndChain,
+        &[(K::GotoLabelOnEnd, fl), (K::GotoLabelOnFallDown, Label::FALL_DOWN as i32)],
+    );
+    seq.add(StepId::Move, &[]);
+    seq.add(StepId::GoForIt, &[(K::GotoLabelOnFailure, fall)]);
+    seq.add(StepId::GoForIt, &[(K::GotoLabelOnFailure, fall), (K::BallAndChainGfi, 1)]);
+    seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
+    seq.add(StepId::Tentacles, &[(K::GotoLabelOnSuccess, fl)]);
+    let jump = [(K::GotoLabelOnFailure, fall), (K::MoveStart, params.move_start.pack() as i32)];
+    seq.add(StepId::Jump, if params.move_start.is_some() { &jump[..] } else { &jump[..1] });
+    seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
+    seq.add(StepId::MoveDodge, &[(K::GotoLabelOnFailure, fall)]);
+    seq.add(StepId::DivingTackle, &[(K::GotoLabelOnSuccess, Label::RETRY_DODGE as i32)]);
+    seq.jump(Label::SHADOWING);
+    seq.add_labelled(StepId::MoveDodge, Label::RETRY_DODGE, &[(K::GotoLabelOnFailure, fall)]);
+    seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
+    seq.add(StepId::DropDivingTackler, &[]);
+    seq.add_labelled(StepId::Shadowing, Label::SHADOWING, &[]);
+    seq.add(StepId::PickUp, &[(K::GotoLabelOnFailure, Label::SCATTER_BALL as i32)]);
+    seq.jump(Label::SCATTER_BALL);
+    seq.add_labelled(StepId::DropDivingTackler, Label::FALL_DOWN, &[]);
+    seq.add(StepId::Shadowing, &[]);
+    seq.add(StepId::FallDown, &[]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::PlaceBall, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
+    seq.add_labelled(StepId::TrapDoor, Label::SCATTER_BALL, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::TrapDoor as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    match params.bloodlust_action {
+        Some(a) => seq.add_labelled(StepId::EndMoving, Label::END_MOVING, &[(K::BloodLustAction, a as i32)]),
+        None => seq.add_labelled(StepId::EndMoving, Label::END_MOVING, &[]),
+    }
+    push(fx, &seq);
+}
+
+/// `generator/bb2025/end_player_action.rs` `EndPlayerActionParams`.
+pub struct EndPlayerActionParams {
+    pub feeding_allowed: bool,
+    pub end_player_action: bool,
+    pub end_turn: bool,
+    pub check_forgo: bool,
+}
+
+/// `EndPlayerAction::build_sequence`.
+pub fn end_player_action(fx: &mut Fx, params: &EndPlayerActionParams) {
+    let mut seq = Seq::new();
+    let fl = Label::END_FEEDING;
+    seq.add(StepId::PlaceCarriedPlayer, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::CrowdPush as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::RemoveTargetSelectionState, &[]);
+    seq.add(StepId::ResetFumblerooskie, &[(K::ResetForFailedBlock, 0), (K::EndPlayerAction, 1)]);
+    seq.add(
+        StepId::InitFeeding,
+        &[
+            (K::GotoLabelOnEnd, fl as i32),
+            (K::FeedingAllowed, params.feeding_allowed as i32),
+            (K::EndPlayerAction, params.end_player_action as i32),
+            (K::EndTurn, params.end_turn as i32),
+        ],
+    );
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Feeding as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::StallingPlayer, fl, &[]);
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::PlaceBall, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::EndFeeding, &[(K::CheckForgo, params.check_forgo as i32)]);
+    push(fx, &seq);
+}
+
+/// `generator/bb2025/end_turn.rs` `EndTurn::build_sequence`.
+pub fn end_turn(fx: &mut Fx, check_forgo: bool) {
+    let mut seq = Seq::new();
+    seq.add(StepId::ForgoneStalling, &[(K::CheckForgo, check_forgo as i32)]);
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::PlaceBall, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::EndTurn, &[]);
+    push(fx, &seq);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stack::Entry;
+
+    fn pushed(build: impl Fn(&mut Fx)) -> Vec<Entry> {
+        let mut fx = Box::new(Fx::new());
+        build(&mut fx);
+        fx.pushed().to_vec()
+    }
+
+    fn ids(seq: &[Entry]) -> Vec<StepId> {
+        seq.iter().map(|e| e.step).collect()
+    }
+
+    /// generator/bb2025/select.rs tests: INIT_SELECTING first, END_SELECTING last,
+    /// RESET_FUMBLEROOSKIE carries the END_SELECTING label, no FOUL_APPEARANCE.
+    #[test]
+    fn the_select_sequence_has_the_engines_shape() {
+        let s = pushed(|fx| select(fx, &SelectParams { update_persistence: false, is_blitz_move: false }));
+        assert_eq!(s[0].step, StepId::InitSelecting);
+        assert_eq!(s.last().unwrap().step, StepId::EndSelecting);
+        let reset = s.iter().find(|e| e.step == StepId::ResetFumblerooskie).unwrap();
+        assert_eq!(reset.label, Label::END_SELECTING);
+        assert!(!ids(&s).contains(&StepId::FoulAppearance));
+        // 1 + 13 activation steps + GOTO_LABEL, JUMP_UP, STAND_UP, RESET_FUMBLEROOSKIE, END_SELECTING.
+        assert_eq!(s.len(), 19);
+        assert_eq!(s[0].p[crate::init_selecting::GOTO_ON_END], Label::END_SELECTING as i16);
+    }
+
+    /// activation_sequence_builder.rs tests: thirteen steps without a defender, INIT_ACTIVATION
+    /// first, BONE_HEAD labelled NEXT at index 8; SET_DEFENDER only with an eventual defender.
+    #[test]
+    fn the_activation_block_has_the_engines_shape() {
+        let mut seq = Seq::new();
+        Activation::new(Label::END).add_to(&mut seq);
+        let s = seq.as_slice();
+        assert_eq!(s.len(), 13);
+        assert_eq!(s[0].step, StepId::InitActivation);
+        assert_eq!((s[8].step, s[8].label), (StepId::BoneHead, Label::NEXT));
+        assert_eq!(s[7].p[crate::rules::goto_label::ALTERNATE], Label::END as i16);
+        let mut seq = Seq::new();
+        let mut a = Activation::new(Label::END);
+        a.eventual_defender = 3;
+        a.add_to(&mut seq);
+        assert_eq!(seq.as_slice().len(), 14);
+        assert_eq!(seq.as_slice()[7].step, StepId::SetDefender);
+    }
+
+    /// generator/bb2025/move_.rs tests: INIT_MOVING first, END_MOVING last with its label, three
+    /// STEADY_FOOTING labels, two GO_FOR_IT, the RETRY_DODGE and FALL_DOWN labels, TRICKSTER
+    /// before HYPNOTIC_GAZE, HANDLE_DROP_PLAYER_CONTEXT after FALL_DOWN, two PLACE_BALL.
+    #[test]
+    fn the_move_sequence_has_the_engines_shape() {
+        let s = pushed(|fx| {
+            move_(fx, &MoveParams { move_stack_len: 0, gaze_victim: crate::board::NO_SLOT, move_start: Coord::NONE, bloodlust_action: None })
+        });
+        let id = ids(&s);
+        assert_eq!(id[0], StepId::InitMoving);
+        assert_eq!((s.last().unwrap().step, s.last().unwrap().label), (StepId::EndMoving, Label::END_MOVING));
+        assert_eq!(s.iter().filter(|e| e.step == StepId::SteadyFooting && e.label == Label::STEADY_FOOTING).count(), 3);
+        assert_eq!(id.iter().filter(|i| **i == StepId::GoForIt).count(), 2);
+        assert_eq!(id.iter().filter(|i| **i == StepId::PlaceBall).count(), 2);
+        assert!(s.iter().any(|e| e.step == StepId::MoveDodge && e.label == Label::RETRY_DODGE));
+        assert!(s.iter().any(|e| e.step == StepId::DropDivingTackler && e.label == Label::FALL_DOWN));
+        let gaze = id.iter().position(|i| *i == StepId::HypnoticGaze).unwrap();
+        assert_eq!(id[gaze - 1], StepId::Trickster);
+        assert_eq!(s[gaze].label, Label::HYPNOTIC_GAZE);
+        let fall = id.iter().position(|i| *i == StepId::FallDown).unwrap();
+        assert_eq!(id[fall + 1], StepId::HandleDropPlayerContext);
+        assert_eq!(s.len(), 46);
+    }
+
+    /// generator/bb2025/end_player_action.rs and end_turn.rs tests.
+    #[test]
+    fn the_end_sequences_have_the_engines_shape() {
+        let s = pushed(|fx| {
+            end_player_action(fx, &EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn: false, check_forgo: false })
+        });
+        let id = ids(&s);
+        assert_eq!(id[0], StepId::PlaceCarriedPlayer);
+        assert_eq!(id[3], StepId::RemoveTargetSelectionState);
+        assert_eq!(*id.last().unwrap(), StepId::EndFeeding);
+        assert!(s.iter().any(|e| e.step == StepId::StallingPlayer && e.label == Label::END_FEEDING));
+        assert_eq!(s.len(), 15);
+        let s = pushed(|fx| end_turn(fx, true));
+        let id = ids(&s);
+        assert_eq!(id.len(), 7);
+        assert_eq!((id[0], id[1], id[2], id[6]), (StepId::ForgoneStalling, StepId::SteadyFooting, StepId::HandleDropPlayerContext, StepId::EndTurn));
+    }
+}

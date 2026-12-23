@@ -15,6 +15,8 @@ pub struct Census {
     /// (waiting step, prompt kind) → decisions.
     pub waits: BTreeMap<(String, String), u64>,
     pub deepest_stack: usize,
+    /// Waiting step, command kind and the steps started until the next decision → times.
+    pub trails: BTreeMap<String, u64>,
 }
 
 fn prompt_kind(p: &ffb_model::prompts::AgentPrompt) -> String {
@@ -40,7 +42,20 @@ pub fn census_game(seed: u64, home: &str, away: &str, agent: AgentKind, c: &mut 
         c.decisions += 1;
         let side = g.active_side();
         let action = p.act(&g);
-        if g.apply(side, action).is_err() {
+        let at = oracle_stack(&g).ok().and_then(|os| os.current).map(|s| format!("{:?}", s.entry.step)).unwrap_or_default();
+        let what = format!("{action:?}");
+        let what = what.split([' ', '{', '(']).next().unwrap_or("").to_string();
+        g.begin_step_log();
+        let failed = g.apply(side, action).is_err();
+        let mut trail = format!("{at} <{what}>");
+        for (_, line) in g.take_step_log() {
+            if let Some(name) = line.strip_prefix("Current Step is ") {
+                trail.push(' ');
+                trail.push_str(name);
+            }
+        }
+        *c.trails.entry(trail).or_default() += 1;
+        if failed {
             break;
         }
     }
@@ -66,5 +81,11 @@ impl Census {
         for ((step, prompt), v) in waits {
             println!("WAIT {v:>8} {step} {prompt}");
         }
+        let mut trails: Vec<_> = self.trails.iter().collect();
+        trails.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        for (trail, v) in trails.iter().take(60) {
+            println!("TRAIL {v:>7} {trail}");
+        }
+        println!("TRAILS {} kinds", trails.len());
     }
 }

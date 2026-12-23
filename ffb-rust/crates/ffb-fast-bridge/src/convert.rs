@@ -68,7 +68,7 @@ impl SlotMap {
     }
 }
 
-fn coord(c: FieldCoordinate) -> Result<Coord, String> {
+pub fn coord(c: FieldCoordinate) -> Result<Coord, String> {
     if (-100..=100).contains(&c.x) && (-100..=100).contains(&c.y) {
         Ok(Coord::new(c.x as i8, c.y as i8))
     } else {
