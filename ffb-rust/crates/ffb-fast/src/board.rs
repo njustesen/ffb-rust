@@ -1,0 +1,343 @@
+//! Players on the field: slots, squares, state words (FAST_CORE_SPEC §4.2, §4.3).
+//!
+//! Re-expresses the player part of `ffb-model/src/model/field_model.rs` (`player_coordinates`,
+//! `player_states`, `coordinate_arrival`, `arrival_counter`, `player_at`). All writes go through
+//! the setters here, which keep the square table in step (F3.4).
+//!
+//! Not yet carried, so the bridge must not enter a position that has them: the carried-player
+//! observer and the chomp observer of `set_player_coordinate` / `set_player_state`.
+
+use crate::geom::{Coord, SQUARES};
+use crate::pstate::PState;
+
+/// Slots per team. Home is 0..32, away 32..64.
+pub const TEAM_SLOTS: usize = 32;
+pub const SLOTS: usize = 2 * TEAM_SLOTS;
+pub type Slot = u8;
+pub const NO_SLOT: Slot = 0xff;
+
+#[inline]
+pub const fn is_home_slot(s: Slot) -> bool {
+    (s as usize) < TEAM_SLOTS
+}
+
+#[derive(Clone, Copy)]
+pub struct Board {
+    /// `Coord::NONE` = no entry in the engine's `player_coordinates`.
+    coord: [Coord; SLOTS],
+    state: [PState; SLOTS],
+    /// Bit per slot: the engine's `player_states` has an entry.
+    has_state: u64,
+    /// The engine's `coordinate_arrival`; 0 = never stamped.
+    arrival: [u32; SLOTS],
+    arrival_counter: u32,
+    /// Order of the player ids as strings; breaks an arrival tie as the engine's `player_at`
+    /// does. Fixed for the match.
+    id_rank: [u8; SLOTS],
+    /// Per pitch square: the slot `player_at` answers, or `NO_SLOT`.
+    top: [Slot; SQUARES],
+    /// Per pitch square: how many slots stand on it.
+    count: [u8; SQUARES],
+}
+
+impl Board {
+    pub const fn new(id_rank: [u8; SLOTS]) -> Board {
+        Board {
+            coord: [Coord::NONE; SLOTS],
+            state: [PState(0); SLOTS],
+            has_state: 0,
+            arrival: [0; SLOTS],
+            arrival_counter: 0,
+            id_rank,
+            top: [NO_SLOT; SQUARES],
+            count: [0; SQUARES],
+        }
+    }
+
+    // ── reads ────────────────────────────────────────────────────────────────
+
+    /// `FieldModel::player_coordinate`; `Coord::NONE` for `None`.
+    #[inline]
+    pub fn coord(&self, s: Slot) -> Coord {
+        self.coord[s as usize]
+    }
+
+    /// `FieldModel::player_state`.
+    #[inline]
+    pub fn state(&self, s: Slot) -> Option<PState> {
+        if self.has_state >> s & 1 == 1 {
+            Some(self.state[s as usize])
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn arrival(&self, s: Slot) -> u32 {
+        self.arrival[s as usize]
+    }
+
+    #[inline]
+    pub fn arrival_counter(&self) -> u32 {
+        self.arrival_counter
+    }
+
+    /// `FieldModel::player_at` for a pitch square: the last player to arrive on it. Off the pitch
+    /// (boxes hold many players) it answers by a scan, as the engine does.
+    #[inline]
+    pub fn player_at(&self, c: Coord) -> Slot {
+        if c.is_on_pitch() {
+            self.top[c.index()]
+        } else if c.is_none() {
+            NO_SLOT
+        } else {
+            self.scan_top(c)
+        }
+    }
+
+    /// How many players stand on a pitch square.
+    #[inline]
+    pub fn count_at(&self, c: Coord) -> u8 {
+        if c.is_on_pitch() {
+            self.count[c.index()]
+        } else {
+            0
+        }
+    }
+
+    fn scan_top(&self, c: Coord) -> Slot {
+        let mut best = NO_SLOT;
+        let mut best_key = (0u32, 0u8);
+        let mut s = 0;
+        while s < SLOTS {
+            if self.coord[s] == c {
+                let key = (self.arrival[s], self.id_rank[s]);
+                if best == NO_SLOT || key > best_key {
+                    best = s as Slot;
+                    best_key = key;
+                }
+            }
+            s += 1;
+        }
+        best
+    }
+
+    // ── writes ───────────────────────────────────────────────────────────────
+
+    /// `FieldModel::set_player_state`.
+    #[inline]
+    pub fn set_state(&mut self, s: Slot, state: PState) {
+        self.state[s as usize] = state;
+        self.has_state |= 1 << s;
+    }
+
+    /// `FieldModel::set_player_coordinate`: only a changed coordinate takes a new arrival stamp.
+    pub fn set_coord(&mut self, s: Slot, c: Coord) {
+        let old = self.coord[s as usize];
+        if old == c {
+            return;
+        }
+        self.arrival_counter += 1;
+        self.arrival[s as usize] = self.arrival_counter;
+        self.coord[s as usize] = c;
+        self.left(old);
+        if c.is_on_pitch() {
+            let i = c.index();
+            self.count[i] += 1;
+            // The newest stamp is the largest, so the arriving player is the square's answer.
+            self.top[i] = s;
+        }
+    }
+
+    /// `FieldModel::remove_player_coordinate`: the coordinate only; state and stamp stay.
+    pub fn remove_coord(&mut self, s: Slot) {
+        let old = self.coord[s as usize];
+        self.coord[s as usize] = Coord::NONE;
+        self.left(old);
+    }
+
+    /// `FieldModel::remove_player`: coordinate and state.
+    pub fn remove(&mut self, s: Slot) {
+        self.remove_coord(s);
+        self.has_state &= !(1 << s);
+        self.state[s as usize] = PState(0);
+    }
+
+    fn left(&mut self, old: Coord) {
+        if old.is_on_pitch() {
+            let i = old.index();
+            self.count[i] -= 1;
+            self.top[i] = if self.count[i] == 0 { NO_SLOT } else { self.scan_top(old) };
+        }
+    }
+
+    /// Bridge entry: put a slot as the engine has it, stamp included, without drawing a new
+    /// stamp. Call `load_done` after the last slot.
+    pub fn load(&mut self, s: Slot, c: Coord, state: Option<PState>, arrival: u32) {
+        self.coord[s as usize] = c;
+        self.arrival[s as usize] = arrival;
+        match state {
+            Some(st) => self.set_state(s, st),
+            None => {
+                self.has_state &= !(1 << s);
+                self.state[s as usize] = PState(0);
+            }
+        }
+    }
+
+    /// Bridge entry: the engine's counter, then the square table from the slots.
+    pub fn load_done(&mut self, arrival_counter: u32) {
+        self.arrival_counter = arrival_counter;
+        self.top = [NO_SLOT; SQUARES];
+        self.count = [0; SQUARES];
+        let mut s = 0;
+        while s < SLOTS {
+            let c = self.coord[s];
+            if c.is_on_pitch() {
+                self.count[c.index()] += 1;
+            }
+            s += 1;
+        }
+        let mut i = 0;
+        while i < SQUARES {
+            if self.count[i] > 0 {
+                self.top[i] = self.scan_top(Coord::from_index(i));
+            }
+            i += 1;
+        }
+    }
+
+    /// F3.4: the square table agrees with the slots. For debug builds and tests.
+    pub fn check(&self) -> Result<(), &'static str> {
+        let mut count = [0u8; SQUARES];
+        let mut s = 0;
+        while s < SLOTS {
+            let c = self.coord[s];
+            if c.is_on_pitch() {
+                count[c.index()] += 1;
+            }
+            if self.arrival[s] > self.arrival_counter {
+                return Err("arrival stamp above the counter");
+            }
+            s += 1;
+        }
+        let mut i = 0;
+        while i < SQUARES {
+            if count[i] != self.count[i] {
+                return Err("square count differs from the slots");
+            }
+            let want = if count[i] == 0 { NO_SLOT } else { self.scan_top(Coord::from_index(i)) };
+            if self.top[i] != want {
+                return Err("square answer differs from the slots");
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::RSV_HOME_X;
+    use crate::pstate::{self, PState};
+
+    fn board() -> Board {
+        let mut rank = [0u8; SLOTS];
+        for (i, r) in rank.iter_mut().enumerate() {
+            *r = i as u8;
+        }
+        Board::new(rank)
+    }
+
+    #[test]
+    fn a_player_is_found_on_its_square_and_not_on_the_one_it_left() {
+        let mut b = board();
+        b.set_coord(3, Coord::new(5, 5));
+        assert_eq!(b.player_at(Coord::new(5, 5)), 3);
+        b.set_coord(3, Coord::new(6, 5));
+        assert_eq!(b.player_at(Coord::new(5, 5)), NO_SLOT);
+        assert_eq!(b.player_at(Coord::new(6, 5)), 3);
+        assert_eq!(b.arrival(3), 2);
+        b.check().unwrap();
+    }
+
+    #[test]
+    fn an_unchanged_coordinate_takes_no_new_stamp() {
+        let mut b = board();
+        b.set_coord(3, Coord::new(5, 5));
+        b.set_coord(3, Coord::new(5, 5));
+        assert_eq!(b.arrival(3), 1);
+        assert_eq!(b.arrival_counter(), 1);
+    }
+
+    #[test]
+    fn on_a_shared_square_the_last_arrival_answers() {
+        let mut b = board();
+        b.set_coord(1, Coord::new(5, 5));
+        b.set_coord(40, Coord::new(5, 5));
+        assert_eq!(b.count_at(Coord::new(5, 5)), 2);
+        assert_eq!(b.player_at(Coord::new(5, 5)), 40);
+        b.check().unwrap();
+        // The later one leaves: the earlier one answers again.
+        b.set_coord(40, Coord::new(7, 7));
+        assert_eq!(b.player_at(Coord::new(5, 5)), 1);
+        b.check().unwrap();
+        // The earlier one comes back onto the other: now it is the last arrival.
+        b.set_coord(1, Coord::new(7, 7));
+        assert_eq!(b.player_at(Coord::new(7, 7)), 1);
+        assert_eq!(b.player_at(Coord::new(5, 5)), NO_SLOT);
+        b.check().unwrap();
+    }
+
+    #[test]
+    fn unstamped_players_on_one_square_are_ordered_by_id_rank() {
+        let mut rank = [0u8; SLOTS];
+        rank[2] = 9;
+        rank[7] = 4;
+        let mut b = Board::new(rank);
+        b.load(2, Coord::new(1, 1), Some(PState(pstate::STANDING)), 0);
+        b.load(7, Coord::new(1, 1), Some(PState(pstate::STANDING)), 0);
+        b.load_done(0);
+        assert_eq!(b.player_at(Coord::new(1, 1)), 2);
+        b.check().unwrap();
+    }
+
+    #[test]
+    fn a_box_square_is_answered_by_scan() {
+        let mut b = board();
+        b.set_coord(4, Coord::new(RSV_HOME_X, 0));
+        b.set_coord(5, Coord::new(RSV_HOME_X, 1));
+        assert_eq!(b.player_at(Coord::new(RSV_HOME_X, 1)), 5);
+        assert_eq!(b.player_at(Coord::new(RSV_HOME_X, 2)), NO_SLOT);
+        assert_eq!(b.player_at(Coord::NONE), NO_SLOT);
+        b.check().unwrap();
+    }
+
+    #[test]
+    fn removing_the_coordinate_keeps_the_state_and_removing_the_player_drops_it() {
+        let mut b = board();
+        b.set_coord(4, Coord::new(3, 3));
+        b.set_state(4, PState(pstate::FALLING));
+        b.remove_coord(4);
+        assert!(b.coord(4).is_none());
+        assert_eq!(b.state(4), Some(PState(pstate::FALLING)));
+        assert_eq!(b.player_at(Coord::new(3, 3)), NO_SLOT);
+        // Coming back is a change: a new stamp.
+        b.set_coord(4, Coord::new(3, 3));
+        assert_eq!(b.arrival(4), 2);
+        b.remove(4);
+        assert_eq!(b.state(4), None);
+        b.check().unwrap();
+    }
+
+    #[test]
+    fn the_board_is_copied_by_value() {
+        let mut a = board();
+        a.set_coord(1, Coord::new(2, 2));
+        let mut b = a;
+        b.set_coord(1, Coord::new(3, 3));
+        assert_eq!(a.player_at(Coord::new(2, 2)), 1);
+        assert_eq!(b.player_at(Coord::new(2, 2)), NO_SLOT);
+    }
+}

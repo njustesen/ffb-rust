@@ -8,3 +8,5 @@
 
 #[cfg(test)]
 mod dice_tests;
+#[cfg(test)]
+mod model_tests;
