@@ -85,7 +85,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             // tracked outside the activation.
             pos.acting.used_skills.insert(skill);
             if !SkillSet(SKILLS_USAGE_REGULAR).has(skill) {
-                pos.players[slot as usize].used.insert(skill);
+                pos.used[slot as usize].insert(skill);
             }
         }
     }
@@ -142,7 +142,7 @@ mod tests {
             set.insert(*s);
         }
         let mut pos = Position::blank();
-        pos.players[P as usize] = PlayerData::new([6, 3, 3, 4, 8], set, SkillSet::EMPTY, PropSet::EMPTY);
+        pos.players[P as usize] = PlayerData::new([6, 3, 3, 4, 8], set, PropSet::EMPTY);
         pos.board.set_coord(P, Coord::new(5, 5));
         pos.board.set_state(P, PState(MOVING | BIT_ACTIVE));
         pos.acting.slot = P;
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(run(&mut ctx, &mut entry(Coord::new(6, 5), 0)), Flow::Next);
         assert!(ctx.pos.acting.used_skills.has(SkillId::BurstOfSpeed));
         assert_eq!(
-            ctx.pos.players[P as usize].used.has(SkillId::BurstOfSpeed),
+            ctx.pos.used[P as usize].has(SkillId::BurstOfSpeed),
             !SkillSet(SKILLS_USAGE_REGULAR).has(SkillId::BurstOfSpeed)
         );
 
@@ -287,7 +287,7 @@ mod tests {
         ctx.pos.acting.set_flag(ap::GOES_FOR_IT, true);
         assert_eq!(run(&mut ctx, &mut entry(Coord::new(6, 5), 0)), Flow::Next);
         assert!(ctx.pos.acting.used_skills.is_empty());
-        assert!(ctx.pos.players[P as usize].used.is_empty());
+        assert!(ctx.pos.used[P as usize].is_empty());
     }
 
     /// PLAYER_ENTERING_SQUARE reaches the steps below.

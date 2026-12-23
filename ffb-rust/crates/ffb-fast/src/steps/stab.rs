@@ -29,7 +29,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if e.p[USING] == 0 || slot == NO_SLOT || pos.g.defender == NO_SLOT {
         return Flow::Next;
     }
-    if !pos.players[slot as usize].has_unused_prop(prop::CAN_PERFORM_ARMOUR_ROLL_INSTEAD_OF_BLOCK) {
+    if !pos.has_unused_prop(slot, prop::CAN_PERFORM_ARMOUR_ROLL_INSTEAD_OF_BLOCK) {
         return Flow::Next;
     }
     Flow::Unported
@@ -86,7 +86,7 @@ mod tests {
         c.pos.g.defender = NO_SLOT;
         assert_eq!(run(&mut c, &mut using()), Flow::Next);
         let mut c = ctx(true);
-        c.pos.players[3].used.insert(SkillId::Stab);
+        c.pos.used[3].insert(SkillId::Stab);
         assert_eq!(run(&mut c, &mut using()), Flow::Next);
     }
 

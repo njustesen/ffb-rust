@@ -331,7 +331,7 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             return Caught::Unported;
         }
         if !rerolled && e.p[STATE] & USED == 0 {
-            if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) || reroll::has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+            if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) || reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
             {
                 return Caught::Unported;
             }
@@ -525,7 +525,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 || p.has_skill(SkillId::MonstrousMouth)
                 || p.has_skill(SkillId::ConsummateProfessional)
                 || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
-                || reroll::has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                || reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
                 || reroll::team_offer_any(pos, catcher) != Offer::Asked
             {
                 return Flow::Unported;

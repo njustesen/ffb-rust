@@ -13,6 +13,10 @@ ffb-engine = { path = "../ffb-engine" }
 ffb-parity = { path = "../ffb-parity" }
 serde_json = { workspace = true }
 
+[features]
+# `fast-bench --speed` prints the fast core's work counters per command kind.
+counters = ["ffb-fast/counters"]
+
 [[bin]]
 name = "fast-bench"
 path = "src/bin/fast_bench.rs"

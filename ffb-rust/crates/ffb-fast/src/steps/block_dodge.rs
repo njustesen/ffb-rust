@@ -105,7 +105,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // The hooks: Dodge, then an unused Watch Out.
     let dodging = defender != NO_SLOT && {
         let d = &pos.players[defender as usize];
-        d.has_skill(SkillId::Dodge) || (d.has_skill(SkillId::WatchOut) && !d.used.has(SkillId::WatchOut))
+        d.has_skill(SkillId::Dodge) || (d.has_skill(SkillId::WatchOut) && !pos.used[defender as usize].has(SkillId::WatchOut))
     };
     if dodging && e.p[OLD_DEFENDER_STATE] == 0 {
         return Flow::Unported;
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(run(&mut c, &mut e).0, Flow::Next);
         assert_eq!(c.pos.board.state(DEF), Some(PState(STANDING | BIT_ACTIVE)));
         let (mut c, mut e) = game(&[SkillId::WatchOut]);
-        c.pos.players[DEF as usize].used.insert(SkillId::WatchOut);
+        c.pos.used[DEF as usize].insert(SkillId::WatchOut);
         assert_eq!(run(&mut c, &mut e).0, Flow::Next);
         assert_eq!(c.pos.board.state(DEF), Some(PState(FALLING | BIT_ACTIVE)));
     }

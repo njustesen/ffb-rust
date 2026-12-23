@@ -11,7 +11,7 @@ use crate::board::Slot;
 use crate::enums::{ApothecaryMode, Label, ParamKey as K, PlayerAction, StepId};
 use crate::geom::Coord;
 use crate::machine::Fx;
-use crate::seq::Seq;
+use crate::seq::{emit, Builder, Template};
 use crate::steps::{NONE, NO_PLAYER};
 
 /// `TricksterTrigger`, in the engine's order.
@@ -21,13 +21,20 @@ pub mod trickster_trigger {
     pub const STAR_PLAYER_RULE: i32 = 2;
 }
 
-fn push(fx: &mut Fx, seq: &Seq) {
-    // A sequence that did not fit must not run as if it were whole.
-    if seq.overflow {
-        fx.mark_overflow();
-    } else {
-        fx.push(seq.as_slice());
-    }
+/// The templates of a generator, one per shape (`seq::emit`).
+///
+/// Every generator here is three items: `NAME_shape` (which template a parameter set uses:
+/// whatever decides which steps there are, or a parameter of a step added as fixed),
+/// `NAME_build` (the sequence, over a [`Builder`]) and `NAME` (the push). The test
+/// `every_generator_patches_to_what_it_builds_whole` holds the fast path equal to the whole
+/// build.
+macro_rules! templates {
+    ($n:expr) => {{
+        #[allow(clippy::declare_interior_mutable_const)]
+        const NEW: Template = Template::new();
+        static T: [Template; $n] = [NEW; $n];
+        &T
+    }};
 }
 
 /// `ActivationSequenceBuilder::add_to`.
@@ -53,7 +60,9 @@ impl Activation {
         }
     }
 
-    pub fn add_to(&self, seq: &mut Seq) {
+    /// Fixed within a shape: the failure label, whether there is an eventual defender. Varying:
+    /// the defenders, `prevent_null_defender`, the target coordinate.
+    pub fn add_to(&self, seq: &mut Builder) {
         let fl = self.failure_label as i32;
         seq.add(StepId::InitActivation, &[]);
         // The engine gives ANIMAL_SAVAGERY the old defender and the target only when there is
@@ -68,14 +77,14 @@ impl Activation {
             savagery[n] = (K::TargetCoordinate, self.target_coordinate.pack() as i32);
             n += 1;
         }
-        seq.add(StepId::AnimalSavagery, &savagery[..n]);
+        seq.var(StepId::AnimalSavagery, &savagery[..n]);
         seq.add(StepId::SteadyFooting, &[]);
         seq.add(StepId::HandleDropPlayerContext, &[]);
         seq.add(StepId::PlaceBall, &[]);
         seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::AnimalSavagery as i32)]);
         seq.add(StepId::CatchScatterThrowIn, &[]);
         if self.eventual_defender != crate::board::NO_SLOT {
-            seq.add(
+            seq.var(
                 StepId::SetDefender,
                 &[(K::BlockDefenderId, self.eventual_defender as i32), (K::IgnoreNullValue, self.prevent_null_defender as i32)],
             );
@@ -98,13 +107,20 @@ pub struct SelectParams {
 
 /// `Select::build_sequence`.
 pub fn select(fx: &mut Fx, params: &SelectParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(4)[select_shape(params)], |seq| select_build(seq, params));
+}
+
+fn select_shape(params: &SelectParams) -> usize {
+    params.update_persistence as usize | (params.is_blitz_move as usize) << 1
+}
+
+fn select_build(seq: &mut Builder, params: &SelectParams) {
     let fl = Label::END_SELECTING;
     seq.add(
         StepId::InitSelecting,
         &[(K::GotoLabelOnEnd, fl as i32), (K::UpdatePersistence, params.update_persistence as i32)],
     );
-    Activation::new(fl).add_to(&mut seq);
+    Activation::new(fl).add_to(seq);
     seq.add(StepId::GotoLabel, &[(K::GotoLabel, Label::NEXT as i32), (K::AlternateGotoLabel, fl as i32)]);
     seq.add_labelled(StepId::JumpUp, Label::NEXT, &[(K::GotoLabelOnFailure, fl as i32)]);
     seq.add(StepId::StandUp, &[(K::GotoLabelOnFailure, fl as i32)]);
@@ -114,7 +130,6 @@ pub fn select(fx: &mut Fx, params: &SelectParams) {
         &[(K::InSelect, 1), (K::ResetForFailedBlock, params.is_blitz_move as i32)],
     );
     seq.add(StepId::EndSelecting, &[(K::BlockTargets, 0)]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/move_.rs` `MoveParams`. The path itself is `Ctx::path`; the ball and
@@ -129,7 +144,15 @@ pub struct MoveParams {
 
 /// `Move::build_sequence`.
 pub fn move_(fx: &mut Fx, params: &MoveParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(2)[move_shape(params)], |seq| move_build(seq, params));
+}
+
+/// With a gaze victim the activation block has its SET_DEFENDER.
+fn move_shape(params: &MoveParams) -> usize {
+    (params.gaze_victim != crate::board::NO_SLOT) as usize
+}
+
+fn move_build(seq: &mut Builder, params: &MoveParams) {
     let fl = Label::END_MOVING as i32;
     let fall = Label::STEADY_FOOTING as i32;
     let victim = if params.gaze_victim == crate::board::NO_SLOT { NO_PLAYER as i32 } else { params.gaze_victim as i32 };
@@ -139,11 +162,11 @@ pub fn move_(fx: &mut Fx, params: &MoveParams) {
         (K::BallAndChainRrSetting, NONE as i32),
         (K::MoveStack, params.move_stack_len as i32),
     ];
-    seq.add(StepId::InitMoving, if params.move_stack_len > 0 { &init[..] } else { &init[..3] });
+    seq.var(StepId::InitMoving, if params.move_stack_len > 0 { &init[..] } else { &init[..3] });
     let mut activation = Activation::new(Label::END_MOVING);
     activation.eventual_defender = params.gaze_victim;
     activation.prevent_null_defender = true;
-    activation.add_to(&mut seq);
+    activation.add_to(seq);
     seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, fl)]);
     seq.add(StepId::DumpOff, &[]);
     seq.add(StepId::Trickster, &[(K::TricksterTrigger, trickster_trigger::HYPNOTIC_GAZE)]);
@@ -158,7 +181,7 @@ pub fn move_(fx: &mut Fx, params: &MoveParams) {
     seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
     seq.add(StepId::Tentacles, &[(K::GotoLabelOnSuccess, fl)]);
     let jump = [(K::GotoLabelOnFailure, fall), (K::MoveStart, params.move_start.pack() as i32)];
-    seq.add(StepId::Jump, if params.move_start.is_some() { &jump[..] } else { &jump[..1] });
+    seq.var(StepId::Jump, if params.move_start.is_some() { &jump[..] } else { &jump[..1] });
     seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
     seq.add(StepId::MoveDodge, &[(K::GotoLabelOnFailure, fall)]);
     seq.add(StepId::DivingTackle, &[(K::GotoLabelOnSuccess, Label::RETRY_DODGE as i32)]);
@@ -180,10 +203,9 @@ pub fn move_(fx: &mut Fx, params: &MoveParams) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::TrapDoor as i32)]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
     match params.bloodlust_action {
-        Some(a) => seq.add_labelled(StepId::EndMoving, Label::END_MOVING, &[(K::BloodLustAction, a as i32)]),
-        None => seq.add_labelled(StepId::EndMoving, Label::END_MOVING, &[]),
+        Some(a) => seq.var_labelled(StepId::EndMoving, Label::END_MOVING, &[(K::BloodLustAction, a as i32)]),
+        None => seq.var_labelled(StepId::EndMoving, Label::END_MOVING, &[]),
     }
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/block.rs` `BlockParams` for a regular block: the five block kinds (stab,
@@ -196,7 +218,15 @@ pub struct BlockParams {
 /// `Block::build_sequence` (JUMP_UP before FOUL_APPEARANCE, no STAND_UP; with the
 /// HANDLE_DROP_PLAYER_CONTEXT of the attacker's fall).
 pub fn block(fx: &mut Fx, params: &BlockParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(2)[block_shape(params)], |seq| block_build(seq, params));
+}
+
+/// With a defender the activation block has its SET_DEFENDER.
+fn block_shape(params: &BlockParams) -> usize {
+    (params.block_defender != crate::board::NO_SLOT) as usize
+}
+
+fn block_build(seq: &mut Builder, params: &BlockParams) {
     let fl = Label::END_BLOCKING as i32;
     let defender_dropped = Label::DEFENDER_DROPPED as i32;
     let attacker_dropped = Label::ATTACKER_DROPPED as i32;
@@ -212,11 +242,11 @@ pub fn block(fx: &mut Fx, params: &BlockParams) {
         (K::BlockDefenderId, params.block_defender as i32),
     ];
     let has_defender = params.block_defender != crate::board::NO_SLOT;
-    seq.add(StepId::InitBlocking, if has_defender { &init[..] } else { &init[..8] });
+    seq.var(StepId::InitBlocking, if has_defender { &init[..] } else { &init[..8] });
     let mut activation = Activation::new(Label::END_BLOCKING);
     activation.old_defender = params.block_defender;
     activation.eventual_defender = params.block_defender;
-    activation.add_to(&mut seq);
+    activation.add_to(seq);
     seq.add(StepId::JumpUp, &[(K::GotoLabelOnFailure, fl)]);
     seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, fl)]);
     seq.add(StepId::DumpOff, &[]);
@@ -271,27 +301,30 @@ pub fn block(fx: &mut Fx, params: &BlockParams) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::TrapDoor as i32)]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add_labelled(StepId::EndBlocking, Label::END_BLOCKING, &[]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/select_blitz_target.rs` `SelectBlitzTarget::build_sequence`.
 pub fn select_blitz_target(fx: &mut Fx) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(1)[0], select_blitz_target_build);
+}
+
+fn select_blitz_target_build(seq: &mut Builder) {
     let fl = Label::END_BLITZING;
     seq.add_labelled(StepId::SelectBlitzTarget, Label::SELECT, &[(K::GotoLabelOnEnd, fl as i32)]);
-    Activation::new(fl).add_to(&mut seq);
+    Activation::new(fl).add_to(seq);
     seq.add(StepId::JumpUp, &[(K::GotoLabelOnFailure, fl as i32)]);
     seq.add(StepId::StandUp, &[(K::GotoLabelOnFailure, fl as i32)]);
     seq.add_labelled(StepId::SelectBlitzTargetEnd, fl, &[]);
-    push(fx, &seq);
 }
 
 /// The one-step sequence of a failed blitz target selection (`StepSelectBlitzTargetEnd`):
 /// END_MOVING with END_PLAYER_ACTION.
 pub fn end_moving_ending_the_action(fx: &mut Fx) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(1)[0], end_moving_ending_the_action_build);
+}
+
+fn end_moving_ending_the_action_build(seq: &mut Builder) {
     seq.add(StepId::EndMoving, &[(K::EndPlayerAction, 1)]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/blitz_move.rs` `BlitzMoveParams`. The path itself is `Ctx::path`.
@@ -305,12 +338,15 @@ pub struct BlitzMoveParams {
 /// `BlitzMove::build_sequence`: the Move sequence without the activation block, the foul
 /// appearance, the dump-off and the gaze.
 pub fn blitz_move(fx: &mut Fx, params: &BlitzMoveParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(1)[0], |seq| blitz_move_build(seq, params));
+}
+
+fn blitz_move_build(seq: &mut Builder, params: &BlitzMoveParams) {
     let fl = Label::END_MOVING as i32;
     let fall = Label::STEADY_FOOTING as i32;
     let victim = if params.gaze_victim == crate::board::NO_SLOT { NO_PLAYER as i32 } else { params.gaze_victim as i32 };
     let init = [(K::GotoLabelOnEnd, fl), (K::GazeVictimId, victim), (K::MoveStack, params.move_stack_len as i32)];
-    seq.add(StepId::InitMoving, if params.move_stack_len > 0 { &init[..] } else { &init[..2] });
+    seq.var(StepId::InitMoving, if params.move_stack_len > 0 { &init[..] } else { &init[..2] });
     seq.add(
         StepId::MoveBallAndChain,
         &[(K::GotoLabelOnEnd, fl), (K::GotoLabelOnFallDown, Label::FALL_DOWN as i32)],
@@ -321,7 +357,7 @@ pub fn blitz_move(fx: &mut Fx, params: &BlitzMoveParams) {
     seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
     seq.add(StepId::Tentacles, &[(K::GotoLabelOnSuccess, fl)]);
     let jump = [(K::GotoLabelOnFailure, fall), (K::MoveStart, params.move_start.pack() as i32)];
-    seq.add(StepId::Jump, if params.move_start.is_some() { &jump[..] } else { &jump[..1] });
+    seq.var(StepId::Jump, if params.move_start.is_some() { &jump[..] } else { &jump[..1] });
     seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
     seq.add(StepId::MoveDodge, &[(K::GotoLabelOnFailure, fall)]);
     seq.add(StepId::DivingTackle, &[(K::GotoLabelOnSuccess, Label::RETRY_DODGE as i32)]);
@@ -343,7 +379,6 @@ pub fn blitz_move(fx: &mut Fx, params: &BlitzMoveParams) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::TrapDoor as i32)]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add_labelled(StepId::EndMoving, Label::END_MOVING, &[]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/blitz_block.rs` `BlitzBlockParams` for a regular block: the five block
@@ -359,7 +394,10 @@ pub struct BlitzBlockParams {
 /// REMOVE_TARGET_SELECTION_STATE (retaining the model data) after the pushback, after the
 /// falls and at the end.
 pub fn blitz_block(fx: &mut Fx, params: &BlitzBlockParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(1)[0], |seq| blitz_block_build(seq, params));
+}
+
+fn blitz_block_build(seq: &mut Builder, params: &BlitzBlockParams) {
     let fl = Label::END_BLOCKING as i32;
     let defender_dropped = Label::DEFENDER_DROPPED as i32;
     let attacker_dropped = Label::ATTACKER_DROPPED as i32;
@@ -376,7 +414,7 @@ pub fn blitz_block(fx: &mut Fx, params: &BlitzBlockParams) {
         (K::BlockDefenderId, params.block_defender as i32),
     ];
     let has_defender = params.block_defender != crate::board::NO_SLOT;
-    seq.add(StepId::InitBlocking, if has_defender { &init[..] } else { &init[..8] });
+    seq.var(StepId::InitBlocking, if has_defender { &init[..] } else { &init[..8] });
     seq.add(StepId::GoForIt, &[(K::GotoLabelOnFailure, Label::STEADY_FOOTING as i32)]);
     seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::FALL_DOWN as i32)]);
     seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, fl)]);
@@ -439,7 +477,6 @@ pub fn blitz_block(fx: &mut Fx, params: &BlitzBlockParams) {
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add_labelled(StepId::RemoveTargetSelectionState, Label::END_BLOCKING, &[(K::Retain, 1)]);
     seq.add(StepId::EndBlocking, &[]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/pass.rs` `PassParams`.
@@ -449,11 +486,14 @@ pub struct PassParams {
 
 /// `Pass::build_sequence`. BB2025 registers no step at the PASS_INTERCEPT hook.
 pub fn pass(fx: &mut Fx, params: &PassParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(1)[0], |seq| pass_build(seq, params));
+}
+
+fn pass_build(seq: &mut Builder, params: &PassParams) {
     let end = Label::END_PASSING;
     let init = [(K::GotoLabelOnEnd, end as i32), (K::TargetCoordinate, params.target_coordinate.pack() as i32)];
-    seq.add(StepId::InitPassing, &init[..if params.target_coordinate.is_some() { 2 } else { 1 }]);
-    Activation { target_coordinate: params.target_coordinate, ..Activation::new(end) }.add_to(&mut seq);
+    seq.var(StepId::InitPassing, &init[..if params.target_coordinate.is_some() { 2 } else { 1 }]);
+    Activation { target_coordinate: params.target_coordinate, ..Activation::new(end) }.add_to(seq);
     seq.add(StepId::Bombardier, &[]);
     seq.add(StepId::Animosity, &[(K::GotoLabelOnFailure, end as i32)]);
     seq.add(StepId::PassBlock, &[(K::GotoLabelOnEnd, end as i32)]);
@@ -484,7 +524,6 @@ pub fn pass(fx: &mut Fx, params: &PassParams) {
     seq.add_labelled(StepId::CatchScatterThrowIn, Label::SCATTER_BALL, &[]);
     seq.add_labelled(StepId::ResetToMove, end, &[]);
     seq.add(StepId::EndPassing, &[]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/throw_team_mate.rs` `ThrowTeamMateParams`. The target coordinate is never
@@ -496,14 +535,23 @@ pub struct ThrowTeamMateParams {
 
 /// `ThrowTeamMate::build_sequence`.
 pub fn throw_team_mate(fx: &mut Fx, params: &ThrowTeamMateParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(4)[throw_team_mate_shape(params)], |seq| throw_team_mate_build(seq, params));
+}
+
+/// The kicked flag is a parameter of five fixed steps; with a thrown player the activation
+/// block has its SET_DEFENDER.
+fn throw_team_mate_shape(params: &ThrowTeamMateParams) -> usize {
+    params.is_kicked as usize | ((params.thrown_player != crate::board::NO_SLOT) as usize) << 1
+}
+
+fn throw_team_mate_build(seq: &mut Builder, params: &ThrowTeamMateParams) {
     let end = Label::END_THROW_TEAM_MATE;
     let kicked = params.is_kicked as i32;
     let landed = Label::END_SCATTER_PLAYER as i32;
     let init = [(K::GotoLabelOnEnd, end as i32), (K::IsKickedPlayer, kicked), (K::ThrownPlayerId, params.thrown_player as i32)];
     let n = if params.thrown_player == crate::board::NO_SLOT { 2 } else { 3 };
-    seq.add(StepId::InitThrowTeamMate, &init[..n]);
-    Activation { eventual_defender: params.thrown_player, ..Activation::new(end) }.add_to(&mut seq);
+    seq.var(StepId::InitThrowTeamMate, &init[..n]);
+    Activation { eventual_defender: params.thrown_player, ..Activation::new(end) }.add_to(seq);
     seq.add(
         StepId::AlwaysHungry,
         &[
@@ -527,7 +575,6 @@ pub fn throw_team_mate(fx: &mut Fx, params: &ThrowTeamMateParams) {
     seq.add_labelled(StepId::CatchScatterThrowIn, Label::END_SCATTER_PLAYER, &[]);
     seq.add_labelled(StepId::ResetToMove, end, &[]);
     seq.add(StepId::EndThrowTeamMate, &[]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/foul.rs` `FoulParams`: the fouled player (`NO_SLOT` for none) and the
@@ -539,12 +586,20 @@ pub struct FoulParams {
 
 /// `Foul::build_sequence`.
 pub fn foul(fx: &mut Fx, params: &FoulParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(2)[foul_shape(params)], |seq| foul_build(seq, params));
+}
+
+/// With a defender the activation block has its SET_DEFENDER.
+fn foul_shape(params: &FoulParams) -> usize {
+    (params.defender != crate::board::NO_SLOT) as usize
+}
+
+fn foul_build(seq: &mut Builder, params: &FoulParams) {
     let end = Label::END_FOULING;
     let init = [(K::GotoLabelOnEnd, end as i32), (K::UsingChainsaw, params.using_chainsaw as i32), (K::FoulDefenderId, params.defender as i32)];
     let n = if params.defender == crate::board::NO_SLOT { 2 } else { 3 };
-    seq.add(StepId::InitFouling, &init[..n]);
-    Activation { eventual_defender: params.defender, ..Activation::new(end) }.add_to(&mut seq);
+    seq.var(StepId::InitFouling, &init[..n]);
+    Activation { eventual_defender: params.defender, ..Activation::new(end) }.add_to(seq);
     seq.add(StepId::FoulChainsaw, &[(K::GotoLabelOnFailure, Label::APOTHECARY_ATTACKER as i32)]);
     seq.add(StepId::HandleDropPlayerContext, &[]);
     seq.add(StepId::Foul, &[]);
@@ -557,7 +612,6 @@ pub fn foul(fx: &mut Fx, params: &FoulParams) {
     seq.add_labelled(StepId::Apothecary, Label::APOTHECARY_ATTACKER, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
     seq.add_labelled(StepId::CatchScatterThrowIn, end, &[]);
     seq.add(StepId::EndFouling, &[]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams` without the Swoop step (the
@@ -572,7 +626,10 @@ pub struct ScatterPlayerParams {
 
 /// `ScatterPlayer::build_sequence` with `has_swoop` false.
 pub fn scatter_player(fx: &mut Fx, params: &ScatterPlayerParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(1)[0], |seq| scatter_player_build(seq, params));
+}
+
+fn scatter_player_build(seq: &mut Builder, params: &ScatterPlayerParams) {
     let mut init = [(K::ThrownPlayerHasBall, params.thrown_player_has_ball as i32); 5];
     init[1] = (K::ThrowScatter, params.throw_scatter as i32);
     let mut n = 2;
@@ -588,7 +645,7 @@ pub fn scatter_player(fx: &mut Fx, params: &ScatterPlayerParams) {
         init[n] = (K::ThrownPlayerCoordinate, params.thrown_player_coordinate.pack() as i32);
         n += 1;
     }
-    seq.add(StepId::InitScatterPlayer, &init[..n]);
+    seq.var(StepId::InitScatterPlayer, &init[..n]);
     seq.add_labelled(StepId::TrapDoor, Label::SCATTER_BALL, &[]);
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::TrapDoor as i32)]);
     seq.add(
@@ -604,7 +661,6 @@ pub fn scatter_player(fx: &mut Fx, params: &ScatterPlayerParams) {
     );
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add_labelled(StepId::EndScatterPlayer, Label::END, &[]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/end_player_action.rs` `EndPlayerActionParams`.
@@ -617,7 +673,18 @@ pub struct EndPlayerActionParams {
 
 /// `EndPlayerAction::build_sequence`.
 pub fn end_player_action(fx: &mut Fx, params: &EndPlayerActionParams) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(16)[end_player_action_shape(params)], |seq| end_player_action_build(seq, params));
+}
+
+/// Four booleans, each a parameter of a fixed step.
+fn end_player_action_shape(params: &EndPlayerActionParams) -> usize {
+    params.feeding_allowed as usize
+        | (params.end_player_action as usize) << 1
+        | (params.end_turn as usize) << 2
+        | (params.check_forgo as usize) << 3
+}
+
+fn end_player_action_build(seq: &mut Builder, params: &EndPlayerActionParams) {
     let fl = Label::END_FEEDING;
     seq.add(StepId::PlaceCarriedPlayer, &[]);
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::CrowdPush as i32)]);
@@ -642,12 +709,14 @@ pub fn end_player_action(fx: &mut Fx, params: &EndPlayerActionParams) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add(StepId::EndFeeding, &[(K::CheckForgo, params.check_forgo as i32)]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/end_turn.rs` `EndTurn::build_sequence`.
 pub fn end_turn(fx: &mut Fx, check_forgo: bool) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(2)[check_forgo as usize], |seq| end_turn_build(seq, check_forgo));
+}
+
+fn end_turn_build(seq: &mut Builder, check_forgo: bool) {
     seq.add(StepId::ForgoneStalling, &[(K::CheckForgo, check_forgo as i32)]);
     seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
     seq.add(StepId::HandleDropPlayerContext, &[]);
@@ -655,13 +724,15 @@ pub fn end_turn(fx: &mut Fx, check_forgo: bool) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add(StepId::EndTurn, &[]);
-    push(fx, &seq);
 }
 
 /// `generator/bb2025/end_game.rs` `EndGame::build_sequence` without admin mode, newest
 /// revision (with the AssignTouchdowns step).
 pub fn end_game(fx: &mut Fx) {
-    let mut seq = Seq::new();
+    emit(fx, &templates!(1)[0], end_game_build);
+}
+
+fn end_game_build(seq: &mut Builder) {
     seq.add(StepId::InitEndGame, &[(K::GotoLabelOnEnd, Label::END_GAME as i32), (K::AdminMode, 0)]);
     seq.add(StepId::AssignTouchdowns, &[]);
     seq.add(StepId::PenaltyShootout, &[]);
@@ -670,7 +741,6 @@ pub fn end_game(fx: &mut Fx) {
     seq.add(StepId::DedicatedFans, &[]);
     seq.add(StepId::PlayerLoss, &[]);
     seq.add_labelled(StepId::EndGame, Label::END_GAME, &[]);
-    push(fx, &seq);
 }
 
 /// The bb2025 kick-off as the engine pushes it from `StepEndTurn::push_next_sequence`
@@ -678,7 +748,11 @@ pub fn end_game(fx: &mut Fx) {
 /// `apply_dwarfen_wisdom`, and COIN_CHOICE / RECEIVE_CHOICE in front `with_coin_choice`).
 /// `ask_for_kick_after_roll` is the game option of that name.
 pub fn kickoff(fx: &mut Fx, with_coin_choice: bool, ask_for_kick_after_roll: bool) {
-    let mut seq = Seq::new();
+    let shape = with_coin_choice as usize | (ask_for_kick_after_roll as usize) << 1;
+    emit(fx, &templates!(4)[shape], |seq| kickoff_build(seq, with_coin_choice, ask_for_kick_after_roll));
+}
+
+fn kickoff_build(seq: &mut Builder, with_coin_choice: bool, ask_for_kick_after_roll: bool) {
     if with_coin_choice {
         seq.add(StepId::CoinChoice, &[]);
         seq.add(StepId::ReceiveChoice, &[]);
@@ -706,7 +780,6 @@ pub fn kickoff(fx: &mut Fx, with_coin_choice: bool, ask_for_kick_after_roll: boo
     seq.add(StepId::Touchback, &[]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add_labelled(StepId::EndKickoff, Label::END_KICKOFF, &[]);
-    push(fx, &seq);
 }
 
 #[cfg(test)]
@@ -748,10 +821,8 @@ mod tests {
     fn the_pass_sequence_has_the_engines_shape() {
         use StepId::*;
         let s = pushed(|fx| pass(fx, &PassParams { target_coordinate: Coord::new(4, 5) }));
-        let activation = pushed(|fx| {
-            let mut seq = Seq::new();
-            Activation { target_coordinate: Coord::new(4, 5), ..Activation::new(Label::END_PASSING) }.add_to(&mut seq);
-            push(fx, &seq);
+        let activation = whole(|seq| {
+            Activation { target_coordinate: Coord::new(4, 5), ..Activation::new(Label::END_PASSING) }.add_to(seq)
         });
         let n = activation.len();
         assert_eq!(s[0].step, InitPassing);
@@ -865,19 +936,246 @@ mod tests {
     /// first, BONE_HEAD labelled NEXT at index 8; SET_DEFENDER only with an eventual defender.
     #[test]
     fn the_activation_block_has_the_engines_shape() {
-        let mut seq = Seq::new();
-        Activation::new(Label::END).add_to(&mut seq);
-        let s = seq.as_slice();
+        let s = whole(|seq| Activation::new(Label::END).add_to(seq));
         assert_eq!(s.len(), 13);
         assert_eq!(s[0].step, StepId::InitActivation);
         assert_eq!((s[8].step, s[8].label), (StepId::BoneHead, Label::NEXT));
         assert_eq!(s[7].p[crate::rules::goto_label::ALTERNATE], Label::END as i16);
-        let mut seq = Seq::new();
         let mut a = Activation::new(Label::END);
         a.eventual_defender = 3;
-        a.add_to(&mut seq);
-        assert_eq!(seq.as_slice().len(), 14);
-        assert_eq!(seq.as_slice()[7].step, StepId::SetDefender);
+        let s = whole(|seq| a.add_to(seq));
+        assert_eq!(s.len(), 14);
+        assert_eq!(s[7].step, StepId::SetDefender);
+    }
+
+    /// The fast path of every generator (a copy of the shape's template, patched) gives the
+    /// sequence the generator builds whole: for every pair of parameter sets of one shape, the
+    /// template made from the first and patched for the second equals the second built whole.
+    /// The parameter sets cover every value class a generator distinguishes (none / some
+    /// player, none / some square, each boolean, no / some path, no / each action).
+    #[test]
+    fn every_generator_patches_to_what_it_builds_whole() {
+        fn check<P>(name: &str, sets: &[P], shape: impl Fn(&P) -> usize, build: impl Fn(&mut Builder, &P)) {
+            let mut pairs = 0;
+            for a in sets {
+                for b in sets {
+                    if shape(a) != shape(b) {
+                        // Another shape is another template; the steps need not line up.
+                        continue;
+                    }
+                    let template = Template::new();
+                    let mut fx = Box::new(Fx::new());
+                    emit(&mut fx, &template, |seq| build(seq, a));
+                    assert_eq!(fx.pushed(), &whole(|seq| build(seq, a))[..], "{name}: the first use of a template");
+                    let mut fx = Box::new(Fx::new());
+                    emit(&mut fx, &template, |seq| build(seq, b));
+                    let want = whole(|seq| build(seq, b));
+                    assert_eq!(fx.pushed(), &want[..], "{name}: a patched template");
+                    // The patch was the path taken: the generator's steps fit the copy.
+                    let mut copy = template.get().unwrap().as_slice().to_vec();
+                    let mut patch = Builder::patch(&mut copy);
+                    build(&mut patch, b);
+                    assert!(patch.fits(), "{name}: two parameter sets of one shape differ in their steps");
+                    assert_eq!(copy, want, "{name}");
+                    pairs += 1;
+                }
+            }
+            assert!(pairs >= sets.len(), "{name}");
+        }
+        let none = crate::board::NO_SLOT;
+        let slots = [none, 0, 5, 31, 32, 63];
+        let squares = [Coord::NONE, Coord::new(0, 0), Coord::new(5, 7), Coord::new(25, 14), Coord::new(13, 1)];
+        let bools = [false, true];
+        let actions: Vec<Option<PlayerAction>> = core::iter::once(None).chain(PlayerAction::ALL.into_iter().map(Some)).collect();
+
+        let mut sets = Vec::new();
+        for update_persistence in bools {
+            for is_blitz_move in bools {
+                sets.push(SelectParams { update_persistence, is_blitz_move });
+            }
+        }
+        check("select", &sets, select_shape, select_build);
+
+        let mut sets = Vec::new();
+        for move_stack_len in [0, 1, 2, 9] {
+            for gaze_victim in slots {
+                for move_start in squares {
+                    for &bloodlust_action in &actions[..4] {
+                        sets.push(MoveParams { move_stack_len, gaze_victim, move_start, bloodlust_action });
+                    }
+                }
+            }
+        }
+        for &bloodlust_action in &actions {
+            sets.push(MoveParams { move_stack_len: 1, gaze_victim: none, move_start: Coord::NONE, bloodlust_action });
+        }
+        check("move", &sets, move_shape, move_build);
+
+        let sets: Vec<BlockParams> = slots.iter().map(|&block_defender| BlockParams { block_defender }).collect();
+        check("block", &sets, block_shape, block_build);
+
+        check("select_blitz_target", &[(), ()], |_| 0, |seq, _| select_blitz_target_build(seq));
+        check("end_moving_ending_the_action", &[(), ()], |_| 0, |seq, _| end_moving_ending_the_action_build(seq));
+        check("end_game", &[(), ()], |_| 0, |seq, _| end_game_build(seq));
+
+        let mut sets = Vec::new();
+        for move_stack_len in [0, 1, 2, 9] {
+            for gaze_victim in slots {
+                for move_start in squares {
+                    sets.push(BlitzMoveParams { move_stack_len, gaze_victim, move_start });
+                }
+            }
+        }
+        check("blitz_move", &sets, |_| 0, blitz_move_build);
+
+        let mut sets = Vec::new();
+        for block_defender in slots {
+            for publish_defender in bools {
+                sets.push(BlitzBlockParams { block_defender, publish_defender });
+            }
+        }
+        check("blitz_block", &sets, |_| 0, blitz_block_build);
+
+        let sets: Vec<PassParams> = squares.iter().map(|&target_coordinate| PassParams { target_coordinate }).collect();
+        check("pass", &sets, |_| 0, pass_build);
+
+        let mut sets = Vec::new();
+        for thrown_player in slots {
+            for is_kicked in bools {
+                sets.push(ThrowTeamMateParams { thrown_player, is_kicked });
+            }
+        }
+        check("throw_team_mate", &sets, throw_team_mate_shape, throw_team_mate_build);
+
+        let mut sets = Vec::new();
+        for defender in slots {
+            for using_chainsaw in bools {
+                sets.push(FoulParams { defender, using_chainsaw });
+            }
+        }
+        check("foul", &sets, foul_shape, foul_build);
+
+        let mut sets = Vec::new();
+        for thrown_player in [none, 0, 40] {
+            for thrown_player_state in [None, Some(0), Some(1), Some(0x1234)] {
+                for thrown_player_has_ball in bools {
+                    for thrown_player_coordinate in [Coord::NONE, Coord::new(0, 0), Coord::new(25, 14)] {
+                        for throw_scatter in bools {
+                            sets.push(ScatterPlayerParams {
+                                thrown_player,
+                                thrown_player_state,
+                                thrown_player_has_ball,
+                                thrown_player_coordinate,
+                                throw_scatter,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        check("scatter_player", &sets, |_| 0, scatter_player_build);
+
+        let mut sets = Vec::new();
+        for i in 0..16 {
+            sets.push(EndPlayerActionParams {
+                feeding_allowed: i & 1 != 0,
+                end_player_action: i & 2 != 0,
+                end_turn: i & 4 != 0,
+                check_forgo: i & 8 != 0,
+            });
+        }
+        // Every set its own shape: also twice the same set.
+        sets.extend((0..16).map(|i| EndPlayerActionParams {
+            feeding_allowed: i & 1 != 0,
+            end_player_action: i & 2 != 0,
+            end_turn: i & 4 != 0,
+            check_forgo: i & 8 != 0,
+        }));
+        check("end_player_action", &sets, end_player_action_shape, end_player_action_build);
+        let distinct: std::collections::HashSet<usize> = sets.iter().map(end_player_action_shape).collect();
+        assert_eq!(distinct.len(), 16);
+
+        let mut sets = Vec::new();
+        for phase in -1..8 {
+            for home_team in bools {
+                for check_forgo in bools {
+                    sets.push((phase, home_team, check_forgo));
+                }
+            }
+        }
+        check("inducement", &sets, |_| 0, |seq, p| crate::steps::init_inducement::inducement_build(seq, p.0, p.1, p.2));
+
+        check("end_turn", &[false, true, false, true], |c| *c as usize, |seq, c| end_turn_build(seq, *c));
+        let kicks = [(false, false), (false, true), (true, false), (true, true)];
+        check("kickoff", &kicks, |k| k.0 as usize | (k.1 as usize) << 1, |seq, k| kickoff_build(seq, k.0, k.1));
+    }
+
+    /// The public generators push what their `_build` builds whole (the statics behind them
+    /// are shared by every test of this process, whatever was pushed first).
+    #[test]
+    fn the_public_generators_push_the_whole_build() {
+        for gaze_victim in [crate::board::NO_SLOT, 7] {
+            for move_start in [Coord::NONE, Coord::new(3, 4)] {
+                for move_stack_len in [0, 3] {
+                    let p = MoveParams { move_stack_len, gaze_victim, move_start, bloodlust_action: Some(PlayerAction::Move) };
+                    assert_eq!(pushed(|fx| move_(fx, &p)), whole(|seq| move_build(seq, &p)));
+                }
+            }
+        }
+        for i in 0..16 {
+            let p = EndPlayerActionParams {
+                feeding_allowed: i & 1 != 0,
+                end_player_action: i & 2 != 0,
+                end_turn: i & 4 != 0,
+                check_forgo: i & 8 != 0,
+            };
+            assert_eq!(pushed(|fx| end_player_action(fx, &p)), whole(|seq| end_player_action_build(seq, &p)));
+        }
+        for i in 0..4 {
+            let p = SelectParams { update_persistence: i & 1 != 0, is_blitz_move: i & 2 != 0 };
+            assert_eq!(pushed(|fx| select(fx, &p)), whole(|seq| select_build(seq, &p)));
+            assert_eq!(pushed(|fx| end_turn(fx, i & 1 != 0)), whole(|seq| end_turn_build(seq, i & 1 != 0)));
+            assert_eq!(pushed(|fx| kickoff(fx, i & 1 != 0, i & 2 != 0)), whole(|seq| kickoff_build(seq, i & 1 != 0, i & 2 != 0)));
+            let p = ThrowTeamMateParams { thrown_player: if i & 1 != 0 { 9 } else { crate::board::NO_SLOT }, is_kicked: i & 2 != 0 };
+            assert_eq!(pushed(|fx| throw_team_mate(fx, &p)), whole(|seq| throw_team_mate_build(seq, &p)));
+            let p = FoulParams { defender: if i & 1 != 0 { 40 } else { crate::board::NO_SLOT }, using_chainsaw: i & 2 != 0 };
+            assert_eq!(pushed(|fx| foul(fx, &p)), whole(|seq| foul_build(seq, &p)));
+            let p = BlockParams { block_defender: if i & 1 != 0 { 40 } else { crate::board::NO_SLOT } };
+            assert_eq!(pushed(|fx| block(fx, &p)), whole(|seq| block_build(seq, &p)));
+        }
+    }
+
+    /// A generator that breaks the contract (another step for another parameter set of the
+    /// same shape) is still pushed right: the patch does not fit and the sequence is built
+    /// whole.
+    #[test]
+    fn a_generator_that_does_not_fit_its_template_is_built_whole() {
+        let build = |seq: &mut Builder, n: usize| {
+            seq.add(StepId::InitMoving, &[]);
+            for _ in 0..n {
+                seq.add(StepId::Move, &[]);
+            }
+            if n == 9 {
+                seq.add_labelled(StepId::EndMoving, Label::END_MOVING, &[]);
+            } else {
+                seq.add(StepId::EndMoving, &[]);
+            }
+        };
+        let template = Template::new();
+        for n in [2, 3, 1, 2, 9, 2] {
+            let mut fx = Box::new(Fx::new());
+            fx.publish(K::EndTurn, 1);
+            emit(&mut fx, &template, |seq| build(seq, n));
+            assert_eq!(fx.pushed(), &whole(|seq| build(seq, n))[..], "{n}");
+            assert_eq!(fx.published(0).map(|p| p.key), Some(K::EndTurn));
+        }
+    }
+
+    fn whole(build: impl Fn(&mut Builder)) -> Vec<Entry> {
+        let mut seq = crate::seq::Seq::new();
+        build(&mut Builder::whole(&mut seq));
+        assert!(!seq.overflow);
+        seq.as_slice().to_vec()
     }
 
     /// generator/bb2025/move_.rs tests: INIT_MOVING first, END_MOVING last with its label, three

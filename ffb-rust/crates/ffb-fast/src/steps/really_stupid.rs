@@ -62,7 +62,7 @@ fn mark_skill_used(pos: &mut Position, skill: SkillId) {
     let regular = SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 1;
     if !regular {
         let slot = pos.acting.slot;
-        pos.players[slot as usize].used.insert(skill);
+        pos.used[slot as usize].insert(skill);
     }
 }
 
@@ -407,7 +407,7 @@ mod tests {
             assert_eq!((halt, label), want, "{roll:?}");
             assert_eq!(c.c.dice.n, 1);
             assert!(c.c.pos.acting.used_skills.has(SKILL));
-            assert!(c.c.pos.players[P as usize].used.is_empty());
+            assert!(c.c.pos.used[P as usize].is_empty());
         }
     }
 

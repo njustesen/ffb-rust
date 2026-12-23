@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(c.c.dice.n, 0);
         // The player's own used set does not count.
         let mut c = ctx(&[5], PlayerAction::Move);
-        c.pos.players[P as usize].used.insert(SKILL);
+        c.pos.used[P as usize].insert(SKILL);
         let (_, _, c) = drive(c);
         assert_eq!(c.c.dice.n, 1);
     }
@@ -367,7 +367,7 @@ mod tests {
             assert!(c.got.is_empty());
             assert_eq!(c.c.dice.n, 1);
             assert!(c.c.pos.acting.used_skills.has(SKILL));
-            assert!(c.c.pos.players[P as usize].used.is_empty());
+            assert!(c.c.pos.used[P as usize].is_empty());
             assert_eq!(c.c.pos.board.state(P), Some(PState(STANDING | BIT_ACTIVE)));
             assert_eq!(c.c.pos.turn[0].flags, td::REROLL_USED);
         }

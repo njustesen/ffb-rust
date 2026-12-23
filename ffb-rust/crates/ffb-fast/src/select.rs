@@ -49,6 +49,28 @@ pub fn change_player_action(pos: &mut Position, slot: Slot, action: PlayerAction
     update_move_squares(pos, jumping)
 }
 
+/// [`change_player_action`] for a caller that goes on to
+/// [`apply_moving_activation_updates`] with a moving action, having touched neither the acting
+/// player's slot nor the move squares in between: the acting-player change, and of the move
+/// squares only the unported answer.
+///
+/// Why that is the same: `update_move_squares` does nothing without an acting player and else
+/// starts by clearing the squares. `apply_moving_activation_updates` with a moving action
+/// always ends in `update_move_squares` for the same acting player, so whatever this call
+/// would have written is cleared and written again there (or, without an acting player,
+/// neither call writes). What is left of this call is whether it reports itself unported,
+/// which `moves::move_squares_unported` answers by the same checks in the same order.
+pub fn change_player_action_before_moving_updates(
+    pos: &mut Position,
+    slot: Slot,
+    action: PlayerAction,
+    jumping: bool,
+) -> Result<(), Unported> {
+    debug_assert!(is_moving(action));
+    crate::acting::change_acting_player(pos, slot, action, jumping)?;
+    crate::moves::move_squares_unported(pos, jumping)
+}
+
 /// `UtilPlayer::has_ball`.
 pub fn has_ball(pos: &Position, slot: Slot) -> bool {
     let c = pos.board.coord(slot);

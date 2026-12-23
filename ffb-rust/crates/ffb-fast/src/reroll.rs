@@ -60,7 +60,7 @@ use crate::board::{Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{LeaderState, SkillId, TurnMode};
 use crate::props::{prop, skill_props, Prop, SKILLS_USAGE_REGULAR};
-use crate::state::{ind, td, PlayerData, Position, TurnData};
+use crate::state::{ind, td, Position, TurnData};
 use crate::steps::{Field, FieldKind};
 
 /// Bits of a payload word the two fields take together.
@@ -225,16 +225,17 @@ pub fn unused_action_skill(pos: &Position, a: i16) -> Option<SkillId> {
         return None;
     }
     let p = &pos.players[slot as usize];
-    (p.has_skill(skill) && !p.used.has(skill) && !pos.acting.used_skills.has(skill)).then_some(skill)
+    (p.has_skill(skill) && !pos.used[slot as usize].has(skill) && !pos.acting.used_skills.has(skill)).then_some(skill)
 }
 
 /// `player.all_skill_ids().filter(unused by the player's own set).find(has the property)`: is
 /// there one.
-pub fn has_unused_skill_with(p: &PlayerData, property: Prop) -> bool {
+pub fn has_unused_skill_with(pos: &Position, slot: Slot, property: Prop) -> bool {
+    let (p, used) = (&pos.players[slot as usize], &pos.used[slot as usize]);
     let mut i = 0;
     while i < SkillId::COUNT {
         let s = SkillId::ALL[i];
-        if p.has_skill(s) && !p.used.has(s) && skill_props(s).has(property) {
+        if p.has_skill(s) && !used.has(s) && skill_props(s).has(property) {
             return true;
         }
         i += 1;
@@ -289,7 +290,7 @@ pub fn offer(pos: &Position, a: i16, canceled: bool) -> Offer {
     if !canceled && unused_action_skill(pos, a).is_some() {
         return Offer::Asked;
     }
-    if has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
+    if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
         return Offer::Asked;
     }
     let turn = &pos.turn[!pos.g.home_playing as usize];
@@ -386,7 +387,7 @@ pub fn choice(pos: &Position, a: i16, canceled: bool) -> Choice {
         // Every skill of `skill_for` is usable every turn: the team properties are dropped.
         return Choice::Asked(if !usable_every_turn(skill) || pro { Bare::Unknown } else { Bare::Skill(skill) });
     }
-    if has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
+    if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
         return Choice::Asked(Bare::Unknown);
     }
     let turn = &pos.turn[!pos.g.home_playing as usize];
@@ -474,11 +475,11 @@ pub fn use_skill(pos: &mut Position, slot: Slot, skill: SkillId) -> bool {
     if !tracked {
         return true;
     }
-    let successful = !pos.players[slot as usize].used.has(skill);
+    let successful = !pos.used[slot as usize].has(skill);
     if pos.acting.slot == slot {
         pos.acting.used_skills.insert(skill);
     }
-    pos.players[slot as usize].used.insert(skill);
+    pos.used[slot as usize].insert(skill);
     successful
 }
 
@@ -489,7 +490,7 @@ pub fn mark_skill_used(pos: &mut Position, slot: Slot, skill: SkillId) {
         pos.acting.used_skills.insert(skill);
     }
     if SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 0 {
-        pos.players[slot as usize].used.insert(skill);
+        pos.used[slot as usize].insert(skill);
     }
 }
 
@@ -653,7 +654,7 @@ mod tests {
         let mut p = pos(&[SkillId::ThinkingMansTroll]);
         assert!(p.players[P as usize].has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD));
         assert_eq!(offer(&p, action::BONE_HEAD, false), Offer::Asked);
-        p.players[P as usize].used.insert(SkillId::ThinkingMansTroll);
+        p.used[P as usize].insert(SkillId::ThinkingMansTroll);
         assert_eq!(offer(&p, action::BONE_HEAD, false), Offer::None);
     }
 
@@ -757,11 +758,11 @@ mod tests {
     fn a_skill_re_roll_marks_a_tracked_skill() {
         let mut p = pos(&[SkillId::Dodge, SkillId::SureHands]);
         assert!(use_skill(&mut p, P, SkillId::Dodge));
-        assert!(p.acting.used_skills.has(SkillId::Dodge) && p.players[P as usize].used.has(SkillId::Dodge));
+        assert!(p.acting.used_skills.has(SkillId::Dodge) && p.used[P as usize].has(SkillId::Dodge));
         assert!(!use_skill(&mut p, P, SkillId::Dodge));
         assert_eq!(use_source(&mut p, &mut Fixed(&[], 0), source::SURE_HANDS), Some(true));
         assert!(p.acting.used_skills.has(SkillId::Dodge) && !p.acting.used_skills.has(SkillId::SureHands));
-        assert!(!p.players[P as usize].used.has(SkillId::SureHands));
+        assert!(!p.used[P as usize].has(SkillId::SureHands));
         assert!(!use_skill(&mut p, P, SkillId::SureFeet), "a skill the player does not have");
         assert_eq!(use_source(&mut p, &mut Fixed(&[], 0), source::NONE), None);
     }
@@ -779,7 +780,7 @@ mod tests {
         p.turn[0].inducements = ind::MASCOT;
         assert_eq!(choice(&p, action::DODGE, true), Choice::Asked(Bare::Team));
         // A used skill is no dialog skill.
-        p.players[P as usize].used.insert(SkillId::Dodge);
+        p.used[P as usize].insert(SkillId::Dodge);
         p.turn[0].inducements = 0;
         assert_eq!(choice(&p, action::DODGE, false), Choice::None);
         // A single-die skill and Pro are not decided as a bare accept.

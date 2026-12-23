@@ -851,7 +851,7 @@ fn update_single_use_rerolls(pos: &mut Position) {
     let mut s = 0;
     while s < SLOTS {
         if let Some(state) = pos.board.state(s as Slot) {
-            if pos.players[s].has_unused_prop(prop::GRANTS_SINGLE_USE_TEAM_REROLL_WHEN_ON_PITCH) && !state.is_casualty() && state.base() != BANNED {
+            if pos.has_unused_prop(s as Slot, prop::GRANTS_SINGLE_USE_TEAM_REROLL_WHEN_ON_PITCH) && !state.is_casualty() && state.base() != BANNED {
                 count[s / TEAM_SLOTS] += 1;
             }
         }

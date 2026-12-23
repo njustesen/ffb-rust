@@ -399,14 +399,14 @@ mod tests {
         assert_eq!((e.p[ROLL], c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 2, 2));
         assert_eq!(reroll::action_of(e.p[RR], 0), action::RUSH);
         assert_eq!(reroll::source_of(e.p[RR], 0), source::SURE_FEET);
-        assert!(c.pos.acting.used_skills.has(SkillId::SureFeet) && c.pos.players[3].used.has(SkillId::SureFeet));
+        assert!(c.pos.acting.used_skills.has(SkillId::SureFeet) && c.pos.used[3].has(SkillId::SureFeet));
         // The second failure falls: no team re-roll after the skill's.
         let mut c = sure_feet(&[1, 1]);
         assert_eq!(run(&mut c, &mut first()), Flow::Goto(Label::STEADY_FOOTING));
         assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 2));
         // Used this turn: the team re-roll is offered instead.
         let mut c = sure_feet(&[1]);
-        c.pos.players[3].used.insert(SkillId::SureFeet);
+        c.pos.used[3].insert(SkillId::SureFeet);
         let mut e = first();
         assert_eq!(run(&mut c, &mut e), Flow::Continue);
         assert_eq!(reroll::source_of(e.p[RR], 0), source::TEAM);

@@ -72,7 +72,7 @@ pub fn has_move_left(pos: &Position, jumping: bool) -> bool {
                 if p.has_prop(prop::CAN_MAKE_AN_EXTRA_GFI) {
                     extra_move += 1;
                 }
-                if p.has_unused_prop(prop::CAN_MAKE_AN_EXTRA_GFI_ONCE) {
+                if p.has_unused_prop(&pos.used[a.slot as usize], prop::CAN_MAKE_AN_EXTRA_GFI_ONCE) {
                     extra_move += 1;
                 }
                 if jumping {
@@ -251,7 +251,7 @@ pub fn minimum_roll_dodge_preview(pos: &Position, from: Coord, to: Coord) -> u8 
         }
     }
     let bt = SkillId::BreakTackle;
-    if p.has_skill(bt) && every_turn(bt) && !pos.acting.used_skills.has(bt) && !p.used.has(bt) {
+    if p.has_skill(bt) && every_turn(bt) && !pos.acting.used_skills.has(bt) && !pos.used[slot as usize].has(bt) {
         sum -= match p.stats[stat::ST] {
             5.. => 3,
             4 => 2,
@@ -281,41 +281,63 @@ pub fn minimum_roll_gfi(pos: &Position) -> u8 {
     2 + total
 }
 
-/// `add_move_square(game, false, coordinate)`.
-fn add_move_square(pos: &mut Position, from: Coord, to: Coord) {
-    let slot = pos.acting.slot;
-    let dodging = !pos.players[slot as usize].has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING) && find_tacklezones(pos, slot) > 0;
-    let dodge = if dodging { minimum_roll_dodge_preview(pos, from, to) } else { 0 };
-    let gfi = if is_next_move_going_for_it(pos) { minimum_roll_gfi(pos) } else { 0 };
-    pos.move_squares.add(MoveSq { c: to, dodge, gfi });
+/// What `add_move_square(game, false, coordinate)` computes that does not depend on the
+/// square: whether the step is a dodge (the acting player stands in a tackle zone and does
+/// not ignore it), and the minimum rush roll (0 = no rush). Nothing they read changes while
+/// the squares of one `update_move_squares` are added, so they are computed once a call.
+#[derive(Clone, Copy)]
+struct StepRolls {
+    dodging: bool,
+    gfi: u8,
 }
 
-/// `UtilServerPlayerMove::update_move_squares(game, jumping)`. Unported: jumping, and the pass
-/// block turn modes.
-pub fn update_move_squares(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
+fn step_rolls(pos: &Position) -> StepRolls {
     let slot = pos.acting.slot;
-    if slot == NO_SLOT {
-        return Ok(());
-    }
-    pos.move_squares.clear();
+    let dodging = !pos.players[slot as usize].has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING) && find_tacklezones(pos, slot) > 0;
+    let gfi = if is_next_move_going_for_it(pos) { minimum_roll_gfi(pos) } else { 0 };
+    StepRolls { dodging, gfi }
+}
+
+/// `add_move_square(game, false, coordinate)` for a square that is not in the list yet.
+#[inline]
+fn add_move_square(pos: &mut Position, rolls: &mut Option<StepRolls>, from: Coord, to: Coord) {
+    let r = match *rolls {
+        Some(r) => r,
+        None => {
+            let r = step_rolls(pos);
+            *rolls = Some(r);
+            r
+        }
+    };
+    let dodge = if r.dodging { minimum_roll_dodge_preview(pos, from, to) } else { 0 };
+    pos.move_squares.push(MoveSq { c: to, dodge, gfi: r.gfi });
+}
+
+/// What `update_move_squares` does after it cleared the squares.
+enum Plan {
+    /// Nothing: no square to stand on, no moving action, no move left, off the pitch.
+    Nothing,
+    /// The four orthogonal squares of a player that moves randomly.
+    Random(Coord),
+    /// The free neighbouring squares.
+    Neighbours(Coord),
+}
+
+/// The branch `update_move_squares(pos, jumping)` takes for an acting player, in the engine's
+/// order of checks; `Err` where it is unported (jumping, the pass block turn modes).
+fn plan(pos: &Position, slot: Slot, jumping: bool) -> Result<Plan, Unported> {
     let from = pos.board.coord(slot);
     if from == Coord::NONE {
-        return Ok(());
+        return Ok(Plan::Nothing);
     }
     if !pos.acting.action.is_some_and(is_moving) || !is_next_move_possible(pos, jumping) || !from.is_on_pitch() {
-        return Ok(());
+        return Ok(Plan::Nothing);
     }
     if pos.players[slot as usize].has_prop(prop::MOVES_RANDOMLY) {
-        // The engine adds the four orthogonal squares without looking at who stands there.
         if jumping {
             return Err(Unported("jump move squares"));
         }
-        for to in [from.add(-1, 0), from.add(1, 0), from.add(0, -1), from.add(0, 1)] {
-            if to.is_on_pitch() {
-                add_move_square(pos, from, to);
-            }
-        }
-        return Ok(());
+        return Ok(Plan::Random(from));
     }
     if jumping {
         return Err(Unported("jump move squares"));
@@ -323,18 +345,237 @@ pub fn update_move_squares(pos: &mut Position, jumping: bool) -> Result<(), Unpo
     if is_pass_block(pos.g.turn_mode) {
         return Err(Unported("pass block move squares"));
     }
-    for to in from.neighbours() {
-        if !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
-            continue;
-        }
-        if pos.g.turn_mode == TurnMode::KickoffReturn {
-            // HALF_HOME is x 0..=12, HALF_AWAY x 13..=25.
-            let in_own_half = if pos.g.home_playing { to.x <= 12 } else { to.x >= 13 };
-            if !in_own_half {
-                continue;
+    Ok(Plan::Neighbours(from))
+}
+
+/// Whether `update_move_squares(pos, jumping)` would report itself unported, without doing
+/// its work. For a caller whose next `update_move_squares` (same acting player) overwrites
+/// what this one would have written: the squares are cleared and filled again by that call,
+/// so only the unported answer of this one can be seen.
+pub fn move_squares_unported(pos: &Position, jumping: bool) -> Result<(), Unported> {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return Ok(());
+    }
+    plan(pos, slot, jumping).map(|_| ())
+}
+
+/// `UtilServerPlayerMove::update_move_squares(game, jumping)`. Unported: jumping, and the pass
+/// block turn modes.
+pub fn update_move_squares(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
+    crate::counters::add(crate::counters::MOVE_SQUARES, 1);
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return Ok(());
+    }
+    pos.move_squares.clear();
+    let mut rolls = None;
+    match plan(pos, slot, jumping)? {
+        Plan::Nothing => {}
+        Plan::Random(from) => {
+            // The engine adds the four orthogonal squares without looking at who stands there.
+            // (Four different squares into the cleared list: none is in it already.)
+            for to in [from.add(-1, 0), from.add(1, 0), from.add(0, -1), from.add(0, 1)] {
+                if to.is_on_pitch() {
+                    add_move_square(pos, &mut rolls, from, to);
+                }
             }
         }
-        add_move_square(pos, from, to);
+        Plan::Neighbours(from) => {
+            // Eight different squares into the cleared list.
+            for to in from.neighbours() {
+                if !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
+                    continue;
+                }
+                if pos.g.turn_mode == TurnMode::KickoffReturn {
+                    // HALF_HOME is x 0..=12, HALF_AWAY x 13..=25.
+                    let in_own_half = if pos.g.home_playing { to.x <= 12 } else { to.x >= 13 };
+                    if !in_own_half {
+                        continue;
+                    }
+                }
+                add_move_square(pos, &mut rolls, from, to);
+            }
+        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::props::PropSet;
+    use crate::pstate::PState;
+    use crate::state::PlayerData;
+
+    /// `update_move_squares` as it was written first: everything per square, the list searched
+    /// on every add. The reference of the test below.
+    fn reference(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
+        fn add(pos: &mut Position, from: Coord, to: Coord) {
+            let slot = pos.acting.slot;
+            let dodging =
+                !pos.players[slot as usize].has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING) && find_tacklezones(pos, slot) > 0;
+            let dodge = if dodging { minimum_roll_dodge_preview(pos, from, to) } else { 0 };
+            let gfi = if is_next_move_going_for_it(pos) { minimum_roll_gfi(pos) } else { 0 };
+            pos.move_squares.add(MoveSq { c: to, dodge, gfi });
+        }
+        let slot = pos.acting.slot;
+        if slot == NO_SLOT {
+            return Ok(());
+        }
+        pos.move_squares = crate::state::MoveSquares::EMPTY;
+        let from = pos.board.coord(slot);
+        if from == Coord::NONE {
+            return Ok(());
+        }
+        if !pos.acting.action.is_some_and(is_moving) || !is_next_move_possible(pos, jumping) || !from.is_on_pitch() {
+            return Ok(());
+        }
+        if pos.players[slot as usize].has_prop(prop::MOVES_RANDOMLY) {
+            if jumping {
+                return Err(Unported("jump move squares"));
+            }
+            for to in [from.add(-1, 0), from.add(1, 0), from.add(0, -1), from.add(0, 1)] {
+                if to.is_on_pitch() {
+                    add(pos, from, to);
+                }
+            }
+            return Ok(());
+        }
+        if jumping {
+            return Err(Unported("jump move squares"));
+        }
+        if is_pass_block(pos.g.turn_mode) {
+            return Err(Unported("pass block move squares"));
+        }
+        for to in from.neighbours() {
+            if !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
+                continue;
+            }
+            if pos.g.turn_mode == TurnMode::KickoffReturn {
+                let in_own_half = if pos.g.home_playing { to.x <= 12 } else { to.x >= 13 };
+                if !in_own_half {
+                    continue;
+                }
+            }
+            add(pos, from, to);
+        }
+        Ok(())
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    /// A crowded random position around an acting player: players of both teams with random
+    /// states and skills on a small patch (borders included), random acting-player flags, move
+    /// spent, action, turn mode, weather, moles, options.
+    fn random_position(r: &mut Rng) -> Position {
+        let mut pos = Position::blank();
+        let (x0, y0) = match r.below(4) {
+            0 => (0, 0),
+            1 => (21, 10),
+            2 => (10, 5),
+            _ => (r.below(22) as i8, r.below(11) as i8),
+        };
+        for slot in 0..crate::board::SLOTS as Slot {
+            if r.below(3) == 0 {
+                continue;
+            }
+            let c = if r.below(12) == 0 { Coord::new(crate::geom::RSV_HOME_X, r.below(10) as i8) } else { Coord::new(x0 + r.below(5) as i8, y0 + r.below(5) as i8) };
+            pos.board.set_coord(slot, c);
+            // Any base state, with and without the active bit.
+            let base = r.below(20) as u32;
+            pos.board.set_state(slot, PState(base | if r.below(2) == 0 { crate::pstate::BIT_ACTIVE } else { 0 }));
+            let mut skills = SkillSet::EMPTY;
+            for _ in 0..r.below(4) {
+                skills.insert(SkillId::ALL[r.below(SkillId::COUNT as u64) as usize]);
+            }
+            for s in [SkillId::TwoHeads, SkillId::Titchy, SkillId::BreakTackle, SkillId::Drunkard, SkillId::DivingTackle, SkillId::PrehensileTail, SkillId::BallAndChain] {
+                if r.below(8) == 0 {
+                    skills.insert(s);
+                }
+            }
+            let mut used = SkillSet::EMPTY;
+            if r.below(4) == 0 {
+                used.insert(SkillId::BreakTackle);
+            }
+            let stats = [r.below(10) as i8, 1 + r.below(6) as i8, 1 + r.below(6) as i8, r.below(7) as i8, 3 + r.below(9) as i8];
+            pos.players[slot as usize] = PlayerData::new(stats, skills, PropSet::EMPTY);
+            pos.used[slot as usize] = used;
+        }
+        pos.acting.slot = if r.below(30) == 0 { NO_SLOT } else { r.below(crate::board::SLOTS as u64) as Slot };
+        pos.acting.action = match r.below(6) {
+            0 => None,
+            1 => Some(PlayerAction::ALL[r.below(PlayerAction::COUNT as u64) as usize]),
+            2 => Some(PlayerAction::BlitzMove),
+            _ => Some(PlayerAction::Move),
+        };
+        pos.acting.current_move = r.below(12) as i16;
+        pos.acting.flags = 0;
+        for bit in [ap::GOES_FOR_IT, ap::STANDING_UP, ap::JUMPING, ap::HELD_IN_PLACE, ap::HAS_MOVED, ap::HAS_BLOCKED] {
+            if r.below(5) == 0 {
+                pos.acting.flags |= bit;
+            }
+        }
+        if r.below(4) == 0 {
+            pos.acting.used_skills.insert(SkillId::BreakTackle);
+        }
+        pos.g.turn_mode = match r.below(8) {
+            0 => TurnMode::KickoffReturn,
+            1 => TurnMode::PassBlock,
+            2 => TurnMode::DumpOff,
+            3 => TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize],
+            _ => TurnMode::Regular,
+        };
+        pos.g.home_playing = r.below(2) == 0;
+        pos.g.weather = if r.below(3) == 0 { Weather::Blizzard } else { Weather::Nice };
+        pos.g.moles = [r.below(4) == 0, r.below(4) == 0];
+        pos.g.options = if r.below(2) == 0 { opt::DIVING_TACKLE_LEAVING_TZ_ONLY } else { 0 };
+        pos.g.thrower = if r.below(4) == 0 { r.below(crate::board::SLOTS as u64) as Slot } else { NO_SLOT };
+        pos.g.defender = if r.below(4) == 0 { r.below(crate::board::SLOTS as u64) as Slot } else { NO_SLOT };
+        // What was there before: sometimes squares of an earlier update.
+        for _ in 0..r.below(4) {
+            pos.move_squares.add(MoveSq { c: Coord::new(r.below(26) as i8, r.below(15) as i8), dodge: r.below(7) as u8, gfi: r.below(4) as u8 });
+        }
+        pos
+    }
+
+    /// The tuned `update_move_squares` (rolls computed once a call, squares appended without a
+    /// search, the list reset by its used part) leaves exactly what the first form left, entry
+    /// for entry and in the same order, and answers the same; `move_squares_unported` answers
+    /// the same and changes nothing.
+    #[test]
+    fn update_move_squares_equals_its_first_form() {
+        let mut r = Rng(0x2545_F491_4F6C_DD1D);
+        let (mut filled, mut dodges, mut rushes, mut unported, mut random) = (0, 0, 0, 0, 0);
+        for i in 0..30_000 {
+            let pos = random_position(&mut r);
+            let jumping = i % 7 == 0;
+            let (mut a, mut b) = (pos, pos);
+            let (ra, rb) = (update_move_squares(&mut a, jumping), reference(&mut b, jumping));
+            assert_eq!(ra.is_err(), rb.is_err(), "position {i}");
+            assert_eq!(move_squares_unported(&pos, jumping).is_err(), rb.is_err(), "position {i}");
+            // The whole array (the unused entries too) and the order.
+            assert_eq!(format!("{:?}", a.move_squares), format!("{:?}", b.move_squares), "position {i}");
+            assert_eq!(a.move_squares.as_slice(), b.move_squares.as_slice(), "position {i}");
+            let sq = b.move_squares.as_slice();
+            filled += (rb.is_ok() && !sq.is_empty()) as u32;
+            dodges += (rb.is_ok() && sq.iter().any(|m| m.dodge > 0)) as u32;
+            rushes += (rb.is_ok() && sq.iter().any(|m| m.gfi > 0)) as u32;
+            unported += rb.is_err() as u32;
+            random += (rb.is_ok() && !sq.is_empty() && pos.acting.slot != NO_SLOT && pos.players[pos.acting.slot as usize].has_prop(prop::MOVES_RANDOMLY)) as u32;
+        }
+        // The sample reaches every branch.
+        assert!(filled > 700 && dodges > 500 && rushes > 400 && unported > 30 && random > 20, "{filled} {dodges} {rushes} {unported} {random}");
+    }
 }

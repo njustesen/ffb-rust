@@ -62,6 +62,15 @@ impl Stack {
         Stack { n: 0, e: [Entry::new(StepId::NoOp); STACK_CAP] }
     }
 
+    /// Makes this stack equal to `o` by copying the entries `o` holds and no more. (The slots
+    /// above the length are never read: every reader goes through the length.)
+    #[inline]
+    pub fn copy_from(&mut self, o: &Stack) {
+        let n = o.n as usize;
+        self.e[..n].copy_from_slice(&o.e[..n]);
+        self.n = o.n;
+    }
+
     #[inline]
     pub const fn len(&self) -> usize {
         self.n as usize
@@ -278,6 +287,26 @@ mod tests {
         assert!(!s.push_sequence(&seq()));
         assert!(!s.insert(0, Entry::new(StepId::Move)));
         assert_eq!(s.len(), STACK_CAP);
+    }
+
+    #[test]
+    fn copy_from_gives_the_same_stack_whatever_the_target_held() {
+        let mut src = Stack::new();
+        assert!(src.push(Entry::labelled(StepId::EndTurn, Label::END)));
+        assert!(src.push_sequence(&seq()));
+        let mut dst = Stack::new();
+        for _ in 0..STACK_CAP {
+            assert!(dst.push(Entry::new(StepId::Move).with(2, 7)));
+        }
+        dst.copy_from(&src);
+        assert_eq!(dst.entries(), src.entries());
+        // The copy behaves as the source from here on.
+        assert!(dst.push(Entry::new(StepId::NoOp)) && src.push(Entry::new(StepId::NoOp)));
+        assert!(dst.goto_label(Label::END) && src.goto_label(Label::END));
+        assert_eq!(dst.entries(), src.entries());
+        let empty = Stack::new();
+        dst.copy_from(&empty);
+        assert!(dst.is_empty() && dst.pop().is_none());
     }
 
     #[test]

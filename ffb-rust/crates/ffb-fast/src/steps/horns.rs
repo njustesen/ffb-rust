@@ -38,7 +38,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         pos.acting.used_skills.insert(skill);
         let regular = SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 1;
         if !regular {
-            pos.players[slot as usize].used.insert(skill);
+            pos.used[slot as usize].insert(skill);
         }
     }
     Flow::Next
@@ -84,7 +84,7 @@ mod tests {
         let (flow, e) = run(&mut c);
         assert_eq!((flow, e.p[USING_HORNS]), (Flow::Next, 2));
         assert!(c.pos.acting.used_skills.has(SkillId::Horns));
-        assert!(!c.pos.players[1].used.has(SkillId::Horns));
+        assert!(!c.pos.used[1].has(SkillId::Horns));
     }
 
     /// `no_acting_player_returns_next`, `no_horns_skill_returns_next_no_event`,

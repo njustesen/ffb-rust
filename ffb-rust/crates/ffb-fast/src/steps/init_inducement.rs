@@ -17,7 +17,7 @@ use crate::dice::Dice;
 use crate::enums::{ApothecaryMode, ParamKey, StepId, TurnMode};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::Ctx;
-use crate::seq::Seq;
+use crate::seq::{emit, Builder, Template};
 use crate::stack::Entry;
 use crate::state::{ind, Position};
 use crate::steps::end_turn::{check_touchdown, set_turn_mode};
@@ -70,21 +70,20 @@ pub const fn phase_word(v: i32) -> i16 {
 /// INIT_INDUCEMENT, APOTHECARY (DEFENDER), APOTHECARY (ATTACKER), CATCH_SCATTER_THROW_IN,
 /// END_INDUCEMENT. `inducement_phase` is a [`phase`] value.
 pub fn inducement(fx: &mut Fx, inducement_phase: i16, home_team: bool, check_forgo: bool) {
-    let mut seq = Seq::new();
-    seq.add(
+    static TEMPLATE: Template = Template::new();
+    emit(fx, &TEMPLATE, |seq| inducement_build(seq, inducement_phase as i32, home_team, check_forgo));
+}
+
+/// One shape; the first and the last step take the parameters.
+pub fn inducement_build(seq: &mut Builder, inducement_phase: i32, home_team: bool, check_forgo: bool) {
+    seq.var(
         StepId::InitInducement,
-        &[(ParamKey::InducementPhase, inducement_phase as i32), (ParamKey::HomeTeam, home_team as i32)],
+        &[(ParamKey::InducementPhase, inducement_phase), (ParamKey::HomeTeam, home_team as i32)],
     );
     seq.add(StepId::Apothecary, &[(ParamKey::ApothecaryMode, ApothecaryMode::Defender as i32)]);
     seq.add(StepId::Apothecary, &[(ParamKey::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
-    seq.add(StepId::EndInducement, &[(ParamKey::CheckForgo, check_forgo as i32)]);
-    // A sequence that did not fit must not run as if it were whole.
-    if seq.overflow {
-        fx.mark_overflow();
-    } else {
-        fx.push(seq.as_slice());
-    }
+    seq.var(StepId::EndInducement, &[(ParamKey::CheckForgo, check_forgo as i32)]);
 }
 
 /// What a window offers.

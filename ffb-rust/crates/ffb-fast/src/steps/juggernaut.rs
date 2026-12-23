@@ -40,7 +40,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let p = &pos.players[slot as usize];
-    let has_juggernaut = p.has_skill(SkillId::Juggernaut) && !p.used.has(SkillId::Juggernaut);
+    let has_juggernaut = p.has_skill(SkillId::Juggernaut) && !pos.used[slot as usize].has(SkillId::Juggernaut);
     if pos.acting.action != Some(PlayerAction::Blitz) || !has_juggernaut {
         return Flow::Next;
     }
@@ -93,7 +93,7 @@ mod tests {
         c.pos.acting.action = Some(PlayerAction::Block);
         assert_eq!(run(&mut c), Flow::Next);
         c.pos.acting.action = Some(PlayerAction::Blitz);
-        c.pos.players[3].used.insert(SkillId::Juggernaut);
+        c.pos.used[3].insert(SkillId::Juggernaut);
         assert_eq!(run(&mut c), Flow::Next);
     }
 

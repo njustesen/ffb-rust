@@ -548,6 +548,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// `Step::init_parameter`: a parameter a sequence gives its step when it is built. The engine's
 /// default is `set_parameter`; a step that overrides `init_parameter` gets its own arm here.
 pub fn init_param(e: &mut Entry, p: &Param) {
+    crate::counters::add(crate::counters::INIT_PARAM, 1);
     match e.step {
         StepId::Trickster => trickster::init_param(e, p),
         StepId::RightStuff => right_stuff::init_param(e, p),

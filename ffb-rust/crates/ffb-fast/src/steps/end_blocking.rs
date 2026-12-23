@@ -139,7 +139,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let regular_block = e.p[FLAGS] & KINDS == 0;
     let defender = pos.g.defender;
-    if regular_block && defender != NO_SLOT && pos.players[defender as usize].has_unused_prop(prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
+    if regular_block && defender != NO_SLOT && pos.has_unused_prop(defender, prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
         return Flow::Unported;
     }
     let end_turn = e.p[END_TURN] != 0 || check_touchdown(pos);
@@ -176,7 +176,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let attacker_tacklezones = pos.board.state(attacker).unwrap_or(PState(0)).has_tacklezones();
     // An unused Frenzy: the rush flag is set, and a defender who was pushed, can be blocked
     // and stands next to an attacker with tackle zones and a move left is blocked again.
-    if frenzy && !p.used.has(SkillId::Frenzy) && !pos.acting.used_skills.has(SkillId::Frenzy) {
+    if frenzy && !pos.used[attacker as usize].has(SkillId::Frenzy) &&!pos.acting.used_skills.has(SkillId::Frenzy) {
         pos.acting.set_flag(ap::GOES_FOR_IT, true);
         let again = defender != NO_SLOT
             && pos.board.state(defender).is_some_and(|s| s.can_be_blocked())

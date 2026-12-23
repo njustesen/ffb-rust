@@ -45,7 +45,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let p = &pos.players[slot as usize];
-    let has_dauntless = p.has_skill(SkillId::Dauntless) && !p.used.has(SkillId::Dauntless);
+    let has_dauntless = p.has_skill(SkillId::Dauntless) && !pos.used[slot as usize].has(SkillId::Dauntless);
     // `uses_special_action`: any block kind.
     if has_dauntless && e.p[KINDS] == 0 {
         return Flow::Unported;
@@ -105,7 +105,7 @@ mod tests {
         assert_eq!(run(&mut c, &mut Entry::new(StepId::Dauntless)), Flow::Next);
         // Used up.
         let mut c = ctx(true);
-        c.pos.players[3].used.insert(SkillId::Dauntless);
+        c.pos.used[3].insert(SkillId::Dauntless);
         assert_eq!(run(&mut c, &mut Entry::new(StepId::Dauntless)), Flow::Next);
     }
 

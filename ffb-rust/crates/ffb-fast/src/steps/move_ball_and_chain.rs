@@ -102,7 +102,7 @@ mod tests {
             set.insert(*s);
         }
         let mut pos = Position::blank();
-        pos.players[P as usize] = PlayerData::new([3, 7, 3, 0, 8], set, SkillSet::EMPTY, PropSet::EMPTY);
+        pos.players[P as usize] = PlayerData::new([3, 7, 3, 0, 8], set, PropSet::EMPTY);
         pos.board.set_coord(P, Coord::new(5, 5));
         pos.acting.slot = P;
         pos.acting.action = Some(PlayerAction::Move);

@@ -102,7 +102,7 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool) -> F
     if state.is_some_and(|s| s.has_tacklezones()) && !declined {
         // `game.defender_id = None`, then the victims.
         pos.g.defender = NO_SLOT;
-        if has_unused_skill_with(&pos.players[slot as usize], prop::CAN_BITE_OPPONENTS) {
+        if has_unused_skill_with(pos, slot, prop::CAN_BITE_OPPONENTS) {
             return Flow::Unported;
         }
         match thrall_adjacent(pos) {
@@ -444,7 +444,7 @@ mod tests {
         c.pos.players[VAMP as usize].set_skills(skills);
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut step(true, false, false), &mut fx), Flow::Unported);
-        c.pos.players[VAMP as usize].used.insert(skill);
+        c.pos.used[VAMP as usize].insert(skill);
         assert_eq!(start(&mut c, &mut step(true, false, false), &mut fx), Flow::Continue);
     }
 

@@ -101,7 +101,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let p = &pos.players[slot as usize];
     let jump_up = SkillId::JumpUp;
-    let has_unused_jump_up = p.has_skill(jump_up) && !p.used.has(jump_up) && !pos.acting.used_skills.has(jump_up);
+    let has_unused_jump_up = p.has_skill(jump_up) && !pos.used[slot as usize].has(jump_up) && !pos.acting.used_skills.has(jump_up);
     let entered = e.p[ROLL] > 0
         || e.p[RE_ROLL_USED] != 0
         || (pos.acting.flag(ap::STANDING_UP) && !pos.acting.flag(ap::HAS_MOVED) && has_unused_jump_up);
@@ -127,7 +127,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // `mark_skill_used`
     pos.acting.used_skills.insert(jump_up);
     if SKILLS_USAGE_REGULAR[jump_up as usize >> 6] >> (jump_up as usize & 63) & 1 == 0 {
-        pos.players[slot as usize].used.insert(jump_up);
+        pos.used[slot as usize].insert(jump_up);
     }
     if successful {
         e.p[AWAITING_RESCUE] = 0;
@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn a_used_jump_up_goes_on() {
         let mut c = block_standing_up(true);
-        c.pos.players[P1 as usize].used.insert(SkillId::JumpUp);
+        c.pos.used[P1 as usize].insert(SkillId::JumpUp);
         passes(&mut c);
         let mut c = block_standing_up(true);
         c.pos.acting.used_skills.insert(SkillId::JumpUp);

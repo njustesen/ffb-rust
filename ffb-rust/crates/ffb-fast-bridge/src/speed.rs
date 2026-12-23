@@ -45,10 +45,16 @@ pub struct Row {
     pub fast_min: f64,
     /// The copy of the entered state alone, fastest batch.
     pub copy_min: f64,
+    /// The fast core's work counters of one run of each decision (`ffb_fast::counters`; all 0
+    /// unless built with the feature `counters`).
+    pub counts: [u64; ffb_fast::counters::N],
 }
 
 impl Row {
     fn add(&mut self, o: &Row) {
+        for (a, b) in self.counts.iter_mut().zip(&o.counts) {
+            *a += *b;
+        }
         self.n += o.n;
         self.engine_mean += o.engine_mean;
         self.engine_min += o.engine_min;
@@ -98,13 +104,24 @@ fn copy_of(m: &Machine<Action>, ctx: &Ctx<SeededDice>) -> (Machine<Action>, Ctx<
     (*m, Ctx { pos: ctx.pos, dice: ctx.dice, path: ctx.path })
 }
 
+/// A fork into a machine and a context the caller holds (what a search does with its node
+/// buffers): of the stack only the live entries are copied.
+#[inline]
+fn fork_into(m: &mut Machine<Action>, c: &mut Ctx<SeededDice>, m0: &Machine<Action>, ctx0: &Ctx<SeededDice>) {
+    m.copy_from(m0);
+    c.pos = ctx0.pos;
+    c.dice = ctx0.dice;
+    c.path = ctx0.path;
+}
+
 /// (mean, fastest batch, fastest copy-only batch), nanoseconds per repetition.
 fn time_fast(m0: &Machine<Action>, ctx0: &Ctx<SeededDice>, a: Action, want: Halt, reps: u32, fx: &mut Fx) -> (f64, f64, f64) {
     let (mut sum, mut best, mut best_copy) = (0f64, f64::MAX, f64::MAX);
+    let (mut m, mut c) = copy_of(m0, ctx0);
     for _ in 0..BATCHES {
         let t0 = Instant::now();
         for _ in 0..reps {
-            let (mut m, mut c) = copy_of(black_box(m0), black_box(ctx0));
+            fork_into(&mut m, &mut c, black_box(m0), black_box(ctx0));
             let h = m.apply::<Rules>(&mut c, black_box(a), fx);
             assert!(h == want, "a repetition halted at {h:?}, the first run at {want:?}");
             black_box((&mut m, &mut c));
@@ -114,7 +131,7 @@ fn time_fast(m0: &Machine<Action>, ctx0: &Ctx<SeededDice>, a: Action, want: Halt
         best = best.min(t);
         let t0 = Instant::now();
         for _ in 0..reps {
-            let (mut m, mut c) = copy_of(black_box(m0), black_box(ctx0));
+            fork_into(&mut m, &mut c, black_box(m0), black_box(ctx0));
             black_box((&mut m, &mut c));
         }
         best_copy = best_copy.min(t0.elapsed().as_nanos() as f64 / reps as f64);
@@ -191,8 +208,19 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
         if let (Some((key, m0, ctx0, a)), Some(f)) = (timed, fast.as_ref()) {
             // One run outside the timing: the copy does what the first run did.
             let (mut m, mut c) = copy_of(&m0, &ctx0);
+            let _ = ffb_fast::counters::take();
             let h = m.apply::<Rules>(&mut c, a, &mut fx);
+            let counts = ffb_fast::counters::take();
             assert!(h == Halt::Decision && c.dice == f.ctx.dice && m.stack.len() == f.m.stack.len(), "seed {seed} decision {d}: the copy ran differently");
+            // The fork the timing uses, into the used machine: it runs to the same stack.
+            fork_into(&mut m, &mut c, &m0, &ctx0);
+            let h = m.apply::<Rules>(&mut c, a, &mut fx);
+            let counts2 = ffb_fast::counters::take();
+            let _ = counts2;
+            assert!(
+                h == Halt::Decision && c.dice == f.ctx.dice && m.stack.entries() == f.m.stack.entries() && m.current() == f.m.current(),
+                "seed {seed} decision {d}: the fork ran differently"
+            );
             let (mean, min, copy) = time_fast(&m0, &ctx0, a, Halt::Decision, reps, &mut fx);
             let row = Row {
                 n: 1,
@@ -202,6 +230,7 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
                 fast_mean: mean,
                 fast_min: min,
                 copy_min: copy,
+                counts,
             };
             pending = Some((key, row));
         }
@@ -266,6 +295,17 @@ impl Speed {
                 r.engine_mean / apply,
                 r.engine_mean / r.fast_mean,
             );
+        }
+        if ffb_fast::counters::ENABLED {
+            // Per decision, means over the timed decisions of the kind.
+            println!("COUNT {:>7} {}  waiting step <- command", "n", ffb_fast::counters::NAMES.map(|s| format!("{s:>12}")).join(" "));
+            let mut kinds: Vec<(&str, &Row)> = self.kinds.iter().map(|(k, r)| (k.as_str(), r)).collect();
+            kinds.sort_by(|a, b| b.1.engine_mean.total_cmp(&a.1.engine_mean));
+            kinds.insert(0, ("(all)", t));
+            for (key, r) in kinds {
+                let k = r.n.max(1) as f64;
+                println!("COUNT {:>7} {}  {key}", r.n, r.counts.map(|c| format!("{:>12.1}", c as f64 / k)).join(" "));
+            }
         }
         for d in &self.differences {
             println!("DIFF {d}");

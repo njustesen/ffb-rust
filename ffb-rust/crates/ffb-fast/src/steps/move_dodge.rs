@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         assert_eq!(state(&e), (1, action::DODGE, source::DODGE));
         assert_eq!((e.p[ROLL], c.dice.main_calls(), c.pos.turn[0].rerolls), (3, 2, 2));
-        assert!(c.pos.acting.used_skills.has(SkillId::Dodge) && c.pos.players[3].used.has(SkillId::Dodge));
+        assert!(c.pos.acting.used_skills.has(SkillId::Dodge) && c.pos.used[3].has(SkillId::Dodge));
         // Both rolls are published, then RE_ROLL_USED true.
         assert_eq!(fx.published(0), Some(Param { key: ParamKey::DodgeRoll, v: 2 }));
         assert_eq!(fx.published(2), Some(Param { key: ParamKey::DodgeRoll, v: 3 }));
@@ -563,7 +563,7 @@ mod tests {
         opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::Tackle));
         assert!(c.pos.players[40].has_prop(prop::CANCELS_CAN_REROLL_DODGE));
         assert_eq!(run(&mut c, &mut entry()), Flow::Goto(Label::STEADY_FOOTING));
-        assert!(!c.pos.players[3].used.has(SkillId::Dodge));
+        assert!(!c.pos.used[3].has(SkillId::Dodge));
         let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 1);
         opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::Tackle));
         let mut e = entry();
@@ -572,7 +572,7 @@ mod tests {
         assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Next);
         assert_eq!(state(&e), (1, action::DODGE, source::TEAM));
         assert_eq!(c.pos.turn[0].rerolls, 0);
-        assert!(!c.pos.players[3].used.has(SkillId::Dodge));
+        assert!(!c.pos.used[3].has(SkillId::Dodge));
         // A tackler without tackle zones cancels nothing.
         let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 0);
         opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::Tackle));
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Next);
         assert_eq!(state(&e), (1, action::DODGE, source::DODGE));
         assert_eq!(c.pos.turn[0].rerolls, 2);
-        assert!(c.pos.players[3].used.has(SkillId::Dodge));
+        assert!(c.pos.used[3].has(SkillId::Dodge));
     }
 
     /// The team re-roll: offered with the failed roll kept and no source yet; accepted it is

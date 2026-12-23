@@ -186,13 +186,13 @@ pub fn change_acting_player(pos: &mut Position, slot: Slot, action: PlayerAction
     }
     if changed {
         // `reset_used_skills_in(Regular)`, keeping I'll Be Back marked.
-        let p = &mut pos.players[slot as usize];
-        let keep = p.used.has(SkillId::IllBeBack);
+        let used = &mut pos.used[slot as usize];
+        let keep = used.has(SkillId::IllBeBack);
         for w in 0..4 {
-            p.used.0[w] &= !SKILLS_USAGE_REGULAR[w];
+            used.0[w] &= !SKILLS_USAGE_REGULAR[w];
         }
         if keep {
-            p.used.insert(SkillId::IllBeBack);
+            used.insert(SkillId::IllBeBack);
         }
         // `clear_activation_markers`: of the four, only the move squares are stored.
         pos.move_squares.clear();

@@ -81,7 +81,7 @@ mod tests {
             set.insert(*s);
         }
         let mut pos = Position::blank();
-        pos.players[ATT as usize] = PlayerData::new([6, 4, 2, 3, 9], set, SkillSet::EMPTY, PropSet::EMPTY);
+        pos.players[ATT as usize] = PlayerData::new([6, 4, 2, 3, 9], set, PropSet::EMPTY);
         pos.acting.slot = ATT;
         pos.acting.action = Some(action);
         pos.g.defender = defender;

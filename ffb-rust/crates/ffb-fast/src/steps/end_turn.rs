@@ -241,14 +241,13 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
     let home_playing = pos.g.home_playing;
     let mut s = 0;
     while s < SLOTS {
-        let p = &mut pos.players[s];
         let mut w = 0;
         while w < 4 {
-            p.used.0[w] &= !PER_TURN_SKILLS.0[w];
+            pos.used[s].0[w] &= !PER_TURN_SKILLS.0[w];
             w += 1;
         }
         // Enhancement sources are not held: the grant cannot be taken back here.
-        if p.wisdom_granted {
+        if pos.players[s].wisdom_granted {
             return Err(Unported("wisdom of the white dwarf removal"));
         }
         s += 1;
@@ -312,7 +311,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let touchdown = check_touchdown(pos, false);
     let scorer = if touchdown { pos.board.player_at(pos.g.ball) } else { NO_SLOT };
     // Star of the Show: the skill-use prompt.
-    if touchdown && pos.players[scorer as usize].has_unused_prop(prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) {
+    if touchdown && pos.has_unused_prop(scorer, prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) {
         return Flow::Unported;
     }
     mark_played_and_secret_weapons(pos);
@@ -449,7 +448,7 @@ fn reset_used(pos: &mut Position, skills: &[SkillId]) {
     let mut s = 0;
     while s < SLOTS {
         for k in skills {
-            pos.players[s].used.remove(*k);
+            pos.used[s].remove(*k);
         }
         s += 1;
     }
@@ -489,7 +488,7 @@ fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
                 return false;
             }
             for k in ONCE_PER_HALF_BY_FALLBACK {
-                if p.used.has(k) {
+                if pos.used[s].has(k) {
                     return false;
                 }
             }
@@ -686,7 +685,7 @@ pub fn start_game(pos: &mut Position) -> bool {
             return false;
         }
         for k in ONCE_PER_HALF_BY_FALLBACK {
-            if p.used.has(k) {
+            if pos.used[s].has(k) {
                 return false;
             }
         }
@@ -888,7 +887,7 @@ mod tests {
         used.insert(SkillId::Dodge);
         used.insert(SkillId::Swoop);
         used.insert(SkillId::Leader);
-        pos.players[33].used = used;
+        pos.used[33] = used;
         assert_eq!(run(&mut c).0, Flow::Next);
         let st = |s: Slot| c.pos.board.state(s).unwrap().0;
         assert_eq!(st(0), STANDING | BIT_ACTIVE);
@@ -903,7 +902,7 @@ mod tests {
         assert_eq!(st(35), STANDING | BIT_ACTIVE);
         let mut left = SkillSet::EMPTY;
         left.insert(SkillId::Leader);
-        assert_eq!(c.pos.players[33].used, left);
+        assert_eq!(c.pos.used[33], left);
     }
 
     /// skill_id.rs `usage_type`: ONCE_PER_TURN is Dodge, Pro, Lone Fouler, Sure Feet and
@@ -998,8 +997,8 @@ mod tests {
             place(pos, 41, crate::geom::KO_AWAY_X, 0, KNOCKED_OUT);
             place(pos, 42, crate::geom::RSV_AWAY_X, 0, RESERVE | BIT_ACTIVE);
             place(pos, 43, crate::geom::BH_AWAY_X, 0, crate::pstate::BADLY_HURT);
-            pos.players[6].used.insert(SkillId::BeerBarrelBash);
-            pos.players[6].used.insert(SkillId::Leader);
+            pos.used[6].insert(SkillId::BeerBarrelBash);
+            pos.used[6].insert(SkillId::Leader);
             pos.turn[0].rerolls = 3;
             pos.turn[0].rerolls_brilliant_coaching_one_drive = 1;
             pos.turn[1].rerolls = 2;
@@ -1013,7 +1012,7 @@ mod tests {
             assert_eq!((pos.turn[0].turn_nr, pos.turn[1].turn_nr), (3, 2));
             assert!(pos.g.ball.is_none() && !pos.g.ball_in_play);
             assert_eq!((pos.turn[0].rerolls, pos.turn[0].rerolls_brilliant_coaching_one_drive, pos.turn[1].rerolls), (2, 0, 2));
-            assert!(!pos.players[6].used.has(SkillId::BeerBarrelBash) && pos.players[6].used.has(SkillId::Leader));
+            assert!(!pos.used[6].has(SkillId::BeerBarrelBash) && pos.used[6].has(SkillId::Leader));
             assert_eq!(c.dice.calls, 1);
             for s in [5, 6, 40, 42] {
                 let home = s < 32;
@@ -1067,8 +1066,8 @@ mod tests {
         pos.g.ball = Coord::new(5, 5);
         pos.g.ball_in_play = true;
         place(pos, 3, 5, 5, STANDING | BIT_ACTIVE);
-        pos.players[3].used.insert(SkillId::Leader);
-        pos.players[3].used.insert(SkillId::RaidingParty);
+        pos.used[3].insert(SkillId::Leader);
+        pos.used[3].insert(SkillId::RaidingParty);
         let (flow, _, fx) = run(&mut c);
         assert_eq!(flow, Flow::Next);
         let pos = &c.pos;
@@ -1079,7 +1078,7 @@ mod tests {
         assert_eq!(pos.turn[0].leader_state, crate::enums::LeaderState::None);
         assert_eq!(pos.g.leaders, [0, 0]);
         assert!(pos.g.ball.is_none() && !pos.g.ball_in_play);
-        assert!(pos.players[3].used.is_empty());
+        assert!(pos.used[3].is_empty());
         assert_eq!(pos.board.state(3).unwrap().base(), RESERVE);
         assert_eq!(fx.pushed()[0].step, StepId::InitKickoff);
         assert_eq!(c.dice.calls, 0);
@@ -1131,7 +1130,7 @@ mod tests {
         // A secret weapon on the pitch; one in the reserve box is not marked.
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::SecretWeapon);
-        let weapon = PlayerData::new([0; 5], skills, SkillSet::EMPTY, PropSet::EMPTY);
+        let weapon = PlayerData::new([0; 5], skills, PropSet::EMPTY);
         // (util_server_game.rs `mark_played_and_secret_weapons`: the mark; a drive that ends
         // with a mark is unported.)
         let mut c = ctx();
@@ -1158,13 +1157,13 @@ mod tests {
         let mut hexed = PropSet::EMPTY;
         hexed.0[(prop::HAS_TO_MISS_TURN.0 >> 6) as usize] |= 1 << (prop::HAS_TO_MISS_TURN.0 & 63);
         let mut c = ctx();
-        c.pos.players[6] = PlayerData::new([0; 5], SkillSet::EMPTY, SkillSet::EMPTY, hexed);
+        c.pos.players[6] = PlayerData::new([0; 5], SkillSet::EMPTY, hexed);
         place(&mut c.pos, 6, 5, 5, STANDING | BIT_ACTIVE);
         assert_eq!(run(&mut c).0, Flow::Unported);
         // The same player on the away team while home starts is set active.
         let mut c = ctx();
         c.pos.g.home_playing = false;
-        c.pos.players[40] = PlayerData::new([0; 5], SkillSet::EMPTY, SkillSet::EMPTY, hexed);
+        c.pos.players[40] = PlayerData::new([0; 5], SkillSet::EMPTY, hexed);
         place(&mut c.pos, 40, 5, 5, STANDING);
         assert_eq!(run(&mut c).0, Flow::Next);
         assert_eq!(c.pos.board.state(40).unwrap().0, STANDING | BIT_ACTIVE);

@@ -157,7 +157,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let p = &ctx.pos.players[thrown as usize];
         if thrown == thrower
             || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
-            || reroll::has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+            || reroll::has_unused_skill_with(&ctx.pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
         {
             return Flow::Unported;
         }

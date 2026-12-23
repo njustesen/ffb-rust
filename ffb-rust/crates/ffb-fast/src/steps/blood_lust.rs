@@ -355,7 +355,7 @@ mod tests {
         let mut c = Ctx { pos: ctx().pos, dice: Fixed(roll, 0), path: Path::EMPTY };
         c.pos.players[P as usize].blood_lust = value;
         // The player's own used set does not stop the roll.
-        c.pos.players[P as usize].used.insert(SkillId::BloodLust);
+        c.pos.used[P as usize].insert(SkillId::BloodLust);
         c.pos.acting.action = Some(action);
         let flow = start(&mut c, &mut Entry::new(StepId::BloodLust), &mut Fx::new());
         assert_eq!(c.dice.1, 1);

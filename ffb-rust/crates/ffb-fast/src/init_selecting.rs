@@ -34,7 +34,9 @@ use crate::moves::{is_pass_block, trim_unsafe_move_stack};
 use crate::props::prop;
 use crate::pstate::{MOVING, PRONE};
 use crate::rules::{act, Action, Ctx};
-use crate::select::{apply_moving_activation_updates, change_player_action, check_for_staller};
+use crate::select::{
+    apply_moving_activation_updates, change_player_action, change_player_action_before_moving_updates, check_for_staller,
+};
 use crate::stack::Entry;
 use crate::state::{ap, stat, Acting, Position};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
@@ -440,7 +442,8 @@ fn declare_targetless(pos: &mut Position, e: &mut Entry, slot: Slot, declared: P
 /// the stalling check.
 fn declare_blitz(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
     // `original_bombardier = None`: pass state is not carried (see `plain_move`).
-    change_player_action(pos, slot, PlayerAction::BlitzMove, false)?;
+    // The move squares of this change are written again by the moving updates below.
+    change_player_action_before_moving_updates(pos, slot, PlayerAction::BlitzMove, false)?;
     e.p[DISPATCH] = dispatch_word(PlayerAction::BlitzSelect);
     e.p[FORCE_GOTO] = 1;
     apply_moving_activation_updates(pos, slot, PlayerAction::BlitzMove)?;
@@ -452,7 +455,9 @@ fn declare_blitz(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Un
 fn plain_move(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
     // `passState.reset()` (original bombardier, two bombs): pass state is not carried, and a
     // position that has it set is not entered.
-    change_player_action(pos, slot, PlayerAction::Move, false)?;
+    // The move squares of this change are written again by the moving updates below; the
+    // stalling check in between reads no move square and leaves the acting player's slot.
+    change_player_action_before_moving_updates(pos, slot, PlayerAction::Move, false)?;
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = NO_ACTION;
     check_for_staller(pos)?;

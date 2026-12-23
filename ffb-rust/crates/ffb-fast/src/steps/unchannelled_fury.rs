@@ -129,7 +129,7 @@ fn cancel_player_action(pos: &mut Position) {
 fn unused_fury(pos: &Position) -> bool {
     let player = &pos.players[pos.acting.slot as usize];
     player.has_skill(SkillId::FuryOfTheBloodGod)
-        && !player.used.has(SkillId::FuryOfTheBloodGod)
+        && !pos.used[pos.acting.slot as usize].has(SkillId::FuryOfTheBloodGod)
         && !pos.acting.used_skills.has(SkillId::FuryOfTheBloodGod)
 }
 
@@ -432,7 +432,7 @@ mod tests {
     fn a_passed_roll_marks_the_skill_on_the_acting_player() {
         let (_, _, c) = drive(ctx(&[4], PlayerAction::Move));
         assert!(c.c.pos.acting.used_skills.has(SKILL));
-        assert!(c.c.pos.players[P as usize].used.is_empty());
+        assert!(c.c.pos.used[P as usize].is_empty());
         assert!(c.got.is_empty());
         assert_eq!(c.c.pos.board.state(P), Some(PState(STANDING | BIT_ACTIVE)));
     }
@@ -503,7 +503,7 @@ mod tests {
         // Used earlier in the game, or this activation.
         let mut c = ctx(&[1], PlayerAction::Block);
         with_fury(&mut c);
-        c.pos.players[P as usize].used.insert(SkillId::FuryOfTheBloodGod);
+        c.pos.used[P as usize].insert(SkillId::FuryOfTheBloodGod);
         assert_eq!(outcome(c), FAILED);
         let mut c = ctx(&[1], PlayerAction::Block);
         with_fury(&mut c);

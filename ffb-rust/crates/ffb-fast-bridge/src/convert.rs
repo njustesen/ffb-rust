@@ -12,6 +12,7 @@ use ffb_fast::enums as fe;
 use ffb_fast::geom::Coord;
 use ffb_fast::pstate::PState;
 use ffb_fast::props::{PropSet, PROP_KEYS};
+use ffb_fast::players::{Players, Table};
 use ffb_fast::state::{ap, ind, opt, td, ts, Acting, MoveSq, MoveSquares, PlayerData, Position, Scalars, SkillSet, TargetSel, TurnData};
 use ffb_model::model::acting_player::ActingPlayer;
 use ffb_model::model::game::Game;
@@ -559,10 +560,12 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         });
     }
     let mut players = [PlayerData::EMPTY; SLOTS];
+    let mut used = [SkillSet::EMPTY; SLOTS];
     for s in 0..SLOTS {
         let Some(id) = map.id(s as Slot) else { continue };
         let p = game.player(id).ok_or_else(|| format!("player {id} not found"))?;
         players[s] = player_data(p)?;
+        used[s] = player_used(p);
     }
     Ok(Position {
         target,
@@ -571,9 +574,33 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         acting: acting(&game.acting_player, map)?,
         turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
         board,
-        players,
+        players: Players::shared(shared_table(players)),
+        used,
         move_squares,
     })
+}
+
+/// The table of a position's players, kept for the life of the process: one per distinct
+/// content (a match has one, and a new one whenever a skill, a stat or a property of a
+/// player changes in the engine). The newest are looked at first.
+fn shared_table(players: Table) -> &'static Table {
+    static TABLES: std::sync::Mutex<Vec<&'static Table>> = std::sync::Mutex::new(Vec::new());
+    let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = tables.iter().rev().find(|t| ***t == players) {
+        return t;
+    }
+    let t: &'static Table = Box::leak(Box::new(players));
+    tables.push(t);
+    t
+}
+
+/// `Player.used_skills`.
+pub fn player_used(p: &ffb_model::model::player::Player) -> SkillSet {
+    let mut used = SkillSet::EMPTY;
+    for s in &p.used_skills {
+        used.insert(fe::SkillId::from_u8(*s as u8));
+    }
+    used
 }
 
 /// What the rules read of a model `Player` (F3.2).
@@ -601,16 +628,12 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
             return Err("a tracked skill enhancement".into());
         }
     }
-    let mut used = SkillSet::EMPTY;
-    for s in &p.used_skills {
-        used.insert(fe::SkillId::from_u8(*s as u8));
-    }
     let mut temp = PropSet::EMPTY;
     for (_, key) in &p.temporary_properties {
         let i = PROP_KEYS.iter().position(|k| k == key).ok_or_else(|| format!("unknown property {key}"))?;
         temp.0[i >> 6] |= 1u64 << (i & 63);
     }
-    let mut d = PlayerData::new(stats, skills, used, temp);
+    let mut d = PlayerData::new(stats, skills, temp);
     d.base_agility = small(p.agility, "base AG")?;
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
     d.lineman = p.is_lineman;
@@ -675,6 +698,14 @@ pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
                 map.id(s as Slot).unwrap_or("-"),
                 engine.players[s],
                 fast.players[s]
+            ));
+        }
+        if engine.used[s] != fast.used[s] {
+            out.push(format!(
+                "used skills {} (slot {s}): engine {:?} | fast {:?}",
+                map.id(s as Slot).unwrap_or("-"),
+                engine.used[s],
+                fast.used[s]
             ));
         }
     }

@@ -188,7 +188,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if thrown == pos.acting.slot
                 || p.has_prop(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION)
                 || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
-                || reroll::has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                || reroll::has_unused_skill_with(pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
             {
                 return Flow::Unported;
             }

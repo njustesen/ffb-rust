@@ -149,7 +149,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     if d.has_prop(prop::IGNORE_TACKLE_WHEN_BLOCKED) {
                         return Flow::Unported;
                     }
-                } else if d.has_unused_prop(prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
+                } else if d.has_unused_prop(&pos.used[defender as usize], prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
                     return Flow::Unported;
                 }
             }

@@ -238,7 +238,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             let team = if slot == NO_SLOT {
                 false
             } else if secure {
-                !reroll::has_unused_skill_with(&pos.players[slot as usize], prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                !reroll::has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
                     && reroll::offer(pos, action::PICK_UP, true) == Offer::Asked
             } else {
                 reroll::choice(pos, action::PICK_UP, false) == Choice::Asked(Bare::Team)

@@ -10,6 +10,7 @@
 //! step that consumes), 5. the ordered pushes and publishes as the step made them, 6. the
 //! step's own re-insertion under what it pushed, or its flow (next, wait, repeat, goto).
 
+use crate::counters;
 use crate::enums::{Label, ParamKey, StepId};
 use crate::stack::{Entry, Stack, F_RE_PUSHED};
 
@@ -119,6 +120,18 @@ impl Fx {
         &mut self.entries[at..at + seq.len()]
     }
 
+    /// Takes back the push made last (`push` or `then_push`), when the last effect asked for
+    /// is that push: a generator that builds its sequence another way after all.
+    pub fn unpush(&mut self) {
+        if self.n_ops == 0 {
+            return;
+        }
+        if let Op::Push { at, .. } = self.ops[self.n_ops as usize - 1] {
+            self.n_entries = at;
+            self.n_ops -= 1;
+        }
+    }
+
     /// `StepOutcome::with_clear_stack`.
     pub fn clear_stack(&mut self) {
         self.clear_stack = true;
@@ -198,6 +211,13 @@ pub trait Steps {
     fn command(ctx: &mut Self::Ctx, e: &mut Entry, a: &Self::Action, fx: &mut Fx) -> Flow;
     /// `Step::set_parameter` + `set_parameter_in_game` + `consumes_parameter`.
     fn set_param(ctx: &mut Self::Ctx, e: &mut Entry, p: &Param) -> Recv;
+    /// Whether `set_param` of a step of this kind can change the entry or answer anything but
+    /// `Recv::Pass` for this key, whatever the context. `false` lets the publish walk leave the
+    /// call out, so it must never be wrong; `true` is always right.
+    #[inline]
+    fn takes(_step: StepId, _key: ParamKey) -> bool {
+        true
+    }
     /// What the engine driver does when a sequence is pushed (a pass sequence resets the pass
     /// state).
     fn on_push(ctx: &mut Self::Ctx, seq: &[Entry]);
@@ -240,6 +260,17 @@ impl<A: Copy> Machine<A> {
         Machine { stack, current: Some(current), waiting: true, forwarded: None, bad_gotos: 0 }
     }
 
+    /// Makes this machine equal to `o` (a fork into a machine the caller already holds): the
+    /// same as `*self = *o`, but of the stack only the entries `o` holds are copied.
+    #[inline]
+    pub fn copy_from(&mut self, o: &Machine<A>) {
+        self.stack.copy_from(&o.stack);
+        self.current = o.current;
+        self.waiting = o.waiting;
+        self.forwarded = o.forwarded;
+        self.bad_gotos = o.bad_gotos;
+    }
+
     /// The step that waits for a command or is about to run.
     pub fn current(&self) -> Option<&Entry> {
         self.current.as_ref()
@@ -253,8 +284,9 @@ impl<A: Copy> Machine<A> {
     pub fn apply<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
         let Some(mut e) = self.current.take() else { return Halt::Empty };
         fx.reset();
+        counters::add(counters::STEPS, 1);
         let flow = R::command(ctx, &mut e, &a, fx);
-        if let Err(h) = self.finish::<R>(ctx, e, flow, Some(a), fx) {
+        if let Err(h) = self.finish::<R>(ctx, e, flow, Some(&a), fx) {
             return h;
         }
         self.run::<R>(ctx, fx)
@@ -287,12 +319,20 @@ impl<A: Copy> Machine<A> {
             }
             let Some(mut e) = self.current.take() else { return Halt::Empty };
             fx.reset();
-            let cmd = self.forwarded.take();
-            let flow = match &cmd {
-                Some(a) => R::command(ctx, &mut e, a, fx),
-                None => R::start(ctx, &mut e, fx),
+            counters::add(counters::STEPS, 1);
+            // A forwarded command is rare: the common step moves no command at all.
+            let done = if self.forwarded.is_some() {
+                let cmd = self.forwarded.take();
+                let flow = match &cmd {
+                    Some(a) => R::command(ctx, &mut e, a, fx),
+                    None => R::start(ctx, &mut e, fx),
+                };
+                self.finish::<R>(ctx, e, flow, cmd.as_ref(), fx)
+            } else {
+                let flow = R::start(ctx, &mut e, fx);
+                self.finish::<R>(ctx, e, flow, None, fx)
             };
-            if let Err(h) = self.finish::<R>(ctx, e, flow, cmd, fx) {
+            if let Err(h) = done {
                 return h;
             }
             if self.waiting {
@@ -308,7 +348,7 @@ impl<A: Copy> Machine<A> {
         ctx: &mut R::Ctx,
         mut e: Entry,
         flow: Flow,
-        cmd: Option<A>,
+        cmd: Option<&A>,
         fx: &mut Fx,
     ) -> Result<(), Halt> {
         if fx.overflow {
@@ -347,14 +387,14 @@ impl<A: Copy> Machine<A> {
             Flow::Goto(l) => self.goto(l),
             Flow::NextAndRepeat => {
                 // From `start` there is no command to forward: a plain next step.
-                if cmd.is_some() {
-                    self.forwarded = cmd;
+                if let Some(a) = cmd {
+                    self.forwarded = Some(*a);
                 }
             }
             Flow::GotoAndRepeat(l) => {
                 self.goto(l);
-                if cmd.is_some() {
-                    self.forwarded = cmd;
+                if let Some(a) = cmd {
+                    self.forwarded = Some(*a);
                 }
             }
             // Returned above.
@@ -402,6 +442,7 @@ impl<A: Copy> Machine<A> {
 
     fn push_seq<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, seq: &[Entry]) -> Result<(), Halt> {
         R::on_push(ctx, seq);
+        counters::add(counters::ENTRIES, seq.len() as u64);
         if self.stack.push_sequence(seq) {
             Ok(())
         } else {
@@ -409,17 +450,37 @@ impl<A: Copy> Machine<A> {
         }
     }
 
+    /// `set_param` on one entry, left out when the kind does not take the key (`Steps::takes`):
+    /// the call would change nothing and pass. A build with debug assertions makes the call on
+    /// a copy and holds it to that.
+    #[inline]
+    fn deliver<R: Steps<Action = A>>(ctx: &mut R::Ctx, entry: &mut Entry, p: &Param) -> Recv {
+        if R::takes(entry.step, p.key) {
+            counters::add(counters::SET_PARAM, 1);
+            return R::set_param(ctx, entry, p);
+        }
+        counters::add(counters::SKIPPED, 1);
+        #[cfg(debug_assertions)]
+        {
+            let mut copy = *entry;
+            let r = R::set_param(ctx, &mut copy, p);
+            assert!(r == Recv::Pass && copy == *entry, "{:?} acts on {:?}, which `Steps::takes` denies", entry.step, p.key);
+        }
+        Recv::Pass
+    }
+
     /// Java `AbstractStep.publishParameter`: the publishing step first, then
     /// `DriverStepStack::publish`: top down; the walk stops after a consuming step. When the
     /// publishing step itself consumed, the top stack step still receives the parameter.
     fn publish<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, e: &mut Entry, p: &Param) -> Result<(), Halt> {
-        let mut consumed = match R::set_param(ctx, e, p) {
+        counters::add(counters::PUBLISHES, 1);
+        let mut consumed = match Self::deliver::<R>(ctx, e, p) {
             Recv::Pass => false,
             Recv::Consumed => true,
             Recv::Unknown => return Err(Halt::Unported(e.step)),
         };
         for entry in self.stack.entries_mut().iter_mut().rev() {
-            match R::set_param(ctx, entry, p) {
+            match Self::deliver::<R>(ctx, entry, p) {
                 Recv::Pass => {}
                 Recv::Consumed => consumed = true,
                 Recv::Unknown => return Err(Halt::Unported(entry.step)),

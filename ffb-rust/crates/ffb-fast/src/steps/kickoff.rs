@@ -97,7 +97,7 @@ pub fn update_player_state_dependent_properties(pos: &mut Position) -> bool {
         let mut count = 0;
         for s in team_slots(home) {
             let live = pos.board.state(s as Slot).is_some_and(|st| !st.is_casualty() && st.base() != BANNED);
-            if live && pos.players[s].has_unused_prop(prop::GRANTS_SINGLE_USE_TEAM_REROLL_WHEN_ON_PITCH) {
+            if live && pos.has_unused_prop(s as Slot, prop::GRANTS_SINGLE_USE_TEAM_REROLL_WHEN_ON_PITCH) {
                 count += 1;
             }
         }
@@ -375,11 +375,11 @@ pub mod master_chef {
         let p = prop::GRANTS_TEAM_RE_ROLL_WHEN_ON_PITCH;
         for home in [true, false] {
             for s in team_slots(home) {
-                if !pos.players[s].has_unused_prop(p) {
+                if !pos.has_unused_prop(s as Slot, p) {
                     continue;
                 }
                 let Some(skill) = skill_with(pos, s, p) else { return Flow::Unported };
-                pos.players[s].used.insert(skill);
+                pos.used[s].insert(skill);
                 let c = pos.board.coord(s as Slot);
                 if c.is_some() && !c.is_box() {
                     pos.g.leaders[!home as usize] |= 1 << (s % TEAM_SLOTS);
@@ -1446,7 +1446,7 @@ mod tests {
     fn leader() -> PlayerData {
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::Leader);
-        PlayerData::new([6, 3, 3, 4, 9], skills, SkillSet::EMPTY, PropSet::EMPTY)
+        PlayerData::new([6, 3, 3, 4, 9], skills, PropSet::EMPTY)
     }
 
     /// step_master_chef.rs: no chef rolls no dice; the leaders are marked used and those on the
@@ -1471,7 +1471,7 @@ mod tests {
         assert_eq!(master_chef::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         assert_eq!(c.dice.calls, 0);
         assert_eq!(c.pos.g.leaders, [1 << 2, 1 << 8]);
-        assert!(c.pos.players[2].used.has(SkillId::Leader) && c.pos.players[3].used.has(SkillId::Leader));
+        assert!(c.pos.used[2].has(SkillId::Leader) && c.pos.used[3].has(SkillId::Leader));
         // a second run finds no unused Leader
         c.pos.g.leaders = [0, 0];
         assert_eq!(master_chef::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
@@ -1497,7 +1497,7 @@ mod tests {
     fn with_prop(p: Prop) -> PlayerData {
         let mut t = PropSet::EMPTY;
         t.0[p.0 as usize >> 6] |= 1 << (p.0 as usize & 63);
-        PlayerData::new([6, 3, 3, 4, 9], SkillSet::EMPTY, SkillSet::EMPTY, t)
+        PlayerData::new([6, 3, 3, 4, 9], SkillSet::EMPTY, t)
     }
 
     fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {

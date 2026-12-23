@@ -29,7 +29,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if slot == NO_SLOT {
         return Flow::Next;
     }
-    if !ctx.pos.players[slot as usize].has_unused_prop(prop::BLOCKS_LIKE_CHAINSAW) || e.p[USING_CHAINSAW] == 0 {
+    if !ctx.pos.has_unused_prop(slot, prop::BLOCKS_LIKE_CHAINSAW) || e.p[USING_CHAINSAW] == 0 {
         return Flow::Next;
     }
     Flow::Unported

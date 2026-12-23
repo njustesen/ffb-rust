@@ -21,13 +21,13 @@
 use crate::acting::{acted, reset_blocked_and_moving_players, Unported};
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::Dice;
-use crate::enums::{ApothecaryMode, ParamKey, PlayerAction, SkillId, StepId, TurnMode};
+use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::geom::{Coord, FIELD_WIDTH};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::{prop, skill_props, SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN, SKILLS_USAGE_REGULAR};
 use crate::pstate::{MOVING, PRONE, STANDING};
 use crate::rules::{Action, Ctx};
-use crate::seq::Seq;
+use crate::seq::{emit, Template};
 use crate::seqs;
 use crate::stack::Entry;
 use crate::state::{ap, Acting, Position};
@@ -151,17 +151,8 @@ pub fn change_player_action_to_none(pos: &mut Position) -> Result<(), Unported> 
 
 /// `sequences::inducement_sequence_with_check_forgo`.
 fn inducement(fx: &mut Fx, phase: i32, home_team: bool, check_forgo: bool) {
-    let mut seq = Seq::new();
-    seq.add(StepId::InitInducement, &[(ParamKey::InducementPhase, phase), (ParamKey::HomeTeam, home_team as i32)]);
-    seq.add(StepId::Apothecary, &[(ParamKey::ApothecaryMode, ApothecaryMode::Defender as i32)]);
-    seq.add(StepId::Apothecary, &[(ParamKey::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
-    seq.add(StepId::CatchScatterThrowIn, &[]);
-    seq.add(StepId::EndInducement, &[(ParamKey::CheckForgo, check_forgo as i32)]);
-    if seq.overflow {
-        fx.mark_overflow();
-    } else {
-        fx.push(seq.as_slice());
-    }
+    static TEMPLATE: Template = Template::new();
+    emit(fx, &TEMPLATE, |seq| crate::steps::init_inducement::inducement_build(seq, phase, home_team, check_forgo));
 }
 
 /// `start` → `execute_step`.
@@ -255,6 +246,7 @@ mod tests {
     use super::*;
     use crate::board::Slot;
     use crate::dice::SeededDice;
+    use crate::enums::StepId;
     use crate::geom::Path;
     use crate::machine::{Halt, Machine, Steps};
     use crate::pstate::{PState, BIT_ACTIVE, BLOCKED, STUNNED};
@@ -644,7 +636,7 @@ mod tests {
             acting(&mut c);
             let mut skills = SkillSet::EMPTY;
             skills.insert(skill);
-            c.pos.players[slot as usize] = PlayerData::new([6, 3, 3, 4, 9], skills, SkillSet::EMPTY, crate::props::PropSet::EMPTY);
+            c.pos.players[slot as usize] = PlayerData::new([6, 3, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
             c
         };
         // Such a skill no longer stops the step: a position with its enhancement is not entered.

@@ -12,6 +12,7 @@
 use crate::board::{Board, Slot, NO_SLOT, TEAM_SLOTS};
 use crate::enums::{GameStatus, LeaderState, PlayerAction, SkillId, TurnMode, Weather};
 use crate::geom::Coord;
+pub use crate::players::Players;
 use crate::props::{skill_props, Prop, PropSet};
 use crate::pstate::PState;
 
@@ -263,10 +264,9 @@ pub struct PlayerData {
     /// (`pickup_modifier_selection_service::minimum_roll`). [`PlayerData::new`] sets it to the
     /// agility of `stats`; a player with a temporary agility modifier gets it written after.
     pub base_agility: i8,
-    /// `all_skill_ids()`: starting, extra and temporary skills.
+    /// `all_skill_ids()`: starting, extra and temporary skills. (`Player.used_skills` is
+    /// `Position::used`: it changes during play, this struct does not.)
     skills: SkillSet,
-    /// `Player.used_skills`.
-    pub used: SkillSet,
     /// `Player.temporary_properties`: properties granted without a skill.
     temp_props: PropSet,
     /// The properties of `skills` and `temp_props` together (kept by the setters).
@@ -313,7 +313,6 @@ impl PlayerData {
         stats: [0; 5],
         base_agility: 0,
         skills: SkillSet::EMPTY,
-        used: SkillSet::EMPTY,
         temp_props: PropSet::EMPTY,
         props: PropSet::EMPTY,
         wisdom_granted: false,
@@ -321,12 +320,11 @@ impl PlayerData {
         blood_lust: 2,
     };
 
-    pub fn new(stats: [i8; 5], skills: SkillSet, used: SkillSet, temp_props: PropSet) -> PlayerData {
+    pub fn new(stats: [i8; 5], skills: SkillSet, temp_props: PropSet) -> PlayerData {
         let mut p = PlayerData {
             stats,
             base_agility: stats[stat::AG],
             skills,
-            used,
             temp_props,
             props: PropSet::EMPTY,
             wisdom_granted: false,
@@ -379,8 +377,9 @@ impl PlayerData {
     }
 
     /// `Player::has_unused_skill_property`: an unused skill with the property, or a temporary
-    /// property grant.
-    pub fn has_unused_prop(&self, p: Prop) -> bool {
+    /// property grant. `used` is the player's own used skills (`Position::used` of his slot);
+    /// [`Position::has_unused_prop`] asks by slot.
+    pub fn has_unused_prop(&self, used: &SkillSet, p: Prop) -> bool {
         if self.temp_props.has(p) {
             return true;
         }
@@ -390,7 +389,7 @@ impl PlayerData {
         let mut i = 0;
         while i < SkillId::COUNT {
             let s = SkillId::ALL[i];
-            if self.skills.has(s) && !self.used.has(s) && skill_props(s).has(p) {
+            if self.skills.has(s) && !used.has(s) && skill_props(s).has(p) {
                 return true;
             }
             i += 1;
@@ -464,9 +463,26 @@ impl MoveSquares {
     const NO_SQ: MoveSq = MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 };
     pub const EMPTY: MoveSquares = MoveSquares { n: 0, sq: [MoveSquares::NO_SQ; MoveSquares::CAP] };
 
+    /// Back to [`MoveSquares::EMPTY`]. (The entries from `n` on are always `NO_SQ`: only
+    /// `clear`, `add` and `push` write, so resetting the used ones is the whole reset.)
     #[inline]
     pub fn clear(&mut self) {
-        *self = MoveSquares::EMPTY;
+        let mut i = 0;
+        while i < self.n as usize {
+            self.sq[i] = MoveSquares::NO_SQ;
+            i += 1;
+        }
+        self.n = 0;
+    }
+
+    /// [`MoveSquares::add`] for a square the caller knows is not in the list (no search).
+    #[inline]
+    pub fn push(&mut self, m: MoveSq) {
+        debug_assert!(self.get(m.c).is_none());
+        if (self.n as usize) < MoveSquares::CAP {
+            self.sq[self.n as usize] = m;
+            self.n += 1;
+        }
     }
 
     #[inline]
@@ -639,8 +655,11 @@ pub struct Position {
     /// Home, away.
     pub turn: [TurnData; 2],
     pub board: Board,
-    /// By slot.
-    pub players: [PlayerData; crate::board::SLOTS],
+    /// By slot: what does not change during play, in a table the position refers to
+    /// (`players.rs`). Read as an array: `pos.players[slot]`.
+    pub players: Players,
+    /// `Player.used_skills`, by slot.
+    pub used: [SkillSet; crate::board::SLOTS],
     pub move_squares: MoveSquares,
 }
 
@@ -743,9 +762,16 @@ impl Position {
             acting: Acting::NONE,
             turn: [TurnData::BLANK; 2],
             board: Board::new(id_rank),
-            players: [PlayerData::EMPTY; crate::board::SLOTS],
+            players: Players::blank(),
+            used: [SkillSet::EMPTY; crate::board::SLOTS],
             move_squares: MoveSquares::EMPTY,
         }
+    }
+
+    /// `Player::has_unused_skill_property` of the player in `slot`.
+    #[inline]
+    pub fn has_unused_prop(&self, slot: Slot, p: Prop) -> bool {
+        self.players[slot as usize].has_unused_prop(&self.used[slot as usize], p)
     }
 
     /// The turn data of the team that is playing (`home_playing`).

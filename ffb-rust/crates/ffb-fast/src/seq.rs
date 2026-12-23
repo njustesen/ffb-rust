@@ -5,7 +5,7 @@
 //! generator never knows a step's payload layout.
 
 use crate::enums::{Label, ParamKey, StepId};
-use crate::machine::Param;
+use crate::machine::{Fx, Param};
 use crate::stack::Entry;
 
 pub struct Seq {
@@ -60,6 +60,153 @@ impl Seq {
 impl Default for Seq {
     fn default() -> Self {
         Seq::new()
+    }
+}
+
+/// The entry `Seq::add_labelled(step, label, params)` makes.
+#[inline]
+fn built(step: StepId, label: Label, params: &[(ParamKey, i32)]) -> Entry {
+    let mut entry = Entry::labelled(step, label);
+    for &(key, v) in params {
+        crate::steps::init_param(&mut entry, &Param { key, v });
+    }
+    entry.flags &= !crate::stack::F_STALE;
+    entry
+}
+
+/// What a generator writes its sequence to. A generator is one function over a `Builder`, run
+/// in one of two ways:
+///
+/// - **whole** (`Builder::whole`): every step is built into a [`Seq`], as the engine's
+///   `Sequence` does. This is the reference, and it makes the generator's templates.
+/// - **patch** (`Builder::patch`): the sequence is already there as a copy of a template the
+///   same generator built whole (for other parameters of the same *shape*); only the steps
+///   the generator marks as varying ([`Builder::var`], [`Builder::var_labelled`]) are built
+///   again. Every step is checked against the copy (step kind and label); a generator whose
+///   steps do not line up with the template reports it ([`Builder::fits`]) and the caller
+///   builds the sequence whole.
+///
+/// The contract of a generator: for two parameter sets of one shape, a step added with `add`,
+/// `add_labelled` or `jump` is the same entry. `seqs.rs` tests it for every generator.
+pub struct Builder<'a> {
+    whole: Option<&'a mut Seq>,
+    dst: &'a mut [Entry],
+    i: usize,
+    bad: bool,
+}
+
+impl<'a> Builder<'a> {
+    pub fn whole(seq: &'a mut Seq) -> Builder<'a> {
+        Builder { whole: Some(seq), dst: &mut [], i: 0, bad: false }
+    }
+
+    pub fn patch(dst: &'a mut [Entry]) -> Builder<'a> {
+        Builder { whole: None, dst, i: 0, bad: false }
+    }
+
+    /// A patch run met exactly the steps of the copy it patched. (True for a whole run.)
+    pub fn fits(&self) -> bool {
+        !self.bad && (self.whole.is_some() || self.i == self.dst.len())
+    }
+
+    #[inline]
+    fn fixed(&mut self, step: StepId, label: Label, params: &[(ParamKey, i32)]) {
+        if let Some(seq) = self.whole.as_mut() {
+            seq.put(Entry::labelled(step, label), params);
+            return;
+        }
+        match self.dst.get(self.i) {
+            Some(e) if e.step as u8 == step as u8 && e.label as u8 == label as u8 => self.i += 1,
+            _ => self.bad = true,
+        }
+    }
+
+    #[inline]
+    fn varying(&mut self, step: StepId, label: Label, params: &[(ParamKey, i32)]) {
+        if let Some(seq) = self.whole.as_mut() {
+            seq.put(Entry::labelled(step, label), params);
+            return;
+        }
+        match self.dst.get_mut(self.i) {
+            Some(e) if e.step as u8 == step as u8 && e.label as u8 == label as u8 => {
+                *e = built(step, label, params);
+                self.i += 1;
+            }
+            _ => self.bad = true,
+        }
+    }
+
+    /// `Sequence::add`, for a step whose parameters are the same for every parameter set of
+    /// the generator's shape.
+    #[inline]
+    pub fn add(&mut self, step: StepId, params: &[(ParamKey, i32)]) {
+        self.fixed(step, Label::None, params);
+    }
+
+    /// `Sequence::add_labelled`, likewise.
+    #[inline]
+    pub fn add_labelled(&mut self, step: StepId, label: Label, params: &[(ParamKey, i32)]) {
+        self.fixed(step, label, params);
+    }
+
+    /// `Sequence::add`, for a step whose parameters vary within the shape.
+    #[inline]
+    pub fn var(&mut self, step: StepId, params: &[(ParamKey, i32)]) {
+        self.varying(step, Label::None, params);
+    }
+
+    /// `Sequence::add_labelled`, for a step whose parameters vary within the shape.
+    #[inline]
+    pub fn var_labelled(&mut self, step: StepId, label: Label, params: &[(ParamKey, i32)]) {
+        self.varying(step, label, params);
+    }
+
+    /// `Sequence::jump`: a GOTO_LABEL step to `target`, the same for the whole shape.
+    #[inline]
+    pub fn jump(&mut self, target: Label) {
+        self.add(StepId::GotoLabel, &[(ParamKey::GotoLabel, target as i32)]);
+    }
+}
+
+/// A generator's template for one shape: the sequence built whole, once, on first use.
+pub type Template = std::sync::OnceLock<Seq>;
+
+/// Pushes a generator's sequence through `fx`: a copy of the template, patched by the
+/// generator; built whole when the generator does not fit the template (which no generator
+/// does that keeps the contract of [`Builder`]).
+#[inline]
+pub fn emit(fx: &mut Fx, template: &Template, build: impl Fn(&mut Builder)) {
+    let t = template.get_or_init(|| {
+        let mut seq = Seq::new();
+        build(&mut Builder::whole(&mut seq));
+        seq
+    });
+    if !t.overflow {
+        let dst = fx.push(t.as_slice());
+        if dst.len() != t.n {
+            // The effects buffer is full; `fx` holds the overflow mark.
+            return;
+        }
+        let mut b = Builder::patch(dst);
+        build(&mut b);
+        if b.fits() {
+            return;
+        }
+        fx.unpush();
+    }
+    emit_whole(fx, build);
+}
+
+/// Pushes a generator's sequence built whole (the reference path).
+#[inline(never)]
+pub fn emit_whole(fx: &mut Fx, build: impl Fn(&mut Builder)) {
+    let mut seq = Seq::new();
+    build(&mut Builder::whole(&mut seq));
+    // A sequence that did not fit must not run as if it were whole.
+    if seq.overflow {
+        fx.mark_overflow();
+    } else {
+        fx.push(seq.as_slice());
     }
 }
 

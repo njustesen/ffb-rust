@@ -201,6 +201,11 @@ impl<D: Dice> Steps for Bb25<D> {
         steps::set_param(e, p)
     }
 
+    #[inline]
+    fn takes(step: StepId, key: crate::enums::ParamKey) -> bool {
+        crate::interest::takes(step, key)
+    }
+
     fn on_push(_ctx: &mut Ctx<D>, _seq: &[Entry]) {}
 
     fn finished(ctx: &Ctx<D>) -> bool {

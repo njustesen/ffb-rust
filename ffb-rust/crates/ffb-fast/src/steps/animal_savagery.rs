@@ -131,7 +131,7 @@ fn mark_skill_used(pos: &mut Position, skill: SkillId) {
     let regular = SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 1;
     if !regular {
         let slot = pos.acting.slot;
-        pos.players[slot as usize].used.insert(skill);
+        pos.used[slot as usize].insert(skill);
     }
 }
 
@@ -172,8 +172,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         Answered::ReRoll => {}
         // `acting_skill_used`: the activation's set or the player's own.
         Answered::First => {
-            let player = &pos.players[slot as usize];
-            if pos.acting.used_skills.has(SkillId::AnimalSavagery) || player.used.has(SkillId::AnimalSavagery) {
+            if pos.acting.used_skills.has(SkillId::AnimalSavagery) || pos.used[slot as usize].has(SkillId::AnimalSavagery) {
                 return Flow::Next;
             }
         }
@@ -457,7 +456,7 @@ mod tests {
         c.pos.acting.used_skills.insert(SKILL);
         assert_eq!(run(&mut c), Flow::Next);
         let mut c = ctx(&[], PlayerAction::Move);
-        c.pos.players[P as usize].used.insert(SKILL);
+        c.pos.used[P as usize].insert(SKILL);
         assert_eq!(run(&mut c), Flow::Next);
         assert!(c.pos.acting.used_skills.is_empty());
     }
@@ -485,7 +484,7 @@ mod tests {
             assert_eq!(run(&mut c), Flow::Next, "{action:?}");
             assert_eq!(c.dice.n, 1);
             assert!(c.pos.acting.used_skills.has(SKILL));
-            assert!(c.pos.players[P as usize].used.is_empty());
+            assert!(c.pos.used[P as usize].is_empty());
             assert_eq!(c.pos.board.state(P), Some(PState(STANDING | BIT_ACTIVE)));
         }
         for action in [PlayerAction::Move, PlayerAction::Pass, PlayerAction::StandUp] {

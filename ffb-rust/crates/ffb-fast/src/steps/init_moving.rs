@@ -292,7 +292,7 @@ mod tests {
     /// A home MA 6 player, active and MOVING on (5, 5), declared `action`.
     fn mover(action: PlayerAction) -> Ctx<SeededDice> {
         let mut pos = Position::blank();
-        pos.players[P as usize] = PlayerData::new([6, 3, 3, 4, 8], SkillSet::EMPTY, SkillSet::EMPTY, PropSet::EMPTY);
+        pos.players[P as usize] = PlayerData::new([6, 3, 3, 4, 8], SkillSet::EMPTY, PropSet::EMPTY);
         pos.board.set_coord(P, Coord::new(5, 5));
         pos.board.set_state(P, PState(MOVING | BIT_ACTIVE));
         pos.acting.slot = P;

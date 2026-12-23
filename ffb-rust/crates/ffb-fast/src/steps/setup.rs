@@ -446,7 +446,7 @@ mod tests {
         let mut c = ctx();
         c.pos.g.setup_offense = true;
         c.pos.g.team_players = [1, 0];
-        c.pos.players[0] = PlayerData::new([6, 3, 3, 4, 8], skills, SkillSet::EMPTY, PropSet::EMPTY);
+        c.pos.players[0] = PlayerData::new([6, 3, 3, 4, 8], skills, PropSet::EMPTY);
         c.pos.board.set_state(0, PState(RESERVE));
         // without a coordinate the captain is not looked at, but is available and not fielded
         let mut e = step();
@@ -463,7 +463,7 @@ mod tests {
         keen.0[prop::CAN_JOIN_TEAM_IF_LESS_THAN_ELEVEN.0 as usize >> 6] |= 1u64 << (prop::CAN_JOIN_TEAM_IF_LESS_THAN_ELEVEN.0 & 63);
         c.pos.g.max_players_on_field = 11;
         assert!(!check_setup(&c.pos, true, 0));
-        c.pos.players[0] = PlayerData::new([6, 3, 3, 4, 8], SkillSet::EMPTY, SkillSet::EMPTY, keen);
+        c.pos.players[0] = PlayerData::new([6, 3, 3, 4, 8], SkillSet::EMPTY, keen);
         assert!(check_setup(&c.pos, true, 0));
     }
 

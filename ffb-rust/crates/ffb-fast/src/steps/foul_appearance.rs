@@ -106,7 +106,7 @@ mod tests {
         for s in skills {
             set.insert(*s);
         }
-        PlayerData::new([6, 3, 3, 4, 8], set, SkillSet::EMPTY, PropSet::EMPTY)
+        PlayerData::new([6, 3, 3, 4, 8], set, PropSet::EMPTY)
     }
 
     fn game(action: PlayerAction, defender: u8) -> Ctx<SeededDice> {

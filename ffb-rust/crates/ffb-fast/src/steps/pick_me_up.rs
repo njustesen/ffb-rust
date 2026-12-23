@@ -95,7 +95,7 @@ mod tests {
     fn picker(c: &mut Ctx<SeededDice>, slot: Slot, state: u32) {
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::PickMeUp);
-        c.pos.players[slot as usize] = PlayerData::new([0; 5], skills, SkillSet::EMPTY, PropSet::EMPTY);
+        c.pos.players[slot as usize] = PlayerData::new([0; 5], skills, PropSet::EMPTY);
         assert!(c.pos.players[slot as usize].has_prop(prop::CAN_STAND_UP_TEAM_MATES));
         place(c, slot, 10, 7, state);
     }

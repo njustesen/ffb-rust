@@ -11,6 +11,8 @@ description = "Fast BB2025 simulation core (docs/FAST_CORE_SPEC.md). No dependen
 # Step modules that are written but not yet wired into `steps::def` compile only under their
 # group's feature, so unfinished work in one group never breaks the build of another.
 [features]
+# Work counters for tuning (`counters.rs`); off by default, no cost when off.
+counters = []
 wip_a = []
 wip_b = []
 wip_c = []

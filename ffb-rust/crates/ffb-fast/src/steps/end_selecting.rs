@@ -218,7 +218,7 @@ fn clear_multi_block_targets(pos: &Position) -> bool {
 fn can_gaze(pos: &Position, slot: Slot) -> bool {
     let p = &pos.players[slot as usize];
     p.has_skill(SkillId::HypnoticGaze)
-        && !p.used.has(SkillId::HypnoticGaze)
+        && !pos.used[slot as usize].has(SkillId::HypnoticGaze)
         && pos.board.state(slot).is_some_and(|ps| ps.is_active())
 }
 
@@ -813,7 +813,7 @@ mod tests {
             skills.insert(SkillId::HypnoticGaze);
             c.pos.players[P1 as usize].set_skills(skills);
             if used {
-                c.pos.players[P1 as usize].used.insert(SkillId::HypnoticGaze);
+                c.pos.used[P1 as usize].insert(SkillId::HypnoticGaze);
             }
             c
         };

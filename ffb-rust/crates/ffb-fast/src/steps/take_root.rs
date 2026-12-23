@@ -376,7 +376,7 @@ mod tests {
             assert_eq!(halt, Halt::Decision);
             assert!(c.got.is_empty());
             assert!(c.c.pos.acting.used_skills.has(SKILL));
-            assert!(c.c.pos.players[P as usize].used.is_empty());
+            assert!(c.c.pos.used[P as usize].is_empty());
             assert!(!rooted(&c));
             assert_eq!(c.c.pos.acting.action, Some(PlayerAction::BlitzMove));
             assert_eq!(c.c.pos.acting.flags, 0);
