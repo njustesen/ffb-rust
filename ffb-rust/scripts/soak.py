@@ -234,6 +234,13 @@ def newest_pair(rev):
 def play(a, suite, cell, seed, game_dir, serve_dir):
     """Plays the game; returns (green, seconds, java word, detail)."""
     args, cell_env, _ = cell_command(suite, cell)
+    # The persistent JVM reads the coverage bias ONCE (HeuristicDriver.COVERAGE_BIAS is a static
+    # final, read at class load), so a server started on an unbiased game plays a biased cell
+    # unbiased while Rust plays it biased: 35 false reds in the first 2,300 games (2026-12-23).
+    # A biased cell gets its own server folder, so its JVM starts with the bias.
+    bias = args[args.index("--coverage-bias") + 1] if "--coverage-bias" in args else "0"
+    if bias != "0":
+        serve_dir = f"{serve_dir}_bias{bias}"
     shutil.rmtree(game_dir, ignore_errors=True)
     os.makedirs(game_dir)
     # No FFB_* variable of the caller's shell reaches a game (options, bias, traces, a revision):
