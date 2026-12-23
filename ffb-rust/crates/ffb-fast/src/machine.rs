@@ -1,0 +1,756 @@
+//! The step machine (F6.1): the driver loop of `ffb-engine/src/step/driver.rs`
+//! (`drive`, `apply_action`, `apply_effects`, `apply_push_self`, `dispatch`,
+//! `dispatch_after_start`, `DriverStepStack::publish`) over the flat [`Stack`].
+//!
+//! The machine knows no rule. The step kinds come in through [`Steps`]; the machine keeps the
+//! engine's order of everything a step asks for:
+//!
+//! 1. clear the stack, 2. cut the stack to a label, 3. the plain pushes, 4. the plain
+//! publishes (the publishing step first, then the stack top down, stopping after the first
+//! step that consumes), 5. the ordered pushes and publishes as the step made them, 6. the
+//! step's own re-insertion under what it pushed, or its flow (next, wait, repeat, goto).
+
+use crate::enums::{Label, ParamKey, StepId};
+use crate::stack::{Entry, Stack, F_RE_PUSHED};
+
+/// `DriverStepEntry.self_on_stack`: the waiting step is also the stack top (Java
+/// `pushCurrentStepOnStack()` with nothing pushed over it).
+pub const F_SELF_ON_STACK: u8 = 1 << 2;
+
+/// `StepAction`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Flow {
+    Next,
+    /// Wait for a command.
+    Continue,
+    /// Stay current; `start` runs again.
+    Repeat,
+    Goto(Label),
+    /// Next step, and hand it the command this step was given.
+    NextAndRepeat,
+    GotoAndRepeat(Label),
+}
+
+/// A published step parameter: the key and a small value. Values that do not fit (lists,
+/// injury results) live in the state and the value is their index.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Param {
+    pub key: ParamKey,
+    pub v: i32,
+}
+
+/// What a step did with a parameter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Recv {
+    /// Not consumed (stored or ignored): the parameter goes on down the stack.
+    Pass,
+    /// Java `consume()`: delivery stops after this step.
+    Consumed,
+    /// The step kind is not ported and may take this key: the machine halts.
+    Unknown,
+}
+
+pub const FX_ENTRIES: usize = 128;
+pub const FX_OPS: usize = 24;
+
+#[derive(Clone, Copy)]
+enum Op {
+    Push { at: u16, len: u16, ordered: bool },
+    Publish { p: Param, ordered: bool },
+}
+
+/// What one step execution asks of the stack (`StepOutcome` without its flow).
+pub struct Fx {
+    clear_stack: bool,
+    cleanup: Label,
+    push_self: bool,
+    overflow: bool,
+    n_entries: u16,
+    n_ops: u16,
+    entries: [Entry; FX_ENTRIES],
+    ops: [Op; FX_OPS],
+}
+
+impl Fx {
+    pub const fn new() -> Fx {
+        Fx {
+            clear_stack: false,
+            cleanup: Label::None,
+            push_self: false,
+            overflow: false,
+            n_entries: 0,
+            n_ops: 0,
+            entries: [Entry::new(StepId::NoOp); FX_ENTRIES],
+            ops: [Op::Push { at: 0, len: 0, ordered: false }; FX_OPS],
+        }
+    }
+
+    fn reset(&mut self) {
+        self.clear_stack = false;
+        self.cleanup = Label::None;
+        self.push_self = false;
+        self.overflow = false;
+        self.n_entries = 0;
+        self.n_ops = 0;
+    }
+
+    fn op(&mut self, op: Op) {
+        if self.n_ops as usize == FX_OPS {
+            self.overflow = true;
+        } else {
+            self.ops[self.n_ops as usize] = op;
+            self.n_ops += 1;
+        }
+    }
+
+    fn seq(&mut self, seq: &[Entry], ordered: bool) -> &mut [Entry] {
+        let at = self.n_entries as usize;
+        if at + seq.len() > FX_ENTRIES {
+            self.overflow = true;
+            return &mut self.entries[0..0];
+        }
+        self.entries[at..at + seq.len()].copy_from_slice(seq);
+        self.n_entries += seq.len() as u16;
+        self.op(Op::Push { at: at as u16, len: seq.len() as u16, ordered });
+        &mut self.entries[at..at + seq.len()]
+    }
+
+    /// `StepOutcome::with_clear_stack`.
+    pub fn clear_stack(&mut self) {
+        self.clear_stack = true;
+    }
+
+    /// `StepOutcome::with_cleanup_step_stack`.
+    pub fn cleanup(&mut self, label: Label) {
+        self.cleanup = label;
+    }
+
+    /// `StepOutcome::push_self`.
+    pub fn push_self(&mut self) {
+        self.push_self = true;
+    }
+
+    /// `StepOutcome::push_seq`: the sequence in its own order (first step runs first). The
+    /// copy is returned so the caller can fill in parameters.
+    pub fn push(&mut self, seq: &[Entry]) -> &mut [Entry] {
+        self.seq(seq, false)
+    }
+
+    /// `StepOutcome::publish`.
+    pub fn publish(&mut self, key: ParamKey, v: i32) {
+        self.op(Op::Publish { p: Param { key, v }, ordered: false });
+    }
+
+    /// `StepOutcome::then_push`.
+    pub fn then_push(&mut self, seq: &[Entry]) -> &mut [Entry] {
+        self.seq(seq, true)
+    }
+
+    /// `StepOutcome::then_publish`.
+    pub fn then_publish(&mut self, key: ParamKey, v: i32) {
+        self.op(Op::Publish { p: Param { key, v }, ordered: true });
+    }
+}
+
+impl Default for Fx {
+    fn default() -> Self {
+        Fx::new()
+    }
+}
+
+/// The step kinds of a rule set, as the machine calls them.
+pub trait Steps {
+    /// What the steps work on (position, dice, recorder).
+    type Ctx;
+    /// A command from a coach.
+    type Action: Copy;
+
+    /// Whether the kind is ported. An unported kind halts the machine when it is to run.
+    fn ported(step: StepId) -> bool;
+    /// `Step::start`.
+    fn start(ctx: &mut Self::Ctx, e: &mut Entry, fx: &mut Fx) -> Flow;
+    /// `Step::handle_command`.
+    fn command(ctx: &mut Self::Ctx, e: &mut Entry, a: &Self::Action, fx: &mut Fx) -> Flow;
+    /// `Step::set_parameter` + `set_parameter_in_game` + `consumes_parameter`.
+    fn set_param(ctx: &mut Self::Ctx, e: &mut Entry, p: &Param) -> Recv;
+    /// What the engine driver does when a sequence is pushed (a pass sequence resets the pass
+    /// state).
+    fn on_push(ctx: &mut Self::Ctx, seq: &[Entry]);
+    /// `Game::is_finished`.
+    fn finished(ctx: &Self::Ctx) -> bool;
+}
+
+/// Why the machine stopped.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Halt {
+    /// A step waits for a command.
+    Decision,
+    /// The stack ran empty.
+    Empty,
+    /// The game is finished; the stack was dropped.
+    Finished,
+    /// This step kind is to run, or may take a published parameter, and is not ported.
+    Unported(StepId),
+    /// A fixed buffer is full (stack or effects). A defect of the caps, never a game state.
+    Overflow,
+}
+
+#[derive(Clone, Copy)]
+pub struct Machine<A: Copy> {
+    pub stack: Stack,
+    current: Option<Entry>,
+    waiting: bool,
+    forwarded: Option<A>,
+    /// Gotos to a label nobody carried (the engine logs a driver error and goes on).
+    pub bad_gotos: u16,
+}
+
+impl<A: Copy> Machine<A> {
+    pub const fn new() -> Machine<A> {
+        Machine { stack: Stack::new(), current: None, waiting: false, forwarded: None, bad_gotos: 0 }
+    }
+
+    /// A machine at a decision: `current` waits for a command over `stack`.
+    pub fn at_decision(stack: Stack, current: Entry) -> Machine<A> {
+        Machine { stack, current: Some(current), waiting: true, forwarded: None, bad_gotos: 0 }
+    }
+
+    /// The step that waits for a command or is about to run.
+    pub fn current(&self) -> Option<&Entry> {
+        self.current.as_ref()
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.current.is_some() && self.waiting
+    }
+
+    /// `DriverGameState::apply_action`: hand the command to the waiting step, then drive.
+    pub fn apply<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
+        let Some(mut e) = self.current.take() else { return Halt::Empty };
+        fx.reset();
+        let flow = R::command(ctx, &mut e, &a, fx);
+        if let Err(h) = self.finish::<R>(ctx, e, flow, Some(a), fx) {
+            return h;
+        }
+        self.run::<R>(ctx, fx)
+    }
+
+    /// `DriverGameState::drive`.
+    pub fn run<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, fx: &mut Fx) -> Halt {
+        loop {
+            if R::finished(ctx) {
+                self.stack.clear();
+                self.current = None;
+                self.waiting = false;
+                return Halt::Finished;
+            }
+            if self.current.is_some() && self.waiting {
+                return Halt::Decision;
+            }
+            if self.current.is_none() {
+                match self.stack.pop() {
+                    Some(e) => self.current = Some(e),
+                    None => {
+                        self.waiting = false;
+                        return Halt::Empty;
+                    }
+                }
+            }
+            let step = self.current.as_ref().map(|e| e.step).unwrap_or(StepId::NoOp);
+            if !R::ported(step) {
+                return Halt::Unported(step);
+            }
+            let Some(mut e) = self.current.take() else { return Halt::Empty };
+            fx.reset();
+            let cmd = self.forwarded.take();
+            let flow = match &cmd {
+                Some(a) => R::command(ctx, &mut e, a, fx),
+                None => R::start(ctx, &mut e, fx),
+            };
+            if let Err(h) = self.finish::<R>(ctx, e, flow, cmd, fx) {
+                return h;
+            }
+            if self.waiting {
+                return Halt::Decision;
+            }
+        }
+    }
+
+    /// `apply_effects`, then the re-insertion or the flow. `cmd` is the command the step was
+    /// given, if it ran on one.
+    fn finish<R: Steps<Action = A>>(
+        &mut self,
+        ctx: &mut R::Ctx,
+        mut e: Entry,
+        flow: Flow,
+        cmd: Option<A>,
+        fx: &mut Fx,
+    ) -> Result<(), Halt> {
+        if fx.overflow {
+            return Err(Halt::Overflow);
+        }
+        let pushed_len = self.apply_effects::<R>(ctx, &mut e, fx)?;
+        let waits_on_stack = if flow == Flow::Continue {
+            let w = fx.push_self && pushed_len == 0;
+            if w {
+                e.flags |= F_SELF_ON_STACK;
+            }
+            w
+        } else {
+            e.flags &= !F_SELF_ON_STACK;
+            false
+        };
+        if fx.push_self && !waits_on_stack {
+            // `apply_push_self`: under the plain pushes of this outcome; the flow is dropped.
+            e.flags |= F_RE_PUSHED;
+            let at = self.stack.len().saturating_sub(pushed_len);
+            if !self.stack.insert(at, e) {
+                return Err(Halt::Overflow);
+            }
+            self.waiting = false;
+            return Ok(());
+        }
+        self.waiting = flow == Flow::Continue;
+        match flow {
+            Flow::Next => {}
+            Flow::Continue | Flow::Repeat => self.current = Some(e),
+            Flow::Goto(l) => self.goto(l),
+            Flow::NextAndRepeat => {
+                // From `start` there is no command to forward: a plain next step.
+                if cmd.is_some() {
+                    self.forwarded = cmd;
+                }
+            }
+            Flow::GotoAndRepeat(l) => {
+                self.goto(l);
+                if cmd.is_some() {
+                    self.forwarded = cmd;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn goto(&mut self, l: Label) {
+        if !self.stack.goto_label(l) {
+            self.bad_gotos = self.bad_gotos.saturating_add(1);
+        }
+    }
+
+    /// The length of the plain pushes (what `apply_push_self` goes under).
+    fn apply_effects<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, e: &mut Entry, fx: &Fx) -> Result<usize, Halt> {
+        if fx.clear_stack {
+            self.stack.clear();
+        }
+        self.stack.cleanup(fx.cleanup);
+        let ops = &fx.ops[..fx.n_ops as usize];
+        let mut pushed_len = 0;
+        for op in ops {
+            if let Op::Push { at, len, ordered: false } = *op {
+                self.push_seq::<R>(ctx, &fx.entries[at as usize..(at + len) as usize])?;
+                pushed_len += len as usize;
+            }
+        }
+        for op in ops {
+            if let Op::Publish { p, ordered: false } = *op {
+                self.publish::<R>(ctx, e, &p)?;
+            }
+        }
+        for op in ops {
+            match *op {
+                Op::Push { at, len, ordered: true } => {
+                    self.push_seq::<R>(ctx, &fx.entries[at as usize..(at + len) as usize])?
+                }
+                Op::Publish { p, ordered: true } => self.publish::<R>(ctx, e, &p)?,
+                _ => {}
+            }
+        }
+        Ok(pushed_len)
+    }
+
+    fn push_seq<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, seq: &[Entry]) -> Result<(), Halt> {
+        R::on_push(ctx, seq);
+        if self.stack.push_sequence(seq) {
+            Ok(())
+        } else {
+            Err(Halt::Overflow)
+        }
+    }
+
+    /// Java `AbstractStep.publishParameter`: the publishing step first, then
+    /// `DriverStepStack::publish`: top down; the walk stops after a consuming step. When the
+    /// publishing step itself consumed, the top stack step still receives the parameter.
+    fn publish<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, e: &mut Entry, p: &Param) -> Result<(), Halt> {
+        let mut consumed = match R::set_param(ctx, e, p) {
+            Recv::Pass => false,
+            Recv::Consumed => true,
+            Recv::Unknown => return Err(Halt::Unported(e.step)),
+        };
+        for entry in self.stack.entries_mut().iter_mut().rev() {
+            match R::set_param(ctx, entry, p) {
+                Recv::Pass => {}
+                Recv::Consumed => consumed = true,
+                Recv::Unknown => return Err(Halt::Unported(entry.step)),
+            }
+            if consumed {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<A: Copy> Default for Machine<A> {
+    fn default() -> Self {
+        Machine::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A toy rule set. Each step kind stands for one driver behaviour; the context logs what ran.
+    /// Payload word 0 counts runs; word 1 holds a received `NrOfDice`.
+    struct Toy;
+
+    #[derive(Default)]
+    struct Ctx {
+        log: Vec<String>,
+        finished: bool,
+        pushes_seen: usize,
+    }
+
+    const A: StepId = StepId::InitMoving; // runs, next
+    const WAIT: StepId = StepId::Move; // waits; command 1 = next, 2 = next-and-repeat, 3 = goto-and-repeat END
+    const GOTO: StepId = StepId::GotoLabel; // goto END_MOVING
+    const REP: StepId = StepId::GoForIt; // repeats once, then next
+    const PUSHER: StepId = StepId::BlockRoll; // push_self + pushes [A, A] on the first run, next on the second
+    const PUB: StepId = StepId::Pass; // publishes NrOfDice(7) then EndTurn(1)
+    const EATER: StepId = StepId::EndMoving; // stores NrOfDice, consumes EndTurn
+    const SELFEAT: StepId = StepId::EndBlocking; // publishes EndTurn and consumes it itself
+    const SWARM: StepId = StepId::Swarming; // start: Continue + push_self, no pushes
+    const CLEAR: StepId = StepId::ResetToMove; // clear_stack, push [A]
+    const CUT: StepId = StepId::EndKickTeamMate; // cleanup to FALL_DOWN
+    const ORD: StepId = StepId::PlaceBall; // then_publish NrOfDice(3), then_push [EATER], then_publish NrOfDice(4)
+    const FIN: StepId = StepId::EndGame; // sets finished
+    const UNP: StepId = StepId::Foul; // not ported
+
+    impl Steps for Toy {
+        type Ctx = Ctx;
+        type Action = u8;
+
+        fn ported(step: StepId) -> bool {
+            step != UNP
+        }
+
+        fn start(ctx: &mut Ctx, e: &mut Entry, fx: &mut Fx) -> Flow {
+            ctx.log.push(format!("start {:?}", e.step));
+            e.p[0] += 1;
+            match e.step {
+                WAIT | StepId::MoveDodge => Flow::Continue,
+                GOTO => Flow::Goto(Label::END_MOVING),
+                REP => {
+                    if e.p[0] == 1 {
+                        Flow::Repeat
+                    } else {
+                        Flow::Next
+                    }
+                }
+                PUSHER => {
+                    if e.p[0] == 1 {
+                        fx.push_self();
+                        fx.push(&[Entry::new(A), Entry::new(A)]);
+                        // The flow of a re-pushing step is dropped by the driver.
+                        Flow::Goto(Label::END)
+                    } else {
+                        Flow::Next
+                    }
+                }
+                PUB => {
+                    fx.publish(ParamKey::NrOfDice, 7);
+                    fx.publish(ParamKey::EndTurn, 1);
+                    Flow::Next
+                }
+                SELFEAT => {
+                    fx.publish(ParamKey::EndTurn, 1);
+                    Flow::Next
+                }
+                SWARM => {
+                    fx.push_self();
+                    Flow::Continue
+                }
+                CLEAR => {
+                    fx.clear_stack();
+                    fx.push(&[Entry::new(A)]);
+                    Flow::Next
+                }
+                CUT => {
+                    fx.cleanup(Label::FALL_DOWN);
+                    Flow::Next
+                }
+                ORD => {
+                    fx.then_publish(ParamKey::NrOfDice, 3);
+                    fx.then_push(&[Entry::new(EATER)]);
+                    fx.then_publish(ParamKey::NrOfDice, 4);
+                    Flow::Next
+                }
+                FIN => {
+                    ctx.finished = true;
+                    Flow::Next
+                }
+                StepId::PickUp => Flow::NextAndRepeat,
+                _ => Flow::Next,
+            }
+        }
+
+        fn command(ctx: &mut Ctx, e: &mut Entry, a: &u8, _fx: &mut Fx) -> Flow {
+            ctx.log.push(format!("cmd {:?} {a}", e.step));
+            match (e.step, *a) {
+                (WAIT, 2) => Flow::NextAndRepeat,
+                (WAIT, 3) => Flow::GotoAndRepeat(Label::END),
+                (SWARM, _) => Flow::Next,
+                _ => Flow::Next,
+            }
+        }
+
+        fn set_param(ctx: &mut Ctx, e: &mut Entry, p: &Param) -> Recv {
+            ctx.log.push(format!("param {:?} {:?}", e.step, p.key));
+            match (e.step, p.key) {
+                (UNP, _) => Recv::Unknown,
+                (_, ParamKey::NrOfDice) => {
+                    e.p[1] = p.v as i16;
+                    Recv::Pass
+                }
+                (EATER, ParamKey::EndTurn) | (SELFEAT, ParamKey::EndTurn) => Recv::Consumed,
+                _ => Recv::Pass,
+            }
+        }
+
+        fn on_push(ctx: &mut Ctx, seq: &[Entry]) {
+            ctx.pushes_seen += seq.len();
+        }
+
+        fn finished(ctx: &Ctx) -> bool {
+            ctx.finished
+        }
+    }
+
+    fn machine(seq: &[Entry]) -> (Machine<u8>, Ctx, Box<Fx>) {
+        let mut m = Machine::new();
+        assert!(m.stack.push_sequence(seq));
+        (m, Ctx::default(), Box::new(Fx::new()))
+    }
+
+    fn starts(ctx: &Ctx) -> Vec<String> {
+        ctx.log.iter().filter(|l| !l.starts_with("param")).cloned().collect()
+    }
+
+    #[test]
+    fn steps_run_in_sequence_order_until_the_stack_is_empty() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(A), Entry::new(StepId::NoOp), Entry::new(A)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start InitMoving", "start NoOp", "start InitMoving"]);
+    }
+
+    #[test]
+    fn a_waiting_step_stops_the_machine_and_takes_the_command() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(WAIT), Entry::new(A)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Decision);
+        assert!(m.is_waiting());
+        assert_eq!(m.current().unwrap().step, WAIT);
+        // Driving again without a command changes nothing.
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Decision);
+        assert_eq!(m.apply::<Toy>(&mut ctx, 1, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start Move", "cmd Move 1", "start InitMoving"]);
+    }
+
+    #[test]
+    fn next_and_repeat_hands_the_command_to_the_next_step() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(WAIT), Entry::new(A), Entry::new(A)]);
+        m.run::<Toy>(&mut ctx, &mut fx);
+        assert_eq!(m.apply::<Toy>(&mut ctx, 2, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start Move", "cmd Move 2", "cmd InitMoving 2", "start InitMoving"]);
+    }
+
+    #[test]
+    fn next_and_repeat_from_start_is_a_plain_next() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(StepId::PickUp), Entry::new(A)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start PickUp", "start InitMoving"]);
+    }
+
+    #[test]
+    fn goto_and_repeat_jumps_and_forwards() {
+        let (mut m, mut ctx, mut fx) =
+            machine(&[Entry::new(WAIT), Entry::new(A), Entry::labelled(StepId::NoOp, Label::END)]);
+        m.run::<Toy>(&mut ctx, &mut fx);
+        assert_eq!(m.apply::<Toy>(&mut ctx, 3, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start Move", "cmd Move 3", "cmd NoOp 3"]);
+    }
+
+    #[test]
+    fn goto_skips_to_the_label() {
+        let (mut m, mut ctx, mut fx) =
+            machine(&[Entry::new(GOTO), Entry::new(A), Entry::labelled(StepId::NoOp, Label::END_MOVING)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start GotoLabel", "start NoOp"]);
+        assert_eq!(m.bad_gotos, 0);
+    }
+
+    #[test]
+    fn a_goto_to_a_missing_label_drains_the_stack_and_is_counted() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(GOTO), Entry::new(A)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start GotoLabel"]);
+        assert_eq!(m.bad_gotos, 1);
+    }
+
+    #[test]
+    fn repeat_runs_start_again_on_the_same_entry() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(REP), Entry::new(A)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start GoForIt", "start GoForIt", "start InitMoving"]);
+    }
+
+    #[test]
+    fn push_self_resumes_the_same_entry_under_what_it_pushed_and_drops_its_flow() {
+        let (mut m, mut ctx, mut fx) =
+            machine(&[Entry::new(PUSHER), Entry::new(StepId::NoOp), Entry::labelled(StepId::NoOp, Label::END)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Empty);
+        assert_eq!(
+            starts(&ctx),
+            ["start BlockRoll", "start InitMoving", "start InitMoving", "start BlockRoll", "start NoOp", "start NoOp"]
+        );
+        assert_eq!(ctx.pushes_seen, 2);
+    }
+
+    #[test]
+    fn the_re_pushed_entry_carries_its_fields_and_the_flag() {
+        // One execution by hand, to look at the stack before the pushed steps run.
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(PUSHER)]);
+        let mut e = m.stack.pop().unwrap();
+        fx.reset();
+        let flow = Toy::start(&mut ctx, &mut e, &mut fx);
+        m.finish::<Toy>(&mut ctx, e, flow, None, &mut fx).unwrap();
+        let bottom = m.stack.entries()[0];
+        assert_eq!(bottom.step, PUSHER);
+        assert_eq!(bottom.p[0], 1);
+        assert_ne!(bottom.flags & F_RE_PUSHED, 0);
+        assert_eq!(m.stack.len(), 3);
+    }
+
+    #[test]
+    fn a_publish_reaches_the_publisher_then_the_stack_top_down_and_stops_after_the_consumer() {
+        let (mut m, mut ctx, mut fx) =
+            machine(&[Entry::new(PUB), Entry::new(WAIT), Entry::new(EATER), Entry::new(StepId::MoveDodge)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Decision);
+        let params: Vec<&str> = ctx.log.iter().filter(|l| l.starts_with("param")).map(|s| s.as_str()).collect();
+        assert_eq!(
+            params,
+            [
+                "param Pass NrOfDice",
+                "param Move NrOfDice",
+                "param EndMoving NrOfDice",
+                "param MoveDodge NrOfDice",
+                "param Pass EndTurn",
+                "param Move EndTurn",
+                "param EndMoving EndTurn",
+            ]
+        );
+        // The stored value is on the stack entries (the waiting step was popped after delivery).
+        assert_eq!(m.current().unwrap().p[1], 7);
+        assert_eq!(m.stack.entries()[1].p[1], 7);
+        assert_eq!(m.stack.entries()[0].p[1], 7);
+    }
+
+    #[test]
+    fn a_publisher_that_consumes_its_own_parameter_still_reaches_the_top_stack_step() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(SELFEAT), Entry::new(A), Entry::new(A)]);
+        m.run::<Toy>(&mut ctx, &mut fx);
+        let params: Vec<&str> = ctx.log.iter().filter(|l| l.starts_with("param")).map(|s| s.as_str()).collect();
+        assert_eq!(params, ["param EndBlocking EndTurn", "param InitMoving EndTurn"]);
+    }
+
+    #[test]
+    fn continue_with_push_self_and_no_push_waits_as_the_stack_top() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(SWARM), Entry::new(A)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Decision);
+        assert_ne!(m.current().unwrap().flags & F_SELF_ON_STACK, 0);
+        assert_eq!(m.stack.len(), 1);
+        assert_eq!(m.apply::<Toy>(&mut ctx, 1, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start Swarming", "cmd Swarming 1", "start InitMoving"]);
+    }
+
+    #[test]
+    fn clear_then_push_leaves_only_the_pushed_sequence() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(CLEAR), Entry::new(StepId::NoOp), Entry::new(StepId::NoOp)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start ResetToMove", "start InitMoving"]);
+    }
+
+    #[test]
+    fn cleanup_cuts_to_the_label_before_the_next_step() {
+        let (mut m, mut ctx, mut fx) = machine(&[
+            Entry::new(CUT),
+            Entry::new(A),
+            Entry::labelled(StepId::NoOp, Label::FALL_DOWN),
+            Entry::new(A),
+        ]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Empty);
+        assert_eq!(starts(&ctx), ["start EndKickTeamMate", "start NoOp", "start InitMoving"]);
+    }
+
+    #[test]
+    fn ordered_effects_keep_the_order_the_step_made_them() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(ORD), Entry::new(WAIT)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Decision);
+        // The pushed EATER was not there for the first publish and got the second.
+        let params: Vec<&str> = ctx.log.iter().filter(|l| l.starts_with("param")).map(|s| s.as_str()).collect();
+        assert_eq!(
+            params,
+            [
+                "param PlaceBall NrOfDice",
+                "param Move NrOfDice",
+                "param PlaceBall NrOfDice",
+                "param EndMoving NrOfDice",
+                "param Move NrOfDice",
+            ]
+        );
+        assert_eq!(starts(&ctx), ["start PlaceBall", "start EndMoving", "start Move"]);
+        assert_eq!(m.current().unwrap().p[1], 4);
+    }
+
+    #[test]
+    fn a_finished_game_drops_the_stack() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(FIN), Entry::new(A), Entry::new(WAIT)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Finished);
+        assert!(m.stack.is_empty());
+        assert!(m.current().is_none());
+        assert_eq!(starts(&ctx), ["start EndGame"]);
+    }
+
+    #[test]
+    fn an_unported_step_halts_before_it_runs_and_when_a_parameter_reaches_it() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(A), Entry::new(UNP)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Unported(UNP));
+        assert_eq!(starts(&ctx), ["start InitMoving"]);
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(PUB), Entry::new(UNP)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Unported(UNP));
+    }
+
+    #[test]
+    fn too_many_effects_halt_with_overflow() {
+        let mut fx = Fx::new();
+        for _ in 0..FX_OPS + 1 {
+            fx.publish(ParamKey::EndTurn, 1);
+        }
+        assert!(fx.overflow);
+        let mut fx = Fx::new();
+        let big = [Entry::new(A); FX_ENTRIES];
+        fx.push(&big);
+        assert!(!fx.overflow);
+        assert!(fx.push(&big[..1]).is_empty());
+        assert!(fx.overflow);
+    }
+}
