@@ -322,6 +322,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 (opt::ASK_FOR_KICK_AFTER_ROLL, id::ASK_FOR_KICK_AFTER_ROLL),
                 (opt::OVERTIME, id::OVERTIME),
                 (opt::ENABLE_GETTING_EVEN, id::ENABLE_GETTING_EVEN),
+                (opt::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM, id::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM),
             ] {
                 if ffb_model::option::util_game_option::is_option_enabled(game, key) {
                     bits |= bit;

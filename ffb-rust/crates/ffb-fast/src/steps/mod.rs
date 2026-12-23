@@ -142,6 +142,10 @@ pub mod throw_team_mate;
 pub mod end_throw_team_mate;
 pub mod init_throw_team_mate;
 pub mod reset_to_move;
+pub mod dispatch_scatter_player;
+pub mod init_scatter_player;
+pub mod end_scatter_player;
+pub mod right_stuff;
 // The kick-off.
 pub mod setup;
 
@@ -393,6 +397,10 @@ wired! {
     ThrowTeamMate => throw_team_mate,
     ResetToMove => reset_to_move,
     EndThrowTeamMate => end_throw_team_mate,
+    DispatchScatterPlayer => dispatch_scatter_player,
+    InitScatterPlayer => init_scatter_player,
+    EndScatterPlayer => end_scatter_player,
+    RightStuff => right_stuff,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -421,6 +429,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::InitThrowTeamMate => init_throw_team_mate::command(ctx, e, a, fx),
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
         StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
+        StepId::RightStuff => right_stuff::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),
@@ -441,6 +450,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 pub fn init_param(e: &mut Entry, p: &Param) {
     match e.step {
         StepId::Trickster => trickster::init_param(e, p),
+        StepId::RightStuff => right_stuff::init_param(e, p),
         _ => {
             let _ = set_param(e, p);
         }

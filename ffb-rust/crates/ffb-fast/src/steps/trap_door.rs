@@ -14,8 +14,7 @@
 //! this is unported even when the player there never entered the square in this sequence.
 //!
 //! Payload (a fresh entry is all zeros, which is the engine step's `new()`): `playerWasPushed`
-//! and `thrownPlayerHasBall` (1 = true; "false" cannot be told from "not given" in one
-//! zero-default word, so the value false is `Recv::Unknown`). `playerId` is not held: `start`
+//! and `thrownPlayerHasBall` (the value + 1, 0 = not given). `playerId` is not held: `start`
 //! does not need it for the ported path.
 
 use crate::dice::Dice;
@@ -27,7 +26,7 @@ use crate::stack::Entry;
 use crate::steps::{Field, FieldKind};
 
 pub const PLAYER_WAS_PUSHED: usize = 0;
-/// 1 = `Some(true)`, 0 = `None`.
+/// 0 = `None`, 1 = `Some(false)`, 2 = `Some(true)`.
 pub const THROWN_PLAYER_HAS_BALL: usize = 1;
 
 /// The two squares of `TRAPDOOR_COORDINATES`.
@@ -38,7 +37,7 @@ pub const TRAP_DOOR_SQUARES: [Coord; 2] = [Coord::new(19, 13), Coord::new(6, 1)]
 pub const FIELDS: &[Field] = &[
     Field::new("playerId", PLAYER_WAS_PUSHED, FieldKind::NonEmpty, 0),
     Field::flag("playerWasPushed", PLAYER_WAS_PUSHED),
-    Field::flag("thrownPlayerHasBall", THROWN_PLAYER_HAS_BALL),
+    Field::flag("thrownPlayerHasBall", THROWN_PLAYER_HAS_BALL).plus_one(),
 ];
 /// `AbstractStepWithReRoll`'s keys.
 pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
@@ -59,10 +58,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         // The engine keeps the id; `start` here looks at the two squares themselves.
         ParamKey::PlayerEnteringSquare => Recv::Consumed,
         ParamKey::ThrownPlayerHasBall => {
-            if p.v == 0 {
-                return Recv::Unknown;
-            }
-            e.p[THROWN_PLAYER_HAS_BALL] = 1;
+            e.p[THROWN_PLAYER_HAS_BALL] = 1 + (p.v != 0) as i16;
             Recv::Pass
         }
         ParamKey::PlayerWasPushed => {
@@ -136,8 +132,9 @@ mod tests {
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::PlayerWasPushed, v: 0 }), Recv::Consumed);
         assert_eq!(e.p[PLAYER_WAS_PUSHED], 0);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::ThrownPlayerHasBall, v: 1 }), Recv::Pass);
+        assert_eq!(e.p[THROWN_PLAYER_HAS_BALL], 2);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::ThrownPlayerHasBall, v: 0 }), Recv::Pass);
         assert_eq!(e.p[THROWN_PLAYER_HAS_BALL], 1);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::ThrownPlayerHasBall, v: 0 }), Recv::Unknown);
         let before = e;
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Pass);
         assert_eq!(e, before);

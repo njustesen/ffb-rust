@@ -1,0 +1,520 @@
+//! bb2025 `StepRightStuff`: `ffb-engine/src/step/bb2025/ttm/step_right_stuff.rs`, on the newest
+//! revision (OPTIONAL_DODGE_MODIFIERS, DWARFEN_GRIT and TTM_OUT_OF_BOUNDS_ENDS_TURN on: the
+//! `rework` flow with the kept roll and `offer_rescue`).
+//!
+//! Ported: a thrown player who fell or left the pitch (END_TURN, the next step); the landing:
+//! THROWN_PLAYER_STATE goes out first, the player gets his state from before the throw, the
+//! ball he carries comes with him; the landing roll (one d6 against his agility plus one for a
+//! throw that was not accurate and one per tackle zone, at least 2), skipped for a player who
+//! landed on another, was prone, stunned or distracted before the throw; a fumble by a thrower
+//! whose fumbled team-mates land safely succeeds; a success goes to its label (a touchdown
+//! ends the turn, a ball on the square bounces); a failure is offered the team re-roll once
+//! (the answer: used with its Loner roll, or declined); the failed landing
+//! (`injury::handle_ttm_landing`) publishes the steady-footing context with the drop-player
+//! context of the thrown player (the turn ends when he had the ball).
+//!
+//! Unported, each at its branch: a failed roll of a player with Consummate Professional (the
+//! modifier options), and, while the re-roll is still open, of a player with Swoop, an unused
+//! single-die re-roll skill or Pro (they shape the dialog), or an offer `reroll::team_offer`
+//! does not decide; the failed landing of a fumbled kick (another injury type); an injury
+//! `injury::handle_ttm_landing` does not hold; every command but the two re-roll answers (the
+//! modifier choice, a skill use).
+//!
+//! Not held: the landing and completion statistics (no rule reads them), the selected
+//! modifier skills.
+//!
+//! Payload: the success label, the state before the throw (`PlayerState` id, held when
+//! `PH_OLD` is set), the thrown player (slot + 1), the flags, and the roll state as
+//! `pick_up`: the kept roll, re-roll used, awaiting rescue, the re-roll state.
+
+use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{Label, ParamKey, SkillId};
+use crate::geom::Coord;
+use crate::injury::{handle_ttm_landing, DropCtx, Sfc};
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::moves::find_tacklezones;
+use crate::props::prop;
+use crate::pstate::{PState, FALLING};
+use crate::reroll::{self, action, skill_roll_successful, source, Offer};
+use crate::rules::{act, Action, Ctx};
+use crate::stack::Entry;
+use crate::state::stat;
+use crate::steps::block_ball_and_chain::state_word;
+use crate::steps::catch_scatter_throw_in::mode as catch_mode;
+use crate::steps::end_feeding::check_touchdown;
+use crate::steps::{Field, FieldKind, NO_PLAYER};
+
+pub const GOTO_ON_SUCCESS: usize = 0;
+pub const OLD_STATE: usize = 1;
+/// `thrown_player_id`: slot + 1, 0 = none.
+pub const THROWN: usize = 2;
+/// Bits 0 and 1: `thrown_player_has_ball` (0 none, 1 false, 2 true). Bit 2:
+/// `drop_thrown_player`. Bit 3: `kicked_player`. Bit 4: `using_swoop`. Bits 5 and 6: the pass
+/// result ([`PASS_RESULT_NAMES`], 0 = none).
+pub const FLAGS: usize = 3;
+/// Bits 0-2 the kept roll (0 = none), bit 3 re-roll used, bit 4 awaiting rescue, the re-roll
+/// state from [`RR_SHIFT`].
+pub const STATE: usize = 4;
+
+const HAS_BALL_MASK: i16 = 3;
+const HAS_BALL_TRUE: i16 = 2;
+pub const F_DROP: i16 = 1 << 2;
+pub const F_KICKED: i16 = 1 << 3;
+pub const F_USING_SWOOP: i16 = 1 << 4;
+const RESULT_SHIFT: u8 = 5;
+const RESULT_MASK: i16 = 3 << RESULT_SHIFT;
+const R_INACCURATE: i16 = 2;
+const R_FUMBLE: i16 = 3;
+
+const ROLL_MASK: i16 = 7;
+const USED: i16 = 1 << 3;
+const AWAITING: i16 = 1 << 4;
+pub const RR_SHIFT: u8 = 5;
+
+pub const PH_OLD: u8 = 1 << 0;
+
+/// `step_json::pass_result`; the first entry stands for "none".
+pub const PASS_RESULT_NAMES: &[&str] = &["", "ACCURATE", "INACCURATE", "FUMBLE"];
+
+pub const FIELDS: &[Field] = &[
+    Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
+    Field::new("oldDefenderState", OLD_STATE, FieldKind::Int, 0).written(PH_OLD),
+    Field::new("thrownPlayerId", THROWN, FieldKind::Player, 0).plus_one(),
+    Field::new("thrownPlayerHasBall", FLAGS, FieldKind::Bool, 0).plus_one().packed(0, 2),
+    Field::bit("dropThrownPlayer", FLAGS, 2),
+    Field::bit("isKickedPlayer", FLAGS, 3),
+    Field::bit("usingSwoop", FLAGS, 4),
+    Field::new("passResult", FLAGS, FieldKind::Names(PASS_RESULT_NAMES), 0).packed(RESULT_SHIFT, 2),
+    Field::new("rightStuffRoll", STATE, FieldKind::Int, 0).packed(0, 3),
+    Field::bit("reRollUsed", STATE, 3),
+    Field::bit("awaitingRescue", STATE, 4),
+    reroll::action_field(STATE, RR_SHIFT),
+    reroll::source_field(STATE, RR_SHIFT),
+];
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "selectedAgilityModifierSkills"];
+
+fn flag(e: &mut Entry, bit: i16, on: bool) {
+    e.p[FLAGS] = e.p[FLAGS] & !bit | if on { bit } else { 0 };
+}
+
+/// `RightStuffModifierFactory::find_applicable` summed with the agility
+/// (`find_modifiers`, no skill selected): at least 2.
+pub fn minimum_roll(pos: &crate::state::Position, thrown: Slot, result: i16) -> i32 {
+    let mut sum = pos.players[thrown as usize].stats[stat::AG] as i32;
+    if result == R_INACCURATE || result == R_FUMBLE {
+        sum += 1;
+    }
+    sum += find_tacklezones(pos, thrown) as i32;
+    sum.max(2)
+}
+
+/// `start` (`execute_step`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if e.p[THROWN] == 0 {
+        return Flow::Next;
+    }
+    let thrown = (e.p[THROWN] - 1) as Slot;
+    let pos = &mut ctx.pos;
+    let coord = pos.board.coord(thrown);
+    let state = pos.board.state(thrown).unwrap_or(PState(0));
+    if state.base() == FALLING || coord.is_box() {
+        fx.publish(ParamKey::EndTurn, 1);
+        fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);
+        return Flow::Next;
+    }
+    let old = PState(if e.phase & PH_OLD != 0 { e.p[OLD_STATE] as u32 } else { 0 });
+    fx.publish(ParamKey::ThrownPlayerState, old.0 as i32);
+    pos.board.set_state(thrown, old);
+    let has_ball = e.p[FLAGS] & HAS_BALL_MASK == HAS_BALL_TRUE;
+    if has_ball {
+        pos.g.ball = coord;
+    }
+    let result = (e.p[FLAGS] & RESULT_MASK) >> RESULT_SHIFT;
+    let fumbled_ktm = result == R_FUMBLE && e.p[FLAGS] & F_KICKED != 0;
+    let auto_fail = e.phase & PH_OLD != 0 && (old.is_prone_or_stunned() || old.is_distracted());
+    let mut do_roll = e.p[FLAGS] & F_DROP == 0 && !fumbled_ktm && !auto_fail;
+    if do_roll && e.p[STATE] & AWAITING != 0 {
+        e.p[STATE] &= !AWAITING;
+        let src = reroll::source_of(e.p[STATE], RR_SHIFT);
+        let used = e.p[STATE] & USED == 0
+            && match src {
+                source::NONE => false,
+                source::TEAM => match reroll::use_team(pos, &mut ctx.dice, thrown) {
+                    Some(used) => used,
+                    None => return Flow::Unported,
+                },
+                _ => return Flow::Unported,
+            };
+        if used {
+            e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
+        } else {
+            do_roll = false;
+        }
+    }
+    if do_roll {
+        let pos = &mut ctx.pos;
+        let minimum = minimum_roll(pos, thrown, result);
+        if e.p[STATE] & ROLL_MASK == 0 {
+            e.p[STATE] |= ctx.dice.d6(RollKind::Other) as i16 & ROLL_MASK;
+        }
+        let mut successful = skill_roll_successful((e.p[STATE] & ROLL_MASK) as i32, minimum);
+        let thrower = pos.g.thrower;
+        if result == R_FUMBLE && thrower != NO_SLOT && pos.players[thrower as usize].has_prop(prop::FUMBLED_PLAYER_LANDS_SAFELY) {
+            successful = true;
+        }
+        if successful {
+            fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);
+            if has_ball {
+                if check_touchdown(pos) {
+                    fx.publish(ParamKey::EndTurn, 1);
+                }
+            } else {
+                let at = pos.board.coord(thrown);
+                if at.is_some() && at == pos.g.ball {
+                    pos.g.ball_moving = true;
+                    fx.publish(ParamKey::CatchScatterThrowInMode, catch_mode::SCATTER_BALL as i32 - 1);
+                }
+            }
+            return Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8));
+        }
+        // `offer_rescue`
+        reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::RIGHT_STUFF);
+        let p = &pos.players[thrown as usize];
+        if p.has_skill(SkillId::ConsummateProfessional) {
+            return Flow::Unported;
+        }
+        if e.p[STATE] & USED == 0 {
+            if thrown == pos.acting.slot
+                || p.has_prop(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION)
+                || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+                || reroll::has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+            {
+                return Flow::Unported;
+            }
+            match reroll::team_offer(pos, thrown) {
+                Offer::Unknown => return Flow::Unported,
+                Offer::Asked => {
+                    e.p[STATE] |= AWAITING;
+                    reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+                    return Flow::Continue;
+                }
+                Offer::None => {}
+            }
+        }
+    }
+    // The failed landing.
+    if fumbled_ktm {
+        return Flow::Unported;
+    }
+    let thrower = ctx.pos.acting.slot;
+    let Some(injury) = handle_ttm_landing(ctx, thrower, thrown) else { return Flow::Unported };
+    let context = DropCtx {
+        injury,
+        end_turn: has_ball,
+        eligible_for_safe_pair_of_hands: false,
+        requires_armour_break: false,
+        already_dropped: false,
+        end_turn_without_knockdown: false,
+    };
+    fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(context).pack());
+    fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);
+    Flow::Next
+}
+
+/// `handle_command`: the answer to the re-roll prompt (a bare accept is the team re-roll).
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if e.p[STATE] & AWAITING == 0 || reroll::action_of(e.p[STATE], RR_SHIFT) != action::RIGHT_STUFF {
+        return Flow::Unported;
+    }
+    let src = match a.kind {
+        act::DECLINE_RE_ROLL => source::NONE,
+        act::USE_RE_ROLL => source::TEAM,
+        _ => return Flow::Unported,
+    };
+    reroll::set_source(&mut e.p[STATE], RR_SHIFT, src);
+    start(ctx, e, fx)
+}
+
+/// `init_parameter`: the success label and the kick flag come only with the sequence.
+pub fn init_param(e: &mut Entry, p: &Param) {
+    match p.key {
+        ParamKey::GotoLabelOnSuccess => e.p[GOTO_ON_SUCCESS] = p.v as i16,
+        ParamKey::IsKickedPlayer => flag(e, F_KICKED, p.v != 0),
+        _ => {
+            let _ = set_param(e, p);
+        }
+    }
+}
+
+/// `set_parameter`; nothing is consumed. A published IS_KICKED_PLAYER is not taken.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    match p.key {
+        ParamKey::ThrownPlayerHasBall => e.p[FLAGS] = e.p[FLAGS] & !HAS_BALL_MASK | (1 + (p.v != 0) as i16),
+        ParamKey::ThrownPlayerId => {
+            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
+                0
+            } else if p.v >= 0 && p.v < SLOTS as i32 {
+                p.v as i16 + 1
+            } else {
+                return Recv::Unknown;
+            }
+        }
+        ParamKey::DropThrownPlayer => flag(e, F_DROP, p.v != 0),
+        ParamKey::PassResultParam => {
+            // The `PassOutcome` discriminant: 0 complete, 1 inaccurate, 2 fumble.
+            if !(0..=2).contains(&p.v) {
+                return Recv::Unknown;
+            }
+            e.p[FLAGS] = e.p[FLAGS] & !RESULT_MASK | (p.v as i16 + 1) << RESULT_SHIFT;
+        }
+        ParamKey::OldDefenderState => match state_word(p.v) {
+            Some(w) => {
+                e.p[OLD_STATE] = w;
+                e.phase |= PH_OLD;
+            }
+            None => return Recv::Unknown,
+        },
+        ParamKey::UsingSwoop => flag(e, F_USING_SWOOP, p.v != 0),
+        _ => {}
+    }
+    Recv::Pass
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::enums::{ApothecaryMode, StepId};
+    use crate::geom::Path;
+    use crate::pstate::{BIT_ACTIVE, IN_THE_AIR, MOVING, PRONE, STANDING};
+    use crate::state::{Position, SkillSet};
+
+    const THROWER: Slot = 1;
+    const MATE: Slot = 2;
+    const FOE: Slot = 40;
+    const AT: Coord = Coord::new(10, 6);
+
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    fn game(dice: &'static [i32]) -> Ctx<Fixed> {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.board.set_coord(THROWER, Coord::new(4, 6));
+        pos.board.set_state(THROWER, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(MATE, AT);
+        pos.board.set_state(MATE, PState(IN_THE_AIR | BIT_ACTIVE));
+        pos.acting.slot = THROWER;
+        pos.g.thrower = THROWER;
+        pos.players[MATE as usize].stats[stat::AG] = 3;
+        pos.players[MATE as usize].stats[stat::AV] = 8;
+        Ctx { pos, dice: Fixed(dice, 0), path: Path::EMPTY }
+    }
+
+    fn give(e: &mut Entry, key: ParamKey, v: i32) -> Recv {
+        set_param(e, &Param { key, v })
+    }
+
+    fn step(result: i32) -> Entry {
+        let mut e = Entry::new(StepId::RightStuff);
+        init_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::END_THROW_TEAM_MATE as i32 });
+        init_param(&mut e, &Param { key: ParamKey::IsKickedPlayer, v: 0 });
+        for (key, v) in [
+            (ParamKey::ThrownPlayerId, MATE as i32),
+            (ParamKey::ThrownPlayerHasBall, 0),
+            (ParamKey::PassResultParam, result),
+            (ParamKey::OldDefenderState, (STANDING | BIT_ACTIVE) as i32),
+        ] {
+            assert_eq!(give(&mut e, key, v), Recv::Pass);
+        }
+        e
+    }
+
+    fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        out
+    }
+
+    const NONE_AT: i32 = Coord::NONE.pack() as i32;
+    const OLD: i32 = (STANDING | BIT_ACTIVE) as i32;
+
+    /// `start_returns_next_step`, `falling_player_publishes_end_turn_and_returns_next_step`.
+    #[test]
+    fn no_player_or_a_fallen_one_goes_on() {
+        let mut c = game(&[]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut Entry::new(StepId::RightStuff), &mut fx), Flow::Next);
+        assert!(published(&fx).is_empty());
+        c.pos.board.set_state(MATE, PState(FALLING));
+        assert_eq!(start(&mut c, &mut step(0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::EndTurn, 1), (ParamKey::ThrownPlayerCoordinate, NONE_AT)]);
+        assert_eq!(c.pos.board.state(MATE), Some(PState(FALLING)));
+    }
+
+    /// `successful_landing_goes_to_success_label`: the state from before the throw, the roll
+    /// against the agility; an inaccurate throw and a tackle zone add one each.
+    #[test]
+    fn a_landing_roll_against_the_agility() {
+        let mut c = game(&[3]);
+        let mut e = step(0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
+        assert_eq!(published(&fx), vec![(ParamKey::ThrownPlayerState, OLD), (ParamKey::ThrownPlayerCoordinate, NONE_AT)]);
+        assert_eq!(c.pos.board.state(MATE), Some(PState(STANDING | BIT_ACTIVE)));
+        assert_eq!(c.dice.1, 1);
+
+        assert_eq!(minimum_roll(&c.pos, MATE, 1), 3);
+        assert_eq!(minimum_roll(&c.pos, MATE, R_INACCURATE), 4);
+        assert_eq!(minimum_roll(&c.pos, MATE, R_FUMBLE), 4);
+        c.pos.board.set_coord(FOE, Coord::new(11, 6));
+        c.pos.board.set_state(FOE, PState(STANDING | BIT_ACTIVE));
+        assert_eq!(minimum_roll(&c.pos, MATE, R_INACCURATE), 5);
+        c.pos.players[MATE as usize].stats[stat::AG] = 1;
+        c.pos.board.set_state(FOE, PState(PRONE));
+        assert_eq!(minimum_roll(&c.pos, MATE, 1), 2);
+    }
+
+    /// A landing on the ball bounces it; a carrier in the end zone scores.
+    #[test]
+    fn the_ball_at_the_landing() {
+        let mut c = game(&[6]);
+        c.pos.g.ball = AT;
+        c.pos.g.ball_in_play = true;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(0), &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
+        assert!(c.pos.g.ball_moving);
+        assert_eq!(published(&fx)[2], (ParamKey::CatchScatterThrowInMode, catch_mode::SCATTER_BALL as i32 - 1));
+
+        let mut c = game(&[6]);
+        c.pos.g.ball_in_play = true;
+        let mut e = step(0);
+        give(&mut e, ParamKey::ThrownPlayerHasBall, 1);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
+        assert_eq!(c.pos.g.ball, AT);
+        assert_eq!(published(&fx).len(), 2);
+    }
+
+    /// `the_failed_landing_is_a_drop_player_context_from_the_switch_on`: no re-roll to offer,
+    /// the armour roll, the context of the thrown player (THROWN_PLAYER, not eligible for Safe
+    /// Pair of Hands, the turn ends with the ball).
+    #[test]
+    fn a_failed_landing_publishes_the_drop_context() {
+        for has_ball in [false, true] {
+            let mut c = game(&[2, 3, 4]);
+            let mut e = step(0);
+            give(&mut e, ParamKey::ThrownPlayerHasBall, has_ball as i32);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            let p = published(&fx);
+            assert_eq!(p[0], (ParamKey::ThrownPlayerState, OLD));
+            let Some(Sfc::Drop(d)) = Sfc::unpack(p[1].1) else { panic!() };
+            assert_eq!(p[1].0, ParamKey::SteadyFootingContext);
+            assert_eq!((d.injury.defender, d.injury.mode, d.injury.attacker), (MATE, ApothecaryMode::ThrownPlayer, THROWER));
+            assert_eq!((d.injury.base, d.injury.kind), (PRONE, crate::injury::kind::TTM_LANDING));
+            assert_eq!((d.end_turn, d.eligible_for_safe_pair_of_hands), (has_ball, false));
+            assert_eq!(p[2], (ParamKey::ThrownPlayerCoordinate, NONE_AT));
+            assert_eq!(c.dice.1, 3);
+        }
+    }
+
+    /// `drop_thrown_player_skips_roll_and_goes_to_injury`, the prone-before-the-throw rule and
+    /// a fumbled kick: no landing die.
+    #[test]
+    fn some_landings_fail_without_a_roll() {
+        let mut c = game(&[3, 4]);
+        let mut e = step(0);
+        give(&mut e, ParamKey::DropThrownPlayer, 1);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(c.dice.1, 2);
+
+        let mut c = game(&[3, 4]);
+        let mut e = step(0);
+        give(&mut e, ParamKey::OldDefenderState, PRONE as i32);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((c.dice.1, c.pos.board.state(MATE)), (2, Some(PState(PRONE))));
+
+        let mut c = game(&[]);
+        let mut e = step(2);
+        init_param(&mut e, &Param { key: ParamKey::IsKickedPlayer, v: 1 });
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
+        // A published IS_KICKED_PLAYER is not taken.
+        let mut e = step(2);
+        give(&mut e, ParamKey::IsKickedPlayer, 1);
+        assert_eq!(e.p[FLAGS] & F_KICKED, 0);
+    }
+
+    /// The rework flow: a failed roll with a team re-roll waits with the roll kept; accepted,
+    /// the re-roll is spent and the die rolled again, once; declined, the landing fails.
+    #[test]
+    fn a_failed_landing_is_offered_the_team_re_roll_once() {
+        let mut c = game(&[2, 2, 3, 4]);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = step(0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(e.p[STATE] & (ROLL_MASK | USED | AWAITING), 2 | AWAITING);
+        assert_eq!((reroll::action_of(e.p[STATE], RR_SHIFT), reroll::source_of(e.p[STATE], RR_SHIFT)), (action::RIGHT_STUFF, source::TEAM));
+        assert_eq!(published(&fx), vec![(ParamKey::ThrownPlayerState, OLD)]);
+        let mut fx = Box::new(Fx::new());
+        let accept = Action::new(act::USE_RE_ROLL, 0, 0);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Next);
+        assert_eq!(c.pos.turn[0].rerolls, 0);
+        assert_eq!(e.p[STATE] & (ROLL_MASK | USED | AWAITING), 2 | USED);
+        assert_eq!(c.dice.1, 4);
+        assert_eq!(published(&fx)[1].0, ParamKey::SteadyFootingContext);
+
+        let mut c = game(&[2, 3, 4]);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = step(0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let decline = Action::new(act::DECLINE_RE_ROLL, 0, 0);
+        assert_eq!(command(&mut c, &mut e, &decline, &mut fx), Flow::Next);
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, 3));
+
+        // A re-rolled success.
+        let mut c = game(&[2, 5]);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = step(0);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
+    }
+
+    /// The fumble of a thrower whose team-mates land safely; the players whose skills shape
+    /// the dialog are not held.
+    #[test]
+    fn safe_fumbles_and_the_unported_dialogs() {
+        let with = |slot: Slot, skill: SkillId, result: i32, rerolls: i8| {
+            let mut c = game(&[2, 3, 4]);
+            c.pos.turn[0].rerolls = rerolls;
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(skill);
+            c.pos.players[slot as usize].set_skills(skills);
+            c.pos.players[MATE as usize].stats[stat::AG] = 3;
+            c.pos.players[MATE as usize].stats[stat::AV] = 8;
+            let mut fx = Box::new(Fx::new());
+            start(&mut c, &mut step(result), &mut fx)
+        };
+        assert!(game(&[]).pos.players[THROWER as usize].stats[stat::AG] == 0);
+        assert_eq!(with(MATE, SkillId::ConsummateProfessional, 0, 0), Flow::Unported);
+        assert_eq!(with(MATE, SkillId::Swoop, 0, 0), Flow::Unported);
+        assert_eq!(with(MATE, SkillId::Pro, 0, 0), Flow::Unported);
+        assert_eq!(with(MATE, SkillId::Loner, 0, 0), Flow::Next);
+    }
+}

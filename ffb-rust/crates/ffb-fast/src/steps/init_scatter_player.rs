@@ -354,7 +354,8 @@ mod tests {
             (ParamKey::ThrownPlayerCoordinate, coordinate.pack() as i32),
             (ParamKey::PlayerEnteringSquare, MATE as i32),
             (ParamKey::ThrownPlayerId, MATE as i32),
-            (ParamKey::ThrownPlayerState, (IN_THE_AIR | BIT_ACTIVE) as i32),
+            // `change_base` keeps only the flags the new base allows.
+            (ParamKey::ThrownPlayerState, IN_THE_AIR as i32),
             (ParamKey::ThrownPlayerHasBall, 0),
             (ParamKey::IsKickedPlayer, 0),
             (ParamKey::UsingSwoop, 0),
@@ -373,7 +374,7 @@ mod tests {
         let mut e = step(true);
         give(&mut e, ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
-        assert_eq!(c.pos.board.state(MATE), Some(PState(IN_THE_AIR | BIT_ACTIVE)));
+        assert_eq!(c.pos.board.state(MATE), Some(PState(IN_THE_AIR)));
         assert!(published(&fx).is_empty());
         assert_eq!(c.dice.1, 0);
     }
@@ -390,7 +391,7 @@ mod tests {
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         let end = Coord::new(10, 5);
         assert_eq!(c.pos.board.coord(MATE), end);
-        assert_eq!(c.pos.board.state(MATE), Some(PState(IN_THE_AIR | BIT_ACTIVE)));
+        assert_eq!(c.pos.board.state(MATE), Some(PState(IN_THE_AIR)));
         assert_eq!(c.pos.g.defender, NO_SLOT);
         assert_eq!(published(&fx), tail(Coord::NONE));
         assert_eq!((c.dice.1, e.p[SCATTER_COUNT]), (3, 3));

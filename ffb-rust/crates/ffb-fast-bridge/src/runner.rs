@@ -60,6 +60,9 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         Some("dropGfi") => kind::GFI,
         Some("dropDodge") => kind::DODGE,
         Some("block") => kind::BLOCK,
+        // Held only with their own apothecary mode (the round trip below refuses another).
+        Some("ttmLanding") => kind::TTM_LANDING,
+        Some("ttmHitPlayer") => kind::TTM_HIT_PLAYER,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -744,6 +747,62 @@ mod tests {
             (e.p[et::THROWN_STATE], e.p[et::OLD_STATE], e.p[et::COORDINATE], e.phase),
             (3, 257, Coord::new(14, 9).pack(), et::PH_COORDINATE)
         );
+    }
+
+    /// The scatter steps and the landing: the optional states and the coordinate with their
+    /// phase bits, the tri-state ball flag, the pass results, the kept roll and re-roll state.
+    #[test]
+    fn the_scatter_player_steps_load() {
+        use ffb_fast::geom::Coord;
+        use ffb_fast::steps::{dispatch_scatter_player as ds, end_scatter_player as en, init_scatter_player as is, right_stuff as rs, trap_door as td};
+        use serde_json::json;
+        let map = a_map();
+        let id = map.id(2).unwrap().to_string();
+        let ld = |step, json| load_payload(&OracleStep { entry: Entry::new(step), json }, &map).unwrap();
+        let e = ld(
+            StepId::DispatchScatterPlayer,
+            json!({"thrownPlayerId": id, "thrownPlayerState": 272, "thrownPlayerHasBall": true, "passResult": "INACCURATE",
+                "isKickedPlayer": false, "oldDefenderState": 257}),
+        );
+        assert_eq!((e.p[ds::THROWN_STATE], e.p[ds::OLD_STATE], e.p[ds::THROWN]), (272, 257, 3));
+        assert_eq!((e.p[ds::FLAGS], e.phase), (ds::F_HAS_BALL | ds::R_INACCURATE << 2, ds::PH_STATE));
+        let e = ld(StepId::DispatchScatterPlayer, json!({"thrownPlayerId": null, "passResult": "FUMBLE", "thrownPlayerState": null}));
+        assert_eq!((e.p, e.phase), ([0; 6], 0));
+        let e = ld(
+            StepId::InitScatterPlayer,
+            json!({"reRolledAction": null, "reRollSource": null, "thrownPlayerId": id, "thrownPlayerState": 21,
+                "thrownPlayerHasBall": false, "thrownPlayerCoordinate": [4, 6], "throwScatter": true, "isKickedPlayer": false,
+                "scatterDirection": null, "usingBullseye": null, "usingSwoop": false, "oldDefenderState": 257,
+                "isCarriedPlayer": false, "passResult": "ACCURATE", "scatterCount": 0, "coordinateFrom": null,
+                "coordinateTo": null, "reRolling": false}),
+        );
+        assert_eq!((e.p[is::THROWN_STATE], e.p[is::OLD_STATE], e.p[is::COORDINATE]), (21, 257, Coord::new(4, 6).pack()));
+        assert_eq!((e.p[is::FLAGS], e.p[is::THROWN], e.p[is::SCATTER_COUNT]), (is::F_THROW_SCATTER | 1 << 7, 3, 0));
+        assert_eq!(e.phase, is::PH_COORDINATE | is::PH_STATE | is::PH_OLD);
+        let e = ld(StepId::InitScatterPlayer, json!({"usingBullseye": false, "passResult": "FUMBLE"}));
+        assert_eq!(e.p[is::FLAGS], 1 << 5 | 3 << 7);
+        let swoop = OracleStep { entry: Entry::new(StepId::InitScatterPlayer), json: json!({"scatterDirection": "North"}) };
+        assert!(load_payload(&swoop, &map).is_err());
+        let e = ld(
+            StepId::EndScatterPlayer,
+            json!({"thrownPlayerId": id, "thrownPlayerState": 21, "thrownPlayerHasBall": true, "thrownPlayerCoordinate": [9, 2],
+                "isKickedPlayer": false, "oldDefenderState": null, "isCarriedPlayer": false}),
+        );
+        assert_eq!((e.p[en::THROWN_STATE], e.p[en::COORDINATE], e.p[en::FLAGS], e.p[en::THROWN]), (21, Coord::new(9, 2).pack(), en::F_HAS_BALL, 3));
+        assert_eq!(e.phase, en::PH_COORDINATE | en::PH_STATE);
+        let e = ld(
+            StepId::RightStuff,
+            json!({"reRolledAction": "Right Stuff", "reRollSource": "Team ReRoll", "thrownPlayerHasBall": false,
+                "thrownPlayerId": id, "dropThrownPlayer": false, "passResult": "INACCURATE", "isKickedPlayer": false,
+                "oldDefenderState": 257, "usingSwoop": false, "rightStuffRoll": 2, "reRollUsed": false,
+                "awaitingRescue": true, "selectedAgilityModifierSkills": []}),
+        );
+        assert_eq!((e.p[rs::OLD_STATE], e.p[rs::THROWN], e.p[rs::FLAGS], e.phase), (257, 3, 1 | 2 << 5, rs::PH_OLD));
+        assert_eq!(e.p[rs::STATE], 2 | 1 << 4 | 13 << rs::RR_SHIFT | 1 << (rs::RR_SHIFT + 4));
+        let e = ld(StepId::RightStuff, json!({"thrownPlayerHasBall": true, "passResult": null}));
+        assert_eq!(e.p[rs::FLAGS], 2);
+        let e = ld(StepId::TrapDoor, json!({"thrownPlayerHasBall": false}));
+        assert_eq!(e.p[td::THROWN_PLAYER_HAS_BALL], 1);
     }
 
     /// A field the step's table does not name stops the entry when it is set, and only then.
