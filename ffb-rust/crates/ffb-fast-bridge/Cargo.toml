@@ -11,6 +11,7 @@ ffb-mechanics = { path = "../ffb-mechanics" }
 ffb-engine = { path = "../ffb-engine" }
 # Team construction only (`ffb_parity::harness_api`); see `tests/bridge_source_checks.rs`.
 ffb-parity = { path = "../ffb-parity" }
+serde_json = { workspace = true }
 
 [[bin]]
 name = "fast-bench"

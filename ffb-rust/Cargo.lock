@@ -662,6 +662,7 @@ dependencies = [
  "ffb-mechanics",
  "ffb-model",
  "ffb-parity",
+ "serde_json",
 ]
 
 [[package]]

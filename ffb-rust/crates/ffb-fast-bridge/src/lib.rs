@@ -7,7 +7,9 @@
 //! that.
 
 pub mod convert;
+pub mod enum_maps;
 pub mod harness;
+pub mod stack_convert;
 
 #[cfg(test)]
 mod enum_tests;
