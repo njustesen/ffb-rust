@@ -147,6 +147,24 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, block_defender_id: None } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Blitz as i16))
         }
+        // A ball or team-mate throw declared without its target: the declaration alone.
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action:
+                choice @ (PlayerActionChoice::Pass
+                | PlayerActionChoice::HandOff
+                | PlayerActionChoice::ThrowTeamMate
+                | PlayerActionChoice::KickTeamMate),
+            block_defender_id: None,
+        } => {
+            let declared = match choice {
+                PlayerActionChoice::Pass => ffb_fast::enums::PlayerAction::Pass,
+                PlayerActionChoice::HandOff => ffb_fast::enums::PlayerAction::HandOver,
+                PlayerActionChoice::ThrowTeamMate => ffb_fast::enums::PlayerAction::ThrowTeamMate,
+                _ => ffb_fast::enums::PlayerAction::KickTeamMate,
+            };
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
+        }
         EngineAction::SelectPlayer { player_id } => Some(Action::new(act::SELECT_PLAYER, map.slot(player_id)? as i16, 0)),
         EngineAction::Block { defender_id } => Some(Action::new(act::BLOCK, map.slot(defender_id)? as i16, 0)),
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Block, block_defender_id } => {
@@ -173,7 +191,27 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         }
         EngineAction::EndPlayerAction => Some(Action::new(act::END_PLAYER_ACTION, 0, 0)),
         EngineAction::EndTurn => Some(Action::new(act::END_TURN, 0, 0)),
+        EngineAction::PlacePlayer { player_id, coord } => {
+            Some(Action::new(act::PLACE_PLAYER, map.slot(player_id)? as i16, crate::convert::coord(*coord).ok()?.pack()))
+        }
+        EngineAction::ConfirmSetup => Some(Action::new(act::CONFIRM_SETUP, 0, 0)),
         _ => None,
+    }
+}
+
+/// The variant name of an engine action (its `Debug` form up to the fields), with what keeps a
+/// partly mapped variant out: the OUT reason of an action `action_of` does not map.
+pub fn action_name(a: &EngineAction) -> String {
+    let d = format!("{a:?}");
+    let name = d.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string();
+    match a {
+        EngineAction::ActivatePlayer { player_action, block_defender_id, .. } => {
+            format!("{name} {player_action:?}{}", if block_defender_id.is_some() { " with a defender" } else { "" })
+        }
+        EngineAction::UseReRoll { use_reroll } => format!("{name} {use_reroll}"),
+        EngineAction::BlockChoice { target_id: Some(_), .. } => format!("{name} for a target"),
+        EngineAction::UseSkill { skill_id, use_skill } => format!("{name} {skill_id:?} {use_skill}"),
+        _ => name,
     }
 }
 
@@ -320,7 +358,8 @@ pub fn diff_game(seed: u64, home: &str, away: &str, agent: AgentKind, ledger: &m
             let halt = match action_of(&action, mp) {
                 Some(a) => f.m.apply::<Rules>(&mut f.ctx, a, &mut fx),
                 None => {
-                    out(ledger, "action kind".into());
+                    let at = f.m.current().map(|e| e.step);
+                    out(ledger, format!("action kind: {} at {at:?}", action_name(&action)));
                     Halt::Empty
                 }
             };

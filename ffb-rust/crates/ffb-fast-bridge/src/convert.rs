@@ -306,6 +306,20 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             let moles = game.prayer_state.get_moles_under_the_pitch();
             [moles.contains(&game.team_home.id), moles.contains(&game.team_away.id)]
         },
+        max_players_on_field: {
+            use ffb_model::option::{game_option_id as id, util_game_option::get_int_option};
+            small(get_int_option(game, id::MAX_PLAYERS_ON_FIELD), "maxPlayersOnField")?
+        },
+        max_players_in_wide_zone: {
+            use ffb_model::option::{game_option_id as id, util_game_option::get_int_option};
+            small(get_int_option(game, id::MAX_PLAYERS_IN_WIDE_ZONE), "maxPlayersInWideZone")?
+        },
+        min_players_on_los: {
+            use ffb_model::option::{game_option_id as id, util_game_option::get_int_option};
+            small(get_int_option(game, id::MIN_PLAYERS_ON_LOS), "minPlayersOnLos")?
+        },
+        // `SlotMap::of` refused a team above 32 players.
+        team_players: [game.team_home.players.len() as u8, game.team_away.players.len() as u8],
     };
     let mut move_squares = MoveSquares::EMPTY;
     if fm.move_squares.len() > MoveSquares::CAP {
@@ -373,6 +387,7 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
     let mut d = PlayerData::new(stats, skills, used, temp);
     d.base_agility = small(p.agility, "base AG")?;
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
+    d.lineman = p.is_lineman;
     d.mighty_blow = small(p.get_skill_value_int(ffb_model::enums::SkillId::MightyBlow, 1), "Mighty Blow value")?;
     Ok(d)
 }

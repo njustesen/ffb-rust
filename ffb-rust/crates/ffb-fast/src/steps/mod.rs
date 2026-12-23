@@ -130,6 +130,8 @@ pub mod end_turn;
 pub mod forgone_stalling;
 pub mod init_inducement;
 pub mod pick_me_up;
+// The kick-off.
+pub mod setup;
 
 /// How a JSON field of an engine step maps to a payload word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -354,6 +356,7 @@ wired! {
     SelectBlitzTarget => select_blitz_target,
     SelectBlitzTargetEnd => select_blitz_target_end,
     Horns => horns,
+    Setup => setup,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -376,6 +379,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Pushback => pushback::command(ctx, e, a, fx),
         StepId::Followup => followup::command(ctx, e, a, fx),
         StepId::SelectBlitzTarget => select_blitz_target::command(ctx, e, a, fx),
+        StepId::Setup => setup::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }

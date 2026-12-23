@@ -241,10 +241,14 @@ pub struct PlayerData {
     /// `Player::get_skill_value_int(SkillId::MightyBlow, 1)`: the value of the player's Mighty
     /// Blow, 1 without a value (and without the skill).
     pub mighty_blow: i8,
+    /// `Player.is_lineman`: the position carries the LINEMAN keyword (a swarmer for the setup
+    /// check of the bb2025 `SetupMechanic`). [`PlayerData::new`] sets it to false.
+    pub lineman: bool,
 }
 
 impl PlayerData {
     pub const EMPTY: PlayerData = PlayerData {
+        lineman: false,
         stats: [0; 5],
         base_agility: 0,
         skills: SkillSet::EMPTY,
@@ -265,6 +269,7 @@ impl PlayerData {
             props: PropSet::EMPTY,
             wisdom_granted: false,
             mighty_blow: 1,
+            lineman: false,
         };
         p.refresh();
         p
@@ -436,6 +441,15 @@ pub struct Scalars {
     pub options: u16,
     /// `PrayerState.moles_under_the_pitch` holds the home / the away team.
     pub moles: [bool; 2],
+    /// The game options `maxPlayersOnField`, `maxPlayersInWideZone`, `minPlayersOnLos`
+    /// (`get_int_option`, the factory default when the game does not store one). Fixed for a
+    /// game; the setup check reads them.
+    pub max_players_on_field: i8,
+    pub max_players_in_wide_zone: i8,
+    pub min_players_on_los: i8,
+    /// `team_home.players.len()`, `team_away.players.len()`. Fixed for a game here (raised
+    /// players are not ported).
+    pub team_players: [u8; 2],
 }
 
 /// `TargetSelectionState.Status`, in the order of the model enum.
@@ -549,6 +563,10 @@ impl Position {
                 out_of_bounds: false,
                 options: 0,
                 moles: [false; 2],
+                max_players_on_field: 11,
+                max_players_in_wide_zone: 2,
+                min_players_on_los: 3,
+                team_players: [0; 2],
             },
             target: None,
             folded_blitz_target: NO_SLOT,

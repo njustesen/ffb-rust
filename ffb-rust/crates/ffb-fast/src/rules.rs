@@ -42,7 +42,8 @@ impl Action {
 /// `Action::kind` values.
 pub mod act {
     /// `Action::ActivatePlayer` with a choice that declares one action and nothing else:
-    /// `a` = the player's slot, `b` = the declared `PlayerAction`.
+    /// `a` = the player's slot, `b` = the declared `PlayerAction` (MOVE, BLITZ, and PASS,
+    /// HAND_OVER, THROW_TEAM_MATE, KICK_TEAM_MATE without a target).
     pub const ACTIVATE: u8 = 1;
     /// `Action::Move { path }`.
     pub const MOVE: u8 = 2;
@@ -67,6 +68,11 @@ pub mod act {
     pub const BLOCK: u8 = 11;
     /// `Action::BlitzMove { path }`.
     pub const BLITZ_MOVE: u8 = 12;
+    /// `Action::PlacePlayer { player_id, coord }`: `a` = the player's slot, `b` = the square as
+    /// the command names it (home side; the step mirrors it for the away team), packed.
+    pub const PLACE_PLAYER: u8 = 13;
+    /// `Action::ConfirmSetup`.
+    pub const CONFIRM_SETUP: u8 = 14;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

@@ -163,6 +163,51 @@ impl Board {
         self.state[s as usize] = PState(0);
     }
 
+    /// `UtilBox::refresh_boxes`: every box column in the engine's order.
+    pub fn refresh_boxes(&mut self) {
+        use crate::geom::*;
+        const BOXES: [i8; 14] = [
+            RSV_HOME_X, RSV_AWAY_X, KO_HOME_X, KO_AWAY_X, BH_HOME_X, BH_AWAY_X, SI_HOME_X, SI_AWAY_X, RIP_HOME_X,
+            RIP_AWAY_X, BAN_HOME_X, BAN_AWAY_X, MNG_HOME_X, MNG_AWAY_X,
+        ];
+        let mut i = 0;
+        while i < BOXES.len() {
+            self.refresh_box(BOXES[i]);
+            i += 1;
+        }
+    }
+
+    /// `UtilBox::refresh_box`: the column's coordinates (one per player standing there), sorted
+    /// by row; the n-th of them names a square, and the player `player_at` answers for that
+    /// square goes to row n.
+    fn refresh_box(&mut self, box_x: i8) {
+        let mut rows = [0i8; SLOTS];
+        let mut n = 0;
+        let mut s = 0;
+        while s < SLOTS {
+            let c = self.coord[s];
+            if c.is_some() && c.x == box_x {
+                // Insertion keeps the rows ascending (equal rows are equal squares).
+                let mut at = n;
+                while at > 0 && rows[at - 1] > c.y {
+                    rows[at] = rows[at - 1];
+                    at -= 1;
+                }
+                rows[at] = c.y;
+                n += 1;
+            }
+            s += 1;
+        }
+        let mut y = 0;
+        while y < n {
+            let slot = self.player_at(Coord::new(box_x, rows[y]));
+            if slot != NO_SLOT {
+                self.set_coord(slot, Coord::new(box_x, y as i8));
+            }
+            y += 1;
+        }
+    }
+
     fn left(&mut self, old: Coord) {
         if old.is_on_pitch() {
             let i = old.index();
