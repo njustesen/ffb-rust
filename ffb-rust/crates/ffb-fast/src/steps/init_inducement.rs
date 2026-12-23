@@ -2,12 +2,14 @@
 //! and the generator of its sequence, `ffb-engine/src/step/generator/common/inducement.rs`
 //! ([`inducement`]).
 //!
-//! Ported: a step without a phase; the window of a phase that offers nothing without a look at
-//! the inducement set (every phase but the three below, and the two end-of-turn phases after a
-//! touchdown): END_INDUCEMENT_PHASE(true), HOME_TEAM and INDUCEMENT_PHASE are published.
-//! Unported: END_OF_OWN_TURN and END_OF_OPPONENT_TURN without a touchdown and START_OF_OWN_TURN,
-//! right after their state changes, because the inducement set is not held ([`useable`]); the
-//! use-inducement prompt and its answer; a step that holds a chosen inducement type.
+//! Ported: a step without a phase; every window that offers nothing: END_INDUCEMENT_PHASE(true),
+//! HOME_TEAM and INDUCEMENT_PHASE are published. END_OF_OWN_TURN and END_OF_OPPONENT_TURN
+//! without a touchdown first set BETWEEN_TURNS (END_OF_OPPONENT_TURN also hands the play to the
+//! window's team) and offer the team's SPELL and THROW_ROCK inducements with a use left;
+//! START_OF_OWN_TURN offers its CHANGE_WEATHER inducements with a use left ([`useable`], the
+//! `ind::*` bits of the turn data); every other window offers nothing.
+//! Unported: a window that offers something (the use-inducement prompt, right after the
+//! window's state changes) and its answer; a step that holds a chosen inducement type.
 //!
 //! Payload: the phase as discriminant + 1 (0 = none, the engine step's default), the home team.
 
@@ -17,7 +19,7 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::Ctx;
 use crate::seq::Seq;
 use crate::stack::Entry;
-use crate::state::Position;
+use crate::state::{ind, Position};
 use crate::steps::end_turn::{check_touchdown, set_turn_mode};
 use crate::steps::{Field, FieldKind};
 
@@ -95,10 +97,13 @@ enum Offer {
 }
 
 /// Whether the team has an inducement of the offer with a use left
-/// (`find_useable_inducements`' lists). The inducement set is not part of the position, so
-/// there is no answer yet.
-fn useable(_pos: &Position, _home_team: bool, _offer: Offer) -> Option<bool> {
-    None
+/// (`find_useable_inducements`' lists): the `ind::*` bit of the team's turn data.
+fn useable(pos: &Position, home_team: bool, offer: Offer) -> bool {
+    let bit = match offer {
+        Offer::SpellsAndRocks => ind::SPELL_OR_ROCK,
+        Offer::WeatherMages => ind::WEATHER,
+    };
+    pos.turn[!home_team as usize].inducements & bit != 0
 }
 
 /// `start` (`execute_step` of a step that was given no command).
@@ -123,12 +128,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         None
     };
     if let Some(offer) = offer {
-        match useable(pos, home_team, offer) {
-            Some(false) => {}
-            // The use-inducement prompt.
-            Some(true) => return Flow::Unported,
-            // The inducement set is not held.
-            None => return Flow::Unported,
+        // The use-inducement prompt.
+        if useable(pos, home_team, offer) {
+            return Flow::Unported;
         }
     }
     // `leave_step(true)`
@@ -209,20 +211,81 @@ mod tests {
         }
     }
 
-    /// The three windows read the inducement set, which is not held. The end-of-turn windows
-    /// first set BETWEEN_TURNS, and END_OF_OPPONENT_TURN hands the play to the window's team.
+    fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {
+        (0..).map_while(|n| fx.published(n)).map(|p| (p.key, p.v)).collect()
+    }
+
+    /// step_init_inducement.rs `start_returns_next_and_publishes_phase`, `publishes_home_team_flag`,
+    /// `default_with_set_parameter_publishes_correctly`, `a_used_up_wizard_is_not_offered`: a
+    /// window whose team has nothing to use leaves with END_INDUCEMENT_PHASE(true), HOME_TEAM
+    /// and INDUCEMENT_PHASE. The end-of-turn windows first set BETWEEN_TURNS, and
+    /// END_OF_OPPONENT_TURN hands the play to the window's team. The other team's inducements
+    /// and those of the other usage do not open the window.
     #[test]
-    fn a_window_that_reads_the_inducement_set_is_unported() {
+    fn a_window_that_offers_nothing_runs_to_the_end() {
         let mut c = ctx();
+        c.pos.turn[1].inducements = ind::WEATHER | ind::SPELL_OR_ROCK;
+        c.pos.turn[0].inducements = ind::SPELL_OR_ROCK;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(phase::START_OF_OWN_TURN, true), &mut fx), Flow::Next);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::Regular);
+        assert_eq!(
+            published(&fx),
+            [
+                (ParamKey::EndInducementPhase, 1),
+                (ParamKey::HomeTeam, 1),
+                (ParamKey::InducementPhase, phase::START_OF_OWN_TURN as i32)
+            ]
+        );
+        let mut c = ctx();
+        c.pos.turn[0].inducements = ind::WEATHER | ind::SPELL_OR_ROCK;
+        c.pos.turn[1].inducements = ind::WEATHER;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(phase::END_OF_OWN_TURN, false), &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.last_turn_mode), (TurnMode::BetweenTurns, Some(TurnMode::Regular)));
+        assert!(c.pos.g.home_playing);
+        assert_eq!(
+            published(&fx),
+            [
+                (ParamKey::EndInducementPhase, 1),
+                (ParamKey::HomeTeam, 0),
+                (ParamKey::InducementPhase, phase::END_OF_OWN_TURN as i32)
+            ]
+        );
+        let mut c = ctx();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(phase::END_OF_OPPONENT_TURN, false), &mut fx), Flow::Next);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::BetweenTurns);
+        assert!(!c.pos.g.home_playing);
+        assert_eq!(published(&fx)[2], (ParamKey::InducementPhase, phase::END_OF_OPPONENT_TURN as i32));
+        // the window's team is already playing: no handover
+        let mut c = ctx();
+        assert_eq!(start(&mut c, &mut step(phase::END_OF_OPPONENT_TURN, true), &mut Fx::new()), Flow::Next);
+        assert!(c.pos.g.home_playing);
+    }
+
+    /// step_init_inducement.rs `a_weather_mage_is_offered_at_the_start_of_the_turn_and_routes_to_
+    /// the_mage_step` (the prompt) and Java `findUseableInducements`: a window that offers
+    /// something is the use-inducement prompt, which is not ported; its state changes are made.
+    #[test]
+    fn a_window_that_offers_something_is_unported() {
+        let mut c = ctx();
+        c.pos.turn[0].inducements = ind::WEATHER;
         assert_eq!(start(&mut c, &mut step(phase::START_OF_OWN_TURN, true), &mut Fx::new()), Flow::Unported);
         assert_eq!(c.pos.g.turn_mode, TurnMode::Regular);
         let mut c = ctx();
+        c.pos.turn[1].inducements = ind::SPELL_OR_ROCK;
         assert_eq!(start(&mut c, &mut step(phase::END_OF_OWN_TURN, false), &mut Fx::new()), Flow::Unported);
         assert_eq!(c.pos.g.turn_mode, TurnMode::BetweenTurns);
         assert!(c.pos.g.home_playing);
         let mut c = ctx();
+        c.pos.turn[1].inducements = ind::SPELL_OR_ROCK;
         assert_eq!(start(&mut c, &mut step(phase::END_OF_OPPONENT_TURN, false), &mut Fx::new()), Flow::Unported);
         assert!(!c.pos.g.home_playing);
+        // a window without a look at the set stays closed whatever the team owns
+        let mut c = ctx();
+        c.pos.turn[0].inducements = ind::WEATHER | ind::SPELL_OR_ROCK;
+        assert_eq!(start(&mut c, &mut step(phase::BEFORE_SETUP, true), &mut Fx::new()), Flow::Next);
     }
 
     /// generator/common/inducement.rs tests: five steps, INIT_INDUCEMENT first, END_INDUCEMENT

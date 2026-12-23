@@ -155,6 +155,17 @@ impl Fx {
         &self.entries[..self.n_entries as usize]
     }
 
+    /// The `n`-th parameter published so far (`publish` and `then_publish`), in call order.
+    pub fn published(&self, n: usize) -> Option<Param> {
+        self.ops[..self.n_ops as usize]
+            .iter()
+            .filter_map(|op| match *op {
+                Op::Publish { p, .. } => Some(p),
+                _ => None,
+            })
+            .nth(n)
+    }
+
     /// A sequence did not fit its builder: the machine halts with `Halt::Overflow`.
     pub fn mark_overflow(&mut self) {
         self.overflow = true;

@@ -65,7 +65,19 @@ pub mod td {
     pub const COACH_BANNED: u16 = 1 << 12;
 }
 
-/// `ffb-model` `TurnData`, the rules fields. The inducement set joins with F12.
+/// What the rules read of `TurnData.inducement_set`, one bit each (`TurnData::inducements`).
+/// The bits change only where an inducement is bought, granted (the Throw a Rock prayer) or
+/// used (the Wizard, Weather Mage and Throw a Rock steps); none of that is ported, so nothing
+/// in the fast core writes them yet.
+pub mod ind {
+    /// An inducement with usage SPELL or THROW_ROCK has a use left (`wizard`, `throwARock`).
+    pub const SPELL_OR_ROCK: u8 = 1 << 0;
+    /// An inducement with usage CHANGE_WEATHER has a use left (`weatherMage`).
+    pub const WEATHER: u8 = 1 << 1;
+}
+
+/// `ffb-model` `TurnData`, the rules fields. Of the inducement set only the `ind::*` bits are
+/// held; the rest joins with F12.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TurnData {
     pub turn_nr: i16,
@@ -82,6 +94,8 @@ pub struct TurnData {
     pub flags: u16,
     /// `acted_player_ids` as a bit per team slot (the engine only asks `contains`).
     pub acted: u32,
+    /// The `ind::*` bits.
+    pub inducements: u8,
 }
 
 impl TurnData {
@@ -201,6 +215,10 @@ pub mod stat {
 pub struct PlayerData {
     /// MA, ST, AG, PA, AV with modifiers.
     pub stats: [i8; 5],
+    /// `Player.agility`, without the temporary modifiers: the pick-up roll reads it
+    /// (`pickup_modifier_selection_service::minimum_roll`). [`PlayerData::new`] sets it to the
+    /// agility of `stats`; a player with a temporary agility modifier gets it written after.
+    pub base_agility: i8,
     /// `all_skill_ids()`: starting, extra and temporary skills.
     skills: SkillSet,
     /// `Player.used_skills`.
@@ -218,6 +236,7 @@ pub struct PlayerData {
 impl PlayerData {
     pub const EMPTY: PlayerData = PlayerData {
         stats: [0; 5],
+        base_agility: 0,
         skills: SkillSet::EMPTY,
         used: SkillSet::EMPTY,
         temp_props: PropSet::EMPTY,
@@ -226,7 +245,15 @@ impl PlayerData {
     };
 
     pub fn new(stats: [i8; 5], skills: SkillSet, used: SkillSet, temp_props: PropSet) -> PlayerData {
-        let mut p = PlayerData { stats, skills, used, temp_props, props: PropSet::EMPTY, wisdom_granted: false };
+        let mut p = PlayerData {
+            stats,
+            base_agility: stats[stat::AG],
+            skills,
+            used,
+            temp_props,
+            props: PropSet::EMPTY,
+            wisdom_granted: false,
+        };
         p.refresh();
         p
     }
@@ -425,6 +452,7 @@ impl TurnData {
         leader_state: LeaderState::ALL[0],
         flags: 0,
         acted: 0,
+        inducements: 0,
     };
 }
 
@@ -532,6 +560,7 @@ mod tests {
             turn_nr: 1, rerolls: 0, single_use_rerolls: 0, rerolls_brilliant_coaching_one_drive: 0,
             reroll_show_star_one_drive: 0, rerolls_pump_up_the_crowd_one_drive: 0, apothecaries: 0,
             wandering_apothecaries: 0, plague_doctors: 0, leader_state: LeaderState::ALL[0], flags: 0, acted: 0,
+            inducements: 0,
         };
         t.mark_acted(35);
         assert!(t.has_acted(35));

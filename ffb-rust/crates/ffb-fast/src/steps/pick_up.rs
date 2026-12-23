@@ -3,13 +3,14 @@
 //! `ffb-engine/src/util/pickup_modifier_selection_service.rs` for no selected skill.
 //!
 //! Ported: an optional pick-up that is not attempted, no ball to pick up (ignored, not in
-//! play, not moving, not on the player's square, no acting player), and a Secure the Ball
-//! roll that succeeds.
+//! play, not moving, not on the player's square, no acting player), and a roll that succeeds:
+//! against 2 for Secure the Ball (which then publishes END_PLAYER_ACTION), else against the
+//! player's agility without temporary modifiers (`PlayerData::base_agility`), plus the
+//! modifiers; the ball stops moving.
 //!
 //! Unported: a picker without tackle zones and a picker that cannot pick up or hold the ball
-//! (the failure publishes a catch-scatter-throw-in mode, which has no value here yet); the roll
-//! of any other action (it is made against the base agility, and `PlayerData` holds only the
-//! agility with modifiers); a failed roll (drawn first: re-roll, modifier choice, the bounce).
+//! (the failure publishes a catch-scatter-throw-in mode, which has no value here yet); a failed
+//! roll (drawn first: re-roll, modifier choice, the bounce).
 //!
 //! Payload: the failure label, ignore, secure the ball, optional, attempt. Not held: the
 //! thrown player and the player on the ball (the picker is the acting player), the roll and
@@ -106,16 +107,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if p.has_prop(prop::PREVENT_HOLD_BALL) || p.has_prop(prop::PREVENT_PICKUP) {
         return Flow::Unported;
     }
-    if !secure {
-        return Flow::Unported;
-    }
-    let minimum = minimum_roll(2, modifier_sum(pos, slot));
+    // `minimum_roll`: 2 for Secure the Ball, else `Player.agility` (without modifiers).
+    let agility = if secure { 2 } else { p.base_agility as i32 };
+    let minimum = minimum_roll(agility, modifier_sum(pos, slot));
     let roll = ctx.dice.d6(RollKind::PickUp);
     if !skill_roll_successful(roll, minimum) {
+        // `offer_rescue`: the modifier choice, the re-roll, the failed pick-up.
         return Flow::Unported;
     }
     ctx.pos.g.ball_moving = false;
-    fx.publish(ParamKey::EndPlayerAction, 1);
+    if secure {
+        fx.publish(ParamKey::EndPlayerAction, 1);
+    }
     Flow::Next
 }
 
@@ -219,10 +222,71 @@ mod tests {
         set_param(&mut e, &Param { key: ParamKey::PickUpOptional, v: 1 });
         assert_eq!(run(&mut c, &mut e), Flow::Next);
         assert!(c.pos.g.ball_moving);
-        // attempted: the roll of a MOVE action is not ported
-        set_param(&mut e, &Param { key: ParamKey::AttemptPickUp, v: 1 });
-        assert_eq!(run(&mut c, &mut e), Flow::Unported);
         assert_eq!(c.dice.main_calls(), 0);
+        // attempted (step_pick_up.rs `pick_up_choice_command_sets_attempt_pick_up`): rolled
+        let mut c = ctx(&[6], PlayerAction::Move);
+        set_param(&mut e, &Param { key: ParamKey::AttemptPickUp, v: 1 });
+        assert_eq!(run(&mut c, &mut e), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 1);
+        assert!(!c.pos.g.ball_moving);
+    }
+
+    /// step_pick_up.rs `success_sets_ball_not_moving`, `secure_the_ball_not_set_without_secure_
+    /// action`; `pickup_modifier_selection_service::minimum_roll`: the roll of any other action
+    /// is made against `Player.agility`, not the agility with modifiers, and publishes nothing.
+    #[test]
+    fn another_action_rolls_against_the_base_agility() {
+        for (action, base, with_mods, roll, ok) in [
+            (PlayerAction::Move, 3, 3, 3, true),
+            (PlayerAction::Move, 3, 3, 2, false),
+            // a temporary modifier does not count
+            (PlayerAction::Blitz, 4, 2, 3, false),
+            (PlayerAction::Blitz, 4, 2, 4, true),
+            (PlayerAction::Move, 2, 5, 2, true),
+            // 6 always succeeds, 1 never
+            (PlayerAction::Move, 6, 6, 6, true),
+            (PlayerAction::Move, 1, 1, 1, false),
+        ] {
+            let rolls: &'static [i32] = Box::leak(Box::new([roll]));
+            let mut c = ctx(rolls, action);
+            c.pos.players[3].base_agility = base;
+            c.pos.players[3].stats[crate::state::stat::AG] = with_mods;
+            let mut e = entry();
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut e, &mut fx);
+            assert_eq!(flow, if ok { Flow::Next } else { Flow::Unported }, "{action:?} {base} {roll}");
+            assert_eq!(c.dice.main_calls(), 1);
+            assert_eq!(c.pos.g.ball_moving, !ok);
+            assert_eq!(e.p[SECURE_THE_BALL], 0);
+            assert!(fx.published(0).is_none());
+        }
+    }
+
+    /// The modifiers join the base agility: a tackle zone and rain make a 3 a 5+.
+    #[test]
+    fn the_modifiers_join_the_base_agility() {
+        for (roll, ok) in [(4, false), (5, true)] {
+            let rolls: &'static [i32] = Box::leak(Box::new([roll]));
+            let mut c = ctx(rolls, PlayerAction::Move);
+            c.pos.players[3].base_agility = 3;
+            c.pos.board.set_coord(40, Coord::new(6, 5));
+            c.pos.board.set_state(40, PState(STANDING));
+            c.pos.g.weather = Weather::PouringRain;
+            assert_eq!(run(&mut c, &mut entry()), if ok { Flow::Next } else { Flow::Unported });
+            assert_eq!(c.pos.g.ball_moving, !ok);
+        }
+    }
+
+    /// step_pick_up.rs `secure_the_ball_success_publishes_end_player_action`.
+    #[test]
+    fn secure_the_ball_publishes_the_end_of_the_action() {
+        let mut c = ctx(&[2], PlayerAction::SecureTheBall);
+        c.pos.players[3].base_agility = 5;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Next);
+        let p = fx.published(0).unwrap();
+        assert_eq!((p.key, p.v), (ParamKey::EndPlayerAction, 1));
+        assert!(fx.published(1).is_none());
     }
 
     #[test]
@@ -259,6 +323,7 @@ mod tests {
         let mut c = ctx(&[], PlayerAction::Move);
         c.pos.board.set_state(3, PState(STANDING | BIT_ACTIVE | BIT_HYPNOTIZED));
         assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        assert_eq!(c.dice.main_calls(), 0);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use ffb_fast::enums as fe;
 use ffb_fast::geom::Coord;
 use ffb_fast::pstate::PState;
 use ffb_fast::props::{PropSet, PROP_KEYS};
-use ffb_fast::state::{ap, opt, td, Acting, MoveSq, MoveSquares, PlayerData, Position, Scalars, SkillSet, TurnData};
+use ffb_fast::state::{ap, ind, opt, td, Acting, MoveSq, MoveSquares, PlayerData, Position, Scalars, SkillSet, TurnData};
 use ffb_model::model::acting_player::ActingPlayer;
 use ffb_model::model::game::Game;
 use ffb_model::types::FieldCoordinate;
@@ -123,7 +123,27 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
         leader_state: fe::LeaderState::from_u8(t.leader_state as u8),
         flags,
         acted,
+        inducements: inducement_bits(&t.inducement_set),
     })
+}
+
+/// The `ind::*` bits: what bb2025 `StepInitInducement::find_useable_inducements` reads of the
+/// set, whether an inducement of the usage has a use left.
+fn inducement_bits(set: &ffb_model::model::inducement_set::InducementSet) -> u8 {
+    use ffb_model::inducement::usage::Usage;
+    let mut bits = 0;
+    for i in set.get_inducements() {
+        if !set.has_uses_left(&i.type_id) {
+            continue;
+        }
+        if i.has_usage(Usage::SPELL) || i.has_usage(Usage::THROW_ROCK) {
+            bits |= ind::SPELL_OR_ROCK;
+        }
+        if i.has_usage(Usage::CHANGE_WEATHER) {
+            bits |= ind::WEATHER;
+        }
+    }
+    bits
 }
 
 fn acting(a: &ActingPlayer, map: &SlotMap) -> Result<Acting, String> {
@@ -323,6 +343,7 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
         temp.0[i >> 6] |= 1u64 << (i & 63);
     }
     let mut d = PlayerData::new(stats, skills, used, temp);
+    d.base_agility = small(p.agility, "base AG")?;
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
     Ok(d)
 }
@@ -445,6 +466,13 @@ mod tests {
             ("rerolls", Box::new(|x| x.turn_data_home.rerolls += 1)),
             ("blitz_used", Box::new(|x| x.turn_data_away.blitz_used = !x.turn_data_away.blitz_used)),
             ("turn_nr", Box::new(|x| x.turn_data_away.turn_nr += 1)),
+            ("wizard", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(
+                ffb_model::inducement::inducement::Inducement::new("wizard", 1, vec![ffb_model::inducement::usage::Usage::SPELL])))),
+            ("rock", Box::new(|x| x.turn_data_away.inducement_set.add_inducement(
+                ffb_model::inducement::inducement::Inducement::new("throwARock", 1, vec![ffb_model::inducement::usage::Usage::THROW_ROCK])))),
+            ("weather mage", Box::new(|x| x.turn_data_away.inducement_set.add_inducement(
+                ffb_model::inducement::inducement::Inducement::new("weatherMage", 1, vec![ffb_model::inducement::usage::Usage::CHANGE_WEATHER])))),
+            ("base agility", Box::new(|x| x.team_home.players[0].agility += 1)),
             ("acting move", Box::new(|x| x.acting_player.current_move += 1)),
             ("acting flag", Box::new(|x| x.acting_player.has_blocked = !x.acting_player.has_blocked)),
             ("acted", Box::new(|x| {
