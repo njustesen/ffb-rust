@@ -650,6 +650,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ffb-fast"
+version = "0.1.0"
+
+[[package]]
+name = "ffb-fast-bridge"
+version = "0.1.0"
+dependencies = [
+ "ffb-engine",
+ "ffb-fast",
+ "ffb-mechanics",
+ "ffb-model",
+]
+
+[[package]]
 name = "ffb-mechanics"
 version = "0.1.0"
 dependencies = [

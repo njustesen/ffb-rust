@@ -1,0 +1,9 @@
+[package]
+name = "ffb-fast"
+version = "0.1.0"
+edition = "2021"
+description = "Fast BB2025 simulation core (docs/FAST_CORE_SPEC.md). No dependency on the other workspace crates."
+
+# No dependencies on purpose (FAST_CORE_SPEC §3.1): sharing types with ffb-model would pull the
+# string ids and maps back in. Agreement with the existing engine is proven in ffb-fast-bridge.
+[dependencies]

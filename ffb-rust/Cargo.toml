@@ -7,8 +7,19 @@ members = [
     "crates/ffb-client",
     "crates/ffb-parity",
     "crates/ffb-server",
+    "crates/ffb-fast",
+    "crates/ffb-fast-bridge",
 ]
 resolver = "2"
+
+# FAST_CORE_SPEC F3.1: the build of the fast-core benchmarks and differential runs. The default
+# `release` profile is left as it is; the certification tools freeze executables built with it.
+# `panic = "unwind"` because ffb-parity relies on `catch_unwind`.
+[profile.fast]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

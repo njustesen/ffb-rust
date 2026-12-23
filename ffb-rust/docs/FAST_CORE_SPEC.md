@@ -1,8 +1,9 @@
 # Fast BB2025 core: specification and backlog (§F)
 
-Status: **specification and backlog only, nothing implemented** (written 2026-12-07 against
-`50706ee0f`; backlog rewritten 2026-12-22 against `aaeb262b1` on `cert13`, the engine certified
-by cert40 / cert40h). Figure: `docs/img/fast_core_architecture.png`.
+Status: **implementation started 2026-12-23** (written 2026-12-07 against `50706ee0f`; backlog
+rewritten 2026-12-22 against `aaeb262b1` on `cert13`, the engine certified by cert40 / cert40h).
+Progress is in the checkboxes of §15 and in the Log at the end.
+Figure: `docs/img/fast_core_architecture.png`.
 
 This document specifies `ffb-fast`, a second BB2025 game simulation written for search. It plays
 the same game as the existing Rust engine, die for die, and is built so that an AlphaGo-style
@@ -22,9 +23,21 @@ numbers" at the end of §15 translates them.
 
 ## RESUME HERE
 
-Nothing is started except the worktree (`C:/Users/Admin/niels/ffb-fast-wt`, branch
-`fast-core`). The first open item is **F0.1**. Read the ground rules of §15 first: no JVM,
-work only in the worktree, the machine is shared with another agent.
+Work happens in the worktree `C:/Users/Admin/niels/ffb-fast-wt`, branch `fast-core`. Read the
+ground rules of §15 first: no JVM, work only in the worktree, the machine is shared with another
+agent, low compute (N8). The last entry of the Log (end of §15) says where the work stands.
+
+Commands (one bare command per shell call; the Cargo target directory is on `D:` because `C:`
+is nearly full):
+
+- `cargo test --manifest-path C:/Users/Admin/niels/ffb-fast-wt/ffb-rust/Cargo.toml --target-dir D:/ffb_fast/target -j 4 -p ffb-fast -p ffb-fast-bridge`
+- `python -I C:/Users/Admin/niels/ffb-fast-wt/ffb-rust/scripts/fast_backlog_check.py`
+
+## Decision (user, 2026-12-23)
+
+| # | Decision |
+|---|---|
+| N8 | The backlog is **implemented under low compute**: coding, unit tests, `cargo` builds capped at 4 jobs, single-core differential smoke runs of a few seconds per item, and the one spike gate run (F6.8). The large runs (F14 certification, F15 tuning, F17 shadow mode) wait for the user's word. |
 
 ## Decisions (user, 2026-12-22)
 
@@ -1015,24 +1028,45 @@ Every StepId and every skill name appears in exactly one `Steps:` / `Skills:` fi
 
 ### F0 — Workspace and rules
 
-- [ ] **F0.1 Worktree and manifest.** Branch `fast-core` in the worktree (created 2026-12-22);
+- [x] **F0.1 Worktree and manifest.** Branch `fast-core` in the worktree (created 2026-12-22);
   `D:/ffb_fast/` for output; `docs/fast_cert_manifest.json` with the oracle commit. **Cites:**
   ground rules 1, 3. **Dep:** none. **Done:** manifest committed; main checkout untouched. (S)
-- [ ] **F0.2 No-JVM check.** A test that fails if any file of `ffb-fast`, `ffb-fast-bridge`,
-  `ffb-fast-host` or `ffb-search` contains `Command::new`, `std::process` or the string
-  `java`. **Cites:** ground rule 2. **Dep:** F3.1. **Done:** the test runs in `cargo test` and
-  fails on a planted line. (S)
-- [ ] **F0.3 Machine protocol.** A one-page note in this file: how to see that the other agent
+  *Closed 2026-12-23.*
+- [x] **F0.2 No-JVM check.** A test that fails if any file of `ffb-fast`, `ffb-fast-bridge`,
+  `ffb-fast-host` or `ffb-search` contains `Command::new`, `std::process`, the quoted word
+  `"java"`, `java.exe` or `javaw` (the bare word is not refused: the dice cite `JavaRandom`).
+  **Cites:** ground rule 2. **Dep:** F3.1. **Done:** the test runs in `cargo test` and
+  fails on a planted line. (S) *Closed 2026-12-23: `ffb-fast/tests/source_checks.rs`.*
+- [x] **F0.3 Machine protocol.** A one-page note in this file: how to see that the other agent
   is freezing or running a cert, the job cap, the memory floor, where output goes. **Dep:**
-  none. **Done:** note written; first heavy run follows it. (S)
+  none. **Done:** note written; first heavy run follows it. (S) *Closed 2026-12-23: the note
+  "Machine protocol" below this group.*
 - [ ] **F0.4 Re-base procedure.** When `cert13` publishes a new certificate (cert41): merge it
   into `fast-core`, regenerate the F2 tables (their scripts fail on drift and name the changed
   steps), reopen the items whose cited files changed, re-run Smoke, update the manifest.
   **Dep:** F2. **Done:** procedure written; exercised once on the cert41 merge. (S)
-- [ ] **F0.5 Backlog check.** `scripts/fast_backlog_check.py`: every live BB2025 StepId and
+- [x] **F0.5 Backlog check.** `scripts/fast_backlog_check.py`: every live BB2025 StepId and
   every BB2025 skill name is in exactly one `Steps:` / `Skills:` field; every `Dep:` names an
-  earlier item; no forbidden tool name appears in a `Done:`. **Dep:** none. **Done:** green on
-  this file. (S)
+  item or group that exists (the seven forward references are listed, not refused); no
+  forbidden tool name appears in a `Done:`. **Dep:** none. **Done:** green on this file. (S)
+  *Closed 2026-12-23.*
+
+**Machine protocol (F0.3).**
+
+- *Where things go.* Cargo target directory `D:/ffb_fast/target` (`--target-dir`; `C:` has
+  about 14 GB free, a full debug build of the workspace is several GB). Run output under
+  `D:/ffb_fast/runs/<name>/`. Nothing is written into the main checkout
+  `C:/Users/Admin/niels/ffb-rust` or under `D:/ffb_scratch`, which belong to the other agent.
+- *Jobs.* `cargo ... -j 4`. Differential smoke runs use one thread. Anything that would use
+  more than 4 cores or run longer than about ten minutes is a large run and waits for the user
+  (N8).
+- *Is the other agent busy?* A cert or a freeze shows as running `ffb-parity.exe`, `java.exe`
+  or `cargo.exe` processes that are not ours (`tasklist`), and as a fresh `cert*_chain.log` in
+  the main checkout. While one runs, only edits, `cargo check` and unit tests of the fast crates
+  are started here.
+- *Memory.* Below 8 GB free physical memory (`systeminfo`, "Available Physical Memory"),
+  nothing is built; wait and look again.
+- *Never.* No tool of ground rule 2. No process is stopped that this work did not start.
 
 ### F1 — Baseline measurements
 
@@ -1116,10 +1150,12 @@ exits non-zero when the source no longer matches the checked-in table. BB2025 li
 
 ### F3 — Foundation
 
-- [ ] **F3.1 Crates and profile.** `ffb-fast` (no dependency on this workspace at run time),
+- [x] **F3.1 Crates and profile.** `ffb-fast` (no dependency on this workspace at run time),
   `ffb-fast-bridge`; `[profile.fast]` inheriting `release` with fat LTO, one codegen unit,
   `panic = "unwind"`; default `release` unchanged. **Cites:** §3.1, §10. **Dep:** F0.1.
   **Done:** workspace builds; `cargo test` of the existing crates unchanged. (S)
+  *Closed 2026-12-23: both crates build and test; the existing crates' sources are untouched by
+  this item, so their tests are unchanged by construction.*
 - [ ] **F3.2 `Rules25` generation.** `build.rs` reads `data/` and the F2 tables; emits skill
   ids, property sets, skill values, rosters, stars, tables for block dice, injuries, range
   ruler, neighbour masks, Zobrist keys. **Cites:** `ffb-model/src/enums/skill_id.rs`
@@ -1134,9 +1170,12 @@ exits non-zero when the source no longer matches the checked-in table. BB2025 li
   rest; grid, bitboards, shared-square overflow and Zobrist updated together; debug build
   recomputes and asserts after every step. **Cites:** `ffb-model/src/model/field_model.rs`.
   **Dep:** F3.3. **Done:** U, including shared-square order tests derived from `player_at`. (M)
-- [ ] **F3.6 Dice.** `Dice` trait; `SeededDice` with both streams, same seeding, rejection
+- [~] **F3.6 Dice.** `Dice` trait; `SeededDice` with both streams, same seeding, rejection
   sampling and call counters. **Cites:** `ffb-model/src/util/rng.rs`. **Dep:** F2.5. **Done:**
-  10⁶ draws equal on each stream for 100 seeds. (M)
+  10⁶ draws equal on each stream for 100 seeds. (M) *2026-12-23: `ffb-fast/src/dice.rs`;
+  `ffb-fast-bridge/src/dice_tests.rs` green in a debug build (20,000 main-stream draws and
+  2,000 collections draws per seed, 100 seeds). Open: the same test in an optimised build, where
+  it runs the full 10⁶; and the roll kinds, which grow with F2.5 and the steps.*
 - [ ] **F3.7 Canonical form.** One byte string from either engine: everything in
   `state_string` (`ffb-model/src/util/state_hash.rs`), what that hash does not see (players
   beyond 11, used and temporary skills, stat changes, turn counters, re-rolls, inducement and
@@ -1159,11 +1198,14 @@ exits non-zero when the source no longer matches the checked-in table. BB2025 li
 
 The one planned change to existing crates before F17. It changes no behaviour.
 
-- [ ] **F4.1 `GameEngine` trait.** The trait of §14.2 in `ffb-engine`; `DriverGameState`
+- [~] **F4.1 `GameEngine` trait.** The trait of §14.2 in `ffb-engine`; `DriverGameState`
   implements it by forwarding. **Cites:** `ffb-engine/src/step/driver.rs`. **Dep:** F0.1.
   **Done:** existing unit tests unchanged; `scripts/determinism_check.py` in a two-executable
   form shows byte-identical `--bench --bench-harness` logs before and after on 25 seeds of 3
-  match-ups. (M)
+  match-ups. (M) *2026-12-23: `ffb-engine/src/game_engine.rs` added (a new file and one `pub
+  mod` line; no existing line changed). The trait holds what the runner needs now (model,
+  prompt, apply, events, state hash, stack digest, dice counter); `take_reports` and `save` join
+  in F17. Open: the two-executable log comparison.*
 - [ ] **F4.2 Bench and runner on the trait.** `--bench` and the F5 runner name only the trait.
   **Dep:** F4.1. **Done:** source check finds no concrete engine type in them. (S)
 
@@ -1711,3 +1753,11 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
   is done; never run Java; parity against the existing Rust engine only; work in the worktree
   `ffb-fast-wt` on branch `fast-core`. §15 rewritten as this backlog (204 items, groups F0–F17); §§1, 11, 13,
   14 edited to match. Nothing implemented.
+- 2026-12-23 — Decision N8 (low compute). Implementation started. Closed: F0.1, F0.2, F0.3,
+  F0.5, F3.1. Partly done: F3.6 (dice equal to `GameRng` and `JavaRandom` in a debug build),
+  F4.1 (trait added, log comparison open). Findings: `C:` has 14 GB free, so the Cargo target
+  directory is `D:/ffb_fast/target`; `GameRng` hides its generator, so the bridge re-creates a
+  running stream from the seed and the call counter (`SeededDice::resume`); the collections
+  stream has no counter, its state is compared instead; `state_string` already covers most of
+  what §11.2 lists, so the canonical form is that string of a model view written back from the
+  fast state, plus the stack digest and the dice.

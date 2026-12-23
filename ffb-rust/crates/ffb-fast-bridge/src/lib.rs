@@ -1,0 +1,10 @@
+//! Bridge between the existing engine (`ffb-engine`) and the fast core (`ffb-fast`).
+//! Specification: `docs/FAST_CORE_SPEC.md` §3.1, §11. Backlog groups F3 and F5.
+//!
+//! Everything that needs both engines lives here: conversion of a running game to a fast state,
+//! the canonical form both engines are compared on, and the differential runner. This crate
+//! never starts a process (ground rule 2: no JVM, ever); `ffb-fast/tests/source_checks.rs` holds
+//! that.
+
+#[cfg(test)]
+mod dice_tests;

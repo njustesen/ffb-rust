@@ -1,0 +1,8 @@
+{
+  "purpose": "The existing-engine commit the fast BB2025 core (ffb-fast) is built and tested against (FAST_CORE_SPEC ground rule 1). Moved forward only through backlog item F0.4.",
+  "oracle_commit": "aaeb262b1f05346947538f8901bd28a5524b18fb",
+  "oracle_branch": "cert13",
+  "oracle_certificate": "cert40 / cert40h (ece942a7e); the oracle commit is newer than that certificate and waits for cert41",
+  "set_on": "2026-12-23",
+  "fast_certificate": null
+}
