@@ -1,43 +1,65 @@
 //! `StepCatchScatterThrowIn`:
 //! `ffb-engine/src/step/bb2025/shared/step_catch_scatter_throw_in.rs`.
 //!
-//! Ported:
+//! Ported (the flow of the newest revision: `ask_for_diving_catch`, `handle_regular_catch`,
+//! `catch_ball_1121`, `handle_failed_catch`):
 //! - no mode: the next step, nothing changes;
+//! - the catches CATCH_ACCURATE_PASS, CATCH_HAND_OFF, CATCH_KICKOFF, CATCH_SCATTER,
+//!   CATCH_MISSED_PASS and CATCH_ACCURATE_PASS_EMPTY_SQUARE: nobody to catch, the ball bounces;
+//!   a catcher under a ball that is not in play or not moving, the ball bounces; a catcher
+//!   without tackle zones, FAILED_CATCH; else the catch roll (one D6 against the agility plus
+//!   the modifiers of [`catch_modifiers`]). A catch: the ball rests on the catcher, and END_TURN
+//!   for a hand-off or an accurate pass caught by the other team. A failed roll: the team
+//!   re-roll offer for the catcher (`reroll::team_offer_any`); the step waits with the action
+//!   "Catch" and awaiting set, and the answer re-rolls (the team re-roll with its Loner roll)
+//!   or fails; a failure leaves the ball moving on the catcher's square in FAILED_CATCH;
+//! - CATCH_THROW_IN: CATCH_SCATTER with a player under the ball, else the bounce;
+//! - FAILED_CATCH, FAILED_PICK_UP: the bounce;
 //! - SCATTER_BALL: the bounce (one D8), or nothing when the ball is not in play;
 //! - THREE_SQUARE_SCATTER: up to three D8 (the roll that leaves the bounds is drawn and ends
 //!   the scatter), or nothing when the ball is not in play;
 //! - the end of the step once the mode is gone: CATCHER_ID, and TOUCHBACK on a kick-off whose
 //!   ball is outside the receiving half.
 //!
-//! A bounce or scatter that ends in another mode (CATCH_SCATTER, FAILED_CATCH, THROW_IN) keeps
-//! that mode and repeats, as the engine does; the repeat then meets the unported mode.
-//!
-//! Unported: every other mode (catches, bombs, deflections, the throw-in, a failed catch or
-//! pick-up); a ball in play without a coordinate; and, at the end of the step, a player under
-//! the ball with an opposing player next to it who stands with tackle zones and has the Quick
-//! Bite property (`canAttackOpponentForBallAfterCatch`, used or not: the engine asks for an
-//! unused one and pushes the Quick Bite sequence).
+//! Unported: the bomb and deflection modes, CATCH_PUNT and the throw-in; a ball in play
+//! without a coordinate; a player next to the ball who may dive for it
+//! (`canAttemptCatchInAdjacentSquares`, standing and not distracted: the catch choice), and a
+//! step that is past that choice (a diving-catch phase, a catcher who is not under the ball);
+//! a failed catch roll of a catcher with Catch, Monstrous Mouth or Consummate Professional
+//! (the skill re-roll and its dialog, the modifier options), and, on the first attempt, of a
+//! catcher with Pro or an unused single-die re-roll skill, or in a turn mode `crate::reroll`
+//! does not decide; an accepted re-roll whose source is not the team
+//! re-roll; a ball dropped onto a player with the spiked ball; and, at the end of the step, a
+//! player under the ball with an opposing player next to it who stands with tackle zones and
+//! has the Quick Bite property (`canAttackOpponentForBallAfterCatch`, used or not: the engine
+//! asks for an unused one and pushes the Quick Bite sequence).
 //!
 //! State the engine step writes that `Position` does not hold: `passState.usingBlastIt = false`
-//! on a bounce, and `deactivate_cards` (cards held "while holding the ball") at the end.
+//! on a bounce or failed catch (a position with it set is not converted), and
+//! `deactivate_cards` (cards held "while holding the ball") at the end.
 //!
 //! Payload (a fresh entry is all zeros, which is the engine step's `new()`): the mode
-//! (discriminant + 1, 0 = none), the kept catch roll, the diving-catch phase, and
+//! (discriminant + 1, 0 = none), the kept catch roll, the diving-catch phase,
 //! `usingModifyingSkill` (1 = true; "false" cannot be told from "not given" in one zero-default
-//! word, so the value false is `Recv::Unknown`). Not held: the catcher and the throw-in
-//! coordinate, which only unported modes read (the ported ones write them and then repeat into
-//! an unported mode), so THROW_IN_COORDINATE is `Recv::Unknown`; the scatter bounds, which the
-//! engine sets anew on every execution with a mode.
+//! word, so the value false is `Recv::Unknown`), the re-roll state (re-roll used, awaiting
+//! rescue, the re-rolled action and its source) and the catcher (slot + 1). Not held: the
+//! throw-in coordinate, which only the unported throw-in reads, so THROW_IN_COORDINATE is
+//! `Recv::Unknown`; the scatter bounds, which the engine sets anew on every execution with a
+//! mode. `Entry::phase` bit [`PH_NO_DIVERS`]: the step has looked for diving catchers and found
+//! none (the engine looks once per step and keeps the list, outside its JSON).
 
-use crate::board::{is_home_slot, NO_SLOT};
-use crate::dice::Dice;
-use crate::enums::{ParamKey, TurnMode};
+use crate::board::{is_home_slot, Slot, NO_SLOT};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{ParamKey, SkillId, TurnMode, Weather};
 use crate::geom::{Coord, Dir, FIELD_HEIGHT, FIELD_WIDTH};
 use crate::machine::{Flow, Fx, Param, Recv};
+use crate::moves::find_tacklezones;
+use crate::passing::disturbing_presences;
 use crate::props::prop;
-use crate::rules::Ctx;
+use crate::reroll::{self, action, skill_roll_successful, source, Offer};
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::state::Position;
+use crate::state::{opt, stat, Position};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 /// `CatchScatterThrowInMode as i16 + 1` ([`mode`]); 0 = none.
@@ -47,13 +69,30 @@ pub const ROLL: usize = 1;
 pub const PHASE: usize = 2;
 /// 1 = `Some(true)`, 0 = `None`.
 pub const USING_MODIFYING_SKILL: usize = 3;
+/// Bit 0 re-roll used, bit 1 awaiting rescue, the re-roll state from [`RR_SHIFT`].
+pub const STATE: usize = 4;
+/// `catcher_id`: slot + 1, 0 = none.
+pub const CATCHER: usize = 5;
+
+const USED: i16 = 1 << 0;
+const AWAITING: i16 = 1 << 1;
+pub const RR_SHIFT: u8 = 2;
+
+/// `Entry::phase`: `naf_diving_catchers` is an empty list.
+pub const PH_NO_DIVERS: u8 = 1 << 7;
 
 /// The payload values of the modes this module names: the engine enum's discriminant + 1.
 pub mod mode {
     pub const NONE: i16 = 0;
+    pub const CATCH_ACCURATE_PASS: i16 = 3;
+    pub const CATCH_ACCURATE_PASS_EMPTY_SQUARE: i16 = 4;
+    pub const CATCH_HAND_OFF: i16 = 6;
     pub const CATCH_KICKOFF: i16 = 7;
+    pub const CATCH_MISSED_PASS: i16 = 9;
     pub const CATCH_SCATTER: i16 = 11;
+    pub const CATCH_THROW_IN: i16 = 12;
     pub const FAILED_CATCH: i16 = 15;
+    pub const FAILED_PICK_UP: i16 = 16;
     pub const SCATTER_BALL: i16 = 18;
     pub const THREE_SQUARE_SCATTER: i16 = 19;
     pub const THROW_IN: i16 = 20;
@@ -87,33 +126,27 @@ pub const MODE_NAMES: &[&str] = &[
 /// `DivingCatchPhase`.
 pub const PHASE_NAMES: &[&str] = &["ASK_HOME", "ASK_AWAY", "PROCESS", "ASK_ACTIVE", "ASK_PASSIVE"];
 
-/// `reportList`, `scatterBounds`, `catcherId` and `throwInCoordinate` are known keys whose
-/// value no payload word takes: they are listed first on the word the mode then overwrites
+/// `reportList`, `scatterBounds` and `throwInCoordinate` are known keys whose value no payload
+/// word takes: they are listed first on the word the mode then overwrites
 /// (`FieldKind::NonEmpty` loads 0 or 1 for them).
 pub const FIELDS: &[Field] = &[
     Field::new("reportList", MODE, FieldKind::NonEmpty, 0),
     Field::new("scatterBounds", MODE, FieldKind::NonEmpty, 0),
-    Field::new("catcherId", MODE, FieldKind::NonEmpty, 0),
     Field::new("throwInCoordinate", MODE, FieldKind::NonEmpty, 0),
     Field::new("catchScatterThrowInMode", MODE, FieldKind::Names(MODE_NAMES), 0),
     Field::new("roll", ROLL, FieldKind::Int, 0),
     Field::new("stepPhase", PHASE, FieldKind::Names(PHASE_NAMES), 0),
     Field::flag("usingModifyingSkill", USING_MODIFYING_SKILL),
+    Field::bit("reRollUsed", STATE, 0),
+    Field::bit("awaitingRescue", STATE, 1),
+    reroll::action_field(STATE, RR_SHIFT),
+    reroll::source_field(STATE, RR_SHIFT),
+    Field::new("catcherId", CATCHER, FieldKind::Player, 0).plus_one(),
 ];
-/// `AbstractStepWithReRoll`'s keys, the bomb flag, the diving-catch lists and the 1121 rescue
-/// state.
-pub const UNSET: &[&str] = &[
-    "reRolledAction",
-    "reRollSource",
-    "playerIdSingleUseReRoll",
-    "bombMode",
-    "teamId",
-    "playerIds",
-    "reRollUsed",
-    "awaitingRescue",
-    "selectedAgilityModifierSkills",
-    "evaluate",
-];
+/// The single-use re-roll key, the bomb flag, the diving-catch lists and the 1121 modifier
+/// choice.
+pub const UNSET: &[&str] =
+    &["playerIdSingleUseReRoll", "bombMode", "teamId", "playerIds", "selectedAgilityModifierSkills", "evaluate"];
 
 /// `Direction::for_roll`: 1..=8, north then clockwise.
 pub(crate) const DIRECTIONS: [Dir; 8] = [
@@ -148,28 +181,35 @@ fn in_bounds(columns: (i8, i8), c: Coord) -> bool {
 
 /// The mode for a ball that came down on `c`, a square in bounds: a player with tackle zones
 /// tries to catch it, one without fails, an empty square gives `empty`.
-fn landing_mode(pos: &Position, c: Coord, empty: i16) -> i16 {
+fn landing_mode(pos: &Position, e: &mut Entry, c: Coord, empty: i16) -> i16 {
     let under = pos.board.player_at(c);
     if under == NO_SLOT {
         empty
     } else if pos.board.state(under).is_some_and(|s| s.has_tacklezones()) {
+        e.p[CATCHER] = under as i16 + 1;
         mode::CATCH_SCATTER
     } else {
         mode::FAILED_CATCH
     }
 }
 
+/// `re_roll_state = ReRollState::new()`, `catcher_id = None` and `reset_catch_attempt`.
+fn reset_catch(e: &mut Entry) {
+    e.p[ROLL] = 0;
+    e.p[STATE] = 0;
+    e.p[CATCHER] = 0;
+}
+
 /// `bounce_ball`: the new mode.
 fn bounce_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, columns: (i8, i8)) -> i16 {
-    // `reset_catch_attempt` (the re-roll state and the catcher are not held).
-    e.p[ROLL] = 0;
+    reset_catch(e);
     let roll = ctx.dice.scatter_direction();
     let pos = &mut ctx.pos;
     let end = pos.g.ball.step(DIRECTIONS[(roll - 1) as usize], 1);
     pos.g.ball = end;
     pos.g.ball_moving = true;
     if in_bounds(columns, end) {
-        landing_mode(pos, end, mode::NONE)
+        landing_mode(pos, e, end, mode::NONE)
     } else {
         pos.g.out_of_bounds = true;
         if columns == (0, FIELD_WIDTH - 1) {
@@ -184,7 +224,7 @@ fn bounce_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, columns: (
 
 /// `scatter_ball`: the new mode.
 fn scatter_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, columns: (i8, i8)) -> i16 {
-    e.p[ROLL] = 0;
+    reset_catch(e);
     let mut last_valid = ctx.pos.g.ball;
     let mut rolls = 0;
     let mut inside = true;
@@ -202,43 +242,177 @@ fn scatter_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, columns: (i8, i8)) -> 
     pos.g.ball = last_valid;
     pos.g.ball_moving = true;
     if inside {
-        landing_mode(pos, last_valid, mode::SCATTER_BALL)
+        landing_mode(pos, e, last_valid, mode::SCATTER_BALL)
     } else {
         mode::THROW_IN
     }
 }
 
-/// CATCH_KICKOFF on the newest revision (`ask_for_diving_catch`, then `handle_regular_catch`):
-/// the mode the step goes on in, `None` for what is not ported. Nobody under the ball: the ball
-/// bounces (SCATTER_BALL). A player without tackle zones under a ball in play and moving:
-/// FAILED_CATCH. Not ported: a player next to the ball (inside the scatter bounds) who may dive
-/// for it (`canAttemptCatchInAdjacentSquares`, standing and not distracted: the catch choice);
-/// a player with tackle zones under the ball (the catch roll); a player under a ball that is
-/// not in play or not moving (the step would hold a catcher over a bounce).
-fn catch_kickoff(pos: &Position, columns: (i8, i8)) -> Option<i16> {
-    let ball = pos.g.ball;
-    if ball.is_some() {
-        for n in ball.neighbours() {
-            if !in_bounds(columns, n) {
-                continue;
-            }
-            let o = pos.board.player_at(n);
-            if o != NO_SLOT
-                && pos.players[o as usize].has_prop(prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES)
-                && pos.board.state(o).is_some_and(|s| s.is_standing() && !s.is_distracted())
+/// The sum of the catch modifiers (`catch_modifier_selection_service::find_modifiers`, no skill
+/// selected, no Blast It): pouring rain +1, "Inaccurate Pass or Scatter" +1 in CATCH_SCATTER,
+/// one per opposing tackle zone (unless the catcher ignores them when catching), the opposing
+/// Disturbing Presences, Extra Arms -1, Diving Catch -1 on an accurate pass.
+pub fn catch_modifiers(pos: &Position, catcher: Slot, m: i16) -> i32 {
+    let p = &pos.players[catcher as usize];
+    let mut sum = 0;
+    if pos.g.weather == Weather::PouringRain {
+        sum += 1;
+    }
+    if m == mode::CATCH_SCATTER {
+        sum += 1;
+    }
+    if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_CATCHING) {
+        sum += find_tacklezones(pos, catcher) as i32;
+    }
+    sum += disturbing_presences(pos, catcher);
+    if p.has_skill(SkillId::ExtraArms) {
+        sum -= 1;
+    }
+    if p.has_skill(SkillId::DivingCatch) && m == mode::CATCH_ACCURATE_PASS {
+        sum -= 1;
+    }
+    sum
+}
+
+/// What a catch attempt leaves the step with.
+enum Caught {
+    /// The step goes on in this mode.
+    Mode(i16),
+    /// The step waits for the answer to the re-roll offer.
+    Wait,
+    Unported,
+}
+
+/// `catch_ball_1121` for a catcher who stands under the ball.
+fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Slot) -> Caught {
+    let m = e.p[MODE];
+    if ctx.pos.players[catcher as usize].has_prop(prop::PREVENT_CATCH) {
+        return Caught::Mode(mode::SCATTER_BALL);
+    }
+    let rerolled = reroll::action_of(e.p[STATE], RR_SHIFT) == action::CATCH;
+    let mut do_roll = true;
+    if rerolled {
+        let used = e.p[STATE] & USED == 0
+            && match reroll::source_of(e.p[STATE], RR_SHIFT) {
+                source::NONE => false,
+                source::TEAM => match reroll::use_team(&mut ctx.pos, &mut ctx.dice, catcher) {
+                    Some(used) => used,
+                    None => return Caught::Unported,
+                },
+                _ => return Caught::Unported,
+            };
+        if used {
+            e.p[STATE] |= USED;
+        } else {
+            do_roll = false;
+        }
+    }
+    if do_roll {
+        e.p[STATE] &= !AWAITING;
+        let pos = &mut ctx.pos;
+        let minimum = (pos.players[catcher as usize].stats[stat::AG] as i32 + catch_modifiers(pos, catcher, m)).max(2);
+        let roll = ctx.dice.d6(RollKind::Catch);
+        e.p[ROLL] = roll as i16;
+        if skill_roll_successful(roll, minimum) {
+            pos.g.ball = pos.board.coord(catcher);
+            pos.g.ball_moving = false;
+            reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::NONE);
+            if (m == mode::CATCH_HAND_OFF || m == mode::CATCH_ACCURATE_PASS)
+                && pos.g.turn_mode != TurnMode::DumpOff
+                && is_home_slot(catcher) != pos.g.home_playing
             {
-                return None;
+                fx.publish(ParamKey::EndTurn, 1);
+            }
+            return Caught::Mode(mode::NONE);
+        }
+        let p = &pos.players[catcher as usize];
+        // The Catch re-roll (used at once or asked for) and the optional modifiers.
+        if p.has_skill(SkillId::Catch) || p.has_skill(SkillId::MonstrousMouth) || p.has_skill(SkillId::ConsummateProfessional) {
+            return Caught::Unported;
+        }
+        if !rerolled && e.p[STATE] & USED == 0 {
+            if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) || reroll::has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+            {
+                return Caught::Unported;
+            }
+            match reroll::team_offer_any(pos, catcher) {
+                Offer::Unknown => return Caught::Unported,
+                Offer::Asked => {
+                    e.p[STATE] |= AWAITING;
+                    reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::CATCH);
+                    return Caught::Wait;
+                }
+                Offer::None => {}
             }
         }
     }
+    // The final failure.
+    e.p[STATE] &= !AWAITING;
+    reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::NONE);
+    let pos = &mut ctx.pos;
+    pos.g.ball = pos.board.coord(catcher);
+    pos.g.ball_moving = true;
+    Caught::Mode(mode::FAILED_CATCH)
+}
+
+/// `ask_for_diving_catch` for the modes that ask: `false` for what is not ported (a player who
+/// may dive for the ball, a step past that choice). With nobody to dive, the player under the
+/// ball becomes the catcher.
+fn no_diving_catch(pos: &Position, e: &mut Entry, columns: (i8, i8)) -> bool {
+    if e.p[PHASE] != 0 {
+        return false;
+    }
+    let ball = pos.g.ball;
+    if e.phase & PH_NO_DIVERS == 0 {
+        if ball.is_some() {
+            for n in ball.neighbours() {
+                if !in_bounds(columns, n) {
+                    continue;
+                }
+                let o = pos.board.player_at(n);
+                if o != NO_SLOT
+                    && pos.players[o as usize].has_prop(prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES)
+                    && pos.board.state(o).is_some_and(|s| s.is_standing() && !s.is_distracted())
+                {
+                    return false;
+                }
+            }
+        }
+        e.phase |= PH_NO_DIVERS;
+    }
+    let direct = if ball.is_some() { pos.board.player_at(ball) } else { NO_SLOT };
+    if direct != NO_SLOT {
+        e.p[CATCHER] = direct as i16 + 1;
+    }
+    true
+}
+
+/// `handle_regular_catch` on the newest revision.
+fn regular_catch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caught {
+    if e.p[PHASE] != 0 {
+        return Caught::Unported;
+    }
+    let pos = &ctx.pos;
+    let ball = pos.g.ball;
     let under = if ball.is_some() { pos.board.player_at(ball) } else { NO_SLOT };
-    if under == NO_SLOT {
-        return Some(mode::SCATTER_BALL);
+    if e.p[CATCHER] == 0 && under != NO_SLOT {
+        e.p[CATCHER] = under as i16 + 1;
     }
-    if pos.g.ball_in_play && pos.g.ball_moving && !pos.board.state(under).is_some_and(|s| s.has_tacklezones()) {
-        return Some(mode::FAILED_CATCH);
+    if e.p[CATCHER] == 0 {
+        return Caught::Mode(mode::SCATTER_BALL);
     }
-    None
+    let catcher = (e.p[CATCHER] - 1) as Slot;
+    if !(pos.g.ball_in_play && pos.g.ball_moving) {
+        return Caught::Mode(mode::SCATTER_BALL);
+    }
+    if !pos.board.state(catcher).is_some_and(|s| s.has_tacklezones()) {
+        return Caught::Mode(mode::FAILED_CATCH);
+    }
+    if catcher != under {
+        // A diving catcher: the catch of a player who is not under the ball.
+        return Caught::Unported;
+    }
+    catch_ball(ctx, e, fx, catcher)
 }
 
 /// `start` (`execute_step`).
@@ -247,29 +421,57 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let columns = scatter_columns(&ctx.pos);
-    if e.p[MODE] == mode::CATCH_KICKOFF {
-        return match catch_kickoff(&ctx.pos, columns) {
-            Some(m) => {
-                e.p[MODE] = m;
-                Flow::Repeat
-            }
-            None => Flow::Unported,
-        };
-    }
-    let scatter = match e.p[MODE] {
-        mode::SCATTER_BALL => false,
-        mode::THREE_SQUARE_SCATTER => true,
-        _ => return Flow::Unported,
-    };
-    e.p[MODE] = if !ctx.pos.g.ball_in_play {
-        mode::NONE
-    } else if ctx.pos.g.ball.is_none() {
-        // The engine scatters from (0,0) then; nothing sets such a ball.
+    let m = e.p[MODE];
+    if matches!(
+        m,
+        mode::CATCH_KICKOFF
+            | mode::CATCH_ACCURATE_PASS
+            | mode::CATCH_THROW_IN
+            | mode::CATCH_ACCURATE_PASS_EMPTY_SQUARE
+            | mode::CATCH_MISSED_PASS
+    ) && !no_diving_catch(&ctx.pos, e, columns)
+    {
         return Flow::Unported;
-    } else if scatter {
-        scatter_ball(ctx, e, columns)
-    } else {
-        bounce_ball(ctx, e, fx, columns)
+    }
+    let under = if ctx.pos.g.ball.is_some() { ctx.pos.board.player_at(ctx.pos.g.ball) } else { NO_SLOT };
+    e.p[MODE] = match m {
+        mode::CATCH_ACCURATE_PASS
+        | mode::CATCH_HAND_OFF
+        | mode::CATCH_KICKOFF
+        | mode::CATCH_SCATTER
+        | mode::CATCH_MISSED_PASS
+        | mode::CATCH_ACCURATE_PASS_EMPTY_SQUARE => match regular_catch(ctx, e, fx) {
+            Caught::Mode(next) => next,
+            Caught::Wait => return Flow::Continue,
+            Caught::Unported => return Flow::Unported,
+        },
+        mode::CATCH_THROW_IN => {
+            if under != NO_SLOT {
+                mode::CATCH_SCATTER
+            } else {
+                mode::SCATTER_BALL
+            }
+        }
+        mode::FAILED_CATCH | mode::FAILED_PICK_UP => {
+            if under != NO_SLOT && ctx.pos.g.ball_in_play && ctx.pos.g.options & opt::SPIKED_BALL != 0 {
+                // The stab of the spiked ball.
+                return Flow::Unported;
+            }
+            mode::SCATTER_BALL
+        }
+        mode::SCATTER_BALL | mode::THREE_SQUARE_SCATTER => {
+            if !ctx.pos.g.ball_in_play {
+                mode::NONE
+            } else if ctx.pos.g.ball.is_none() {
+                // The engine scatters from (0,0) then; nothing sets such a ball.
+                return Flow::Unported;
+            } else if m == mode::THREE_SQUARE_SCATTER {
+                scatter_ball(ctx, e, columns)
+            } else {
+                bounce_ball(ctx, e, fx, columns)
+            }
+        }
+        _ => return Flow::Unported,
     };
     if e.p[MODE] != mode::NONE {
         // `pushCurrentStepOnStack()`: the step runs again in the new mode.
@@ -301,6 +503,39 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         fx.publish(ParamKey::Touchback, 1);
     }
     Flow::Next
+}
+
+/// `handle_command_1121`: the answer to the re-roll offer of a failed catch. A bare accept is
+/// the team re-roll (the offer lists no skill).
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if e.p[STATE] & AWAITING == 0 || reroll::action_of(e.p[STATE], RR_SHIFT) != action::CATCH {
+        return Flow::Unported;
+    }
+    let src = match a.kind {
+        act::DECLINE_RE_ROLL => source::NONE,
+        act::USE_RE_ROLL => {
+            // The offer this module raises, and no other (a step loaded while it waits).
+            if e.p[CATCHER] == 0 {
+                return Flow::Unported;
+            }
+            let catcher = (e.p[CATCHER] - 1) as Slot;
+            let pos = &ctx.pos;
+            let p = &pos.players[catcher as usize];
+            if p.has_skill(SkillId::Catch)
+                || p.has_skill(SkillId::MonstrousMouth)
+                || p.has_skill(SkillId::ConsummateProfessional)
+                || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+                || reroll::has_unused_skill_with(p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                || reroll::team_offer_any(pos, catcher) != Offer::Asked
+            {
+                return Flow::Unported;
+            }
+            source::TEAM
+        }
+        _ => return Flow::Unported,
+    };
+    reroll::set_source(&mut e.p[STATE], RR_SHIFT, src);
+    start(ctx, e, fx)
 }
 
 /// `set_parameter` with `consumes_parameter`.
@@ -479,26 +714,252 @@ pub(crate) mod tests {
         }
     }
 
-    /// A bounce onto a player: with tackle zones CATCH_SCATTER, without FAILED_CATCH; the step
-    /// repeats into that mode, which is not ported. The kept roll is reset.
+    /// A bounce onto a player: with tackle zones CATCH_SCATTER with him as the catcher, without
+    /// FAILED_CATCH and no catcher. The kept roll and the re-roll state are reset.
     #[test]
-    fn a_bounce_onto_a_player_repeats_into_the_catch() {
-        for (state, want) in [
-            (STANDING | BIT_ACTIVE, mode::CATCH_SCATTER),
-            (PRONE, mode::FAILED_CATCH),
-            (STANDING | BIT_CONFUSED, mode::FAILED_CATCH),
+    fn a_bounce_onto_a_player_goes_on_into_the_catch() {
+        for (state, want, catcher) in [
+            (STANDING | BIT_ACTIVE, mode::CATCH_SCATTER, HOME as i16 + 1),
+            (PRONE, mode::FAILED_CATCH, 0),
+            (STANDING | BIT_CONFUSED, mode::FAILED_CATCH, 0),
         ] {
             let from = Coord::new(10, 7);
             let (_, to) = first(5, from);
             let mut r = rig(5);
             r.c.pos.g.ball = from;
             place(&mut r.c.pos, HOME, to, state);
-            let (halt, at) = drive(&mut r, step(mode::SCATTER_BALL).with(ROLL, 3));
-            assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
-            assert_eq!((at.p[MODE], at.p[ROLL]), (want, 0));
-            assert_eq!((r.c.dice.calls, r.n), (1, 0));
+            let mut e = step(mode::SCATTER_BALL).with(ROLL, 3).with(STATE, USED | AWAITING).with(CATCHER, 9);
+            let mut fx = Box::new(Fx::new());
+            let columns = scatter_columns(&r.c.pos);
+            assert_eq!(bounce_ball(&mut r.c, &mut e, &mut fx, columns), want);
+            assert_eq!((e.p[ROLL], e.p[STATE], e.p[CATCHER]), (0, 0, catcher));
+            assert_eq!(r.c.dice.calls, 1);
             assert_eq!((r.c.pos.g.ball, r.c.pos.g.ball_moving), (to, true));
         }
+    }
+
+    /// The first D6 of a seed.
+    fn first_d6(seed: u64) -> i32 {
+        SeededDice::new(seed).d6(RollKind::Catch)
+    }
+
+    /// A catcher of agility 3+ on (5,5) under a moving ball.
+    fn catch_rig(seed: u64, catcher: u8) -> Rig {
+        let mut r = rig(seed);
+        r.c.pos.g.ball = Coord::new(5, 5);
+        r.c.pos.g.ball_moving = true;
+        place(&mut r.c.pos, catcher, Coord::new(5, 5), STANDING | BIT_ACTIVE);
+        r.c.pos.players[catcher as usize].stats[stat::AG] = 3;
+        r
+    }
+
+    /// `catch_ball_with_standing_player_emits_catch_roll`: one D6 against the agility; a catch
+    /// leaves the ball at rest on the catcher. A hand-off caught by the other team ends the
+    /// turn.
+    #[test]
+    fn a_catch_rests_the_ball_on_the_catcher() {
+        // 5+: enough for a catch with the -1 of a scattered or missed ball.
+        let seed = (0..64).find(|s| first_d6(*s) >= 5).unwrap();
+        for (catcher, m, end_turn) in [
+            (HOME, mode::CATCH_HAND_OFF, false),
+            (AWAY, mode::CATCH_HAND_OFF, true),
+            (AWAY, mode::CATCH_ACCURATE_PASS, true),
+            (AWAY, mode::CATCH_SCATTER, false),
+            (HOME, mode::CATCH_MISSED_PASS, false),
+        ] {
+            let mut r = catch_rig(seed, catcher);
+            let (halt, at) = drive(&mut r, step(m));
+            assert_eq!((halt, at.step), (Halt::Decision, StepId::NoOp), "{m}");
+            assert_eq!(r.c.dice.calls, 1);
+            assert_eq!((r.c.pos.g.ball, r.c.pos.g.ball_moving), (Coord::new(5, 5), false));
+            let catcher_id = param(ParamKey::CatcherId, catcher as i32);
+            if end_turn {
+                assert_eq!(r.seen, [param(ParamKey::EndTurn, 1), catcher_id, None, None]);
+            } else {
+                assert_eq!(r.seen, [catcher_id, None, None, None]);
+            }
+        }
+    }
+
+    /// The modifiers: the scatter +1 only in CATCH_SCATTER, pouring rain, the tackle zones,
+    /// Extra Arms, Diving Catch only on an accurate pass.
+    #[test]
+    fn the_catch_modifiers_follow_the_factory() {
+        let mut r = catch_rig(0, HOME);
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_HAND_OFF), 0);
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_MISSED_PASS), 0);
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_SCATTER), 1);
+        r.c.pos.g.weather = Weather::PouringRain;
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_SCATTER), 2);
+        place(&mut r.c.pos, AWAY, Coord::new(6, 6), STANDING);
+        place(&mut r.c.pos, AWAY + 1, Coord::new(4, 5), PRONE);
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_HAND_OFF), 2);
+        grant(&mut r.c.pos, HOME, prop::IGNORE_TACKLEZONES_WHEN_CATCHING);
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_HAND_OFF), 1);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::ExtraArms);
+        skills.insert(SkillId::DivingCatch);
+        r.c.pos.players[HOME as usize].set_skills(skills);
+        r.c.pos.g.weather = Weather::Nice;
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_HAND_OFF), -1);
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_ACCURATE_PASS), -2);
+    }
+
+    /// `failed_catch_transitions_to_scatter_ball`: a failed catch with no re-roll to offer
+    /// leaves the ball moving on the catcher and bounces it (the D6, then the D8).
+    #[test]
+    fn a_failed_catch_bounces() {
+        let seed = (0..64).find(|s| first_d6(*s) == 1).unwrap();
+        let mut r = catch_rig(seed, HOME);
+        let mut e = step(mode::CATCH_HAND_OFF);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[ROLL], e.p[STATE], e.p[CATCHER]), (mode::FAILED_CATCH, 1, 0, HOME as i16 + 1));
+        assert_eq!((r.c.pos.g.ball, r.c.pos.g.ball_moving, r.c.dice.calls), (Coord::new(5, 5), true, 1));
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!(e.p[MODE], mode::SCATTER_BALL);
+        // The spiked ball stabs the player the ball is dropped on.
+        r.c.pos.g.options |= opt::SPIKED_BALL;
+        let mut spiked = step(mode::FAILED_CATCH);
+        assert_eq!(start(&mut r.c, &mut spiked, &mut fx), Flow::Unported);
+        assert_eq!(start(&mut r.c, &mut step(mode::FAILED_PICK_UP), &mut fx), Flow::Unported);
+        r.c.pos.g.options = 0;
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((e.p[MODE], e.p[CATCHER], r.c.dice.calls), (mode::NONE, 0, 2));
+        assert!(r.c.pos.g.ball.is_adjacent(Coord::new(5, 5)) && r.c.pos.g.ball_moving);
+    }
+
+    /// `a_loose_ball_catch_re_roll_is_asked_from_the_switch_on`: with a team re-roll the step
+    /// waits with the action "Catch", awaiting set and no source; declined, the catch fails;
+    /// accepted, the team re-roll is spent and the catch rolled again.
+    #[test]
+    fn a_failed_catch_offers_the_team_re_roll() {
+        let seed = (0..64).find(|s| first_d6(*s) == 1).unwrap();
+        let waiting = |r: &mut Rig| {
+            let mut e = step(mode::CATCH_SCATTER);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Continue);
+            assert_eq!(e.p[STATE] & (USED | AWAITING), AWAITING);
+            assert_eq!(
+                (reroll::action_of(e.p[STATE], RR_SHIFT), reroll::source_of(e.p[STATE], RR_SHIFT)),
+                (action::CATCH, source::NONE)
+            );
+            assert_eq!((e.p[MODE], e.p[ROLL], r.c.dice.calls), (mode::CATCH_SCATTER, 1, 1));
+            e
+        };
+        // Declined.
+        let mut r = catch_rig(seed, HOME);
+        r.c.pos.turn[0].rerolls = 1;
+        let mut e = waiting(&mut r);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut r.c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[STATE], r.c.dice.calls), (mode::FAILED_CATCH, 0, 1));
+        assert_eq!((r.c.pos.turn[0].rerolls, r.c.pos.g.ball_moving), (1, true));
+        // Accepted: the second die decides.
+        let mut r = catch_rig(seed, HOME);
+        r.c.pos.turn[0].rerolls = 1;
+        let mut e = waiting(&mut r);
+        let second = {
+            let mut d = SeededDice::new(seed);
+            d.d6(RollKind::Catch);
+            d.d6(RollKind::Catch)
+        };
+        let flow = command(&mut r.c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx);
+        assert_eq!((r.c.pos.turn[0].rerolls, r.c.dice.calls, e.p[ROLL]), (0, 2, second as i16));
+        assert_eq!(e.p[STATE] & (USED | AWAITING), USED);
+        // Agility 3, +1 for the scatter.
+        if skill_roll_successful(second, 4) {
+            assert_eq!((flow, e.p[MODE], r.c.pos.g.ball_moving), (Flow::Next, mode::NONE, false));
+        } else {
+            assert_eq!((flow, e.p[MODE], r.c.pos.g.ball_moving), (Flow::Repeat, mode::FAILED_CATCH, true));
+        }
+        // Another command, or a command without an offer, is not played.
+        let mut r = catch_rig(seed, HOME);
+        r.c.pos.turn[0].rerolls = 1;
+        let mut e = waiting(&mut r);
+        assert_eq!(command(&mut r.c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
+        assert_eq!(command(&mut r.c, &mut step(mode::CATCH_SCATTER), &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
+        // A catcher of the other team has no team re-roll: the catch fails at once.
+        let mut r = catch_rig(seed, AWAY);
+        r.c.pos.turn[0].rerolls = 1;
+        r.c.pos.turn[1].rerolls = 1;
+        let mut e = step(mode::CATCH_SCATTER);
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[STATE]), (mode::FAILED_CATCH, 0));
+    }
+
+    /// What a failed catch does not decide here: Catch (the skill re-roll), after the die.
+    #[test]
+    fn a_failed_catch_with_the_catch_skill_is_unported() {
+        let seed = (0..64).find(|s| first_d6(*s) == 1).unwrap();
+        for skill in [SkillId::Catch, SkillId::ConsummateProfessional] {
+            let mut r = catch_rig(seed, HOME);
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(skill);
+            r.c.pos.players[HOME as usize].set_skills(skills);
+            let (halt, at) = drive(&mut r, step(mode::CATCH_HAND_OFF));
+            assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
+            assert_eq!((at.p[ROLL], r.c.dice.calls), (1, 1));
+        }
+        // A catcher who cannot catch: the ball bounces without a catch roll.
+        let mut r = catch_rig(seed, HOME);
+        grant(&mut r.c.pos, HOME, prop::PREVENT_CATCH);
+        let mut e = step(mode::CATCH_HAND_OFF);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], r.c.dice.calls), (mode::SCATTER_BALL, 0));
+    }
+
+    /// `ask_for_diving_catch`: a standing Diving Catch player next to the ball is the catch
+    /// choice (not ported) in the modes that ask; the hand-off and the loose ball do not ask.
+    #[test]
+    fn a_diving_catcher_next_to_the_ball_is_unported() {
+        let seed = (0..64).find(|s| first_d6(*s) >= 3).unwrap();
+        for (m, asks) in [
+            (mode::CATCH_ACCURATE_PASS, true),
+            (mode::CATCH_MISSED_PASS, true),
+            (mode::CATCH_ACCURATE_PASS_EMPTY_SQUARE, true),
+            (mode::CATCH_THROW_IN, true),
+            (mode::CATCH_KICKOFF, true),
+            (mode::CATCH_HAND_OFF, false),
+            (mode::CATCH_SCATTER, false),
+        ] {
+            let mut r = catch_rig(seed, HOME);
+            place(&mut r.c.pos, AWAY, Coord::new(6, 5), STANDING);
+            grant(&mut r.c.pos, AWAY, prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES);
+            let mut e = step(m);
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut r.c, &mut e, &mut fx);
+            assert_eq!(flow == Flow::Unported, asks, "{m}");
+            assert_eq!(r.c.dice.calls, if asks { 0 } else { 1 });
+            // Prone, he does not dive: the step remembers that nobody does.
+            r.c.pos.board.set_state(AWAY, PState(PRONE));
+            let mut e = step(m);
+            assert_ne!(start(&mut r.c, &mut e, &mut fx), Flow::Unported);
+            assert_eq!(e.phase & PH_NO_DIVERS != 0, asks);
+        }
+        // A step past the choice (a diving-catch phase) is not played.
+        let mut r = catch_rig(seed, HOME);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER).with(PHASE, 2), &mut fx), Flow::Unported);
+        // Nor is the catch of a held catcher who is not under the ball.
+        assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER).with(CATCHER, AWAY as i16 + 1), &mut fx), Flow::Repeat);
+        place(&mut r.c.pos, AWAY, Coord::new(6, 5), STANDING);
+        assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER).with(CATCHER, AWAY as i16 + 1), &mut fx), Flow::Unported);
+    }
+
+    /// CATCH_THROW_IN: a player under the ball catches it as a loose ball, else it bounces.
+    #[test]
+    fn a_thrown_in_ball_is_a_loose_ball() {
+        let mut r = catch_rig(0, HOME);
+        let mut e = step(mode::CATCH_THROW_IN);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[CATCHER], r.c.dice.calls), (mode::CATCH_SCATTER, HOME as i16 + 1, 0));
+        r.c.pos.g.ball = Coord::new(9, 9);
+        let mut e = step(mode::CATCH_THROW_IN);
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[CATCHER]), (mode::SCATTER_BALL, 0));
     }
 
     /// `a_bounce_out_of_the_field_publishes_ball_out_of_bounds_from_the_switch_on`: out of
@@ -601,9 +1062,10 @@ pub(crate) mod tests {
         let mut r = rig(7);
         r.c.pos.g.ball = Coord::new(12, 7);
         place(&mut r.c.pos, AWAY, to, STANDING);
-        let (halt, at) = drive(&mut r, step(mode::THREE_SQUARE_SCATTER));
-        assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
-        assert_eq!(at.p[MODE], mode::CATCH_SCATTER);
+        let mut e = step(mode::THREE_SQUARE_SCATTER);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[CATCHER]), (mode::CATCH_SCATTER, AWAY as i16 + 1));
         assert_eq!(r.c.dice.calls, 3);
     }
 
@@ -658,21 +1120,43 @@ pub(crate) mod tests {
         r.c.pos.g.ball_moving = true;
         r.c.pos.board.set_coord(3, Coord::new(5, 5));
         r.c.pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
-        assert_eq!(drive(&mut r, step(mode::CATCH_KICKOFF)).0, Halt::Unported(StepId::CatchScatterThrowIn));
-        assert_eq!(r.c.dice.calls, 0);
-        // a prone player under the ball: FAILED_CATCH, which is unported
+        // a player with tackle zones under the ball: the catch roll
+        let mut e = step(mode::CATCH_KICKOFF);
+        let mut fx = Box::new(Fx::new());
+        assert_ne!(start(&mut r.c, &mut e, &mut fx), Flow::Unported);
+        assert_eq!((r.c.dice.calls, e.p[CATCHER]), (1, 4));
+        // a prone player under the ball: FAILED_CATCH
         r.c.pos.board.set_state(3, PState(PRONE));
-        let (halt, at) = drive(&mut r, step(mode::CATCH_KICKOFF));
-        assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
-        assert_eq!((at.p[MODE], r.c.dice.calls), (mode::FAILED_CATCH, 0));
+        r.c.pos.g.ball_moving = true;
+        let mut e = step(mode::CATCH_KICKOFF);
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], r.c.dice.calls), (mode::FAILED_CATCH, 1));
+        // a ball that is not moving: the bounce, with the catcher held until then
+        r.c.pos.g.ball_moving = false;
+        let mut e = step(mode::CATCH_KICKOFF);
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[CATCHER], r.c.dice.calls), (mode::SCATTER_BALL, 4, 1));
     }
 
-    /// Every mode but the two scatters and the kick-off catch is unported, before anything
-    /// changes.
+    /// The bomb and deflection modes, the punt catch and the throw-in are unported, before
+    /// anything changes.
     #[test]
     fn the_other_modes_are_unported() {
         for m in 1..MODE_NAMES.len() as i16 {
-            if m == mode::SCATTER_BALL || m == mode::THREE_SQUARE_SCATTER || m == mode::CATCH_KICKOFF {
+            if matches!(
+                m,
+                mode::SCATTER_BALL
+                    | mode::THREE_SQUARE_SCATTER
+                    | mode::CATCH_KICKOFF
+                    | mode::CATCH_ACCURATE_PASS
+                    | mode::CATCH_ACCURATE_PASS_EMPTY_SQUARE
+                    | mode::CATCH_HAND_OFF
+                    | mode::CATCH_MISSED_PASS
+                    | mode::CATCH_SCATTER
+                    | mode::CATCH_THROW_IN
+                    | mode::FAILED_CATCH
+                    | mode::FAILED_PICK_UP
+            ) {
                 continue;
             }
             let mut r = rig(0);

@@ -277,6 +277,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     if game.original_bombardier.is_some() || game.throw_two_bombs.is_some() {
         return Err("bomb pass state".into());
     }
+    // `PassState.usingBlastIt`: the "Blast It!" catch modifier, which the fast core does not hold.
+    if game.using_blast_it == Some(true) {
+        return Err("blast it pass state".into());
+    }
     let mut board = Board::new(map.id_rank());
     for id in fm.player_coordinates.keys().chain(fm.player_states.keys()) {
         if map.slot(id).is_none() {
@@ -349,6 +353,12 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             // `StepMvp`: `game.options.is_enabled("extraMvp")`.
             if game.options.is_enabled("extraMvp") {
                 bits |= opt::EXTRA_MVP;
+            }
+            // `StepCatchScatterThrowIn::handle_failed_catch`.
+            if game.options.is_enabled(id::SPIKED_BALL)
+                || game.is_active(ffb_model::model::property::named_properties::NamedProperties::DROPPED_BALL_CAUSES_ARMOUR_ROLL)
+            {
+                bits |= opt::SPIKED_BALL;
             }
             bits
         },
@@ -572,6 +582,7 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
         .iter()
         .any(|k| ffb_model::enums::Keyword::for_name_at(k, ffb_model::model::server_revision::ServerRevision::newest()).is_can_get_even_with());
     d.mighty_blow = small(p.get_skill_value_int(ffb_model::enums::SkillId::MightyBlow, 1), "Mighty Blow value")?;
+    d.blood_lust = small(p.get_skill_value_int(ffb_model::enums::SkillId::BloodLust, 2), "Blood Lust value")?;
     d.loner = small(
         p.get_skill_int_value(ffb_model::model::property::named_properties::NamedProperties::HAS_TO_ROLL_TO_USE_TEAM_REROLL),
         "Loner value",

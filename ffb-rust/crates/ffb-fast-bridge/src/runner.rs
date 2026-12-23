@@ -383,6 +383,18 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             map.slot(player_id)? as i16,
             ffb_fast::enums::PlayerAction::ThrowTeamMate as i16 | (map.slot(target)? as i16) << 8,
         )),
+        // A pass or a hand-over declared with the receiver.
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action: choice @ (PlayerActionChoice::Pass | PlayerActionChoice::HandOff),
+            block_defender_id: Some(target),
+        } => {
+            let declared = match choice {
+                PlayerActionChoice::Pass => ffb_fast::enums::PlayerAction::Pass,
+                _ => ffb_fast::enums::PlayerAction::HandOver,
+            };
+            Some(Action::new(act::ACTIVATE_WITH_TARGET, map.slot(player_id)? as i16, declared as i16 | (map.slot(target)? as i16) << 8))
+        }
         // A foul declared with the player to foul.
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Foul, block_defender_id: Some(target) } => {
             Some(Action::new(
@@ -731,8 +743,13 @@ pub fn diff_game_with(
 
 impl Ledger {
     pub fn print(&self) {
+        self.print_set("")
+    }
+
+    /// [`Ledger::print`] with a word after FASTDIFF that names the set of games (`"set=wide "`).
+    pub fn print_set(&self, set: &str) {
         println!(
-            "FASTDIFF games={} decisions={} entered={} native={} native_pct={:.2} differences={}",
+            "FASTDIFF {set}games={} decisions={} entered={} native={} native_pct={:.2} differences={}",
             self.games,
             self.decisions,
             self.entered,
@@ -781,6 +798,38 @@ mod tests {
         l.print();
         assert!(l.differences.is_empty(), "{:?}", l.differences);
         assert!(l.native > 1_000, "native {}", l.native);
+    }
+
+    /// The wide set: one game each of ten further matchups, across rosters with other skills
+    /// than the standard set's. Its lines carry `set=wide`.
+    #[test]
+    fn a_wide_set_of_rosters_runs_without_a_difference() {
+        let mut l = Ledger::default();
+        for (home, away) in [
+            ("human", "orc"),
+            ("amazon", "dark_elf"),
+            ("high_elf", "chaos_chosen"),
+            ("khemri", "goblin"),
+            ("vampire", "gnome"),
+            ("nurgle", "lizardman"),
+            ("norse", "halfling"),
+            ("undead", "underworld"),
+            ("chaos_dwarf", "elf"),
+            ("necromantic", "snotling"),
+        ] {
+            // The name is a roster the harness knows (an unknown one becomes a lineman team).
+            // A roster has more than one position; the lineman team has one.
+            for name in [home, away] {
+                let team = ffb_parity::harness_api::make_team(name, "home", "bb2025");
+                let positions: std::collections::BTreeSet<&str> =
+                    team.players.iter().map(|p| p.name.trim_end_matches(|c: char| c.is_ascii_digit())).collect();
+                assert!(positions.len() > 1, "{name}: {positions:?}");
+            }
+            diff_game(7, home, away, AgentKind::Random, &mut l);
+        }
+        l.print_set("set=wide ");
+        assert!(l.differences.is_empty(), "{:?}", l.differences);
+        assert_eq!(l.games, 10);
     }
 
     /// The agents always decline the apothecary. Here two of three answers accept (which is
@@ -922,7 +971,7 @@ mod tests {
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
         // An unported kind is taken as it is.
-        let unported = OracleStep { entry: Entry::new(StepId::Pass), json: serde_json::json!({"other": 3}) };
+        let unported = OracleStep { entry: Entry::new(StepId::HailMaryPass), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
     }
 

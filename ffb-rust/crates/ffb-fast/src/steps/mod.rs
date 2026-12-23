@@ -159,6 +159,11 @@ pub mod dispatch_scatter_player;
 pub mod init_scatter_player;
 pub mod end_scatter_player;
 pub mod right_stuff;
+
+pub mod end_passing;
+pub mod init_passing;
+pub mod pass_steps;
+use pass_steps::{animosity, bombardier, dispatch_passing, hand_over, intercept, missed_pass, pass, pass_block, resolve_pass};
 // The kick-off.
 pub mod setup;
 
@@ -440,6 +445,17 @@ wired! {
     InitScatterPlayer => init_scatter_player,
     EndScatterPlayer => end_scatter_player,
     RightStuff => right_stuff,
+    InitPassing => init_passing,
+    Bombardier => bombardier,
+    Animosity => animosity,
+    PassBlock => pass_block,
+    DispatchPassing => dispatch_passing,
+    Pass => pass,
+    MissedPass => missed_pass,
+    Intercept => intercept,
+    ResolvePass => resolve_pass,
+    HandOver => hand_over,
+    EndPassing => end_passing,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -473,6 +489,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
         StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
         StepId::RightStuff => right_stuff::command(ctx, e, a, fx),
+        StepId::CatchScatterThrowIn => catch_scatter_throw_in::command(ctx, e, a, fx),
+        StepId::Pass => pass::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),

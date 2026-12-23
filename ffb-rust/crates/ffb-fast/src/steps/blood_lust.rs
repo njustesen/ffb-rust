@@ -2,21 +2,24 @@
 //! `skill_behaviour/bb2025/blood_lust_behaviour.rs`.
 //!
 //! Ported: every path without a roll (turn mode without negative traits, nobody acting, no
-//! Blood Lust, already rolled this activation): the next step runs and nothing changes.
+//! Blood Lust, already rolled this activation): the next step runs and nothing changes. And
+//! the roll that succeeds: the target selection is committed, one D6 against `max(2, value of
+//! the skill - 1 on a blitz or block action)` (`PlayerData::blood_lust`), the skill is used
+//! for this activation, the next step runs.
 //!
-//! Unported: the roll itself. Its target is `max(2, value of the skill - 1 on a blitz or block
-//! action)`, and the value a player's Blood Lust carries (2+, 3+, ..) is not held by
-//! `Position`. The step reports itself unported before the die is drawn. The answer to the
-//! action-change dialog and a pending re-roll (`status`, the re-roll fields) are not held
-//! (`UNSET`); the engine looks at a WAIT_FOR_ACTION_CHANGE status before anything else.
+//! Unported: the failed roll, after its die (the re-roll offer, the action-change dialog, the
+//! failure label). The answer to the action-change dialog and a pending re-roll (`status`, the
+//! re-roll fields) are not held (`UNSET`); the engine looks at a WAIT_FOR_ACTION_CHANGE status
+//! before anything else.
 //!
 //! Payload: the failure label (none = the engine's `None`, which goes to the next step) and
 //! the BLOOD_LUST_ACTION as discriminant + 1 (0 = none). Neither is read on a ported path.
 
 use crate::board::NO_SLOT;
-use crate::dice::Dice;
-use crate::enums::{ParamKey, SkillId, TurnMode};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::machine::{Flow, Fx, Param, Recv};
+use crate::reroll::skill_roll_successful;
 use crate::rules::Ctx;
 use crate::stack::Entry;
 use crate::steps::{Field, FieldKind, NONE};
@@ -50,7 +53,7 @@ fn check_negatraits(m: TurnMode) -> bool {
 
 /// `start` (`execute_step`): the hook of `BloodLustBehaviour`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
-    let pos = &ctx.pos;
+    let pos = &mut ctx.pos;
     if !check_negatraits(pos.g.turn_mode) {
         return Flow::Next;
     }
@@ -62,8 +65,33 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
     let do_roll =
         pos.players[slot as usize].has_skill(SkillId::BloodLust) && !pos.acting.used_skills.has(SkillId::BloodLust);
     if do_roll {
-        // The skill's value decides the target.
-        return Flow::Unported;
+        pos.commit_target();
+        let good_conditions = pos.acting.action.is_some_and(|a| {
+            matches!(
+                a,
+                PlayerAction::BlitzMove
+                    | PlayerAction::KickEmBlitz
+                    | PlayerAction::KickEmBlock
+                    | PlayerAction::Blitz
+                    | PlayerAction::Block
+                    | PlayerAction::ViciousVines
+                    | PlayerAction::BreatheFire
+                    | PlayerAction::Chainsaw
+                    | PlayerAction::Stab
+                    | PlayerAction::ProjectileVomit
+                    | PlayerAction::Chomp
+                    | PlayerAction::MultipleBlock
+                    | PlayerAction::StandUpBlitz
+            )
+        });
+        let roll = ctx.dice.d6(RollKind::Other);
+        // `minimum_roll_blood_lust_with`
+        let minimum = (pos.players[slot as usize].blood_lust as i32 - good_conditions as i32).max(2);
+        pos.acting.used_skills.insert(SkillId::BloodLust);
+        if !skill_roll_successful(roll, minimum) {
+            // The re-roll offer, the action-change dialog, the failure.
+            return Flow::Unported;
+        }
     }
     // No failure: status SUCCESS, next step.
     Flow::Next
@@ -162,16 +190,63 @@ mod tests {
         assert_eq!(c.pos.acting.flags, 0);
     }
 
-    /// The roll needs the skill's value: unported before the die.
-    #[test]
-    fn the_roll_is_unported_before_the_die() {
-        let mut c = ctx();
-        assert_eq!(run(&mut c), Flow::Unported);
-        unchanged(&c);
+    struct Fixed(i32, u64);
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            self.1 += 1;
+            self.0
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.1
+        }
+    }
+
+    /// The roll of a vampire with Blood Lust `value` on `action` with the die `roll`.
+    fn rolled(value: i8, action: PlayerAction, roll: i32) -> (Flow, Ctx<Fixed>) {
+        let mut c = Ctx { pos: ctx().pos, dice: Fixed(roll, 0), path: Path::EMPTY };
+        c.pos.players[P as usize].blood_lust = value;
         // The player's own used set does not stop the roll.
-        let mut c = ctx();
         c.pos.players[P as usize].used.insert(SkillId::BloodLust);
-        assert_eq!(run(&mut c), Flow::Unported);
+        c.pos.acting.action = Some(action);
+        let flow = start(&mut c, &mut Entry::new(StepId::BloodLust), &mut Fx::new());
+        assert_eq!(c.dice.1, 1);
+        assert!(c.pos.acting.used_skills.has(SkillId::BloodLust));
+        (flow, c)
+    }
+
+    /// blood_lust_behaviour.rs `execute` with `minimum_roll_blood_lust_with`: one D6 against
+    /// the skill's value, one less (never below 2) on a blitz or block action; a success goes
+    /// on, a failure is unported after its die.
+    #[test]
+    fn the_roll_succeeds_on_the_skills_value() {
+        for (value, action, roll, flow) in [
+            (2, PlayerAction::Move, 2, Flow::Next),
+            (2, PlayerAction::Move, 1, Flow::Unported),
+            (3, PlayerAction::Move, 2, Flow::Unported),
+            (3, PlayerAction::Move, 3, Flow::Next),
+            (3, PlayerAction::Blitz, 2, Flow::Next),
+            (3, PlayerAction::Block, 2, Flow::Next),
+            (3, PlayerAction::BlitzMove, 2, Flow::Next),
+            (2, PlayerAction::Block, 1, Flow::Unported),
+            (4, PlayerAction::Pass, 3, Flow::Unported),
+            (4, PlayerAction::StandUpBlitz, 3, Flow::Next),
+        ] {
+            let (got, c) = rolled(value, action, roll);
+            assert_eq!(got, flow, "{value} {action:?} {roll}");
+            assert!(!c.pos.acting.flag(crate::state::ap::SUFFERING_BLOOD_LUST));
+        }
+        // A target selection is committed by the roll.
+        let mut c = ctx();
+        c.pos.target = Some(crate::state::TargetSel::NEW);
+        let seed = (1..64).find(|s| SeededDice::new(*s).d6(RollKind::Other) >= 2).unwrap();
+        c.dice = SeededDice::new(seed);
+        assert_eq!(run(&mut c), Flow::Next);
+        assert!(c.pos.target.unwrap().committed);
+        assert_eq!(c.dice.calls, 1);
     }
 
     /// `set_parameter`: the label and the action; a new entry holds none of either.

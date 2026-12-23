@@ -266,6 +266,9 @@ pub struct PlayerData {
     /// `Player::get_skill_value_int(SkillId::MightyBlow, 1)`: the value of the player's Mighty
     /// Blow, 1 without a value (and without the skill).
     pub mighty_blow: i8,
+    /// `Player::get_skill_value_int(SkillId::BloodLust, 2)`: the value of the player's Blood
+    /// Lust, 2 without a value (and without the skill).
+    pub blood_lust: i8,
     /// `Player.is_lineman`: the position carries the LINEMAN keyword (a swarmer for the setup
     /// check of the bb2025 `SetupMechanic`). [`PlayerData::new`] sets it to false.
     pub lineman: bool,
@@ -299,6 +302,7 @@ impl PlayerData {
         props: PropSet::EMPTY,
         wisdom_granted: false,
         mighty_blow: 1,
+        blood_lust: 2,
     };
 
     pub fn new(stats: [i8; 5], skills: SkillSet, used: SkillSet, temp_props: PropSet) -> PlayerData {
@@ -311,6 +315,7 @@ impl PlayerData {
             props: PropSet::EMPTY,
             wisdom_granted: false,
             mighty_blow: 1,
+            blood_lust: 2,
             lineman: false,
             loner: 0,
             niggling: 0,
@@ -409,6 +414,9 @@ pub mod opt {
     pub const EXTRA_MVP: u16 = 1 << 8;
     /// `animalSavageryLashOutEndsActivation` (on unless the game stores "false").
     pub const SAVAGERY_LASH_OUT_ENDS_ACTIVATION: u16 = 1 << 9;
+    /// `spikedBall`, or an active card with `droppedBallCausesArmourRoll`: a ball dropped onto
+    /// a player stabs him (`StepCatchScatterThrowIn::handle_failed_catch`).
+    pub const SPIKED_BALL: u16 = 1 << 10;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and

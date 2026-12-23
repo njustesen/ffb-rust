@@ -199,6 +199,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         } else {
             pos.g.away_additional_assists = 0;
         }
+        // The same assist as the playing team's turn data holds it.
+        pos.turn[!pos.g.home_playing as usize].cheering_fans_block_assist = 0;
         fx.publish(ParamKey::NrOfDice, e.p[NR_OF_DICE] as i32);
         fx.publish(ParamKey::BlockRoll, e.p[BLOCK_ROLL] as i32);
         fx.publish(ParamKey::DiceIndex, e.p[DICE_INDEX] as i32);
@@ -420,6 +422,8 @@ mod tests {
         let mut c = game();
         place(&mut c, MATE, 7, 5);
         c.pos.g.home_additional_assists = 1;
+        c.pos.turn[0].cheering_fans_block_assist = 1;
+        c.pos.turn[1].cheering_fans_block_assist = 1;
         let mut e = Entry::new(StepId::BlockRoll);
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
@@ -439,6 +443,8 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 1, 0), &mut fx), Flow::Next);
         assert_eq!(c.dice.calls, 2);
         assert_eq!(c.pos.g.home_additional_assists, 0);
+        // step_block_roll.rs `execute_step` (CHEERING_FANS_IN_TURN_DATA): the playing team's.
+        assert_eq!((c.pos.turn[0].cheering_fans_block_assist, c.pos.turn[1].cheering_fans_block_assist), (0, 1));
         assert_eq!(
             published(&fx),
             vec![

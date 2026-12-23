@@ -90,6 +90,13 @@ pub mod action {
     /// player. Swoop registers a source for it, which [`skill_for`] does not name: the step
     /// turns such a player away.
     pub const RIGHT_STUFF: i16 = 13;
+    /// The engine's "CATCH": the catch roll of the player under the ball, who need not be the
+    /// acting player. Catch registers a source for it, which [`skill_for`] does not name: the
+    /// step that re-rolls it turns such a catcher away.
+    pub const CATCH: i16 = 14;
+    /// The engine's "PASS": the pass roll of the thrower. Pass and The Ballista register a
+    /// source for it, which [`skill_for`] does not name: the step turns such a thrower away.
+    pub const PASS: i16 = 15;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -107,6 +114,8 @@ pub const ACTION_NAMES: &[&str] = &[
     "Block",
     "Throw Team-Mate",
     "Right Stuff",
+    "Catch",
+    "com.fumbbl.ffb.skill.common.Pass",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -296,6 +305,19 @@ pub fn team_offer(pos: &Position, slot: Slot) -> Offer {
     } else {
         Offer::None
     }
+}
+
+/// [`team_offer`] for a player of either team: a player who is not on the playing team is not
+/// on the re-roll team, so neither a team re-roll nor the Team Mascot is listed for him
+/// (`is_team_re_roll_available_amount`: `re_roll_team(game).has_player`).
+pub fn team_offer_any(pos: &Position, slot: Slot) -> Offer {
+    if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) {
+        return Offer::Unknown;
+    }
+    if !pos.is_active_team(slot) {
+        return Offer::None;
+    }
+    team_offer(pos, slot)
 }
 
 /// What a bare accept (`UseReRoll { true }` with no named source) of a [`choice`] prompt uses.
@@ -757,7 +779,9 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::RIGHT_STUFF);
+        assert_eq!(ACTION_NAMES.len() as i16, action::PASS);
+        assert_eq!(ACTION_NAMES[action::PASS as usize - 1], "com.fumbbl.ffb.skill.common.Pass");
+        assert_eq!(ACTION_NAMES[action::CATCH as usize - 1], "Catch");
         assert_eq!(ACTION_NAMES[action::RIGHT_STUFF as usize - 1], "Right Stuff");
         assert_eq!(ACTION_NAMES[action::THROW_TEAM_MATE as usize - 1], "Throw Team-Mate");
         assert_eq!(SOURCE_NAMES.len() as i16, source::SURE_HANDS);

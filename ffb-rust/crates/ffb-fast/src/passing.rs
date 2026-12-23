@@ -64,28 +64,160 @@ pub fn ttm_modifiers(pos: &Position, thrower: Slot) -> i32 {
     if at.is_some() {
         // `find_tacklezone_players`: the count picks the modifier of that value (1 to 8).
         sum += adjacent_with_tacklezones(pos, !home, at) as i32;
-        // `find_opposing_disturbing_presences`: the count picks the modifier (1 to 11).
-        let mut dp = 0;
-        let mut s = 0;
-        while s < SLOTS {
-            let c = pos.board.coord(s as Slot);
-            if is_home_slot(s as Slot) != home
-                && c.is_on_pitch()
-                && pos.players[s].has_prop(prop::INFLICTS_DISTURBING_PRESENCE)
-                && at.distance_in_steps(c) <= 3
-            {
-                dp += 1;
-            }
-            s += 1;
-        }
-        if dp <= 11 {
-            sum += dp;
-        }
+        sum += disturbing_presences(pos, thrower);
     }
     if thrower != NO_SLOT && pos.players[thrower as usize].has_skill(SkillId::StrongArm) {
         sum -= 1;
     }
     sum
+}
+
+/// `find_opposing_disturbing_presences` as a modifier: the opposing players on the pitch with
+/// Disturbing Presence within three squares of `slot`; the count picks the modifier of that
+/// value (1 to 11), so a count above 11 adds nothing. 0 for a player without a square.
+pub fn disturbing_presences(pos: &Position, slot: Slot) -> i32 {
+    let at = pos.board.coord(slot);
+    if !at.is_some() {
+        return 0;
+    }
+    let home = is_home_slot(slot);
+    let mut dp = 0;
+    let mut s = 0;
+    while s < SLOTS {
+        let c = pos.board.coord(s as Slot);
+        if is_home_slot(s as Slot) != home
+            && c.is_on_pitch()
+            && pos.players[s].has_prop(prop::INFLICTS_DISTURBING_PRESENCE)
+            && at.distance_in_steps(c) <= 3
+        {
+            dp += 1;
+        }
+        s += 1;
+    }
+    if dp <= 11 {
+        dp
+    } else {
+        0
+    }
+}
+
+/// The passing distances as `PassingDistance::modifier_2020` gives them, which is also the
+/// value of the PASSING_DISTANCE parameter here.
+pub const QUICK_PASS: i32 = 0;
+pub const SHORT_PASS: i32 = 1;
+pub const LONG_PASS: i32 = 2;
+pub const LONG_BOMB: i32 = 3;
+
+/// `base_find_passing_distance(game, from, to, false)`: the range table, and no long pass or
+/// long bomb in a blizzard. `None`: out of range (the thrower's own square too).
+pub fn pass_distance(pos: &Position, from: Coord, to: Coord) -> Option<i32> {
+    if from.is_none() || to.is_none() {
+        return None;
+    }
+    let dy = (to.y as i32 - from.y as i32).unsigned_abs() as usize;
+    let dx = (to.x as i32 - from.x as i32).unsigned_abs() as usize;
+    if dy >= 14 || dx >= 14 {
+        return None;
+    }
+    let row = RANGE[dy];
+    if dx * 2 >= row.len() {
+        return None;
+    }
+    let d = match row[dx * 2] {
+        b'Q' => QUICK_PASS,
+        b'S' => SHORT_PASS,
+        b'L' => LONG_PASS,
+        b'B' => LONG_BOMB,
+        _ => return None,
+    };
+    if pos.g.weather == Weather::Blizzard && d >= LONG_PASS {
+        return None;
+    }
+    Some(d)
+}
+
+/// The sum of the pass modifiers of a ball pass over `distance` (`PassModifierFactory`:
+/// `find_modifiers` and `find_skill_modifiers`, not a team-mate; BB2025 has no cards): Very
+/// Sunny +1, the tackle zones on the thrower (unless he ignores them when passing), the
+/// opposing Disturbing Presences, Accurate -1 on a quick or short pass, Cannoneer -1 on a long
+/// pass or long bomb. The distance's own modifier is not in the sum.
+pub fn pass_modifiers(pos: &Position, thrower: Slot, distance: i32) -> i32 {
+    let mut sum = 0;
+    if pos.g.weather == Weather::VerySunny {
+        sum += 1;
+    }
+    let p = &pos.players[thrower as usize];
+    let at = pos.board.coord(thrower);
+    if at.is_some() && !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_PASSING) {
+        sum += adjacent_with_tacklezones(pos, !is_home_slot(thrower), at) as i32;
+    }
+    sum += disturbing_presences(pos, thrower);
+    if p.has_skill(SkillId::Accurate) && distance <= SHORT_PASS {
+        sum -= 1;
+    }
+    if p.has_skill(SkillId::Cannoneer) && distance >= LONG_PASS {
+        sum -= 1;
+    }
+    sum
+}
+
+/// bb2025 `PassMechanic::minimum_roll`: 0 for a thrower without a passing ability.
+pub fn pass_minimum_roll(pa: i32, distance: i32, modifier_sum: i32) -> i32 {
+    if pa > 0 {
+        (pa + distance + modifier_sum).max(2)
+    } else {
+        0
+    }
+}
+
+/// `PassResult` of a ball pass.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PassOutcome {
+    Accurate,
+    Inaccurate,
+    Fumble,
+    /// A natural 1 of a thrower who does not drop fumbles.
+    SavedFumble,
+}
+
+/// bb2025 `PassMechanic::evaluate_pass` on the newest revision (a modified 1 is inaccurate).
+pub fn evaluate_pass(pa: i32, dont_drop_fumbles: bool, roll: i32, distance: i32, modifier_sum: i32) -> PassOutcome {
+    if pa <= 0 {
+        return PassOutcome::Fumble;
+    }
+    let after = roll - modifier_sum - distance;
+    if roll == 1 {
+        if dont_drop_fumbles {
+            PassOutcome::SavedFumble
+        } else {
+            PassOutcome::Fumble
+        }
+    } else if roll == 6 || after >= pa {
+        PassOutcome::Accurate
+    } else if after <= 0 {
+        PassOutcome::Fumble
+    } else {
+        PassOutcome::Inaccurate
+    }
+}
+
+/// `ffb_model::util::passing::can_intercept`: the ruler of width 1.74 from the thrower to the
+/// target covers the interceptor's square, which is nearer to both ends than they are to each
+/// other.
+pub fn can_intercept(thrower: Coord, target: Coord, interceptor: Coord) -> bool {
+    let rx = (target.x as i32 - thrower.x as i32) as f64;
+    let ry = (target.y as i32 - thrower.y as i32) as f64;
+    let ix = (interceptor.x as i32 - thrower.x as i32) as f64;
+    let iy = (interceptor.y as i32 - thrower.y as i32) as f64;
+    let a = (rx - ix) * (rx - ix) + (ry - iy) * (ry - iy);
+    let b = ix * ix + iy * iy;
+    let c = rx * rx + ry * ry;
+    let d1 = (ry * (ix + 0.5) - rx * (iy + 0.5)).abs();
+    let d2 = (ry * (ix + 0.5) - rx * (iy - 0.5)).abs();
+    let d3 = (ry * (ix - 0.5) - rx * (iy + 0.5)).abs();
+    let d4 = (ry * (ix - 0.5) - rx * (iy - 0.5)).abs();
+    let d_min = d1.min(d2).min(d3).min(d4);
+    c > a && c > b && 1.74 > (2.0 * d_min / c.sqrt())
 }
 
 /// `PassResult` of a thrown team-mate, as `PassResultParam` carries it

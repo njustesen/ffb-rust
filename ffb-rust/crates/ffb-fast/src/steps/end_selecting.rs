@@ -41,14 +41,19 @@ use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
 
 pub const END_TURN: usize = 0;
 pub const END_PLAYER_ACTION: usize = 1;
-/// `dispatch_player_action`: 0 = none, else the `PlayerAction` discriminant + 1, so that an
-/// entry a sequence builds (all words 0) holds none.
+/// Bits 0 to 6: `dispatch_player_action`, 0 = none, else the `PlayerAction` discriminant + 1,
+/// so that an entry a sequence builds (all words 0) holds none. Bits 7 to 10: `nr_of_dice`
+/// (two's complement; stored and never read, as in the engine).
 pub const DISPATCH: usize = 2;
+const DISPATCH_MASK: i16 = 0x7f;
+const DICE_SHIFT: u8 = 7;
+const DICE_MASK: i16 = 0xf << DICE_SHIFT;
 /// Bit 0: the step holds a move stack (the squares are `Ctx::path`). The bits above:
 /// `move_start`, 0 = none, else the pitch square's index + 1. The engine step's JSON has no
 /// key for `move_start`, so a loaded entry holds none.
 pub const MOVE: usize = 3;
-pub const NR_OF_DICE: usize = 4;
+/// `target_coordinate`: `Coord::pack` + 1, 0 = none.
+pub const TARGET: usize = 4;
 /// Bit 0: `check_forgo`. Bits 1 to 7: `thrown_player_id`, slot + 1 (0 = none).
 pub const CHECK_FORGO: usize = 5;
 
@@ -144,9 +149,10 @@ pub const DISPATCH_NAMES: &[&str] = &[
 pub const FIELDS: &[Field] = &[
     Field::flag("endTurn", END_TURN),
     Field::flag("endPlayerAction", END_PLAYER_ACTION),
-    Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(DISPATCH_NAMES), 0),
+    Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(DISPATCH_NAMES), 0).packed(0, 7),
+    Field::new("nrOfDice", DISPATCH, FieldKind::Int, 0).packed(DICE_SHIFT, 4),
     Field::new("moveStack", MOVE, FieldKind::NonEmpty, 0),
-    Field::new("nrOfDice", NR_OF_DICE, FieldKind::Int, 0),
+    Field::new("targetCoordinate", TARGET, FieldKind::Coord, 0).plus_one(),
     Field::bit("checkForgo", CHECK_FORGO, 0),
     Field::new("thrownPlayerId", CHECK_FORGO, FieldKind::Player, 0).plus_one().packed(THROWN_SHIFT, 7),
     Field::new("foulDefenderId", CHECK_FORGO, FieldKind::Player, 0).plus_one().packed(FOULED_SHIFT, 7),
@@ -158,7 +164,6 @@ pub const UNSET: &[&str] = &[
     "usingChainsaw",
     "usingVomit",
     "usingBreatheFire",
-    "targetCoordinate",
     "hailMaryPass",
     "kickedPlayerId",
     "selectedBlockTargets",
@@ -176,7 +181,7 @@ pub const fn dispatch_word(a: Option<PlayerAction>) -> i16 {
 }
 
 fn dispatch_of(e: &Entry) -> Option<PlayerAction> {
-    let w = e.p[DISPATCH];
+    let w = e.p[DISPATCH] & DISPATCH_MASK;
     if w >= 1 && w as usize <= PlayerAction::COUNT {
         Some(PlayerAction::from_u8((w - 1) as u8))
     } else {
@@ -369,6 +374,13 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::foul(fx, &seqs::FoulParams { defender, using_chainsaw: false });
             Flow::Next
         }
+        // The Pass sequence with the target square the step holds. (HAIL_MARY_PASS and the
+        // bombs open it too; their steps are not ported.)
+        PlayerAction::Pass | PlayerAction::HandOver => {
+            let target_coordinate = if with_param && e.p[TARGET] != 0 { Coord::unpack(e.p[TARGET] - 1) } else { Coord::NONE };
+            seqs::pass(fx, &seqs::PassParams { target_coordinate });
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -400,9 +412,9 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         }
         ParamKey::DispatchPlayerAction => {
             if p.v == NONE as i32 {
-                e.p[DISPATCH] = 0;
+                e.p[DISPATCH] &= !DISPATCH_MASK;
             } else if p.v >= 0 && (p.v as usize) < PlayerAction::COUNT {
-                e.p[DISPATCH] = p.v as i16 + 1;
+                e.p[DISPATCH] = e.p[DISPATCH] & !DISPATCH_MASK | (p.v as i16 + 1);
             } else {
                 return Recv::Unknown;
             }
@@ -423,10 +435,12 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
             e.p[MOVE] = (e.p[MOVE] & HAS_MOVE_STACK) | ((c.index() as i16 + 1) << 1);
         }
-        ParamKey::NrOfDice => match i16::try_from(p.v) {
-            Ok(n) => e.p[NR_OF_DICE] = n,
-            Err(_) => return Recv::Unknown,
-        },
+        ParamKey::NrOfDice => {
+            if !(-8..=7).contains(&p.v) {
+                return Recv::Unknown;
+            }
+            e.p[DISPATCH] = e.p[DISPATCH] & !DICE_MASK | ((p.v as i16 & 0xf) << DICE_SHIFT);
+        }
         // `block_defender_id` lives in `Entry::phase` as slot + 1 (see the module text).
         ParamKey::BlockDefenderId => {
             if p.v < 0 || p.v >= SLOTS as i32 {
@@ -442,7 +456,13 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !FOULED_MASK | (p.v as i16 + 1) << FOULED_SHIFT;
         }
         // The engine's field has no "none".
-        ParamKey::TargetCoordinate => return Recv::Unknown,
+        ParamKey::TargetCoordinate => {
+            let c = Coord::unpack(p.v as i16);
+            if !c.is_on_pitch() {
+                return Recv::Unknown;
+            }
+            e.p[TARGET] = c.pack() + 1;
+        }
         ParamKey::GazeVictimId | ParamKey::KickedPlayerId | ParamKey::TargetPlayerId => {
             return unheld(p.v == NO_PLAYER as i32)
         }
@@ -738,6 +758,8 @@ mod tests {
             PlayerAction::KickEmBlitz,
             PlayerAction::ThrowTeamMate,
             PlayerAction::Foul,
+            PlayerAction::Pass,
+            PlayerAction::HandOver,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {
@@ -753,7 +775,26 @@ mod tests {
             assert_eq!((c.pos.acting, c.pos.turn, c.pos.board.state(P1)), position);
         }
         assert_eq!(n, PlayerAction::COUNT - ported.len());
-        assert!(!ported.contains(&PlayerAction::Pass));
+        assert!(!ported.contains(&PlayerAction::HailMaryPass));
+    }
+
+    /// `dispatch_player_action_pass_pushes_pass_sequence`: PASS and HAND_OVER open the Pass
+    /// sequence, with the target square the step holds when it dispatches its own action.
+    #[test]
+    fn a_pass_or_hand_over_opens_the_pass_sequence() {
+        for a in [PlayerAction::Pass, PlayerAction::HandOver] {
+            let target = Coord::new(5, 5);
+            let mut c = acting(a);
+            let mut e = dispatching(a).with(TARGET, target.pack() + 1);
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(pushed, pushed_by(|fx| seqs::pass(fx, &seqs::PassParams { target_coordinate: target })));
+            // Without a dispatch of its own: no target.
+            let mut c = acting(a);
+            let (flow, pushed) = run(&mut c, &mut step().with(TARGET, target.pack() + 1));
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(pushed, pushed_by(|fx| seqs::pass(fx, &seqs::PassParams { target_coordinate: Coord::NONE })));
+        }
     }
 
     /// The engine's `Move if pinned` arm and the gaze arm before it.
@@ -908,9 +949,19 @@ mod tests {
         assert_eq!(give(&mut e, ParamKey::CheckForgo, 1), Recv::Consumed);
         assert_eq!(give(&mut e, ParamKey::NrOfDice, 2), Recv::Consumed);
         assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, PlayerAction::Block as i32), Recv::Consumed);
-        assert_eq!(e.p, [1, 1, dispatch_word(Some(PlayerAction::Block)), 0, 2, 1]);
+        assert_eq!(e.p, [1, 1, dispatch_word(Some(PlayerAction::Block)) | 2 << DICE_SHIFT, 0, 0, 1]);
+        assert_eq!(dispatch_of(&e), Some(PlayerAction::Block));
         assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, NONE as i32), Recv::Consumed);
         assert_eq!(dispatch_of(&e), None);
+        // The dice keep their bits; a negative count is two's complement; too many are unknown.
+        assert_eq!(e.p[DISPATCH], 2 << DICE_SHIFT);
+        assert_eq!(give(&mut e, ParamKey::NrOfDice, -3), Recv::Consumed);
+        assert_eq!(e.p[DISPATCH], 0xd << DICE_SHIFT);
+        assert_eq!(give(&mut e, ParamKey::NrOfDice, 8), Recv::Unknown);
+        // The target square of a pass.
+        assert_eq!(give(&mut e, ParamKey::TargetCoordinate, Coord::new(5, 5).pack() as i32), Recv::Consumed);
+        assert_eq!(e.p[TARGET], Coord::new(5, 5).pack() + 1);
+        assert_eq!(give(&mut e, ParamKey::TargetCoordinate, Coord::NONE.pack() as i32), Recv::Unknown);
         assert_eq!(give(&mut e, ParamKey::EndTurn, 0), Recv::Consumed);
         assert_eq!(e.p[END_TURN], 0);
         assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, PlayerAction::COUNT as i32), Recv::Unknown);
@@ -980,7 +1031,6 @@ mod tests {
         let changed = [
             (ParamKey::BlockDefenderId, none_player),
             (ParamKey::FoulDefenderId, none_player),
-            (ParamKey::TargetCoordinate, Coord::new(5, 5).pack() as i32),
             (ParamKey::GazeVictimId, 40),
             (ParamKey::KickedPlayerId, 4),
             (ParamKey::TargetPlayerId, 40),

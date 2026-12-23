@@ -1,0 +1,367 @@
+//! `StepEndPassing` (bb2025): `ffb-engine/src/step/bb2025/pass/step_end_passing.rs`.
+//!
+//! The last step of the Pass sequence: decides whether the turn or the action ends and pushes
+//! the EndPlayerAction sequence, or lets a thrower who may move after his pass or hand-off move
+//! on. The statistics (completions, catches, passing yards) and the range ruler are not held.
+//!
+//! Unported, each at its branch: a bomb (the acting player's bomb action, a bomb turn); blood
+//! lust with a blood-lust action; the animosity re-try (a new Pass sequence for the same
+//! player); an interceptor or a ball snatcher; an interception or a bomb out of bounds (their
+//! parameters are `Recv::Unknown`).
+//!
+//! Payload: the interceptor and the catcher (slot + 1, 0 = none), one word of flags, the
+//! passing distance (discriminant + 1, 0 = none), the blood-lust action (discriminant + 1) and
+//! the ball snatcher (slot + 1).
+
+use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
+use crate::dice::Dice;
+use crate::enums::{ParamKey, PlayerAction};
+use crate::geom::Coord;
+use crate::injury::is_bomb_turn;
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::moves::{is_next_move_possible, update_move_squares};
+use crate::passing::QUICK_PASS;
+use crate::props::prop;
+use crate::rules::Ctx;
+use crate::seqs;
+use crate::stack::Entry;
+use crate::state::ap;
+use crate::steps::end_feeding::check_touchdown;
+use crate::steps::{Field, FieldKind, NO_PLAYER};
+
+pub const INTERCEPTOR: usize = 0;
+pub const CATCHER: usize = 1;
+pub const FLAGS: usize = 2;
+pub const DISTANCE: usize = 3;
+pub const BLOODLUST_ACTION: usize = 4;
+pub const SNATCHER: usize = 5;
+
+pub const F_PASS_ACCURATE: i16 = 1 << 0;
+pub const F_PASS_FUMBLE: i16 = 1 << 1;
+pub const F_END_TURN: i16 = 1 << 2;
+pub const F_END_PLAYER_ACTION: i16 = 1 << 3;
+pub const F_DONT_DROP_FUMBLE: i16 = 1 << 4;
+
+/// `PassingDistance::name`, in discriminant order.
+pub const DISTANCE_NAMES: &[&str] = &["Quick Pass", "Short Pass", "Long Pass", "Long Bomb", "Pass to Partner"];
+
+pub const FIELDS: &[Field] = &[
+    Field::new("interceptorId", INTERCEPTOR, FieldKind::Player, 0).plus_one(),
+    Field::new("catcherId", CATCHER, FieldKind::Player, 0).plus_one(),
+    Field::bit("passAccurate", FLAGS, 0),
+    Field::bit("passFumble", FLAGS, 1),
+    Field::bit("endTurn", FLAGS, 2),
+    Field::bit("endPlayerAction", FLAGS, 3),
+    Field::bit("dontDropFumble", FLAGS, 4),
+    Field::new("passingDistance", DISTANCE, FieldKind::Names(DISTANCE_NAMES), 0).plus_one(),
+    Field::new("playerAction", BLOODLUST_ACTION, FieldKind::PlayerAction, 0).plus_one(),
+    Field::new("playerId", SNATCHER, FieldKind::Player, 0).plus_one(),
+];
+pub const UNSET: &[&str] = &[];
+
+fn flag(e: &Entry, f: i16) -> bool {
+    e.p[FLAGS] & f != 0
+}
+
+fn set_flag(e: &mut Entry, f: i16, on: bool) {
+    e.p[FLAGS] = e.p[FLAGS] & !f | if on { f } else { 0 };
+}
+
+fn end(e: &Entry, fx: &mut Fx) -> Flow {
+    seqs::end_player_action(
+        fx,
+        &seqs::EndPlayerActionParams {
+            feeding_allowed: true,
+            end_player_action: flag(e, F_END_PLAYER_ACTION),
+            end_turn: flag(e, F_END_TURN),
+            check_forgo: false,
+        },
+    );
+    Flow::Next
+}
+
+/// `start` (`execute_step`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
+    pos.g.out_of_bounds = false;
+    let action = pos.acting.action;
+    let end_player_action = flag(e, F_END_PLAYER_ACTION);
+    if end_player_action && matches!(action, Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)) {
+        return Flow::Unported;
+    }
+    let blood_lust = pos.acting.flag(ap::SUFFERING_BLOOD_LUST);
+    if blood_lust && e.p[BLOODLUST_ACTION] != 0 {
+        return Flow::Unported;
+    }
+    let thrower = pos.g.thrower;
+    let pass_fumble = flag(e, F_PASS_FUMBLE);
+    let thrower_has = |p| thrower != NO_SLOT && pos.players[thrower as usize].has_prop(p);
+    let allow_move_after_pass =
+        e.p[DISTANCE] == QUICK_PASS as i16 + 1 && thrower_has(prop::CAN_MOVE_AFTER_QUICK_PASS) && !pass_fumble;
+    let allow_move_after_hand_off =
+        pos.g.thrower_action == Some(PlayerAction::HandOver) && thrower_has(prop::CAN_MOVE_AFTER_HAND_OFF);
+    if is_bomb_turn(pos.g.turn_mode) {
+        return Flow::Unported;
+    }
+    let animosity = pos.acting.flag(ap::SUFFERING_ANIMOSITY);
+    if animosity && !end_player_action && pos.g.pass_coordinate == Coord::NONE {
+        return Flow::Unported;
+    }
+    if e.p[INTERCEPTOR] != 0 || e.p[SNATCHER] != 0 {
+        return Flow::Unported;
+    }
+    let thrower_is_acting = thrower == pos.acting.slot;
+    let other_team = |s: Slot| thrower != NO_SLOT && s != NO_SLOT && is_home_slot(s) != is_home_slot(thrower);
+    if flag(e, F_END_TURN) || end_player_action || (thrower_is_acting && blood_lust && !pos.acting.flag(ap::HAS_FED)) {
+        let catcher = if e.p[CATCHER] == 0 { NO_SLOT } else { (e.p[CATCHER] - 1) as Slot };
+        let turn_over = check_touchdown(pos)
+            || (catcher == NO_SLOT && !animosity && !blood_lust && pos.acting.flag(ap::HAS_PASSED))
+            || (other_team(catcher) && !blood_lust)
+            || pass_fumble;
+        if turn_over {
+            set_flag(e, F_END_TURN, true);
+        }
+        return end(e, fx);
+    }
+    if !thrower_is_acting {
+        pos.g.defender_action = None;
+        return Flow::Next;
+    }
+    // The catcher is the player under the ball.
+    let catcher = pos.board.player_at(pos.g.ball);
+    let turn_over = check_touchdown(pos)
+        || catcher == NO_SLOT
+        || other_team(catcher)
+        || (pass_fumble && !flag(e, F_DONT_DROP_FUMBLE));
+    if turn_over {
+        set_flag(e, F_END_TURN, true);
+    }
+    if !((allow_move_after_pass || allow_move_after_hand_off) && is_next_move_possible(pos, false)) {
+        set_flag(e, F_END_PLAYER_ACTION, true);
+    }
+    if flag(e, F_END_TURN) || flag(e, F_END_PLAYER_ACTION) {
+        return end(e, fx);
+    }
+    if pos.acting.slot != NO_SLOT {
+        pos.acting.action = Some(PlayerAction::Move);
+    }
+    let jumping = pos.acting.flag(ap::JUMPING);
+    if update_move_squares(pos, jumping).is_err() {
+        return Flow::Unported;
+    }
+    seqs::move_(fx, &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None });
+    Flow::Next
+}
+
+fn put_slot(e: &mut Entry, at: usize, v: i32) -> Recv {
+    e.p[at] = if v == NO_PLAYER as i32 {
+        0
+    } else if v >= 0 && v < SLOTS as i32 {
+        v as i16 + 1
+    } else {
+        return Recv::Unknown;
+    };
+    Recv::Consumed
+}
+
+/// `set_parameter` with `consumes_parameter`: all but INTERCEPTION_SUCCESSFUL are consumed.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    let on = p.v != 0;
+    match p.key {
+        ParamKey::InterceptionSuccessful => return if on { Recv::Unknown } else { Recv::Pass },
+        ParamKey::BombOutOfBounds if on => return Recv::Unknown,
+        ParamKey::BombOutOfBounds => {}
+        ParamKey::InterceptorId => return put_slot(e, INTERCEPTOR, p.v),
+        ParamKey::CatcherId => return put_slot(e, CATCHER, p.v),
+        ParamKey::PlayerId => return put_slot(e, SNATCHER, p.v),
+        ParamKey::PassAccurate => set_flag(e, F_PASS_ACCURATE, on),
+        ParamKey::PassFumble => set_flag(e, F_PASS_FUMBLE, on),
+        ParamKey::EndTurn => set_flag(e, F_END_TURN, on),
+        ParamKey::EndPlayerAction => set_flag(e, F_END_PLAYER_ACTION, on),
+        ParamKey::DontDropFumble => set_flag(e, F_DONT_DROP_FUMBLE, on),
+        ParamKey::RevertEndTurn => set_flag(e, F_END_TURN, false),
+        ParamKey::PassingDistance => {
+            if p.v < 0 || p.v >= DISTANCE_NAMES.len() as i32 {
+                return Recv::Unknown;
+            }
+            e.p[DISTANCE] = p.v as i16 + 1;
+        }
+        ParamKey::BloodLustAction => {
+            if p.v < -1 || p.v >= i16::MAX as i32 {
+                return Recv::Unknown;
+            }
+            e.p[BLOODLUST_ACTION] = p.v as i16 + 1;
+        }
+        _ => return Recv::Pass,
+    }
+    Recv::Consumed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::{SkillId, StepId, TurnMode};
+    use crate::geom::Path;
+    use crate::pstate::{PState, BIT_ACTIVE, MOVING, STANDING};
+    use crate::state::{Position, SkillSet};
+
+    const THROWER: Slot = 1;
+    const MATE: Slot = 2;
+    const OPP: Slot = 40;
+
+    fn game(a: PlayerAction) -> Ctx<SeededDice> {
+        let mut pos = Position::blank();
+        pos.board.set_coord(THROWER, Coord::new(10, 7));
+        pos.board.set_state(THROWER, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(MATE, Coord::new(11, 7));
+        pos.board.set_state(MATE, PState(STANDING | BIT_ACTIVE));
+        pos.board.set_coord(OPP, Coord::new(12, 7));
+        pos.board.set_state(OPP, PState(STANDING));
+        pos.players[THROWER as usize].stats[crate::state::stat::MA] = 6;
+        pos.acting.slot = THROWER;
+        pos.acting.action = Some(a);
+        pos.acting.set_flag(ap::HAS_PASSED, true);
+        pos.g.thrower = THROWER;
+        pos.g.thrower_action = Some(a);
+        pos.g.pass_coordinate = Coord::new(11, 7);
+        pos.g.ball = Coord::new(11, 7);
+        pos.g.ball_in_play = true;
+        pos.g.out_of_bounds = true;
+        Ctx { pos, dice: SeededDice::new(1), path: Path::EMPTY }
+    }
+
+    fn step(params: &[(ParamKey, i32)]) -> Entry {
+        let mut e = Entry::new(StepId::EndPassing);
+        for &(key, v) in params {
+            assert_eq!(set_param(&mut e, &Param { key, v }), Recv::Consumed, "{key:?}");
+        }
+        e
+    }
+
+    /// The EndPlayerAction sequence as pushed with these parameters.
+    fn ended(end_player_action: bool, end_turn: bool) -> Box<Fx> {
+        let mut fx = Box::new(Fx::new());
+        seqs::end_player_action(&mut fx, &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action, end_turn, check_forgo: false });
+        fx
+    }
+
+    fn same_pushes(a: &Fx, b: &Fx) -> bool {
+        a.pushed() == b.pushed()
+    }
+
+    /// step_end_passing.rs: a caught pass ends the action, not the turn (HandOver published
+    /// END_PLAYER_ACTION; a pass gets there through path 7).
+    #[test]
+    fn a_caught_pass_ends_the_action() {
+        for params in [&[(ParamKey::CatcherId, MATE as i32), (ParamKey::EndPlayerAction, 1)][..], &[(ParamKey::CatcherId, MATE as i32)][..]] {
+            let mut c = game(PlayerAction::Pass);
+            let mut e = step(params);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            assert!(same_pushes(&fx, &ended(true, false)));
+            assert!(!c.pos.g.out_of_bounds);
+            assert_eq!(c.dice.calls, 0);
+        }
+    }
+
+    /// A ball on the ground, a ball with an opponent, a fumble: the turn ends.
+    #[test]
+    fn a_lost_ball_ends_the_turn() {
+        // Path 5: END_PLAYER_ACTION with no catcher after a pass.
+        let mut c = game(PlayerAction::HandOver);
+        let mut e = step(&[(ParamKey::EndPlayerAction, 1), (ParamKey::CatcherId, NO_PLAYER as i32)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &ended(true, true)));
+        // ... with the opponent as the catcher.
+        let mut e = step(&[(ParamKey::EndPlayerAction, 1), (ParamKey::CatcherId, OPP as i32)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut game(PlayerAction::HandOver), &mut e, &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &ended(true, true)));
+        // Path 7: the ball lies on an empty square, or under an opponent.
+        for ball in [Coord::new(15, 3), Coord::new(12, 7)] {
+            let mut c = game(PlayerAction::Pass);
+            c.pos.g.ball = ball;
+            let mut e = step(&[(ParamKey::CatcherId, MATE as i32)]);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            assert!(same_pushes(&fx, &ended(true, true)));
+        }
+        // A fumble with the ball back under the thrower.
+        let mut c = game(PlayerAction::Pass);
+        c.pos.g.ball = Coord::new(10, 7);
+        let mut e = step(&[(ParamKey::PassFumble, 1), (ParamKey::DontDropFumble, 0)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &ended(true, true)));
+    }
+
+    /// A thrower who may move after a quick pass moves on: the action is MOVE and the Move
+    /// sequence follows.
+    #[test]
+    fn a_running_pass_moves_on() {
+        let mut c = game(PlayerAction::Pass);
+        let mut set = SkillSet::EMPTY;
+        set.insert(SkillId::RunningPass);
+        c.pos.players[THROWER as usize].set_skills(set);
+        assert!(c.pos.players[THROWER as usize].has_prop(prop::CAN_MOVE_AFTER_QUICK_PASS));
+        let mut e = step(&[(ParamKey::CatcherId, MATE as i32), (ParamKey::PassingDistance, 0)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        let mut moved = Box::new(Fx::new());
+        seqs::move_(&mut moved, &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None });
+        assert!(same_pushes(&fx, &moved));
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        // A short pass ends the action.
+        let mut c2 = game(PlayerAction::Pass);
+        c2.pos.players[THROWER as usize].set_skills(set);
+        let mut e = step(&[(ParamKey::CatcherId, MATE as i32), (ParamKey::PassingDistance, 1)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c2, &mut e, &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &ended(true, false)));
+    }
+
+    /// The branches that are not played here, and the parameters.
+    #[test]
+    fn the_unported_branches_and_the_parameters() {
+        let mut c = game(PlayerAction::Pass);
+        c.pos.g.turn_mode = TurnMode::BombHome;
+        assert_eq!(start(&mut c, &mut step(&[]), &mut Fx::new()), Flow::Unported);
+        assert_eq!(start(&mut game(PlayerAction::ThrowBomb), &mut step(&[(ParamKey::EndPlayerAction, 1)]), &mut Fx::new()), Flow::Unported);
+        assert_eq!(start(&mut game(PlayerAction::Pass), &mut step(&[(ParamKey::InterceptorId, OPP as i32)]), &mut Fx::new()), Flow::Unported);
+        assert_eq!(start(&mut game(PlayerAction::Pass), &mut step(&[(ParamKey::PlayerId, OPP as i32)]), &mut Fx::new()), Flow::Unported);
+        let mut c = game(PlayerAction::Pass);
+        c.pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true);
+        c.pos.g.pass_coordinate = Coord::NONE;
+        assert_eq!(start(&mut c, &mut step(&[]), &mut Fx::new()), Flow::Unported);
+        // A dump-off: the thrower is not the acting player.
+        let mut c = game(PlayerAction::Pass);
+        c.pos.acting.slot = OPP;
+        c.pos.g.defender_action = Some(PlayerAction::DumpOff);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(&[]), &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.defender_action, fx.pushed().len()), (None, 0));
+
+        let mut e = step(&[
+            (ParamKey::InterceptorId, 3),
+            (ParamKey::CatcherId, 4),
+            (ParamKey::PassAccurate, 1),
+            (ParamKey::PassFumble, 1),
+            (ParamKey::EndTurn, 1),
+            (ParamKey::EndPlayerAction, 1),
+            (ParamKey::DontDropFumble, 1),
+            (ParamKey::PassingDistance, 2),
+            (ParamKey::BloodLustAction, PlayerAction::Move as i32),
+            (ParamKey::PlayerId, 5),
+            (ParamKey::BombOutOfBounds, 0),
+        ]);
+        assert_eq!(e.p, [4, 5, 0b11111, 3, PlayerAction::Move as i16 + 1, 6]);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::RevertEndTurn, v: 1 }), Recv::Consumed);
+        assert_eq!(e.p[FLAGS], 0b11011);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 0 }), Recv::Pass);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 1 }), Recv::Unknown);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::BombOutOfBounds, v: 1 }), Recv::Unknown);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::GotoLabelOnEnd, v: 1 }), Recv::Pass);
+    }
+}

@@ -27,6 +27,7 @@ use crate::acting::Unported;
 use crate::board::{Slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::{Label, ParamKey, PlayerAction};
+use crate::geom::Coord;
 use crate::limits;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::{is_pass_block, trim_unsafe_move_stack};
@@ -375,7 +376,7 @@ fn activate_with_target(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Sl
             Err(Unported(_)) => Flow::Unported,
         };
     }
-    if declared != PlayerAction::ThrowTeamMate {
+    if !matches!(declared, PlayerAction::ThrowTeamMate | PlayerAction::Pass | PlayerAction::HandOver) {
         return Flow::Unported;
     }
     match declare_targetless(pos, e, slot, declared) {
@@ -493,7 +494,21 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
                 return Flow::Goto(label);
             }
             // With the team-mate to throw: the dispatch and the thrown player, for
-            // EndSelecting. (A pass, a hand-over and a kick with their target: not ported.)
+            // EndSelecting. With the receiver of a pass or a hand-over: the dispatch and his
+            // square. (A kick with its target: not ported.)
+            for a in [PlayerAction::Pass, PlayerAction::HandOver] {
+                if e.p[DISPATCH] == dispatch_word(a) {
+                    let at = if (target as usize) < crate::board::SLOTS { pos.board.coord(target as Slot) } else { Coord::NONE };
+                    if !at.is_on_pitch() {
+                        // The engine publishes the dispatch alone for a receiver without a
+                        // square, and InitPassing then waits.
+                        return Flow::Unported;
+                    }
+                    fx.publish(ParamKey::DispatchPlayerAction, a as i32);
+                    fx.publish(ParamKey::TargetCoordinate, at.pack() as i32);
+                    return if pos.acting.flag(ap::STANDING_UP) { Flow::Next } else { Flow::Goto(label) };
+                }
+            }
             if e.p[DISPATCH] != dispatch_word(PlayerAction::ThrowTeamMate) {
                 return Flow::Unported;
             }
@@ -892,8 +907,33 @@ mod tests {
         let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::ThrowTeamMate as i16 | MATE << 8);
         assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Continue);
         assert_eq!(c.pos.acting.slot, NO_SLOT);
-        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::Pass as i16 | MATE << 8);
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::KickTeamMate as i16 | MATE << 8);
         assert_eq!(command(&mut game(), &mut step(), &a, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// A PASS or HAND_OVER declared with the receiver: the dispatch and the receiver's square
+    /// go to EndSelecting (`TargetCoordinate(coord)` of the folded target). A receiver without
+    /// a square is not played.
+    #[test]
+    fn a_pass_with_the_receiver_is_dispatched() {
+        const MATE: i16 = 2;
+        for declared in [PlayerAction::Pass, PlayerAction::HandOver] {
+            let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, declared as i16 | MATE << 8);
+            assert_eq!(command(&mut game(), &mut step(), &a, &mut Fx::new()), Flow::Unported);
+            let mut c = game();
+            c.pos.board.set_coord(MATE as Slot, Coord::new(2, 2));
+            c.pos.board.set_state(MATE as Slot, PState(STANDING | BIT_ACTIVE));
+            let mut e = step();
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+            assert_eq!(
+                published(&fx),
+                vec![(ParamKey::DispatchPlayerAction, declared as i32), (ParamKey::TargetCoordinate, Coord::new(2, 2).pack() as i32)]
+            );
+            assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(declared)));
+            assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(declared)));
+            assert_eq!(c.dice.calls, 0);
+        }
     }
 
     /// `skip_inactive_selection`: a player who is not active, or of the other team, changes

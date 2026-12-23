@@ -440,6 +440,51 @@ pub fn blitz_block(fx: &mut Fx, params: &BlitzBlockParams) {
     push(fx, &seq);
 }
 
+/// `generator/bb2025/pass.rs` `PassParams`.
+pub struct PassParams {
+    pub target_coordinate: Coord,
+}
+
+/// `Pass::build_sequence`. BB2025 registers no step at the PASS_INTERCEPT hook.
+pub fn pass(fx: &mut Fx, params: &PassParams) {
+    let mut seq = Seq::new();
+    let end = Label::END_PASSING;
+    let init = [(K::GotoLabelOnEnd, end as i32), (K::TargetCoordinate, params.target_coordinate.pack() as i32)];
+    seq.add(StepId::InitPassing, &init[..if params.target_coordinate.is_some() { 2 } else { 1 }]);
+    Activation { target_coordinate: params.target_coordinate, ..Activation::new(end) }.add_to(&mut seq);
+    seq.add(StepId::Bombardier, &[]);
+    seq.add(StepId::Animosity, &[(K::GotoLabelOnFailure, end as i32)]);
+    seq.add(StepId::PassBlock, &[(K::GotoLabelOnEnd, end as i32)]);
+    seq.add(
+        StepId::DispatchPassing,
+        &[
+            (K::GotoLabelOnEnd, end as i32),
+            (K::GotoLabelOnHandOver, Label::HAND_OVER as i32),
+            (K::GotoLabelOnHailMaryPass, Label::HAIL_MARY_PASS as i32),
+        ],
+    );
+    seq.add_labelled(
+        StepId::Pass,
+        Label::PASS,
+        &[
+            (K::GotoLabelOnEnd, Label::INTERCEPT as i32),
+            (K::GotoLabelOnMissedPass, Label::MISSED_PASS as i32),
+            (K::GotoLabelOnSavedFumble, end as i32),
+        ],
+    );
+    seq.jump(Label::SCATTER_BALL);
+    seq.add_labelled(StepId::HailMaryPass, Label::HAIL_MARY_PASS, &[(K::GotoLabelOnFailure, Label::SCATTER_BALL as i32)]);
+    seq.add_labelled(StepId::MissedPass, Label::MISSED_PASS, &[]);
+    seq.add_labelled(StepId::Intercept, Label::INTERCEPT, &[(K::GotoLabelOnFailure, Label::RESOLVE_PASS as i32)]);
+    seq.add_labelled(StepId::ResolvePass, Label::RESOLVE_PASS, &[]);
+    seq.jump(Label::SCATTER_BALL);
+    seq.add_labelled(StepId::HandOver, Label::HAND_OVER, &[]);
+    seq.add_labelled(StepId::CatchScatterThrowIn, Label::SCATTER_BALL, &[]);
+    seq.add_labelled(StepId::ResetToMove, end, &[]);
+    seq.add(StepId::EndPassing, &[]);
+    push(fx, &seq);
+}
+
 /// `generator/bb2025/throw_team_mate.rs` `ThrowTeamMateParams`. The target coordinate is never
 /// held by the step that builds the sequence: none.
 pub struct ThrowTeamMateParams {
@@ -693,6 +738,43 @@ mod tests {
         assert_eq!(ids(&s)[..3], [CoinChoice, ReceiveChoice, InitKickoff]);
         assert_eq!(s[11].step, KickoffScatterRollAskAfter);
         assert_eq!(s.len(), 22);
+    }
+
+    /// generator/bb2025/pass.rs tests: INIT_PASSING first, END_PASSING last, the labels of
+    /// INTERCEPT and of the catch step.
+    #[test]
+    fn the_pass_sequence_has_the_engines_shape() {
+        use StepId::*;
+        let s = pushed(|fx| pass(fx, &PassParams { target_coordinate: Coord::new(4, 5) }));
+        let activation = pushed(|fx| {
+            let mut seq = Seq::new();
+            Activation { target_coordinate: Coord::new(4, 5), ..Activation::new(Label::END_PASSING) }.add_to(&mut seq);
+            push(fx, &seq);
+        });
+        let n = activation.len();
+        assert_eq!(s[0].step, InitPassing);
+        assert_eq!(s[1..=n], activation[..]);
+        assert_eq!(
+            ids(&s[n + 1..]),
+            [
+                Bombardier, Animosity, PassBlock, DispatchPassing, Pass, GotoLabel, HailMaryPass, MissedPass, Intercept,
+                ResolvePass, GotoLabel, HandOver, CatchScatterThrowIn, ResetToMove, EndPassing
+            ]
+        );
+        let t = &s[n + 1..];
+        assert_eq!(
+            (t[4].label, t[6].label, t[7].label, t[8].label, t[9].label, t[11].label, t[12].label, t[13].label),
+            (
+                Label::PASS,
+                Label::HAIL_MARY_PASS,
+                Label::MISSED_PASS,
+                Label::INTERCEPT,
+                Label::RESOLVE_PASS,
+                Label::HAND_OVER,
+                Label::SCATTER_BALL,
+                Label::END_PASSING
+            )
+        );
     }
 
     fn pushed(build: impl Fn(&mut Fx)) -> Vec<Entry> {
