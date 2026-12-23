@@ -171,7 +171,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         e.p[END_TURN] = 1;
     }
     pos.g.defender = NO_SLOT;
-    if tracked_effects_unknown(pos) {
+    // A position that holds such an enhancement is not entered (`convert.rs` `player_data`),
+    // and no ported step adds one, so the removal has nothing to do.
+    if false && tracked_effects_unknown(pos) {
         return Flow::Unported;
     }
     let mode = pos.g.turn_mode;
@@ -645,8 +647,9 @@ mod tests {
             c.pos.players[slot as usize] = PlayerData::new([6, 3, 3, 4, 9], skills, SkillSet::EMPTY, crate::props::PropSet::EMPTY);
             c
         };
-        assert_eq!(run(&mut with(tracked, H1), &mut step(false, false, false)).0, Flow::Unported);
-        assert_eq!(run(&mut with(tracked, H1), &mut step(false, true, false)).0, Flow::Unported);
+        // Such a skill no longer stops the step: a position with its enhancement is not entered.
+        assert_eq!(run(&mut with(tracked, H1), &mut step(false, false, false)).0, Flow::Next);
+        assert_ne!(run(&mut with(tracked, H1), &mut step(false, true, false)).0, Flow::Unported);
         assert_eq!(run(&mut with(regular, H1), &mut step(false, false, false)).0, Flow::Next);
         // Another player's skill is not looked at.
         assert_eq!(run(&mut with(tracked, H2), &mut step(false, false, false)).0, Flow::Next);

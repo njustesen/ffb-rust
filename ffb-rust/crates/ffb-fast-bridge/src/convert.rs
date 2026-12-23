@@ -301,6 +301,18 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
     for s in p.all_skill_ids() {
         skills.insert(fe::SkillId::from_u8(s as u8));
     }
+    // Enhancement sources are not carried. The end of an action removes the enhancement of a
+    // skill tracked outside the activation (`mark_skills_tracked_outside_of_activation_and_
+    // remove_effects`); a player that has one is not entered, so natively there is none.
+    for s in p.all_skill_ids() {
+        let usage = s.usage_type_for(ffb_model::enums::Rules::Bb2025);
+        if usage.track_outside_activation()
+            && usage.remove_effects_at_end_of_turn()
+            && p.has_active_enhancement(s.category_and_name_for(ffb_model::enums::Rules::Bb2025).1)
+        {
+            return Err("a tracked skill enhancement".into());
+        }
+    }
     let mut used = SkillSet::EMPTY;
     for s in &p.used_skills {
         used.insert(fe::SkillId::from_u8(*s as u8));
