@@ -4,6 +4,8 @@ pub mod step;
 /// Decision-maker boundary: `Agent::act(&GameState) -> Action` (parity `RandomAgent`).
 pub mod agent;
 pub mod action;
+/// The engine seam: one trait for a running game, whichever engine plays it (FAST_CORE_SPEC §14.2).
+pub mod game_engine;
 /// Pure `&Game` legality queries (eligible players/targets), consumed by selection/action
 /// steps. Audited against Java as each consuming step is ported.
 pub mod legal_actions;
