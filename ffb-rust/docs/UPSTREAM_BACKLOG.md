@@ -1855,7 +1855,7 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
     session's); `D:/jar_backup_2026-09-16.jar` (the user's call).
 - [x] **U9.9 The soak started.** On the cert41 pair, in the background, with its row in the
   progress window; it has no end.
-  - 2026-12-23 14:57, started: `python -I scripts/soak.py --name cert41 --revision head` on
+  - 2026-12-23 14:54, started: `python -I scripts/soak.py --name cert41 --revision head` on
     `ffb-parity-cert41h.exe` / `ffb-ai-cert41h.jar`, output `D:/ffb_soak/cert41/`. It gates
     nothing; a red goes to an agent with a Rust unit test from the Java class. Milestones to
     report: the first 1,000 games, every red, 5,000 games in a row green.
