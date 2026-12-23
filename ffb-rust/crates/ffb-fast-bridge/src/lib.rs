@@ -6,6 +6,7 @@
 //! never starts a process (ground rule 2: no JVM, ever); `ffb-fast/tests/source_checks.rs` holds
 //! that.
 
+pub mod census;
 pub mod convert;
 pub mod enum_maps;
 pub mod harness;

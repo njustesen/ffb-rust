@@ -1,6 +1,6 @@
 //! F1.1: engine time per game through the engine seam, one thread, no other process.
 //!
-//! `fast-bench [--home R] [--away R] [--seeds A-B] [--agent random|heuristic] [--scale F]`
+//! `fast-bench [--home R] [--away R] [--seeds A-B] [--agent random|heuristic] [--scale F] [--census]`
 //!
 //! Prints one line of totals: games, decisions, engine ms per game, engine µs per decision,
 //! agent ms per game, setup ms per game, dice per game.
@@ -15,10 +15,16 @@ fn main() {
     let (mut first, mut last) = (1u64, 10u64);
     let mut agent = "random".to_string();
     let mut scale = 1.0f32;
+    let mut census = false;
     let mut i = 1;
     while i < args.len() {
         let value = args.get(i + 1).cloned().unwrap_or_default();
         match args[i].as_str() {
+            "--census" => {
+                census = true;
+                i += 1;
+                continue;
+            }
             "--home" => home = value,
             "--away" => away = value,
             "--agent" => agent = value,
@@ -37,6 +43,16 @@ fn main() {
         "heuristic" => AgentKind::Heuristic { temp_scale: scale },
         other => panic!("unknown agent {other}"),
     };
+
+    if census {
+        // F5.6: step runs and waiting steps of the existing engine (the ledger's denominator).
+        let mut c = ffb_fast_bridge::census::Census::default();
+        for seed in first..=last {
+            ffb_fast_bridge::census::census_game(seed, &home, &away, kind, &mut c);
+        }
+        c.print();
+        return;
+    }
 
     let mut t = BenchTotals::default();
     let wall = Instant::now();
