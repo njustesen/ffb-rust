@@ -179,9 +179,10 @@ impl StepEndSelecting {
 
         // ── Branch 1: end turn or end player action ─────────────────────────────
         if self.end_turn || self.end_player_action {
+            // Java :161 `new EndPlayerAction.SequenceParams(getGameState(), true, true, fEndTurn)`.
             let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
                 feeding_allowed: true,
-                end_player_action: self.end_player_action,
+                end_player_action: true,
                 end_turn: self.end_turn,
             });
             return StepOutcome::next().push_seq(seq);
@@ -361,10 +362,12 @@ impl StepEndSelecting {
                         .map(|s| s.is_rooted())
                         .unwrap_or(false);
                     if is_rooted {
+                        // Java :254-256 `endGenerator.pushSequence(endParams)`, endParams (:200) =
+                        // `new EndPlayerAction.SequenceParams(getGameState(), true, true, false)`.
                         let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
                             feeding_allowed: true,
-                            end_player_action: self.end_player_action,
-                            end_turn: self.end_turn,
+                            end_player_action: true,
+                            end_turn: false,
                         });
                         return StepOutcome::next().push_seq(seq);
                     }
@@ -392,11 +395,12 @@ impl StepEndSelecting {
                 StepOutcome::next().push_seq(seq)
             }
             PlayerAction::RemoveConfusion => {
-                // Java: actingPlayer.setHasMoved(true); endGenerator.pushSequence(endParams)
+                // Java :278-281: actingPlayer.setHasMoved(true); endGenerator.pushSequence(endParams),
+                // endParams (:200) = (true, true, false).
                 game.acting_player.has_moved = true;
                 let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
                     feeding_allowed: true,
-                    end_player_action: false,
+                    end_player_action: true,
                     end_turn: false,
                 });
                 StepOutcome::next().push_seq(seq)
@@ -414,20 +418,22 @@ impl StepEndSelecting {
                         ..Default::default()
                     })
                 } else {
+                    // Java :286 endParams (:200) = (true, true, false).
                     EndPlayerAction::build_sequence(&EndPlayerActionParams {
                         feeding_allowed: true,
-                        end_player_action: false,
+                        end_player_action: true,
                         end_turn: false,
                     })
                 };
                 StepOutcome::next().push_seq(seq)
             }
             PlayerAction::StandUpBlitz => {
-                // Java: game.getTurnData().setBlitzUsed(true); endGenerator.pushSequence(endParams)
+                // Java :289-292: game.getTurnData().setBlitzUsed(true); endGenerator.pushSequence(endParams),
+                // endParams (:200) = (true, true, false).
                 game.set_blitz_used(true);
                 let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
                     feeding_allowed: true,
-                    end_player_action: false,
+                    end_player_action: true,
                     end_turn: false,
                 });
                 StepOutcome::next().push_seq(seq)
@@ -466,6 +472,56 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!out.pushes.is_empty(), "should push EndPlayerAction sequence");
+    }
+
+    /// The END_PLAYER_ACTION / END_TURN init parameters of the pushed EndPlayerAction sequence's
+    /// INIT_FEEDING step (Java `generator/bb2016/EndPlayerAction`).
+    fn end_flags(out: &StepOutcome) -> (bool, bool) {
+        let init = out.pushes.iter().flatten().find(|s| s.step_id == StepId::InitFeeding)
+            .expect("the EndPlayerAction sequence is pushed");
+        let epa = init.params.iter().find_map(|p| match p { StepParameter::EndPlayerAction(v) => Some(*v), _ => None });
+        let et = init.params.iter().find_map(|p| match p { StepParameter::EndTurn(v) => Some(*v), _ => None });
+        (epa.expect("END_PLAYER_ACTION"), et.expect("END_TURN"))
+    }
+
+    /// Java bb2016 `StepEndSelecting.executeStep` :158-161: `if (fEndTurn || fEndPlayerAction)`
+    /// pushes `new EndPlayerAction.SequenceParams(getGameState(), true, true, fEndTurn)` --
+    /// endPlayerAction is the literal `true`, also when only fEndTurn is set.
+    #[test]
+    fn an_ended_turn_pushes_end_player_action_true() {
+        let mut game = make_game();
+        let mut step = StepEndSelecting::new();
+        step.end_turn = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(end_flags(&out), (true, true));
+
+        let mut step = StepEndSelecting::new();
+        step.end_player_action = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(end_flags(&out), (true, false));
+    }
+
+    /// Java bb2016 `StepEndSelecting.dispatchPlayerAction` :200:
+    /// `endParams = new EndPlayerAction.SequenceParams(getGameState(), true, true, false)`, pushed
+    /// by `case MOVE` when the player is rooted (:254-256), `case REMOVE_CONFUSION` (:278-281),
+    /// `case STAND_UP` without inflictsConfusion (:282-288) and `case STAND_UP_BLITZ` (:289-292).
+    #[test]
+    fn the_dispatch_arms_that_end_the_action_push_end_player_action_true() {
+        // :254-256 a rooted MOVE
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING).change_rooted(true));
+        let out = StepEndSelecting::new().start(&mut game, &mut GameRng::new(0));
+        assert_eq!(end_flags(&out), (true, false), "rooted MOVE");
+
+        for action in [PlayerAction::RemoveConfusion, PlayerAction::StandUp, PlayerAction::StandUpBlitz] {
+            let mut game = make_game();
+            let mut step = StepEndSelecting::new();
+            step.dispatch_player_action = Some(action);
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(end_flags(&out), (true, false), "{action:?}");
+        }
     }
 
     #[test]

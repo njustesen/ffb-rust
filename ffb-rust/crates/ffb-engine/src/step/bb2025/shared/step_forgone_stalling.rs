@@ -100,13 +100,16 @@ impl StepForgoneStalling {
                 // (which writes ReportThrowAtStallingPlayer) — underworld_vs_renegades bb2025 s2.
                 game.report_list.add(ReportPlayerEvent::new(Some(player_id.clone()), Some("is stalling".into())));
                 let turn_nr = game.turn_data().turn_nr;
-                let (stalling_ev, steady_footing) =
+                // The parameter handleStaller publishes for a connecting rock:
+                // STEADY_FOOTING_CONTEXT, or DROP_PLAYER_CONTEXT from
+                // STEADY_FOOTING_OWN_ACTIVATION on (head StallingExtension.java:141).
+                let (stalling_ev, published) =
                     self.stalling_extension.handle_staller(game, &player_id, turn_nr, rng);
                 let out = StepOutcome::next()
                     .with_event(stalling_ev)
                     .with_event(GameEvent::PlayerNote { player_id, note: "is stalling".into() });
-                return match steady_footing {
-                    Some(ctx) => out.publish(StepParameter::SteadyFootingContext(Box::new(ctx))),
+                return match published {
+                    Some(param) => out.publish(param),
                     None => out,
                 };
             }

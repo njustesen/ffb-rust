@@ -110,10 +110,14 @@ impl EndPlayerAction {
         seq.add(StepId::CatchScatterThrowIn, vec![]);
         // 6 STALLING_PLAYER [END_FEEDING]
         seq.add_labelled(StepId::StallingPlayer, fl, vec![]);
-        // 7 STEADY_FOOTING (HIT_PLAYER)
-        seq.add(StepId::SteadyFooting, vec![
-            StepParameter::ApothecaryMode(ApothecaryMode::HitPlayer),
-        ]);
+        // 7 STEADY_FOOTING (HIT_PLAYER) -- gone from STEADY_FOOTING_OWN_ACTIVATION (head
+        // generator/bb2025/EndPlayerAction.java:36-37: STALLING_PLAYER, HANDLE_DROP_PLAYER_CONTEXT):
+        // the stalling rock bypasses Steady Footing (head StallingExtension.java:140-141).
+        if !params.revision.is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_OWN_ACTIVATION) {
+            seq.add(StepId::SteadyFooting, vec![
+                StepParameter::ApothecaryMode(ApothecaryMode::HitPlayer),
+            ]);
+        }
         // §U1.5 DWARFEN_GRIT, n126 (upstream 79a862196, PR #273; 0909
         // generator/bb2025/EndPlayerAction.java:35): HANDLE_DROP_PLAYER_CONTEXT for the stalling
         // rock's DropPlayerContext.
@@ -238,6 +242,27 @@ mod tests {
         };
         assert_eq!(next(ServerRevision::base()), StepId::PlaceBall);
         assert_eq!(next(ServerRevision::at("0909").unwrap()), StepId::HandleDropPlayerContext);
+    }
+
+    /// §U1.5 STEADY_FOOTING_OWN_ACTIVATION: head generator/bb2025/EndPlayerAction.java:36-38 is
+    /// STALLING_PLAYER [END_FEEDING], HANDLE_DROP_PLAYER_CONTEXT, PLACE_BALL -- no STEADY_FOOTING:
+    /// the stalling rock publishes DROP_PLAYER_CONTEXT itself (head StallingExtension.java:140-141).
+    /// Up to 1121 STEADY_FOOTING(HIT_PLAYER) stands between the two.
+    #[test]
+    fn the_end_player_action_sequence_has_no_steady_footing_from_own_activation_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let after_stalling = |rev: &str| {
+            let steps = EndPlayerAction::build_sequence(&EndPlayerActionParams {
+                revision: ServerRevision::at(rev).unwrap(), ..Default::default() });
+            let i = steps.iter().position(|s| s.step_id == StepId::StallingPlayer).unwrap();
+            (steps[i + 1].step_id, steps[i + 2].step_id,
+             steps.iter().any(|s| s.step_id == StepId::SteadyFooting), steps.len())
+        };
+        assert_eq!(after_stalling("1121"), (StepId::SteadyFooting, StepId::HandleDropPlayerContext, true, 15));
+        for rev in ["d2e1502ec", "u14head"] {
+            // head EndPlayerAction.java:25-41: 14 steps
+            assert_eq!(after_stalling(rev), (StepId::HandleDropPlayerContext, StepId::PlaceBall, false, 14), "{rev}");
+        }
     }
 
     #[test]
