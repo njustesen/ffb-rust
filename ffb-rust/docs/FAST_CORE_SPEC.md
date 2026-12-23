@@ -1841,6 +1841,23 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
   - Next: bridge payload loaders per ported kind and the runner (enter at a decision, play
     natively, drop out at an unported kind, ledger), then `InitSelecting`
     (`bb2025/shared/step_init_selecting.rs`, 3,820 lines) and the activation block.
+  - Runner done (`ffb-fast-bridge/src/runner.rs`): one lineman game goes through with no
+    difference and every decision accounted for; nothing is native yet because no waiting step
+    kind is ported.
+  - **What the first native decision needs** (read from `step_init_selecting.rs`; the plain
+    MOVE declaration, `ActivatePlayer { Move }`, which parks): (a) the action type with the
+    `PlayerActionChoice` splits (`split_shot_to_nothing`, `split_incorporeal`, `split_fired`);
+    (b) `TurnActionLimitService::allows`; (c) `util_server_steps::change_player_action` →
+    `change_acting_player` (retire the old acting player, granted-skill cleanup, strength with
+    modifiers, standing up, MOVING base, the Squig Rage undeclared-action rule), which needs
+    player stats and skills in `MatchStatic` (F3.2, not written yet); (d)
+    `UtilServerPlayerMove::update_move_squares` and `ServerUtilBlock::update_dice_decorations`
+    (both stored state in the engine: move squares are read by `StepInitMoving`; decide which
+    of the two the fast state stores and which it derives); (e) `check_for_staller` →
+    `find_pick_up_partners`, `StallingExtension::is_considered_stalling` (a route search);
+    (f) `apply_moving_activation_updates`. A step arm that is not ported yet needs a
+    `Flow::Unported` so the step can drop out after looking at the command. Order: F3.2
+    `MatchStatic`, then (c), (d), (f), (b), (e), then the `Move` arm and `execute_step`.
   - **To report to the user** (ground rule 1, suspected engine items, not verified by a run):
     `nondeterminism.md` lists 23 hash-order sites that may reach dice or prompts, among them
     `skill_behaviour/registry.rs:67` (equal-priority hooks run in hash order),
