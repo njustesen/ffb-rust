@@ -1,0 +1,205 @@
+//! `StepDivingTackle` (`ffb-engine/src/step/action/move_/step_diving_tackle.rs`) with the
+//! bb2025 hook that is the whole step:
+//! `ffb-engine/src/skill_behaviour/bb2025/diving_tackle_behaviour.rs`
+//! (`execute_step_optional_dodge_modifiers`, then `finish`).
+//!
+//! Ported: the decision when nobody can dive (the defender is cleared, "not used" is
+//! published), and the tail for a decision already made: not used goes on, used goes to the
+//! success label.
+//!
+//! Unported: an eligible diving tackler after a dodge roll (the player choice), and an entry
+//! loaded from JSON whose `usingDivingTackle` reads false (absent and false load alike).
+//!
+//! Payload: the success label, from, to (`Coord::pack`, 0 = none), the dodge roll, using
+//! diving tackle (1 = `Some(true)`). `Entry::phase`: [`BUILT`] when a sequence gave the success
+//! label, [`DECIDED`] when `using_diving_tackle` is `Some(..)`. Not held: break tackle, the
+//! modifying skill and the selected modifier skills (this flow reads none of them).
+
+use crate::board::NO_SLOT;
+use crate::dice::Dice;
+use crate::enums::{Label, ParamKey};
+use crate::geom::Coord;
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::moves::has_eligible_diving_tackler;
+use crate::rules::Ctx;
+use crate::stack::Entry;
+use crate::steps::{Field, FieldKind};
+
+pub const GOTO_ON_SUCCESS: usize = 0;
+pub const FROM: usize = 1;
+pub const TO: usize = 2;
+pub const ROLL: usize = 3;
+pub const USING: usize = 4;
+
+pub const BUILT: u8 = 1;
+pub const DECIDED: u8 = 2;
+
+pub const FIELDS: &[Field] = &[
+    Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
+    Field::new("coordinateFrom", FROM, FieldKind::Coord, 0),
+    Field::new("coordinateTo", TO, FieldKind::Coord, 0),
+    Field::new("dodgeRoll", ROLL, FieldKind::Int, 0),
+    Field::flag("usingDivingTackle", USING),
+];
+pub const UNSET: &[&str] = &["usingBreakTackle", "usingModifyingSkill", "selectedDodgeModifierSkills"];
+
+/// A coordinate parameter as a payload word (0 = none); `None` for square (0, 0), which packs
+/// to the same word.
+fn coord_word(v: i32) -> Option<i16> {
+    let c = Coord::unpack(v as i16);
+    if c.is_none() {
+        Some(0)
+    } else if c.pack() == 0 {
+        None
+    } else {
+        Some(c.pack())
+    }
+}
+
+/// `start`.
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
+    let mut using = e.p[USING] != 0;
+    if !using && e.phase & DECIDED == 0 {
+        if e.phase & BUILT == 0 {
+            return Flow::Unported;
+        }
+        // `execute_step_optional_dodge_modifiers`
+        pos.g.defender = NO_SLOT;
+        if e.p[FROM] != 0 {
+            let from = Coord::unpack(e.p[FROM]);
+            if pos.board.player_at(from) == NO_SLOT {
+                let to = if e.p[TO] == 0 { from } else { Coord::unpack(e.p[TO]) };
+                if has_eligible_diving_tackler(pos, from, to) && e.p[ROLL] > 0 {
+                    return Flow::Unported;
+                }
+            }
+        }
+        e.phase |= DECIDED;
+        using = false;
+    }
+    // `finish`
+    fx.publish(ParamKey::UsingDivingTackle, using as i32);
+    if using {
+        Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8))
+    } else {
+        Flow::Next
+    }
+}
+
+/// `set_parameter`; nothing is consumed.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    match p.key {
+        ParamKey::GotoLabelOnSuccess => {
+            e.p[GOTO_ON_SUCCESS] = p.v as i16;
+            e.phase |= BUILT;
+        }
+        ParamKey::CoordinateFrom | ParamKey::CoordinateTo => {
+            let Some(w) = coord_word(p.v) else { return Recv::Unknown };
+            e.p[if p.key == ParamKey::CoordinateFrom { FROM } else { TO }] = w;
+        }
+        ParamKey::DodgeRoll => e.p[ROLL] = p.v as i16,
+        ParamKey::UsingDivingTackle => {
+            e.p[USING] = (p.v != 0) as i16;
+            e.phase |= DECIDED;
+        }
+        ParamKey::UsingBreakTackle | ParamKey::UsingModifyingSkill | ParamKey::SelectedDodgeModifierSkills => {
+            if p.v != 0 {
+                return Recv::Unknown;
+            }
+        }
+        _ => {}
+    }
+    Recv::Pass
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::{PlayerAction, SkillId, StepId};
+    use crate::geom::Path;
+    use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+    use crate::state::{opt, Position, SkillSet};
+
+    /// A mover that stepped from (5,5) to (6,5), a Diving Tackle opponent at (4,5).
+    fn ctx() -> Box<Ctx<SeededDice>> {
+        let mut c = Box::new(Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: Path::EMPTY });
+        c.pos.board.set_coord(3, Coord::new(6, 5));
+        c.pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+        c.pos.acting.slot = 3;
+        c.pos.acting.action = Some(PlayerAction::Move);
+        c.pos.board.set_coord(40, Coord::new(4, 5));
+        c.pos.board.set_state(40, PState(STANDING));
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::DivingTackle);
+        c.pos.players[40].set_skills(skills);
+        c
+    }
+
+    fn entry(roll: i32) -> Entry {
+        let mut e = Entry::new(StepId::DivingTackle);
+        let mut give = |key, v| assert_eq!(set_param(&mut e, &Param { key, v }), Recv::Pass);
+        give(ParamKey::GotoLabelOnSuccess, Label::RETRY_DODGE as i32);
+        give(ParamKey::CoordinateFrom, Coord::new(5, 5).pack() as i32);
+        give(ParamKey::CoordinateTo, Coord::new(6, 5).pack() as i32);
+        give(ParamKey::DodgeRoll, roll);
+        e
+    }
+
+    fn run(c: &mut Ctx<SeededDice>, e: &mut Entry) -> Flow {
+        let mut fx = Box::new(Fx::new());
+        start(c, e, &mut fx)
+    }
+
+    #[test]
+    fn no_dodge_roll_means_no_offer_and_the_defender_is_cleared() {
+        let mut c = ctx();
+        c.pos.g.defender = 41;
+        let mut e = entry(0);
+        assert_eq!(run(&mut c, &mut e), Flow::Next);
+        assert_eq!(c.pos.g.defender, NO_SLOT);
+        assert_eq!((e.p[USING], e.phase), (0, BUILT | DECIDED));
+    }
+
+    #[test]
+    fn an_eligible_tackler_after_a_roll_is_unported() {
+        let mut c = ctx();
+        assert_eq!(run(&mut c, &mut entry(4)), Flow::Unported);
+        // not eligible under the leaving-tackle-zone-only option when next to the target square
+        let mut c = ctx();
+        c.pos.board.set_coord(40, Coord::new(6, 4));
+        assert_eq!(run(&mut c, &mut entry(4)), Flow::Unported);
+        c.pos.g.options |= opt::DIVING_TACKLE_LEAVING_TZ_ONLY;
+        assert_eq!(run(&mut c, &mut entry(4)), Flow::Next);
+    }
+
+    #[test]
+    fn a_player_on_the_square_left_blocks_the_offer() {
+        let mut c = ctx();
+        c.pos.board.set_coord(41, Coord::new(5, 5));
+        c.pos.board.set_state(41, PState(STANDING));
+        assert_eq!(run(&mut c, &mut entry(4)), Flow::Next);
+    }
+
+    #[test]
+    fn a_decision_made_is_only_published() {
+        let mut c = ctx();
+        c.pos.g.defender = 40;
+        let mut e = entry(4);
+        set_param(&mut e, &Param { key: ParamKey::UsingDivingTackle, v: 1 });
+        assert_eq!(run(&mut c, &mut e), Flow::Goto(Label::RETRY_DODGE));
+        assert_eq!(c.pos.g.defender, 40);
+        set_param(&mut e, &Param { key: ParamKey::UsingDivingTackle, v: 0 });
+        assert_eq!(run(&mut c, &mut e), Flow::Next);
+        assert_eq!(c.pos.g.defender, 40);
+    }
+
+    #[test]
+    fn a_loaded_undecided_entry_is_unported() {
+        let mut c = ctx();
+        let mut e = Entry::new(StepId::DivingTackle);
+        e.p[GOTO_ON_SUCCESS] = Label::RETRY_DODGE as i16;
+        assert_eq!(run(&mut c, &mut e), Flow::Unported);
+    }
+}

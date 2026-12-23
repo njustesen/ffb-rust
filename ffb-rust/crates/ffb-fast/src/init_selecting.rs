@@ -32,11 +32,15 @@ pub const END_TURN: usize = 2;
 pub const END_PLAYER_ACTION: usize = 3;
 pub const FORCE_GOTO: usize = 4;
 /// `dispatch_player_action == None`.
-pub const NO_ACTION: i16 = crate::steps::NONE;
+pub const NO_ACTION: i16 = 0;
+/// The DISPATCH word of an action: its discriminant + 1, so a fresh entry holds none.
+pub const fn dispatch_word(a: PlayerAction) -> i16 {
+    a as i16 + 1
+}
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnEnd", GOTO_ON_END),
-    Field::new("dispatchPlayerAction", DISPATCH, FieldKind::PlayerAction, NO_ACTION),
+    Field::new("dispatchPlayerAction", DISPATCH, FieldKind::PlayerAction, NO_ACTION).plus_one(),
     Field::flag("endTurn", END_TURN),
     Field::flag("endPlayerAction", END_PLAYER_ACTION),
     Field::flag("forceGotoOnDispatch", FORCE_GOTO),
@@ -81,7 +85,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             // The pass window and the multiple block window: the step waits.
             Some(PlayerAction::PassMove) | Some(PlayerAction::MultipleBlock) => return Flow::Continue,
             Some(PlayerAction::Move) => {
-                e.p[DISPATCH] = PlayerAction::Move as i16;
+                e.p[DISPATCH] = dispatch_word(PlayerAction::Move);
                 return execute_step(pos, e, fx);
             }
             _ => {}
@@ -106,7 +110,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             // `Action::Move { path }`: dispatch MOVE, publish the trimmed path and its start.
             let pos = &mut ctx.pos;
             let from = if pos.acting.slot == NO_SLOT { crate::geom::Coord::NONE } else { pos.board.coord(pos.acting.slot) };
-            e.p[DISPATCH] = PlayerAction::Move as i16;
+            e.p[DISPATCH] = dispatch_word(PlayerAction::Move);
             let path = match trim_unsafe_move_stack(pos, from, &a.path, pos.acting.flag(ap::JUMPING)) {
                 Ok(p) => p,
                 Err(Unported(_)) => return Flow::Unported,
@@ -223,7 +227,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let slot = pos.acting.slot;
     if e.p[DISPATCH] != NO_ACTION && slot != NO_SLOT {
-        if e.p[DISPATCH] != PlayerAction::Move as i16 {
+        if e.p[DISPATCH] != dispatch_word(PlayerAction::Move) {
             return Flow::Unported;
         }
         let standing_up = pos.acting.flag(ap::STANDING_UP);

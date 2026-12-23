@@ -60,6 +60,12 @@ fn oracle_step(json: Value) -> Result<OracleStep, String> {
 }
 
 pub fn oracle_stack(gs: &GameState) -> Result<OracleStack, String> {
+    // A step writes the keys of an upstream revision only to data of that revision
+    // (`loading_revision`); the fast core is the newest revision, so the stack is written as
+    // that.
+    let _revision = ffb_model::model::server_revision::LoadingRevision::set(
+        ffb_model::model::server_revision::ServerRevision::newest(),
+    );
     let (current, steps, self_on_stack) = gs.step_stack_json();
     Ok(OracleStack {
         current: current.map(oracle_step).transpose()?,

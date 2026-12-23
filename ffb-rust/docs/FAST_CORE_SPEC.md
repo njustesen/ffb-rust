@@ -1890,6 +1890,28 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     MOVE_STACK, a path, so the context needs one shared path buffer (refuse entry when two
     stack steps hold different paths); then `EndSelecting` and the Move sequence
     (`InitMoving` is the largest out reason after the action kind).
+  - **Whole moves native (2026-12-24).** 45 step kinds wired in `steps/mod.rs` (one module
+    each under `steps/`, contract and porting rules in its top comment; brief for a group of
+    steps in `docs/fast/STEP_PORT_BRIEF.md`): the Select tail, the activation rolls, the Move
+    sequence, falls and the loose ball (idle paths), end of player action, end of turn.
+    Generators in `seqs.rs` (Select, Move, EndPlayerAction, EndTurn; Inducement in
+    `steps/init_inducement.rs`), built with `seq.rs`. Bridge: table-driven stack loader over
+    `steps::def` (`Field` with `written` phase bits and `plus_one`), stack read as the newest
+    server revision. Payload rule learned the hard way: a fresh all-zero entry must equal the
+    engine step's default. 376 unit tests in `ffb-fast`. Runner over the same 6 games: 5,330
+    decisions, **3,995 native (75.0 %), 0 differences.** Out reasons, largest first: `Setup`
+    277, `EndFeeding` 208, `InitInducement` 131 (needs two per-team inducement bits),
+    `BlockRoll` 130, action kind 129, a target selection 115.
+    **Open inside ported steps** (each returns `Flow::Unported` at its branch): every failed
+    roll that needs an injury or a re-roll offer, the pick-up roll except Secure the Ball
+    (needs base agility in `PlayerData`), the Blood Lust roll (needs skill values), blitz
+    moves (`TurnData.blitzing_player_id`), target selection state, jump, the stalling route
+    search. `InitFeeding.endPlayerAction` is not in the engine's stack JSON, so a stack with
+    a waiting InitFeeding is not entered. Helpers duplicated across step files
+    (`check_touchdown`, `skill_roll_successful`, `no_re_roll_offer`, `check_negatraits`, the
+    inducement generator) are to be merged into shared modules.
+    **Next:** the `EndFeeding` and `InitInducement` outs, base agility for the pick-up, then
+    the Block sequence (F6.5 / F6.6), then F6.7 measure and the F6.8 gate.
   - **To report to the user** (ground rule 1, suspected engine items, not verified by a run):
     `nondeterminism.md` lists 23 hash-order sites that may reach dice or prompts, among them
     `skill_behaviour/registry.rs:67` (equal-priority hooks run in hash order),

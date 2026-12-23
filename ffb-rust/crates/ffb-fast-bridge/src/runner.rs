@@ -379,7 +379,7 @@ mod tests {
             json: serde_json::json!({"gotoLabelOnEnd": "endSelecting",
                 "dispatchPlayerAction": ffb_model::enums::PlayerAction::BlitzSelect.name()}),
         };
-        assert_eq!(load_payload(&step).unwrap().p[s::DISPATCH], ffb_fast::enums::PlayerAction::BlitzSelect as i16);
+        assert_eq!(load_payload(&step).unwrap().p[s::DISPATCH], s::dispatch_word(ffb_fast::enums::PlayerAction::BlitzSelect));
     }
 
     #[test]

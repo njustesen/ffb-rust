@@ -85,25 +85,15 @@ pub mod move_;
 pub mod move_ball_and_chain;
 pub mod trickster;
 // Group E: the tail of the Move sequence.
-#[cfg(feature = "wip_e")]
 pub mod diving_tackle;
-#[cfg(feature = "wip_e")]
 pub mod drop_diving_tackler;
-#[cfg(feature = "wip_e")]
 pub mod end_moving;
-#[cfg(feature = "wip_e")]
 pub mod fall_down;
-#[cfg(feature = "wip_e")]
 pub mod go_for_it;
-#[cfg(feature = "wip_e")]
 pub mod jump;
-#[cfg(feature = "wip_e")]
 pub mod move_dodge;
-#[cfg(feature = "wip_e")]
 pub mod pick_up;
-#[cfg(feature = "wip_e")]
 pub mod shadowing;
-#[cfg(feature = "wip_e")]
 pub mod tentacles;
 // Group F: the end of a player's action.
 pub mod end_feeding;
@@ -270,6 +260,16 @@ wired! {
     Apothecary => apothecary,
     CatchScatterThrowIn => catch_scatter_throw_in,
     TrapDoor => trap_door,
+    GoForIt => go_for_it,
+    Tentacles => tentacles,
+    Jump => jump,
+    MoveDodge => move_dodge,
+    DivingTackle => diving_tackle,
+    DropDivingTackler => drop_diving_tackler,
+    Shadowing => shadowing,
+    PickUp => pick_up,
+    FallDown => fall_down,
+    EndMoving => end_moving,
 }
 
 pub const fn ported(step: StepId) -> bool {
