@@ -1837,10 +1837,28 @@ caches its Java output; the repo and D: are cleaned up; the progress window stay
       (links to and from them fixed). `BACKLOG.md` and `FINISH_BACKLOG.md` stay: slash commands,
       `progress_window.py` and code comments name them. `CLAUDE.md` names this backlog as the
       live queue; the tracker is regenerated.
-- [ ] **U9.8 D: clean-up.** Only this project's `D:/ffb_*` folders: superseded cert output
+- [x] **U9.8 D: clean-up.** Only this project's `D:/ffb_*` folders: superseded cert output
   deleted, listed with sizes first; replays, BC data, Java cache and the last cert kept.
-- [ ] **U9.9 The soak started.** On the cert41 pair, in the background, with its row in the
+  - 2026-12-23, done: D: free 96 GB -> 515 GB. Deleted, each listed and sized first: 33 cargo
+    build caches under `D:/ffb_scratch` (`target-*`, `u81r_target`, `target_cert24srv`; 298 GB;
+    none named by a script or a running process) and 148 folders of superseded cert output
+    (121 GB): the view roots of cert14 to cert40h, the cert14 to cert40h folders of
+    `ffb_sksweep`, `ffb_options`, `ffb_gui_check`, `ffb_star` and `ffb_bcset`, and the Rust
+    replay output older than cert41 in `ffb_replay_parity`.
+  - Kept, checked present afterwards: everything of cert41 / cert41h, all Java replay output,
+    `ffb_replays`, `ffb_game_bc`, `ffb_java_cache`, the follower tapes (`ffb_scratch/u21`,
+    `u22`), `u14_head`, `wt_u15`, `ffb_upstream`, `ffb_mariadb`, `ffb_javaserver`,
+    `ffb_replay_suite`, `ffb_ledger`, `ffb_soak`. Both cert41 tallies print their rows as before.
+  - Left on purpose: the frozen binaries in `ffb_star/bin` (11 GB; the record of each cert, and
+    the Java cache is keyed to the jars); about 30 GB of mixed entries in `ffb_scratch`, where
+    saved tape sets sit among old logs (not deleted by pattern); `D:/ffb_fast` (another
+    session's); `D:/jar_backup_2026-09-16.jar` (the user's call).
+- [x] **U9.9 The soak started.** On the cert41 pair, in the background, with its row in the
   progress window; it has no end.
+  - 2026-12-23 14:57, started: `python -I scripts/soak.py --name cert41 --revision head` on
+    `ffb-parity-cert41h.exe` / `ffb-ai-cert41h.jar`, output `D:/ffb_soak/cert41/`. It gates
+    nothing; a red goes to an agent with a Rust unit test from the Java class. Milestones to
+    report: the first 1,000 games, every red, 5,000 games in a row green.
 
 ---
 
