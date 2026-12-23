@@ -1,0 +1,856 @@
+//! bb2025 `StepEndSelecting`: `ffb-engine/src/step/bb2025/shared/step_end_selecting.rs`, the
+//! last step of the Select sequence: it pushes the sequence of what was selected.
+//!
+//! Ported: the end of the turn or of the action (the EndPlayerAction sequence); the dispatch
+//! of MOVE and of the other actions that open the Move sequence (FOUL_MOVE, PASS_MOVE,
+//! THROW_TEAM_MATE_MOVE, KICK_TEAM_MATE_MOVE, HAND_OVER_MOVE, GAZE, GAZE_MOVE, PUNT_MOVE,
+//! SECURE_THE_BALL), with the path and its start or without; a pinned MOVE (the Select
+//! sequence again for a player that can gaze, else EndPlayerAction); REMOVE_CONFUSION,
+//! STAND_UP, FORGO, and STAND_UP_BLITZ once the blitz is used; the Blood Lust arm for those
+//! actions.
+//!
+//! Unported, each at its branch: every other action (their generators are not there); a
+//! STAND_UP_BLITZ that would use up the blitz (`TurnData.blitzing_player_id` is not carried);
+//! clearing the multi-block targets while a player is marked as one (the lists are not
+//! carried).
+//!
+//! Payload: end turn, end player action, the action to dispatch, the move word, the number of
+//! dice (stored and never read, as in the engine), check forgo. Sixteen fields of the engine
+//! step have no word; their parameters are taken (consumed) only with the value the field
+//! already has, any other value answers `Recv::Unknown`.
+
+use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::dice::Dice;
+use crate::enums::{ParamKey, PlayerAction, SkillId};
+use crate::geom::Coord;
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::moves::is_moving;
+use crate::pstate::{BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_STAB_TARGET};
+use crate::rules::Ctx;
+use crate::select::change_player_action;
+use crate::seqs;
+use crate::stack::Entry;
+use crate::state::{ap, td, Position};
+use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
+
+pub const END_TURN: usize = 0;
+pub const END_PLAYER_ACTION: usize = 1;
+/// `dispatch_player_action`: 0 = none, else the `PlayerAction` discriminant + 1, so that an
+/// entry a sequence builds (all words 0) holds none.
+pub const DISPATCH: usize = 2;
+/// Bit 0: the step holds a move stack (the squares are `Ctx::path`). The bits above:
+/// `move_start`, 0 = none, else the pitch square's index + 1. The engine step's JSON has no
+/// key for `move_start`, so a loaded entry holds none.
+pub const MOVE: usize = 3;
+pub const NR_OF_DICE: usize = 4;
+pub const CHECK_FORGO: usize = 5;
+
+const HAS_MOVE_STACK: i16 = 1;
+
+/// The JSON names of `PlayerAction` (`ffb-model` `PlayerAction::name`), each at its
+/// discriminant + 1; index 0 is no action.
+pub const DISPATCH_NAMES: &[&str] = &[
+    "",
+    "move",
+    "block",
+    "blitz",
+    "blitzMove",
+    "blitzSelect",
+    "handOver",
+    "handOverMove",
+    "pass",
+    "passMove",
+    "foul",
+    "foulMove",
+    "standUp",
+    "throwTeamMate",
+    "throwTeamMateMove",
+    "removeConfusion",
+    "gaze",
+    "gazeSelect",
+    "gazeMove",
+    "multipleBlock",
+    "hailMaryPass",
+    "dumpOff",
+    "standUpBlitz",
+    "throwBomb",
+    "hailMaryBomb",
+    "swoop",
+    "kickTeamMateMove",
+    "kickTeamMate",
+    "treacherous",
+    "wisdomOfTheWhiteDwarf",
+    "throwKey",
+    "raidingParty",
+    "maximumCarnage",
+    "lookIntoMyEyes",
+    "balefulHex",
+    "allYouCanEat",
+    "putridRegurgitationMove",
+    "putridRegurgitationBlitz",
+    "putridRegurgitationBlock",
+    "kickEmBlock",
+    "kickEmBlitz",
+    "blackInk",
+    "catchOfTheDay",
+    "thenIStartedBlastin",
+    "theFlashingBlade",
+    "viciousVines",
+    "furiousOutburst",
+    "secureTheBall",
+    "breatheFire",
+    "chainsaw",
+    "stab",
+    "projectileVomit",
+    "autoGazeZoat",
+    "forgo",
+    "incorporeal",
+    "chomp",
+    "punt",
+    "puntMove",
+    "squigRage",
+];
+
+pub const FIELDS: &[Field] = &[
+    Field::flag("endTurn", END_TURN),
+    Field::flag("endPlayerAction", END_PLAYER_ACTION),
+    Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(DISPATCH_NAMES), 0),
+    Field::new("moveStack", MOVE, FieldKind::NonEmpty, 0),
+    Field::new("nrOfDice", NR_OF_DICE, FieldKind::Int, 0),
+    Field::flag("checkForgo", CHECK_FORGO),
+];
+pub const UNSET: &[&str] = &[
+    "gazeVictimId",
+    "blockDefenderId",
+    "usingStab",
+    "usingChainsaw",
+    "usingVomit",
+    "usingBreatheFire",
+    "foulDefenderId",
+    "targetCoordinate",
+    "hailMaryPass",
+    "thrownPlayerId",
+    "kickedPlayerId",
+    "selectedBlockTargets",
+    "targetPlayerId",
+    "playerAction",
+    "usingChomp",
+];
+
+/// The payload word of a dispatch action.
+pub const fn dispatch_word(a: Option<PlayerAction>) -> i16 {
+    match a {
+        Some(a) => a as i16 + 1,
+        None => 0,
+    }
+}
+
+fn dispatch_of(e: &Entry) -> Option<PlayerAction> {
+    let w = e.p[DISPATCH];
+    if w >= 1 && w as usize <= PlayerAction::COUNT {
+        Some(PlayerAction::from_u8((w - 1) as u8))
+    } else {
+        None
+    }
+}
+
+fn move_start_of(e: &Entry) -> Coord {
+    let code = e.p[MOVE] >> 1;
+    if code > 0 {
+        Coord::from_index(code as usize - 1)
+    } else {
+        Coord::NONE
+    }
+}
+
+/// `FieldModel::clear_multi_block_targets`. The target lists are not carried; with no player
+/// marked as a stab or block target there is nothing of them in the position. `false`: a
+/// player is marked, and the lists would say whose mark goes.
+fn clear_multi_block_targets(pos: &Position) -> bool {
+    let mut s = 0;
+    while s < SLOTS {
+        if pos.board.state(s as Slot).is_some_and(|ps| ps.has_bit(BIT_SELECTED_STAB_TARGET | BIT_SELECTED_BLOCK_TARGET)) {
+            return false;
+        }
+        s += 1;
+    }
+    true
+}
+
+/// `UtilPlayer::can_gaze` (BB2025): the player's skill with `inflictsConfusion` (Hypnotic Gaze
+/// is the only one, in every edition) is not marked used on the player, and the player is
+/// active. A property granted without a skill does not count.
+fn can_gaze(pos: &Position, slot: Slot) -> bool {
+    let p = &pos.players[slot as usize];
+    p.has_skill(SkillId::HypnoticGaze)
+        && !p.used.has(SkillId::HypnoticGaze)
+        && pos.board.state(slot).is_some_and(|ps| ps.is_active())
+}
+
+/// The EndPlayerAction sequence of a dispatch (`end_params`).
+fn end_action(fx: &mut Fx) -> Flow {
+    let params = seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn: false, check_forgo: false };
+    seqs::end_player_action(fx, &params);
+    Flow::Next
+}
+
+/// The EndPlayerAction parameters of the end of the turn or of the action.
+fn end_params(e: &Entry) -> seqs::EndPlayerActionParams {
+    seqs::EndPlayerActionParams {
+        feeding_allowed: true,
+        end_player_action: true,
+        end_turn: e.p[END_TURN] != 0,
+        check_forgo: e.p[CHECK_FORGO] != 0,
+    }
+}
+
+/// The Move parameters: with `with_param` the path (its length; the squares are `path`) and
+/// its start, else none. The gaze victim, the ball and chain re-roll setting and the Blood
+/// Lust action are never held: none.
+fn move_params(e: &Entry, path: &crate::geom::Path, with_param: bool) -> seqs::MoveParams {
+    let has_stack = with_param && e.p[MOVE] & HAS_MOVE_STACK != 0;
+    seqs::MoveParams {
+        move_stack_len: if has_stack { path.len() } else { 0 },
+        gaze_victim: NO_SLOT,
+        move_start: if with_param { move_start_of(e) } else { Coord::NONE },
+        bloodlust_action: None,
+    }
+}
+
+/// `start` (`execute_step`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if e.p[END_TURN] != 0 || e.p[END_PLAYER_ACTION] != 0 {
+        if !clear_multi_block_targets(&ctx.pos) {
+            return Flow::Unported;
+        }
+        seqs::end_player_action(fx, &end_params(e));
+        return Flow::Next;
+    }
+    let dispatch = dispatch_of(e);
+    if ctx.pos.acting.flag(ap::SUFFERING_BLOOD_LUST) {
+        // `bloodlust_action` is never held: the step dispatches its own action with the
+        // parameters, or the acting player's without.
+        return match dispatch {
+            // The engine changes the player action first; the BlitzBlock generator is not there.
+            Some(PlayerAction::Blitz) => Flow::Unported,
+            // GAZE: the gaze victim is forgotten; it is never held.
+            Some(dpa) => dispatch_player_action(ctx, e, fx, dpa, true),
+            None => {
+                let pos = &mut ctx.pos;
+                let slot = pos.acting.slot;
+                if pos.acting.action.is_some_and(|a| !is_moving(a)) && slot != NO_SLOT {
+                    let jumping = pos.acting.flag(ap::JUMPING);
+                    if change_player_action(pos, slot, PlayerAction::Move, jumping).is_err() {
+                        return Flow::Unported;
+                    }
+                }
+                let action = ctx.pos.acting.action.unwrap_or(PlayerAction::Move);
+                dispatch_player_action(ctx, e, fx, action, false)
+            }
+        };
+    }
+    match dispatch {
+        Some(dpa) => dispatch_player_action(ctx, e, fx, dpa, true),
+        None => {
+            let action = ctx.pos.acting.action.unwrap_or(PlayerAction::Move);
+            dispatch_player_action(ctx, e, fx, action, false)
+        }
+    }
+}
+
+/// `dispatch_player_action(player_action, with_param)`.
+fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, action: PlayerAction, with_param: bool) -> Flow {
+    let pos = &mut ctx.pos;
+    let slot = pos.acting.slot;
+    let pinned = slot != NO_SLOT && pos.board.state(slot).is_some_and(|ps| ps.is_pinned());
+    if action == PlayerAction::Move && pinned && can_gaze(pos, slot) {
+        if !clear_multi_block_targets(pos) {
+            return Flow::Unported;
+        }
+        seqs::select(fx, &seqs::SelectParams { update_persistence: false, is_blitz_move: false });
+        return Flow::Next;
+    }
+    match action {
+        PlayerAction::Move if pinned => end_action(fx),
+        PlayerAction::Move
+        | PlayerAction::FoulMove
+        | PlayerAction::PassMove
+        | PlayerAction::ThrowTeamMateMove
+        | PlayerAction::KickTeamMateMove
+        | PlayerAction::HandOverMove
+        | PlayerAction::Gaze
+        | PlayerAction::GazeMove
+        | PlayerAction::PuntMove
+        | PlayerAction::SecureTheBall => {
+            seqs::move_(fx, &move_params(e, &ctx.path, with_param));
+            Flow::Next
+        }
+        PlayerAction::RemoveConfusion => {
+            pos.acting.set_flag(ap::HAS_MOVED, true);
+            end_action(fx)
+        }
+        PlayerAction::StandUp => end_action(fx),
+        PlayerAction::StandUpBlitz => {
+            // `set_blitz_used(true)` changes nothing when the blitz is used; else it also
+            // names the blitzing player, which is not carried.
+            if !pos.active_turn().flag(td::BLITZ_USED) {
+                return Flow::Unported;
+            }
+            end_action(fx)
+        }
+        PlayerAction::Forgo => {
+            pos.acting.set_flag(ap::FORGONE, true);
+            end_action(fx)
+        }
+        _ => Flow::Unported,
+    }
+}
+
+/// A parameter of a field without a payload word: taken when it leaves the field as it is.
+fn unheld(unchanged: bool) -> Recv {
+    if unchanged {
+        Recv::Consumed
+    } else {
+        Recv::Unknown
+    }
+}
+
+/// `set_parameter` with `consumes_parameter`: every key the engine step accepts is consumed.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    match p.key {
+        ParamKey::EndTurn => e.p[END_TURN] = (p.v != 0) as i16,
+        ParamKey::EndPlayerAction => e.p[END_PLAYER_ACTION] = (p.v != 0) as i16,
+        ParamKey::CheckForgo => e.p[CHECK_FORGO] = (p.v != 0) as i16,
+        ParamKey::DispatchPlayerAction => {
+            if p.v == NONE as i32 {
+                e.p[DISPATCH] = 0;
+            } else if p.v >= 0 && (p.v as usize) < PlayerAction::COUNT {
+                e.p[DISPATCH] = p.v as i16 + 1;
+            } else {
+                return Recv::Unknown;
+            }
+        }
+        ParamKey::MoveStack => {
+            let has = p.v > 0;
+            // An emptied stack settles the Blood Lust discard in the game
+            // (`set_parameter_in_game`), which a parameter cannot reach here.
+            if !has && e.p[MOVE] & HAS_MOVE_STACK != 0 {
+                return Recv::Unknown;
+            }
+            e.p[MOVE] = (e.p[MOVE] & !HAS_MOVE_STACK) | has as i16;
+        }
+        ParamKey::MoveStart => {
+            let c = Coord::unpack(p.v as i16);
+            if !c.is_on_pitch() {
+                return Recv::Unknown;
+            }
+            e.p[MOVE] = (e.p[MOVE] & HAS_MOVE_STACK) | ((c.index() as i16 + 1) << 1);
+        }
+        ParamKey::NrOfDice => match i16::try_from(p.v) {
+            Ok(n) => e.p[NR_OF_DICE] = n,
+            Err(_) => return Recv::Unknown,
+        },
+        // The engine's fields of these three have no "none".
+        ParamKey::BlockDefenderId | ParamKey::FoulDefenderId | ParamKey::TargetCoordinate => return Recv::Unknown,
+        ParamKey::GazeVictimId | ParamKey::ThrownPlayerId | ParamKey::KickedPlayerId | ParamKey::TargetPlayerId => {
+            return unheld(p.v == NO_PLAYER as i32)
+        }
+        // USING_STAB false makes the engine's unset field `false`, which dispatches the same.
+        ParamKey::UsingStab
+        | ParamKey::UsingChainsaw
+        | ParamKey::UsingVomit
+        | ParamKey::UsingBreatheFire
+        | ParamKey::UsingChomp
+        | ParamKey::HailMaryPassFlag
+        | ParamKey::IsKickedPlayer
+        | ParamKey::BlockTargets => return unheld(p.v == 0),
+        ParamKey::BloodLustAction | ParamKey::BallAndChainRrSetting => return unheld(p.v == NONE as i32),
+        _ => return Recv::Pass,
+    }
+    Recv::Consumed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::{Label, StepId};
+    use crate::geom::Path;
+    use crate::pstate::{PState, BIT_ACTIVE, BIT_ROOTED, MOVING, STANDING};
+    use crate::state::{stat, SkillSet};
+
+    const P1: Slot = 3;
+
+    fn ctx() -> Ctx<SeededDice> {
+        Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY }
+    }
+
+    /// An acting player on (5,5), shown moving.
+    fn acting(action: PlayerAction) -> Ctx<SeededDice> {
+        let mut c = ctx();
+        c.pos.board.set_coord(P1, Coord::new(5, 5));
+        c.pos.board.set_state(P1, PState(MOVING | BIT_ACTIVE));
+        c.pos.players[P1 as usize].stats[stat::MA] = 6;
+        c.pos.acting.slot = P1;
+        c.pos.acting.action = Some(action);
+        c
+    }
+
+    fn step() -> Entry {
+        Entry::new(StepId::EndSelecting)
+    }
+
+    fn dispatching(a: PlayerAction) -> Entry {
+        step().with(DISPATCH, dispatch_word(Some(a)))
+    }
+
+    fn give(e: &mut Entry, key: ParamKey, v: i32) -> Recv {
+        set_param(e, &Param { key, v })
+    }
+
+    fn run(c: &mut Ctx<SeededDice>, e: &mut Entry) -> (Flow, Vec<Entry>) {
+        let mut fx = Box::new(Fx::new());
+        let before = *e;
+        let flow = start(c, e, &mut fx);
+        assert_eq!(*e, before, "the step keeps its fields");
+        assert_eq!(c.dice.calls, 0);
+        (flow, fx.pushed().to_vec())
+    }
+
+    fn pushed_by(build: impl Fn(&mut Fx)) -> Vec<Entry> {
+        let mut fx = Box::new(Fx::new());
+        build(&mut fx);
+        fx.pushed().to_vec()
+    }
+
+    fn end_seq(end_turn: bool, check_forgo: bool) -> Vec<Entry> {
+        pushed_by(|fx| {
+            seqs::end_player_action(
+                fx,
+                &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn, check_forgo },
+            )
+        })
+    }
+
+    fn move_seq(len: usize, start: Coord) -> Vec<Entry> {
+        pushed_by(|fx| {
+            seqs::move_(fx, &seqs::MoveParams { move_stack_len: len, gaze_victim: NO_SLOT, move_start: start, bloodlust_action: None })
+        })
+    }
+
+    #[test]
+    fn the_dispatch_names_are_one_per_action() {
+        assert_eq!(DISPATCH_NAMES.len(), PlayerAction::COUNT + 1);
+        assert_eq!(DISPATCH_NAMES[dispatch_word(Some(PlayerAction::Move)) as usize], "move");
+        assert_eq!(DISPATCH_NAMES[dispatch_word(Some(PlayerAction::StandUpBlitz)) as usize], "standUpBlitz");
+        assert_eq!(DISPATCH_NAMES[dispatch_word(Some(PlayerAction::SquigRage)) as usize], "squigRage");
+        assert_eq!(dispatch_of(&step()), None);
+        for a in PlayerAction::ALL {
+            assert_eq!(dispatch_of(&dispatching(a)), Some(a));
+        }
+        let mut names = DISPATCH_NAMES.to_vec();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), DISPATCH_NAMES.len());
+    }
+
+    /// `start_returns_next`: no acting player and nothing to dispatch opens the Move sequence
+    /// without parameters (the engine's `unwrap_or(Move)`).
+    #[test]
+    fn nothing_selected_opens_the_move_sequence() {
+        let mut c = ctx();
+        let (flow, pushed) = run(&mut c, &mut step());
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, move_seq(0, Coord::NONE));
+    }
+
+    /// `end_turn_true_pushes_end_player_action_sequence`, `end_player_action_true_pushes_sequence`,
+    /// `check_forgo_propagated_to_end_player_action_sequence`: before any dispatch.
+    #[test]
+    fn the_end_of_the_turn_or_the_action_pushes_end_player_action() {
+        for (end_turn, end_action, forgo) in [(true, false, false), (false, true, false), (true, false, true), (true, true, true)] {
+            let mut c = acting(PlayerAction::Block);
+            let mut e = dispatching(PlayerAction::Block)
+                .with(END_TURN, end_turn as i16)
+                .with(END_PLAYER_ACTION, end_action as i16)
+                .with(CHECK_FORGO, forgo as i16);
+            let position = (c.pos.acting, c.pos.board.state(P1));
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(pushed, end_seq(end_turn, forgo));
+            assert_eq!(pushed[0].step, StepId::PlaceCarriedPlayer);
+            assert_eq!((c.pos.acting, c.pos.board.state(P1)), position);
+        }
+    }
+
+    /// `ending_the_action_clears_the_multi_block_targets`: the lists are not carried, so a
+    /// marked target is unported; unmarked players change nothing.
+    #[test]
+    fn a_marked_block_target_at_the_end_is_unported() {
+        for bit in [BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_STAB_TARGET] {
+            let mut c = acting(PlayerAction::Move);
+            c.pos.board.set_coord(40, Coord::new(6, 5));
+            c.pos.board.set_state(40, PState(STANDING | bit));
+            let (flow, pushed) = run(&mut c, &mut step().with(END_PLAYER_ACTION, 1));
+            assert_eq!(flow, Flow::Unported);
+            assert!(pushed.is_empty());
+        }
+    }
+
+    /// `dispatch_player_action_move_pushes_move_sequence`, with the path InitSelecting
+    /// published: its length and its start reach the Move sequence.
+    #[test]
+    fn a_dispatched_move_pushes_the_move_sequence_with_its_path() {
+        let mut c = acting(PlayerAction::Move);
+        c.path = Path::from_slice(&[Coord::new(6, 5), Coord::new(7, 5), Coord::new(8, 6)]).unwrap();
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, PlayerAction::Move as i32), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::MoveStack, 3), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::MoveStart, Coord::new(5, 5).pack() as i32), Recv::Consumed);
+        let position = (c.pos.acting, c.pos.board.state(P1));
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, move_seq(3, Coord::new(5, 5)));
+        assert_eq!(pushed[0].step, StepId::InitMoving);
+        assert_eq!((pushed.last().unwrap().step, pushed.last().unwrap().label), (StepId::EndMoving, Label::END_MOVING));
+        assert_eq!((c.pos.acting, c.pos.board.state(P1)), position);
+    }
+
+    /// What the sequences are built with. (The steps that take these parameters are not
+    /// ported yet, so the pushed entries do not show them.)
+    #[test]
+    fn the_sequence_parameters_follow_the_fields() {
+        let path = Path::from_slice(&[Coord::new(6, 5), Coord::new(7, 5), Coord::new(8, 6)]).unwrap();
+        let mut e = step();
+        give(&mut e, ParamKey::MoveStack, 3);
+        give(&mut e, ParamKey::MoveStart, Coord::new(5, 5).pack() as i32);
+        let m = move_params(&e, &path, true);
+        assert_eq!((m.move_stack_len, m.move_start, m.gaze_victim, m.bloodlust_action), (3, Coord::new(5, 5), NO_SLOT, None));
+        let m = move_params(&e, &path, false);
+        assert_eq!((m.move_stack_len, m.move_start, m.gaze_victim, m.bloodlust_action), (0, Coord::NONE, NO_SLOT, None));
+        // A start without a stack (the trimmed path came out empty).
+        let mut e = step();
+        give(&mut e, ParamKey::MoveStack, 0);
+        give(&mut e, ParamKey::MoveStart, Coord::new(5, 5).pack() as i32);
+        let m = move_params(&e, &path, true);
+        assert_eq!((m.move_stack_len, m.move_start), (0, Coord::new(5, 5)));
+        for (end_turn, forgo) in [(false, false), (true, false), (false, true), (true, true)] {
+            let e = step().with(END_PLAYER_ACTION, 1).with(END_TURN, end_turn as i16).with(CHECK_FORGO, forgo as i16);
+            let p = end_params(&e);
+            assert_eq!((p.feeding_allowed, p.end_player_action, p.end_turn, p.check_forgo), (true, true, end_turn, forgo));
+        }
+    }
+
+    /// A dispatched move with no path (the engine's empty `move_stack`, no `move_start`).
+    #[test]
+    fn a_dispatched_move_without_a_path_pushes_the_bare_move_sequence() {
+        let mut c = acting(PlayerAction::Move);
+        c.path = Path::from_slice(&[Coord::new(9, 9)]).unwrap();
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::Move));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, move_seq(0, Coord::NONE));
+    }
+
+    /// Nothing dispatched: the acting player's action, without the parameters the step holds.
+    #[test]
+    fn the_acting_players_action_is_dispatched_without_parameters() {
+        let mut c = acting(PlayerAction::Move);
+        c.path = Path::from_slice(&[Coord::new(6, 5)]).unwrap();
+        let mut e = step();
+        give(&mut e, ParamKey::MoveStack, 1);
+        give(&mut e, ParamKey::MoveStart, Coord::new(5, 5).pack() as i32);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, move_seq(0, Coord::NONE));
+        let mut c = acting(PlayerAction::Block);
+        assert_eq!(run(&mut c, &mut step()).0, Flow::Unported);
+    }
+
+    /// The engine's Move arm: every action in it opens the Move sequence.
+    #[test]
+    fn the_moving_actions_open_the_move_sequence() {
+        for a in [
+            PlayerAction::FoulMove,
+            PlayerAction::PassMove,
+            PlayerAction::ThrowTeamMateMove,
+            PlayerAction::KickTeamMateMove,
+            PlayerAction::HandOverMove,
+            PlayerAction::Gaze,
+            PlayerAction::GazeMove,
+            PlayerAction::PuntMove,
+            PlayerAction::SecureTheBall,
+        ] {
+            let mut c = acting(a);
+            // Pinned: only MOVE itself is turned away.
+            c.pos.board.set_state(P1, PState(MOVING | BIT_ACTIVE | BIT_ROOTED));
+            let (flow, pushed) = run(&mut c, &mut dispatching(a));
+            assert_eq!(flow, Flow::Next, "{a:?}");
+            assert_eq!(pushed, move_seq(0, Coord::NONE), "{a:?}");
+        }
+    }
+
+    /// `dispatch_player_action_block_pushes_block_sequence` and its siblings (pass, foul,
+    /// blitz, blitz select, blitz move, punt, treacherous, throw keg, furious outburst): the
+    /// generators are not there. Every action outside the ported arms is unported and changes
+    /// nothing.
+    #[test]
+    fn every_other_dispatch_is_unported() {
+        let ported = [
+            PlayerAction::Move,
+            PlayerAction::FoulMove,
+            PlayerAction::PassMove,
+            PlayerAction::ThrowTeamMateMove,
+            PlayerAction::KickTeamMateMove,
+            PlayerAction::HandOverMove,
+            PlayerAction::Gaze,
+            PlayerAction::GazeMove,
+            PlayerAction::PuntMove,
+            PlayerAction::SecureTheBall,
+            PlayerAction::RemoveConfusion,
+            PlayerAction::StandUp,
+            PlayerAction::StandUpBlitz,
+            PlayerAction::Forgo,
+        ];
+        let mut n = 0;
+        for a in PlayerAction::ALL {
+            if ported.contains(&a) {
+                continue;
+            }
+            n += 1;
+            let mut c = acting(a);
+            let position = (c.pos.acting, c.pos.turn, c.pos.board.state(P1));
+            let (flow, pushed) = run(&mut c, &mut dispatching(a));
+            assert_eq!(flow, Flow::Unported, "{a:?}");
+            assert!(pushed.is_empty());
+            assert_eq!((c.pos.acting, c.pos.turn, c.pos.board.state(P1)), position);
+        }
+        assert_eq!(n, PlayerAction::COUNT - ported.len());
+        for a in [PlayerAction::Block, PlayerAction::Blitz, PlayerAction::BlitzMove, PlayerAction::Pass, PlayerAction::Foul] {
+            assert!(!ported.contains(&a));
+        }
+    }
+
+    /// The engine's `Move if pinned` arm and the gaze arm before it.
+    #[test]
+    fn a_pinned_move_ends_the_action_or_selects_again() {
+        let mut c = acting(PlayerAction::Move);
+        c.pos.board.set_state(P1, PState(MOVING | BIT_ACTIVE | BIT_ROOTED));
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::Move));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, end_seq(false, false));
+
+        let gazer = |used: bool, active: bool| {
+            let mut c = acting(PlayerAction::Move);
+            c.pos.board.set_state(P1, PState(MOVING | BIT_ROOTED | if active { BIT_ACTIVE } else { 0 }));
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::HypnoticGaze);
+            c.pos.players[P1 as usize].set_skills(skills);
+            if used {
+                c.pos.players[P1 as usize].used.insert(SkillId::HypnoticGaze);
+            }
+            c
+        };
+        let select = pushed_by(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: false, is_blitz_move: false }));
+        let (flow, pushed) = run(&mut gazer(false, true), &mut dispatching(PlayerAction::Move));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, select);
+        assert_eq!(pushed[0].step, StepId::InitSelecting);
+        // A used gaze or an inactive player cannot gaze: the action ends.
+        for mut c in [gazer(true, true), gazer(false, false)] {
+            assert_eq!(run(&mut c, &mut dispatching(PlayerAction::Move)).1, end_seq(false, false));
+        }
+        // Not pinned: the gazer moves.
+        let mut c = gazer(false, true);
+        c.pos.board.set_state(P1, PState(MOVING | BIT_ACTIVE));
+        assert_eq!(run(&mut c, &mut dispatching(PlayerAction::Move)).1, move_seq(0, Coord::NONE));
+    }
+
+    /// `dispatch_player_action_stand_up_pushes_end_player_action`,
+    /// `dispatch_player_action_remove_confusion_sets_has_moved`, and FORGO.
+    #[test]
+    fn the_actions_that_only_end_push_end_player_action() {
+        for (a, flag) in [(PlayerAction::StandUp, 0), (PlayerAction::RemoveConfusion, ap::HAS_MOVED), (PlayerAction::Forgo, ap::FORGONE)] {
+            let mut c = acting(a);
+            let mut fx = Box::new(Fx::new());
+            let flags = c.pos.acting.flags;
+            assert_eq!(start(&mut c, &mut dispatching(a), &mut fx), Flow::Next, "{a:?}");
+            assert_eq!(fx.pushed(), &end_seq(false, false)[..]);
+            assert_eq!(c.pos.acting.flags, flags | flag, "{a:?}");
+        }
+    }
+
+    /// `dispatch_player_action_stand_up_blitz_sets_blitz_used`: with the blitz unused the step
+    /// would also name the blitzing player, which is not carried.
+    #[test]
+    fn a_stand_up_blitz_is_ported_only_once_the_blitz_is_used() {
+        let mut c = acting(PlayerAction::StandUpBlitz);
+        assert_eq!(run(&mut c, &mut dispatching(PlayerAction::StandUpBlitz)).0, Flow::Unported);
+        assert!(!c.pos.turn[0].flag(td::BLITZ_USED));
+        c.pos.turn[0].set_flag(td::BLITZ_USED, true);
+        let turn = c.pos.turn;
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::StandUpBlitz));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, end_seq(false, false));
+        assert_eq!(c.pos.turn, turn);
+    }
+
+    /// The Blood Lust arm with no Blood Lust action held: the dispatched action with its
+    /// parameters; without one, an acting player whose action does not move is changed to MOVE
+    /// and the Move sequence opens without parameters.
+    #[test]
+    fn a_player_suffering_blood_lust_moves() {
+        let mut c = acting(PlayerAction::Move);
+        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        c.path = Path::from_slice(&[Coord::new(6, 5)]).unwrap();
+        let mut e = dispatching(PlayerAction::Move);
+        give(&mut e, ParamKey::MoveStack, 1);
+        give(&mut e, ParamKey::MoveStart, Coord::new(5, 5).pack() as i32);
+        assert_eq!(run(&mut c, &mut e).1, move_seq(1, Coord::new(5, 5)));
+        // The acting player's own moving action, kept.
+        let mut c = acting(PlayerAction::Move);
+        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        let position = (c.pos.acting, c.pos.board.state(P1));
+        assert_eq!(run(&mut c, &mut step()).1, move_seq(0, Coord::NONE));
+        assert_eq!((c.pos.acting, c.pos.board.state(P1)), position);
+        // A block becomes a move.
+        let mut c = acting(PlayerAction::Block);
+        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        let (flow, pushed) = run(&mut c, &mut step());
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, move_seq(0, Coord::NONE));
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        assert!(c.pos.acting.flag(ap::SUFFERING_BLOOD_LUST));
+        assert!(!c.pos.move_squares.as_slice().is_empty());
+        // A dispatched blitz or block is unported.
+        for a in [PlayerAction::Blitz, PlayerAction::Block] {
+            let mut c = acting(a);
+            c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+            assert_eq!(run(&mut c, &mut dispatching(a)).0, Flow::Unported);
+        }
+    }
+
+    /// `set_parameter_move_stack`, `set_parameter_check_forgo`,
+    /// `set_parameter_dispatch_player_action`: the held fields are stored and consumed.
+    #[test]
+    fn the_held_parameters_are_stored_and_consumed() {
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::EndTurn, 1), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::EndPlayerAction, 1), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::CheckForgo, 1), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::NrOfDice, 2), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, PlayerAction::Block as i32), Recv::Consumed);
+        assert_eq!(e.p, [1, 1, dispatch_word(Some(PlayerAction::Block)), 0, 2, 1]);
+        assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, NONE as i32), Recv::Consumed);
+        assert_eq!(dispatch_of(&e), None);
+        assert_eq!(give(&mut e, ParamKey::EndTurn, 0), Recv::Consumed);
+        assert_eq!(e.p[END_TURN], 0);
+        assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, PlayerAction::COUNT as i32), Recv::Unknown);
+    }
+
+    /// The move word: the stack bit and the start live side by side, in either order.
+    #[test]
+    fn the_move_stack_and_its_start_share_a_word() {
+        for start in [Coord::new(0, 0), Coord::new(5, 5), Coord::new(25, 14)] {
+            let mut e = step();
+            assert_eq!(move_start_of(&e), Coord::NONE);
+            assert_eq!(give(&mut e, ParamKey::MoveStart, start.pack() as i32), Recv::Consumed);
+            assert_eq!((move_start_of(&e), e.p[MOVE] & HAS_MOVE_STACK), (start, 0));
+            // An empty stack over an empty stack discards nothing.
+            assert_eq!(give(&mut e, ParamKey::MoveStack, 0), Recv::Consumed);
+            assert_eq!(give(&mut e, ParamKey::MoveStack, 4), Recv::Consumed);
+            assert_eq!((move_start_of(&e), e.p[MOVE] & HAS_MOVE_STACK), (start, 1));
+            assert_eq!(give(&mut e, ParamKey::MoveStart, Coord::new(1, 2).pack() as i32), Recv::Consumed);
+            assert_eq!((move_start_of(&e), e.p[MOVE] & HAS_MOVE_STACK), (Coord::new(1, 2), 1));
+        }
+        // A loaded entry: `moveStack` non-empty is 1, no start.
+        let e = step().with(MOVE, 1);
+        assert_eq!(move_start_of(&e), Coord::NONE);
+        // A start off the pitch has no code.
+        assert_eq!(give(&mut step(), ParamKey::MoveStart, Coord::new(-1, 3).pack() as i32), Recv::Unknown);
+    }
+
+    /// `a_failed_blood_lust_discarding_a_delivered_stack_settles_the_debt`: the discard writes
+    /// the game, which a parameter cannot do here; `a_failed_blood_lust_with_no_delivered_stack_
+    /// keeps_the_debt`: nothing delivered, nothing to settle.
+    #[test]
+    fn an_emptied_move_stack_is_unknown() {
+        let mut e = step();
+        give(&mut e, ParamKey::MoveStack, 1);
+        let before = e;
+        assert_eq!(give(&mut e, ParamKey::MoveStack, 0), Recv::Unknown);
+        assert_eq!(e, before);
+        assert_eq!(give(&mut step(), ParamKey::MoveStack, 0), Recv::Consumed);
+    }
+
+    /// `set_parameter_block_defender_id`, `set_parameter_using_stab`,
+    /// `set_parameter_block_targets`: fields without a word take only the value they have.
+    #[test]
+    fn the_unheld_parameters_are_consumed_only_when_they_change_nothing() {
+        let none_player = NO_PLAYER as i32;
+        let unchanged = [
+            (ParamKey::GazeVictimId, none_player),
+            (ParamKey::ThrownPlayerId, none_player),
+            (ParamKey::KickedPlayerId, none_player),
+            (ParamKey::TargetPlayerId, none_player),
+            (ParamKey::UsingStab, 0),
+            (ParamKey::UsingChainsaw, 0),
+            (ParamKey::UsingVomit, 0),
+            (ParamKey::UsingBreatheFire, 0),
+            (ParamKey::UsingChomp, 0),
+            (ParamKey::HailMaryPassFlag, 0),
+            (ParamKey::IsKickedPlayer, 0),
+            (ParamKey::BlockTargets, 0),
+            (ParamKey::BloodLustAction, NONE as i32),
+            (ParamKey::BallAndChainRrSetting, NONE as i32),
+        ];
+        for (key, v) in unchanged {
+            let mut e = step();
+            assert_eq!(give(&mut e, key, v), Recv::Consumed, "{key:?}");
+            assert_eq!(e, step());
+        }
+        let changed = [
+            (ParamKey::BlockDefenderId, 40),
+            (ParamKey::BlockDefenderId, none_player),
+            (ParamKey::FoulDefenderId, 40),
+            (ParamKey::TargetCoordinate, Coord::new(5, 5).pack() as i32),
+            (ParamKey::GazeVictimId, 40),
+            (ParamKey::ThrownPlayerId, 4),
+            (ParamKey::KickedPlayerId, 4),
+            (ParamKey::TargetPlayerId, 40),
+            (ParamKey::UsingStab, 1),
+            (ParamKey::UsingChainsaw, 1),
+            (ParamKey::UsingVomit, 1),
+            (ParamKey::UsingBreatheFire, 1),
+            (ParamKey::UsingChomp, 1),
+            (ParamKey::HailMaryPassFlag, 1),
+            (ParamKey::IsKickedPlayer, 1),
+            (ParamKey::BlockTargets, 2),
+            (ParamKey::BloodLustAction, PlayerAction::Move as i32),
+            (ParamKey::BallAndChainRrSetting, 0),
+        ];
+        for (key, v) in changed {
+            let mut e = step();
+            assert_eq!(give(&mut e, key, v), Recv::Unknown, "{key:?}");
+            assert_eq!(e, step());
+        }
+    }
+
+    /// Keys the engine step does not accept pass through unchanged.
+    #[test]
+    fn other_parameters_pass() {
+        for key in [ParamKey::GotoLabelOnEnd, ParamKey::UpdatePersistence, ParamKey::InSelect, ParamKey::CoordinateFrom] {
+            let mut e = step();
+            assert_eq!(give(&mut e, key, 1), Recv::Pass);
+            assert_eq!(e, step());
+        }
+    }
+
+    /// The Select sequence as built gives the step BLOCK_TARGETS with none: it holds nothing.
+    #[test]
+    fn a_built_step_holds_nothing() {
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::BlockTargets, 0), Recv::Consumed);
+        assert_eq!(e, step());
+        assert_eq!((dispatch_of(&e), move_start_of(&e)), (None, Coord::NONE));
+    }
+}

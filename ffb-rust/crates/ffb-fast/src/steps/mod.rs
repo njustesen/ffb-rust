@@ -56,13 +56,9 @@ use crate::rules::{goto_label, Action, Ctx};
 use crate::stack::Entry;
 
 // Group A: the tail of the Select sequence.
-#[cfg(feature = "wip_a")]
 pub mod end_selecting;
-#[cfg(feature = "wip_a")]
 pub mod jump_up;
-#[cfg(feature = "wip_a")]
 pub mod reset_fumblerooskie;
-#[cfg(feature = "wip_a")]
 pub mod stand_up;
 // Group B: the activation rolls.
 #[cfg(feature = "wip_b")]
@@ -131,26 +127,16 @@ pub mod shadowing;
 #[cfg(feature = "wip_e")]
 pub mod tentacles;
 // Group F: the end of a player's action.
-#[cfg(feature = "wip_f")]
 pub mod end_feeding;
-#[cfg(feature = "wip_f")]
 pub mod init_feeding;
-#[cfg(feature = "wip_f")]
 pub mod place_carried_player;
-#[cfg(feature = "wip_f")]
 pub mod remove_target_selection_state;
-#[cfg(feature = "wip_f")]
 pub mod stalling_player;
 // Group G: the end of a turn.
-#[cfg(feature = "wip_g")]
 pub mod end_inducement;
-#[cfg(feature = "wip_g")]
 pub mod end_turn;
-#[cfg(feature = "wip_g")]
 pub mod forgone_stalling;
-#[cfg(feature = "wip_g")]
 pub mod init_inducement;
-#[cfg(feature = "wip_g")]
 pub mod pick_me_up;
 
 /// How a JSON field of an engine step maps to a payload word.
@@ -220,34 +206,72 @@ pub struct StepDef {
     pub unset: &'static [&'static str],
 }
 
-/// The ported kinds. A kind listed here may still report single paths unported.
-pub const fn def(step: StepId) -> Option<StepDef> {
-    Some(match step {
-        StepId::GotoLabel => StepDef { fields: goto_label::FIELDS, unset: &[] },
-        StepId::InitSelecting => StepDef { fields: crate::init_selecting::FIELDS, unset: crate::init_selecting::UNSET },
-        _ => return None,
-    })
+/// The wired step modules: `kind => module`. Each has `FIELDS`, `UNSET`, `start`, `set_param`.
+macro_rules! wired {
+    ($($id:ident => $m:ident),* $(,)?) => {
+        /// The ported kinds. A kind listed here may still report single paths unported.
+        pub const fn def(step: StepId) -> Option<StepDef> {
+            Some(match step {
+                StepId::GotoLabel => StepDef { fields: goto_label::FIELDS, unset: &[] },
+                StepId::InitSelecting => StepDef { fields: crate::init_selecting::FIELDS, unset: crate::init_selecting::UNSET },
+                $(StepId::$id => StepDef { fields: $m::FIELDS, unset: $m::UNSET },)*
+                _ => return None,
+            })
+        }
+
+        /// `Step::start`.
+        pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+            match e.step {
+                StepId::GotoLabel => goto_label::flow(e),
+                StepId::InitSelecting => crate::init_selecting::start(ctx, e, fx),
+                $(StepId::$id => $m::start(ctx, e, fx),)*
+                _ => Flow::Unported,
+            }
+        }
+
+        fn set_param_wired(e: &mut Entry, p: &Param) -> Option<Recv> {
+            Some(match e.step {
+                StepId::GotoLabel => goto_label::set_param(e, p),
+                StepId::InitSelecting => crate::init_selecting::set_param(e, p),
+                $(StepId::$id => $m::set_param(e, p),)*
+                _ => return None,
+            })
+        }
+    };
+}
+
+wired! {
+    ResetFumblerooskie => reset_fumblerooskie,
+    EndSelecting => end_selecting,
+    JumpUp => jump_up,
+    StandUp => stand_up,
+    PlaceCarriedPlayer => place_carried_player,
+    RemoveTargetSelectionState => remove_target_selection_state,
+    InitFeeding => init_feeding,
+    StallingPlayer => stalling_player,
+    EndFeeding => end_feeding,
+    ForgoneStalling => forgone_stalling,
+    EndTurn => end_turn,
+    InitInducement => init_inducement,
+    EndInducement => end_inducement,
+    PickMeUp => pick_me_up,
 }
 
 pub const fn ported(step: StepId) -> bool {
     def(step).is_some()
 }
 
-/// `Step::start`.
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    match e.step {
-        StepId::GotoLabel => goto_label::flow(e),
-        StepId::InitSelecting => crate::init_selecting::start(ctx, e, fx),
-        _ => Flow::Unported,
-    }
-}
-
-/// `Step::handle_command`.
+/// `Step::handle_command`. Only the kinds that wait for an action on a ported path.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     match e.step {
         // step_goto_label.rs `handle_command` = `start`.
         StepId::GotoLabel => goto_label::flow(e),
         StepId::InitSelecting => crate::init_selecting::command(ctx, e, a, fx),
+        StepId::PlaceCarriedPlayer => place_carried_player::command(ctx, e, a, fx),
+        StepId::RemoveTargetSelectionState => remove_target_selection_state::command(ctx, e, a, fx),
+        StepId::InitFeeding => init_feeding::command(ctx, e, a, fx),
+        StepId::StallingPlayer => stalling_player::command(ctx, e, a, fx),
+        StepId::EndFeeding => end_feeding::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }
@@ -270,9 +294,10 @@ pub fn init_param(e: &mut Entry, p: &Param) {
 /// parameter or change the game on receiving it (`consumers::opaque_receiver`): then nobody
 /// here knows where the delivery stops, and the answer is `Recv::Unknown`.
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    if let Some(r) = set_param_wired(e, p) {
+        return r;
+    }
     match e.step {
-        StepId::GotoLabel => goto_label::set_param(e, p),
-        StepId::InitSelecting => crate::init_selecting::set_param(e, p),
         step if crate::consumers::opaque_receiver(step) => Recv::Unknown,
         _ => {
             e.flags |= crate::stack::F_STALE;

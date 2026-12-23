@@ -42,6 +42,11 @@ pub struct Ledger {
 pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     let mut e = s.entry;
     let Some(def) = ffb_fast::steps::def(e.step) else { return Ok(e) };
+    // The engine's InitFeeding holds `end_player_action` but does not write it to its JSON
+    // (as in Java), so a waiting InitFeeding cannot be loaded.
+    if e.step == StepId::InitFeeding {
+        return Err("InitFeeding.endPlayerAction is not in the stack JSON".into());
+    }
     let obj = s.json.as_object().ok_or("step JSON is not an object")?;
     // `null`, `false`, an empty list or string: the field is not set.
     let unset = |v: &Value| match v {
