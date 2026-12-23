@@ -136,11 +136,24 @@ use kickoff::{
     scatter_roll, swarming, touchback,
 };
 pub mod pick_me_up;
+pub mod end_game;
+use end_game::{
+    assign_touchdowns, dedicated_fans, end_game as end_game_step, init_end_game, mvp, penalty_shootout, player_loss, winnings,
+};
 // Throw team-mate.
 pub mod always_hungry;
 pub mod throw_team_mate;
 pub mod end_throw_team_mate;
 pub mod init_throw_team_mate;
+// The coin and the choice to receive.
+pub mod coin_choice;
+pub mod receive_choice;
+// The foul.
+pub mod end_fouling;
+pub mod foul;
+pub mod foul_chainsaw;
+pub mod init_fouling;
+pub mod referee;
 pub mod reset_to_move;
 pub mod dispatch_scatter_player;
 pub mod init_scatter_player;
@@ -179,6 +192,15 @@ pub enum FieldKind {
     /// A `SteadyFootingContext` object → `Sfc::pack`, its low 16 bits in this word and the
     /// rest above bit 0 of `steady_footing::SKIP`; `null` or absent → 0.
     SteadyFooting,
+    /// The `InjuryResult` object of a foul → what the referee reads of it (`referee::F_*`:
+    /// held, armour broken, the armour dice a double, the injury dice a double); `null` or
+    /// absent → 0.
+    FoulFacts,
+    /// A team id → 1 for the home team, 0 for the away team.
+    HomeTeam,
+    /// A list of up to two player ids → slot + 1 in seven bits each, the first lowest; `null`
+    /// or `[]` → 0.
+    PlayerPair,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
@@ -393,6 +415,21 @@ wired! {
     Touchback => touchback,
     EndKickoff => end_kickoff,
     InitThrowTeamMate => init_throw_team_mate,
+    CoinChoice => coin_choice,
+    ReceiveChoice => receive_choice,
+    InitEndGame => init_end_game,
+    AssignTouchdowns => assign_touchdowns,
+    PenaltyShootout => penalty_shootout,
+    Mvp => mvp,
+    Winnings => winnings,
+    DedicatedFans => dedicated_fans,
+    PlayerLoss => player_loss,
+    EndGame => end_game_step,
+    InitFouling => init_fouling,
+    FoulChainsaw => foul_chainsaw,
+    Foul => foul,
+    Referee => referee,
+    EndFouling => end_fouling,
     AlwaysHungry => always_hungry,
     ThrowTeamMate => throw_team_mate,
     ResetToMove => reset_to_move,
@@ -427,6 +464,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Kickoff => kick::command(ctx, e, a, fx),
         StepId::Touchback => touchback::command(ctx, e, a, fx),
         StepId::InitThrowTeamMate => init_throw_team_mate::command(ctx, e, a, fx),
+        StepId::InitFouling => init_fouling::command(ctx, e, a, fx),
+        StepId::CoinChoice => coin_choice::command(ctx, e, a, fx),
+        StepId::ReceiveChoice => receive_choice::command(ctx, e, a, fx),
+        StepId::Mvp => mvp::command(ctx, e, a, fx),
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
         StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
         StepId::RightStuff => right_stuff::command(ctx, e, a, fx),

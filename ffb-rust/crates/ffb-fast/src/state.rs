@@ -405,6 +405,8 @@ pub mod opt {
     pub const ENABLE_GETTING_EVEN: u16 = 1 << 6;
     /// `endTurnWhenHittingAnyPlayerWithTtm`.
     pub const END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM: u16 = 1 << 7;
+    /// `extraMvp`: two MVPs a team.
+    pub const EXTRA_MVP: u16 = 1 << 8;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and
@@ -523,10 +525,29 @@ pub struct Scalars {
     /// What `StateMechanic::add_re_rolls` adds to the team's re-rolls at the start of a half:
     /// the value of the first inducement with usage REROLL, when above 0.
     pub extra_rerolls: [i8; 2],
+    /// What `StateMechanic::add_apothecaries` adds at the start of the first half: the value
+    /// of the first inducement with usage APOTHECARY (the wandering apothecaries) and of the
+    /// first with usage APOTHECARY_JOURNEYMEN (the plague doctors), each when above 0.
+    pub extra_apothecaries: [i8; 2],
+    pub extra_plague_doctors: [i8; 2],
+    /// State the end of the game reads that `Position` does not hold: a team that conceded,
+    /// admin mode. The steps of the EndGame sequence, and
+    /// `StepEndTurn` at the end of the game, are unported while it is set.
+    pub end_unheld: bool,
+    /// The option `mvpNominations` (the players a coach nominates for the MVP; 0 = none).
+    pub mvp_nominations: i8,
+    /// The players that cannot be MVP (stars, mercenaries, infamous staff): a bit per team
+    /// slot, home, away. Fixed for a game.
+    pub mvp_ineligible: [u32; 2],
     /// State the end of a drive changes that `Position` does not hold: a zapped player, a
     /// player with the Dodgy Snack enhancement. `StepEndTurn` is unported at a drive end while
     /// it is set.
     pub drive_end_unheld: bool,
+    /// State a foul reads that `Position` does not hold: the options FOUL_BONUS,
+    /// FOUL_BONUS_OUTSIDE_TACKLEZONE, SNEAKY_GIT_BAN_TO_KO, CHAINSAW_TURNOVER "allAvBreaks", an
+    /// active card that breaks armour without a roll, the prayers Fouling Frenzy and Under
+    /// Scrutiny, a Biased Referee. `StepFoul` and `StepReferee` are unported while it is set.
+    pub foul_unheld: bool,
     /// `PlayerResult::has_used_secret_weapon`, a bit per team slot.
     pub secret_weapon_used: [u32; 2],
     /// The home / the away team has the special rule Masters of Undeath (`can_raise_dead`).
@@ -664,7 +685,13 @@ impl Position {
                 team_rerolls: [0; 2],
                 team_apothecaries: [0; 2],
                 extra_rerolls: [0; 2],
+                extra_apothecaries: [0; 2],
+                extra_plague_doctors: [0; 2],
+                end_unheld: false,
+                mvp_nominations: 0,
+                mvp_ineligible: [0; 2],
                 drive_end_unheld: false,
+                foul_unheld: false,
                 secret_weapon_used: [0; 2],
                 masters_of_undeath: [false; 2],
             },

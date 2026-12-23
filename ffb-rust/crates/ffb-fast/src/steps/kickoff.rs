@@ -373,8 +373,8 @@ pub mod kick {
 /// bb2025 `StepInitKickoff`: `ffb-engine/src/step/bb2025/kickoff/step_init_kickoff.rs`.
 ///
 /// Ported: the two BEFORE_SETUP inducement sequences (the other team's, then the playing
-/// team's). Unported: START_GAME mode (the first half starts: `start_half(1)` needs the
-/// apothecary inducements, and the Master Chef rolls of the start of a half).
+/// team's); START_GAME mode (the first half starts: `end_turn::start_game`). Unported: a
+/// first half that starts on state that is not held (see `end_turn::start_game`).
 pub mod init_kickoff {
     use crate::dice::Dice;
     use crate::enums::TurnMode;
@@ -389,7 +389,7 @@ pub mod init_kickoff {
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
         // (`game.turn_mode` reads START_GAME also while the mode is still unset.)
-        if ctx.pos.g.turn_mode == TurnMode::StartGame {
+        if ctx.pos.g.turn_mode == TurnMode::StartGame && !crate::steps::end_turn::start_game(&mut ctx.pos) {
             return Flow::Unported;
         }
         let home = ctx.pos.g.home_playing;

@@ -95,6 +95,13 @@ pub mod act {
     /// `Action::ThrowTeamMate { player_id, coord }`: `a` = the named player's slot, `b` = the
     /// square as the command names it (home side), packed.
     pub const THROW_TEAM_MATE: u8 = 20;
+    /// `Action::CoinChoice { heads }`: `a` = 1 for heads.
+    pub const COIN_CHOICE: u8 = 21;
+    /// `Action::ReceiveChoice { receive }`: `a` = 1 to receive.
+    pub const RECEIVE_CHOICE: u8 = 22;
+    /// `Action::PlayerChoice` of mode MVP: the nominated players in their order, up to four,
+    /// slot + 1 in seven bits each: two in `a`, two in `b`.
+    pub const MVP_NOMINATION: u8 = 23;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

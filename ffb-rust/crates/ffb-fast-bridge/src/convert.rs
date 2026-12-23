@@ -23,6 +23,8 @@ use ffb_model::types::FieldCoordinate;
 pub struct SlotMap {
     /// Per slot the player id; empty for an unused slot.
     pub ids: Vec<String>,
+    /// The id of the home team and of the away team.
+    pub teams: [String; 2],
 }
 
 impl SlotMap {
@@ -36,7 +38,18 @@ impl SlotMap {
                 ids[base + i] = p.id.clone();
             }
         }
-        Ok(SlotMap { ids })
+        Ok(SlotMap { ids, teams: [game.team_home.id.clone(), game.team_away.id.clone()] })
+    }
+
+    /// A team id as the fast core holds a team: 1 for the home team, 0 for the away team.
+    pub fn home_team(&self, id: &str) -> Option<i16> {
+        if id == self.teams[0] {
+            Some(1)
+        } else if id == self.teams[1] {
+            Some(0)
+        } else {
+            None
+        }
     }
 
     pub fn slot(&self, id: &str) -> Option<Slot> {
@@ -332,6 +345,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             if game.options.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") == "all" {
                 bits |= opt::OVERTIME_KICKOFF_ALL;
             }
+            // `StepMvp`: `game.options.is_enabled("extraMvp")`.
+            if game.options.is_enabled("extraMvp") {
+                bits |= opt::EXTRA_MVP;
+            }
             bits
         },
         moles: {
@@ -395,8 +412,69 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             };
             [small(extra(&game.turn_data_home), "extra re-rolls")?, small(extra(&game.turn_data_away), "extra re-rolls")?]
         },
+        // `StateMechanic::add_apothecaries`: the first inducement with the usage, if its value
+        // is above 0.
+        extra_apothecaries: {
+            let extra = |t: &ffb_model::model::turn_data::TurnData| {
+                t.inducement_set
+                    .get_inducements()
+                    .into_iter()
+                    .find(|i| i.has_usage(ffb_model::inducement::usage::Usage::APOTHECARY))
+                    .filter(|i| i.value > 0)
+                    .map_or(0, |i| i.value)
+            };
+            [small(extra(&game.turn_data_home), "extra apothecaries")?, small(extra(&game.turn_data_away), "extra apothecaries")?]
+        },
+        extra_plague_doctors: {
+            let extra = |t: &ffb_model::model::turn_data::TurnData| {
+                t.inducement_set
+                    .get_inducements()
+                    .into_iter()
+                    .find(|i| i.has_usage(ffb_model::inducement::usage::Usage::APOTHECARY_JOURNEYMEN))
+                    .filter(|i| i.value > 0)
+                    .map_or(0, |i| i.value)
+            };
+            [small(extra(&game.turn_data_home), "plague doctors")?, small(extra(&game.turn_data_away), "plague doctors")?]
+        },
+        // What the EndGame steps read outside the held state, each asked as they ask it.
+        end_unheld: game.game_result.home.conceded || game.game_result.away.conceded || game.admin_mode,
+        // `StepMvp`: `get_int_option(game, "mvpNominations")`.
+        mvp_nominations: small(ffb_model::option::util_game_option::get_int_option(game, "mvpNominations"), "mvp nominations")?,
+        // `find_eligible_player_ids`: the player types that are never MVP.
+        mvp_ineligible: {
+            use ffb_model::enums::PlayerType;
+            let mut bits = [0u32; 2];
+            for p in game.team_home.players.iter().chain(game.team_away.players.iter()) {
+                if matches!(p.player_type, PlayerType::Star | PlayerType::Mercenary | PlayerType::InfamousStaff) {
+                    let s = map.slot(&p.id).ok_or_else(|| format!("player {} has no slot", p.id))? as usize;
+                    bits[s / TEAM_SLOTS] |= 1 << (s % TEAM_SLOTS);
+                }
+            }
+            bits
+        },
         drive_end_unheld: !game.zapped_players.is_empty()
             || game.team_home.players.iter().chain(game.team_away.players.iter()).any(|p| p.has_active_enhancement("Dodgy Snack")),
+        // What `InjuryTypeFoul`, `StepFoul` and the referee (`sneaky_git_behaviour::referee`)
+        // read outside the players and the board, each asked as they ask it.
+        foul_unheld: {
+            use ffb_model::inducement::usage::Usage;
+            use ffb_model::model::property::named_properties::NamedProperties;
+            use ffb_model::option::{game_option_id as id, game_option_string as text};
+            game.options.is_enabled(id::FOUL_BONUS)
+                || game.options.is_enabled(id::FOUL_BONUS_OUTSIDE_TACKLEZONE)
+                || game.options.is_enabled("sneakyGitBanToKo")
+                || game
+                    .options
+                    .get(id::CHAINSAW_TURNOVER)
+                    .unwrap_or(text::CHAINSAW_TURNOVER_KICKBACK)
+                    .eq_ignore_ascii_case(text::CHAINSAW_TURNOVER_ALL_AV_BREAKS)
+                || game.is_active(NamedProperties::FOUL_BREAKS_ARMOUR_WITHOUT_ROLL)
+                || [&game.team_home.id, &game.team_away.id]
+                    .into_iter()
+                    .any(|t| game.prayer_state.has_fouling_frenzy(t) || game.prayer_state.is_under_scrutiny(t))
+                || game.turn_data_home.inducement_set.value(Usage::SPOT_FOUL) > 0
+                || game.turn_data_away.inducement_set.value(Usage::SPOT_FOUL) > 0
+        },
         secret_weapon_used: {
             let mut bits = [0u32; 2];
             for (t, result) in [&game.game_result.home, &game.game_result.away].into_iter().enumerate() {

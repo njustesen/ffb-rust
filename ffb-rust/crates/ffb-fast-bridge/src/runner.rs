@@ -63,6 +63,7 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // Held only with their own apothecary mode (the round trip below refuses another).
         Some("ttmLanding") => kind::TTM_LANDING,
         Some("ttmHitPlayer") => kind::TTM_HIT_PLAYER,
+        Some("foul") => kind::FOUL,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -106,6 +107,46 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
     let passed = !o.get("preRegeneration").and_then(Value::as_bool).unwrap_or(true);
     let w = injury.words();
     Ok([w[0], w[1], held | if passed { ST_PASSED } else { 0 }])
+}
+
+/// The Referee step's `injuryResultDefender` (an engine `InjuryResult`) as the fast step holds
+/// it (`referee::F_*`): the result of a foul the fast core makes (as [`injury_words`] takes
+/// it, in the mode DEFENDER; its apothecary status is not read), of which the step reads whether the
+/// armour broke and whether the armour dice and the injury dice are doubles. Refused: any
+/// other result, and one without an armour roll.
+fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
+    use ffb_fast::injury::{kind, Injury};
+    use ffb_fast::steps::referee::{F_ARMOUR_BROKEN, F_ARMOUR_DOUBLE, F_HELD, F_INJURY_DOUBLE};
+    let bad = |what: &str| format!("Referee.injuryResultDefender.{what}: {v}");
+    let w = injury_words(v, map)?;
+    let injury = Injury::of_words(w[0], w[1]).ok_or_else(|| bad("injury"))?;
+    if injury.kind != kind::FOUL || injury.mode != ffb_fast::enums::ApothecaryMode::Defender {
+        return Err(bad("injuryType"));
+    }
+    let pair = |key: &str| -> Result<Option<bool>, String> {
+        match v.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Array(a)) if a.len() == 2 && a.iter().all(|d| d.as_i64().is_some()) => Ok(Some(a[0] == a[1])),
+            _ => Err(bad(key)),
+        }
+    };
+    let armour = pair("armorRoll")?.ok_or_else(|| bad("armorRoll"))?;
+    let injury_double = pair("injuryRoll")?;
+    // An injury roll exactly when the armour broke.
+    if injury_double.is_some() != injury.armor_broken {
+        return Err(bad("injuryRoll"));
+    }
+    let mut facts = F_HELD;
+    if injury.armor_broken {
+        facts |= F_ARMOUR_BROKEN;
+    }
+    if armour {
+        facts |= F_ARMOUR_DOUBLE;
+    }
+    if injury_double == Some(true) {
+        facts |= F_INJURY_DOUBLE;
+    }
+    Ok(facts)
 }
 
 /// An engine `SteadyFootingContext` (its JSON object) as `Sfc::pack`. Held: a drop-player
@@ -212,6 +253,12 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             }
             continue;
         }
+        if f.kind == FieldKind::FoulFacts {
+            if !v.is_null() {
+                e.p[f.at] = foul_facts(v, map)?;
+            }
+            continue;
+        }
         if f.kind == FieldKind::SteadyFooting {
             if !v.is_null() {
                 ffb_fast::steps::steady_footing::set_context(&mut e, steady_footing_context(v, map)?);
@@ -250,6 +297,7 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 | FieldKind::Dice
                 | FieldKind::PushbackSquare
                 | FieldKind::Injury
+                | FieldKind::FoulFacts
                 | FieldKind::SteadyFooting => 0,
                 FieldKind::Bool => v.as_bool().ok_or_else(bad)? as i16,
                 FieldKind::Int => i16::try_from(v.as_i64().ok_or_else(bad)?).map_err(|_| bad())?,
@@ -258,6 +306,15 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                     l => label_of_java(l)? as i16,
                 },
                 FieldKind::Player => map.slot(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16,
+                FieldKind::HomeTeam => map.home_team(v.as_str().ok_or_else(bad)?).ok_or_else(bad)?,
+                FieldKind::PlayerPair => {
+                    let ids = v.as_array().filter(|a| a.len() <= 2).ok_or_else(bad)?;
+                    let mut w = 0i16;
+                    for (i, id) in ids.iter().enumerate() {
+                        w |= (map.slot(id.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16 + 1) << (7 * i);
+                    }
+                    w
+                }
                 FieldKind::Coord => {
                     let xy = v.as_array().filter(|a| a.len() == 2).ok_or_else(bad)?;
                     let (x, y) = (xy[0].as_i64().ok_or_else(bad)?, xy[1].as_i64().ok_or_else(bad)?);
@@ -325,6 +382,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             map.slot(player_id)? as i16,
             ffb_fast::enums::PlayerAction::ThrowTeamMate as i16 | (map.slot(target)? as i16) << 8,
         )),
+        // A foul declared with the player to foul.
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Foul, block_defender_id: Some(target) } => {
+            Some(Action::new(
+                act::ACTIVATE_WITH_TARGET,
+                map.slot(player_id)? as i16,
+                ffb_fast::enums::PlayerAction::Foul as i16 | (map.slot(target)? as i16) << 8,
+            ))
+        }
         EngineAction::ThrowTeamMate { player_id, coord } => {
             Some(Action::new(act::THROW_TEAM_MATE, map.slot(player_id)? as i16, crate::convert::coord(*coord).ok()?.pack()))
         }
@@ -361,6 +426,20 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             Some(Action::new(act::PLACE_PLAYER, map.slot(player_id)? as i16, crate::convert::coord(*coord).ok()?.pack()))
         }
         EngineAction::ConfirmSetup => Some(Action::new(act::CONFIRM_SETUP, 0, 0)),
+        EngineAction::CoinChoice { heads } => Some(Action::new(act::COIN_CHOICE, *heads as i16, 0)),
+        EngineAction::ReceiveChoice { receive } => Some(Action::new(act::RECEIVE_CHOICE, *receive as i16, 0)),
+        // `StepMvp::handle_command`: the whole list, else the single player. Up to four fit.
+        EngineAction::PlayerChoice { player_id, player_ids, mode } if mode == "MVP" => {
+            let ids: Vec<&String> = if player_ids.is_empty() { player_id.iter().collect() } else { player_ids.iter().collect() };
+            if ids.is_empty() || ids.len() > 4 {
+                return None;
+            }
+            let mut w = [0i16; 2];
+            for (i, id) in ids.iter().enumerate() {
+                w[i / 2] |= (map.slot(id)? as i16 + 1) << (7 * (i % 2));
+            }
+            Some(Action::new(act::MVP_NOMINATION, w[0], w[1]))
+        }
         EngineAction::KickBall { coord } => Some(Action::new(act::KICK_BALL, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::Touchback { player_id } => Some(Action::new(act::TOUCHBACK, map.slot(player_id)? as i16, 0)),
         EngineAction::UseApothecary { player_id, use_apothecary, apothecary_type } => {
@@ -527,6 +606,8 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
     };
     match (current.as_ref(), f.m.current()) {
         (Some(a), Some(b)) if same(a, b) => {}
+        // The end of the game: no step waits on either side.
+        (None, None) => {}
         (a, b) => return Err(format!("waiting step: engine {a:?} fast {b:?}")),
     }
     if stack.len() != f.m.stack.len() {
@@ -592,8 +673,13 @@ pub fn diff_game_with(
         }
         let side = g.active_side();
         let action = tweak(d, p.act(&g));
+        // The fast core played this action to the end of its stack: the game is over, and the
+        // engine's game must be too, on the same position.
+        let mut ended: Option<Fast> = None;
         if let Some(f) = fast.as_mut() {
-            let halt = match action_of(&action, mp) {
+            let mapped = action_of(&action, mp);
+            let played = mapped.is_some();
+            let halt = match mapped {
                 Some(a) => f.m.apply::<Rules>(&mut f.ctx, a, &mut fx),
                 None => {
                     let at = f.m.current().map(|e| e.step);
@@ -611,11 +697,29 @@ pub fn diff_game_with(
                     ledger.differences.push(format!("seed {seed} decision {d}: buffer overflow"));
                     return;
                 }
-                Halt::Empty | Halt::Finished => fast = None,
+                Halt::Empty | Halt::Finished => {
+                    let f = fast.take();
+                    if played {
+                        ended = f;
+                    }
+                }
             }
         }
         if g.apply(side, action).is_err() {
             break;
+        }
+        if let Some(f) = &ended {
+            if !(g.is_finished() || g.current_prompt().is_none()) {
+                ledger.differences.push(format!("seed {seed} decision {d}: the fast game ended, the engine's did not"));
+                return;
+            }
+            match compare(&g, f, mp) {
+                Ok(()) => ledger.native += 1,
+                Err(e) => {
+                    ledger.differences.push(format!("seed {seed} decision {d}: at the end of the game: {e}"));
+                    return;
+                }
+            }
         }
     }
 }

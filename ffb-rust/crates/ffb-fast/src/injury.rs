@@ -469,25 +469,32 @@ pub fn casualty_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<u32> {
 /// `interpret_injury_total_bb2020`; a casualty rolls the casualty dice ([`casualty_roll`]), a
 /// Stunty player's 9 is BADLY HURT without them. `None` as [`casualty_roll`].
 pub fn injury_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, modifier: i32) -> Option<u32> {
+    injury_roll_dice(ctx, defender, modifier).0
+}
+
+/// [`injury_roll`], and whether its two D6 showed the same number (the referee of a foul
+/// looks at that).
+pub fn injury_roll_dice<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, modifier: i32) -> (Option<u32>, bool) {
     let d1 = ctx.dice.d6(RollKind::Injury);
     let d2 = ctx.dice.d6(RollKind::Injury);
+    let double = d1 == d2;
     let total = d1 + d2 + modifier;
     let p = &ctx.pos.players[defender as usize];
     let stunty = p.has_skill(SkillId::Stunty);
     let thick_skull = p.has_skill(SkillId::ThickSkull);
     if total == 7 && stunty {
-        return Some(if thick_skull { STUNNED } else { KNOCKED_OUT });
+        return (Some(if thick_skull { STUNNED } else { KNOCKED_OUT }), double);
     }
     if total == 8 && thick_skull && !stunty {
-        return Some(STUNNED);
+        return (Some(STUNNED), double);
     }
     if total == 9 && stunty {
-        return Some(BADLY_HURT);
+        return (Some(BADLY_HURT), double);
     }
     if total > 9 {
-        return casualty_roll(ctx, defender);
+        return (casualty_roll(ctx, defender), double);
     }
-    Some(if total > 7 { KNOCKED_OUT } else { STUNNED })
+    (Some(if total > 7 { KNOCKED_OUT } else { STUNNED }), double)
 }
 
 /// The part of `handle_injury` after the injury type (`evaluate_injury_context`): a knock-out
@@ -588,6 +595,121 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     }
     let base = injury_roll(ctx, defender, injury_modifier)?;
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
+}
+
+/// `UtilPlayer::find_offensive_foul_assists` less `find_defensive_foul_assists`.
+///
+/// Offensive: a player of the fouler's team with tackle zones next to the defender, not the
+/// fouler, that no player of the defender's team with tackle zones stands next to, or that
+/// can always assist a foul (Put the Boot In) and is not next to a player that cancels it.
+/// Defensive: a player of the defender's team with tackle zones next to the fouler, not the
+/// defender, with fewer than two players of the fouler's team with tackle zones next to it.
+pub fn net_foul_assists(pos: &Position, attacker: Slot, defender: Slot) -> i32 {
+    let a_home = is_home_slot(attacker);
+    let d_home = is_home_slot(defender);
+    let has_tz = |s: Slot| pos.board.state(s).is_some_and(|st| st.has_tacklezones());
+    let mut net = 0;
+    let d_coord = pos.board.coord(defender);
+    if d_coord != Coord::NONE {
+        for c in d_coord.neighbours() {
+            if !c.is_on_pitch() {
+                continue;
+            }
+            let s = pos.board.player_at(c);
+            if s == NO_SLOT || s == attacker || is_home_slot(s) != a_home || !has_tz(s) {
+                continue;
+            }
+            let mut marked = false;
+            let mut cancelled = false;
+            for n in c.neighbours() {
+                if !n.is_on_pitch() {
+                    continue;
+                }
+                let m = pos.board.player_at(n);
+                if m != NO_SLOT && is_home_slot(m) == d_home && has_tz(m) {
+                    marked = true;
+                    cancelled |= pos.players[m as usize].has_prop(prop::CANCELS_CAN_ALWAYS_ASSIST_FOULS);
+                }
+            }
+            if !marked || (pos.players[s as usize].has_prop(prop::CAN_ALWAYS_ASSIST_FOULS) && !cancelled) {
+                net += 1;
+            }
+        }
+    }
+    let a_coord = pos.board.coord(attacker);
+    if a_coord != Coord::NONE {
+        for c in a_coord.neighbours() {
+            if !c.is_on_pitch() {
+                continue;
+            }
+            let s = pos.board.player_at(c);
+            if s == NO_SLOT || s == defender || is_home_slot(s) != d_home || !has_tz(s) {
+                continue;
+            }
+            if crate::moves::adjacent_with_tacklezones(pos, a_home, c) < 2 {
+                net -= 1;
+            }
+        }
+    }
+    net
+}
+
+/// The armour dice of a foul were a double.
+pub const FOUL_ARMOUR_DOUBLE: i32 = 1;
+/// The injury dice of a foul were a double.
+pub const FOUL_INJURY_DOUBLE: i32 = 2;
+
+/// `handle_injury` for `InjuryTypeFoul` (no chainsaw): the armour roll with the net foul
+/// assists (`foul_assist_armor_modifier`: a net of -5 to 7, anything else adds nothing), which
+/// Dirty Player's 1 breaks when the roll did not; the injury roll, with Dirty Player's 1 when
+/// the armour roll did not take it. With the result, the doubles the referee looks at
+/// ([`FOUL_ARMOUR_DOUBLE`], [`FOUL_INJURY_DOUBLE`]).
+///
+/// `None`: `Scalars::foul_unheld`; a fouler and a defender of one team; a defender that is
+/// not plain; a fouler with an injury modification skill, a chainsaw or A Sneaky Pair; a
+/// broken armour of a defender with a niggling injury (`find_injury_modifiers` looks its
+/// modifier up; the fast core does not hold that table).
+pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<(Injury, i32)> {
+    if attacker as usize >= SLOTS || defender as usize >= SLOTS || ctx.pos.g.foul_unheld {
+        return None;
+    }
+    if is_home_slot(attacker) == is_home_slot(defender) {
+        return None;
+    }
+    let a = &ctx.pos.players[attacker as usize];
+    let d = &ctx.pos.players[defender as usize];
+    if !plain_defender(d) || has_modification_skill(a) || a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) || a.has_skill(SkillId::ASneakyPair) {
+        return None;
+    }
+    let av = d.stats[stat::AV] as i32;
+    let niggling = d.niggling > 0;
+    let dirty_player = a.has_skill(SkillId::DirtyPlayer);
+    let net = net_foul_assists(&ctx.pos, attacker, defender);
+    let assists = if (-5..=7).contains(&net) { net } else { 0 };
+    let d1 = ctx.dice.d6(RollKind::Armour);
+    let d2 = ctx.dice.d6(RollKind::Armour);
+    let mut doubles = if d1 == d2 { FOUL_ARMOUR_DOUBLE } else { 0 };
+    let sum = d1 + d2 + assists;
+    let (broken, injury_modifier) = if sum >= av {
+        (true, dirty_player as i32)
+    } else if dirty_player {
+        (sum + 1 >= av, 0)
+    } else {
+        (false, 0)
+    };
+    let fallen = Injury { defender, mode: ApothecaryMode::Defender, attacker, kind: kind::FOUL, ..Injury::FALL };
+    if !broken {
+        return Some((fallen, doubles));
+    }
+    if niggling {
+        return None;
+    }
+    let (base, double) = injury_roll_dice(ctx, defender, injury_modifier);
+    if double {
+        doubles |= FOUL_INJURY_DOUBLE;
+    }
+    let injury = evaluated(&ctx.pos, Injury { base: base?, armor_broken: true, ..fallen })?;
+    Some((injury, doubles))
 }
 
 /// `drop_player_rng`: the player goes PRONE and the ball he stands on comes loose. The
@@ -998,6 +1120,103 @@ mod tests {
             assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI), None, "{s:?}");
             assert_eq!(c.dice.main_calls(), 0);
         }
+    }
+
+    /// `InjuryTypeFoul`: `foul_armour_roll` (the net assists on the roll, Dirty Player only on
+    /// a roll that did not break the armour) and `foul_injury_roll` (Dirty Player when the
+    /// armour roll did not take it); `UtilPlayer::find_offensive_foul_assists` /
+    /// `find_defensive_foul_assists`.
+    #[test]
+    fn a_foul_rolls_with_its_assists_and_dirty_player() {
+        const A: Slot = 40;
+        // The fouled player P (home) lies at (5,5); the fouler A (away) stands at (6,5).
+        let game = |rolls, av| {
+            let mut c = ctx(rolls, av);
+            c.pos.board.set_state(P, PState(PRONE));
+            c.pos.board.set_coord(A, Coord::new(6, 5));
+            c.pos.board.set_state(A, PState(MOVING | BIT_ACTIVE));
+            c.pos.acting.slot = A;
+            c
+        };
+        let dirty = |c: &mut Ctx<Fixed>| {
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::DirtyPlayer);
+            c.pos.players[A as usize].set_skills(skills);
+        };
+        let foul = |c: &mut Ctx<Fixed>| {
+            let r = handle_foul(c, A, P);
+            (r.map(|(i, d)| (i.base, i.armor_broken, d)), c.dice.main_calls())
+        };
+        // No assists, no skills: 2D6 against the armour, then the injury roll.
+        assert_eq!(foul(&mut game(&[4, 4], 9)), (Some((PRONE, false, FOUL_ARMOUR_DOUBLE)), 2));
+        assert_eq!(foul(&mut game(&[4, 5, 3, 3], 9)), (Some((STUNNED, true, FOUL_INJURY_DOUBLE)), 4));
+        assert_eq!(foul(&mut game(&[3, 6, 3, 5], 9)), (Some((KNOCKED_OUT, true, 0)), 4));
+        let r = handle_foul(&mut game(&[4, 5, 3, 4], 9), A, P).unwrap().0;
+        assert_eq!((r.kind, r.mode, r.attacker, r.defender), (kind::FOUL, ApothecaryMode::Defender, A, P));
+        // Dirty Player: on an armour roll one short, and then not on the injury roll (3 + 4
+        // stays a stun); else on the injury roll (3 + 4 + 1 is a knock-out).
+        let mut c = game(&[4, 4, 3, 4], 9);
+        dirty(&mut c);
+        assert_eq!(foul(&mut c), (Some((STUNNED, true, FOUL_ARMOUR_DOUBLE)), 4));
+        let mut c = game(&[4, 5, 3, 4], 9);
+        dirty(&mut c);
+        assert_eq!(foul(&mut c), (Some((KNOCKED_OUT, true, 0)), 4));
+        let mut c = game(&[3, 4], 9);
+        dirty(&mut c);
+        assert_eq!(foul(&mut c), (Some((PRONE, false, 0)), 2));
+        // An offensive assist: a team-mate of the fouler next to the fouled player.
+        let mut c = game(&[4, 4, 1, 2], 9);
+        c.pos.board.set_coord(41, Coord::new(4, 5));
+        c.pos.board.set_state(41, PState(MOVING | BIT_ACTIVE));
+        assert_eq!(net_foul_assists(&c.pos, A, P), 1);
+        assert_eq!(foul(&mut c).0, Some((STUNNED, true, FOUL_ARMOUR_DOUBLE)));
+        // Marked by a player of the fouled team, he assists no more; that player, next to the
+        // assister only, is no defensive assist.
+        let mut c = game(&[4, 4], 9);
+        c.pos.board.set_coord(41, Coord::new(4, 5));
+        c.pos.board.set_state(41, PState(MOVING | BIT_ACTIVE));
+        c.pos.board.set_coord(5, Coord::new(3, 5));
+        c.pos.board.set_state(5, PState(MOVING | BIT_ACTIVE));
+        assert_eq!(net_foul_assists(&c.pos, A, P), 0);
+        // A defensive assist: a team-mate of the fouled player next to the fouler, with fewer
+        // than two of the fouler's team next to him (the fouler is one).
+        let mut c = game(&[4, 5], 9);
+        c.pos.board.set_coord(5, Coord::new(7, 5));
+        c.pos.board.set_state(5, PState(MOVING | BIT_ACTIVE));
+        assert_eq!(net_foul_assists(&c.pos, A, P), -1);
+        assert_eq!(foul(&mut c), (Some((PRONE, false, 0)), 2));
+        c.pos.board.set_coord(41, Coord::new(8, 5));
+        c.pos.board.set_state(41, PState(MOVING | BIT_ACTIVE));
+        assert_eq!(net_foul_assists(&c.pos, A, P), 0);
+        // A prone player assists nobody.
+        c.pos.board.set_state(5, PState(PRONE));
+        c.pos.board.set_state(41, PState(PRONE));
+        assert_eq!(net_foul_assists(&c.pos, A, P), 0);
+        // Not held: what `foul_unheld` covers, a chainsaw, A Sneaky Pair, an injury
+        // modification, a defender that is not plain (no die), a team-mate, and a broken
+        // armour of a player with a niggling injury (after the armour dice).
+        let mut c = game(&[6, 6], 9);
+        c.pos.g.foul_unheld = true;
+        assert_eq!(foul(&mut c), (None, 0));
+        for s in [SkillId::Chainsaw, SkillId::ASneakyPair, SkillId::OldPro] {
+            let mut c = game(&[6, 6], 9);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(s);
+            c.pos.players[A as usize].set_skills(skills);
+            assert_eq!(foul(&mut c), (None, 0), "{s:?}");
+        }
+        let mut c = game(&[6, 6], 9);
+        with_skill(&mut c, SkillId::DwarfenGrit);
+        assert_eq!(foul(&mut c), (None, 0));
+        let mut c = game(&[6, 6], 9);
+        assert_eq!(handle_foul(&mut c, 5, P), None);
+        assert_eq!(c.dice.main_calls(), 0);
+        let mut c = game(&[6, 6], 9);
+        c.pos.players[P as usize].niggling = 1;
+        assert_eq!(foul(&mut c), (None, 2));
+        let mut c = game(&[1, 2], 9);
+        c.pos.players[P as usize].niggling = 1;
+        assert_eq!(foul(&mut c), (Some((PRONE, false, 0)), 2));
     }
 
     /// `InjuryTypeBlock::armour_roll` / `injury_roll` for an attacker without modifiers, and

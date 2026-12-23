@@ -483,6 +483,36 @@ pub fn throw_team_mate(fx: &mut Fx, params: &ThrowTeamMateParams) {
     push(fx, &seq);
 }
 
+/// `generator/bb2025/foul.rs` `FoulParams`: the fouled player (`NO_SLOT` for none) and the
+/// chainsaw flag.
+pub struct FoulParams {
+    pub defender: Slot,
+    pub using_chainsaw: bool,
+}
+
+/// `Foul::build_sequence`.
+pub fn foul(fx: &mut Fx, params: &FoulParams) {
+    let mut seq = Seq::new();
+    let end = Label::END_FOULING;
+    let init = [(K::GotoLabelOnEnd, end as i32), (K::UsingChainsaw, params.using_chainsaw as i32), (K::FoulDefenderId, params.defender as i32)];
+    let n = if params.defender == crate::board::NO_SLOT { 2 } else { 3 };
+    seq.add(StepId::InitFouling, &init[..n]);
+    Activation { eventual_defender: params.defender, ..Activation::new(end) }.add_to(&mut seq);
+    seq.add(StepId::FoulChainsaw, &[(K::GotoLabelOnFailure, Label::APOTHECARY_ATTACKER as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Foul, &[]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::Referee, &[(K::GotoLabelOnEnd, end as i32)]);
+    seq.add(StepId::Bribes, &[(K::GotoLabelOnEnd, end as i32)]);
+    seq.add(StepId::EjectPlayer, &[(K::GotoLabelOnEnd, end as i32)]);
+    seq.jump(end);
+    seq.add_labelled(StepId::Apothecary, Label::APOTHECARY_ATTACKER, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
+    seq.add_labelled(StepId::CatchScatterThrowIn, end, &[]);
+    seq.add(StepId::EndFouling, &[]);
+    push(fx, &seq);
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams` without the Swoop step (the
 /// caller turns a swooping player away). The state is the `PlayerState` id.
 pub struct ScatterPlayerParams {
@@ -578,6 +608,21 @@ pub fn end_turn(fx: &mut Fx, check_forgo: bool) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add(StepId::EndTurn, &[]);
+    push(fx, &seq);
+}
+
+/// `generator/bb2025/end_game.rs` `EndGame::build_sequence` without admin mode, newest
+/// revision (with the AssignTouchdowns step).
+pub fn end_game(fx: &mut Fx) {
+    let mut seq = Seq::new();
+    seq.add(StepId::InitEndGame, &[(K::GotoLabelOnEnd, Label::END_GAME as i32), (K::AdminMode, 0)]);
+    seq.add(StepId::AssignTouchdowns, &[]);
+    seq.add(StepId::PenaltyShootout, &[]);
+    seq.add(StepId::Mvp, &[]);
+    seq.add(StepId::Winnings, &[]);
+    seq.add(StepId::DedicatedFans, &[]);
+    seq.add(StepId::PlayerLoss, &[]);
+    seq.add_labelled(StepId::EndGame, Label::END_GAME, &[]);
     push(fx, &seq);
 }
 

@@ -389,7 +389,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         reset_used(pos, &ONCE_PER_DRIVE_SKILLS);
     }
     // `push_next_sequence`.
-    if drive_end {
+    // The end of the second half (`drive_end_is_held`: not drawn with overtime): `end_game`,
+    // the EndGame sequence is pushed at the end and no half starts.
+    let end_game = new_half && pos.g.half == 2;
+    if end_game {
+        crate::seqs::end_game(fx);
+    } else if drive_end {
         // Half 1 ends, or a touchdown before overtime: the kick-off (`drive_end_is_held`).
         crate::seqs::kickoff(fx, false, pos.g.options & opt::ASK_FOR_KICK_AFTER_ROLL != 0);
     } else {
@@ -411,7 +416,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let pos = &mut ctx.pos;
     start_turn(pos);
-    if new_half {
+    if new_half && !end_game {
         start_half(pos, pos.g.half + 1);
     }
     Flow::Next
@@ -463,7 +468,12 @@ fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
         return false;
     }
     if new_half {
-        if pos.g.half != 1 {
+        // The second half ends the game, unless it is drawn with overtime (the overtime
+        // kick-off with its coin toss).
+        let ends_game = pos.g.half == 2
+            && !pos.g.end_unheld
+            && !(pos.g.options & opt::OVERTIME != 0 && pos.g.score[0] == pos.g.score[1]);
+        if pos.g.half != 1 && !ends_game {
             return false;
         }
         if !touchdown && pos.g.turn_mode != TurnMode::Regular {
@@ -659,6 +669,50 @@ fn start_half(pos: &mut Position, half: i8) {
     reset_used(pos, &ONCE_PER_DRIVE_SKILLS);
 }
 
+/// The START_GAME branch of bb2025 `StepInitKickoff`: `StateMechanic::start_half(1)` (with
+/// `add_apothecaries` of the first half), no chef rolls (`roll_for_chef_at_start_of_half` is
+/// false for BB2025), SETUP mode, `Game::start_turn`, `prepare_for_setup` for both teams.
+/// False, with nothing changed, when the start of a half reaches state that is not held: the
+/// uses of a CONDITIONAL_REROLL inducement, a used skill whose usage type the generated table
+/// may not list, the partner enhancement (as `drive_end_is_held` at a new half).
+pub fn start_game(pos: &mut Position) -> bool {
+    if (pos.turn[0].inducements | pos.turn[1].inducements) & ind::CONDITIONAL_REROLL != 0 {
+        return false;
+    }
+    let mut s = 0;
+    while s < SLOTS {
+        let p = &pos.players[s];
+        if p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT) {
+            return false;
+        }
+        for k in ONCE_PER_HALF_BY_FALLBACK {
+            if p.used.has(k) {
+                return false;
+            }
+        }
+        s += 1;
+    }
+    // `add_apothecaries` (home, away) comes before the re-rolls; they touch different fields.
+    for t in 0..2 {
+        pos.turn[t].apothecaries = pos.g.team_apothecaries[t];
+        let wandering = pos.g.extra_apothecaries[t];
+        if wandering > 0 {
+            pos.turn[t].apothecaries += wandering;
+            pos.turn[t].wandering_apothecaries = wandering;
+        }
+        let doctors = pos.g.extra_plague_doctors[t];
+        if doctors > 0 {
+            pos.turn[t].plague_doctors = doctors;
+        }
+    }
+    start_half(pos, 1);
+    set_turn_mode(pos, TurnMode::Setup);
+    start_turn(pos);
+    prepare_for_setup(pos, true);
+    prepare_for_setup(pos, false);
+    true
+}
+
 /// `set_parameter`: the engine step takes none.
 pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
     Recv::Pass
@@ -676,6 +730,32 @@ mod tests {
     use crate::rules::Action;
     use crate::state::{MoveSq, PlayerData};
     use crate::steps::{end_inducement, forgone_stalling, init_inducement, pick_me_up};
+
+    /// `start_game_mode_transitions_to_setup_and_calls_start_half`,
+    /// `start_half_apothecaries_set_at_half_1`, `add_apothecaries_adds_wandering_from_inducement_set`,
+    /// `add_apothecaries_adds_plague_doctors`.
+    #[test]
+    fn the_start_of_the_game_starts_the_first_half() {
+        let mut pos = Position::blank();
+        pos.g.turn_mode = TurnMode::StartGame;
+        pos.g.team_rerolls = [2, 1];
+        pos.g.team_apothecaries = [1, 0];
+        pos.g.extra_apothecaries = [1, 0];
+        pos.g.extra_plague_doctors = [0, 2];
+        pos.g.home_first_offense = true;
+        assert!(start_game(&mut pos));
+        assert_eq!(pos.g.half, 1);
+        assert_eq!(pos.g.turn_mode, TurnMode::Setup);
+        assert!(!pos.g.home_playing);
+        assert_eq!((pos.turn[0].rerolls, pos.turn[1].rerolls), (2, 1));
+        assert_eq!((pos.turn[0].apothecaries, pos.turn[0].wandering_apothecaries), (2, 1));
+        assert_eq!((pos.turn[1].apothecaries, pos.turn[1].plague_doctors), (0, 2));
+        // Not held: the uses of a conditional re-roll.
+        let mut pos = Position::blank();
+        pos.turn[1].inducements |= ind::CONDITIONAL_REROLL;
+        assert!(!start_game(&mut pos));
+        assert_eq!(pos.g.half, Position::blank().g.half);
+    }
 
     fn ctx() -> Ctx<SeededDice> {
         let mut pos = Position::blank();
@@ -1017,12 +1097,27 @@ mod tests {
         touchdown(&mut c);
         c.pos.g.drive_end_unheld = true;
         assert_eq!(run(&mut c).0, Flow::Unported);
-        // The end of the second half (the end of the game).
+        // The end of the second half: drawn with overtime (the overtime kick-off), or with a
+        // concession.
         let mut c = ctx();
         c.pos.g.half = 2;
         c.pos.turn[0].turn_nr = 8;
         c.pos.turn[1].turn_nr = 8;
+        c.pos.g.options |= opt::OVERTIME;
         assert_eq!(run(&mut c).0, Flow::Unported);
+        c.pos.g.options &= !opt::OVERTIME;
+        c.pos.g.end_unheld = true;
+        assert_eq!(run(&mut c).0, Flow::Unported);
+        // `the_end_of_the_game_pushes_end_game_in_the_tail`: else the game ends, no half
+        // starts.
+        let mut c = ctx();
+        c.pos.g.half = 2;
+        c.pos.turn[0].turn_nr = 8;
+        c.pos.turn[1].turn_nr = 8;
+        c.pos.g.options |= opt::OVERTIME;
+        c.pos.g.score = [1, 0];
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!((c.pos.g.half, c.pos.turn[0].turn_nr, c.pos.g.turn_mode), (2, 8, TurnMode::Setup));
         // The end of the first half with a mascot (its uses are not held).
         let mut c = ctx();
         c.pos.turn[0].turn_nr = 8;

@@ -57,6 +57,18 @@ const F_CHECK_FORGO: i16 = 1;
 const THROWN_SHIFT: u8 = 1;
 const THROWN_MASK: i16 = 0x7f << THROWN_SHIFT;
 
+/// `foul_defender_id` as slot + 1 in bits 8 to 14 of the CHECK_FORGO word.
+const FOULED_SHIFT: u8 = 8;
+const FOULED_MASK: i16 = 0x7f << FOULED_SHIFT;
+
+/// `foul_defender_id`, `NO_SLOT` for none.
+fn fouled_of(e: &Entry) -> Slot {
+    match (e.p[CHECK_FORGO] & FOULED_MASK) >> FOULED_SHIFT {
+        0 => NO_SLOT,
+        w => (w - 1) as Slot,
+    }
+}
+
 /// `thrown_player_id`, `NO_SLOT` for none.
 fn thrown_of(e: &Entry) -> Slot {
     match (e.p[CHECK_FORGO] & THROWN_MASK) >> THROWN_SHIFT {
@@ -137,6 +149,7 @@ pub const FIELDS: &[Field] = &[
     Field::new("nrOfDice", NR_OF_DICE, FieldKind::Int, 0),
     Field::bit("checkForgo", CHECK_FORGO, 0),
     Field::new("thrownPlayerId", CHECK_FORGO, FieldKind::Player, 0).plus_one().packed(THROWN_SHIFT, 7),
+    Field::new("foulDefenderId", CHECK_FORGO, FieldKind::Player, 0).plus_one().packed(FOULED_SHIFT, 7),
 ];
 pub const UNSET: &[&str] = &[
     "gazeVictimId",
@@ -145,7 +158,6 @@ pub const UNSET: &[&str] = &[
     "usingChainsaw",
     "usingVomit",
     "usingBreatheFire",
-    "foulDefenderId",
     "targetCoordinate",
     "hailMaryPass",
     "kickedPlayerId",
@@ -350,6 +362,13 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player, is_kicked: false });
             Flow::Next
         }
+        // The Foul sequence with the fouled player the step holds; the chainsaw flag has no
+        // word (false).
+        PlayerAction::Foul => {
+            let defender = if with_param { fouled_of(e) } else { NO_SLOT };
+            seqs::foul(fx, &seqs::FoulParams { defender, using_chainsaw: false });
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -415,8 +434,15 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
             e.phase = p.v as u8 + 1;
         }
-        // The engine's fields of these two have no "none".
-        ParamKey::FoulDefenderId | ParamKey::TargetCoordinate => return Recv::Unknown,
+        // `foul_defender_id`, slot + 1 above the thrown player.
+        ParamKey::FoulDefenderId => {
+            if p.v < 0 || p.v >= SLOTS as i32 {
+                return Recv::Unknown;
+            }
+            e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !FOULED_MASK | (p.v as i16 + 1) << FOULED_SHIFT;
+        }
+        // The engine's field has no "none".
+        ParamKey::TargetCoordinate => return Recv::Unknown,
         ParamKey::GazeVictimId | ParamKey::KickedPlayerId | ParamKey::TargetPlayerId => {
             return unheld(p.v == NO_PLAYER as i32)
         }
@@ -711,6 +737,7 @@ mod tests {
             PlayerAction::BlitzSelect,
             PlayerAction::KickEmBlitz,
             PlayerAction::ThrowTeamMate,
+            PlayerAction::Foul,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {
@@ -726,9 +753,7 @@ mod tests {
             assert_eq!((c.pos.acting, c.pos.turn, c.pos.board.state(P1)), position);
         }
         assert_eq!(n, PlayerAction::COUNT - ported.len());
-        for a in [PlayerAction::Pass, PlayerAction::Foul] {
-            assert!(!ported.contains(&a));
-        }
+        assert!(!ported.contains(&PlayerAction::Pass));
     }
 
     /// The engine's `Move if pinned` arm and the gaze arm before it.
@@ -954,7 +979,7 @@ mod tests {
         }
         let changed = [
             (ParamKey::BlockDefenderId, none_player),
-            (ParamKey::FoulDefenderId, 40),
+            (ParamKey::FoulDefenderId, none_player),
             (ParamKey::TargetCoordinate, Coord::new(5, 5).pack() as i32),
             (ParamKey::GazeVictimId, 40),
             (ParamKey::KickedPlayerId, 4),
@@ -1006,6 +1031,39 @@ mod tests {
         assert_eq!(pushed.len(), 26);
         assert_eq!(give(&mut held, ParamKey::ThrownPlayerId, NO_PLAYER as i32), Recv::Consumed);
         assert_eq!(held, step());
+    }
+
+    /// `dispatch_player_action_foul_pushes_sequence`: the Foul sequence, with the fouled player
+    /// FOUL_DEFENDER_ID gave the step; the acting player's own action builds it without one.
+    #[test]
+    fn a_dispatched_foul_pushes_its_sequence_with_the_fouled_player() {
+        let want = |defender| pushed_by(|fx| seqs::foul(fx, &seqs::FoulParams { defender, using_chainsaw: false }));
+        let mut c = acting(PlayerAction::Foul);
+        let mut e = dispatching(PlayerAction::Foul);
+        assert_eq!(give(&mut e, ParamKey::CheckForgo, 1), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::FoulDefenderId, 40), Recv::Consumed);
+        assert_eq!(e.p[CHECK_FORGO], 1 | 41 << 8);
+        assert_eq!((fouled_of(&e), thrown_of(&e)), (40, NO_SLOT));
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, want(40));
+        assert_eq!(pushed[0].step, StepId::InitFouling);
+        assert_eq!(pushed[0].p[crate::steps::init_fouling::DEFENDER], 41);
+        assert_eq!(pushed[0].p[crate::steps::init_fouling::GOTO_ON_END], Label::END_FOULING as i16);
+        assert!(pushed.iter().any(|p| p.step == StepId::SetDefender));
+        let steps = [StepId::FoulChainsaw, StepId::HandleDropPlayerContext, StepId::Foul, StepId::HandleDropPlayerContext, StepId::Apothecary, StepId::Referee, StepId::Bribes, StepId::EjectPlayer];
+        let at = pushed.iter().position(|p| p.step == StepId::FoulChainsaw).unwrap();
+        for (i, s) in steps.iter().enumerate() {
+            assert_eq!(pushed[at + i].step, *s);
+        }
+        let n = pushed.len();
+        assert_eq!((pushed[n - 1].step, pushed[n - 2].step, pushed[n - 2].label), (StepId::EndFouling, StepId::CatchScatterThrowIn, Label::END_FOULING));
+        assert_eq!((pushed[n - 3].step, pushed[n - 3].label), (StepId::Apothecary, Label::APOTHECARY_ATTACKER));
+        // Without the parameters: no fouled player, no SET_DEFENDER.
+        let mut held = step();
+        give(&mut held, ParamKey::FoulDefenderId, 40);
+        let (_, pushed) = run(&mut c, &mut held);
+        assert_eq!(pushed, want(NO_SLOT));
     }
 
     /// Keys the engine step does not accept pass through unchanged.

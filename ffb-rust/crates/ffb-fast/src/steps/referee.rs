@@ -1,0 +1,193 @@
+//! `StepReferee`: `ffb-engine/src/step/action/foul/step_referee.rs` with the bb2025 referee,
+//! `skill_behaviour/bb2025/sneaky_git_behaviour.rs` `referee` (`RefereeRules::BB2025`).
+//!
+//! Ported: no result or no acting player, the next step; else the referee spots a double of
+//! the armour dice (not looked at for a Sneaky Git whose foul did not break the armour) or,
+//! with the armour broken, of the injury dice. Spotted: the next step; else the end label.
+//!
+//! Not carried: the referee report, the whistle.
+//!
+//! Unported while `Scalars::foul_unheld`: the Biased Referee's dice, Under Scrutiny, the option
+//! SNEAKY_GIT_BAN_TO_KO, an armour broken without a roll.
+//!
+//! Payload: the end label and what the referee reads of the defender's injury result
+//! (`F_*`). The engine step holds the whole result; of a result of a foul the fast core made,
+//! these four facts are all the step reads. The doubles come with `ParamKey::FoulDoubles`
+//! (consumed here), the rest with INJURY_RESULT.
+
+use crate::board::NO_SLOT;
+use crate::dice::Dice;
+use crate::enums::{ApothecaryMode, Label, ParamKey, SkillId};
+use crate::injury::{kind, Injury, FOUL_ARMOUR_DOUBLE, FOUL_INJURY_DOUBLE};
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::rules::Ctx;
+use crate::stack::Entry;
+use crate::steps::{Field, FieldKind};
+
+pub const GOTO_ON_END: usize = 0;
+pub const FACTS: usize = 1;
+
+/// The step holds a result (`injury_result_defender` is some).
+pub const F_HELD: i16 = 1 << 0;
+pub const F_ARMOUR_BROKEN: i16 = 1 << 1;
+/// The two armour dice are equal.
+pub const F_ARMOUR_DOUBLE: i16 = 1 << 2;
+/// The two injury dice are equal.
+pub const F_INJURY_DOUBLE: i16 = 1 << 3;
+
+pub const FIELDS: &[Field] =
+    &[Field::label("gotoLabelOnEnd", GOTO_ON_END), Field::new("injuryResultDefender", FACTS, FieldKind::FoulFacts, 0)];
+pub const UNSET: &[&str] = &[];
+
+/// `start` (`execute_step`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+    let facts = e.p[FACTS];
+    if facts & F_HELD == 0 {
+        return Flow::Next;
+    }
+    let pos = &ctx.pos;
+    let fouler = pos.acting.slot;
+    if fouler == NO_SLOT {
+        return Flow::Next;
+    }
+    if pos.g.foul_unheld {
+        return Flow::Unported;
+    }
+    let broken = facts & F_ARMOUR_BROKEN != 0;
+    let sneaky_git = pos.players[fouler as usize].has_skill(SkillId::SneakyGit);
+    let mut spotted = (!sneaky_git || broken) && facts & F_ARMOUR_DOUBLE != 0;
+    if !spotted && broken {
+        spotted = facts & F_INJURY_DOUBLE != 0;
+    }
+    if spotted {
+        Flow::Next
+    } else {
+        Flow::Goto(Label::from_u8(e.p[GOTO_ON_END] as u8))
+    }
+}
+
+/// `set_parameter`: the result of the mode DEFENDER is stored, nothing of the engine's is
+/// consumed. Only the result of a foul is held.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    match p.key {
+        ParamKey::GotoLabelOnEnd => e.p[GOTO_ON_END] = p.v as i16,
+        ParamKey::FoulDoubles => {
+            e.p[FACTS] &= !(F_ARMOUR_DOUBLE | F_INJURY_DOUBLE);
+            if p.v & FOUL_ARMOUR_DOUBLE != 0 {
+                e.p[FACTS] |= F_ARMOUR_DOUBLE;
+            }
+            if p.v & FOUL_INJURY_DOUBLE != 0 {
+                e.p[FACTS] |= F_INJURY_DOUBLE;
+            }
+            return Recv::Consumed;
+        }
+        ParamKey::InjuryResult => {
+            let Some(injury) = Injury::unpack(p.v) else { return Recv::Unknown };
+            if injury.mode == ApothecaryMode::Defender {
+                if injury.kind != kind::FOUL {
+                    return Recv::Unknown;
+                }
+                e.p[FACTS] = e.p[FACTS] & !F_ARMOUR_BROKEN | F_HELD | if injury.armor_broken { F_ARMOUR_BROKEN } else { 0 };
+            }
+        }
+        _ => {}
+    }
+    Recv::Pass
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::StepId;
+    use crate::geom::Path;
+    use crate::pstate::{PRONE, STUNNED};
+    use crate::state::{Position, SkillSet};
+
+    const FOULER: u8 = 2;
+
+    fn ctx(sneaky_git: bool) -> Ctx<SeededDice> {
+        let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: Path::EMPTY };
+        c.pos.acting.slot = FOULER;
+        if sneaky_git {
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::SneakyGit);
+            c.pos.players[FOULER as usize].set_skills(skills);
+        }
+        c
+    }
+
+    fn entry(broken: bool, doubles: i32) -> Entry {
+        let mut e = Entry::new(StepId::Referee);
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnEnd, v: Label::END_FOULING as i32 });
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::FoulDoubles, v: doubles }), Recv::Consumed);
+        let injury = Injury {
+            defender: 40,
+            mode: ApothecaryMode::Defender,
+            base: if broken { STUNNED } else { PRONE },
+            armor_broken: broken,
+            attacker: FOULER,
+            kind: kind::FOUL,
+            ..Injury::FALL
+        };
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: injury.pack() }), Recv::Pass);
+        e
+    }
+
+    fn run(c: &mut Ctx<SeededDice>, e: &mut Entry) -> Flow {
+        let mut fx = Box::new(Fx::new());
+        let flow = start(c, e, &mut fx);
+        assert!(fx.published(0).is_none());
+        assert_eq!(c.dice.calls, 0);
+        flow
+    }
+
+    const END: Flow = Flow::Goto(Label::END_FOULING);
+
+    /// `no_injury_result_returns_next`, `no_acting_player_returns_next`.
+    #[test]
+    fn without_a_result_or_a_fouler_the_step_goes_on() {
+        let mut e = Entry::new(StepId::Referee);
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnEnd, v: Label::END_FOULING as i32 });
+        assert_eq!(run(&mut ctx(false), &mut e), Flow::Next);
+        let mut c = ctx(false);
+        c.pos.acting.slot = NO_SLOT;
+        assert_eq!(run(&mut c, &mut entry(false, 0)), Flow::Next);
+    }
+
+    /// `doubles_on_armor_roll_spotted`, `no_doubles_not_spotted`,
+    /// `doubles_on_injury_roll_spotted_when_armor_broken`: an injury double counts only with
+    /// the armour broken (it is not rolled otherwise).
+    #[test]
+    fn a_double_is_spotted() {
+        assert_eq!(run(&mut ctx(false), &mut entry(false, FOUL_ARMOUR_DOUBLE)), Flow::Next);
+        assert_eq!(run(&mut ctx(false), &mut entry(true, FOUL_ARMOUR_DOUBLE)), Flow::Next);
+        assert_eq!(run(&mut ctx(false), &mut entry(false, 0)), END);
+        assert_eq!(run(&mut ctx(false), &mut entry(true, 0)), END);
+        assert_eq!(run(&mut ctx(false), &mut entry(true, FOUL_INJURY_DOUBLE)), Flow::Next);
+    }
+
+    /// `sneaky_git_not_spotted_on_armor_doubles_when_armor_not_broken`; with the armour broken
+    /// the bb2025 Sneaky Git is spotted on either double.
+    #[test]
+    fn a_sneaky_git_hides_the_double_of_an_unbroken_armour() {
+        assert_eq!(run(&mut ctx(true), &mut entry(false, FOUL_ARMOUR_DOUBLE)), END);
+        assert_eq!(run(&mut ctx(true), &mut entry(true, FOUL_ARMOUR_DOUBLE)), Flow::Next);
+        assert_eq!(run(&mut ctx(true), &mut entry(true, FOUL_INJURY_DOUBLE)), Flow::Next);
+    }
+
+    /// `set_parameter`: a result of another mode is not stored; one that is no foul's is not
+    /// held; what `foul_unheld` covers is not played.
+    #[test]
+    fn only_the_defenders_foul_result_is_held() {
+        let mut e = Entry::new(StepId::Referee);
+        let other = Injury { defender: 40, mode: ApothecaryMode::Attacker, ..Injury::FALL };
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: other.pack() }), Recv::Pass);
+        assert_eq!(e, Entry::new(StepId::Referee));
+        let fall = Injury { defender: 40, mode: ApothecaryMode::Defender, ..Injury::FALL };
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: fall.pack() }), Recv::Unknown);
+        let mut c = ctx(false);
+        c.pos.g.foul_unheld = true;
+        assert_eq!(run(&mut c, &mut entry(true, 0)), Flow::Unported);
+    }
+}

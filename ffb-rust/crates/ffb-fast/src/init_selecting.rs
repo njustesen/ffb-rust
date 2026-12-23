@@ -369,6 +369,12 @@ fn activate_with_target(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Sl
     if !selectable || !limits::allows(pos, slot, Some(declared)) {
         return Flow::Continue;
     }
+    if declared == PlayerAction::Foul {
+        return match declare_foul(pos, e, slot) {
+            Ok(()) => execute_step(pos, e, fx, target, false),
+            Err(Unported(_)) => Flow::Unported,
+        };
+    }
     if declared != PlayerAction::ThrowTeamMate {
         return Flow::Unported;
     }
@@ -376,6 +382,19 @@ fn activate_with_target(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Sl
         Ok(()) => execute_step(pos, e, fx, target, false),
         Err(Unported(_)) => Flow::Unported,
     }
+}
+
+/// A FOUL declared with the player to foul: the engine replays the client's two commands, the
+/// declaration (FOUL_MOVE) and the foul (FOUL); the dispatch is FOUL (not forced), then the
+/// stand-up movement, the move squares and the stalling check.
+fn declare_foul(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
+    // `passState.reset()`: not carried (see `plain_move`).
+    change_player_action(pos, slot, PlayerAction::FoulMove, false)?;
+    change_player_action(pos, slot, PlayerAction::Foul, false)?;
+    e.p[FORCE_GOTO] = 0;
+    e.p[DISPATCH] = dispatch_word(PlayerAction::Foul);
+    apply_moving_activation_updates(pos, slot, PlayerAction::Foul)?;
+    check_for_staller(pos)
 }
 
 /// The declarations `act::ACTIVATE` carries besides MOVE and BLITZ: PASS, HAND_OVER,
@@ -483,6 +502,16 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             return if pos.acting.flag(ap::STANDING_UP) { Flow::Next } else { Flow::Goto(label) };
         }
         let standing_up = pos.acting.flag(ap::STANDING_UP);
+        if e.p[DISPATCH] == dispatch_word(PlayerAction::Foul) {
+            // With the player to foul, for EndSelecting. (A foul declared without one waits at
+            // InitFouling for a command that is not mapped.)
+            if target == NO_PLAYER {
+                return Flow::Unported;
+            }
+            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Foul as i32);
+            fx.publish(ParamKey::FoulDefenderId, target as i32);
+            return if standing_up { Flow::Next } else { Flow::Goto(label) };
+        }
         if e.p[DISPATCH] == dispatch_word(PlayerAction::Block) {
             // The block kind of a declared BLOCK is chosen at the block in BB2025
             // (`client_block_alternative` is none): the defender is the only parameter.

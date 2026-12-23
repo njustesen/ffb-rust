@@ -1,0 +1,428 @@
+//! The EndGame sequence of bb2025 (`generator/bb2025/end_game.rs`), one sub-module a step:
+//! InitEndGame, AssignTouchdowns, PenaltyShootout, Mvp, Winnings, DedicatedFans, PlayerLoss,
+//! EndGame.
+//!
+//! What these steps write is mostly the game result (winnings, awards, fan modifiers), which
+//! `Position` does not hold: they are ported for their flow and their dice. Every step is
+//! unported while `Scalars::end_unheld` is set (a concession, a finished game, admin mode).
+
+use crate::board::{Slot, TEAM_SLOTS};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{Label, ParamKey, TurnMode};
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::pstate::{MISSING, RIP};
+use crate::rules::{act, Action, Ctx};
+use crate::stack::Entry;
+use crate::state::{opt, Position};
+use crate::steps::{Field, FieldKind};
+
+/// bb2025 `StepInitEndGame`: `ffb-engine/src/step/bb2025/end/step_init_end_game.rs`.
+///
+/// Ported: END_GAME mode, no concession possible. Unported: a finished game (the goto), a
+/// concession (the scores, the SPP, TOUCHDOWNS and TEAM_ID), admin mode.
+pub mod init_end_game {
+    use super::*;
+
+    pub const GOTO_ON_END: usize = 0;
+    pub const ADMIN_MODE: usize = 1;
+
+    pub const FIELDS: &[Field] =
+        &[Field::label("gotoLabelOnEnd", GOTO_ON_END), Field::new("adminMode", ADMIN_MODE, FieldKind::Bool, 0)];
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+        if ctx.pos.g.end_unheld || e.p[ADMIN_MODE] != 0 || ctx.pos.g.status == crate::enums::GameStatus::Finished {
+            return Flow::Unported;
+        }
+        crate::steps::end_turn::set_turn_mode(&mut ctx.pos, TurnMode::EndGame);
+        ctx.pos.g.concession_possible = false;
+        Flow::Next
+    }
+
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        match p.key {
+            ParamKey::GotoLabelOnEnd => e.p[GOTO_ON_END] = p.v as i16,
+            ParamKey::AdminMode => e.p[ADMIN_MODE] = (p.v != 0) as i16,
+            _ => return Recv::Pass,
+        }
+        Recv::Consumed
+    }
+}
+
+/// `StepAssignTouchdowns` (bb2020 file, also BB2025's):
+/// `ffb-engine/src/step/bb2020/end/step_assign_touchdowns.rs`.
+///
+/// Ported: without a winning team (no concession) the step does nothing. A step that was given
+/// TOUCHDOWNS or TEAM_ID is not entered (`UNSET`), and nothing ported publishes them.
+pub mod assign_touchdowns {
+    use super::*;
+
+    pub const FIELDS: &[Field] = &[];
+    pub const UNSET: &[&str] = &["touchdowns", "teamId", "playerId"];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+        if ctx.pos.g.end_unheld {
+            return Flow::Unported;
+        }
+        Flow::Next
+    }
+
+    /// TOUCHDOWNS and TEAM_ID come only from a concession, which InitEndGame does not port.
+    pub fn set_param(_e: &mut Entry, p: &Param) -> Recv {
+        match p.key {
+            ParamKey::Touchdowns | ParamKey::TeamId => Recv::Unknown,
+            _ => Recv::Pass,
+        }
+    }
+}
+
+/// `StepPenaltyShootout`: `ffb-engine/src/step/mixed/end/step_penalty_shootout.rs`.
+///
+/// Ported: up to the second half, or with a winner, nothing happens. Unported: the shootout
+/// (a drawn game after overtime: the d6 pairs, the penalty scores, the two confirmations).
+pub mod penalty_shootout {
+    use super::*;
+
+    pub const FIELDS: &[Field] = &[];
+    pub const UNSET: &[&str] = &["confirmed", "confirmedSeconded"];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+        let g = &ctx.pos.g;
+        if g.end_unheld || (g.half > 2 && g.score[0] == g.score[1]) {
+            return Flow::Unported;
+        }
+        Flow::Next
+    }
+
+    pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
+        Recv::Pass
+    }
+}
+
+/// bb2025 `StepMvp`: `ffb-engine/src/step/bb2025/end/step_mvp.rs`.
+///
+/// Ported: the number of MVPs (one a team, two with the option extraMvp); with the option
+/// mvpNominations above 0 the nomination of each team (home first): the step waits for
+/// `act::MVP_NOMINATION`, one die with as many sides as players were nominated picks the MVP.
+///
+/// Not carried: the MVP's player result (award, SPP), the report, the dialog.
+///
+/// Unported: mvpNominations = 0 (a die over all eligible players a slot: not met); a team with
+/// no or one eligible player (the engine step then waits without a prompt); a third MVP of a
+/// team (the payload holds two); any other command.
+///
+/// Payload: the four counters, and a team's MVPs as slot + 1 in seven bits each.
+pub mod mvp {
+    use super::*;
+
+    pub const HOME_MVPS: usize = 0;
+    pub const AWAY_MVPS: usize = 1;
+    pub const HOME_CHOICES: usize = 2;
+    pub const AWAY_CHOICES: usize = 3;
+    pub const HOME_MVP: usize = 4;
+    pub const AWAY_MVP: usize = 5;
+
+    pub const FIELDS: &[Field] = &[
+        Field::new("nrOfHomeMvps", HOME_MVPS, FieldKind::Int, 0),
+        Field::new("nrOfAwayMvps", AWAY_MVPS, FieldKind::Int, 0),
+        Field::new("nrOfHomeChoices", HOME_CHOICES, FieldKind::Int, 0),
+        Field::new("nrOfAwayChoices", AWAY_CHOICES, FieldKind::Int, 0),
+        Field::new("homePlayersMvp", HOME_MVP, FieldKind::PlayerPair, 0),
+        Field::new("awayPlayersMvp", AWAY_MVP, FieldKind::PlayerPair, 0),
+    ];
+    /// Set by a command and taken by the `execute_step` of the same call.
+    pub const UNSET: &[&str] = &["homePlayersNominated", "awayPlayersNominated"];
+
+    /// Slot `i` (0 or 1) of a pair word, as slot + 1; 0 = none.
+    pub const fn pair_at(w: i16, i: usize) -> i16 {
+        (w >> (7 * i)) & 0x7f
+    }
+
+    /// The players an `act::MVP_NOMINATION` names, in their order: up to four, slot + 1 in
+    /// seven bits each, two in `a` and two in `b`.
+    fn nominee(a: &Action, i: usize) -> i16 {
+        pair_at(if i < 2 { a.a } else { a.b }, i % 2)
+    }
+
+    /// `find_eligible_player_ids`: the team's players that are not a star, a mercenary or
+    /// infamous staff and are not dead or missing.
+    fn eligible(pos: &Position, home: bool) -> usize {
+        let t = !home as usize;
+        let mut n = 0;
+        let mut i = 0;
+        while i < pos.g.team_players[t] as usize {
+            let dead = pos.board.state((t * TEAM_SLOTS + i) as Slot).is_some_and(|s| matches!(s.base(), RIP | MISSING));
+            if pos.g.mvp_ineligible[t] & (1 << i) == 0 && !dead {
+                n += 1;
+            }
+            i += 1;
+        }
+        n
+    }
+
+    /// Adds an MVP to a team's pair word; false when it holds two.
+    fn push(w: &mut i16, slot_plus_one: i16) -> bool {
+        if pair_at(*w, 0) == 0 {
+            *w = slot_plus_one;
+        } else if pair_at(*w, 1) == 0 {
+            *w |= slot_plus_one << 7;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+        execute(ctx, e, None)
+    }
+
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
+        if a.kind != act::MVP_NOMINATION || nominee(a, 0) == 0 {
+            return Flow::Unported;
+        }
+        execute(ctx, e, Some(a))
+    }
+
+    fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, nominated: Option<&Action>) -> Flow {
+        let g = &ctx.pos.g;
+        if g.end_unheld || g.mvp_nominations <= 0 {
+            return Flow::Unported;
+        }
+        // The nomination is the home team's while it has choices open (`handle_command`, asked
+        // before the counts are set, as the engine does).
+        let for_home = e.p[HOME_CHOICES] < e.p[HOME_MVPS];
+        if e.p[HOME_MVPS] == 0 && e.p[AWAY_MVPS] == 0 {
+            let n = if g.options & opt::EXTRA_MVP != 0 { 2 } else { 1 };
+            e.p[HOME_MVPS] = n;
+            e.p[AWAY_MVPS] = n;
+        }
+        if let Some(a) = nominated {
+            let mut len = 0;
+            while len < 4 && nominee(a, len) != 0 {
+                len += 1;
+            }
+            let pick = nominee(a, (ctx.dice.die(len as u32, RollKind::Other) - 1) as usize);
+            let (list, choices) = if for_home { (HOME_MVP, HOME_CHOICES) } else { (AWAY_MVP, AWAY_CHOICES) };
+            if !push(&mut e.p[list], pick) {
+                return Flow::Unported;
+            }
+            e.p[choices] += 1;
+        }
+        for (home, choices, mvps) in [(true, HOME_CHOICES, HOME_MVPS), (false, AWAY_CHOICES, AWAY_MVPS)] {
+            if e.p[choices] < e.p[mvps] {
+                // None or one eligible player: the engine step waits without a prompt.
+                return if eligible(&ctx.pos, home) > 1 { Flow::Continue } else { Flow::Unported };
+            }
+        }
+        Flow::Next
+    }
+
+    pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
+        Recv::Pass
+    }
+}
+
+/// bb2025 `StepWinnings`: `ffb-engine/src/step/bb2025/end/step_winnings.rs`. The winnings are
+/// computed, not rolled, and are part of the game result, which is not held: nothing to do.
+pub mod winnings {
+    use super::*;
+
+    pub const FIELDS: &[Field] = &[];
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(_ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+        Flow::Next
+    }
+
+    pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
+        Recv::Pass
+    }
+}
+
+/// `StepDedicatedFans`: `ffb-engine/src/step/mixed/end/step_dedicated_fans.rs`.
+///
+/// Ported: with a winner by the score a d6 for the home and a d6 for the away team; a draw
+/// rolls nothing. (The modifiers are part of the game result, not held.) Unported: a
+/// concession (a d3), a game that went to overtime (the penalty scores are not held).
+pub mod dedicated_fans {
+    use super::*;
+
+    pub const FIELDS: &[Field] = &[];
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+        let g = &ctx.pos.g;
+        if g.end_unheld || g.half > 2 {
+            return Flow::Unported;
+        }
+        if g.score[0] != g.score[1] {
+            ctx.dice.die(6, RollKind::Other);
+            ctx.dice.die(6, RollKind::Other);
+        }
+        Flow::Next
+    }
+
+    pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
+        Recv::Pass
+    }
+}
+
+/// bb2025 `StepPlayerLoss`: `ffb-engine/src/step/bb2025/end/step_player_loss.rs`.
+///
+/// Ported: without an illegal concession nothing happens. Unported: the concession (a d6 per
+/// player with three advancements: the roster positions are not held).
+pub mod player_loss {
+    use super::*;
+
+    pub const FIELDS: &[Field] = &[];
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+        if ctx.pos.g.end_unheld {
+            return Flow::Unported;
+        }
+        Flow::Next
+    }
+
+    pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
+        Recv::Pass
+    }
+}
+
+/// `StepEndGame`: `ffb-engine/src/step/game/end/step_end_game.rs`: the game is FINISHED. (The
+/// statistics dialog is not held.)
+pub mod end_game {
+    use super::*;
+
+    pub const FIELDS: &[Field] = &[];
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+        if ctx.pos.g.end_unheld {
+            return Flow::Unported;
+        }
+        ctx.pos.g.status = crate::enums::GameStatus::Finished;
+        Flow::Next
+    }
+
+    pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
+        Recv::Pass
+    }
+}
+
+/// The label of the sequence's last step.
+pub const END: Label = Label::END_GAME;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::StepId;
+    use crate::geom::Path;
+
+    struct Fixed(i32, u64, u32);
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            self.1 += 1;
+            self.2 = sides;
+            self.0
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            0
+        }
+        fn main_calls(&self) -> u64 {
+            self.1
+        }
+    }
+
+    fn ctx(die: i32) -> Ctx<Fixed> {
+        let mut c = Ctx { pos: Position::blank(), dice: Fixed(die, 0, 0), path: Path::EMPTY };
+        c.pos.g.mvp_nominations = 3;
+        c.pos.g.team_players = [11, 11];
+        c
+    }
+
+    /// `normal_game_sets_end_game_mode`, `set_parameter_goto_label`, `set_parameter_admin_mode`.
+    #[test]
+    fn init_end_game_sets_the_mode() {
+        let mut c = ctx(1);
+        c.pos.g.concession_possible = true;
+        let mut e = Entry::new(StepId::InitEndGame);
+        assert_eq!(init_end_game::set_param(&mut e, &Param { key: ParamKey::GotoLabelOnEnd, v: END as i32 }), Recv::Consumed);
+        assert_eq!(init_end_game::set_param(&mut e, &Param { key: ParamKey::AdminMode, v: 0 }), Recv::Consumed);
+        assert_eq!(init_end_game::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::EndGame);
+        assert!(!c.pos.g.concession_possible);
+        // A concession, a finished game, admin mode.
+        let mut c = ctx(1);
+        c.pos.g.end_unheld = true;
+        assert_eq!(init_end_game::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        let mut c = ctx(1);
+        e.p[init_end_game::ADMIN_MODE] = 1;
+        assert_eq!(init_end_game::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// The nomination path of `StepMvp::execute_step`: home is asked, then away; each
+    /// nomination rolls one die over the nominated players.
+    #[test]
+    fn mvp_asks_home_then_away_and_rolls_among_the_nominated() {
+        let mut c = ctx(2);
+        let mut e = Entry::new(StepId::Mvp);
+        let mut fx = Fx::new();
+        assert_eq!(mvp::start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((e.p[mvp::HOME_MVPS], e.p[mvp::AWAY_MVPS]), (1, 1));
+        assert_eq!(c.dice.1, 0);
+        // Home nominates slots 4, 7, 9: the die shows 2, slot 7.
+        let a = Action::new(act::MVP_NOMINATION, 5 | (8 << 7), 10);
+        assert_eq!(mvp::command(&mut c, &mut e, &a, &mut fx), Flow::Continue);
+        assert_eq!((c.dice.1, c.dice.2), (1, 3));
+        assert_eq!((e.p[mvp::HOME_MVP], e.p[mvp::HOME_CHOICES], e.p[mvp::AWAY_CHOICES]), (8, 1, 0));
+        // Away nominates slots 33 and 40: slot 40.
+        let a = Action::new(act::MVP_NOMINATION, 34 | (41 << 7), 0);
+        assert_eq!(mvp::command(&mut c, &mut e, &a, &mut fx), Flow::Next);
+        assert_eq!((c.dice.1, c.dice.2), (2, 2));
+        assert_eq!((e.p[mvp::AWAY_MVP], e.p[mvp::AWAY_CHOICES]), (41, 1));
+    }
+
+    #[test]
+    fn mvp_is_unported_outside_the_plain_nomination() {
+        // No nominations: the roll over all eligible players.
+        let mut c = ctx(1);
+        c.pos.g.mvp_nominations = 0;
+        let mut e = Entry::new(StepId::Mvp);
+        assert_eq!(mvp::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        // One eligible player.
+        let mut c = ctx(1);
+        c.pos.g.mvp_ineligible[0] = 0x7fe;
+        let mut e = Entry::new(StepId::Mvp);
+        assert_eq!(mvp::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        // Another command.
+        let mut c = ctx(1);
+        let mut e = Entry::new(StepId::Mvp);
+        assert_eq!(mvp::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
+        // The extra MVP: two a team.
+        let mut c = ctx(1);
+        c.pos.g.options |= opt::EXTRA_MVP;
+        let mut e = Entry::new(StepId::Mvp);
+        assert_eq!(mvp::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((e.p[mvp::HOME_MVPS], e.p[mvp::AWAY_MVPS]), (2, 2));
+    }
+
+    /// `StepDedicatedFans::execute_step`: a winner rolls a d6 a team, a draw nothing.
+    #[test]
+    fn dedicated_fans_roll_only_with_a_winner() {
+        let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(3), path: Path::EMPTY };
+        c.pos.g.half = 2;
+        let mut e = Entry::new(StepId::DedicatedFans);
+        assert_eq!(dedicated_fans::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.calls, 0);
+        c.pos.g.score = [2, 1];
+        assert_eq!(dedicated_fans::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.calls, 2);
+        c.pos.g.half = 3;
+        assert_eq!(dedicated_fans::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        assert_eq!(penalty_shootout::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        c.pos.g.score = [1, 1];
+        assert_eq!(penalty_shootout::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+    }
+}
