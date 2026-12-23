@@ -134,17 +134,15 @@ impl StepEndFeeding {
         }
 
         // Java: else if (!fEndPlayerAction && throwerAction != null && throwerAction.isPassing())
-        // — the pass-continuation branch for PASS_MOVE activations (move first, throw later).
-        // Guarded here on thrower == acting player: game.thrower_id/thrower_action are only
-        // cleared at turn end (Java Game.startTurn), so a completed pass earlier in the SAME
-        // turn leaves them stale; without the guard the next player's plain Move activation
-        // pushed a Pass sequence for the old thrower, whose StepEndPassing then ended the
-        // game on an empty stack.
+        // (:118) — the pass-continuation branch. Java reads the thrower ACTION only, never who the
+        // thrower is, and the action is cleared only by Game.startTurn (:268-269): after a pass or
+        // a Dump-Off earlier in the turn it is stale. Every ordinary activation reaches this step
+        // with fEndPlayerAction true and skips the branch; one that ends with it false
+        // (StepLookIntoMyEyes :160) gets the Pass sequence. A `thrower == acting player` guard
+        // stood here; Java has none (the bb2020 twin: soak game 4022).
         let thrower_passing = game.thrower_action
             .map(|a| a.is_passing())
-            .unwrap_or(false)
-            && game.thrower_id.is_some()
-            && game.thrower_id == game.acting_player.player_id;
+            .unwrap_or(false);
         if !self.end_player_action && thrower_passing {
             let params = PassParams {
                 target_coordinate: game.pass_coordinate,
@@ -191,6 +189,49 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(out.pushes.len(), 1);
         assert_eq!(out.pushes[0][0].step_id, StepId::InitSelecting);
+    }
+
+    /// Java bb2025 `shared/StepEndFeeding.executeStep` :118-120:
+    /// `else if (!fEndPlayerAction && (game.getThrowerAction() != null) && game.getThrowerAction().isPassing())`
+    /// pushes the Pass sequence. The condition reads the thrower ACTION only: a pass earlier in
+    /// the turn leaves it set (`Game.startTurn` :268-269 is what clears it), so an activation of
+    /// another player that ends with END_PLAYER_ACTION false (`StepLookIntoMyEyes` :160) gets the
+    /// Pass sequence.
+    #[test]
+    fn a_stale_passing_thrower_action_pushes_the_pass_sequence_for_another_acting_player() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.thrower_id = Some("thrower".into());
+        game.thrower_action = Some(ffb_model::enums::PlayerAction::Pass);
+        game.acting_player.player_id = Some("other".into());
+        game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::Move);
+        let mut step = StepEndFeeding::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitPassing);
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("other"), "the acting player is kept");
+    }
+
+    /// The state Java leaves after a Dump-Off: `bb2025/DumpOffBehaviour` :50 `setThrowerId(null)`
+    /// with the thrower action still DUMP_OFF (:80), and `PlayerAction.isPassing()` :74-77 counts
+    /// DUMP_OFF. `StepEndFeeding` :118 then pushes the Pass sequence when fEndPlayerAction is
+    /// false, and falls through to Select (:123-127) when it is true.
+    #[test]
+    fn the_thrower_action_left_by_a_dump_off_pushes_the_pass_sequence() {
+        for (end_player_action, first) in [(false, StepId::InitPassing), (true, StepId::InitSelecting)] {
+            let mut game = make_game();
+            game.set_turn_mode(TurnMode::Regular);
+            game.thrower_id = None;
+            game.thrower_action = Some(ffb_model::enums::PlayerAction::DumpOff);
+            game.acting_player.player_id = Some("other".into());
+            game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::Move);
+            let mut step = StepEndFeeding::new();
+            step.end_player_action = end_player_action;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.pushes.len(), 1);
+            assert_eq!(out.pushes[0][0].step_id, first, "fEndPlayerAction {end_player_action}");
+        }
     }
 
     #[test]

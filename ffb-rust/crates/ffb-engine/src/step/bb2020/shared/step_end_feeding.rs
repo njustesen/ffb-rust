@@ -252,6 +252,27 @@ mod tests {
         assert!(game.acting_player.player_id.is_none());
     }
 
+    /// The state Java leaves after a Dump-Off: `bb2020/DumpOffBehaviour` :50 `setThrowerId(null)`
+    /// with the thrower action still DUMP_OFF (:84), and `PlayerAction.isPassing()` :74-77 counts
+    /// DUMP_OFF. `StepEndFeeding` :105 then pushes the Pass sequence when fEndPlayerAction is
+    /// false, and falls through to Select (:110-114) when it is true.
+    #[test]
+    fn the_thrower_action_left_by_a_dump_off_pushes_the_pass_sequence() {
+        for (end_player_action, first) in [(false, StepId::InitPassing), (true, StepId::InitSelecting)] {
+            let mut game = make_game();
+            game.set_turn_mode(TurnMode::Regular);
+            game.thrower_id = None;
+            game.thrower_action = Some(ffb_model::enums::PlayerAction::DumpOff);
+            game.acting_player.player_id = Some("star".into());
+            game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::Move);
+            let mut step = StepEndFeeding::new();
+            step.end_player_action = end_player_action;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.pushes.len(), 1);
+            assert_eq!(out.pushes[0][0].step_id, first, "fEndPlayerAction {end_player_action}");
+        }
+    }
+
     #[test]
     fn end_turn_regular_pushes_inducement_and_pick_me_up() {
         let mut game = make_game();
