@@ -15,6 +15,8 @@ pub mod runner;
 pub mod stack_convert;
 
 #[cfg(test)]
+mod acting_tests;
+#[cfg(test)]
 mod enum_tests;
 
 #[cfg(test)]

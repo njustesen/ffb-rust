@@ -747,6 +747,12 @@ pub const SKILL_PROPS: [PropSet; 204] = [
     PropSet([0x0, 0x0, 0x0, 0x80000000000000]), // SquigRestraint
 ];
 
+/// Skills whose usage type is REGULAR (not tracked outside the activation).
+pub const SKILLS_USAGE_REGULAR: [u64; 4] = [0x3affffffffffffff, 0x7ffffffff3da2000, 0x221110945f07dd7f, 0xc60];
+
+/// Skills whose usage type removes its effects at end of turn.
+pub const SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN: [u64; 4] = [0xfbffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xfff];
+
 #[inline]
 pub const fn skill_props(s: SkillId) -> &'static PropSet {
     &SKILL_PROPS[s as usize]

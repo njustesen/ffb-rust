@@ -8,6 +8,7 @@
 //! Hot-path rules, held by `tests/source_checks.rs`: no heap types, no I/O, no environment
 //! reads, no process spawning, no random generator outside `dice`.
 
+pub mod acting;
 pub mod board;
 pub mod dice;
 pub mod enums;

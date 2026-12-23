@@ -275,7 +275,9 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
         let i = PROP_KEYS.iter().position(|k| k == key).ok_or_else(|| format!("unknown property {key}"))?;
         temp.0[i >> 6] |= 1u64 << (i & 63);
     }
-    Ok(PlayerData::new(stats, skills, used, temp))
+    let mut d = PlayerData::new(stats, skills, used, temp);
+    d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
+    Ok(d)
 }
 
 /// The fields in which two positions differ, as text; empty when they are equal.

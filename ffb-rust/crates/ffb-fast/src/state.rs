@@ -209,6 +209,10 @@ pub struct PlayerData {
     temp_props: PropSet,
     /// The properties of `skills` and `temp_props` together (kept by the setters).
     props: PropSet,
+    /// The player holds the enhancement "Granted by Wisdom of the White Dwarf"
+    /// (`has_active_enhancement`). Enhancement sources are not carried yet; code that would
+    /// remove this one reports itself unported.
+    pub wisdom_granted: bool,
 }
 
 impl PlayerData {
@@ -218,10 +222,11 @@ impl PlayerData {
         used: SkillSet::EMPTY,
         temp_props: PropSet::EMPTY,
         props: PropSet::EMPTY,
+        wisdom_granted: false,
     };
 
     pub fn new(stats: [i8; 5], skills: SkillSet, used: SkillSet, temp_props: PropSet) -> PlayerData {
-        let mut p = PlayerData { stats, skills, used, temp_props, props: PropSet::EMPTY };
+        let mut p = PlayerData { stats, skills, used, temp_props, props: PropSet::EMPTY, wisdom_granted: false };
         p.refresh();
         p
     }

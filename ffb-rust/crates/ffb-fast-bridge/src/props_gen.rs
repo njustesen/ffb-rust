@@ -73,6 +73,20 @@ pub fn generate() -> String {
         s.push_str(&format!("    PropSet([{}]), // {engine:?}\n", body.join(", ")));
     }
     s.push_str("];\n\n");
+    // Skills by usage type (`SkillId::usage_type_for(Rules::Bb2025)`), as skill-set words.
+    let usage_set = |name: &str, doc: &str, want: &dyn Fn(ffb_model::enums::SkillUsageType) -> bool, s: &mut String| {
+        let mut w = [0u64; 4];
+        for (engine, fast) in SKILL_IDS.iter() {
+            if want(engine.usage_type_for(Rules::Bb2025)) {
+                w[*fast as usize >> 6] |= 1u64 << (*fast as usize & 63);
+            }
+        }
+        s.push_str(&format!("/// {doc}\npub const {name}: [u64; 4] = [{:#x}, {:#x}, {:#x}, {:#x}];\n\n", w[0], w[1], w[2], w[3]));
+    };
+    usage_set("SKILLS_USAGE_REGULAR", "Skills whose usage type is REGULAR (not tracked outside the activation).",
+        &|u| u == ffb_model::enums::SkillUsageType::Regular, &mut s);
+    usage_set("SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN", "Skills whose usage type removes its effects at end of turn.",
+        &|u| u.remove_effects_at_end_of_turn(), &mut s);
     s.push_str("#[inline]\npub const fn skill_props(s: SkillId) -> &'static PropSet {\n    &SKILL_PROPS[s as usize]\n}\n");
     s
 }
