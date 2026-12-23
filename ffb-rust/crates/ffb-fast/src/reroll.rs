@@ -467,6 +467,17 @@ pub fn use_skill(pos: &mut Position, slot: Slot, skill: SkillId) -> bool {
     successful
 }
 
+/// `util_server_steps::mark_skill_used`: the activation's set for the acting player, and the
+/// player's own set for a skill tracked outside the activation.
+pub fn mark_skill_used(pos: &mut Position, slot: Slot, skill: SkillId) {
+    if pos.acting.slot == slot {
+        pos.acting.used_skills.insert(skill);
+    }
+    if SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 0 {
+        pos.players[slot as usize].used.insert(skill);
+    }
+}
+
 /// `use_reroll` with the source a step holds ([`source`]) for a roll of the acting player.
 /// `None`: not decided here (nothing changed, no die drawn).
 pub fn use_source<D: Dice>(pos: &mut Position, dice: &mut D, src: i16) -> Option<bool> {

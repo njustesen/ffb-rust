@@ -346,7 +346,7 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
         // The BlitzBlock sequence and nothing else; the block kinds are false as for BLOCK.
         PlayerAction::Blitz => {
             let defender = if with_param && e.phase != 0 { (e.phase - 1) as Slot } else { NO_SLOT };
-            seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: defender });
+            seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: defender, publish_defender: false });
             Flow::Next
         }
         PlayerAction::Forgo => {
@@ -899,7 +899,7 @@ mod tests {
         }
         let (flow, pushed) = run(&mut c, &mut e);
         assert_eq!(flow, Flow::Next);
-        assert_eq!(pushed, pushed_by(|fx| seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: 40 })));
+        assert_eq!(pushed, pushed_by(|fx| seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: 40, publish_defender: false })));
         assert_eq!((pushed.len(), pushed[0].step), (53, StepId::InitBlocking));
         assert!(!pushed.iter().any(|p| p.step == StepId::InitActivation));
     }

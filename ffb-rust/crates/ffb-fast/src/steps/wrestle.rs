@@ -1,21 +1,29 @@
 //! `StepWrestle`: `ffb-engine/src/step/action/block/step_wrestle.rs` with the hook of
 //! `skill_behaviour/bb2025/wrestle_behaviour.rs`.
 //!
-//! Ported: the step when neither player has Wrestle (and of no acting player): nobody is
-//! asked, nothing is performed, the next step.
+//! Ported: the whole hook. The attacker with Wrestle is asked first; when he has none or
+//! says no, the defender with Wrestle is asked, if he had tackle zones before the block and
+//! no blitzing Juggernaut cancels it (`act::USE_SKILL` answers both). When one of them uses
+//! it, REVERT_END_TURN goes out for an attacker with the ball and both players are placed
+//! prone (`injury::drop_player`), the defender first.
 //!
-//! Unported: an attacker or a defender with Wrestle (the two dialogs, the cancelling
-//! Juggernaut, both players placed prone).
+//! Unported: a Ball and Chain player placed prone (his injury roll), any command but the
+//! skill-use answer.
 //!
 //! Payload: the old defender state (`PlayerState` id) and the two answers (value + 1, 0 = not
 //! asked). Nothing is consumed.
 
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
-use crate::enums::{ParamKey, SkillId};
+use crate::enums::{ApothecaryMode, ParamKey, PlayerAction, SkillId};
+use crate::injury::drop_player;
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::rules::Ctx;
+use crate::props::prop;
+use crate::pstate::PState;
+use crate::rules::{act, Action, Ctx};
+use crate::select::has_ball;
 use crate::stack::Entry;
+use crate::state::Position;
 use crate::steps::block_ball_and_chain::state_word;
 use crate::steps::{Field, FieldKind};
 
@@ -32,20 +40,63 @@ pub const FIELDS: &[Field] = &[
 ];
 pub const UNSET: &[&str] = &[];
 
-/// `start` (`execute_step`, the hook).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-    let pos = &ctx.pos;
+/// `start` (`execute_step`, the hook `wrestle_behaviour::execute`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
     let attacker = pos.acting.slot;
     if attacker == NO_SLOT {
         return Flow::Next;
     }
     let defender = pos.g.defender;
-    let has = |slot| slot != NO_SLOT && pos.players[slot as usize].has_skill(SkillId::Wrestle);
-    if has(attacker) || has(defender) || e.p[USING_ATTACKER] != 0 || e.p[USING_DEFENDER] != 0 {
+    let has = |pos: &Position, slot| slot != NO_SLOT && pos.players[slot as usize].has_skill(SkillId::Wrestle);
+    // The attacker is asked first.
+    if e.p[USING_ATTACKER] == 0 {
+        if has(pos, attacker) {
+            return Flow::Continue;
+        }
+        e.p[USING_ATTACKER] = 1;
+    }
+    // Then the defender, when the attacker said no, he had tackle zones before the block and
+    // no blitzer's skill cancels Wrestle (Juggernaut).
+    if e.p[USING_DEFENDER] == 0 {
+        let defender_has = has(pos, defender);
+        let old = e.p[OLD_DEFENDER_STATE];
+        let can_use = defender_has && old != 0 && PState(old as u16 as u32).has_tacklezones();
+        let prevented = pos.acting.action == Some(PlayerAction::Blitz)
+            && defender_has
+            && pos.players[attacker as usize].has_prop(prop::CANCELS_CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN);
+        if e.p[USING_ATTACKER] == 1 && can_use && !prevented {
+            return Flow::Continue;
+        }
+        e.p[USING_DEFENDER] = 1;
+    }
+    if e.p[USING_ATTACKER] != 2 && e.p[USING_DEFENDER] != 2 {
+        return Flow::Next;
+    }
+    // `performWrestle`: REVERT_END_TURN for an attacker with the ball, then both players are
+    // placed prone, the defender first (`drop_both`; a Ball and Chain player is not held).
+    if has_ball(pos, attacker) {
+        fx.publish(ParamKey::RevertEndTurn, 1);
+    }
+    if defender != NO_SLOT && drop_player(pos, fx, defender, true, ApothecaryMode::Defender).is_err() {
         return Flow::Unported;
     }
-    // Both answers are "no" (the entry leaves the stack with them).
+    if drop_player(pos, fx, attacker, true, ApothecaryMode::Attacker).is_err() {
+        return Flow::Unported;
+    }
     Flow::Next
+}
+
+/// `handle_command`: a skill-use answer is the attacker's while he has none, else the
+/// defender's (`record_answer`); then `execute_step`.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if a.kind != act::USE_SKILL {
+        // The engine runs the step again on any command; the others are not held.
+        return Flow::Unported;
+    }
+    let at = if e.p[USING_ATTACKER] == 0 { USING_ATTACKER } else { USING_DEFENDER };
+    e.p[at] = (a.a != 0) as i16 + 1;
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -75,22 +126,105 @@ mod tests {
         flow
     }
 
-    /// `no_wrestle_skill_goes_next`, `no_acting_player_goes_next`; the prompts of
-    /// `attacker_with_wrestle_prompts` and `defender_with_wrestle_prompts` are unported.
+    /// `no_wrestle_skill_goes_next`, `no_acting_player_goes_next`.
     #[test]
-    fn only_a_player_with_wrestle_is_unported() {
+    fn without_wrestle_nobody_is_asked() {
         let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: Path::EMPTY };
         assert_eq!(run(&mut c), Flow::Next);
         c.pos.acting.slot = 3;
         c.pos.g.defender = 40;
         assert_eq!(run(&mut c), Flow::Next);
+    }
+
+    /// The attacker 3 on (5,5) blocks the defender 40 on (6,5); `who` have Wrestle.
+    fn game(who: &[u8]) -> (Ctx<SeededDice>, Entry) {
+        use crate::geom::Coord;
+        use crate::pstate::{BIT_ACTIVE, STANDING};
+        let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: Path::EMPTY };
+        c.pos.g.home_playing = true;
+        c.pos.acting.slot = 3;
+        c.pos.acting.action = Some(PlayerAction::Block);
+        c.pos.g.defender = 40;
+        c.pos.board.set_coord(3, Coord::new(5, 5));
+        c.pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+        c.pos.board.set_coord(40, Coord::new(6, 5));
+        c.pos.board.set_state(40, PState(STANDING | BIT_ACTIVE));
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::Wrestle);
-        c.pos.players[40].set_skills(skills);
-        assert_eq!(run(&mut c), Flow::Unported);
-        c.pos.players[40].set_skills(SkillSet::EMPTY);
+        for slot in who {
+            c.pos.players[*slot as usize].set_skills(skills);
+        }
+        let mut e = Entry::new(StepId::Wrestle);
+        set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
+        (c, e)
+    }
+
+    fn answer(c: &mut Ctx<SeededDice>, e: &mut Entry, yes: bool) -> (Flow, Vec<(ParamKey, i32)>) {
+        let mut fx = Box::new(Fx::new());
+        let flow = command(c, e, &Action::new(act::USE_SKILL, yes as i16, 0), &mut fx);
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        assert_eq!(c.dice.calls, 0);
+        (flow, out)
+    }
+
+    /// `attacker_with_wrestle_prompts`, `defender_with_wrestle_prompts`, the answers of
+    /// `record_answer`, and `performWrestle`: both players prone.
+    #[test]
+    fn the_attacker_then_the_defender_is_asked() {
+        use crate::pstate::PRONE;
+        let (mut c, mut e) = game(&[3, 40]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((e.p[USING_ATTACKER], e.p[USING_DEFENDER]), (0, 0));
+        // The attacker declines: the defender is asked; he declines too: nothing happens.
+        assert_eq!(answer(&mut c, &mut e, false), (Flow::Continue, vec![]));
+        assert_eq!((e.p[USING_ATTACKER], e.p[USING_DEFENDER]), (1, 0));
+        assert_eq!(answer(&mut c, &mut e, false), (Flow::Next, vec![]));
+        assert_eq!((e.p[USING_ATTACKER], e.p[USING_DEFENDER]), (1, 1));
+        assert_eq!(c.pos.board.state(40).map(|s| s.base()), Some(crate::pstate::STANDING));
+        // The attacker uses it: the defender is not asked, both go prone.
+        let (mut c, mut e) = game(&[3, 40]);
+        assert_eq!(answer(&mut c, &mut e, true), (Flow::Next, vec![]));
+        assert_eq!((e.p[USING_ATTACKER], e.p[USING_DEFENDER]), (2, 1));
+        assert_eq!(c.pos.board.state(40).map(|s| s.base()), Some(PRONE));
+        assert_eq!(c.pos.board.state(3).map(|s| (s.base(), s.is_active())), Some((PRONE, false)));
+        // Only the defender has it: he is asked at once; with the ball the attacker's turn
+        // end is taken back before the ball comes loose.
+        let (mut c, mut e) = game(&[40]);
+        c.pos.g.ball = crate::geom::Coord::new(5, 5);
+        c.pos.g.ball_in_play = true;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((e.p[USING_ATTACKER], e.p[USING_DEFENDER]), (1, 0));
+        let (flow, out) = answer(&mut c, &mut e, true);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(out[0], (ParamKey::RevertEndTurn, 1));
+        assert!(out.contains(&(ParamKey::DroppedBallCarrier, 3)));
+        assert!(c.pos.g.ball_moving);
+        // Another command is not held.
+        let (mut c, mut e) = game(&[3]);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// The defender is not asked without tackle zones before the block, nor against a
+    /// blitzing Juggernaut.
+    #[test]
+    fn the_defender_is_not_always_asked() {
+        let (mut c, mut e) = game(&[40]);
+        e.p[OLD_DEFENDER_STATE] = crate::pstate::PRONE as i16;
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!((e.p[USING_ATTACKER], e.p[USING_DEFENDER]), (1, 1));
+        let (mut c, mut e) = game(&[40]);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Juggernaut);
         c.pos.players[3].set_skills(skills);
-        assert_eq!(run(&mut c), Flow::Unported);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.calls, 0);
     }
 
     #[test]

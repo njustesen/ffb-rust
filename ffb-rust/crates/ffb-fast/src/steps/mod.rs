@@ -105,6 +105,7 @@ pub mod stalling_player;
 pub mod block_ball_and_chain;
 pub mod block_chainsaw;
 pub mod block_choice;
+pub mod block_dodge;
 pub mod block_roll;
 pub mod drop_falling_players;
 pub mod followup;
@@ -208,6 +209,12 @@ pub enum FieldKind {
     PlayerPair,
     /// A list → the number of its elements; `null` → 0.
     Count,
+    /// A map of player id → boolean with at most one entry → `pushback::answer_word` (slot + 1,
+    /// the boolean in bit 7); empty or `null` → 0. More entries refuse the step.
+    PlayerAnswer,
+    /// A boolean whose engine default is `true` → the field's `phase` bits are set when the
+    /// JSON holds `false`; no payload word is written.
+    PhaseWhenFalse,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
@@ -398,6 +405,7 @@ wired! {
     BlockRoll => block_roll,
     EndBlocking => end_blocking,
     BlockChoice => block_choice,
+    BlockDodge => block_dodge,
     Pushback => pushback,
     Followup => followup,
     DropFallingPlayers => drop_falling_players,
@@ -502,6 +510,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::StandUp => stand_up::command(ctx, e, a, fx),
         StepId::TakeRoot => take_root::command(ctx, e, a, fx),
         StepId::UnchannelledFury => unchannelled_fury::command(ctx, e, a, fx),
+        // The steps that wait for the answer to a skill-use question.
+        StepId::SteadyFooting => steady_footing::command(ctx, e, a, fx),
+        StepId::Wrestle => wrestle::command(ctx, e, a, fx),
+        StepId::BlockDodge => block_dodge::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }

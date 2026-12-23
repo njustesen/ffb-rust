@@ -7,9 +7,19 @@
 //! INJURY_TYPE is published, ATTACKER_ALREADY_DOWN for the mode ATTACKER, and the step goes
 //! to its failure label (or on).
 //!
-//! Unported: a player who can avoid falling down while the step is not skipped (the Steady
-//! Footing roll), a context without a player, and a context of another kind
-//! (`Recv::Unknown`).
+//! The Steady Footing roll of the acting player in his own activation (standing, not
+//! confused or hypnotized, the step not skipped): the skill-use question (`act::USE_SKILL`),
+//! one d6 that succeeds on a 6, the one re-roll offer of a failed roll (`reroll::offer`, the
+//! team re-roll as its source) and its answer. Success takes END_TURN and END_PLAYER_ACTION
+//! back for a player of the playing team, clears the catch mode for a ball carrier (unless a
+//! push onto the ball or a ball knocked loose said to keep it), restores the old defender
+//! state, turns a FALLING attacker MOVING, and goes to the success label (or on).
+//!
+//! Unported: a player with the property and without the skill Steady Footing (Ball and
+//! Chain), a bomb turn (the original bombardier decides), a re-roll offer or use that
+//! `reroll` does not decide, the success of a Special Effect step loaded from the engine
+//! (`revertEndTurn` is not in its JSON), a command other than the three answers, a context
+//! without a player, and a context of another kind (`Recv::Unknown`).
 //!
 //! The context is taken (consumed) when the step has no mode or the context's mode, and rests
 //! in word 5 and above the `skip` bit of word 4 until the step's `start`. That is mostly the
@@ -26,14 +36,18 @@
 //! Not held: `playerId`. The engine overwrites it when a context arrives, and reads it only
 //! with a context, so without one it is dead state.
 
-use crate::board::NO_SLOT;
-use crate::dice::Dice;
-use crate::enums::{ApothecaryMode, Label, ParamKey};
+use crate::board::{Slot, NO_SLOT};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{ApothecaryMode, Label, ParamKey, SkillId, TurnMode};
 use crate::injury::{drop_player, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::rules::Ctx;
+use crate::pstate::{PState, FALLING, HIT_ON_GROUND, MOVING};
+use crate::reroll::{self, Offer};
+use crate::rules::{act, Action, Ctx};
+use crate::select::has_ball;
 use crate::stack::Entry;
+use crate::state::Position;
 use crate::steps::{Field, FieldKind};
 
 pub const OLD_DEFENDER_STATE: usize = 0;
@@ -77,16 +91,28 @@ pub const APOTHECARY_MODE_NAMES: &[&str] = &[
 /// listed first on a word the next field overwrites (`FieldKind::NonEmpty` loads 0 for them).
 pub const FIELDS: &[Field] = &[
     Field::new("playerId", OLD_DEFENDER_STATE, FieldKind::NonEmpty, 0),
-    Field::new("removeCatchMode", OLD_DEFENDER_STATE, FieldKind::NonEmpty, 0),
+    Field::new("removeCatchMode", OLD_DEFENDER_STATE, FieldKind::PhaseWhenFalse, 0).written(PH_KEEP_CATCH_MODE),
     Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
     Field::new("apothecaryMode", APOTHECARY_MODE, FieldKind::Names(APOTHECARY_MODE_NAMES), 0),
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
-    Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
+    Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS).packed(0, 8),
+    Field::flag("skillUsed", ANSWER).plus_one().packed(SKILL_SHIFT, 2),
+    Field::new("reRolledAction", ANSWER, FieldKind::Names(&["Steady Footing"]), 0).plus_one().packed(10, 1),
+    Field::new("reRollSource", ANSWER, FieldKind::Names(&["Team ReRoll"]), 0).plus_one().packed(11, 1),
     Field::bit("skip", SKIP, 0),
     Field::new("steadyFootingContext", CONTEXT, FieldKind::SteadyFooting, 0),
 ];
-/// `AbstractStepWithReRoll`'s keys and the skill-use answer.
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll", "skillUsed"];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
+
+/// The word of the success label (its low eight bits) holds the answers above it: `skillUsed`
+/// (unset 0, false 1, true 2) at [`SKILL_SHIFT`], then "the re-rolled action is STEADY_FOOTING"
+/// ([`RR_ACTION`]) and "the re-roll source is the team re-roll" ([`RR_SOURCE`]).
+pub const ANSWER: usize = GOTO_ON_SUCCESS;
+const LABEL_MASK: i16 = 0xff;
+pub const SKILL_SHIFT: u8 = 8;
+pub const RR_ACTION: i16 = 1 << 10;
+pub const RR_SOURCE: i16 = 1 << 11;
 
 fn mode_is(e: &Entry, mode: ApothecaryMode) -> bool {
     e.p[APOTHECARY_MODE] == mode as i16 + 1
@@ -120,12 +146,110 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if slot == NO_SLOT {
         return Flow::Unported;
     }
-    // The Steady Footing roll (its skill-use prompt and re-roll) is not held. `skip` and the
-    // other reasons not to ask only ever lead to `fail`.
-    if !skip(e) && ctx.pos.players[slot as usize].has_prop(prop::CAN_AVOID_FALLING_DOWN) {
+    let pos = &mut ctx.pos;
+    let p = &pos.players[slot as usize];
+    let skilled = p.has_prop(prop::CAN_AVOID_FALLING_DOWN);
+    if !skip(e) && skilled {
+        // The engine looks for the skill in the property lists of all editions, the table here
+        // is BB2025's (which gives the property to Ball and Chain too): only Steady Footing
+        // itself is taken.
+        if !p.has_skill(SkillId::SteadyFooting) {
+            return Flow::Unported;
+        }
+        // `is_during_activation`; in a bomb turn the original bombardier decides (not held).
+        let mode = pos.g.turn_mode;
+        if crate::injury::is_bomb_turn(mode) {
+            return Flow::Unported;
+        }
+        let own_activation = pos.acting.slot == slot
+            && !matches!(mode, TurnMode::PassBlock | TurnMode::DumpOffPassBlock | TurnMode::KickoffReturn);
+        // No state on the pitch counts as HIT_ON_GROUND.
+        let stands = pos.board.state(slot).is_some_and(|s| {
+            !s.is_hypnotized() && !s.is_confused() && s.base() != HIT_ON_GROUND && !s.is_prone_or_stunned()
+        });
+        if own_activation && stands {
+            match (e.p[ANSWER] >> SKILL_SHIFT) & 3 {
+                // The skill-use question.
+                0 => return Flow::Continue,
+                // Declined: the fall.
+                1 => {}
+                _ => match roll(ctx, e, fx, slot) {
+                    Some(flow) => return flow,
+                    None => {}
+                },
+            }
+        }
+    }
+    fail(ctx, e, fx, c)
+}
+
+/// The Steady Footing roll (6+) of `slot`, the acting player, with its one re-roll. `None`:
+/// the roll stays failed, the player falls.
+fn roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Option<Flow> {
+    let re_rolling = e.p[ANSWER] & RR_ACTION != 0;
+    if re_rolling {
+        // A declined offer, or a source that does not work.
+        if e.p[ANSWER] & RR_SOURCE == 0 {
+            return None;
+        }
+        match reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot) {
+            None => return Some(Flow::Unported),
+            Some(false) => return None,
+            Some(true) => {}
+        }
+    }
+    let die = ctx.dice.d6(RollKind::Other);
+    if reroll::skill_roll_successful(die, 6) {
+        return Some(succeed(&mut ctx.pos, e, fx, slot));
+    }
+    if re_rolling {
+        return None;
+    }
+    // `ask_for_reroll_if_available_for` for the acting player: no skill re-rolls the action.
+    match reroll::offer(&ctx.pos, reroll::action::NONE, false) {
+        Offer::Asked => {
+            e.p[ANSWER] |= RR_ACTION | RR_SOURCE;
+            Some(Flow::Continue)
+        }
+        Offer::Unknown => Some(Flow::Unported),
+        Offer::None => None,
+    }
+}
+
+/// `succeed`: the player keeps his feet.
+fn succeed(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Flow {
+    let success = Label::from_u8((e.p[GOTO_ON_SUCCESS] & LABEL_MASK) as u8);
+    // `revertEndTurn` is not in the engine's JSON. Only the Special Effect sequence builds
+    // the step with `false` (and the success label END_SPECIAL_EFFECT): such a step that does
+    // not hold the bit was loaded from the engine, and nobody here knows its value.
+    if success == Label::END_SPECIAL_EFFECT && e.phase & PH_KEEP_END_TURN == 0 {
         return Flow::Unported;
     }
-    // `fail`: the deferred drop first, its parameters before the context's.
+    if e.phase & PH_KEEP_END_TURN == 0 && pos.is_active_team(slot) {
+        fx.publish(ParamKey::EndTurn, 0);
+        fx.publish(ParamKey::EndPlayerAction, 0);
+    }
+    if e.phase & PH_KEEP_CATCH_MODE == 0 && has_ball(pos, slot) {
+        fx.publish(ParamKey::CatchScatterThrowInModeCleared, 0);
+    }
+    let Some(mut state) = pos.board.state(slot) else { return Flow::Unported };
+    if e.p[OLD_DEFENDER_STATE] != 0 {
+        state = PState(e.p[OLD_DEFENDER_STATE] as u16 as u32);
+        pos.board.set_state(slot, state);
+    }
+    if mode_is(e, ApothecaryMode::Attacker) && state.base() == FALLING {
+        pos.board.set_state(slot, state.change_base(MOVING));
+    }
+    if success != Label::None {
+        Flow::Goto(success)
+    } else {
+        Flow::Next
+    }
+}
+
+/// `fail`: the player falls.
+fn fail<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: Sfc) -> Flow {
+    // The deferred drop first, its parameters before the context's.
     set_context(e, 0);
     match c {
         Sfc::DropDeferred(d) => {
@@ -150,6 +274,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     } else {
         Flow::Next
     }
+}
+
+/// `handle_command`: the skill-use answer is stored, a declined re-roll clears the source;
+/// then `execute_step`.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    match a.kind {
+        act::USE_SKILL => e.p[ANSWER] = (e.p[ANSWER] & !(3 << SKILL_SHIFT)) | ((a.a != 0) as i16 + 1) << SKILL_SHIFT,
+        act::DECLINE_RE_ROLL => e.p[ANSWER] &= !RR_SOURCE,
+        act::USE_RE_ROLL => {}
+        // The engine runs the step again on any command; the others are not held.
+        _ => return Flow::Unported,
+    }
+    start(ctx, e, fx)
 }
 
 /// `set_parameter` with `consumes_parameter`.
@@ -191,7 +328,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::PlayerId => {}
         ParamKey::ApothecaryMode => e.p[APOTHECARY_MODE] = p.v as i16 + 1,
         ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
-        ParamKey::GotoLabelOnSuccess => e.p[GOTO_ON_SUCCESS] = p.v as i16,
+        ParamKey::GotoLabelOnSuccess => e.p[GOTO_ON_SUCCESS] = (e.p[GOTO_ON_SUCCESS] & !LABEL_MASK) | (p.v as i16 & LABEL_MASK),
         ParamKey::RevertEndTurn => {
             if p.v != 0 {
                 e.phase &= !PH_KEEP_END_TURN;
@@ -318,11 +455,170 @@ mod tests {
         assert_eq!(c.dice.calls, 0);
     }
 
-    /// The Steady Footing roll is not held; `skip` falls without it.
+    /// The dice of a test: the listed rolls, in order.
+    struct Fixed(&'static [i32], usize);
+
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    /// The acting home player 3 with Steady Footing, moving, in a regular home turn, and the
+    /// step of a failed rush.
+    fn steady(rolls: &'static [i32]) -> (Ctx<Fixed>, Entry) {
+        let mut c = Ctx { pos: Position::blank(), dice: Fixed(rolls, 0), path: Path::EMPTY };
+        c.pos.g.home_playing = true;
+        c.pos.acting.slot = 3;
+        c.pos.board.set_coord(3, crate::geom::Coord::new(5, 5));
+        c.pos.board.set_state(3, PState(MOVING | crate::pstate::BIT_ACTIVE));
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::SteadyFooting);
+        c.pos.players[3].set_skills(skills);
+        let mut e = Entry::new(StepId::SteadyFooting);
+        give(&mut e, ParamKey::GotoLabelOnFailure, Label::FALL_DOWN as i32);
+        give(&mut e, ParamKey::SteadyFootingContext, Sfc::Type(fall::GFI).pack());
+        (c, e)
+    }
+
+    fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        out
+    }
+
+    /// `undecided_use_skill_raises_a_skill_use_prompt_and_rolls_nothing`,
+    /// `declined_offer_answer_fails_the_step`, `success_on_roll_six_returns_next_step`,
+    /// `success_publishes_end_turn_false_for_active_player`,
+    /// `failure_on_low_roll_goes_to_failure_label`.
     #[test]
-    fn steady_footing_itself_is_unported() {
+    fn the_roll_is_asked_for_and_made() {
+        let (mut c, mut e) = steady(&[6]);
+        let before = e;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((e, c.dice.1), (before, 0));
+        // Used, a six: END_TURN and END_PLAYER_ACTION are taken back, the next step.
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::EndTurn, 0), (ParamKey::EndPlayerAction, 0)]);
+        assert_eq!((c.dice.1, (e.p[ANSWER] >> SKILL_SHIFT) & 3), (1, 2));
+        // Declined: the fall, no die.
+        let (mut c, mut e) = steady(&[]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 0, 0), &mut fx), Flow::Goto(Label::FALL_DOWN));
+        assert_eq!(published(&fx), vec![(ParamKey::InjuryTypeName, fall::GFI)]);
+        // A failed roll without a re-roll: the fall.
+        let (mut c, mut e) = steady(&[5]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Goto(Label::FALL_DOWN));
+        assert_eq!(c.dice.1, 1);
+        // Another command is not held.
+        let (mut c, mut e) = steady(&[]);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
+    }
+
+    /// The re-roll of a failed roll: offered once with the team re-roll; accepted it is spent
+    /// and the die rolled again, declined the player falls.
+    #[test]
+    fn a_failed_roll_is_re_rolled_once() {
+        let asked = |rolls: &'static [i32]| {
+            let (mut c, mut e) = steady(rolls);
+            c.pos.turn[0].rerolls = 2;
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Continue);
+            assert_eq!(e.p[ANSWER] & (RR_ACTION | RR_SOURCE), RR_ACTION | RR_SOURCE);
+            assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (1, 2));
+            (c, e)
+        };
+        let (mut c, mut e) = asked(&[3, 6]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 1));
+        let (mut c, mut e) = asked(&[3, 5]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Goto(Label::FALL_DOWN));
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 1));
+        let (mut c, mut e) = asked(&[3]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Goto(Label::FALL_DOWN));
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (1, 2));
+    }
+
+    /// `success_with_goto_label_returns_goto_label`,
+    /// `attacker_mode_corrects_falling_to_moving_on_success`,
+    /// `success_clears_the_catch_mode_for_a_ball_carrier_unless_the_ball_was_knocked_loose`,
+    /// `steady_footing_only_in_the_players_own_activation_from_the_switch_on`,
+    /// `a_player_already_down_gets_no_steady_footing_from_the_switch_on`.
+    #[test]
+    fn success_and_the_reasons_not_to_ask() {
+        let (mut c, mut e) = steady(&[6]);
+        give(&mut e, ParamKey::GotoLabelOnSuccess, Label::END_MOVING as i32);
+        give(&mut e, ParamKey::ApothecaryMode, ApothecaryMode::Attacker as i32);
+        c.pos.board.set_state(3, PState(FALLING | crate::pstate::BIT_ACTIVE));
+        c.pos.g.ball = crate::geom::Coord::new(5, 5);
+        c.pos.g.ball_in_play = true;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Goto(Label::END_MOVING));
+        assert_eq!(
+            published(&fx),
+            vec![(ParamKey::EndTurn, 0), (ParamKey::EndPlayerAction, 0), (ParamKey::CatchScatterThrowInModeCleared, 0)]
+        );
+        assert_eq!(c.pos.board.state(3), Some(PState(MOVING | crate::pstate::BIT_ACTIVE)));
+        // A ball knocked loose keeps the catch mode.
+        let (mut c, mut e) = steady(&[6]);
+        c.pos.g.ball = crate::geom::Coord::new(5, 5);
+        c.pos.g.ball_in_play = true;
+        give(&mut e, ParamKey::BallKnockedLoose, 1);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx).len(), 2);
+        // Not the acting player, a kick-off return, a prone, confused or hypnotized player:
+        // the fall, no question.
+        for case in 0..5 {
+            let (mut c, mut e) = steady(&[]);
+            match case {
+                0 => c.pos.acting.slot = 4,
+                1 => c.pos.g.turn_mode = TurnMode::KickoffReturn,
+                2 => c.pos.board.set_state(3, PState(crate::pstate::PRONE)),
+                3 => c.pos.board.set_state(3, PState(MOVING | crate::pstate::BIT_CONFUSED)),
+                _ => c.pos.board.set_state(3, PState(MOVING | crate::pstate::BIT_HYPNOTIZED)),
+            }
+            if case == 0 {
+                // The context names the acting player; give the step the other one's drop.
+                let d = DropCtx { injury: Injury { defender: 3, ..drop_ctx(ApothecaryMode::Defender).injury }, ..drop_ctx(ApothecaryMode::Defender) };
+                e = Entry::new(StepId::SteadyFooting);
+                give(&mut e, ParamKey::SteadyFootingContext, Sfc::Drop(d).pack());
+            }
+            let mut fx = Box::new(Fx::new());
+            assert_ne!(start(&mut c, &mut e, &mut fx), Flow::Continue, "case {case}");
+            assert_eq!(c.dice.1, 0);
+        }
+        // A bomb turn and a Special Effect step loaded from the engine are not held.
+        let (mut c, mut e) = steady(&[]);
+        c.pos.g.turn_mode = TurnMode::BombHome;
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        let (mut c, mut e) = steady(&[6]);
+        give(&mut e, ParamKey::GotoLabelOnSuccess, Label::END_SPECIAL_EFFECT as i32);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// `skip` falls without the roll; a step with no player is not held.
+    #[test]
+    fn skip_falls_without_the_roll() {
         let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY };
         c.pos.acting.slot = 3;
+        c.pos.board.set_coord(3, crate::geom::Coord::new(5, 5));
+        c.pos.board.set_state(3, PState(MOVING));
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(crate::enums::SkillId::SteadyFooting);
         c.pos.players[3].set_skills(skills);
@@ -330,7 +626,7 @@ mod tests {
         let mut e = with_mode(ApothecaryMode::Attacker);
         give(&mut e, ParamKey::SteadyFootingContext, Sfc::Type(fall::GFI).pack());
         let mut fx = Box::new(Fx::new());
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
         give(&mut e, ParamKey::AttackerAlreadyDown, 1);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         // No acting player to fall.

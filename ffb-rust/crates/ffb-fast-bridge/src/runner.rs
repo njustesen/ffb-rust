@@ -241,6 +241,14 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     for f in def.fields {
         let v = obj.get(f.json).unwrap_or(&Value::Null);
         let bad = || format!("{:?}.{}: {v}", e.step, f.json);
+        if f.kind == FieldKind::PhaseWhenFalse {
+            match v {
+                Value::Bool(false) => e.phase |= f.phase,
+                Value::Bool(true) | Value::Null => {}
+                _ => return Err(bad()),
+            }
+            continue;
+        }
         if !v.is_null() {
             e.phase |= f.phase;
         }
@@ -265,7 +273,21 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             }
             continue;
         }
-        let word = if f.kind == FieldKind::NonEmpty {
+        let word = if f.kind == FieldKind::PlayerAnswer {
+            match v {
+                Value::Null => 0,
+                _ => {
+                    let m = v.as_object().filter(|m| m.len() <= 1).ok_or_else(bad)?;
+                    match m.iter().next() {
+                        None => 0,
+                        Some((id, answer)) => ffb_fast::steps::pushback::answer_word(
+                            map.slot(id).ok_or_else(bad)?,
+                            answer.as_bool().ok_or_else(bad)?,
+                        ),
+                    }
+                }
+            }
+        } else if f.kind == FieldKind::NonEmpty {
             v.as_array().is_some_and(|a| !a.is_empty()) as i16
         } else if f.kind == FieldKind::Dice {
             let dice = match v {
@@ -294,6 +316,8 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         } else {
             f.bias + match f.kind {
                 FieldKind::NonEmpty
+                | FieldKind::PlayerAnswer
+                | FieldKind::PhaseWhenFalse
                 | FieldKind::Dice
                 | FieldKind::PushbackSquare
                 | FieldKind::Injury
@@ -423,6 +447,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // The bare accept: the source the step recorded. `UseNamedReRoll` / `UseSkillReRoll`
         // (a source the command names) stay unmapped.
         EngineAction::UseReRoll { use_reroll: true } => Some(Action::new(act::USE_RE_ROLL, 0, 0)),
+        EngineAction::UseSkill { skill_id, use_skill } => Some(Action::new(act::USE_SKILL, *use_skill as i16, *skill_id as i16)),
         EngineAction::PushTo { coord } => Some(Action::new(act::PUSH_TO, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::FollowUp { follow_up } => Some(Action::new(act::FOLLOWUP, *follow_up as i16, 0)),
         EngineAction::Move { path } => {
@@ -569,11 +594,33 @@ pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, Str
     // Animal Savagery of its own sequence's activation sets it, and that runs after the first
     // step of the sequence has stopped waiting: below a waiting InitThrowTeamMate the one
     // ResetToMove holds none.
-    let resets = stack.entries().iter().filter(|e| e.step == StepId::ResetToMove).count();
-    if resets > (current.step == StepId::InitThrowTeamMate) as usize {
-        return Err("ResetToMove on the stack (its action has no JSON key)".into());
+    //
+    // And in a game with the option `animalSavageryLashOutEndsActivation` on, no ResetToMove
+    // ever holds one. The argument:
+    // 1. `StepResetToMove::action` starts `None` (`new`), no sequence generator gives the step
+    //    a parameter, and the step's only writer is `set_parameter(ResetPlayerAction)`.
+    // 2. The engine publishes `StepParameter::ResetPlayerAction` at one place only:
+    //    `AnimalSavageryBehaviour::lash_out` (`skill_behaviour/bb2025/animal_savagery_behaviour.rs`),
+    //    in the last arm of `if end_turn {..} else if is_bb2025 && is_option_enabled(game,
+    //    ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION) {..} else {..}`. In a BB2025 game with the
+    //    option on that arm is never reached.
+    // 3. The engine writes that option only when the game is built (`driver.rs`, the options
+    //    the constructor is given); no step and no command changes it. So the option read at
+    //    this decision is the option of every earlier lash-out of the game.
+    // The coach setting `setting.dodgeBlock` (read by StepBlockDodge) is not in the position:
+    // the fast core plays the game without one.
+    for home in [true, false] {
+        if g.game().get_gameplay_setting(home, "setting.dodgeBlock").is_some_and(|s| !s.is_empty()) {
+            return Err("a coach has the setting dodgeBlock".into());
+        }
     }
     let pos = position_of(g.game(), map)?;
+    let resets =stack.entries().iter().filter(|e| e.step == StepId::ResetToMove).count();
+    if resets > (current.step == StepId::InitThrowTeamMate) as usize
+        && pos.g.options & ffb_fast::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0
+    {
+        return Err("ResetToMove on the stack (its action has no JSON key)".into());
+    }
     let dice = SeededDice::resume(seed, g.rng_call_count(), collections_seed(g)?);
     Ok(Fast { m: Machine::at_decision(stack, current), ctx: Ctx { pos, dice, path: stack_path(&os)? } })
 }

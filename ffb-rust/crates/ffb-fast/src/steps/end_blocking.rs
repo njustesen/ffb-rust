@@ -20,9 +20,14 @@
 //!   used here; which skill is not resolved);
 //! - a Blood Lust follow-up move;
 //! - an attacker whose Horns / Dauntless strength would be taken back, or with a skill that
-//!   forces a second block (Frenzy), moves after the block (Hit and Run), fouls after it (Pile
-//!   Driver) or vomits after it (Putrid Regurgitation): each is a dialog, a new sequence or a
-//!   mark on a skill.
+//!   moves after the block (Hit and Run), fouls after it (Pile Driver) or vomits after it
+//!   (Putrid Regurgitation): each is a dialog, a new sequence or a mark on a skill;
+//! - an attacker with the property `forceSecondBlock` and without the skill Frenzy.
+//!
+//! Frenzy (unused in this activation): the rush flag is set; a defender who was pushed, can
+//! be blocked and stands next to the attacker, who has tackle zones and a move left, is
+//! blocked again: Frenzy is marked used and the Block sequence (with ALLOW_SECOND_BLOCK_ACTION
+//! published) or, in a blitz, the BlitzBlock sequence with `publish_defender` is pushed.
 //!
 //! Not carried, so written nowhere: the multi-block targets and the dice decorations of the
 //! field model (both cleared here).
@@ -36,9 +41,10 @@
 
 use crate::board::{Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
-use crate::enums::{ParamKey, PlayerAction};
+use crate::enums::{ParamKey, PlayerAction, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::moves::{is_next_move_going_for_it, is_next_move_possible};
+use crate::moves::{has_move_left, is_next_move_going_for_it, is_next_move_possible};
+use crate::reroll::mark_skill_used;
 use crate::select::change_player_action;
 use crate::props::prop;
 use crate::pstate::{PState, BLOCKED, STANDING};
@@ -157,15 +163,41 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if lifts_strength && pos.acting.strength != p.stats[stat::ST] as i16 {
         return Flow::Unported;
     }
-    if p.has_prop(prop::FORCE_SECOND_BLOCK)
-        || p.has_prop(prop::CAN_FOUL_AFTER_BLOCK)
-        || p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK)
-        || p.has_prop(prop::CAN_MOVE_AFTER_BLOCK)
-    {
+    if p.has_prop(prop::CAN_FOUL_AFTER_BLOCK) || p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK) || p.has_prop(prop::CAN_MOVE_AFTER_BLOCK) {
+        return Flow::Unported;
+    }
+    // The engine finds the skill that forces a second block by the property lists of all
+    // editions: only Frenzy itself is taken.
+    let frenzy = p.has_skill(SkillId::Frenzy);
+    if p.has_prop(prop::FORCE_SECOND_BLOCK) != frenzy {
         return Flow::Unported;
     }
     // The attacker's state as it is before the BLOCKED states are taken back.
     let attacker_tacklezones = pos.board.state(attacker).unwrap_or(PState(0)).has_tacklezones();
+    // An unused Frenzy: the rush flag is set, and a defender who was pushed, can be blocked
+    // and stands next to an attacker with tackle zones and a move left is blocked again.
+    if frenzy && !p.used.has(SkillId::Frenzy) && !pos.acting.used_skills.has(SkillId::Frenzy) {
+        pos.acting.set_flag(ap::GOES_FOR_IT, true);
+        let again = defender != NO_SLOT
+            && pos.board.state(defender).is_some_and(|s| s.can_be_blocked())
+            && pos.board.coord(attacker).is_some()
+            && pos.board.coord(defender).is_some()
+            && pos.board.coord(attacker).is_adjacent(pos.board.coord(defender))
+            && attacker_tacklezones
+            && e.p[DEFENDER_PUSHED] != 0
+            && has_move_left(pos, false);
+        if again {
+            // (The dice decorations of an added block die are not carried.)
+            mark_skill_used(pos, attacker, SkillId::Frenzy);
+            if is_blitz {
+                seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: defender, publish_defender: true });
+            } else {
+                seqs::block(fx, &seqs::BlockParams { block_defender: defender });
+                fx.publish(ParamKey::AllowSecondBlockAction, 0);
+            }
+            return Flow::Next;
+        }
+    }
     if e.p[OLD_DEFENDER_STATE] != 0 {
         remove_player_block_states(pos, PState(e.p[OLD_DEFENDER_STATE] as u32));
     }
@@ -369,6 +401,61 @@ mod tests {
         assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
     }
 
+    /// `frenzy_forces_second_block`, `frenzy_blitz_pushes_blitz_block`,
+    /// `frenzy_not_forced_when_defender_not_pushed`: the pushed defender next to the attacker
+    /// is blocked again and Frenzy is marked used; else the action ends as without it.
+    #[test]
+    fn frenzy_blocks_a_pushed_defender_again() {
+        let frenzy = || {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::Frenzy);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.board.set_coord(DEF, Coord::new(6, 5));
+            c.pos.board.set_state(DEF, PState(STANDING | BIT_ACTIVE));
+            c
+        };
+        let pushed_step = || {
+            let mut e = step();
+            assert_eq!(give(&mut e, ParamKey::DefenderPushed, 1), Recv::Consumed);
+            e
+        };
+        // A block: the Block sequence on the same defender.
+        let mut c = frenzy();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut pushed_step(), &mut fx), Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::block(&mut want, &seqs::BlockParams { block_defender: DEF });
+        assert_eq!(fx.pushed(), want.pushed());
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::AllowSecondBlockAction, v: 0 }));
+        assert!(c.pos.acting.used_skills.has(SkillId::Frenzy));
+        assert!(c.pos.acting.flag(ap::GOES_FOR_IT));
+        assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (DEF, DEF));
+        // A blitz: the BlitzBlock sequence, which publishes the defender.
+        let mut c = frenzy();
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        let (flow, pushed) = run(&mut c, &mut pushed_step());
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::blitz_block(&mut want, &seqs::BlitzBlockParams { block_defender: DEF, publish_defender: true });
+        assert_eq!(pushed, want.pushed().to_vec());
+        // Not pushed, not adjacent, fallen, or Frenzy used: the action ends.
+        for case in 0..4 {
+            let mut c = frenzy();
+            let mut e = pushed_step();
+            match case {
+                0 => e = step(),
+                1 => c.pos.board.set_coord(DEF, Coord::new(7, 5)),
+                2 => c.pos.board.set_state(DEF, PState(PRONE)),
+                _ => c.pos.acting.used_skills.insert(SkillId::Frenzy),
+            }
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next, "case {case}");
+            assert_eq!(pushed, end_seq(false, false), "case {case}");
+            assert_eq!(c.pos.g.defender, NO_SLOT);
+        }
+    }
+
     #[test]
     fn the_unported_branches_change_nothing() {
         let skilled = |id: SkillId, slot: Slot| {
@@ -379,7 +466,6 @@ mod tests {
             c
         };
         let mut cases: Vec<(Ctx<SeededDice>, Entry)> = vec![
-            (skilled(SkillId::Frenzy, ATT), step()),
             (skilled(SkillId::HitAndRun, ATT), step()),
             (skilled(SkillId::PileDriver, ATT), step()),
         ];

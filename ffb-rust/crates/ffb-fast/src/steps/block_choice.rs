@@ -80,7 +80,7 @@ fn pack(e: &mut Entry, v: i32, shift: u32, bits: u32, signed: bool) -> bool {
 }
 
 /// `UtilBlockSequence::init_pushback`: `false` for the unported Strip Ball case.
-fn init_pushback(pos: &Position, fx: &mut Fx) -> bool {
+pub(crate) fn init_pushback(pos: &Position, fx: &mut Fx) -> bool {
     let attacker = pos.acting.slot;
     let defender = pos.g.defender;
     if attacker == NO_SLOT || defender == NO_SLOT {

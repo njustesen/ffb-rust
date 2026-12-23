@@ -347,10 +347,12 @@ pub fn blitz_move(fx: &mut Fx, params: &BlitzMoveParams) {
 }
 
 /// `generator/bb2025/blitz_block.rs` `BlitzBlockParams` for a regular block: the five block
-/// kinds, `ask_for_block_kind` and `publish_defender` are false.
+/// kinds and `ask_for_block_kind` are false. (`frenzy_block` changes the bb2020 sequence only.)
 pub struct BlitzBlockParams {
     /// `block_defender_id`; `NO_SLOT` for none.
     pub block_defender: Slot,
+    /// `publish_defender`: the Frenzy block of `StepEndBlocking`.
+    pub publish_defender: bool,
 }
 
 /// `BlitzBlock::build_sequence`: no activation block; the rush of the blitz and HORNS first,
@@ -370,7 +372,7 @@ pub fn blitz_block(fx: &mut Fx, params: &BlitzBlockParams) {
         (K::UsingBreatheFire, 0),
         (K::UsingChomp, 0),
         (K::AskForBlockKind, 0),
-        (K::PublishDefender, 0),
+        (K::PublishDefender, params.publish_defender as i32),
         (K::BlockDefenderId, params.block_defender as i32),
     ];
     let has_defender = params.block_defender != crate::board::NO_SLOT;
@@ -946,7 +948,7 @@ mod tests {
     #[test]
     fn the_blitz_block_sequence_has_the_engines_shape() {
         use crate::steps::init_blocking;
-        let s = pushed(|fx| blitz_block(fx, &BlitzBlockParams { block_defender: 40 }));
+        let s = pushed(|fx| blitz_block(fx, &BlitzBlockParams { block_defender: 40, publish_defender: false }));
         let id = ids(&s);
         assert_eq!(s.len(), 53);
         assert_eq!(id[0], StepId::InitBlocking);
@@ -963,7 +965,7 @@ mod tests {
         let push = id.iter().position(|i| *i == StepId::Pushback).unwrap();
         assert_eq!(id[push + 1], StepId::RemoveTargetSelectionState);
         assert_eq!(s.iter().filter(|e| e.label == Label::ATTACKER_DROPPED).count(), 2);
-        let s = pushed(|fx| blitz_block(fx, &BlitzBlockParams { block_defender: crate::board::NO_SLOT }));
+        let s = pushed(|fx| blitz_block(fx, &BlitzBlockParams { block_defender: crate::board::NO_SLOT, publish_defender: false }));
         assert_eq!((s.len(), s[0].p[init_blocking::DEFENDER]), (53, 0));
     }
 

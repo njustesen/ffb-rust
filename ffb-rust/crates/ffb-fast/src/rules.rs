@@ -105,6 +105,10 @@ pub mod act {
     /// `Action::PlayerChoice` of mode ANIMAL_SAVAGERY with one player: `a` = the chosen
     /// player's slot.
     pub const SAVAGERY_TARGET: u8 = 24;
+    /// `Action::UseSkill { skill_id, use_skill }`: the answer to a skill-use question. `a` =
+    /// 0 / 1 (the skill is used), `b` = the skill the command names (`SkillId` discriminant;
+    /// most steps do not read it: the agents name a placeholder).
+    pub const USE_SKILL: u8 = 25;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

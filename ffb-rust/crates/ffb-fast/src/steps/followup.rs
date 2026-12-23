@@ -1,8 +1,10 @@
 //! bb2025 `StepFollowup`: `ffb-engine/src/step/bb2025/block/step_followup.rs`.
 //!
-//! Ported: the follow-up without Fend or Taunt on the defender. A choice given by a parameter
-//! is carried out at once; an attacker who must follow up (`forceFollowup`, Frenzy) follows;
-//! else the step waits for the coach. Following up moves the attacker to the defender's old
+//! Ported: a choice given by a parameter is carried out at once. Else Fend: a defender on his
+//! feet before and after the push is asked (`act::USE_SKILL`), unless a blitzing Juggernaut
+//! cancels it or he had no tackle zones; used, the attacker stays. Then an attacker who must
+//! follow up (`forceFollowup`, Frenzy) follows; then Taunt: the defender is asked, and used
+//! it makes the attacker follow; else the step waits for the coach. Following up moves the attacker to the defender's old
 //! square (a ball at rest on his square goes along) and publishes COORDINATE_FROM and
 //! PLAYER_ENTERING_SQUARE; staying publishes COORDINATE_FROM (none); both publish the
 //! defender's square as DEFENDER_POSITION.
@@ -10,8 +12,9 @@
 //! Unported, each before the step changes anything:
 //! - no acting player; a pinned attacker; the Vicious Vines and Multiple Block actions (each
 //!   forces "no");
-//! - a defender with Fend (`preventOpponentFollowingUp`) or Taunt (`forceOpponentToFollowUp`)
-//!   while no choice is held: tackle zones, Juggernaut and two dialogs decide;
+//! - a defender who has one of the two properties without the skill Fend / Taunt, or no state
+//!   on the pitch, or Fend without an old defender state;
+//! - a Taunt answer "yes" that the step can no longer use (the engine waits without a dialog);
 //! - an attacker who moves randomly while no choice is held (the Squig Rage rule of the forced
 //!   follow-up);
 //! - any command but the follow-up choice.
@@ -23,7 +26,8 @@
 
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
-use crate::enums::{ParamKey, PlayerAction};
+use crate::enums::{ParamKey, PlayerAction, SkillId};
+use crate::pstate::PState;
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
@@ -70,37 +74,95 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
         return Flow::Unported;
     }
     let defender = pos.g.defender;
-    let mut forced = false;
+    // The choice a skill makes (published after the coach's).
+    let mut forced: Option<bool> = None;
     if e.p[FOLLOWUP_CHOICE] == 0 {
         let a = &pos.players[attacker as usize];
-        if defender != NO_SLOT {
-            let d = &pos.players[defender as usize];
-            if d.has_prop(prop::PREVENT_OPPONENT_FOLLOWING_UP) || d.has_prop(prop::FORCE_OPPONENT_TO_FOLLOW_UP) {
-                return Flow::Unported;
-            }
-        }
         if a.has_prop(prop::MOVES_RANDOMLY) {
             return Flow::Unported;
         }
-        e.p[USING_FEND] = 1;
-        if a.has_prop(prop::FORCE_FOLLOWUP) {
-            e.p[FOLLOWUP_CHOICE] = 2;
-            forced = true;
+        // The engine finds Fend and Taunt by the property lists of all editions; only the
+        // two skills themselves are taken.
+        let (mut fend, mut taunt) = (false, false);
+        let mut state = PState(0);
+        if defender != NO_SLOT {
+            let d = &pos.players[defender as usize];
+            fend = d.has_skill(SkillId::Fend);
+            taunt = d.has_skill(SkillId::Taunt);
+            if d.has_prop(prop::PREVENT_OPPONENT_FOLLOWING_UP) != fend || d.has_prop(prop::FORCE_OPPONENT_TO_FOLLOW_UP) != taunt {
+                return Flow::Unported;
+            }
+            // A defender without a state has the engine's default state (not held).
+            match pos.board.state(defender) {
+                Some(s) => state = s,
+                None if fend || taunt => return Flow::Unported,
+                None => {}
+            }
         }
-        if e.p[USING_TAUNT] == 0 {
-            e.p[USING_TAUNT] = 1;
+        let old = PState(e.p[OLD_DEFENDER_STATE] as u16 as u32);
+        if fend && e.p[OLD_DEFENDER_STATE] == 0 {
+            return Flow::Unported;
         }
-        if e.p[FOLLOWUP_CHOICE] == 0 {
+        let (mut using_fend, mut using_taunt) = (e.p[USING_FEND], e.p[USING_TAUNT]);
+        // Fend: asked of a defender on his feet before and after the push, unless a blitzing
+        // (or moving and blocking) Juggernaut cancels it or he had no tackle zones.
+        if fend && !state.is_prone_or_stunned() && !old.is_prone_or_stunned() {
+            let cancels = a.has_prop(prop::CANCELS_PREVENT_OPPONENT_FOLLOWING_UP)
+                && (action == Some(PlayerAction::Blitz)
+                    || (action == Some(PlayerAction::Move) && a.has_prop(prop::BLOCKS_DURING_MOVE)));
+            if using_fend == 0 && cancels {
+                using_fend = 1;
+            }
+            if using_fend == 0 {
+                if old.has_tacklezones() {
+                    // The Fend question.
+                    return Flow::Continue;
+                }
+                using_fend = 1;
+            } else if using_fend == 2 {
+                forced = Some(false);
+            }
+        } else {
+            using_fend = 1;
+        }
+        if using_fend == 1 && a.has_prop(prop::FORCE_FOLLOWUP) {
+            forced = Some(true);
+        }
+        // Taunt: asked when nothing has decided yet.
+        // A distracted defender is not asked (TAUNT_NOT_WHEN_DISTRACTED, on in the newest
+        // revision, which the fast core is).
+        if taunt && !state.is_distracted() && forced.is_none() && using_fend == 1 {
+            if using_taunt == 0 {
+                e.p[USING_FEND] = using_fend;
+                // The Taunt question.
+                return Flow::Continue;
+            }
+            if using_taunt == 2 {
+                forced = Some(true);
+            }
+        } else if using_taunt == 0 {
+            using_taunt = 1;
+        }
+        if forced.is_none() {
+            if using_taunt == 2 {
+                // The engine waits here without a dialog.
+                return Flow::Unported;
+            }
+            e.p[USING_FEND] = using_fend;
+            e.p[USING_TAUNT] = using_taunt;
             // The follow-up dialog.
             return Flow::Continue;
         }
+        e.p[USING_FEND] = using_fend;
+        e.p[USING_TAUNT] = using_taunt;
+        e.p[FOLLOWUP_CHOICE] = forced.unwrap_or(false) as i16 + 1;
     }
     let follow = e.p[FOLLOWUP_CHOICE] == 2;
     if let Some(choice) = answered {
         fx.publish(ParamKey::FollowupChoice, choice as i32);
     }
-    if forced {
-        fx.publish(ParamKey::FollowupChoice, 1);
+    if let Some(choice) = forced {
+        fx.publish(ParamKey::FollowupChoice, choice as i32);
     }
     if follow {
         if e.phase & PH_DEFENDER_POSITION != 0 {
@@ -142,15 +204,29 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
 /// `handle_command`: CLIENT_FOLLOWUP_CHOICE.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
-    if a.kind != act::FOLLOWUP {
-        return Flow::Unported;
-    }
-    let choice = a.a != 0;
-    let before = e.p[FOLLOWUP_CHOICE];
-    e.p[FOLLOWUP_CHOICE] = choice as i16 + 1;
-    let flow = execute(ctx, e, fx, Some(choice));
+    let before = *e;
+    let answered = match a.kind {
+        act::FOLLOWUP => {
+            let choice = a.a != 0;
+            e.p[FOLLOWUP_CHOICE] = choice as i16 + 1;
+            Some(choice)
+        }
+        // CLIENT_USE_SKILL: Fend's answer when the command names Fend or Fend has none, else
+        // Taunt's when it names Taunt or Taunt has none (the agents name a placeholder skill).
+        act::USE_SKILL => {
+            let word = (a.a != 0) as i16 + 1;
+            if a.b == SkillId::Fend as i16 || e.p[USING_FEND] == 0 {
+                e.p[USING_FEND] = word;
+            } else if a.b == SkillId::Taunt as i16 || e.p[USING_TAUNT] == 0 {
+                e.p[USING_TAUNT] = word;
+            }
+            None
+        }
+        _ => return Flow::Unported,
+    };
+    let flow = execute(ctx, e, fx, answered);
     if flow == Flow::Unported {
-        e.p[FOLLOWUP_CHOICE] = before;
+        *e = before;
     }
     flow
 }
@@ -325,10 +401,103 @@ mod tests {
         assert_eq!(c.pos.board.coord(ATT), OLD_SQUARE);
     }
 
-    /// The Fend and Taunt tests, the pinned attacker and the two actions: unported.
+    fn use_skill(c: &mut Ctx<SeededDice>, e: &mut Entry, yes: bool) -> (Flow, Vec<(ParamKey, i32)>) {
+        let mut fx = Box::new(Fx::new());
+        let flow = command(c, e, &Action::new(act::USE_SKILL, yes as i16, SkillId::Block as i16), &mut fx);
+        (flow, published(&fx))
+    }
+
+    /// `fend_prompts_the_defender`, `fend_used_prevents_follow_up`, the declined Fend, the
+    /// Juggernaut blitz and the defender without tackle zones.
+    #[test]
+    fn fend_is_asked_and_keeps_the_attacker_away() {
+        let mut c = skilled(DEF, SkillId::Fend);
+        let mut e = step();
+        assert_eq!(run(&mut c, &mut e), (Flow::Continue, vec![]));
+        assert_eq!(e, step());
+        let (flow, out) = use_skill(&mut c, &mut e, true);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(
+            out,
+            vec![
+                (ParamKey::FollowupChoice, 0),
+                (ParamKey::CoordinateFrom, Coord::NONE.pack() as i32),
+                (ParamKey::DefenderPosition, PUSHED_TO.pack() as i32),
+            ]
+        );
+        assert_eq!(c.pos.board.coord(ATT), FROM);
+        // Declined: the follow-up dialog.
+        let mut e = step();
+        assert_eq!(use_skill(&mut c, &mut e, false), (Flow::Continue, vec![]));
+        assert_eq!((e.p[USING_FEND], e.p[USING_TAUNT], e.p[FOLLOWUP_CHOICE]), (1, 1, 0));
+        assert_eq!(answer(&mut c, &mut e, true).0, Flow::Next);
+        assert_eq!(c.pos.board.coord(ATT), OLD_SQUARE);
+        // A blitzing Juggernaut cancels Fend; a blocking one does not.
+        let mut c = skilled(DEF, SkillId::Fend);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Juggernaut);
+        c.pos.players[ATT as usize].set_skills(skills);
+        let mut e = step();
+        assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!(e.p[USING_FEND], 0);
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!((e.p[USING_FEND], e.p[USING_TAUNT]), (1, 1));
+        // No tackle zones before the block: not asked. Prone after it: not asked.
+        let mut c = skilled(DEF, SkillId::Fend);
+        let mut e = step();
+        give(&mut e, ParamKey::OldDefenderState, (STANDING | crate::pstate::BIT_CONFUSED) as i32);
+        assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!(e.p[USING_FEND], 1);
+        let mut e = step();
+        c.pos.board.set_state(DEF, PState(crate::pstate::PRONE));
+        assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!(e.p[USING_FEND], 1);
+    }
+
+    /// `taunt_prompts_the_defender`, `taunt_used_forces_follow_up`; Fend is asked first.
+    #[test]
+    fn taunt_is_asked_and_forces_the_follow_up() {
+        let mut c = skilled(DEF, SkillId::Taunt);
+        let mut e = step();
+        assert_eq!(run(&mut c, &mut e), (Flow::Continue, vec![]));
+        assert_eq!((e.p[USING_FEND], e.p[USING_TAUNT]), (1, 0));
+        let (flow, out) = use_skill(&mut c, &mut e, true);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(out[0], (ParamKey::FollowupChoice, 1));
+        assert_eq!(out[1], (ParamKey::CoordinateFrom, FROM.pack() as i32));
+        assert_eq!(c.pos.board.coord(ATT), OLD_SQUARE);
+        // Declined: the follow-up dialog.
+        let mut c = skilled(DEF, SkillId::Taunt);
+        let mut e = step();
+        run(&mut c, &mut e);
+        assert_eq!(use_skill(&mut c, &mut e, false), (Flow::Continue, vec![]));
+        assert_eq!((e.p[USING_FEND], e.p[USING_TAUNT], e.p[FOLLOWUP_CHOICE]), (1, 1, 0));
+        // Both skills: Fend first, then Taunt.
+        let mut c = skilled(DEF, SkillId::Taunt);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Taunt);
+        skills.insert(SkillId::Fend);
+        c.pos.players[DEF as usize].set_skills(skills);
+        let mut e = step();
+        assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!((e.p[USING_FEND], e.p[USING_TAUNT]), (0, 0));
+        assert_eq!(use_skill(&mut c, &mut e, false).0, Flow::Continue);
+        assert_eq!((e.p[USING_FEND], e.p[USING_TAUNT]), (1, 0));
+        assert_eq!(use_skill(&mut c, &mut e, true).0, Flow::Next);
+        assert_eq!(c.pos.board.coord(ATT), OLD_SQUARE);
+        // A distracted defender is not asked: the follow-up dialog.
+        let mut c = skilled(DEF, SkillId::Taunt);
+        c.pos.board.set_state(DEF, PState(STANDING | crate::pstate::BIT_CONFUSED));
+        let mut e = step();
+        assert_eq!(run(&mut c, &mut e), (Flow::Continue, vec![]));
+        assert_eq!((e.p[USING_FEND], e.p[USING_TAUNT]), (1, 1));
+    }
+
+    /// The pinned attacker, the random mover and the two actions: unported.
     #[test]
     fn the_unported_branches_change_nothing() {
-        let mut cases = vec![skilled(DEF, SkillId::Fend), skilled(DEF, SkillId::Taunt), skilled(ATT, SkillId::BallAndChain)];
+        let mut cases = vec![skilled(ATT, SkillId::BallAndChain)];
         for a in [PlayerAction::ViciousVines, PlayerAction::MultipleBlock] {
             let mut c = game();
             c.pos.acting.action = Some(a);
