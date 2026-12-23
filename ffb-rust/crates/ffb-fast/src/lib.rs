@@ -10,5 +10,7 @@
 
 pub mod board;
 pub mod dice;
+pub mod enums;
 pub mod geom;
 pub mod pstate;
+pub mod state;

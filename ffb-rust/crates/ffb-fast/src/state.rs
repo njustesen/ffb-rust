@@ -1,0 +1,302 @@
+//! The game state outside the player board (FAST_CORE_SPEC §4.4): game scalars, ball, turn data
+//! of both teams, the acting player.
+//!
+//! Each field cites the model field it re-expresses (`docs/fast/state.md`, F2.6). Player ids
+//! are slots; `NO_SLOT` stands for the engine's `None`. Fields the inventory classes as display
+//! or never read on a live path are left out, except `TurnData.turn_started`, which the
+//! engine's state string prints.
+//!
+//! `Position` derives `PartialEq` and `Debug`: the bridge builds one from the engine's `Game`
+//! at a decision and compares it with the fast engine's own, field by field (F3.7).
+
+use crate::board::{Board, Slot, NO_SLOT, TEAM_SLOTS};
+use crate::enums::{GameStatus, LeaderState, PlayerAction, SkillId, TurnMode, Weather};
+use crate::geom::Coord;
+use crate::pstate::PState;
+
+/// A set of skills by `SkillId` number (204 ids).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct SkillSet(pub [u64; 4]);
+
+impl SkillSet {
+    pub const EMPTY: SkillSet = SkillSet([0; 4]);
+
+    #[inline]
+    pub const fn has(&self, s: SkillId) -> bool {
+        self.0[s as usize >> 6] >> (s as usize & 63) & 1 == 1
+    }
+
+    #[inline]
+    pub fn insert(&mut self, s: SkillId) {
+        self.0[s as usize >> 6] |= 1 << (s as usize & 63);
+    }
+
+    #[inline]
+    pub fn remove(&mut self, s: SkillId) {
+        self.0[s as usize >> 6] &= !(1 << (s as usize & 63));
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.0[0] | self.0[1] | self.0[2] | self.0[3] == 0
+    }
+
+    #[inline]
+    pub const fn intersects(&self, o: &SkillSet) -> bool {
+        (self.0[0] & o.0[0]) | (self.0[1] & o.0[1]) | (self.0[2] & o.0[2]) | (self.0[3] & o.0[3]) != 0
+    }
+}
+
+/// `TurnData` flags, one bit each.
+pub mod td {
+    pub const FIRST_TURN_AFTER_KICKOFF: u16 = 1 << 0;
+    pub const TURN_STARTED: u16 = 1 << 1;
+    pub const BLITZ_USED: u16 = 1 << 2;
+    pub const FOUL_USED: u16 = 1 << 3;
+    pub const REROLL_USED: u16 = 1 << 4;
+    pub const HAND_OVER_USED: u16 = 1 << 5;
+    pub const PASS_USED: u16 = 1 << 6;
+    pub const TTM_USED: u16 = 1 << 7;
+    pub const KTM_USED: u16 = 1 << 8;
+    pub const BOMB_USED: u16 = 1 << 9;
+    pub const SECURE_THE_BALL_USED: u16 = 1 << 10;
+    pub const PUNT_USED: u16 = 1 << 11;
+    pub const COACH_BANNED: u16 = 1 << 12;
+}
+
+/// `ffb-model` `TurnData`, the rules fields. The inducement set joins with F12.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TurnData {
+    pub turn_nr: i16,
+    pub rerolls: i8,
+    pub single_use_rerolls: i8,
+    pub rerolls_brilliant_coaching_one_drive: i8,
+    pub reroll_show_star_one_drive: i8,
+    pub rerolls_pump_up_the_crowd_one_drive: i8,
+    pub apothecaries: i8,
+    pub wandering_apothecaries: i8,
+    pub plague_doctors: i8,
+    pub leader_state: LeaderState,
+    /// The `td::*` bits.
+    pub flags: u16,
+    /// `acted_player_ids` as a bit per team slot (the engine only asks `contains`).
+    pub acted: u32,
+}
+
+impl TurnData {
+    #[inline]
+    pub const fn flag(&self, bit: u16) -> bool {
+        self.flags & bit != 0
+    }
+
+    #[inline]
+    pub fn set_flag(&mut self, bit: u16, v: bool) {
+        if v {
+            self.flags |= bit;
+        } else {
+            self.flags &= !bit;
+        }
+    }
+
+    /// `acted_player_ids.contains`.
+    #[inline]
+    pub const fn has_acted(&self, s: Slot) -> bool {
+        self.acted >> (s as usize % TEAM_SLOTS) & 1 == 1
+    }
+
+    /// `if !acted_player_ids.contains(id) { push(id) }`.
+    #[inline]
+    pub fn mark_acted(&mut self, s: Slot) {
+        self.acted |= 1 << (s as usize % TEAM_SLOTS);
+    }
+}
+
+/// `ActingPlayer` flags, one bit each, in the order of the model struct.
+pub mod ap {
+    pub const GOES_FOR_IT: u32 = 1 << 0;
+    pub const STANDING_UP: u32 = 1 << 1;
+    pub const TOOK_SQUARE: u32 = 1 << 2;
+    pub const JUMPING: u32 = 1 << 3;
+    pub const JUMPS_WITHOUT_MODIFIERS: u32 = 1 << 4;
+    pub const HAS_JUMPED: u32 = 1 << 5;
+    pub const WAS_PRONE: u32 = 1 << 6;
+    pub const HAS_FOULED: u32 = 1 << 7;
+    pub const HELD_IN_PLACE: u32 = 1 << 8;
+    pub const HAS_MOVED: u32 = 1 << 9;
+    pub const HAS_BLOCKED: u32 = 1 << 10;
+    pub const SUFFERING_BLOOD_LUST: u32 = 1 << 11;
+    pub const BLOOD_LUST_DISCARDS_MOVE_STACK: u32 = 1 << 12;
+    pub const MOVE_STACK_AT_SELECTION: u32 = 1 << 13;
+    pub const MOVE_AFTER_FOUL: u32 = 1 << 14;
+    pub const FORGONE: u32 = 1 << 15;
+    pub const FELL_FROM_RUSH: u32 = 1 << 16;
+    pub const HAS_TRIGGERED_EFFECT: u32 = 1 << 17;
+    pub const DODGING: u32 = 1 << 18;
+    pub const HAS_FED: u32 = 1 << 19;
+    pub const HAS_PASSED: u32 = 1 << 20;
+    pub const SUFFERING_ANIMOSITY: u32 = 1 << 21;
+    pub const MUST_COMPLETE_ACTION: u32 = 1 << 22;
+    pub const FUMBLEROOSKIE_PENDING: u32 = 1 << 23;
+    pub const AWAITING_ACTION_DECLARATION: u32 = 1 << 24;
+
+    /// `ActingPlayer::has_acted` as StepInitSelecting computes it: moved, fouled, blocked,
+    /// passed, triggered an effect, or forgone.
+    pub const ACTED: u32 = HAS_MOVED | HAS_FOULED | HAS_BLOCKED | HAS_PASSED | HAS_TRIGGERED_EFFECT | FORGONE;
+}
+
+/// `ffb-model` `ActingPlayer`. Not yet carried (a position with them set is not entered):
+/// `skills_granted_by`, `initial_adjacent_partner_ids`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Acting {
+    pub slot: Slot,
+    pub action: Option<PlayerAction>,
+    pub current_move: i16,
+    pub strength: i16,
+    pub old_state: Option<PState>,
+    /// The `ap::*` bits.
+    pub flags: u32,
+    pub used_skills: SkillSet,
+}
+
+impl Acting {
+    /// `ActingPlayer::default()` / `clear()`.
+    pub const NONE: Acting = Acting {
+        slot: NO_SLOT,
+        action: None,
+        current_move: 0,
+        strength: 0,
+        old_state: None,
+        flags: 0,
+        used_skills: SkillSet::EMPTY,
+    };
+
+    #[inline]
+    pub const fn flag(&self, bit: u32) -> bool {
+        self.flags & bit != 0
+    }
+
+    #[inline]
+    pub fn set_flag(&mut self, bit: u32, v: bool) {
+        if v {
+            self.flags |= bit;
+        } else {
+            self.flags &= !bit;
+        }
+    }
+}
+
+/// `Game` and `FieldModel` scalars.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Scalars {
+    pub status: GameStatus,
+    pub turn_mode: TurnMode,
+    pub turn_mode_null: bool,
+    pub last_turn_mode: Option<TurnMode>,
+    pub half: i8,
+    pub home_playing: bool,
+    pub home_first_offense: bool,
+    pub setup_offense: bool,
+    pub defender: Slot,
+    pub defender_action: Option<PlayerAction>,
+    pub thrower: Slot,
+    pub thrower_action: Option<PlayerAction>,
+    pub pass_coordinate: Coord,
+    pub last_defender: Slot,
+    pub timeout_enforced: bool,
+    pub concession_possible: bool,
+    pub conceded_legally: bool,
+    pub stalling: bool,
+    pub home_additional_assists: i8,
+    pub away_additional_assists: i8,
+    /// `game_result.home.score` / `.away.score`.
+    pub score: [i16; 2],
+    // FieldModel
+    pub weather: Weather,
+    pub ball: Coord,
+    pub ball_moving: bool,
+    pub ball_in_play: bool,
+    pub out_of_bounds: bool,
+}
+
+/// Everything two engines must agree on at a decision, apart from the step stack and the dice.
+#[derive(Clone, Copy)]
+pub struct Position {
+    pub g: Scalars,
+    pub acting: Acting,
+    /// Home, away.
+    pub turn: [TurnData; 2],
+    pub board: Board,
+}
+
+impl Position {
+    /// The turn data of the team that is playing (`home_playing`).
+    #[inline]
+    pub fn active_turn(&mut self) -> &mut TurnData {
+        &mut self.turn[!self.g.home_playing as usize]
+    }
+
+    /// `Game::is_active_team_player`: the slot belongs to the team that is playing.
+    #[inline]
+    pub const fn is_active_team(&self, s: Slot) -> bool {
+        crate::board::is_home_slot(s) == self.g.home_playing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_skill_set_holds_the_first_and_the_last_skill() {
+        let first = SkillId::ALL[0];
+        let last = SkillId::ALL[SkillId::COUNT - 1];
+        let mut s = SkillSet::EMPTY;
+        assert!(s.is_empty());
+        s.insert(first);
+        s.insert(last);
+        assert!(s.has(first) && s.has(last));
+        assert!(!s.has(SkillId::ALL[100]));
+        let mut o = SkillSet::EMPTY;
+        o.insert(last);
+        assert!(s.intersects(&o));
+        s.remove(last);
+        assert!(!s.intersects(&o));
+        s.remove(first);
+        assert!(s.is_empty());
+    }
+
+    #[test]
+    fn acted_marks_are_per_team_slot() {
+        let mut t = TurnData {
+            turn_nr: 1, rerolls: 0, single_use_rerolls: 0, rerolls_brilliant_coaching_one_drive: 0,
+            reroll_show_star_one_drive: 0, rerolls_pump_up_the_crowd_one_drive: 0, apothecaries: 0,
+            wandering_apothecaries: 0, plague_doctors: 0, leader_state: LeaderState::ALL[0], flags: 0, acted: 0,
+        };
+        t.mark_acted(35);
+        assert!(t.has_acted(35));
+        assert!(!t.has_acted(36));
+        t.set_flag(td::BLITZ_USED, true);
+        assert!(t.flag(td::BLITZ_USED) && !t.flag(td::PASS_USED));
+        t.set_flag(td::BLITZ_USED, false);
+        assert_eq!(t.flags, 0);
+    }
+
+    #[test]
+    fn the_acting_player_flags_do_not_overlap() {
+        let all = [
+            ap::GOES_FOR_IT, ap::STANDING_UP, ap::TOOK_SQUARE, ap::JUMPING, ap::JUMPS_WITHOUT_MODIFIERS,
+            ap::HAS_JUMPED, ap::WAS_PRONE, ap::HAS_FOULED, ap::HELD_IN_PLACE, ap::HAS_MOVED, ap::HAS_BLOCKED,
+            ap::SUFFERING_BLOOD_LUST, ap::BLOOD_LUST_DISCARDS_MOVE_STACK, ap::MOVE_STACK_AT_SELECTION,
+            ap::MOVE_AFTER_FOUL, ap::FORGONE, ap::FELL_FROM_RUSH, ap::HAS_TRIGGERED_EFFECT, ap::DODGING,
+            ap::HAS_FED, ap::HAS_PASSED, ap::SUFFERING_ANIMOSITY, ap::MUST_COMPLETE_ACTION,
+            ap::FUMBLEROOSKIE_PENDING, ap::AWAITING_ACTION_DECLARATION,
+        ];
+        let mut seen = 0u32;
+        for b in all {
+            assert_eq!(b.count_ones(), 1);
+            assert_eq!(seen & b, 0);
+            seen |= b;
+        }
+        assert_eq!(ap::ACTED & seen, ap::ACTED);
+    }
+}

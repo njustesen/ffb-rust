@@ -1,0 +1,368 @@
+//! Engine → fast: the existing engine's `Game` as a fast-core `Position` (F3.7, F3.8).
+//!
+//! The same function serves two purposes. It is how the fast engine enters a game at a
+//! decision, and it is the canonical form of the comparison: at every decision the oracle's
+//! `Game` is converted and compared with the fast engine's own `Position`, field by field.
+//!
+//! A game state the fast core cannot hold yet is an `Err` naming what it met; the runner then
+//! does not enter (or drops out), it never guesses.
+
+use ffb_fast::board::{Board, Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
+use ffb_fast::enums as fe;
+use ffb_fast::geom::Coord;
+use ffb_fast::pstate::PState;
+use ffb_fast::state::{ap, td, Acting, Position, Scalars, SkillSet, TurnData};
+use ffb_model::model::acting_player::ActingPlayer;
+use ffb_model::model::game::Game;
+use ffb_model::types::FieldCoordinate;
+
+/// Slot ↔ player id for one game: home players in `team_home.players` order from slot 0, away
+/// players in `team_away.players` order from slot 32 (§4.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlotMap {
+    /// Per slot the player id; empty for an unused slot.
+    pub ids: Vec<String>,
+}
+
+impl SlotMap {
+    pub fn of(game: &Game) -> Result<SlotMap, String> {
+        let mut ids = vec![String::new(); SLOTS];
+        for (base, team) in [(0, &game.team_home), (TEAM_SLOTS, &game.team_away)] {
+            if team.players.len() > TEAM_SLOTS {
+                return Err(format!("team {} has {} players, above {TEAM_SLOTS} slots", team.id, team.players.len()));
+            }
+            for (i, p) in team.players.iter().enumerate() {
+                ids[base + i] = p.id.clone();
+            }
+        }
+        Ok(SlotMap { ids })
+    }
+
+    pub fn slot(&self, id: &str) -> Option<Slot> {
+        self.ids.iter().position(|x| !x.is_empty() && x == id).map(|s| s as Slot)
+    }
+
+    pub fn id(&self, s: Slot) -> Option<&str> {
+        self.ids.get(s as usize).filter(|x| !x.is_empty()).map(|x| x.as_str())
+    }
+
+    /// Per slot the rank of its id in string order (unused slots rank after all players).
+    pub fn id_rank(&self) -> [u8; SLOTS] {
+        let mut order: Vec<usize> = (0..SLOTS).collect();
+        order.sort_by(|&a, &b| {
+            (self.ids[a].is_empty(), &self.ids[a], a).cmp(&(self.ids[b].is_empty(), &self.ids[b], b))
+        });
+        let mut rank = [0u8; SLOTS];
+        for (r, &s) in order.iter().enumerate() {
+            rank[s] = r as u8;
+        }
+        rank
+    }
+
+    fn opt(&self, id: &Option<String>, what: &str) -> Result<Slot, String> {
+        match id {
+            None => Ok(NO_SLOT),
+            Some(id) => self.slot(id).ok_or_else(|| format!("{what} {id} is not a player of this game")),
+        }
+    }
+}
+
+fn coord(c: FieldCoordinate) -> Result<Coord, String> {
+    if (-100..=100).contains(&c.x) && (-100..=100).contains(&c.y) {
+        Ok(Coord::new(c.x as i8, c.y as i8))
+    } else {
+        Err(format!("coordinate {c} out of range"))
+    }
+}
+
+fn opt_coord(c: Option<FieldCoordinate>) -> Result<Coord, String> {
+    c.map(coord).unwrap_or(Ok(Coord::NONE))
+}
+
+fn small<T: TryFrom<i32>>(v: i32, what: &str) -> Result<T, String> {
+    T::try_from(v).map_err(|_| format!("{what} = {v} out of range"))
+}
+
+fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result<TurnData, String> {
+    let mut flags = 0u16;
+    for (bit, on) in [
+        (td::FIRST_TURN_AFTER_KICKOFF, t.first_turn_after_kickoff),
+        (td::TURN_STARTED, t.turn_started),
+        (td::BLITZ_USED, t.blitz_used),
+        (td::FOUL_USED, t.foul_used),
+        (td::REROLL_USED, t.reroll_used),
+        (td::HAND_OVER_USED, t.hand_over_used),
+        (td::PASS_USED, t.pass_used),
+        (td::TTM_USED, t.ttm_used),
+        (td::KTM_USED, t.ktm_used),
+        (td::BOMB_USED, t.bomb_used),
+        (td::SECURE_THE_BALL_USED, t.secure_the_ball_used),
+        (td::PUNT_USED, t.punt_used),
+        (td::COACH_BANNED, t.coach_banned),
+    ] {
+        if on {
+            flags |= bit;
+        }
+    }
+    let mut acted = 0u32;
+    for id in &t.acted_player_ids {
+        let s = map.slot(id).ok_or_else(|| format!("acted player {id} is not a player of this game"))?;
+        acted |= 1 << (s as usize % TEAM_SLOTS);
+    }
+    Ok(TurnData {
+        turn_nr: small(t.turn_nr, "turn_nr")?,
+        rerolls: small(t.rerolls, "rerolls")?,
+        single_use_rerolls: small(t.single_use_rerolls, "single_use_rerolls")?,
+        rerolls_brilliant_coaching_one_drive: small(t.rerolls_brilliant_coaching_one_drive, "brilliant coaching")?,
+        reroll_show_star_one_drive: small(t.reroll_show_star_one_drive, "show star")?,
+        rerolls_pump_up_the_crowd_one_drive: small(t.rerolls_pump_up_the_crowd_one_drive, "pump up the crowd")?,
+        apothecaries: small(t.apothecaries, "apothecaries")?,
+        wandering_apothecaries: small(t.wandering_apothecaries, "wandering apothecaries")?,
+        plague_doctors: small(t.plague_doctors, "plague doctors")?,
+        leader_state: fe::LeaderState::from_u8(t.leader_state as u8),
+        flags,
+        acted,
+    })
+}
+
+fn acting(a: &ActingPlayer, map: &SlotMap) -> Result<Acting, String> {
+    if !a.skills_granted_by.is_empty() {
+        return Err("acting player has skills granted by others".into());
+    }
+    if !a.initial_adjacent_partner_ids.is_empty() {
+        return Err("acting player has carry partners".into());
+    }
+    let mut flags = 0u32;
+    for (bit, on) in [
+        (ap::GOES_FOR_IT, a.goes_for_it),
+        (ap::STANDING_UP, a.standing_up),
+        (ap::TOOK_SQUARE, a.took_square),
+        (ap::JUMPING, a.jumping),
+        (ap::JUMPS_WITHOUT_MODIFIERS, a.jumps_without_modifiers),
+        (ap::HAS_JUMPED, a.has_jumped),
+        (ap::WAS_PRONE, a.was_prone),
+        (ap::HAS_FOULED, a.has_fouled),
+        (ap::HELD_IN_PLACE, a.held_in_place),
+        (ap::HAS_MOVED, a.has_moved),
+        (ap::HAS_BLOCKED, a.has_blocked),
+        (ap::SUFFERING_BLOOD_LUST, a.suffering_blood_lust),
+        (ap::BLOOD_LUST_DISCARDS_MOVE_STACK, a.blood_lust_discards_move_stack),
+        (ap::MOVE_STACK_AT_SELECTION, a.move_stack_at_selection),
+        (ap::MOVE_AFTER_FOUL, a.move_after_foul),
+        (ap::FORGONE, a.forgone),
+        (ap::FELL_FROM_RUSH, a.fell_from_rush),
+        (ap::HAS_TRIGGERED_EFFECT, a.has_triggered_effect),
+        (ap::DODGING, a.dodging),
+        (ap::HAS_FED, a.has_fed),
+        (ap::HAS_PASSED, a.has_passed),
+        (ap::SUFFERING_ANIMOSITY, a.suffering_animosity),
+        (ap::MUST_COMPLETE_ACTION, a.must_complete_action),
+        (ap::FUMBLEROOSKIE_PENDING, a.fumblerooskie_pending),
+        (ap::AWAITING_ACTION_DECLARATION, a.awaiting_action_declaration),
+    ] {
+        if on {
+            flags |= bit;
+        }
+    }
+    let mut used_skills = SkillSet::EMPTY;
+    for s in &a.used_skills {
+        used_skills.insert(fe::SkillId::from_u8(*s as u8));
+    }
+    Ok(Acting {
+        slot: map.opt(&a.player_id, "acting player")?,
+        action: a.player_action.map(|x| fe::PlayerAction::from_u8(x as u8)),
+        current_move: small(a.current_move, "current_move")?,
+        strength: small(a.strength, "acting strength")?,
+        old_state: a.old_player_state.map(|p| PState(p.id())),
+        flags,
+        used_skills,
+    })
+}
+
+/// The engine's game as a fast-core position.
+pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
+    let fm = &game.field_model;
+    if !fm.chomped.is_empty() {
+        return Err("chomped players on the field".into());
+    }
+    if fm.carried_player.is_some() {
+        return Err("a carried player".into());
+    }
+    let mut board = Board::new(map.id_rank());
+    for id in fm.player_coordinates.keys().chain(fm.player_states.keys()) {
+        if map.slot(id).is_none() {
+            return Err(format!("field player {id} is not in a team list"));
+        }
+    }
+    for s in 0..SLOTS {
+        let Some(id) = map.id(s as Slot) else { continue };
+        let arrival = fm.coordinate_arrival.get(id).copied().unwrap_or(0);
+        board.load(
+            s as Slot,
+            opt_coord(fm.player_coordinate(id))?,
+            fm.player_state(id).map(|p| PState(p.id())),
+            u32::try_from(arrival).map_err(|_| "arrival stamp out of range".to_string())?,
+        );
+    }
+    board.load_done(u32::try_from(fm.arrival_counter).map_err(|_| "arrival counter out of range".to_string())?);
+
+    let g = Scalars {
+        status: fe::GameStatus::from_u8(game.status as u8),
+        turn_mode: fe::TurnMode::from_u8(game.turn_mode as u8),
+        turn_mode_null: game.turn_mode_null,
+        last_turn_mode: game.last_turn_mode.map(|m| fe::TurnMode::from_u8(m as u8)),
+        half: small(game.half, "half")?,
+        home_playing: game.home_playing,
+        home_first_offense: game.home_first_offense,
+        setup_offense: game.setup_offense,
+        defender: map.opt(&game.defender_id, "defender")?,
+        defender_action: game.defender_action.map(|x| fe::PlayerAction::from_u8(x as u8)),
+        thrower: map.opt(&game.thrower_id, "thrower")?,
+        thrower_action: game.thrower_action.map(|x| fe::PlayerAction::from_u8(x as u8)),
+        pass_coordinate: opt_coord(game.pass_coordinate)?,
+        last_defender: map.opt(&game.last_defender_id, "last defender")?,
+        timeout_enforced: game.timeout_enforced,
+        concession_possible: game.concession_possible,
+        conceded_legally: game.conceded_legally,
+        stalling: game.stalling,
+        home_additional_assists: small(game.home_additional_assists, "home assists")?,
+        away_additional_assists: small(game.away_additional_assists, "away assists")?,
+        score: [
+            small(game.game_result.home.score, "home score")?,
+            small(game.game_result.away.score, "away score")?,
+        ],
+        weather: fe::Weather::from_u8(fm.weather as u8),
+        ball: opt_coord(fm.ball_coordinate)?,
+        ball_moving: fm.ball_moving,
+        ball_in_play: fm.ball_in_play,
+        out_of_bounds: fm.out_of_bounds,
+    };
+    Ok(Position {
+        g,
+        acting: acting(&game.acting_player, map)?,
+        turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
+        board,
+    })
+}
+
+/// The fields in which two positions differ, as text; empty when they are equal.
+pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
+    let mut out = Vec::new();
+    if engine.g != fast.g {
+        out.push(format!("scalars: engine {:?} | fast {:?}", engine.g, fast.g));
+    }
+    if engine.acting != fast.acting {
+        out.push(format!("acting: engine {:?} | fast {:?}", engine.acting, fast.acting));
+    }
+    for (i, side) in ["home", "away"].iter().enumerate() {
+        if engine.turn[i] != fast.turn[i] {
+            out.push(format!("turn data {side}: engine {:?} | fast {:?}", engine.turn[i], fast.turn[i]));
+        }
+    }
+    if engine.board.arrival_counter() != fast.board.arrival_counter() {
+        out.push(format!(
+            "arrival counter: engine {} | fast {}",
+            engine.board.arrival_counter(),
+            fast.board.arrival_counter()
+        ));
+    }
+    for s in 0..SLOTS as Slot {
+        let e = (engine.board.coord(s), engine.board.state(s), engine.board.arrival(s));
+        let f = (fast.board.coord(s), fast.board.state(s), fast.board.arrival(s));
+        if e != f {
+            out.push(format!("player {} (slot {s}): engine {e:?} | fast {f:?}", map.id(s).unwrap_or("-")));
+        }
+    }
+    if let Err(e) = fast.board.check() {
+        out.push(format!("fast board: {e}"));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::{new_oracle_game, AgentKind, Player};
+    use ffb_engine::game_engine::GameEngine;
+
+    /// At every decision of a game the conversion succeeds or names what it cannot hold, a
+    /// converted position equals itself converted again, and the board agrees with the model's
+    /// `player_at` on every pitch square.
+    #[test]
+    fn every_decision_of_a_lineman_game_converts() {
+        let mut g = new_oracle_game(3, "lineman", "lineman");
+        let mut p = Player::new(AgentKind::Random, 3);
+        let (mut ok, mut refused) = (0, 0);
+        while !g.is_finished() && g.current_prompt().is_some() {
+            let map = SlotMap::of(g.game()).unwrap();
+            match position_of(g.game(), &map) {
+                Ok(pos) => {
+                    ok += 1;
+                    pos.board.check().unwrap();
+                    let again = position_of(g.game(), &map).unwrap();
+                    assert!(diff(&pos, &again, &map).is_empty());
+                    for i in 0..ffb_fast::geom::SQUARES {
+                        let c = Coord::from_index(i);
+                        let want = g.game().field_model.player_at(FieldCoordinate::new(c.x as i32, c.y as i32))
+                            .and_then(|id| map.slot(id)).unwrap_or(NO_SLOT);
+                        assert_eq!(pos.board.player_at(c), want, "square {c:?}");
+                    }
+                }
+                Err(_) => refused += 1,
+            }
+            let side = g.active_side();
+            let action = p.act(&g);
+            if g.apply(side, action).is_err() {
+                break;
+            }
+        }
+        assert!(ok > 100, "converted {ok}, refused {refused}");
+        assert_eq!(refused, 0, "a lineman game has nothing the position cannot hold");
+    }
+
+    /// A change of each kind in the engine's game shows in the diff.
+    #[test]
+    fn a_changed_field_shows_in_the_diff() {
+        let mut g = new_oracle_game(3, "lineman", "lineman");
+        let mut p = Player::new(AgentKind::Random, 3);
+        for _ in 0..60 {
+            let side = g.active_side();
+            let action = p.act(&g);
+            g.apply(side, action).unwrap();
+        }
+        let map = SlotMap::of(g.game()).unwrap();
+        let base = position_of(g.game(), &map).unwrap();
+        let changes: Vec<(&str, Box<dyn Fn(&mut Game)>)> = vec![
+            ("half", Box::new(|x| x.half += 1)),
+            ("home_playing", Box::new(|x| x.home_playing = !x.home_playing)),
+            ("stalling", Box::new(|x| x.stalling = !x.stalling)),
+            ("score", Box::new(|x| x.game_result.away.score += 1)),
+            ("ball", Box::new(|x| x.field_model.ball_coordinate = Some(FieldCoordinate::new(0, 0)))),
+            ("ball_moving", Box::new(|x| x.field_model.ball_moving = !x.field_model.ball_moving)),
+            ("rerolls", Box::new(|x| x.turn_data_home.rerolls += 1)),
+            ("blitz_used", Box::new(|x| x.turn_data_away.blitz_used = !x.turn_data_away.blitz_used)),
+            ("turn_nr", Box::new(|x| x.turn_data_away.turn_nr += 1)),
+            ("acting move", Box::new(|x| x.acting_player.current_move += 1)),
+            ("acting flag", Box::new(|x| x.acting_player.has_blocked = !x.acting_player.has_blocked)),
+            ("acted", Box::new(|x| {
+                let id = x.team_home.players[5].id.clone();
+                x.turn_data_home.acted_player_ids.push(id);
+            })),
+            ("player square", Box::new(|x| {
+                let id = x.team_home.players[0].id.clone();
+                x.field_model.set_player_coordinate(&id, FieldCoordinate::new(25, 14));
+            })),
+            ("player state", Box::new(|x| {
+                let id = x.team_away.players[0].id.clone();
+                let st = x.field_model.player_state(&id).unwrap();
+                x.field_model.set_player_state(&id, st.change_confused(!st.is_confused()));
+            })),
+        ];
+        for (name, change) in changes {
+            let mut game = g.game().clone();
+            change(&mut game);
+            let pos = position_of(&game, &map).unwrap();
+            assert!(!diff(&base, &pos, &map).is_empty(), "{name} changed, the diff is empty");
+        }
+    }
+}
