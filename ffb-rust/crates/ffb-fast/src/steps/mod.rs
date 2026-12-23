@@ -380,6 +380,17 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Followup => followup::command(ctx, e, a, fx),
         StepId::SelectBlitzTarget => select_blitz_target::command(ctx, e, a, fx),
         StepId::Setup => setup::command(ctx, e, a, fx),
+        // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
+        StepId::BoneHead => bone_head::command(ctx, e, a, fx),
+        StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),
+        StepId::GoForIt => go_for_it::command(ctx, e, a, fx),
+        StepId::JumpUp => jump_up::command(ctx, e, a, fx),
+        StepId::MoveDodge => move_dodge::command(ctx, e, a, fx),
+        StepId::PickUp => pick_up::command(ctx, e, a, fx),
+        StepId::ReallyStupid => really_stupid::command(ctx, e, a, fx),
+        StepId::StandUp => stand_up::command(ctx, e, a, fx),
+        StepId::TakeRoot => take_root::command(ctx, e, a, fx),
+        StepId::UnchannelledFury => unchannelled_fury::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }

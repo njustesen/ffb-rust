@@ -77,6 +77,10 @@ pub mod ind {
     /// An inducement with usage KNOCKOUT_RESERVE has a use left (the Bretonnian Pastries,
     /// `knockout_reserve_service::available_inducement`).
     pub const KNOCKOUT_RESERVE: u8 = 1 << 2;
+    /// An inducement with usage CONDITIONAL_REROLL has a use left (the Team Mascot,
+    /// `RollMechanic::is_mascot_available`). Read by `reroll::offer`; a mascot is used only
+    /// through a named re-roll source, which is not ported.
+    pub const MASCOT: u8 = 1 << 3;
 }
 
 /// `ffb-model` `TurnData`, the rules fields. Of the inducement set only the `ind::*` bits are
@@ -244,11 +248,15 @@ pub struct PlayerData {
     /// `Player.is_lineman`: the position carries the LINEMAN keyword (a swarmer for the setup
     /// check of the bb2025 `SetupMechanic`). [`PlayerData::new`] sets it to false.
     pub lineman: bool,
+    /// `Player::get_skill_int_value(hasToRollToUseTeamReroll)`: the minimum of the Loner roll
+    /// (`RollMechanic::minimum_loner_roll`), 0 without a value (and without the skill).
+    pub loner: i8,
 }
 
 impl PlayerData {
     pub const EMPTY: PlayerData = PlayerData {
         lineman: false,
+        loner: 0,
         stats: [0; 5],
         base_agility: 0,
         skills: SkillSet::EMPTY,
@@ -270,6 +278,7 @@ impl PlayerData {
             wisdom_granted: false,
             mighty_blow: 1,
             lineman: false,
+            loner: 0,
         };
         p.refresh();
         p

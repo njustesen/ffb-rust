@@ -7,11 +7,15 @@
 //! the engine can offer no re-roll: the action is cancelled, the step goes to its failure label
 //! and publishes END_PLAYER_ACTION.
 //!
-//! Unported: a failed roll after which the engine may offer a re-roll ([`no_re_roll_offer`]).
-//! The re-roll fields of the step are not held (`UNSET`), so a step that waits for the answer
-//! is not entered either.
+//! The re-roll (`reroll.rs`): a failed first roll with an offer waits ([`Flow::Continue`]) with
+//! the re-rolled action BONE_HEAD and the team re-roll as source; a decline clears the source
+//! and the action is cancelled; an accept uses the source (the team re-roll, with the Loner
+//! roll) and, when that works, rolls again; the second roll is final.
 //!
-//! Payload: the failure label.
+//! Unported: a failed first roll whose offer `reroll::offer` does not decide, a command other
+//! than the two answers.
+//!
+//! Payload: the failure label; the re-roll state ([`RR`]).
 
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
@@ -20,16 +24,21 @@ use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::PRONE;
-use crate::rules::Ctx;
+use crate::reroll::{self, action, Answered, Offer};
+use crate::rules::{Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{td, ap, Position};
+use crate::state::{ap, td, Position};
 use crate::steps::Field;
 
 pub const GOTO_ON_FAILURE: usize = 0;
 
-pub const FIELDS: &[Field] = &[Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE)];
-/// `AbstractStepWithReRoll`'s keys: set only while the step waits for a re-roll answer.
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+/// The re-roll state (`reroll` payload convention, shift 0).
+pub const RR: usize = 1;
+
+pub const FIELDS: &[Field] =
+    &[Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE), reroll::action_field(RR, 0), reroll::source_field(RR, 0)];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
 /// `TurnMode::check_negatraits`.
 fn check_negatraits(m: TurnMode) -> bool {
@@ -43,42 +52,6 @@ fn check_negatraits(m: TurnMode) -> bool {
             | TurnMode::BombAway
             | TurnMode::BombAwayBlitz
     )
-}
-
-/// `DiceInterpreter::is_skill_roll_successful`.
-fn skill_roll_successful(roll: i32, minimum: i32) -> bool {
-    roll == 6 || (roll != 1 && roll >= minimum)
-}
-
-/// Whether `ask_for_reroll_if_available` for a failed roll of the acting player is certain to
-/// offer nothing (`util_server_re_roll.rs` `re_roll_offer`). `false` means "not certain", never
-/// "an offer is made". Certain when all of these hold:
-///
-/// - the player is on the team that is playing (the re-roll team outside a pass block);
-/// - the player has no skill that re-rolls a single die once per period (asked first, used or
-///   not) and no Pro (`canRerollOncePerTurn`; its other terms are not looked at);
-/// - the team re-roll is closed: one was used this turn, or the turn mode prohibits them
-///   (KICKOFF, DUMP_OFF, QUICK_SNAP, BETWEEN_TURNS; PASS_BLOCK never gets here). That also
-///   closes the mascot, which asks `is_team_re_roll_available_amount(.., 1)`.
-///
-/// No skill registers a re-roll source for a negative trait roll (`SkillId::reroll_sources`).
-/// A team without re-rolls left but with none used is not certain: the mascot (an inducement,
-/// not held) could still be on offer.
-fn no_re_roll_offer(pos: &Position) -> bool {
-    let slot = pos.acting.slot;
-    if slot == NO_SLOT || !pos.is_active_team(slot) {
-        return false;
-    }
-    let player = &pos.players[slot as usize];
-    if player.has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) || player.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) {
-        return false;
-    }
-    let turn = &pos.turn[!pos.g.home_playing as usize];
-    turn.flag(td::REROLL_USED)
-        || matches!(
-            pos.g.turn_mode,
-            TurnMode::Kickoff | TurnMode::DumpOff | TurnMode::QuickSnap | TurnMode::BetweenTurns
-        )
 }
 
 /// `cancel_negatrait_player_action` (bb2025 Bone Head / Really Stupid `cancelPlayerAction`),
@@ -120,6 +93,15 @@ fn cancel_player_action(pos: &mut Position) {
     pos.g.pass_coordinate = Coord::NONE;
 }
 
+/// The failed roll: the action is cancelled, the failure label.
+fn fail(pos: &mut Position, e: &Entry, fx: &mut Fx) -> Flow {
+    cancel_player_action(pos);
+    // `mark_target_selection_failed`
+    pos.fail_target();
+    fx.publish(ParamKey::EndPlayerAction, 1);
+    Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
+}
+
 /// `start` (`execute_step`): the hook of `BoneHeadBehaviour`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
@@ -133,27 +115,39 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !pos.players[slot as usize].has_skill(SkillId::BoneHead) {
         return Flow::Next;
     }
-    // `hasUnusedSkill(actingPlayer, skill)`: the activation's set.
-    if pos.acting.used_skills.has(SkillId::BoneHead) {
-        return Flow::Next;
+    match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::BONE_HEAD) {
+        Answered::Unknown => return Flow::Unported,
+        Answered::Failed => return fail(pos, e, fx),
+        Answered::ReRoll => {}
+        // `hasUnusedSkill(actingPlayer, skill)`: the activation's set.
+        Answered::First => {
+            if pos.acting.used_skills.has(SkillId::BoneHead) {
+                return Flow::Next;
+            }
+        }
     }
     // `step.commitTargetSelection()`
     pos.commit_target();
     let roll = ctx.dice.d6(RollKind::Other);
     // `minimum_roll_confusion(true)`
-    let successful = skill_roll_successful(roll, 2);
+    let successful = reroll::skill_roll_successful(roll, 2);
     pos.acting.used_skills.insert(SkillId::BoneHead);
     if successful {
         return Flow::Next;
     }
-    if !no_re_roll_offer(pos) {
+    match reroll::ask(pos, &mut e.p[RR], 0, action::BONE_HEAD) {
+        Offer::Unknown => Flow::Unported,
+        Offer::Asked => Flow::Continue,
+        Offer::None => fail(pos, e, fx),
+    }
+}
+
+/// `handle_command`: a declined offer clears the source; the step runs again.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if !reroll::answer(&mut e.p[RR], 0, a.kind) {
         return Flow::Unported;
     }
-    cancel_player_action(pos);
-    // `mark_target_selection_failed`
-    pos.fail_target();
-    fx.publish(ParamKey::EndPlayerAction, 1);
-    Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`: GOTO_LABEL_ON_FAILURE is stored; nothing is consumed.
@@ -172,6 +166,8 @@ mod tests {
     use crate::machine::{Halt, Machine, Steps};
     use crate::props::{Prop, PropSet};
     use crate::pstate::{PState, BIT_ACTIVE, BIT_CONFUSED, STANDING};
+    use crate::reroll::source;
+    use crate::rules::act;
     use crate::state::SkillSet;
 
     const STEP: StepId = StepId::BoneHead;
@@ -209,7 +205,7 @@ mod tests {
 
     impl Steps for T {
         type Ctx = C;
-        type Action = u8;
+        type Action = Action;
         fn ported(_step: StepId) -> bool {
             true
         }
@@ -220,8 +216,12 @@ mod tests {
                 Flow::Continue
             }
         }
-        fn command(_c: &mut C, _e: &mut Entry, _a: &u8, _fx: &mut Fx) -> Flow {
-            Flow::Next
+        fn command(c: &mut C, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+            if e.step == STEP {
+                super::command(&mut c.c, e, a, fx)
+            } else {
+                Flow::Next
+            }
         }
         fn set_param(c: &mut C, e: &mut Entry, p: &Param) -> Recv {
             if e.step == STEP {
@@ -262,14 +262,29 @@ mod tests {
     /// Runs the step through the machine: the halt, the label of the step the machine stands
     /// at, and the context.
     fn drive(c: Ctx<Fixed>) -> (Halt, Label, C) {
-        let mut m: Machine<u8> = Machine::new();
+        let (halt, label, c, _) = drive_answer(c, None);
+        (halt, label, c)
+    }
+
+    /// [`drive`], and with `answer` the step must wait with the re-roll offer, which is then
+    /// answered with that action kind. Also the step the machine stands at.
+    fn drive_answer(c: Ctx<Fixed>, answer: Option<u8>) -> (Halt, Label, C, StepId) {
+        let mut m: Machine<Action> = Machine::new();
         let seq = [entry(), Entry::new(StepId::NoOp), Entry::labelled(StepId::NoOp, Label::END_SELECTING)];
         assert!(m.stack.push_sequence(&seq));
         let mut c = C { c, got: Vec::new() };
         let mut fx = Fx::new();
-        let halt = m.run::<T>(&mut c, &mut fx);
-        let label = m.current().map(|e| e.label).unwrap_or(Label::None);
-        (halt, label, c)
+        let mut halt = m.run::<T>(&mut c, &mut fx);
+        if let Some(kind) = answer {
+            assert_eq!(halt, Halt::Decision);
+            let e = *m.current().unwrap();
+            assert_eq!(e.step, STEP);
+            assert_eq!(reroll::source_of(e.p[RR], 0), source::TEAM);
+            assert_ne!(reroll::action_of(e.p[RR], 0), action::NONE);
+            halt = m.apply::<T>(&mut c, Action::new(kind, 0, 0), &mut fx);
+        }
+        let (label, step) = m.current().map(|e| (e.label, e.step)).unwrap_or((Label::None, StepId::NoOp));
+        (halt, label, c, step)
     }
 
     fn end_player_action() -> Param {
@@ -447,29 +462,79 @@ mod tests {
         assert_eq!(c.c.pos.board.state(P), Some(PState(PRONE | BIT_CONFUSED)));
     }
 
-    /// A failed roll with a re-roll that may be on offer is not decided here. The die was
-    /// rolled and the skill marked, as in the engine before it asks.
-    #[test]
-    fn a_failed_roll_with_a_possible_re_roll_is_unported() {
-        // The team re-roll is open (none used; whether one is left does not matter: mascot).
-        let mut c = ctx(&[1], PlayerAction::Move);
+    /// A regular home turn with `rerolls` team re-rolls and none used.
+    fn with_bank(rolls: &'static [i32], rerolls: i8) -> Ctx<Fixed> {
+        let mut c = ctx(rolls, PlayerAction::Move);
         c.pos.turn[0].flags = 0;
-        let (halt, _, c) = drive(c);
-        assert_eq!(halt, Halt::Unported(STEP));
+        c.pos.turn[0].rerolls = rerolls;
+        c
+    }
+
+    /// A failed roll with a team re-roll waits; the die was rolled and the skill marked, the
+    /// player not touched yet. A decline cancels the action and spends nothing.
+    #[test]
+    fn a_declined_re_roll_cancels_the_action() {
+        let (halt, label, c, step) = drive_answer(with_bank(&[1], 2), None);
+        assert_eq!((halt, label, step), (Halt::Decision, Label::None, STEP));
         assert_eq!(c.c.dice.n, 1);
         assert!(c.got.is_empty());
         assert_eq!(c.c.pos.board.state(P), Some(PState(STANDING | BIT_ACTIVE)));
-        // A single-die re-roll skill, or Pro.
-        for p in [prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD, prop::CAN_REROLL_ONCE_PER_TURN] {
-            let mut c = ctx(&[1], PlayerAction::Move);
-            c.pos.players[P as usize].set_temp_props(prop_set(p));
-            assert_eq!(drive(c).0, Halt::Unported(STEP));
-        }
-        // The acting player is not on the playing team.
+        let (halt, label, c, _) = drive_answer(with_bank(&[1], 2), Some(act::DECLINE_RE_ROLL));
+        assert_eq!((halt, label), (Halt::Decision, Label::END_SELECTING));
+        assert_eq!(c.got, [(Label::None, end_player_action()), (Label::END_SELECTING, end_player_action())]);
+        assert_eq!(c.c.pos.board.state(P), Some(PState(STANDING | BIT_CONFUSED)));
+        assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (2, 1));
+    }
+
+    /// An accepted team re-roll takes one from the bank and rolls again: 2+ goes on, a second
+    /// failure is final (no second offer).
+    #[test]
+    fn an_accepted_re_roll_rolls_again() {
+        let (halt, label, c, step) = drive_answer(with_bank(&[1, 2], 2), Some(act::USE_RE_ROLL));
+        assert_eq!((halt, label, step), (Halt::Decision, Label::None, StepId::NoOp));
+        assert!(c.got.is_empty());
+        assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 2));
+        assert_eq!(c.c.pos.board.state(P), Some(PState(STANDING | BIT_ACTIVE)));
+        let (halt, label, c, _) = drive_answer(with_bank(&[1, 1], 2), Some(act::USE_RE_ROLL));
+        assert_eq!((halt, label), (Halt::Decision, Label::END_SELECTING));
+        assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 2));
+        assert_eq!(c.c.pos.board.state(P), Some(PState(STANDING | BIT_CONFUSED)));
+    }
+
+    /// A Loner rolls for the team re-roll: a failed Loner roll spends it and the action is
+    /// cancelled without a second Bone Head roll.
+    #[test]
+    fn a_failed_loner_roll_loses_the_re_roll() {
+        let loner = |rolls| {
+            let mut c = with_bank(rolls, 2);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SKILL);
+            skills.insert(SkillId::Loner);
+            c.pos.players[P as usize].set_skills(skills);
+            c.pos.players[P as usize].loner = 4;
+            c
+        };
+        let (halt, label, c, _) = drive_answer(loner(&[1, 3]), Some(act::USE_RE_ROLL));
+        assert_eq!((halt, label), (Halt::Decision, Label::END_SELECTING));
+        assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 2));
+        let (halt, label, c, _) = drive_answer(loner(&[1, 4, 5]), Some(act::USE_RE_ROLL));
+        assert_eq!((halt, label), (Halt::Decision, Label::None));
+        assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 3));
+    }
+
+    /// An offer that is not decided here (Pro alone, a player of the other team) is unported,
+    /// after the die; any other command at the offer too.
+    #[test]
+    fn an_undecided_offer_is_unported() {
+        let mut c = ctx(&[1], PlayerAction::Move);
+        c.pos.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
+        let (halt, _, c) = drive(c);
+        assert_eq!(halt, Halt::Unported(STEP));
+        assert_eq!(c.c.dice.n, 1);
         let mut c = ctx(&[1], PlayerAction::Move);
         c.pos.g.home_playing = false;
-        c.pos.turn[1].set_flag(td::REROLL_USED, true);
         assert_eq!(drive(c).0, Halt::Unported(STEP));
+        assert_eq!(drive_answer(with_bank(&[1], 2), Some(act::END_TURN)).0, Halt::Unported(STEP));
     }
 
     /// The turn modes that prohibit team re-rolls close the offer without a used re-roll.

@@ -21,6 +21,7 @@ pub mod machine;
 pub mod moves;
 pub mod props;
 pub mod pstate;
+pub mod reroll;
 pub mod rules;
 pub mod select;
 pub mod seq;

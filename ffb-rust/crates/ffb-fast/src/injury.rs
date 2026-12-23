@@ -88,7 +88,7 @@ use crate::props::prop;
 use crate::pstate::{BANNED, HIT_ON_GROUND, KNOCKED_OUT, PRONE, RESERVE, STUNNED};
 use crate::rules::Ctx;
 use crate::select::has_ball;
-use crate::state::{ind, stat, td, PlayerData, Position};
+use crate::state::{ind, stat, PlayerData, Position};
 use crate::steps::catch_scatter_throw_in::mode as catch_mode;
 
 /// The injury types of a fall, as the value of INJURY_TYPE and inside a steady-footing
@@ -249,25 +249,6 @@ impl Sfc {
             Sfc::Drop(d) | Sfc::DropDeferred(d) => d.injury.mode,
         }
     }
-}
-
-/// Whether a failed roll of the acting player is certain to get no re-roll offer from
-/// `ask_for_reroll_if_available` / `ask_for_re_roll_modifier_choice` (the rule of
-/// `steps::bone_head`): he is on the team that plays, has no single-die re-roll skill and no
-/// Pro, and the team re-roll is closed (one was used this turn, or the turn mode prohibits
-/// them), which closes the mascot too. `false` is "not certain". Skill re-rolls of the roll
-/// itself (Sure Feet, Dodge) are the caller's.
-pub fn no_re_roll_offer(pos: &Position) -> bool {
-    let slot = pos.acting.slot;
-    if slot == NO_SLOT || !pos.is_active_team(slot) {
-        return false;
-    }
-    let player = &pos.players[slot as usize];
-    if player.has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) || player.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) {
-        return false;
-    }
-    pos.turn[!pos.g.home_playing as usize].flag(td::REROLL_USED)
-        || matches!(pos.g.turn_mode, TurnMode::Kickoff | TurnMode::DumpOff | TurnMode::QuickSnap | TurnMode::BetweenTurns)
 }
 
 /// The skills with an `InjuryContextModification` (`injury/modification/mod.rs`

@@ -9,23 +9,31 @@
 //! assists of the playing team are used up, and NR_OF_DICE, BLOCK_ROLL, DICE_INDEX and
 //! BLOCK_RESULT are published.
 //!
+//! The team re-roll (a bare accept): the re-rolled action becomes "Block" and the source "Team
+//! ReRoll"; the step runs again: the re-roll is used (`reroll::use_team`: the bank, then the
+//! Loner roll); when it worked the same number of dice is rolled afresh, in order; when it did
+//! not, the dice stay. Either way the step waits for the die choice with the source kept.
+//!
 //! Unported: a block on a player of the attacker's own team (before any die is drawn: the
-//! number of dice depends on assist rules that are not ported); every accepted re-roll (team re-roll, Brawler, Hatred, Pro, the single-die and
-//! multi-dice skills); their commands have no action kind, and a step that holds a re-rolled
-//! action or source is not entered.
+//! number of dice depends on assist rules that are not ported); every skill re-roll (Brawler,
+//! Hatred, Pro, the single-die and multi-dice skills: their commands have no action kind, and
+//! a step loaded with such a source answers Unported when it runs); a decline while a source
+//! is held.
 //!
 //! Unported too: a target selection that used a skill (its `canAddBlockDie` skill adds a die).
 //!
 //! Payload: the number of dice (negative: the defender's coach chooses), the dice
 //! ([`pack_dice`]), the chosen index, the result (discriminant + 1, 0 = none), the index of a
-//! re-rolled die + 1 (never set natively), `successful_dauntless`. `double_target_strength`
-//! is not in the engine's JSON: bit 0 of `Entry::phase`.
+//! re-rolled die + 1 (never set natively), and one word for `successful_dauntless` and the
+//! re-roll state. `double_target_strength` is not in the engine's JSON: bit 0 of
+//! `Entry::phase`.
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction, TurnMode};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
+use crate::reroll::{self, action, source};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{ap, stat, Position};
@@ -38,7 +46,10 @@ pub const DICE_INDEX: usize = 2;
 pub const BLOCK_RESULT: usize = 3;
 /// `die_index + 1` (the engine's default is -1).
 pub const DIE_INDEX: usize = 4;
-pub const SUCCESSFUL_DAUNTLESS: usize = 5;
+/// Bit 0 `successful_dauntless` ([`SUCCESSFUL_DAUNTLESS`]), the re-roll state from [`RR_SHIFT`].
+pub const STATE: usize = 5;
+pub const SUCCESSFUL_DAUNTLESS: i16 = 1;
+pub const RR_SHIFT: u8 = 1;
 /// `Entry::phase`: `double_target_strength`.
 pub const PH_DOUBLE_TARGET_STRENGTH: u8 = 1 << 0;
 
@@ -60,9 +71,12 @@ pub const FIELDS: &[Field] = &[
     Field::new("diceIndex", DICE_INDEX, FieldKind::Int, 0),
     Field::new("blockResult", BLOCK_RESULT, FieldKind::Names(RESULT_NAMES), 0),
     Field::new("blockDieIndex", DIE_INDEX, FieldKind::Int, 0).plus_one(),
-    Field::flag("successfulDauntless", SUCCESSFUL_DAUNTLESS),
+    Field::bit("successfulDauntless", STATE, 0),
+    reroll::action_field(STATE, RR_SHIFT),
+    reroll::source_field(STATE, RR_SHIFT),
 ];
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
 /// `block_result_for_roll`.
 pub const fn result_for_roll(roll: i32) -> i32 {
@@ -191,7 +205,21 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         fx.publish(ParamKey::BlockResult, e.p[BLOCK_RESULT] as i32 - 1);
         return Flow::Next;
     }
-    // No re-rolled action is held (`UNSET`): this is the first roll.
+    if reroll::action_of(e.p[STATE], RR_SHIFT) == action::BLOCK {
+        // `use_reroll` with the held source; when it does not work the dice stay and the dialog
+        // is shown again.
+        let consumed = match reroll::source_of(e.p[STATE], RR_SHIFT) {
+            source::NONE => false,
+            source::TEAM => match reroll::use_team(pos, &mut ctx.dice, pos.acting.slot) {
+                Some(consumed) => consumed,
+                None => return Flow::Unported,
+            },
+            _ => return Flow::Unported,
+        };
+        if !consumed {
+            return Flow::Continue;
+        }
+    }
     if e.p[NR_OF_DICE] == 0 {
         // A block on a team-mate: the assist rules of that case are not ported, so the number
         // of dice is not known.
@@ -203,7 +231,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if pos.target.is_some_and(|t| !t.used_skills.is_empty()) {
             return Flow::Unported;
         }
-        let dauntless = e.p[SUCCESSFUL_DAUNTLESS] != 0;
+        let dauntless = e.p[STATE] & SUCCESSFUL_DAUNTLESS != 0;
         e.p[NR_OF_DICE] = total_block_dice(pos, dauntless, e.phase & PH_DOUBLE_TARGET_STRENGTH != 0) as i16;
     }
     let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
@@ -233,8 +261,21 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             }
             start(ctx, e, fx)
         }
-        // The decline returns to the dialog; no source is held that it could clear.
-        act::DECLINE_RE_ROLL => Flow::Continue,
+        // The decline returns to the dialog. It clears the source unless the dialog's skill half
+        // was asked, which is not held: with a source the decline is not decided here (the
+        // engine raises no offer then).
+        act::DECLINE_RE_ROLL => {
+            if reroll::source_of(e.p[STATE], RR_SHIFT) != source::NONE {
+                return Flow::Unported;
+            }
+            Flow::Continue
+        }
+        // A bare accept: the re-rolled action BLOCK with the team re-roll as its source.
+        act::USE_RE_ROLL => {
+            reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
+            reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+            start(ctx, e, fx)
+        }
         _ => Flow::Unported,
     }
 }
@@ -242,7 +283,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// `set_parameter` with `consumes_parameter`.
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
-        ParamKey::SuccessfulDauntless => e.p[SUCCESSFUL_DAUNTLESS] = (p.v != 0) as i16,
+        ParamKey::SuccessfulDauntless => {
+            e.p[STATE] = (e.p[STATE] & !SUCCESSFUL_DAUNTLESS) | (p.v != 0) as i16;
+        }
         ParamKey::DoubleTargetStrength => {
             if p.v != 0 {
                 e.phase |= PH_DOUBLE_TARGET_STRENGTH;
@@ -409,6 +452,72 @@ mod tests {
         assert_eq!(command(&mut c, &mut Entry::new(StepId::BlockRoll), &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
     }
 
+    fn state(e: &Entry) -> (i16, i16) {
+        (reroll::action_of(e.p[STATE], RR_SHIFT), reroll::source_of(e.p[STATE], RR_SHIFT))
+    }
+
+    /// The accepted team re-roll: the bank loses one and the same number of dice is rolled
+    /// afresh; the die choice then publishes the new dice. Without a re-roll in the bank the
+    /// dice stay.
+    #[test]
+    fn the_team_re_roll_rolls_the_dice_again() {
+        let accept = Action::new(act::USE_RE_ROLL, 0, 0);
+        let mut c = game();
+        place(&mut c, MATE, 7, 5);
+        c.pos.turn[0].rerolls = 2;
+        let mut e = Entry::new(StepId::BlockRoll);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let mut twin = SeededDice::new(7);
+        let first = [twin.block_die(), twin.block_die()];
+        let second = [twin.block_die(), twin.block_die()];
+        assert_eq!((e.p[BLOCK_ROLL], state(&e)), (pack_dice(&first), (0, 0)));
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Continue);
+        assert_eq!((c.dice.calls, c.pos.turn[0].rerolls), (4, 1));
+        assert_eq!((e.p[NR_OF_DICE], e.p[BLOCK_ROLL]), (2, pack_dice(&second)));
+        assert_eq!(state(&e), (action::BLOCK, source::TEAM));
+        assert!(published(&fx).is_empty());
+        // A decline with the source held is not decided here.
+        assert_eq!(command(&mut c, &mut e.clone(), &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx)[1], (ParamKey::BlockRoll, pack_dice(&second) as i32));
+        assert_eq!(published(&fx)[3], (ParamKey::BlockResult, result_for_roll(second[0])));
+        // No re-roll in the bank: nothing is spent or drawn, the dice stay, the source is kept.
+        let mut c = game();
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let rolled = e.p[BLOCK_ROLL];
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Continue);
+        assert_eq!((c.dice.calls, c.pos.turn[0].rerolls, e.p[BLOCK_ROLL]), (1, 0, rolled));
+        assert_eq!(state(&e), (action::BLOCK, source::TEAM));
+        // A Loner rolls for the re-roll after the bank is charged: one die more than the block
+        // dice when he fails (the dice stay), the block dice again when he passes.
+        let mut c = game();
+        skill(&mut c, ATT, SkillId::Loner);
+        c.pos.players[ATT as usize].loner = 4;
+        c.pos.turn[0].rerolls = 1;
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let rolled = e.p[BLOCK_ROLL];
+        let mut twin = SeededDice::new(7);
+        twin.block_die();
+        let loner = twin.d6(crate::dice::RollKind::Other);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Continue);
+        assert_eq!(c.pos.turn[0].rerolls, 0);
+        if loner >= 4 {
+            assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (3, pack_dice(&[twin.block_die()])));
+        } else {
+            assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (2, rolled));
+        }
+        // A step loaded with a skill source is not run.
+        let mut c = game();
+        let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, 3);
+        reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
+        reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::DODGE);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
+        assert_eq!(c.dice.calls, 0);
+    }
+
     /// Dice against the attacker: three dice for half the strength, the count negative.
     #[test]
     fn dice_against_are_rolled_too() {
@@ -438,7 +547,10 @@ mod tests {
         let mut e = Entry::new(StepId::BlockRoll);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::SuccessfulDauntless, v: 1 }), Recv::Consumed);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::DoubleTargetStrength, v: 1 }), Recv::Consumed);
-        assert_eq!((e.p[SUCCESSFUL_DAUNTLESS], e.phase), (1, PH_DOUBLE_TARGET_STRENGTH));
+        assert_eq!((e.p[STATE], e.phase), (SUCCESSFUL_DAUNTLESS, PH_DOUBLE_TARGET_STRENGTH));
+        reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
+        set_param(&mut e, &Param { key: ParamKey::SuccessfulDauntless, v: 0 });
+        assert_eq!(e.p[STATE], action::BLOCK << RR_SHIFT);
         for key in [ParamKey::NrOfDice, ParamKey::OldDefenderState, ParamKey::UsingStab, ParamKey::EndTurn] {
             let before = e;
             assert_eq!(set_param(&mut e, &Param { key, v: 1 }), Recv::Pass);

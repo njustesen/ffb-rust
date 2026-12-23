@@ -8,30 +8,62 @@
 //! player's agility without temporary modifiers (`PlayerData::base_agility`), plus the
 //! modifiers; the ball stops moving.
 //!
-//! Unported: a picker without tackle zones and a picker that cannot pick up or hold the ball
-//! (the failure publishes a catch-scatter-throw-in mode, which has no value here yet); a failed
-//! roll (drawn first: re-roll, modifier choice, the bounce).
+//! A failed roll (`offer_rescue`, see `crate::reroll`), in the engine's order:
 //!
-//! Payload: the failure label, ignore, secure the ball, optional, attempt. Not held: the
-//! thrown player and the player on the ball (the picker is the acting player), the roll and
-//! the rescue state the engine step's JSON shows once it ran.
+//! 1. the re-rolled action becomes "Pick Up";
+//! 2. Secure the Ball: nothing after a re-roll; else the plain re-roll offer with Sure Hands
+//!    left out (team re-roll, mascot, a single-die skill);
+//! 3. any other action, no re-roll used yet, an unused Sure Hands: it is used at once (no die,
+//!    no prompt, no stalling check) and the pick-up rolled again;
+//! 4. else, no re-roll used yet: the re-roll dialog (`reroll::choice`);
+//! 5. a prompt: the step waits with the roll kept, awaiting set and the source "Team ReRoll";
+//!    no prompt: the failure.
+//!
+//! The answer (`handle_command_1121`): declined, the failure; accepted, the team re-roll is
+//! used (with its Loner roll) and the pick-up rolled again, or the failure when it did not
+//! work. The failure (`fail_pick_up`) publishes FEEDING_ALLOWED false, END_TURN (not for an
+//! optional pick-up) and the failed-pick-up mode, and goes to the failure label (the next step
+//! for an optional pick-up); the steps that take those parameters decide whether they are
+//! ported.
+//!
+//! Unported: a picker without tackle zones and a picker that cannot pick up or hold the ball;
+//! a failed roll of a picker with Consummate Professional (the modifier options of the dialog);
+//! an offer `crate::reroll` does not decide; an accepted re-roll that is not the team re-roll
+//! (a single-die skill, Pro, the mascot); every command but the two re-roll answers (the
+//! pick-up choice of an optional pick-up).
+//!
+//! Payload: the failure label, ignore, secure the ball, optional, attempt, and one word for
+//! the roll (3 bits), re-roll used, awaiting rescue and the re-roll state. Not held: the thrown
+//! player and the player on the ball (the picker is the acting player) and the selected
+//! modifier skills.
 
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
-use crate::enums::{ParamKey, PlayerAction, SkillId, Weather};
+use crate::enums::{Label, ParamKey, PlayerAction, SkillId, Weather};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::find_tacklezones;
 use crate::props::prop;
-use crate::rules::Ctx;
+use crate::reroll::{self, action, skill_roll_successful, source, Bare, Choice, Offer};
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::Position;
-use crate::steps::{Field, NO_PLAYER};
+use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_FAILURE: usize = 0;
 pub const IGNORE: usize = 1;
 pub const SECURE_THE_BALL: usize = 2;
 pub const OPTIONAL: usize = 3;
 pub const ATTEMPT: usize = 4;
+/// Bits 0-2 the kept roll (0 = none), bit 3 re-roll used, bit 4 awaiting rescue, the re-roll
+/// state from [`RR_SHIFT`].
+pub const STATE: usize = 5;
+const ROLL_MASK: i16 = 7;
+const USED: i16 = 1 << 3;
+const AWAITING: i16 = 1 << 4;
+pub const RR_SHIFT: u8 = 5;
+
+/// `CatchScatterThrowInMode::FailedPickUp` (the engine enum's discriminant).
+pub const FAILED_PICK_UP: i32 = 15;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
@@ -39,23 +71,13 @@ pub const FIELDS: &[Field] = &[
     Field::flag("secureTheBallUsed", SECURE_THE_BALL),
     Field::flag("pickUpOptional", OPTIONAL),
     Field::flag("attemptPickup", ATTEMPT),
+    Field::new("pickupRoll", STATE, FieldKind::Int, 0).packed(0, 3),
+    Field::bit("reRollUsed", STATE, 3),
+    Field::bit("awaitingRescue", STATE, 4),
+    reroll::action_field(STATE, RR_SHIFT),
+    reroll::source_field(STATE, RR_SHIFT),
 ];
-pub const UNSET: &[&str] = &[
-    "reRolledAction",
-    "reRollSource",
-    "playerIdSingleUseReRoll",
-    "thrownPlayerId",
-    "playerOnBallId",
-    "pickupRoll",
-    "reRollUsed",
-    "awaitingRescue",
-    "selectedAgilityModifierSkills",
-];
-
-/// `DiceInterpreter::is_skill_roll_successful`.
-fn skill_roll_successful(roll: i32, minimum: i32) -> bool {
-    roll == 6 || (roll != 1 && roll >= minimum)
-}
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "thrownPlayerId", "playerOnBallId", "selectedAgilityModifierSkills"];
 
 /// `pickup_modifier_selection_service::find_modifiers` summed, no skill selected: pouring rain
 /// 1 (unless the player ignores the weather), one per opposing tackle zone (unless the player
@@ -102,24 +124,134 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !pos.board.state(slot).map_or(true, |s| s.has_tacklezones()) {
         return Flow::Unported;
     }
-    // `pick_up_1121`
-    let p = &pos.players[slot as usize];
-    if p.has_prop(prop::PREVENT_HOLD_BALL) || p.has_prop(prop::PREVENT_PICKUP) {
+    if e.p[STATE] & AWAITING != 0 {
+        e.p[STATE] &= !AWAITING;
+        let src = reroll::source_of(e.p[STATE], RR_SHIFT);
+        let used = e.p[STATE] & USED == 0
+            && src != source::NONE
+            && match reroll::use_source(&mut ctx.pos, &mut ctx.dice, src) {
+                Some(used) => used,
+                None => return Flow::Unported,
+            };
+        if !used {
+            return fail_pick_up(e, fx);
+        }
+        e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
+    }
+    pick_up(ctx, e, fx, slot, secure)
+}
+
+/// `pick_up_1121` with `offer_rescue`.
+fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secure: bool) -> Flow {
+    loop {
+        let pos = &ctx.pos;
+        let p = &pos.players[slot as usize];
+        if p.has_prop(prop::PREVENT_HOLD_BALL) || p.has_prop(prop::PREVENT_PICKUP) {
+            return Flow::Unported;
+        }
+        // `minimum_roll`: 2 for Secure the Ball, else `Player.agility` (without modifiers).
+        let agility = if secure { 2 } else { p.base_agility as i32 };
+        let minimum = minimum_roll(agility, modifier_sum(pos, slot));
+        if e.p[STATE] & ROLL_MASK == 0 {
+            e.p[STATE] |= ctx.dice.d6(RollKind::PickUp) as i16 & ROLL_MASK;
+        }
+        if skill_roll_successful((e.p[STATE] & ROLL_MASK) as i32, minimum) {
+            ctx.pos.g.ball_moving = false;
+            if secure {
+                fx.publish(ParamKey::EndPlayerAction, 1);
+            }
+            return Flow::Next;
+        }
+        // `offer_rescue`
+        reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::PICK_UP);
+        let used = e.p[STATE] & USED != 0;
+        let pos = &mut ctx.pos;
+        let asked = if secure {
+            if used {
+                false
+            } else {
+                match reroll::offer(pos, action::PICK_UP, true) {
+                    Offer::Asked => true,
+                    Offer::None => false,
+                    Offer::Unknown => return Flow::Unported,
+                }
+            }
+        } else {
+            // `find_options`: Consummate Professional's optional modifier.
+            if pos.players[slot as usize].has_skill(SkillId::ConsummateProfessional) {
+                return Flow::Unported;
+            }
+            if used {
+                false
+            } else if let Some(skill) = reroll::unused_action_skill(pos, action::PICK_UP) {
+                reroll::set_source(&mut e.p[STATE], RR_SHIFT, reroll::source_of_skill(skill));
+                if !reroll::use_skill(pos, slot, skill) {
+                    return fail_pick_up(e, fx);
+                }
+                e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
+                continue;
+            } else {
+                match reroll::choice(pos, action::PICK_UP, false) {
+                    Choice::Asked(_) => true,
+                    Choice::None => false,
+                    Choice::Unknown => return Flow::Unported,
+                }
+            }
+        };
+        if !asked {
+            return fail_pick_up(e, fx);
+        }
+        e.p[STATE] |= AWAITING;
+        reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+        return Flow::Continue;
+    }
+}
+
+/// `fail_pick_up` for a picker who may pick up (the callers ruled `preventPickup` out).
+fn fail_pick_up(e: &Entry, fx: &mut Fx) -> Flow {
+    let goto = e.p[OPTIONAL] == 0;
+    fx.publish(ParamKey::FeedingAllowed, 0);
+    if goto {
+        fx.publish(ParamKey::EndTurn, 1);
+    }
+    fx.publish(ParamKey::CatchScatterThrowInMode, FAILED_PICK_UP);
+    if goto {
+        Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
+    } else {
+        Flow::Next
+    }
+}
+
+/// `handle_command_1121`: the answer to the re-roll prompt.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if e.p[STATE] & AWAITING == 0 || reroll::action_of(e.p[STATE], RR_SHIFT) != action::PICK_UP {
         return Flow::Unported;
     }
-    // `minimum_roll`: 2 for Secure the Ball, else `Player.agility` (without modifiers).
-    let agility = if secure { 2 } else { p.base_agility as i32 };
-    let minimum = minimum_roll(agility, modifier_sum(pos, slot));
-    let roll = ctx.dice.d6(RollKind::PickUp);
-    if !skill_roll_successful(roll, minimum) {
-        // `offer_rescue`: the modifier choice, the re-roll, the failed pick-up.
-        return Flow::Unported;
-    }
-    ctx.pos.g.ball_moving = false;
-    if secure {
-        fx.publish(ParamKey::EndPlayerAction, 1);
-    }
-    Flow::Next
+    let pos = &ctx.pos;
+    let src = match a.kind {
+        act::DECLINE_RE_ROLL => source::NONE,
+        act::USE_RE_ROLL => {
+            // A bare accept is the team re-roll when the prompt lists one, else the offered
+            // skill, which here is a single-die skill.
+            let secure = pos.acting.action == Some(PlayerAction::SecureTheBall);
+            let slot = pos.acting.slot;
+            let team = if slot == NO_SLOT {
+                false
+            } else if secure {
+                !reroll::has_unused_skill_with(&pos.players[slot as usize], prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                    && reroll::offer(pos, action::PICK_UP, true) == Offer::Asked
+            } else {
+                reroll::choice(pos, action::PICK_UP, false) == Choice::Asked(Bare::Team)
+            };
+            if !team {
+                return Flow::Unported;
+            }
+            source::TEAM
+        }
+        _ => return Flow::Unported,
+    };
+    reroll::set_source(&mut e.p[STATE], RR_SHIFT, src);
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -152,7 +284,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::enums::{Label, StepId};
+    use crate::enums::StepId;
     use crate::geom::{Coord, Path};
     use crate::pstate::{PState, BIT_ACTIVE, BIT_HYPNOTIZED, STANDING};
     use crate::state::SkillSet;
@@ -254,12 +386,149 @@ mod tests {
             let mut e = entry();
             let mut fx = Box::new(Fx::new());
             let flow = start(&mut c, &mut e, &mut fx);
-            assert_eq!(flow, if ok { Flow::Next } else { Flow::Unported }, "{action:?} {base} {roll}");
+            assert_eq!(flow, if ok { Flow::Next } else { FAILED }, "{action:?} {base} {roll}");
             assert_eq!(c.dice.main_calls(), 1);
             assert_eq!(c.pos.g.ball_moving, !ok);
             assert_eq!(e.p[SECURE_THE_BALL], 0);
-            assert!(fx.published(0).is_none());
+            assert_eq!(fx.published(0).is_none(), ok);
         }
+    }
+
+    const FAILED: Flow = Flow::Goto(Label::SCATTER_BALL);
+
+    fn picker(rolls: &'static [i32], action: PlayerAction, skill: Option<SkillId>, rerolls: i8) -> Box<Ctx<Fixed>> {
+        let mut c = ctx(rolls, action);
+        c.pos.players[3].base_agility = 3;
+        c.pos.turn[0].rerolls = rerolls;
+        if let Some(skill) = skill {
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(skill);
+            c.pos.players[3].set_skills(skills);
+        }
+        c
+    }
+
+    fn answer(c: &mut Ctx<Fixed>, e: &mut Entry, kind: u8) -> (Flow, Box<Fx>) {
+        let mut fx = Box::new(Fx::new());
+        let flow = command(c, e, &Action::new(kind, 0, 0), &mut fx);
+        (flow, fx)
+    }
+
+    /// (roll, re-roll used, awaiting, action, source)
+    fn state(e: &Entry) -> (i16, bool, bool, i16, i16) {
+        let w = e.p[STATE];
+        (w & ROLL_MASK, w & USED != 0, w & AWAITING != 0, reroll::action_of(w, RR_SHIFT), reroll::source_of(w, RR_SHIFT))
+    }
+
+    /// step_pick_up.rs `failure_without_reroll_goes_to_label`, `failure_publishes_end_turn_and_
+    /// catch_mode`, `optional_pick_up_failure_returns_next_step_not_goto_label`.
+    #[test]
+    fn a_failure_without_a_re_roll_publishes_the_failed_pick_up() {
+        let mut c = picker(&[2], PlayerAction::Move, None, 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), FAILED);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::FeedingAllowed, v: 0 }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::CatchScatterThrowInMode, v: FAILED_PICK_UP }));
+        assert!(fx.published(3).is_none());
+        assert_eq!(
+            crate::steps::catch_scatter_throw_in::MODE_NAMES[FAILED_PICK_UP as usize + 1],
+            "failedPickUp"
+        );
+        assert!(c.pos.g.ball_moving);
+        // An optional pick-up: the next step, no END_TURN.
+        let mut c = picker(&[2], PlayerAction::Move, None, 0);
+        let mut e = entry();
+        set_param(&mut e, &Param { key: ParamKey::PickUpOptional, v: 1 });
+        set_param(&mut e, &Param { key: ParamKey::AttemptPickUp, v: 1 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::FeedingAllowed, v: 0 }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::CatchScatterThrowInMode, v: FAILED_PICK_UP }));
+        assert!(fx.published(2).is_none());
+    }
+
+    /// step_pick_up.rs `failure_with_trr_offers_reroll_prompt`, `accept_reroll_then_success_
+    /// returns_next_step`, `decline_reroll_goes_to_failure_label`.
+    #[test]
+    fn the_team_re_roll_is_offered_and_answered() {
+        let mut c = picker(&[2, 4], PlayerAction::Move, None, 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(state(&e), (2, false, true, action::PICK_UP, source::TEAM));
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Next);
+        assert_eq!(state(&e), (4, true, false, action::PICK_UP, source::TEAM));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls, c.pos.g.ball_moving), (2, 1, false));
+        // The second roll fails: no further offer.
+        let mut c = picker(&[2, 2], PlayerAction::Move, None, 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        let (flow, fx) = answer(&mut c, &mut e, act::USE_RE_ROLL);
+        assert_eq!(flow, FAILED);
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+        // Declined.
+        let mut c = picker(&[2], PlayerAction::Move, None, 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        let (flow, fx) = answer(&mut c, &mut e, act::DECLINE_RE_ROLL);
+        assert_eq!(flow, FAILED);
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::CatchScatterThrowInMode, v: FAILED_PICK_UP }));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 2));
+        // A Loner whose roll fails: the re-roll is spent, the pick-up is not rolled again.
+        let mut c = picker(&[2, 3], PlayerAction::Move, Some(SkillId::Loner), 2);
+        c.pos.players[3].loner = 4;
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, FAILED);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+        // Another command, and a command at a step that does not wait.
+        let mut c = picker(&[2], PlayerAction::Move, None, 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::END_TURN).0, Flow::Unported);
+        assert_eq!(answer(&mut c, &mut entry(), act::USE_RE_ROLL).0, Flow::Unported);
+    }
+
+    /// step_pick_up.rs `sure_hands_re_rolls_by_itself_without_a_modifier_option`: no prompt,
+    /// no team re-roll spent; a second failure is final.
+    #[test]
+    fn sure_hands_re_rolls_by_itself() {
+        let mut c = picker(&[2, 3], PlayerAction::Move, Some(SkillId::SureHands), 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Next);
+        assert_eq!(state(&e), (3, true, false, action::PICK_UP, source::SURE_HANDS));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls, c.pos.g.ball_moving), (2, 2, false));
+        let mut c = picker(&[2, 2], PlayerAction::Move, Some(SkillId::SureHands), 2);
+        assert_eq!(run(&mut c, &mut entry()), FAILED);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 2));
+    }
+
+    /// step_pick_up.rs `secure_the_ball_with_sure_hands_and_no_team_re_roll_asks_nothing`:
+    /// Secure the Ball leaves Sure Hands out; the team re-roll is offered as ever.
+    #[test]
+    fn secure_the_ball_ignores_sure_hands() {
+        let mut c = picker(&[1], PlayerAction::SecureTheBall, Some(SkillId::SureHands), 0);
+        assert_eq!(run(&mut c, &mut entry()), FAILED);
+        assert_eq!(c.dice.main_calls(), 1);
+        let mut c = picker(&[1, 2], PlayerAction::SecureTheBall, Some(SkillId::SureHands), 1);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(state(&e), (1, false, true, action::PICK_UP, source::TEAM));
+        let (flow, fx) = answer(&mut c, &mut e, act::USE_RE_ROLL);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndPlayerAction, v: 1 }));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 0));
+    }
+
+    #[test]
+    fn a_failed_roll_with_a_modifier_option_or_an_undecided_offer_is_unported() {
+        let mut c = picker(&[2], PlayerAction::Move, Some(SkillId::ConsummateProfessional), 2);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        let mut c = picker(&[2], PlayerAction::Move, None, 2);
+        c.pos.g.home_playing = false;
+        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        assert_eq!(c.dice.main_calls(), 1);
     }
 
     /// The modifiers join the base agility: a tackle zone and rain make a 3 a 5+.
@@ -272,7 +541,7 @@ mod tests {
             c.pos.board.set_coord(40, Coord::new(6, 5));
             c.pos.board.set_state(40, PState(STANDING));
             c.pos.g.weather = Weather::PouringRain;
-            assert_eq!(run(&mut c, &mut entry()), if ok { Flow::Next } else { Flow::Unported });
+            assert_eq!(run(&mut c, &mut entry()), if ok { Flow::Next } else { FAILED });
             assert_eq!(c.pos.g.ball_moving, !ok);
         }
     }
@@ -302,7 +571,7 @@ mod tests {
         c.pos.board.set_state(40, PState(STANDING));
         c.pos.g.weather = Weather::PouringRain;
         assert_eq!(modifier_sum(&c.pos, 3), 2);
-        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        assert_eq!(run(&mut c, &mut entry()), FAILED);
         assert_eq!(c.dice.main_calls(), 1);
         assert!(c.pos.g.ball_moving);
     }

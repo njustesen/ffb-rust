@@ -73,6 +73,10 @@ pub mod act {
     pub const PLACE_PLAYER: u8 = 13;
     /// `Action::ConfirmSetup`.
     pub const CONFIRM_SETUP: u8 = 14;
+    /// `Action::UseReRoll { use_reroll: true }`: the offer is accepted with the source the step
+    /// recorded (the team re-roll, or the offered skill where the step says so). The named
+    /// sources (`UseNamedReRoll`, `UseSkillReRoll`) have no action here.
+    pub const USE_RE_ROLL: u8 = 15;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

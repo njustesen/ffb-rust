@@ -4,56 +4,144 @@
 //! stand-up (MA 3 or more, or a skill that stands up for free): the player is shown MOVING and
 //! has moved; `standingUp` stays set, as in the engine.
 //!
-//! Unported: the rolled stand-up (MA below 3 without such a skill, or no acting player), at the
-//! branch that decides it: it commits the target selection, and a failed roll offers a
-//! re-roll. The re-roll continuation (`reRolledAction == STAND_UP`) is never entered:
-//! the re-roll fields are `UNSET`.
+//! The rolled stand-up (MA below 3 without such a skill), in the engine's order:
 //!
-//! Payload: the label to go to on failure. The engine step's kept roll is not serialized and
-//! only lives across the re-roll offer.
+//! 1. after an answered re-roll offer: declined, or the re-roll did not work (`crate::reroll`,
+//!    with its Loner roll): the failure, before any stand-up die;
+//! 2. the target selection is committed;
+//! 3. one d6: success on 4 or more;
+//! 4. success: has moved, no longer standing up, shown MOVING; a pinned player goes to the
+//!    failure label (nothing published), else the next step;
+//! 5. a failed first roll: the re-roll offer (`reroll::ask`); with a prompt the step waits;
+//! 6. the failure: PRONE and inactive (the other state bits kept), the action's used flag in
+//!    the turn data (a blitz also fails the target selection), END_PLAYER_ACTION, the failure
+//!    label.
+//!
+//! Unported: no acting player (the engine rolls), a roller whose skill counts stand-up assists
+//! (`allowStandUpAssists`), an offer `crate::reroll` does not decide, a command that is not a
+//! re-roll answer.
+//!
+//! Payload: the label to go to on failure and the re-roll state. The engine step's kept roll
+//! is not serialized; it is 0 whenever the step waits.
 
 use crate::board::NO_SLOT;
-use crate::dice::Dice;
-use crate::enums::ParamKey;
+use crate::dice::{Dice, RollKind};
+use crate::enums::{Label, ParamKey, PlayerAction};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::pstate::MOVING;
-use crate::rules::Ctx;
+use crate::pstate::{MOVING, PRONE};
+use crate::reroll::{self, action, Answered, Offer};
+use crate::rules::{Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{ap, stat, td};
+use crate::state::{ap, stat, td, Position};
 use crate::steps::Field;
 
 pub const GOTO_ON_FAILURE: usize = 0;
+/// The re-roll state (`reroll` payload convention, shift 0).
+pub const RR: usize = 1;
 
 /// Java `Constant.MINIMUM_MOVE_TO_STAND_UP`.
 const MINIMUM_MOVE_TO_STAND_UP: i8 = 3;
 
-pub const FIELDS: &[Field] = &[Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE)];
-/// `AbstractStepWithReRoll`'s keys.
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+pub const FIELDS: &[Field] =
+    &[Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE), reroll::action_field(RR, 0), reroll::source_field(RR, 0)];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
-/// `start` (`execute_step` with no re-rolled action).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+/// `fail_stand_up` with `handle_failed_stand_up`.
+fn fail(pos: &mut Position, e: &Entry, fx: &mut Fx) -> Flow {
+    let slot = pos.acting.slot;
+    if let Some(ps) = pos.board.state(slot) {
+        pos.board.set_state(slot, ps.change_base(PRONE).change_active(false));
+    }
+    let used = match pos.acting.action {
+        Some(PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::KickEmBlitz) => td::BLITZ_USED,
+        Some(PlayerAction::KickTeamMate | PlayerAction::KickTeamMateMove) => td::KTM_USED,
+        Some(PlayerAction::Pass | PlayerAction::PassMove) => td::PASS_USED,
+        Some(PlayerAction::ThrowTeamMate | PlayerAction::ThrowTeamMateMove) => td::TTM_USED,
+        Some(PlayerAction::HandOver | PlayerAction::HandOverMove) => td::HAND_OVER_USED,
+        Some(PlayerAction::Foul | PlayerAction::FoulMove) => {
+            if pos.players[slot as usize].has_prop(prop::ALLOWS_ADDITIONAL_FOUL) {
+                0
+            } else {
+                td::FOUL_USED
+            }
+        }
+        Some(PlayerAction::SecureTheBall) => td::SECURE_THE_BALL_USED,
+        Some(PlayerAction::Punt | PlayerAction::PuntMove) => td::PUNT_USED,
+        _ => 0,
+    };
+    if used == td::BLITZ_USED {
+        pos.set_blitz_used(true);
+        pos.fail_target();
+    } else if used != 0 {
+        pos.active_turn().set_flag(used, true);
+    }
+    fx.publish(ParamKey::EndPlayerAction, 1);
+    Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
+}
+
+/// `start` (`execute_step`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     pos.active_turn().set_flag(td::TURN_STARTED, true);
-    if !pos.acting.flag(ap::STANDING_UP) || pos.acting.flag(ap::HAS_MOVED) {
+    let rerolled = reroll::action_of(e.p[RR], 0) == action::STAND_UP;
+    if !rerolled && (!pos.acting.flag(ap::STANDING_UP) || pos.acting.flag(ap::HAS_MOVED)) {
         return Flow::Next;
     }
     pos.g.concession_possible = false;
     let slot = pos.acting.slot;
     // Without an acting player the engine rolls.
-    let roll_stand_up = slot == NO_SLOT || {
-        let p = &pos.players[slot as usize];
-        p.stats[stat::MA] < MINIMUM_MOVE_TO_STAND_UP && !p.has_prop(prop::CAN_STAND_UP_FOR_FREE)
-    };
-    if roll_stand_up {
+    if slot == NO_SLOT {
         return Flow::Unported;
     }
-    if let Some(ps) = pos.board.state(slot) {
-        pos.board.set_state(slot, ps.change_base(MOVING));
+    let p = &pos.players[slot as usize];
+    if p.stats[stat::MA] >= MINIMUM_MOVE_TO_STAND_UP || p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
+        if let Some(ps) = pos.board.state(slot) {
+            pos.board.set_state(slot, ps.change_base(MOVING));
+        }
+        pos.acting.set_flag(ap::HAS_MOVED, true);
+        return Flow::Next;
     }
-    pos.acting.set_flag(ap::HAS_MOVED, true);
-    Flow::Next
+    // `find_stand_up_assists` is not ported.
+    if p.has_prop(prop::ALLOW_STAND_UP_ASSISTS) {
+        return Flow::Unported;
+    }
+    match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::STAND_UP) {
+        Answered::Unknown => return Flow::Unported,
+        Answered::Failed => return fail(pos, e, fx),
+        Answered::ReRoll | Answered::First => {}
+    }
+    pos.commit_target();
+    let roll = ctx.dice.d6(RollKind::Other);
+    // `DiceInterpreter::is_stand_up_successful` without a modifier.
+    if roll > 3 {
+        pos.acting.set_flag(ap::HAS_MOVED, true);
+        pos.acting.set_flag(ap::STANDING_UP, false);
+        let mut pinned = false;
+        if let Some(ps) = pos.board.state(slot) {
+            let ps = ps.change_base(MOVING);
+            pos.board.set_state(slot, ps);
+            pinned = ps.is_pinned();
+        }
+        return if pinned { Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) } else { Flow::Next };
+    }
+    if rerolled {
+        return fail(pos, e, fx);
+    }
+    match reroll::ask(pos, &mut e.p[RR], 0, action::STAND_UP) {
+        Offer::Unknown => Flow::Unported,
+        Offer::Asked => Flow::Continue,
+        Offer::None => fail(pos, e, fx),
+    }
+}
+
+/// `handle_command`: a declined offer clears the source; the step runs again.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if reroll::action_of(e.p[RR], 0) != action::STAND_UP || !reroll::answer(&mut e.p[RR], 0, a.kind) {
+        return Flow::Unported;
+    }
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`: the failure label. Nothing is consumed.
@@ -157,17 +245,141 @@ mod tests {
         assert!(c.pos.acting.flag(ap::HAS_MOVED));
     }
 
-    /// The rolled stand-up (the engine tests with `movement = 2`) is not ported: no die is
-    /// drawn here.
+    /// No acting player (the engine rolls) and a roller with stand-up assists: no die here.
     #[test]
-    fn a_rolled_stand_up_is_unported() {
-        let mut c = standing_up(2);
-        assert_eq!(run(&mut c), Flow::Unported);
-        assert_eq!(c.dice.calls, 0);
-        // No acting player: the engine rolls.
+    fn a_roll_without_a_player_or_with_assists_is_unported() {
         let mut c = ctx();
         c.pos.acting.set_flag(ap::STANDING_UP, true);
         assert_eq!(run(&mut c), Flow::Unported);
+        let assists = SkillId::ALL.iter().copied().find(|s| crate::props::skill_props(*s).has(prop::ALLOW_STAND_UP_ASSISTS));
+        let mut c = standing_up(2);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(assists.expect("a skill with allowStandUpAssists"));
+        c.pos.players[P1 as usize].set_skills(skills);
+        assert_eq!(run(&mut c), Flow::Unported);
+        assert_eq!(c.dice.calls, 0);
+    }
+
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            0
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    /// A prone MA 2 player standing up for `action`, with `rerolls` team re-rolls.
+    fn roller(rolls: &'static [i32], action: PlayerAction, rerolls: i8) -> Box<Ctx<Fixed>> {
+        let mut c = Box::new(Ctx { pos: standing_up(2).pos, dice: Fixed(rolls, 0), path: Path::EMPTY });
+        c.pos.board.set_state(P1, PState(PRONE | BIT_ACTIVE));
+        c.pos.acting.action = Some(action);
+        c.pos.turn[0].rerolls = rerolls;
+        c
+    }
+
+    fn entry() -> Entry {
+        Entry::new(StepId::StandUp).with(GOTO_ON_FAILURE, Label::END_SELECTING as i16)
+    }
+
+    const FAILED: Flow = Flow::Goto(Label::END_SELECTING);
+
+    /// `rolled_success_clears_standing_up_but_free_stand_up_does_not` (the rolled half): 4+
+    /// stands up; `standingUp` is cleared; the target selection is committed.
+    #[test]
+    fn a_rolled_stand_up_succeeds_on_four() {
+        let mut c = roller(&[4], PlayerAction::Move, 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Next);
+        assert_eq!(c.pos.board.state(P1), Some(PState(MOVING | BIT_ACTIVE)));
+        assert!(c.pos.acting.flag(ap::HAS_MOVED) && !c.pos.acting.flag(ap::STANDING_UP));
+        assert!(fx.published(0).is_none());
+        assert_eq!(c.dice.main_calls(), 1);
+        // A pinned player stands up and goes to the failure label, with nothing published.
+        let mut c = roller(&[6], PlayerAction::Move, 0);
+        c.pos.board.set_state(P1, PState(PRONE | BIT_ACTIVE | BIT_ROOTED));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), FAILED);
+        assert_eq!(c.pos.board.state(P1), Some(PState(MOVING | BIT_ACTIVE | BIT_ROOTED)));
+        assert!(fx.published(0).is_none());
+    }
+
+    /// The failure without an offer: PRONE and inactive with the other bits kept, the action's
+    /// flag, END_PLAYER_ACTION, the failure label.
+    #[test]
+    fn a_failed_stand_up_without_a_re_roll_ends_the_action() {
+        for (action, flag) in [
+            (PlayerAction::Move, 0),
+            (PlayerAction::Blitz, td::BLITZ_USED),
+            (PlayerAction::BlitzMove, td::BLITZ_USED),
+            (PlayerAction::Pass, td::PASS_USED),
+            (PlayerAction::HandOverMove, td::HAND_OVER_USED),
+            (PlayerAction::Foul, td::FOUL_USED),
+            (PlayerAction::ThrowTeamMate, td::TTM_USED),
+            (PlayerAction::KickTeamMateMove, td::KTM_USED),
+            (PlayerAction::SecureTheBall, td::SECURE_THE_BALL_USED),
+            (PlayerAction::Punt, td::PUNT_USED),
+        ] {
+            let mut c = roller(&[3], action, 0);
+            c.pos.board.set_state(P1, PState(PRONE | BIT_ACTIVE | BIT_ROOTED));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut entry(), &mut fx), FAILED, "{action:?}");
+            assert_eq!(c.pos.board.state(P1), Some(PState(PRONE | BIT_ROOTED)));
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndPlayerAction, v: 1 }));
+            let t = c.pos.turn[0];
+            for f in [td::BLITZ_USED, td::PASS_USED, td::HAND_OVER_USED, td::FOUL_USED, td::TTM_USED, td::KTM_USED, td::SECURE_THE_BALL_USED, td::PUNT_USED] {
+                assert_eq!(t.flag(f), f == flag, "{action:?}");
+            }
+            assert_eq!(t.blitzing, if flag == td::BLITZ_USED { P1 } else { NO_SLOT });
+            assert!(c.pos.acting.flag(ap::STANDING_UP) && !c.pos.acting.flag(ap::HAS_MOVED));
+            assert_eq!(c.dice.main_calls(), 1);
+        }
+    }
+
+    /// The team re-roll: offered with the source recorded; accepted, a fresh d6; declined, the
+    /// failure before any die; a second failure is final.
+    #[test]
+    fn the_team_re_roll_is_offered_and_answered() {
+        let answer = |c: &mut Ctx<Fixed>, e: &mut Entry, kind: u8| {
+            let mut fx = Box::new(Fx::new());
+            command(c, e, &Action::new(kind, 0, 0), &mut fx)
+        };
+        let mut c = roller(&[2, 5], PlayerAction::Blitz, 2);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(e.p[RR], action::STAND_UP | reroll::source::TEAM << 4);
+        assert_eq!(c.pos.board.state(P1), Some(PState(PRONE | BIT_ACTIVE)));
+        assert_eq!(answer(&mut c, &mut e, crate::rules::act::USE_RE_ROLL), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+        assert!(!c.pos.turn[0].flag(td::BLITZ_USED) && c.pos.acting.flag(ap::HAS_MOVED));
+        // Accepted, failed again.
+        let mut c = roller(&[2, 3], PlayerAction::Blitz, 2);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, crate::rules::act::USE_RE_ROLL), FAILED);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+        assert!(c.pos.turn[0].flag(td::BLITZ_USED));
+        // Declined.
+        let mut c = roller(&[2], PlayerAction::Blitz, 2);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, crate::rules::act::DECLINE_RE_ROLL), FAILED);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 2));
+        assert!(c.pos.turn[0].flag(td::BLITZ_USED));
+        assert_eq!(c.pos.board.state(P1), Some(PState(PRONE)));
+        // Another command, and a command at a step that did not ask.
+        let mut c = roller(&[2], PlayerAction::Blitz, 2);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, crate::rules::act::END_TURN), Flow::Unported);
+        assert_eq!(answer(&mut c, &mut entry(), crate::rules::act::USE_RE_ROLL), Flow::Unported);
     }
 
     /// `set_parameter_goto_label_on_failure_accepted`; other keys change nothing.

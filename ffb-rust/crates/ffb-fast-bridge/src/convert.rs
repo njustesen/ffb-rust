@@ -146,6 +146,11 @@ fn inducement_bits(set: &ffb_model::model::inducement_set::InducementSet) -> u8 
         if i.has_usage(Usage::KNOCKOUT_RESERVE) {
             bits |= ind::KNOCKOUT_RESERVE;
         }
+        // `RollMechanic::is_mascot_available` asks `get_uses_left() > 0`, which is
+        // `has_uses_left`.
+        if i.has_usage(Usage::CONDITIONAL_REROLL) {
+            bits |= ind::MASCOT;
+        }
     }
     bits
 }
@@ -389,6 +394,10 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
     d.lineman = p.is_lineman;
     d.mighty_blow = small(p.get_skill_value_int(ffb_model::enums::SkillId::MightyBlow, 1), "Mighty Blow value")?;
+    d.loner = small(
+        p.get_skill_int_value(ffb_model::model::property::named_properties::NamedProperties::HAS_TO_ROLL_TO_USE_TEAM_REROLL),
+        "Loner value",
+    )?;
     Ok(d)
 }
 
@@ -495,6 +504,31 @@ mod tests {
     }
 
     /// A change of each kind in the engine's game shows in the diff.
+    /// What `ffb_fast::reroll` takes from the engine's skill tables: the re-roll skills are
+    /// usable every turn (the dialog then drops the team properties), and the sources are
+    /// written to the step JSON under the names of `SOURCE_NAMES`.
+    #[test]
+    fn the_re_roll_skills_and_source_names_equal_the_engines() {
+        use ffb_fast::reroll::{self, source};
+        use ffb_model::enums::{Rules, SkillId};
+        for (skill, src, action) in [
+            (SkillId::Dodge, source::DODGE, "DODGE"),
+            (SkillId::SureFeet, source::SURE_FEET, "GFI"),
+            (SkillId::SureHands, source::SURE_HANDS, "PICKUP"),
+        ] {
+            assert!(skill.usage_type_for(Rules::Bb2025).is_usable_every_turn(), "{skill:?}");
+            assert!(skill.reroll_sources_for(Rules::Bb2025).iter().any(|(a, _)| *a == action), "{skill:?}");
+            let mut obj = serde_json::Map::new();
+            let name = format!("{skill:?}");
+            ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some(&name), None);
+            assert_eq!(obj["reRollSource"], reroll::SOURCE_NAMES[src as usize - 1], "{skill:?}");
+            assert_eq!(reroll::skill_of_source(src).map(|s| s as u8), Some(skill as u8));
+        }
+        let mut obj = serde_json::Map::new();
+        ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some("TRR"), None);
+        assert_eq!(obj["reRollSource"], reroll::SOURCE_NAMES[source::TEAM as usize - 1]);
+    }
+
     #[test]
     fn a_changed_field_shows_in_the_diff() {
         let mut g = new_oracle_game(3, "lineman", "lineman");
@@ -549,6 +583,10 @@ mod tests {
             ("base agility", Box::new(|x| x.team_home.players[0].agility += 1)),
             ("pastries", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(
                 ffb_model::inducement::inducement::Inducement::new("bretonnianPastries", 1, vec![ffb_model::inducement::usage::Usage::KNOCKOUT_RESERVE])))),
+            ("mascot", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(
+                ffb_model::inducement::inducement::Inducement::new("teamMascot", 1, vec![ffb_model::inducement::usage::Usage::CONDITIONAL_REROLL])))),
+            ("loner value", Box::new(|x| x.team_away.players[3].starting_skills.push(
+                ffb_model::model::skill_def::SkillWithValue::with_value(ffb_model::enums::SkillId::Loner, "4")))),
             ("acting move", Box::new(|x| x.acting_player.current_move += 1)),
             ("acting flag", Box::new(|x| x.acting_player.has_blocked = !x.acting_player.has_blocked)),
             ("acted", Box::new(|x| {

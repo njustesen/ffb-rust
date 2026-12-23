@@ -5,14 +5,21 @@
 //! without negative traits, nobody acting, no Animal Savagery, already rolled), and the roll
 //! (one d6; 2+ on a blitz or block action, else 4+) when it passes.
 //!
-//! Unported: every failed roll. The engine then offers a re-roll, or asks about lashing out at
-//! an opponent, or picks a target among the adjacent players, injures it (injury, drop player
-//! context, deferred commands) or cancels the action; none of that is here. The die is drawn
-//! and the skill marked before the step reports itself unported. The chosen target, the target
-//! list, the lash-out answer and the re-roll fields are not held (`UNSET`).
+//! The re-roll (`reroll.rs`): a failed first roll with an offer waits with the re-rolled action
+//! ANIMAL_SAVAGERY and the team re-roll as source; an accept uses the source (the team re-roll,
+//! with the Loner roll) and, when that works, rolls again.
+//!
+//! Unported: every roll that stays failed (no offer, a declined offer, a source that does not
+//! work, a failed second roll). The engine then asks about lashing out at an opponent, or picks
+//! a target among the adjacent players, injures it (injury, drop player context, deferred
+//! commands) or cancels the action; none of that is here. The dice are drawn, the skill marked
+//! and the re-roll spent before the step reports itself unported. Also unported: an offer
+//! `reroll::offer` does not decide, a command other than the two answers. The chosen target,
+//! the target list and the lash-out answer are not held (`UNSET`).
 //!
 //! Payload: the failure label, the block defender, the thrown player and the catcher (each as
-//! slot + 1, 0 = none), end turn, and the pending target coordinate (`Coord::pack` xor the
+//! slot + 1, 0 = none), end turn (bit 0 of its word, the re-roll state above it, [`RR_SHIFT`]),
+//! and the pending target coordinate (`Coord::pack` xor the
 //! packed `Coord::NONE`, so 0 = none; the engine step does not write it to its JSON). The
 //! players, the label and end turn are read only on the unported paths.
 
@@ -22,7 +29,8 @@ use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::SKILLS_USAGE_REGULAR;
-use crate::rules::Ctx;
+use crate::reroll::{self, action, Answered, Offer};
+use crate::rules::{Action, Ctx};
 use crate::stack::Entry;
 use crate::state::Position;
 use crate::steps::{Field, FieldKind, NO_PLAYER};
@@ -32,7 +40,9 @@ pub const GOTO_ON_FAILURE: usize = 0;
 pub const BLOCK_DEFENDER: usize = 1;
 /// Slot + 1; 0 = none.
 pub const THROWN_PLAYER: usize = 2;
+/// Bit 0: end turn. From [`RR_SHIFT`]: the re-roll state (`reroll` payload convention).
 pub const END_TURN: usize = 3;
+pub const RR_SHIFT: u8 = 1;
 /// Slot + 1; 0 = none.
 pub const CATCHER: usize = 4;
 /// `pending_target_coordinate`: `Coord::pack() ^ NO_TARGET`; 0 = none.
@@ -44,13 +54,14 @@ pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
     Field::new("blockDefenderId", BLOCK_DEFENDER, FieldKind::Player, 0).plus_one(),
     Field::new("thrownPlayerId", THROWN_PLAYER, FieldKind::Player, 0).plus_one(),
-    Field::flag("endTurn", END_TURN),
+    Field::bit("endTurn", END_TURN, 0),
+    reroll::action_field(END_TURN, RR_SHIFT),
+    reroll::source_field(END_TURN, RR_SHIFT),
     Field::new("catcherId", CATCHER, FieldKind::Player, 0).plus_one(),
 ];
-/// `AbstractStepWithReRoll`'s keys, the chosen target, the target list and the lash-out
-/// answer: set only while the step waits.
-pub const UNSET: &[&str] =
-    &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll", "playerId", "playerIds", "attackOpponent"];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets; the chosen target, the target list
+/// and the lash-out answer: set only while the step waits on them.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "playerId", "playerIds", "attackOpponent"];
 
 /// `TurnMode::check_negatraits`.
 fn check_negatraits(m: TurnMode) -> bool {
@@ -64,11 +75,6 @@ fn check_negatraits(m: TurnMode) -> bool {
             | TurnMode::BombAway
             | TurnMode::BombAwayBlitz
     )
-}
-
-/// `DiceInterpreter::is_skill_roll_successful`.
-fn skill_roll_successful(roll: i32, minimum: i32) -> bool {
-    roll == 6 || (roll != 1 && roll >= minimum)
 }
 
 /// `good_conditions_for_savagery`: BLITZ_MOVE, kicking a downed player, BLITZ, a block action,
@@ -132,26 +138,45 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if slot == NO_SLOT {
         return Flow::Next;
     }
-    let player = &pos.players[slot as usize];
-    if !player.has_skill(SkillId::AnimalSavagery) {
+    if !pos.players[slot as usize].has_skill(SkillId::AnimalSavagery) {
         return Flow::Next;
     }
-    // `acting_skill_used`: the activation's set or the player's own.
-    if pos.acting.used_skills.has(SkillId::AnimalSavagery) || player.used.has(SkillId::AnimalSavagery) {
-        return Flow::Next;
+    match reroll::answered(pos, &mut ctx.dice, e.p[END_TURN], RR_SHIFT, action::ANIMAL_SAVAGERY) {
+        // The failure branch (also after a source that did not work, which was spent).
+        Answered::Unknown | Answered::Failed => return Flow::Unported,
+        Answered::ReRoll => {}
+        // `acting_skill_used`: the activation's set or the player's own.
+        Answered::First => {
+            let player = &pos.players[slot as usize];
+            if pos.acting.used_skills.has(SkillId::AnimalSavagery) || player.used.has(SkillId::AnimalSavagery) {
+                return Flow::Next;
+            }
+        }
     }
     // `step.commitTargetSelection()`
     pos.commit_target();
     let roll = ctx.dice.d6(RollKind::Other);
     // `minimum_roll_confusion`
     let minimum = if good_conditions(pos.acting.action) { 2 } else { 4 };
-    let successful = skill_roll_successful(roll, minimum);
+    let successful = reroll::skill_roll_successful(roll, minimum);
     mark_skill_used(pos, SkillId::AnimalSavagery);
     if successful {
         return Flow::Next;
     }
-    // The re-roll offer, the lash-out question, the targets, the injury.
-    Flow::Unported
+    match reroll::ask(pos, &mut e.p[END_TURN], RR_SHIFT, action::ANIMAL_SAVAGERY) {
+        Offer::Asked => Flow::Continue,
+        // The lash-out question, the targets, the injury.
+        Offer::Unknown | Offer::None => Flow::Unported,
+    }
+}
+
+/// `handle_command`, the re-roll answers: a declined offer clears the source; the step runs
+/// again.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if !reroll::answer(&mut e.p[END_TURN], RR_SHIFT, a.kind) {
+        return Flow::Unported;
+    }
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`: GOTO_LABEL_ON_FAILURE, TARGET_COORDINATE, BLOCK_DEFENDER_ID,
@@ -162,7 +187,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::TargetCoordinate => e.p[TARGET] = p.v as i16 ^ NO_TARGET,
         ParamKey::BlockDefenderId => e.p[BLOCK_DEFENDER] = player_word(p.v),
         ParamKey::ThrownPlayerId => e.p[THROWN_PLAYER] = player_word(p.v),
-        ParamKey::EndTurn => e.p[END_TURN] = p.v as i16,
+        ParamKey::EndTurn => e.p[END_TURN] = (e.p[END_TURN] & !1) | (p.v != 0) as i16,
         _ => {}
     }
     Recv::Pass
@@ -325,6 +350,38 @@ mod tests {
             assert!(c.pos.acting.used_skills.has(SKILL));
             assert_eq!(c.pos.board.state(P), Some(PState(STANDING | BIT_ACTIVE)));
         }
+    }
+
+    /// A failed roll with a team re-roll waits with the re-roll state beside the end-turn bit.
+    /// An accept spends the re-roll and rolls again; a decline and a second failure go to the
+    /// (unported) failure branch.
+    #[test]
+    fn the_re_roll_of_a_failed_roll() {
+        use crate::rules::act;
+        let waiting = |rolls: &'static [i32]| {
+            let mut c = ctx(rolls, PlayerAction::Move);
+            c.pos.turn[0].rerolls = 2;
+            let mut e = entry(&[(ParamKey::EndTurn, 1)]);
+            let mut fx = Fx::new();
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+            assert_eq!(e.p[END_TURN] & 1, 1);
+            assert_eq!(reroll::action_of(e.p[END_TURN], RR_SHIFT), action::ANIMAL_SAVAGERY);
+            assert_eq!(reroll::source_of(e.p[END_TURN], RR_SHIFT), reroll::source::TEAM);
+            assert_eq!((c.dice.n, c.pos.turn[0].rerolls), (1, 2));
+            (c, e, fx)
+        };
+        let (mut c, mut e, mut fx) = waiting(&[3, 4]);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!((c.dice.n, c.pos.turn[0].rerolls), (2, 1));
+        let (mut c, mut e, mut fx) = waiting(&[3, 3]);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
+        assert_eq!((c.dice.n, c.pos.turn[0].rerolls), (2, 1));
+        let (mut c, mut e, mut fx) = waiting(&[3]);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
+        assert_eq!((c.dice.n, c.pos.turn[0].rerolls), (1, 2));
+        assert_eq!(reroll::source_of(e.p[END_TURN], RR_SHIFT), reroll::source::NONE);
+        let (mut c, mut e, mut fx) = waiting(&[3]);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
     }
 
     /// `start`: a pending target coordinate becomes the catcher, whatever else the step does.

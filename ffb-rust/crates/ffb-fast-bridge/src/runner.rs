@@ -61,6 +61,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         if key == "stepId" || key == "label" || key == "stepResult" || def.fields.iter().any(|f| f.json == key) {
             continue;
         }
+        // A key the engine step writes and never reads.
+        if e.step == StepId::MoveDodge && ffb_fast::steps::move_dodge::WRITTEN_ONLY.contains(&key.as_str()) {
+            continue;
+        }
         // A field the payload does not hold (listed in the step's `UNSET` or not known at all).
         if !unset(v) {
             return Err(format!("{:?}.{key} is set", e.step));
@@ -179,6 +183,9 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             Some(Action::new(act::BLOCK_CHOICE, i16::try_from(*die_index).ok()?, 0))
         }
         EngineAction::UseReRoll { use_reroll: false } => Some(Action::new(act::DECLINE_RE_ROLL, 0, 0)),
+        // The bare accept: the source the step recorded. `UseNamedReRoll` / `UseSkillReRoll`
+        // (a source the command names) stay unmapped.
+        EngineAction::UseReRoll { use_reroll: true } => Some(Action::new(act::USE_RE_ROLL, 0, 0)),
         EngineAction::PushTo { coord } => Some(Action::new(act::PUSH_TO, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::FollowUp { follow_up } => Some(Action::new(act::FOLLOWUP, *follow_up as i16, 0)),
         EngineAction::Move { path } => {
@@ -274,6 +281,11 @@ pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, Str
     if os.self_on_stack {
         return Err("self on stack".into());
     }
+    // `StepEndSelecting::move_start` has no JSON key: once InitSelecting has published it, an
+    // EndSelecting on the stack cannot be loaded.
+    if current.step != StepId::InitSelecting && stack.entries().iter().any(|e| e.step == StepId::EndSelecting) {
+        return Err("EndSelecting below a waiting step (moveStart has no JSON key)".into());
+    }
     let pos = position_of(g.game(), map)?;
     let dice = SeededDice::resume(seed, g.rng_call_count(), collections_seed(g)?);
     Ok(Fast { m: Machine::at_decision(stack, current), ctx: Ctx { pos, dice, path: stack_path(&os)? } })
@@ -299,7 +311,24 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
         return Err(format!("move stack: engine {:?} fast {:?}", want.as_slice(), f.ctx.path.as_slice()));
     }
     let (stack, current) = loaded(&os, map)?;
-    let same =|a: &Entry, b: &Entry| a.step == b.step && a.label == b.label && (!rules::ported(a.step) || a.p == b.p);
+    // What the engine's step JSON does not carry cannot be compared: `StepEndSelecting` holds
+    // `move_start` with no JSON key (the fast step keeps it above bit 0 of its MOVE word). It
+    // shows once a step between InitSelecting and EndSelecting waits (a re-roll offer of a
+    // negative trait).
+    let seen = |e: &Entry| {
+        let mut p = e.p;
+        if e.step == StepId::EndSelecting {
+            p[ffb_fast::steps::end_selecting::MOVE] &= 1;
+        }
+        // `StepTakeRoot::old_player_state`: no JSON key either.
+        if e.step == StepId::TakeRoot {
+            p[ffb_fast::steps::take_root::OLD_BASE] = 0;
+        }
+        p
+    };
+    let same = |a: &Entry, b: &Entry| {
+        a.step == b.step && a.label == b.label && (!rules::ported(a.step) || seen(a) == seen(b))
+    };
     match (current.as_ref(), f.m.current()) {
         (Some(a), Some(b)) if same(a, b) => {}
         (a, b) => return Err(format!("waiting step: engine {a:?} fast {b:?}")),

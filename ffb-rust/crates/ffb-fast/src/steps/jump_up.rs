@@ -2,26 +2,38 @@
 //! `ffb-engine/src/skill_behaviour/mixed/jump_up_behaviour.rs` `execute_hook_1121` (the
 //! OPTIONAL_DODGE_MODIFIERS flow, on at the newest revision).
 //!
-//! Ported: every path without a roll. No acting player; no roll kept, no re-roll used and the
-//! player not (standing up, not moved, with an unused Jump Up); an action that is not a block
-//! action. And the kept failure (`endPlayerAction` set): prone and inactive, END_PLAYER_ACTION,
-//! the failure label.
+//! The paths without a roll: no acting player; no roll kept, no re-roll used and the player
+//! not (standing up, not moved, with an unused Jump Up); an action that is not a block action.
+//! And the kept failure (`endPlayerAction` set): prone and inactive, END_PLAYER_ACTION, the
+//! failure label.
 //!
-//! Unported: the Jump Up roll itself (a block action of such a player, or a kept roll: the
-//! modifier search, the modifier-choice and re-roll offer), and the answer to an open offer
-//! (`awaitingRescue`).
+//! The Jump Up roll of a block action, in the engine's order:
 //!
-//! Payload: the failure label, and four of the 1121 state fields: the kept roll, awaiting
-//! rescue, re-roll used, end player action.
+//! 1. an answered offer first: declined, or the team re-roll did not work (`crate::reroll`,
+//!    with its Loner roll): the failure; else re-roll used and the kept roll cleared;
+//! 2. one d6 unless a roll is kept, against the agility with modifiers - 1 (at least 2);
+//! 3. Jump Up is marked used;
+//! 4. success: has moved, no longer standing up, the next step;
+//! 5. failure: the re-rolled action is set; before a re-roll the dialog (`reroll::choice`):
+//!    with a prompt the step waits, awaiting set and the source "Team ReRoll"; else the failure.
+//!
+//! Unported: a roller with Consummate Professional (the dialog's modifier options), an offer
+//! `crate::reroll` does not decide, an accepted re-roll that is not the team re-roll, a command
+//! that is not a re-roll answer.
+//!
+//! Payload: the failure label, four of the 1121 state fields (the kept roll, awaiting rescue,
+//! re-roll used, end player action) and the re-roll state.
 
 use crate::board::NO_SLOT;
-use crate::dice::Dice;
+use crate::dice::{Dice, RollKind};
 use crate::enums::{Label, ParamKey, PlayerAction, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
+use crate::props::SKILLS_USAGE_REGULAR;
 use crate::pstate::PRONE;
-use crate::rules::Ctx;
+use crate::reroll::{self, action, source, Bare, Choice};
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::state::ap;
+use crate::state::{ap, stat, Position};
 use crate::steps::{Field, FieldKind};
 
 pub const GOTO_ON_FAILURE: usize = 0;
@@ -29,6 +41,8 @@ pub const ROLL: usize = 1;
 pub const AWAITING_RESCUE: usize = 2;
 pub const RE_ROLL_USED: usize = 3;
 pub const END_PLAYER_ACTION: usize = 4;
+/// The re-roll state (`reroll` payload convention, shift 0).
+pub const RR: usize = 5;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
@@ -36,9 +50,11 @@ pub const FIELDS: &[Field] = &[
     Field::flag("awaitingRescue", AWAITING_RESCUE),
     Field::flag("reRollUsed", RE_ROLL_USED),
     Field::flag("endPlayerAction", END_PLAYER_ACTION),
+    reroll::action_field(RR, 0),
+    reroll::source_field(RR, 0),
 ];
-/// `AbstractStepWithReRoll`'s keys and the chosen modifier skills.
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll", "selectedAgilityModifierSkills"];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets, and the chosen modifier skills.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "selectedAgilityModifierSkills"];
 
 /// `PlayerAction::is_block_action`.
 fn is_block_action(a: PlayerAction) -> bool {
@@ -59,20 +75,25 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let slot = pos.acting.slot;
     if e.p[END_PLAYER_ACTION] != 0 {
-        // `fail_jump_up`
-        e.p[AWAITING_RESCUE] = 0;
-        e.p[END_PLAYER_ACTION] = 1;
-        if slot != NO_SLOT {
-            if let Some(ps) = pos.board.state(slot) {
-                pos.board.set_state(slot, ps.change_base(PRONE).change_active(false));
-            }
-        }
-        fx.publish(ParamKey::EndPlayerAction, 1);
-        return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
+        return fail_jump_up(pos, e, fx);
     }
-    // An open offer is answered with the re-roll fields, which are not held.
+    // The answer to an open offer (no modifier skill is ever selected here).
     if e.p[AWAITING_RESCUE] != 0 {
-        return Flow::Unported;
+        let src = reroll::source_of(e.p[RR], 0);
+        if reroll::action_of(e.p[RR], 0) != action::JUMP_UP || (e.p[RE_ROLL_USED] != 0 && src != source::NONE) {
+            return Flow::Unported;
+        }
+        e.p[AWAITING_RESCUE] = 0;
+        let used = src != source::NONE
+            && match reroll::use_source(pos, &mut ctx.dice, src) {
+                Some(used) => used,
+                None => return Flow::Unported,
+            };
+        if !used {
+            return fail_jump_up(pos, e, fx);
+        }
+        e.p[RE_ROLL_USED] = 1;
+        e.p[ROLL] = 0;
     }
     // `execute_hook_1121`
     if slot == NO_SLOT {
@@ -88,12 +109,75 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     pos.g.concession_possible = false;
-    let action = pos.acting.action;
-    if !(action.is_some_and(is_block_action) || action == Some(PlayerAction::MultipleBlock)) {
+    let player_action = pos.acting.action;
+    if !(player_action.is_some_and(is_block_action) || player_action == Some(PlayerAction::MultipleBlock)) {
         return Flow::Next;
     }
-    // The Jump Up roll.
-    Flow::Unported
+    // The optional modifier of Consummate Professional (the dialog's modifier options).
+    if p.has_skill(SkillId::ConsummateProfessional) {
+        return Flow::Unported;
+    }
+    // `jump_up_modifier_selection_service::find_modifiers`: the agility with modifiers and the
+    // collection's one modifier, "Jump Up" -1.
+    let minimum = (p.stats[stat::AG] as i32 - 1).max(2);
+    if e.p[ROLL] == 0 {
+        e.p[ROLL] = ctx.dice.d6(RollKind::Other) as i16;
+    }
+    let successful = reroll::skill_roll_successful(e.p[ROLL] as i32, minimum);
+    // `mark_skill_used`
+    pos.acting.used_skills.insert(jump_up);
+    if SKILLS_USAGE_REGULAR[jump_up as usize >> 6] >> (jump_up as usize & 63) & 1 == 0 {
+        pos.players[slot as usize].used.insert(jump_up);
+    }
+    if successful {
+        e.p[AWAITING_RESCUE] = 0;
+        pos.acting.set_flag(ap::HAS_MOVED, true);
+        pos.acting.set_flag(ap::STANDING_UP, false);
+        return Flow::Next;
+    }
+    reroll::set_action(&mut e.p[RR], 0, action::JUMP_UP);
+    // `ask_for_re_roll_modifier_choice_for` with no option; no re-roll after a re-roll.
+    let asked = e.p[RE_ROLL_USED] == 0
+        && match reroll::choice(pos, action::JUMP_UP, false) {
+            Choice::Asked(_) => true,
+            Choice::None => false,
+            Choice::Unknown => return Flow::Unported,
+        };
+    if !asked {
+        return fail_jump_up(pos, e, fx);
+    }
+    e.p[AWAITING_RESCUE] = 1;
+    reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+    Flow::Continue
+}
+
+/// `fail_jump_up`: prone and inactive, END_PLAYER_ACTION, the failure label.
+fn fail_jump_up(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let slot = pos.acting.slot;
+    e.p[AWAITING_RESCUE] = 0;
+    e.p[END_PLAYER_ACTION] = 1;
+    if slot != NO_SLOT {
+        if let Some(ps) = pos.board.state(slot) {
+            pos.board.set_state(slot, ps.change_base(PRONE).change_active(false));
+        }
+    }
+    fx.publish(ParamKey::EndPlayerAction, 1);
+    Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
+}
+
+/// `handle_command`: the answer to the re-roll prompt. A bare accept is the team re-roll when
+/// the prompt lists one.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if e.p[AWAITING_RESCUE] == 0 || e.p[END_PLAYER_ACTION] != 0 || reroll::action_of(e.p[RR], 0) != action::JUMP_UP {
+        return Flow::Unported;
+    }
+    let src = match a.kind {
+        act::DECLINE_RE_ROLL => source::NONE,
+        act::USE_RE_ROLL if reroll::choice(&ctx.pos, action::JUMP_UP, false) == Choice::Asked(Bare::Team) => source::TEAM,
+        _ => return Flow::Unported,
+    };
+    reroll::set_source(&mut e.p[RR], 0, src);
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`: the failure label. Nothing is consumed.
@@ -111,7 +195,7 @@ mod tests {
     use crate::enums::StepId;
     use crate::geom::{Coord, Path};
     use crate::pstate::{PState, BIT_ACTIVE, BIT_ROOTED, STANDING};
-    use crate::state::{stat, Position, SkillSet};
+    use crate::state::SkillSet;
 
     const P1: u8 = 3;
 
@@ -203,10 +287,45 @@ mod tests {
         }
     }
 
-    /// `multiple_block_triggers_roll` and the roll tests: the roll is not ported, for every
-    /// block action, and for a roll kept or a re-roll used whatever the player.
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            0
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    /// The AG 3 blocker with Jump Up, on fixed dice, with `rerolls` team re-rolls.
+    fn roller(rolls: &'static [i32], rerolls: i8) -> Box<Ctx<Fixed>> {
+        let mut c = Box::new(Ctx { pos: block_standing_up(true).pos, dice: Fixed(rolls, 0), path: Path::EMPTY });
+        c.pos.turn[0].rerolls = rerolls;
+        c
+    }
+
+    fn go(c: &mut Ctx<Fixed>, e: &mut Entry) -> (Flow, Box<Fx>) {
+        let mut fx = Box::new(Fx::new());
+        let flow = start(c, e, &mut fx);
+        (flow, fx)
+    }
+
+    fn answer(c: &mut Ctx<Fixed>, e: &mut Entry, kind: u8) -> Flow {
+        let mut fx = Box::new(Fx::new());
+        command(c, e, &Action::new(kind, 0, 0), &mut fx)
+    }
+
+    const FAILED: Flow = Flow::Goto(Label::END_SELECTING);
+
+    /// `multiple_block_triggers_roll`, `successful_roll_...`: every block action rolls; AG 3
+    /// with the -1 of Jump Up succeeds on 2; the skill is used, the player has moved.
     #[test]
-    fn the_jump_up_roll_is_unported() {
+    fn a_block_action_rolls_against_the_agility_less_one() {
         for action in [
             PlayerAction::Block,
             PlayerAction::MultipleBlock,
@@ -217,18 +336,93 @@ mod tests {
             PlayerAction::ProjectileVomit,
             PlayerAction::Chomp,
         ] {
-            let mut c = block_standing_up(true);
+            let mut c = roller(&[2], 0);
             c.pos.acting.action = Some(action);
-            assert_eq!(run(&mut c, &mut step()), Flow::Unported, "{action:?}");
+            let mut e = step();
+            let (flow, fx) = go(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next, "{action:?}");
+            assert!(fx.published(0).is_none());
+            assert_eq!((e.p[ROLL], e.p[RR], c.dice.main_calls()), (2, 0, 1));
+            assert!(c.pos.acting.flag(ap::HAS_MOVED) && !c.pos.acting.flag(ap::STANDING_UP));
+            assert!(c.pos.acting.used_skills.has(SkillId::JumpUp));
+            assert!(!c.pos.g.concession_possible);
         }
-        for at in [ROLL, RE_ROLL_USED] {
-            let mut c = block_standing_up(false);
-            assert_eq!(run(&mut c, &mut step().with(at, 1)), Flow::Unported);
+        // AG 5: 4+.
+        for (roll, ok) in [(3, false), (4, true), (1, false), (6, true)] {
+            let rolls: &'static [i32] = Box::leak(Box::new([roll]));
+            let mut c = roller(rolls, 0);
+            c.pos.players[P1 as usize].stats[stat::AG] = 5;
+            assert_eq!(go(&mut c, &mut step()).0, if ok { Flow::Next } else { FAILED }, "{roll}");
         }
-        // An open offer, before anything else is looked at.
-        let mut c = block_standing_up(false);
-        c.pos.acting.slot = NO_SLOT;
-        assert_eq!(run(&mut c, &mut step().with(AWAITING_RESCUE, 1)), Flow::Unported);
+        // A kept roll is not drawn again.
+        let mut c = roller(&[], 0);
+        c.pos.acting.set_flag(ap::STANDING_UP, false);
+        assert_eq!(go(&mut c, &mut step().with(ROLL, 4)).0, Flow::Next);
+    }
+
+    /// `failed_roll_goes_to_label_and_makes_prone`: without an offer the failure, kept.
+    #[test]
+    fn a_failed_roll_without_a_re_roll_fails_the_jump_up() {
+        let mut c = roller(&[1], 0);
+        let mut e = step();
+        let (flow, fx) = go(&mut c, &mut e);
+        assert_eq!(flow, FAILED);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndPlayerAction, v: 1 }));
+        assert_eq!(c.pos.board.state(P1), Some(PState(PRONE)));
+        assert_eq!((e.p[ROLL], e.p[AWAITING_RESCUE], e.p[END_PLAYER_ACTION]), (1, 0, 1));
+        assert_eq!(reroll::action_of(e.p[RR], 0), action::JUMP_UP);
+        assert!(c.pos.acting.used_skills.has(SkillId::JumpUp) && c.pos.acting.flag(ap::STANDING_UP));
+    }
+
+    /// The team re-roll: offered with the roll kept; accepted, a fresh roll and no second
+    /// offer; declined, the failure.
+    #[test]
+    fn the_team_re_roll_is_offered_and_answered() {
+        let mut c = roller(&[1, 3], 2);
+        let mut e = step();
+        assert_eq!(go(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!((e.p[ROLL], e.p[AWAITING_RESCUE], e.p[RE_ROLL_USED], e.p[END_PLAYER_ACTION]), (1, 1, 0, 0));
+        assert_eq!(e.p[RR], action::JUMP_UP | source::TEAM << 4);
+        assert_eq!(c.pos.board.state(P1), Some(PState(STANDING | BIT_ACTIVE)));
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL), Flow::Next);
+        assert_eq!((e.p[ROLL], e.p[AWAITING_RESCUE], e.p[RE_ROLL_USED]), (3, 0, 1));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+        assert!(c.pos.acting.flag(ap::HAS_MOVED));
+        // Accepted, failed again: no second offer although a re-roll is left.
+        let mut c = roller(&[1, 1], 2);
+        let mut e = step();
+        assert_eq!(go(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL), FAILED);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls, e.p[END_PLAYER_ACTION]), (2, 1, 1));
+        // Declined.
+        let mut c = roller(&[1], 2);
+        let mut e = step();
+        assert_eq!(go(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL), FAILED);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 2));
+        assert_eq!(c.pos.board.state(P1), Some(PState(PRONE)));
+        // Another command, and a command at a step that does not wait.
+        let mut c = roller(&[1], 2);
+        let mut e = step();
+        assert_eq!(go(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::END_TURN), Flow::Unported);
+        assert_eq!(answer(&mut c, &mut step(), act::USE_RE_ROLL), Flow::Unported);
+    }
+
+    #[test]
+    fn a_modifier_option_and_an_undecided_offer_are_unported() {
+        let mut c = roller(&[], 0);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::JumpUp);
+        skills.insert(SkillId::ConsummateProfessional);
+        c.pos.players[P1 as usize].set_skills(skills);
+        assert_eq!(go(&mut c, &mut step()).0, Flow::Unported);
+        let mut c = roller(&[1], 2);
+        c.pos.g.home_playing = false;
+        assert_eq!(go(&mut c, &mut step()).0, Flow::Unported);
+        // An open offer whose state is not the Jump Up re-roll.
+        let mut c = roller(&[], 0);
+        assert_eq!(go(&mut c, &mut step().with(AWAITING_RESCUE, 1)).0, Flow::Unported);
     }
 
     /// `StepJumpUp::execute_step` with `end_player_action` kept → `fail_jump_up`

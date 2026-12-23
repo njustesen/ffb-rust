@@ -7,31 +7,54 @@
 //! into a failure; the second evaluation of the kept die after Diving Tackle was decided, when
 //! it still succeeds.
 //!
-//! A failed roll with nothing to offer falls: no re-roll offer (`injury::no_re_roll_offer`), no
-//! Dodge, Break Tackle or modifier-ignoring skill, the option `standFirmNoDropOnFailedDodge`
-//! off and no opposing arm bar player next to the square left. The steady-footing context
-//! "fall of type DropDodge" is published and the step goes to its failure label.
+//! A failed roll (`offer_rescue`, with `reroll.rs`), in the engine's order, while no re-roll was
+//! used for this dodge and Diving Tackle is not decided yet:
 //!
-//! Unported: every other failed roll (drawn first: re-roll, modifier choice, arm bar), a
-//! success that Diving Tackle could flip (the rescue offer), a dodger that ignores tackle zones
-//! when dodging (whether the property is cancelled is not carried), no acting player, and an
-//! entry loaded from JSON whose `usingDivingTackle` reads false (absent and false load alike).
+//! 1. the re-rolled action becomes DODGE;
+//! 2. an unused Dodge skill in a REGULAR, BLITZ or pass-block turn mode, with no opposing
+//!    player with tackle zones next to the square left who cancels it (Tackle), is used without
+//!    asking when ending the turn now would not make a team-mate roll for stalling: re-roll
+//!    used, the source becomes Dodge, the skill is marked, one more d6 (DODGE_ROLL and
+//!    MODIFIER_CHOICE_OFFERED false are published again);
+//! 3. else the re-roll dialog (`reroll::choice`; a cancelled Dodge is not its skill): the step
+//!    waits with no source, the failed roll kept. A decline falls. A bare accept names the team
+//!    re-roll when the dialog lists one (or the mascot), else the dialog's skill; the source is
+//!    used (the Loner roll for the team's) and, when that works, re-roll used is set and one
+//!    more d6 is rolled; when not, the fall;
+//! 4. else the fall.
+//!
+//! A failed roll after a re-roll, or once Diving Tackle is decided, falls. The fall: the
+//! steady-footing context "fall of type DropDodge" is published and the step goes to its
+//! failure label.
+//!
+//! Unported: a failed roll of a player with Break Tackle or a skill that ignores the dodge
+//! modifiers after the roll (the modifier choice), a fall with the option
+//! `standFirmNoDropOnFailedDodge` on or with an opposing arm bar player next to the square
+//! left, a possible stalling roll at step 2 (the route search), a dialog or a bare accept that
+//! `reroll::choice` does not decide (Pro, a single-die skill), a command other than the two
+//! answers, a success that Diving Tackle could flip (the rescue offer), a dodger that ignores
+//! tackle zones when dodging (whether the property is cancelled is not carried), no acting
+//! player, and an entry loaded from JSON whose `usingDivingTackle` reads false (absent and
+//! false load alike) when it is run from its start.
 //!
 //! Payload: the failure label, from, to (`Coord::pack`, 0 = none), the dodge roll, using
-//! diving tackle (1 = `Some(true)`), re-roll used. `Entry::phase`: [`BUILT`] when a sequence
-//! gave the failure label, [`DT_SET`] when USING_DIVING_TACKLE arrived (`Some(..)`).
+//! diving tackle (1 = `Some(true)`), re-roll used (bit 0 of its word, the re-roll state above
+//! it, [`RR_SHIFT`]). `Entry::phase`: [`BUILT`] when a sequence gave the failure label,
+//! [`DT_SET`] when USING_DIVING_TACKLE arrived (`Some(..)`).
 //! Not held: break tackle, the modifying and modifier-ignoring skills, the selected modifier
-//! skills, the offered modifier choice, the arm bar, the re-roll state.
+//! skills, the offered modifier choice, the arm bar.
 
-use crate::board::{is_home_slot, NO_SLOT};
+use crate::board::{is_home_slot, Slot, NO_SLOT, TEAM_SLOTS};
 use crate::dice::{Dice, RollKind};
-use crate::enums::{Label, ParamKey, SkillId};
+use crate::enums::{Label, ParamKey, SkillId, TurnMode};
 use crate::geom::Coord;
-use crate::injury::{fall, no_re_roll_offer, Sfc};
+use crate::injury::{fall, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::has_eligible_diving_tackler;
-use crate::props::prop;
-use crate::rules::Ctx;
+use crate::props::{prop, Prop};
+use crate::reroll::{self, action, source, Bare, Choice};
+use crate::rules::{act, Action, Ctx};
+use crate::select::{has_ball, is_considered_stalling};
 use crate::stack::Entry;
 use crate::state::{ap, opt, stat, Position};
 use crate::steps::{Field, FieldKind};
@@ -41,7 +64,9 @@ pub const FROM: usize = 1;
 pub const TO: usize = 2;
 pub const ROLL: usize = 3;
 pub const USING_DIVING_TACKLE: usize = 4;
+/// Bit 0: re-roll used. From [`RR_SHIFT`]: the re-roll state (`reroll` payload convention).
 pub const RE_ROLL_USED: usize = 5;
+pub const RR_SHIFT: u8 = 1;
 
 pub const BUILT: u8 = 1;
 pub const DT_SET: u8 = 2;
@@ -52,11 +77,11 @@ pub const FIELDS: &[Field] = &[
     Field::new("coordinateTo", TO, FieldKind::Coord, 0),
     Field::new("dodgeRoll", ROLL, FieldKind::Int, 0),
     Field::flag("usingDivingTackle", USING_DIVING_TACKLE),
-    Field::flag("reRollUsed", RE_ROLL_USED),
+    Field::bit("reRollUsed", RE_ROLL_USED, 0),
+    reroll::action_field(RE_ROLL_USED, RR_SHIFT),
+    reroll::source_field(RE_ROLL_USED, RR_SHIFT),
 ];
 pub const UNSET: &[&str] = &[
-    "reRolledAction",
-    "reRollSource",
     "playerIdSingleUseReRoll",
     "usingBreakTackle",
     "usingModifyingSkill",
@@ -69,10 +94,10 @@ pub const UNSET: &[&str] = &[
     "modifierChoiceOffered",
 ];
 
-/// `DiceInterpreter::is_skill_roll_successful`.
-fn skill_roll_successful(roll: i32, minimum: i32) -> bool {
-    roll == 6 || (roll != 1 && roll >= minimum)
-}
+/// The key of [`UNSET`] that may be set all the same: `rollModifiers`, the names of the
+/// modifiers of the last evaluation. The engine step writes them (they are set while it waits
+/// for a re-roll answer) and never reads them.
+pub const WRITTEN_ONLY: &[&str] = &["rollModifiers"];
 
 /// A coordinate parameter as a payload word (0 = none); `None` for square (0, 0), which packs
 /// to the same word.
@@ -136,17 +161,129 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.phase & BUILT == 0 && e.p[USING_DIVING_TACKLE] == 0 {
         return Flow::Unported;
     }
-    // `using_diving_tackle`: decided (true / false) or not yet.
+    // A step is run again only as a fresh one (the kept die arrives as DODGE_ROLL): an entry
+    // with a re-rolled action here waits for its answer.
+    if reroll::action_of(e.p[RE_ROLL_USED], RR_SHIFT) != action::NONE {
+        return Flow::Unported;
+    }
+    // `using_diving_tackle`: decided (true / false) or not yet. Undecided, the die is rolled.
+    let decided = e.p[USING_DIVING_TACKLE] != 0 || e.phase & DT_SET != 0;
+    dodge(ctx, e, fx, !decided)
+}
+
+/// `handle_command_1121`, the two answers to the re-roll dialog, then `execute_step_1121`.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let slot = ctx.pos.acting.slot;
+    // The dialog this step raises comes with DODGE as the re-rolled action, no source yet, no
+    // re-roll used and Diving Tackle undecided.
+    let w = e.p[RE_ROLL_USED];
+    if slot == NO_SLOT
+        || !ctx.pos.acting.flag(ap::DODGING)
+        || reroll::action_of(w, RR_SHIFT) != action::DODGE
+        || reroll::source_of(w, RR_SHIFT) != source::NONE
+        || w & 1 != 0
+        || e.p[USING_DIVING_TACKLE] != 0
+        || e.phase & DT_SET != 0
+    {
+        return Flow::Unported;
+    }
+    match a.kind {
+        act::DECLINE_RE_ROLL => return fail_dodge(ctx, e, fx),
+        act::USE_RE_ROLL => {}
+        _ => return Flow::Unported,
+    }
+    // The bare accept: the offered team re-roll, else the offered re-roll skill. The dialog is
+    // the one `offer_rescue` raised from this position.
+    let from = Coord::unpack(e.p[FROM]);
+    let src = match reroll::choice(&ctx.pos, action::DODGE, dodge_skill_canceled(&ctx.pos, from)) {
+        Choice::Asked(Bare::Team) => source::TEAM,
+        Choice::Asked(Bare::Skill(skill)) => reroll::source_of_skill(skill),
+        _ => return Flow::Unported,
+    };
+    reroll::set_source(&mut e.p[RE_ROLL_USED], RR_SHIFT, src);
+    match reroll::use_source(&mut ctx.pos, &mut ctx.dice, src) {
+        None => return Flow::Unported,
+        Some(false) => return fail_dodge(ctx, e, fx),
+        Some(true) => e.p[RE_ROLL_USED] |= 1,
+    }
+    dodge(ctx, e, fx, true)
+}
+
+/// `StallingExtension::would_end_of_turn_trigger_stalling_roll(game, excluded)`: in a regular
+/// turn up to turn 6 with the stalling check on, a team-mate of `excluded` holds the ball, is
+/// active and is considered stalling. `None`: not decided here (the route search).
+fn stalling_roll_at_end_of_turn(pos: &Position, excluded: Slot) -> Option<bool> {
+    const LAST_STALLING_TURN: i16 = 6;
+    let turn = &pos.turn[!pos.g.home_playing as usize];
+    if pos.g.turn_mode != TurnMode::Regular
+        || pos.g.options & opt::ENABLE_STALLING_CHECK == 0
+        || turn.turn_nr > LAST_STALLING_TURN
+    {
+        return Some(false);
+    }
+    let first = if is_home_slot(excluded) { 0 } else { TEAM_SLOTS };
+    let mut i = first;
+    while i < first + TEAM_SLOTS {
+        let mate = i as Slot;
+        i += 1;
+        if mate == excluded || !has_ball(pos, mate) || !pos.board.state(mate).is_some_and(|s| s.is_active()) {
+            continue;
+        }
+        match is_considered_stalling(pos, mate) {
+            Ok(false) => {}
+            Ok(true) => return Some(true),
+            Err(_) => return None,
+        }
+    }
+    Some(false)
+}
+
+/// `find_adjacent_opposing_players_with_property(game, acting, from, property, false)` is not
+/// empty: an opponent with tackle zones on a square next to `from` has the property.
+fn opponent_next_to(pos: &Position, from: Coord, property: Prop) -> bool {
+    let opp_home = !is_home_slot(pos.acting.slot);
+    from.neighbours().iter().any(|c| {
+        if !c.is_on_pitch() {
+            return false;
+        }
+        let s = pos.board.player_at(*c);
+        s != NO_SLOT
+            && is_home_slot(s) == opp_home
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones())
+            && pos.players[s as usize].has_prop(property)
+    })
+}
+
+/// `find_skill_reroll_source_regular_blitz_or_pass_block(game, "DODGE")`: the unused Dodge
+/// skill in a turn mode that lets it re-roll.
+fn dodge_skill(pos: &Position) -> Option<SkillId> {
+    if !matches!(
+        pos.g.turn_mode,
+        TurnMode::Regular | TurnMode::Blitz | TurnMode::PassBlock | TurnMode::DumpOffPassBlock
+    ) {
+        return None;
+    }
+    reroll::unused_action_skill(pos, action::DODGE)
+}
+
+/// `canceled` of `offer_rescue`: there is such a skill and `uncanceled_dodge_reroll_source`
+/// drops it.
+fn dodge_skill_canceled(pos: &Position, from: Coord) -> bool {
+    dodge_skill(pos).is_some() && opponent_next_to(pos, from, prop::CANCELS_CAN_REROLL_DODGE)
+}
+
+/// `dodge_1121(do_roll)` and `handle_status`.
+fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -> Flow {
+    let slot = ctx.pos.acting.slot;
     let using_dt = e.p[USING_DIVING_TACKLE] != 0;
     let decided = using_dt || e.phase & DT_SET != 0;
-    // `dodge_1121(do_roll)`: no re-roll and no modifier choice is held.
-    if !decided {
+    if do_roll {
         let roll = ctx.dice.d6(RollKind::Dodge);
         e.p[ROLL] = roll as i16;
         fx.publish(ParamKey::DodgeRoll, roll);
         fx.publish(ParamKey::ModifierChoiceOffered, 0);
     }
-    let pos = &ctx.pos;
+    let pos = &mut ctx.pos;
     let p = &pos.players[slot as usize];
     if p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_DODGING) {
         return Flow::Unported;
@@ -156,43 +293,77 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let base = p.stats[stat::AG] as i32 + modifier_sum(pos, from, to);
     let roll = e.p[ROLL] as i32;
     let minimum = (base + if using_dt { 2 } else { 0 }).max(2);
-    if !skill_roll_successful(roll, minimum) {
-        // `offer_rescue`: a modifier choice (Break Tackle, the skill that ignores the dodge
-        // modifiers) and a re-roll (Dodge, the team's, a single-die skill, Pro) are not held:
-        // the fall only when none can come.
-        if !no_re_roll_offer(pos)
-            || p.has_skill(SkillId::Dodge)
-            || p.has_skill(SkillId::BreakTackle)
-            || p.has_prop(prop::CAN_CHOOSE_TO_IGNORE_DODGE_MODIFIER_AFTER_ROLL)
+    let w = e.p[RE_ROLL_USED];
+    if reroll::skill_roll_successful(roll, minimum) {
+        // `diving_tackle_look_ahead`
+        if !decided
+            && has_eligible_diving_tackler(pos, from, to)
+            && !reroll::skill_roll_successful(roll, (base + 2).max(2))
         {
             return Flow::Unported;
         }
-        // `handle_status`: with the option the dodger stays up.
-        if pos.g.options & opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE != 0 {
-            return Flow::Unported;
-        }
-        // `fail_dodge`: an opponent next to the square left who adds to the armour or injury
-        // roll (Arm Bar) is not held.
-        let opp_home = !is_home_slot(slot);
-        for c in from.neighbours() {
-            if !c.is_on_pitch() {
-                continue;
-            }
-            let s = pos.board.player_at(c);
-            if s != NO_SLOT && is_home_slot(s) == opp_home && pos.players[s as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE) {
-                return Flow::Unported;
-            }
-        }
-        fx.publish(ParamKey::SteadyFootingContext, Sfc::Type(fall::DODGE).pack());
-        return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
+        // `handle_status` for a success.
+        let re_rolled =
+            reroll::action_of(w, RR_SHIFT) == action::DODGE && reroll::source_of(w, RR_SHIFT) != source::NONE;
+        fx.publish(ParamKey::ReRollUsed, (w & 1 != 0 || re_rolled) as i32);
+        return Flow::Next;
     }
-    // `diving_tackle_look_ahead`
-    if !decided && has_eligible_diving_tackler(pos, from, to) && !skill_roll_successful(roll, (base + 2).max(2)) {
+    // `offer_rescue`: the modifier choice (Break Tackle, the skill that ignores the dodge
+    // modifiers) is not held.
+    if p.has_skill(SkillId::BreakTackle) || p.has_prop(prop::CAN_CHOOSE_TO_IGNORE_DODGE_MODIFIER_AFTER_ROLL) {
         return Flow::Unported;
     }
-    // `handle_status` for a success.
-    fx.publish(ParamKey::ReRollUsed, (e.p[RE_ROLL_USED] != 0) as i32);
-    Flow::Next
+    let re_roll_possible = !decided && w & 1 == 0 && reroll::action_of(w, RR_SHIFT) != action::DODGE;
+    if re_roll_possible {
+        reroll::set_action(&mut e.p[RE_ROLL_USED], RR_SHIFT, action::DODGE);
+        let canceled = dodge_skill_canceled(pos, from);
+        if let (Some(skill), false) = (dodge_skill(pos), canceled) {
+            // The coach decides himself when the fall would cost a team-mate a stalling roll.
+            match stalling_roll_at_end_of_turn(pos, slot) {
+                Some(false) => {}
+                _ => return Flow::Unported,
+            }
+            e.p[RE_ROLL_USED] |= 1;
+            reroll::set_source(&mut e.p[RE_ROLL_USED], RR_SHIFT, reroll::source_of_skill(skill));
+            // The result of `use_reroll` is not read.
+            reroll::use_skill(pos, slot, skill);
+            return dodge(ctx, e, fx, true);
+        }
+        match reroll::choice(pos, action::DODGE, canceled) {
+            Choice::Unknown => return Flow::Unported,
+            Choice::Asked(_) => return Flow::Continue,
+            Choice::None => {}
+        }
+    }
+    fail_dodge(ctx, e, fx)
+}
+
+/// `fail_dodge`, reached through `handle_status` or straight from a declined or unusable
+/// re-roll.
+fn fail_dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let pos = &ctx.pos;
+    // `handle_status`: with the option the dodger stays up; a declined or unusable re-roll
+    // falls all the same. The two are not told apart here.
+    if pos.g.options & opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE != 0 {
+        return Flow::Unported;
+    }
+    // An opponent next to the square left who adds to the armour or injury roll (Arm Bar) is
+    // not held.
+    let opp_home = !is_home_slot(pos.acting.slot);
+    for c in Coord::unpack(e.p[FROM]).neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s != NO_SLOT
+            && is_home_slot(s) == opp_home
+            && pos.players[s as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)
+        {
+            return Flow::Unported;
+        }
+    }
+    fx.publish(ParamKey::SteadyFootingContext, Sfc::Type(fall::DODGE).pack());
+    Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -211,7 +382,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             e.p[USING_DIVING_TACKLE] = (p.v != 0) as i16;
             e.phase |= DT_SET;
         }
-        ParamKey::ReRollUsed => e.p[RE_ROLL_USED] = (p.v != 0) as i16,
+        ParamKey::ReRollUsed => e.p[RE_ROLL_USED] = (e.p[RE_ROLL_USED] & !1) | (p.v != 0) as i16,
         ParamKey::UsingBreakTackle
         | ParamKey::UsingModifyingSkill
         | ParamKey::SelectedDodgeModifierSkills
@@ -310,16 +481,14 @@ mod tests {
         assert_eq!(fx.published(1), Some(Param { key: ParamKey::ModifierChoiceOffered, v: 0 }));
         assert_eq!(fx.published(2), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Type(fall::DODGE).pack() }));
         assert!(fx.published(3).is_none());
-        // The Dodge skill re-rolls, Break Tackle offers a modifier, Arm Bar adds to the roll,
-        // the option keeps the dodger up.
-        for skill in [SkillId::Dodge, SkillId::BreakTackle] {
-            let mut c = ctx(&[2]);
-            used(&mut c);
-            let mut skills = SkillSet::EMPTY;
-            skills.insert(skill);
-            c.pos.players[3].set_skills(skills);
-            assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
-        }
+        // Break Tackle offers a modifier, Arm Bar adds to the roll, the option keeps the dodger
+        // up.
+        let mut c = ctx(&[2]);
+        used(&mut c);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::BreakTackle);
+        c.pos.players[3].set_skills(skills);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
         let mut c = ctx(&[2]);
         used(&mut c);
         opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::ArmBar));
@@ -339,8 +508,169 @@ mod tests {
         assert_eq!(run(&mut c, &mut e), Flow::Next);
         assert_eq!(e.p[ROLL], 3);
         let mut c = ctx(&[2]);
-        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Goto(Label::STEADY_FOOTING));
         assert_eq!(c.dice.main_calls(), 1);
+    }
+
+    fn dodger_with(rolls: &'static [i32], skill: Option<SkillId>, rerolls: i8) -> Box<Ctx<Fixed>> {
+        let mut c = ctx(rolls);
+        c.pos.turn[0].rerolls = rerolls;
+        if let Some(skill) = skill {
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(skill);
+            c.pos.players[3].set_skills(skills);
+        }
+        c
+    }
+
+    fn answer(c: &mut Ctx<Fixed>, e: &mut Entry, kind: u8) -> (Flow, Box<Fx>) {
+        let mut fx = Box::new(Fx::new());
+        let flow = command(c, e, &Action::new(kind, 0, 0), &mut fx);
+        (flow, fx)
+    }
+
+    fn state(e: &Entry) -> (i16, i16, i16) {
+        let w = e.p[RE_ROLL_USED];
+        (w & 1, reroll::action_of(w, RR_SHIFT), reroll::source_of(w, RR_SHIFT))
+    }
+
+    /// `the_dodge_skill_re_rolls_a_failed_dodge_under_1121`: the Dodge skill re-rolls at once,
+    /// with no prompt and no team re-roll; a second failure falls.
+    #[test]
+    fn the_dodge_skill_re_rolls_without_asking() {
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 2);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(state(&e), (1, action::DODGE, source::DODGE));
+        assert_eq!((e.p[ROLL], c.dice.main_calls(), c.pos.turn[0].rerolls), (3, 2, 2));
+        assert!(c.pos.acting.used_skills.has(SkillId::Dodge) && c.pos.players[3].used.has(SkillId::Dodge));
+        // Both rolls are published, then RE_ROLL_USED true.
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::DodgeRoll, v: 2 }));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::DodgeRoll, v: 3 }));
+        assert_eq!(fx.published(4), Some(Param { key: ParamKey::ReRollUsed, v: 1 }));
+        let mut c = dodger_with(&[2, 2], Some(SkillId::Dodge), 2);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 2));
+    }
+
+    /// `a_tackler_next_to_the_dodger_cancels_the_dodge_re_roll_under_1121`: Tackle next to the
+    /// square left cancels the skill; the dialog then offers the team re-roll, or nothing.
+    #[test]
+    fn tackle_cancels_the_dodge_skill() {
+        let mut c = dodger_with(&[2], Some(SkillId::Dodge), 0);
+        opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::Tackle));
+        assert!(c.pos.players[40].has_prop(prop::CANCELS_CAN_REROLL_DODGE));
+        assert_eq!(run(&mut c, &mut entry()), Flow::Goto(Label::STEADY_FOOTING));
+        assert!(!c.pos.players[3].used.has(SkillId::Dodge));
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 1);
+        opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::Tackle));
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(state(&e), (0, action::DODGE, source::NONE));
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Next);
+        assert_eq!(state(&e), (1, action::DODGE, source::TEAM));
+        assert_eq!(c.pos.turn[0].rerolls, 0);
+        assert!(!c.pos.players[3].used.has(SkillId::Dodge));
+        // A tackler without tackle zones cancels nothing.
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 0);
+        opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::Tackle));
+        c.pos.board.set_state(40, PState(crate::pstate::PRONE));
+        assert_eq!(run(&mut c, &mut entry()), Flow::Next);
+    }
+
+    /// Outside the turn modes that let Dodge re-roll on its own, the dialog offers it; the bare
+    /// accept is the skill, as the dialog lists no team re-roll beside an every-turn skill.
+    #[test]
+    fn the_dodge_skill_is_offered_where_it_does_not_re_roll_on_its_own() {
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 2);
+        c.pos.g.turn_mode = TurnMode::KickoffReturn;
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(state(&e), (0, action::DODGE, source::NONE));
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Next);
+        assert_eq!(state(&e), (1, action::DODGE, source::DODGE));
+        assert_eq!(c.pos.turn[0].rerolls, 2);
+        assert!(c.pos.players[3].used.has(SkillId::Dodge));
+    }
+
+    /// The team re-roll: offered with the failed roll kept and no source yet; accepted it is
+    /// spent and the dodge rolled again (a second failure falls); declined the dodger falls.
+    #[test]
+    fn the_team_re_roll_is_offered_and_answered() {
+        let mut c = dodger_with(&[2, 4], None, 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!((e.p[ROLL], state(&e)), (2, (0, action::DODGE, source::NONE)));
+        let (flow, fx) = answer(&mut c, &mut e, act::USE_RE_ROLL);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!((e.p[ROLL], c.dice.main_calls(), c.pos.turn[0].rerolls), (4, 2, 1));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::DodgeRoll, v: 4 }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::ModifierChoiceOffered, v: 0 }));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::ReRollUsed, v: 1 }));
+        let mut c = dodger_with(&[2, 2], None, 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+        let mut c = dodger_with(&[2], None, 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        let (flow, fx) = answer(&mut c, &mut e, act::DECLINE_RE_ROLL);
+        assert_eq!(flow, Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Type(fall::DODGE).pack() }));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 2));
+        // A Loner who fails his roll falls with the re-roll spent and no second dodge roll.
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Loner), 2);
+        c.pos.players[3].loner = 4;
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+        // Another command, or a command at a step that did not ask, is not handled.
+        let mut c = dodger_with(&[2], None, 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::END_TURN).0, Flow::Unported);
+        assert_eq!(answer(&mut c, &mut entry(), act::USE_RE_ROLL).0, Flow::Unported);
+    }
+
+    /// `would_end_of_turn_trigger_stalling_roll`: a team-mate with the ball who is still active
+    /// may be stalling (the route search): the Dodge skill is then not used on its own.
+    #[test]
+    fn a_possible_stalling_roll_keeps_the_dodge_skill_from_re_rolling_on_its_own() {
+        let carrier = |c: &mut Ctx<Fixed>| {
+            c.pos.board.set_coord(5, Coord::new(10, 10));
+            c.pos.board.set_state(5, PState(STANDING | BIT_ACTIVE));
+            c.pos.g.ball = Coord::new(10, 10);
+            c.pos.g.ball_in_play = true;
+            c.pos.g.ball_moving = false;
+            c.pos.turn[0].turn_nr = 3;
+            c.pos.g.options |= opt::ENABLE_STALLING_CHECK;
+        };
+        let mut c = dodger_with(&[2], Some(SkillId::Dodge), 0);
+        carrier(&mut c);
+        assert_eq!(stalling_roll_at_end_of_turn(&c.pos, 3), None);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        // After turn 6, without the option, or with the carrier done: no stalling roll.
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 0);
+        carrier(&mut c);
+        c.pos.turn[0].turn_nr = 7;
+        assert_eq!(run(&mut c, &mut entry()), Flow::Next);
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 0);
+        carrier(&mut c);
+        c.pos.g.options &= !opt::ENABLE_STALLING_CHECK;
+        assert_eq!(run(&mut c, &mut entry()), Flow::Next);
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 0);
+        carrier(&mut c);
+        c.pos.board.set_state(5, PState(STANDING));
+        assert_eq!(run(&mut c, &mut entry()), Flow::Next);
+        // The dodger himself with the ball is excluded.
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 0);
+        carrier(&mut c);
+        c.pos.board.set_coord(5, Coord::NONE);
+        c.pos.g.ball = TO_SQ;
+        assert_eq!(run(&mut c, &mut entry()), Flow::Next);
     }
 
     #[test]
@@ -349,7 +679,7 @@ mod tests {
         let mut c = ctx(&[3]);
         opponent(&mut c, 40, Coord::new(7, 5), None);
         assert_eq!(modifier_sum(&c.pos, FROM_SQ, TO_SQ), 1);
-        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Goto(Label::STEADY_FOOTING));
         let mut c = ctx(&[4]);
         opponent(&mut c, 40, Coord::new(7, 5), None);
         assert_eq!(run(&mut c, &mut entry()), Flow::Next);
@@ -365,7 +695,7 @@ mod tests {
         assert_eq!(run(&mut c, &mut entry()), Flow::Next);
         let mut c = ctx(&[1]);
         c.pos.players[3].stats[stat::AG] = 1;
-        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Goto(Label::STEADY_FOOTING));
     }
 
     #[test]
@@ -401,8 +731,10 @@ mod tests {
         set_param(&mut e, &Param { key: ParamKey::DodgeRoll, v: 5 });
         set_param(&mut e, &Param { key: ParamKey::UsingDivingTackle, v: 1 });
         assert_eq!(run(&mut c, &mut e), Flow::Next);
+        // Decided, the kept die that fails falls: no re-roll is offered, whatever the bank.
         e.p[ROLL] = 4;
-        assert_eq!(run(&mut c, &mut e), Flow::Unported);
+        c.pos.turn[0].rerolls = 2;
+        assert_eq!(run(&mut c, &mut e), Flow::Goto(Label::STEADY_FOOTING));
         assert_eq!(c.dice.main_calls(), 0);
     }
 

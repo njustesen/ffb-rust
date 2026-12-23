@@ -7,32 +7,39 @@
 //! re-roll: the action falls back to its form without a move, the player is rooted, the next
 //! step runs (END_PLAYER_ACTION is published for SECURE_THE_BALL).
 //!
-//! Unported: a failed roll after which the engine may offer a re-roll ([`no_re_roll_offer`]),
-//! and whatever `moves::update_move_squares` reports unported. The re-roll fields of the step
-//! are not held (`UNSET`).
+//! The re-roll (`reroll.rs`): a failed first roll with an offer waits with the re-rolled action
+//! and the team re-roll as source; a decline clears the source; an accept uses the source (the
+//! team re-roll, with the Loner roll) and, when that works, rolls again; the second roll is
+//! final.
+//!
+//! Unported: a failed first roll whose offer `reroll::offer` does not decide, a command other
+//! than the two answers, and whatever `moves::update_move_squares` reports unported.
 //!
 //! Payload: the base of the OLD_PLAYER_STATE parameter + 1 (0 = none given). The hook reads
 //! only the base, and only when the acting player holds no old state of his own. The engine
-//! step does not write this field to its JSON.
+//! step does not write this field to its JSON. Then the re-roll state ([`RR`]).
 
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
-use crate::props::prop;
 use crate::pstate::STANDING;
-use crate::rules::Ctx;
+use crate::reroll::{self, action, Answered, Offer};
+use crate::rules::{Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{ap, td, Position};
+use crate::state::{ap, Position};
 use crate::steps::Field;
 
 /// `old_player_state`: its base + 1; 0 = none.
 pub const OLD_BASE: usize = 0;
 
-pub const FIELDS: &[Field] = &[];
-/// `AbstractStepWithReRoll`'s keys: set only while the step waits for a re-roll answer.
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+/// The re-roll state (`reroll` payload convention, shift 0).
+pub const RR: usize = 1;
+
+pub const FIELDS: &[Field] = &[reroll::action_field(RR, 0), reroll::source_field(RR, 0)];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
 /// `TurnMode::check_negatraits`.
 fn check_negatraits(m: TurnMode) -> bool {
@@ -46,30 +53,6 @@ fn check_negatraits(m: TurnMode) -> bool {
             | TurnMode::BombAway
             | TurnMode::BombAwayBlitz
     )
-}
-
-/// `is_skill_roll_successful`.
-fn skill_roll_successful(roll: i32, minimum: i32) -> bool {
-    roll == 6 || (roll != 1 && roll >= minimum)
-}
-
-/// Whether `ask_for_reroll_if_available` for a failed roll of the acting player is certain to
-/// offer nothing; see `bone_head::no_re_roll_offer`, of which this is a copy.
-fn no_re_roll_offer(pos: &Position) -> bool {
-    let slot = pos.acting.slot;
-    if slot == NO_SLOT || !pos.is_active_team(slot) {
-        return false;
-    }
-    let player = &pos.players[slot as usize];
-    if player.has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) || player.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) {
-        return false;
-    }
-    let turn = &pos.turn[!pos.g.home_playing as usize];
-    turn.flag(td::REROLL_USED)
-        || matches!(
-            pos.g.turn_mode,
-            TurnMode::Kickoff | TurnMode::DumpOff | TurnMode::QuickSnap | TurnMode::BetweenTurns
-        )
 }
 
 /// `cancel_take_root_player_action` (`StepTakeRoot.cancelPlayerAction`).
@@ -129,22 +112,39 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !started_standing || rooted {
         return Flow::Next;
     }
-    // `hasUnusedSkill(actingPlayer, skill)`: the activation's set.
-    if !pos.players[slot as usize].has_skill(SkillId::TakeRoot) || pos.acting.used_skills.has(SkillId::TakeRoot) {
-        return Flow::Next;
+    match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::TAKE_ROOT) {
+        Answered::Unknown => return Flow::Unported,
+        Answered::Failed => return cancel_player_action(pos, fx),
+        Answered::ReRoll => {}
+        // `hasUnusedSkill(actingPlayer, skill)`: the activation's set.
+        Answered::First => {
+            if !pos.players[slot as usize].has_skill(SkillId::TakeRoot) || pos.acting.used_skills.has(SkillId::TakeRoot)
+            {
+                return Flow::Next;
+            }
+        }
     }
     // `step.commitTargetSelection()`
     pos.commit_target();
     let roll = ctx.dice.d6(RollKind::Other);
     pos.acting.used_skills.insert(SkillId::TakeRoot);
     // `minimum_roll_confusion(true)`
-    if skill_roll_successful(roll, 2) {
+    if reroll::skill_roll_successful(roll, 2) {
         return Flow::Next;
     }
-    if !no_re_roll_offer(pos) {
+    match reroll::ask(pos, &mut e.p[RR], 0, action::TAKE_ROOT) {
+        Offer::Unknown => Flow::Unported,
+        Offer::Asked => Flow::Continue,
+        Offer::None => cancel_player_action(pos, fx),
+    }
+}
+
+/// `handle_command`: a declined offer clears the source; the step runs again.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if !reroll::answer(&mut e.p[RR], 0, a.kind) {
         return Flow::Unported;
     }
-    cancel_player_action(pos, fx)
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`: OLD_PLAYER_STATE is stored (its base; the value is the state's bits);
@@ -163,7 +163,9 @@ mod tests {
     use crate::geom::{Coord, Path};
     use crate::machine::{Halt, Machine, Steps};
     use crate::pstate::{PState, BIT_ACTIVE, BIT_ROOTED, PRONE};
-    use crate::state::SkillSet;
+    use crate::reroll::source;
+    use crate::rules::act;
+    use crate::state::{td, SkillSet};
 
     const STEP: StepId = StepId::TakeRoot;
     const SKILL: SkillId = SkillId::TakeRoot;
@@ -199,7 +201,7 @@ mod tests {
 
     impl Steps for T {
         type Ctx = C;
-        type Action = u8;
+        type Action = Action;
         fn ported(_step: StepId) -> bool {
             true
         }
@@ -210,8 +212,12 @@ mod tests {
                 Flow::Continue
             }
         }
-        fn command(_c: &mut C, _e: &mut Entry, _a: &u8, _fx: &mut Fx) -> Flow {
-            Flow::Next
+        fn command(c: &mut C, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+            if e.step == STEP {
+                super::command(&mut c.c, e, a, fx)
+            } else {
+                Flow::Next
+            }
         }
         fn set_param(c: &mut C, e: &mut Entry, p: &Param) -> Recv {
             if e.step == STEP {
@@ -244,12 +250,36 @@ mod tests {
     }
 
     fn drive_entry(c: Ctx<Fixed>, e: Entry) -> (Halt, C) {
-        let mut m: Machine<u8> = Machine::new();
+        let (halt, c, _) = drive_answer(c, e, None);
+        (halt, c)
+    }
+
+    /// With `answer` the step must wait with the re-roll offer, which is then answered with
+    /// that action kind. Also the step the machine stands at.
+    fn drive_answer(c: Ctx<Fixed>, e: Entry, answer: Option<u8>) -> (Halt, C, StepId) {
+        let mut m: Machine<Action> = Machine::new();
         assert!(m.stack.push_sequence(&[e, Entry::labelled(StepId::NoOp, Label::END_SELECTING)]));
         let mut c = C { c, got: Vec::new() };
         let mut fx = Fx::new();
-        let halt = m.run::<T>(&mut c, &mut fx);
-        (halt, c)
+        let mut halt = m.run::<T>(&mut c, &mut fx);
+        if let Some(kind) = answer {
+            assert_eq!(halt, Halt::Decision);
+            let e = *m.current().unwrap();
+            assert_eq!(e.step, STEP);
+            assert_eq!(reroll::source_of(e.p[RR], 0), source::TEAM);
+            assert_eq!(reroll::action_of(e.p[RR], 0), action::TAKE_ROOT);
+            halt = m.apply::<T>(&mut c, Action::new(kind, 0, 0), &mut fx);
+        }
+        let step = m.current().map(|e| e.step).unwrap_or(StepId::Kickoff);
+        (halt, c, step)
+    }
+
+    /// A regular home turn with `rerolls` team re-rolls and none used.
+    fn with_bank(rolls: &'static [i32], rerolls: i8) -> Ctx<Fixed> {
+        let mut c = ctx(rolls, PlayerAction::Blitz);
+        c.pos.turn[0].flags = 0;
+        c.pos.turn[0].rerolls = rerolls;
+        c
     }
 
     fn drive(c: Ctx<Fixed>) -> (Halt, C) {
@@ -396,15 +426,44 @@ mod tests {
         assert!(rooted(&c));
     }
 
-    /// A failed roll with a re-roll that may be on offer is not decided here.
+    /// A failed roll with a team re-roll waits, the player not rooted yet. A decline roots
+    /// him and spends nothing.
     #[test]
-    fn a_failed_roll_with_a_possible_re_roll_is_unported() {
+    fn a_declined_re_roll_roots_the_player() {
+        let (halt, c, step) = drive_answer(with_bank(&[1], 2), Entry::new(STEP), None);
+        assert_eq!((halt, step), (Halt::Decision, STEP));
+        assert_eq!(c.c.dice.n, 1);
+        assert!(!rooted(&c));
+        let (halt, c, step) = drive_answer(with_bank(&[1], 2), Entry::new(STEP), Some(act::DECLINE_RE_ROLL));
+        assert_eq!((halt, step), (Halt::Decision, StepId::NoOp));
+        assert!(rooted(&c));
+        assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (2, 1));
+    }
+
+    /// An accepted team re-roll takes one from the bank and rolls again; a second failure is
+    /// final.
+    #[test]
+    fn an_accepted_re_roll_rolls_again() {
+        let (halt, c, step) = drive_answer(with_bank(&[1, 2], 2), Entry::new(STEP), Some(act::USE_RE_ROLL));
+        assert_eq!((halt, step), (Halt::Decision, StepId::NoOp));
+        assert!(!rooted(&c));
+        assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 2));
+        let (halt, c, _) = drive_answer(with_bank(&[1, 1], 2), Entry::new(STEP), Some(act::USE_RE_ROLL));
+        assert_eq!(halt, Halt::Decision);
+        assert!(rooted(&c));
+        assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 2));
+    }
+
+    /// An offer that is not decided here is unported, after the die; any other command too.
+    #[test]
+    fn an_undecided_offer_is_unported() {
         let mut c = ctx(&[1], PlayerAction::Move);
-        c.pos.turn[0].flags = 0;
+        c.pos.g.home_playing = false;
         let (halt, c) = drive(c);
         assert_eq!(halt, Halt::Unported(STEP));
         assert_eq!(c.c.dice.n, 1);
         assert!(!rooted(&c));
+        assert_eq!(drive_answer(with_bank(&[1], 2), Entry::new(STEP), Some(act::END_TURN)).0, Halt::Unported(STEP));
     }
 
     /// `set_parameter`: OLD_PLAYER_STATE only, never consumed.
