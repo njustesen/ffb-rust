@@ -77,6 +77,11 @@ pub mod act {
     /// recorded (the team re-roll, or the offered skill where the step says so). The named
     /// sources (`UseNamedReRoll`, `UseSkillReRoll`) have no action here.
     pub const USE_RE_ROLL: u8 = 15;
+    /// `Action::KickBall { coord }`: `a` = the square as the command names it (home side; the
+    /// step mirrors it when the away team kicks), packed.
+    pub const KICK_BALL: u8 = 16;
+    /// `Action::Touchback { player_id }`: `a` = the player's slot.
+    pub const TOUCHBACK: u8 = 17;
 }
 
 pub struct Bb25<D>(PhantomData<D>);
@@ -143,7 +148,15 @@ impl<D: Dice> Steps for Bb25<D> {
         steps::command(ctx, e, a, fx)
     }
 
-    fn set_param(_ctx: &mut Ctx<D>, e: &mut Entry, p: &Param) -> Recv {
+    fn set_param(ctx: &mut Ctx<D>, e: &mut Entry, p: &Param) -> Recv {
+        // `StepKickoffReturn::consumes_parameter`: END_TURN and END_PLAYER_ACTION while its
+        // window is open, which is KICKOFF_RETURN mode. The window is not ported.
+        if e.step == StepId::KickoffReturn
+            && ctx.pos.g.turn_mode == crate::enums::TurnMode::KickoffReturn
+            && matches!(p.key, crate::enums::ParamKey::EndTurn | crate::enums::ParamKey::EndPlayerAction)
+        {
+            return Recv::Unknown;
+        }
         steps::set_param(e, p)
     }
 

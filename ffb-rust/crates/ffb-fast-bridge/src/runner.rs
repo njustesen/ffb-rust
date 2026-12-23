@@ -202,6 +202,8 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             Some(Action::new(act::PLACE_PLAYER, map.slot(player_id)? as i16, crate::convert::coord(*coord).ok()?.pack()))
         }
         EngineAction::ConfirmSetup => Some(Action::new(act::CONFIRM_SETUP, 0, 0)),
+        EngineAction::KickBall { coord } => Some(Action::new(act::KICK_BALL, crate::convert::coord(*coord).ok()?.pack(), 0)),
+        EngineAction::Touchback { player_id } => Some(Action::new(act::TOUCHBACK, map.slot(player_id)? as i16, 0)),
         _ => None,
     }
 }

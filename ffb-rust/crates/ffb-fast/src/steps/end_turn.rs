@@ -69,10 +69,20 @@
 //!
 //! # Ported
 //!
-//! A fresh step (never waited) that ends a turn in turn mode REGULAR with no touchdown and no
-//! new half, or hands over in turn mode KICKOFF: 2, 3.1, 3.2, 3.4, 3.5, 3.6.1 to 3.6.5, 3.6.7
-//! (the Inducement sequence), 6.6 and 6.7, in that order. Every other branch is unported where
-//! it is met; see `start`.
+//! A fresh step (never waited) that ends a turn in turn mode REGULAR or hands over in turn mode
+//! KICKOFF: 2, 3.1, 3.2, 3.4 (the secret weapon mark), 3.5, 3.6.1 to 3.6.5, 3.6.7 (the
+//! Inducement sequence), 6.6 and 6.7, in that order.
+//!
+//! The end of a drive, by a touchdown before overtime or by the end of the first half: also
+//! 3.6.3 (the score, the scorer's team plays, SETUP mode), 3.6.6, 3.6.7 (the Kickoff sequence,
+//! `seqs::kickoff`), 6.3 (knock-out recovery, sweltering heat, everybody into the box), 6.4
+//! (the one-drive re-rolls, `prepare_for_setup`, the leader state at half time) and 6.7
+//! (`start_half`).
+//!
+//! Unported, where it is met (see `start` and `drive_end_is_held`): the Star of the Show
+//! prompt; a drive end with a used secret weapon (4, 5, 6.1), a zapped player or a Dodgy
+//! Snack; the end of the second half and of overtime (the end of the game, the overtime
+//! kick-off) and a touchdown in overtime; a new half with a CONDITIONAL_REROLL inducement.
 //!
 //! Payload: the half and the turn number the engine step keeps from its first pass. All other
 //! fields of the engine step are set only while it waits on a prompt, which is not entered.
@@ -80,7 +90,8 @@
 use crate::acting::Unported;
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
-use crate::enums::{ParamKey, TurnMode};
+use crate::enums::{ParamKey, SkillId, TurnMode};
+use crate::state::{ind, opt};
 use crate::geom::FIELD_WIDTH;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::{prop, SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN, SKILLS_USABLE_EVERY_TURN, SKILLS_USAGE_REGULAR};
@@ -203,11 +214,12 @@ fn start_turn(pos: &mut Position) {
     pos.g.last_defender = NO_SLOT;
 }
 
-/// `UtilServerGame::mark_played_and_secret_weapons`: the secret weapon mark is not held, so a
-/// player it would mark is unported. (Turns played: a statistic, not held.)
-fn mark_played_and_secret_weapons(pos: &Position) -> Result<(), Unported> {
+/// `UtilServerGame::mark_played_and_secret_weapons`: in REGULAR and KICKOFF mode every player
+/// whose state can be set up next drive and is not RESERVE, with `getsSentOffAtEndOfDrive`,
+/// is marked as having used a secret weapon. (Turns played: a statistic, not held.)
+fn mark_played_and_secret_weapons(pos: &mut Position) {
     if !matches!(pos.g.turn_mode, TurnMode::Regular | TurnMode::Kickoff) {
-        return Ok(());
+        return;
     }
     let mut s = 0;
     while s < SLOTS {
@@ -216,12 +228,11 @@ fn mark_played_and_secret_weapons(pos: &Position) -> Result<(), Unported> {
                 && ps.base() != RESERVE
                 && pos.players[s].has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE)
             {
-                return Err(Unported("secret weapon mark"));
+                pos.g.secret_weapon_used[s / crate::board::TEAM_SLOTS] |= 1 << (s % crate::board::TEAM_SLOTS);
             }
         }
         s += 1;
     }
-    Ok(())
 }
 
 /// `UtilPlayer::refresh_players_for_turn_start` with the BB2025 enhancement lists (Wisdom of
@@ -298,59 +309,354 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         fx.publish(ParamKey::EndTurn, 1);
         return Flow::Next;
     }
-    // Touchdown: the Star of the Show prompt, the score, the kick-off.
-    if check_touchdown(pos, false) {
+    let touchdown = check_touchdown(pos, false);
+    let scorer = if touchdown { pos.board.player_at(pos.g.ball) } else { NO_SLOT };
+    // Star of the Show: the skill-use prompt.
+    if touchdown && pos.players[scorer as usize].has_unused_prop(prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) {
         return Flow::Unported;
     }
-    if mark_played_and_secret_weapons(pos).is_err() {
+    mark_played_and_secret_weapons(pos);
+    let mut new_half = pos.turn[0].turn_nr >= 8 && pos.turn[1].turn_nr >= 8;
+    let scorer_home = touchdown && is_home_slot(scorer);
+    let off_turn_touchdown = touchdown && scorer_home != pos.g.home_playing;
+    if off_turn_touchdown {
+        // The scorer's team gets a turn more, and the half is asked again.
+        let (own, other) = (!scorer_home as usize, scorer_home as usize);
+        new_half = pos.turn[own].turn_nr + 1 >= 8 && pos.turn[other].turn_nr >= 8;
+    }
+    let drive_end = touchdown || new_half;
+    if drive_end && !drive_end_is_held(pos, touchdown, new_half) {
         return Flow::Unported;
     }
-    let new_half = pos.turn[0].turn_nr >= 8 && pos.turn[1].turn_nr >= 8;
     // (The skipped modes took BLITZ.)
     if pos.g.turn_mode == TurnMode::Regular {
         pos.g.stalling = false;
-        if pos.turn[!pos.g.home_playing as usize].turn_nr >= 1 {
-            if pos.g.home_playing {
+        let home = pos.g.home_playing;
+        if pos.turn[!home as usize].turn_nr >= 1 {
+            if home {
                 pos.g.home_additional_assists = 0;
             } else {
                 pos.g.away_additional_assists = 0;
             }
         }
-        // `cheering_fans_block_assist` of the turn data and `active_shadowers` are not held.
+        pos.turn[!home as usize].cheering_fans_block_assist =
+            if home { pos.g.home_additional_assists } else { pos.g.away_additional_assists };
+        // `active_shadowers` is not held.
     }
-    // The end of a half: set-up, KO recovery, secret weapons, the kick-off or the end of the game.
-    if new_half {
-        return Flow::Unported;
-    }
-    match pos.g.turn_mode {
-        TurnMode::Kickoff => {
-            pos.g.home_playing = !pos.g.home_playing;
-            let t = pos.active_turn();
-            t.turn_nr += 1;
-            t.set_flag(td::TURN_STARTED, false);
-            t.set_flag(td::FIRST_TURN_AFTER_KICKOFF, true);
-            set_turn_mode(pos, TurnMode::Regular);
+    if touchdown {
+        // (The scorer's touchdown count is a statistic, not held.)
+        pos.g.score[!scorer_home as usize] += 1;
+        pos.g.home_playing = scorer_home;
+        if off_turn_touchdown {
+            pos.active_turn().turn_nr += 1;
         }
-        TurnMode::Regular => {
-            pos.g.home_playing = !pos.g.home_playing;
-            let t = pos.active_turn();
-            t.turn_nr += 1;
-            t.set_flag(td::TURN_STARTED, false);
-            t.set_flag(td::FIRST_TURN_AFTER_KICKOFF, false);
+        set_turn_mode(pos, TurnMode::Setup);
+        pos.g.setup_offense = false;
+    } else {
+        match pos.g.turn_mode {
+            TurnMode::Kickoff => {
+                pos.g.home_playing = !pos.g.home_playing;
+                let t = pos.active_turn();
+                t.turn_nr += 1;
+                t.set_flag(td::TURN_STARTED, false);
+                t.set_flag(td::FIRST_TURN_AFTER_KICKOFF, true);
+                set_turn_mode(pos, TurnMode::Regular);
+            }
+            TurnMode::Regular => {
+                if new_half {
+                    set_turn_mode(pos, TurnMode::Setup);
+                    pos.g.setup_offense = false;
+                } else {
+                    pos.g.home_playing = !pos.g.home_playing;
+                    pos.active_turn().turn_nr += 1;
+                }
+                let t = pos.active_turn();
+                t.set_flag(td::TURN_STARTED, false);
+                t.set_flag(td::FIRST_TURN_AFTER_KICKOFF, false);
+            }
+            // Any other mode keeps the play and goes on to the Kickoff sequence: not met in a
+            // ported flow.
+            _ => return Flow::Unported,
         }
-        // Any other mode goes on to the Kickoff sequence, which has no generator here.
-        _ => return Flow::Unported,
     }
     if refresh_players_for_turn_start(pos).is_err() {
         return Flow::Unported;
     }
     pos.move_squares.clear();
-    // `push_next_sequence`: no new half, no touchdown, turn mode REGULAR.
-    super::init_inducement::inducement(fx, super::init_inducement::phase::START_OF_OWN_TURN, pos.g.home_playing, false);
-    // Nothing is rolled or asked away from a drive end; the weather stays (WEATHER_MAGE_STAYS);
-    // BB2025 prayers all last until the end of the game; cards are not held.
+    if !new_half && touchdown {
+        pos.g.ball = Coord::NONE;
+        pos.g.ball_in_play = false;
+        reset_used(pos, &ONCE_PER_DRIVE_SKILLS);
+    }
+    // `push_next_sequence`.
+    if drive_end {
+        // Half 1 ends, or a touchdown before overtime: the kick-off (`drive_end_is_held`).
+        crate::seqs::kickoff(fx, false, pos.g.options & opt::ASK_FOR_KICK_AFTER_ROLL != 0);
+    } else {
+        super::init_inducement::inducement(fx, super::init_inducement::phase::START_OF_OWN_TURN, pos.g.home_playing, false);
+    }
+    // No secret weapon was used (`drive_end_is_held`): nothing is rolled or asked for one. The
+    // weather stays (WEATHER_MAGE_STAYS); BB2025 prayers all last until the end of the game;
+    // cards are not held.
+    if drive_end {
+        recover_knockouts_and_fainting(ctx);
+        let pos = &mut ctx.pos;
+        remove_rerolls_lasting_for_drive(pos, true, new_half);
+        remove_rerolls_lasting_for_drive(pos, false, new_half);
+        prepare_for_setup(pos, true);
+        prepare_for_setup(pos, false);
+        if new_half && pos.g.half <= 1 && !super::kickoff::update_player_state_dependent_properties(pos) {
+            return Flow::Unported;
+        }
+    }
+    let pos = &mut ctx.pos;
     start_turn(pos);
+    if new_half {
+        start_half(pos, pos.g.half + 1);
+    }
     Flow::Next
+}
+
+/// The usage type ONCE_PER_DRIVE of BB2025 (`SkillFactory::usage_type_in`).
+pub const ONCE_PER_DRIVE_SKILLS: [SkillId; 2] = [SkillId::BeerBarrelBash, SkillId::RaidingParty];
+
+/// The usage type ONCE_PER_HALF of BB2025 in the generated table (`SkillFactory::usage_type_in`).
+pub const ONCE_PER_HALF_SKILLS: [SkillId; 11] = [
+    SkillId::BlastinSolvesEverything,
+    SkillId::CatchOfTheDay,
+    SkillId::FrenziedRush,
+    SkillId::FuriousOutburst,
+    SkillId::Leader,
+    SkillId::MesmerisingDance,
+    SkillId::PutridRegurgitation,
+    SkillId::SlashingNails,
+    SkillId::ThinkingMansTroll,
+    SkillId::ViciousVines,
+    SkillId::WatchOut,
+];
+
+/// Skills whose ONCE_PER_HALF comes from the hand-kept `SkillId::usage_type` only when the
+/// generated BB2025 table has no row for them; a used one makes the new half unported.
+const ONCE_PER_HALF_BY_FALLBACK: [SkillId; 3] = [SkillId::GhostlyFlames, SkillId::ThenIStartedBlastin, SkillId::IllCarryYou];
+
+/// `Player::reset_used_skills_in` for every player.
+fn reset_used(pos: &mut Position, skills: &[SkillId]) {
+    let mut s = 0;
+    while s < SLOTS {
+        for k in skills {
+            pos.players[s].used.remove(*k);
+        }
+        s += 1;
+    }
+}
+
+/// Whether the end of this drive is made of state `Position` holds. Not held, and so unported:
+/// a zapped player, a Dodgy Snack enhancement, a used secret weapon (its ban roll, the argue
+/// and bribe prompts, the send-off); the end of the second half or of overtime (the end of the
+/// game, or the overtime kick-off with its coin toss); a touchdown in overtime (golden goal);
+/// at a new half the uses of a CONDITIONAL_REROLL inducement, a used skill whose usage type
+/// the generated table may not list, and the partner enhancement
+/// (`reducesLonerRollIfPartnerIsHurt`); a half that ends outside REGULAR mode without a
+/// touchdown.
+fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
+    if pos.g.drive_end_unheld || pos.g.secret_weapon_used != [0; 2] {
+        return false;
+    }
+    if new_half {
+        if pos.g.half != 1 {
+            return false;
+        }
+        if !touchdown && pos.g.turn_mode != TurnMode::Regular {
+            return false;
+        }
+        if (pos.turn[0].inducements | pos.turn[1].inducements) & ind::CONDITIONAL_REROLL != 0 {
+            return false;
+        }
+        let mut s = 0;
+        while s < SLOTS {
+            let p = &pos.players[s];
+            if p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT) {
+                return false;
+            }
+            for k in ONCE_PER_HALF_BY_FALLBACK {
+                if p.used.has(k) {
+                    return false;
+                }
+            }
+            s += 1;
+        }
+        true
+    } else {
+        pos.g.half < 3
+    }
+}
+
+/// `UtilBox::put_player_into_box`: the first free row of the box column of the player's state.
+fn put_player_into_box(pos: &mut Position, slot: Slot) {
+    use crate::geom::*;
+    use crate::pstate::{BADLY_HURT, BANNED, EXHAUSTED, KNOCKED_OUT, MISSING, RIP, SERIOUS_INJURY, SETUP_PREVENTED};
+    let home = is_home_slot(slot);
+    let Some(state) = pos.board.state(slot) else { return };
+    let base = state.base();
+    let (h, a) = if base == RESERVE || base == EXHAUSTED || base == SETUP_PREVENTED {
+        (RSV_HOME_X, RSV_AWAY_X)
+    } else if base == KNOCKED_OUT {
+        (KO_HOME_X, KO_AWAY_X)
+    } else if base == BADLY_HURT {
+        (BH_HOME_X, BH_AWAY_X)
+    } else if base == SERIOUS_INJURY {
+        (SI_HOME_X, SI_AWAY_X)
+    } else if base == RIP {
+        (RIP_HOME_X, RIP_AWAY_X)
+    } else if base == BANNED {
+        (BAN_HOME_X, BAN_AWAY_X)
+    } else if base == MISSING {
+        (MNG_HOME_X, MNG_AWAY_X)
+    } else {
+        return;
+    };
+    let x = if home { h } else { a };
+    pos.board.remove_coord(slot);
+    let mut y = 0;
+    while pos.board.player_at(Coord::new(x, y)) != NO_SLOT {
+        y += 1;
+    }
+    pos.board.set_coord(slot, Coord::new(x, y));
+}
+
+/// `recover_knockouts_and_fainting` at a drive end, without zapped players: per knocked-out
+/// player (home team first) a d6, recovering on more than 1 and, with the team's bonus, more
+/// than 3: RESERVE and boxed; EXHAUSTED and SETUP_PREVENTED players RESERVE; in sweltering
+/// heat a d3, and per team that many random players on the pitch EXHAUSTED and boxed; then
+/// `UtilBox::put_all_players_into_box`.
+fn recover_knockouts_and_fainting<D: Dice>(ctx: &mut Ctx<D>) {
+    use crate::dice::RollKind;
+    use crate::pstate::{EXHAUSTED, KNOCKED_OUT, SETUP_PREVENTED};
+    let sweltering = ctx.pos.g.weather == crate::enums::Weather::SwelteringHeat;
+    let mut s = 0;
+    while s < SLOTS {
+        let slot = s as Slot;
+        s += 1;
+        let Some(state) = ctx.pos.board.state(slot) else { continue };
+        let base = state.base();
+        if base == KNOCKED_OUT {
+            let bonus = ctx.pos.turn[!is_home_slot(slot) as usize].ko_recovery_bonus as i32;
+            let roll = ctx.dice.d6(RollKind::Other);
+            if roll > 1 && roll + bonus > 3 {
+                ctx.pos.board.set_state(slot, state.change_base(RESERVE));
+                put_player_into_box(&mut ctx.pos, slot);
+            }
+        }
+        if base == EXHAUSTED || base == SETUP_PREVENTED {
+            ctx.pos.board.set_state(slot, state.change_base(RESERVE));
+        }
+    }
+    if sweltering {
+        let fainting = ctx.dice.d3(RollKind::Other);
+        for home in [true, false] {
+            // The team's players on the pitch, in team order; a pick leaves the list.
+            let mut on_pitch = [NO_SLOT; crate::board::TEAM_SLOTS];
+            let mut n = 0;
+            for t in super::kickoff::team_slots(home) {
+                let c = ctx.pos.board.coord(t as Slot);
+                if c.is_some() && !c.is_box() {
+                    on_pitch[n] = t as Slot;
+                    n += 1;
+                }
+            }
+            let mut i = 0;
+            while i < fainting && n > 0 {
+                let at = ctx.dice.range(n as u32, RollKind::Other) as usize;
+                let slot = on_pitch[at];
+                on_pitch.copy_within(at + 1..n, at);
+                n -= 1;
+                if let Some(cur) = ctx.pos.board.state(slot) {
+                    ctx.pos.board.set_state(slot, cur.change_base(EXHAUSTED));
+                }
+                put_player_into_box(&mut ctx.pos, slot);
+                i += 1;
+            }
+        }
+    }
+    // `UtilBox::put_all_players_into_box`.
+    let pos = &mut ctx.pos;
+    pos.board.refresh_boxes();
+    let mut s = 0;
+    while s < SLOTS {
+        let slot = s as Slot;
+        s += 1;
+        if let Some(state) = pos.board.state(slot) {
+            if state.can_be_set_up_next_drive() {
+                pos.board.set_state(slot, state.change_base(RESERVE));
+                put_player_into_box(pos, slot);
+            }
+        }
+    }
+}
+
+/// `StepEndTurn::remove_rerolls_lasting_for_drive`.
+fn remove_rerolls_lasting_for_drive(pos: &mut Position, home: bool, new_half: bool) {
+    let half = pos.g.half;
+    let t = &mut pos.turn[!home as usize];
+    let sum = t.rerolls_brilliant_coaching_one_drive + t.rerolls_pump_up_the_crowd_one_drive + t.reroll_show_star_one_drive;
+    if sum <= 0 {
+        return;
+    }
+    t.rerolls_brilliant_coaching_one_drive = 0;
+    t.rerolls_pump_up_the_crowd_one_drive = 0;
+    t.reroll_show_star_one_drive = 0;
+    if !new_half || half > 1 {
+        t.rerolls = if t.rerolls > sum { t.rerolls - sum } else { 0 };
+    }
+}
+
+/// `UtilServerGame::prepare_for_setup_team`: with eleven or more RESERVE players who are not
+/// keen (`canJoinTeamIfLessThanEleven`), the keen RESERVE players are SETUP_PREVENTED.
+pub fn prepare_for_setup(pos: &mut Position, home: bool) {
+    let mut non_keen = 0;
+    let mut keen = 0;
+    for s in super::kickoff::team_slots(home) {
+        if pos.board.state(s as Slot).is_some_and(|st| st.base() == RESERVE) {
+            if pos.players[s].has_prop(prop::CAN_JOIN_TEAM_IF_LESS_THAN_ELEVEN) {
+                keen += 1;
+            } else {
+                non_keen += 1;
+            }
+        }
+    }
+    if keen == 0 || non_keen < 11 {
+        return;
+    }
+    for s in super::kickoff::team_slots(home) {
+        if let Some(st) = pos.board.state(s as Slot) {
+            if st.base() == RESERVE && pos.players[s].has_prop(prop::CAN_JOIN_TEAM_IF_LESS_THAN_ELEVEN) {
+                pos.board.set_state(s as Slot, st.change_base(crate::pstate::SETUP_PREVENTED));
+            }
+        }
+    }
+}
+
+/// bb2025 `StateMechanic::start_half` for half 2 and later (the apothecaries are set only for
+/// half 1): the half, the turn counters, who plays, the ball off the pitch; up to half 2 the
+/// re-rolls from the team sheet and the REROLL inducement, the leaders forgotten, the
+/// ONCE_PER_HALF skills unused; the ONCE_PER_DRIVE skills unused. (The CONDITIONAL_REROLL uses
+/// are not held: `drive_end_is_held`.)
+fn start_half(pos: &mut Position, half: i8) {
+    pos.g.half = half;
+    pos.turn[0].turn_nr = 0;
+    pos.turn[1].turn_nr = 0;
+    pos.g.home_playing = if pos.g.home_first_offense { half % 2 == 0 } else { half % 2 != 0 };
+    pos.g.ball = Coord::NONE;
+    pos.g.ball_in_play = false;
+    if half <= 2 {
+        for t in 0..2 {
+            pos.turn[t].rerolls = pos.g.team_rerolls[t] + pos.g.extra_rerolls[t];
+            pos.turn[t].leader_state = crate::enums::LeaderState::None;
+        }
+        pos.g.leaders = [0; 2];
+        reset_used(pos, &ONCE_PER_HALF_SKILLS);
+    }
+    reset_used(pos, &ONCE_PER_DRIVE_SKILLS);
 }
 
 /// `set_parameter`: the engine step takes none.
@@ -596,16 +902,132 @@ mod tests {
         assert!(check_touchdown(&c.pos, false));
     }
 
+    /// step_end_turn.rs `touchdown_increments_home_score`, `touchdown_sets_turn_mode_setup`,
+    /// `touchdown_clears_the_ball`, `once_per_drive_marks_reset_at_a_touchdown_drive_end`,
+    /// `knocked_out_players_roll_for_recovery`, `players_go_back_to_the_reserves`,
+    /// `one_drive_rerolls_are_removed`, and the kick-off pushed by `push_next_sequence`.
+    #[test]
+    fn a_touchdown_ends_the_drive() {
+        for seed in 0..12 {
+            let mut c = ctx();
+            c.dice = SeededDice::new(seed);
+            touchdown(&mut c);
+            let pos = &mut c.pos;
+            place(pos, 6, 10, 7, PRONE);
+            place(pos, 40, 12, 7, STANDING | BIT_ACTIVE);
+            place(pos, 41, crate::geom::KO_AWAY_X, 0, KNOCKED_OUT);
+            place(pos, 42, crate::geom::RSV_AWAY_X, 0, RESERVE | BIT_ACTIVE);
+            place(pos, 43, crate::geom::BH_AWAY_X, 0, crate::pstate::BADLY_HURT);
+            pos.players[6].used.insert(SkillId::BeerBarrelBash);
+            pos.players[6].used.insert(SkillId::Leader);
+            pos.turn[0].rerolls = 3;
+            pos.turn[0].rerolls_brilliant_coaching_one_drive = 1;
+            pos.turn[1].rerolls = 2;
+            let roll = SeededDice::new(seed).d6(crate::dice::RollKind::Other);
+            let (flow, _, fx) = run(&mut c);
+            assert_eq!(flow, Flow::Next);
+            let pos = &c.pos;
+            assert_eq!(pos.g.score, [1, 0]);
+            assert!(pos.g.home_playing && !pos.g.setup_offense);
+            assert_eq!((pos.g.turn_mode, pos.g.half), (TurnMode::Setup, 1));
+            assert_eq!((pos.turn[0].turn_nr, pos.turn[1].turn_nr), (3, 2));
+            assert!(pos.g.ball.is_none() && !pos.g.ball_in_play);
+            assert_eq!((pos.turn[0].rerolls, pos.turn[0].rerolls_brilliant_coaching_one_drive, pos.turn[1].rerolls), (2, 0, 2));
+            assert!(!pos.players[6].used.has(SkillId::BeerBarrelBash) && pos.players[6].used.has(SkillId::Leader));
+            assert_eq!(c.dice.calls, 1);
+            for s in [5, 6, 40, 42] {
+                let home = s < 32;
+                assert_eq!(pos.board.state(s).unwrap().base(), RESERVE, "{s}");
+                assert_eq!(pos.board.coord(s).x, if home { crate::geom::RSV_HOME_X } else { crate::geom::RSV_AWAY_X });
+            }
+            let recovered = roll > 3;
+            assert_eq!(pos.board.state(41).unwrap().base(), if recovered { RESERVE } else { KNOCKED_OUT });
+            assert_eq!(pos.board.coord(41).x, if recovered { crate::geom::RSV_AWAY_X } else { crate::geom::KO_AWAY_X });
+            assert_eq!(pos.board.state(43).unwrap().base(), crate::pstate::BADLY_HURT);
+            // The reserve box has one player a row.
+            let mut rows: Vec<i8> = [40, 41, 42].iter().filter(|s| pos.board.coord(**s).x == crate::geom::RSV_AWAY_X).map(|s| pos.board.coord(*s).y).collect();
+            rows.sort();
+            assert_eq!(rows, (0..rows.len() as i8).collect::<Vec<_>>());
+            let ids: Vec<StepId> = fx.pushed().iter().map(|e| e.step).collect();
+            assert_eq!((ids[0], ids[1], ids.len()), (StepId::InitKickoff, StepId::Setup, 20));
+        }
+    }
+
+    /// step_end_turn.rs: an off-turn touchdown gives the scorer's team the play and a turn;
+    /// the bonus of the keg lets a 2 recover.
+    #[test]
+    fn an_off_turn_touchdown_counts_a_turn_for_the_scorer() {
+        let mut c = ctx();
+        place(&mut c.pos, 40, 0, 7, STANDING);
+        c.pos.g.ball = Coord::new(0, 7);
+        c.pos.g.ball_in_play = true;
+        let (flow, _, _) = run(&mut c);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.pos.g.score, [0, 1]);
+        assert!(!c.pos.g.home_playing);
+        assert_eq!((c.pos.turn[0].turn_nr, c.pos.turn[1].turn_nr), (3, 3));
+    }
+
+    /// step_end_turn.rs `new_half_starts_the_second_half`, state_mechanic.rs
+    /// `start_half_sets_half_counter`, `start_half_resets_turn_numbers`, `start_half_resets_
+    /// rerolls_from_the_team`, `start_half_clears_leader_state`, the ONCE_PER_HALF reset.
+    #[test]
+    fn the_end_of_the_first_half_starts_the_second() {
+        let mut c = ctx();
+        let pos = &mut c.pos;
+        pos.turn[0].turn_nr = 8;
+        pos.turn[1].turn_nr = 8;
+        pos.g.home_first_offense = true;
+        pos.g.home_playing = false;
+        pos.g.team_rerolls = [3, 2];
+        pos.g.extra_rerolls = [0, 1];
+        pos.turn[0].rerolls = 0;
+        pos.turn[0].leader_state = crate::enums::LeaderState::Used;
+        pos.g.leaders = [1, 0];
+        pos.g.ball = Coord::new(5, 5);
+        pos.g.ball_in_play = true;
+        place(pos, 3, 5, 5, STANDING | BIT_ACTIVE);
+        pos.players[3].used.insert(SkillId::Leader);
+        pos.players[3].used.insert(SkillId::RaidingParty);
+        let (flow, _, fx) = run(&mut c);
+        assert_eq!(flow, Flow::Next);
+        let pos = &c.pos;
+        assert_eq!((pos.g.half, pos.turn[0].turn_nr, pos.turn[1].turn_nr), (2, 0, 0));
+        assert!(pos.g.home_playing, "the team that kicked first receives");
+        assert_eq!(pos.g.turn_mode, TurnMode::Setup);
+        assert_eq!((pos.turn[0].rerolls, pos.turn[1].rerolls), (3, 3));
+        assert_eq!(pos.turn[0].leader_state, crate::enums::LeaderState::None);
+        assert_eq!(pos.g.leaders, [0, 0]);
+        assert!(pos.g.ball.is_none() && !pos.g.ball_in_play);
+        assert!(pos.players[3].used.is_empty());
+        assert_eq!(pos.board.state(3).unwrap().base(), RESERVE);
+        assert_eq!(fx.pushed()[0].step, StepId::InitKickoff);
+        assert_eq!(c.dice.calls, 0);
+    }
+
     #[test]
     fn the_unported_branches_report_themselves() {
-        // A touchdown.
+        // A touchdown by a player with an unused Star of the Show; in overtime; with state
+        // of the drive end that is not held.
         let mut c = ctx();
         touchdown(&mut c);
+        c.pos.g.half = 3;
         assert_eq!(run(&mut c).0, Flow::Unported);
-        // The end of a half.
+        let mut c = ctx();
+        touchdown(&mut c);
+        c.pos.g.drive_end_unheld = true;
+        assert_eq!(run(&mut c).0, Flow::Unported);
+        // The end of the second half (the end of the game).
+        let mut c = ctx();
+        c.pos.g.half = 2;
+        c.pos.turn[0].turn_nr = 8;
+        c.pos.turn[1].turn_nr = 8;
+        assert_eq!(run(&mut c).0, Flow::Unported);
+        // The end of the first half with a mascot (its uses are not held).
         let mut c = ctx();
         c.pos.turn[0].turn_nr = 8;
         c.pos.turn[1].turn_nr = 8;
+        c.pos.turn[1].inducements = ind::CONDITIONAL_REROLL;
         assert_eq!(run(&mut c).0, Flow::Unported);
         // A turn mode that goes on to the Kickoff sequence.
         let mut c = ctx();
@@ -615,14 +1037,24 @@ mod tests {
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::SecretWeapon);
         let weapon = PlayerData::new([0; 5], skills, SkillSet::EMPTY, PropSet::EMPTY);
+        // (util_server_game.rs `mark_played_and_secret_weapons`: the mark; a drive that ends
+        // with a mark is unported.)
         let mut c = ctx();
         c.pos.players[6] = weapon;
         place(&mut c.pos, 6, 5, 5, STANDING);
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!(c.pos.g.secret_weapon_used, [1 << 6, 0]);
         let mut c = ctx();
         c.pos.players[6] = weapon;
         place(&mut c.pos, 6, crate::geom::RSV_HOME_X, 0, RESERVE);
         assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!(c.pos.g.secret_weapon_used, [0, 0]);
+        let mut c = ctx();
+        touchdown(&mut c);
+        c.pos.players[46] = weapon;
+        place(&mut c.pos, 46, 5, 5, PRONE);
+        assert_eq!(run(&mut c).0, Flow::Unported);
+        assert_eq!(c.pos.g.secret_weapon_used, [0, 1 << 14]);
         // A Wisdom of the White Dwarf grant.
         let mut c = ctx();
         c.pos.players[6].wisdom_granted = true;

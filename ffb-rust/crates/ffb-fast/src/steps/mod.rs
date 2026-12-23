@@ -129,6 +129,12 @@ pub mod end_inducement;
 pub mod end_turn;
 pub mod forgone_stalling;
 pub mod init_inducement;
+pub mod kickoff;
+use kickoff::{
+    animation, apply_kickoff_result, blitz_turn, dwarfen_wisdom, end_kickoff, init_kickoff, kick, kickoff_return, master_chef,
+    result_roll,
+    scatter_roll, swarming, touchback,
+};
 pub mod pick_me_up;
 // The kick-off.
 pub mod setup;
@@ -357,6 +363,19 @@ wired! {
     SelectBlitzTargetEnd => select_blitz_target_end,
     Horns => horns,
     Setup => setup,
+    DwarfenWisdom => dwarfen_wisdom,
+    Swarming => swarming,
+    MasterChef => master_chef,
+    InitKickoff => init_kickoff,
+    Kickoff => kick,
+    KickoffScatterRoll => scatter_roll,
+    KickoffReturn => kickoff_return,
+    KickoffResultRoll => result_roll,
+    ApplyKickoffResult => apply_kickoff_result,
+    BlitzTurn => blitz_turn,
+    KickoffAnimation => animation,
+    Touchback => touchback,
+    EndKickoff => end_kickoff,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -380,6 +399,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Followup => followup::command(ctx, e, a, fx),
         StepId::SelectBlitzTarget => select_blitz_target::command(ctx, e, a, fx),
         StepId::Setup => setup::command(ctx, e, a, fx),
+        StepId::Kickoff => kick::command(ctx, e, a, fx),
+        StepId::Touchback => touchback::command(ctx, e, a, fx),
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),

@@ -81,6 +81,15 @@ pub mod ind {
     /// `RollMechanic::is_mascot_available`). Read by `reroll::offer`; a mascot is used only
     /// through a named re-roll source, which is not ported.
     pub const MASCOT: u8 = 1 << 3;
+    /// An inducement with usage RESETUP_D3_PLAYERS has a use left (Dwarfen Wisdom,
+    /// `StepDwarfenWisdom`).
+    pub const RESETUP: u8 = 1 << 4;
+    /// The set holds an inducement with usage REROLL_CHEERING_FANS (`for_usage(..).is_some()`,
+    /// the Cheering Fans kick-off result).
+    pub const REROLL_CHEERING_FANS: u8 = 1 << 5;
+    /// The set holds an inducement with usage CONDITIONAL_REROLL (`for_usage(..).is_some()`);
+    /// its uses, which `start_half` resets, are not held.
+    pub const CONDITIONAL_REROLL: u8 = 1 << 6;
 }
 
 /// `ffb-model` `TurnData`, the rules fields. Of the inducement set only the `ind::*` bits are
@@ -107,6 +116,18 @@ pub struct TurnData {
     /// (`TurnData::set_blitz_used`), `NO_SLOT` for none. No rule reads it; it is carried so the
     /// two engines can be compared.
     pub blitzing: Slot,
+    /// `inducement_set.value(Usage::STEAL_REROLL)`: the team's Master Chefs.
+    pub chefs: i8,
+    /// `inducement_set.value(Usage::AVOID_BAN)`: the team's bribes (Get the Ref adds one).
+    pub bribes: i8,
+    /// `inducement_set.value(Usage::ADD_CHEERLEADER)` and `value(Usage::ADD_COACH)`.
+    pub add_cheerleaders: i8,
+    pub add_coaches: i8,
+    /// `cheering_fans_block_assist`.
+    pub cheering_fans_block_assist: i8,
+    /// What a knock-out recovery roll adds: `inducement_set.value(Usage::KNOCKOUT_RECOVERY)` +
+    /// `value(Usage::ADD_TO_KO_RECOVERY)`.
+    pub ko_recovery_bonus: i8,
 }
 
 impl TurnData {
@@ -358,6 +379,12 @@ pub mod opt {
     pub const ENABLE_STALLING_CHECK: u16 = 1 << 1;
     /// `standFirmNoDropOnFailedDodge`.
     pub const STAND_FIRM_NO_DROP_ON_FAILED_DODGE: u16 = 1 << 2;
+    /// `askForKickAfterRoll` (the kick-off sequence then holds KickoffScatterRollAskAfter).
+    pub const ASK_FOR_KICK_AFTER_ROLL: u16 = 1 << 3;
+    /// `overtime`.
+    pub const OVERTIME: u16 = 1 << 4;
+    /// `overtimeKickOffResults` is "all" (the default).
+    pub const OVERTIME_KICKOFF_ALL: u16 = 1 << 5;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and
@@ -459,6 +486,29 @@ pub struct Scalars {
     /// `team_home.players.len()`, `team_away.players.len()`. Fixed for a game here (raised
     /// players are not ported).
     pub team_players: [u8; 2],
+    /// `Game.kicking_swarmers`.
+    pub kicking_swarmers: i8,
+    /// The home / the away team has the special rule SWARMING. Fixed for a game.
+    pub swarming_team: [bool; 2],
+    /// `Game.active_leaders` (the leader registry of `StepMasterChef`): a bit per team slot,
+    /// home, away.
+    pub leaders: [u32; 2],
+    /// `game_result.{home,away}.fan_factor`, `team.cheerleaders`, `team.assistant_coaches`,
+    /// `team.rerolls`, `team.apothecaries`. Fixed for a game here.
+    pub fan_factor: [i8; 2],
+    pub cheerleaders: [i8; 2],
+    pub assistant_coaches: [i8; 2],
+    pub team_rerolls: [i8; 2],
+    pub team_apothecaries: [i8; 2],
+    /// What `StateMechanic::add_re_rolls` adds to the team's re-rolls at the start of a half:
+    /// the value of the first inducement with usage REROLL, when above 0.
+    pub extra_rerolls: [i8; 2],
+    /// State the end of a drive changes that `Position` does not hold: a zapped player, a
+    /// player with the Dodgy Snack enhancement. `StepEndTurn` is unported at a drive end while
+    /// it is set.
+    pub drive_end_unheld: bool,
+    /// `PlayerResult::has_used_secret_weapon`, a bit per team slot.
+    pub secret_weapon_used: [u32; 2],
 }
 
 /// `TargetSelectionState.Status`, in the order of the model enum.
@@ -529,6 +579,12 @@ impl TurnData {
         acted: 0,
         inducements: 0,
         blitzing: NO_SLOT,
+        chefs: 0,
+        bribes: 0,
+        add_cheerleaders: 0,
+        add_coaches: 0,
+        cheering_fans_block_assist: 0,
+        ko_recovery_bonus: 0,
     };
 }
 
@@ -576,6 +632,17 @@ impl Position {
                 max_players_in_wide_zone: 2,
                 min_players_on_los: 3,
                 team_players: [0; 2],
+                kicking_swarmers: 0,
+                swarming_team: [false; 2],
+                leaders: [0; 2],
+                fan_factor: [0; 2],
+                cheerleaders: [0; 2],
+                assistant_coaches: [0; 2],
+                team_rerolls: [0; 2],
+                team_apothecaries: [0; 2],
+                extra_rerolls: [0; 2],
+                drive_end_unheld: false,
+                secret_weapon_used: [0; 2],
             },
             target: None,
             folded_blitz_target: NO_SLOT,
@@ -666,12 +733,7 @@ mod tests {
 
     #[test]
     fn acted_marks_are_per_team_slot() {
-        let mut t = TurnData {
-            turn_nr: 1, rerolls: 0, single_use_rerolls: 0, rerolls_brilliant_coaching_one_drive: 0,
-            reroll_show_star_one_drive: 0, rerolls_pump_up_the_crowd_one_drive: 0, apothecaries: 0,
-            wandering_apothecaries: 0, plague_doctors: 0, leader_state: LeaderState::ALL[0], flags: 0, acted: 0,
-            inducements: 0, blitzing: NO_SLOT,
-        };
+        let mut t = TurnData { turn_nr: 1, ..TurnData::BLANK };
         t.mark_acted(35);
         assert!(t.has_acted(35));
         assert!(!t.has_acted(36));

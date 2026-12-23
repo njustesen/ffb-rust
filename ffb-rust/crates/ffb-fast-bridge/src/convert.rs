@@ -125,6 +125,16 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
         acted,
         inducements: inducement_bits(&t.inducement_set),
         blitzing: map.opt(&t.blitzing_player_id, "blitzing player")?,
+        chefs: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::STEAL_REROLL), "chefs")?,
+        bribes: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::AVOID_BAN), "bribes")?,
+        add_cheerleaders: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::ADD_CHEERLEADER), "cheerleaders")?,
+        add_coaches: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::ADD_COACH), "coaches")?,
+        cheering_fans_block_assist: small(t.cheering_fans_block_assist, "cheering fans assist")?,
+        ko_recovery_bonus: small(
+            t.inducement_set.value(ffb_model::inducement::usage::Usage::KNOCKOUT_RECOVERY)
+                + t.inducement_set.value(ffb_model::inducement::usage::Usage::ADD_TO_KO_RECOVERY),
+            "knock-out recovery bonus",
+        )?,
     })
 }
 
@@ -134,6 +144,12 @@ fn inducement_bits(set: &ffb_model::model::inducement_set::InducementSet) -> u8 
     use ffb_model::inducement::usage::Usage;
     let mut bits = 0;
     for i in set.get_inducements() {
+        if i.has_usage(Usage::REROLL_CHEERING_FANS) {
+            bits |= ind::REROLL_CHEERING_FANS;
+        }
+        if i.has_usage(Usage::CONDITIONAL_REROLL) {
+            bits |= ind::CONDITIONAL_REROLL;
+        }
         if !set.has_uses_left(&i.type_id) {
             continue;
         }
@@ -150,6 +166,9 @@ fn inducement_bits(set: &ffb_model::model::inducement_set::InducementSet) -> u8 
         // `has_uses_left`.
         if i.has_usage(Usage::CONDITIONAL_REROLL) {
             bits |= ind::MASCOT;
+        }
+        if i.has_usage(Usage::RESETUP_D3_PLAYERS) {
+            bits |= ind::RESETUP;
         }
     }
     bits
@@ -300,10 +319,16 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 (opt::DIVING_TACKLE_LEAVING_TZ_ONLY, id::DIVING_TACKLE_LEAVING_TZ_ONLY),
                 (opt::ENABLE_STALLING_CHECK, id::ENABLE_STALLING_CHECK),
                 (opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE, id::STAND_FIRM_NO_DROP_ON_FAILED_DODGE),
+                (opt::ASK_FOR_KICK_AFTER_ROLL, id::ASK_FOR_KICK_AFTER_ROLL),
+                (opt::OVERTIME, id::OVERTIME),
             ] {
                 if ffb_model::option::util_game_option::is_option_enabled(game, key) {
                     bits |= bit;
                 }
+            }
+            // `StepKickoffResultRoll`: `options.get(OVERTIME_KICK_OFF_RESULTS).unwrap_or("all")`.
+            if game.options.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") == "all" {
+                bits |= opt::OVERTIME_KICKOFF_ALL;
             }
             bits
         },
@@ -325,6 +350,66 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         },
         // `SlotMap::of` refused a team above 32 players.
         team_players: [game.team_home.players.len() as u8, game.team_away.players.len() as u8],
+        kicking_swarmers: small(game.kicking_swarmers, "kicking swarmers")?,
+        swarming_team: {
+            use ffb_model::model::SpecialRule;
+            let has = |t: &ffb_model::model::team::Team| {
+                t.special_rules.iter().any(|r| SpecialRule::from(r) == Some(SpecialRule::SWARMING))
+            };
+            [has(&game.team_home), has(&game.team_away)]
+        },
+        leaders: {
+            let mut bits = [0u32; 2];
+            for id in &game.active_leaders {
+                let s = map.slot(id).ok_or_else(|| format!("leader {id} is not a player of this game"))? as usize;
+                bits[s / TEAM_SLOTS] |= 1 << (s % TEAM_SLOTS);
+            }
+            bits
+        },
+        fan_factor: [
+            small(game.game_result.home.fan_factor, "home fan factor")?,
+            small(game.game_result.away.fan_factor, "away fan factor")?,
+        ],
+        cheerleaders: [small(game.team_home.cheerleaders, "cheerleaders")?, small(game.team_away.cheerleaders, "cheerleaders")?],
+        assistant_coaches: [
+            small(game.team_home.assistant_coaches, "assistant coaches")?,
+            small(game.team_away.assistant_coaches, "assistant coaches")?,
+        ],
+        team_rerolls: [small(game.team_home.rerolls, "team rerolls")?, small(game.team_away.rerolls, "team rerolls")?],
+        team_apothecaries: [
+            small(game.team_home.apothecaries, "team apothecaries")?,
+            small(game.team_away.apothecaries, "team apothecaries")?,
+        ],
+        extra_rerolls: {
+            // `StateMechanic::add_re_rolls`: the first inducement with usage REROLL, if its
+            // value is above 0.
+            let extra = |t: &ffb_model::model::turn_data::TurnData| {
+                t.inducement_set
+                    .get_inducements()
+                    .into_iter()
+                    .find(|i| i.has_usage(ffb_model::inducement::usage::Usage::REROLL))
+                    .filter(|i| i.value > 0)
+                    .map_or(0, |i| i.value)
+            };
+            [small(extra(&game.turn_data_home), "extra re-rolls")?, small(extra(&game.turn_data_away), "extra re-rolls")?]
+        },
+        drive_end_unheld: !game.zapped_players.is_empty()
+            || game.team_home.players.iter().chain(game.team_away.players.iter()).any(|p| p.has_active_enhancement("Dodgy Snack")),
+        secret_weapon_used: {
+            let mut bits = [0u32; 2];
+            for (t, result) in [&game.game_result.home, &game.game_result.away].into_iter().enumerate() {
+                for (id, r) in &result.player_results {
+                    if r.has_used_secret_weapon {
+                        let s = map.slot(id).ok_or_else(|| format!("player result {id} is not a player of this game"))? as usize;
+                        if s / TEAM_SLOTS != t {
+                            return Err(format!("player result {id} is held by the other team"));
+                        }
+                        bits[t] |= 1 << (s % TEAM_SLOTS);
+                    }
+                }
+            }
+            bits
+        },
     };
     let mut move_squares = MoveSquares::EMPTY;
     if fm.move_squares.len() > MoveSquares::CAP {

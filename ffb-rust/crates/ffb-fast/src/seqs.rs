@@ -491,10 +491,74 @@ pub fn end_turn(fx: &mut Fx, check_forgo: bool) {
     push(fx, &seq);
 }
 
+/// The bb2025 kick-off as the engine pushes it from `StepEndTurn::push_next_sequence`
+/// (`step/sequences.rs`: `h2_kickoff_sequence_for`, `apply_ask_for_kick_after_roll`,
+/// `apply_dwarfen_wisdom`, and COIN_CHOICE / RECEIVE_CHOICE in front `with_coin_choice`).
+/// `ask_for_kick_after_roll` is the game option of that name.
+pub fn kickoff(fx: &mut Fx, with_coin_choice: bool, ask_for_kick_after_roll: bool) {
+    let mut seq = Seq::new();
+    if with_coin_choice {
+        seq.add(StepId::CoinChoice, &[]);
+        seq.add(StepId::ReceiveChoice, &[]);
+    }
+    seq.add(StepId::InitKickoff, &[]);
+    seq.add(StepId::Setup, &[]);
+    seq.add(StepId::Setup, &[]);
+    seq.add(StepId::DwarfenWisdom, &[(K::HandleReceivingTeam, 0)]);
+    seq.add(StepId::DwarfenWisdom, &[(K::HandleReceivingTeam, 1)]);
+    seq.add(StepId::Swarming, &[(K::HandleReceivingTeam, 0)]);
+    seq.add(StepId::Swarming, &[(K::HandleReceivingTeam, 1)]);
+    seq.add(StepId::MasterChef, &[]);
+    seq.add(StepId::Kickoff, &[]);
+    seq.add(if ask_for_kick_after_roll { StepId::KickoffScatterRollAskAfter } else { StepId::KickoffScatterRoll }, &[]);
+    seq.add(StepId::KickoffReturn, &[]);
+    seq.add(StepId::KickoffResultRoll, &[]);
+    seq.add(
+        StepId::ApplyKickoffResult,
+        &[(K::GotoLabelOnEnd, Label::END_KICKOFF as i32), (K::GotoLabelOnBlitz, Label::BLITZ_TURN as i32)],
+    );
+    seq.jump(Label::KICKOFF_ANIMATION);
+    seq.add_labelled(StepId::BlitzTurn, Label::BLITZ_TURN, &[]);
+    seq.add_labelled(StepId::KickoffAnimation, Label::KICKOFF_ANIMATION, &[]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::Touchback, &[]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::EndKickoff, Label::END_KICKOFF, &[]);
+    push(fx, &seq);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::stack::Entry;
+
+    /// step/sequences.rs tests of the bb2025 kick-off (`h2_kickoff_sequence_for(Bb2025)` with
+    /// `apply_dwarfen_wisdom`): the Dwarfen Wisdom pair after the second SETUP, the SWARMING pair
+    /// and MASTER_CHEF before KICKOFF, the labels and the jump over BLITZ_TURN, END_KICKOFF last;
+    /// COIN_CHOICE and RECEIVE_CHOICE in front for overtime; the ask-after scatter step.
+    #[test]
+    fn the_kickoff_sequence_has_the_engines_shape() {
+        use crate::steps::kickoff::{apply_kickoff_result, swarming};
+        use StepId::*;
+        let s = pushed(|fx| kickoff(fx, false, false));
+        assert_eq!(
+            ids(&s),
+            [
+                InitKickoff, Setup, Setup, DwarfenWisdom, DwarfenWisdom, Swarming, Swarming, MasterChef, Kickoff,
+                KickoffScatterRoll, KickoffReturn, KickoffResultRoll, ApplyKickoffResult, GotoLabel, BlitzTurn,
+                KickoffAnimation, CatchScatterThrowIn, Touchback, CatchScatterThrowIn, EndKickoff
+            ]
+        );
+        assert_eq!((s[5].p[swarming::HANDLE_RECEIVING_TEAM], s[6].p[swarming::HANDLE_RECEIVING_TEAM]), (0, 1));
+        assert_eq!((s[3].p[0], s[4].p[0]), (0, 1));
+        assert_eq!(s[12].p[apply_kickoff_result::GOTO_ON_END], Label::END_KICKOFF as i16);
+        assert_eq!(s[12].p[apply_kickoff_result::GOTO_ON_BLITZ], Label::BLITZ_TURN as i16);
+        assert_eq!((s[14].label, s[15].label, s[19].label), (Label::BLITZ_TURN, Label::KICKOFF_ANIMATION, Label::END_KICKOFF));
+        let s = pushed(|fx| kickoff(fx, true, true));
+        assert_eq!(ids(&s)[..3], [CoinChoice, ReceiveChoice, InitKickoff]);
+        assert_eq!(s[11].step, KickoffScatterRollAskAfter);
+        assert_eq!(s.len(), 22);
+    }
 
     fn pushed(build: impl Fn(&mut Fx)) -> Vec<Entry> {
         let mut fx = Box::new(Fx::new());

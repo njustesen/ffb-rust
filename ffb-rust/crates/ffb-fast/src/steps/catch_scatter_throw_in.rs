@@ -51,6 +51,7 @@ pub const USING_MODIFYING_SKILL: usize = 3;
 /// The payload values of the modes this module names: the engine enum's discriminant + 1.
 pub mod mode {
     pub const NONE: i16 = 0;
+    pub const CATCH_KICKOFF: i16 = 7;
     pub const CATCH_SCATTER: i16 = 11;
     pub const FAILED_CATCH: i16 = 15;
     pub const SCATTER_BALL: i16 = 18;
@@ -115,7 +116,7 @@ pub const UNSET: &[&str] = &[
 ];
 
 /// `Direction::for_roll`: 1..=8, north then clockwise.
-const DIRECTIONS: [Dir; 8] = [
+pub(crate) const DIRECTIONS: [Dir; 8] = [
     Dir::North,
     Dir::Northeast,
     Dir::East,
@@ -207,12 +208,54 @@ fn scatter_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, columns: (i8, i8)) -> 
     }
 }
 
+/// CATCH_KICKOFF on the newest revision (`ask_for_diving_catch`, then `handle_regular_catch`):
+/// the mode the step goes on in, `None` for what is not ported. Nobody under the ball: the ball
+/// bounces (SCATTER_BALL). A player without tackle zones under a ball in play and moving:
+/// FAILED_CATCH. Not ported: a player next to the ball (inside the scatter bounds) who may dive
+/// for it (`canAttemptCatchInAdjacentSquares`, standing and not distracted: the catch choice);
+/// a player with tackle zones under the ball (the catch roll); a player under a ball that is
+/// not in play or not moving (the step would hold a catcher over a bounce).
+fn catch_kickoff(pos: &Position, columns: (i8, i8)) -> Option<i16> {
+    let ball = pos.g.ball;
+    if ball.is_some() {
+        for n in ball.neighbours() {
+            if !in_bounds(columns, n) {
+                continue;
+            }
+            let o = pos.board.player_at(n);
+            if o != NO_SLOT
+                && pos.players[o as usize].has_prop(prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES)
+                && pos.board.state(o).is_some_and(|s| s.is_standing() && !s.is_distracted())
+            {
+                return None;
+            }
+        }
+    }
+    let under = if ball.is_some() { pos.board.player_at(ball) } else { NO_SLOT };
+    if under == NO_SLOT {
+        return Some(mode::SCATTER_BALL);
+    }
+    if pos.g.ball_in_play && pos.g.ball_moving && !pos.board.state(under).is_some_and(|s| s.has_tacklezones()) {
+        return Some(mode::FAILED_CATCH);
+    }
+    None
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[MODE] == mode::NONE {
         return Flow::Next;
     }
     let columns = scatter_columns(&ctx.pos);
+    if e.p[MODE] == mode::CATCH_KICKOFF {
+        return match catch_kickoff(&ctx.pos, columns) {
+            Some(m) => {
+                e.p[MODE] = m;
+                Flow::Repeat
+            }
+            None => Flow::Unported,
+        };
+    }
     let scatter = match e.p[MODE] {
         mode::SCATTER_BALL => false,
         mode::THREE_SQUARE_SCATTER => true,
@@ -596,11 +639,40 @@ pub(crate) mod tests {
         }
     }
 
-    /// Every mode but the two scatters is unported, before anything changes.
+    /// `handle_regular_catch` for CATCH_KICKOFF on the newest revision: nobody under the ball,
+    /// it bounces (one D8); a player with tackle zones under it catches (unported), as does a
+    /// Diving Catch player next to it (the catch choice).
+    #[test]
+    fn a_kick_off_on_an_empty_square_bounces() {
+        let mut r = rig(0);
+        r.c.pos.g.ball = Coord::new(5, 5);
+        r.c.pos.g.ball_in_play = true;
+        r.c.pos.g.ball_moving = true;
+        let (halt, _) = drive(&mut r, step(mode::CATCH_KICKOFF));
+        assert_eq!(halt, Halt::Decision);
+        assert_eq!(r.c.dice.calls, 1);
+        assert!(r.c.pos.g.ball.is_adjacent(Coord::new(5, 5)));
+        let mut r = rig(0);
+        r.c.pos.g.ball = Coord::new(5, 5);
+        r.c.pos.g.ball_in_play = true;
+        r.c.pos.g.ball_moving = true;
+        r.c.pos.board.set_coord(3, Coord::new(5, 5));
+        r.c.pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+        assert_eq!(drive(&mut r, step(mode::CATCH_KICKOFF)).0, Halt::Unported(StepId::CatchScatterThrowIn));
+        assert_eq!(r.c.dice.calls, 0);
+        // a prone player under the ball: FAILED_CATCH, which is unported
+        r.c.pos.board.set_state(3, PState(PRONE));
+        let (halt, at) = drive(&mut r, step(mode::CATCH_KICKOFF));
+        assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
+        assert_eq!((at.p[MODE], r.c.dice.calls), (mode::FAILED_CATCH, 0));
+    }
+
+    /// Every mode but the two scatters and the kick-off catch is unported, before anything
+    /// changes.
     #[test]
     fn the_other_modes_are_unported() {
         for m in 1..MODE_NAMES.len() as i16 {
-            if m == mode::SCATTER_BALL || m == mode::THREE_SQUARE_SCATTER {
+            if m == mode::SCATTER_BALL || m == mode::THREE_SQUARE_SCATTER || m == mode::CATCH_KICKOFF {
                 continue;
             }
             let mut r = rig(0);
