@@ -32,6 +32,8 @@ is nearly full):
 
 - `cargo test --manifest-path C:/Users/Admin/niels/ffb-fast-wt/ffb-rust/Cargo.toml --target-dir D:/ffb_fast/target -j 4 -p ffb-fast -p ffb-fast-bridge`
 - `python -I C:/Users/Admin/niels/ffb-fast-wt/ffb-rust/scripts/fast_backlog_check.py`
+- `python -I C:/Users/Admin/niels/ffb-fast-wt/ffb-rust/scripts/fast_gen_enums.py --check`
+- `cargo build --manifest-path C:/Users/Admin/niels/ffb-fast-wt/ffb-rust/Cargo.toml --target-dir D:/ffb_fast/target -j 4 --profile fast -p ffb-fast-bridge --bin fast-bench`, then `D:/ffb_fast/target/fast/fast-bench.exe --seeds 1-20`
 
 ## Decision (user, 2026-12-23)
 
@@ -1761,3 +1763,38 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
   stream has no counter, its state is compared instead; `state_string` already covers most of
   what §11.2 lists, so the canonical form is that string of a model view written back from the
   fast state, plus the stack digest and the dice.
+- 2026-12-23 (later) — Committed through `fast-core`:
+  - **F2**: ten tables under `docs/fast/` with their `scripts/fast_inv_*.py --check` (params,
+    flow, step_fields, state, hooks, prompts, reports, data, options, revisions); generators,
+    dice, nondeterminism and routes are being written. Numbers that differ from this file: 200
+    step ids build a BB2025 step (178 in `java_step_dispatch.tsv`), 180 skills (176 + 4
+    upstream), 204 `SkillId`s, 136 options, 111 revision switches all on by default, 40 live
+    hook call sites (not 51), 60 live prompt kinds, 79 live actions (18 do not fit the §7.1
+    word: paths and name strings).
+  - **Canonical form changed (F3.7).** `state.md` shows `state_string` blind to much rules
+    state (all pass state, stalling, additional assists, arrival stamps, acted players,
+    `has_triggered_effect`, target selection, prayer state). The canonical form is therefore
+    the fast `Position` itself: `ffb-fast-bridge/src/convert.rs` `position_of(Game)` builds one
+    from the oracle at each decision and `diff` compares it with the fast engine's, field by
+    field. A model field with no home in `Position` is refused at entry (an `Err` naming it),
+    never skipped. No model view is written back before F17.
+  - **F3.3 / F3.5 (partly)**: `ffb-fast/src/{geom,pstate,board,state,enums}.rs`. Squares and
+    state words are checked exhaustively against `FieldCoordinate` / `PlayerState`, the board on
+    random operation sequences against `FieldModel` (`player_at` on shared squares included).
+    64 slots (32 a team), `SkillSet` of 256 bits. Enum copies are generated
+    (`scripts/fast_gen_enums.py`, `--check`) and held equal by `enum_tests.rs`. Open: bitboards,
+    Zobrist, size assertion, players' skills and stats (`MatchStatic`), inducements, prayers,
+    pass state, target selection.
+  - **F3.8 (partly)**: every decision of a lineman game converts; a change of each of 14 kinds
+    in the oracle shows in the diff.
+  - **F1.1 (partly)**: `fast-bench` (`ffb-fast-bridge/src/bin/fast_bench.rs`) through the
+    seam, `[profile.fast]`, one core, lineman v lineman, random agent, seeds 1–20: 114.9 ms
+    engine time per game, 121.7 µs per decision, 944 decisions per game. Measured while four
+    inventory agents were running; to be repeated on a quiet machine before §2.1 is changed.
+  - **Existing crates touched** (each in its own commit, no existing line changed):
+    `ffb-engine/src/game_engine.rs` + one `pub mod` line; `ffb-parity/src/harness_api.rs` + one
+    `pub mod` line in `lib.rs` (the binary does not declare it). The bridge links the
+    `ffb-parity` library for team construction; `tests/bridge_source_checks.rs` holds it to
+    `harness_api`. Reported to the user as a looser reading of ground rule 2.
+  - Next: F6.1 (frames, sequence tables, driver loop) from `generators.md`, then the runner
+    with drop-out and re-entry (F5.1, F5.3), then the spike steps.
