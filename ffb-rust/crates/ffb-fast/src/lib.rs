@@ -13,4 +13,5 @@ pub mod dice;
 pub mod enums;
 pub mod geom;
 pub mod pstate;
+pub mod stack;
 pub mod state;

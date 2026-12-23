@@ -25,6 +25,7 @@ ENUMS = [
     ("GameStatus", "enums/game.rs", "ffb_model::enums::GameStatus"),
     ("LeaderState", "enums/reroll.rs", "ffb_model::enums::LeaderState"),
     ("SkillId", "enums/skill_id.rs", "ffb_model::enums::SkillId"),
+    ("StepId", "../../ffb-engine/src/step/framework.rs", "ffb_engine::step::framework::StepId"),
 ]
 
 
@@ -44,13 +45,64 @@ def variants(name, rel):
         code = line.split("//")[0].strip()
         if not code or code.startswith("#"):
             continue
-        vm = re.fullmatch(r"([A-Z][A-Za-z0-9_]*),?", code)
-        if not vm:
-            sys.exit(f"{rel}: enum {name}: not a plain variant: {line.strip()!r}")
-        out.append(vm.group(1))
+        # Several variants may share a line.
+        for token in code.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            if not re.fullmatch(r"[A-Z][A-Za-z0-9_]*", token):
+                sys.exit(f"{rel}: enum {name}: not a plain variant: {line.strip()!r}")
+            out.append(token)
     if len(out) > 256:
         sys.exit(f"{name}: {len(out)} variants do not fit a byte")
     return out
+
+
+def enum_body(name, rel):
+    text = (MODEL / rel).read_text(encoding="utf-8")
+    m = re.search(r"pub enum %s\s*\{" % re.escape(name), text)
+    if not m:
+        sys.exit(f"{rel}: enum {name} not found")
+    depth, i = 1, m.end()
+    while depth:
+        c = text[i]
+        depth += (c == "{") - (c == "}")
+        i += 1
+    return text[m.end():i - 1]
+
+
+def data_variant_names(name, rel):
+    """Variant names of an enum whose variants carry data: the identifiers at nesting depth 0."""
+    body = "\n".join(line.split("//")[0] for line in enum_body(name, rel).splitlines())
+    out, depth, token, expect = [], 0, "", True
+    for c in body:
+        if c in "({[<":
+            depth += 1
+        elif c in ")}]>":
+            depth -= 1
+        if depth == 0 and expect and (c.isalnum() or c == "_"):
+            token += c
+            continue
+        if token:
+            out.append(token)
+            token, expect = "", False
+        if depth == 0 and c == ",":
+            expect = True
+    if token:
+        out.append(token)
+    bad = [t for t in out if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", t)]
+    if bad:
+        sys.exit(f"{rel}: enum {name}: unexpected variant names {bad}")
+    return out
+
+
+def label_consts():
+    """(constant name, string value) of `step::generator::sequence::labels`, in source order."""
+    rel = "../../ffb-engine/src/step/generator/sequence.rs"
+    text = (MODEL / rel).read_text(encoding="utf-8")
+    start = text.index("pub mod labels {")
+    end = text.index("pub fn from_java", start)
+    return re.findall(r'pub const (\w+): &str = "(\w+)";', text[start:end])
 
 
 def generate():
@@ -83,9 +135,71 @@ def generate():
         e.append("    }")
         e.append("}")
         e.append("")
+    # Goto labels: `Label::None` (0) is "no label", then the engine's constants in source order.
+    labels = label_consts()
+    e.append("/// A goto label of the step stack (`step::generator::sequence::labels`); `None` = no label.")
+    e.append("#[allow(non_camel_case_types, clippy::upper_case_acronyms)]")
+    e.append("#[derive(Clone, Copy, PartialEq, Eq, Debug)]")
+    e.append("#[repr(u8)]")
+    e.append("pub enum Label {")
+    e.append("    None,")
+    for const, _ in labels:
+        e.append(f"    {const},")
+    e.append("}")
+    e.append("")
+    e.append("impl Label {")
+    e.append(f"    pub const COUNT: usize = {len(labels) + 1};")
+    e.append(f"    pub const ALL: [Label; {len(labels) + 1}] = [")
+    e.append("        Label::None,")
+    for const, _ in labels:
+        e.append(f"        Label::{const},")
+    e.append("    ];")
+    e.append("    /// The engine's label string; empty for `None`.")
+    e.append(f"    pub const NAMES: [&'static str; {len(labels) + 1}] = [")
+    e.append('        "",')
+    for _, value in labels:
+        e.append(f'        "{value}",')
+    e.append("    ];")
+    e.append("")
+    e.append("    #[inline]")
+    e.append("    pub const fn from_u8(n: u8) -> Label {")
+    e.append("        Self::ALL[n as usize]")
+    e.append("    }")
+    e.append("")
+    e.append("    #[inline]")
+    e.append("    pub const fn name(self) -> &'static str {")
+    e.append("        Self::NAMES[self as usize]")
+    e.append("    }")
+    e.append("}")
+    e.append("")
+    # Step parameter keys: the variant names of the engine's `StepParameter`.
+    keys = data_variant_names("StepParameter", "../../ffb-engine/src/step/framework.rs")
+    if len(keys) > 256:
+        sys.exit("StepParameter: too many variants for a byte")
+    e.append("/// The key of a step parameter: the variant names of the engine's `StepParameter`.")
+    e.append("#[derive(Clone, Copy, PartialEq, Eq, Debug)]")
+    e.append("#[repr(u8)]")
+    e.append("pub enum ParamKey {")
+    for k in keys:
+        e.append(f"    {k},")
+    e.append("}")
+    e.append("")
+    e.append("impl ParamKey {")
+    e.append(f"    pub const COUNT: usize = {len(keys)};")
+    e.append("}")
+    e.append("")
     t = ["//! Generated by `scripts/fast_gen_enums.py`. Do not edit.",
          "//! Each fast-core enum has the discriminants of the engine enum it copies.",
          ""]
+    t.append("#[test]")
+    t.append("fn labels_have_the_engine_strings() {")
+    t.append("    use ffb_engine::step::generator::sequence::labels as l;")
+    t.append("    use ffb_fast::enums::Label;")
+    t.append("    assert_eq!(Label::None.name(), \"\");")
+    for const, _ in labels:
+        t.append(f"    assert_eq!(Label::{const}.name(), l::{const});")
+    t.append("}")
+    t.append("")
     for name, path, vs in enums:
         fn = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
         t.append("#[test]")

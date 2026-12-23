@@ -2,6 +2,62 @@
 //! Each fast-core enum has the discriminants of the engine enum it copies.
 
 #[test]
+fn labels_have_the_engine_strings() {
+    use ffb_engine::step::generator::sequence::labels as l;
+    use ffb_fast::enums::Label;
+    assert_eq!(Label::None.name(), "");
+    assert_eq!(Label::END_BLOCKING.name(), l::END_BLOCKING);
+    assert_eq!(Label::END_MOVING.name(), l::END_MOVING);
+    assert_eq!(Label::END_FOULING.name(), l::END_FOULING);
+    assert_eq!(Label::END_PASSING.name(), l::END_PASSING);
+    assert_eq!(Label::END_SELECTING.name(), l::END_SELECTING);
+    assert_eq!(Label::END_KICKOFF.name(), l::END_KICKOFF);
+    assert_eq!(Label::END_FEEDING.name(), l::END_FEEDING);
+    assert_eq!(Label::NEXT.name(), l::NEXT);
+    assert_eq!(Label::FALL_DOWN.name(), l::FALL_DOWN);
+    assert_eq!(Label::PUSHBACK.name(), l::PUSHBACK);
+    assert_eq!(Label::BOTH_DOWN.name(), l::BOTH_DOWN);
+    assert_eq!(Label::DODGE_BLOCK.name(), l::DODGE_BLOCK);
+    assert_eq!(Label::RETRY_DODGE.name(), l::RETRY_DODGE);
+    assert_eq!(Label::SHADOWING.name(), l::SHADOWING);
+    assert_eq!(Label::SCATTER_BALL.name(), l::SCATTER_BALL);
+    assert_eq!(Label::DEFENDER_DROPPED.name(), l::DEFENDER_DROPPED);
+    assert_eq!(Label::ATTACKER_DROPPED.name(), l::ATTACKER_DROPPED);
+    assert_eq!(Label::DROP_FALLING_PLAYERS.name(), l::DROP_FALLING_PLAYERS);
+    assert_eq!(Label::JUGGERNAUT.name(), l::JUGGERNAUT);
+    assert_eq!(Label::STEADY_FOOTING.name(), l::STEADY_FOOTING);
+    assert_eq!(Label::HYPNOTIC_GAZE.name(), l::HYPNOTIC_GAZE);
+    assert_eq!(Label::MOVE_START.name(), l::MOVE_START);
+    assert_eq!(Label::BLITZ_TURN.name(), l::BLITZ_TURN);
+    assert_eq!(Label::KICKOFF_ANIMATION.name(), l::KICKOFF_ANIMATION);
+    assert_eq!(Label::PASS.name(), l::PASS);
+    assert_eq!(Label::HAIL_MARY_PASS.name(), l::HAIL_MARY_PASS);
+    assert_eq!(Label::MISSED_PASS.name(), l::MISSED_PASS);
+    assert_eq!(Label::INTERCEPT.name(), l::INTERCEPT);
+    assert_eq!(Label::RESOLVE_PASS.name(), l::RESOLVE_PASS);
+    assert_eq!(Label::HAND_OVER.name(), l::HAND_OVER);
+    assert_eq!(Label::APOTHECARY_ATTACKER.name(), l::APOTHECARY_ATTACKER);
+    assert_eq!(Label::END.name(), l::END);
+    assert_eq!(Label::END_BOMB.name(), l::END_BOMB);
+    assert_eq!(Label::END_GAME.name(), l::END_GAME);
+    assert_eq!(Label::APOTHECARY_HIT_PLAYER.name(), l::APOTHECARY_HIT_PLAYER);
+    assert_eq!(Label::END_SCATTER_PLAYER.name(), l::END_SCATTER_PLAYER);
+    assert_eq!(Label::APOTHECARY_THROWN_PLAYER.name(), l::APOTHECARY_THROWN_PLAYER);
+    assert_eq!(Label::END_THROW_TEAM_MATE.name(), l::END_THROW_TEAM_MATE);
+    assert_eq!(Label::END_KICK_TEAM_MATE.name(), l::END_KICK_TEAM_MATE);
+    assert_eq!(Label::EAT_TEAM_MATE.name(), l::EAT_TEAM_MATE);
+    assert_eq!(Label::RIGHT_STUFF.name(), l::RIGHT_STUFF);
+    assert_eq!(Label::SELECT.name(), l::SELECT);
+    assert_eq!(Label::END_BLITZING.name(), l::END_BLITZING);
+    assert_eq!(Label::END_SPECIAL_EFFECT.name(), l::END_SPECIAL_EFFECT);
+    assert_eq!(Label::APOTHECARY_DEFENDER.name(), l::APOTHECARY_DEFENDER);
+    assert_eq!(Label::KICK_TM_DOUBLE_ROLLED.name(), l::KICK_TM_DOUBLE_ROLLED);
+    assert_eq!(Label::APOTHECARY_KICKED_PLAYER.name(), l::APOTHECARY_KICKED_PLAYER);
+    assert_eq!(Label::FUMBLE_TTM_PASS.name(), l::FUMBLE_TTM_PASS);
+    assert_eq!(Label::SKIP_PILE_DRIVER.name(), l::SKIP_PILE_DRIVER);
+}
+
+#[test]
 #[allow(non_snake_case)]
 fn turn_mode_has_the_engine_discriminants() {
     let pairs: [(u8, u8, &str); 35] = [
@@ -370,6 +426,218 @@ fn skill_id_has_the_engine_discriminants() {
         (ffb_model::enums::SkillId::DwarfenGrit as u8, ffb_fast::enums::SkillId::DwarfenGrit as u8, "DwarfenGrit"),
         (ffb_model::enums::SkillId::SquigRage as u8, ffb_fast::enums::SkillId::SquigRage as u8, "SquigRage"),
         (ffb_model::enums::SkillId::SquigRestraint as u8, ffb_fast::enums::SkillId::SquigRestraint as u8, "SquigRestraint"),
+    ];
+    for (engine, fast, name) in pairs {
+        assert_eq!(engine, fast, "{name}");
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn step_id_has_the_engine_discriminants() {
+    let pairs: [(u8, u8, &str); 202] = [
+        (ffb_engine::step::framework::StepId::InitStartGame as u8, ffb_fast::enums::StepId::InitStartGame as u8, "InitStartGame"),
+        (ffb_engine::step::framework::StepId::Spectators as u8, ffb_fast::enums::StepId::Spectators as u8, "Spectators"),
+        (ffb_engine::step::framework::StepId::Weather as u8, ffb_fast::enums::StepId::Weather as u8, "Weather"),
+        (ffb_engine::step::framework::StepId::Kickoff as u8, ffb_fast::enums::StepId::Kickoff as u8, "Kickoff"),
+        (ffb_engine::step::framework::StepId::Setup as u8, ffb_fast::enums::StepId::Setup as u8, "Setup"),
+        (ffb_engine::step::framework::StepId::KickoffScatterRoll as u8, ffb_fast::enums::StepId::KickoffScatterRoll as u8, "KickoffScatterRoll"),
+        (ffb_engine::step::framework::StepId::KickoffResultRoll as u8, ffb_fast::enums::StepId::KickoffResultRoll as u8, "KickoffResultRoll"),
+        (ffb_engine::step::framework::StepId::ApplyKickoffResult as u8, ffb_fast::enums::StepId::ApplyKickoffResult as u8, "ApplyKickoffResult"),
+        (ffb_engine::step::framework::StepId::EndKickoff as u8, ffb_fast::enums::StepId::EndKickoff as u8, "EndKickoff"),
+        (ffb_engine::step::framework::StepId::CoinChoice as u8, ffb_fast::enums::StepId::CoinChoice as u8, "CoinChoice"),
+        (ffb_engine::step::framework::StepId::ReceiveChoice as u8, ffb_fast::enums::StepId::ReceiveChoice as u8, "ReceiveChoice"),
+        (ffb_engine::step::framework::StepId::Touchback as u8, ffb_fast::enums::StepId::Touchback as u8, "Touchback"),
+        (ffb_engine::step::framework::StepId::InitSelecting as u8, ffb_fast::enums::StepId::InitSelecting as u8, "InitSelecting"),
+        (ffb_engine::step::framework::StepId::EndSelecting as u8, ffb_fast::enums::StepId::EndSelecting as u8, "EndSelecting"),
+        (ffb_engine::step::framework::StepId::InitActivation as u8, ffb_fast::enums::StepId::InitActivation as u8, "InitActivation"),
+        (ffb_engine::step::framework::StepId::StandUp as u8, ffb_fast::enums::StepId::StandUp as u8, "StandUp"),
+        (ffb_engine::step::framework::StepId::JumpUp as u8, ffb_fast::enums::StepId::JumpUp as u8, "JumpUp"),
+        (ffb_engine::step::framework::StepId::ResetFumblerooskie as u8, ffb_fast::enums::StepId::ResetFumblerooskie as u8, "ResetFumblerooskie"),
+        (ffb_engine::step::framework::StepId::InitMoving as u8, ffb_fast::enums::StepId::InitMoving as u8, "InitMoving"),
+        (ffb_engine::step::framework::StepId::Move as u8, ffb_fast::enums::StepId::Move as u8, "Move"),
+        (ffb_engine::step::framework::StepId::GoForIt as u8, ffb_fast::enums::StepId::GoForIt as u8, "GoForIt"),
+        (ffb_engine::step::framework::StepId::MoveDodge as u8, ffb_fast::enums::StepId::MoveDodge as u8, "MoveDodge"),
+        (ffb_engine::step::framework::StepId::FallDown as u8, ffb_fast::enums::StepId::FallDown as u8, "FallDown"),
+        (ffb_engine::step::framework::StepId::EndMoving as u8, ffb_fast::enums::StepId::EndMoving as u8, "EndMoving"),
+        (ffb_engine::step::framework::StepId::InitBlocking as u8, ffb_fast::enums::StepId::InitBlocking as u8, "InitBlocking"),
+        (ffb_engine::step::framework::StepId::BlockRoll as u8, ffb_fast::enums::StepId::BlockRoll as u8, "BlockRoll"),
+        (ffb_engine::step::framework::StepId::BlockChoice as u8, ffb_fast::enums::StepId::BlockChoice as u8, "BlockChoice"),
+        (ffb_engine::step::framework::StepId::BlockDodge as u8, ffb_fast::enums::StepId::BlockDodge as u8, "BlockDodge"),
+        (ffb_engine::step::framework::StepId::Pushback as u8, ffb_fast::enums::StepId::Pushback as u8, "Pushback"),
+        (ffb_engine::step::framework::StepId::Followup as u8, ffb_fast::enums::StepId::Followup as u8, "Followup"),
+        (ffb_engine::step::framework::StepId::BothDown as u8, ffb_fast::enums::StepId::BothDown as u8, "BothDown"),
+        (ffb_engine::step::framework::StepId::EndBlocking as u8, ffb_fast::enums::StepId::EndBlocking as u8, "EndBlocking"),
+        (ffb_engine::step::framework::StepId::DropFallingPlayers as u8, ffb_fast::enums::StepId::DropFallingPlayers as u8, "DropFallingPlayers"),
+        (ffb_engine::step::framework::StepId::PlaceBall as u8, ffb_fast::enums::StepId::PlaceBall as u8, "PlaceBall"),
+        (ffb_engine::step::framework::StepId::InitFouling as u8, ffb_fast::enums::StepId::InitFouling as u8, "InitFouling"),
+        (ffb_engine::step::framework::StepId::Foul as u8, ffb_fast::enums::StepId::Foul as u8, "Foul"),
+        (ffb_engine::step::framework::StepId::Referee as u8, ffb_fast::enums::StepId::Referee as u8, "Referee"),
+        (ffb_engine::step::framework::StepId::Bribes as u8, ffb_fast::enums::StepId::Bribes as u8, "Bribes"),
+        (ffb_engine::step::framework::StepId::EjectPlayer as u8, ffb_fast::enums::StepId::EjectPlayer as u8, "EjectPlayer"),
+        (ffb_engine::step::framework::StepId::EndFouling as u8, ffb_fast::enums::StepId::EndFouling as u8, "EndFouling"),
+        (ffb_engine::step::framework::StepId::InitPassing as u8, ffb_fast::enums::StepId::InitPassing as u8, "InitPassing"),
+        (ffb_engine::step::framework::StepId::Pass as u8, ffb_fast::enums::StepId::Pass as u8, "Pass"),
+        (ffb_engine::step::framework::StepId::DispatchPassing as u8, ffb_fast::enums::StepId::DispatchPassing as u8, "DispatchPassing"),
+        (ffb_engine::step::framework::StepId::Intercept as u8, ffb_fast::enums::StepId::Intercept as u8, "Intercept"),
+        (ffb_engine::step::framework::StepId::ResolvePass as u8, ffb_fast::enums::StepId::ResolvePass as u8, "ResolvePass"),
+        (ffb_engine::step::framework::StepId::HandOver as u8, ffb_fast::enums::StepId::HandOver as u8, "HandOver"),
+        (ffb_engine::step::framework::StepId::MissedPass as u8, ffb_fast::enums::StepId::MissedPass as u8, "MissedPass"),
+        (ffb_engine::step::framework::StepId::EndPassing as u8, ffb_fast::enums::StepId::EndPassing as u8, "EndPassing"),
+        (ffb_engine::step::framework::StepId::PickUp as u8, ffb_fast::enums::StepId::PickUp as u8, "PickUp"),
+        (ffb_engine::step::framework::StepId::CatchScatterThrowIn as u8, ffb_fast::enums::StepId::CatchScatterThrowIn as u8, "CatchScatterThrowIn"),
+        (ffb_engine::step::framework::StepId::Apothecary as u8, ffb_fast::enums::StepId::Apothecary as u8, "Apothecary"),
+        (ffb_engine::step::framework::StepId::EndTurn as u8, ffb_fast::enums::StepId::EndTurn as u8, "EndTurn"),
+        (ffb_engine::step::framework::StepId::EndGame as u8, ffb_fast::enums::StepId::EndGame as u8, "EndGame"),
+        (ffb_engine::step::framework::StepId::Mvp as u8, ffb_fast::enums::StepId::Mvp as u8, "Mvp"),
+        (ffb_engine::step::framework::StepId::NoOp as u8, ffb_fast::enums::StepId::NoOp as u8, "NoOp"),
+        (ffb_engine::step::framework::StepId::GotoLabel as u8, ffb_fast::enums::StepId::GotoLabel as u8, "GotoLabel"),
+        (ffb_engine::step::framework::StepId::NextStep as u8, ffb_fast::enums::StepId::NextStep as u8, "NextStep"),
+        (ffb_engine::step::framework::StepId::NextStepAndRepeat as u8, ffb_fast::enums::StepId::NextStepAndRepeat as u8, "NextStepAndRepeat"),
+        (ffb_engine::step::framework::StepId::AlwaysHungry as u8, ffb_fast::enums::StepId::AlwaysHungry as u8, "AlwaysHungry"),
+        (ffb_engine::step::framework::StepId::DispatchScatterPlayer as u8, ffb_fast::enums::StepId::DispatchScatterPlayer as u8, "DispatchScatterPlayer"),
+        (ffb_engine::step::framework::StepId::EndScatterPlayer as u8, ffb_fast::enums::StepId::EndScatterPlayer as u8, "EndScatterPlayer"),
+        (ffb_engine::step::framework::StepId::EndThrowTeamMate as u8, ffb_fast::enums::StepId::EndThrowTeamMate as u8, "EndThrowTeamMate"),
+        (ffb_engine::step::framework::StepId::InitScatterPlayer as u8, ffb_fast::enums::StepId::InitScatterPlayer as u8, "InitScatterPlayer"),
+        (ffb_engine::step::framework::StepId::InitThrowTeamMate as u8, ffb_fast::enums::StepId::InitThrowTeamMate as u8, "InitThrowTeamMate"),
+        (ffb_engine::step::framework::StepId::RightStuff as u8, ffb_fast::enums::StepId::RightStuff as u8, "RightStuff"),
+        (ffb_engine::step::framework::StepId::ThrowTeamMate as u8, ffb_fast::enums::StepId::ThrowTeamMate as u8, "ThrowTeamMate"),
+        (ffb_engine::step::framework::StepId::FumbleTtmPass as u8, ffb_fast::enums::StepId::FumbleTtmPass as u8, "FumbleTtmPass"),
+        (ffb_engine::step::framework::StepId::InitKickoff as u8, ffb_fast::enums::StepId::InitKickoff as u8, "InitKickoff"),
+        (ffb_engine::step::framework::StepId::KickoffScatterRollAskAfter as u8, ffb_fast::enums::StepId::KickoffScatterRollAskAfter as u8, "KickoffScatterRollAskAfter"),
+        (ffb_engine::step::framework::StepId::KickoffAnimation as u8, ffb_fast::enums::StepId::KickoffAnimation as u8, "KickoffAnimation"),
+        (ffb_engine::step::framework::StepId::KickoffReturn as u8, ffb_fast::enums::StepId::KickoffReturn as u8, "KickoffReturn"),
+        (ffb_engine::step::framework::StepId::BuyCardsAndInducements as u8, ffb_fast::enums::StepId::BuyCardsAndInducements as u8, "BuyCardsAndInducements"),
+        (ffb_engine::step::framework::StepId::BuyInducements as u8, ffb_fast::enums::StepId::BuyInducements as u8, "BuyInducements"),
+        (ffb_engine::step::framework::StepId::BuyCards as u8, ffb_fast::enums::StepId::BuyCards as u8, "BuyCards"),
+        (ffb_engine::step::framework::StepId::PettyCash as u8, ffb_fast::enums::StepId::PettyCash as u8, "PettyCash"),
+        (ffb_engine::step::framework::StepId::BlitzTurn as u8, ffb_fast::enums::StepId::BlitzTurn as u8, "BlitzTurn"),
+        (ffb_engine::step::framework::StepId::Jump as u8, ffb_fast::enums::StepId::Jump as u8, "Jump"),
+        (ffb_engine::step::framework::StepId::Swarming as u8, ffb_fast::enums::StepId::Swarming as u8, "Swarming"),
+        (ffb_engine::step::framework::StepId::HypnoticGaze as u8, ffb_fast::enums::StepId::HypnoticGaze as u8, "HypnoticGaze"),
+        (ffb_engine::step::framework::StepId::Shadowing as u8, ffb_fast::enums::StepId::Shadowing as u8, "Shadowing"),
+        (ffb_engine::step::framework::StepId::BlockChainsaw as u8, ffb_fast::enums::StepId::BlockChainsaw as u8, "BlockChainsaw"),
+        (ffb_engine::step::framework::StepId::BreatheFire as u8, ffb_fast::enums::StepId::BreatheFire as u8, "BreatheFire"),
+        (ffb_engine::step::framework::StepId::Chomp as u8, ffb_fast::enums::StepId::Chomp as u8, "Chomp"),
+        (ffb_engine::step::framework::StepId::HitAndRun as u8, ffb_fast::enums::StepId::HitAndRun as u8, "HitAndRun"),
+        (ffb_engine::step::framework::StepId::Trickster as u8, ffb_fast::enums::StepId::Trickster as u8, "Trickster"),
+        (ffb_engine::step::framework::StepId::Juggernaut as u8, ffb_fast::enums::StepId::Juggernaut as u8, "Juggernaut"),
+        (ffb_engine::step::framework::StepId::BlockBallAndChain as u8, ffb_fast::enums::StepId::BlockBallAndChain as u8, "BlockBallAndChain"),
+        (ffb_engine::step::framework::StepId::MoveBallAndChain as u8, ffb_fast::enums::StepId::MoveBallAndChain as u8, "MoveBallAndChain"),
+        (ffb_engine::step::framework::StepId::DivingTackle as u8, ffb_fast::enums::StepId::DivingTackle as u8, "DivingTackle"),
+        (ffb_engine::step::framework::StepId::Dauntless as u8, ffb_fast::enums::StepId::Dauntless as u8, "Dauntless"),
+        (ffb_engine::step::framework::StepId::DauntlessMultiple as u8, ffb_fast::enums::StepId::DauntlessMultiple as u8, "DauntlessMultiple"),
+        (ffb_engine::step::framework::StepId::DoubleStrength as u8, ffb_fast::enums::StepId::DoubleStrength as u8, "DoubleStrength"),
+        (ffb_engine::step::framework::StepId::SetDefender as u8, ffb_fast::enums::StepId::SetDefender as u8, "SetDefender"),
+        (ffb_engine::step::framework::StepId::Stab as u8, ffb_fast::enums::StepId::Stab as u8, "Stab"),
+        (ffb_engine::step::framework::StepId::HandleDropPlayerContext as u8, ffb_fast::enums::StepId::HandleDropPlayerContext as u8, "HandleDropPlayerContext"),
+        (ffb_engine::step::framework::StepId::FoulChainsaw as u8, ffb_fast::enums::StepId::FoulChainsaw as u8, "FoulChainsaw"),
+        (ffb_engine::step::framework::StepId::FoulAppearance as u8, ffb_fast::enums::StepId::FoulAppearance as u8, "FoulAppearance"),
+        (ffb_engine::step::framework::StepId::FoulAppearanceMultiple as u8, ffb_fast::enums::StepId::FoulAppearanceMultiple as u8, "FoulAppearanceMultiple"),
+        (ffb_engine::step::framework::StepId::AnimalSavagery as u8, ffb_fast::enums::StepId::AnimalSavagery as u8, "AnimalSavagery"),
+        (ffb_engine::step::framework::StepId::Animosity as u8, ffb_fast::enums::StepId::Animosity as u8, "Animosity"),
+        (ffb_engine::step::framework::StepId::BoneHead as u8, ffb_fast::enums::StepId::BoneHead as u8, "BoneHead"),
+        (ffb_engine::step::framework::StepId::ReallyStupid as u8, ffb_fast::enums::StepId::ReallyStupid as u8, "ReallyStupid"),
+        (ffb_engine::step::framework::StepId::WildAnimal as u8, ffb_fast::enums::StepId::WildAnimal as u8, "WildAnimal"),
+        (ffb_engine::step::framework::StepId::TakeRoot as u8, ffb_fast::enums::StepId::TakeRoot as u8, "TakeRoot"),
+        (ffb_engine::step::framework::StepId::ForgoneStalling as u8, ffb_fast::enums::StepId::ForgoneStalling as u8, "ForgoneStalling"),
+        (ffb_engine::step::framework::StepId::CheckStalling as u8, ffb_fast::enums::StepId::CheckStalling as u8, "CheckStalling"),
+        (ffb_engine::step::framework::StepId::StallingPlayer as u8, ffb_fast::enums::StepId::StallingPlayer as u8, "StallingPlayer"),
+        (ffb_engine::step::framework::StepId::AutoGazeZoat as u8, ffb_fast::enums::StepId::AutoGazeZoat as u8, "AutoGazeZoat"),
+        (ffb_engine::step::framework::StepId::BalefulHex as u8, ffb_fast::enums::StepId::BalefulHex as u8, "BalefulHex"),
+        (ffb_engine::step::framework::StepId::BlackInk as u8, ffb_fast::enums::StepId::BlackInk as u8, "BlackInk"),
+        (ffb_engine::step::framework::StepId::Bombardier as u8, ffb_fast::enums::StepId::Bombardier as u8, "Bombardier"),
+        (ffb_engine::step::framework::StepId::Horns as u8, ffb_fast::enums::StepId::Horns as u8, "Horns"),
+        (ffb_engine::step::framework::StepId::GettingEven as u8, ffb_fast::enums::StepId::GettingEven as u8, "GettingEven"),
+        (ffb_engine::step::framework::StepId::ProjectileVomit as u8, ffb_fast::enums::StepId::ProjectileVomit as u8, "ProjectileVomit"),
+        (ffb_engine::step::framework::StepId::QuickBite as u8, ffb_fast::enums::StepId::QuickBite as u8, "QuickBite"),
+        (ffb_engine::step::framework::StepId::RaidingParty as u8, ffb_fast::enums::StepId::RaidingParty as u8, "RaidingParty"),
+        (ffb_engine::step::framework::StepId::SafeThrow as u8, ffb_fast::enums::StepId::SafeThrow as u8, "SafeThrow"),
+        (ffb_engine::step::framework::StepId::Swoop as u8, ffb_fast::enums::StepId::Swoop as u8, "Swoop"),
+        (ffb_engine::step::framework::StepId::Tentacles as u8, ffb_fast::enums::StepId::Tentacles as u8, "Tentacles"),
+        (ffb_engine::step::framework::StepId::Treacherous as u8, ffb_fast::enums::StepId::Treacherous as u8, "Treacherous"),
+        (ffb_engine::step::framework::StepId::UnchannelledFury as u8, ffb_fast::enums::StepId::UnchannelledFury as u8, "UnchannelledFury"),
+        (ffb_engine::step::framework::StepId::WisdomOfTheWhiteDwarf as u8, ffb_fast::enums::StepId::WisdomOfTheWhiteDwarf as u8, "WisdomOfTheWhiteDwarf"),
+        (ffb_engine::step::framework::StepId::Wrestle as u8, ffb_fast::enums::StepId::Wrestle as u8, "Wrestle"),
+        (ffb_engine::step::framework::StepId::HailMaryPass as u8, ffb_fast::enums::StepId::HailMaryPass as u8, "HailMaryPass"),
+        (ffb_engine::step::framework::StepId::PassBlock as u8, ffb_fast::enums::StepId::PassBlock as u8, "PassBlock"),
+        (ffb_engine::step::framework::StepId::DumpOff as u8, ffb_fast::enums::StepId::DumpOff as u8, "DumpOff"),
+        (ffb_engine::step::framework::StepId::DispatchDumpOff as u8, ffb_fast::enums::StepId::DispatchDumpOff as u8, "DispatchDumpOff"),
+        (ffb_engine::step::framework::StepId::InitInducement as u8, ffb_fast::enums::StepId::InitInducement as u8, "InitInducement"),
+        (ffb_engine::step::framework::StepId::EndInducement as u8, ffb_fast::enums::StepId::EndInducement as u8, "EndInducement"),
+        (ffb_engine::step::framework::StepId::WeatherMage as u8, ffb_fast::enums::StepId::WeatherMage as u8, "WeatherMage"),
+        (ffb_engine::step::framework::StepId::Wizard as u8, ffb_fast::enums::StepId::Wizard as u8, "Wizard"),
+        (ffb_engine::step::framework::StepId::ThrowARock as u8, ffb_fast::enums::StepId::ThrowARock as u8, "ThrowARock"),
+        (ffb_engine::step::framework::StepId::InitKickTeamMate as u8, ffb_fast::enums::StepId::InitKickTeamMate as u8, "InitKickTeamMate"),
+        (ffb_engine::step::framework::StepId::EndKickTeamMate as u8, ffb_fast::enums::StepId::EndKickTeamMate as u8, "EndKickTeamMate"),
+        (ffb_engine::step::framework::StepId::KickTeamMate as u8, ffb_fast::enums::StepId::KickTeamMate as u8, "KickTeamMate"),
+        (ffb_engine::step::framework::StepId::KickTeamMateDoubleRolled as u8, ffb_fast::enums::StepId::KickTeamMateDoubleRolled as u8, "KickTeamMateDoubleRolled"),
+        (ffb_engine::step::framework::StepId::AssignTouchdowns as u8, ffb_fast::enums::StepId::AssignTouchdowns as u8, "AssignTouchdowns"),
+        (ffb_engine::step::framework::StepId::InitEndGame as u8, ffb_fast::enums::StepId::InitEndGame as u8, "InitEndGame"),
+        (ffb_engine::step::framework::StepId::Winnings as u8, ffb_fast::enums::StepId::Winnings as u8, "Winnings"),
+        (ffb_engine::step::framework::StepId::PlayerLoss as u8, ffb_fast::enums::StepId::PlayerLoss as u8, "PlayerLoss"),
+        (ffb_engine::step::framework::StepId::FanFactor as u8, ffb_fast::enums::StepId::FanFactor as u8, "FanFactor"),
+        (ffb_engine::step::framework::StepId::DedicatedFans as u8, ffb_fast::enums::StepId::DedicatedFans as u8, "DedicatedFans"),
+        (ffb_engine::step::framework::StepId::MasterChef as u8, ffb_fast::enums::StepId::MasterChef as u8, "MasterChef"),
+        (ffb_engine::step::framework::StepId::RiotousRookies as u8, ffb_fast::enums::StepId::RiotousRookies as u8, "RiotousRookies"),
+        (ffb_engine::step::framework::StepId::Prayer as u8, ffb_fast::enums::StepId::Prayer as u8, "Prayer"),
+        (ffb_engine::step::framework::StepId::Prayers as u8, ffb_fast::enums::StepId::Prayers as u8, "Prayers"),
+        (ffb_engine::step::framework::StepId::InitPunt as u8, ffb_fast::enums::StepId::InitPunt as u8, "InitPunt"),
+        (ffb_engine::step::framework::StepId::PuntDirection as u8, ffb_fast::enums::StepId::PuntDirection as u8, "PuntDirection"),
+        (ffb_engine::step::framework::StepId::PuntDistance as u8, ffb_fast::enums::StepId::PuntDistance as u8, "PuntDistance"),
+        (ffb_engine::step::framework::StepId::EndPunt as u8, ffb_fast::enums::StepId::EndPunt as u8, "EndPunt"),
+        (ffb_engine::step::framework::StepId::InitBomb as u8, ffb_fast::enums::StepId::InitBomb as u8, "InitBomb"),
+        (ffb_engine::step::framework::StepId::EndBomb as u8, ffb_fast::enums::StepId::EndBomb as u8, "EndBomb"),
+        (ffb_engine::step::framework::StepId::ResolveBomb as u8, ffb_fast::enums::StepId::ResolveBomb as u8, "ResolveBomb"),
+        (ffb_engine::step::framework::StepId::Bombardier2 as u8, ffb_fast::enums::StepId::Bombardier2 as u8, "Bombardier2"),
+        (ffb_engine::step::framework::StepId::SelectGazeTarget as u8, ffb_fast::enums::StepId::SelectGazeTarget as u8, "SelectGazeTarget"),
+        (ffb_engine::step::framework::StepId::SelectGazeTargetEnd as u8, ffb_fast::enums::StepId::SelectGazeTargetEnd as u8, "SelectGazeTargetEnd"),
+        (ffb_engine::step::framework::StepId::LookIntoMyEyes as u8, ffb_fast::enums::StepId::LookIntoMyEyes as u8, "LookIntoMyEyes"),
+        (ffb_engine::step::framework::StepId::InitLookIntoMyEyes as u8, ffb_fast::enums::StepId::InitLookIntoMyEyes as u8, "InitLookIntoMyEyes"),
+        (ffb_engine::step::framework::StepId::ApothecaryMultiple as u8, ffb_fast::enums::StepId::ApothecaryMultiple as u8, "ApothecaryMultiple"),
+        (ffb_engine::step::framework::StepId::BlockRollMultiple as u8, ffb_fast::enums::StepId::BlockRollMultiple as u8, "BlockRollMultiple"),
+        (ffb_engine::step::framework::StepId::MultipleBlockFork as u8, ffb_fast::enums::StepId::MultipleBlockFork as u8, "MultipleBlockFork"),
+        (ffb_engine::step::framework::StepId::ReportStabInjury as u8, ffb_fast::enums::StepId::ReportStabInjury as u8, "ReportStabInjury"),
+        (ffb_engine::step::framework::StepId::InitFeeding as u8, ffb_fast::enums::StepId::InitFeeding as u8, "InitFeeding"),
+        (ffb_engine::step::framework::StepId::EndFeeding as u8, ffb_fast::enums::StepId::EndFeeding as u8, "EndFeeding"),
+        (ffb_engine::step::framework::StepId::EatTeamMate as u8, ffb_fast::enums::StepId::EatTeamMate as u8, "EatTeamMate"),
+        (ffb_engine::step::framework::StepId::AllYouCanEat as u8, ffb_fast::enums::StepId::AllYouCanEat as u8, "AllYouCanEat"),
+        (ffb_engine::step::framework::StepId::InitFuriousOutburst as u8, ffb_fast::enums::StepId::InitFuriousOutburst as u8, "InitFuriousOutburst"),
+        (ffb_engine::step::framework::StepId::FirstMoveFuriousOutburst as u8, ffb_fast::enums::StepId::FirstMoveFuriousOutburst as u8, "FirstMoveFuriousOutburst"),
+        (ffb_engine::step::framework::StepId::SecondMoveFuriousOutburst as u8, ffb_fast::enums::StepId::SecondMoveFuriousOutburst as u8, "SecondMoveFuriousOutburst"),
+        (ffb_engine::step::framework::StepId::EndFuriousOutburst as u8, ffb_fast::enums::StepId::EndFuriousOutburst as u8, "EndFuriousOutburst"),
+        (ffb_engine::step::framework::StepId::SpecialEffect as u8, ffb_fast::enums::StepId::SpecialEffect as u8, "SpecialEffect"),
+        (ffb_engine::step::framework::StepId::ConsumeParameter as u8, ffb_fast::enums::StepId::ConsumeParameter as u8, "ConsumeParameter"),
+        (ffb_engine::step::framework::StepId::SetActingPlayerAndTeam as u8, ffb_fast::enums::StepId::SetActingPlayerAndTeam as u8, "SetActingPlayerAndTeam"),
+        (ffb_engine::step::framework::StepId::SetActingTeam as u8, ffb_fast::enums::StepId::SetActingTeam as u8, "SetActingTeam"),
+        (ffb_engine::step::framework::StepId::StateMultipleRolls as u8, ffb_fast::enums::StepId::StateMultipleRolls as u8, "StateMultipleRolls"),
+        (ffb_engine::step::framework::StepId::SteadyFooting as u8, ffb_fast::enums::StepId::SteadyFooting as u8, "SteadyFooting"),
+        (ffb_engine::step::framework::StepId::PickMeUp as u8, ffb_fast::enums::StepId::PickMeUp as u8, "PickMeUp"),
+        (ffb_engine::step::framework::StepId::PileDriver as u8, ffb_fast::enums::StepId::PileDriver as u8, "PileDriver"),
+        (ffb_engine::step::framework::StepId::CatchOfTheDay as u8, ffb_fast::enums::StepId::CatchOfTheDay as u8, "CatchOfTheDay"),
+        (ffb_engine::step::framework::StepId::DropActingPlayer as u8, ffb_fast::enums::StepId::DropActingPlayer as u8, "DropActingPlayer"),
+        (ffb_engine::step::framework::StepId::DropDivingTackler as u8, ffb_fast::enums::StepId::DropDivingTackler as u8, "DropDivingTackler"),
+        (ffb_engine::step::framework::StepId::ThenIStartedBlastin as u8, ffb_fast::enums::StepId::ThenIStartedBlastin as u8, "ThenIStartedBlastin"),
+        (ffb_engine::step::framework::StepId::EndThenIStartedBlastin as u8, ffb_fast::enums::StepId::EndThenIStartedBlastin as u8, "EndThenIStartedBlastin"),
+        (ffb_engine::step::framework::StepId::ThrowKeg as u8, ffb_fast::enums::StepId::ThrowKeg as u8, "ThrowKeg"),
+        (ffb_engine::step::framework::StepId::EndThrowKeg as u8, ffb_fast::enums::StepId::EndThrowKeg as u8, "EndThrowKeg"),
+        (ffb_engine::step::framework::StepId::BlockStatistics as u8, ffb_fast::enums::StepId::BlockStatistics as u8, "BlockStatistics"),
+        (ffb_engine::step::framework::StepId::SelectBlitzTarget as u8, ffb_fast::enums::StepId::SelectBlitzTarget as u8, "SelectBlitzTarget"),
+        (ffb_engine::step::framework::StepId::SelectBlitzTargetEnd as u8, ffb_fast::enums::StepId::SelectBlitzTargetEnd as u8, "SelectBlitzTargetEnd"),
+        (ffb_engine::step::framework::StepId::RemoveTargetSelectionState as u8, ffb_fast::enums::StepId::RemoveTargetSelectionState as u8, "RemoveTargetSelectionState"),
+        (ffb_engine::step::framework::StepId::ResetToMove as u8, ffb_fast::enums::StepId::ResetToMove as u8, "ResetToMove"),
+        (ffb_engine::step::framework::StepId::PenaltyShootout as u8, ffb_fast::enums::StepId::PenaltyShootout as u8, "PenaltyShootout"),
+        (ffb_engine::step::framework::StepId::TrapDoor as u8, ffb_fast::enums::StepId::TrapDoor as u8, "TrapDoor"),
+        (ffb_engine::step::framework::StepId::Pro as u8, ffb_fast::enums::StepId::Pro as u8, "Pro"),
+        (ffb_engine::step::framework::StepId::BloodLust as u8, ffb_fast::enums::StepId::BloodLust as u8, "BloodLust"),
+        (ffb_engine::step::framework::StepId::PlayCard as u8, ffb_fast::enums::StepId::PlayCard as u8, "PlayCard"),
+        (ffb_engine::step::framework::StepId::CloudBurster as u8, ffb_fast::enums::StepId::CloudBurster as u8, "CloudBurster"),
+        (ffb_engine::step::framework::StepId::IllCarryYou as u8, ffb_fast::enums::StepId::IllCarryYou as u8, "IllCarryYou"),
+        (ffb_engine::step::framework::StepId::PlaceCarriedPlayer as u8, ffb_fast::enums::StepId::PlaceCarriedPlayer as u8, "PlaceCarriedPlayer"),
+        (ffb_engine::step::framework::StepId::RecheckExplodeSkill as u8, ffb_fast::enums::StepId::RecheckExplodeSkill as u8, "RecheckExplodeSkill"),
+        (ffb_engine::step::framework::StepId::DwarfenWisdom as u8, ffb_fast::enums::StepId::DwarfenWisdom as u8, "DwarfenWisdom"),
+        (ffb_engine::step::framework::StepId::SquigRage as u8, ffb_fast::enums::StepId::SquigRage as u8, "SquigRage"),
+        (ffb_engine::step::framework::StepId::EndSquigRage as u8, ffb_fast::enums::StepId::EndSquigRage as u8, "EndSquigRage"),
     ];
     for (engine, fast, name) in pairs {
         assert_eq!(engine, fast, "{name}");
