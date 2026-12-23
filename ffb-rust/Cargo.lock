@@ -661,6 +661,7 @@ dependencies = [
  "ffb-fast",
  "ffb-mechanics",
  "ffb-model",
+ "ffb-parity",
 ]
 
 [[package]]

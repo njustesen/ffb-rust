@@ -9,3 +9,9 @@ ffb-fast = { path = "../ffb-fast" }
 ffb-model = { path = "../ffb-model" }
 ffb-mechanics = { path = "../ffb-mechanics" }
 ffb-engine = { path = "../ffb-engine" }
+# Team construction only (`ffb_parity::harness_api`); see `tests/bridge_source_checks.rs`.
+ffb-parity = { path = "../ffb-parity" }
+
+[[bin]]
+name = "fast-bench"
+path = "src/bin/fast_bench.rs"
