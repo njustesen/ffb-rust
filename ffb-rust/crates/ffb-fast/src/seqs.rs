@@ -483,6 +483,53 @@ pub fn throw_team_mate(fx: &mut Fx, params: &ThrowTeamMateParams) {
     push(fx, &seq);
 }
 
+/// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams` without the Swoop step (the
+/// caller turns a swooping player away). The state is the `PlayerState` id.
+pub struct ScatterPlayerParams {
+    pub thrown_player: Slot,
+    pub thrown_player_state: Option<i32>,
+    pub thrown_player_has_ball: bool,
+    pub thrown_player_coordinate: Coord,
+    pub throw_scatter: bool,
+}
+
+/// `ScatterPlayer::build_sequence` with `has_swoop` false.
+pub fn scatter_player(fx: &mut Fx, params: &ScatterPlayerParams) {
+    let mut seq = Seq::new();
+    let mut init = [(K::ThrownPlayerHasBall, params.thrown_player_has_ball as i32); 5];
+    init[1] = (K::ThrowScatter, params.throw_scatter as i32);
+    let mut n = 2;
+    if params.thrown_player != crate::board::NO_SLOT {
+        init[n] = (K::ThrownPlayerId, params.thrown_player as i32);
+        n += 1;
+    }
+    if let Some(state) = params.thrown_player_state {
+        init[n] = (K::ThrownPlayerState, state);
+        n += 1;
+    }
+    if params.thrown_player_coordinate.is_some() {
+        init[n] = (K::ThrownPlayerCoordinate, params.thrown_player_coordinate.pack() as i32);
+        n += 1;
+    }
+    seq.add(StepId::InitScatterPlayer, &init[..n]);
+    seq.add_labelled(StepId::TrapDoor, Label::SCATTER_BALL, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::TrapDoor as i32)]);
+    seq.add(
+        StepId::SteadyFooting,
+        &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32), (K::GotoLabelOnSuccess, Label::END as i32)],
+    );
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::PlaceBall, &[]);
+    seq.add_labelled(
+        StepId::Apothecary,
+        Label::APOTHECARY_HIT_PLAYER,
+        &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)],
+    );
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::EndScatterPlayer, Label::END, &[]);
+    push(fx, &seq);
+}
+
 /// `generator/bb2025/end_player_action.rs` `EndPlayerActionParams`.
 pub struct EndPlayerActionParams {
     pub feeding_allowed: bool,

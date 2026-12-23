@@ -403,6 +403,8 @@ pub mod opt {
     pub const OVERTIME_KICKOFF_ALL: u16 = 1 << 5;
     /// `enableGettingEven`.
     pub const ENABLE_GETTING_EVEN: u16 = 1 << 6;
+    /// `endTurnWhenHittingAnyPlayerWithTtm`.
+    pub const END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM: u16 = 1 << 7;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and

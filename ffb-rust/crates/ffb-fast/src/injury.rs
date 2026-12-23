@@ -119,6 +119,26 @@ pub mod kind {
     pub const DODGE: u8 = 1;
     /// `InjuryTypeBlock`.
     pub const BLOCK: u8 = 2;
+    /// `InjuryTypeFoul`; only with the apothecary mode DEFENDER.
+    pub const FOUL: u8 = 3;
+    /// `InjuryTypeTTMLanding`; only with the apothecary mode THROWN_PLAYER.
+    pub const TTM_LANDING: u8 = 4;
+    /// `InjuryTypeTTMHitPlayer`; only with the apothecary mode HIT_PLAYER.
+    pub const TTM_HIT_PLAYER: u8 = 5;
+
+    /// The fourth code of the two kind bits stands for the one kind above that goes with the
+    /// result's apothecary mode.
+    pub(super) const SPECIAL_CODE: i32 = 3;
+
+    /// The kind the fourth code stands for with this mode.
+    pub const fn special_of(mode: crate::enums::ApothecaryMode) -> Option<u8> {
+        match mode {
+            crate::enums::ApothecaryMode::Defender => Some(FOUL),
+            crate::enums::ApothecaryMode::ThrownPlayer => Some(TTM_LANDING),
+            crate::enums::ApothecaryMode::HitPlayer => Some(TTM_HIT_PLAYER),
+            _ => None,
+        }
+    }
 }
 
 /// An injury result the fast core can hold: what the rules read of the engine's `InjuryResult`
@@ -155,8 +175,12 @@ impl Injury {
     };
 
     /// 25 bits: bit 0 set, the injury (3 bits), armour broken, the mode (4 bits), the defender
-    /// (6 bits), the attacker + 1 (7 bits), the request, the kind (2 bits). Never 0.
+    /// (6 bits), the attacker + 1 (7 bits), the request, the kind (2 bits: GFI, DODGE, BLOCK,
+    /// or "the kind of the mode", `kind::special_of`). Never 0. A FOUL, TTM_LANDING or
+    /// TTM_HIT_PLAYER with another mode than its own does not come back from `unpack` as it
+    /// went in.
     pub const fn pack(self) -> i32 {
+        let kind_code = if self.kind > kind::BLOCK { kind::SPECIAL_CODE } else { self.kind as i32 };
         let o = match self.base {
             STUNNED => 1,
             KNOCKED_OUT => 2,
@@ -173,7 +197,7 @@ impl Injury {
             | (self.defender as i32 & 0x3f) << 9
             | attacker << 15
             | (self.request as i32) << 22
-            | (self.kind as i32 & 3) << 23
+            | kind_code << 23
     }
 
     /// The result of a packed value; `None` for 0 ("no result") and for a value [`Injury::pack`]
@@ -193,17 +217,26 @@ impl Injury {
             _ => return None,
         };
         let attacker = v >> 15 & 0x7f;
-        if attacker > SLOTS as i32 || v >> 23 & 3 > kind::BLOCK as i32 {
+        if attacker > SLOTS as i32 {
             return None;
         }
+        let mode = ApothecaryMode::from_u8((v >> 5 & 15) as u8);
+        let kind = if v >> 23 & 3 == kind::SPECIAL_CODE {
+            match kind::special_of(mode) {
+                Some(k) => k,
+                None => return None,
+            }
+        } else {
+            (v >> 23 & 3) as u8
+        };
         Some(Injury {
             defender: (v >> 9 & 0x3f) as Slot,
-            mode: ApothecaryMode::from_u8((v >> 5 & 15) as u8),
+            mode,
             base,
             armor_broken: v >> 4 & 1 == 1,
             attacker: if attacker == 0 { NO_SLOT } else { (attacker - 1) as Slot },
             request: v >> 22 & 1 == 1,
-            kind: (v >> 23 & 3) as u8,
+            kind,
         })
     }
 
@@ -295,31 +328,39 @@ pub enum Sfc {
     /// player in the context's mode, eligible for Safe Pair of Hands (the attacker's fall in a
     /// block).
     DropDeferred(DropCtx),
+    /// `from_drop_player_with_commands` with one deferred `HitPlayerTurnOverCommand` (a thrown
+    /// player landed on a player whose fall ends the turn). Only for a context of the mode
+    /// HIT_PLAYER.
+    DropTurnOver(DropCtx),
 }
 
 impl Sfc {
     /// Two bits of kind (1 the type, 2 the drop-player context, 3 the same with the deferred
-    /// drop) and the value above them (a drop-player context without its bit 0, which is
-    /// always set): 31 bits. Never 0 and never negative.
+    /// drop, 0 the same with the deferred turn-over) and the value above them (a drop-player
+    /// context without its bit 0, which is always set): 31 bits. Never 0 (the mode HIT_PLAYER
+    /// of a turn-over context is not 0) and never negative.
     pub const fn pack(self) -> i32 {
         match self {
             Sfc::Type(t) => 1 | t << 2,
             Sfc::Drop(d) => 2 | (d.pack() >> 1) << 2,
             Sfc::DropDeferred(d) => 3 | (d.pack() >> 1) << 2,
+            Sfc::DropTurnOver(d) => (d.pack() >> 1) << 2,
         }
     }
 
     pub const fn unpack(v: i32) -> Option<Sfc> {
-        if v < 0 {
+        if v <= 0 {
             return None;
         }
         match v & 3 {
             1 if v >> 2 == fall::GFI || v >> 2 == fall::DODGE => Some(Sfc::Type(v >> 2)),
-            2 | 3 => match DropCtx::unpack((v >> 2) << 1 | 1) {
-                Some(d) => Some(if v & 3 == 2 { Sfc::Drop(d) } else { Sfc::DropDeferred(d) }),
-                None => None,
+            1 => None,
+            code => match DropCtx::unpack((v >> 2) << 1 | 1) {
+                Some(d) if code == 2 => Some(Sfc::Drop(d)),
+                Some(d) if code == 3 => Some(Sfc::DropDeferred(d)),
+                Some(d) if matches!(d.injury.mode, ApothecaryMode::HitPlayer) => Some(Sfc::DropTurnOver(d)),
+                _ => None,
             },
-            _ => None,
         }
     }
 
@@ -328,7 +369,7 @@ impl Sfc {
     pub const fn mode(self) -> ApothecaryMode {
         match self {
             Sfc::Type(_) => ApothecaryMode::Attacker,
-            Sfc::Drop(d) | Sfc::DropDeferred(d) => d.injury.mode,
+            Sfc::Drop(d) | Sfc::DropDeferred(d) | Sfc::DropTurnOver(d) => d.injury.mode,
         }
     }
 }
@@ -477,6 +518,26 @@ pub fn handle_fall<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMo
     }
     let base = injury_roll(ctx, defender, 0)?;
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
+}
+
+/// `handle_injury` for `InjuryTypeTTMHitPlayer` without an attacker (the player a thrown
+/// player lands on, `StepInitScatterPlayer::handle_landing`): the armour and injury rolls of a
+/// fall, in the mode HIT_PLAYER. `None` as [`handle_fall`].
+pub fn handle_ttm_hit<D: Dice>(ctx: &mut Ctx<D>, hit: Slot) -> Option<Injury> {
+    handle_fall(ctx, hit, ApothecaryMode::HitPlayer, kind::TTM_HIT_PLAYER)
+}
+
+/// `handle_injury` for `InjuryTypeTTMLanding` (a failed landing, `StepRightStuff`): the armour
+/// and injury rolls of a fall (the type passes no attacker to the injury modifiers), in the
+/// mode THROWN_PLAYER. `thrower` (the acting player, `NO_SLOT` for none) is the result's
+/// attacker; with one, his unused injury modification would be looked up. `None`: as
+/// [`handle_fall`], and a thrower with an injury modification skill (no die is drawn then).
+pub fn handle_ttm_landing<D: Dice>(ctx: &mut Ctx<D>, thrower: Slot, thrown: Slot) -> Option<Injury> {
+    if thrower != NO_SLOT && (thrower as usize >= SLOTS || has_modification_skill(&ctx.pos.players[thrower as usize])) {
+        return None;
+    }
+    let landed = handle_fall(ctx, thrown, ApothecaryMode::ThrownPlayer, kind::TTM_LANDING)?;
+    Some(Injury { attacker: thrower, ..landed })
 }
 
 /// `handle_injury` for `InjuryTypeBlock` (REGULAR, the attacker's chainsaw not allowed): a
@@ -776,6 +837,73 @@ mod tests {
             assert_eq!(Sfc::Type(t).mode(), ApothecaryMode::Attacker);
         }
         assert_eq!(Sfc::unpack(Sfc::Type(3).pack()), None);
+    }
+
+    /// The kinds that go with one apothecary mode share the fourth kind code; the turn-over
+    /// context is a HIT_PLAYER context.
+    #[test]
+    fn the_special_kinds_pack_with_their_mode() {
+        for (mode, k) in [
+            (ApothecaryMode::Defender, kind::FOUL),
+            (ApothecaryMode::ThrownPlayer, kind::TTM_LANDING),
+            (ApothecaryMode::HitPlayer, kind::TTM_HIT_PLAYER),
+        ] {
+            for defender in [0, 63] {
+                let i = Injury { defender, mode, kind: k, attacker: 5, ..Injury::FALL };
+                assert_eq!(Injury::unpack(i.pack()), Some(i));
+                let w = i.words();
+                assert_eq!(Injury::of_words(w[0], w[1]), Some(i));
+                // The plain kinds keep their codes in every mode.
+                let b = Injury { kind: kind::BLOCK, ..i };
+                assert_eq!(Injury::unpack(b.pack()), Some(b));
+            }
+        }
+        // A kind with another mode than its own does not come back.
+        let wrong = Injury { mode: ApothecaryMode::Attacker, kind: kind::FOUL, ..Injury::FALL };
+        assert_eq!(Injury::unpack(wrong.pack()), None);
+        let wrong = Injury { mode: ApothecaryMode::Defender, kind: kind::TTM_LANDING, ..Injury::FALL };
+        assert_eq!(Injury::unpack(wrong.pack()).map(|i| i.kind), Some(kind::FOUL));
+
+        let hit = DropCtx {
+            injury: Injury { defender: 0, mode: ApothecaryMode::HitPlayer, kind: kind::TTM_HIT_PLAYER, ..Injury::FALL },
+            end_turn: false,
+            eligible_for_safe_pair_of_hands: true,
+            requires_armour_break: false,
+            already_dropped: false,
+            end_turn_without_knockdown: false,
+        };
+        let v = Sfc::DropTurnOver(hit).pack();
+        assert!(v > 0);
+        assert_eq!(Sfc::unpack(v), Some(Sfc::DropTurnOver(hit)));
+        assert_eq!(Sfc::DropTurnOver(hit).mode(), ApothecaryMode::HitPlayer);
+        assert_ne!(v, Sfc::Drop(hit).pack());
+        // Only a HIT_PLAYER context has the turn-over command.
+        let other = DropCtx { injury: Injury { mode: ApothecaryMode::Defender, kind: kind::BLOCK, ..hit.injury }, ..hit };
+        assert_eq!(Sfc::unpack(Sfc::DropTurnOver(other).pack()), None);
+    }
+
+    /// `InjuryTypeTTMHitPlayer` / `InjuryTypeTTMLanding` (`armor_save_results_in_prone`,
+    /// `armor_break_results_in_injury_roll` of both files): the rolls of a fall; the landing
+    /// carries the thrower as its attacker, and a thrower with an injury modification is not
+    /// held.
+    #[test]
+    fn the_ttm_injuries_roll_like_a_fall() {
+        let mut c = ctx(&[3, 4], 8);
+        let i = handle_ttm_hit(&mut c, P).unwrap();
+        assert_eq!((i.base, i.mode, i.kind, i.attacker), (PRONE, ApothecaryMode::HitPlayer, kind::TTM_HIT_PLAYER, NO_SLOT));
+        let mut c = ctx(&[4, 4, 4, 4], 8);
+        let i = handle_ttm_landing(&mut c, 7, P).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.mode, i.kind, i.attacker), (KNOCKED_OUT, true, ApothecaryMode::ThrownPlayer, kind::TTM_LANDING, 7));
+        assert_eq!(c.dice.main_calls(), 4);
+        assert_eq!(Injury::unpack(i.pack()), Some(i));
+        let mut c = ctx(&[3, 4], 8);
+        assert_eq!(handle_ttm_landing(&mut c, NO_SLOT, P).unwrap().attacker, NO_SLOT);
+        let mut c = ctx(&[3, 4], 8);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::OldPro);
+        c.pos.players[7].set_skills(skills);
+        assert_eq!(handle_ttm_landing(&mut c, 7, P), None);
+        assert_eq!(c.dice.main_calls(), 0);
     }
 
     /// `armor_save_results_in_prone` (injury_type_drop_dodge.rs, injury_type_drop_gfi.rs): two

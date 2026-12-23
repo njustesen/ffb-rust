@@ -115,7 +115,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // `player_id = context.get_player_id()`, else the acting player.
     let slot = match c {
         Sfc::Type(_) => ctx.pos.acting.slot,
-        Sfc::Drop(d) | Sfc::DropDeferred(d) => d.injury.defender,
+        Sfc::Drop(d) | Sfc::DropDeferred(d) | Sfc::DropTurnOver(d) => d.injury.defender,
     };
     if slot == NO_SLOT {
         return Flow::Unported;
@@ -132,6 +132,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if drop_player(&mut ctx.pos, fx, d.injury.defender, true, d.injury.mode).is_err() {
                 return Flow::Unported;
             }
+            fx.publish(ParamKey::DropPlayerContext, d.pack());
+        }
+        // `HitPlayerTurnOverCommand`: END_TURN true, before the context.
+        Sfc::DropTurnOver(d) => {
+            fx.publish(ParamKey::EndTurn, 1);
             fx.publish(ParamKey::DropPlayerContext, d.pack());
         }
         Sfc::Drop(d) => fx.publish(ParamKey::DropPlayerContext, d.pack()),

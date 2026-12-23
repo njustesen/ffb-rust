@@ -86,6 +86,10 @@ pub mod action {
     /// The engine's "THROW_TEAM_MATE". The Ballista registers a source for it, which
     /// [`skill_for`] does not name: the step that re-rolls it turns such a thrower away.
     pub const THROW_TEAM_MATE: i16 = 12;
+    /// The engine's "RIGHT_STUFF": the landing roll of a thrown player, who is not the acting
+    /// player. Swoop registers a source for it, which [`skill_for`] does not name: the step
+    /// turns such a player away.
+    pub const RIGHT_STUFF: i16 = 13;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -102,6 +106,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "com.fumbbl.ffb.skill.common.JumpUp",
     "Block",
     "Throw Team-Mate",
+    "Right Stuff",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -274,6 +279,23 @@ pub fn offer(pos: &Position, a: i16, canceled: bool) -> Offer {
         return Offer::Unknown;
     }
     Offer::None
+}
+
+/// The team half of `ask_for_re_roll_modifier_choice_for` (`find_team_re_roll_properties`) for
+/// a failed roll of `slot`, who need not be the acting player: is a team re-roll or the Team
+/// Mascot listed. The caller rules out what the player's own skills add (a skill that re-rolls
+/// the action, a single-die skill, Pro). [`Offer::Unknown`]: a turn mode in which the re-roll
+/// team or the bomb side decide, or a player who is not on the playing team.
+pub fn team_offer(pos: &Position, slot: Slot) -> Offer {
+    if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) || !pos.is_active_team(slot) {
+        return Offer::Unknown;
+    }
+    let turn = &pos.turn[!pos.g.home_playing as usize];
+    if team_re_roll_open(pos, turn, turn.rerolls as i32) || (turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, turn, 1)) {
+        Offer::Asked
+    } else {
+        Offer::None
+    }
 }
 
 /// What a bare accept (`UseReRoll { true }` with no named source) of a [`choice`] prompt uses.
@@ -735,7 +757,8 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::THROW_TEAM_MATE);
+        assert_eq!(ACTION_NAMES.len() as i16, action::RIGHT_STUFF);
+        assert_eq!(ACTION_NAMES[action::RIGHT_STUFF as usize - 1], "Right Stuff");
         assert_eq!(ACTION_NAMES[action::THROW_TEAM_MATE as usize - 1], "Throw Team-Mate");
         assert_eq!(SOURCE_NAMES.len() as i16, source::SURE_HANDS);
         let f = source_field(2, 3);
