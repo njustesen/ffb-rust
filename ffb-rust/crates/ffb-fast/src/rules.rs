@@ -25,6 +25,13 @@ pub struct Action {
     pub b: i16,
 }
 
+/// `Action::kind` values.
+pub mod act {
+    /// `Action::ActivatePlayer` with a choice that declares one action and nothing else:
+    /// `a` = the player's slot, `b` = the declared `PlayerAction`.
+    pub const ACTIVATE: u8 = 1;
+}
+
 pub struct Bb25<D>(PhantomData<D>);
 
 /// `StepGotoLabel` payload: the label, the alternate label (`Label::None` = none), and whether
@@ -43,9 +50,10 @@ pub mod goto_label {
     }
 }
 
-/// The ported step kinds.
+/// The ported step kinds. A kind listed here may still report single paths unported
+/// (`Flow::Unported`).
 pub const fn ported(step: StepId) -> bool {
-    matches!(step, StepId::GotoLabel)
+    matches!(step, StepId::GotoLabel | StepId::InitSelecting)
 }
 
 impl<D: Dice> Steps for Bb25<D> {
@@ -60,15 +68,16 @@ impl<D: Dice> Steps for Bb25<D> {
         match e.step {
             // step_goto_label.rs `start`.
             StepId::GotoLabel => goto_label::flow(e),
-            _ => Flow::Next,
+            _ => Flow::Unported,
         }
     }
 
-    fn command(ctx: &mut Ctx<D>, e: &mut Entry, _a: &Action, fx: &mut Fx) -> Flow {
+    fn command(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
         match e.step {
             // step_goto_label.rs `handle_command` = `start`.
             StepId::GotoLabel => Self::start(ctx, e, fx),
-            _ => Flow::Next,
+            StepId::InitSelecting => crate::init_selecting::command(&mut ctx.pos, e, a),
+            _ => Flow::Unported,
         }
     }
 
@@ -88,6 +97,7 @@ impl<D: Dice> Steps for Bb25<D> {
                 Recv::Consumed
             }
             (StepId::GotoLabel, _) => Recv::Pass,
+            (StepId::InitSelecting, _) => crate::init_selecting::set_param(e, p),
             // An unported kind: which keys it takes is not known here.
             _ => Recv::Unknown,
         }
@@ -133,9 +143,28 @@ mod tests {
     }
 
     #[test]
-    fn only_goto_label_is_ported_so_far() {
+    fn the_ported_kinds_are_listed() {
         assert!(<R as Steps>::ported(StepId::GotoLabel));
+        assert!(<R as Steps>::ported(StepId::InitSelecting));
         assert!(!<R as Steps>::ported(StepId::Move));
-        let _ = Param { key: ParamKey::EndTurn, v: 0 };
+    }
+
+    /// step_init_selecting.rs `set_parameter`: the label, END_TURN and END_PLAYER_ACTION are
+    /// stored, nothing is consumed.
+    #[test]
+    fn init_selecting_stores_its_parameters() {
+        use crate::init_selecting as s;
+        let mut e = Entry::new(StepId::InitSelecting);
+        for (key, v, at) in [
+            (ParamKey::GotoLabelOnEnd, Label::END_SELECTING as i32, s::GOTO_ON_END),
+            (ParamKey::EndTurn, 1, s::END_TURN),
+            (ParamKey::EndPlayerAction, 1, s::END_PLAYER_ACTION),
+        ] {
+            assert_eq!(s::set_param(&mut e, &Param { key, v }), Recv::Pass);
+            assert_eq!(e.p[at] as i32, v);
+        }
+        let before = e;
+        assert_eq!(s::set_param(&mut e, &Param { key: ParamKey::NrOfDice, v: 3 }), Recv::Pass);
+        assert_eq!(e.p, before.p);
     }
 }

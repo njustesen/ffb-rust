@@ -29,6 +29,10 @@ pub enum Flow {
     /// Next step, and hand it the command this step was given.
     NextAndRepeat,
     GotoAndRepeat(Label),
+    /// The step met a rule path that is not ported (no engine counterpart). The machine halts
+    /// with `Halt::Unported`; what the step changed before is not undone, so the caller drops
+    /// this machine and its context.
+    Unported,
 }
 
 /// A published step parameter: the key and a small value. Values that do not fit (lists,
@@ -289,6 +293,11 @@ impl<A: Copy> Machine<A> {
         if fx.overflow {
             return Err(Halt::Overflow);
         }
+        if flow == Flow::Unported {
+            let step = e.step;
+            self.current = Some(e);
+            return Err(Halt::Unported(step));
+        }
         let pushed_len = self.apply_effects::<R>(ctx, &mut e, fx)?;
         let waits_on_stack = if flow == Flow::Continue {
             let w = fx.push_self && pushed_len == 0;
@@ -327,6 +336,8 @@ impl<A: Copy> Machine<A> {
                     self.forwarded = cmd;
                 }
             }
+            // Returned above.
+            Flow::Unported => {}
         }
         Ok(())
     }
@@ -509,6 +520,7 @@ mod tests {
             match (e.step, *a) {
                 (WAIT, 2) => Flow::NextAndRepeat,
                 (WAIT, 3) => Flow::GotoAndRepeat(Label::END),
+                (WAIT, 4) => Flow::Unported,
                 (SWARM, _) => Flow::Next,
                 _ => Flow::Next,
             }
@@ -737,6 +749,18 @@ mod tests {
         assert_eq!(starts(&ctx), ["start InitMoving"]);
         let (mut m, mut ctx, mut fx) = machine(&[Entry::new(PUB), Entry::new(UNP)]);
         assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Unported(UNP));
+    }
+
+    /// A ported step that meets an unported path halts the machine at itself; nothing below it
+    /// runs.
+    #[test]
+    fn a_step_that_reports_an_unported_path_halts_the_machine() {
+        let (mut m, mut ctx, mut fx) = machine(&[Entry::new(WAIT), Entry::new(A)]);
+        assert_eq!(m.run::<Toy>(&mut ctx, &mut fx), Halt::Decision);
+        assert_eq!(m.apply::<Toy>(&mut ctx, 4, &mut fx), Halt::Unported(WAIT));
+        assert_eq!(m.current().map(|e| e.step), Some(WAIT));
+        assert_eq!(m.stack.len(), 1);
+        assert!(starts(&ctx).iter().all(|s| s != "start InitMoving"));
     }
 
     #[test]

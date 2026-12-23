@@ -189,6 +189,12 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     if fm.carried_player.is_some() {
         return Err("a carried player".into());
     }
+    if fm.target_selection_state.is_some() || game.folded_blitz_target.is_some() {
+        return Err("a target selection".into());
+    }
+    if game.original_bombardier.is_some() || game.throw_two_bombs.is_some() {
+        return Err("bomb pass state".into());
+    }
     let mut board = Board::new(map.id_rank());
     for id in fm.player_coordinates.keys().chain(fm.player_states.keys()) {
         if map.slot(id).is_none() {
@@ -389,7 +395,11 @@ mod tests {
                         assert_eq!(pos.board.player_at(c), want, "square {c:?}");
                     }
                 }
-                Err(_) => refused += 1,
+                // The one state of a lineman game the position does not hold yet.
+                Err(why) => {
+                    assert_eq!(why, "a target selection");
+                    refused += 1;
+                }
             }
             let side = g.active_side();
             let action = p.act(&g);
@@ -398,7 +408,7 @@ mod tests {
             }
         }
         assert!(ok > 100, "converted {ok}, refused {refused}");
-        assert_eq!(refused, 0, "a lineman game has nothing the position cannot hold");
+        assert!(refused < ok / 10, "converted {ok}, refused {refused}");
     }
 
     /// A change of each kind in the engine's game shows in the diff.

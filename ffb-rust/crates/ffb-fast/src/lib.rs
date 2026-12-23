@@ -13,6 +13,7 @@ pub mod board;
 pub mod dice;
 pub mod enums;
 pub mod geom;
+pub mod init_selecting;
 pub mod limits;
 pub mod machine;
 pub mod moves;

@@ -7,12 +7,13 @@ use crate::convert::{diff, position_of, SlotMap};
 use crate::harness::{new_oracle_game, AgentKind, Player};
 use crate::stack_convert::{label_of_java, oracle_stack, OracleStack, OracleStep};
 use ffb_engine::action::Action as EngineAction;
+use ffb_engine::action::PlayerActionChoice;
 use ffb_engine::game_engine::GameEngine;
 use ffb_engine::step::GameState;
 use ffb_fast::dice::SeededDice;
 use ffb_fast::enums::{Label, StepId};
 use ffb_fast::machine::{Fx, Halt, Machine};
-use ffb_fast::rules::{self, goto_label, Action, Bb25, Ctx};
+use ffb_fast::rules::{self, act, goto_label, Action, Bb25, Ctx};
 use ffb_fast::stack::{Entry, Stack};
 use std::collections::BTreeMap;
 
@@ -49,12 +50,30 @@ pub fn load_payload(s: &OracleStep) -> Result<Entry, String> {
         e.p[goto_label::ALTERNATE] = label("gotoLabelOnBlock")?;
         e.p[goto_label::USE_ALTERNATE] = j.get("useAlternateLabel").and_then(|v| v.as_bool()).unwrap_or(false) as i16;
     }
+    if e.step == StepId::InitSelecting {
+        use ffb_fast::init_selecting as s;
+        let flag = |key: &str| j.get(key).and_then(|v| v.as_bool()).unwrap_or(false) as i16;
+        e.p[s::GOTO_ON_END] = label("gotoLabelOnEnd")?;
+        e.p[s::DISPATCH] = match j.get("dispatchPlayerAction").and_then(|v| v.as_str()) {
+            Some(name) => ffb_model::enums::PlayerAction::for_name_loaded(name)
+                .ok_or_else(|| format!("unknown player action {name}"))? as i16,
+            None => s::NO_ACTION,
+        };
+        e.p[s::END_TURN] = flag("endTurn");
+        e.p[s::END_PLAYER_ACTION] = flag("endPlayerAction");
+        e.p[s::FORCE_GOTO] = flag("forceGotoOnDispatch");
+    }
     Ok(e)
 }
 
 /// The fast core's action for an engine action; `None` while its kind is not ported.
-pub fn action_of(_a: &EngineAction, _map: &SlotMap) -> Option<Action> {
-    None
+pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
+    match a {
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Move, block_defender_id: None } => {
+            Some(Action { kind: act::ACTIVATE, a: map.slot(player_id)? as i16, b: ffb_fast::enums::PlayerAction::Move as i16 })
+        }
+        _ => None,
+    }
 }
 
 struct Fast {
@@ -65,7 +84,8 @@ struct Fast {
 fn collections_seed(g: &GameState) -> Result<u64, String> {
     // `JavaRandom` keeps its state private and prints it.
     let d = format!("{:?}", g.game().collections_rng);
-    d.trim_start_matches("JavaRandom { seed: ").trim_end_matches(" }").parse::<u64>().map_err(|_| format!("collections stream: {d}"))
+    let digits: String = d.split("seed: ").nth(1).unwrap_or("").chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u64>().map_err(|_| format!("collections stream: {d}"))
 }
 
 fn loaded(os: &OracleStack) -> Result<(Stack, Option<Entry>), String> {
@@ -225,6 +245,42 @@ mod tests {
         assert!(l.decisions > 100);
         let outs: u64 = l.out.values().sum();
         assert!(l.native + outs >= l.decisions, "native {} out {} decisions {}", l.native, outs, l.decisions);
+    }
+
+    /// The first native decisions: a plain MOVE declaration answered by the fast core reaches
+    /// the next decision equal to the engine (position with move squares, stack, dice), on
+    /// lineman and skilled games.
+    #[test]
+    fn move_declarations_run_natively_without_a_difference() {
+        let mut l = Ledger::default();
+        for (home, away) in [("lineman", "lineman"), ("skaven", "dwarf"), ("ogre", "wood_elf")] {
+            for seed in [5, 6] {
+                diff_game(seed, home, away, AgentKind::Random, &mut l);
+            }
+        }
+        l.print();
+        assert!(l.differences.is_empty(), "{:?}", l.differences);
+        assert!(l.native > 1_000, "native {}", l.native);
+    }
+
+    #[test]
+    fn an_init_selecting_payload_loads_from_the_engine_json() {
+        use ffb_fast::init_selecting as s;
+        let step = OracleStep {
+            entry: Entry::new(StepId::InitSelecting),
+            json: serde_json::json!({"gotoLabelOnEnd": "endSelecting", "dispatchPlayerAction": null, "endTurn": false,
+                "endPlayerAction": true, "forceGotoOnDispatch": false}),
+        };
+        let e = load_payload(&step).unwrap();
+        assert_eq!(e.p[s::GOTO_ON_END], Label::END_SELECTING as i16);
+        assert_eq!(e.p[s::DISPATCH], s::NO_ACTION);
+        assert_eq!((e.p[s::END_TURN], e.p[s::END_PLAYER_ACTION], e.p[s::FORCE_GOTO]), (0, 1, 0));
+        let step = OracleStep {
+            entry: Entry::new(StepId::InitSelecting),
+            json: serde_json::json!({"gotoLabelOnEnd": "endSelecting",
+                "dispatchPlayerAction": ffb_model::enums::PlayerAction::BlitzSelect.name()}),
+        };
+        assert_eq!(load_payload(&step).unwrap().p[s::DISPATCH], ffb_fast::enums::PlayerAction::BlitzSelect as i16);
     }
 
     #[test]

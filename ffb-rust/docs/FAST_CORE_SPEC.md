@@ -1876,6 +1876,20 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     `update_move_squares`, then `change_player_action`, `apply_moving_activation_updates`,
     `TurnActionLimitService::allows`, `check_for_staller`, and the first arm of
     `InitSelecting`.
+  - **First native decisions (2026-12-23, late).** `init_selecting.rs`: the plain MOVE
+    declaration of `StepInitSelecting` runs in the fast core (`limits.rs`, `acting.rs`,
+    `select.rs`, `moves.rs` with stored move squares). Runner over 6 games (lineman, skaven v
+    dwarf, ogre v wood elf; seeds 5, 6): 5,330 decisions, 1,420 answered natively and equal
+    at the next decision (26.6 %), 0 differences. `Flow::Unported` lets a ported step drop
+    out on a path it does not hold. Out reasons, largest first: the action kind (the path /
+    deselect answered at the parked step), `InitMoving`, `Setup`, `BlockRoll`.
+    Not entered (conversion refuses): a target selection (blitz), bomb pass state.
+    Unported inside ported code: jump and pass-block move squares, the stalling route search
+    (every unmarked ball carrier), a Squig Rage carrier, pick-up partners.
+    **Next:** the `Action::Move` arm of `InitSelecting` with `execute_step`; it publishes
+    MOVE_STACK, a path, so the context needs one shared path buffer (refuse entry when two
+    stack steps hold different paths); then `EndSelecting` and the Move sequence
+    (`InitMoving` is the largest out reason after the action kind).
   - **To report to the user** (ground rule 1, suspected engine items, not verified by a run):
     `nondeterminism.md` lists 23 hash-order sites that may reach dice or prompts, among them
     `skill_behaviour/registry.rs:67` (equal-priority hooks run in hash order),

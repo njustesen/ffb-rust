@@ -40,6 +40,14 @@ pub fn apply_moving_activation_updates(pos: &mut Position, slot: Slot, action: P
     update_move_squares(pos, pos.acting.flag(ap::JUMPING))
 }
 
+/// `util_server_steps::change_player_action(game, player, action, jumping)` for a player: the
+/// acting-player change, then the move squares. (The report and the dice decorations are not
+/// carried.)
+pub fn change_player_action(pos: &mut Position, slot: Slot, action: PlayerAction, jumping: bool) -> Result<(), Unported> {
+    crate::acting::change_acting_player(pos, slot, action, jumping)?;
+    update_move_squares(pos, jumping)
+}
+
 /// `UtilPlayer::has_ball`.
 pub fn has_ball(pos: &Position, slot: Slot) -> bool {
     let c = pos.board.coord(slot);
