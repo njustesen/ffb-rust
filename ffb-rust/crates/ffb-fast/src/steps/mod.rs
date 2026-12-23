@@ -70,17 +70,11 @@ pub mod set_defender;
 pub mod take_root;
 pub mod unchannelled_fury;
 // Group C: falls, injuries and the loose ball.
-#[cfg(feature = "wip_c")]
 pub mod apothecary;
-#[cfg(feature = "wip_c")]
 pub mod catch_scatter_throw_in;
-#[cfg(feature = "wip_c")]
 pub mod handle_drop_player_context;
-#[cfg(feature = "wip_c")]
 pub mod place_ball;
-#[cfg(feature = "wip_c")]
 pub mod steady_footing;
-#[cfg(feature = "wip_c")]
 pub mod trap_door;
 // Group D: the head of the Move sequence.
 pub mod dump_off;
@@ -270,6 +264,12 @@ wired! {
     UnchannelledFury => unchannelled_fury,
     BloodLust => blood_lust,
     SetDefender => set_defender,
+    SteadyFooting => steady_footing,
+    HandleDropPlayerContext => handle_drop_player_context,
+    PlaceBall => place_ball,
+    Apothecary => apothecary,
+    CatchScatterThrowIn => catch_scatter_throw_in,
+    TrapDoor => trap_door,
 }
 
 pub const fn ported(step: StepId) -> bool {
