@@ -336,6 +336,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 (opt::OVERTIME, id::OVERTIME),
                 (opt::ENABLE_GETTING_EVEN, id::ENABLE_GETTING_EVEN),
                 (opt::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM, id::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM),
+                (opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION, id::ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION),
             ] {
                 if ffb_model::option::util_game_option::is_option_enabled(game, key) {
                     bits |= bit;

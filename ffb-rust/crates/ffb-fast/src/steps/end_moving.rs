@@ -12,12 +12,10 @@
 //! action (branch 3), KICK_EM_BLITZ and PUTRID_REGURGITATION_MOVE, and in branch 5 the actions whose own test needs
 //! state that is not carried (hand over, foul, gaze, throw and kick team-mate).
 //!
-//! Payload: end turn, end player action, feeding allowed (only `Some(true)` is 1; `None` and
-//! the engine's default are 0), whether a move stack is held (the squares are `Ctx::path`),
-//! check forgo. `move_start` has no JSON key: it lives in `Entry::phase` ([`start_word`]).
+//! Payload: end turn, end player action, feeding allowed (the value + 1; 0 = `None`), whether
+//! a move stack is held (the squares are `Ctx::path`), check forgo. `move_start` has no JSON key: it lives in `Entry::phase` ([`start_word`]).
 //! Not held: the blood lust action, the block defender, the thrown player, the chainsaw and
-//! block kind flags, the dispatched action; a parameter that sets one answers `Recv::Unknown`,
-//! and so does FEEDING_ALLOWED false (the payload word cannot tell it from "not set").
+//! block kind flags, the dispatched action; a parameter that sets one answers `Recv::Unknown`.
 
 use crate::acting::Unported;
 use crate::board::{is_home_slot, NO_SLOT};
@@ -35,7 +33,7 @@ use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
 
 pub const END_TURN: usize = 0;
 pub const END_PLAYER_ACTION: usize = 1;
-/// 1 = `Some(true)`; 0 = `None` (the engine then takes true).
+/// 0 = `None` (the engine then takes true), 1 = `Some(false)`, 2 = `Some(true)`.
 pub const FEEDING_ALLOWED: usize = 2;
 /// 1 when the step holds a move stack with squares.
 pub const MOVE_STACK: usize = 3;
@@ -47,7 +45,7 @@ pub const START_UNHELD: u8 = 255;
 pub const FIELDS: &[Field] = &[
     Field::flag("endTurn", END_TURN),
     Field::flag("endPlayerAction", END_PLAYER_ACTION),
-    Field::flag("feedingAllowed", FEEDING_ALLOWED),
+    Field::flag("feedingAllowed", FEEDING_ALLOWED).plus_one(),
     Field::new("moveStack", MOVE_STACK, FieldKind::NonEmpty, 0),
     Field::flag("checkForgo", CHECK_FORGO),
 ];
@@ -92,8 +90,8 @@ fn end_action(e: &Entry, fx: &mut Fx) -> Flow {
     seqs::end_player_action(
         fx,
         &EndPlayerActionParams {
-            // `feeding_allowed.unwrap_or(true)`: a false is never held.
-            feeding_allowed: true,
+            // `feeding_allowed.unwrap_or(true)`
+            feeding_allowed: e.p[FEEDING_ALLOWED] != 1,
             end_player_action: true,
             end_turn: e.p[END_TURN] != 0,
             check_forgo: e.p[CHECK_FORGO] != 0,
@@ -202,12 +200,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::EndTurn => e.p[END_TURN] = (v != 0) as i16,
         ParamKey::EndPlayerAction => e.p[END_PLAYER_ACTION] = (v != 0) as i16,
         ParamKey::CheckForgo => e.p[CHECK_FORGO] = (v != 0) as i16,
-        ParamKey::FeedingAllowed => {
-            if v == 0 {
-                return Recv::Unknown;
-            }
-            e.p[FEEDING_ALLOWED] = 1;
-        }
+        ParamKey::FeedingAllowed => e.p[FEEDING_ALLOWED] = 1 + (v != 0) as i16,
         ParamKey::MoveStack => e.p[MOVE_STACK] = (v > 0) as i16,
         ParamKey::MoveStart => e.phase = start_word(Coord::unpack(v)),
         ParamKey::BloodLustAction | ParamKey::DispatchPlayerAction => {
@@ -405,6 +398,29 @@ mod tests {
         assert_eq!(pushed, want.pushed().to_vec());
     }
 
+    /// `set_parameter_feeding_allowed_accepted`, `feeding_allowed_defaults_to_true_when_not_set`:
+    /// the EndPlayerAction sequence gets the value, true when none was given.
+    #[test]
+    fn feeding_allowed_goes_into_the_end_of_the_action() {
+        for (given, feeding_allowed) in [(None, true), (Some(1), true), (Some(0), false)] {
+            let mut c = ctx();
+            mover(&mut c, Coord::new(5, 5), 6, 6);
+            let mut e = Entry::new(StepId::EndMoving);
+            if let Some(v) = given {
+                assert_eq!(set_param(&mut e, &Param { key: ParamKey::FeedingAllowed, v }), Recv::Consumed);
+            }
+            assert_eq!(e.p[FEEDING_ALLOWED], given.map_or(0, |v| v as i16 + 1));
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            let mut want = Box::new(Fx::new());
+            seqs::end_player_action(
+                &mut want,
+                &EndPlayerActionParams { feeding_allowed, end_player_action: true, end_turn: false, check_forgo: false },
+            );
+            assert_eq!(pushed, want.pushed().to_vec());
+        }
+    }
+
     #[test]
     fn parameters_are_consumed_as_the_engine_does() {
         let mut e = Entry::new(StepId::EndMoving);
@@ -413,7 +429,7 @@ mod tests {
         assert_eq!(give(ParamKey::EndPlayerAction, 1), Recv::Consumed);
         assert_eq!(give(ParamKey::CheckForgo, 1), Recv::Consumed);
         assert_eq!(give(ParamKey::FeedingAllowed, 1), Recv::Consumed);
-        assert_eq!(give(ParamKey::FeedingAllowed, 0), Recv::Unknown);
+        assert_eq!(give(ParamKey::FeedingAllowed, 0), Recv::Consumed);
         assert_eq!(give(ParamKey::UsingChainsaw, 0), Recv::Consumed);
         assert_eq!(give(ParamKey::UsingStab, 0), Recv::Pass);
         assert_eq!(give(ParamKey::UsingStab, 1), Recv::Unknown);

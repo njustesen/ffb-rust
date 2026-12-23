@@ -32,8 +32,7 @@
 //! `standFirmNoDropOnFailedDodge` on or with an opposing arm bar player next to the square
 //! left, a possible stalling roll at step 2 (the route search), a dialog or a bare accept that
 //! `reroll::choice` does not decide (Pro, a single-die skill), a command other than the two
-//! answers, a success that Diving Tackle could flip (the rescue offer), a dodger that ignores
-//! tackle zones when dodging (whether the property is cancelled is not carried), no acting
+//! answers, a success that Diving Tackle could flip (the rescue offer), no acting
 //! player, and an entry loaded from JSON whose `usingDivingTackle` reads false (absent and
 //! false load alike) when it is run from its start.
 //!
@@ -114,8 +113,9 @@ fn coord_word(v: i32) -> Option<i16> {
 
 /// The dodge modifiers of the acting player for `from` → `to` with no skill selected and
 /// without Diving Tackle: one per opposing tackle zone on `to` (not counting players without a
-/// tackle zone for dodging), 1 when an opponent with tackle zones on or next to `from` makes
-/// dodging harder, -1 each for Two Heads and Titchy.
+/// tackle zone for dodging; none for a dodger who ignores tackle zones when dodging), 1 when
+/// an opponent with tackle zones on or next to `from` makes dodging harder, -1 each for Two
+/// Heads and Titchy.
 fn modifier_sum(pos: &Position, from: Coord, to: Coord) -> i32 {
     let slot = pos.acting.slot;
     let opp_home = !is_home_slot(slot);
@@ -130,9 +130,13 @@ fn modifier_sum(pos: &Position, from: Coord, to: Coord) -> i32 {
             && pos.players[s as usize].has_prop(p) == want
     };
     let mut sum = 0;
-    for c in to.neighbours() {
-        if marks(c, prop::HAS_NO_TACKLEZONE_FOR_DODGING, false) {
-            sum += 1;
+    // `is_affected_by_tackle_zones`: no uncancelled ignoreTacklezonesWhenDodging (Stunty). No
+    // BB2025 skill cancels the property (`SkillId::properties_for`), so having it decides.
+    if !pos.players[slot as usize].has_prop(prop::IGNORE_TACKLEZONES_WHEN_DODGING) {
+        for c in to.neighbours() {
+            if marks(c, prop::HAS_NO_TACKLEZONE_FOR_DODGING, false) {
+                sum += 1;
+            }
         }
     }
     let harder = prop::MAKES_DODGING_HARDER;
@@ -285,9 +289,6 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
     }
     let pos = &mut ctx.pos;
     let p = &pos.players[slot as usize];
-    if p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_DODGING) {
-        return Flow::Unported;
-    }
     let from = Coord::unpack(e.p[FROM]);
     let to = if e.p[TO] == 0 { from } else { Coord::unpack(e.p[TO]) };
     let base = p.stats[stat::AG] as i32 + modifier_sum(pos, from, to);
@@ -640,9 +641,10 @@ mod tests {
     #[test]
     fn a_possible_stalling_roll_keeps_the_dodge_skill_from_re_rolling_on_its_own() {
         let carrier = |c: &mut Ctx<Fixed>| {
-            c.pos.board.set_coord(5, Coord::new(10, 10));
+            c.pos.board.set_coord(5, Coord::new(20, 10));
             c.pos.board.set_state(5, PState(STANDING | BIT_ACTIVE));
-            c.pos.g.ball = Coord::new(10, 10);
+            c.pos.players[5].stats[stat::MA] = 6;
+            c.pos.g.ball = Coord::new(20, 10);
             c.pos.g.ball_in_play = true;
             c.pos.g.ball_moving = false;
             c.pos.turn[0].turn_nr = 3;
@@ -650,8 +652,14 @@ mod tests {
         };
         let mut c = dodger_with(&[2], Some(SkillId::Dodge), 0);
         carrier(&mut c);
-        assert_eq!(stalling_roll_at_end_of_turn(&c.pos, 3), None);
+        assert_eq!(stalling_roll_at_end_of_turn(&c.pos, 3), Some(true));
         assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        // Out of reach of the end zone the carrier is not stalling.
+        let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 0);
+        carrier(&mut c);
+        c.pos.players[5].stats[stat::MA] = 4;
+        assert_eq!(stalling_roll_at_end_of_turn(&c.pos, 3), Some(false));
+        assert_eq!(run(&mut c, &mut entry()), Flow::Next);
         // After turn 6, without the option, or with the carrier done: no stalling roll.
         let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 0);
         carrier(&mut c);
@@ -683,6 +691,19 @@ mod tests {
         let mut c = ctx(&[4]);
         opponent(&mut c, 40, Coord::new(7, 5), None);
         assert_eq!(run(&mut c, &mut entry()), Flow::Next);
+        // `is_affected_by_tackle_zones`: a Stunty dodger counts none of them, but still the
+        // opponent who makes dodging harder.
+        let mut c = ctx(&[3]);
+        opponent(&mut c, 40, Coord::new(7, 5), None);
+        opponent(&mut c, 41, Coord::new(7, 6), None);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Stunty);
+        c.pos.players[3].set_skills(skills);
+        assert!(c.pos.players[3].has_prop(prop::IGNORE_TACKLEZONES_WHEN_DODGING));
+        assert_eq!(modifier_sum(&c.pos, FROM_SQ, TO_SQ), 0);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Next);
+        opponent(&mut c, 42, Coord::new(4, 5), Some(SkillId::PrehensileTail));
+        assert_eq!(modifier_sum(&c.pos, FROM_SQ, TO_SQ), 1);
     }
 
     #[test]

@@ -201,6 +201,8 @@ pub enum FieldKind {
     /// A list of up to two player ids → slot + 1 in seven bits each, the first lowest; `null`
     /// or `[]` → 0.
     PlayerPair,
+    /// A list → the number of its elements; `null` → 0.
+    Count,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.

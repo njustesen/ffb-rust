@@ -1,9 +1,9 @@
 //! bb2025 `StepForgoneStalling`: `ffb-engine/src/step/bb2025/shared/step_forgone_stalling.rs`.
 //!
 //! Ported: the three gates (turn mode REGULAR, CHECK_FORGO, the stalling option), the search for
-//! the playing team's active ball carrier, and guards 1 to 3 of `is_considered_stalling`
-//! (`select::is_considered_stalling`). Unported: guard 4 (the route search), a Squig Rage
-//! carrier, and the staller itself (`handle_staller`: the d6, the team's stalled mark, the
+//! the playing team's active ball carrier, and `is_considered_stalling`
+//! (`select::is_considered_stalling`). Unported: what that function does not decide (a Squig
+//! Rage carrier, a route over a trap door square), and the staller itself (`handle_staller`: the d6, the team's stalled mark, the
 //! steady footing context).
 //!
 //! Payload: CHECK_FORGO.
@@ -117,9 +117,14 @@ mod tests {
         c.pos.board.set_coord(40, Coord::new(11, 7));
         c.pos.board.set_state(40, PState(STANDING));
         assert_eq!(run(&mut c, true), Flow::Next);
-        // Unmarked: the route search decides, and it is not ported.
+        // Unmarked: the route search decides (guard 4). Out of reach of the end zone he is not
+        // stalling; within reach he is, and the staller is not ported.
         let mut c = ctx();
         carrier(&mut c, 3, STANDING | BIT_ACTIVE);
+        c.pos.players[3].stats[crate::state::stat::MA] = 6;
+        assert_eq!(run(&mut c, true), Flow::Next);
+        c.pos.board.set_coord(3, Coord::new(20, 7));
+        c.pos.g.ball = Coord::new(20, 7);
         assert_eq!(run(&mut c, true), Flow::Unported);
     }
 

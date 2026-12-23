@@ -597,6 +597,48 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
 }
 
+/// `handle_injury` for `InjuryTypeBlock` in the mode USE_ARMOUR_MODIFIERS_ONLY_AGAINST_TEAM_MATES
+/// with the attacker's chainsaw allowed, apothecary mode ANIMAL_SAVAGERY (the lash-out of
+/// `AnimalSavageryBehaviour::lash_out`): the attacker's Claws and Mighty Blow count on the
+/// armour roll whatever the teams, nothing of his on the injury roll.
+///
+/// `None` as [`handle_block`] (Claws with Mighty Blow, a chainsaw, an injury modification
+/// skill of the attacker, a defender that is not plain, an outcome that is not held).
+pub fn handle_savagery<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
+    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
+        return None;
+    }
+    let a = &ctx.pos.players[attacker as usize];
+    if !plain_defender(&ctx.pos.players[defender as usize]) || has_modification_skill(a) || a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) {
+        return None;
+    }
+    let av = ctx.pos.players[defender as usize].stats[stat::AV] as i32;
+    let claws = a.has_skill(SkillId::Claw) && av > 8;
+    let distracted = ctx.pos.board.state(attacker).is_some_and(|s| s.is_distracted());
+    let mighty_blow = if a.has_skill(SkillId::MightyBlow) && !distracted { Some(a.mighty_blow as i32) } else { None };
+    if claws && mighty_blow.is_some() {
+        return None;
+    }
+    let d1 = ctx.dice.d6(RollKind::Armour);
+    let d2 = ctx.dice.d6(RollKind::Armour);
+    let sum = d1 + d2;
+    let broken = if sum >= av {
+        true
+    } else if claws {
+        sum >= 8
+    } else if let Some(value) = mighty_blow {
+        sum + value >= av
+    } else {
+        false
+    };
+    let fallen = Injury { defender, mode: ApothecaryMode::AnimalSavagery, attacker, kind: kind::BLOCK, ..Injury::FALL };
+    if !broken {
+        return Some(fallen);
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
+}
+
 /// `UtilPlayer::find_offensive_foul_assists` less `find_defensive_foul_assists`.
 ///
 /// Offensive: a player of the fouler's team with tackle zones next to the defender, not the

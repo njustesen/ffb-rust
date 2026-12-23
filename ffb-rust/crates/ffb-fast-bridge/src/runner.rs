@@ -307,6 +307,7 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 },
                 FieldKind::Player => map.slot(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16,
                 FieldKind::HomeTeam => map.home_team(v.as_str().ok_or_else(bad)?).ok_or_else(bad)?,
+                FieldKind::Count => i16::try_from(v.as_array().ok_or_else(bad)?.len()).map_err(|_| bad())?,
                 FieldKind::PlayerPair => {
                     let ids = v.as_array().filter(|a| a.len() <= 2).ok_or_else(bad)?;
                     let mut w = 0i16;
@@ -439,6 +440,10 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 w[i / 2] |= (map.slot(id)? as i16 + 1) << (7 * (i % 2));
             }
             Some(Action::new(act::MVP_NOMINATION, w[0], w[1]))
+        }
+        // `StepAnimalSavagery::handle_command` reads only `player_id`.
+        EngineAction::PlayerChoice { player_id: Some(id), mode, .. } if mode == "ANIMAL_SAVAGERY" => {
+            Some(Action::new(act::SAVAGERY_TARGET, map.slot(id)? as i16, 0))
         }
         EngineAction::KickBall { coord } => Some(Action::new(act::KICK_BALL, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::Touchback { player_id } => Some(Action::new(act::TOUCHBACK, map.slot(player_id)? as i16, 0)),

@@ -1558,11 +1558,11 @@ pub enum ParamKey {
     Skip,
     BallOutOfBounds,
     TricksterTrigger,
-    /// HAND-ADDED, not from `scripts/fast_gen_enums.py` (a regeneration must keep it): not an
-    /// engine parameter. The engine's `InjuryResult` carries its dice; the fast `Injury` does
-    /// not, and the referee reads two facts of them: `StepFoul` publishes them here (bit 0: the
-    /// armour dice are a double, bit 1: the injury dice are), and `StepReferee`, the only step
-    /// that takes the key, consumes it.
+    /// Not an engine parameter (`FAST_ONLY_PARAM_KEYS` of `scripts/fast_gen_enums.py`). The
+    /// engine's `InjuryResult` carries its dice; the fast `Injury` does not, and the referee
+    /// reads two facts of them: `StepFoul` publishes them here (bit 0: the armour dice are a
+    /// double, bit 1: the injury dice are), and `StepReferee`, the only step that takes the
+    /// key, consumes it.
     FoulDoubles,
 }
 

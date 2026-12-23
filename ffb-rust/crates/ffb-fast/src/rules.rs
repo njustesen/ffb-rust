@@ -102,6 +102,9 @@ pub mod act {
     /// `Action::PlayerChoice` of mode MVP: the nominated players in their order, up to four,
     /// slot + 1 in seven bits each: two in `a`, two in `b`.
     pub const MVP_NOMINATION: u8 = 23;
+    /// `Action::PlayerChoice` of mode ANIMAL_SAVAGERY with one player: `a` = the chosen
+    /// player's slot.
+    pub const SAVAGERY_TARGET: u8 = 24;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

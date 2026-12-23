@@ -407,6 +407,8 @@ pub mod opt {
     pub const END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM: u16 = 1 << 7;
     /// `extraMvp`: two MVPs a team.
     pub const EXTRA_MVP: u16 = 1 << 8;
+    /// `animalSavageryLashOutEndsActivation` (on unless the game stores "false").
+    pub const SAVAGERY_LASH_OUT_ENDS_ACTIVATION: u16 = 1 << 9;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and

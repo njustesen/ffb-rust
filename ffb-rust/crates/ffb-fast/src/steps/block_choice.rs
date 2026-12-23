@@ -4,15 +4,18 @@
 //! Ported: every result of the chosen die for a defender without a skill against Defender
 //! Stumbles. Attacker Down: the defender gets his old state back and the attacker is FALLING.
 //! Both Down: the jump to the Juggernaut label. Push Back: the old state and the pushback.
-//! Defender Stumbles and Defender Down: the defender is FALLING, and the pushback. The pushback
+//! Defender Stumbles and Defender Down: the defender is FALLING, and the pushback. Defender
+//! Stumbles against Dodge (`ignoreDefenderStumblesResult`): the jump to the dodge label (the
+//! BlockDodge step, not ported), unless the attacker's Tackle
+//! (`cancelsIgnoreDefenderStumblesResult`) applies: then the fall and the pushback. The pushback
 //! (`init_pushback`) publishes the starting square: the defender's square with the direction
 //! from the attacker.
 //!
 //! Unported:
 //! - no result (the engine step would wait without a question);
-//! - Defender Stumbles against a defender with Dodge (`ignoreDefenderStumblesResult`) or an
-//!   unused Watch Out (`ignoresDefenderStumblesResultForFirstBlock`): Tackle, the option
-//!   `rightStuffCancelsTackle` (game options are not held) and the BlockDodge step follow;
+//! - Defender Stumbles against a defender without Dodge and with an unused Watch Out
+//!   (`ignoresDefenderStumblesResultForFirstBlock`), or with Dodge and Right Stuff against an
+//!   attacker whose Tackle applies (the option `rightStuffCancelsTackle` is not held);
 //! - a pushback by an attacker with Strip Ball (`forceOpponentToDropBallOnPushback`) of a
 //!   defender on the ball's square.
 //!
@@ -24,7 +27,7 @@
 //! the number of dice, the index, the two report flags and the roll id. The dice themselves are
 //! not held.
 
-use crate::board::NO_SLOT;
+use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::{Label, ParamKey};
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -131,7 +134,22 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         result::POW_PUSHBACK => {
             if defender != NO_SLOT {
                 let d = &pos.players[defender as usize];
-                if d.has_prop(prop::IGNORE_DEFENDER_STUMBLES_RESULT) || d.has_unused_prop(prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
+                if d.has_prop(prop::IGNORE_DEFENDER_STUMBLES_RESULT) {
+                    // Dodge: an attacker who cancels it (Tackle; not one who may block a
+                    // team-mate, against a team-mate) knocks the defender down all the same.
+                    let tackle = attacker != NO_SLOT && {
+                        let a = &pos.players[attacker as usize];
+                        a.has_prop(prop::CANCELS_IGNORE_DEFENDER_STUMBLES_RESULT)
+                            && !(a.has_prop(prop::CAN_BLOCK_SAME_TEAM_PLAYER) && is_home_slot(attacker) == is_home_slot(defender))
+                    };
+                    if !tackle {
+                        return Flow::Goto(Label::from_u8(e.p[GOTO_ON_DODGE] as u8));
+                    }
+                    // The option `rightStuffCancelsTackle` is not held.
+                    if d.has_prop(prop::IGNORE_TACKLE_WHEN_BLOCKED) {
+                        return Flow::Unported;
+                    }
+                } else if d.has_unused_prop(prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
                     return Flow::Unported;
                 }
             }
@@ -304,22 +322,51 @@ mod tests {
         }
     }
 
-    /// `pow_pushback_with_dodge_goes_to_dodge_label` and the Tackle tests: unported; so are
-    /// Strip Ball on the carrier and a step without a result.
+    fn skill(c: &mut Ctx<SeededDice>, slot: Slot, ids: &[SkillId]) {
+        let mut skills = SkillSet::EMPTY;
+        for id in ids {
+            skills.insert(*id);
+        }
+        c.pos.players[slot as usize].set_skills(skills);
+    }
+
+    /// `pow_pushback_with_dodge_goes_to_dodge_label` and the Tackle tests: Dodge goes to the
+    /// dodge label and changes nothing; Tackle knocks the defender down all the same.
+    #[test]
+    fn defender_stumbles_against_dodge() {
+        let mut c = game();
+        skill(&mut c, DEF, &[SkillId::Dodge]);
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Goto(Label::DODGE_BLOCK), vec![]));
+        assert_eq!(c.pos.board.state(DEF), Some(PState(BLOCKED | BIT_ACTIVE)));
+        // Dodge does not matter for the other results.
+        assert_eq!(run(&mut c, &mut step(result::POW)).0, Flow::Goto(Label::PUSHBACK));
+        let mut c = game();
+        skill(&mut c, DEF, &[SkillId::Dodge]);
+        skill(&mut c, ATT, &[SkillId::Tackle]);
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Goto(Label::PUSHBACK), vec![square()]));
+        assert_eq!(c.pos.board.state(DEF), Some(PState(FALLING | BIT_ACTIVE)));
+        // Right Stuff against Tackle hangs on an option that is not held; without Tackle it
+        // does not matter.
+        let mut c = game();
+        skill(&mut c, DEF, &[SkillId::Dodge, SkillId::RightStuff]);
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)).0, Flow::Goto(Label::DODGE_BLOCK));
+        skill(&mut c, ATT, &[SkillId::Tackle]);
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Unported, vec![]));
+        assert_eq!(c.pos.board.state(DEF), Some(PState(BLOCKED | BIT_ACTIVE)));
+        // An unused Watch Out: unported.
+        let mut c = game();
+        skill(&mut c, DEF, &[SkillId::WatchOut]);
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Unported, vec![]));
+    }
+
+    /// Strip Ball on the carrier and a step without a result are unported.
     #[test]
     fn the_unported_branches_change_nothing() {
         let skilled = |slot: Slot, id: SkillId| {
             let mut c = game();
-            let mut skills = SkillSet::EMPTY;
-            skills.insert(id);
-            c.pos.players[slot as usize].set_skills(skills);
+            skill(&mut c, slot, &[id]);
             c
         };
-        let mut c = skilled(DEF, SkillId::Dodge);
-        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Unported, vec![]));
-        assert_eq!(c.pos.board.state(DEF), Some(PState(BLOCKED | BIT_ACTIVE)));
-        // Dodge does not matter for the other results.
-        assert_eq!(run(&mut c, &mut step(result::POW)).0, Flow::Goto(Label::PUSHBACK));
         let mut c = skilled(ATT, SkillId::StripBall);
         assert_eq!(run(&mut c, &mut step(result::PUSHBACK)).0, Flow::Goto(Label::PUSHBACK));
         let mut c = skilled(ATT, SkillId::StripBall);
