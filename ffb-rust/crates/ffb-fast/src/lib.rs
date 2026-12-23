@@ -14,6 +14,7 @@ pub mod dice;
 pub mod enums;
 pub mod geom;
 pub mod machine;
+pub mod moves;
 pub mod props;
 pub mod pstate;
 pub mod rules;

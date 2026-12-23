@@ -18,6 +18,8 @@ pub mod stack_convert;
 mod acting_tests;
 #[cfg(test)]
 mod enum_tests;
+#[cfg(test)]
+mod moves_tests;
 
 #[cfg(test)]
 mod dice_tests;
