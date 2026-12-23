@@ -28,3 +28,6 @@ pub mod model_agent;
 mod behaviour;
 mod replay_record;
 mod debug_rng;
+// FAST_CORE_SPEC §F: team construction for the fast-core bridge. Not declared in `main.rs`, so
+// the `ffb-parity` binary is built from the same sources as before.
+pub mod harness_api;
