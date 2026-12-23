@@ -440,6 +440,49 @@ pub fn blitz_block(fx: &mut Fx, params: &BlitzBlockParams) {
     push(fx, &seq);
 }
 
+/// `generator/bb2025/throw_team_mate.rs` `ThrowTeamMateParams`. The target coordinate is never
+/// held by the step that builds the sequence: none.
+pub struct ThrowTeamMateParams {
+    pub thrown_player: Slot,
+    pub is_kicked: bool,
+}
+
+/// `ThrowTeamMate::build_sequence`.
+pub fn throw_team_mate(fx: &mut Fx, params: &ThrowTeamMateParams) {
+    let mut seq = Seq::new();
+    let end = Label::END_THROW_TEAM_MATE;
+    let kicked = params.is_kicked as i32;
+    let landed = Label::END_SCATTER_PLAYER as i32;
+    let init = [(K::GotoLabelOnEnd, end as i32), (K::IsKickedPlayer, kicked), (K::ThrownPlayerId, params.thrown_player as i32)];
+    let n = if params.thrown_player == crate::board::NO_SLOT { 2 } else { 3 };
+    seq.add(StepId::InitThrowTeamMate, &init[..n]);
+    Activation { eventual_defender: params.thrown_player, ..Activation::new(end) }.add_to(&mut seq);
+    seq.add(
+        StepId::AlwaysHungry,
+        &[
+            (K::IsKickedPlayer, kicked),
+            (K::GotoLabelOnFailure, Label::EAT_TEAM_MATE as i32),
+            (K::GotoLabelOnSuccess, Label::RESOLVE_PASS as i32),
+        ],
+    );
+    seq.add(StepId::ThrowTeamMate, &[(K::IsKickedPlayer, kicked)]);
+    seq.add_labelled(StepId::DispatchScatterPlayer, Label::RESOLVE_PASS, &[(K::IsKickedPlayer, kicked)]);
+    seq.add_labelled(StepId::RightStuff, Label::RIGHT_STUFF, &[(K::IsKickedPlayer, kicked), (K::GotoLabelOnSuccess, landed)]);
+    seq.add(StepId::SteadyFooting, &[(K::GotoLabelOnSuccess, landed)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.jump(Label::APOTHECARY_THROWN_PLAYER);
+    seq.add_labelled(StepId::EatTeamMate, Label::EAT_TEAM_MATE, &[]);
+    seq.add_labelled(
+        StepId::Apothecary,
+        Label::APOTHECARY_THROWN_PLAYER,
+        &[(K::ApothecaryMode, ApothecaryMode::ThrownPlayer as i32)],
+    );
+    seq.add_labelled(StepId::CatchScatterThrowIn, Label::END_SCATTER_PLAYER, &[]);
+    seq.add_labelled(StepId::ResetToMove, end, &[]);
+    seq.add(StepId::EndThrowTeamMate, &[]);
+    push(fx, &seq);
+}
+
 /// `generator/bb2025/end_player_action.rs` `EndPlayerActionParams`.
 pub struct EndPlayerActionParams {
     pub feeding_allowed: bool,

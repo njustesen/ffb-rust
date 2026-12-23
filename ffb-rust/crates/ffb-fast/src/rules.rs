@@ -87,6 +87,14 @@ pub mod act {
     /// second result), the bits above = the apothecary type named + 1 (0 = none; see
     /// `steps::apothecary::apo`).
     pub const USE_APOTHECARY: u8 = 18;
+    /// `Action::ActivatePlayer` with a choice whose folded target rides along
+    /// (`PlayerActionChoice::ThrowTeamMate` with the team-mate to throw,
+    /// `PlayerActionChoice::Foul` with the player to foul): `a` = the player's slot, `b` = the
+    /// declared `PlayerAction` in the low byte and the target's slot above it.
+    pub const ACTIVATE_WITH_TARGET: u8 = 19;
+    /// `Action::ThrowTeamMate { player_id, coord }`: `a` = the named player's slot, `b` = the
+    /// square as the command names it (home side), packed.
+    pub const THROW_TEAM_MATE: u8 = 20;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

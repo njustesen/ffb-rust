@@ -83,6 +83,9 @@ pub mod action {
     pub const STAND_UP: i16 = 9;
     pub const JUMP_UP: i16 = 10;
     pub const BLOCK: i16 = 11;
+    /// The engine's "THROW_TEAM_MATE". The Ballista registers a source for it, which
+    /// [`skill_for`] does not name: the step that re-rolls it turns such a thrower away.
+    pub const THROW_TEAM_MATE: i16 = 12;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -98,6 +101,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "standUp",
     "com.fumbbl.ffb.skill.common.JumpUp",
     "Block",
+    "Throw Team-Mate",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -731,7 +735,8 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::BLOCK);
+        assert_eq!(ACTION_NAMES.len() as i16, action::THROW_TEAM_MATE);
+        assert_eq!(ACTION_NAMES[action::THROW_TEAM_MATE as usize - 1], "Throw Team-Mate");
         assert_eq!(SOURCE_NAMES.len() as i16, source::SURE_HANDS);
         let f = source_field(2, 3);
         assert_eq!((f.at, f.shift, f.bits, f.bias, f.json), (2, 7, 4, 1, "reRollSource"));

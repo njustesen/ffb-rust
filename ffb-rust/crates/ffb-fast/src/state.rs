@@ -278,10 +278,15 @@ pub struct PlayerData {
     /// The player's position carries a keyword a seriously injured opponent can get even with
     /// (`Keyword::is_can_get_even_with`, the first half of `getting_even_keywords`).
     pub get_even_with: bool,
+    /// `Player.passing != 0`, the stat without modifiers: the throw team-mate roll's
+    /// `player_can_pass`. [`PlayerData::new`] sets it from the passing of `stats`; the bridge
+    /// writes the player's own.
+    pub can_pass: bool,
 }
 
 impl PlayerData {
     pub const EMPTY: PlayerData = PlayerData {
+        can_pass: false,
         lineman: false,
         loner: 0,
         niggling: 0,
@@ -310,6 +315,7 @@ impl PlayerData {
             loner: 0,
             niggling: 0,
             get_even_with: false,
+            can_pass: stats[stat::PA] != 0,
         };
         p.refresh();
         p

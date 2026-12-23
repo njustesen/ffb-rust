@@ -19,6 +19,7 @@ pub mod injury;
 pub mod limits;
 pub mod machine;
 pub mod moves;
+pub mod passing;
 pub mod props;
 pub mod pstate;
 pub mod reroll;

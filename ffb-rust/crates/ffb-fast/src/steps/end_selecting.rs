@@ -49,9 +49,21 @@ pub const DISPATCH: usize = 2;
 /// key for `move_start`, so a loaded entry holds none.
 pub const MOVE: usize = 3;
 pub const NR_OF_DICE: usize = 4;
+/// Bit 0: `check_forgo`. Bits 1 to 7: `thrown_player_id`, slot + 1 (0 = none).
 pub const CHECK_FORGO: usize = 5;
 
 const HAS_MOVE_STACK: i16 = 1;
+const F_CHECK_FORGO: i16 = 1;
+const THROWN_SHIFT: u8 = 1;
+const THROWN_MASK: i16 = 0x7f << THROWN_SHIFT;
+
+/// `thrown_player_id`, `NO_SLOT` for none.
+fn thrown_of(e: &Entry) -> Slot {
+    match (e.p[CHECK_FORGO] & THROWN_MASK) >> THROWN_SHIFT {
+        0 => NO_SLOT,
+        w => (w - 1) as Slot,
+    }
+}
 
 /// The JSON names of `PlayerAction` (`ffb-model` `PlayerAction::name`), each at its
 /// discriminant + 1; index 0 is no action.
@@ -123,7 +135,8 @@ pub const FIELDS: &[Field] = &[
     Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(DISPATCH_NAMES), 0),
     Field::new("moveStack", MOVE, FieldKind::NonEmpty, 0),
     Field::new("nrOfDice", NR_OF_DICE, FieldKind::Int, 0),
-    Field::flag("checkForgo", CHECK_FORGO),
+    Field::bit("checkForgo", CHECK_FORGO, 0),
+    Field::new("thrownPlayerId", CHECK_FORGO, FieldKind::Player, 0).plus_one().packed(THROWN_SHIFT, 7),
 ];
 pub const UNSET: &[&str] = &[
     "gazeVictimId",
@@ -135,7 +148,6 @@ pub const UNSET: &[&str] = &[
     "foulDefenderId",
     "targetCoordinate",
     "hailMaryPass",
-    "thrownPlayerId",
     "kickedPlayerId",
     "selectedBlockTargets",
     "targetPlayerId",
@@ -206,7 +218,7 @@ fn end_params(e: &Entry) -> seqs::EndPlayerActionParams {
         feeding_allowed: true,
         end_player_action: true,
         end_turn: e.p[END_TURN] != 0,
-        check_forgo: e.p[CHECK_FORGO] != 0,
+        check_forgo: e.p[CHECK_FORGO] & F_CHECK_FORGO != 0,
     }
 }
 
@@ -331,6 +343,13 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::block(fx, &seqs::BlockParams { block_defender: defender });
             Flow::Next
         }
+        // The ThrowTeamMate sequence with the thrown player the step holds. `kicked` and the
+        // target coordinate have no word (false and none); a kick is not ported.
+        PlayerAction::ThrowTeamMate => {
+            let thrown_player = if with_param { thrown_of(e) } else { NO_SLOT };
+            seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player, is_kicked: false });
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -349,7 +368,17 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::EndTurn => e.p[END_TURN] = (p.v != 0) as i16,
         ParamKey::EndPlayerAction => e.p[END_PLAYER_ACTION] = (p.v != 0) as i16,
-        ParamKey::CheckForgo => e.p[CHECK_FORGO] = (p.v != 0) as i16,
+        ParamKey::CheckForgo => e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !F_CHECK_FORGO | (p.v != 0) as i16,
+        ParamKey::ThrownPlayerId => {
+            let w = if p.v == NO_PLAYER as i32 {
+                0
+            } else if p.v >= 0 && p.v < SLOTS as i32 {
+                p.v as i16 + 1
+            } else {
+                return Recv::Unknown;
+            };
+            e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !THROWN_MASK | w << THROWN_SHIFT;
+        }
         ParamKey::DispatchPlayerAction => {
             if p.v == NONE as i32 {
                 e.p[DISPATCH] = 0;
@@ -388,7 +417,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         }
         // The engine's fields of these two have no "none".
         ParamKey::FoulDefenderId | ParamKey::TargetCoordinate => return Recv::Unknown,
-        ParamKey::GazeVictimId | ParamKey::ThrownPlayerId | ParamKey::KickedPlayerId | ParamKey::TargetPlayerId => {
+        ParamKey::GazeVictimId | ParamKey::KickedPlayerId | ParamKey::TargetPlayerId => {
             return unheld(p.v == NO_PLAYER as i32)
         }
         // USING_STAB false makes the engine's unset field `false`, which dispatches the same.
@@ -681,6 +710,7 @@ mod tests {
             PlayerAction::BlitzMove,
             PlayerAction::BlitzSelect,
             PlayerAction::KickEmBlitz,
+            PlayerAction::ThrowTeamMate,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {
@@ -927,7 +957,6 @@ mod tests {
             (ParamKey::FoulDefenderId, 40),
             (ParamKey::TargetCoordinate, Coord::new(5, 5).pack() as i32),
             (ParamKey::GazeVictimId, 40),
-            (ParamKey::ThrownPlayerId, 4),
             (ParamKey::KickedPlayerId, 4),
             (ParamKey::TargetPlayerId, 40),
             (ParamKey::UsingStab, 1),
@@ -946,6 +975,37 @@ mod tests {
             assert_eq!(give(&mut e, key, v), Recv::Unknown, "{key:?}");
             assert_eq!(e, step());
         }
+    }
+
+    /// `dispatch_player_action_throw_team_mate_pushes_sequence`: the ThrowTeamMate sequence,
+    /// with the thrown player THROWN_PLAYER_ID gave the step; the acting player's own action
+    /// builds it without one.
+    #[test]
+    fn a_dispatched_throw_team_mate_pushes_its_sequence_with_the_thrown_player() {
+        let want = |thrown| pushed_by(|fx| seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player: thrown, is_kicked: false }));
+        let mut c = acting(PlayerAction::ThrowTeamMate);
+        let mut e = dispatching(PlayerAction::ThrowTeamMate);
+        assert_eq!(give(&mut e, ParamKey::CheckForgo, 1), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::ThrownPlayerId, 4), Recv::Consumed);
+        assert_eq!(e.p[CHECK_FORGO], 1 | 5 << 1);
+        assert_eq!(give(&mut e, ParamKey::CheckForgo, 0), Recv::Consumed);
+        assert_eq!(thrown_of(&e), 4);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, want(4));
+        assert_eq!((pushed.len(), pushed[0].step), (27, StepId::InitThrowTeamMate));
+        assert_eq!(pushed[0].p[crate::steps::init_throw_team_mate::THROWN], 5);
+        assert!(pushed.iter().any(|p| p.step == StepId::SetDefender));
+        let last = pushed.last().unwrap();
+        assert_eq!((last.step, pushed[pushed.len() - 2].step, pushed[pushed.len() - 2].label), (StepId::EndThrowTeamMate, StepId::ResetToMove, Label::END_THROW_TEAM_MATE));
+        // Without the parameters: no thrown player, no SET_DEFENDER.
+        let mut held = step();
+        give(&mut held, ParamKey::ThrownPlayerId, 4);
+        let (_, pushed) = run(&mut c, &mut held);
+        assert_eq!(pushed, want(NO_SLOT));
+        assert_eq!(pushed.len(), 26);
+        assert_eq!(give(&mut held, ParamKey::ThrownPlayerId, NO_PLAYER as i32), Recv::Consumed);
+        assert_eq!(held, step());
     }
 
     /// Keys the engine step does not accept pass through unchanged.

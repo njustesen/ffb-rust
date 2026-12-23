@@ -312,6 +312,19 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             };
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
         }
+        // A team-mate throw declared with the team-mate to throw.
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action: PlayerActionChoice::ThrowTeamMate,
+            block_defender_id: Some(target),
+        } => Some(Action::new(
+            act::ACTIVATE_WITH_TARGET,
+            map.slot(player_id)? as i16,
+            ffb_fast::enums::PlayerAction::ThrowTeamMate as i16 | (map.slot(target)? as i16) << 8,
+        )),
+        EngineAction::ThrowTeamMate { player_id, coord } => {
+            Some(Action::new(act::THROW_TEAM_MATE, map.slot(player_id)? as i16, crate::convert::coord(*coord).ok()?.pack()))
+        }
         EngineAction::SelectPlayer { player_id } => Some(Action::new(act::SELECT_PLAYER, map.slot(player_id)? as i16, 0)),
         EngineAction::Block { defender_id } => Some(Action::new(act::BLOCK, map.slot(defender_id)? as i16, 0)),
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Block, block_defender_id } => {
@@ -452,6 +465,14 @@ pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, Str
     // EndSelecting on the stack cannot be loaded.
     if current.step != StepId::InitSelecting && stack.entries().iter().any(|e| e.step == StepId::EndSelecting) {
         return Err("EndSelecting below a waiting step (moveStart has no JSON key)".into());
+    }
+    // `StepResetToMove::action` has no JSON key (the engine step writes no fields). Only the
+    // Animal Savagery of its own sequence's activation sets it, and that runs after the first
+    // step of the sequence has stopped waiting: below a waiting InitThrowTeamMate the one
+    // ResetToMove holds none.
+    let resets = stack.entries().iter().filter(|e| e.step == StepId::ResetToMove).count();
+    if resets > (current.step == StepId::InitThrowTeamMate) as usize {
+        return Err("ResetToMove on the stack (its action has no JSON key)".into());
     }
     let pos = position_of(g.game(), map)?;
     let dice = SeededDice::resume(seed, g.rng_call_count(), collections_seed(g)?);
@@ -680,6 +701,49 @@ mod tests {
 
     fn load(s: &OracleStep) -> Result<Entry, String> {
         load_payload(s, &a_map())
+    }
+
+    /// The throw team-mate steps: the thrown player, the states, the coordinates (with their
+    /// phase bits), the re-roll state and the pass result load into their words.
+    #[test]
+    fn the_throw_team_mate_steps_load() {
+        use ffb_fast::geom::Coord;
+        use ffb_fast::steps::{end_selecting as es, end_throw_team_mate as et, init_throw_team_mate as it, throw_team_mate as tt};
+        use serde_json::json;
+        let map = a_map();
+        let id = map.id(2).unwrap().to_string();
+        let ld = |step, json| load_payload(&OracleStep { entry: Entry::new(step), json }, &map).unwrap();
+        let e = ld(StepId::EndSelecting, json!({"checkForgo": true, "thrownPlayerId": id}));
+        assert_eq!(e.p[es::CHECK_FORGO], 1 | 3 << 1);
+        let e = ld(
+            StepId::InitThrowTeamMate,
+            json!({"thrownPlayerId": id, "targetCoordinate": [3, 4], "endTurn": false, "endPlayerAction": true, "isKickedPlayer": false}),
+        );
+        assert_eq!(
+            (e.p[it::THROWN], e.p[it::TARGET], e.p[it::FLAGS], e.phase),
+            (3, Coord::new(3, 4).pack(), it::F_END_PLAYER_ACTION, it::PH_TARGET)
+        );
+        let e = ld(StepId::InitThrowTeamMate, json!({"thrownPlayerId": null, "targetCoordinate": null}));
+        assert_eq!((e.p, e.phase), ([0; 6], 0));
+        let e = ld(
+            StepId::ThrowTeamMate,
+            json!({"reRolledAction": "Throw Team-Mate", "reRollSource": "Team ReRoll", "thrownPlayerId": id,
+                "thrownPlayerState": 272, "thrownPlayerHasBall": true, "passResult": "INACCURATE", "isKickedPlayer": false}),
+        );
+        assert_eq!(e.p[tt::RR], 12 | 1 << 4 | tt::F_HAS_BALL | 2 << 10);
+        assert_eq!((e.p[tt::THROWN_STATE], e.p[tt::THROWN]), (272, 3));
+        let bullseye = OracleStep { entry: Entry::new(StepId::ThrowTeamMate), json: json!({"usingBullseye": true}) };
+        assert!(load_payload(&bullseye, &map).is_err());
+        let e = ld(
+            StepId::EndThrowTeamMate,
+            json!({"endTurn": true, "thrownPlayerId": id, "thrownPlayerState": 3, "oldDefenderState": 257,
+                "thrownPlayerHasBall": true, "thrownPlayerCoordinate": [14, 9], "playerAction": null, "checkForgo": true}),
+        );
+        assert_eq!(e.p[et::FLAGS], et::F_END_TURN | et::F_HAS_BALL | et::F_CHECK_FORGO | 3 << 4);
+        assert_eq!(
+            (e.p[et::THROWN_STATE], e.p[et::OLD_STATE], e.p[et::COORDINATE], e.phase),
+            (3, 257, Coord::new(14, 9).pack(), et::PH_COORDINATE)
+        );
     }
 
     /// A field the step's table does not name stops the entry when it is set, and only then.

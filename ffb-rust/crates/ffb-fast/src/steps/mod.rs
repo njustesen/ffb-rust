@@ -136,6 +136,12 @@ use kickoff::{
     scatter_roll, swarming, touchback,
 };
 pub mod pick_me_up;
+// Throw team-mate.
+pub mod always_hungry;
+pub mod throw_team_mate;
+pub mod end_throw_team_mate;
+pub mod init_throw_team_mate;
+pub mod reset_to_move;
 // The kick-off.
 pub mod setup;
 
@@ -382,6 +388,11 @@ wired! {
     KickoffAnimation => animation,
     Touchback => touchback,
     EndKickoff => end_kickoff,
+    InitThrowTeamMate => init_throw_team_mate,
+    AlwaysHungry => always_hungry,
+    ThrowTeamMate => throw_team_mate,
+    ResetToMove => reset_to_move,
+    EndThrowTeamMate => end_throw_team_mate,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -407,7 +418,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Setup => setup::command(ctx, e, a, fx),
         StepId::Kickoff => kick::command(ctx, e, a, fx),
         StepId::Touchback => touchback::command(ctx, e, a, fx),
+        StepId::InitThrowTeamMate => init_throw_team_mate::command(ctx, e, a, fx),
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
+        StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),

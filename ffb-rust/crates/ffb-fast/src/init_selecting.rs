@@ -175,6 +175,13 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     match a.kind {
         act::ACTIVATE => activate(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
         act::ACTIVATE_BLOCK => activate_block(&mut ctx.pos, e, fx, a.a as Slot, a.b),
+        act::ACTIVATE_WITH_TARGET => {
+            let target = a.b >> 8;
+            if target < 0 || target >= crate::board::SLOTS as i16 || (a.b & 0xff) as usize >= PlayerAction::COUNT {
+                return Flow::Unported;
+            }
+            activate_with_target(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8((a.b & 0xff) as u8), target)
+        }
         act::BLOCK => {
             // `client_block`: BLITZ with a target selection, else BLOCK; the defender, the five
             // block kinds (all false) and the alternate label of the Select sequence's jump
@@ -352,6 +359,25 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     }
 }
 
+/// The `Action::ActivatePlayer` arm for a THROW_TEAM_MATE declared with the team-mate to throw
+/// (the folded target): the declaration of the targetless throw, then the dispatch with the
+/// thrown player. Every other declared action is unported.
+fn activate_with_target(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction, target: i16) -> Flow {
+    let selectable = pos.is_active_team(slot)
+        && pos.board.state(slot).is_some_and(|ps| ps.is_active())
+        && !interrupted_by_dump_off(pos, slot);
+    if !selectable || !limits::allows(pos, slot, Some(declared)) {
+        return Flow::Continue;
+    }
+    if declared != PlayerAction::ThrowTeamMate {
+        return Flow::Unported;
+    }
+    match declare_targetless(pos, e, slot, declared) {
+        Ok(()) => execute_step(pos, e, fx, target, false),
+        Err(Unported(_)) => Flow::Unported,
+    }
+}
+
 /// The declarations `act::ACTIVATE` carries besides MOVE and BLITZ: PASS, HAND_OVER,
 /// THROW_TEAM_MATE and KICK_TEAM_MATE, each without its folded target.
 fn targetless_throw(a: PlayerAction) -> bool {
@@ -442,12 +468,19 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             .iter()
             .any(|a| e.p[DISPATCH] == dispatch_word(*a))
         {
-            if target != NO_PLAYER {
+            if target == NO_PLAYER {
+                pos.g.stalling = false;
+                fx.publish(ParamKey::EndPlayerAction, 1);
+                return Flow::Goto(label);
+            }
+            // With the team-mate to throw: the dispatch and the thrown player, for
+            // EndSelecting. (A pass, a hand-over and a kick with their target: not ported.)
+            if e.p[DISPATCH] != dispatch_word(PlayerAction::ThrowTeamMate) {
                 return Flow::Unported;
             }
-            pos.g.stalling = false;
-            fx.publish(ParamKey::EndPlayerAction, 1);
-            return Flow::Goto(label);
+            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::ThrowTeamMate as i32);
+            fx.publish(ParamKey::ThrownPlayerId, target as i32);
+            return if pos.acting.flag(ap::STANDING_UP) { Flow::Next } else { Flow::Goto(label) };
         }
         let standing_up = pos.acting.flag(ap::STANDING_UP);
         if e.p[DISPATCH] == dispatch_word(PlayerAction::Block) {
@@ -796,6 +829,42 @@ mod tests {
         c.pos.target = Some(crate::state::TargetSel::NEW);
         let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Pass as i16);
         assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_init_selecting.rs: a THROW_TEAM_MATE declared with the team-mate (the test that
+    /// asserts `ThrownPlayerId(Some("p2"))` is published): the dispatch and the thrown player
+    /// go to EndSelecting, the step jumps to its label; a prone thrower does not stand up.
+    #[test]
+    fn a_throw_team_mate_with_the_team_mate_is_dispatched() {
+        const MATE: i16 = 2;
+        for prone in [false, true] {
+            let mut c = game();
+            c.pos.g.stalling = true;
+            if prone {
+                c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
+            }
+            let mut e = step();
+            let mut fx = Box::new(Fx::new());
+            let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::ThrowTeamMate as i16 | MATE << 8);
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+            assert_eq!(
+                published(&fx),
+                vec![(ParamKey::DispatchPlayerAction, PlayerAction::ThrowTeamMate as i32), (ParamKey::ThrownPlayerId, MATE as i32)]
+            );
+            assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::ThrowTeamMate)));
+            assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(PlayerAction::ThrowTeamMate)));
+            assert!(!c.pos.acting.flag(ap::STANDING_UP));
+            assert!(c.pos.g.stalling);
+            assert_eq!(c.dice.calls, 0);
+        }
+        // The throw of the turn is used up: the player is skipped. Other actions: unported.
+        let mut c = game();
+        c.pos.active_turn().set_flag(crate::state::td::TTM_USED, true);
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::ThrowTeamMate as i16 | MATE << 8);
+        assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Continue);
+        assert_eq!(c.pos.acting.slot, NO_SLOT);
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::Pass as i16 | MATE << 8);
+        assert_eq!(command(&mut game(), &mut step(), &a, &mut Fx::new()), Flow::Unported);
     }
 
     /// `skip_inactive_selection`: a player who is not active, or of the other team, changes

@@ -484,6 +484,7 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
     d.base_agility = small(p.agility, "base AG")?;
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
     d.lineman = p.is_lineman;
+    d.can_pass = p.passing != 0;
     d.niggling = small(p.niggling_injury_count(), "niggling injuries")?;
     // `getting_even_keywords`: the attacker's half (the newest revision's keyword table).
     d.get_even_with = p

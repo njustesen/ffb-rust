@@ -1,0 +1,334 @@
+//! bb2025 `StepThrowTeamMate`: `ffb-engine/src/step/bb2025/ttm/step_throw_team_mate.rs` with the
+//! hook of `skill_behaviour/bb2025/throw_team_mate_behaviour.rs` (`execute_hook`; the hook runs
+//! for every thrower, whatever his skills), on the newest revision (BULLSEYE_SCATTER_CHOICE and
+//! BALLISTA_RE_ROLL_OFFERED on).
+//!
+//! Ported: the throw of a team-mate. The acting player has passed and is the thrower, a
+//! concession is no longer possible, the team's throw of the turn is used; one d6 against the
+//! distance and the pass modifiers of a team-mate throw (`passing::ttm_modifiers`); a throw
+//! that is not accurate is offered a re-roll once (the team re-roll); PASS_RESULT goes out and
+//! the sequence goes on. A declined offer publishes the first result without a die.
+//!
+//! Unported, each at its branch: a kicked team-mate (KICK_TEAM_MATE is another re-rolled
+//! action); a thrower with The Ballista when the throw is not accurate (the skill is offered as
+//! the re-roll source); an offer `reroll::offer` does not decide; every command but the
+//! answer to the offer.
+//!
+//! Payload: the thrown player's state (the `PlayerState` id, 0 = none; stored, never read by
+//! the step), one word with the re-roll state, `thrown_player_has_ball`, `kicked` and the pass
+//! result (`PassOutcome` discriminant + 1, 0 = none), and the thrown player (slot + 1).
+
+use crate::board::{NO_SLOT, SLOTS};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{ParamKey, SkillId};
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::passing::{evaluate_ttm, ttm_distance, ttm_modifiers, TtmResult};
+use crate::reroll::{self, action, Answered, Offer};
+use crate::rules::{Action, Ctx};
+use crate::stack::Entry;
+use crate::state::{ap, td};
+use crate::steps::block_ball_and_chain::state_word;
+use crate::steps::{Field, FieldKind, NO_PLAYER};
+
+pub const THROWN_STATE: usize = 0;
+/// Bits 0 to 7: the re-roll state (`reroll` payload convention, shift 0). Bit 8:
+/// `thrown_player_has_ball`. Bit 9: `kicked`. Bits 10 and 11: the pass result + 1.
+pub const RR: usize = 1;
+/// `thrown_player_id`: slot + 1, 0 = none.
+pub const THROWN: usize = 2;
+
+pub const F_HAS_BALL: i16 = 1 << 8;
+pub const F_KICKED: i16 = 1 << 9;
+const RESULT_SHIFT: u8 = 10;
+const RESULT_MASK: i16 = 3 << RESULT_SHIFT;
+
+/// `step_json::pass_result` by `PassOutcome` discriminant + 1 (the three a team-mate throw of
+/// BB2025 gives); the first entry stands for "none".
+pub const PASS_RESULT_NAMES: &[&str] = &["", "ACCURATE", "INACCURATE", "FUMBLE"];
+
+pub const FIELDS: &[Field] = &[
+    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::Int, 0),
+    reroll::action_field(RR, 0),
+    reroll::source_field(RR, 0),
+    Field::bit("thrownPlayerHasBall", RR, 8),
+    Field::bit("isKickedPlayer", RR, 9),
+    Field::new("passResult", RR, FieldKind::Names(PASS_RESULT_NAMES), 0).packed(RESULT_SHIFT, 2),
+    Field::new("thrownPlayerId", THROWN, FieldKind::Player, 0).plus_one(),
+];
+/// `usingBullseye` is written only once it is answered, which the newest revision never does
+/// in this step.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "usingBullseye"];
+
+/// The `PassResultParam` value of a result: the `PassOutcome` discriminant.
+pub const fn result_value(r: TtmResult) -> i32 {
+    r as i32
+}
+
+fn set_result(e: &mut Entry, v: i32) {
+    e.p[RR] = e.p[RR] & !RESULT_MASK | ((v as i16 + 1) << RESULT_SHIFT);
+}
+
+/// `handle_pass_result`: the stored result, FUMBLE without one.
+fn pass_result(e: &Entry, fx: &mut Fx) -> Flow {
+    let stored = (e.p[RR] & RESULT_MASK) >> RESULT_SHIFT;
+    fx.publish(ParamKey::PassResultParam, if stored == 0 { result_value(TtmResult::Fumble) } else { stored as i32 - 1 });
+    Flow::Next
+}
+
+/// `start` (`execute_step`: the hook).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
+    if e.p[RR] & F_KICKED != 0 {
+        return Flow::Unported;
+    }
+    pos.acting.set_flag(ap::HAS_PASSED, true);
+    pos.g.thrower = pos.acting.slot;
+    pos.g.concession_possible = false;
+    pos.active_turn().set_flag(td::TTM_USED, true);
+    let first = match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::THROW_TEAM_MATE) {
+        Answered::Unknown => return Flow::Unported,
+        // Declined, or the re-roll did not work: the first result stands.
+        Answered::Failed => return pass_result(e, fx),
+        Answered::ReRoll => false,
+        Answered::First => true,
+    };
+    let thrower = pos.acting.slot;
+    if thrower == NO_SLOT {
+        return Flow::Next;
+    }
+    let Some(distance) = ttm_distance(pos.board.coord(thrower), pos.g.pass_coordinate) else {
+        return Flow::Next;
+    };
+    // `ttm_mechanic.modifier_sum` (the distance) and the factory's modifiers.
+    let modifier_sum = distance + ttm_modifiers(pos, thrower);
+    let roll = ctx.dice.d6(RollKind::Other);
+    let can_pass = pos.players[thrower as usize].can_pass;
+    let result = evaluate_ttm(can_pass, pos, thrower, roll, modifier_sum);
+    set_result(e, result_value(result));
+    if result != TtmResult::Complete && first && can_pass {
+        // The Ballista is the re-roll skill of the offer.
+        if pos.players[thrower as usize].has_skill(SkillId::TheBallista) {
+            return Flow::Unported;
+        }
+        match reroll::ask(pos, &mut e.p[RR], 0, action::THROW_TEAM_MATE) {
+            Offer::Unknown => return Flow::Unported,
+            Offer::Asked => return Flow::Continue,
+            Offer::None => {}
+        }
+    }
+    pass_result(e, fx)
+}
+
+/// `handle_command`: a declined offer clears the source (the action stays); the step runs
+/// again.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if !reroll::answer(&mut e.p[RR], 0, a.kind) {
+        return Flow::Unported;
+    }
+    start(ctx, e, fx)
+}
+
+/// `set_parameter`; nothing is consumed. (GOTO_LABEL_ON_FAILURE is stored by the engine for
+/// another edition and is in no JSON.)
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    match p.key {
+        ParamKey::ThrownPlayerId => {
+            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
+                0
+            } else if p.v >= 0 && p.v < SLOTS as i32 {
+                p.v as i16 + 1
+            } else {
+                return Recv::Unknown;
+            }
+        }
+        ParamKey::ThrownPlayerState => match state_word(p.v) {
+            Some(w) => e.p[THROWN_STATE] = w,
+            None => return Recv::Unknown,
+        },
+        ParamKey::ThrownPlayerHasBall => e.p[RR] = e.p[RR] & !F_HAS_BALL | if p.v != 0 { F_HAS_BALL } else { 0 },
+        ParamKey::IsKickedPlayer => e.p[RR] = e.p[RR] & !F_KICKED | if p.v != 0 { F_KICKED } else { 0 },
+        ParamKey::PassResultParam => {
+            if !(0..=2).contains(&p.v) {
+                return Recv::Unknown;
+            }
+            set_result(e, p.v);
+        }
+        _ => {}
+    }
+    Recv::Pass
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::Slot;
+    use crate::enums::{PlayerAction, StepId};
+    use crate::geom::{Coord, Path};
+    use crate::pstate::{PState, BIT_ACTIVE, MOVING, PICKED_UP, STANDING};
+    use crate::reroll::source;
+    use crate::rules::act;
+    use crate::state::{stat, Position};
+
+    const THROWER: Slot = 1;
+    const MATE: Slot = 2;
+
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    /// A thrower with PA 5 at (10,7), the team-mate picked up next to him, a quick throw to
+    /// (12,7); `rerolls` team re-rolls.
+    fn game(dice: &'static [i32], rerolls: i8) -> Ctx<Fixed> {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.g.concession_possible = true;
+        pos.players[THROWER as usize].stats[stat::PA] = 5;
+        pos.players[THROWER as usize].can_pass = true;
+        pos.board.set_coord(THROWER, Coord::new(10, 7));
+        pos.board.set_state(THROWER, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(MATE, Coord::new(11, 7));
+        pos.board.set_state(MATE, PState(PICKED_UP | BIT_ACTIVE));
+        pos.acting.slot = THROWER;
+        pos.acting.action = Some(PlayerAction::ThrowTeamMate);
+        pos.g.pass_coordinate = Coord::new(12, 7);
+        pos.turn[0].rerolls = rerolls;
+        Ctx { pos, dice: Fixed(dice, 0), path: Path::EMPTY }
+    }
+
+    fn step() -> Entry {
+        Entry::new(StepId::ThrowTeamMate).with(THROWN, MATE as i16 + 1)
+    }
+
+    fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        out
+    }
+
+    /// `evaluate_ttm_pass_bb2025`: a 6 or the passing value after modifiers is accurate, a 1 or
+    /// a modified 1 fumbles, a player who cannot pass fumbles.
+    #[test]
+    fn the_throw_is_evaluated_as_the_engine_does() {
+        let c = game(&[], 0);
+        let eval = |roll, mods| evaluate_ttm(true, &c.pos, THROWER, roll, mods);
+        assert_eq!(eval(6, 3), TtmResult::Complete);
+        assert_eq!(eval(5, 0), TtmResult::Complete);
+        assert_eq!(eval(5, 1), TtmResult::Inaccurate);
+        assert_eq!(eval(2, 0), TtmResult::Inaccurate);
+        assert_eq!(eval(2, 1), TtmResult::Fumble);
+        assert_eq!(eval(1, -3), TtmResult::Fumble);
+        assert_eq!(evaluate_ttm(false, &c.pos, THROWER, 6, 0), TtmResult::Fumble);
+    }
+
+    /// An accurate throw: the flags, one die, PASS_RESULT, the next step; no offer.
+    #[test]
+    fn an_accurate_throw_publishes_its_result() {
+        let mut c = game(&[5], 1);
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 0)]);
+        assert!(c.pos.acting.flag(ap::HAS_PASSED));
+        assert_eq!(c.pos.g.thrower, THROWER);
+        assert!(!c.pos.g.concession_possible);
+        assert!(c.pos.turn[0].flag(td::TTM_USED));
+        assert_eq!(c.dice.1, 1);
+        assert_eq!(reroll::action_of(e.p[RR], 0), action::NONE);
+    }
+
+    /// A throw that is not accurate is offered the team re-roll; declined, the first result
+    /// goes out without another die; accepted, the second throw stands and the re-roll is spent.
+    #[test]
+    fn an_inaccurate_throw_is_offered_a_re_roll_once() {
+        let mut c = game(&[3], 1);
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert!(published(&fx).is_empty());
+        assert_eq!((reroll::action_of(e.p[RR], 0), reroll::source_of(e.p[RR], 0)), (action::THROW_TEAM_MATE, source::TEAM));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 1)]);
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (1, 1));
+
+        let mut c = game(&[3, 1], 1);
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 2)]);
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
+        // Without a re-roll the result goes out at once.
+        let mut c = game(&[3], 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 1)]);
+    }
+
+    /// A tackle zone on the thrower adds one: a 5 is no longer accurate. A player who cannot
+    /// pass fumbles and is offered nothing.
+    #[test]
+    fn the_modifiers_and_a_missing_passing_stat_count() {
+        let mut c = game(&[5], 0);
+        c.pos.board.set_coord(40, Coord::new(10, 8));
+        c.pos.board.set_state(40, PState(STANDING | BIT_ACTIVE));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 1)]);
+
+        let mut c = game(&[4], 1);
+        c.pos.players[THROWER as usize].can_pass = false;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 2)]);
+    }
+
+    /// Out of range: nothing is rolled or published. A kick and The Ballista are unported.
+    #[test]
+    fn the_branches_that_are_not_ported() {
+        let mut c = game(&[], 1);
+        c.pos.g.pass_coordinate = Coord::new(25, 7);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Next);
+        assert!(published(&fx).is_empty());
+        assert!(c.pos.turn[0].flag(td::TTM_USED));
+
+        let mut c = game(&[], 1);
+        let mut e = step();
+        set_param(&mut e, &Param { key: ParamKey::IsKickedPlayer, v: 1 });
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
+
+        let mut c = game(&[3], 1);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::TheBallista);
+        c.pos.players[THROWER as usize].set_skills(skills);
+        assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Unported);
+    }
+
+    #[test]
+    fn the_parameters_are_stored_and_pass() {
+        let mut e = Entry::new(StepId::ThrowTeamMate);
+        for (key, v) in [
+            (ParamKey::ThrownPlayerId, MATE as i32),
+            (ParamKey::ThrownPlayerState, 0x110),
+            (ParamKey::ThrownPlayerHasBall, 1),
+            (ParamKey::PassResultParam, 1),
+            (ParamKey::GotoLabelOnFailure, 3),
+        ] {
+            assert_eq!(set_param(&mut e, &Param { key, v }), Recv::Pass);
+        }
+        assert_eq!(e.p, [0x110, F_HAS_BALL | 2 << RESULT_SHIFT, MATE as i16 + 1, 0, 0, 0]);
+    }
+}
