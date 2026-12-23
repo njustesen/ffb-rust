@@ -163,7 +163,7 @@ mod tests {
     fn the_ported_kinds_are_listed() {
         assert!(<R as Steps>::ported(StepId::GotoLabel));
         assert!(<R as Steps>::ported(StepId::InitSelecting));
-        assert!(!<R as Steps>::ported(StepId::Move));
+        assert!(!<R as Steps>::ported(StepId::Pass));
     }
 
     /// step_init_selecting.rs `set_parameter`: the label, END_TURN and END_PLAYER_ACTION are

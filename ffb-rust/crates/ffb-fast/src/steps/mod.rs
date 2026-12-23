@@ -91,19 +91,12 @@ pub mod steady_footing;
 #[cfg(feature = "wip_c")]
 pub mod trap_door;
 // Group D: the head of the Move sequence.
-#[cfg(feature = "wip_d")]
 pub mod dump_off;
-#[cfg(feature = "wip_d")]
 pub mod foul_appearance;
-#[cfg(feature = "wip_d")]
 pub mod hypnotic_gaze;
-#[cfg(feature = "wip_d")]
 pub mod init_moving;
-#[cfg(feature = "wip_d")]
 pub mod move_;
-#[cfg(feature = "wip_d")]
 pub mod move_ball_and_chain;
-#[cfg(feature = "wip_d")]
 pub mod trickster;
 // Group E: the tail of the Move sequence.
 #[cfg(feature = "wip_e")]
@@ -169,11 +162,19 @@ pub struct Field {
     pub at: usize,
     pub kind: FieldKind,
     pub absent: i16,
+    /// Bits of `Entry::phase` that say "this field has a value" (0 for most fields). For an
+    /// optional coordinate or player whose payload word cannot show "none" (square (0,0) and
+    /// slot 0 are both 0, the value of a fresh entry).
+    pub phase: u8,
 }
 
 impl Field {
     pub const fn new(json: &'static str, at: usize, kind: FieldKind, absent: i16) -> Field {
-        Field { json, at, kind, absent }
+        Field { json, at, kind, absent, phase: 0 }
+    }
+    /// The same field, with `bits` of `Entry::phase` set when the JSON holds a value.
+    pub const fn written(self, bits: u8) -> Field {
+        Field { phase: bits, ..self }
     }
     /// A boolean, `false` when absent.
     pub const fn flag(json: &'static str, at: usize) -> Field {
@@ -255,6 +256,13 @@ wired! {
     InitInducement => init_inducement,
     EndInducement => end_inducement,
     PickMeUp => pick_me_up,
+    InitMoving => init_moving,
+    Move => move_,
+    FoulAppearance => foul_appearance,
+    DumpOff => dump_off,
+    Trickster => trickster,
+    HypnoticGaze => hypnotic_gaze,
+    MoveBallAndChain => move_ball_and_chain,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -272,6 +280,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::InitFeeding => init_feeding::command(ctx, e, a, fx),
         StepId::StallingPlayer => stalling_player::command(ctx, e, a, fx),
         StepId::EndFeeding => end_feeding::command(ctx, e, a, fx),
+        StepId::InitMoving => init_moving::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }
@@ -279,8 +288,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// `Step::init_parameter`: a parameter a sequence gives its step when it is built. The engine's
 /// default is `set_parameter`; a step that overrides `init_parameter` gets its own arm here.
 pub fn init_param(e: &mut Entry, p: &Param) {
-    #[allow(clippy::match_single_binding)]
     match e.step {
+        StepId::Trickster => trickster::init_param(e, p),
         _ => {
             let _ = set_param(e, p);
         }

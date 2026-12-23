@@ -69,6 +69,9 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     for f in def.fields {
         let v = obj.get(f.json).unwrap_or(&Value::Null);
         let bad = || format!("{:?}.{}: {v}", e.step, f.json);
+        if !v.is_null() {
+            e.phase |= f.phase;
+        }
         e.p[f.at] = if f.kind == FieldKind::NonEmpty {
             v.as_array().is_some_and(|a| !a.is_empty()) as i16
         } else if v.is_null() {
