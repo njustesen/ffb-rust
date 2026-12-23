@@ -186,6 +186,94 @@ pub fn move_(fx: &mut Fx, params: &MoveParams) {
     push(fx, &seq);
 }
 
+/// `generator/bb2025/block.rs` `BlockParams` for a regular block: the five block kinds (stab,
+/// chainsaw, vomit, breathe fire, chomp), `ask_for_block_kind` and `publish_defender` are false.
+pub struct BlockParams {
+    /// `block_defender_id`; `NO_SLOT` for none.
+    pub block_defender: Slot,
+}
+
+/// `Block::build_sequence` (JUMP_UP before FOUL_APPEARANCE, no STAND_UP; with the
+/// HANDLE_DROP_PLAYER_CONTEXT of the attacker's fall).
+pub fn block(fx: &mut Fx, params: &BlockParams) {
+    let mut seq = Seq::new();
+    let fl = Label::END_BLOCKING as i32;
+    let defender_dropped = Label::DEFENDER_DROPPED as i32;
+    let attacker_dropped = Label::ATTACKER_DROPPED as i32;
+    let init = [
+        (K::GotoLabelOnEnd, fl),
+        (K::UsingStab, 0),
+        (K::UsingChainsaw, 0),
+        (K::UsingVomit, 0),
+        (K::UsingBreatheFire, 0),
+        (K::UsingChomp, 0),
+        (K::AskForBlockKind, 0),
+        (K::PublishDefender, 0),
+        (K::BlockDefenderId, params.block_defender as i32),
+    ];
+    let has_defender = params.block_defender != crate::board::NO_SLOT;
+    seq.add(StepId::InitBlocking, if has_defender { &init[..] } else { &init[..8] });
+    let mut activation = Activation::new(Label::END_BLOCKING);
+    activation.old_defender = params.block_defender;
+    activation.eventual_defender = params.block_defender;
+    activation.add_to(&mut seq);
+    seq.add(StepId::JumpUp, &[(K::GotoLabelOnFailure, fl)]);
+    seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, fl)]);
+    seq.add(StepId::DumpOff, &[]);
+    seq.add(StepId::BlockStatistics, &[]);
+    seq.add(StepId::Dauntless, &[]);
+    seq.add(StepId::Trickster, &[]);
+    seq.add(StepId::PickUp, &[(K::GotoLabelOnFailure, Label::DROP_FALLING_PLAYERS as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::Stab, &[(K::GotoLabelOnSuccess, defender_dropped)]);
+    seq.add(StepId::BlockChainsaw, &[(K::GotoLabelOnSuccess, defender_dropped), (K::GotoLabelOnFailure, attacker_dropped)]);
+    seq.add(StepId::SteadyFooting, &[(K::GotoLabelOnSuccess, fl)]);
+    seq.add(StepId::ProjectileVomit, &[(K::GotoLabelOnSuccess, defender_dropped), (K::GotoLabelOnFailure, attacker_dropped)]);
+    seq.add(
+        StepId::BreatheFire,
+        &[(K::GotoLabelOnSuccess, defender_dropped), (K::GotoLabelOnFailure, attacker_dropped), (K::GotoLabelOnEnd, fl)],
+    );
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32), (K::GotoLabelOnSuccess, fl)]);
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32), (K::GotoLabelOnSuccess, fl)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Chomp, &[(K::GotoLabelOnEnd, fl)]);
+    seq.add(StepId::GoForIt, &[(K::GotoLabelOnFailure, Label::STEADY_FOOTING as i32), (K::BallAndChainGfi, 1)]);
+    seq.add_labelled(StepId::SteadyFooting, Label::STEADY_FOOTING, &[(K::GotoLabelOnFailure, Label::NEXT as i32)]);
+    seq.add_labelled(StepId::BlockBallAndChain, Label::NEXT, &[(K::GotoLabelOnPushback, Label::PUSHBACK as i32)]);
+    seq.add(StepId::BlockRoll, &[]);
+    seq.add(
+        StepId::BlockChoice,
+        &[
+            (K::GotoLabelOnDodge, Label::DODGE_BLOCK as i32),
+            (K::GotoLabelOnJuggernaut, Label::JUGGERNAUT as i32),
+            (K::GotoLabelOnPushback, Label::PUSHBACK as i32),
+        ],
+    );
+    seq.jump(Label::DROP_FALLING_PLAYERS);
+    seq.add_labelled(StepId::Juggernaut, Label::JUGGERNAUT, &[(K::GotoLabelOnSuccess, Label::PUSHBACK as i32)]);
+    seq.add(StepId::BothDown, &[]);
+    seq.add(StepId::Wrestle, &[]);
+    seq.jump(Label::DROP_FALLING_PLAYERS);
+    seq.add_labelled(StepId::BlockDodge, Label::DODGE_BLOCK, &[]);
+    seq.add_labelled(StepId::Pushback, Label::PUSHBACK, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::CrowdPush as i32)]);
+    seq.add(StepId::Followup, &[]);
+    seq.add_labelled(StepId::DropFallingPlayers, Label::DROP_FALLING_PLAYERS, &[]);
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add_labelled(StepId::PlaceBall, Label::DEFENDER_DROPPED, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add_labelled(StepId::SteadyFooting, Label::ATTACKER_DROPPED, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::PlaceBall, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
+    seq.add_labelled(StepId::TrapDoor, Label::SCATTER_BALL, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::TrapDoor as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::EndBlocking, Label::END_BLOCKING, &[]);
+    push(fx, &seq);
+}
+
 /// `generator/bb2025/end_player_action.rs` `EndPlayerActionParams`.
 pub struct EndPlayerActionParams {
     pub feeding_allowed: bool,
@@ -250,6 +338,63 @@ mod tests {
 
     fn ids(seq: &[Entry]) -> Vec<StepId> {
         seq.iter().map(|e| e.step).collect()
+    }
+
+    /// generator/bb2025/block.rs tests: `block_sequence_starts_with_init_blocking`,
+    /// `block_sequence_ends_with_end_blocking`, `block_sequence_has_block_roll`,
+    /// `block_sequence_has_pushback_label`, `block_sequence_has_drop_falling_players_label`,
+    /// `block_sequence_defender_id_in_init_params`, the HANDLE_DROP_PLAYER_CONTEXT after the
+    /// attacker's STEADY_FOOTING, JUMP_UP / FOUL_APPEARANCE / DUMP_OFF without a STAND_UP, one
+    /// PICK_UP between TRICKSTER and CATCH_SCATTER_THROW_IN, nothing between FOLLOWUP and
+    /// DROP_FALLING_PLAYERS.
+    #[test]
+    fn the_block_sequence_has_the_engines_shape() {
+        use crate::steps::{block_choice, init_blocking};
+        let s = pushed(|fx| block(fx, &BlockParams { block_defender: 40 }));
+        let id = ids(&s);
+        let at = |step: StepId| id.iter().position(|i| *i == step).unwrap();
+        let labelled = |label: Label| s.iter().position(|e| e.label == label).unwrap();
+        assert_eq!(s.len(), 59);
+        assert_eq!(id[0], StepId::InitBlocking);
+        assert_eq!((s[58].step, s[58].label), (StepId::EndBlocking, Label::END_BLOCKING));
+        assert_eq!(id.iter().filter(|i| **i == StepId::BlockRoll).count(), 1);
+        assert_eq!(s[labelled(Label::PUSHBACK)].step, StepId::Pushback);
+        assert_eq!(s[labelled(Label::DROP_FALLING_PLAYERS)].step, StepId::DropFallingPlayers);
+        assert_eq!(s[0].p[init_blocking::DEFENDER], 41);
+        assert_eq!(s[0].p[init_blocking::GOTO_ON_END], Label::END_BLOCKING as i16);
+        assert_eq!(s[0].p[init_blocking::FLAGS], 0);
+        // The activation block carries the defender and fails to END_BLOCKING.
+        assert_eq!(id[1], StepId::InitActivation);
+        let jump_up = at(StepId::JumpUp);
+        assert_eq!(&id[jump_up..jump_up + 4], &[StepId::JumpUp, StepId::FoulAppearance, StepId::DumpOff, StepId::BlockStatistics]);
+        assert!(!id.contains(&StepId::StandUp));
+        let (trickster, pick_up) = (at(StepId::Trickster), at(StepId::PickUp));
+        assert_eq!(pick_up, trickster + 1);
+        assert_eq!(id[pick_up + 1], StepId::CatchScatterThrowIn);
+        assert_eq!(id.iter().filter(|i| **i == StepId::PickUp).count(), 1);
+        let attacker = labelled(Label::ATTACKER_DROPPED);
+        assert_eq!((id[attacker], id[attacker + 1]), (StepId::SteadyFooting, StepId::HandleDropPlayerContext));
+        assert_eq!(labelled(Label::DROP_FALLING_PLAYERS), at(StepId::Followup) + 1);
+        assert_eq!(id[at(StepId::Pushback) + 1], StepId::Apothecary);
+        // BLOCK_ROLL is followed by BLOCK_CHOICE with its three labels and the jump past the
+        // Both Down steps.
+        let roll = at(StepId::BlockRoll);
+        assert_eq!((id[roll - 1], s[roll - 1].label), (StepId::BlockBallAndChain, Label::NEXT));
+        assert_eq!(
+            s[roll + 1].p[..3],
+            [Label::DODGE_BLOCK as i16, Label::JUGGERNAUT as i16, Label::PUSHBACK as i16],
+            "{:?}",
+            block_choice::FIELDS[0]
+        );
+        assert_eq!(id[roll + 2], StepId::GotoLabel);
+        assert_eq!((id[roll + 3], s[roll + 3].label), (StepId::Juggernaut, Label::JUGGERNAUT));
+        assert_eq!((id[roll + 7], s[roll + 7].label), (StepId::BlockDodge, Label::DODGE_BLOCK));
+        assert_eq!(s[labelled(Label::DEFENDER_DROPPED)].step, StepId::PlaceBall);
+        assert_eq!(s[labelled(Label::SCATTER_BALL)].step, StepId::TrapDoor);
+        // Without a defender INIT_BLOCKING gets none.
+        let s = pushed(|fx| block(fx, &BlockParams { block_defender: crate::board::NO_SLOT }));
+        assert_eq!(s.len(), 58, "the activation block has no step for the defender");
+        assert_eq!(s[0].p[init_blocking::DEFENDER], 0);
     }
 
     /// generator/bb2025/select.rs tests: INIT_SELECTING first, END_SELECTING last,

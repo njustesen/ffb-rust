@@ -14,6 +14,11 @@
 //! clearing the multi-block targets while a player is marked as one (the lists are not
 //! carried).
 //!
+//! Also ported: the dispatch of BLOCK (the Block sequence, with the defender InitSelecting
+//! published). The defender has no payload word: it is kept in `Entry::phase` as slot + 1
+//! (0 = none), and `blockDefenderId` stays in `UNSET`, so a stack whose EndSelecting holds a
+//! defender is not entered (natively the step runs in the pass that gives it the defender).
+//!
 //! Payload: end turn, end player action, the action to dispatch, the move word, the number of
 //! dice (stored and never read, as in the engine), check forgo. Sixteen fields of the engine
 //! step have no word; their parameters are taken (consumed) only with the value the field
@@ -232,7 +237,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // parameters, or the acting player's without.
         return match dispatch {
             // The engine changes the player action first; the BlitzBlock generator is not there.
-            Some(PlayerAction::Blitz) => Flow::Unported,
+            // (A dispatched block under Blood Lust was not read from the engine: unported.)
+            Some(PlayerAction::Blitz) | Some(PlayerAction::Block) => Flow::Unported,
             // GAZE: the gaze victim is forgotten; it is never held.
             Some(dpa) => dispatch_player_action(ctx, e, fx, dpa, true),
             None => {
@@ -302,6 +308,13 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             pos.acting.set_flag(ap::FORGONE, true);
             end_action(fx)
         }
+        // The block kinds (stab, chainsaw, vomit, fire, chomp) have no word: they are false,
+        // the value a parameter may give them here.
+        PlayerAction::Block => {
+            let defender = if with_param && e.phase != 0 { (e.phase - 1) as Slot } else { NO_SLOT };
+            seqs::block(fx, &seqs::BlockParams { block_defender: defender });
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -350,8 +363,15 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             Ok(n) => e.p[NR_OF_DICE] = n,
             Err(_) => return Recv::Unknown,
         },
-        // The engine's fields of these three have no "none".
-        ParamKey::BlockDefenderId | ParamKey::FoulDefenderId | ParamKey::TargetCoordinate => return Recv::Unknown,
+        // `block_defender_id` lives in `Entry::phase` as slot + 1 (see the module text).
+        ParamKey::BlockDefenderId => {
+            if p.v < 0 || p.v >= SLOTS as i32 {
+                return Recv::Unknown;
+            }
+            e.phase = p.v as u8 + 1;
+        }
+        // The engine's fields of these two have no "none".
+        ParamKey::FoulDefenderId | ParamKey::TargetCoordinate => return Recv::Unknown,
         ParamKey::GazeVictimId | ParamKey::ThrownPlayerId | ParamKey::KickedPlayerId | ParamKey::TargetPlayerId => {
             return unheld(p.v == NO_PLAYER as i32)
         }
@@ -430,6 +450,10 @@ mod tests {
                 &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn, check_forgo },
             )
         })
+    }
+
+    fn block_seq(defender: Slot) -> Vec<Entry> {
+        pushed_by(|fx| seqs::block(fx, &seqs::BlockParams { block_defender: defender }))
     }
 
     fn move_seq(len: usize, start: Coord) -> Vec<Entry> {
@@ -562,8 +586,34 @@ mod tests {
         let (flow, pushed) = run(&mut c, &mut e);
         assert_eq!(flow, Flow::Next);
         assert_eq!(pushed, move_seq(0, Coord::NONE));
+        // A block: the Block sequence without the defender the step holds.
         let mut c = acting(PlayerAction::Block);
-        assert_eq!(run(&mut c, &mut step()).0, Flow::Unported);
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::BlockDefenderId, 40), Recv::Consumed);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, block_seq(NO_SLOT));
+    }
+
+    /// `dispatch_player_action_block_pushes_block_sequence`: the Block sequence, with the
+    /// defender BLOCK_DEFENDER_ID gave the step (`set_parameter_block_defender_id`).
+    #[test]
+    fn a_dispatched_block_pushes_the_block_sequence_with_its_defender() {
+        let mut c = acting(PlayerAction::Block);
+        let mut e = dispatching(PlayerAction::Block);
+        assert_eq!(give(&mut e, ParamKey::BlockDefenderId, 40), Recv::Consumed);
+        assert_eq!(e.p, dispatching(PlayerAction::Block).p, "the defender has no payload word");
+        let position = (c.pos.acting, c.pos.board.state(P1));
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, block_seq(40));
+        assert_eq!(pushed[0].step, StepId::InitBlocking);
+        assert_eq!((c.pos.acting, c.pos.board.state(P1)), position);
+        // Without a defender: the sequence that waits for one.
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::Block));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, block_seq(NO_SLOT));
+        assert_eq!(give(&mut step(), ParamKey::BlockDefenderId, NO_PLAYER as i32), Recv::Unknown);
     }
 
     /// The engine's Move arm: every action in it opens the Move sequence.
@@ -610,6 +660,7 @@ mod tests {
             PlayerAction::StandUp,
             PlayerAction::StandUpBlitz,
             PlayerAction::Forgo,
+            PlayerAction::Block,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {
@@ -625,7 +676,7 @@ mod tests {
             assert_eq!((c.pos.acting, c.pos.turn, c.pos.board.state(P1)), position);
         }
         assert_eq!(n, PlayerAction::COUNT - ported.len());
-        for a in [PlayerAction::Block, PlayerAction::Blitz, PlayerAction::BlitzMove, PlayerAction::Pass, PlayerAction::Foul] {
+        for a in [PlayerAction::Blitz, PlayerAction::BlitzMove, PlayerAction::Pass, PlayerAction::Foul] {
             assert!(!ported.contains(&a));
         }
     }
@@ -809,7 +860,6 @@ mod tests {
             assert_eq!(e, step());
         }
         let changed = [
-            (ParamKey::BlockDefenderId, 40),
             (ParamKey::BlockDefenderId, none_player),
             (ParamKey::FoulDefenderId, 40),
             (ParamKey::TargetCoordinate, Coord::new(5, 5).pack() as i32),

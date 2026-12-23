@@ -1,0 +1,359 @@
+//! bb2025 `StepEndBlocking`: `ffb-engine/src/step/bb2025/block/step_end_blocking.rs`, the last
+//! step of the Block sequence.
+//!
+//! Ported: the parameters (stored and consumed as the engine does) and the end of a plain BLOCK
+//! action: the touchdown check, the early end (END_TURN / END_PLAYER_ACTION: the defender is
+//! cleared and the EndPlayerAction sequence pushed), and the normal end (the BLOCKED states are
+//! taken back, the rush flag is set for the next move, the defender and the last defender are
+//! cleared and the EndPlayerAction sequence pushed).
+//!
+//! Unported, each before the step changes anything:
+//! - any action other than BLOCK (a blitz moves on, Kick 'em, Vicious Vines, The Flashing Blade,
+//!   a Ball and Chain move, Multiple Block);
+//! - a block kind (stab, chainsaw, vomit, fire, chomp) on the normal end, and
+//!   ALLOW_SECOND_BLOCK_ACTION;
+//! - a defender with an unused skill that ignores the first Defender Stumbles (it is marked
+//!   used here; which skill is not resolved);
+//! - a Blood Lust follow-up move;
+//! - an attacker whose Horns / Dauntless strength would be taken back, or with a skill that
+//!   forces a second block (Frenzy), moves after the block (Hit and Run), fouls after it (Pile
+//!   Driver) or vomits after it (Putrid Regurgitation): each is a dialog, a new sequence or a
+//!   mark on a skill.
+//!
+//! Not carried, so written nowhere: the multi-block targets and the dice decorations of the
+//! field model (both cleared here).
+//!
+//! Payload: three flags, the old defender state (`PlayerState` id, 0 = none), the Blood Lust
+//! action (discriminant + 1) and one packed word. The three player lists have no word: an
+//! INJURY_RESULT or a TARGET_PLAYER_ID with a player is `Recv::Unknown`.
+
+use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::dice::Dice;
+use crate::enums::{ParamKey, PlayerAction};
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::moves::is_next_move_going_for_it;
+use crate::props::prop;
+use crate::pstate::{PState, BLOCKED, STANDING};
+use crate::rules::Ctx;
+use crate::seqs;
+use crate::stack::Entry;
+use crate::state::{ap, stat, Position};
+use crate::steps::block_ball_and_chain::state_word;
+use crate::steps::end_feeding::check_touchdown;
+use crate::steps::{Field, FieldKind, NO_PLAYER};
+
+pub const END_TURN: usize = 0;
+pub const END_PLAYER_ACTION: usize = 1;
+pub const DEFENDER_PUSHED: usize = 2;
+pub const OLD_DEFENDER_STATE: usize = 3;
+/// `bloodlust_action`: discriminant + 1, 0 = none.
+pub const BLOODLUST_ACTION: usize = 4;
+pub const FLAGS: usize = 5;
+
+pub const F_USING_STAB: i16 = 1 << 0;
+pub const F_USING_CHAINSAW: i16 = 1 << 1;
+pub const F_USING_VOMIT: i16 = 1 << 2;
+pub const F_USING_BREATHE_FIRE: i16 = 1 << 3;
+pub const F_USING_CHOMP: i16 = 1 << 4;
+pub const F_ALLOW_SECOND_BLOCK_ACTION: i16 = 1 << 5;
+pub const F_ADD_BLOCK_DIE_HANDLED: i16 = 1 << 6;
+pub const F_CHECK_FORGO: i16 = 1 << 7;
+const KINDS: i16 = F_USING_STAB | F_USING_CHAINSAW | F_USING_VOMIT | F_USING_BREATHE_FIRE | F_USING_CHOMP;
+
+pub const FIELDS: &[Field] = &[
+    Field::flag("endTurn", END_TURN),
+    Field::flag("endPlayerAction", END_PLAYER_ACTION),
+    Field::flag("defenderPushed", DEFENDER_PUSHED),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("playerAction", BLOODLUST_ACTION, FieldKind::PlayerAction, 0).plus_one(),
+    Field::bit("usingStab", FLAGS, 0),
+    Field::bit("usingChainsaw", FLAGS, 1),
+    Field::bit("usingVomit", FLAGS, 2),
+    Field::bit("usingBreatheFire", FLAGS, 3),
+    Field::bit("usingChomp", FLAGS, 4),
+    Field::bit("allowSecondBlockAction", FLAGS, 5),
+    Field::bit("addBlockDieHandled", FLAGS, 6),
+    Field::bit("checkForgo", FLAGS, 7),
+    // The three answers: unset 0, false 1, true 2.
+    Field::flag("usingPileDriver", FLAGS).plus_one().packed(8, 2),
+    Field::flag("usingHitAndRun", FLAGS).plus_one().packed(10, 2),
+    Field::flag("usingPutridRegurgitation", FLAGS).plus_one().packed(12, 2),
+];
+pub const UNSET: &[&str] = &["playerIds", "playerId", "playerIdsHit"];
+
+fn flag(e: &Entry, bit: i16) -> bool {
+    e.p[FLAGS] & bit != 0
+}
+
+fn set_flag(e: &mut Entry, bit: i16, v: bool) {
+    if v {
+        e.p[FLAGS] |= bit;
+    } else {
+        e.p[FLAGS] &= !bit;
+    }
+}
+
+/// `remove_player_block_states`: every BLOCKED player stands again; the defender returns to a
+/// prone or stunned old state.
+pub fn remove_player_block_states(pos: &mut Position, old_defender_state: PState) {
+    let defender = pos.g.defender;
+    let mut s = 0;
+    while s < SLOTS {
+        let slot = s as Slot;
+        s += 1;
+        let Some(state) = pos.board.state(slot) else { continue };
+        if state.base() != BLOCKED {
+            continue;
+        }
+        let base = if slot == defender && old_defender_state.is_prone_or_stunned() { old_defender_state.base() } else { STANDING };
+        pos.board.set_state(slot, state.change_base(base));
+    }
+}
+
+/// `start` (`execute_step`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
+    let attacker = pos.acting.slot;
+    if pos.acting.action != Some(PlayerAction::Block) || attacker == NO_SLOT {
+        return Flow::Unported;
+    }
+    let regular_block = e.p[FLAGS] & KINDS == 0;
+    let defender = pos.g.defender;
+    if regular_block && defender != NO_SLOT && pos.players[defender as usize].has_unused_prop(prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
+        return Flow::Unported;
+    }
+    let end_turn = e.p[END_TURN] != 0 || check_touchdown(pos);
+    if end_turn || e.p[END_PLAYER_ACTION] != 0 {
+        e.p[END_TURN] = end_turn as i16;
+        pos.g.defender = NO_SLOT;
+        seqs::end_player_action(
+            fx,
+            &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn, check_forgo: flag(e, F_CHECK_FORGO) },
+        );
+        return Flow::Next;
+    }
+    if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
+        return Flow::Unported;
+    }
+    if !regular_block || flag(e, F_ALLOW_SECOND_BLOCK_ACTION) {
+        return Flow::Unported;
+    }
+    let p = &pos.players[attacker as usize];
+    let lifts_strength = p.has_prop(prop::ADD_STRENGTH_ON_BLITZ) || p.has_prop(prop::CAN_ROLL_TO_MATCH_OPPONENTS_STRENGTH);
+    if lifts_strength && pos.acting.strength != p.stats[stat::ST] as i16 {
+        return Flow::Unported;
+    }
+    if p.has_prop(prop::FORCE_SECOND_BLOCK)
+        || p.has_prop(prop::CAN_FOUL_AFTER_BLOCK)
+        || p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK)
+        || p.has_prop(prop::CAN_MOVE_AFTER_BLOCK)
+    {
+        return Flow::Unported;
+    }
+    if e.p[OLD_DEFENDER_STATE] != 0 {
+        remove_player_block_states(pos, PState(e.p[OLD_DEFENDER_STATE] as u32));
+    }
+    let rush = is_next_move_going_for_it(pos);
+    pos.acting.set_flag(ap::GOES_FOR_IT, rush);
+    // No skill of the three: each answer is "no".
+    e.p[FLAGS] = (e.p[FLAGS] & 0xff) | (1 << 8) | (1 << 10) | (1 << 12);
+    pos.g.defender = NO_SLOT;
+    pos.g.last_defender = NO_SLOT;
+    seqs::end_player_action(fx, &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn: false, check_forgo: false });
+    Flow::Next
+}
+
+/// `set_parameter` with `consumes_parameter`.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    let on = p.v != 0;
+    match p.key {
+        ParamKey::EndTurn => e.p[END_TURN] = on as i16,
+        ParamKey::CheckForgo => set_flag(e, F_CHECK_FORGO, on),
+        ParamKey::EndPlayerAction => e.p[END_PLAYER_ACTION] = on as i16,
+        ParamKey::DefenderPushed => e.p[DEFENDER_PUSHED] = on as i16,
+        ParamKey::BloodLustAction => {
+            if p.v < -1 || p.v >= i16::MAX as i32 {
+                return Recv::Unknown;
+            }
+            e.p[BLOODLUST_ACTION] = p.v as i16 + 1;
+        }
+        ParamKey::UsingStab => set_flag(e, F_USING_STAB, on),
+        ParamKey::UsingChainsaw => set_flag(e, F_USING_CHAINSAW, on),
+        ParamKey::UsingVomit => set_flag(e, F_USING_VOMIT, on),
+        ParamKey::UsingBreatheFire => set_flag(e, F_USING_BREATHE_FIRE, on),
+        ParamKey::UsingChomp => set_flag(e, F_USING_CHOMP, on),
+        ParamKey::AllowSecondBlockAction => {
+            set_flag(e, F_ALLOW_SECOND_BLOCK_ACTION, on);
+            return Recv::Pass;
+        }
+        // `Some(state)`: a state with id 0 would read as none here.
+        ParamKey::OldDefenderState => match state_word(p.v) {
+            Some(w) if w != 0 => e.p[OLD_DEFENDER_STATE] = w,
+            _ => return Recv::Unknown,
+        },
+        ParamKey::InjuryResult => return Recv::Unknown,
+        ParamKey::TargetPlayerId => {
+            if p.v != NO_PLAYER as i32 {
+                return Recv::Unknown;
+            }
+        }
+        _ => return Recv::Pass,
+    }
+    Recv::Consumed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::{SkillId, StepId};
+    use crate::geom::{Coord, Path};
+    use crate::pstate::{BIT_ACTIVE, MOVING, PRONE};
+    use crate::state::SkillSet;
+
+    const ATT: Slot = 1;
+    const DEF: Slot = 40;
+    const OLD: u32 = STANDING | BIT_ACTIVE;
+
+    fn game() -> Ctx<SeededDice> {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.acting.slot = ATT;
+        pos.acting.action = Some(PlayerAction::Block);
+        pos.acting.strength = 3;
+        pos.players[ATT as usize].stats[stat::ST] = 3;
+        pos.players[ATT as usize].stats[stat::MA] = 6;
+        pos.g.defender = DEF;
+        pos.g.last_defender = DEF;
+        pos.board.set_coord(ATT, Coord::new(5, 5));
+        pos.board.set_state(ATT, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(DEF, Coord::new(7, 5));
+        pos.board.set_state(DEF, PState(BLOCKED | BIT_ACTIVE));
+        Ctx { pos, dice: SeededDice::new(1), path: Path::EMPTY }
+    }
+
+    fn give(e: &mut Entry, key: ParamKey, v: i32) -> Recv {
+        set_param(e, &Param { key, v })
+    }
+
+    fn step() -> Entry {
+        let mut e = Entry::new(StepId::EndBlocking);
+        assert_eq!(give(&mut e, ParamKey::OldDefenderState, OLD as i32), Recv::Consumed);
+        e
+    }
+
+    fn run(c: &mut Ctx<SeededDice>, e: &mut Entry) -> (Flow, Vec<Entry>) {
+        let mut fx = Box::new(Fx::new());
+        let flow = start(c, e, &mut fx);
+        assert_eq!(c.dice.calls, 0);
+        (flow, fx.pushed().to_vec())
+    }
+
+    fn end_seq(end_turn: bool, check_forgo: bool) -> Vec<Entry> {
+        let mut fx = Box::new(Fx::new());
+        seqs::end_player_action(&mut fx, &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn, check_forgo });
+        fx.pushed().to_vec()
+    }
+
+    /// `normal_block_end_pushes_end_player_action`, `normal_end_clears_defender`,
+    /// `remove_block_states_restores_standing`.
+    #[test]
+    fn a_plain_block_ends_the_action() {
+        let mut c = game();
+        let mut e = step();
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, end_seq(false, false));
+        assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
+        assert_eq!(c.pos.board.state(DEF), Some(PState(STANDING | BIT_ACTIVE)));
+        assert!(!c.pos.acting.flag(ap::GOES_FOR_IT));
+        // The three skill answers are "no".
+        assert_eq!(e.p[FLAGS] >> 8, 0b01_0101);
+    }
+
+    /// `remove_block_states_restores_prone_defender`: a defender who was prone is prone again,
+    /// another BLOCKED player stands.
+    #[test]
+    fn the_block_states_are_taken_back() {
+        let mut c = game();
+        c.pos.board.set_coord(41, Coord::new(9, 9));
+        c.pos.board.set_state(41, PState(BLOCKED));
+        remove_player_block_states(&mut c.pos, PState(PRONE));
+        assert_eq!(c.pos.board.state(DEF), Some(PState(PRONE | BIT_ACTIVE)));
+        assert_eq!(c.pos.board.state(41), Some(PState(STANDING)));
+        assert_eq!(c.pos.board.state(ATT), Some(PState(MOVING | BIT_ACTIVE)));
+    }
+
+    /// `end_turn_pushes_end_player_action_with_end_turn`, `end_player_action_clears_defender`:
+    /// the defender stays BLOCKED, the last defender stays.
+    #[test]
+    fn the_early_end_keeps_the_block_states() {
+        for (key, end_turn) in [(ParamKey::EndTurn, true), (ParamKey::EndPlayerAction, false)] {
+            let mut c = game();
+            let mut e = step();
+            assert_eq!(give(&mut e, key, 1), Recv::Consumed);
+            assert_eq!(give(&mut e, ParamKey::CheckForgo, 1), Recv::Consumed);
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(pushed, end_seq(end_turn, true));
+            assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, DEF));
+            assert_eq!(c.pos.board.state(DEF), Some(PState(BLOCKED | BIT_ACTIVE)));
+        }
+    }
+
+    #[test]
+    fn the_unported_branches_change_nothing() {
+        let skilled = |id: SkillId, slot: Slot| {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(id);
+            c.pos.players[slot as usize].set_skills(skills);
+            c
+        };
+        let mut cases: Vec<(Ctx<SeededDice>, Entry)> = vec![
+            (skilled(SkillId::Frenzy, ATT), step()),
+            (skilled(SkillId::HitAndRun, ATT), step()),
+            (skilled(SkillId::PileDriver, ATT), step()),
+        ];
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        cases.push((c, step()));
+        let mut c = game();
+        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::BloodLustAction, PlayerAction::Move as i32), Recv::Consumed);
+        cases.push((c, e));
+        for key in [ParamKey::UsingStab, ParamKey::UsingChainsaw, ParamKey::UsingVomit, ParamKey::UsingBreatheFire, ParamKey::UsingChomp] {
+            let mut e = step();
+            assert_eq!(give(&mut e, key, 1), Recv::Consumed);
+            cases.push((game(), e));
+        }
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::AllowSecondBlockAction, 1), Recv::Pass);
+        cases.push((game(), e));
+        for (mut c, mut e) in cases {
+            let before = (c.pos.g.defender, c.pos.board.state(DEF), e);
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Unported);
+            assert!(pushed.is_empty());
+            assert_eq!((c.pos.g.defender, c.pos.board.state(DEF), e), before);
+        }
+    }
+
+    /// `set_parameter` / `consumes_parameter`.
+    #[test]
+    fn the_parameters_are_consumed_as_in_the_engine() {
+        let mut e = Entry::new(StepId::EndBlocking);
+        assert_eq!(e.p, [0; 6]);
+        assert_eq!(give(&mut e, ParamKey::DefenderPushed, 1), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::BloodLustAction, -1), Recv::Consumed);
+        assert_eq!(e.p, [0, 0, 1, 0, 0, 0]);
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, NO_PLAYER as i32), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 4), Recv::Unknown);
+        assert_eq!(give(&mut e, ParamKey::InjuryResult, 0), Recv::Unknown);
+        assert_eq!(give(&mut e, ParamKey::OldDefenderState, 0), Recv::Unknown);
+        assert_eq!(give(&mut e, ParamKey::NrOfDice, 2), Recv::Pass);
+        assert_eq!(give(&mut e, ParamKey::StartingPushbackSquare, 2), Recv::Pass);
+        assert_eq!(e.p, [0, 0, 1, 0, 0, 0]);
+    }
+}

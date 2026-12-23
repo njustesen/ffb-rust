@@ -50,6 +50,17 @@ pub mod act {
     pub const END_PLAYER_ACTION: u8 = 3;
     /// `Action::EndTurn`.
     pub const END_TURN: u8 = 4;
+    /// `Action::ActivatePlayer` with `PlayerActionChoice::Block`: `a` = the player's slot,
+    /// `b` = the folded defender's slot (`steps::NO_PLAYER` for none).
+    pub const ACTIVATE_BLOCK: u8 = 5;
+    /// `Action::BlockChoice`: `a` = the index of the chosen die.
+    pub const BLOCK_CHOICE: u8 = 6;
+    /// `Action::UseReRoll { use_reroll: false }`: the offer is declined.
+    pub const DECLINE_RE_ROLL: u8 = 7;
+    /// `Action::PushTo { coord }`: `a` = the square, packed.
+    pub const PUSH_TO: u8 = 8;
+    /// `Action::Followup { follow }`: `a` = 0 / 1.
+    pub const FOLLOWUP: u8 = 9;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

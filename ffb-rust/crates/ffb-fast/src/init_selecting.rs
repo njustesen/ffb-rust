@@ -3,8 +3,9 @@
 //! Ported: `start` (the continuation and retire gate), the declaration of a plain MOVE
 //! (`Action::ActivatePlayer` with `PlayerActionChoice::Move`), the path of a parked player
 //! (`Action::Move`), the deselect (`Action::EndPlayerAction`), `Action::EndTurn`, and
-//! `execute_step` for the end of the turn, the end of the action and a MOVE dispatch. Every
-//! other command and dispatch reports itself unported.
+//! `execute_step` for the end of the turn, the end of the action and a MOVE dispatch; the
+//! declaration of a plain BLOCK with its folded defender (`act::ACTIVATE_BLOCK`) and its
+//! dispatch. Every other command and dispatch reports itself unported.
 //!
 //! Payload: the label to go to at the end, the action to dispatch ([`NO_ACTION`] = none), end
 //! turn, end player action, force goto on dispatch (the five fields of the engine step's JSON).
@@ -24,7 +25,7 @@ use crate::rules::{act, Action, Ctx};
 use crate::select::{apply_moving_activation_updates, change_player_action, check_for_staller};
 use crate::stack::Entry;
 use crate::state::{ap, stat, Acting, Position};
-use crate::steps::{Field, FieldKind};
+use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_END: usize = 0;
 pub const DISPATCH: usize = 1;
@@ -86,7 +87,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             Some(PlayerAction::PassMove) | Some(PlayerAction::MultipleBlock) => return Flow::Continue,
             Some(PlayerAction::Move) => {
                 e.p[DISPATCH] = dispatch_word(PlayerAction::Move);
-                return execute_step(pos, e, fx);
+                return execute_step(pos, e, fx, NO_PLAYER);
             }
             _ => {}
         }
@@ -106,6 +107,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     match a.kind {
         act::ACTIVATE => activate(&mut ctx.pos, e, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
+        act::ACTIVATE_BLOCK => activate_block(&mut ctx.pos, e, fx, a.a as Slot, a.b),
         act::MOVE if !a.path.is_empty() => {
             // `Action::Move { path }`: dispatch MOVE, publish the trimmed path and its start.
             let pos = &mut ctx.pos;
@@ -115,7 +117,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 Ok(p) => p,
                 Err(Unported(_)) => return Flow::Unported,
             };
-            let flow = execute_step(pos, e, fx);
+            let flow = execute_step(pos, e, fx, NO_PLAYER);
             if flow == Flow::Unported {
                 return flow;
             }
@@ -131,7 +133,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 return Flow::Unported;
             }
             e.p[END_TURN] = 1;
-            execute_step(&mut ctx.pos, e, fx)
+            execute_step(&mut ctx.pos, e, fx, NO_PLAYER)
         }
         act::END_PLAYER_ACTION => {
             if rage_player(&ctx.pos) {
@@ -158,7 +160,37 @@ fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     pos.g.stalling = false;
     e.p[END_PLAYER_ACTION] = 1;
-    execute_step(pos, e, fx)
+    execute_step(pos, e, fx, NO_PLAYER)
+}
+
+/// The `Action::ActivatePlayer` arm for `PlayerActionChoice::Block` with its folded defender
+/// (`NO_PLAYER` for none): the action is dispatched at once (`forceGotoOnDispatch`), the
+/// defender rides to EndSelecting as BLOCK_DEFENDER_ID, and with a defender the Select
+/// sequence's jump is told to skip the stand-up (USE_ALTERNATE_LABEL).
+fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, defender: i16) -> Flow {
+    let selectable = pos.is_active_team(slot)
+        && pos.board.state(slot).is_some_and(|ps| ps.is_active())
+        && !interrupted_by_dump_off(pos, slot);
+    if !selectable || !limits::allows(pos, slot, Some(PlayerAction::Block)) {
+        return Flow::Continue;
+    }
+    // `passState.reset()`: not carried (see `plain_move`).
+    if change_player_action(pos, slot, PlayerAction::Block, false).is_err() {
+        return Flow::Unported;
+    }
+    e.p[FORCE_GOTO] = 1;
+    e.p[DISPATCH] = dispatch_word(PlayerAction::Block);
+    if defender == NO_PLAYER {
+        pos.acting.set_flag(ap::STANDING_UP, false);
+    }
+    if apply_moving_activation_updates(pos, slot, PlayerAction::Block).is_err() || check_for_staller(pos).is_err() {
+        return Flow::Unported;
+    }
+    let flow = execute_step(pos, e, fx, defender);
+    if flow != Flow::Unported && defender != NO_PLAYER {
+        fx.publish(ParamKey::UseAlternateLabel, 1);
+    }
+    flow
 }
 
 /// The `Action::ActivatePlayer` arm for a choice that declares `declared` and nothing else.
@@ -208,8 +240,9 @@ fn no_step(pos: &Position, slot: Slot) -> Result<bool, Unported> {
     Ok(!start.neighbours().iter().any(|n| n.is_on_pitch() && pos.board.player_at(*n) == NO_SLOT))
 }
 
-/// `execute_step`.
-fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
+/// `execute_step`. `target`: the folded target of the command that runs it (`folded_target`),
+/// `NO_PLAYER` for none.
+fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16) -> Flow {
     let label = Label::from_u8(e.p[GOTO_ON_END] as u8);
     if pos.g.timeout_enforced && e.p[END_TURN] == 0 {
         fx.publish(ParamKey::CheckForgo, 1);
@@ -227,10 +260,19 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let slot = pos.acting.slot;
     if e.p[DISPATCH] != NO_ACTION && slot != NO_SLOT {
+        let standing_up = pos.acting.flag(ap::STANDING_UP);
+        if e.p[DISPATCH] == dispatch_word(PlayerAction::Block) {
+            // The block kind of a declared BLOCK is chosen at the block in BB2025
+            // (`client_block_alternative` is none): the defender is the only parameter.
+            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Block as i32);
+            if target != NO_PLAYER {
+                fx.publish(ParamKey::BlockDefenderId, target as i32);
+            }
+            return if standing_up { Flow::Next } else { Flow::Goto(label) };
+        }
         if e.p[DISPATCH] != dispatch_word(PlayerAction::Move) {
             return Flow::Unported;
         }
-        let standing_up = pos.acting.flag(ap::STANDING_UP);
         // A pinned player that can gaze is turned back into the Select wait by EndSelecting.
         let pinned = pos.board.state(slot).is_some_and(|ps| ps.is_pinned());
         if pinned && pos.players[slot as usize].has_prop(prop::INFLICTS_CONFUSION) {
@@ -264,4 +306,92 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         _ => {}
     }
     Recv::Pass
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::StepId;
+    use crate::geom::{Coord, Path};
+    use crate::pstate::{PState, BIT_ACTIVE, PRONE, STANDING};
+
+    const ATT: Slot = 1;
+    const DEF: Slot = 40;
+
+    fn game() -> Ctx<SeededDice> {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.players[ATT as usize].stats[stat::MA] = 6;
+        pos.players[ATT as usize].stats[stat::ST] = 3;
+        pos.board.set_coord(ATT, Coord::new(5, 5));
+        pos.board.set_state(ATT, PState(STANDING | BIT_ACTIVE));
+        pos.board.set_coord(DEF, Coord::new(6, 5));
+        pos.board.set_state(DEF, PState(STANDING | BIT_ACTIVE));
+        Ctx { pos, dice: SeededDice::new(1), path: Path::EMPTY }
+    }
+
+    fn step() -> Entry {
+        Entry::new(StepId::InitSelecting).with(GOTO_ON_END, Label::END_SELECTING as i16)
+    }
+
+    fn declare(c: &mut Ctx<SeededDice>, e: &mut Entry, defender: i16) -> (Flow, Vec<(ParamKey, i32)>) {
+        let mut fx = Box::new(Fx::new());
+        let flow = command(c, e, &Action::new(act::ACTIVATE_BLOCK, ATT as i16, defender), &mut fx);
+        assert_eq!(c.dice.calls, 0);
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        (flow, out)
+    }
+
+    /// step_init_selecting.rs `activate_player_block_with_defender_dispatches`: the action is
+    /// BLOCK, the dispatch and the defender are published, the step jumps to its label and the
+    /// jump of the Select sequence is told to take its alternate label.
+    #[test]
+    fn a_block_with_its_defender_is_dispatched_at_once() {
+        let mut c = game();
+        let mut e = step();
+        let (flow, out) = declare(&mut c, &mut e, DEF as i16);
+        assert_eq!(flow, Flow::Goto(Label::END_SELECTING));
+        assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::Block)));
+        assert_eq!(
+            out,
+            vec![
+                (ParamKey::DispatchPlayerAction, PlayerAction::Block as i32),
+                (ParamKey::BlockDefenderId, DEF as i32),
+                (ParamKey::UseAlternateLabel, 1),
+            ]
+        );
+        assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(PlayerAction::Block)));
+    }
+
+    /// `activate_player_block_without_defender`: no defender and no alternate label.
+    #[test]
+    fn a_block_without_a_defender_publishes_the_dispatch_only() {
+        let mut c = game();
+        let mut e = step();
+        let (flow, out) = declare(&mut c, &mut e, NO_PLAYER);
+        assert_eq!(flow, Flow::Goto(Label::END_SELECTING));
+        assert_eq!(out, vec![(ParamKey::DispatchPlayerAction, PlayerAction::Block as i32)]);
+        assert!(!c.pos.acting.flag(ap::STANDING_UP));
+    }
+
+    /// `skip_inactive_selection`: a player who is not active, or of the other team, changes
+    /// nothing and the step waits again.
+    #[test]
+    fn a_player_who_cannot_be_selected_is_skipped() {
+        let mut c = game();
+        c.pos.board.set_state(ATT, PState(PRONE));
+        let mut e = step();
+        let (flow, out) = declare(&mut c, &mut e, DEF as i16);
+        assert_eq!(flow, Flow::Continue);
+        assert!(out.is_empty());
+        assert_eq!((c.pos.acting.slot, e), (NO_SLOT, step()));
+        let mut fx = Box::new(Fx::new());
+        let other = Action::new(act::ACTIVATE_BLOCK, DEF as i16, ATT as i16);
+        assert_eq!(command(&mut c, &mut e, &other, &mut fx), Flow::Continue);
+        assert_eq!(c.pos.acting.slot, NO_SLOT);
+    }
 }

@@ -72,13 +72,35 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         if !v.is_null() {
             e.phase |= f.phase;
         }
-        e.p[f.at] = if f.kind == FieldKind::NonEmpty {
+        let word = if f.kind == FieldKind::NonEmpty {
             v.as_array().is_some_and(|a| !a.is_empty()) as i16
+        } else if f.kind == FieldKind::Dice {
+            let dice = match v {
+                Value::Null => Vec::new(),
+                _ => v.as_array().ok_or_else(bad)?.iter().map(|d| d.as_i64().map(|d| d as i32)).collect::<Option<Vec<_>>>().ok_or_else(bad)?,
+            };
+            if dice.len() > 5 || dice.iter().any(|d| !(1..=6).contains(d)) {
+                return Err(bad());
+            }
+            ffb_fast::steps::pack_dice(&dice)
+        } else if f.kind == FieldKind::PushbackSquare && !v.is_null() {
+            let o = v.as_object().ok_or_else(bad)?;
+            let xy = o.get("coordinate").and_then(Value::as_array).filter(|a| a.len() == 2).ok_or_else(bad)?;
+            let (x, y) = (xy[0].as_i64().ok_or_else(bad)?, xy[1].as_i64().ok_or_else(bad)?);
+            let c = ffb_fast::geom::Coord::new(x as i8, y as i8);
+            if !(0..=25).contains(&x) || !(0..=14).contains(&y) || !c.is_on_pitch() {
+                return Err(bad());
+            }
+            let name = o.get("direction").and_then(Value::as_str).ok_or_else(bad)?;
+            let dir = ffb_fast::steps::pushback::DIR_NAMES.iter().position(|n| *n == name).ok_or_else(bad)?;
+            let flag = |key: &str| o.get(key).and_then(Value::as_bool).ok_or_else(bad);
+            let dir = ffb_fast::steps::pushback::DIRS[dir];
+            ffb_fast::steps::pushback::square_word(c, dir, flag("homeChoice")?, flag("selected")?, flag("locked")?)
         } else if v.is_null() {
             f.absent
         } else {
             f.bias + match f.kind {
-                FieldKind::NonEmpty => 0,
+                FieldKind::NonEmpty | FieldKind::Dice | FieldKind::PushbackSquare => 0,
                 FieldKind::Bool => v.as_bool().ok_or_else(bad)? as i16,
                 FieldKind::Int => i16::try_from(v.as_i64().ok_or_else(bad)?).map_err(|_| bad())?,
                 FieldKind::Label => match v.as_str().ok_or_else(bad)? {
@@ -100,6 +122,18 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 }
             }
         };
+        if f.bits == 0 {
+            e.p[f.at] = word;
+        } else {
+            // A packed field: `bits` wide, two's complement, OR-ed into the shared word.
+            let mask = (1i32 << f.bits) - 1;
+            let cut = word as i32 & mask;
+            let signed = if cut >> (f.bits - 1) != 0 { cut - (mask + 1) } else { cut };
+            if cut != word as i32 && signed != word as i32 {
+                return Err(bad());
+            }
+            e.p[f.at] |= (cut << f.shift) as i16;
+        }
     }
     Ok(e)
 }
@@ -110,6 +144,20 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Move, block_defender_id: None } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Move as i16))
         }
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Block, block_defender_id } => {
+            let defender = match block_defender_id {
+                Some(id) => map.slot(id)? as i16,
+                None => ffb_fast::steps::NO_PLAYER,
+            };
+            Some(Action::new(act::ACTIVATE_BLOCK, map.slot(player_id)? as i16, defender))
+        }
+        // In a multiple block the choice names its target; that sequence is not ported.
+        EngineAction::BlockChoice { die_index, target_id: None } => {
+            Some(Action::new(act::BLOCK_CHOICE, i16::try_from(*die_index).ok()?, 0))
+        }
+        EngineAction::UseReRoll { use_reroll: false } => Some(Action::new(act::DECLINE_RE_ROLL, 0, 0)),
+        EngineAction::PushTo { coord } => Some(Action::new(act::PUSH_TO, crate::convert::coord(*coord).ok()?.pack(), 0)),
+        EngineAction::FollowUp { follow_up } => Some(Action::new(act::FOLLOWUP, *follow_up as i16, 0)),
         EngineAction::Move { path } => {
             let squares: Vec<_> = path.iter().map(|c| crate::convert::coord(*c).ok()).collect::<Option<_>>()?;
             Some(Action { path: Path::from_slice(&squares)?, ..Action::new(act::MOVE, 0, 0) })

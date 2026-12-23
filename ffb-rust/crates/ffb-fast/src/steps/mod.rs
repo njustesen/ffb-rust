@@ -102,6 +102,22 @@ pub mod place_carried_player;
 pub mod remove_target_selection_state;
 pub mod stalling_player;
 // Group G: the end of a turn.
+pub mod block_ball_and_chain;
+pub mod block_chainsaw;
+pub mod block_choice;
+pub mod block_roll;
+pub mod drop_falling_players;
+pub mod followup;
+pub mod pushback;
+pub mod block_statistics;
+pub mod breathe_fire;
+pub mod chomp;
+pub mod dauntless;
+pub mod end_blocking;
+pub mod init_blocking;
+pub mod projectile_vomit;
+pub mod stab;
+
 pub mod end_inducement;
 pub mod end_turn;
 pub mod forgone_stalling;
@@ -128,6 +144,29 @@ pub enum FieldKind {
     /// A list → 1 when it has elements, else 0. For a `moveStack`: the squares are in
     /// `Ctx::path`, the step holds only whether it has them.
     NonEmpty,
+    /// A list of block dice (`[2, 5]`, each 1 to 6) → [`pack_dice`]; `null` or `[]` → 0.
+    Dice,
+    /// A `PushbackSquare` object → `pushback::square_word`; `null` or absent → 0.
+    PushbackSquare,
+}
+
+/// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
+pub const fn pack_dice(dice: &[i32]) -> i16 {
+    let mut w = 0i16;
+    let mut i = 0;
+    while i < dice.len() && i < 5 {
+        w |= ((dice[i] & 7) as i16) << (3 * i);
+        i += 1;
+    }
+    w
+}
+
+/// Die `i` of a [`pack_dice`] word; 0 = there is none.
+pub const fn packed_die(w: i16, i: usize) -> i32 {
+    if i >= 5 {
+        return 0;
+    }
+    ((w >> (3 * i)) & 7) as i32
 }
 
 /// One field of an engine step: its JSON key, the payload word, the kind, and the payload value
@@ -145,11 +184,28 @@ pub struct Field {
     /// Added to a value the JSON holds (0 for most fields; 1 for a word stored as slot + 1 or
     /// discriminant + 1, so that 0 means "none").
     pub bias: i16,
+    /// 0 for a field that has its word to itself. Else the field is `bits` wide and shares the
+    /// word: its value (two's complement, cut to `bits`) is OR-ed in at `shift`. Every field of
+    /// a shared word is packed, and a value that does not fit refuses the entry.
+    pub bits: u8,
+    pub shift: u8,
 }
 
 impl Field {
     pub const fn new(json: &'static str, at: usize, kind: FieldKind, absent: i16) -> Field {
-        Field { json, at, kind, absent, phase: 0, bias: 0 }
+        Field { json, at, kind, absent, phase: 0, bias: 0, bits: 0, shift: 0 }
+    }
+    /// The same field, `bits` wide at `shift` of a shared word.
+    pub const fn packed(self, shift: u8, bits: u8) -> Field {
+        Field { bits, shift, ..self }
+    }
+    /// A boolean that is bit `shift` of a shared word.
+    pub const fn bit(json: &'static str, at: usize, shift: u8) -> Field {
+        Field::flag(json, at).packed(shift, 1)
+    }
+    /// The same field, stored as value + `bias`.
+    pub const fn biased(self, bias: i16) -> Field {
+        Field { bias, ..self }
     }
     /// The same field, stored as value + 1.
     pub const fn plus_one(self) -> Field {
@@ -270,6 +326,21 @@ wired! {
     PickUp => pick_up,
     FallDown => fall_down,
     EndMoving => end_moving,
+    InitBlocking => init_blocking,
+    BlockStatistics => block_statistics,
+    Dauntless => dauntless,
+    Stab => stab,
+    BlockChainsaw => block_chainsaw,
+    ProjectileVomit => projectile_vomit,
+    BreatheFire => breathe_fire,
+    Chomp => chomp,
+    BlockBallAndChain => block_ball_and_chain,
+    BlockRoll => block_roll,
+    EndBlocking => end_blocking,
+    BlockChoice => block_choice,
+    Pushback => pushback,
+    Followup => followup,
+    DropFallingPlayers => drop_falling_players,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -288,6 +359,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::StallingPlayer => stalling_player::command(ctx, e, a, fx),
         StepId::EndFeeding => end_feeding::command(ctx, e, a, fx),
         StepId::InitMoving => init_moving::command(ctx, e, a, fx),
+        StepId::BlockRoll => block_roll::command(ctx, e, a, fx),
+        StepId::Pushback => pushback::command(ctx, e, a, fx),
+        StepId::Followup => followup::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }

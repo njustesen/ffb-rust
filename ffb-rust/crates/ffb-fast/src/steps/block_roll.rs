@@ -1,0 +1,446 @@
+//! bb2025 `StepBlockRoll`: `ffb-engine/src/step/bb2025/block/step_block_roll.rs`, with the dice
+//! count of `ServerUtilBlock::total_block_dice` and `ServerUtilPlayer::find_block_strength_of`.
+//!
+//! Ported: the first roll (the number of dice from both strengths, Horns and its counter on a
+//! blitz, the assists of both sides with Guard and its cancelling, the additional assists of
+//! Cheering Fans; the dice drawn in order), the wait for the coach, a declined re-roll (it
+//! changes nothing: the engine asks its team re-roll half, its skill half and the die choice
+//! one after the other on the same dice), the die choice, and the result: the additional
+//! assists of the playing team are used up, and NR_OF_DICE, BLOCK_ROLL, DICE_INDEX and
+//! BLOCK_RESULT are published.
+//!
+//! Unported: a block on a player of the attacker's own team (before any die is drawn: the
+//! number of dice depends on assist rules that are not ported); every accepted re-roll (team re-roll, Brawler, Hatred, Pro, the single-die and
+//! multi-dice skills); their commands have no action kind, and a step that holds a re-rolled
+//! action or source is not entered.
+//!
+//! Not carried, so read as absent: the target selection state (its `canAddBlockDie` skill adds
+//! a die); the bridge enters no position that has one.
+//!
+//! Payload: the number of dice (negative: the defender's coach chooses), the dice
+//! ([`pack_dice`]), the chosen index, the result (discriminant + 1, 0 = none), the index of a
+//! re-rolled die + 1 (never set natively), `successful_dauntless`. `double_target_strength`
+//! is not in the engine's JSON: bit 0 of `Entry::phase`.
+
+use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
+use crate::dice::Dice;
+use crate::enums::{ParamKey, PlayerAction, TurnMode};
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::props::prop;
+use crate::rules::{act, Action, Ctx};
+use crate::stack::Entry;
+use crate::state::{ap, stat, Position};
+use crate::steps::{pack_dice, packed_die, Field, FieldKind};
+
+pub const NR_OF_DICE: usize = 0;
+pub const BLOCK_ROLL: usize = 1;
+pub const DICE_INDEX: usize = 2;
+/// `block_result`: [`result`] + 1, 0 = none.
+pub const BLOCK_RESULT: usize = 3;
+/// `die_index + 1` (the engine's default is -1).
+pub const DIE_INDEX: usize = 4;
+pub const SUCCESSFUL_DAUNTLESS: usize = 5;
+/// `Entry::phase`: `double_target_strength`.
+pub const PH_DOUBLE_TARGET_STRENGTH: u8 = 1 << 0;
+
+/// `BlockResult`, in the engine's order; the value of a BLOCK_RESULT parameter.
+pub mod result {
+    pub const SKULL: i32 = 0;
+    pub const BOTH_DOWN: i32 = 1;
+    pub const PUSHBACK: i32 = 2;
+    pub const POW_PUSHBACK: i32 = 3;
+    pub const POW: i32 = 4;
+}
+
+/// `BlockResult::name` by discriminant + 1; the first entry stands for "none".
+pub const RESULT_NAMES: &[&str] = &["", "SKULL", "BOTH DOWN", "PUSHBACK", "POW/PUSH", "POW"];
+
+pub const FIELDS: &[Field] = &[
+    Field::new("nrOfDice", NR_OF_DICE, FieldKind::Int, 0),
+    Field::new("blockRoll", BLOCK_ROLL, FieldKind::Dice, 0),
+    Field::new("diceIndex", DICE_INDEX, FieldKind::Int, 0),
+    Field::new("blockResult", BLOCK_RESULT, FieldKind::Names(RESULT_NAMES), 0),
+    Field::new("blockDieIndex", DIE_INDEX, FieldKind::Int, 0).plus_one(),
+    Field::flag("successfulDauntless", SUCCESSFUL_DAUNTLESS),
+];
+pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+
+/// `block_result_for_roll`.
+pub const fn result_for_roll(roll: i32) -> i32 {
+    match roll {
+        1 => result::SKULL,
+        2 => result::BOTH_DOWN,
+        5 => result::POW_PUSHBACK,
+        6 => result::POW,
+        _ => result::PUSHBACK,
+    }
+}
+
+/// `block_dice_count`.
+pub const fn block_dice_count(attacker: i32, defender: i32) -> i32 {
+    if attacker > 2 * defender {
+        return 3;
+    }
+    if attacker > defender {
+        return 2;
+    }
+    if 2 * attacker < defender {
+        return -3;
+    }
+    if attacker < defender {
+        return -2;
+    }
+    1
+}
+
+/// A player the board shows on his square with tackle zones (`visible` and `has_tacklezones`
+/// of `find_block_strength_core`).
+fn marks(pos: &Position, s: Slot) -> bool {
+    let c = pos.board.coord(s);
+    c.is_some() && pos.board.player_at(c) == s && pos.board.state(s).is_some_and(|ps| ps.has_tacklezones())
+}
+
+/// `ServerUtilPlayer::find_block_strength_of(game, attacker, strength, defender, false)`: the
+/// strength with the assists of the attacker's team-mates next to the defender.
+pub fn block_strength(pos: &Position, attacker: Slot, strength: i32, defender: Slot) -> i32 {
+    let defender_coord = pos.board.coord(defender);
+    if defender_coord.is_none() {
+        return strength;
+    }
+    // Two players of one team (a block on a team-mate) follow other rules; `start` does not
+    // come here with them.
+    let attacker_home = is_home_slot(attacker);
+    let defender_home = is_home_slot(defender);
+    // `allows_cancelling_guard(turn_mode) && acting team has the attacker`
+    let guard_can_be_cancelled = pos.g.turn_mode != TurnMode::Blitz && pos.is_active_team(attacker);
+    let mut total = strength;
+    let mut s = 0;
+    while s < SLOTS {
+        let mate = s as Slot;
+        s += 1;
+        if mate == attacker || is_home_slot(mate) != attacker_home || !marks(pos, mate) {
+            continue;
+        }
+        let coord = pos.board.coord(mate);
+        if !coord.is_adjacent(defender_coord) || pos.board.state(mate).is_some_and(|ps| ps.is_eye_gouged()) {
+            continue;
+        }
+        let mut others = 0;
+        let mut canceller = false;
+        let mut o = 0;
+        while o < SLOTS {
+            let opp = o as Slot;
+            o += 1;
+            if is_home_slot(opp) != defender_home || !marks(pos, opp) || !pos.board.coord(opp).is_adjacent(coord) {
+                continue;
+            }
+            if opp != defender {
+                others += 1;
+            }
+            canceller |= pos.players[opp as usize].has_prop(prop::CANCELS_ASSISTS_BLOCKS_IN_TACKLEZONES);
+        }
+        let guard = pos.players[mate as usize].has_prop(prop::ASSISTS_BLOCKS_IN_TACKLEZONES);
+        if (guard && !(guard_can_be_cancelled && canceller)) || others == 0 {
+            total += 1;
+        }
+    }
+    total
+}
+
+/// `ServerUtilBlock::total_block_dice` of the acting player against the game's defender.
+pub fn total_block_dice(pos: &Position, successful_dauntless: bool, double_target_strength: bool) -> i32 {
+    let attacker = pos.acting.slot;
+    let defender = pos.g.defender;
+    let mut attacker_str = if attacker == NO_SLOT { 3 } else { pos.players[attacker as usize].stats[stat::ST] as i32 };
+    let defender_str = if defender == NO_SLOT { 3 } else { pos.players[defender as usize].stats[stat::ST] as i32 };
+    if successful_dauntless {
+        let target = if double_target_strength { 2 * defender_str } else { defender_str };
+        if target > attacker_str {
+            attacker_str = target;
+        }
+    }
+    if matches!(pos.acting.action, Some(PlayerAction::Blitz) | Some(PlayerAction::BlitzMove)) {
+        if attacker != NO_SLOT && pos.players[attacker as usize].has_prop(prop::ADD_STRENGTH_ON_BLITZ) {
+            attacker_str += 1;
+        }
+        if pos.acting.flag(ap::HAS_MOVED) && defender != NO_SLOT && pos.players[defender as usize].has_prop(prop::WEAKEN_OPPOSING_BLITZER) {
+            attacker_str -= 1;
+        }
+    }
+    let both_placed = attacker != NO_SLOT && defender != NO_SLOT && pos.board.coord(attacker).is_some() && pos.board.coord(defender).is_some();
+    let (attacker_str, defender_str) = if both_placed {
+        (block_strength(pos, attacker, attacker_str, defender), block_strength(pos, defender, defender_str, attacker))
+    } else {
+        (attacker_str, defender_str)
+    };
+    let additional = if pos.g.home_playing { pos.g.home_additional_assists } else { pos.g.away_additional_assists };
+    block_dice_count(attacker_str + additional as i32, defender_str)
+}
+
+/// `start` (`execute_step`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
+    if e.p[BLOCK_RESULT] != 0 {
+        if pos.g.home_playing {
+            pos.g.home_additional_assists = 0;
+        } else {
+            pos.g.away_additional_assists = 0;
+        }
+        fx.publish(ParamKey::NrOfDice, e.p[NR_OF_DICE] as i32);
+        fx.publish(ParamKey::BlockRoll, e.p[BLOCK_ROLL] as i32);
+        fx.publish(ParamKey::DiceIndex, e.p[DICE_INDEX] as i32);
+        fx.publish(ParamKey::BlockResult, e.p[BLOCK_RESULT] as i32 - 1);
+        return Flow::Next;
+    }
+    // No re-rolled action is held (`UNSET`): this is the first roll.
+    if e.p[NR_OF_DICE] == 0 {
+        // A block on a team-mate: the assist rules of that case are not ported, so the number
+        // of dice is not known.
+        let (a, d) = (pos.acting.slot, pos.g.defender);
+        if a != NO_SLOT && d != NO_SLOT && is_home_slot(a) == is_home_slot(d) {
+            return Flow::Unported;
+        }
+        let dauntless = e.p[SUCCESSFUL_DAUNTLESS] != 0;
+        e.p[NR_OF_DICE] = total_block_dice(pos, dauntless, e.phase & PH_DOUBLE_TARGET_STRENGTH != 0) as i16;
+    }
+    let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
+    let mut dice = [0i32; 5];
+    let n = if n > dice.len() { dice.len() } else { n };
+    let mut i = 0;
+    while i < n {
+        dice[i] = ctx.dice.block_die();
+        i += 1;
+    }
+    e.p[BLOCK_ROLL] = pack_dice(&dice[..n]);
+    // The dialog: re-roll offers and the die choice, all answered on this step.
+    Flow::Continue
+}
+
+/// `handle_command`.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    match a.kind {
+        act::BLOCK_CHOICE => {
+            if a.a < 0 {
+                return Flow::Unported;
+            }
+            e.p[DICE_INDEX] = a.a;
+            let roll = packed_die(e.p[BLOCK_ROLL], a.a as usize);
+            if roll != 0 {
+                e.p[BLOCK_RESULT] = result_for_roll(roll) as i16 + 1;
+            }
+            start(ctx, e, fx)
+        }
+        // The decline returns to the dialog; no source is held that it could clear.
+        act::DECLINE_RE_ROLL => Flow::Continue,
+        _ => Flow::Unported,
+    }
+}
+
+/// `set_parameter` with `consumes_parameter`.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    match p.key {
+        ParamKey::SuccessfulDauntless => e.p[SUCCESSFUL_DAUNTLESS] = (p.v != 0) as i16,
+        ParamKey::DoubleTargetStrength => {
+            if p.v != 0 {
+                e.phase |= PH_DOUBLE_TARGET_STRENGTH;
+            } else {
+                e.phase &= !PH_DOUBLE_TARGET_STRENGTH;
+            }
+        }
+        _ => return Recv::Pass,
+    }
+    Recv::Consumed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::{SkillId, StepId};
+    use crate::geom::{Coord, Path};
+    use crate::pstate::{PState, BIT_ACTIVE, BIT_CONFUSED, BLOCKED, MOVING, PRONE, STANDING};
+    use crate::state::SkillSet;
+
+    const ATT: Slot = 1;
+    const MATE: Slot = 2;
+    const DEF: Slot = 40;
+    const DEF_MATE: Slot = 41;
+
+    /// The attacker (ST 3) on (5, 5) blocks the defender (ST 3) on (6, 5).
+    fn game() -> Ctx<SeededDice> {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.acting.slot = ATT;
+        pos.acting.action = Some(PlayerAction::Block);
+        pos.g.defender = DEF;
+        for s in [ATT, MATE, DEF, DEF_MATE] {
+            pos.players[s as usize].stats[stat::ST] = 3;
+        }
+        pos.board.set_coord(ATT, Coord::new(5, 5));
+        pos.board.set_state(ATT, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(DEF, Coord::new(6, 5));
+        pos.board.set_state(DEF, PState(BLOCKED | BIT_ACTIVE));
+        Ctx { pos, dice: SeededDice::new(7), path: Path::EMPTY }
+    }
+
+    fn place(c: &mut Ctx<SeededDice>, s: Slot, x: i8, y: i8) {
+        c.pos.board.set_coord(s, Coord::new(x, y));
+        c.pos.board.set_state(s, PState(STANDING | BIT_ACTIVE));
+    }
+
+    fn skill(c: &mut Ctx<SeededDice>, s: Slot, id: SkillId) {
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(id);
+        c.pos.players[s as usize].set_skills(skills);
+    }
+
+    fn dice(c: &Ctx<SeededDice>) -> i32 {
+        total_block_dice(&c.pos, false, false)
+    }
+
+    fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        out
+    }
+
+    /// mechanics/block.rs tests: the count from the two totals.
+    #[test]
+    fn the_dice_count_follows_the_strengths() {
+        assert_eq!(block_dice_count(3, 3), 1);
+        assert_eq!(block_dice_count(4, 3), 2);
+        assert_eq!(block_dice_count(7, 3), 3);
+        assert_eq!(block_dice_count(6, 3), 2);
+        assert_eq!(block_dice_count(3, 4), -2);
+        assert_eq!(block_dice_count(3, 6), -2);
+        assert_eq!(block_dice_count(3, 7), -3);
+        assert_eq!([1, 2, 3, 4, 5, 6].map(result_for_roll), [0, 1, 2, 2, 3, 4]);
+    }
+
+    /// server_util_player.rs tests: an unmarked team-mate next to the defender assists; a
+    /// marked one does not, unless he has Guard; a prone or confused one never.
+    #[test]
+    fn assists_count_as_in_the_engine() {
+        let mut c = game();
+        assert_eq!(dice(&c), 1);
+        place(&mut c, MATE, 7, 5);
+        assert_eq!(dice(&c), 2);
+        // The defender's team-mate marks the assister: no assist; he does not reach the
+        // attacker, so he gives none either.
+        place(&mut c, DEF_MATE, 8, 5);
+        assert_eq!(dice(&c), 1);
+        skill(&mut c, MATE, SkillId::Guard);
+        assert_eq!(dice(&c), 2);
+        // Next to the attacker and unmarked by anyone but him: a defensive assist.
+        let mut c = game();
+        place(&mut c, DEF_MATE, 4, 5);
+        assert_eq!(dice(&c), -2);
+        c.pos.board.set_state(DEF_MATE, PState(PRONE));
+        assert_eq!(dice(&c), 1);
+        c.pos.board.set_state(DEF_MATE, PState(STANDING | BIT_CONFUSED));
+        assert_eq!(dice(&c), 1);
+        // The strengths and the additional assists of the playing team.
+        let mut c = game();
+        c.pos.players[ATT as usize].stats[stat::ST] = 7;
+        assert_eq!(dice(&c), 3);
+        c.pos.players[ATT as usize].stats[stat::ST] = 2;
+        assert_eq!(dice(&c), -2);
+        c.pos.g.home_additional_assists = 1;
+        assert_eq!(dice(&c), 1);
+        c.pos.g.home_additional_assists = 0;
+        c.pos.g.away_additional_assists = 1;
+        assert_eq!(dice(&c), -2);
+        // A successful Dauntless lifts the attacker to the defender's strength.
+        assert_eq!(total_block_dice(&c.pos, true, false), 1);
+        assert_eq!(total_block_dice(&c.pos, true, true), 2);
+    }
+
+    /// Horns on a blitz, and the defender's counter once the blitzer has moved.
+    #[test]
+    fn a_blitz_counts_horns() {
+        let mut c = game();
+        skill(&mut c, ATT, SkillId::Horns);
+        assert_eq!(dice(&c), 1);
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        assert_eq!(dice(&c), 2);
+    }
+
+    /// `first_execution_rolls_dice_and_returns_continue`, `block_choice_command_selects_die`,
+    /// `block_result_set_publishes_and_goes_next`.
+    #[test]
+    fn the_roll_waits_and_the_choice_publishes() {
+        let mut c = game();
+        place(&mut c, MATE, 7, 5);
+        c.pos.g.home_additional_assists = 1;
+        let mut e = Entry::new(StepId::BlockRoll);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(c.dice.calls, 2);
+        assert_eq!(e.p[NR_OF_DICE], 2);
+        let mut twin = SeededDice::new(7);
+        let rolled = [twin.block_die(), twin.block_die()];
+        assert_eq!(e.p[BLOCK_ROLL], pack_dice(&rolled));
+        assert_eq!((e.p[DICE_INDEX], e.p[BLOCK_RESULT], e.p[DIE_INDEX]), (0, 0, 0));
+        assert!(published(&fx).is_empty());
+        // A declined re-roll changes nothing.
+        let waiting = e;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!(e, waiting);
+        assert_eq!(c.pos.g.home_additional_assists, 1);
+        // The second die is chosen.
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 1, 0), &mut fx), Flow::Next);
+        assert_eq!(c.dice.calls, 2);
+        assert_eq!(c.pos.g.home_additional_assists, 0);
+        assert_eq!(
+            published(&fx),
+            vec![
+                (ParamKey::NrOfDice, 2),
+                (ParamKey::BlockRoll, pack_dice(&rolled) as i32),
+                (ParamKey::DiceIndex, 1),
+                (ParamKey::BlockResult, result_for_roll(rolled[1])),
+            ]
+        );
+        // Any other command is unported.
+        assert_eq!(command(&mut c, &mut Entry::new(StepId::BlockRoll), &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
+    }
+
+    /// Dice against the attacker: three dice for half the strength, the count negative.
+    #[test]
+    fn dice_against_are_rolled_too() {
+        let mut c = game();
+        c.pos.players[DEF as usize].stats[stat::ST] = 7;
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((e.p[NR_OF_DICE], c.dice.calls), (-3, 3));
+        assert!(packed_die(e.p[BLOCK_ROLL], 2) != 0 && packed_die(e.p[BLOCK_ROLL], 3) == 0);
+    }
+
+    /// A block on a team-mate is unported and draws nothing.
+    #[test]
+    fn a_block_on_a_team_mate_is_unported() {
+        let mut c = game();
+        place(&mut c, MATE, 6, 6);
+        c.pos.g.defender = MATE;
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+        assert_eq!((c.dice.calls, e), (0, Entry::new(StepId::BlockRoll)));
+    }
+
+    /// `set_parameter_successful_dauntless`, `set_parameter_double_target_strength`: stored and
+    /// consumed; anything else passes.
+    #[test]
+    fn the_two_parameters_are_consumed() {
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::SuccessfulDauntless, v: 1 }), Recv::Consumed);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::DoubleTargetStrength, v: 1 }), Recv::Consumed);
+        assert_eq!((e.p[SUCCESSFUL_DAUNTLESS], e.phase), (1, PH_DOUBLE_TARGET_STRENGTH));
+        for key in [ParamKey::NrOfDice, ParamKey::OldDefenderState, ParamKey::UsingStab, ParamKey::EndTurn] {
+            let before = e;
+            assert_eq!(set_param(&mut e, &Param { key, v: 1 }), Recv::Pass);
+            assert_eq!(e, before);
+        }
+        assert_eq!(RESULT_NAMES[result::POW_PUSHBACK as usize + 1], "POW/PUSH");
+    }
+}
