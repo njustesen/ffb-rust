@@ -1826,6 +1826,21 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     `step_stack_digest` at every decision of two lineman games). Open: the driver loop, the
     outcome type with pushes and publishes in the engine's order, sequence tables, the first
     steps.
+  - Later the same evening: `machine.rs` (the driver loop, 19 unit tests on a toy rule set),
+    `rules.rs` (the BB2025 rule set for the machine; ported so far: `GotoLabel`), `census.rs` +
+    `fast-bench --census`. **Census, 10 lineman games, random agent** (porting order):
+    165,064 step runs for 9,360 decisions (17.6 steps per decision). Waiting steps:
+    InitSelecting 5,695 (ActivatePlayer 2,996, Move 2,699), InitMoving 2,640, Setup 470,
+    BlockRoll 204, SelectBlitzTarget 66, Followup 65, Pushback 65, MoveDodge 38, Apothecary 26,
+    the rest under 25 each. Most-run kinds: Apothecary 8.8 %, CatchScatterThrowIn 8.0 %,
+    SteadyFooting 7.3 %, GotoLabel 5.0 %, HandleDropPlayerContext, PlaceBall,
+    ResetFumblerooskie, GoForIt, EndMoving, InitMoving; 37 kinds make 95 % of the runs, almost
+    all of them the select, move and end-player-action sequences with their activation block.
+    So the spike order is: the Select sequence, the Move sequence, EndPlayerAction, then
+    EndTurn, then Block.
+  - Next: bridge payload loaders per ported kind and the runner (enter at a decision, play
+    natively, drop out at an unported kind, ledger), then `InitSelecting`
+    (`bb2025/shared/step_init_selecting.rs`, 3,820 lines) and the activation block.
   - **To report to the user** (ground rule 1, suspected engine items, not verified by a run):
     `nondeterminism.md` lists 23 hash-order sites that may reach dice or prompts, among them
     `skill_behaviour/registry.rs:67` (equal-priority hooks run in hash order),

@@ -14,5 +14,6 @@ pub mod enums;
 pub mod geom;
 pub mod machine;
 pub mod pstate;
+pub mod rules;
 pub mod stack;
 pub mod state;
