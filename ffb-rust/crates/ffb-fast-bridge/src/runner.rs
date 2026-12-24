@@ -3,12 +3,16 @@
 //! out at an unported one. While it is in, its state is compared with the existing engine's at
 //! every decision: position, step stack with the ported kinds' payloads, dice counters.
 
-use crate::convert::{diff, position_of, SlotMap};
-use crate::harness::{new_oracle_game, AgentKind, Player};
+use crate::convert::{diff, SlotMap};
+use crate::harness::AgentKind;
+#[cfg(test)]
+use crate::harness::new_oracle_game;
+#[cfg(test)]
+use ffb_engine::game_engine::GameEngine;
 use crate::stack_convert::{label_of_java, oracle_stack, OracleStack, OracleStep};
+use crate::view::{prompt_name, EngineSide, Live, Miss, StackView, View};
 use ffb_engine::action::Action as EngineAction;
 use ffb_engine::action::PlayerActionChoice;
-use ffb_engine::game_engine::GameEngine;
 use ffb_engine::step::GameState;
 use ffb_fast::dice::SeededDice;
 use ffb_fast::enums::{Label, StepId};
@@ -23,7 +27,7 @@ use std::collections::BTreeMap;
 pub(crate) type Rules = Bb25<SeededDice>;
 
 /// What ran where (the coverage ledger).
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub struct Ledger {
     pub games: u64,
     pub decisions: u64,
@@ -983,48 +987,24 @@ fn stack_path(os: &OracleStack) -> Result<Path, String> {
     }
 }
 
-fn collections_seed(g: &GameState) -> Result<u64, String> {
-    // `JavaRandom` keeps its state private and prints it.
-    let d = format!("{:?}", g.game().collections_rng);
-    let digits: String = d.split("seed: ").nth(1).unwrap_or("").chars().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse::<u64>().map_err(|_| format!("collections stream: {d}"))
-}
-
-/// `StepApplyKickoffResult::players_at_coordinates` is not held by the fast step: on every path
-/// it plays, the map is the eligible players (the playing team's) on the squares they stand on.
-/// (The engine fills the map together with the eligible list, from the players' squares, and
-/// the fast step leaves or hands back before a player of that list moves.) A step whose map is
-/// anything else is refused.
-fn kickoff_coordinates(s: &OracleStep, game: &ffb_model::model::game::Game) -> Result<(), String> {
-    if s.entry.step != StepId::ApplyKickoffResult {
-        return Ok(());
-    }
-    let bad = || "ApplyKickoffResult.playersAtCoordinates is not the eligible players on their squares".to_string();
-    let empty = serde_json::Map::new();
-    let at = match s.json.get("playersAtCoordinates") {
-        None | Some(Value::Null) => &empty,
-        Some(v) => v.as_object().ok_or_else(bad)?,
+/// The step stack of a view (`view::StackView`) from the engine's stack JSON: the path, the
+/// loaded entries. `kickoff` is `view::kickoff_coordinates` over the stack, `pushback_locked`
+/// whether a pushback square on the field is locked.
+pub(crate) fn stack_view(
+    os: Result<OracleStack, String>,
+    map: &SlotMap,
+    kickoff: &Result<(), String>,
+    pushback_locked: bool,
+) -> Result<StackView, String> {
+    let os = os?;
+    let loaded = match kickoff {
+        Err(e) => Err(e.clone()),
+        Ok(()) => loaded(&os, map, pushback_locked),
     };
-    let none = Vec::new();
-    let eligible = s.json.get("eligiblePlayerIds").and_then(Value::as_array).unwrap_or(&none);
-    if at.len() != eligible.len() {
-        return Err(bad());
-    }
-    for id in eligible {
-        let id = id.as_str().ok_or_else(bad)?;
-        let xy = at.get(id).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or_else(bad)?;
-        let c = game.field_model.player_coordinate(id).ok_or_else(bad)?;
-        if xy[0].as_i64() != Some(c.x as i64) || xy[1].as_i64() != Some(c.y as i64) || !game.active_team().has_player(id) {
-            return Err(bad());
-        }
-    }
-    Ok(())
+    Ok(StackView { self_on_stack: os.self_on_stack, path: stack_path(&os), loaded })
 }
 
-fn loaded(os: &OracleStack, map: &SlotMap, game: &ffb_model::model::game::Game) -> Result<(Stack, Option<Entry>), String> {
-    for s in os.steps.iter().chain(os.current.iter()) {
-        kickoff_coordinates(s, game)?;
-    }
+fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Stack, Option<Entry>), String> {
     let mut stack = Stack::new();
     for s in os.steps.iter().rev() {
         if !stack.push(load_payload(s, map)?) {
@@ -1047,10 +1027,7 @@ fn loaded(os: &OracleStack, map: &SlotMap, game: &ffb_model::model::game::Game) 
         // square (after a side step or a Grab) has an empty one when no pushback square on
         // the field is locked: a push onto an occupied square, the only push that stays on
         // the stack, locks the square it chose until all pushes are made.
-        if c.step == StepId::Pushback
-            && c.p[ffb_fast::steps::pushback::STARTING_SQUARE] == 0
-            && !game.field_model.pushback_squares.iter().any(|sq| sq.locked)
-        {
+        if c.step == StepId::Pushback && c.p[ffb_fast::steps::pushback::STARTING_SQUARE] == 0 && !pushback_locked {
             c.phase |= ffb_fast::steps::pushback::PH_OPEN;
         }
         if c.step == StepId::GoForIt && !os.self_on_stack {
@@ -1091,15 +1068,20 @@ fn go_for_it_kind(next: Option<&Entry>, after: Option<&Entry>) -> u8 {
 }
 
 pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, String> {
-    let os = oracle_stack(g)?;
-    let (stack, current) = loaded(&os, map, g.game())?;
+    enter_view(&View::live(g, map), seed, map)
+}
+
+/// [`enter`] at a view of the engine.
+pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, String> {
+    let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
+    let (stack, current) = sv.loaded.clone()?;
     let mut current = current.ok_or("no waiting step")?;
     if !rules::ported(current.step) {
         return Err(format!("{:?}", current.step));
     }
     // The waiting step is also the stack top: only Swarming's wait does that
     // (`F_SELF_ON_STACK`).
-    if os.self_on_stack {
+    if sv.self_on_stack {
         if current.step != StepId::Swarming {
             return Err("self on stack".into());
         }
@@ -1121,10 +1103,7 @@ pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, Str
         if current.phase & (PH_GOLD_HOME | PH_GOLD_AWAY) == PH_GOLD_HOME | PH_GOLD_AWAY {
             return Err("BuyInducements: the gold the first team spent is not in the stack JSON".into());
         }
-        let game = g.game();
-        if !game.turn_data_home.inducement_set.get_inducements().is_empty()
-            || !game.turn_data_away.inducement_set.get_inducements().is_empty()
-        {
+        if view.inducements {
             return Err("BuyInducements with an inducement in a team's set".into());
         }
     }
@@ -1180,42 +1159,45 @@ pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, Str
     //    this decision is the option of every earlier lash-out of the game.
     // The coach setting `setting.dodgeBlock` (read by StepBlockDodge) is not in the position:
     // the fast core plays the game without one.
-    for home in [true, false] {
-        if g.game().get_gameplay_setting(home, "setting.dodgeBlock").is_some_and(|s| !s.is_empty()) {
-            return Err("a coach has the setting dodgeBlock".into());
-        }
+    if view.dodge_block {
+        return Err("a coach has the setting dodgeBlock".into());
     }
-    let pos = position_of(g.game(), map)?;
+    let pos = view.pos.clone()?;
     let resets =stack.entries().iter().filter(|e| e.step == StepId::ResetToMove).count();
     if resets > (current.step == StepId::InitThrowTeamMate) as usize
         && pos.g.options & ffb_fast::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0
     {
         return Err("ResetToMove on the stack (its action has no JSON key)".into());
     }
-    let dice = SeededDice::resume(seed, g.rng_call_count(), collections_seed(g)?);
-    Ok(Fast { m: Machine::at_decision(stack, current), ctx: Ctx { pos, dice, path: stack_path(&os)? } })
+    let dice = SeededDice::resume(seed, view.calls, view.collections.clone()?);
+    Ok(Fast { m: Machine::at_decision(stack, current), ctx: Ctx { pos, dice, path: sv.path.clone()? } })
 }
 
 /// The fast core against the engine at a decision both reached.
 pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), String> {
-    let want = position_of(g.game(), map)?;
-    let d = diff(&want, &f.ctx.pos, map);
+    compare_view(&View::live(g, map), f, map)
+}
+
+/// [`compare`] at a view of the engine.
+pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), String> {
+    let want = view.pos.as_ref().map_err(Clone::clone)?;
+    let d = diff(want, &f.ctx.pos, map);
     if !d.is_empty() {
         return Err(d.join("; "));
     }
-    if f.ctx.dice.calls != g.rng_call_count() {
-        return Err(format!("dice calls: engine {} fast {}", g.rng_call_count(), f.ctx.dice.calls));
+    if f.ctx.dice.calls != view.calls {
+        return Err(format!("dice calls: engine {} fast {}", view.calls, f.ctx.dice.calls));
     }
-    if f.ctx.dice.java_seed() != collections_seed(g)? {
+    if f.ctx.dice.java_seed() != view.collections.clone()? {
         return Err("collections stream differs".into());
     }
-    let os = oracle_stack(g)?;
+    let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
     // The squares matter only while a step holds a path (the payloads say which do).
-    let want = stack_path(&os)?;
+    let want = sv.path.clone()?;
     if !want.is_empty() && want != f.ctx.path {
         return Err(format!("move stack: engine {:?} fast {:?}", want.as_slice(), f.ctx.path.as_slice()));
     }
-    let (stack, current) = loaded(&os, map, g.game())?;
+    let (stack, current) = sv.loaded.as_ref().map_err(Clone::clone)?;
     // What the engine's step JSON does not carry cannot be compared: `StepEndSelecting` holds
     // `move_start` with no JSON key (the fast step keeps it above bit 0 of its MOVE word). It
     // shows once a step between InitSelecting and EndSelecting waits (a re-roll offer of a
@@ -1259,8 +1241,8 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
         (a, b) => return Err(format!("waiting step: engine {a:?} fast {b:?}")),
     }
     let fast_self_on_stack = f.m.current().is_some_and(|e| e.flags & ffb_fast::machine::F_SELF_ON_STACK != 0);
-    if os.self_on_stack != fast_self_on_stack {
-        return Err(format!("self on stack: engine {} fast {fast_self_on_stack}", os.self_on_stack));
+    if sv.self_on_stack != fast_self_on_stack {
+        return Err(format!("self on stack: engine {} fast {fast_self_on_stack}", sv.self_on_stack));
     }
     if stack.len() != f.m.stack.len() {
         return Err(format!("stack depth: engine {} fast {}", stack.len(), f.m.stack.len()));
@@ -1281,17 +1263,6 @@ pub const NO_PROGRESS: u32 = 1_000;
 /// free; ordinary play rolls long before).
 const QUIET: u32 = 64;
 
-/// The variant name of the engine's prompt.
-fn prompt_name(g: &GameState) -> String {
-    // A skill-use question is told apart by its skill.
-    if let Some(ffb_model::prompts::AgentPrompt::SkillUse { skill_name, .. }) = g.current_prompt() {
-        return format!("SkillUse {skill_name}");
-    }
-    let d = format!("{:?}", g.current_prompt());
-    let d = d.strip_prefix("Some(").unwrap_or(&d);
-    d.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string()
-}
-
 /// The watch for a game that does not advance: the engine answers every action with the same
 /// prompt on the same state (state hash, step stack, prompt, dice count).
 #[derive(Default)]
@@ -1305,24 +1276,24 @@ struct Still {
 impl Still {
     /// At a decision, before the agent answers: whether the engine has now stood on one state
     /// for [`NO_PROGRESS`] decisions.
-    fn stuck(&mut self, g: &GameState) -> bool {
-        let calls = g.rng_call_count();
+    fn stuck(&mut self, s: &mut impl EngineSide) -> Result<bool, Miss> {
+        let calls = s.calls()?;
         if calls != self.calls {
             *self = Still { calls, ..Still::default() };
-            return false;
+            return Ok(false);
         }
         self.quiet += 1;
         if self.quiet < QUIET {
-            return false;
+            return Ok(false);
         }
-        let key = (g.state_hash(), g.step_stack_digest(), format!("{:?}", g.current_prompt()));
+        let key = s.still_key()?;
         if self.key.as_ref() == Some(&key) {
             self.same += 1;
         } else {
             self.key = Some(key);
             self.same = 0;
         }
-        self.same >= NO_PROGRESS
+        Ok(self.same >= NO_PROGRESS)
     }
 }
 
@@ -1341,8 +1312,16 @@ pub fn diff_game_with(
     ledger: &mut Ledger,
     tweak: impl Fn(&GameState, usize, EngineAction) -> EngineAction,
 ) {
-    let mut g = new_oracle_game(seed, home, away);
-    let mut p = Player::new(agent, seed);
+    let mut live = Live::new(seed, home, away, agent, &tweak);
+    if let Err(m) = diff_game_on(seed, &mut live, ledger) {
+        unreachable!("the live engine answers every question: {m:?}");
+    }
+}
+
+/// The differential game against an engine side (the live engine, or a recording of it:
+/// `cache.rs`). `Err`: the side could not answer a question (a recording that lacks it); the
+/// ledger then holds a part of the game.
+pub(crate) fn diff_game_on(seed: u64, s: &mut impl EngineSide, ledger: &mut Ledger) -> Result<(), Miss> {
     let mut fx = Box::new(Fx::new());
     let mut fast: Option<Fast> = None;
     let mut map: Option<SlotMap> = None;
@@ -1358,9 +1337,10 @@ pub fn diff_game_with(
     let mut still = Still::default();
     let mut last_action = String::new();
     for d in 0..=DECISION_LIMIT {
-        if g.is_finished() || g.current_prompt().is_none() {
+        let (finished, waits) = s.over()?;
+        if finished || !waits {
             // The engine waits for nothing and the game is not over: its stack ran empty.
-            if !g.is_finished() {
+            if !finished {
                 stop(ledger, "the engine has no prompt and the game is not finished".into());
             }
             break;
@@ -1369,11 +1349,11 @@ pub fn diff_game_with(
             stop(ledger, format!("decision limit {DECISION_LIMIT}"));
             break;
         }
-        if still.stuck(&g) {
-            stop(ledger, format!("no progress: {NO_PROGRESS} decisions on one state, prompt {} action {last_action}", prompt_name(&g)));
+        if still.stuck(s)? {
+            stop(ledger, format!("no progress: {NO_PROGRESS} decisions on one state, prompt {} action {last_action}", s.prompt_name()?));
             break;
         }
-        if trace.is_some_and(|(a, b)| (a..=b).contains(&d)) {
+        if let (true, Some(g)) = (trace.is_some_and(|(a, b)| (a..=b).contains(&d)), s.game()) {
             eprintln!(
                 "TRACE {d} dice={} fast={} prompt={:?}\n  STACK {}",
                 g.rng_call_count(),
@@ -1381,7 +1361,7 @@ pub fn diff_game_with(
                 g.current_prompt(),
                 g.step_stack_digest()
             );
-            if let Ok(os) = oracle_stack(&g) {
+            if let Ok(os) = oracle_stack(g) {
                 for s in os.current.iter().chain(os.steps.iter()) {
                     eprintln!("  STEP {}", s.json);
                 }
@@ -1396,37 +1376,44 @@ pub fn diff_game_with(
         ledger.decisions += 1;
         // A player added in the game (a raised one) gets his slot here; the slots of the others
         // stay (`SlotMap::covers`).
-        if !map.as_ref().is_some_and(|m| m.covers(g.game())) {
-            map = SlotMap::of(g.game()).ok();
+        let covered = match map.as_ref() {
+            Some(m) => s.covers(m)?,
+            None => false,
+        };
+        if !covered {
+            map = s.slot_map()?;
         }
         let Some(mp) = map.as_ref() else {
             out(ledger, "no slot map".into());
             break;
         };
+        let view = s.view(mp)?;
         if let Some(f) = &fast {
-            match compare(&g, f, mp) {
+            match compare_view(&view, f, mp) {
                 Ok(()) => ledger.native += 1,
                 Err(e) => {
                     ledger.differences.push(format!("seed {seed} decision {d}: {e}"));
-                    return;
+                    return Ok(());
                 }
             }
         } else {
-            match enter(&g, seed, mp) {
+            match enter_view(&view, seed, mp) {
                 Ok(f) => {
                     ledger.entered += 1;
                     fast = Some(f);
                 }
                 Err(why) => {
                     // `FFB_FAST_OUT_DETAIL`: where the refused FallDown step lies and what it holds.
-                    let more = match oracle_stack(&g) {
-                        Ok(os) if detail && why.starts_with("FallDown.injuryType") => {
+                    let g = s.game().filter(|_| detail);
+                    let more = match g.map(oracle_stack) {
+                        Some(Ok(os)) if why.starts_with("FallDown.injuryType") => {
+                            let g = g.expect("a game");
                             let all: Vec<&OracleStep> = os.current.iter().chain(os.steps.iter()).collect();
                             let id = |s: &OracleStep| s.json.get("stepId").and_then(Value::as_str).unwrap_or("?").to_string();
                             let at = all.iter().position(|s| s.json.get("injuryType").is_some_and(|v| !v.is_null()));
                             format!(
                                 ", prompt {}, current {}, at {:?} of {}, type {}, above {:?}",
-                                prompt_name(&g),
+                                prompt_name(g),
                                 all.first().map(|s| id(s)).unwrap_or_default(),
                                 at,
                                 all.len(),
@@ -1435,7 +1422,8 @@ pub fn diff_game_with(
                             )
                         }
                         // Where the refused step lies and which of its fields are set.
-                        Ok(os) if detail && why.contains(" is set") => {
+                        Some(Ok(os)) if why.contains(" is set") => {
+                            let g = g.expect("a game");
                             let kind = why.split('.').next().unwrap_or("").to_string();
                             let all: Vec<&OracleStep> = os.current.iter().chain(os.steps.iter()).collect();
                             let at = all.iter().position(|s| format!("{:?}", s.entry.step) == kind);
@@ -1454,7 +1442,7 @@ pub fn diff_game_with(
                                         .collect()
                                 })
                                 .unwrap_or_default();
-                            format!(", prompt {}, at {:?} of {}, set {:?}", prompt_name(&g), at, all.len(), set)
+                            format!(", prompt {}, at {:?} of {}, set {:?}", prompt_name(g), at, all.len(), set)
                         }
                         _ => String::new(),
                     };
@@ -1462,8 +1450,7 @@ pub fn diff_game_with(
                 }
             }
         }
-        let side = g.active_side();
-        let action = tweak(&g, d, p.act(&g));
+        let (side, action) = s.act(d)?;
         last_action = action_name(&action);
         if trace.is_some_and(|(a, b)| (a..=b).contains(&d)) {
             eprintln!("  ACTION {action:?}");
@@ -1511,7 +1498,7 @@ pub fn diff_game_with(
                 }
                 Halt::Overflow => {
                     ledger.differences.push(format!("seed {seed} decision {d}: buffer overflow"));
-                    return;
+                    return Ok(());
                 }
                 Halt::Empty | Halt::Finished => {
                     let f = fast.take();
@@ -1521,27 +1508,29 @@ pub fn diff_game_with(
                 }
             }
         }
-        if let Err(e) = g.apply(side, action) {
+        if let Err((e, prompt)) = s.apply(side, action)? {
             // The engine refused the agent's action: the game ends here, as its own category
             // (the numbers of the message are dropped so the reasons group).
             let e: String = e.chars().filter(|c| !c.is_ascii_digit()).take(120).collect();
-            stop(ledger, format!("engine apply error at {} action {last_action}: {e}", prompt_name(&g)));
+            stop(ledger, format!("engine apply error at {prompt} action {last_action}: {e}"));
             break;
         }
         if let Some(f) = &ended {
-            if !(g.is_finished() || g.current_prompt().is_none()) {
+            let (finished, waits) = s.over()?;
+            if !(finished || !waits) {
                 ledger.differences.push(format!("seed {seed} decision {d}: the fast game ended, the engine's did not"));
-                return;
+                return Ok(());
             }
-            match compare(&g, f, mp) {
+            match compare_view(&s.view(mp)?, f, mp) {
                 Ok(()) => ledger.native += 1,
                 Err(e) => {
                     ledger.differences.push(format!("seed {seed} decision {d}: at the end of the game: {e}"));
-                    return;
+                    return Ok(());
                 }
             }
         }
     }
+    Ok(())
 }
 
 impl Ledger {
