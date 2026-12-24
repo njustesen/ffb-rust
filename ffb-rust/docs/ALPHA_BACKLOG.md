@@ -48,6 +48,18 @@ games waits for A1.
   "Value from three horizons").
 - 2026-12-23 **"I want leaf nodes whenever a drive starts or ends."** The tree never crosses a
   drive boundary (section "Drive leaves").
+- 2026-12-24 **Block outcomes depend on the players blocking.** "There are two push results on
+  a die. Also, in most cases, depending on the attacker and defender skills, defender stumbles
+  and defender down, and in some cases both down are the same. Introduce an abstraction that
+  depends on the players blocking." A block roll's branch is the set of *effect classes*
+  showing, not the raw faces: the two Push faces are always one class; Stumble joins Pow (no
+  Dodge, or Tackle cancels it, or no tackle zones) or joins Push (Dodge used without a
+  question); Both Down joins Skull only for a Block defender where no step asks; repeats count
+  only when the attacker has a re-roll of one block die. Built and proven on the fast engine
+  (`ffb-fast/src/block_class.rs`, branch `fast-core-search`, 13.16 M comparisons equal). Enumerating classes
+  by running the engine would not have merged these: the die-choice prompt still holds the
+  raw dice. Measured: 4.1 / 10.5 / 16.8 outcomes on average with 1 / 2 / 3 dice (raw 6 / 36 /
+  216, unordered 5 / 15 / 35).
 
 - 2026-12-23 **Vanilla first, then one idea at a time.** "I want a vanilla version implemented
   first. Normal chance nodes etc. Hopefully, it beats BC. Then, we add one of ideas and test
@@ -527,7 +539,7 @@ threshold (armour, injury), with 2 to 4 outcomes.
 | 10 | Bomb scatter | d8s (`step_init_bomb`, `scatter_bomb`) | up to 512 | Bombardier |
 | 11 | Punt | d6 direction, d6 distance (`step_punt_direction`, `step_punt_distance`), then bounce | 36 and more | Punt |
 | 12 | **Casualty** | d16, d6 for a lasting injury (`roll_casualty`) | 16 and more by dice; about 9 kinds of result | every casualty |
-| 13 | **Block with two or three dice** | block dice (`step_block_roll`) | 15 face pairs with two dice, 35 with three | most blocks |
+| 13 | **Block with two or three dice** | block dice (`step_block_roll`) | effect classes of the two players (decision 2026-12-24): at most 15 with two dice, 35 with three; 10.5 and 16.8 on average | most blocks |
 | 14 | Multiple Block | two block rolls at once (`step_block_roll_multiple`) | product of the two | Multiple Block |
 | 15 | Knock-out recovery | d6 per knocked-out player (`step_end_turn`) | 2 per player: 16 with four | end of every drive |
 | 16 | Sweltering Heat | d3 players per team, picked at random (`step_end_turn`) | many | end of a drive in that weather |
@@ -1205,3 +1217,5 @@ The machine is shared with the soak and the §F work; GPU runs are one at a time
   sequential test on seed pairs); "Parallelism" and A12 (tree viewer) added 12-23.
 - 2026-12-23 User decision: large rolls are roll leaves (section "Roll leaves", A3.4, A4.1b,
   A4.3, A4.5); sampled nodes are A3.4e. Then: both are built and compared (A7.4b).
+- 2026-12-24 Decision "block outcomes depend on the players blocking" added; row 13 of the
+  roll table updated. The abstraction exists on branch `fast-core-search`.
