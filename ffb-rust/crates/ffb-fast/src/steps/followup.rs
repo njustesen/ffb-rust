@@ -56,7 +56,7 @@ pub const FIELDS: &[Field] = &[
     Field::new("defenderPosition", DEFENDER_POSITION, FieldKind::Coord, 0).written(PH_DEFENDER_POSITION),
     Field::flag("usingFend", USING_FEND).plus_one(),
     Field::flag("followupChoice", FOLLOWUP_CHOICE).plus_one(),
-    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::flag("usingTaunt", USING_TAUNT).plus_one(),
 ];
 pub const UNSET: &[&str] = &[];
@@ -69,11 +69,26 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
         return Flow::Unported;
     }
     let action = pos.acting.action;
-    let pinned = pos.board.state(attacker).is_some_and(|s| s.is_pinned());
-    if pinned || matches!(action, Some(PlayerAction::ViciousVines) | Some(PlayerAction::MultipleBlock)) {
+    if matches!(action, Some(PlayerAction::ViciousVines) | Some(PlayerAction::MultipleBlock)) {
         return Flow::Unported;
     }
     let defender = pos.g.defender;
+    // A pinned attacker (rooted or chomped) cannot follow up: the choice is "no", whatever a
+    // parameter or a command gave, and neither Fend nor Taunt is asked.
+    if pos.board.state(attacker).is_some_and(|s| s.is_pinned()) {
+        if let Some(choice) = answered {
+            fx.publish(ParamKey::FollowupChoice, choice as i32);
+        }
+        fx.publish(ParamKey::FollowupChoice, 0);
+        fx.publish(ParamKey::CoordinateFrom, Coord::NONE.pack() as i32);
+        if defender != NO_SLOT {
+            let square = pos.board.coord(defender);
+            if square.is_some() {
+                fx.publish(ParamKey::DefenderPosition, square.pack() as i32);
+            }
+        }
+        return Flow::Next;
+    }
     // The choice a skill makes (published after the coach's).
     let mut forced: Option<bool> = None;
     if e.p[FOLLOWUP_CHOICE] == 0 {
@@ -99,7 +114,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
                 None => {}
             }
         }
-        let old = PState(e.p[OLD_DEFENDER_STATE] as u16 as u32);
+        let old = crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]);
         if fend && e.p[OLD_DEFENDER_STATE] == 0 {
             return Flow::Unported;
         }
@@ -222,6 +237,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             }
             None
         }
+        // Any other command changes nothing (`_ => {}`) and the step runs again; of those only
+        // a push square is taken here (an agent answers the follow-up dialog with one).
+        act::PUSH_TO => None,
         _ => return Flow::Unported,
     };
     let flow = execute(ctx, e, fx, answered);
@@ -334,7 +352,7 @@ mod tests {
         let (flow, out) = run(&mut c, &mut e);
         assert_eq!(flow, Flow::Continue);
         assert!(out.is_empty());
-        assert_eq!(e.p, [0, OLD_SQUARE.pack(), 1, 0, (STANDING | BIT_ACTIVE) as i16, 1]);
+        assert_eq!(e.p, [0, OLD_SQUARE.pack(), 1, 0, state_word((STANDING | BIT_ACTIVE) as i32).unwrap(), 1]);
         assert_eq!(c.pos.board.coord(ATT), FROM);
     }
 
@@ -494,7 +512,37 @@ mod tests {
         assert_eq!((e.p[USING_FEND], e.p[USING_TAUNT]), (1, 1));
     }
 
-    /// The pinned attacker, the random mover and the two actions: unported.
+    /// A rooted or chomped attacker stays: FOLLOWUP_CHOICE false, no COORDINATE_FROM, the
+    /// defender's square; nobody is asked, not even a Fend or Taunt defender, and a choice
+    /// given by a parameter does not count.
+    #[test]
+    fn a_pinned_attacker_does_not_follow() {
+        use crate::pstate::{BIT_CHOMPED, BIT_ROOTED};
+        for bit in [BIT_ROOTED, BIT_CHOMPED] {
+            for skill in [None, Some(SkillId::Fend), Some(SkillId::Taunt)] {
+                let mut c = match skill {
+                    Some(s) => skilled(DEF, s),
+                    None => game(),
+                };
+                c.pos.board.set_state(ATT, PState(MOVING | BIT_ACTIVE | bit));
+                let mut e = step();
+                assert_eq!(give(&mut e, ParamKey::FollowupChoice, 1), Recv::Pass);
+                let (flow, out) = run(&mut c, &mut e);
+                assert_eq!(flow, Flow::Next);
+                assert_eq!(
+                    out,
+                    vec![
+                        (ParamKey::FollowupChoice, 0),
+                        (ParamKey::CoordinateFrom, Coord::NONE.pack() as i32),
+                        (ParamKey::DefenderPosition, PUSHED_TO.pack() as i32),
+                    ]
+                );
+                assert_eq!(c.pos.board.coord(ATT), FROM);
+            }
+        }
+    }
+
+    /// The random mover and the two actions: unported.
     #[test]
     fn the_unported_branches_change_nothing() {
         let mut cases = vec![skilled(ATT, SkillId::BallAndChain)];

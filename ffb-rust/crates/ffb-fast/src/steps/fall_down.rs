@@ -10,7 +10,7 @@
 //! (drawn first): a casualty, or a knock-out or casualty of a team with an apothecary, while a
 //! zapped player may be in the game; a defender who is not plain.
 //!
-//! Payload: the square left (`Coord::pack`, 0 = none) and the injury type (`injury::fall`,
+//! Payload: the square left (`steps::sq_word`, 0 = none) and the injury type (`injury::fall`,
 //! 0 = none), which rests from INJURY_TYPE to `start` (a Shadowing question may lie between);
 //! any other injury type answers `Recv::Unknown`.
 
@@ -30,7 +30,7 @@ pub const FROM: usize = 0;
 pub const TYPE: usize = 1;
 
 pub const FIELDS: &[Field] =
-    &[Field::new("coordinateFrom", FROM, FieldKind::Coord, 0), Field::new("injuryType", TYPE, FieldKind::FallType, 0)];
+    &[Field::square("coordinateFrom", FROM), Field::new("injuryType", TYPE, FieldKind::FallType, 0)];
 pub const UNSET: &[&str] = &[];
 
 /// `start` / `execute_step`.
@@ -76,15 +76,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             e.p[TYPE] = p.v as i16;
         }
         ParamKey::CoordinateFrom => {
-            let c = Coord::unpack(p.v as i16);
-            if c.is_none() {
-                e.p[FROM] = 0;
-            } else if c.pack() == 0 {
-                // Square (0, 0) packs to the word for "none".
-                return Recv::Unknown;
-            } else {
-                e.p[FROM] = c.pack();
-            }
+            e.p[FROM] = crate::steps::sq_word(Coord::unpack(p.v as i16));
         }
         _ => {}
     }
@@ -194,7 +186,12 @@ mod tests {
     fn set_parameter_coordinate_from_accepted() {
         let mut e = Entry::new(StepId::FallDown);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::CoordinateFrom, v: Coord::new(5, 5).pack() as i32 }), Recv::Pass);
-        assert_eq!(e.p[FROM], Coord::new(5, 5).pack());
+        assert_eq!(e.p[FROM], crate::steps::sq_word(Coord::new(5, 5)));
+        // Square (0, 0) is held too, and "none" is the word of a fresh entry.
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::CoordinateFrom, v: Coord::new(0, 0).pack() as i32 }), Recv::Pass);
+        assert_eq!(e.p[FROM], 1);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::CoordinateFrom, v: Coord::NONE.pack() as i32 }), Recv::Pass);
+        assert_eq!(e.p[FROM], 0);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryTypeName, v: 0 }), Recv::Unknown);
     }
 }

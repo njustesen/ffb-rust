@@ -51,7 +51,31 @@ const BASE_MASK: [u32; 20] = [
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct PState(pub u32);
 
+/// The bits of a `PlayerState` id a stored state word holds: the base (at most 0x15, five bits)
+/// and the eleven flag bits 0x100 to 0x40000.
+const WORD_BITS: u32 = 0x7ff1f;
+
 impl PState {
+    /// A `PlayerState` id as a 16-bit payload word (a step's stored `oldDefenderState`,
+    /// `thrownPlayerState`, ...): the base in bits 0 to 4, the flag bits 0x100 to 0x40000 in
+    /// bits 5 to 15. 0 stays 0, and a base without flags keeps its number. `None` for an id
+    /// that holds anything else (a negative number, a bit no state has).
+    #[inline]
+    pub const fn to_word(v: i32) -> Option<i16> {
+        if v < 0 || v as u32 & !WORD_BITS != 0 {
+            return None;
+        }
+        let v = v as u32;
+        Some(((v & 0x1f) | ((v >> 8) << 5)) as u16 as i16)
+    }
+
+    /// The state of a [`PState::to_word`] word.
+    #[inline]
+    pub const fn from_word(w: i16) -> PState {
+        let w = w as u16 as u32;
+        PState((w & 0x1f) | ((w >> 5) << 8))
+    }
+
     #[inline]
     pub const fn base(self) -> u32 {
         self.0 & 0xff
@@ -158,6 +182,32 @@ mod tests {
         assert_eq!(s.change_base(HIT_BY_BOMB).0, HIT_BY_BOMB | BIT_ACTIVE | BIT_ROOTED | BIT_CHOMPED);
         assert_eq!(s.change_base(SETUP_PREVENTED).0, SETUP_PREVENTED);
         assert_eq!(s.change_base(IN_THE_AIR).0, IN_THE_AIR);
+    }
+
+    /// Every base with every flag survives the 16-bit word; 0 is 0; a base alone is itself.
+    #[test]
+    fn a_state_word_holds_every_base_and_flag() {
+        assert_eq!(PState::to_word(0), Some(0));
+        let flags = [
+            BIT_ACTIVE, BIT_CONFUSED, BIT_ROOTED, BIT_HYPNOTIZED, BIT_SELECTED_STAB_TARGET, BIT_USED_PRO,
+            BIT_SELECTED_BLITZ_TARGET, BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_GAZE_TARGET, BIT_EYE_GOUGED, BIT_CHOMPED,
+        ];
+        let all = flags.iter().fold(0, |a, f| a | f);
+        for base in UNKNOWN..=IN_THE_AIR {
+            assert_eq!(PState::to_word(base as i32), Some(base as i16));
+            for f in flags.iter().copied().chain([all, 0]) {
+                let w = PState::to_word((base | f) as i32).unwrap();
+                assert_eq!(PState::from_word(w), PState(base | f));
+                assert_eq!(w == 0, base | f == 0);
+            }
+        }
+        // The values the matrix handed back before: eye-gouged, chomped, a selected block target.
+        assert_eq!(PState::from_word(PState::to_word(147713).unwrap()).0, 147713);
+        assert_eq!(PState::from_word(PState::to_word(131329).unwrap()).0, 131329);
+        assert_eq!(PState::from_word(PState::to_word(0x8101).unwrap()).0, 0x8101);
+        assert_eq!(PState::to_word(-1), None);
+        assert_eq!(PState::to_word(0x80001), None);
+        assert_eq!(PState::to_word(0x21), None);
     }
 
     #[test]

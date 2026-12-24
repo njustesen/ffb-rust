@@ -425,6 +425,8 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 (opt::ARGUE_THE_CALL, id::ARGUE_THE_CALL),
                 (opt::ONLY_ONE_BRIBE_PER_SEND_OFF, id::ONLY_ONE_BRIBE_PER_SEND_OFF),
                 (opt::GRAB_CANCELS_SIDESTEP_DURING_BLITZ, id::GRAB_CANCELS_SIDESTEP_DURING_BLITZ),
+                (opt::CLAW_DOES_NOT_STACK, id::CLAW_DOES_NOT_STACK),
+                (opt::MB_STACKS_AGAINST_CHAINSAW, id::MB_STACKS_AGAINST_CHAINSAW),
             ] {
                 if ffb_model::option::util_game_option::is_option_enabled(game, key) {
                     bits |= bit;

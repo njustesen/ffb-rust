@@ -29,11 +29,11 @@ use crate::dice::Dice;
 use crate::enums::{ParamKey, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::pstate::{PState, FALLING};
+use crate::pstate::FALLING;
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{td, Position};
-use crate::steps::block_ball_and_chain::state_word;
+use crate::steps::block_ball_and_chain::{state_word, word_state};
 use crate::steps::block_choice::init_pushback;
 use crate::steps::pushback::DIRS;
 use crate::steps::{Field, FieldKind};
@@ -46,7 +46,7 @@ pub const ASK_FOR_SKILL: usize = 2;
 
 pub const FIELDS: &[Field] = &[
     Field::flag("usingDodge", USING_DODGE).plus_one(),
-    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::flag("askForSkill", ASK_FOR_SKILL).plus_one(),
 ];
 pub const UNSET: &[&str] = &[];
@@ -110,7 +110,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if dodging && e.p[OLD_DEFENDER_STATE] == 0 {
         return Flow::Unported;
     }
-    let old = PState(e.p[OLD_DEFENDER_STATE] as u16 as u32);
+    let old = word_state(e.p[OLD_DEFENDER_STATE]);
     let mut using = e.p[USING_DODGE];
     if using == 0 && dodging {
         if ask && old.has_tacklezones() {
@@ -170,7 +170,7 @@ mod tests {
     use crate::dice::SeededDice;
     use crate::enums::{PlayerAction, StepId};
     use crate::geom::{Coord, Dir, Path};
-    use crate::pstate::{BIT_ACTIVE, BLOCKED, PRONE, STANDING};
+    use crate::pstate::{PState, BIT_ACTIVE, BLOCKED, PRONE, STANDING};
     use crate::state::SkillSet;
     use crate::steps::pushback::square_word;
 

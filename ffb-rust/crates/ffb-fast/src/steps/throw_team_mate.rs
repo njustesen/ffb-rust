@@ -47,7 +47,7 @@ const RESULT_MASK: i16 = 3 << RESULT_SHIFT;
 pub const PASS_RESULT_NAMES: &[&str] = &["", "ACCURATE", "INACCURATE", "FUMBLE"];
 
 pub const FIELDS: &[Field] = &[
-    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::Int, 0),
+    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::State, 0),
     reroll::action_field(RR, 0),
     reroll::source_field(RR, 0),
     Field::bit("thrownPlayerHasBall", RR, 8),
@@ -329,6 +329,6 @@ mod tests {
         ] {
             assert_eq!(set_param(&mut e, &Param { key, v }), Recv::Pass);
         }
-        assert_eq!(e.p, [0x110, F_HAS_BALL | 2 << RESULT_SHIFT, MATE as i16 + 1, 0, 0, 0]);
+        assert_eq!(e.p, [state_word(0x110).unwrap(), F_HAS_BALL | 2 << RESULT_SHIFT, MATE as i16 + 1, 0, 0, 0]);
     }
 }
