@@ -381,6 +381,11 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     if fm.carried_player.is_some() {
         return Err("a carried player".into());
     }
+    // Filled only by `add_multi_block_target`, which only the GUI server's command handler
+    // calls; StepTrickster's eligible squares are worked out with both sets empty.
+    if !fm.multi_block_target_coordinates.is_empty() || !fm.blocked_for_trickster_coordinates.is_empty() {
+        return Err("multiple block target squares".into());
+    }
     let target = match &fm.target_selection_state {
         None => None,
         Some(t) => {
@@ -776,6 +781,9 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         players: Players::shared(shared_table(players)),
         used,
         move_squares,
+        // `StepPassBlock`'s saved states are on the step, not in the game: the runner fills them
+        // from the step's JSON (`runner::pass_block_states`).
+        pass_block: ffb_fast::state::PassBlockSave::EMPTY,
     })
 }
 
@@ -1029,6 +1037,13 @@ pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
             engine.move_squares.as_slice(),
             fast.move_squares.as_slice()
         ));
+    }
+    // The saved states of StepPassBlock as its JSON shows them (`runner::pass_block_states`
+    // fills the engine's side); the saved acting player and thrower's old state have no JSON
+    // key and are not compared here (they are compared once restored into the game).
+    let (e, f) = (&engine.pass_block, &fast.pass_block);
+    if e.states != f.states || e.home != f.home {
+        out.push(format!("pass block states: engine {:?} {:?} | fast {:?} {:?}", e.home, e.states, f.home, f.states));
     }
     if let Err(e) = fast.board.check() {
         out.push(format!("fast board: {e}"));

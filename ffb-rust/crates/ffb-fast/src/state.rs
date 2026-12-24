@@ -972,6 +972,37 @@ impl TargetSel {
     }
 }
 
+/// What `StepPassBlock` keeps on its instance while a pass-block window runs, beyond what its
+/// payload holds (`steps::pass_steps::pass_block`). One window runs at a time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PassBlockSave {
+    /// `fOldPlayerStates`: by team slot (`slot % TEAM_SLOTS`) of the team that blocks the
+    /// pass, the saved state as `PState::to_word`; 0 = none saved. The step's JSON writes them
+    /// (`oldPlayerStates`, one id per player of that team in roster order).
+    pub states: [i16; crate::board::TEAM_SLOTS],
+    /// The team the states are of: the home team.
+    pub home: bool,
+    /// `fOldActingPlayerState`: the thrower's `ActingPlayer.old_player_state` (no JSON key).
+    pub old_acting_state: Option<PState>,
+    /// A pass block during a dump-off: `oldActingPlayer`, `oldDefenderId`,
+    /// `oldTargetSelectionState` (no JSON keys).
+    pub old_acting: Option<Acting>,
+    pub old_defender: Slot,
+    pub old_target: Option<TargetSel>,
+}
+
+impl PassBlockSave {
+    /// No window: the step instance holds nothing.
+    pub const EMPTY: PassBlockSave = PassBlockSave {
+        states: [0; crate::board::TEAM_SLOTS],
+        home: false,
+        old_acting_state: None,
+        old_acting: None,
+        old_defender: NO_SLOT,
+        old_target: None,
+    };
+}
+
 /// Everything two engines must agree on at a decision, apart from the step stack and the dice.
 #[derive(Clone, Copy)]
 pub struct Position {
@@ -991,6 +1022,8 @@ pub struct Position {
     /// `Player.used_skills`, by slot.
     pub used: [SkillSet; crate::board::SLOTS],
     pub move_squares: MoveSquares,
+    /// `StepPassBlock`'s saved states while its window runs.
+    pub pass_block: PassBlockSave,
 }
 
 impl TurnData {
@@ -1113,6 +1146,7 @@ impl Position {
             players: Players::blank(),
             used: [SkillSet::EMPTY; crate::board::SLOTS],
             move_squares: MoveSquares::EMPTY,
+            pass_block: PassBlockSave::EMPTY,
         }
     }
 

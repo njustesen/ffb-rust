@@ -32,6 +32,8 @@ pub(crate) struct StackView {
     pub path: Result<Path, String>,
     /// `runner::loaded`: the stack and the waiting step with the payloads of the ported kinds.
     pub loaded: Result<(Stack, Option<Entry>), String>,
+    /// `runner::pass_block_states`: the saved states of a StepPassBlock whose window runs.
+    pub pass_block: Result<Option<[i16; ffb_fast::board::TEAM_SLOTS]>, String>,
 }
 
 /// The engine at a decision, converted: what `runner::enter_view` and `runner::compare_view`

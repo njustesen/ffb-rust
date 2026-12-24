@@ -31,7 +31,8 @@ use ffb_fast::players::{Players, Table};
 use ffb_fast::props::PropSet;
 use ffb_fast::pstate::PState;
 use ffb_fast::state::{
-    Acting, MoveSq, MoveSquares, OvEntry, Overlay, PlayerData, Position, Pregame, Scalars, SkillSet, TargetSel, TurnData,
+    Acting, MoveSq, MoveSquares, OvEntry, Overlay, PassBlockSave, PlayerData, Position, Pregame, Scalars, SkillSet, TargetSel,
+    TurnData,
 };
 
 /// Bytes being read.
@@ -258,6 +259,11 @@ impl Fill for TurnData {
 }
 
 fields!(Acting { slot, action, current_move, strength, old_state, flags, used_skills });
+impl Fill for Acting {
+    const FILL: Self = Acting::NONE;
+}
+
+fields!(PassBlockSave { states, home, old_acting_state, old_acting, old_defender, old_target });
 
 fields!(TargetSel { status, selected, committed, old_state, used_skills });
 impl Fill for TargetSel {
@@ -491,7 +497,7 @@ fn get_board(i: &mut In<'_>, rank: &[u8; SLOTS]) -> Result<Board, String> {
 
 /// The bytes of a position without its players (the table is kept apart).
 pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
-    let Position { target, folded_blitz_target, g, acting, turn, board, players: _, used, move_squares } = p;
+    let Position { target, folded_blitz_target, g, acting, turn, board, players: _, used, move_squares, pass_block } = p;
     let mut o = Vec::with_capacity(4096);
     target.put(&mut o);
     folded_blitz_target.put(&mut o);
@@ -501,6 +507,7 @@ pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
     put_board(board, &mut o);
     used.put(&mut o);
     move_squares.put(&mut o);
+    pass_block.put(&mut o);
     o
 }
 
@@ -518,6 +525,7 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
         players: Players::shared(table),
         used: Code::get(&mut i)?,
         move_squares: Code::get(&mut i)?,
+        pass_block: Code::get(&mut i)?,
     };
     i.end()?;
     Ok(p)
@@ -639,6 +647,7 @@ mod tests {
         assert_eq!(a.acting, b.acting);
         assert_eq!(a.turn, b.turn);
         assert_eq!(a.used, b.used);
+        assert_eq!(a.pass_block, b.pass_block);
         // In coordinate order (`Code for MoveSquares`).
         assert_eq!(a.move_squares.as_slice().len(), b.move_squares.as_slice().len());
         assert_eq!(a.move_squares.sorted(), b.move_squares.sorted());
@@ -755,6 +764,28 @@ mod tests {
                 }
             }
             q.move_squares.replace(&squares);
+            for w in q.pass_block.states.iter_mut() {
+                *w = r.next() as i16;
+            }
+            q.pass_block.home = r.bit();
+            q.pass_block.old_acting_state = r.bit().then(|| PState(r.next() as u32));
+            q.pass_block.old_acting = r.bit().then(|| Acting {
+                slot: r.byte(),
+                action: r.bit().then(|| PlayerAction::ALL[r.below(PlayerAction::COUNT as u64) as usize]),
+                current_move: r.next() as i16,
+                strength: r.next() as i16,
+                old_state: r.bit().then(|| PState(r.next() as u32)),
+                flags: r.next() as u32,
+                used_skills: r.skills(),
+            });
+            q.pass_block.old_defender = r.byte();
+            q.pass_block.old_target = r.bit().then(|| TargetSel {
+                status: r.byte(),
+                selected: r.byte(),
+                committed: r.bit(),
+                old_state: r.bit().then(|| PState(r.next() as u32)),
+                used_skills: r.skills(),
+            });
             let mut t = *p.players;
             for pl in t.iter_mut() {
                 *pl = random_player(&mut r);

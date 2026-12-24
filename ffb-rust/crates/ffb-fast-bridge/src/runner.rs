@@ -788,6 +788,9 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         }
         // The Hit and Run square. (Without one the engine step waits again; not mapped.)
         EngineAction::HitAndRun { coord: Some(c) } => Some(Action::new(act::HIT_AND_RUN, crate::convert::coord(*c).ok()?.pack(), 0)),
+        // The Trickster square and the pick-up answer of a defender put on the moving ball.
+        EngineAction::TricksterMove { coord } => Some(Action::new(act::TRICKSTER_MOVE, crate::convert::coord(*coord).ok()?.pack(), 0)),
+        EngineAction::PickUpChoice { pick_up } => Some(Action::new(act::PICK_UP_CHOICE, *pick_up as i16, 0)),
         // The throw and the hand-over of a player that declared the MOVE form.
         EngineAction::Pass { coord } => Some(Action::new(act::PASS, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::HandOff { receiver_id } => Some(Action::new(act::HAND_OFF, map.slot(receiver_id)? as i16, 0)),
@@ -1026,7 +1029,33 @@ pub(crate) fn stack_view(
         Err(e) => Err(e.clone()),
         Ok(()) => loaded(&os, map, pushback_locked),
     };
-    Ok(StackView { self_on_stack: os.self_on_stack, path: stack_path(&os), loaded })
+    Ok(StackView { self_on_stack: os.self_on_stack, path: stack_path(&os), loaded, pass_block: pass_block_states(&os) })
+}
+
+/// The saved states of the StepPassBlock on the stack whose window runs (`oldPlayerStates`:
+/// one `PlayerState` id per player of the blocking team, in roster order, 0 where none was
+/// saved), by team slot as `PassBlockSave::states` holds them; `None` without one.
+fn pass_block_states(os: &OracleStack) -> Result<Option<[i16; ffb_fast::board::TEAM_SLOTS]>, String> {
+    let mut found = None;
+    for s in os.current.iter().chain(os.steps.iter()) {
+        if s.entry.step != StepId::PassBlock {
+            continue;
+        }
+        let Some(list) = s.json.get("oldPlayerStates").and_then(Value::as_array) else { continue };
+        if found.is_some() {
+            return Err("two pass-block windows".into());
+        }
+        if list.len() > ffb_fast::board::TEAM_SLOTS {
+            return Err("pass block: more saved states than team slots".into());
+        }
+        let mut states = [0i16; ffb_fast::board::TEAM_SLOTS];
+        for (i, v) in list.iter().enumerate() {
+            let id = v.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("pass block: a saved state")?;
+            states[i] = ffb_fast::pstate::PState::to_word(id).ok_or("pass block: a saved state")?;
+        }
+        found = Some(states);
+    }
+    Ok(found)
 }
 
 fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Stack, Option<Entry>), String> {
@@ -1160,6 +1189,17 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
             return Err("Apothecary choice between two results (not in the stack JSON)".into());
         }
     }
+    // `StepPassBlock`'s window keeps the thrower's old player state (and, during a dump-off,
+    // the interrupted acting player, defender and target selection) with no JSON key: a
+    // PassBlock whose window runs (it holds the old turn mode) cannot be loaded.
+    {
+        use ffb_fast::steps::pass_steps::pass_block::OLD_TURN_MODE;
+        if current.step == StepId::PassBlock && current.p[OLD_TURN_MODE] != 0
+            || stack.entries().iter().any(|e| e.step == StepId::PassBlock && e.p[OLD_TURN_MODE] != 0)
+        {
+            return Err("PassBlock: the thrower's old player state is not in the stack JSON".into());
+        }
+    }
     // `StepEndSelecting::move_start` has no JSON key: once InitSelecting has published it, an
     // EndSelecting on the stack cannot be loaded.
     if current.step != StepId::InitSelecting && stack.entries().iter().any(|e| e.step == StepId::EndSelecting) {
@@ -1205,8 +1245,16 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
 
 /// [`compare`] at a view of the engine.
 pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), String> {
-    let want = view.pos.as_ref().map_err(Clone::clone)?;
-    let d = diff(want, &f.ctx.pos, map);
+    let mut want = view.pos.clone()?;
+    // StepPassBlock's saved states, from its JSON; the team is the one that does not throw.
+    {
+        let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
+        if let Some(states) = sv.pass_block.clone()? {
+            want.pass_block.states = states;
+            want.pass_block.home = want.g.thrower != ffb_fast::board::NO_SLOT && !ffb_fast::board::is_home_slot(want.g.thrower);
+        }
+    }
+    let d = diff(&want, &f.ctx.pos, map);
     if !d.is_empty() {
         return Err(d.join("; "));
     }

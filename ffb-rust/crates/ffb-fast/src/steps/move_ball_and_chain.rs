@@ -2,8 +2,13 @@
 //! `ffb-engine/src/step/mixed/move_/step_move_ball_and_chain.rs`.
 //!
 //! Ported: a player that does not move randomly, and a Ball and Chain player whose step holds
-//! no COORDINATE_FROM or no COORDINATE_TO: the next step. The scatter of a Ball and Chain
-//! player is unported.
+//! no COORDINATE_FROM or no COORDINATE_TO: the next step. The scatter: a d6 throw-in direction
+//! around the planned step, one square, added as a move square; on the pitch COORDINATE_TO is
+//! published and, on a player, the acting player's move counts one more (rushing as
+//! `is_next_move_going_for_it`), BLOCK_DEFENDER_ID is published and the step goes to its end
+//! label. No re-roll is asked (no re-roll setting is held, and DODGE_BLOCK_SETTING asks none
+//! without one), so the step never waits. Unported: a scatter off the pitch (the crowd push
+//! fall), a re-roll setting.
 //!
 //! Payload: the two labels, COORDINATE_FROM, COORDINATE_TO, the original COORDINATE_TO. `phase`
 //! bit 0 / bit 1: COORDINATE_FROM / COORDINATE_TO was written by a parameter. A new entry's
@@ -13,13 +18,15 @@
 //! and the re-roll fields are not held.
 
 use crate::board::NO_SLOT;
-use crate::dice::Dice;
-use crate::enums::ParamKey;
+use crate::dice::{Dice, RollKind};
+use crate::enums::{Label, ParamKey};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
+use crate::moves::is_next_move_going_for_it;
 use crate::props::prop;
 use crate::rules::Ctx;
 use crate::stack::Entry;
+use crate::state::{ap, MoveSq};
 use crate::steps::{Field, FieldKind, NONE};
 
 pub const GOTO_ON_END: usize = 0;
@@ -48,7 +55,7 @@ fn held(word: i16, written: bool) -> bool {
 }
 
 /// `start` (`execute_step`).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &ctx.pos;
     let slot = pos.acting.slot;
     if slot == NO_SLOT || !pos.players[slot as usize].has_prop(prop::MOVES_RANDOMLY) {
@@ -60,8 +67,52 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if !held(e.p[ORIGINAL_COORDINATE_TO], e.phase & PH_TO_WRITTEN != 0) {
         return Flow::Next;
     }
-    // The scatter roll.
-    Flow::Unported
+    // The scatter roll: no direction is held (the step never waits, below), so it rolls.
+    let from = Coord::unpack(e.p[COORDINATE_FROM]);
+    let to = Coord::unpack(e.p[ORIGINAL_COORDINATE_TO]);
+    let roll = ctx.dice.d6(RollKind::Scatter);
+    let (dx, dy) = scatter_delta(from, to, roll);
+    let new = Coord::new(from.x + dx, from.y + dy);
+    e.p[COORDINATE_TO] = new.pack();
+    let pos = &mut ctx.pos;
+    pos.move_squares.add(MoveSq { c: new, dodge: 0, gfi: 0 });
+    // No re-roll is asked: the re-roll setting is "none" (any other answers `Recv::Unknown`) and
+    // DODGE_BLOCK_SETTING asks none without a setting.
+    if !new.is_on_pitch() {
+        // Into the crowd (InjuryTypeCrowdPush to StepFallDown): unported.
+        return Flow::Unported;
+    }
+    fx.publish(ParamKey::CoordinateTo, new.pack() as i32);
+    let defender = pos.board.player_at(new);
+    if defender != NO_SLOT {
+        pos.acting.current_move += 1;
+        let rush = is_next_move_going_for_it(pos);
+        pos.acting.set_flag(ap::GOES_FOR_IT, rush);
+        fx.publish(ParamKey::BlockDefenderId, defender as i32);
+        return Flow::Goto(Label::from_u8(e.p[GOTO_ON_END] as u8));
+    }
+    Flow::Next
+}
+
+/// `interpret_throw_in_direction` of the base direction (east / west / south / north, from the
+/// planned step) and `scatter_one_square`: the square's offset. A d6: 1-2 left of centre, 3-4
+/// centre, 5-6 right of centre.
+fn scatter_delta(from: Coord, to: Coord, roll: i32) -> (i8, i8) {
+    let side = match roll {
+        1 | 2 => 0,
+        5 | 6 => 2,
+        _ => 1,
+    };
+    let table: [(i8, i8); 3] = if from.x < to.x {
+        [(1, -1), (1, 0), (1, 1)]
+    } else if from.x > to.x {
+        [(-1, 1), (-1, 0), (-1, -1)]
+    } else if from.y < to.y {
+        [(1, 1), (0, 1), (-1, 1)]
+    } else {
+        [(-1, -1), (0, -1), (1, -1)]
+    };
+    table[side]
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -132,8 +183,8 @@ mod tests {
         assert_eq!(run(&mut ctx, &mut with_step(Coord::new(5, 5), Coord::new(6, 5))), Flow::Next);
     }
 
-    /// A Ball and Chain player: without the coordinates the next step, with them the scatter
-    /// (unported).
+    /// `no_coords_returns_next`, `ordinary_mover_without_ball_and_chain_is_skipped`: a Ball and
+    /// Chain player without the coordinates is the next step and rolls nothing.
     #[test]
     fn a_ball_and_chain_player_scatters_only_with_both_coordinates() {
         let mut ctx = game(&[SkillId::BallAndChain]);
@@ -145,13 +196,93 @@ mod tests {
         set_param(&mut e, &Param { key: ParamKey::CoordinateFrom, v: Coord::NONE.pack() as i32 });
         set_param(&mut e, &Param { key: ParamKey::CoordinateTo, v: Coord::new(6, 5).pack() as i32 });
         assert_eq!(run(&mut ctx, &mut e), Flow::Next);
-        assert_eq!(run(&mut ctx, &mut with_step(Coord::new(5, 5), Coord::new(6, 5))), Flow::Unported);
-        // Square (0, 0) that came as a parameter is a square.
-        assert_eq!(run(&mut ctx, &mut with_step(Coord::new(0, 0), Coord::new(0, 1))), Flow::Unported);
     }
 
-    /// `set_parameter`: COORDINATE_TO is also the original target; a real re-roll setting
-    /// cannot be held.
+    /// The scatter with a fixed d6.
+    fn scatter(ctx: &mut Ctx<SeededDice>, e: &mut Entry, d6: i32) -> (Flow, Box<Fx>) {
+        let mut fx = Box::new(Fx::new());
+        let mut c = Ctx { pos: ctx.pos, dice: Fixed(d6, 0), path: Path::EMPTY };
+        let flow = start(&mut c, e, &mut fx);
+        ctx.pos = c.pos;
+        assert_eq!(c.dice.1, 1, "one d6");
+        (flow, fx)
+    }
+
+    struct Fixed(i32, u64);
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            self.1 += 1;
+            self.0
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.1
+        }
+    }
+
+    /// `interpret_throw_in_direction_matches_java_d6_table`, `scatter_one_square_directions`:
+    /// the square for every base direction and roll.
+    #[test]
+    fn the_scatter_follows_the_throw_in_table() {
+        let c = Coord::new(5, 5);
+        let cases = [
+            (Coord::new(6, 5), [(1, -1), (1, 0), (1, 1)]),
+            (Coord::new(4, 5), [(-1, 1), (-1, 0), (-1, -1)]),
+            (Coord::new(5, 6), [(1, 1), (0, 1), (-1, 1)]),
+            (Coord::new(5, 4), [(-1, -1), (0, -1), (1, -1)]),
+        ];
+        for (to, want) in cases {
+            for roll in 1..=6 {
+                let side = [0, 0, 1, 1, 2, 2][roll as usize - 1];
+                assert_eq!(scatter_delta(c, to, roll), want[side], "{to:?} {roll}");
+            }
+        }
+    }
+
+    /// `in_bounds_scatter_produces_coordinate_to_param`, `the_scatter_square_becomes_a_move_square`:
+    /// an empty square: COORDINATE_TO and the move square, the next step.
+    #[test]
+    fn an_empty_square_publishes_the_coordinate() {
+        let mut ctx = game(&[SkillId::BallAndChain]);
+        let mut e = with_step(Coord::new(5, 5), Coord::new(6, 5));
+        let (flow, fx) = scatter(&mut ctx, &mut e, 3);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::CoordinateTo, v: Coord::new(6, 5).pack() as i32 }));
+        assert_eq!(fx.published(1), None);
+        assert_eq!(ctx.pos.move_squares.get(Coord::new(6, 5)), Some(MoveSq { c: Coord::new(6, 5), dodge: 0, gfi: 0 }));
+        assert_eq!(Coord::unpack(e.p[COORDINATE_TO]), Coord::new(6, 5));
+        // Square (0, 0) that came as a parameter is a square.
+        let mut e = with_step(Coord::new(0, 0), Coord::new(0, 1));
+        assert_eq!(scatter(&mut ctx, &mut e, 3).0, Flow::Next);
+    }
+
+    /// On a player: the move counts, BLOCK_DEFENDER_ID after COORDINATE_TO, the end label.
+    #[test]
+    fn a_player_on_the_square_is_blocked() {
+        let mut ctx = game(&[SkillId::BallAndChain]);
+        ctx.pos.board.set_coord(30, Coord::new(6, 6));
+        ctx.pos.board.set_state(30, crate::pstate::PState(crate::pstate::STANDING));
+        let mut e = with_step(Coord::new(5, 5), Coord::new(6, 5));
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnEnd, v: Label::END_MOVING as i32 });
+        let (flow, fx) = scatter(&mut ctx, &mut e, 6);
+        assert_eq!(flow, Flow::Goto(Label::END_MOVING));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::BlockDefenderId, v: 30 }));
+        assert_eq!(ctx.pos.acting.current_move, 1);
+    }
+
+    /// `off_pitch_scatter_keeps_its_scatter_event`: into the crowd is unported.
+    #[test]
+    fn a_scatter_off_the_pitch_is_unported() {
+        let mut ctx = game(&[SkillId::BallAndChain]);
+        let mut e = with_step(Coord::new(0, 5), Coord::new(-1, 5));
+        assert_eq!(scatter(&mut ctx, &mut e, 3).0, Flow::Unported);
+    }
+
+    /// `set_parameter_coordinate_to_sets_both`: COORDINATE_TO is also the original target; a
+    /// real re-roll setting cannot be held.
     #[test]
     fn the_parameters_are_stored() {
         let mut e = with_step(Coord::new(5, 5), Coord::new(6, 5));

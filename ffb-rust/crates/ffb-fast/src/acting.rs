@@ -66,7 +66,7 @@ pub fn set_jumping(pos: &mut Position, v: bool) {
 }
 
 /// `ActingPlayer::set_player`: the per-activation reset on a different player, then the action.
-fn set_player(pos: &mut Position, slot: Slot, action: PlayerAction) {
+pub fn set_player(pos: &mut Position, slot: Slot, action: PlayerAction) {
     if pos.acting.slot != slot {
         // Everything `set_player` resets; `strength` and `action` are not among them.
         let strength = pos.acting.strength;

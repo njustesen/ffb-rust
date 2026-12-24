@@ -159,6 +159,10 @@ pub mod act {
     pub const BUY_NOTHING: u8 = 38;
     /// `Action::HitAndRun` with a square: `a` its `Coord::pack`. Only `StepHitAndRun` takes it.
     pub const HIT_AND_RUN: u8 = 39;
+    /// `Action::TricksterMove { coord }`: `a` its `Coord::pack`. Only `StepTrickster` takes it.
+    pub const TRICKSTER_MOVE: u8 = 40;
+    /// `Action::PickUpChoice { pick_up }`: `a` = 1 to pick up. Only `StepTrickster` takes it.
+    pub const PICK_UP_CHOICE: u8 = 41;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

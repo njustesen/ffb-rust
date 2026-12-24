@@ -246,73 +246,314 @@ pub mod animosity {
 
 /// `StepPassBlock` (bb2020 + bb2025) with the mixed On the Ball mechanic.
 pub mod pass_block {
-    use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
+    //! `StepPassBlock`: `ffb-engine/src/step/mixed/pass/step_pass_block.rs` (the step the
+    //! engine builds for BB2025), in full; DUMP_OFF_PASS_BLOCK, PASS_BLOCK_KEEPS_OLD_PLAYER_STATE
+    //! and PASS_BLOCK_TEAM_RE_ROLL are on.
+    //!
+    //! No thrower, a bomb turn, a hand-over: the next step. The pass blockers: the players of
+    //! the team that does not throw with a skill that lets them move when the opponent passes
+    //! and with tackle zones; during a dump-off without the player whose action it interrupted
+    //! (the saved acting player once the window runs, else the acting player). None, and no
+    //! window: the next step.
+    //!
+    //! The window opens (turn mode not a pass block): the old turn mode, the acting player's
+    //! current move and rush are kept in the payload; during a dump-off the turn mode becomes
+    //! DUMP_OFF_PASS_BLOCK and the acting player, the defender and the target selection are
+    //! saved and cleared from the game (`PassBlockSave`), else the turn mode becomes PASS_BLOCK
+    //! and the other team is playing; the acting player's old state is saved and the acting
+    //! player cleared; every player of the blocking team on the pitch with a state has it
+    //! saved and is made active exactly when he is a pass blocker (the interrupted player keeps
+    //! his state); a Hail Mary pass puts the ball, moving and out of play, on the pass square, a
+    //! Hail Mary bomb the bomb. The Select sequence follows over this step (`push_self`).
+    //!
+    //! Back in the window: an acting player without tackle zones loses his action and ends the
+    //! window; an ended action: the action goes to none and, unless it was acted and no pass
+    //! blocker is active any more (which ends the window), the next Select sequence follows over
+    //! this step. The end of the window: every saved player on the pitch with tackle zones gets
+    //! his saved state back; after a dump-off the saved acting player, defender and target
+    //! selection come back, else the thrower acts again (his PASS action, passed, his old
+    //! state, his current move and rush as kept); the old turn mode comes back (and the
+    //! thrower's team plays again unless it was a dump-off), the move squares are cleared (and
+    //! worked out again after a dump-off), the Hail Mary ball goes back to the thrower, the
+    //! Hail Mary bomb away. The step is then done (the save is emptied).
+    //!
+    //! Payload: the label, the flags (`endTurn`, `endPlayerAction`, `goingForIt`, the saved
+    //! states written), the current move, the old turn mode (discriminant + 1, 0 = no window:
+    //! the engine's `resume`). The saved states and what has no JSON key: `Position::pass_block`.
+
+    use crate::acting::{acted, set_player};
+    use crate::board::{is_home_slot, Slot, NO_SLOT, TEAM_SLOTS};
     use crate::dice::Dice;
-    use crate::enums::{ParamKey, PlayerAction};
+    use crate::enums::{ParamKey, PlayerAction, TurnMode};
     use crate::injury::is_bomb_turn;
     use crate::machine::{Flow, Fx, Param, Recv};
+    use crate::moves::is_pass_block;
     use crate::props::prop;
+    use crate::pstate::PState;
     use crate::rules::Ctx;
     use crate::stack::Entry;
+    use crate::state::{ap, stat, Acting, PassBlockSave, Position};
+    use crate::steps::block_ball_and_chain::word_state;
+    use crate::steps::end_feeding::change_player_action_to_none;
+    use crate::steps::end_turn::set_turn_mode;
+    use crate::steps::hit_and_run::TURN_MODE_NAMES;
     use crate::steps::{Field, FieldKind};
 
     pub const GOTO_ON_END: usize = 0;
     pub const FLAGS: usize = 1;
     pub const F_END_TURN: i16 = 1 << 0;
     pub const F_END_PLAYER_ACTION: i16 = 1 << 1;
+    pub const F_GOING_FOR_IT: i16 = 1 << 2;
+    /// `oldPlayerStates` is written (the window has opened).
+    pub const F_SAVED: i16 = 1 << 3;
+    pub const CURRENT_MOVE: usize = 2;
+    /// The old turn mode: discriminant + 1, 0 = no window.
+    pub const OLD_TURN_MODE: usize = 3;
 
-    /// `oldTurnMode` is written while the pass-block turn runs, which is not played here: a
-    /// step that holds one is not loaded (no name is known).
     pub const FIELDS: &[Field] = &[
         Field::label("gotoLabelOnEnd", GOTO_ON_END),
         Field::bit("endTurn", FLAGS, 0),
         Field::bit("endPlayerAction", FLAGS, 1),
         Field::bit("goingForIt", FLAGS, 2),
-        Field::new("currentMove", 2, FieldKind::Int, 0),
-        Field::new("oldTurnMode", 3, FieldKind::Names(&[]), 0),
+        Field::new("oldPlayerStates", FLAGS, FieldKind::NonEmpty, 0).packed(3, 1),
+        Field::new("currentMove", CURRENT_MOVE, FieldKind::Int, 0),
+        Field::new("oldTurnMode", OLD_TURN_MODE, FieldKind::Names(TURN_MODE_NAMES), 0).plus_one(),
     ];
-    pub const UNSET: &[&str] = &["oldPlayerStates"];
+    pub const UNSET: &[&str] = &[];
 
-    /// No thrower, a bomb turn, a hand-over: the next step. A pass with nobody of the other
-    /// team who may move when the opponent passes (and has tackle zones): the next step.
-    /// Unported: a dump-off, and the pass-block turn itself.
-    pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+    /// The first slot of a team and its number of slots (a slot without a player has no state,
+    /// and every rule here reads the state first).
+    fn team(_pos: &Position, home: bool) -> (usize, usize) {
+        (if home { 0 } else { TEAM_SLOTS }, TEAM_SLOTS)
+    }
+
+    /// `find_pass_blockers_excluding_interrupted`: a bit per team slot.
+    fn blockers(pos: &Position, home: bool) -> u32 {
+        let (base, n) = team(pos, home);
+        let mut bits = 0u32;
+        for i in 0..n {
+            let s = (base + i) as Slot;
+            if pos.players[s as usize].has_prop(prop::CAN_MOVE_WHEN_OPPONENT_PASSES)
+                && pos.board.state(s).unwrap_or(PState(0)).has_tacklezones()
+            {
+                bits |= 1 << i;
+            }
+        }
+        if pos.g.thrower_action == Some(PlayerAction::DumpOff) {
+            let interrupted = match pos.pass_block.old_acting {
+                Some(a) => a.slot,
+                None => pos.acting.slot,
+            };
+            if interrupted != NO_SLOT && is_home_slot(interrupted) == home {
+                bits &= !(1 << (interrupted as usize % TEAM_SLOTS));
+            }
+        }
+        bits
+    }
+
+    /// `check_no_player_active`.
+    fn no_player_active(pos: &Position, home: bool, blockers: u32) -> bool {
+        let (base, n) = team(pos, home);
+        (0..n).all(|i| blockers & 1 << i == 0 || !pos.board.state((base + i) as Slot).is_some_and(|st| st.is_active()))
+    }
+
+    fn on_pitch(pos: &Position, s: Slot) -> bool {
+        let c = pos.board.coord(s);
+        c.is_some() && !c.is_box()
+    }
+
+    /// `execute_step` (`start` and every command).
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let pos = &ctx.pos;
         let thrower = pos.g.thrower;
         if thrower == NO_SLOT || is_bomb_turn(pos.g.turn_mode) {
             return Flow::Next;
         }
-        match pos.g.thrower_action {
-            Some(PlayerAction::HandOver) | Some(PlayerAction::HandOverMove) => return Flow::Next,
-            Some(PlayerAction::DumpOff) => return Flow::Unported,
-            _ => {}
+        if matches!(pos.g.thrower_action, Some(PlayerAction::HandOver) | Some(PlayerAction::HandOverMove)) {
+            return Flow::Next;
         }
-        let mut s = 0;
-        while s < SLOTS {
-            if is_home_slot(s as Slot) != is_home_slot(thrower)
-                && pos.players[s].has_prop(prop::CAN_MOVE_WHEN_OPPONENT_PASSES)
-                && pos.board.state(s as Slot).is_some_and(|st| st.has_tacklezones())
-            {
-                return Flow::Unported;
+        let home = !is_home_slot(thrower);
+        let blockers = blockers(pos, home);
+        if blockers == 0 && e.p[OLD_TURN_MODE] == 0 {
+            return Flow::Next;
+        }
+        let (mut pos, mut en) = (ctx.pos, *e);
+        let flow = if is_pass_block(pos.g.turn_mode) {
+            window(&mut pos, &mut en, home, blockers)
+        } else {
+            open(&mut pos, &mut en, home, blockers)
+        };
+        match flow {
+            Some(f) => {
+                (ctx.pos, *e) = (pos, en);
+                if f == Flow::Continue {
+                    // The Select sequence over this step.
+                    crate::seqs::select(fx, &crate::seqs::SelectParams { update_persistence: false, is_blitz_move: false });
+                    fx.push_self();
+                    return Flow::Next;
+                }
+                f
             }
-            s += 1;
+            None => Flow::Unported,
         }
-        Flow::Next
     }
 
-    /// `set_parameter`. END_TURN and END_PLAYER_ACTION are consumed only by the step that
-    /// resumes a pass-block turn, which is never this one.
-    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
-        match p.key {
-            ParamKey::GotoLabelOnEnd => e.p[GOTO_ON_END] = p.v as i16,
-            ParamKey::EndTurn => e.p[FLAGS] = e.p[FLAGS] & !F_END_TURN | if p.v != 0 { F_END_TURN } else { 0 },
-            ParamKey::EndPlayerAction => {
-                e.p[FLAGS] = e.p[FLAGS] & !F_END_PLAYER_ACTION | if p.v != 0 { F_END_PLAYER_ACTION } else { 0 }
+    /// The window runs. `Some(Flow::Continue)`: the next Select sequence (the caller pushes it);
+    /// `None`: unported.
+    fn window(pos: &mut Position, e: &mut Entry, home: bool, blockers: u32) -> Option<Flow> {
+        let slot = pos.acting.slot;
+        if slot != NO_SLOT && pos.board.state(slot).is_some_and(|st| !st.has_tacklezones()) {
+            change_player_action_to_none(pos).ok()?;
+            e.p[FLAGS] = (e.p[FLAGS] | F_END_TURN) & !F_END_PLAYER_ACTION;
+        }
+        if e.p[FLAGS] & F_END_PLAYER_ACTION != 0 {
+            let has_acted = acted(pos);
+            change_player_action_to_none(pos).ok()?;
+            if has_acted && no_player_active(pos, home, blockers) {
+                e.p[FLAGS] |= F_END_TURN;
+            } else {
+                e.p[FLAGS] &= !F_END_PLAYER_ACTION;
+                return Some(Flow::Continue);
             }
-            ParamKey::PassBlockResume => return Recv::Unknown,
+        }
+        if e.p[FLAGS] & F_END_TURN != 0 {
+            if e.p[OLD_TURN_MODE] == 0 {
+                // The engine expects the resume state here.
+                return None;
+            }
+            restore(pos, e)?;
+        }
+        pos.pass_block = PassBlockSave::EMPTY;
+        Some(Flow::Next)
+    }
+
+    /// The end of the window.
+    fn restore(pos: &mut Position, e: &Entry) -> Option<()> {
+        let save = pos.pass_block;
+        let base = if save.home { 0 } else { TEAM_SLOTS };
+        for (i, &w) in save.states.iter().enumerate() {
+            let s = (base + i) as Slot;
+            if w != 0 && on_pitch(pos, s) && pos.board.state(s).is_some_and(|st| st.has_tacklezones()) {
+                pos.board.set_state(s, word_state(w));
+            }
+        }
+        let old_mode = TurnMode::from_u8(e.p[OLD_TURN_MODE] as u8 - 1);
+        let dump_off = old_mode == TurnMode::DumpOff;
+        if dump_off {
+            if let Some(a) = save.old_acting {
+                pos.acting = a;
+            }
+            pos.g.defender = save.old_defender;
+            pos.target = save.old_target;
+        } else {
+            let thrower = pos.g.thrower;
+            set_player(pos, thrower, pos.g.thrower_action.unwrap_or(PlayerAction::Pass));
+            pos.acting.strength = pos.players[thrower as usize].stats[stat::ST] as i16;
+            pos.acting.old_state = save.old_acting_state;
+            pos.acting.action = pos.g.thrower_action;
+            pos.acting.set_flag(ap::HAS_PASSED, true);
+            if e.p[CURRENT_MOVE] >= 0 {
+                pos.acting.current_move = e.p[CURRENT_MOVE];
+                pos.acting.set_flag(ap::GOES_FOR_IT, e.p[FLAGS] & F_GOING_FOR_IT != 0);
+            }
+        }
+        set_turn_mode(pos, old_mode);
+        if !dump_off {
+            pos.g.home_playing = !pos.g.home_playing;
+        }
+        pos.move_squares.clear();
+        if dump_off {
+            let jumping = pos.acting.flag(ap::JUMPING);
+            crate::moves::update_move_squares(pos, jumping).ok()?;
+        }
+        match pos.g.thrower_action {
+            Some(PlayerAction::HailMaryPass) => {
+                pos.g.ball_in_play = true;
+                pos.g.ball = pos.board.coord(pos.g.thrower);
+                pos.g.ball_moving = false;
+            }
+            Some(PlayerAction::HailMaryBomb) => pos.g.bomb = crate::geom::Coord::NONE,
             _ => {}
         }
-        Recv::Pass
+        Some(())
+    }
+
+    /// The window opens. `Some(Flow::Continue)`: the Select sequence (the caller pushes it).
+    fn open(pos: &mut Position, e: &mut Entry, home: bool, available: u32) -> Option<Flow> {
+        if available == 0 {
+            // (The report that nobody blocks the pass.)
+            return Some(Flow::Next);
+        }
+        let old_mode = pos.g.turn_mode;
+        e.p[OLD_TURN_MODE] = old_mode as i16 + 1;
+        e.p[CURRENT_MOVE] = pos.acting.current_move;
+        e.p[FLAGS] = if pos.acting.flag(ap::GOES_FOR_IT) { e.p[FLAGS] | F_GOING_FOR_IT } else { e.p[FLAGS] & !F_GOING_FOR_IT };
+        let mut save = PassBlockSave::EMPTY;
+        save.home = home;
+        if old_mode == TurnMode::DumpOff {
+            set_turn_mode(pos, TurnMode::DumpOffPassBlock);
+            save.old_acting = Some(pos.acting);
+            save.old_defender = core::mem::replace(&mut pos.g.defender, NO_SLOT);
+            save.old_target = pos.target.take();
+        } else {
+            set_turn_mode(pos, TurnMode::PassBlock);
+            pos.g.home_playing = !pos.g.home_playing;
+        }
+        save.old_acting_state = pos.acting.old_state;
+        if pos.acting.slot != NO_SLOT {
+            pos.acting = Acting::NONE;
+        }
+        let interrupted = save.old_acting.map_or(NO_SLOT, |a| a.slot);
+        let (base, n) = team(pos, home);
+        for i in 0..n {
+            let s = (base + i) as Slot;
+            if !on_pitch(pos, s) {
+                continue;
+            }
+            let Some(st) = pos.board.state(s) else { continue };
+            // A saved state of id 0 would read as "none saved" (no player on the pitch has it).
+            match PState::to_word(st.0 as i32) {
+                Some(w) if w != 0 => save.states[i] = w,
+                _ => return None,
+            }
+            if s == interrupted {
+                continue;
+            }
+            pos.board.set_state(s, st.change_active(available & 1 << i != 0));
+        }
+        e.p[FLAGS] |= F_SAVED;
+        match pos.g.thrower_action {
+            Some(PlayerAction::HailMaryPass) => {
+                pos.g.ball_in_play = false;
+                pos.g.ball = pos.g.pass_coordinate;
+                pos.g.ball_moving = true;
+            }
+            Some(PlayerAction::HailMaryBomb) => pos.g.bomb = pos.g.pass_coordinate,
+            _ => {}
+        }
+        pos.pass_block = save;
+        Some(Flow::Continue)
+    }
+
+    /// `set_parameter` with `consumes_parameter`: END_TURN and END_PLAYER_ACTION are consumed
+    /// by the step whose window runs. (The step never waits: no `handle_command`.)
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        let bit = match p.key {
+            ParamKey::GotoLabelOnEnd => {
+                e.p[GOTO_ON_END] = p.v as i16;
+                return Recv::Pass;
+            }
+            ParamKey::EndTurn => F_END_TURN,
+            ParamKey::EndPlayerAction => F_END_PLAYER_ACTION,
+            ParamKey::PassBlockResume => return Recv::Unknown,
+            _ => return Recv::Pass,
+        };
+        e.p[FLAGS] = if p.v != 0 { e.p[FLAGS] | bit } else { e.p[FLAGS] & !bit };
+        if e.p[OLD_TURN_MODE] != 0 {
+            Recv::Consumed
+        } else {
+            Recv::Pass
+        }
     }
 }
 
@@ -1225,7 +1466,8 @@ mod tests {
     use crate::pstate::{PState, BIT_ACTIVE, MOVING, PRONE, STANDING};
     use crate::reroll::{self, action, source};
     use crate::rules::{act, Action, Ctx};
-    use crate::state::{ap, stat, Position, SkillSet};
+    use crate::board::TEAM_SLOTS;
+    use crate::state::{ap, stat, Acting, Position, SkillSet};
     use crate::steps::catch_scatter_throw_in::mode;
 
     const THROWER: Slot = 1;
@@ -1440,9 +1682,9 @@ mod tests {
         c.pos.board.set_coord(OPP, Coord::new(15, 7));
         c.pos.board.set_state(OPP, PState(STANDING));
         assert_eq!(pass_block::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.ops_len(), 0);
         c.pos.players[OPP as usize].set_skills(skills(&[SkillId::OnTheBall]));
         assert!(c.pos.players[OPP as usize].has_prop(prop::CAN_MOVE_WHEN_OPPONENT_PASSES));
-        assert_eq!(pass_block::start(&mut c, &mut e, &mut fx), Flow::Unported);
         // Prone, he has no tackle zones.
         c.pos.board.set_state(OPP, PState(PRONE));
         assert_eq!(pass_block::start(&mut c, &mut e, &mut fx), Flow::Next);
@@ -1465,6 +1707,144 @@ mod tests {
         assert_eq!(pass_block::set_param(&mut e, &Param { key: ParamKey::GotoLabelOnEnd, v: Label::END_PASSING as i32 }), Recv::Pass);
         assert_eq!(e.p, [Label::END_PASSING as i16, 3, 0, 0, 0, 0]);
         assert_eq!(pass_block::set_param(&mut e, &Param { key: ParamKey::PassBlockResume, v: 1 }), Recv::Unknown);
+        // `fresh_instance_does_not_consume_end_turn`; the instance whose window runs does.
+        e.p[pass_block::OLD_TURN_MODE] = TurnMode::Regular as i16 + 1;
+        assert_eq!(pass_block::set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Consumed);
+        assert_eq!(pass_block::set_param(&mut e, &Param { key: ParamKey::EndPlayerAction, v: 0 }), Recv::Consumed);
+    }
+
+    /// The thrower (home) passing, an away player On the Ball on (15, 7), another away player
+    /// on (16, 7) without the skill, the thrower's old state PRONE, current move 2.
+    fn on_the_ball() -> Ctx<SeededDice> {
+        let mut c = game(PlayerAction::Pass);
+        c.pos.board.set_coord(OPP, Coord::new(15, 7));
+        c.pos.board.set_state(OPP, PState(STANDING));
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::OnTheBall]));
+        c.pos.board.set_coord(OPP + 1, Coord::new(16, 7));
+        c.pos.board.set_state(OPP + 1, PState(PRONE));
+        c.pos.g.home_playing = true;
+        c.pos.g.turn_mode = TurnMode::Regular;
+        c.pos.acting.old_state = Some(PState(PRONE));
+        c.pos.acting.current_move = 2;
+        c
+    }
+
+    /// `available_blocker_opens_pass_block_window`: turn mode PASS_BLOCK, the other team
+    /// playing, no acting player, the blocker active, every state saved, the Select sequence
+    /// over the step.
+    #[test]
+    fn an_available_blocker_opens_the_window() {
+        let mut c = on_the_ball();
+        let mut e = Entry::new(StepId::PassBlock);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass_block::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.home_playing), (TurnMode::PassBlock, false));
+        assert_eq!(c.pos.acting, Acting::NONE);
+        assert!(c.pos.board.state(OPP).unwrap().is_active());
+        assert!(!c.pos.board.state(OPP + 1).unwrap().is_active());
+        let save = c.pos.pass_block;
+        assert!(!save.home);
+        assert_eq!(save.states[(OPP as usize) % TEAM_SLOTS], PState::to_word(STANDING as i32).unwrap());
+        assert_eq!(save.states[(OPP as usize + 1) % TEAM_SLOTS], PState::to_word(PRONE as i32).unwrap());
+        assert_eq!(save.old_acting_state, Some(PState(PRONE)));
+        assert_eq!(e.p[pass_block::OLD_TURN_MODE], TurnMode::Regular as i16 + 1);
+        assert_eq!(e.p[pass_block::CURRENT_MOVE], 2);
+        assert_ne!(e.p[pass_block::FLAGS] & pass_block::F_SAVED, 0);
+        assert_eq!(fx.pushed().first().map(|e| e.step), Some(StepId::InitSelecting));
+    }
+
+    /// `end_turn_restores_state_and_returns_control_to_thrower`,
+    /// `the_thrower_s_old_state_survives_the_window_only_from_the_switch_on`,
+    /// `the_last_pass_blocker_s_move_squares_go_from_the_switch_on`: the window's end.
+    #[test]
+    fn the_end_of_the_window_restores_the_states_and_the_thrower() {
+        let mut c = on_the_ball();
+        let mut e = Entry::new(StepId::PassBlock);
+        let mut fx = Box::new(Fx::new());
+        pass_block::start(&mut c, &mut e, &mut fx);
+        // The blocker moved and is done.
+        c.pos.board.set_coord(OPP, Coord::new(14, 7));
+        c.pos.board.set_state(OPP, PState(STANDING));
+        c.pos.move_squares.replace(&[crate::state::MoveSq { c: Coord::new(13, 7), dodge: 0, gfi: 0 }]);
+        assert_eq!(pass_block::set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Consumed);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass_block::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.ops_len(), 0);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.home_playing), (TurnMode::Regular, true));
+        assert_eq!(c.pos.acting.slot, THROWER);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Pass));
+        assert!(c.pos.acting.flag(ap::HAS_PASSED));
+        assert_eq!((c.pos.acting.old_state, c.pos.acting.current_move), (Some(PState(PRONE)), 2));
+        assert_eq!(c.pos.board.state(OPP), Some(PState(STANDING)));
+        assert!(c.pos.move_squares.as_slice().is_empty());
+        assert_eq!(c.pos.pass_block, crate::state::PassBlockSave::EMPTY);
+    }
+
+    /// An ended action of a blocker who acted while another blocker is still active: the next
+    /// Select sequence; once nobody is active, the end of the window.
+    #[test]
+    fn an_ended_action_selects_the_next_blocker() {
+        let mut c = on_the_ball();
+        c.pos.players[(OPP + 1) as usize].set_skills(skills(&[SkillId::OnTheBall]));
+        c.pos.board.set_state(OPP + 1, PState(STANDING));
+        let mut e = Entry::new(StepId::PassBlock);
+        let mut fx = Box::new(Fx::new());
+        pass_block::start(&mut c, &mut e, &mut fx);
+        assert!(c.pos.board.state(OPP + 1).unwrap().is_active());
+        // OPP moved (MOVING, acted) and ended his action.
+        c.pos.acting.slot = OPP;
+        c.pos.acting.action = Some(PlayerAction::Move);
+        c.pos.acting.set_flag(ap::HAS_MOVED, true);
+        c.pos.board.set_state(OPP, PState(crate::pstate::MOVING | crate::pstate::BIT_ACTIVE));
+        pass_block::set_param(&mut e, &Param { key: ParamKey::EndPlayerAction, v: 1 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass_block::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.pushed().first().map(|e| e.step), Some(StepId::InitSelecting));
+        assert_eq!(c.pos.acting.slot, NO_SLOT);
+        assert!(!c.pos.board.state(OPP).unwrap().is_active());
+        assert_eq!(c.pos.g.turn_mode, TurnMode::PassBlock);
+        // The second one acts and ends: nobody is active, the window ends.
+        c.pos.acting.slot = OPP + 1;
+        c.pos.acting.action = Some(PlayerAction::Move);
+        c.pos.acting.set_flag(ap::HAS_MOVED, true);
+        c.pos.board.set_state(OPP + 1, PState(crate::pstate::MOVING | crate::pstate::BIT_ACTIVE));
+        pass_block::set_param(&mut e, &Param { key: ParamKey::EndPlayerAction, v: 1 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass_block::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.ops_len(), 0);
+        assert_eq!((c.pos.g.turn_mode, c.pos.acting.slot), (TurnMode::Regular, THROWER));
+    }
+
+    /// `a_dump_off_opens_the_pass_block_of_the_active_team_from_the_switch_on`: turn mode
+    /// DUMP_OFF_PASS_BLOCK, the team keeps playing, the acting player, defender and target
+    /// selection saved and cleared; all of them back at the end.
+    #[test]
+    fn a_dump_off_opens_the_window_of_the_active_team() {
+        let mut c = on_the_ball();
+        c.pos.g.thrower_action = Some(PlayerAction::DumpOff);
+        c.pos.g.turn_mode = TurnMode::DumpOff;
+        let blitzer = OPP + 2;
+        c.pos.board.set_coord(blitzer, Coord::new(12, 7));
+        c.pos.board.set_state(blitzer, PState(crate::pstate::MOVING | crate::pstate::BIT_ACTIVE));
+        c.pos.players[blitzer as usize].set_skills(skills(&[SkillId::OnTheBall]));
+        c.pos.acting.slot = blitzer;
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        c.pos.g.defender = THROWER;
+        let acting = c.pos.acting;
+        let mut e = Entry::new(StepId::PassBlock);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass_block::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.home_playing), (TurnMode::DumpOffPassBlock, true));
+        assert_eq!((c.pos.acting, c.pos.g.defender), (Acting::NONE, NO_SLOT));
+        assert_eq!(c.pos.pass_block.old_acting, Some(acting));
+        // The interrupted player is no blocker and keeps his state.
+        assert_eq!(c.pos.board.state(blitzer), Some(PState(crate::pstate::MOVING | crate::pstate::BIT_ACTIVE)));
+        assert!(c.pos.board.state(OPP).unwrap().is_active());
+        pass_block::set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass_block::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.home_playing), (TurnMode::DumpOff, true));
+        assert_eq!((c.pos.acting, c.pos.g.defender), (acting, THROWER));
     }
 
     /// step_dispatch_passing.rs: PASS goes on, HAND_OVER and the Hail Mary go to their labels,

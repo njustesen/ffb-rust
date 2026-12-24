@@ -1854,7 +1854,7 @@ pub fn same_machine(a: &Machine<Action>, b: &Machine<Action>) -> bool {
 /// count, and the derived square sets. The move squares in their order.)
 pub fn same_position(a: &Position, b: &Position) -> bool {
     // Every field is named, so a new one does not go unseen.
-    let Position { target, folded_blitz_target, g, acting, turn, board, players, used, move_squares } = a;
+    let Position { target, folded_blitz_target, g, acting, turn, board, players, used, move_squares, pass_block } = a;
     if *target != b.target
         || *folded_blitz_target != b.folded_blitz_target
         || *g != b.g
@@ -1862,6 +1862,7 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
         || *turn != b.turn
         || *used != b.used
         || move_squares.as_slice() != b.move_squares.as_slice()
+        || *pass_block != b.pass_block
     {
         return false;
     }

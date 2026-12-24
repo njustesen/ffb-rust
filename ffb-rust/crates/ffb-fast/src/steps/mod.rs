@@ -587,6 +587,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::HIT_AND_RUN && e.step != StepId::HitAndRun {
         return Flow::Unported;
     }
+    // The Trickster square and the pick-up answer: only StepTrickster reads them.
+    if matches!(a.kind, crate::rules::act::TRICKSTER_MOVE | crate::rules::act::PICK_UP_CHOICE) && e.step != StepId::Trickster {
+        return Flow::Unported;
+    }
     // The empty purchase: only StepBuyInducements reads it.
     if a.kind == crate::rules::act::BUY_NOTHING && e.step != StepId::BuyInducements {
         return Flow::Unported;
@@ -651,6 +655,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Followup => followup::command(ctx, e, a, fx),
         StepId::EndBlocking => end_blocking::command(ctx, e, a, fx),
         StepId::HitAndRun => hit_and_run::command(ctx, e, a, fx),
+        StepId::Trickster => trickster::command(ctx, e, a, fx),
         StepId::SelectBlitzTarget => select_blitz_target::command(ctx, e, a, fx),
         StepId::Setup => setup::command(ctx, e, a, fx),
         StepId::Kickoff => kick::command(ctx, e, a, fx),
