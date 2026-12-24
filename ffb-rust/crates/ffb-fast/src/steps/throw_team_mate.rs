@@ -295,6 +295,24 @@ mod tests {
         assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 2)]);
     }
 
+    /// engine: step_throw_team_mate.rs::a_superb_throw_asks_no_bullseye_from_the_switch_on (the
+    /// newest-revision half): a Bullseye thrower's superb throw asks nothing and publishes
+    /// PASS_RESULT complete. (The engine's unhandled Bullseye answer is a command fast does not
+    /// take: Unported.)
+    #[test]
+    fn a_superb_throw_asks_no_bullseye() {
+        let mut c = game(&[6], 1);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::Bullseye);
+        c.pos.players[THROWER as usize].set_skills(skills);
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, result_value(TtmResult::Complete))]);
+        assert_eq!(c.dice.1, 1);
+        assert_eq!(command(&mut c, &mut e, &Action::new(crate::rules::act::USE_SKILL, 1, SkillId::Bullseye as i16), &mut fx), Flow::Unported);
+    }
+
     /// Out of range: nothing is rolled or published. A kick and The Ballista are unported.
     #[test]
     fn the_branches_that_are_not_ported() {

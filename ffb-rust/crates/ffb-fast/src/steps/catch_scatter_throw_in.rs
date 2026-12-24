@@ -918,6 +918,8 @@ pub(crate) mod tests {
         assert_eq!((r.c.pos.g.ball, r.c.pos.g.ball_moving, r.c.dice.calls), (Coord::new(5, 5), true, 1));
         assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
         assert_eq!(e.p[MODE], mode::SCATTER_BALL);
+        // engine: step_catch_scatter_throw_in.rs::spiked_ball_option_disabled_no_push
+        assert!(fx.pushed().is_empty());
         // The spiked ball stabs the player the ball is dropped on.
         r.c.pos.g.options |= opt::SPIKED_BALL;
         let mut spiked = step(mode::FAILED_CATCH);

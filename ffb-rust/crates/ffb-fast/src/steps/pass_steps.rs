@@ -1801,6 +1801,24 @@ mod tests {
         assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
     }
 
+    /// engine: step_intercept.rs::a_player_who_cannot_catch_is_not_an_interceptor: a No Hands
+    /// opponent under the ruler is no interceptor (nobody: the failure label); an ordinary
+    /// opponent beside him still is one (the question is asked).
+    #[test]
+    fn a_player_who_cannot_catch_is_not_an_interceptor() {
+        use crate::state::pass_result;
+        let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::NoHands]));
+        assert!(c.pos.players[OPP as usize].has_prop(prop::PREVENT_CATCH));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(intercept::start(&mut c, &mut e, &mut fx), Flow::Goto(Label::RESOLVE_PASS));
+        assert_eq!(published(&fx), vec![(ParamKey::InterceptorId, NO_PLAYER as i32)]);
+        c.pos.board.set_coord(OPP + 1, Coord::new(14, 7));
+        c.pos.board.set_state(OPP + 1, PState(STANDING));
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, OPP as i16, 0), &mut Fx::new()), Flow::Unported);
+    }
+
     /// `InterceptionModifierFactory` (bb2025 collection, skill modifiers).
     #[test]
     fn the_interception_modifiers() {

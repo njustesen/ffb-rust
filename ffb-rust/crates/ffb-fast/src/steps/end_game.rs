@@ -408,6 +408,15 @@ mod tests {
         assert_eq!((e.p[mvp::HOME_MVPS], e.p[mvp::AWAY_MVPS]), (2, 2));
     }
 
+    /// engine: step_player_loss.rs::no_concession_returns_next_immediately
+    #[test]
+    fn player_loss_without_a_concession_goes_on() {
+        let mut c = ctx(1);
+        let mut e = Entry::new(StepId::PlayerLoss);
+        assert_eq!(player_loss::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.1, 0);
+    }
+
     /// `StepDedicatedFans::execute_step`: a winner rolls a d6 a team, a draw nothing.
     #[test]
     fn dedicated_fans_roll_only_with_a_winner() {

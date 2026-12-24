@@ -359,6 +359,24 @@ mod tests {
         assert_eq!(fallen(&mut c, &mut first()).0, Flow::Unported);
     }
 
+    /// engine: step_go_for_it.rs::moles_under_the_pitch_raises_the_rush_minimum: a Rush of 2
+    /// succeeds without the prayer and fails with Moles under the Pitch held by the opposing
+    /// team (minimum 3); the prayer of the rusher's own team changes nothing.
+    #[test]
+    fn moles_under_the_pitch_raises_the_rush_minimum() {
+        // `moles` is indexed home 0 / away 1; the rusher (slot 3) is a home player.
+        for (moles, next) in [([false, false], true), ([false, true], false), ([true, false], true)] {
+            let mut c = ctx(&[2]);
+            c.pos.g.home_playing = true;
+            c.pos.active_turn().set_flag(crate::state::td::REROLL_USED, true);
+            c.pos.acting.set_flag(ap::GOES_FOR_IT, true);
+            c.pos.acting.current_move = 10;
+            c.pos.g.moles = moles;
+            let flow = run(&mut c, &mut first());
+            assert_eq!(flow == Flow::Next, next, "{moles:?}");
+        }
+    }
+
     /// A rushing home player in a regular home turn with `rerolls` team re-rolls.
     fn rushing(rolls: &'static [i32], rerolls: i8) -> Box<Ctx<Fixed>> {
         let mut c = ctx(rolls);

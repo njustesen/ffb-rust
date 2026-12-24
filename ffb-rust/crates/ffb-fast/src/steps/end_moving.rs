@@ -505,6 +505,8 @@ mod tests {
     /// as StepInitMoving's dispatch arrives): the acting player's action becomes the dispatched
     /// one and the Pass sequence is pushed without a target; no touchdown or end-of-action test
     /// runs. Another held dispatch is not played.
+    /// engine: step_end_moving.rs::set_parameter_dispatch_player_action_accepted (stored for the
+    /// ported Pass / Hand Over values; the engine's BLOCK value is an unported dispatch, Unknown)
     #[test]
     fn a_dispatched_pass_or_hand_over_pushes_the_pass_sequence() {
         for (declared, dispatched) in

@@ -673,7 +673,8 @@ fn stumble_class(pos: &Position, entries: &[Entry]) -> u8 {
     if old == 0 {
         return face::STUMBLE;
     }
-    let old_state = PState(old as u16 as u32);
+    // Stored state words are compact (`PState::to_word`).
+    let old_state = PState::from_word(old);
     if !old_state.has_tacklezones() {
         // The skill is not used: the fall and the pushback, as POW.
         return face::POW;
@@ -684,7 +685,7 @@ fn stumble_class(pos: &Position, entries: &[Entry]) -> u8 {
     }
     // Used without a question: the defender gets the old state `BlockDodge` holds; the Push arm
     // gives him the one `BlockChoice` holds.
-    if PState(choice.p[block_choice::OLD_DEFENDER_STATE] as u32) == old_state {
+    if PState::from_word(choice.p[block_choice::OLD_DEFENDER_STATE]) == old_state {
         face::PUSH
     } else {
         face::STUMBLE
@@ -756,7 +757,7 @@ fn both_down_is_skull(pos: &Position, entries: &[Entry]) -> bool {
     let w_old = wrestling.p[wrestle::OLD_DEFENDER_STATE];
     let defender_wrestles = d.has_skill(SkillId::Wrestle)
         && w_old != 0
-        && PState(w_old as u16 as u32).has_tacklezones()
+        && PState::from_word(w_old).has_tacklezones()
         && !(blitz && a.has_prop(prop::CANCELS_CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN));
     let asks = juggernaut_asks || a.has_skill(SkillId::Wrestle) || defender_wrestles;
     stands && falls && !asks

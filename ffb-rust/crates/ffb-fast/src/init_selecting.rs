@@ -789,6 +789,32 @@ mod tests {
         assert_eq!(c.pos.acting.slot, NO_SLOT);
     }
 
+    /// engine: step_init_selecting.rs::activate_prone_player_blitz_no_target_suppresses_standup:
+    /// the prone player is already the acting player (no new player), so the blitz declaration
+    /// does not stand him up; BLITZ_SELECT goes to the label.
+    #[test]
+    fn a_prone_acting_player_declaring_a_blitz_does_not_stand_up() {
+        let mut c = game();
+        c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
+        c.pos.acting.slot = ATT;
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Blitz as i16);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert!(!c.pos.acting.flag(ap::STANDING_UP));
+        assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::BlitzSelect as i32)]);
+    }
+
+    /// engine: step_init_selecting.rs::the_blitz_block_settles_the_blood_lust_move_stack_debt
+    #[test]
+    fn the_blitz_block_settles_the_blood_lust_move_stack_debt() {
+        let mut c = second_pass();
+        c.pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, true);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut step(), &Action::new(act::BLOCK, DEF as i16, 0), &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert!(!c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK));
+    }
+
     /// A gaze declared without a victim: the action is GAZE_MOVE, the stalling mark is reset
     /// and the action ends.
     #[test]

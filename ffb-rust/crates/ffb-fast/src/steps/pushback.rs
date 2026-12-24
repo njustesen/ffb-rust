@@ -844,6 +844,7 @@ mod tests {
     /// take_root_behaviour.rs and monstrous_mouth_behaviour.rs, the Pushback hooks: a rooted
     /// or chomped defender is not pushed, whatever the attacker's skills; the other hooks do
     /// not run.
+    /// engine: monstrous_mouth_behaviour.rs::chomped_defender_forces_push
     #[test]
     fn a_rooted_or_chomped_defender_is_not_pushed() {
         for (bit, first) in [(BIT_ROOTED, ParamKey::FollowupChoice), (crate::pstate::BIT_CHOMPED, ParamKey::StartingPushbackSquare)] {

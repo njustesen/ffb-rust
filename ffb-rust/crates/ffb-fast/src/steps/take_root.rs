@@ -383,6 +383,17 @@ mod tests {
         }
     }
 
+    /// engine: step_take_root.rs::the_take_root_roll_commits_the_target_selection
+    #[test]
+    fn the_take_root_roll_commits_the_target_selection() {
+        let mut c = ctx(&[4], PlayerAction::BlitzMove);
+        c.pos.target = Some(crate::state::TargetSel::NEW);
+        let mut fx = Fx::new();
+        assert_eq!(start(&mut c, &mut Entry::new(STEP), &mut fx), Flow::Next);
+        assert_eq!(c.dice.n, 1);
+        assert!(c.pos.target.unwrap().committed);
+    }
+
     /// A 1 with no re-roll to offer: rooted, going for it, not dodging, the action without its
     /// move; the next step runs.
     #[test]

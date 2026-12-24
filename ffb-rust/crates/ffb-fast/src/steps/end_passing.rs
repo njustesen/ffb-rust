@@ -363,6 +363,19 @@ mod tests {
         assert!(same_pushes(&fx, &ended(true, true)));
     }
 
+    /// engine: step_end_passing.rs::bloodlust_not_suffering_does_not_reset_has_passed: a
+    /// blood-lust action with a thrower who is not suffering Blood Lust takes no blood-lust
+    /// branch; `has_passed` stays set.
+    #[test]
+    fn a_blood_lust_action_without_blood_lust_keeps_has_passed() {
+        let mut c = game(PlayerAction::Pass);
+        let mut e = step(&[(ParamKey::CatcherId, MATE as i32), (ParamKey::BloodLustAction, PlayerAction::Move as i32)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(c.pos.acting.flag(ap::HAS_PASSED));
+        assert!(same_pushes(&fx, &ended(true, false)));
+    }
+
     /// The branches that are not played here, and the parameters.
     #[test]
     fn the_unported_branches_and_the_parameters() {
