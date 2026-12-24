@@ -452,7 +452,7 @@ fn declare_blitz(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Un
 
 /// A plain MOVE declaration parks: no dispatch, the stalling check, the stand-up movement and
 /// the move squares; the step then waits for the path or the deselect.
-fn plain_move(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
+pub(crate) fn plain_move(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
     // `passState.reset()` (original bombardier, two bombs): pass state is not carried, and a
     // position that has it set is not entered.
     // The move squares of this change are written again by the moving updates below; the

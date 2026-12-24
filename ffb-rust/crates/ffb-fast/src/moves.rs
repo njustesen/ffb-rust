@@ -335,6 +335,46 @@ fn add_move_square(pos: &mut Position, rolls: &mut Option<StepRolls>, from: Coor
     pos.move_squares.push(MoveSq { c: to, dodge, gfi: r.gfi });
 }
 
+/// The steps of `Coord::neighbours`, in its order (north, then clockwise).
+const NEIGHBOUR_DX: [i8; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
+const NEIGHBOUR_DY: [i8; 8] = [-1, -1, 0, 1, 1, 1, 0, -1];
+
+/// Bit `k`: the `k`-th square of `c.neighbours()` is on the pitch and not in `occupied`. For a
+/// pitch square `c`.
+#[inline]
+fn free_neighbours(occupied: &crate::board::Columns, c: Coord) -> u8 {
+    use crate::board::{COLS, ROWS_MASK};
+    let (x, y) = (c.x as usize, c.y as u32);
+    // The free rows y - 1, y, y + 1 of a column as bits 0, 1, 2 (a row off the pitch is not
+    // free: bit 0 of the shifted word and bit 15 of the column are clear).
+    let rows = |x: usize| (((!occupied[x] & ROWS_MASK) as u32) << 1 >> y) & 7;
+    let mid = rows(x);
+    let left = if x > 0 { rows(x - 1) } else { 0 };
+    let right = if x + 1 < COLS { rows(x + 1) } else { 0 };
+    // N, NE, E, SE, S, SW, W, NW.
+    ((mid & 1)
+        | (right & 1) << 1
+        | (right >> 1 & 1) << 2
+        | (right >> 2 & 1) << 3
+        | (mid >> 2 & 1) << 4
+        | (left >> 2 & 1) << 5
+        | (left >> 1 & 1) << 6
+        | (left & 1) << 7) as u8
+}
+
+/// [`free_neighbours`] by the walk `update_move_squares` made first: every neighbour that is
+/// on the pitch and where `player_at` answers nobody.
+#[allow(dead_code)]
+fn free_neighbours_walk(pos: &Position, c: Coord) -> u8 {
+    let mut free = 0;
+    for (k, to) in c.neighbours().into_iter().enumerate() {
+        if to.is_on_pitch() && pos.board.player_at(to) == NO_SLOT {
+            free |= 1 << k;
+        }
+    }
+    free
+}
+
 /// What `update_move_squares` does after it cleared the squares.
 enum Plan {
     /// Nothing: no square to stand on, no moving action, no move left, off the pitch.
@@ -409,6 +449,19 @@ fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported
                 if to.is_on_pitch() {
                     add_move_square(pos, &mut rolls, from, to);
                 }
+            }
+        }
+        Plan::Neighbours(from) if pos.g.turn_mode != TurnMode::KickoffReturn => {
+            // The free squares next to `from` (on the pitch: `plan`), off the occupancy set
+            // (`Board::occupied_squares`: a pitch square is in it exactly when `player_at`
+            // answers a player), in the order of `Coord::neighbours`. The loop below is the
+            // reference (`tests::the_free_neighbours_are_the_walks`).
+            let mut free = free_neighbours(pos.board.occupied_squares(), from);
+            debug_assert_eq!(free, free_neighbours_walk(pos, from));
+            while free != 0 {
+                let k = free.trailing_zeros() as usize;
+                free &= free - 1;
+                add_move_square(pos, &mut rolls, from, from.add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]));
             }
         }
         Plan::Neighbours(from) => {
@@ -578,6 +631,39 @@ pub(crate) mod tests {
             pos.move_squares.add(MoveSq { c: Coord::new(r.below(26) as i8, r.below(15) as i8), dodge: r.below(7) as u8, gfi: r.below(4) as u8 });
         }
         pos
+    }
+
+    /// The free neighbours off the occupancy set are the ones the walk over `player_at` finds,
+    /// and the step tables are `Coord::neighbours`: on every pitch square of crowded random
+    /// boards (shared squares, players in the boxes, borders and corners).
+    #[test]
+    fn the_free_neighbours_are_the_walks() {
+        for (k, n) in Coord::new(5, 5).neighbours().into_iter().enumerate() {
+            assert_eq!(n, Coord::new(5, 5).add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]));
+        }
+        let mut r = Rng(0x7F4A_7C15_9E37_79B9);
+        let (mut seen, mut on_border) = ([0u32; 256], 0u32);
+        for i in 0..3_000 {
+            let mut pos = random_position(&mut r);
+            // Sometimes spread over the whole pitch.
+            if i % 3 == 0 {
+                for slot in 0..crate::board::SLOTS as Slot {
+                    if r.below(2) == 0 {
+                        pos.board.set_coord(slot, Coord::new(r.below(26) as i8, r.below(15) as i8));
+                    }
+                }
+            }
+            pos.board.check().unwrap();
+            for sq in 0..crate::geom::SQUARES {
+                let c = Coord::from_index(sq);
+                let want = free_neighbours_walk(&pos, c);
+                assert_eq!(free_neighbours(pos.board.occupied_squares(), c), want, "position {i} square {c:?}");
+                seen[want as usize] += 1;
+                on_border += (c.x == 0 || c.x == 25 || c.y == 0 || c.y == 14) as u32;
+            }
+        }
+        // Every one of the 256 sets occurs but those a border rules out together; many do.
+        assert!(seen.iter().filter(|n| **n > 0).count() > 200 && on_border > 100_000, "{on_border}");
     }
 
     /// The tuned `update_move_squares` (rolls computed once a call, squares appended without a

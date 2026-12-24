@@ -39,6 +39,17 @@ pub trait Dice {
     fn collections_next_int(&mut self, bound: i32) -> i32;
     /// Raw draws made on the main stream so far (`GameRng::call_count`).
     fn main_calls(&self) -> u64;
+    /// A copy of the dice to go back to (`*self = copy`), for dice that are plain data; `None`
+    /// for dice that cannot be taken back. A fast path that rolls (`fastpath.rs`) rolls only
+    /// with a copy in hand, and its checks put the copy back to run the machine on the same
+    /// dice.
+    #[inline]
+    fn snapshot(&self) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
 
     /// `GameRng::d6`.
     #[inline]
@@ -202,6 +213,11 @@ impl Dice for SeededDice {
     #[inline]
     fn main_calls(&self) -> u64 {
         self.calls
+    }
+
+    #[inline]
+    fn snapshot(&self) -> Option<Self> {
+        Some(*self)
     }
 }
 

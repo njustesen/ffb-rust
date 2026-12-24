@@ -347,6 +347,8 @@ impl<A: Copy> Machine<A> {
     #[inline]
     pub fn apply_generic<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
         counters::add(counters::APPLIES, 1);
+        // What a shortcut knew of the stack (`Stack::mark`) is not carried across the machine.
+        self.stack.set_mark(0);
         let t0 = counters::now();
         let h = self.apply_command::<R>(ctx, a, fx);
         counters::lap(counters::NS_APPLY, t0);

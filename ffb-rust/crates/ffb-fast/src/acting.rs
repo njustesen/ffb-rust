@@ -137,7 +137,10 @@ pub fn reset_blocked_and_moving_players(pos: &mut Position) {
     // Only the BLOCKED and MOVING players can change, and a reset changes no other player's
     // state: they are found in one pass, then visited in slot order as the loop over every
     // slot did (`tests::reset_visits_the_players_the_full_loop_does`).
-    let mut todo = pos.board.slots_with_base(BLOCKED, MOVING);
+    // (The board keeps the set: `Board::blocked_or_moving`, held to the states by
+    // `Board::check`.)
+    let mut todo = pos.board.blocked_or_moving();
+    debug_assert_eq!(todo, pos.board.slots_with_base(BLOCKED, MOVING));
     while todo != 0 {
         let s = todo.trailing_zeros() as Slot;
         todo &= todo - 1;

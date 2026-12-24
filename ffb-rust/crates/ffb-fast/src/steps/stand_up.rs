@@ -41,7 +41,7 @@ pub const GOTO_ON_FAILURE: usize = 0;
 pub const RR: usize = 1;
 
 /// Java `Constant.MINIMUM_MOVE_TO_STAND_UP`.
-const MINIMUM_MOVE_TO_STAND_UP: i8 = 3;
+pub(crate) const MINIMUM_MOVE_TO_STAND_UP: i8 = 3;
 
 pub const FIELDS: &[Field] =
     &[Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE), reroll::action_field(RR, 0), reroll::source_field(RR, 0)];

@@ -44,6 +44,10 @@ pub struct Board {
     tz: [Columns; 2],
     /// Per pitch column, bit `y`: a player stands on the square.
     occ: Columns,
+    /// Bit per slot: the slot has a state whose base is BLOCKED or MOVING
+    /// (`slots_with_base(BLOCKED, MOVING)`). Derived from `state` and `has_state`; kept by
+    /// every write of a state, held to the slots by `check`.
+    busy: u64,
 }
 
 /// A set of pitch squares: per column `x` a word with bit `y` (15 rows; bit 15 stays clear).
@@ -85,7 +89,15 @@ impl Board {
             count: [0; SQUARES],
             tz: [[0; COLS]; 2],
             occ: [0; COLS],
+            busy: 0,
         }
+    }
+
+    /// Bit per slot: `state` answers a state whose base is BLOCKED or MOVING. The same as
+    /// `slots_with_base(BLOCKED, MOVING)`, kept by the writes.
+    #[inline]
+    pub fn blocked_or_moving(&self) -> u64 {
+        self.busy
     }
 
     /// The squares whose `player_at` is of the home (or away) team with tackle zones.
@@ -229,6 +241,9 @@ impl Board {
     pub fn set_state(&mut self, s: Slot, state: PState) {
         self.state[s as usize] = state;
         self.has_state |= 1 << s;
+        let base = state.base();
+        let busy = (base == crate::pstate::BLOCKED) | (base == crate::pstate::MOVING);
+        self.busy = self.busy & !(1 << s) | (busy as u64) << s;
         let c = self.coord[s as usize];
         if c.is_on_pitch() && self.top[c.index()] == s {
             self.refresh_square(c.index());
@@ -265,6 +280,7 @@ impl Board {
     pub fn remove(&mut self, s: Slot) {
         self.remove_coord(s);
         self.has_state &= !(1 << s);
+        self.busy &= !(1 << s);
         self.state[s as usize] = PState(0);
     }
 
@@ -376,6 +392,7 @@ impl Board {
             Some(st) => self.set_state(s, st),
             None => {
                 self.has_state &= !(1 << s);
+                self.busy &= !(1 << s);
                 self.state[s as usize] = PState(0);
             }
         }
@@ -406,6 +423,9 @@ impl Board {
 
     /// F3.4: the square table agrees with the slots. For debug builds and tests.
     pub fn check(&self) -> Result<(), &'static str> {
+        if self.busy != self.slots_with_base(crate::pstate::BLOCKED, crate::pstate::MOVING) {
+            return Err("blocked-or-moving set differs from the states");
+        }
         let mut count = [0u8; SQUARES];
         let mut s = 0;
         while s < SLOTS {

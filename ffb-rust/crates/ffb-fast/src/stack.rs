@@ -79,13 +79,18 @@ pub struct Stack {
     /// The runs, lowest first; they do not overlap. A run may reach above the length after a
     /// pop (it is cut down by the next push and by every reader).
     nseg: u8,
+    /// The mark of a stack whose entries are known ([`Stack::mark`]); 0 = nothing known. Every
+    /// method that can change an entry or the length sets it back to 0, so a mark other than 0
+    /// says: the entries are still the ones the stack held when it was marked. A copy carries
+    /// the mark of its source.
+    mark: u8,
     seg: [Seg; SEGS],
     e: [Entry; STACK_CAP],
 }
 
 impl Stack {
     pub const fn new() -> Stack {
-        Stack { n: 0, nseg: 0, seg: [Seg { base: 0, len: 0, masks: None }; SEGS], e: [Entry::new(StepId::NoOp); STACK_CAP] }
+        Stack { n: 0, nseg: 0, mark: 0, seg: [Seg { base: 0, len: 0, masks: None }; SEGS], e: [Entry::new(StepId::NoOp); STACK_CAP] }
     }
 
     /// Makes this stack equal to `o` by copying the entries `o` holds and no more. (The slots
@@ -96,7 +101,22 @@ impl Stack {
         self.e[..n].copy_from_slice(&o.e[..n]);
         self.n = o.n;
         self.nseg = o.nseg;
+        self.mark = o.mark;
         self.seg = o.seg;
+    }
+
+    /// The mark (see the field); 0 when nothing is known of the entries.
+    #[inline]
+    pub const fn mark(&self) -> u8 {
+        self.mark
+    }
+
+    /// Marks the stack as it stands. The mark lasts until the next change of an entry or of the
+    /// length. For the owner of a constant stack (`fastpath.rs`), which gives each constant its
+    /// own mark: a stack that carries the mark is a copy of that constant.
+    #[inline]
+    pub fn set_mark(&mut self, mark: u8) {
+        self.mark = mark;
     }
 
     /// Cuts the runs down to the length: called before entries are added, so no run ever
@@ -144,6 +164,7 @@ impl Stack {
     /// entries `takes` was asked for.
     #[inline]
     pub fn walk_takers(&mut self, key: ParamKey, takes: impl Fn(StepId) -> bool, mut f: impl FnMut(&mut Entry) -> bool) -> usize {
+        self.mark = 0;
         let mut asked = 0;
         // The entries from `hi` up are done.
         let mut hi = self.n as usize;
@@ -209,6 +230,7 @@ impl Stack {
 
     #[inline]
     pub fn entries_mut(&mut self) -> &mut [Entry] {
+        self.mark = 0;
         &mut self.e[..self.n as usize]
     }
 
@@ -219,6 +241,7 @@ impl Stack {
         if self.n as usize == STACK_CAP {
             return false;
         }
+        self.mark = 0;
         self.trim();
         self.e[self.n as usize] = entry;
         self.n += 1;
@@ -231,6 +254,7 @@ impl Stack {
         if self.n as usize + seq.len() > STACK_CAP {
             return false;
         }
+        self.mark = 0;
         self.trim();
         // One pass over two slices of the same length (no index to check, the length written
         // once): the sequence's last step lowest.
@@ -248,6 +272,7 @@ impl Stack {
         if self.n == 0 {
             None
         } else {
+            self.mark = 0;
             self.n -= 1;
             Some(self.e[self.n as usize])
         }
@@ -261,6 +286,7 @@ impl Stack {
     /// `DriverStepStack::clear`.
     #[inline]
     pub fn clear(&mut self) {
+        self.mark = 0;
         self.n = 0;
     }
 
@@ -274,6 +300,7 @@ impl Stack {
         }
         // The runs from `index` up move with their entries; a run `index` falls into keeps its
         // lower part (the entries above it are plain from now on).
+        self.mark = 0;
         self.trim();
         let mut s = 0;
         while s < self.nseg as usize {
@@ -298,6 +325,7 @@ impl Stack {
     /// `DriverStepStack::goto_label`: pop until the top carries the label. When no entry does,
     /// the stack ends empty and the answer is `false` (the engine reports a driver error).
     pub fn goto_label(&mut self, label: Label) -> bool {
+        self.mark = 0;
         while self.n > 0 {
             if self.e[self.n as usize - 1].label as u8 == label as u8 && label as u8 != Label::None as u8 {
                 return true;
@@ -313,6 +341,7 @@ impl Stack {
         if label as u8 == Label::None as u8 {
             return;
         }
+        self.mark = 0;
         let mut i = self.n as usize;
         while i > 0 {
             i -= 1;
@@ -550,6 +579,55 @@ mod tests {
             }
         }
         assert!(walks == 200_000 && masked_hits > 20_000 && deep > 100, "{walks} {masked_hits} {deep}");
+    }
+
+    /// A mark lasts exactly as long as the entries: a copy carries it, every method that can
+    /// change an entry or the length drops it (also when it then changes nothing it could have).
+    #[test]
+    fn a_mark_is_dropped_by_every_change() {
+        let marked = || {
+            let mut s = Stack::new();
+            assert!(s.push(Entry::labelled(StepId::EndTurn, Label::END)));
+            assert!(s.push_sequence(&seq()));
+            assert_eq!(s.mark(), 0);
+            s.set_mark(7);
+            s
+        };
+        let s = marked();
+        assert_eq!(s.mark(), 7);
+        let copy = s;
+        assert_eq!(copy.mark(), 7);
+        let mut into = Stack::new();
+        into.copy_from(&s);
+        assert_eq!((into.mark(), into.entries() == s.entries()), (7, true));
+        // The readers keep it.
+        assert_eq!((s.len(), s.is_empty(), s.peek().map(|e| e.step), s.entries().len(), s.mark()), (5, false, Some(StepId::InitMoving), 5, 7));
+        let changes: [(&str, fn(&mut Stack)); 10] = [
+            ("push", |s| assert!(s.push(Entry::new(StepId::NoOp)))),
+            ("push_sequence", |s| assert!(s.push_sequence(&seq()))),
+            ("push_masked", |s| assert!(s.push_masked(&seq(), toy_masks(&seq())))),
+            ("pop", |s| assert!(s.pop().is_some())),
+            ("clear", |s| s.clear()),
+            ("insert", |s| assert!(s.insert(1, Entry::new(StepId::NoOp)))),
+            ("goto_label", |s| assert!(s.goto_label(Label::END))),
+            ("cleanup", |s| s.cleanup(Label::FALL_DOWN)),
+            ("entries_mut", |s| s.entries_mut()[0].p[0] = 1),
+            ("walk_takers", |s| {
+                s.walk_takers(ParamKey::EndTurn, |_| true, |e| {
+                    e.p[1] = 1;
+                    false
+                });
+            }),
+        ];
+        for (name, change) in changes {
+            let mut s = marked();
+            change(&mut s);
+            assert_eq!(s.mark(), 0, "{name}");
+        }
+        // A copy from an unmarked stack is unmarked.
+        let mut s = marked();
+        s.copy_from(&Stack::new());
+        assert_eq!(s.mark(), 0);
     }
 
     #[test]

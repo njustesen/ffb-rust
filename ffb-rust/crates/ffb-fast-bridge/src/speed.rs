@@ -102,23 +102,38 @@ pub struct Verify {
     pub fast: u64,
     /// Waiting step and command → (decisions, answered by a fast path).
     pub kinds: BTreeMap<String, (u64, u64)>,
+    /// (Waiting step and command, the first test of the fast paths that failed) → decisions.
+    /// Only for the kinds a fast path takes at all.
+    pub misses: BTreeMap<(String, String), u64>,
+    /// Decisions entered with a marked stack (`Stack::mark`), each held to its constant.
+    pub marked: u64,
 }
 
 impl Verify {
     fn check(&mut self, key: &str, m0: &Machine<Action>, ctx0: &Ctx<SeededDice>, a: Action, fx: &mut Fx) -> Result<(), String> {
-        use ffb_fast::fastpath::{fast, same_machine, same_position};
+        use ffb_fast::fastpath::{fast_or_why, mark_holds, same_machine, same_position, Miss};
+        if !mark_holds(m0) {
+            return Err(format!("{key}: entered with a marked stack that is not its constant"));
+        }
+        self.marked += (m0.stack.mark() != 0) as u64;
         let (mut m, mut c) = copy_of(m0, ctx0);
-        let answer = fast(&mut m, &mut c, &a);
+        let answer = fast_or_why(&mut m, &mut c, &a);
+        if !mark_holds(&m) {
+            return Err(format!("{key}: left a marked stack that is not its constant"));
+        }
         self.checked += 1;
         let row = self.kinds.entry(key.to_string()).or_default();
         row.0 += 1;
         match answer {
-            None => {
+            Err(why) => {
+                if !matches!(why, Miss::Command | Miss::WaitingStep) {
+                    *self.misses.entry((key.to_string(), format!("{why:?}"))).or_default() += 1;
+                }
                 if !(same_machine(&m, m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path && c.dice == ctx0.dice) {
                     return Err(format!("{key}: gave up after a change"));
                 }
             }
-            Some(h) => {
+            Ok(h) => {
                 row.1 += 1;
                 self.fast += 1;
                 let (mut gm, mut gc) = copy_of(m0, ctx0);
@@ -142,7 +157,7 @@ impl Verify {
 }
 
 /// What `--micro` times, each in a loop of its own on the state of a parked Move decision.
-pub const MICRO_NAMES: [&str; 8] = [
+pub const MICRO_NAMES: [&str; MICRO_ROWS] = [
     "emit Move sequence (template into the effects, patched)",
     "emit EndPlayerAction sequence",
     "stack: copy the live stack (the base of the two below)",
@@ -151,14 +166,103 @@ pub const MICRO_NAMES: [&str; 8] = [
     "update_move_squares",
     "is_considered_stalling, acting player without the ball",
     "is_considered_stalling, acting player with the ball",
+    "activation: copy of the position (the base of the three below)",
+    "activation: copy + change_acting_player",
+    "activation: copy + the whole InitSelecting command",
+    "activation: copy + the command without the move squares and the stalling check",
+    "activation: slots_with_base (BLOCKED, MOVING)",
+    "activation: limits::allows",
+    "activation: update_move_squares on the activated position",
+    "end of action: copy + change_player_action_to_none",
+    "end of action: check_touchdown",
+    "end of action: compare the stack with a copy of itself (45 entries)",
+    "end of action: copy of the position",
+    "move squares: the plan alone (move_squares_unported)",
+    "move squares: is_next_move_possible",
+    "move squares: find_tacklezones",
+    "move squares: is_next_move_going_for_it",
 ];
+
+const MICRO_ROWS: usize = 23;
 
 /// Sums of nanoseconds per call and the number of decisions they were taken at, per
 /// [`MICRO_NAMES`] row.
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Micro {
-    pub ns: [f64; 8],
-    pub n: [u64; 8],
+    pub ns: [f64; MICRO_ROWS],
+    pub n: [u64; MICRO_ROWS],
+}
+
+/// The single functions of a MOVE declaration, each timed on the state of the decision.
+fn micro_activation(ctx0: &Ctx<SeededDice>, m0: &Machine<Action>, a: &Action, reps: u32, fx: &mut Fx, out: &mut Micro) {
+    use ffb_fast::enums::PlayerAction;
+    let Some(e0) = m0.current().copied() else { return };
+    let slot = a.a as ffb_fast::board::Slot;
+    let mut add = |row: usize, ns: f64| {
+        out.ns[row] += ns;
+        out.n[row] += 1;
+    };
+    let mut c = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+    add(8, micro_loop(reps, || {
+        c.pos = black_box(ctx0).pos;
+        black_box(&mut c);
+    }));
+    add(9, micro_loop(reps, || {
+        c.pos = black_box(ctx0).pos;
+        let _ = black_box(ffb_fast::acting::change_acting_player(&mut c.pos, black_box(slot), PlayerAction::Move, false));
+        black_box(&mut c);
+    }));
+    add(10, micro_loop(reps, || {
+        c.pos = black_box(ctx0).pos;
+        let mut e = e0;
+        fx.clear();
+        black_box(ffb_fast::init_selecting::command(&mut c, &mut e, black_box(a), fx));
+        black_box((&mut c, &mut e));
+    }));
+    add(11, micro_loop(reps, || {
+        c.pos = black_box(ctx0).pos;
+        let ok = ffb_fast::limits::allows(&c.pos, black_box(slot), Some(PlayerAction::Move));
+        let _ = black_box(ffb_fast::select::change_player_action_before_moving_updates(&mut c.pos, slot, PlayerAction::Move, false));
+        black_box((&mut c, ok));
+    }));
+    add(12, micro_loop(reps, || {
+        black_box(black_box(&ctx0.pos).board.slots_with_base(ffb_fast::pstate::BLOCKED, ffb_fast::pstate::MOVING));
+    }));
+    add(13, micro_loop(reps, || {
+        black_box(ffb_fast::limits::allows(black_box(&ctx0.pos), black_box(slot), Some(PlayerAction::Move)));
+    }));
+    c.pos = ctx0.pos;
+    let mut e = e0;
+    fx.clear();
+    let _ = ffb_fast::init_selecting::command(&mut c, &mut e, a, fx);
+    add(14, micro_loop(reps, || {
+        let _ = black_box(ffb_fast::moves::update_move_squares(black_box(&mut c.pos), false));
+    }));
+}
+
+/// The single functions of the end of a plain mover's action.
+fn micro_end(ctx0: &Ctx<SeededDice>, m0: &Machine<Action>, reps: u32, out: &mut Micro) {
+    let mut add = |row: usize, ns: f64| {
+        out.ns[row] += ns;
+        out.n[row] += 1;
+    };
+    let mut pos = ctx0.pos;
+    add(18, micro_loop(reps, || {
+        pos = black_box(ctx0).pos;
+        black_box(&mut pos);
+    }));
+    add(15, micro_loop(reps, || {
+        pos = black_box(ctx0).pos;
+        let _ = black_box(ffb_fast::steps::end_feeding::change_player_action_to_none(&mut pos));
+        black_box(&mut pos);
+    }));
+    add(16, micro_loop(reps, || {
+        black_box(ffb_fast::steps::end_feeding::check_touchdown(black_box(&ctx0.pos)));
+    }));
+    let other = m0.stack;
+    add(17, micro_loop(reps, || {
+        black_box(black_box(&m0.stack).entries() == black_box(&other).entries());
+    }));
 }
 
 fn micro_loop(reps: u32, mut f: impl FnMut()) -> f64 {
@@ -229,6 +333,18 @@ fn micro(m0: &Machine<Action>, ctx0: &Ctx<SeededDice>, reps: u32, fx: &mut Fx, o
         let _ = black_box(ffb_fast::moves::update_move_squares(black_box(&mut pos), false));
     }));
     let pos = ctx0.pos;
+    add(19, micro_loop(reps, || {
+        let _ = black_box(ffb_fast::moves::move_squares_unported(black_box(&pos), false));
+    }));
+    add(20, micro_loop(reps, || {
+        black_box(ffb_fast::moves::is_next_move_possible(black_box(&pos), false));
+    }));
+    add(21, micro_loop(reps, || {
+        black_box(ffb_fast::moves::find_tacklezones(black_box(&pos), black_box(slot)));
+    }));
+    add(22, micro_loop(reps, || {
+        black_box(ffb_fast::moves::is_next_move_going_for_it(black_box(&pos)));
+    }));
     let row = if ffb_fast::select::has_ball(&pos, slot) { 7 } else { 6 };
     add(row, micro_loop(reps, || {
         let _ = black_box(ffb_fast::select::is_considered_stalling(black_box(&pos), black_box(slot)));
@@ -402,8 +518,12 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
             if let Some(mi) = out.micro.as_mut() {
                 if key == "InitSelecting <- Move" {
                     micro(&m0, &ctx0, reps, &mut fx, mi);
-                    let _ = ffb_fast::counters::take();
+                } else if key == "InitSelecting <- ActivatePlayer Move" {
+                    micro_activation(&ctx0, &m0, &a, reps, &mut fx, mi);
+                } else if key == "InitMoving <- EndPlayerAction" {
+                    micro_end(&ctx0, &m0, reps, mi);
                 }
+                let _ = ffb_fast::counters::take();
             }
             ffb_fast::counters::reset_kinds();
             let (mean, min, copy) = time_fast(&m0, &ctx0, a, Halt::Decision, reps, &mut fx);
@@ -611,6 +731,12 @@ impl Speed {
             );
             for (key, (n, hit)) in &v.kinds {
                 println!("FASTPATH {:>7} {:>7} {:>6.1}%  {key}", n, hit, 100.0 * *hit as f64 / (*n).max(1) as f64);
+            }
+            println!("FASTPATH decisions entered with a marked stack (each held to its constant): {}", v.marked);
+            let mut misses: Vec<_> = v.misses.iter().collect();
+            misses.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+            for ((key, why), n) in misses {
+                println!("MISS {:>7} {:>5.2}%  {why:<20} {key}", n, 100.0 * *n as f64 / v.checked.max(1) as f64);
             }
         }
         if let Some(mi) = &self.micro {
