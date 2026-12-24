@@ -327,6 +327,11 @@ fields!(Scalars {
     interceptor,
     interceptor_chosen,
     pass_old_turn_mode,
+    original_bombardier,
+    throw_two_bombs,
+    allow_move_after_bomb,
+    bomb,
+    bomb_moving,
     shadowers,
     shadow_counts,
     named_re_roll,
@@ -715,6 +720,11 @@ mod tests {
             q.g.turn_mode = TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize];
             q.g.last_turn_mode = r.bit().then(|| TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize]);
             q.g.pass_old_turn_mode = r.bit().then(|| TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize]);
+            q.g.original_bombardier = r.below(40) as u8;
+            q.g.throw_two_bombs = r.bit().then(|| r.bit());
+            q.g.allow_move_after_bomb = r.bit();
+            q.g.bomb = if r.bit() { Coord { x: r.below(26) as i8, y: r.below(15) as i8 } } else { Coord::NONE };
+            q.g.bomb_moving = r.bit();
             q.g.defender_action = r.bit().then(|| PlayerAction::ALL[r.below(PlayerAction::COUNT as u64) as usize]);
             q.g.thrower_action = r.bit().then(|| PlayerAction::ALL[r.below(PlayerAction::COUNT as u64) as usize]);
             q.g.weather = Weather::ALL[r.below(Weather::COUNT as u64) as usize];
