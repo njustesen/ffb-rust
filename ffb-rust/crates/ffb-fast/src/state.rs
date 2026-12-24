@@ -484,6 +484,10 @@ pub mod opt {
     pub const ONLY_ONE_BRIBE_PER_SEND_OFF: u16 = 1 << 12;
     /// `grabCancelsSidestepDuringBlitz` (the Grab and Side Step hooks of `StepPushback`).
     pub const GRAB_CANCELS_SIDESTEP_DURING_BLITZ: u16 = 1 << 13;
+    /// `clawDoesNotStack` (`InjuryTypeBlock::armour_roll`).
+    pub const CLAW_DOES_NOT_STACK: u16 = 1 << 14;
+    /// `mbStacksAgainstChainsaw` (`InjuryTypeBlock::armour_roll`).
+    pub const MB_STACKS_AGAINST_CHAINSAW: u16 = 1 << 15;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and

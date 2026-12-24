@@ -564,6 +564,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 }
                 FieldKind::Bool => v.as_bool().ok_or_else(bad)? as i16,
                 FieldKind::Int => i16::try_from(v.as_i64().ok_or_else(bad)?).map_err(|_| bad())?,
+                FieldKind::State => i32::try_from(v.as_i64().ok_or_else(bad)?)
+                    .ok()
+                    .and_then(ffb_fast::pstate::PState::to_word)
+                    .ok_or_else(bad)?,
                 FieldKind::Label => match v.as_str().ok_or_else(bad)? {
                     "" => f.absent,
                     l => label_of_java(l)? as i16,
@@ -1722,7 +1726,8 @@ mod tests {
                 "thrownPlayerState": 272, "thrownPlayerHasBall": true, "passResult": "INACCURATE", "isKickedPlayer": false}),
         );
         assert_eq!(e.p[tt::RR], 12 | 1 << 5 | tt::F_HAS_BALL | 2 << 10);
-        assert_eq!((e.p[tt::THROWN_STATE], e.p[tt::THROWN]), (272, 3));
+        let word = |v| ffb_fast::pstate::PState::to_word(v).unwrap();
+        assert_eq!((e.p[tt::THROWN_STATE], e.p[tt::THROWN]), (word(272), 3));
         let bullseye = OracleStep { entry: Entry::new(StepId::ThrowTeamMate), json: json!({"usingBullseye": true}) };
         assert!(load_payload(&bullseye, &map).is_err());
         let e = ld(
@@ -1733,7 +1738,7 @@ mod tests {
         assert_eq!(e.p[et::FLAGS], et::F_END_TURN | et::F_HAS_BALL | et::F_CHECK_FORGO | 3 << 4);
         assert_eq!(
             (e.p[et::THROWN_STATE], e.p[et::OLD_STATE], e.p[et::COORDINATE], e.phase),
-            (3, 257, Coord::new(14, 9).pack(), et::PH_COORDINATE)
+            (3, word(257), Coord::new(14, 9).pack(), et::PH_COORDINATE)
         );
     }
 
@@ -1752,7 +1757,8 @@ mod tests {
             json!({"thrownPlayerId": id, "thrownPlayerState": 272, "thrownPlayerHasBall": true, "passResult": "INACCURATE",
                 "isKickedPlayer": false, "oldDefenderState": 257}),
         );
-        assert_eq!((e.p[ds::THROWN_STATE], e.p[ds::OLD_STATE], e.p[ds::THROWN]), (272, 257, 3));
+        let word = |v| ffb_fast::pstate::PState::to_word(v).unwrap();
+        assert_eq!((e.p[ds::THROWN_STATE], e.p[ds::OLD_STATE], e.p[ds::THROWN]), (word(272), word(257), 3));
         assert_eq!((e.p[ds::FLAGS], e.phase), (ds::F_HAS_BALL | ds::R_INACCURATE << 2, ds::PH_STATE));
         let e = ld(StepId::DispatchScatterPlayer, json!({"thrownPlayerId": null, "passResult": "FUMBLE", "thrownPlayerState": null}));
         assert_eq!((e.p, e.phase), ([0; 6], 0));
@@ -1764,7 +1770,7 @@ mod tests {
                 "isCarriedPlayer": false, "passResult": "ACCURATE", "scatterCount": 0, "coordinateFrom": null,
                 "coordinateTo": null, "reRolling": false}),
         );
-        assert_eq!((e.p[is::THROWN_STATE], e.p[is::OLD_STATE], e.p[is::COORDINATE]), (21, 257, Coord::new(4, 6).pack()));
+        assert_eq!((e.p[is::THROWN_STATE], e.p[is::OLD_STATE], e.p[is::COORDINATE]), (21, word(257), Coord::new(4, 6).pack()));
         assert_eq!((e.p[is::FLAGS], e.p[is::THROWN], e.p[is::SCATTER_COUNT]), (is::F_THROW_SCATTER | 1 << 7, 3, 0));
         assert_eq!(e.phase, is::PH_COORDINATE | is::PH_STATE | is::PH_OLD);
         let e = ld(StepId::InitScatterPlayer, json!({"usingBullseye": false, "passResult": "FUMBLE"}));
@@ -1785,7 +1791,7 @@ mod tests {
                 "oldDefenderState": 257, "usingSwoop": false, "rightStuffRoll": 2, "reRollUsed": false,
                 "awaitingRescue": true, "selectedAgilityModifierSkills": []}),
         );
-        assert_eq!((e.p[rs::OLD_STATE], e.p[rs::THROWN], e.p[rs::FLAGS], e.phase), (257, 3, 1 | 2 << 5, rs::PH_OLD));
+        assert_eq!((e.p[rs::OLD_STATE], e.p[rs::THROWN], e.p[rs::FLAGS], e.phase), (word(257), 3, 1 | 2 << 5, rs::PH_OLD));
         assert_eq!(e.p[rs::STATE], 2 | 1 << 4 | 13 << rs::RR_SHIFT | 1 << (rs::RR_SHIFT + 5));
         let e = ld(StepId::RightStuff, json!({"thrownPlayerHasBall": true, "passResult": null}));
         assert_eq!(e.p[rs::FLAGS], 2);

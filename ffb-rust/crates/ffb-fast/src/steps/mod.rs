@@ -178,6 +178,9 @@ pub enum FieldKind {
     Bool,
     /// A JSON number.
     Int,
+    /// A `PlayerState` id → `PState::to_word` (the base and every flag bit in 16 bits; read
+    /// with `block_ball_and_chain::word_state`). A number that is no state refuses the step.
+    State,
     /// A goto label (Java label string) → `Label as i16`.
     Label,
     /// A player id → slot.
@@ -613,6 +616,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::BlockRoll => block_roll::command(ctx, e, a, fx),
         StepId::Pushback => pushback::command(ctx, e, a, fx),
         StepId::Followup => followup::command(ctx, e, a, fx),
+        StepId::EndBlocking => end_blocking::command(ctx, e, a, fx),
         StepId::SelectBlitzTarget => select_blitz_target::command(ctx, e, a, fx),
         StepId::Setup => setup::command(ctx, e, a, fx),
         StepId::Kickoff => kick::command(ctx, e, a, fx),

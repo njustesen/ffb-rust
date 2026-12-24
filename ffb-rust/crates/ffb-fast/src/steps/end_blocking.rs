@@ -39,10 +39,12 @@
 //! only, which is unported). A TARGET_PLAYER_ID with a player and an INJURY_RESULT of another
 //! kind are `Recv::Unknown`.
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
+use crate::pstate::MOVING;
+use crate::rules::{act, Action};
 use crate::moves::{has_move_left, is_next_move_going_for_it, is_next_move_possible};
 use crate::reroll::mark_skill_used;
 use crate::select::change_player_action;
@@ -78,7 +80,7 @@ pub const FIELDS: &[Field] = &[
     Field::flag("endTurn", END_TURN),
     Field::flag("endPlayerAction", END_PLAYER_ACTION),
     Field::flag("defenderPushed", DEFENDER_PUSHED),
-    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::new("playerAction", BLOODLUST_ACTION, FieldKind::PlayerAction, 0).plus_one(),
     Field::bit("usingStab", FLAGS, 0),
     Field::bit("usingChainsaw", FLAGS, 1),
@@ -163,8 +165,25 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if lifts_strength && pos.acting.strength != p.stats[stat::ST] as i16 {
         return Flow::Unported;
     }
-    if p.has_prop(prop::CAN_FOUL_AFTER_BLOCK) || p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK) || p.has_prop(prop::CAN_MOVE_AFTER_BLOCK) {
+    if p.has_prop(prop::CAN_FOUL_AFTER_BLOCK) || p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK) {
         return Flow::Unported;
+    }
+    // Hit and Run, worked out before anything changes (nothing below changes what it reads,
+    // but for the BLOCKED states, which `knocked_down_after` allows for): `None` when the
+    // skill is not asked about, else the knocked-down bit as the engine's filter leaves it.
+    let mut hit_and_run_asks: Option<bool> = None;
+    if p.has_prop(prop::CAN_MOVE_AFTER_BLOCK) {
+        match e.p[FLAGS] >> 10 & 3 {
+            // Declined, or the step is back after the move.
+            1 => {}
+            0 if !can_move_after_block(pos, attacker) => {}
+            0 => match knocked_down_after(pos, e, attacker) {
+                Some(left) => hit_and_run_asks = Some(left),
+                None => return Flow::Unported,
+            },
+            // Used: the HitAndRun step is unported.
+            _ => return Flow::Unported,
+        }
     }
     // The engine finds the skill that forces a second block by the property lists of all
     // editions: only Frenzy itself is taken.
@@ -199,12 +218,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     }
     if e.p[OLD_DEFENDER_STATE] != 0 {
-        remove_player_block_states(pos, PState(e.p[OLD_DEFENDER_STATE] as u32));
+        remove_player_block_states(pos, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
     }
     let rush = is_next_move_going_for_it(pos);
     pos.acting.set_flag(ap::GOES_FOR_IT, rush);
-    // No skill of the three: each answer is "no".
-    e.p[FLAGS] = (e.p[FLAGS] & (0xff | F_KNOCKED_DOWN)) | (1 << 8) | (1 << 10) | (1 << 12);
+    // Pile Driver and Putrid Regurgitation: no skill, the answers are "no".
+    e.p[FLAGS] = (e.p[FLAGS] & (0xff | F_KNOCKED_DOWN)) | (1 << 8) | (1 << 12);
+    if let Some(left) = hit_and_run_asks {
+        // The Hit and Run question; the knocked-down players are filtered by now.
+        set_flag(e, F_KNOCKED_DOWN, left);
+        return Flow::Continue;
+    }
+    e.p[FLAGS] |= 1 << 10;
     // A blitzer who can still move moves on: the selection goes, the action is BLITZ_MOVE and
     // the Move sequence follows. The last defender stays.
     if is_blitz && attacker_tacklezones && is_next_move_possible(pos, false) {
@@ -224,6 +249,97 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.g.last_defender = NO_SLOT;
     seqs::end_player_action(fx, &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn: false, check_forgo: false });
     Flow::Next
+}
+
+/// `can_move_after_block` for an attacker with the property, on a regular block: he is MOVING
+/// and not pinned, and a square next to him is free with no player of the other team next to
+/// it (whatever that player's state).
+fn can_move_after_block(pos: &Position, attacker: Slot) -> bool {
+    let state = pos.board.state(attacker).unwrap_or(PState(0));
+    let at = pos.board.coord(attacker);
+    if state.base() != MOVING || state.is_pinned() || !at.is_some() {
+        return false;
+    }
+    let opponents_home = !pos.g.home_playing;
+    for c in at.neighbours() {
+        if !c.is_on_pitch() || pos.board.player_at(c) != NO_SLOT {
+            continue;
+        }
+        let mut free = true;
+        for n in c.neighbours() {
+            if !n.is_on_pitch() {
+                continue;
+            }
+            let s = pos.board.player_at(n);
+            if s != NO_SLOT && is_home_slot(s) == opponents_home {
+                free = false;
+                break;
+            }
+        }
+        if free {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a knocked-down player is left once the engine has filtered the list at the Hit and
+/// Run question: a player of the other team next to the attacker, prone or stunned (after the
+/// BLOCKED states are taken back), with an old defender state held. The step holds only
+/// whether the list has a player, so: an empty list stays empty; with no such player on the
+/// pitch (or no old defender state) nobody is left; the defender is left when he stood before
+/// the block and lies now, since his fall in this block came with an injury result. `None`:
+/// any other prone or stunned opponent next to the attacker (in the list or not is not held).
+fn knocked_down_after(pos: &Position, e: &Entry, attacker: Slot) -> Option<bool> {
+    if !flag(e, F_KNOCKED_DOWN) || e.p[OLD_DEFENDER_STATE] == 0 {
+        return Some(false);
+    }
+    let old = crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]);
+    let defender = pos.g.defender;
+    let opponents_home = !pos.g.home_playing;
+    let mut left = false;
+    for c in pos.board.coord(attacker).neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s == NO_SLOT || is_home_slot(s) != opponents_home {
+            continue;
+        }
+        let Some(state) = pos.board.state(s) else { continue };
+        if state.is_prone_or_stunned() {
+            if s != defender || old.is_prone_or_stunned() {
+                return None;
+            }
+            left = true;
+        } else if state.base() == BLOCKED && s == defender && old.is_prone_or_stunned() {
+            return None;
+        }
+    }
+    Some(left)
+}
+
+/// `handle_command`: CLIENT_USE_SKILL for the Hit and Run question, declined. (The engine takes
+/// the answer by the skill's property; only the skill itself is taken here, and using it leads
+/// to the unported HitAndRun step.) The step then runs again from its start, as in the engine.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let attacker = ctx.pos.acting.slot;
+    if a.kind != act::USE_SKILL
+        || a.b != SkillId::HitAndRun as i16
+        || a.a != 0
+        || attacker == NO_SLOT
+        || !ctx.pos.players[attacker as usize].has_skill(SkillId::HitAndRun)
+        || !ctx.pos.players[attacker as usize].has_prop(prop::CAN_MOVE_AFTER_BLOCK)
+    {
+        return Flow::Unported;
+    }
+    let before = *e;
+    e.p[FLAGS] = (e.p[FLAGS] & !(3 << 10)) | (1 << 10);
+    let flow = start(ctx, e, fx);
+    if flow == Flow::Unported {
+        *e = before;
+    }
+    flow
 }
 
 /// `set_parameter` with `consumes_parameter`.
@@ -459,6 +575,76 @@ mod tests {
         }
     }
 
+    /// Hit and Run (`execute_step` from "Hit and Run", `handle_command` UseSkill): an attacker
+    /// who is MOVING, not pinned and has a free square away from every opponent is asked; the
+    /// block states are taken back by then and the knocked-down players filtered. Declined,
+    /// the step runs again and ends the action. Not asked: no such square, a pinned attacker.
+    #[test]
+    fn hit_and_run_is_asked_and_declined() {
+        let hit_and_run = || {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::HitAndRun);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c
+        };
+        let decline = Action::new(act::USE_SKILL, 0, SkillId::HitAndRun as i16);
+        let mut c = hit_and_run();
+        let mut e = step();
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Continue);
+        assert!(pushed.is_empty());
+        assert_eq!(c.pos.board.state(DEF), Some(PState(STANDING | BIT_ACTIVE)));
+        assert_eq!(c.pos.g.defender, DEF);
+        // Pile Driver and Putrid Regurgitation "no", Hit and Run open.
+        assert_eq!(e.p[FLAGS] >> 8, 0b01_0001);
+        // Using it, and another skill's answer: unported, nothing changes.
+        for a in [Action::new(act::USE_SKILL, 1, SkillId::HitAndRun as i16), Action::new(act::USE_SKILL, 0, SkillId::Block as i16)] {
+            let before = e;
+            assert_eq!(command(&mut c, &mut e, &a, &mut Box::new(Fx::new())), Flow::Unported);
+            assert_eq!(e, before);
+        }
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &decline, &mut fx), Flow::Next);
+        assert_eq!(fx.pushed().to_vec(), end_seq(false, false));
+        assert_eq!(e.p[FLAGS] >> 8, 0b01_0101);
+        assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
+
+        // The defender fell next to the attacker: he stays in the list. A list whose players
+        // are all elsewhere (pushed into the crowd) is empty after the filter.
+        let mut c = hit_and_run();
+        c.pos.board.set_coord(DEF, Coord::new(6, 5));
+        c.pos.board.set_state(DEF, PState(PRONE));
+        let mut e = step();
+        e.p[FLAGS] |= F_KNOCKED_DOWN;
+        assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
+        assert!(flag(&e, F_KNOCKED_DOWN));
+        let mut c = hit_and_run();
+        let mut e = step();
+        e.p[FLAGS] |= F_KNOCKED_DOWN;
+        assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
+        assert!(!flag(&e, F_KNOCKED_DOWN));
+
+        // Not asked: every free square has an opponent next to it; a pinned attacker; an
+        // attacker who is not MOVING.
+        for case in 0..3 {
+            let mut c = hit_and_run();
+            match case {
+                0 => {
+                    c.pos.board.set_coord(ATT, Coord::new(0, 0));
+                    c.pos.board.set_coord(DEF, Coord::new(1, 1));
+                }
+                1 => c.pos.board.set_state(ATT, PState(MOVING | BIT_ACTIVE | crate::pstate::BIT_ROOTED)),
+                _ => c.pos.board.set_state(ATT, PState(PRONE)),
+            }
+            let mut e = step();
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next, "case {case}");
+            assert_eq!(pushed, end_seq(false, false), "case {case}");
+            assert_eq!(e.p[FLAGS] >> 8, 0b01_0101, "case {case}");
+        }
+    }
+
     #[test]
     fn the_unported_branches_change_nothing() {
         let skilled = |id: SkillId, slot: Slot| {
@@ -468,10 +654,18 @@ mod tests {
             c.pos.players[slot as usize].set_skills(skills);
             c
         };
-        let mut cases: Vec<(Ctx<SeededDice>, Entry)> = vec![
-            (skilled(SkillId::HitAndRun, ATT), step()),
-            (skilled(SkillId::PileDriver, ATT), step()),
-        ];
+        let mut cases: Vec<(Ctx<SeededDice>, Entry)> = vec![(skilled(SkillId::PileDriver, ATT), step())];
+        // Hit and Run already used, and an opponent lying next to the attacker who is not the
+        // defender while the list has a player.
+        let mut e = step();
+        e.p[FLAGS] |= 2 << 10;
+        cases.push((skilled(SkillId::HitAndRun, ATT), e));
+        let mut c = skilled(SkillId::HitAndRun, ATT);
+        c.pos.board.set_coord(41, Coord::new(5, 6));
+        c.pos.board.set_state(41, PState(PRONE));
+        let mut e = step();
+        e.p[FLAGS] |= F_KNOCKED_DOWN;
+        cases.push((c, e));
         let mut c = game();
         c.pos.acting.action = Some(PlayerAction::BlitzMove);
         cases.push((c, step()));

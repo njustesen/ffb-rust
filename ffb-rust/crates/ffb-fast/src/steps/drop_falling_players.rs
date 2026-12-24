@@ -32,7 +32,7 @@ use crate::geom::Coord;
 use crate::injury::{handle_block, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::pstate::{PState, FALLING, HIT_ON_GROUND};
+use crate::pstate::{FALLING, HIT_ON_GROUND};
 use crate::rules::Ctx;
 use crate::stack::Entry;
 use crate::state::{ap, Position};
@@ -43,7 +43,7 @@ pub const OLD_DEFENDER_STATE: usize = 0;
 pub const BALL_KNOCKED_LOOSE: usize = 1;
 
 pub const FIELDS: &[Field] =
-    &[Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0), Field::flag("ballKnockedLoose", BALL_KNOCKED_LOOSE)];
+    &[Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0), Field::flag("ballKnockedLoose", BALL_KNOCKED_LOOSE)];
 pub const UNSET: &[&str] =
     &["injuryResultDefender", "saboteurTriggeredDefender", "usingSaboteurDefender", "saboteurTriggeredAttacker", "usingSaboteurAttacker"];
 
@@ -68,7 +68,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if defender_base == Some(HIT_ON_GROUND) || attacker == NO_SLOT || defender == NO_SLOT {
         return Flow::Unported;
     }
-    let old = PState(e.p[OLD_DEFENDER_STATE] as u16 as u32);
+    let old = crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]);
     if e.p[OLD_DEFENDER_STATE] != 0 && old.is_prone_or_stunned() {
         return Flow::Unported;
     }
@@ -279,6 +279,6 @@ mod tests {
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x101 }), Recv::Pass);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::BallKnockedLoose, v: 1 }), Recv::Pass);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Pass);
-        assert_eq!(e.p, [0x101, 1, 0, 0, 0, 0]);
+        assert_eq!(e.p, [state_word(0x101).unwrap(), 1, 0, 0, 0, 0]);
     }
 }

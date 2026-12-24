@@ -92,7 +92,7 @@ pub const APOTHECARY_MODE_NAMES: &[&str] = &[
 pub const FIELDS: &[Field] = &[
     Field::new("playerId", OLD_DEFENDER_STATE, FieldKind::NonEmpty, 0),
     Field::new("removeCatchMode", OLD_DEFENDER_STATE, FieldKind::PhaseWhenFalse, 0).written(PH_KEEP_CATCH_MODE),
-    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::new("apothecaryMode", APOTHECARY_MODE, FieldKind::Names(APOTHECARY_MODE_NAMES), 0),
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
     Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS).packed(0, 8),
@@ -234,7 +234,7 @@ fn succeed(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Flow {
     }
     let Some(mut state) = pos.board.state(slot) else { return Flow::Unported };
     if e.p[OLD_DEFENDER_STATE] != 0 {
-        state = PState(e.p[OLD_DEFENDER_STATE] as u16 as u32);
+        state = PState::from_word(e.p[OLD_DEFENDER_STATE]);
         pos.board.set_state(slot, state);
     }
     if mode_is(e, ApothecaryMode::Attacker) && state.base() == FALLING {
@@ -303,11 +303,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         }
         ParamKey::OldDefenderState => {
             if mode_is(e, ApothecaryMode::Defender) {
-                // 0 is "none" in the payload, and a state with high flag bits does not fit.
-                if p.v <= 0 || p.v > i16::MAX as i32 {
-                    return Recv::Unknown;
+                // 0 is "none" in the payload.
+                match crate::pstate::PState::to_word(p.v) {
+                    Some(w) if w != 0 => e.p[OLD_DEFENDER_STATE] = w,
+                    _ => return Recv::Unknown,
                 }
-                e.p[OLD_DEFENDER_STATE] = p.v as i16;
             }
         }
         ParamKey::AttackerAlreadyDown => {
@@ -641,14 +641,18 @@ mod tests {
     fn the_old_defender_state_needs_the_defender_mode() {
         let mut e = with_mode(ApothecaryMode::Defender);
         assert_eq!(give(&mut e, ParamKey::OldDefenderState, 0x101), Recv::Pass);
-        assert_eq!(e.p[OLD_DEFENDER_STATE], 0x101);
+        assert_eq!(e.p[OLD_DEFENDER_STATE], PState::to_word(0x101).unwrap());
         for mut e in [Entry::new(StepId::SteadyFooting), with_mode(ApothecaryMode::Attacker)] {
             let before = e;
             assert_eq!(give(&mut e, ParamKey::OldDefenderState, 0x101), Recv::Pass);
             assert_eq!(e, before);
         }
-        // A state the word cannot hold.
-        for v in [0, 0x40001] {
+        // A chomped defender's state fits the word.
+        let mut e = with_mode(ApothecaryMode::Defender);
+        assert_eq!(give(&mut e, ParamKey::OldDefenderState, 0x40101), Recv::Pass);
+        assert_eq!(PState::from_word(e.p[OLD_DEFENDER_STATE]).0, 0x40101);
+        // No state, and a number that is none.
+        for v in [0, 0x80001] {
             assert_eq!(give(&mut with_mode(ApothecaryMode::Defender), ParamKey::OldDefenderState, v), Recv::Unknown);
         }
     }

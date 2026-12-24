@@ -29,11 +29,11 @@ use crate::geom::Coord;
 use crate::injury::{handle_ttm_hit, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::pstate::{PState, IN_THE_AIR, PICKED_UP};
+use crate::pstate::{IN_THE_AIR, PICKED_UP};
 use crate::rules::Ctx;
 use crate::stack::Entry;
 use crate::state::opt;
-use crate::steps::block_ball_and_chain::state_word;
+use crate::steps::block_ball_and_chain::{state_word, word_state};
 use crate::steps::catch_scatter_throw_in::DIRECTIONS;
 use crate::steps::dispatch_scatter_player::usable_in;
 use crate::steps::{Field, FieldKind, NO_PLAYER};
@@ -69,8 +69,8 @@ pub const PASS_RESULT_NAMES: &[&str] = &["", "ACCURATE", "INACCURATE", "FUMBLE"]
 const THROW_SCATTERS: i16 = 3;
 
 pub const FIELDS: &[Field] = &[
-    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::Int, 0).written(PH_STATE),
-    Field::new("oldDefenderState", OLD_STATE, FieldKind::Int, 0).written(PH_OLD),
+    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::State, 0).written(PH_STATE),
+    Field::new("oldDefenderState", OLD_STATE, FieldKind::State, 0).written(PH_OLD),
     Field::new("thrownPlayerCoordinate", COORDINATE, FieldKind::Coord, 0).written(PH_COORDINATE),
     Field::bit("thrownPlayerHasBall", FLAGS, 0),
     Field::bit("throwScatter", FLAGS, 1),
@@ -101,10 +101,12 @@ fn flag(e: &mut Entry, bit: i16, on: bool) {
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let thrown = if e.p[THROWN] == 0 { NO_SLOT } else { (e.p[THROWN] - 1) as Slot };
     if thrown != NO_SLOT && e.phase & PH_STATE != 0 {
-        let state = PState(e.p[THROWN_STATE] as u32);
+        let state = word_state(e.p[THROWN_STATE]);
         if state.base() == PICKED_UP {
             let up = state.change_base(IN_THE_AIR);
-            e.p[THROWN_STATE] = up.0 as i16;
+            // (`change_base` yields only bits a state word holds.)
+            let Some(w) = state_word(up.0 as i32) else { return Flow::Unported };
+            e.p[THROWN_STATE] = w;
             ctx.pos.board.set_state(thrown, up);
         }
     }
@@ -195,19 +197,19 @@ fn handle_landing<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, thrown:
         let pos = &mut ctx.pos;
         pos.board.set_coord(thrown, end);
         if e.phase & PH_STATE != 0 {
-            pos.board.set_state(thrown, PState(e.p[THROWN_STATE] as u32));
+            pos.board.set_state(thrown, word_state(e.p[THROWN_STATE]));
         }
         pos.g.defender = NO_SLOT;
         fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);
         fx.publish(ParamKey::PlayerEnteringSquare, thrown as i32);
     }
     fx.publish(ParamKey::ThrownPlayerId, thrown as i32);
-    fx.publish(ParamKey::ThrownPlayerState, if e.phase & PH_STATE != 0 { e.p[THROWN_STATE] as i32 } else { 0 });
+    fx.publish(ParamKey::ThrownPlayerState, if e.phase & PH_STATE != 0 { word_state(e.p[THROWN_STATE]).0 as i32 } else { 0 });
     fx.publish(ParamKey::ThrownPlayerHasBall, (e.p[FLAGS] & F_HAS_BALL != 0) as i32);
     fx.publish(ParamKey::IsKickedPlayer, kicked as i32);
     fx.publish(ParamKey::UsingSwoop, (e.p[FLAGS] & F_USING_SWOOP != 0) as i32);
     if e.phase & PH_OLD != 0 {
-        fx.publish(ParamKey::OldDefenderState, e.p[OLD_STATE] as i32);
+        fx.publish(ParamKey::OldDefenderState, word_state(e.p[OLD_STATE]).0 as i32);
     }
     fx.publish(ParamKey::IsCarriedPlayer, carried as i32);
     ctx.pos.board.set_coord(thrown, end);
@@ -278,7 +280,7 @@ mod tests {
     use crate::dice::RollKind;
     use crate::enums::StepId;
     use crate::geom::Path;
-    use crate::pstate::{BIT_ACTIVE, MOVING, PRONE, STANDING};
+    use crate::pstate::{PState, BIT_ACTIVE, MOVING, PRONE, STANDING};
     use crate::state::{stat, Position};
 
     const THROWER: Slot = 1;
@@ -492,7 +494,7 @@ mod tests {
         }
         assert_eq!(e.p[THROWN], MATE as i16 + 1);
         assert_eq!(e.p[FLAGS], F_HAS_BALL | F_KICKED | F_USING_SWOOP | F_CARRIED | 3 << RESULT_SHIFT);
-        assert_eq!((e.p[THROWN_STATE], e.p[OLD_STATE], e.p[COORDINATE]), (0x115, 0x101, Coord::new(3, 4).pack()));
+        assert_eq!((e.p[THROWN_STATE], e.p[OLD_STATE], e.p[COORDINATE]), (state_word(0x115).unwrap(), state_word(0x101).unwrap(), Coord::new(3, 4).pack()));
         assert_eq!(e.phase, PH_COORDINATE | PH_STATE | PH_OLD);
         assert_eq!(PASS_RESULT_NAMES[3], "FUMBLE");
     }

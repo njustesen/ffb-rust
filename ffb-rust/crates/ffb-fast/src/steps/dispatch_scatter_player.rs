@@ -24,7 +24,6 @@ use crate::enums::ParamKey;
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::pstate::PState;
 use crate::rules::Ctx;
 use crate::seqs;
 use crate::stack::Entry;
@@ -55,8 +54,8 @@ pub const R_INACCURATE: i16 = 2;
 pub const PH_STATE: u8 = 1 << 0;
 
 pub const FIELDS: &[Field] = &[
-    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::Int, 0).written(PH_STATE),
-    Field::new("oldDefenderState", OLD_STATE, FieldKind::Int, 0),
+    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::State, 0).written(PH_STATE),
+    Field::new("oldDefenderState", OLD_STATE, FieldKind::State, 0),
     Field::new("thrownPlayerId", THROWN, FieldKind::Player, 0).plus_one(),
     Field::bit("thrownPlayerHasBall", FLAGS, 0),
     Field::bit("isKickedPlayer", FLAGS, 1),
@@ -87,7 +86,7 @@ pub const fn result_value(code: i16) -> i32 {
 /// `Player::has_usable_skill_property(property, state)` with an optional state: the property,
 /// standing and not distracted.
 pub fn usable_in(pos: &crate::state::Position, slot: Slot, property: crate::props::Prop, state: i16) -> bool {
-    let s = PState(state as u32);
+    let s = crate::steps::block_ball_and_chain::word_state(state);
     state != 0 && pos.players[slot as usize].has_prop(property) && s.is_standing() && !s.is_distracted()
 }
 
@@ -112,7 +111,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         fx,
         &seqs::ScatterPlayerParams {
             thrown_player: thrown,
-            thrown_player_state: if e.phase & PH_STATE != 0 { Some(e.p[THROWN_STATE] as i32) } else { None },
+            thrown_player_state: if e.phase & PH_STATE != 0 { Some(crate::steps::block_ball_and_chain::word_state(e.p[THROWN_STATE]).0 as i32) } else { None },
             thrown_player_has_ball: e.p[FLAGS] & F_HAS_BALL != 0,
             thrown_player_coordinate: thrower_coordinate,
             throw_scatter,
@@ -120,7 +119,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     );
     fx.publish(ParamKey::PassResultParam, result_value(result));
     fx.publish(ParamKey::IsKickedPlayer, kicked as i32);
-    fx.publish(ParamKey::OldDefenderState, e.p[OLD_STATE] as i32);
+    fx.publish(ParamKey::OldDefenderState, crate::steps::block_ball_and_chain::word_state(e.p[OLD_STATE]).0 as i32);
     fx.publish(ParamKey::IsCarriedPlayer, 0);
     Flow::Next
 }
@@ -167,7 +166,7 @@ mod tests {
     use crate::dice::SeededDice;
     use crate::enums::{SkillId, StepId};
     use crate::geom::Path;
-    use crate::pstate::{BIT_ACTIVE, BIT_HYPNOTIZED, MOVING, PICKED_UP, PRONE, STANDING};
+    use crate::pstate::{PState, BIT_ACTIVE, BIT_HYPNOTIZED, MOVING, PICKED_UP, PRONE, STANDING};
     use crate::state::Position;
 
     const THROWER: Slot = 1;

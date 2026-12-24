@@ -79,7 +79,7 @@ pub const PASS_RESULT_NAMES: &[&str] = &["", "ACCURATE", "INACCURATE", "FUMBLE"]
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
-    Field::new("oldDefenderState", OLD_STATE, FieldKind::Int, 0).written(PH_OLD),
+    Field::new("oldDefenderState", OLD_STATE, FieldKind::State, 0).written(PH_OLD),
     Field::new("thrownPlayerId", THROWN, FieldKind::Player, 0).plus_one(),
     Field::new("thrownPlayerHasBall", FLAGS, FieldKind::Bool, 0).plus_one().packed(0, 2),
     Field::bit("dropThrownPlayer", FLAGS, 2),
@@ -123,7 +123,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);
         return Flow::Next;
     }
-    let old = PState(if e.phase & PH_OLD != 0 { e.p[OLD_STATE] as u32 } else { 0 });
+    let old = if e.phase & PH_OLD != 0 { crate::steps::block_ball_and_chain::word_state(e.p[OLD_STATE]) } else { PState(0) };
     fx.publish(ParamKey::ThrownPlayerState, old.0 as i32);
     pos.board.set_state(thrown, old);
     let has_ball = e.p[FLAGS] & HAS_BALL_MASK == HAS_BALL_TRUE;

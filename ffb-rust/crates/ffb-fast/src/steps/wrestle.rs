@@ -34,7 +34,7 @@ pub const USING_ATTACKER: usize = 1;
 pub const USING_DEFENDER: usize = 2;
 
 pub const FIELDS: &[Field] = &[
-    Field::new("playerStateOld", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("playerStateOld", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::flag("usingWrestleAttacker", USING_ATTACKER).plus_one(),
     Field::flag("usingWrestleDefender", USING_DEFENDER).plus_one(),
 ];
@@ -61,7 +61,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[USING_DEFENDER] == 0 {
         let defender_has = has(pos, defender);
         let old = e.p[OLD_DEFENDER_STATE];
-        let can_use = defender_has && old != 0 && PState(old as u16 as u32).has_tacklezones();
+        let can_use = defender_has && old != 0 && PState::from_word(old).has_tacklezones();
         let prevented = pos.acting.action == Some(PlayerAction::Blitz)
             && defender_has
             && pos.players[attacker as usize].has_prop(prop::CANCELS_CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN);
@@ -231,7 +231,7 @@ mod tests {
     fn the_old_state_is_stored() {
         let mut e = Entry::new(StepId::Wrestle);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x101 }), Recv::Pass);
-        assert_eq!(e.p[..3], [0x101, 0, 0]);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x8101 }), Recv::Unknown);
+        assert_eq!(e.p[..3], [state_word(0x101).unwrap(), 0, 0]);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x80101 }), Recv::Unknown);
     }
 }
