@@ -197,8 +197,10 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
                 false
             } else if let Some(skill) = reroll::unused_action_skill(pos, action::PICK_UP) {
                 reroll::set_source(&mut e.p[STATE], RR_SHIFT, reroll::source_of_skill(skill));
-                if !reroll::use_skill(pos, slot, skill) {
-                    return fail_pick_up(e, fx, false);
+                match reroll::use_skill(pos, &mut ctx.dice, slot, skill) {
+                    None => return Flow::Unported,
+                    Some(false) => return fail_pick_up(e, fx, false),
+                    Some(true) => {}
                 }
                 e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
                 continue;

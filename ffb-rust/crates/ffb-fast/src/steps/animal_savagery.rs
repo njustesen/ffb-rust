@@ -10,32 +10,34 @@
 //! with the Loner roll) and, when that works, rolls again.
 //!
 //! A roll that stays failed (no offer, a declined offer, a source that does not work, a failed
-//! second roll), for a player without a skill to lash out at opponents: the targets are the
-//! blockable players of the playing team next to him, the game's defender when he is such a
-//! neighbour, and the thrown player.
+//! second roll): a player with an unused skill to lash out at opponents (Primal Savagery) and
+//! an opponent next to him is asked first (`act::USE_SKILL`; used, the skill is marked on the
+//! player and the opponents are the targets); without the question the lash-out answer is
+//! `false`. The targets are the blockable players of the team next to him, the game's
+//! defender when he is such a neighbour, and the thrown player.
 //! - Nobody: the action is cancelled (`AnimalSavageryCancelActionCommand`: the turn's flag of
 //!   the action, no pass coordinate), the player stands (or lies, when he was standing up)
 //!   confused and inactive, the target selection failed, END_PLAYER_ACTION, to the failure label.
 //! - One: he is lashed out at. Several: the step waits for the choice
 //!   (`act::SAVAGERY_TARGET`) with their number in its word.
-//! - The lash-out at a team-mate without the ball, with the option
-//!   `animalSavageryLashOutEndsActivation` on (the default): the old defender goes out as
-//!   GAZE_VICTIM_ID, the target becomes the game's defender, the injury
-//!   (`injury::handle_savagery`), the action is cancelled, END_PLAYER_ACTION and
-//!   USE_ALTERNATE_LABEL, the player stands (or lies) inactive, the target selection failed,
-//!   and the drop-player context goes out in a steady-footing context.
+//! - The lash-out: the old defender goes out as GAZE_VICTIM_ID, the target becomes the game's
+//!   defender, the injury (`injury::handle_savagery`). At a team-mate who holds the ball the
+//!   drop-player context ends the turn and carries the three deferred commands
+//!   (`injury::Sfc::DropSavageryControl`). Otherwise, with the option
+//!   `animalSavageryLashOutEndsActivation` on (the default), the action is cancelled,
+//!   END_PLAYER_ACTION and USE_ALTERNATE_LABEL, the player stands (or lies) inactive, the
+//!   target selection failed. The drop-player context goes out in a steady-footing context.
 //!
-//! Unported: a player with a skill to lash out at opponents (the skill-use question), a
-//! target of the other team, a target who holds the ball (the turn ends through three deferred
-//! commands), the option off (`fallback_action`, the action goes on), an injury
-//! `handle_savagery` does not hold, an offer `reroll::offer` does not decide, any other
-//! command, and any command but the choice while the step holds a target list. The chosen
-//! target and the lash-out answer are not held (`UNSET`; the engine writes the answer `false`,
-//! which the bridge takes as unset, before it looks for targets).
+//! Unported: the option off (`fallback_action`, the action goes on), an injury
+//! `handle_savagery` does not hold, an offer `reroll::offer` does not decide, several skills to
+//! lash out at opponents, a USE_SKILL answer for another skill, any other command, and any
+//! command but the choice while the step holds a target list. The chosen target is not held
+//! (`UNSET`; the step is gone once it has one).
 //!
 //! Payload: the failure label, the block defender, the thrown player and the catcher (each as
 //! slot + 1, 0 = none), end turn (bit 0 of its word, the re-roll state above it, [`RR_SHIFT`],
-//! the number of listed targets above that, [`IDS_SHIFT`]), and the pending target coordinate
+//! the number of listed targets above that, [`IDS_SHIFT`], the lash-out answer above that,
+//! [`ATTACK_SHIFT`]), and the pending target coordinate
 //! (`Coord::pack` xor the packed `Coord::NONE`, so 0 = none; the engine step does not write it
 //! to its JSON). The block defender, the catcher and end turn are read only on unported paths.
 
@@ -78,14 +80,30 @@ pub const FIELDS: &[Field] = &[
     reroll::source_field(END_TURN, RR_SHIFT),
     Field::new("catcherId", CATCHER, FieldKind::Player, 0).plus_one(),
     Field::new("playerIds", END_TURN, FieldKind::Count, 0).packed(IDS_SHIFT, 4),
+    Field::flag("attackOpponent", END_TURN).plus_one().packed(ATTACK_SHIFT, 2),
 ];
-/// `AbstractStepWithReRoll`'s key that no bb2025 step sets; the chosen target (the step is
-/// gone once it has one) and a lash-out answer `true`.
-pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "playerId", "attackOpponent"];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets, and the chosen target (the step is
+/// gone once it has one).
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "playerId"];
 /// `playerIds`: the number of listed targets, four bits of the END_TURN word above the re-roll
 /// state. (The engine keeps the set only for its JSON; the prompt carries the list.)
 pub const IDS_SHIFT: u8 = RR_SHIFT + reroll::BITS;
 const IDS_MASK: i16 = 0xf;
+/// `attackOpponent`: unset 0, false 1, true 2; two bits of the END_TURN word above the target
+/// count.
+pub const ATTACK_SHIFT: u8 = IDS_SHIFT + 4;
+const ATTACK_MASK: i16 = 3;
+const ATTACK_UNSET: i16 = 0;
+const ATTACK_TEAM_MATES: i16 = 1;
+const ATTACK_OPPONENTS: i16 = 2;
+
+fn attack(e: &Entry) -> i16 {
+    (e.p[END_TURN] >> ATTACK_SHIFT) & ATTACK_MASK
+}
+
+fn set_attack(e: &mut Entry, v: i16) {
+    e.p[END_TURN] = (e.p[END_TURN] & !(ATTACK_MASK << ATTACK_SHIFT)) | v << ATTACK_SHIFT;
+}
 
 /// `TurnMode::check_negatraits`.
 fn check_negatraits(m: TurnMode) -> bool {
@@ -165,6 +183,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !pos.players[slot as usize].has_skill(SkillId::AnimalSavagery) {
         return Flow::Next;
     }
+    // A lash-out answer: the failure branch (`else if state.attack_opponent.is_some()`).
+    if attack(e) != ATTACK_UNSET {
+        return failure(ctx, e, fx);
+    }
     match reroll::answered(pos, &mut ctx.dice, e.p[END_TURN], RR_SHIFT, action::ANIMAL_SAVAGERY) {
         Answered::Unknown => return Flow::Unported,
         // The failure branch (also after a source that did not work, which was spent).
@@ -196,7 +218,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
 /// `AnimalSavageryCancelActionCommand::execute`: the turn's flag of the cancelled action, and
 /// no pass coordinate.
-fn cancel_action(pos: &mut Position) {
+pub(crate) fn cancel_action(pos: &mut Position) {
     use PlayerAction as A;
     let flag = match pos.acting.action {
         Some(A::Blitz | A::BlitzMove | A::KickEmBlitz) => {
@@ -225,23 +247,9 @@ fn cancel_action(pos: &mut Position) {
     pos.g.pass_coordinate = Coord::NONE;
 }
 
-/// The failure branch of the hook with no lash-out answer yet: the targets among the team's
-/// players, then nobody (the action is cancelled), the one (he is lashed out at), or the
-/// choice.
-fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    let pos = &mut ctx.pos;
-    let slot = pos.acting.slot;
-    // The lash-out at an opponent (its skill-use question) is not held.
-    if pos.players[slot as usize].has_prop(prop::CAN_LASH_OUT_AGAINST_OPPONENTS) {
-        return Flow::Unported;
-    }
-    // `adjacent_targets` of the playing team: the blockable players next to the acting player,
-    // and the game's defender when he is on the team and next to him.
-    let at = pos.board.coord(slot);
-    if at == Coord::NONE {
-        return Flow::Unported;
-    }
-    let home = pos.g.home_playing;
+/// `adjacent_targets` of the home team (`home`) or the away team: the blockable players next to
+/// `at`, and the game's defender when he is on the team and next to it. A set of slots.
+fn adjacent_targets(pos: &Position, at: Coord, home: bool) -> u64 {
     let mut targets = 0u64;
     for c in at.neighbours() {
         if !c.is_on_pitch() {
@@ -259,6 +267,35 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             targets |= 1 << defender;
         }
     }
+    targets
+}
+
+/// The failure branch of the hook: the targets among the team's
+/// players, then nobody (the action is cancelled), the one (he is lashed out at), or the
+/// choice.
+fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
+    let slot = pos.acting.slot;
+    let at = pos.board.coord(slot);
+    if at == Coord::NONE {
+        return Flow::Unported;
+    }
+    let home = pos.g.home_playing;
+    if attack(e) == ATTACK_UNSET {
+        // `hasUnusedSkillWithProperty(canLashOutAgainstOpponents)` with an opponent next to
+        // him: the skill-use question.
+        if pos.players[slot as usize].has_prop(prop::CAN_LASH_OUT_AGAINST_OPPONENTS) {
+            let Some(skill) = reroll::only_skill_with(pos, slot, prop::CAN_LASH_OUT_AGAINST_OPPONENTS) else {
+                return Flow::Unported;
+            };
+            let unused = skill.is_some_and(|s| !pos.acting.used_skills.has(s) && !pos.used[slot as usize].has(s));
+            if unused && adjacent_targets(pos, at, !home) != 0 {
+                return Flow::Continue;
+            }
+        }
+        set_attack(e, ATTACK_TEAM_MATES);
+    }
+    let mut targets = adjacent_targets(pos, at, if attack(e) == ATTACK_OPPONENTS { !home } else { home });
     if e.p[THROWN_PLAYER] != 0 {
         targets |= 1 << (e.p[THROWN_PLAYER] - 1);
     }
@@ -281,20 +318,20 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     Flow::Continue
 }
 
-/// `lash_out` at a team-mate who does not hold the ball, with the option
-/// `animalSavageryLashOutEndsActivation` on.
+/// `lash_out` at `target`, a team-mate or an opponent: the old defender goes out as
+/// GAZE_VICTIM_ID, the target becomes the game's defender, the injury. A team-mate who holds
+/// the ball ends the turn: the drop-player context carries it and the three deferred commands
+/// (`Sfc::DropSavageryControl`, run by the Steady Footing step). Otherwise, with the option
+/// `animalSavageryLashOutEndsActivation` on, the action is cancelled now.
 fn lash_out<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx, target: Slot) -> Flow {
     let slot = ctx.pos.acting.slot;
     if slot == NO_SLOT || target as usize >= crate::board::SLOTS {
         return Flow::Unported;
     }
-    // An opponent (the injury's team terms, the block action's label), a ball carrier (the
-    // deferred commands of the turn's end) and the continued action (`fallback_action`) are
-    // not held.
-    if is_home_slot(slot) != is_home_slot(target)
-        || has_ball(&ctx.pos, target)
-        || ctx.pos.g.options & opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0
-    {
+    let against_opponent = is_home_slot(slot) != is_home_slot(target);
+    let end_turn = has_ball(&ctx.pos, target) && !against_opponent;
+    // The continued action (`fallback_action`, the option off) is not held.
+    if !end_turn && ctx.pos.g.options & opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0 {
         return Flow::Unported;
     }
     if ctx.pos.g.defender != NO_SLOT {
@@ -303,33 +340,51 @@ fn lash_out<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx, target: Slot
     ctx.pos.g.defender = target;
     let Some(injury) = handle_savagery(ctx, slot, target) else { return Flow::Unported };
     let pos = &mut ctx.pos;
-    cancel_action(pos);
-    fx.publish(ParamKey::EndPlayerAction, 1);
-    fx.publish(ParamKey::UseAlternateLabel, 1);
-    if let Some(state) = pos.board.state(slot) {
-        let base = if pos.acting.flag(ap::STANDING_UP) { PRONE } else { STANDING };
-        pos.board.set_state(slot, state.change_base(base).change_active(false));
+    if !end_turn {
+        cancel_action(pos);
+        fx.publish(ParamKey::EndPlayerAction, 1);
+        fx.publish(ParamKey::UseAlternateLabel, 1);
+        if let Some(state) = pos.board.state(slot) {
+            let base = if pos.acting.flag(ap::STANDING_UP) { PRONE } else { STANDING };
+            pos.board.set_state(slot, state.change_base(base).change_active(false));
+        }
+        pos.fail_target();
     }
-    pos.fail_target();
     let context = DropCtx {
         injury,
-        end_turn: false,
+        end_turn,
         eligible_for_safe_pair_of_hands: true,
         requires_armour_break: false,
         already_dropped: false,
         end_turn_without_knockdown: false,
     };
-    fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(context).pack());
+    let sfc = if end_turn { Sfc::DropSavageryControl(context) } else { Sfc::Drop(context) };
+    fx.publish(ParamKey::SteadyFootingContext, sfc.pack());
     Flow::Next
 }
 
-/// `handle_command`: the chosen target is lashed out at; a re-roll answer (a declined offer
-/// clears the source) runs the step again.
+/// `handle_command`: the chosen target is lashed out at; the answer to the lash-out question
+/// (Primal Savagery: `attack_opponent`, the skill marked used when it is used) and a re-roll
+/// answer (a declined offer clears the source) run the step again.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     if a.kind == crate::rules::act::SAVAGERY_TARGET {
         // `pending_target_coordinate` is taken only in `start`; `state.player_id` comes first
         // in the hook.
         return lash_out(ctx, e, fx, a.a as Slot);
+    }
+    if a.kind == crate::rules::act::USE_SKILL {
+        // Another skill runs the hook again unchanged, which is not held.
+        let slot = ctx.pos.acting.slot;
+        if a.b != SkillId::PrimalSavagery as i16 || slot == NO_SLOT {
+            return Flow::Unported;
+        }
+        let used = a.a != 0;
+        set_attack(e, if used { ATTACK_OPPONENTS } else { ATTACK_TEAM_MATES });
+        // `markUsed` on the player (not the activation's set).
+        if used {
+            ctx.pos.used[slot as usize].insert(SkillId::PrimalSavagery);
+        }
+        return start(ctx, e, fx);
     }
     // With a target list the step waits for the choice; any other answer there re-enters the
     // failure branch with the lash-out answer set, which is not held.
@@ -522,6 +577,9 @@ mod tests {
             let before = e;
             let mut fx = Fx::new();
             assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Goto(Label::END_SELECTING), "{action:?}");
+            // `attack_opponent = Some(false)`.
+            assert_eq!(attack(&e), ATTACK_TEAM_MATES);
+            set_attack(&mut e, ATTACK_UNSET);
             assert_eq!(e, before);
             assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndPlayerAction, v: 1 }));
             assert!(fx.published(1).is_none());
@@ -577,6 +635,8 @@ mod tests {
         let before = e;
         let mut fx = Fx::new();
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(attack(&e), ATTACK_TEAM_MATES);
+        set_attack(&mut e, ATTACK_UNSET);
         assert_eq!(e, before);
         assert_eq!((c.dice.n, c.pos.g.defender), (3, MATE));
         let injury = Injury { defender: MATE, mode: ApothecaryMode::AnimalSavagery, attacker: P, kind: kind::BLOCK, ..Injury::FALL };
@@ -636,7 +696,7 @@ mod tests {
         let mut e = entry(&[(ParamKey::EndTurn, 1)]);
         let mut fx = Fx::new();
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
-        assert_eq!(e.p[END_TURN], 1 | 3 << IDS_SHIFT);
+        assert_eq!(e.p[END_TURN], 1 | 3 << IDS_SHIFT | ATTACK_TEAM_MATES << ATTACK_SHIFT);
         assert!(fx.published(0).is_none());
         assert_eq!((c.dice.n, c.pos.g.defender), (1, 6));
         assert_eq!(c.pos.board.state(P), Some(PState(STANDING | BIT_ACTIVE)));
@@ -653,34 +713,122 @@ mod tests {
         with_mate(&mut c, 7, Coord::new(9, 9));
         let mut e = entry(&[(ParamKey::ThrownPlayerId, 7)]);
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
-        assert_eq!(e.p[END_TURN], 2 << IDS_SHIFT);
+        assert_eq!(e.p[END_TURN], 2 << IDS_SHIFT | ATTACK_TEAM_MATES << ATTACK_SHIFT);
     }
 
-    /// What the lash-out does not hold: the option off, a ball carrier, an opponent, a player
-    /// who may lash out at opponents.
+    /// What the lash-out does not hold: the option off (`fallback_action`).
     #[test]
-    fn the_other_lash_outs_are_unported() {
-        use crate::rules::act;
+    fn the_lash_out_with_the_option_off_is_unported() {
         let mut c = ctx(&[1], PlayerAction::Move);
         with_mate(&mut c, MATE, Coord::new(6, 5));
         assert_eq!(start(&mut c, &mut entry(&[]), &mut Fx::new()), Flow::Unported);
-        let mut c = ctx(&[1], PlayerAction::Move);
+    }
+
+    /// `AnimalSavageryBehaviour::lash_out` at a team-mate who holds the ball, with
+    /// `standing_up_command::clears_standing_up_flag` and
+    /// `animal_savagery_control_command::publishes_use_alternate_label_and_thrown_player_coord`:
+    /// nothing is cancelled yet, the context ends the turn and carries the three commands; the
+    /// Steady Footing step runs them (no longer standing up, the action's flag, the alternate
+    /// label, no thrown player coordinate) before the context.
+    #[test]
+    fn a_team_mate_with_the_ball_ends_the_turn_through_the_commands() {
+        use crate::enums::ApothecaryMode;
+        use crate::injury::{kind, Injury};
+        use crate::state::td;
+        let mut c = ctx(&[1, 4, 4], PlayerAction::Blitz);
         c.pos.g.options = opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
+        c.pos.acting.set_flag(ap::STANDING_UP, true);
         with_mate(&mut c, MATE, Coord::new(6, 5));
         c.pos.g.ball = Coord::new(6, 5);
         c.pos.g.ball_in_play = true;
-        assert_eq!(start(&mut c, &mut entry(&[]), &mut Fx::new()), Flow::Unported);
-        let mut c = ctx(&[], PlayerAction::Move);
-        c.pos.g.options = opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
-        with_mate(&mut c, 40, Coord::new(6, 5));
-        assert_eq!(command(&mut c, &mut entry(&[]), &Action::new(act::SAVAGERY_TARGET, 40, 0), &mut Fx::new()), Flow::Unported);
-        let mut c = ctx(&[1], PlayerAction::Move);
-        let mut skills = SkillSet::EMPTY;
-        skills.insert(SKILL);
-        skills.insert(SkillId::PrimalSavagery);
-        c.pos.players[P as usize].set_skills(skills);
+        let mut fx = Fx::new();
+        assert_eq!(start(&mut c, &mut entry(&[]), &mut fx), Flow::Next);
+        let injury = Injury { defender: MATE, mode: ApothecaryMode::AnimalSavagery, attacker: P, kind: kind::BLOCK, ..Injury::FALL };
+        let d = DropCtx {
+            injury,
+            end_turn: true,
+            eligible_for_safe_pair_of_hands: true,
+            requires_armour_break: false,
+            already_dropped: false,
+            end_turn_without_knockdown: false,
+        };
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::DropSavageryControl(d).pack() }));
+        assert!(fx.published(1).is_none());
+        // The savage is still active and standing up; the blitz is not spent yet.
+        assert_eq!(c.pos.board.state(P), Some(PState(STANDING | BIT_ACTIVE)));
+        assert!(c.pos.acting.flag(ap::STANDING_UP));
+        assert_eq!(c.pos.turn[0].flags, 0);
+        // The Steady Footing step of the mode ANIMAL_SAVAGERY.
+        let mut sf = Entry::new(StepId::SteadyFooting);
+        sf.p[crate::steps::steady_footing::APOTHECARY_MODE] = ApothecaryMode::AnimalSavagery as i16 + 1;
+        crate::steps::steady_footing::set_context(&mut sf, Sfc::DropSavageryControl(d).pack());
+        let mut fx = Fx::new();
+        assert_eq!(crate::steps::steady_footing::start(&mut c, &mut sf, &mut fx), Flow::Next);
+        assert!(!c.pos.acting.flag(ap::STANDING_UP));
+        assert_eq!((c.pos.turn[0].flags, c.pos.turn[0].blitzing), (td::BLITZ_USED, P));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::UseAlternateLabel, v: 1 }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::ThrownPlayerCoordinate, v: Coord::NONE.pack() as i32 }));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::DropPlayerContext, v: d.pack() }));
+        assert!(fx.published(3).is_none());
+    }
+
+    /// `use_skill_lash_out_sets_attack_opponent`, `use_skill_lash_out_adds_skill_use_report`,
+    /// `use_skill_not_used_does_not_add_report`: a player with Primal Savagery and an opponent
+    /// next to him is asked; used, the skill is marked on the player and the one opponent is
+    /// lashed out at (a team-mate holding the ball is no target then, and the opponent ends
+    /// nothing); declined, the team-mates are the targets.
+    #[test]
+    fn primal_savagery_asks_and_lashes_out_at_an_opponent() {
+        use crate::rules::act;
+        let primal = |c: &mut Ctx<Fixed>| {
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SKILL);
+            skills.insert(SkillId::PrimalSavagery);
+            c.pos.players[P as usize].set_skills(skills);
+            c.pos.g.options = opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
+            with_mate(c, MATE, Coord::new(4, 5));
+            with_mate(c, 40, Coord::new(6, 5));
+        };
+        let mut c = ctx(&[1, 4, 4], PlayerAction::Move);
+        primal(&mut c);
         assert!(c.pos.players[P as usize].has_prop(prop::CAN_LASH_OUT_AGAINST_OPPONENTS));
-        assert_eq!(start(&mut c, &mut entry(&[]), &mut Fx::new()), Flow::Unported);
+        let mut e = entry(&[]);
+        let before = e;
+        let mut fx = Fx::new();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(e, before);
+        assert!(fx.published(0).is_none());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::PrimalSavagery as i16), &mut fx), Flow::Next);
+        assert_eq!((c.dice.n, c.pos.g.defender), (3, 40));
+        assert!(c.pos.used[P as usize].has(SkillId::PrimalSavagery));
+        assert!(!c.pos.acting.used_skills.has(SkillId::PrimalSavagery));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndPlayerAction, v: 1 }));
+        // Declined: the one team-mate.
+        let mut c = ctx(&[1, 4, 4], PlayerAction::Move);
+        primal(&mut c);
+        let mut e = entry(&[]);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 0, SkillId::PrimalSavagery as i16), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.g.defender, MATE);
+        assert!(c.pos.used[P as usize].is_empty());
+        // Another skill is not held.
+        let mut c = ctx(&[1], PlayerAction::Move);
+        primal(&mut c);
+        let mut e = entry(&[]);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::Dodge as i16), &mut Fx::new()), Flow::Unported);
+        // Used before: no question, the team-mate.
+        let mut c = ctx(&[1, 4, 4], PlayerAction::Move);
+        primal(&mut c);
+        c.pos.used[P as usize].insert(SkillId::PrimalSavagery);
+        assert_eq!(start(&mut c, &mut entry(&[]), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.g.defender, MATE);
+        // No opponent next to him: no question.
+        let mut c = ctx(&[1, 4, 4], PlayerAction::Move);
+        primal(&mut c);
+        c.pos.board.set_coord(40, Coord::new(9, 9));
+        assert_eq!(start(&mut c, &mut entry(&[]), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.g.defender, MATE);
     }
 
     /// A failed roll with a team re-roll waits with the re-roll state beside the end-turn bit.

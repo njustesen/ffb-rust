@@ -44,8 +44,9 @@
 //! and in the player's own; it succeeds when the player's own set did not hold it yet. A skill
 //! of regular usage is not marked and always succeeds.
 //!
-//! The mascot and Pro are used only through a named source (`UseNamedReRoll`), which the fast
-//! core has no action for.
+//! A named source (`UseNamedReRoll`, `UseSkillReRoll`: [`named`]) wins over the step's: the
+//! first use of the command spends it, whichever of the uses the step calls. The mascot and the
+//! compositions with Pro are used only that way.
 //!
 //! # The payload convention (`AbstractStepWithReRoll`)
 //!
@@ -505,91 +506,235 @@ fn drive_bonus_source(t: &TurnData) -> u8 {
     }
 }
 
-/// The source an accept names (`UseNamedReRoll`; the engine's `Game::command_re_roll_source`),
-/// held in `Scalars::named_re_roll` while the command runs: the first `use_reroll` of the
-/// command spends it in place of the step's source. `steps::command` sets it from the action
-/// and clears it; a command that did not spend it through [`use_team`] is handed back.
+/// The source an accept names (`UseNamedReRoll`, `UseSkillReRoll`; the engine's
+/// `Game::command_re_roll_source`), held in `Scalars::named_re_roll` while the command runs.
+/// The value rides in `a` of `act::USE_RE_ROLL` (0 = a bare accept). The engine's `use_reroll`
+/// takes the command's source first, whatever source the step passes it (`chosen.take()`):
+/// every use here ([`use_team`], [`use_skill`], [`use_pro`], [`use_source`]) does the same
+/// (`take_named`), so the first use of the command spends the named source and every later one
+/// the step's own. A name no use took is dropped with the command, as the engine drops it.
+///
+/// The values (`Action::a` is an `i16`, so they stay below `0x8000`):
+///
+/// - [`COMPOSED`] `|` [`PRO`] `|` [`MASCOT`] `|` the team part ([`PART_TEAM`],
+///   [`PART_DRIVE_BONUS`], 0 none): a source `ReRollSourceComposer.decompose` takes apart
+///   ([`COMPOSED_NAMES`]: "Team ReRoll", "Drive Bonus ReRoll", "Team Mascot", "Pro", "Pro TRR",
+///   ...). Without Pro it is `use_team_re_rolls`, with Pro `use_pro_re_roll`;
+/// - [`SKILL`] `|` the skill id: any other name that is a skill's (the Debug, class or display
+///   name, as the skill branch of `use_pro_or_skill_re_roll` matches it; `UseSkillReRoll` names
+///   the skill by its Debug name);
+/// - [`NO_SOURCE`]: a name that is neither (the skill branch finds no skill: no re-roll, no die).
 pub mod named {
-    pub const NONE: u8 = 0;
-    /// "Drive Bonus ReRoll": `a` of `act::USE_RE_ROLL`.
-    pub const DRIVE_BONUS: u8 = 1;
-    /// A skill re-roll was used while a source was named.
-    pub const NOT_DECIDED: u8 = 2;
+    pub const NONE: u16 = 0;
+    /// A composed source: the bits below say what it holds.
+    pub const COMPOSED: u16 = 0x100;
+    /// The team part of a composed source (`team_re_roll_source`).
+    pub const PART_MASK: u16 = 0x3;
+    /// TEAM_RE_ROLL ("Team ReRoll", Rust's "TRR").
+    pub const PART_TEAM: u16 = 1;
+    /// DRIVE_BONUS_RE_ROLL ("Drive Bonus ReRoll").
+    pub const PART_DRIVE_BONUS: u16 = 2;
+    /// The Team Mascot.
+    pub const MASCOT: u16 = 1 << 2;
+    /// Pro.
+    pub const PRO: u16 = 1 << 3;
+    /// "Team ReRoll".
+    pub const TEAM_RE_ROLL: u16 = COMPOSED | PART_TEAM;
+    /// "Drive Bonus ReRoll".
+    pub const DRIVE_BONUS: u16 = COMPOSED | PART_DRIVE_BONUS;
+    /// "Team Mascot".
+    pub const TEAM_MASCOT: u16 = COMPOSED | MASCOT;
+    /// "Pro".
+    pub const PRO_ALONE: u16 = COMPOSED | PRO;
+    /// A skill's name: this bit and the skill id in the low byte.
+    pub const SKILL: u16 = 0x200;
+    /// A name that is neither composed nor a skill's.
+    pub const NO_SOURCE: u16 = 0x400;
+
+    /// The value of a skill source.
+    pub const fn skill(s: crate::enums::SkillId) -> u16 {
+        SKILL | s as u16
+    }
+
+    /// Whether `v` is a value of this list (and not NONE).
+    pub const fn valid(v: u16) -> bool {
+        match v {
+            NO_SOURCE => true,
+            _ if v & !0xff == SKILL => (v & 0xff) < crate::enums::SkillId::COUNT as u16,
+            // A composed source with something in it (not the team part 3).
+            _ if v & !0xf == COMPOSED => v & PART_MASK != 3 && v & 0xf != 0,
+            _ => false,
+        }
+    }
 }
 
-/// `use_reroll` with the source "TRR" for a roll of `slot` (see the module comment), or with
-/// the named source "Drive Bonus ReRoll" (`use_team_re_rolls` with that composition: the same
-/// terms, and the spent source is the first drive bonus source; without one nothing is spent).
-/// `None`: not decided here, nothing was changed and no die drawn.
+/// `ReRollSourceComposer.decompose`'s COMPOSITIONS by name (Rust spells TEAM_RE_ROLL "TRR"
+/// too), as [`named`] values.
+pub const COMPOSED_NAMES: [(&str, u16); 12] = [
+    ("TRR", named::TEAM_RE_ROLL),
+    ("Team ReRoll", named::TEAM_RE_ROLL),
+    ("Drive Bonus ReRoll", named::DRIVE_BONUS),
+    ("Team Mascot", named::TEAM_MASCOT),
+    ("Mascot TRR", named::TEAM_MASCOT | named::PART_TEAM),
+    ("Mascot Drive Bonus", named::TEAM_MASCOT | named::PART_DRIVE_BONUS),
+    ("Pro", named::PRO_ALONE),
+    ("Pro TRR", named::PRO_ALONE | named::PART_TEAM),
+    ("Pro Drive Bonus", named::PRO_ALONE | named::PART_DRIVE_BONUS),
+    ("Pro Mascot", named::PRO_ALONE | named::MASCOT),
+    ("Pro Mascot TRR", named::PRO_ALONE | named::MASCOT | named::PART_TEAM),
+    ("Pro Mascot Drive Bonus", named::PRO_ALONE | named::MASCOT | named::PART_DRIVE_BONUS),
+];
+
+/// `decompose(name)` as a [`named`] value; `None` for a name that is not composed.
+pub fn composed_of(name: &str) -> Option<u16> {
+    COMPOSED_NAMES.iter().find(|(n, _)| *n == name).map(|(_, v)| *v)
+}
+
+/// The source the command named, taken by the use that asks (`chosen.take()`).
+#[inline]
+fn take_named(pos: &mut Position) -> u16 {
+    std::mem::replace(&mut pos.g.named_re_roll, named::NONE)
+}
+
+/// `use_reroll` with the source "TRR" for a roll of `slot` (see the module comment): the
+/// composition TEAM_RE_ROLL, or the source the command named. `None`: not decided here,
+/// nothing was changed and no die drawn.
 pub fn use_team<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option<bool> {
-    if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) {
+    match take_named(pos) {
+        named::NONE => team_re_rolls(pos, dice, slot, named::TEAM_RE_ROLL),
+        n => use_named(pos, dice, slot, n),
+    }
+}
+
+/// `use_reroll` with the source the command named (a [`named`] value, not NONE).
+fn use_named<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) -> Option<bool> {
+    if slot == NO_SLOT || !named::valid(n) {
         return None;
     }
-    // `is_team_re_roll_available`: the re-roll team (the playing team here) has the player.
-    if !pos.is_active_team(slot) {
-        return Some(false);
+    if n & !0xf == named::COMPOSED {
+        if n & named::PRO != 0 {
+            pro_re_roll(pos, dice, slot, n)
+        } else {
+            team_re_rolls(pos, dice, slot, n)
+        }
+    } else if n & !0xff == named::SKILL {
+        Some(skill_re_roll(pos, slot, SkillId::from_u8((n & 0xff) as u8)))
+    } else {
+        Some(false)
     }
-    let turn_at = !pos.g.home_playing as usize;
-    let t = pos.turn[turn_at];
-    if !team_re_roll_open(pos, slot, &t, t.rerolls as i32) {
-        return Some(false);
-    }
-    // The source the command named (`Scalars::named_re_roll`), taken by this use.
-    let named = std::mem::replace(&mut pos.g.named_re_roll, named::NONE);
-    let (leader, bonus) = match named {
-        // `find_used_team_re_roll_source_by_selection(td, TEAM_RE_ROLL)`
-        named::NONE => {
+}
+
+/// The team re-roll source `find_used_team_re_roll_source_by_selection` picks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Spent {
+    Leader,
+    Regular,
+    /// The drive bonus source (1 Brilliant Coaching, 2 Pump up the Crowd, 3 Star of the Show).
+    Bonus(u8),
+}
+
+/// `find_used_team_re_roll_source_by_selection(td, part)`: DRIVE_BONUS_RE_ROLL → the first
+/// drive bonus source; TEAM_RE_ROLL → the Leader, else a regular re-roll (`regular_re_rolls`),
+/// else a drive bonus source; no part → none.
+fn spent_by_selection(t: &TurnData, part: u16) -> Option<Spent> {
+    let bonus = drive_bonus_source(t);
+    match part {
+        named::PART_DRIVE_BONUS => (bonus != 0).then_some(Spent::Bonus(bonus)),
+        named::PART_TEAM => {
             let leader = t.leader_state == LeaderState::Available;
             let regular = t.rerolls as i32
                 - t.rerolls_brilliant_coaching_one_drive as i32
                 - t.rerolls_pump_up_the_crowd_one_drive as i32
                 - t.reroll_show_star_one_drive as i32
                 - leader as i32;
-            let bonus = if leader || regular > 0 { 0 } else { drive_bonus_source(&t) };
-            if !leader && regular <= 0 && bonus == 0 {
-                return Some(false);
+            if leader {
+                Some(Spent::Leader)
+            } else if regular > 0 {
+                Some(Spent::Regular)
+            } else {
+                (bonus != 0).then_some(Spent::Bonus(bonus))
             }
-            (leader, bonus)
         }
-        // `find_used_team_re_roll_source_by_selection(td, DRIVE_BONUS_RE_ROLL)`: the first drive
-        // bonus source with re-rolls left, and nothing else.
-        named::DRIVE_BONUS => match drive_bonus_source(&t) {
-            0 => return Some(false),
-            bonus => (false, bonus),
-        },
-        // A skill re-roll was used first under the named source: not decided here.
-        _ => return None,
+        _ => None,
+    }
+}
+
+/// `loner_roll` for `slot`: only a player who has to roll to use a team re-roll rolls.
+fn loner_roll<D: Dice>(pos: &Position, dice: &mut D, slot: Slot) -> bool {
+    let p = &pos.players[slot as usize];
+    if !p.has_prop(prop::HAS_TO_ROLL_TO_USE_TEAM_REROLL) {
+        return true;
+    }
+    let roll = dice.d6(RollKind::Other);
+    skill_roll_successful(roll, p.loner as i32)
+}
+
+/// bb2025 `RollMechanic.MASCOT_MINIMUM_ROLL`.
+pub const MASCOT_MINIMUM_ROLL: i32 = 4;
+
+/// `use_team_re_rolls(composition n)` for a roll of `slot` (no Team Captain: the switch):
+///
+/// 1. what is available, decided first: the team part (the re-roll team has the player, the
+///    terms of [`offer`]'s team re-roll, and `find_used_team_re_roll_source_by_selection` finds
+///    a source), the mascot (a use left, and the team re-roll terms with an amount of 1);
+/// 2. a composition with the mascot, the mascot available: the mascot roll (one d6, 4 or more),
+///    and the use is spent either way (`use_mascot`; the held bit is "a use left", and a team
+///    holds one mascot use at most: the bridge refuses more); a successful roll → the Loner
+///    roll is the answer;
+/// 3. no team part available → `false`;
+/// 4. the team part: the bank loses one and the spent source its re-roll (or the Leader
+///    becomes USED), then the Loner roll.
+///
+/// `None`: not decided here (a turn mode in which the re-roll team decides, no player).
+fn team_re_rolls<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) -> Option<bool> {
+    if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) {
+        return None;
+    }
+    let turn_at = !pos.g.home_playing as usize;
+    let t = pos.turn[turn_at];
+    // `is_team_re_roll_available`: the re-roll team (the playing team here) has the player.
+    let active = pos.is_active_team(slot);
+    let spent = if active && team_re_roll_open(pos, slot, &t, t.rerolls as i32) {
+        spent_by_selection(&t, n & named::PART_MASK)
+    } else {
+        None
+    };
+    let mascot_available = active && t.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, slot, &t, 1);
+    if n & named::MASCOT != 0 && mascot_available {
+        let roll = dice.d6(RollKind::Other);
+        pos.turn[turn_at].inducements &= !ind::MASCOT;
+        if roll >= MASCOT_MINIMUM_ROLL {
+            return Some(loner_roll(pos, dice, slot));
+        }
+    }
+    let spent = match spent {
+        Some(s) => s,
+        None => return Some(false),
     };
     // `update_turn_data_after_re_roll_usage`
     let t = &mut pos.turn[turn_at];
     t.rerolls -= 1;
-    match bonus {
-        1 => t.rerolls_brilliant_coaching_one_drive -= 1,
-        2 => t.rerolls_pump_up_the_crowd_one_drive -= 1,
-        3 => t.reroll_show_star_one_drive -= 1,
-        _ => {
-            if leader {
-                t.leader_state = LeaderState::Used;
-            }
-        }
+    match spent {
+        Spent::Bonus(1) => t.rerolls_brilliant_coaching_one_drive -= 1,
+        Spent::Bonus(2) => t.rerolls_pump_up_the_crowd_one_drive -= 1,
+        Spent::Bonus(_) => t.reroll_show_star_one_drive -= 1,
+        Spent::Leader => t.leader_state = LeaderState::Used,
+        Spent::Regular => {}
     }
-    // `loner_roll`
-    let p = &pos.players[slot as usize];
-    if !p.has_prop(prop::HAS_TO_ROLL_TO_USE_TEAM_REROLL) {
-        return Some(true);
-    }
-    let roll = dice.d6(RollKind::Other);
-    Some(skill_roll_successful(roll, p.loner as i32))
+    Some(loner_roll(pos, dice, slot))
 }
 
-/// `use_reroll` with a skill source for a roll of the acting player `slot`
-/// (`use_pro_or_skill_re_roll`, the skill branch; never Pro).
-pub fn use_skill(pos: &mut Position, slot: Slot, skill: SkillId) -> bool {
-    // Under a named source the engine's `use_reroll` spends that source here, not the skill:
-    // the command is handed back (`steps::command`).
-    if pos.g.named_re_roll != named::NONE {
-        pos.g.named_re_roll = named::NOT_DECIDED;
+/// `use_reroll` with a skill source for a roll of `slot` (`use_pro_or_skill_re_roll`, the
+/// skill branch; never Pro), or with the source the command named.
+pub fn use_skill<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, skill: SkillId) -> Option<bool> {
+    match take_named(pos) {
+        named::NONE => Some(skill_re_roll(pos, slot, skill)),
+        n => use_named(pos, dice, slot, n),
     }
+}
+
+/// The skill branch of `use_pro_or_skill_re_roll` for a roll of `slot`.
+fn skill_re_roll(pos: &mut Position, slot: Slot, skill: SkillId) -> bool {
     if slot == NO_SLOT || !pos.players[slot as usize].has_skill(skill) {
         return false;
     }
@@ -654,12 +799,27 @@ pub fn only_skill_with(pos: &Position, slot: Slot, property: Prop) -> Option<Opt
 pub const MINIMUM_PRO_ROLL: i32 = 3;
 
 /// `use_reroll` with the source "Pro" (`decompose` → Pro alone → `use_pro_re_roll`) for a roll
-/// of `slot`: no Pro skill (`canRerollOncePerTurn`) or Pro used this activation → `false`,
-/// nothing changes; else the used-Pro bit of his state is set, a tracked Pro is marked used,
-/// and the Pro roll is one d6, successful on 3 or more. `None`: not decided here (nothing
+/// of `slot`, or with the source the command named. `None`: not decided here (nothing
 /// changed, no die drawn).
 pub fn use_pro<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option<bool> {
-    if slot == NO_SLOT || pos.g.named_re_roll != named::NONE {
+    match take_named(pos) {
+        named::NONE => pro_re_roll(pos, dice, slot, named::PRO_ALONE),
+        n => use_named(pos, dice, slot, n),
+    }
+}
+
+/// `use_pro_re_roll(composition n)`: no Pro skill (`canRerollOncePerTurn`) or Pro used this
+/// activation → `false`, nothing changes; else the used-Pro bit of his state is set, a tracked
+/// Pro is marked used, and the Pro roll is one d6, successful on 3 or more. A failed Pro roll
+/// of a composition with a fallback (the mascot or a team part) tries `use_team_re_rolls` with
+/// it; when that grants a re-roll, Pro is rolled again and that roll is the answer.
+fn pro_re_roll<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) -> Option<bool> {
+    if slot == NO_SLOT {
+        return None;
+    }
+    let fallback = n & (named::MASCOT | named::PART_MASK) != 0;
+    // Decided before anything changes: `team_re_rolls` would hand the fallback back.
+    if fallback && mode_undecided(pos.g.turn_mode) {
         return None;
     }
     let Some(skill) = only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN)? else {
@@ -673,18 +833,22 @@ pub fn use_pro<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option<
     if tracked(skill) {
         mark_skill_used(pos, slot, skill);
     }
-    let roll = dice.d6(RollKind::Other);
-    Some(skill_roll_successful(roll, MINIMUM_PRO_ROLL))
+    let mut successful = skill_roll_successful(dice.d6(RollKind::Other), MINIMUM_PRO_ROLL);
+    if !successful && fallback && team_re_rolls(pos, dice, slot, n & !named::PRO)? {
+        successful = skill_roll_successful(dice.d6(RollKind::Other), MINIMUM_PRO_ROLL);
+    }
+    Some(successful)
 }
 
-/// `use_reroll` with the source a step holds ([`source`]) for a roll of the acting player.
-/// `None`: not decided here (nothing changed, no die drawn).
+/// `use_reroll` with the source a step holds ([`source`]) for a roll of the acting player, or
+/// with the source the command named. `None`: not decided here (nothing changed, no die
+/// drawn).
 pub fn use_source<D: Dice>(pos: &mut Position, dice: &mut D, src: i16) -> Option<bool> {
     let slot = pos.acting.slot;
     match src {
         source::TEAM => use_team(pos, dice, slot),
         _ => match skill_of_source(src) {
-            Some(skill) => Some(use_skill(pos, slot, skill)),
+            Some(skill) => use_skill(pos, dice, slot, skill),
             None => None,
         },
     }
@@ -962,15 +1126,99 @@ mod tests {
         p.g.named_re_roll = named::DRIVE_BONUS;
         assert_eq!(use_team(&mut p, &mut d, P), Some(false));
         assert_eq!((p.turn[0].rerolls, p.g.named_re_roll), (1, named::NONE));
-        // A skill re-roll under a named source is not decided: the name stays, marked.
+        // A step whose own source is a skill spends the named source in its place.
         let mut p = pos(&[SkillId::SureHands]);
         p.turn[0].rerolls = 1;
         p.turn[0].rerolls_brilliant_coaching_one_drive = 1;
         p.g.named_re_roll = named::DRIVE_BONUS;
-        use_source(&mut p, &mut d, source::SURE_HANDS);
-        assert_eq!(p.g.named_re_roll, named::NOT_DECIDED);
-        assert_eq!(use_team(&mut p, &mut d, P), None);
-        assert_eq!((p.turn[0].rerolls, d.1), (1, 0));
+        assert_eq!(use_source(&mut p, &mut d, source::SURE_HANDS), Some(true));
+        assert_eq!((p.g.named_re_roll, p.turn[0].rerolls, p.turn[0].rerolls_brilliant_coaching_one_drive), (named::NONE, 0, 0));
+        assert_eq!(d.1, 0);
+    }
+
+    /// `a_brilliant_coaching_source_re_rolls_nothing` (a name the skill branch finds no skill
+    /// for: no die, nothing spent) and `display_named_skill_source_is_consumed` (a skill named
+    /// as the source is the skill branch, whatever the step holds).
+    #[test]
+    fn a_name_that_is_no_source_re_rolls_nothing_and_a_named_skill_is_the_skill() {
+        let mut d = Fixed(&[], 0);
+        let mut p = pos(&[SkillId::Dodge]);
+        p.turn[0].rerolls = 2;
+        p.g.named_re_roll = named::NO_SOURCE;
+        assert_eq!(use_team(&mut p, &mut d, P), Some(false));
+        assert_eq!((p.turn[0].rerolls, p.g.named_re_roll, d.1), (2, named::NONE, 0));
+        p.g.named_re_roll = named::skill(SkillId::Dodge);
+        assert_eq!(use_team(&mut p, &mut d, P), Some(true));
+        assert!(p.used[P as usize].has(SkillId::Dodge));
+        assert_eq!(p.turn[0].rerolls, 2);
+        p.g.named_re_roll = named::skill(SkillId::SureFeet);
+        assert_eq!(use_team(&mut p, &mut d, P), Some(false), "a skill the player does not have");
+        assert_eq!(composed_of("Brilliant Coaching ReRoll"), None);
+        assert_eq!(composed_of("Team ReRoll"), Some(named::TEAM_RE_ROLL));
+        assert_eq!(composed_of("TRR"), Some(named::TEAM_RE_ROLL));
+        for (_, v) in COMPOSED_NAMES {
+            assert!(named::valid(v));
+        }
+        assert!(named::valid(named::NO_SOURCE) && named::valid(named::skill(SkillId::Pro)));
+        assert!(!named::valid(named::NONE) && !named::valid(named::COMPOSED) && !named::valid(named::COMPOSED | 3));
+    }
+
+    /// `a_successful_mascot_re_rolls_and_spends_the_mascot` and
+    /// `a_failed_mascot_trr_falls_back_to_the_team_re_roll`: the mascot roll (4+) is the
+    /// re-roll and spends the use, the bank untouched; a failed "Team Mascot" is no re-roll; a
+    /// failed "Mascot TRR" falls back to the team re-roll when the bank holds one.
+    #[test]
+    fn the_mascot_rolls_and_a_failed_mascot_trr_falls_back_to_the_team_re_roll() {
+        let mascot = |rerolls: i8| {
+            let mut p = pos(&[]);
+            p.turn[0].rerolls = rerolls;
+            p.turn[0].inducements = ind::MASCOT | ind::CONDITIONAL_REROLL;
+            p
+        };
+        let mut p = mascot(2);
+        p.g.named_re_roll = named::TEAM_MASCOT;
+        assert_eq!(use_team(&mut p, &mut Fixed(&[4], 0), P), Some(true));
+        assert_eq!((p.turn[0].inducements, p.turn[0].rerolls), (ind::CONDITIONAL_REROLL, 2));
+        let mut p = mascot(1);
+        p.g.named_re_roll = named::TEAM_MASCOT;
+        assert_eq!(use_team(&mut p, &mut Fixed(&[3], 0), P), Some(false));
+        assert_eq!((p.turn[0].inducements, p.turn[0].rerolls), (ind::CONDITIONAL_REROLL, 1));
+        let mut p = mascot(1);
+        p.g.named_re_roll = composed_of("Mascot TRR").unwrap();
+        assert_eq!(use_team(&mut p, &mut Fixed(&[3], 0), P), Some(true));
+        assert_eq!((p.turn[0].inducements, p.turn[0].rerolls), (ind::CONDITIONAL_REROLL, 0));
+        let mut p = mascot(0);
+        p.g.named_re_roll = composed_of("Mascot TRR").unwrap();
+        assert_eq!(use_team(&mut p, &mut Fixed(&[3], 0), P), Some(false), "no bank: no fallback");
+        assert_eq!((p.turn[0].inducements, p.turn[0].rerolls), (ind::CONDITIONAL_REROLL, 0));
+        // A mascot without a use left is not rolled.
+        let mut p = mascot(1);
+        p.turn[0].inducements = ind::CONDITIONAL_REROLL;
+        p.g.named_re_roll = named::TEAM_MASCOT;
+        assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), Some(false));
+    }
+
+    /// `pro_trr_spends_the_team_re_roll_after_a_failed_pro_roll`: Pro first; a failed Pro roll
+    /// of "Pro TRR" spends the team re-roll and rolls Pro again. A named "Pro" is Pro whatever
+    /// the step's own source.
+    #[test]
+    fn pro_trr_spends_the_team_re_roll_after_a_failed_pro_roll() {
+        let mut p = pos(&[SkillId::Pro]);
+        p.turn[0].rerolls = 1;
+        p.g.named_re_roll = composed_of("Pro TRR").unwrap();
+        let mut d = Fixed(&[1, 5], 0);
+        assert_eq!(use_team(&mut p, &mut d, P), Some(true));
+        assert_eq!((p.turn[0].rerolls, d.1), (0, 2));
+        assert!(p.board.state(P).unwrap().has_used_pro());
+        // Pro used: nothing, the bank untouched.
+        p.turn[0].rerolls = 1;
+        p.g.named_re_roll = named::PRO_ALONE;
+        assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), Some(false));
+        assert_eq!(p.turn[0].rerolls, 1);
+        let mut p = pos(&[SkillId::Pro]);
+        p.g.named_re_roll = named::PRO_ALONE;
+        assert_eq!(use_skill(&mut p, &mut Fixed(&[2], 0), P, SkillId::Dodge), Some(false));
+        assert!(p.board.state(P).unwrap().has_used_pro());
     }
 
     /// `a_loner_rolls_for_the_team_reroll_and_spends_it_either_way`.
@@ -997,13 +1245,14 @@ mod tests {
     #[test]
     fn a_skill_re_roll_marks_a_tracked_skill() {
         let mut p = pos(&[SkillId::Dodge, SkillId::SureHands]);
-        assert!(use_skill(&mut p, P, SkillId::Dodge));
+        let mut d = Fixed(&[], 0);
+        assert_eq!(use_skill(&mut p, &mut d, P, SkillId::Dodge), Some(true));
         assert!(p.acting.used_skills.has(SkillId::Dodge) && p.used[P as usize].has(SkillId::Dodge));
-        assert!(!use_skill(&mut p, P, SkillId::Dodge));
+        assert_eq!(use_skill(&mut p, &mut d, P, SkillId::Dodge), Some(false));
         assert_eq!(use_source(&mut p, &mut Fixed(&[], 0), source::SURE_HANDS), Some(true));
         assert!(p.acting.used_skills.has(SkillId::Dodge) && !p.acting.used_skills.has(SkillId::SureHands));
         assert!(!p.used[P as usize].has(SkillId::SureHands));
-        assert!(!use_skill(&mut p, P, SkillId::SureFeet), "a skill the player does not have");
+        assert_eq!(use_skill(&mut p, &mut d, P, SkillId::SureFeet), Some(false), "a skill the player does not have");
         assert_eq!(use_source(&mut p, &mut Fixed(&[], 0), source::NONE), None);
     }
 

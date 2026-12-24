@@ -455,7 +455,9 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
                 e.p[RE_ROLL_USED] |= 1;
                 reroll::set_source(&mut e.p[RE_ROLL_USED], RR_SHIFT, reroll::source_of_skill(skill));
                 // The result of `use_reroll` is not read.
-                reroll::use_skill(pos, slot, skill);
+                if reroll::use_skill(pos, &mut ctx.dice, slot, skill).is_none() {
+                    return Flow::Unported;
+                }
                 return dodge(ctx, e, fx, true);
             }
         }

@@ -75,9 +75,8 @@ pub mod act {
     pub const CONFIRM_SETUP: u8 = 14;
     /// `Action::UseReRoll { use_reroll: true }`: the offer is accepted with the source the step
     /// recorded (the team re-roll, or the offered skill where the step says so). `a` = 0, or
-    /// `reroll::named::DRIVE_BONUS` for `UseNamedReRoll` with "Drive Bonus ReRoll" (taken at
-    /// `StepGoForIt` and `StepMoveDodge` only). The other named sources (`UseNamedReRoll`,
-    /// `UseSkillReRoll`) have no action here.
+    /// the `reroll::named` value of the source `UseNamedReRoll` / `UseSkillReRoll` names, which
+    /// the command's first re-roll use spends in place of the step's (`steps::command`).
     pub const USE_RE_ROLL: u8 = 15;
     /// `Action::KickBall { coord }`: `a` = the square as the command names it (home side; the
     /// step mirrors it when the away team kicks), packed.

@@ -139,6 +139,35 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 pos.g.drive_end_unheld,
             )
         }
+        StepId::SteadyFooting | StepId::HandleDropPlayerContext => {
+            use ffb_fast::props::prop;
+            let (d, a) = (pos.g.defender, pos.acting.slot);
+            let ids = [SkillId::SteadyFooting, SkillId::BallAndChain, SkillId::Pro];
+            let state = |s: u8| if s == NO_SLOT { None } else { pos.board.state(s).map(|s| s.0 & 0xff) };
+            let avoid = |s: u8| s != NO_SLOT && pos.players[s as usize].has_prop(prop::CAN_AVOID_FALLING_DOWN);
+            format!(
+                ", payload {:?}, mode {:?}, attacker {} state {:?} avoid {}, defender {} state {:?} avoid {}, offer {:?}",
+                f.m.current().map(|e| e.p),
+                pos.g.turn_mode,
+                skills(a, &ids),
+                state(a),
+                avoid(a),
+                skills(d, &ids),
+                state(d),
+                avoid(d),
+                ffb_fast::reroll::offer(pos, ffb_fast::reroll::action::NONE, false),
+            )
+        }
+        StepId::AnimalSavagery => {
+            let (d, a) = (pos.g.defender, pos.acting.slot);
+            format!(
+                ", payload {:?}, savage {}, defender {}, lash-out ends activation {}",
+                f.m.current().map(|e| e.p),
+                skills(a, &[SkillId::PrimalSavagery, SkillId::Claw, SkillId::MightyBlow]),
+                skills(d, &[]),
+                pos.g.options & ffb_fast::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION != 0,
+            )
+        }
         StepId::Apothecary => {
             use ffb_fast::props::prop;
             let Some(e) = f.m.current() else { return String::new() };
@@ -817,6 +846,32 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     Ok(e)
 }
 
+/// The `reroll::named` value of a re-roll source a command names (`UseNamedReRoll`,
+/// `UseSkillReRoll`; the driver parks it on `Game::command_re_roll_source`), as bb2025
+/// `use_reroll` reads it with EXPLICIT_TEAM_RE_ROLL_SOURCES on: a composed source
+/// (`decompose`), else the skill whose Debug, class or display name it is (the skill branch of
+/// `use_pro_or_skill_re_roll`), else no source. `None`: several skills carry the name (the
+/// engine takes the first of the player's list), not held.
+pub fn named_source(name: &str) -> Option<u16> {
+    use ffb_fast::reroll::named;
+    if let Some(v) = ffb_fast::reroll::composed_of(name) {
+        return Some(v);
+    }
+    let mut found = None;
+    for (engine, fast) in crate::enum_maps::SKILL_IDS {
+        if format!("{engine:?}") == name
+            || engine.class_name() == name
+            || engine.category_and_name_for(ffb_model::enums::Rules::Bb2025).1 == name
+        {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(named::skill(fast));
+        }
+    }
+    Some(found.unwrap_or(named::NO_SOURCE))
+}
+
 /// The fast core's action for an engine action; `None` while its kind is not ported.
 /// An answer that names several players (`act::ARGUE_PLAYERS`, `act::BRIBE_PLAYERS`): the
 /// players in the command's order in `Action::path`.
@@ -1048,12 +1103,15 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // accepted attempt is the first of `find_interceptors`).
         EngineAction::Intercept { attempt } => Some(Action::new(act::INTERCEPT, *attempt as i16, 0)),
         EngineAction::UseReRoll { use_reroll: false } => Some(Action::new(act::DECLINE_RE_ROLL, 0, 0)),
-        // The bare accept: the source the step recorded. `UseNamedReRoll` / `UseSkillReRoll`
-        // (a source the command names) stay unmapped.
+        // The bare accept: the source the step recorded.
         EngineAction::UseReRoll { use_reroll: true } => Some(Action::new(act::USE_RE_ROLL, 0, 0)),
-        // The one named source the fast core spends (`reroll::named`).
-        EngineAction::UseNamedReRoll { source } if source == "Drive Bonus ReRoll" => {
-            Some(Action::new(act::USE_RE_ROLL, ffb_fast::reroll::named::DRIVE_BONUS as i16, 0))
+        // An accept that names its source (`reroll::named`): the driver parks the name on the
+        // game, `UseSkillReRoll` as the skill's Debug name.
+        EngineAction::UseNamedReRoll { source } => {
+            Some(Action::new(act::USE_RE_ROLL, named_source(source)? as i16, 0))
+        }
+        EngineAction::UseSkillReRoll { skill_id } => {
+            Some(Action::new(act::USE_RE_ROLL, named_source(&format!("{skill_id:?}"))? as i16, 0))
         }
         EngineAction::UseSkill { skill_id, use_skill } => Some(Action::new(act::USE_SKILL, *use_skill as i16, *skill_id as i16)),
         // The block-die skill re-rolls (`StepBlockRoll::handle_command`; the bb2025 step does

@@ -534,12 +534,17 @@ pub enum Sfc {
     /// suppress_end_turn = false, causes_turnover)`. Only for a BOMB result in the mode
     /// SPECIAL_EFFECT.
     DropFromBomb { injury: Injury, was_active: bool, causes_turnover: bool },
+    /// `from_drop_player_with_commands` with the three deferred commands of a lash-out at a
+    /// team-mate who holds the ball (`AnimalSavageryBehaviour::lash_out`): `StandingUpCommand`,
+    /// `AnimalSavageryCancelActionCommand`, `AnimalSavageryControlCommand`. Only for a context
+    /// of the mode ANIMAL_SAVAGERY that ends the turn.
+    DropSavageryControl(DropCtx),
 }
 
 impl Sfc {
     /// Two bits of kind (1 the type, 2 the drop-player context, 3 the same with the deferred
     /// drop, 0 the same with the deferred turn-over or, in the mode SPECIAL_EFFECT, the bomb's
-    /// command) and the value above them (a drop-player context without its bit 0, which is
+    /// command or, in the mode ANIMAL_SAVAGERY, the lash-out's three commands) and the value above them (a drop-player context without its bit 0, which is
     /// always set): 31 bits. Never 0 (the modes HIT_PLAYER and SPECIAL_EFFECT are not 0) and
     /// never negative. The bomb's context is always already dropped and has no other flag of
     /// its own: its `end_turn` bit carries `causes_turnover`, its Safe Pair of Hands bit
@@ -555,7 +560,7 @@ impl Sfc {
             Sfc::Drop(d) if d.pack() & DropCtx::HIGH_KIND != 0 => ((d.pack() & !DropCtx::HIGH_KIND) >> 1) << 2,
             Sfc::Drop(d) => 2 | (d.pack() >> 1) << 2,
             Sfc::DropDeferred(d) => 3 | (d.pack() >> 1) << 2,
-            Sfc::DropTurnOver(d) => (d.pack() >> 1) << 2,
+            Sfc::DropTurnOver(d) | Sfc::DropSavageryControl(d) => (d.pack() >> 1) << 2,
             Sfc::DropFromBomb { injury, was_active, causes_turnover } => {
                 let d = DropCtx {
                     injury,
@@ -575,7 +580,7 @@ impl Sfc {
     pub const fn drop_context(self) -> Option<DropCtx> {
         match self {
             Sfc::Type(_) => None,
-            Sfc::Drop(d) | Sfc::DropDeferred(d) | Sfc::DropTurnOver(d) => Some(d),
+            Sfc::Drop(d) | Sfc::DropDeferred(d) | Sfc::DropTurnOver(d) | Sfc::DropSavageryControl(d) => Some(d),
             Sfc::DropFromBomb { injury, .. } => Some(DropCtx {
                 injury,
                 end_turn: false,
@@ -609,6 +614,9 @@ impl Sfc {
                 Some(d) if code == 2 => Some(Sfc::Drop(d)),
                 Some(d) if code == 3 => Some(Sfc::DropDeferred(d)),
                 Some(d) if matches!(d.injury.mode, ApothecaryMode::HitPlayer) => Some(Sfc::DropTurnOver(d)),
+                Some(d) if matches!(d.injury.mode, ApothecaryMode::AnimalSavagery) && d.end_turn => {
+                    Some(Sfc::DropSavageryControl(d))
+                }
                 Some(d)
                     if matches!(d.injury.mode, ApothecaryMode::SpecialEffect)
                         && d.injury.kind == kind::BOMB
@@ -632,7 +640,7 @@ impl Sfc {
     pub const fn mode(self) -> ApothecaryMode {
         match self {
             Sfc::Type(_) => ApothecaryMode::Attacker,
-            Sfc::Drop(d) | Sfc::DropDeferred(d) | Sfc::DropTurnOver(d) => d.injury.mode,
+            Sfc::Drop(d) | Sfc::DropDeferred(d) | Sfc::DropTurnOver(d) | Sfc::DropSavageryControl(d) => d.injury.mode,
             Sfc::DropFromBomb { injury, .. } => injury.mode,
         }
     }
@@ -1705,6 +1713,14 @@ mod tests {
                     assert_eq!(Sfc::Drop(d).mode(), mode);
                 }
             }
+        }
+        // The lash-out at a ball carrier: the mode ANIMAL_SAVAGERY, a context that ends the turn.
+        for base in [PRONE, STUNNED, BADLY_HURT, RIP] {
+            let i = Injury { defender: 40, mode: ApothecaryMode::AnimalSavagery, base, armor_broken: base != PRONE, attacker: 7, request: false, kind: kind::BLOCK };
+            let d = DropCtx { injury: i, end_turn: true, eligible_for_safe_pair_of_hands: true, requires_armour_break: false, already_dropped: false, end_turn_without_knockdown: false };
+            assert_eq!(Sfc::unpack(Sfc::DropSavageryControl(d).pack()), Some(Sfc::DropSavageryControl(d)));
+            assert_eq!(Sfc::unpack(Sfc::Drop(d).pack()), Some(Sfc::Drop(d)));
+            assert_eq!(Sfc::DropSavageryControl(d).drop_context(), Some(d));
         }
         assert_eq!(Injury::unpack(0), None);
         assert_eq!(Injury::of_words(0, 0), None);

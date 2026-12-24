@@ -289,6 +289,17 @@ fn fail<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: Sfc) -> Flow {
                 fx.publish(ParamKey::DropPlayerContext, d.pack());
             }
         }
+        // `StandingUpCommand` (no longer standing up), `AnimalSavageryCancelActionCommand`
+        // (the turn's flag of the action, no pass coordinate), `AnimalSavageryControlCommand`
+        // (USE_ALTERNATE_LABEL, no thrown player coordinate), then the context.
+        Sfc::DropSavageryControl(d) => {
+            let pos = &mut ctx.pos;
+            pos.acting.set_flag(crate::state::ap::STANDING_UP, false);
+            crate::steps::animal_savagery::cancel_action(pos);
+            fx.publish(ParamKey::UseAlternateLabel, 1);
+            fx.publish(ParamKey::ThrownPlayerCoordinate, crate::geom::Coord::NONE.pack() as i32);
+            fx.publish(ParamKey::DropPlayerContext, d.pack());
+        }
         Sfc::Drop(d) => fx.publish(ParamKey::DropPlayerContext, d.pack()),
         Sfc::Type(t) => fx.publish(ParamKey::InjuryTypeName, t),
     }

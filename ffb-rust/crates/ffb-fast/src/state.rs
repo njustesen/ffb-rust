@@ -68,8 +68,8 @@ pub mod td {
 
 /// What the rules read of `TurnData.inducement_set`, one bit each (`TurnData::inducements`).
 /// The bits change only where an inducement is bought, granted (the Throw a Rock prayer) or
-/// used (the Wizard, Weather Mage and Throw a Rock steps); none of that is ported, so nothing
-/// in the fast core writes them yet.
+/// used (the Wizard, Weather Mage and Throw a Rock steps, a mascot re-roll); of that only the
+/// mascot re-roll is ported (`reroll::named`).
 pub mod ind {
     /// An inducement with usage SPELL or THROW_ROCK has a use left (`wizard`, `throwARock`).
     pub const SPELL_OR_ROCK: u8 = 1 << 0;
@@ -80,7 +80,8 @@ pub mod ind {
     pub const KNOCKOUT_RESERVE: u8 = 1 << 2;
     /// An inducement with usage CONDITIONAL_REROLL has a use left (the Team Mascot,
     /// `RollMechanic::is_mascot_available`). Read by `reroll::offer`; a mascot is used only
-    /// through a named re-roll source, which is not ported.
+    /// through a named re-roll source, which clears the bit (the bridge refuses a team with more
+    /// than one mascot use left).
     pub const MASCOT: u8 = 1 << 3;
     /// An inducement with usage RESETUP_D3_PLAYERS has a use left (Dwarfen Wisdom,
     /// `StepDwarfenWisdom`).
@@ -800,7 +801,7 @@ pub struct Scalars {
     /// `Game::command_re_roll_source`: the source the accept of a re-roll offer names
     /// (`reroll::named`), set only while that command runs (`steps::command`); 0 at every
     /// decision.
-    pub named_re_roll: u8,
+    pub named_re_roll: u16,
     /// What a player gained or lost in this game on top of the player table ([`Overlay`]).
     pub overlay: Overlay,
     /// What the pre-game steps read ([`Pregame`]).

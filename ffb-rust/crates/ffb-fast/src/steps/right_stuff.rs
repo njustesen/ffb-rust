@@ -151,7 +151,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     None => return Flow::Unported,
                 },
                 // `use_pro_or_skill_re_roll`, the skill branch (the source names the skill).
-                SWOOP => reroll::use_skill(pos, thrown, SkillId::Swoop),
+                SWOOP => match reroll::use_skill(pos, &mut ctx.dice, thrown, SkillId::Swoop) {
+                    Some(used) => used,
+                    None => return Flow::Unported,
+                },
                 _ => return Flow::Unported,
             };
         if used {

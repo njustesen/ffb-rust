@@ -177,6 +177,7 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
         let s = map.slot(id).ok_or_else(|| format!("acted player {id} is not a player of this game"))?;
         acted |= 1 << (s as usize % TEAM_SLOTS);
     }
+    mascot_uses_ok(&t.inducement_set)?;
     Ok(TurnData {
         turn_nr: small(t.turn_nr, "turn_nr")?,
         rerolls: small(t.rerolls, "rerolls")?,
@@ -229,6 +230,18 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
             "knock-out recovery bonus",
         )?,
     })
+}
+
+/// The entry refusal of a team with more than one mascot use left: `reroll::named` spends a
+/// use by clearing `ind::MASCOT`, which holds only "a use left".
+fn mascot_uses_ok(set: &ffb_model::model::inducement_set::InducementSet) -> Result<(), String> {
+    use ffb_model::inducement::usage::Usage;
+    for i in set.get_inducements() {
+        if i.has_usage(Usage::CONDITIONAL_REROLL) && i.get_uses_left() > 1 {
+            return Err(format!("{} mascot uses left", i.get_uses_left()));
+        }
+    }
+    Ok(())
 }
 
 /// The `ind::*` bits: what bb2025 `StepInitInducement::find_useable_inducements` reads of the
@@ -788,10 +801,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         shadow_counts: shadowers.1,
         // Set only while a command runs; any source left at a decision is a difference (the
         // fast core holds 0 there).
-        named_re_roll: match game.command_re_roll_source.as_ref().map(|s| s.name.as_str()) {
+        // (Which name it is does not matter: it is never set at a decision.)
+        named_re_roll: match game.command_re_roll_source.as_ref() {
             None => ffb_fast::reroll::named::NONE,
-            Some("Drive Bonus ReRoll") => ffb_fast::reroll::named::DRIVE_BONUS,
-            Some(_) => ffb_fast::reroll::named::NOT_DECIDED,
+            Some(_) => ffb_fast::reroll::named::NO_SOURCE,
         },
         // Filled with the players below (`player_split`).
         overlay: ffb_fast::state::Overlay::EMPTY,

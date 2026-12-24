@@ -634,45 +634,45 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     {
         return Flow::Unported;
     }
-    // An accept that names its source (`reroll::named`): only at the steps whose engine step
-    // leaves the use to `use_reroll` and does not wait again with the source it records. The
-    // first team re-roll use of the command spends the named source; a command that did not
-    // spend it there is handed back.
+    // An accept that names its source (`reroll::named`): the driver parks the name on the game
+    // for the one command (`Game::command_re_roll_source`) and the step runs its bare accept;
+    // the first use of the command takes the name (`reroll::use_*`), and a name no use took is
+    // dropped with the command, as the engine drops it.
     if a.kind == crate::rules::act::USE_RE_ROLL && a.a != 0 {
-        if a.a != crate::reroll::named::DRIVE_BONUS as i16
-            || !matches!(
-                e.step,
-                StepId::GoForIt
-                    | StepId::MoveDodge
-                    | StepId::ThrowTeamMate
-                    | StepId::RightStuff
-                    | StepId::AlwaysHungry
-                    | StepId::CatchScatterThrowIn
-                    | StepId::PickUp
-            )
-        {
+        let n = a.a as u16;
+        if !crate::reroll::named::valid(n) {
             return Flow::Unported;
         }
-        ctx.pos.g.named_re_roll = crate::reroll::named::DRIVE_BONUS;
-        let flow = match e.step {
-            StepId::GoForIt => go_for_it::command(ctx, e, a, fx),
-            StepId::CatchScatterThrowIn => catch_scatter_throw_in::command(ctx, e, a, fx),
-            StepId::PickUp => pick_up::command(ctx, e, a, fx),
-            StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
-            StepId::RightStuff => right_stuff::command(ctx, e, a, fx),
-            StepId::AlwaysHungry => always_hungry::command(ctx, e, a, fx),
-            _ => move_dodge::command(ctx, e, a, fx),
-        };
-        if std::mem::replace(&mut ctx.pos.g.named_re_roll, crate::reroll::named::NONE) != crate::reroll::named::NONE {
+        // Steps whose engine step records the command's source as its own
+        // (`setReRollSource(command source)`): when they wait again, the step holds the named
+        // source, which no payload does. StepBlockRoll and StepApothecary read the name itself.
+        let records = matches!(
+            e.step,
+            StepId::MoveDodge
+                | StepId::PickUp
+                | StepId::CatchScatterThrowIn
+                | StepId::RightStuff
+                | StepId::Jump
+                | StepId::JumpUp
+                | StepId::Intercept
+        );
+        if matches!(e.step, StepId::BlockRoll | StepId::Apothecary) {
             return Flow::Unported;
         }
-        // The step waits again (a modifier choice, a Diving Tackle that could come, the arm
-        // bar choice): the engine step then holds the named source, which no payload does.
-        if flow == Flow::Continue {
+        ctx.pos.g.named_re_roll = n;
+        let bare = Action::new(crate::rules::act::USE_RE_ROLL, 0, 0);
+        let flow = command_bare(ctx, e, &bare, fx);
+        ctx.pos.g.named_re_roll = crate::reroll::named::NONE;
+        if records && flow == Flow::Continue {
             return Flow::Unported;
         }
         return flow;
     }
+    command_bare(ctx, e, a, fx)
+}
+
+/// [`command`] past the checks of the action kinds: the step's own `handle_command`.
+fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     match e.step {
         StepId::BloodLust => blood_lust::command(ctx, e, a, fx),
         StepId::Bribes => bribes::command(ctx, e, a, fx),

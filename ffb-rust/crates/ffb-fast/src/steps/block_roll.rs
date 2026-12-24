@@ -288,8 +288,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 let Some(marked) = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN) else {
                     return Flow::Unported;
                 };
-                if !reroll::use_skill(pos, slot, SkillId::Brawler) {
-                    return Flow::Continue;
+                match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::Brawler) {
+                    None => return Flow::Unported,
+                    Some(false) => return Flow::Continue,
+                    Some(true) => {}
                 }
                 if let Some(s) = marked {
                     reroll::mark_skill_used(pos, slot, s);

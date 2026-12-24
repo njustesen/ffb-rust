@@ -449,7 +449,10 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
                     Some(used) => used,
                     None => return Caught::Unported,
                 },
-                src::CATCH => reroll::use_skill(&mut ctx.pos, catcher, SkillId::Catch),
+                src::CATCH => match reroll::use_skill(&mut ctx.pos, &mut ctx.dice, catcher, SkillId::Catch) {
+                    Some(used) => used,
+                    None => return Caught::Unported,
+                },
                 _ => return Caught::Unported,
             };
         if used {

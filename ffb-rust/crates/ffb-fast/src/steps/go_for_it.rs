@@ -153,7 +153,9 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         };
         if let Some(skill) = sure_feet {
             // The result of `use_reroll` is not read.
-            reroll::use_skill(pos, slot, skill);
+            if reroll::use_skill(pos, &mut ctx.dice, slot, skill).is_none() {
+                return Flow::Unported;
+            }
             reroll::set_source(&mut e.p[RR], 0, reroll::source_of_skill(skill));
             e.p[ROLL] = 0;
             return rush(ctx, e, fx);
@@ -434,7 +436,7 @@ mod tests {
 
     /// The accept that names "Drive Bonus ReRoll" (`steps::command`, `reroll::named`): the
     /// drive bonus re-roll is spent, not the Leader's; without one nothing is spent and the
-    /// rush fails; a step that is not taught the named accept hands back.
+    /// rush fails; StepBlockRoll, which reads the name itself, hands back.
     #[test]
     fn the_named_drive_bonus_accept_spends_the_drive_bonus_re_roll() {
         use crate::enums::LeaderState;
@@ -456,10 +458,11 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(crate::steps::command(&mut c, &mut e, &named, &mut fx), Flow::Goto(Label::STEADY_FOOTING));
         assert_eq!((c.pos.turn[0].rerolls, c.dice.main_calls(), c.pos.g.named_re_roll), (2, 1, reroll::named::NONE));
-        // Another step, another name: handed back, nothing left set.
+        // A step that reads the name itself, a value that is no name: handed back, nothing
+        // left set.
         let mut c = rushing(&[1], 2);
         let mut fx = Box::new(Fx::new());
-        assert_eq!(crate::steps::command(&mut c, &mut Entry::new(StepId::BoneHead), &named, &mut fx), Flow::Unported);
+        assert_eq!(crate::steps::command(&mut c, &mut Entry::new(StepId::BlockRoll), &named, &mut fx), Flow::Unported);
         let other = Action::new(act::USE_RE_ROLL, 2, 0);
         assert_eq!(crate::steps::command(&mut c, &mut first(), &other, &mut fx), Flow::Unported);
         assert_eq!(c.pos.g.named_re_roll, reroll::named::NONE);

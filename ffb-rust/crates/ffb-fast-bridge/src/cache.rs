@@ -63,7 +63,7 @@ pub fn cache_key() -> String {
     {
         use ffb_fast::reroll::named;
         h.update(format!("\ntrap doors {:?}", ffb_fast::steps::trap_door::TRAP_DOOR_SQUARES).as_bytes());
-        h.update(format!("\nnamed {} {} {}", named::NONE, named::DRIVE_BONUS, named::NOT_DECIDED).as_bytes());
+        h.update(format!("\nnamed {} {}", named::NONE, named::NO_SOURCE).as_bytes());
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
