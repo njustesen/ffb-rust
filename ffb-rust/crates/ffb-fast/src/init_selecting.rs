@@ -509,7 +509,10 @@ fn activate_with_target(
             Err(Unported(_)) => Flow::Unported,
         };
     }
-    if !matches!(declared, PlayerAction::ThrowTeamMate | PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb) {
+    if !matches!(
+        declared,
+        PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate | PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb
+    ) {
         return Flow::Unported;
     }
     match declare_targetless(pos, e, slot, declared) {
@@ -661,8 +664,8 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
                 return Flow::Goto(label);
             }
             // With the team-mate to throw: the dispatch and the thrown player, for
-            // EndSelecting. With the receiver of a pass or a hand-over, or the player a bomb is
-            // thrown at: the dispatch and his square. (A kick with its target: not ported.)
+            // EndSelecting (a kick also IS_KICKED_PLAYER). With the receiver of a pass or a
+            // hand-over, or the player a bomb is thrown at: the dispatch and his square.
             for a in [PlayerAction::Pass, PlayerAction::HandOver, PlayerAction::ThrowBomb] {
                 if e.p[DISPATCH] == dispatch_word(a) {
                     let at = if (target as usize) < crate::board::SLOTS { pos.board.coord(target as Slot) } else { Coord::NONE };
@@ -676,11 +679,16 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
                     return if pos.acting.flag(ap::STANDING_UP) { Flow::Next } else { Flow::Goto(label) };
                 }
             }
-            if e.p[DISPATCH] != dispatch_word(PlayerAction::ThrowTeamMate) {
+            let kicked = e.p[DISPATCH] == dispatch_word(PlayerAction::KickTeamMate);
+            if !kicked && e.p[DISPATCH] != dispatch_word(PlayerAction::ThrowTeamMate) {
                 return Flow::Unported;
             }
-            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::ThrowTeamMate as i32);
+            let a = if kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+            fx.publish(ParamKey::DispatchPlayerAction, a as i32);
             fx.publish(ParamKey::ThrownPlayerId, target as i32);
+            if kicked {
+                fx.publish(ParamKey::IsKickedPlayer, 1);
+            }
             return if pos.acting.flag(ap::STANDING_UP) { Flow::Next } else { Flow::Goto(label) };
         }
         let standing_up = pos.acting.flag(ap::STANDING_UP);
@@ -1189,8 +1197,26 @@ mod tests {
         let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::ThrowTeamMate as i16 | MATE << 8);
         assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Continue);
         assert_eq!(c.pos.acting.slot, NO_SLOT);
+        // step_init_selecting.rs `KickTeamMate => ThrownPlayerId(Some(def)), IsKickedPlayer(true)`:
+        // a kick declared with the team-mate dispatches KICK_TEAM_MATE with the thrown player
+        // and IS_KICKED_PLAYER; the kick of the turn used up skips the player.
+        let mut c = game();
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
         let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::KickTeamMate as i16 | MATE << 8);
-        assert_eq!(command(&mut game(), &mut step(), &a, &mut Fx::new()), Flow::Unported);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(
+            published(&fx),
+            vec![
+                (ParamKey::DispatchPlayerAction, PlayerAction::KickTeamMate as i32),
+                (ParamKey::ThrownPlayerId, MATE as i32),
+                (ParamKey::IsKickedPlayer, 1)
+            ]
+        );
+        assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::KickTeamMate)));
+        let mut c = game();
+        c.pos.active_turn().set_flag(crate::state::td::KTM_USED, true);
+        assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Continue);
     }
 
     /// A PASS or HAND_OVER declared with the receiver: the dispatch and the receiver's square

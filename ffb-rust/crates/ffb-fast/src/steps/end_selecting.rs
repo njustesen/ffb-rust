@@ -15,6 +15,10 @@
 //! dispatched BLITZ or BLOCK under Blood Lust; clearing the multi-block targets while a player is marked as one (the lists are not
 //! carried).
 //!
+//! Also ported: THROW_TEAM_MATE and KICK_TEAM_MATE (the ThrowTeamMate sequence, kicked for a
+//! kick or a held IS_KICKED_PLAYER). The `kicked` field has no key in the engine step's JSON: it
+//! lives in a bit of the end-player-action word, and a loaded entry holds false.
+//!
 //! Also ported: the dispatch of BLOCK (the Block sequence, with the defender InitSelecting
 //! published). The defender has no payload word: it is kept in `Entry::phase` as slot + 1
 //! (0 = none), and `blockDefenderId` stays in `UNSET`, so a stack whose EndSelecting holds a
@@ -41,9 +45,12 @@ use crate::state::{ap, Position};
 use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
 
 pub const END_TURN: usize = 0;
-/// Bit 0: `end_player_action`. Bits 8 to 14: `gaze_victim_id`, slot + 1 (0 = none).
+/// Bit 0: `end_player_action`. Bit 1: `kicked` (IS_KICKED_PLAYER; the engine step's JSON has
+/// no key for it, so a loaded entry holds false). Bits 8 to 14: `gaze_victim_id`, slot + 1
+/// (0 = none).
 pub const END_PLAYER_ACTION: usize = 1;
 const F_END_PLAYER_ACTION: i16 = 1;
+const F_KICKED: i16 = 1 << 1;
 const GAZE_SHIFT: u8 = 8;
 const GAZE_MASK: i16 = 0x7f << GAZE_SHIFT;
 
@@ -401,11 +408,13 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::block_with_kinds(fx, &seqs::BlockParams { block_defender: defender }, k);
             Flow::Next
         }
-        // The ThrowTeamMate sequence with the thrown player the step holds. `kicked` and the
-        // target coordinate have no word (false and none); a kick is not ported.
-        PlayerAction::ThrowTeamMate => {
+        // The ThrowTeamMate sequence with the thrown player the step holds, kicked when the
+        // step holds IS_KICKED_PLAYER or the action is the kick. The target coordinate is
+        // never published to this step: none.
+        PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate => {
             let thrown_player = if with_param { thrown_of(e) } else { NO_SLOT };
-            seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player, is_kicked: false });
+            let is_kicked = e.p[END_PLAYER_ACTION] & F_KICKED != 0 || action == PlayerAction::KickTeamMate;
+            seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player, is_kicked });
             Flow::Next
         }
         // The Foul sequence with the fouled player and the chainsaw flag the step holds.
@@ -525,9 +534,10 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::UsingVomit => set_kind(e, seqs::kinds::VOMIT, p.v != 0),
         ParamKey::UsingBreatheFire => set_kind(e, seqs::kinds::BREATHE_FIRE, p.v != 0),
         ParamKey::UsingChomp => set_kind(e, seqs::kinds::CHOMP, p.v != 0),
-        ParamKey::HailMaryPassFlag
-        | ParamKey::IsKickedPlayer
-        | ParamKey::BlockTargets => return unheld(p.v == 0),
+        ParamKey::IsKickedPlayer => {
+            e.p[END_PLAYER_ACTION] = e.p[END_PLAYER_ACTION] & !F_KICKED | if p.v != 0 { F_KICKED } else { 0 }
+        }
+        ParamKey::HailMaryPassFlag | ParamKey::BlockTargets => return unheld(p.v == 0),
         ParamKey::BloodLustAction | ParamKey::BallAndChainRrSetting => return unheld(p.v == NONE as i32),
         _ => return Recv::Pass,
     }
@@ -810,6 +820,7 @@ mod tests {
             PlayerAction::BlitzSelect,
             PlayerAction::KickEmBlitz,
             PlayerAction::ThrowTeamMate,
+            PlayerAction::KickTeamMate,
             PlayerAction::Foul,
             PlayerAction::Pass,
             PlayerAction::HandOver,
@@ -1088,7 +1099,6 @@ mod tests {
             (ParamKey::KickedPlayerId, 4),
             (ParamKey::TargetPlayerId, 40),
             (ParamKey::HailMaryPassFlag, 1),
-            (ParamKey::IsKickedPlayer, 1),
             (ParamKey::BlockTargets, 2),
             (ParamKey::BloodLustAction, PlayerAction::Move as i32),
             (ParamKey::BallAndChainRrSetting, 0),
@@ -1174,6 +1184,38 @@ mod tests {
         assert_eq!(pushed.len(), 26);
         assert_eq!(give(&mut held, ParamKey::ThrownPlayerId, NO_PLAYER as i32), Recv::Consumed);
         assert_eq!(held, step());
+    }
+
+    /// `ktm_dispatch_with_params_pushes_kicked_sequence` (the step's
+    /// `is_kicked = self.kicked || pa == KickTeamMate`): a dispatched KICK_TEAM_MATE builds the
+    /// kicked ThrowTeamMate sequence, and so does a THROW_TEAM_MATE after IS_KICKED_PLAYER; false
+    /// clears the flag.
+    #[test]
+    fn a_dispatched_kick_team_mate_pushes_the_kicked_sequence() {
+        let want = |kicked| pushed_by(|fx| seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player: 4, is_kicked: kicked }));
+        assert_ne!(want(true), want(false));
+        let mut c = acting(PlayerAction::KickTeamMate);
+        let mut e = dispatching(PlayerAction::KickTeamMate);
+        assert_eq!(give(&mut e, ParamKey::CheckForgo, 1), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::ThrownPlayerId, 4), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::CheckForgo, 0), Recv::Consumed);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!((flow, pushed), (Flow::Next, want(true)));
+
+        let mut c = acting(PlayerAction::ThrowTeamMate);
+        let mut e = dispatching(PlayerAction::ThrowTeamMate);
+        assert_eq!(give(&mut e, ParamKey::CheckForgo, 1), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::ThrownPlayerId, 4), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::CheckForgo, 0), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::IsKickedPlayer, 1), Recv::Consumed);
+        assert_eq!(e.p[END_PLAYER_ACTION], F_KICKED);
+        let mut cleared = e;
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!((flow, pushed), (Flow::Next, want(true)));
+        assert_eq!(give(&mut cleared, ParamKey::IsKickedPlayer, 0), Recv::Consumed);
+        assert_eq!(cleared.p[END_PLAYER_ACTION], 0);
+        let (_, pushed) = run(&mut acting(PlayerAction::ThrowTeamMate), &mut cleared);
+        assert_eq!(pushed, want(false));
     }
 
     /// `dispatch_player_action_foul_pushes_sequence`: the Foul sequence, with the fouled player

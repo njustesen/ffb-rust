@@ -131,6 +131,10 @@ pub mod action {
     /// source for it, which [`skill_for`](super::skill_for) does not name: the jump step
     /// ignores it in the offer (`re_roll_skills_to_ignore`) and turns a declared one away.
     pub const JUMP: i16 = 25;
+    /// The engine's "KICK_TEAM_MATE": the kick of a team-mate (`StepThrowTeamMate` with
+    /// `kicked`). No skill [`skill_for`](super::skill_for) names registers a source for it; the
+    /// step turns a thrower with The Ballista away.
+    pub const KICK_TEAM_MATE: i16 = 26;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -160,6 +164,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "Hypnotic Gaze",
     "Breathe Fire",
     "Jump",
+    "Kick Team-Mate",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -1037,8 +1042,9 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::JUMP);
+        assert_eq!(ACTION_NAMES.len() as i16, action::KICK_TEAM_MATE);
         assert_eq!(ACTION_NAMES[action::JUMP as usize - 1], "Jump");
+        assert_eq!(ACTION_NAMES[action::KICK_TEAM_MATE as usize - 1], "Kick Team-Mate");
         assert_eq!(ACTION_NAMES[action::PROJECTILE_VOMIT as usize - 1], "Projectile Vomit");
         assert_eq!(ACTION_NAMES[action::HYPNOTIC_GAZE as usize - 1], "Hypnotic Gaze");
         assert_eq!(ACTION_NAMES[action::BREATHE_FIRE as usize - 1], "Breathe Fire");

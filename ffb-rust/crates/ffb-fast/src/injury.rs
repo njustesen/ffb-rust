@@ -207,6 +207,15 @@ pub mod kind {
     /// ATTACKER, whose fourth code it shares with [`DODGE_FOR_SPP`] (which always has its arm
     /// bar player as the attacker): the fourth code without an attacker is this kind.
     pub const DROP_JUMP: u8 = 13;
+    /// `InjuryTypeFumbledKtmApoKo` ("ktmFumbleApoKoInjury", the failed landing of a fumbled
+    /// kick); only with the apothecary mode THROWN_PLAYER, in which it packs as the code of
+    /// [`BLOCK`] (no block injury has that mode: a BLOCK in the mode THROWN_PLAYER does not come
+    /// back from `unpack` as it went in).
+    pub const KTM_FUMBLE: u8 = 14;
+    /// `InjuryTypeEatPlayer` ("eatPlayer", the team-mate eaten by an Always Hungry thrower: RIP,
+    /// the armour broken, no dice, `can_use_apo` false); only with the apothecary mode
+    /// THROWN_PLAYER, in which it packs as the code of [`DODGE`] (no dodge fall has that mode).
+    pub const EAT_PLAYER: u8 = 15;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
@@ -292,6 +301,10 @@ impl Injury {
     pub const fn pack(self) -> i32 {
         let kind_code = if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
             kind::SPECIAL_CODE
+        } else if self.kind == kind::KTM_FUMBLE {
+            kind::BLOCK as i32
+        } else if self.kind == kind::EAT_PLAYER {
+            kind::DODGE as i32
         } else if self.kind >= kind::HIGH {
             (self.kind - kind::HIGH) as i32 | 4
         } else if self.kind > kind::BLOCK {
@@ -351,6 +364,10 @@ impl Injury {
                 Some(k) => k,
                 None => return None,
             }
+        } else if v >> 23 & 3 == kind::BLOCK as i32 && matches!(mode, ApothecaryMode::ThrownPlayer) {
+            kind::KTM_FUMBLE
+        } else if v >> 23 & 3 == kind::DODGE as i32 && matches!(mode, ApothecaryMode::ThrownPlayer) {
+            kind::EAT_PLAYER
         } else {
             (v >> 23 & 3) as u8
         };
@@ -843,6 +860,31 @@ pub fn handle_ttm_landing<D: Dice>(ctx: &mut Ctx<D>, thrower: Slot, thrown: Slot
     }
     let landed = handle_fall(ctx, thrown, ApothecaryMode::ThrownPlayer, kind::TTM_LANDING)?;
     Some(Injury { attacker: thrower, ..landed })
+}
+
+/// `handle_injury` for `InjuryTypeFumbledKtmApoKo` (the failed landing of a fumbled kick,
+/// bb2025 `StepRightStuff`): the armour counts as broken without a roll; the injury roll
+/// (**D6, D6**, a casualty the **D16, D6**) takes no modifier of the kicker (the type passes no
+/// attacker to the injury modifiers); STUNNED is KNOCKED_OUT (`stun_is_treated_as_ko`). The mode
+/// is THROWN_PLAYER, `kicker` (the acting player, `NO_SLOT` for none) only the result's attacker.
+/// `None`: a defender whose own skills the plain rolls do not cover, no die drawn; and as
+/// [`handle_fall`] for the outcome.
+pub fn handle_ktm_fumble<D: Dice>(ctx: &mut Ctx<D>, kicker: Slot, kicked: Slot) -> Option<Injury> {
+    if kicked as usize >= SLOTS || (kicker != NO_SLOT && kicker as usize >= SLOTS) || !plain_but_chainsaw(&ctx.pos.players[kicked as usize]) {
+        return None;
+    }
+    let rolled = injury_roll(ctx, kicked, 0)?;
+    let base = if rolled == STUNNED { KNOCKED_OUT } else { rolled };
+    evaluated(
+        &ctx.pos,
+        Injury { defender: kicked, mode: ApothecaryMode::ThrownPlayer, base, armor_broken: true, attacker: kicker, request: false, kind: kind::KTM_FUMBLE },
+    )
+}
+
+/// `handle_injury` for `InjuryTypeEatPlayer` (`StepEatTeamMate`, no attacker): RIP with the
+/// armour broken and no dice; the type cannot use the apothecary, so nothing is requested.
+pub const fn eaten(defender: Slot) -> Injury {
+    Injury { defender, mode: ApothecaryMode::ThrownPlayer, base: RIP, armor_broken: true, attacker: NO_SLOT, request: false, kind: kind::EAT_PLAYER }
 }
 
 /// `handle_injury` for `InjuryTypeCrowdPush` and `InjuryTypeCrowdPushForSpp`
@@ -1592,9 +1634,11 @@ mod tests {
                 assert_eq!(Injury::unpack(i.pack()), Some(i));
                 let w = i.words();
                 assert_eq!(Injury::of_words(w[0], w[1]), Some(i));
-                // The plain kinds keep their codes in every mode.
+                // The plain kinds keep their codes in every mode but BLOCK in THROWN_PLAYER,
+                // whose code is the fumbled kick's.
                 let b = Injury { kind: kind::BLOCK, ..i };
-                assert_eq!(Injury::unpack(b.pack()), Some(b));
+                let back = if matches!(mode, ApothecaryMode::ThrownPlayer) { kind::KTM_FUMBLE } else { kind::BLOCK };
+                assert_eq!(Injury::unpack(b.pack()), Some(Injury { kind: back, ..b }));
             }
         }
         // A kind with another mode than its own does not come back.
@@ -1726,6 +1770,47 @@ mod tests {
         c.pos.players[7].set_skills(skills);
         assert_eq!(handle_ttm_landing(&mut c, 7, P), None);
         assert_eq!(c.dice.main_calls(), 0);
+    }
+
+    /// `InjuryTypeFumbledKtmApoKo` (`armor_always_broken_and_injury_set`, `stun_is_ko`,
+    /// `attacker_skill_never_applies_because_attacker_passed_as_null`): no armour roll, the two
+    /// injury dice alone; STUNNED becomes KNOCKED_OUT; the kicker's Mighty Blow adds nothing; the
+    /// result packs back in the mode THROWN_PLAYER.
+    #[test]
+    fn the_fumbled_kick_breaks_the_armour_and_stun_is_ko() {
+        let mut c = ctx(&[3, 3], 8);
+        let i = handle_ktm_fumble(&mut c, 7, P).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.mode, i.kind, i.attacker), (KNOCKED_OUT, true, ApothecaryMode::ThrownPlayer, kind::KTM_FUMBLE, 7));
+        assert_eq!(c.dice.main_calls(), 2);
+        assert_eq!(Injury::unpack(i.pack()), Some(i));
+        let w = i.words();
+        assert_eq!(Injury::of_words(w[0], w[1]), Some(i));
+        let mut c = ctx(&[4, 5], 8);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::MightyBlow);
+        c.pos.players[7].set_skills(skills);
+        assert_eq!(handle_ktm_fumble(&mut c, 7, P).map(|i| i.base), Some(KNOCKED_OUT));
+        let mut c = ctx(&[1, 2], 8);
+        assert_eq!(handle_ktm_fumble(&mut c, NO_SLOT, P).map(|i| (i.base, i.attacker)), Some((KNOCKED_OUT, NO_SLOT)));
+        // A defender whose own skills the plain rolls do not cover: not held, no die.
+        let mut c = ctx(&[3, 3], 8);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::DwarfenGrit);
+        c.pos.players[P as usize].set_skills(skills);
+        assert_eq!(handle_ktm_fumble(&mut c, 7, P), None);
+        assert_eq!(c.dice.main_calls(), 0);
+    }
+
+    /// `InjuryTypeEatPlayer` (`armor_always_broken`, `injury_is_ps_rip`, `can_use_apo_is_false`):
+    /// RIP, the armour broken, no request; it packs back in the mode THROWN_PLAYER, where a
+    /// DODGE does not.
+    #[test]
+    fn the_eaten_player_is_dead_without_dice() {
+        let i = eaten(P);
+        assert_eq!((i.base, i.armor_broken, i.request, i.mode, i.kind, i.attacker), (RIP, true, false, ApothecaryMode::ThrownPlayer, kind::EAT_PLAYER, NO_SLOT));
+        assert_eq!(Injury::unpack(i.pack()), Some(i));
+        let dodge = Injury { kind: kind::DODGE, ..i };
+        assert_eq!(Injury::unpack(dodge.pack()).map(|i| i.kind), Some(kind::EAT_PLAYER));
     }
 
     /// `armor_save_results_in_prone` (injury_type_drop_dodge.rs, injury_type_drop_gfi.rs): two

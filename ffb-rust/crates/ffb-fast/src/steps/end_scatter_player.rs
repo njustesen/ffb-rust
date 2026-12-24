@@ -68,6 +68,7 @@ pub fn start<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             thrown_player_has_ball: e.p[FLAGS] & F_HAS_BALL != 0,
             thrown_player_coordinate: Coord::unpack(e.p[COORDINATE]),
             throw_scatter: false,
+            has_swoop: false,
         },
     );
     if e.p[FLAGS] & F_KICKED != 0 {
@@ -208,6 +209,7 @@ mod tests {
                     thrown_player_has_ball: true,
                     thrown_player_coordinate: at,
                     throw_scatter: false,
+                    has_swoop: false,
                 },
             );
             assert_eq!(fx.pushed(), want.pushed());

@@ -42,14 +42,14 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,117 | 49 % |
+| Ported (P) | 1,127 | 50 % |
 | PARTIAL | 0 | |
 | b: the step is ported, the test is missing | 1 | 0 % |
-| a: the path is not ported yet | 710 | 31 % |
+| a: the path is not ported yet | 700 | 31 % |
 | c: not applicable to the fast design | 442 | 19 % |
 | d: differential runner only | 0 | |
 
-Of the 1,828 core tests that apply (all but c), 1,117 are ported (61 %). The 710 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,828 core tests that apply (all but c), 1,127 are ported (62 %). The 700 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
@@ -65,7 +65,7 @@ Per area (core, step/bb2025 by directory):
 | block | 233 | 130 | 0 | 0 | 59 | 44 | 0 |
 | move | 272 | 177 | 0 | 0 | 57 | 38 | 0 |
 | pass | 164 | 87 | 0 | 0 | 46 | 31 | 0 |
-| ttm | 169 | 103 | 0 | 0 | 36 | 30 | 0 |
+| ttm | 169 | 112 | 0 | 0 | 27 | 30 | 0 |
 | kickoff | 113 | 59 | 0 | 0 | 28 | 26 | 0 |
 | shared | 379 | 240 | 0 | 1 | 83 | 55 | 0 |
 | special (bombs) | 53 | 37 | 0 | 0 | 8 | 8 | 0 |
@@ -77,12 +77,12 @@ Per area (core, step/bb2025 by directory):
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **955** | **0** | **1** | **592** | **343** | **0** |
-| generators | 213 | 107 | 0 | 0 | 88 | 18 | 0 |
+| **step/bb2025** | **1,891** | **964** | **0** | **1** | **583** | **343** | **0** |
+| generators | 213 | 108 | 0 | 0 | 87 | 18 | 0 |
 | skill behaviours | 166 | 55 | 0 | 0 | 30 | 81 | 0 |
-| **Core total** | **2,270** | **1,117** | **0** | **1** | **710** | **442** | **0** |
+| **Core total** | **2,270** | **1,127** | **0** | **1** | **700** | **442** | **0** |
 
-Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 13, Swoop 12, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (26), and the unported branches of ported steps (the rest).
+Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 13, Hit and Run 9), the swoop itself (5), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (26), and the unported branches of ported steps (the rest).
 
 Confidence of the matching: see the end of Part 4.
 
@@ -265,10 +265,11 @@ Fast: `pass_steps.rs` (modules pass, missed_pass, intercept, resolve_pass, hand_
 - P: no_thrown_player_returns_next_step, set_thrown_player_id_accepted, set_is_kicked_player_accepted, no_always_hungry_skill_returns_next_step, successful_always_hungry_roll_returns_next_step, failed_roll_no_trr_goes_straight_to_escape, failed_roll_with_trr_offers_always_hungry_reroll, decline_always_hungry_reroll_falls_to_escape, successful_escape_publishes_pass_result_fumble, failed_escape_with_trr_offers_escape_reroll, decline_escape_reroll_gotos_failure, ttm_used_set_on_always_hungry_path, ktm_used_set_when_is_kicked, new_stores_labels, always_hungry_consumes_pass_used_under_bb2020_and_ttm_used_under_bb2025 (the BB2025 half).
 - c: failed_roll_falling_through_to_escape_keeps_both_events, always_hungry_roll_report_added_on_success, escape_roll_report_added_when_escape_happens, json_round_trip_matches_java_keys.
 
-**step_throw_team_mate.rs** (29: P 18, a 6, c 5). Fast: `throw_team_mate.rs`.
+**step_throw_team_mate.rs** (29: P 19, a 5, c 5). Fast: `throw_team_mate.rs`.
 - P: set_parameter_thrown_player_id, set_parameter_thrown_player_has_ball, set_parameter_pass_result, set_parameter_kicked (`the_parameters_are_stored_and_pass`); no_thrower_returns_next, ttm_used_set_on_non_kicked_throw, successful_throw_does_not_push_scatter_sequence (`an_accurate_throw_publishes_its_result`); declined_reroll_keeps_rerolled_action_and_does_not_reroll, an_inaccurate_throw_is_offered_a_re_roll, already_rerolled_no_source_goes_to_next (`an_inaccurate_throw_is_offered_a_re_roll_once`); evaluate_ttm_pass_bottom_rung_differs_by_edition (BB2025 half), evaluate_ttm_pass_bb2025_roll_1_fumble, evaluate_ttm_pass_bb2025_roll_6_complete, evaluate_ttm_pass_bb2025_low_result_fumble_not_wildly_inaccurate, evaluate_ttm_pass_bb2025_inaccurate, evaluate_ttm_pass_bb2025_no_passing_stat_fumble (`the_throw_is_evaluated_as_the_engine_does`, passing.rs `a_team_mate_is_thrown_a_quick_or_a_short_pass`); passing_with_modifiers_used_for_pass_evaluation_not_raw_passing (`the_modifiers_and_a_missing_passing_stat_count`).
 - P (closed 12-24): a_superb_throw_asks_no_bullseye_from_the_switch_on (`a_superb_throw_asks_no_bullseye`).
-- a (a kicked team-mate and The Ballista are unported): ktm_used_set_on_kicked_throw, the_ballista_use_skill_true_sets_kick_team_mate_when_kicked, the_ballista_use_skill_true_sets_throw_team_mate_when_not_kicked, the_ballista_use_skill_false_clears_source_but_keeps_action, bullseye_use_skill_true_unaffected_by_ballista_wiring, the_ballista_is_offered_on_a_failed_throw_from_the_switch_on.
+- P (closed 12-24): ktm_used_set_on_kicked_throw (`a_kick_uses_the_kick_of_the_turn_and_re_rolls_kick_team_mate`).
+- a (The Ballista is unported): the_ballista_use_skill_true_sets_kick_team_mate_when_kicked, the_ballista_use_skill_true_sets_throw_team_mate_when_not_kicked, the_ballista_use_skill_false_clears_source_but_keeps_action, bullseye_use_skill_true_unaffected_by_ballista_wiring, the_ballista_is_offered_on_a_failed_throw_from_the_switch_on.
 - c: unknown_parameter_rejected, bb2020_throw_spends_the_pass_not_the_ttm_flag (BB2020), successful_throw_emits_throw_team_mate_roll_report, failed_throw_emits_throw_team_mate_roll_report, json_round_trip_matches_java_keys.
 
 **step_init_throw_team_mate.rs** (14: P 10, a 1, c 3). Fast: `init_throw_team_mate.rs`.
@@ -287,17 +288,19 @@ Fast: `pass_steps.rs` (modules pass, missed_pass, intercept, resolve_pass, hand_
 - a: set_using_swoop, use_skill_command_sets_reroll_fields, consummate_professional_rescues_the_kept_landing_die.
 - c: kicked_flag_is_an_init_parameter_only (parameter plumbing), right_stuff_roll_report_added_on_normal_roll, right_stuff_roll_report_present_when_roll_happens, json_round_trip_matches_java_keys, the_rescue_state_round_trips_in_json.
 
-**step_dispatch_scatter_player.rs** (15: P 10, a 2, c 3). Fast: `dispatch_scatter_player.rs`.
+**step_dispatch_scatter_player.rs** (15: P 11, a 1, c 3). Fast: `dispatch_scatter_player.rs`.
 - P: is_kicked_player_reaches_init_scatter_only_in_bb2025, fumble_kicked_returns_next_step, the_bb2025_scatter_sequence_never_carries_a_deviate, accurate_pass_pushes_scatter_player_sequence, hypnotized_not_confused_thrown_player_is_still_distracted, fumble_non_kicked_pushes_scatter_player_sequence_no_throw_scatter, set_pass_result_accepted, set_using_bullseye_accepted, default_pass_result_is_fumble, the_pass_result_goes_on_to_the_scatter_from_the_switch_on.
-- a: standing_undistracted_swoop_player_scatters_single_direction (`a_swooping_player_is_unported_only_when_he_swoops`), bullseye_accurate_pass_no_throw_scatter.
+- P (closed 12-24): standing_undistracted_swoop_player_scatters_single_direction (`a_swooping_player_gets_the_swoop_step`).
+- a: bullseye_accurate_pass_no_throw_scatter.
 - c: fumble_kicked_player_adds_kick_team_mate_fumble_report, non_kicked_fumble_does_not_add_kick_team_mate_fumble_report, json_round_trip_matches_java_keys.
 
 **step_end_throw_team_mate.rs** (10: P 9, c 1). Fast: `end_throw_team_mate.rs`.
 - P: default_start_pushes_end_player_action_sequence, start_clears_pass_coordinate_and_ids, restores_thrown_player_to_old_state_on_end_player_action, restores_thrown_player_to_thrown_state_when_not_ending_action, ball_coordinate_set_when_thrown_player_has_ball, set_parameter_end_turn_accepted, set_parameter_check_forgo_accepted, set_parameter_thrown_player_has_ball_accepted, set_parameter_unknown_rejected.
 - c: json_round_trip_matches_java_keys.
 
-**step_swoop.rs** (13: a 12, c 1). StepSwoop is not wired.
-- a: bb2025_swoop_waits_for_target_then_rolls_direction, start_no_player_returns_next_step, a_landing_swoop_retires_the_thrower_standing_and_inactive, seed3_swoop_wait_emits_skill_use_prompt_and_decline_advances, start_with_player_but_no_swoop_decision_waits, swoop_answer_is_taken_once_and_only_for_the_offered_skill, use_skill_false_stores_decision, use_skill_false_publishes_using_swoop_false, set_coordinate_from_accepted, set_coordinate_to_accepted, using_swoop_true_with_no_coord_to_publishes_using_swoop_true, swoop_or_bullseye_is_one_choice_from_the_switch_on.
+**step_swoop.rs** (13: P 7, a 5, c 1). Fast: `swoop.rs` (the question and the answer; the swoop itself is unported).
+- P (closed 12-24): start_no_player_returns_next_step, start_with_player_but_no_swoop_decision_waits (`the_question_waits`); seed3_swoop_wait_emits_skill_use_prompt_and_decline_advances, swoop_answer_is_taken_once_and_only_for_the_offered_skill, use_skill_false_stores_decision, use_skill_false_publishes_using_swoop_false (`a_declined_swoop_goes_on`); swoop_or_bullseye_is_one_choice_from_the_switch_on (`the_bullseye_answer_is_no_swoop`).
+- a (the swoop is unported): bb2025_swoop_waits_for_target_then_rolls_direction, a_landing_swoop_retires_the_thrower_standing_and_inactive, set_coordinate_from_accepted, set_coordinate_to_accepted (`Recv::Unknown`), using_swoop_true_with_no_coord_to_publishes_using_swoop_true.
 - c: json_round_trip_matches_java_keys.
 
 **step_init_scatter_player.rs** (36: P 17, a 12, c 7). Fast: `init_scatter_player.rs`.
@@ -640,7 +643,7 @@ Fast builds sequences in `seqs.rs`. Its shape tests compare each sequence with t
 | end_game.rs | 7 | 7 | 0 | 0 | 0 | |
 | throw_team_mate.rs | 8 | 7 | 0 | 1 | 0 | P (closed 12-24): `the_throw_team_mate_sequence_has_the_engines_shape`; the engine's 25 steps (base revision) are 26 at 1121, DWARFEN_GRIT adds HANDLE_DROP_PLAYER_CONTEXT |
 | foul.rs | 5 | 4 | 0 | 1 | 0 | P (closed 12-24): `the_foul_sequence_has_the_engines_shape` |
-| scatter_player.rs | 6 | 4 | 1 | 1 | 0 | P (closed 12-24): `the_scatter_player_sequence_has_the_engines_shape` (the engine's 8 steps are 9 at 1121); a: scatter_player_with_swoop_has_9_steps |
+| scatter_player.rs | 6 | 5 | 1 | 0 | 0 | P (closed 12-24): `the_scatter_player_sequence_has_the_engines_shape` (the engine's 8 steps are 9 at 1121); scatter_player_with_swoop_has_9_steps (`the_scatter_player_sequence_with_swoop_starts_with_swoop`, 10 at 1121) |
 | auto_gaze_zoat, baleful_hex, black_ink, bomb, carried_player_scatter, catch_of_the_day, furious_outburst, ill_carry_you, look_into_my_eyes, multi_block, punt, raiding_party, special_effect, squig_rage, start_game, then_i_started_blastin, throw_a_rock, throw_keg, treacherous (19 files) | 86 | 0 | 86 | 0 | 0 | the generator is absent from fast |
 
 The 15 former d rows are P since 12-24 (the three shape tests above).
@@ -695,7 +698,7 @@ Counts are `rg -c "#\[test\]"` per directory. Groups B to E are classified at gr
 
 | Group | Tests | Scope | Status against ffb-fast |
 |---|---|---|---|
-| **A. Core** (Part 1): step/bb2025, step/generator/bb2025, skill_behaviour/bb2025 | 2,270 | in | per test: P 1,117, b 1, a 710, c 442 |
+| **A. Core** (Part 1): step/bb2025, step/generator/bb2025, skill_behaviour/bb2025 | 2,270 | in | per test: P 1,127, b 1, a 700, c 442 |
 | **B. Other bb2025 directories** | 629 | in | not mapped per test (note B) |
 | **C. Edition-shared engine code** the BB2025 steps run through | 2,873 | in | not mapped per test (note C) |
 | **D. Edition-shared ffb-mechanics** | 840 | in | not mapped per test (note D) |

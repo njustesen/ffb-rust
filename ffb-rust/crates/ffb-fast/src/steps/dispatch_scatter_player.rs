@@ -4,13 +4,11 @@
 //! place, IS_CARRIED_PLAYER false goes out, a stored `usingBullseye` no longer skips the throw
 //! scatter).
 //!
-//! Ported: a fumbled kick goes on (the engine only reports it); otherwise the ScatterPlayer
-//! sequence is pushed from the thrower's square (with the throw scatter unless the throw was
-//! fumbled) and PASS_RESULT, IS_KICKED_PLAYER, OLD_DEFENDER_STATE and IS_CARRIED_PLAYER go out.
-//!
-//! Unported: a thrown player who scatters in a single direction (Swoop, usable in the state he
-//! had before the throw) on a throw that is not fumbled: the sequence then starts with the
-//! Swoop step.
+//! Ported: all of it. A fumbled kick goes on (the engine only reports it); otherwise the
+//! ScatterPlayer sequence is pushed from the thrower's square (with the throw scatter unless the
+//! throw was fumbled; led by the Swoop step for a thrown player who scatters in a single
+//! direction, usable in the state he had before the throw, on a throw scatter) and PASS_RESULT,
+//! IS_KICKED_PLAYER, OLD_DEFENDER_STATE and IS_CARRIED_PLAYER go out.
 //!
 //! Payload: the thrown player's state and his state before the throw (`PlayerState` ids, 0 =
 //! none), the thrown player (slot + 1), and one word with `thrown_player_has_ball`,
@@ -104,9 +102,6 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let single_direction =
         thrown != NO_SLOT && usable_in(pos, thrown, prop::TTM_SCATTERS_IN_SINGLE_DIRECTION, e.p[OLD_STATE]);
     let throw_scatter = result != R_FUMBLE;
-    if throw_scatter && single_direction {
-        return Flow::Unported;
-    }
     seqs::scatter_player(
         fx,
         &seqs::ScatterPlayerParams {
@@ -115,6 +110,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             thrown_player_has_ball: e.p[FLAGS] & F_HAS_BALL != 0,
             thrown_player_coordinate: thrower_coordinate,
             throw_scatter,
+            has_swoop: throw_scatter && single_direction,
         },
     );
     fx.publish(ParamKey::PassResultParam, result_value(result));
@@ -209,6 +205,10 @@ mod tests {
     }
 
     fn scatter_seq(throw_scatter: bool, has_ball: bool) -> Vec<Entry> {
+        swoop_seq(throw_scatter, has_ball, false)
+    }
+
+    fn swoop_seq(throw_scatter: bool, has_ball: bool, has_swoop: bool) -> Vec<Entry> {
         let mut fx = Box::new(Fx::new());
         seqs::scatter_player(
             &mut fx,
@@ -218,6 +218,7 @@ mod tests {
                 thrown_player_has_ball: has_ball,
                 thrown_player_coordinate: Coord::new(10, 7),
                 throw_scatter,
+                has_swoop,
             },
         );
         fx.pushed().to_vec()
@@ -275,11 +276,11 @@ mod tests {
     }
 
     /// `standing_undistracted_swoop_player_scatters_single_direction`,
-    /// `hypnotized_not_confused_thrown_player_is_still_distracted`: the Swoop step is not
-    /// ported; a swooper who was prone or distracted, or whose throw was fumbled, scatters as
-    /// every other player.
+    /// `hypnotized_not_confused_thrown_player_is_still_distracted`: the Swoop step leads the
+    /// sequence of a standing, undistracted swooper on a throw scatter; a swooper who was prone
+    /// or distracted, or whose throw was fumbled, scatters as every other player.
     #[test]
-    fn a_swooping_player_is_unported_only_when_he_swoops() {
+    fn a_swooping_player_gets_the_swoop_step() {
         let swooper = |old: u32, result: i32| {
             let mut c = game();
             let mut skills = crate::state::SkillSet::EMPTY;
@@ -288,12 +289,14 @@ mod tests {
             let mut e = step(result);
             give(&mut e, ParamKey::OldDefenderState, old as i32);
             let mut fx = Box::new(Fx::new());
-            start(&mut c, &mut e, &mut fx)
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            fx.pushed().to_vec()
         };
-        assert_eq!(swooper(STANDING | BIT_ACTIVE, 0), Flow::Unported);
-        assert_eq!(swooper(STANDING | BIT_ACTIVE, 1), Flow::Unported);
-        assert_eq!(swooper(STANDING | BIT_ACTIVE, 2), Flow::Next);
-        assert_eq!(swooper(STANDING | BIT_HYPNOTIZED, 0), Flow::Next);
-        assert_eq!(swooper(PRONE, 0), Flow::Next);
+        assert_eq!(swooper(STANDING | BIT_ACTIVE, 0), swoop_seq(true, false, true));
+        assert_eq!(swooper(STANDING | BIT_ACTIVE, 1), swoop_seq(true, false, true));
+        assert_eq!(swooper(STANDING | BIT_ACTIVE, 0)[0].step, StepId::Swoop);
+        assert_eq!(swooper(STANDING | BIT_ACTIVE, 2), swoop_seq(false, false, false));
+        assert_eq!(swooper(STANDING | BIT_HYPNOTIZED, 0), swoop_seq(true, false, false));
+        assert_eq!(swooper(PRONE, 0), swoop_seq(true, false, false));
     }
 }

@@ -243,6 +243,11 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // Held only with their own apothecary mode (the round trip below refuses another).
         Some("ttmLanding") => kind::TTM_LANDING,
         Some("ttmHitPlayer") => kind::TTM_HIT_PLAYER,
+        // The failed landing of a fumbled kick, mode THROWN_PLAYER (the round trip refuses
+        // another).
+        Some("ktmFumbleApoKoInjury") => kind::KTM_FUMBLE,
+        // The eaten team-mate, mode THROWN_PLAYER, without an attacker.
+        Some("eatPlayer") if o.get("attackerId").is_none_or(Value::is_null) => kind::EAT_PLAYER,
         Some("foul") => kind::FOUL,
         // The dodge fall next to an arm bar player (the result's attacker), mode ATTACKER.
         Some("dropDodgeForSpp") => kind::DODGE_FOR_SPP,
@@ -762,16 +767,18 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::ThrowBomb, block_defender_id: None } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::ThrowBomb as i16))
         }
-        // A team-mate throw declared with the team-mate to throw.
+        // A team-mate throw or kick declared with the team-mate to throw.
         EngineAction::ActivatePlayer {
             player_id,
-            player_action: PlayerActionChoice::ThrowTeamMate,
+            player_action: choice @ (PlayerActionChoice::ThrowTeamMate | PlayerActionChoice::KickTeamMate),
             block_defender_id: Some(target),
-        } => Some(Action::new(
-            act::ACTIVATE_WITH_TARGET,
-            map.slot(player_id)? as i16,
-            ffb_fast::enums::PlayerAction::ThrowTeamMate as i16 | (map.slot(target)? as i16) << 8,
-        )),
+        } => {
+            let declared = match choice {
+                PlayerActionChoice::ThrowTeamMate => ffb_fast::enums::PlayerAction::ThrowTeamMate,
+                _ => ffb_fast::enums::PlayerAction::KickTeamMate,
+            };
+            Some(Action::new(act::ACTIVATE_WITH_TARGET, map.slot(player_id)? as i16, declared as i16 | (map.slot(target)? as i16) << 8))
+        }
         // A pass or a hand-over declared with the receiver.
         EngineAction::ActivatePlayer {
             player_id,

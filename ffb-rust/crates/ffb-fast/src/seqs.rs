@@ -716,22 +716,43 @@ fn foul_build(seq: &mut Builder, params: &FoulParams) {
     seq.add(StepId::EndFouling, &[]);
 }
 
-/// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams` without the Swoop step (the
-/// caller turns a swooping player away). The state is the `PlayerState` id.
+/// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
+/// id.
 pub struct ScatterPlayerParams {
     pub thrown_player: Slot,
     pub thrown_player_state: Option<i32>,
     pub thrown_player_has_ball: bool,
     pub thrown_player_coordinate: Coord,
     pub throw_scatter: bool,
+    /// The leading SWOOP step.
+    pub has_swoop: bool,
 }
 
-/// `ScatterPlayer::build_sequence` with `has_swoop` false.
+/// `ScatterPlayer::build_sequence`.
 pub fn scatter_player(fx: &mut Fx, params: &ScatterPlayerParams) {
-    emit(fx, &templates!(1)[0], |seq| scatter_player_build(seq, params));
+    emit(fx, &templates!(2)[params.has_swoop as usize], |seq| scatter_player_build(seq, params));
 }
 
 fn scatter_player_build(seq: &mut Builder, params: &ScatterPlayerParams) {
+    if params.has_swoop {
+        let mut swoop = [(K::ThrownPlayerHasBall, params.thrown_player_has_ball as i32); 6];
+        swoop[1] = (K::ThrowScatter, params.throw_scatter as i32);
+        swoop[2] = (K::GotoLabelOnFallDown, Label::APOTHECARY_HIT_PLAYER as i32);
+        let mut n = 3;
+        if params.thrown_player != crate::board::NO_SLOT {
+            swoop[n] = (K::ThrownPlayerId, params.thrown_player as i32);
+            n += 1;
+        }
+        if let Some(state) = params.thrown_player_state {
+            swoop[n] = (K::ThrownPlayerState, state);
+            n += 1;
+        }
+        if params.thrown_player_coordinate.is_some() {
+            swoop[n] = (K::ThrownPlayerCoordinate, params.thrown_player_coordinate.pack() as i32);
+            n += 1;
+        }
+        seq.var(StepId::Swoop, &swoop[..n]);
+    }
     let mut init = [(K::ThrownPlayerHasBall, params.thrown_player_has_ball as i32); 5];
     init[1] = (K::ThrowScatter, params.throw_scatter as i32);
     let mut n = 2;
@@ -1188,19 +1209,22 @@ mod tests {
                 for thrown_player_has_ball in bools {
                     for thrown_player_coordinate in [Coord::NONE, Coord::new(0, 0), Coord::new(25, 14)] {
                         for throw_scatter in bools {
-                            sets.push(ScatterPlayerParams {
-                                thrown_player,
-                                thrown_player_state,
-                                thrown_player_has_ball,
-                                thrown_player_coordinate,
-                                throw_scatter,
-                            });
+                            for has_swoop in bools {
+                                sets.push(ScatterPlayerParams {
+                                    thrown_player,
+                                    thrown_player_state,
+                                    thrown_player_has_ball,
+                                    thrown_player_coordinate,
+                                    throw_scatter,
+                                    has_swoop,
+                                });
+                            }
                         }
                     }
                 }
             }
         }
-        check("scatter_player", &sets, |_| 0, scatter_player_build);
+        check("scatter_player", &sets, |p| p.has_swoop as usize, scatter_player_build);
 
         let mut sets = Vec::new();
         for i in 0..16 {
@@ -1499,6 +1523,7 @@ mod tests {
                     thrown_player_has_ball: false,
                     thrown_player_coordinate: Coord::NONE,
                     throw_scatter: false,
+                    has_swoop: false,
                 },
             )
         });
@@ -1510,6 +1535,28 @@ mod tests {
         assert_eq!(s[6].label, Label::APOTHECARY_HIT_PLAYER);
         assert_eq!((s[8].step, s[8].label), (EndScatterPlayer, Label::END));
         assert_eq!(s.iter().filter(|e| e.label == Label::APOTHECARY_HIT_PLAYER).count(), 1);
+    }
+
+    /// engine: scatter_player.rs::scatter_player_with_swoop_has_9_steps (10 at the newest
+    /// revision, as above): the SWOOP step leads, with the thrown player and his square.
+    #[test]
+    fn the_scatter_player_sequence_with_swoop_starts_with_swoop() {
+        let s = pushed(|fx| {
+            scatter_player(
+                fx,
+                &ScatterPlayerParams {
+                    thrown_player: 9,
+                    thrown_player_state: None,
+                    thrown_player_has_ball: false,
+                    thrown_player_coordinate: Coord::new(3, 4),
+                    throw_scatter: true,
+                    has_swoop: true,
+                },
+            )
+        });
+        assert_eq!((s.len(), s[0].step, s[1].step), (10, StepId::Swoop, StepId::InitScatterPlayer));
+        assert_eq!(s[0].p[crate::steps::swoop::THROWN], 10);
+        assert_eq!(Coord::unpack(s[0].p[crate::steps::swoop::COORDINATE]), Coord::new(3, 4));
     }
 
     /// generator/bb2025/end_player_action.rs and end_turn.rs tests.

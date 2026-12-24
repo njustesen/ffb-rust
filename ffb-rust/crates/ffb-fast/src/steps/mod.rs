@@ -147,6 +147,8 @@ use end_game::{
 pub mod always_hungry;
 pub mod throw_team_mate;
 pub mod end_throw_team_mate;
+pub mod eat_team_mate;
+pub mod swoop;
 pub mod init_throw_team_mate;
 // The coin and the choice to receive.
 pub mod coin_choice;
@@ -516,6 +518,8 @@ wired! {
     ThrowTeamMate => throw_team_mate,
     ResetToMove => reset_to_move,
     EndThrowTeamMate => end_throw_team_mate,
+    EatTeamMate => eat_team_mate,
+    Swoop => swoop,
     DispatchScatterPlayer => dispatch_scatter_player,
     InitScatterPlayer => init_scatter_player,
     EndScatterPlayer => end_scatter_player,
@@ -705,6 +709,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::UnchannelledFury => unchannelled_fury::command(ctx, e, a, fx),
         // The steps that wait for the answer to a skill-use question.
         StepId::SteadyFooting => steady_footing::command(ctx, e, a, fx),
+        StepId::Swoop => swoop::command(ctx, e, a, fx),
         StepId::Dauntless => dauntless::command(ctx, e, a, fx),
         StepId::Wrestle => wrestle::command(ctx, e, a, fx),
         StepId::BlockDodge => block_dodge::command(ctx, e, a, fx),

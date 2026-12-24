@@ -89,6 +89,8 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::AlwaysHungry, &[K::GotoLabelOnFailure, K::GotoLabelOnSuccess, K::ThrownPlayerId, K::IsKickedPlayer]),
     (StepId::DispatchScatterPlayer, &[K::ThrownPlayerId, K::ThrownPlayerState, K::ThrownPlayerHasBall, K::IsKickedPlayer, K::PassResultParam, K::OldDefenderState, K::UsingBullseye]),
     (StepId::EndScatterPlayer, &[K::ThrownPlayerId, K::ThrownPlayerState, K::ThrownPlayerHasBall, K::ThrownPlayerCoordinate, K::IsKickedPlayer, K::IsCarriedPlayer, K::OldDefenderState, K::KickedPlayerId, K::KickedPlayerState, K::KickedPlayerCoordinate, K::KickedPlayerHasBall]),
+    (StepId::EatTeamMate, &[K::ThrownPlayerId, K::ThrownPlayerCoordinate]),
+    (StepId::Swoop, &[K::ThrownPlayerId, K::ThrownPlayerHasBall, K::ThrownPlayerCoordinate, K::ThrownPlayerState, K::ThrowScatter, K::GotoLabelOnFallDown, K::CoordinateFrom, K::CoordinateTo, K::PassResultParam]),
     (StepId::EndThrowTeamMate, &[K::EndTurn, K::EndPlayerAction, K::ThrownPlayerId, K::ThrownPlayerState, K::ThrownPlayerHasBall, K::ThrownPlayerCoordinate, K::OldDefenderState, K::CheckForgo, K::BloodLustAction]),
     (StepId::InitScatterPlayer, &[K::ThrownPlayerId, K::ThrownPlayerState, K::ThrownPlayerHasBall, K::ThrownPlayerCoordinate, K::ThrowScatter, K::IsKickedPlayer, K::IsCarriedPlayer, K::PassResultParam, K::OldDefenderState, K::KickedPlayerId, K::KickedPlayerState, K::KickedPlayerCoordinate, K::KickedPlayerHasBall, K::UsingBullseye, K::UsingSwoop, K::Direction]),
     (StepId::InitThrowTeamMate, &[K::TargetCoordinate, K::GotoLabelOnEnd, K::ThrownPlayerId, K::IsKickedPlayer]),

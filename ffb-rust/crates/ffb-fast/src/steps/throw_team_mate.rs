@@ -7,10 +7,11 @@
 //! concession is no longer possible, the team's throw of the turn is used; one d6 against the
 //! distance and the pass modifiers of a team-mate throw (`passing::ttm_modifiers`); a throw
 //! that is not accurate is offered a re-roll once (the team re-roll); PASS_RESULT goes out and
-//! the sequence goes on. A declined offer publishes the first result without a die.
+//! the sequence goes on. A declined offer publishes the first result without a die. A kicked
+//! team-mate (`kicked`) is the same roll: the re-rolled action is KICK_TEAM_MATE and the team's
+//! kick of the turn is used.
 //!
-//! Unported, each at its branch: a kicked team-mate (KICK_TEAM_MATE is another re-rolled
-//! action); a thrower with The Ballista when the throw is not accurate (the skill is offered as
+//! Unported, each at its branch: a thrower with The Ballista when the throw is not accurate (the skill is offered as
 //! the re-roll source); an offer `reroll::offer` does not decide; every command but the
 //! answer to the offer.
 //!
@@ -78,14 +79,14 @@ fn pass_result(e: &Entry, fx: &mut Fx) -> Flow {
 /// `start` (`execute_step`: the hook).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
-    if e.p[RR] & F_KICKED != 0 {
-        return Flow::Unported;
-    }
+    // A kick re-rolls KICK_TEAM_MATE and spends the kick of the turn.
+    let kicked = e.p[RR] & F_KICKED != 0;
+    let rerolled = if kicked { action::KICK_TEAM_MATE } else { action::THROW_TEAM_MATE };
     pos.acting.set_flag(ap::HAS_PASSED, true);
     pos.g.thrower = pos.acting.slot;
     pos.g.concession_possible = false;
-    pos.active_turn().set_flag(td::TTM_USED, true);
-    let first = match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::THROW_TEAM_MATE) {
+    pos.active_turn().set_flag(if kicked { td::KTM_USED } else { td::TTM_USED }, true);
+    let first = match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, rerolled) {
         Answered::Unknown => return Flow::Unported,
         // Declined, or the re-roll did not work: the first result stands.
         Answered::Failed => return pass_result(e, fx),
@@ -110,7 +111,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if pos.players[thrower as usize].has_skill(SkillId::TheBallista) {
             return Flow::Unported;
         }
-        match reroll::ask(pos, &mut e.p[RR], 0, action::THROW_TEAM_MATE) {
+        match reroll::ask(pos, &mut e.p[RR], 0, rerolled) {
             Offer::Unknown => return Flow::Unported,
             Offer::Asked => return Flow::Continue,
             Offer::None => {}
@@ -313,7 +314,42 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(crate::rules::act::USE_SKILL, 1, SkillId::Bullseye as i16), &mut fx), Flow::Unported);
     }
 
-    /// Out of range: nothing is rolled or published. A kick and The Ballista are unported.
+    /// engine: `ktm_used_set_on_kicked_throw`, and `declined_reroll_keeps_rerolled_action_and_does_not_reroll`
+    /// for a kick: the kick of the turn is used (not the throw), the offer re-rolls
+    /// KICK_TEAM_MATE; declined, the first result goes out without another die; accepted, the
+    /// second roll stands.
+    #[test]
+    fn a_kick_uses_the_kick_of_the_turn_and_re_rolls_kick_team_mate() {
+        let kick = || {
+            let mut e = step();
+            assert_eq!(set_param(&mut e, &Param { key: ParamKey::IsKickedPlayer, v: 1 }), Recv::Pass);
+            e
+        };
+        let mut c = game(&[5], 1);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut kick(), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 0)]);
+        assert!(c.pos.turn[0].flag(td::KTM_USED) && !c.pos.turn[0].flag(td::TTM_USED));
+
+        let mut c = game(&[3], 1);
+        let mut e = kick();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((reroll::action_of(e.p[RR], 0), reroll::source_of(e.p[RR], 0)), (action::KICK_TEAM_MATE, source::TEAM));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 1)]);
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (1, 1));
+
+        let mut c = game(&[3, 6], 1);
+        let mut e = kick();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 0)]);
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
+    }
+
+    /// Out of range: nothing is rolled or published. The Ballista is unported.
     #[test]
     fn the_branches_that_are_not_ported() {
         let mut c = game(&[], 1);
@@ -322,11 +358,6 @@ mod tests {
         assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Next);
         assert!(published(&fx).is_empty());
         assert!(c.pos.turn[0].flag(td::TTM_USED));
-
-        let mut c = game(&[], 1);
-        let mut e = step();
-        set_param(&mut e, &Param { key: ParamKey::IsKickedPlayer, v: 1 });
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
 
         let mut c = game(&[3], 1);
         let mut skills = crate::state::SkillSet::EMPTY;

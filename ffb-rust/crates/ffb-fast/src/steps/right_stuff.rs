@@ -10,14 +10,14 @@
 //! whose fumbled team-mates land safely succeeds; a success goes to its label (a touchdown
 //! ends the turn, a ball on the square bounces); a failure is offered the team re-roll once
 //! (the answer: used with its Loner roll, or declined); the failed landing
-//! (`injury::handle_ttm_landing`) publishes the steady-footing context with the drop-player
-//! context of the thrown player (the turn ends when he had the ball).
+//! (`injury::handle_ttm_landing`, for a fumbled kick `injury::handle_ktm_fumble`) publishes the
+//! steady-footing context with the drop-player context of the thrown player (the turn ends when
+//! he had the ball).
 //!
 //! Unported, each at its branch: a failed roll of a player with Consummate Professional (the
 //! modifier options), and, while the re-roll is still open, of a player with Swoop, an unused
 //! single-die re-roll skill or Pro (they shape the dialog), or an offer `reroll::team_offer`
-//! does not decide; the failed landing of a fumbled kick (another injury type); an injury
-//! `injury::handle_ttm_landing` does not hold; every command but the two re-roll answers (the
+//! does not decide; an injury the two injury functions do not hold; every command but the two re-roll answers (the
 //! modifier choice, a skill use).
 //!
 //! Not held: the landing and completion statistics (no rule reads them), the selected
@@ -31,7 +31,7 @@ use crate::board::{Slot, NO_SLOT, SLOTS};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{Label, ParamKey, SkillId};
 use crate::geom::Coord;
-use crate::injury::{handle_ttm_landing, DropCtx, Sfc};
+use crate::injury::{handle_ktm_fumble, handle_ttm_landing, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::find_tacklezones;
 use crate::props::prop;
@@ -203,12 +203,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
         }
     }
-    // The failed landing.
-    if fumbled_ktm {
-        return Flow::Unported;
-    }
+    // The failed landing: a fumbled kick is `InjuryTypeFumbledKtmApoKo`.
     let thrower = ctx.pos.acting.slot;
-    let Some(injury) = handle_ttm_landing(ctx, thrower, thrown) else { return Flow::Unported };
+    let landed = if fumbled_ktm { handle_ktm_fumble(ctx, thrower, thrown) } else { handle_ttm_landing(ctx, thrower, thrown) };
+    let Some(injury) = landed else { return Flow::Unported };
     let context = DropCtx {
         injury,
         end_turn: has_ball,
@@ -449,10 +447,19 @@ mod tests {
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         assert_eq!((c.dice.1, c.pos.board.state(MATE)), (2, Some(PState(PRONE))));
 
-        let mut c = game(&[]);
+        // A fumbled kick (step_right_stuff.rs `fumbled_kick_injury_type`, bb2025
+        // InjuryTypeFumbledKtmApoKo): no landing die, no armour roll, the injury dice (3 + 3:
+        // stunned, which is a knock-out), the context in the mode THROWN_PLAYER.
+        let mut c = game(&[3, 3]);
         let mut e = step(2);
         init_param(&mut e, &Param { key: ParamKey::IsKickedPlayer, v: 1 });
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(c.dice.1, 2);
+        let p = published(&fx);
+        let Some(Sfc::Drop(d)) = Sfc::unpack(p[1].1) else { panic!() };
+        assert_eq!((d.injury.defender, d.injury.mode, d.injury.attacker), (MATE, ApothecaryMode::ThrownPlayer, THROWER));
+        assert_eq!((d.injury.base, d.injury.armor_broken, d.injury.kind), (crate::pstate::KNOCKED_OUT, true, crate::injury::kind::KTM_FUMBLE));
         // A published IS_KICKED_PLAYER is not taken.
         let mut e = step(2);
         give(&mut e, ParamKey::IsKickedPlayer, 1);
