@@ -111,6 +111,13 @@ pub mod action {
     pub const BLOOD_LUST: i16 = 18;
     /// The engine's "FOUL_APPEARANCE". No skill registers a source for it.
     pub const FOUL_APPEARANCE: i16 = 19;
+    /// The engine's "Getting Even" (`StepGettingEven` spells the action with Java's name): the
+    /// roll of a seriously injured player, who is not the acting player. No skill registers a
+    /// source for it.
+    pub const GETTING_EVEN: i16 = 20;
+    /// The engine's "ANIMOSITY": the roll of the thrower (the acting player, or the defender
+    /// of a Dump-Off). No skill registers a source for it.
+    pub const ANIMOSITY: i16 = 21;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -134,6 +141,8 @@ pub const ACTION_NAMES: &[&str] = &[
     "Escape",
     "Bloodlust",
     "com.fumbbl.ffb.skill.common.FoulAppearance",
+    "Getting Even",
+    "Animosity",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -904,7 +913,9 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::FOUL_APPEARANCE);
+        assert_eq!(ACTION_NAMES.len() as i16, action::ANIMOSITY);
+        assert_eq!(ACTION_NAMES[action::ANIMOSITY as usize - 1], "Animosity");
+        assert_eq!(ACTION_NAMES[action::GETTING_EVEN as usize - 1], "Getting Even");
         assert_eq!(ACTION_NAMES[action::FOUL_APPEARANCE as usize - 1], "com.fumbbl.ffb.skill.common.FoulAppearance");
         assert_eq!(ACTION_NAMES[action::ALWAYS_HUNGRY as usize - 1], "Always Hungry");
         assert_eq!(ACTION_NAMES[action::ESCAPE as usize - 1], "Escape");

@@ -142,6 +142,10 @@ pub mod act {
     /// chosen player's slot, `steps::NO_PLAYER` for nobody. Only `StepShadowing` and
     /// `StepTentacles` take it, each its own mode.
     pub const SHADOW_CHOICE: u8 = 34;
+    /// `Action::KeywordSelection { player_id, keywords }` with one official keyword: `a` = the
+    /// player's slot, `b` = the keyword (index of `state::keyword::NAMES`). Only
+    /// `StepApothecary` takes it (the keyword to get even with).
+    pub const KEYWORD_SELECTION: u8 = 35;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

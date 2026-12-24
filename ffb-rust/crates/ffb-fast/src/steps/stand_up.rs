@@ -34,7 +34,9 @@ use crate::pstate::{MOVING, PRONE};
 use crate::reroll::{self, action, Answered, Offer};
 use crate::rules::{Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{ap, stat, td, Position};
+#[cfg(test)]
+use crate::state::stat;
+use crate::state::{ap, td, Position};
 use crate::steps::Field;
 
 pub const GOTO_ON_FAILURE: usize = 0;
@@ -121,7 +123,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     let p = &pos.players[slot as usize];
-    if p.stats[stat::MA] >= MINIMUM_MOVE_TO_STAND_UP || p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
+    if pos.ma(slot) >= MINIMUM_MOVE_TO_STAND_UP || p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
         if let Some(ps) = pos.board.state(slot) {
             pos.board.set_state(slot, ps.change_base(MOVING));
         }

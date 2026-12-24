@@ -32,7 +32,9 @@ use crate::reroll::{has_unused_skill_with, skill_roll_successful, team_offer_any
 use crate::rules::{act, Action, Ctx};
 use crate::select::has_ball;
 use crate::stack::Entry;
-use crate::state::{ap, stat, Position};
+#[cfg(test)]
+use crate::state::stat;
+use crate::state::{ap, Position};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const DEFENDER_POSITION: usize = 0;
@@ -165,7 +167,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                 continue;
             }
             // Once per point of movement: `movement_with_modifiers() > shadowing_count`.
-            if pos.players[s as usize].stats[stat::MA] as i32 <= pos.shadowing_count(s) as i32 {
+            if pos.ma(s) as i32 <= pos.shadowing_count(s) as i32 {
                 continue;
             }
             // A shadower: the question to the other coach.

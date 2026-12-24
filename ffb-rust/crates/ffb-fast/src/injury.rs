@@ -99,7 +99,9 @@ use crate::props::prop;
 use crate::pstate::{BADLY_HURT, BANNED, HIT_ON_GROUND, KNOCKED_OUT, PRONE, RESERVE, RIP, SERIOUS_INJURY, STUNNED};
 use crate::rules::Ctx;
 use crate::select::has_ball;
-use crate::state::{ind, stat, PlayerData, Position};
+#[cfg(test)]
+use crate::state::stat;
+use crate::state::{ind, PlayerData, Position};
 use crate::steps::catch_scatter_throw_in::mode as catch_mode;
 
 /// The injury types of a fall, as the value of INJURY_TYPE and inside a steady-footing
@@ -478,7 +480,7 @@ pub fn team_has_apothecary(pos: &Position, slot: Slot) -> bool {
 pub fn armour_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, modifier: i32) -> bool {
     let d1 = ctx.dice.d6(RollKind::Armour);
     let d2 = ctx.dice.d6(RollKind::Armour);
-    d1 + d2 + modifier >= ctx.pos.players[defender as usize].stats[stat::AV] as i32
+    d1 + d2 + modifier >= ctx.pos.av(defender) as i32
 }
 
 /// `CasualtyModifierFactory::find_modifiers`, summed: Decay adds one, and each niggling injury
@@ -576,7 +578,7 @@ pub fn handle_dodge_for_spp<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, arm_bar: 
     if defender as usize >= SLOTS || arm_bar as usize >= SLOTS || !plain_defender(&ctx.pos.players[defender as usize]) {
         return None;
     }
-    let av = ctx.pos.players[defender as usize].stats[stat::AV] as i32;
+    let av = ctx.pos.av(defender) as i32;
     // `has_av_or_inj_skill`: none against a defender who ignores the modifiers of skills.
     let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     let adds = (!ignores && ctx.pos.players[arm_bar as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)) as i32;
@@ -658,7 +660,7 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     if !plain_defender(&ctx.pos.players[defender as usize]) || has_modification_skill(a) || a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) {
         return None;
     }
-    let av = ctx.pos.players[defender as usize].stats[stat::AV] as i32;
+    let av = ctx.pos.av(defender) as i32;
     // `find_armor_modifiers`: nothing of the attacker against a defender who ignores the
     // armour modifiers of skills; his Mighty Blow then goes on the injury roll.
     let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
@@ -709,7 +711,7 @@ pub fn handle_savagery<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
     if !plain_defender(&ctx.pos.players[defender as usize]) || has_modification_skill(a) || a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) {
         return None;
     }
-    let av = ctx.pos.players[defender as usize].stats[stat::AV] as i32;
+    let av = ctx.pos.av(defender) as i32;
     // `find_armor_modifiers`: nothing against a defender who ignores the modifiers of skills.
     let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     let claws = !ignores && a.has_skill(SkillId::Claw) && av > 8;
@@ -826,7 +828,7 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) ->
     if d.has_prop(prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS) {
         return None;
     }
-    let av = d.stats[stat::AV] as i32;
+    let av = ctx.pos.av(defender) as i32;
     let niggling = d.niggling > 0;
     let dirty_player = a.has_skill(SkillId::DirtyPlayer);
     let net = net_foul_assists(&ctx.pos, attacker, defender);

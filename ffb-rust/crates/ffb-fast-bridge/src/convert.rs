@@ -26,20 +26,47 @@ pub struct SlotMap {
     pub ids: Vec<String>,
     /// The id of the home team and of the away team.
     pub teams: [String; 2],
+    /// The custom keywords of the players of the two teams, as Java's `key(name)` (trimmed,
+    /// lower case), in that order (`Keyword.compareTo` of two custom keywords) and without
+    /// repeats. A custom keyword is `keyword::OFFICIAL` + its place here in the fast core.
+    pub customs: Vec<String>,
 }
 
 impl SlotMap {
     pub fn of(game: &Game) -> Result<SlotMap, String> {
         let mut ids = vec![String::new(); SLOTS];
+        let mut customs: Vec<String> = Vec::new();
         for (base, team) in [(0, &game.team_home), (TEAM_SLOTS, &game.team_away)] {
             if team.players.len() > TEAM_SLOTS {
                 return Err(format!("team {} has {} players, above {TEAM_SLOTS} slots", team.id, team.players.len()));
             }
             for (i, p) in team.players.iter().enumerate() {
                 ids[base + i] = p.id.clone();
+                for k in &p.keywords {
+                    if let ffb_model::enums::Keyword::CUSTOM(c) = newest_keyword(k) {
+                        customs.push(c.key().to_string());
+                    }
+                }
             }
         }
-        Ok(SlotMap { ids, teams: [game.team_home.id.clone(), game.team_away.id.clone()] })
+        customs.sort();
+        customs.dedup();
+        Ok(SlotMap { ids, teams: [game.team_home.id.clone(), game.team_away.id.clone()], customs })
+    }
+
+    /// A keyword as the fast core holds it: the place of an official keyword in
+    /// `keyword::NAMES` (`Keyword::sort_key`), `keyword::OFFICIAL` + its place in `customs` for
+    /// a custom keyword of the match. `None`: a custom keyword no player of the match has, or
+    /// one beyond `keyword::CUSTOMS`.
+    pub fn keyword(&self, name: &str) -> Option<u8> {
+        use ffb_fast::state::keyword;
+        match newest_keyword(name) {
+            ffb_model::enums::Keyword::CUSTOM(c) => {
+                let i = self.customs.iter().position(|k| k == c.key())?;
+                (i < keyword::CUSTOMS).then_some((keyword::OFFICIAL + i) as u8)
+            }
+            k => keyword::NAMES.iter().position(|n| *n == k.get_name()).map(|i| i as u8),
+        }
     }
 
     /// Whether the map is still the game's: every player of the two team lists has the slot of
@@ -353,7 +380,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         shadowers.0[at] = s;
         shadowers.1[at] = shadowers.1[at].checked_add(1).ok_or("Shadowing rolls of one player")?;
     }
-    let g = Scalars {
+    let mut g = Scalars {
         status: fe::GameStatus::from_u8(game.status as u8),
         turn_mode: fe::TurnMode::from_u8(game.turn_mode as u8),
         turn_mode_null: game.turn_mode_null,
@@ -520,8 +547,8 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             }
             bits
         },
-        drive_end_unheld: !game.zapped_players.is_empty()
-            || game.team_home.players.iter().chain(game.team_away.players.iter()).any(|p| p.has_active_enhancement("Dodgy Snack")),
+        // (The Dodgy Snack is held: the player overlay.)
+        drive_end_unheld: !game.zapped_players.is_empty(),
         // What `InjuryTypeFoul`, `StepFoul` and the referee (`sneaky_git_behaviour::referee`)
         // read outside the players and the board, each asked as they ask it.
         foul_unheld: {
@@ -628,6 +655,8 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             Some("Drive Bonus ReRoll") => ffb_fast::reroll::named::DRIVE_BONUS,
             Some(_) => ffb_fast::reroll::named::NOT_DECIDED,
         },
+        // Filled with the players below (`player_split`).
+        overlay: ffb_fast::state::Overlay::EMPTY,
     };
     let mut move_squares = MoveSquares::EMPTY;
     if fm.move_squares.len() > MoveSquares::CAP {
@@ -645,7 +674,13 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     for s in 0..SLOTS {
         let Some(id) = map.id(s as Slot) else { continue };
         let p = game.player(id).ok_or_else(|| format!("player {id} not found"))?;
-        players[s] = player_data(p)?;
+        let (data, over) = player_split(p, map)?;
+        players[s] = data;
+        for (kind, value) in over {
+            if !g.overlay.add(s as Slot, kind, value) {
+                return Err("more player overlay entries than the position holds".into());
+            }
+        }
         used[s] = player_used(p);
     }
     Ok(Position {
@@ -684,8 +719,70 @@ pub fn player_used(p: &ffb_model::model::player::Player) -> SkillSet {
     used
 }
 
-/// What the rules read of a model `Player` (F3.2).
-pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, String> {
+/// The source of the enhancement `Game::add_hatred` gives a player, before the keyword's name.
+const GETTING_EVEN: &str = "Getting Even ";
+/// The enhancement of the kick-off result (`handle_dodgy_snack`).
+const DODGY_SNACK: &str = "Dodgy Snack";
+
+/// `Keyword::for_name` of the newest server revision.
+fn newest_keyword(name: &str) -> ffb_model::enums::Keyword {
+    ffb_model::enums::Keyword::for_name_at(name, ffb_model::model::server_revision::ServerRevision::newest())
+}
+
+/// A model `Player` split into what the player table holds (the player without what he gained
+/// or lost in this game by Getting Even and the Dodgy Snack) and his overlay entries (kind,
+/// value).
+pub fn player_split(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<(PlayerData, Vec<(u8, u8)>), String> {
+    use ffb_fast::state::{ov, snacked, stat};
+    let mut even: Vec<&str> = Vec::new();
+    for (source, _) in &p.temporary_skill_sources {
+        if source.starts_with(GETTING_EVEN) && !even.contains(&source.as_str()) {
+            even.push(source);
+        }
+    }
+    let snack = p.has_active_enhancement(DODGY_SNACK);
+    if even.is_empty() && !snack {
+        return Ok((player_data(p, map)?, Vec::new()));
+    }
+    let mut over = Vec::new();
+    let mut base = p.clone();
+    if !even.is_empty() {
+        // Each of these enhancements is the skill Hatred with the keyword as its value, and
+        // nothing else; `remove_enhancements` takes one temporary Hatred away for each, which
+        // are these when the player has no other temporary Hatred.
+        let hatreds = p.temporary_skills.iter().filter(|s| s.skill_id == ffb_model::enums::SkillId::Hatred).count();
+        if hatreds != even.len() || p.temporary_skill_sources.iter().filter(|(s, _)| s.starts_with(GETTING_EVEN)).count() != even.len() {
+            return Err("a hatred gained by Getting Even next to another temporary Hatred".into());
+        }
+        for source in &even {
+            // The fast core gains only keywords of the match's players.
+            let Some(k) = map.keyword(&source[GETTING_EVEN.len()..]) else {
+                return Err(format!("a hatred gained by Getting Even of a keyword no player of the match has ({source})"));
+            };
+            base.remove_enhancements(source);
+            over.push((ov::HATRED, k));
+        }
+    }
+    if snack {
+        base.remove_enhancements(DODGY_SNACK);
+        over.push((ov::SNACK, 0));
+    }
+    let d = player_data(&base, map)?;
+    // The fast core's Dodgy Snack: one decrement within the stat's limits. Any other set of
+    // modifiers under that name, or another modifier whose limit it would take over, is not it.
+    if snack
+        && (snacked(d.stats[stat::MA], 1, 9) as i32 != p.movement_with_modifiers()
+            || snacked(d.stats[stat::AV], 3, 11) as i32 != p.armour_with_modifiers()
+            || [d.stats[stat::ST] as i32, d.stats[stat::AG] as i32, d.stats[stat::PA] as i32]
+                != [p.strength_with_modifiers(), p.agility_with_modifiers(), p.passing_with_modifiers()])
+    {
+        return Err("a Dodgy Snack that is not MA - 1 and AV - 1 on the player's own stats".into());
+    }
+    Ok((d, over))
+}
+
+/// What the rules read of a model `Player` (F3.2), with everything he has now.
+pub fn player_data(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<PlayerData, String> {
     let stats = [
         small(p.movement_with_modifiers(), "MA")?,
         small(p.strength_with_modifiers(), "ST")?,
@@ -723,10 +820,57 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
     d.can_pass = p.passing != 0;
     d.niggling = small(p.niggling_injury_count(), "niggling injuries")?;
     // `getting_even_keywords`: the attacker's half (the newest revision's keyword table).
-    d.get_even_with = p
-        .keywords
-        .iter()
-        .any(|k| ffb_model::enums::Keyword::for_name_at(k, ffb_model::model::server_revision::ServerRevision::newest()).is_can_get_even_with());
+    for k in &p.keywords {
+        if newest_keyword(k).is_can_get_even_with() {
+            d.get_even |= match map.keyword(k) {
+                Some(i) => 1u64 << i,
+                None => ffb_fast::state::keyword::UNHELD,
+            };
+        }
+    }
+    // The defender's half: the values of his Hatred, each split on ';'. A keyword no player of
+    // the match has takes nothing away.
+    if p.has_skill_property_in(
+        ffb_model::enums::Rules::Bb2025,
+        ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_SKULL,
+    ) {
+        let mut hated: Vec<String> = p.temporary_skill_values(ffb_model::enums::SkillId::Hatred).into_iter().collect();
+        hated.extend(p.skill_value_excluding_temporary_ones(ffb_model::enums::SkillId::Hatred));
+        for v in hated {
+            for part in v.split(';') {
+                if let Some(i) = map.keyword(part) {
+                    d.hates |= 1u64 << i;
+                }
+            }
+        }
+    }
+    // `SkillMechanic::animosity_exists` (bb2025): the catcher's keywords, and the values of the
+    // thrower's skill (`animosity_values`), both through `Keyword::for_name` and compared by
+    // their lower-case names, which is the keyword of the fast core ("all" apart).
+    let unheld = ffb_fast::state::keyword::UNHELD;
+    for k in &p.keywords {
+        d.keywords |= map.keyword(k).map_or(unheld, |i| 1u64 << i);
+    }
+    if let Some(animosity) =
+        p.skill_id_with_property(ffb_model::model::property::named_properties::NamedProperties::HAS_TO_ROLL_TO_PASS_BALL_ON)
+    {
+        let mut values: Vec<String> = p.temporary_skill_values(animosity).into_iter().collect();
+        values.push(p.skill_value_excluding_temporary_ones(animosity).unwrap_or_else(|| "all".to_string()));
+        for v in values {
+            for part in v.split(';') {
+                if newest_keyword(part).get_name().to_lowercase() == "all" {
+                    d.animosity_all = true;
+                }
+                match map.keyword(part) {
+                    Some(i) => d.animosity |= 1u64 << i,
+                    // A keyword no player of the match has matches no catcher, unless the match
+                    // has custom keywords that are not held.
+                    None if map.customs.len() > ffb_fast::state::keyword::CUSTOMS => d.animosity |= unheld,
+                    None => {}
+                }
+            }
+        }
+    }
     d.mighty_blow = small(p.get_skill_value_int(ffb_model::enums::SkillId::MightyBlow, 1), "Mighty Blow value")?;
     d.blood_lust = small(p.get_skill_value_int(ffb_model::enums::SkillId::BloodLust, 2), "Blood Lust value")?;
     d.loner = small(
@@ -1008,6 +1152,119 @@ mod tests {
         }
     }
 
+    /// `Game::add_hatred` for the home team's third player.
+    fn gain_hatred(x: &mut Game) {
+        let id = x.team_home.players[2].id.clone();
+        let orc = ffb_model::model::keyword::Keyword::for_name_at("Orc", ffb_model::model::server_revision::ServerRevision::newest());
+        ffb_model::model::change::model_change_processor::add_hatred(x, &id, orc).unwrap();
+    }
+
+    /// The enhancement of `handle_dodgy_snack` for the away team's second player.
+    fn eat_snack(x: &mut Game) {
+        use ffb_model::model::player::{stat_limit, STAT_AV, STAT_MA};
+        let p = &mut x.team_away.players[1];
+        p.add_temporary_stat_mod_limited("Dodgy Snack", STAT_MA, -1, stat_limit(ffb_model::enums::Rules::Bb2025, STAT_MA));
+        p.add_temporary_stat_mod_limited("Dodgy Snack", STAT_AV, -1, stat_limit(ffb_model::enums::Rules::Bb2025, STAT_AV));
+    }
+
+    /// What a player gained by Getting Even and lost to the Dodgy Snack is in the overlay, and
+    /// the player table is the one of the game without them; the stats the fast core reads
+    /// through the overlay are the engine's. The keyword names are the engine's, in its order.
+    /// The keyword masks of the player table give the engine's own `animosity_exists` (bb2025
+    /// `SkillMechanic`) for every thrower value and catcher keyword list tried.
+    #[test]
+    fn the_animosity_masks_answer_as_the_engines_mechanic() {
+        use ffb_mechanics::skill_mechanic::SkillMechanic as _;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let g = new_oracle_game(3, "lineman", "lineman");
+        let values: [Option<&str>; 9] =
+            [None, Some("all"), Some("ALL"), Some("Goblin"), Some("goblin;Troll"), Some("Slann"), Some(" dark ELF ;Orc"), Some("Pirate"), Some("Orc;")];
+        let keyword_lists: [&[&str]; 7] = [&[], &["Goblin"], &["Lineman", "troll"], &["Slann"], &["Dark Elf", "Human"], &[""], &["all"]];
+        let mut rolls = 0;
+        for temporary in [None, Some("Human"), Some("all")] {
+            for value in values {
+                for keywords in keyword_lists {
+                    let mut game = g.game().clone();
+                    // Another player of the match carries the custom keywords, so they are held.
+                    game.team_away.players[0].keywords = vec!["Slann".into(), "dark elf".into()];
+                    let thrower = &mut game.team_home.players[1];
+                    thrower.starting_skills.push(match value {
+                        Some(v) => SkillWithValue::with_value(ffb_model::enums::SkillId::Animosity, v),
+                        None => SkillWithValue::new(ffb_model::enums::SkillId::Animosity),
+                    });
+                    if let Some(v) = temporary {
+                        thrower.temporary_skills.push(SkillWithValue::with_value(ffb_model::enums::SkillId::Animosity, v));
+                    }
+                    game.team_home.players[2].keywords = keywords.iter().map(|k| k.to_string()).collect();
+                    let want = {
+                        let _at = ffb_model::model::server_revision::LoadingRevision::set(game.server_revision);
+                        ffb_mechanics::bb2025::skill_mechanic::SkillMechanic::new()
+                            .animosity_exists(&game.team_home.players[1], &game.team_home.players[2])
+                    };
+                    let map = SlotMap::of(&game).unwrap();
+                    let mut pos = position_of(&game, &map).unwrap();
+                    pos.g.thrower = 1;
+                    let got = ffb_fast::steps::pass_steps::animosity::animosity_exists(&pos, 3);
+                    assert_eq!(got, Some(want), "temporary {temporary:?} value {value:?} catcher {keywords:?}");
+                    rolls += want as u32;
+                    // A thrower without the skill rolls for nobody.
+                    pos.g.thrower = 3;
+                    assert_eq!(ffb_fast::steps::pass_steps::animosity::animosity_exists(&pos, 3), Some(false));
+                }
+            }
+        }
+        assert!(rolls > 40 && rolls < 3 * 9 * 7 - 20, "{rolls}");
+    }
+
+    #[test]
+    fn the_overlay_holds_the_hatred_and_the_snack_apart_from_the_table() {
+        use ffb_fast::state::{keyword, ov, OvEntry};
+        for (i, k) in ffb_model::model::keyword::Keyword::OFFICIAL.iter().enumerate() {
+            assert_eq!(keyword::NAMES[i], k.get_name());
+        }
+        assert_eq!(keyword::NAMES.len(), keyword::OFFICIAL);
+        let g = new_oracle_game(3, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        for (i, name) in keyword::NAMES.iter().enumerate() {
+            assert_eq!(map.keyword(name), Some(i as u8));
+        }
+        assert_eq!(map.keyword("Pirate"), None);
+        // The custom keywords of the match's players follow the official ones, by their key.
+        let mut with = g.game().clone();
+        with.team_away.players[0].keywords.push("Slann".into());
+        with.team_home.players[4].keywords.push(" dark elf ".into());
+        with.team_home.players[5].keywords.push("Dark Elf".into());
+        let customs = SlotMap::of(&with).unwrap();
+        assert_eq!(customs.customs, ["dark elf", "slann"]);
+        assert_eq!((customs.keyword("DARK ELF"), customs.keyword("slann"), customs.keyword("Pirate")), (Some(45), Some(46), None));
+        let d = player_data(&with.team_home.players[4], &customs).unwrap();
+        assert_eq!(d.get_even & (1 << 45), 1 << 45);
+        assert_eq!(player_data(&with.team_home.players[4], &map).unwrap().get_even & keyword::UNHELD, keyword::UNHELD);
+        let base = position_of(g.game(), &map).unwrap();
+        assert!(!base.g.overlay.any());
+        let mut game = g.game().clone();
+        gain_hatred(&mut game);
+        eat_snack(&mut game);
+        let pos = position_of(&game, &map).unwrap();
+        let hater = map.slot(&game.team_home.players[2].id).unwrap();
+        let eater = map.slot(&game.team_away.players[1].id).unwrap();
+        assert_eq!(
+            pos.g.overlay.entries(),
+            &[OvEntry { slot: hater, kind: ov::HATRED, value: 22 }, OvEntry { slot: eater, kind: ov::SNACK, value: 0 }]
+        );
+        assert_eq!(pos.g.overlay.hated(hater), 1 << 22);
+        for s in 0..SLOTS {
+            assert_eq!(pos.players[s], base.players[s], "slot {s}");
+        }
+        let p = &game.team_away.players[1];
+        assert_eq!((pos.ma(eater) as i32, pos.av(eater) as i32), (p.movement_with_modifiers(), p.armour_with_modifiers()));
+        assert_eq!(pos.ma(eater), base.ma(eater) - 1);
+        assert_eq!((pos.ma(hater), pos.av(hater)), (base.ma(hater), base.av(hater)));
+        // Another set of modifiers under the name is not the fast core's snack.
+        game.team_away.players[1].add_temporary_stat_mod("Dodgy Snack", ffb_model::model::player::STAT_MA, -1);
+        assert!(position_of(&game, &map).is_err());
+    }
+
     #[test]
     fn a_changed_field_shows_in_the_diff() {
         let mut g = new_oracle_game(3, "lineman", "lineman");
@@ -1079,6 +1336,10 @@ mod tests {
             ("masters of undeath", Box::new(|x| x.team_away.special_rules.push(
                 ffb_model::model::SpecialRule::MASTERS_OF_UNDEATH.get_rule_name().into()))),
             ("get-even keyword", Box::new(|x| x.team_home.players[1].keywords.push("Troll".into()))),
+            ("hated keyword", Box::new(|x| x.team_home.players[1].starting_skills.push(
+                ffb_model::model::skill_def::SkillWithValue::with_value(ffb_model::enums::SkillId::Hatred, "orc;Elf")))),
+            ("gained hatred", Box::new(gain_hatred)),
+            ("dodgy snack", Box::new(eat_snack)),
             ("pass skill used", Box::new(|x| x.pass_skill_used = !x.pass_skill_used)),
             ("pass result", Box::new(|x| x.pass_result = Some("INACCURATE".into()))),
             ("interceptor", Box::new(|x| x.pass_interceptor_id = Some(x.team_away.players[0].id.clone()))),

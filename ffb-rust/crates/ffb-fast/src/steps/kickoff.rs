@@ -790,7 +790,7 @@ pub mod result_roll {
 /// | Weather Change | d6, d6; nice weather without a touchback: up to three d8 | the weather; exhausted players to RESERVE in sweltering heat; the gust moves the ball, leaving the bounds is a touchback; TOUCHBACK published | - |
 /// | Quick Snap | d3 | the receiving team plays in QUICK_SNAP mode, its marked players inactive, until END_TURN (nobody active: on at once) | a placement |
 /// | Charge | d3 | no kicking player free of tackle zones: KICKOFF mode, on; else the player choice, and nobody chosen: KICKOFF mode, on | a chosen player (the blitz turn) |
-/// | Dodgy Snack | d6, d6 | - | the random players and their snack rolls (the enhancement is not held) |
+/// | Dodgy Snack | d6, d6; a random player of the lower team (both on a tie); a d6 each | a 1: the player to the reserves; else the snack (`ov::SNACK`: MA - 1 and AV - 1 to the end of the drive); the state-dependent properties | a full overlay, the partner enhancement |
 /// | Pitch Invasion | d6, d6, d3 | - | the stuns (`stun_player`) |
 ///
 /// A step that has no result waits (the engine's `cont`).
@@ -808,7 +808,7 @@ pub mod apply_kickoff_result {
     use crate::pstate::{EXHAUSTED, PRONE, RESERVE};
     use crate::rules::{act, Action, Ctx};
     use crate::stack::Entry;
-    use crate::state::{ind, Position};
+    use crate::state::{ind, ov, Position};
     use crate::steps::catch_scatter_throw_in::DIRECTIONS;
     use crate::steps::end_turn::set_turn_mode;
     use crate::steps::{Field, FieldKind};
@@ -1191,9 +1191,51 @@ pub mod apply_kickoff_result {
                 Flow::Next
             }
             result::DODGY_SNACK => {
-                ctx.dice.d6(RollKind::Kickoff);
-                ctx.dice.d6(RollKind::Kickoff);
-                Flow::Unported
+                let roll_home = ctx.dice.d6(RollKind::Kickoff);
+                let roll_away = ctx.dice.d6(RollKind::Kickoff);
+                // The team with the lower roll (both on a tie) has a random player on the
+                // pitch targeted: both picks first, the home team's before the away team's.
+                let mut picked = [crate::board::NO_SLOT; 2];
+                for (i, of_home) in [true, false].into_iter().enumerate() {
+                    let targeted = if of_home { roll_away >= roll_home } else { roll_home >= roll_away };
+                    if !targeted {
+                        continue;
+                    }
+                    let mut on_pitch = [crate::board::NO_SLOT; TEAM_SLOTS];
+                    let mut n = 0;
+                    for s in team_slots(of_home) {
+                        if ctx.pos.board.coord(s as Slot).is_on_pitch() {
+                            on_pitch[n] = s as Slot;
+                            n += 1;
+                        }
+                    }
+                    if n > 0 {
+                        picked[i] = on_pitch[ctx.dice.range(n as u32, RollKind::Kickoff) as usize];
+                    }
+                }
+                // Then a d6 for each: a 1 sends him to the reserves, anything else is the
+                // snack (MA - 1 and AV - 1 for the drive; nothing for a player who has it).
+                let mut held = true;
+                for slot in picked {
+                    if slot == crate::board::NO_SLOT {
+                        continue;
+                    }
+                    let roll = ctx.dice.d6(RollKind::Kickoff);
+                    let pos = &mut ctx.pos;
+                    if roll == 1 {
+                        if let Some(st) = pos.board.state(slot) {
+                            pos.board.set_state(slot, st.change_base(RESERVE));
+                        }
+                        crate::steps::end_turn::put_player_into_box(pos, slot);
+                    } else {
+                        held &= pos.g.overlay.add(slot, ov::SNACK, 0);
+                    }
+                }
+                // The overlay is full, or the partner enhancement is in play: after the dice.
+                if !held || !super::update_player_state_dependent_properties(&mut ctx.pos) {
+                    return Flow::Unported;
+                }
+                Flow::Next
             }
             result::PITCH_INVASION => {
                 ctx.dice.d6(RollKind::Kickoff);
@@ -1724,6 +1766,57 @@ mod tests {
             assert_eq!(c.pos.turn[1].cheering_fans_block_assist, 1);
             assert_eq!(c.pos.turn[0].cheering_fans_block_assist, c.pos.g.home_additional_assists);
         }
+    }
+
+    /// step_apply_kickoff_result.rs `dodgy_snack_targets_lower_roll_team_player`,
+    /// `dodgy_snack_roll_of_one_benches_the_player`, `dodgy_snack_applies_the_stat_limits`: the
+    /// dice in the engine's order (d6 home, d6 away, the picks home then away, a d6 each).
+    #[test]
+    fn dodgy_snack_benches_or_feeds_a_random_player_of_the_lower_team() {
+        use crate::dice::RollKind::Kickoff as K;
+        use crate::state::{ov, stat};
+        let (mut benched, mut fed) = (0, 0);
+        for seed in 0..60 {
+            let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(seed), path: Path::EMPTY };
+            // Three home players and two away players on the pitch, one more of each in a box.
+            let on: [Slot; 5] = [1, 4, 6, 33, 40];
+            for (i, s) in on.into_iter().enumerate() {
+                stand(&mut c, s, Coord::new(3 + i as i8, 5));
+                c.pos.players[s as usize].stats[stat::MA] = 6;
+                c.pos.players[s as usize].stats[stat::AV] = 9;
+            }
+            c.pos.board.set_state(2, PState(crate::pstate::RESERVE));
+            c.pos.board.set_coord(2, Coord::new(crate::geom::RSV_HOME_X, 0));
+            let mut probe = SeededDice::new(seed);
+            let (h, a) = (probe.d6(K), probe.d6(K));
+            let mut want = Vec::new();
+            if a >= h {
+                want.push([1, 4, 6][probe.range(3, K) as usize]);
+            }
+            if h >= a {
+                want.push([33, 40][probe.range(2, K) as usize]);
+            }
+            let rolls: Vec<i32> = want.iter().map(|_| probe.d6(K)).collect();
+            assert_eq!(apply(&mut c, result::DODGY_SNACK, &mut Fx::new()).0, Flow::Next);
+            assert_eq!(c.dice.calls, probe.calls, "seed {seed}");
+            for s in on {
+                let at = want.iter().position(|w| *w == s);
+                let roll = at.map(|i| rolls[i]);
+                let is_benched = roll == Some(1);
+                let is_fed = roll.is_some_and(|r| r > 1);
+                assert_eq!(c.pos.board.state(s).unwrap().base() == crate::pstate::RESERVE, is_benched, "seed {seed} slot {s}");
+                assert_eq!(c.pos.board.coord(s).is_box(), is_benched);
+                assert_eq!(c.pos.g.overlay.has(s, ov::SNACK), is_fed);
+                assert_eq!((c.pos.ma(s), c.pos.av(s)), if is_fed { (5, 8) } else { (6, 9) });
+                benched += is_benched as u32;
+                fed += is_fed as u32;
+            }
+        }
+        assert!(benched > 3 && fed > 30, "benched {benched}, fed {fed}");
+        // The limits of the stats (`stat_limit`: MA 1 to 9, AV 3 to 11), and 0 stays 0.
+        use crate::state::snacked;
+        assert_eq!((snacked(1, 1, 9), snacked(2, 1, 9), snacked(0, 1, 9), snacked(11, 1, 9)), (1, 1, 0, 9));
+        assert_eq!((snacked(3, 3, 11), snacked(4, 3, 11), snacked(12, 3, 11), snacked(13, 3, 11)), (3, 3, 11, 11));
     }
 
     /// step_apply_kickoff_result.rs `weather_change_sets_weather_field`, and the gust: in nice

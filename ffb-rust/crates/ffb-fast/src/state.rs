@@ -298,9 +298,30 @@ pub struct PlayerData {
     /// `Player::niggling_injury_count`: what the casualty roll adds for the player's niggling
     /// injuries (`CasualtyModifierFactory`).
     pub niggling: i8,
-    /// The player's position carries a keyword a seriously injured opponent can get even with
-    /// (`Keyword::is_can_get_even_with`, the first half of `getting_even_keywords`).
-    pub get_even_with: bool,
+    /// The keywords of the player's position a seriously injured opponent can get even with
+    /// (`Keyword::is_can_get_even_with`, the first half of `getting_even_keywords`): a bit per
+    /// keyword (`keyword`: the official ones by their place in the order of the keywords, then
+    /// the custom keywords of the match), and [`keyword::UNHELD`] when the position has one
+    /// that is not held.
+    pub get_even: u64,
+    /// The keywords the player hates (the second half of `getting_even_keywords`): the values
+    /// of his Hatred skill, his own and the temporary ones, apart from the hatred gained by
+    /// Getting Even in this game (`Scalars::overlay`, `ov::HATRED`). 0 for a player without the
+    /// property `canRerollSingleSkull`. Bits as in `get_even`; a keyword no player of the
+    /// match has has none (it takes nothing away).
+    pub hates: u64,
+    /// The keywords of the player's position, each as `Keyword::for_name` reads it: bits as in
+    /// `get_even`, with [`keyword::UNHELD`] for one that is not held. What
+    /// `SkillMechanic::animosity_exists` reads of the catcher.
+    pub keywords: u64,
+    /// The values of the player's skill with `hasToRollToPassBallOn` (Animosity), his own (or
+    /// "all" without one) and the temporary ones, each split on ';' and read by
+    /// `Keyword::for_name`: bits as in `get_even` ([`keyword::UNHELD`]: a value that is not
+    /// held while the match has more custom keywords than are held). 0 without the skill.
+    pub animosity: u64,
+    /// One of those values is "all" (any case): the roll is made for every catcher. False
+    /// without the skill.
+    pub animosity_all: bool,
     /// `Player.passing != 0`, the stat without modifiers: the throw team-mate roll's
     /// `player_can_pass`. [`PlayerData::new`] sets it from the passing of `stats`; the bridge
     /// writes the player's own.
@@ -317,7 +338,11 @@ impl PlayerData {
         lineman: false,
         loner: 0,
         niggling: 0,
-        get_even_with: false,
+        get_even: 0,
+        hates: 0,
+        keywords: 0,
+        animosity: 0,
+        animosity_all: false,
         stats: [0; 5],
         base_agility: 0,
         base_strength: 0,
@@ -343,7 +368,11 @@ impl PlayerData {
             lineman: false,
             loner: 0,
             niggling: 0,
-            get_even_with: false,
+            get_even: 0,
+            hates: 0,
+            keywords: 0,
+            animosity: 0,
+            animosity_all: false,
             can_pass: stats[stat::PA] != 0,
             thrall: false,
         };
@@ -612,9 +641,8 @@ pub struct Scalars {
     /// The players that cannot be MVP (stars, mercenaries, infamous staff): a bit per team
     /// slot, home, away. Fixed for a game.
     pub mvp_ineligible: [u32; 2],
-    /// State the end of a drive changes that `Position` does not hold: a zapped player, a
-    /// player with the Dodgy Snack enhancement. `StepEndTurn` is unported at a drive end while
-    /// it is set.
+    /// State the end of a drive changes that `Position` does not hold: a zapped player.
+    /// `StepEndTurn` is unported at a drive end while it is set.
     pub drive_end_unheld: bool,
     /// State a foul reads that `Position` does not hold: the options FOUL_BONUS,
     /// FOUL_BONUS_OUTSIDE_TACKLEZONE, SNEAKY_GIT_BAN_TO_KO, CHAINSAW_TURNOVER "allAvBreaks", an
@@ -670,6 +698,156 @@ pub struct Scalars {
     /// (`reroll::named`), set only while that command runs (`steps::command`); 0 at every
     /// decision.
     pub named_re_roll: u8,
+    /// What a player gained or lost in this game on top of the player table ([`Overlay`]).
+    pub overlay: Overlay,
+}
+
+/// The official keywords of a position (`ffb-model` `Keyword`), in the order the engine sorts
+/// them (`Keyword::sort_key`, the declaration order): a keyword is its index here.
+pub mod keyword {
+    /// `Keyword::get_name` by index.
+    pub const NAMES: [&str; 45] = [
+        "Master Chef", "Vampire Lord", "Animal", "Beastman", "Big Guy", "Blitzer", "Blocker", "Bugman", "Catcher",
+        "Construct", "Dwarf", "Elf", "Ghoul", "Gnoblar", "Gnome", "Goblin", "Halfling", "Human", "Lineman",
+        "Lizardman", "Minotaur", "Ogre", "Orc", "Runner", "Skaven", "Skeleton", "Snakeman", "Snotling", "Spawn",
+        "Special", "Spite", "Squirrel", "Thrall", "Thrower", "Treeman", "Troll", "Undead", "Vampire", "Werewolf",
+        "Wraith", "Yhetee", "Zoat", "Zombie", "all", "Unknown",
+    ];
+    /// The number of official keywords. A custom keyword of the players of the match is
+    /// `OFFICIAL` + its place among the match's custom keywords in their order (Java's
+    /// `key(name)`; the engine sorts custom keywords after the official ones, by that key).
+    pub const OFFICIAL: usize = NAMES.len();
+    /// The custom keywords a match can hold.
+    pub const CUSTOMS: usize = 18;
+    /// One more than the largest keyword.
+    pub const COUNT: usize = OFFICIAL + CUSTOMS;
+    /// The bit of `PlayerData::get_even` for "the position has a keyword that is not held"
+    /// (more custom keywords in the match than `CUSTOMS`).
+    pub const UNHELD: u64 = 1 << 63;
+}
+
+/// [`OvEntry::kind`] values.
+pub mod ov {
+    /// The player gained Hatred of a keyword by Getting Even (the engine's enhancement
+    /// "Getting Even <keyword>", which grants the skill Hatred with the keyword as its value):
+    /// `value` = the keyword (`keyword::NAMES`). Only a seriously injured player has one, and
+    /// he is out of the game: no rule but the Getting Even of the Apothecary step reads it.
+    pub const HATRED: u8 = 1;
+    /// The player ate a Dodgy Snack (the engine's enhancement "Dodgy Snack": MA - 1 and
+    /// AV - 1 within the limits of the stats, to the end of the drive). `value` = 0.
+    pub const SNACK: u8 = 2;
+}
+
+/// One thing a player gained or lost in this game on top of the player table.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct OvEntry {
+    pub slot: Slot,
+    /// One of [`ov`].
+    pub kind: u8,
+    pub value: u8,
+}
+
+/// The per-position player overlay: what the players gained or lost during the game that the
+/// player table (`players.rs`, shared and never written) does not say. The table holds a
+/// player without these; whoever reads something an entry can change asks here
+/// ([`Position::ma`], [`Position::av`], the Getting Even of the Apothecary step). The entries
+/// stand in the order (slot, kind, value), unused ones last, so two overlays with the same
+/// content are equal. 25 bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Overlay {
+    n: u8,
+    e: [OvEntry; Overlay::CAP],
+}
+
+impl Overlay {
+    pub const CAP: usize = 8;
+    const UNUSED: OvEntry = OvEntry { slot: NO_SLOT, kind: 0, value: 0 };
+    pub const EMPTY: Overlay = Overlay { n: 0, e: [Overlay::UNUSED; Overlay::CAP] };
+
+    /// The one test of the paths that are not affected while there is no entry.
+    #[inline]
+    pub const fn any(&self) -> bool {
+        self.n != 0
+    }
+
+    #[inline]
+    pub fn entries(&self) -> &[OvEntry] {
+        &self.e[..self.n as usize]
+    }
+
+    pub fn has(&self, slot: Slot, kind: u8) -> bool {
+        self.entries().iter().any(|x| x.slot == slot && x.kind == kind)
+    }
+
+    /// Adds an entry (nothing when it is there). `false`: the overlay is full, nothing changed.
+    pub fn add(&mut self, slot: Slot, kind: u8, value: u8) -> bool {
+        let new = OvEntry { slot, kind, value };
+        let key = |x: &OvEntry| (x.slot, x.kind, x.value);
+        let n = self.n as usize;
+        let mut at = 0;
+        while at < n && key(&self.e[at]) < key(&new) {
+            at += 1;
+        }
+        if at < n && self.e[at] == new {
+            return true;
+        }
+        if n == Overlay::CAP {
+            return false;
+        }
+        let mut i = n;
+        while i > at {
+            self.e[i] = self.e[i - 1];
+            i -= 1;
+        }
+        self.e[at] = new;
+        self.n += 1;
+        true
+    }
+
+    /// Removes every entry of `kind`; whether there was one.
+    pub fn remove_kind(&mut self, kind: u8) -> bool {
+        let n = self.n as usize;
+        let mut kept = 0;
+        let mut i = 0;
+        while i < n {
+            if self.e[i].kind != kind {
+                self.e[kept] = self.e[i];
+                kept += 1;
+            }
+            i += 1;
+        }
+        let mut i = kept;
+        while i < n {
+            self.e[i] = Overlay::UNUSED;
+            i += 1;
+        }
+        self.n = kept as u8;
+        kept != n
+    }
+
+    /// The keywords the player gained Hatred of, as bits (`PlayerData::hates`).
+    pub fn hated(&self, slot: Slot) -> u64 {
+        let mut bits = 0;
+        for x in self.entries() {
+            if x.slot == slot && x.kind == ov::HATRED {
+                bits |= 1u64 << (x.value & 63);
+            }
+        }
+        bits
+    }
+}
+
+/// A stat of the table under the Dodgy Snack: `stat_with_modifiers` with the one decrement and
+/// the limits bb2025 gives the stat (MA 1 to 9, AV 3 to 11; a stat of 0 stays 0).
+#[inline]
+pub const fn snacked(v: i8, min: i8, max: i8) -> i8 {
+    let s = if v - 1 > max { max } else { v - 1 };
+    let floor = if v == 0 { 0 } else { min };
+    if s < floor {
+        floor
+    } else {
+        s
+    }
 }
 
 /// `Scalars::pass_result`: the engine's `PassResult` names.
@@ -842,6 +1020,7 @@ impl Position {
                 shadowers: [NO_SLOT; 4],
                 shadow_counts: [0; 4],
                 named_re_roll: 0,
+                overlay: Overlay::EMPTY,
             },
             target: None,
             folded_blitz_target: NO_SLOT,
@@ -851,6 +1030,28 @@ impl Position {
             players: Players::blank(),
             used: [SkillSet::EMPTY; crate::board::SLOTS],
             move_squares: MoveSquares::EMPTY,
+        }
+    }
+
+    /// `Player::movement_with_modifiers`: the table's MA, less the Dodgy Snack.
+    #[inline]
+    pub fn ma(&self, slot: Slot) -> i8 {
+        let v = self.players[slot as usize].stats[stat::MA];
+        if self.g.overlay.any() && self.g.overlay.has(slot, ov::SNACK) {
+            snacked(v, 1, 9)
+        } else {
+            v
+        }
+    }
+
+    /// `Player::armour_with_modifiers`: the table's AV, less the Dodgy Snack.
+    #[inline]
+    pub fn av(&self, slot: Slot) -> i8 {
+        let v = self.players[slot as usize].stats[stat::AV];
+        if self.g.overlay.any() && self.g.overlay.has(slot, ov::SNACK) {
+            snacked(v, 3, 11)
+        } else {
+            v
         }
     }
 

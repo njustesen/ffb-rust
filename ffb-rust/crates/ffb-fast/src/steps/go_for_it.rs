@@ -43,7 +43,9 @@ use crate::props::prop;
 use crate::reroll::{self, action, source, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{ap, stat};
+use crate::state::ap;
+#[cfg(test)]
+use crate::state::stat;
 use crate::steps::{Field, FieldKind};
 
 pub const GOTO_ON_FAILURE: usize = 0;
@@ -92,7 +94,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let rush = is_next_move_going_for_it(pos);
         pos.acting.set_flag(ap::GOES_FOR_IT, rush);
     }
-    let ma = if slot == NO_SLOT { 4 } else { pos.players[slot as usize].stats[stat::MA] as i16 };
+    let ma = if slot == NO_SLOT { 4 } else { pos.ma(slot) as i16 };
     if !pos.acting.flag(ap::GOES_FOR_IT) || pos.acting.current_move <= ma {
         return Flow::Next;
     }
@@ -127,7 +129,7 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let minimum = if slot == NO_SLOT { 2 } else { minimum_roll_gfi(pos) as i32 };
     if reroll::skill_roll_successful(e.p[ROLL] as i32, minimum) {
-        let ma = if slot == NO_SLOT { 4 } else { pos.players[slot as usize].stats[stat::MA] as i16 };
+        let ma = if slot == NO_SLOT { 4 } else { pos.ma(slot) as i16 };
         if pos.acting.flag(ap::JUMPING) && e.p[SECOND_GO_FOR_IT] == 0 && pos.acting.current_move > ma + 1 {
             e.p[SECOND_GO_FOR_IT] = 1;
             // The re-rolled action is cleared; the source stays.

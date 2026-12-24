@@ -35,7 +35,6 @@ use crate::select::{has_ball, is_considered_stalling};
 use crate::state::ind;
 use crate::steps::end_turn;
 use crate::reroll::skill_roll_successful;
-use crate::state::stat;
 use crate::steps::stand_up::MINIMUM_MOVE_TO_STAND_UP;
 use crate::geom::{Coord, FIELD_WIDTH, SQUARES};
 use crate::machine::{Fx, Halt, Machine};
@@ -367,7 +366,7 @@ fn plain_square<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, 
     // made first, the square is judged on what it leaves, and a square that is not plain
     // takes it back.
     let p = &pos.players[slot as usize];
-    if p.stats[stat::MA] < MINIMUM_MOVE_TO_STAND_UP && !p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
+    if pos.ma(slot) < MINIMUM_MOVE_TO_STAND_UP && !p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
         return Err(Miss::StandUpRoll);
     }
     let Some(state) = pos.board.state(slot) else { return Err(Miss::NoState) };

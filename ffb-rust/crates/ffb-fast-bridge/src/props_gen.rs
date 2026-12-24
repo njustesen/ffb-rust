@@ -104,10 +104,11 @@ mod tests {
     fn converted_players_answer_property_questions_as_the_model() {
         use ffb_engine::game_engine::GameEngine;
         let g = crate::harness::new_oracle_game(1, "skaven", "dwarf");
+        let map = crate::convert::SlotMap::of(g.game()).unwrap();
         let mut seen = 0;
         for team in [&g.game().team_home, &g.game().team_away] {
             for p in &team.players {
-                let d = crate::convert::player_data(p).unwrap();
+                let d = crate::convert::player_data(p, &map).unwrap();
                 assert_eq!(d.stats[1] as i32, p.strength_with_modifiers());
                 for (i, key) in PROP_KEYS.iter().enumerate() {
                     let prop = Prop(i as u16);
