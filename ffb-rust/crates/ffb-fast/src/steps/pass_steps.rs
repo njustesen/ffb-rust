@@ -271,15 +271,19 @@ pub mod dispatch_passing {
 ///
 /// Ported: the range and the modifiers (`crate::passing`), the roll (none without a passing
 /// ability or out of range), accurate, inaccurate and fumble, the pass out of range (the ball
-/// stays with the thrower), and the re-roll offer of a failed pass with its answer (the team
-/// re-roll as `crate::reroll` decides it; declined or not usable, the first result stands).
+/// stays with the thrower), and what a failed pass is offered, in the engine's order
+/// (`failed_pass_offers`): the thrower's Pass skill, once a pass (`Scalars::pass_skill_used`),
+/// as a skill-use question; else the re-roll dialog (`crate::reroll`; the thrower's unused
+/// Pass or The Ballista is its skill), whose bare accept is the team re-roll; then, for a
+/// natural 1 of a thrower who does not drop fumbles, the Safe Pass question. The answers:
+/// a skill-use answer acts by the skill it names (`command`), a declined or unusable re-roll
+/// lets the first result stand.
 ///
 /// Unported, each at its branch: no thrower or thrower action (the step waits); a thrower who
 /// is not the acting player or does not PASS (bombs, the dump-off); a thrower who passes to a
-/// partner without modifiers; a natural 1 of a thrower who does not drop fumbles (Safe Pass);
-/// a failed pass of a thrower with Pass or The Ballista (the skill is offered) or who can add
-/// his strength to the pass (the result is asked about); an offer `reroll::offer` does not
-/// decide; USING_MODIFYING_SKILL.
+/// partner without modifiers; a failed pass of a thrower who can add his strength to the pass
+/// (the result is asked about), and an answer that names that skill; an offer
+/// `reroll::offer_with` does not decide; USING_MODIFYING_SKILL.
 pub mod pass {
     use crate::board::NO_SLOT;
     use crate::dice::{Dice, RollKind};
@@ -288,9 +292,9 @@ pub mod pass {
     use crate::passing::{evaluate_pass, pass_distance, pass_minimum_roll, pass_modifiers, PassOutcome};
     use crate::props::prop;
     use crate::reroll::{self, action, source, Answered, Offer};
-    use crate::rules::{Action, Ctx};
+    use crate::rules::{act, Action, Ctx};
     use crate::stack::Entry;
-    use crate::state::stat;
+    use crate::state::{pass_result, stat};
     use crate::steps::catch_scatter_throw_in::mode;
     use crate::steps::{Field, FieldKind, NO_PLAYER};
 
@@ -299,8 +303,14 @@ pub mod pass {
     pub const GOTO_ON_SAVED_FUMBLE: usize = 2;
     pub const ROLL: usize = 3;
     pub const MINIMUM_ROLL: usize = 4;
-    /// The re-roll state (`crate::reroll`), from bit 0.
+    /// The re-roll state (`crate::reroll`) from bit 0, and `using_safe_pass` in the two bits
+    /// from [`SAFE_SHIFT`].
     pub const RR: usize = 5;
+    pub const SAFE_SHIFT: u8 = reroll::BITS;
+    /// `using_safe_pass`: not answered, declined, used (the JSON boolean + 1).
+    pub const SAFE_NONE: i16 = 0;
+    pub const SAFE_DECLINED: i16 = 1;
+    pub const SAFE_USED: i16 = 2;
 
     /// `PassOutcome` as PASS_RESULT carries it.
     pub const RESULT_COMPLETE: i32 = 0;
@@ -315,11 +325,29 @@ pub mod pass {
         Field::new("minimumRoll", MINIMUM_ROLL, FieldKind::Int, 0),
         reroll::action_field(RR, 0),
         reroll::source_field(RR, 0),
+        // Absent while not answered.
+        Field::flag("usingSafePass", RR).plus_one().packed(SAFE_SHIFT, 2),
     ];
-    pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "usingModifyingSkill", "usingSafePass"];
+    pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "usingModifyingSkill"];
 
-    /// `start` (`execute_step` with `with_passing_distance`).
+    #[inline]
+    fn safe_pass(e: &Entry) -> i16 {
+        (e.p[RR] >> SAFE_SHIFT) & 3
+    }
+
+    /// `start`: the interception state of the pass is new (Java builds the pass state with the
+    /// step), then the step runs.
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        let g = &mut ctx.pos.g;
+        g.interceptor_chosen = false;
+        g.interceptor = NO_SLOT;
+        g.pass_old_turn_mode = None;
+        run(ctx, e, fx)
+    }
+
+    /// `execute_step` with `with_passing_distance`. The result is kept in the pass state
+    /// (`Scalars::pass_result`) whenever one is made.
+    fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
         let thrower = pos.g.thrower;
         let Some(thrower_action) = pos.g.thrower_action else {
@@ -365,13 +393,24 @@ pub mod pass {
                 pos.g.ball = from;
                 pos.g.ball_moving = false;
             }
+            pos.g.pass_result = pass_result::FUMBLE;
             fx.publish(ParamKey::PassFumble, 1);
             fx.publish(ParamKey::DontDropFumble, 0);
             fx.publish(ParamKey::CatcherId, NO_PLAYER as i32);
             fx.publish(ParamKey::PassResultParam, RESULT_FUMBLE);
             return Flow::Next;
         };
-        let result = evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers);
+        let mut result = evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers);
+        // `handleSafePass`: a declined Safe Pass makes the saved fumble a fumble.
+        if result == PassOutcome::SavedFumble && safe_pass(e) == SAFE_DECLINED {
+            result = PassOutcome::Fumble;
+        }
+        pos.g.pass_result = match result {
+            PassOutcome::Accurate => pass_result::ACCURATE,
+            PassOutcome::Inaccurate => pass_result::INACCURATE,
+            PassOutcome::Fumble => pass_result::FUMBLE,
+            PassOutcome::SavedFumble => pass_result::SAVED_FUMBLE,
+        };
         let flow = match result {
             PassOutcome::Accurate => {
                 if pos.g.pass_coordinate.is_some() {
@@ -381,26 +420,49 @@ pub mod pass {
                 fx.publish(ParamKey::PassAccurate, 1);
                 Flow::Goto(Label::from_u8(e.p[GOTO_ON_END] as u8))
             }
-            // The Safe Pass dialog (after the re-roll offers).
-            PassOutcome::SavedFumble => return Flow::Unported,
-            PassOutcome::Fumble | PassOutcome::Inaccurate => {
-                let adds_strength = p.has_prop(prop::CAN_ADD_STRENGTH_TO_PASS);
+            PassOutcome::SavedFumble | PassOutcome::Fumble | PassOutcome::Inaccurate => {
+                // The modifying skill (its report, its ride on the re-roll dialog, its own
+                // dialog) is not played.
+                if p.has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) {
+                    return Flow::Unported;
+                }
+                // `failed_pass_offers`: not after a declined or unusable re-roll, not twice,
+                // not for a thrower without a passing ability.
                 if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 {
-                    if adds_strength || p.has_skill(SkillId::Pass) || p.has_skill(SkillId::TheBallista) {
-                        return Flow::Unported;
+                    // `pass_skill_offer`: the thrower's skill of regular usage that re-rolls
+                    // a pass (Pass alone), once a pass. The re-rolled action is not set yet.
+                    if !pos.g.pass_skill_used && p.has_skill(SkillId::Pass) {
+                        pos.g.pass_skill_used = true;
+                        fx.publish(ParamKey::PassingDistance, d);
+                        return Flow::Continue;
                     }
-                    match reroll::ask(pos, &mut e.p[RR], 0, action::PASS) {
+                    match reroll::offer_with(pos, reroll::unused_pass_skill(pos)) {
                         Offer::Unknown => return Flow::Unported,
                         Offer::Asked => {
+                            reroll::set_action(&mut e.p[RR], 0, action::PASS);
+                            reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                             fx.publish(ParamKey::PassingDistance, d);
                             return Flow::Continue;
                         }
                         Offer::None => {}
                     }
-                } else if adds_strength {
-                    return Flow::Unported;
                 }
-                if result == PassOutcome::Fumble {
+                if result == PassOutcome::SavedFumble {
+                    if safe_pass(e) == SAFE_NONE {
+                        // The Safe Pass question.
+                        fx.publish(ParamKey::PassingDistance, d);
+                        return Flow::Continue;
+                    }
+                    reroll::mark_skill_used(pos, thrower, SkillId::SafePass);
+                    if from.is_some() {
+                        pos.g.ball = from;
+                    }
+                    pos.g.ball_moving = false;
+                    fx.publish(ParamKey::PassFumble, 0);
+                    fx.publish(ParamKey::DontDropFumble, 1);
+                    fx.publish(ParamKey::PassResultParam, RESULT_FUMBLE);
+                    Flow::Goto(Label::from_u8(e.p[GOTO_ON_SAVED_FUMBLE] as u8))
+                } else if result == PassOutcome::Fumble {
                     if from.is_some() {
                         pos.g.ball = from;
                         pos.g.ball_moving = false;
@@ -425,12 +487,42 @@ pub mod pass {
         flow
     }
 
-    /// `handle_command`: the answer to the re-roll offer.
+    /// `handle_command`, then `execute_step`. A declined re-roll clears the source; an accepted
+    /// one keeps the recorded one. A skill-use answer acts by the skill it names
+    /// (`SkillId::properties` and the StepPass command hooks of the skill registry): a skill
+    /// that does not drop fumbles (Safe Pass, Safe Throw) answers the Safe Pass question; Pass
+    /// and The Ballista set the re-rolled action and, when used, themselves as the source; any
+    /// other skill (the agents' placeholder) changes nothing, and the step runs again.
+    /// Unported: an answer that names the skill that adds strength to the pass, any other
+    /// command.
     pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
-        if reroll::action_of(e.p[RR], 0) != action::PASS || !reroll::answer(&mut e.p[RR], 0, a.kind) {
-            return Flow::Unported;
+        match a.kind {
+            act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::NONE),
+            act::USE_RE_ROLL => {}
+            act::USE_SKILL => {
+                let used = a.a != 0;
+                const STRONG_PASSING_GAME: i16 = SkillId::StrongPassingGame as i16;
+                const SAFE_PASS: i16 = SkillId::SafePass as i16;
+                const SAFE_THROW: i16 = SkillId::SafeThrow as i16;
+                const PASS: i16 = SkillId::Pass as i16;
+                const THE_BALLISTA: i16 = SkillId::TheBallista as i16;
+                match a.b {
+                    STRONG_PASSING_GAME => return Flow::Unported,
+                    SAFE_PASS | SAFE_THROW => {
+                        let v = if used { SAFE_USED } else { SAFE_DECLINED };
+                        e.p[RR] = e.p[RR] & !(3 << SAFE_SHIFT) | v << SAFE_SHIFT;
+                    }
+                    PASS | THE_BALLISTA => {
+                        let src = if a.b == PASS { source::PASS } else { source::THE_BALLISTA };
+                        reroll::set_action(&mut e.p[RR], 0, action::PASS);
+                        reroll::set_source(&mut e.p[RR], 0, if used { src } else { source::NONE });
+                    }
+                    _ => {}
+                }
+            }
+            _ => return Flow::Unported,
         }
-        start(ctx, e, fx)
+        run(ctx, e, fx)
     }
 
     /// `set_parameter`; nothing is consumed. CATCHER_ID goes to the game's pass state, which is
@@ -505,22 +597,43 @@ pub mod missed_pass {
     }
 }
 
-/// `StepIntercept` (bb2025): only the pass nobody can intercept.
+/// `StepIntercept` (bb2025, the 1121 flow: `intercept_1121`).
+///
+/// Ported: the pass nobody can intercept; the interception question (the turn mode becomes
+/// INTERCEPTION, the mode before it goes to the pass state) and its answers (nobody, the first
+/// player who can, a named player who can); the interception roll (one D6 against the agility
+/// plus [`modifiers`](intercept::modifiers)) when it fails and nothing is offered: the turn
+/// mode is restored, INTERCEPTOR_ID none, the failure label. The interceptor and the fact that
+/// the question was answered live in the pass state (`Scalars::interceptor`,
+/// `Scalars::interceptor_chosen`), as in the engine.
+///
+/// Unported, each at its branch: a successful roll (after the die: RESOLVE_PASS and END_PASSING
+/// do not play an interception); a failed roll of an interceptor with Consummate Professional
+/// (the optional modifier), Pro or an unused skill that re-rolls a single die, or to whom a team
+/// re-roll is offered (after the die); a thrower who does not PASS (bombs, the dump-off) or
+/// whose passes are not intercepted; a pass state without a result; a step that holds anything
+/// but its label (a skill, the kept die, a re-roll state: not loaded or turned away); a named
+/// player who cannot intercept; any other command.
 pub mod intercept {
     use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
-    use crate::dice::Dice;
-    use crate::enums::{Label, ParamKey, PlayerAction};
+    use crate::dice::{Dice, RollKind};
+    use crate::enums::{Label, ParamKey, PlayerAction, SkillId, TurnMode, Weather};
     use crate::machine::{Flow, Fx, Param, Recv};
-    use crate::passing::can_intercept;
+    use crate::moves::find_tacklezones;
+    use crate::passing::{can_intercept, disturbing_presences};
     use crate::props::prop;
-    use crate::rules::Ctx;
+    use crate::reroll::{self, Offer};
+    use crate::rules::{act, Action, Ctx};
     use crate::stack::Entry;
+    use crate::state::{pass_result, stat, Position};
+    use crate::steps::end_turn::set_turn_mode;
     use crate::steps::{Field, FieldKind, NO_PLAYER};
 
     pub const GOTO_ON_FAILURE: usize = 0;
 
-    /// Everything but the label is written by an interception, which is not played here: a
-    /// step that holds a skill or a re-roll state is not loaded (no name is known).
+    /// Everything but the label is written by an interception roll, after which the step is
+    /// either over or not played here: a step that holds a skill or a re-roll state is not
+    /// loaded (no name is known).
     pub const FIELDS: &[Field] = &[
         Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
         Field::new("skill", 1, FieldKind::Names(&[]), 0),
@@ -532,36 +645,72 @@ pub mod intercept {
     ];
     pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "selectedAgilityModifierSkills"];
 
-    /// `find_interceptors` has somebody: a player of the thrower's opponents on a square, with
-    /// tackle zones, who may catch, under the ruler. (A thrower whose passes are not intercepted
-    /// leaves only those who cancel that; they are not told apart here, so such a thrower is
-    /// treated as any other.)
-    fn has_interceptor(pos: &crate::state::Position, thrower: Slot) -> bool {
+    /// `find_interceptors` without the thrower's "passes are not intercepted": `s` is a player
+    /// of the thrower's opponents on a square, with tackle zones, who may catch, under the ruler.
+    fn can_try(pos: &Position, thrower: Slot, s: Slot) -> bool {
         let from = pos.board.coord(thrower);
         let to = pos.g.pass_coordinate;
-        if from.is_none() || to.is_none() {
-            return false;
-        }
+        let c = pos.board.coord(s);
+        from.is_some()
+            && to.is_some()
+            && is_home_slot(s) != is_home_slot(thrower)
+            && c.is_some()
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones())
+            && !pos.players[s as usize].has_prop(prop::PREVENT_CATCH)
+            && can_intercept(from, to, c)
+    }
+
+    /// The first of them in the order of the team list (the engine's first candidate),
+    /// `NO_SLOT` when there is none.
+    fn first_interceptor(pos: &Position, thrower: Slot) -> Slot {
         let mut s = 0;
         while s < SLOTS {
-            let c = pos.board.coord(s as Slot);
-            if is_home_slot(s as Slot) != is_home_slot(thrower)
-                && c.is_some()
-                && pos.board.state(s as Slot).is_some_and(|st| st.has_tacklezones())
-                && !pos.players[s].has_prop(prop::PREVENT_CATCH)
-                && can_intercept(from, to, c)
-            {
-                return true;
+            if can_try(pos, thrower, s as Slot) {
+                return s as Slot;
             }
             s += 1;
         }
-        false
+        NO_SLOT
     }
 
-    /// No thrower, a Hail Mary: the failure label. Nobody to intercept: INTERCEPTOR_ID none and
-    /// the failure label. Unported: a possible interceptor (the choice and the roll).
+    /// The sum of the interception modifiers (`interception_modifier_selection_service::
+    /// find_modifiers`, no skill selected, no bomb, no card; "Thrower has Stunty" is gone on
+    /// this revision): the opposing Disturbing Presences, pouring rain +1, an accurate pass +3,
+    /// an inaccurate one +2, one per opposing tackle zone (unless the interceptor ignores them
+    /// when catching), Extra Arms -1, Very Long Legs -2.
+    pub fn modifiers(pos: &Position, interceptor: Slot) -> i32 {
+        let p = &pos.players[interceptor as usize];
+        let mut sum = disturbing_presences(pos, interceptor);
+        if pos.g.weather == Weather::PouringRain {
+            sum += 1;
+        }
+        sum += match pos.g.pass_result {
+            pass_result::ACCURATE => 3,
+            pass_result::INACCURATE => 2,
+            _ => 0,
+        };
+        if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_CATCHING) {
+            sum += find_tacklezones(pos, interceptor) as i32;
+        }
+        if p.has_skill(SkillId::ExtraArms) {
+            sum -= 1;
+        }
+        if p.has_skill(SkillId::VeryLongLegs) {
+            sum -= 2;
+        }
+        sum
+    }
+
+    /// `restore_turn_mode`: the turn mode the interception question replaced, if it was asked.
+    fn restore_turn_mode(pos: &mut Position) {
+        if let Some(m) = pos.g.pass_old_turn_mode {
+            set_turn_mode(pos, m);
+        }
+    }
+
+    /// `execute_step`.
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-        let pos = &ctx.pos;
+        let pos = &mut ctx.pos;
         let label = Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
         let thrower = pos.g.thrower;
         if thrower == NO_SLOT {
@@ -570,11 +719,74 @@ pub mod intercept {
         if matches!(pos.g.thrower_action, Some(PlayerAction::HailMaryBomb) | Some(PlayerAction::HailMaryPass)) {
             return label;
         }
-        if e.p[1..] != [0; 5] || has_interceptor(pos, thrower) {
+        if e.p[1..] != [0; 5] {
             return Flow::Unported;
         }
+        let first = first_interceptor(pos, thrower);
+        if first == NO_SLOT {
+            restore_turn_mode(pos);
+            fx.publish(ParamKey::InterceptorId, NO_PLAYER as i32);
+            return label;
+        }
+        // The players who cancel "passes are not intercepted" are not told apart; a pass that
+        // is not the acting player's PASS has its own terms (the bomb modifier, the re-roll
+        // team of a dump-off); the modifiers read the pass state's result.
+        if pos.players[thrower as usize].has_prop(prop::PASSES_ARE_NOT_INTERCEPTED)
+            || pos.g.thrower_action != Some(PlayerAction::Pass)
+            || thrower != pos.acting.slot
+            || pos.g.pass_result == pass_result::NONE
+        {
+            return Flow::Unported;
+        }
+        if !pos.g.interceptor_chosen {
+            // The interception question (`enter_interception_mode`).
+            pos.g.pass_old_turn_mode = Some(pos.g.turn_mode);
+            set_turn_mode(pos, TurnMode::Interception);
+            return Flow::Continue;
+        }
+        let interceptor = pos.g.interceptor;
+        if interceptor != NO_SLOT {
+            let p = &pos.players[interceptor as usize];
+            let minimum = (p.stats[stat::AG] as i32 + modifiers(pos, interceptor)).max(2);
+            let roll = ctx.dice.d6(RollKind::Interception);
+            // A success: the ball goes to the interceptor in the steps after this one.
+            if reroll::skill_roll_successful(roll, minimum) {
+                return Flow::Unported;
+            }
+            // `offerRescue`: the optional modifier, and what the re-roll dialog would list.
+            if p.has_skill(SkillId::ConsummateProfessional)
+                || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+                || reroll::has_unused_skill_with(pos, interceptor, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                || reroll::team_offer_any(pos, interceptor) != Offer::None
+            {
+                return Flow::Unported;
+            }
+        }
+        restore_turn_mode(pos);
         fx.publish(ParamKey::InterceptorId, NO_PLAYER as i32);
         label
+    }
+
+    /// `handle_command`: the answer to the interception question, then `execute_step`. Nobody
+    /// (the empty player choice or a refused attempt), the first player who can (an accepted
+    /// attempt), or the named player. Unported: a named player who cannot intercept, an answer
+    /// to a question that was not asked here, any other command.
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        let pos = &mut ctx.pos;
+        let thrower = pos.g.thrower;
+        if thrower == NO_SLOT || pos.g.interceptor_chosen || pos.g.turn_mode != TurnMode::Interception || e.p[1..] != [0; 5] {
+            return Flow::Unported;
+        }
+        let chosen = match a.kind {
+            act::SELECT_NONE => NO_SLOT,
+            act::INTERCEPT if a.a == 0 => NO_SLOT,
+            act::INTERCEPT => first_interceptor(pos, thrower),
+            act::SELECT_PLAYER if a.a >= 0 && (a.a as usize) < SLOTS && can_try(pos, thrower, a.a as Slot) => a.a as Slot,
+            _ => return Flow::Unported,
+        };
+        pos.g.interceptor = chosen;
+        pos.g.interceptor_chosen = true;
+        start(ctx, e, fx)
     }
 
     /// `set_parameter`; nothing is consumed. An interceptor is not held.
@@ -617,7 +829,14 @@ pub mod resolve_pass {
             return Flow::Unported;
         }
         let target = pos.g.pass_coordinate;
-        if e.phase & PH_ACCURATE != 0 {
+        // `state.getResult() == ACCURATE`: the game's pass result; the published PASS_ACCURATE
+        // stands in where none was set. (The engine step's own copy is not in its JSON, so a
+        // step loaded below a waiting Intercept step has only the game's.)
+        let accurate = match pos.g.pass_result {
+            crate::state::pass_result::NONE => e.phase & PH_ACCURATE != 0,
+            r => r == crate::state::pass_result::ACCURATE,
+        };
+        if accurate {
             let held = e.phase & PH_CATCHER;
             let catcher = if held != 0 {
                 (held - 1) as Slot
@@ -1039,7 +1258,7 @@ mod tests {
         assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
         assert_eq!(published(&fx)[0], (ParamKey::PassFumble, 1));
         // Another command is not an answer.
-        assert_eq!(pass::command(&mut c, &mut pass_step(), &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
+        assert_eq!(pass::command(&mut c, &mut pass_step(), &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
     }
 
     /// The pass out of range is never thrown; a thrower without a passing ability fumbles
@@ -1069,14 +1288,155 @@ mod tests {
         assert_eq!(published(&fx)[4], (ParamKey::CatchScatterThrowInMode, (mode::SCATTER_BALL - 1) as i32));
         assert_eq!(c.dice.1, 0);
 
-        for skill in [SkillId::Pass, SkillId::SafePass] {
-            let mut c = fixed(PlayerAction::Pass, &[1]);
-            c.pos.players[THROWER as usize].set_skills(skills(&[skill]));
-            assert_eq!(pass::start(&mut c, &mut pass_step(), &mut Fx::new()), Flow::Unported, "{skill:?}");
-            assert_eq!(c.dice.1, 1);
-        }
+        // The thrower who can add his strength to the pass: unported after the die.
+        let mut c = fixed(PlayerAction::Pass, &[2]);
+        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::StrongPassingGame]));
+        assert!(c.pos.players[THROWER as usize].has_prop(prop::CAN_ADD_STRENGTH_TO_PASS));
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut Fx::new()), Flow::Unported);
+        assert_eq!(c.dice.1, 1);
         assert_eq!(pass::start(&mut fixed(PlayerAction::ThrowBomb, &[]), &mut pass_step(), &mut Fx::new()), Flow::Unported);
         assert_eq!(pass::set_param(&mut pass_step(), &Param { key: ParamKey::UsingModifyingSkill, v: 1 }), Recv::Unknown);
+    }
+
+    fn use_skill(skill: SkillId, used: bool) -> Action {
+        Action::new(act::USE_SKILL, used as i16, skill as i16)
+    }
+
+    fn thrower_with(of: &[SkillId], dice: &'static [i32]) -> Ctx<Fixed> {
+        let mut c = fixed(PlayerAction::Pass, dice);
+        c.pos.players[THROWER as usize].set_skills(skills(of));
+        c
+    }
+
+    /// step_pass.rs `saved_fumble_asks_the_thrower_about_safe_pass`,
+    /// `declining_safe_pass_is_a_real_fumble`,
+    /// `using_safe_pass_saves_the_fumble_and_marks_the_acting_players_skill`.
+    #[test]
+    fn a_saved_fumble_asks_about_safe_pass() {
+        for used in [false, true] {
+            let mut c = thrower_with(&[SkillId::SafePass], &[1]);
+            let mut e = pass_step();
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(pass::start(&mut c, &mut e, &mut fx), Flow::Continue);
+            assert_eq!(published(&fx), vec![(ParamKey::PassingDistance, 0)]);
+            // Nothing but the roll is held, as the engine's JSON has it.
+            assert_eq!((e.p[pass::ROLL], e.p[pass::RR], c.pos.g.pass_skill_used), (1, 0, false));
+            let mut fx = Box::new(Fx::new());
+            let flow = pass::command(&mut c, &mut e, &use_skill(SkillId::SafePass, used), &mut fx);
+            assert_eq!(c.dice.1, 1);
+            if used {
+                assert_eq!(flow, Flow::Goto(Label::END_PASSING));
+                assert_eq!(
+                    published(&fx),
+                    vec![
+                        (ParamKey::PassFumble, 0),
+                        (ParamKey::DontDropFumble, 1),
+                        (ParamKey::PassResultParam, pass::RESULT_FUMBLE),
+                        (ParamKey::PassingDistance, 0)
+                    ]
+                );
+                assert!(c.pos.acting.used_skills.has(SkillId::SafePass));
+                assert_eq!((c.pos.g.ball, c.pos.g.ball_moving), (Coord::new(10, 7), false));
+                assert_eq!(e.p[pass::RR], pass::SAFE_USED << pass::SAFE_SHIFT);
+            } else {
+                assert_eq!(flow, Flow::Next);
+                assert_eq!(published(&fx)[..2], [(ParamKey::PassFumble, 1), (ParamKey::DontDropFumble, 0)]);
+                assert!(c.pos.acting.used_skills.is_empty());
+                assert_eq!(e.p[pass::RR], pass::SAFE_DECLINED << pass::SAFE_SHIFT);
+            }
+        }
+        // The placeholder answer answers nothing: the question is put again.
+        let mut c = thrower_with(&[SkillId::SafePass], &[1]);
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::Block, true), &mut Fx::new()), Flow::Continue);
+        assert_eq!((e.p[pass::RR], c.dice.1), (0, 1));
+    }
+
+    /// step_pass.rs `fumble_offers_the_pass_skill_rather_than_spending_it`,
+    /// `accepting_the_pass_skill_spends_it_and_declining_does_not`,
+    /// `the_pass_skill_is_offered_only_once_per_step`.
+    #[test]
+    fn a_failed_pass_offers_the_pass_skill_once() {
+        // Accepted: the pass is rolled again, the source is spent; the second failure stands
+        // (no team re-roll is offered after a re-roll).
+        let mut c = thrower_with(&[SkillId::Pass], &[1, 2]);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert!(c.pos.g.pass_skill_used);
+        assert_eq!((e.p[pass::ROLL], e.p[pass::RR]), (1, 0));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::Pass, true), &mut fx), Flow::Goto(Label::MISSED_PASS));
+        assert_eq!((c.dice.1, e.p[pass::ROLL], c.pos.turn[0].rerolls), (2, 2, 1));
+        assert_eq!((reroll::action_of(e.p[pass::RR], 0), reroll::source_of(e.p[pass::RR], 0)), (action::PASS, source::NONE));
+        assert!(!c.pos.used[THROWER as usize].has(SkillId::Pass) && !c.pos.acting.used_skills.has(SkillId::Pass));
+
+        // Declined: the first result stands, with no fall-back on the team re-roll.
+        let mut c = thrower_with(&[SkillId::Pass], &[1]);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::Pass, false), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (1, 1));
+        assert_eq!((reroll::action_of(e.p[pass::RR], 0), reroll::source_of(e.p[pass::RR], 0)), (action::PASS, source::NONE));
+
+        // The placeholder answer: the skill is not offered again, the re-roll dialog is raised
+        // (the unused Pass skill is its skill, with an empty bank too); its bare accept is the
+        // team re-roll, which an empty bank does not give.
+        for bank in [0, 1] {
+            let mut c = thrower_with(&[SkillId::Pass], &[2, 3]);
+            c.pos.turn[0].rerolls = bank;
+            let mut e = pass_step();
+            assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::Block, true), &mut Fx::new()), Flow::Continue);
+            assert_eq!((reroll::action_of(e.p[pass::RR], 0), reroll::source_of(e.p[pass::RR], 0)), (action::PASS, source::TEAM));
+            let flow = pass::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut Fx::new());
+            if bank == 1 {
+                assert_eq!((flow, c.dice.1, c.pos.turn[0].rerolls), (Flow::Goto(Label::INTERCEPT), 2, 0));
+            } else {
+                assert_eq!((flow, c.dice.1), (Flow::Goto(Label::MISSED_PASS), 1));
+            }
+        }
+
+        // A pass that already offered the skill goes to the team re-roll at once.
+        let mut c = thrower_with(&[], &[2]);
+        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::Pass]));
+        c.pos.g.pass_skill_used = true;
+        c.pos.used[THROWER as usize].insert(SkillId::Pass);
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Goto(Label::MISSED_PASS));
+        // An answer that names The Ballista makes it the source; a thrower without it fails.
+        let mut c = thrower_with(&[SkillId::Pass], &[2]);
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::TheBallista, true), &mut Fx::new()), Flow::Goto(Label::MISSED_PASS));
+        assert_eq!((c.dice.1, reroll::source_of(e.p[pass::RR], 0)), (1, source::THE_BALLISTA));
+        assert_eq!(pass::command(&mut c, &mut pass_step(), &use_skill(SkillId::StrongPassingGame, true), &mut Fx::new()), Flow::Unported);
+        assert_eq!(pass::command(&mut c, &mut pass_step(), &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_pass.rs `a_used_pass_reroll_is_spent_and_a_later_reentry_does_not_roll_again`: the
+    /// Pass skill re-rolls a natural 1 into another, and the Safe Pass answer does not roll.
+    #[test]
+    fn a_used_pass_re_roll_is_spent() {
+        let mut c = thrower_with(&[SkillId::Pass, SkillId::SafePass], &[1, 1]);
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::Pass, true), &mut Fx::new()), Flow::Continue);
+        assert_eq!((c.dice.1, reroll::source_of(e.p[pass::RR], 0)), (2, source::NONE));
+        assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::SafePass, false), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.1, 2);
+    }
+
+    /// The pass state is new with every pass sequence: `StepInitPassing` clears the flag.
+    #[test]
+    fn the_first_step_of_a_pass_sequence_clears_the_pass_skill_flag() {
+        let mut c = game(PlayerAction::Pass);
+        c.pos.g.pass_skill_used = true;
+        let mut e = Entry::new(StepId::InitPassing);
+        let _ = crate::steps::init_passing::start(&mut c, &mut e, &mut Fx::new());
+        assert!(!c.pos.g.pass_skill_used);
     }
 
     /// step_missed_pass.rs: three scatter rolls from the target; a roll that leaves the pitch
@@ -1133,6 +1493,144 @@ mod tests {
         assert_eq!(intercept::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: 4 }), Recv::Unknown);
         assert_eq!(intercept::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: NO_PLAYER as i32 }), Recv::Pass);
         assert_eq!(c.dice.calls, 0);
+    }
+
+    /// A pass along row 7 with one opponent (AG 3+) under the ruler, the pass state holding
+    /// `result`.
+    fn intercept_rig(dice: &'static [i32], result: u8) -> (Ctx<Fixed>, Entry) {
+        let mut c = fixed(PlayerAction::Pass, dice);
+        c.pos.g.pass_coordinate = Coord::new(16, 7);
+        c.pos.board.set_coord(OPP, Coord::new(13, 7));
+        c.pos.board.set_state(OPP, PState(STANDING));
+        c.pos.players[OPP as usize].stats[stat::AG] = 3;
+        c.pos.g.pass_result = result;
+        c.pos.g.turn_mode = TurnMode::Regular;
+        let mut e = Entry::new(StepId::Intercept);
+        assert_eq!(intercept::set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFailure, v: Label::RESOLVE_PASS as i32 }), Recv::Pass);
+        (c, e)
+    }
+
+    /// step_intercept.rs `interception_dialog_switches_to_interception_mode`,
+    /// `decline_interception_goes_to_failure`, `a_re_pushed_step_re_asks_for_the_interceptor_
+    /// only_in_bb2016` (the answer lives in the pass state), `intercept_failure_emits_
+    /// interception_roll_report` (a failed roll goes to the failure label).
+    #[test]
+    fn the_interception_question_its_answers_and_a_failed_roll() {
+        use crate::state::pass_result;
+        let none = vec![(ParamKey::InterceptorId, NO_PLAYER as i32)];
+        // Nobody: no die, the turn mode is back.
+        for refuse in [Action::new(act::INTERCEPT, 0, 0), Action::new(act::SELECT_NONE, 0, 0)] {
+            let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
+            assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            assert_eq!((c.pos.g.turn_mode, c.pos.g.pass_old_turn_mode), (TurnMode::Interception, Some(TurnMode::Regular)));
+            assert_eq!((c.pos.g.last_turn_mode, c.pos.g.interceptor_chosen, e.p[1..] == [0; 5]), (Some(TurnMode::Regular), false, true));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(intercept::command(&mut c, &mut e, &refuse, &mut fx), Flow::Goto(Label::RESOLVE_PASS));
+            assert_eq!(published(&fx), none);
+            assert_eq!((c.pos.g.turn_mode, c.pos.g.interceptor, c.pos.g.interceptor_chosen, c.dice.1), (TurnMode::Regular, NO_SLOT, true, 0));
+            // The question is not asked twice a pass.
+            assert_eq!(intercept::command(&mut c, &mut e, &refuse, &mut Fx::new()), Flow::Unported);
+            assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Goto(Label::RESOLVE_PASS));
+        }
+        // The first player who can, or the named one: AG 3 + 2 for the inaccurate pass, a 4
+        // fails.
+        for accept in [Action::new(act::INTERCEPT, 1, 0), Action::new(act::SELECT_PLAYER, OPP as i16, 0)] {
+            let (mut c, mut e) = intercept_rig(&[4], pass_result::INACCURATE);
+            assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(intercept::command(&mut c, &mut e, &accept, &mut fx), Flow::Goto(Label::RESOLVE_PASS));
+            assert_eq!(published(&fx), none);
+            assert_eq!((c.pos.g.turn_mode, c.pos.g.interceptor, c.pos.g.ball_moving, c.dice.1), (TurnMode::Regular, OPP, false, 1));
+        }
+        // A success is not played here; the die is drawn.
+        let (mut c, mut e) = intercept_rig(&[5], pass_result::INACCURATE);
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new()), Flow::Unported);
+        assert_eq!(c.dice.1, 1);
+        // The accurate pass is +3: the 5 fails. A fumbled one has no modifier: a 2 fails.
+        for (result, die) in [(pass_result::ACCURATE, &[5][..]), (pass_result::FUMBLE, &[2][..])] {
+            let die: &'static [i32] = if die[0] == 5 { &[5] } else { &[2] };
+            let (mut c, mut e) = intercept_rig(die, result);
+            assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new()), Flow::Goto(Label::RESOLVE_PASS));
+        }
+        // A failure with something to offer, a player who is not under the ruler, another
+        // command, a pass state without a result, a step that holds a kept die.
+        let (mut c, mut e) = intercept_rig(&[1], pass_result::INACCURATE);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::ConsummateProfessional]));
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, MATE as i16, 0), &mut Fx::new()), Flow::Unported);
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
+        assert_eq!((c.pos.g.interceptor_chosen, c.dice.1), (false, 0));
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new()), Flow::Unported);
+        assert_eq!(c.dice.1, 1);
+        let (mut c, mut e) = intercept_rig(&[], pass_result::NONE);
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
+        e.p[2] = 3;
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// `InterceptionModifierFactory` (bb2025 collection, skill modifiers).
+    #[test]
+    fn the_interception_modifiers() {
+        use crate::state::pass_result;
+        let (mut c, _) = intercept_rig(&[], pass_result::FUMBLE);
+        assert_eq!(intercept::modifiers(&c.pos, OPP), 0);
+        c.pos.g.pass_result = pass_result::ACCURATE;
+        assert_eq!(intercept::modifiers(&c.pos, OPP), 3);
+        c.pos.g.pass_result = pass_result::INACCURATE;
+        assert_eq!(intercept::modifiers(&c.pos, OPP), 2);
+        c.pos.g.weather = crate::enums::Weather::PouringRain;
+        assert_eq!(intercept::modifiers(&c.pos, OPP), 3);
+        // A tackle zone of the thrower's side on the interceptor.
+        c.pos.board.set_coord(MATE, Coord::new(12, 7));
+        assert_eq!(intercept::modifiers(&c.pos, OPP), 4);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::ExtraArms, SkillId::VeryLongLegs]));
+        assert_eq!(intercept::modifiers(&c.pos, OPP), 1);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::NervesOfSteel]));
+        assert_eq!(
+            intercept::modifiers(&c.pos, OPP),
+            if c.pos.players[OPP as usize].has_prop(prop::IGNORE_TACKLEZONES_WHEN_CATCHING) { 3 } else { 4 }
+        );
+    }
+
+    /// The pass step makes the pass state's result and a new interception state.
+    #[test]
+    fn the_pass_step_keeps_its_result_in_the_pass_state() {
+        use crate::state::pass_result;
+        for (die, want) in [(&[6][..], pass_result::ACCURATE), (&[2][..], pass_result::INACCURATE), (&[1][..], pass_result::FUMBLE)] {
+            let die: &'static [i32] = match die[0] {
+                6 => &[6],
+                2 => &[2],
+                _ => &[1],
+            };
+            let mut c = fixed(PlayerAction::Pass, die);
+            c.pos.g.interceptor = OPP;
+            c.pos.g.interceptor_chosen = true;
+            c.pos.g.pass_old_turn_mode = Some(TurnMode::Regular);
+            let _ = pass::start(&mut c, &mut pass_step(), &mut Fx::new());
+            assert_eq!(c.pos.g.pass_result, want);
+            assert_eq!((c.pos.g.interceptor, c.pos.g.interceptor_chosen, c.pos.g.pass_old_turn_mode), (NO_SLOT, false, None));
+        }
+        let mut c = thrower_with(&[SkillId::SafePass], &[1]);
+        let mut e = pass_step();
+        let _ = pass::start(&mut c, &mut e, &mut Fx::new());
+        assert_eq!(c.pos.g.pass_result, pass_result::SAVED_FUMBLE);
+        c.pos.g.interceptor_chosen = true;
+        let _ = pass::command(&mut c, &mut e, &use_skill(SkillId::SafePass, false), &mut Fx::new());
+        assert_eq!((c.pos.g.pass_result, c.pos.g.interceptor_chosen), (pass_result::FUMBLE, true));
+        // Out of range: a fumble.
+        let mut c = fixed(PlayerAction::Pass, &[]);
+        c.pos.g.pass_coordinate = Coord::new(25, 0);
+        let _ = pass::start(&mut c, &mut pass_step(), &mut Fx::new());
+        assert_eq!(c.pos.g.pass_result, pass_result::FUMBLE);
+        // The first step of the sequence clears the pass state.
+        let mut c = game(PlayerAction::Pass);
+        c.pos.g.pass_result = pass_result::FUMBLE;
+        c.pos.g.interceptor_chosen = true;
+        let _ = crate::steps::init_passing::start(&mut c, &mut Entry::new(StepId::InitPassing), &mut Fx::new());
+        assert_eq!((c.pos.g.pass_result, c.pos.g.interceptor_chosen), (pass_result::NONE, false));
     }
 
     fn resolve(c: &mut Ctx<SeededDice>, accurate: bool, catcher: Slot) -> (Flow, Vec<(ParamKey, i32)>) {

@@ -1,7 +1,8 @@
 //! bb2025 `StepFallDown`: `ffb-engine/src/step/bb2025/move_/step_fall_down.rs`.
 //!
 //! Ported: no acting player, so nothing falls; and the fall of the acting player on the pitch:
-//! the injury of a fall (`injury::handle_fall`, the armour and injury dice) published as a
+//! the injury of a fall (`injury::handle_fall`, or `injury::handle_dodge_for_spp` for a dodge
+//! fall next to an arm bar player; the armour and injury dice) published as a
 //! drop-player context (mode ATTACKER, eligible for Safe Pair of Hands, `end_turn` outside a
 //! pass block).
 //!
@@ -40,11 +41,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if ctx.pos.board.coord(slot) == Coord::NONE {
         return Flow::Unported;
     }
-    // No type is DropGFI; the two types roll alike.
-    let kind = if e.p[TYPE] as i32 == fall::DODGE { crate::injury::kind::DODGE } else { crate::injury::kind::GFI };
+    // No type is DropGFI; DropGFI and DropDodge roll alike, DropDodgeForSpp with the arm bar.
+    let t = e.p[TYPE] as i32;
     e.p[TYPE] = 0;
-    let Some(injury) = handle_fall(ctx, slot, ApothecaryMode::Attacker, kind) else { return Flow::Unported };
-    // Both types are a turnover outside a pass block.
+    let injury = match fall::arm_bar_of(t) {
+        Some(arm_bar) => crate::injury::handle_dodge_for_spp(ctx, slot, arm_bar),
+        None => {
+            let kind = if t == fall::DODGE { crate::injury::kind::DODGE } else { crate::injury::kind::GFI };
+            handle_fall(ctx, slot, ApothecaryMode::Attacker, kind)
+        }
+    };
+    let Some(injury) = injury else { return Flow::Unported };
+    // All three types are a turnover outside a pass block.
     let context = DropCtx {
         injury,
         end_turn: !is_pass_block(ctx.pos.g.turn_mode),
@@ -61,7 +69,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::InjuryTypeName => {
-            if p.v != fall::GFI && p.v != fall::DODGE {
+            if !fall::is_known(p.v) {
                 return Recv::Unknown;
             }
             e.p[TYPE] = p.v as i16;
@@ -149,6 +157,36 @@ mod tests {
             };
             assert_eq!(fx.published(0), Some(Param { key: ParamKey::DropPlayerContext, v: want.pack() }));
         }
+    }
+
+    /// `InjuryTypeDropDodgeForSpp#<arm bar player>`: the arm bar player is the result's
+    /// attacker and adds one to the armour roll.
+    #[test]
+    fn a_dodge_fall_with_an_arm_bar_player() {
+        use crate::enums::SkillId;
+        use crate::injury::{kind, Injury};
+        use crate::pstate::{PState, BIT_ACTIVE, MOVING, PRONE};
+        use crate::state::SkillSet;
+        let mut c = Box::new(Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: Path::EMPTY });
+        c.pos.acting.slot = 3;
+        c.pos.board.set_coord(3, Coord::new(5, 5));
+        c.pos.board.set_state(3, PState(MOVING | BIT_ACTIVE));
+        // Any two dice break an armour of 2; the injury of any two dice is held.
+        c.pos.players[3].stats[crate::state::stat::AV] = 2;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::ArmBar);
+        c.pos.players[40].set_skills(skills);
+        let mut fx = Box::new(Fx::new());
+        let mut e = Entry::new(StepId::FallDown);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryTypeName, v: fall::dodge_for_spp(40) }), Recv::Pass);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(e, Entry::new(StepId::FallDown));
+        let Some(Param { key: ParamKey::DropPlayerContext, v }) = fx.published(0) else { panic!("no context") };
+        let d = DropCtx::unpack(v).unwrap();
+        assert!(d.end_turn && d.eligible_for_safe_pair_of_hands);
+        let Injury { defender, attacker, kind: k, mode, armor_broken, base, .. } = d.injury;
+        assert_eq!((defender, attacker, k, mode, armor_broken), (3, 40, kind::DODGE_FOR_SPP, ApothecaryMode::Attacker, true));
+        assert_ne!(base, PRONE);
     }
 
     #[test]

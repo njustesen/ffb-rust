@@ -67,6 +67,8 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         Some("ttmLanding") => kind::TTM_LANDING,
         Some("ttmHitPlayer") => kind::TTM_HIT_PLAYER,
         Some("foul") => kind::FOUL,
+        // The dodge fall next to an arm bar player (the result's attacker), mode ATTACKER.
+        Some("dropDodgeForSpp") => kind::DODGE_FOR_SPP,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -182,6 +184,11 @@ fn steady_footing_context(v: &Value, map: &SlotMap) -> Result<i32, String> {
         let t = match o.get("injuryType").and_then(Value::as_str) {
             Some("dropGfi") if !deferred => fall::GFI,
             Some("InjuryTypeDropDodge#noArmBar") if !deferred => fall::DODGE,
+            // `fail_dodge` with one arm bar player: his id travels in the name.
+            Some(name) if !deferred && name.starts_with("InjuryTypeDropDodgeForSpp#") => {
+                let id = &name["InjuryTypeDropDodgeForSpp#".len()..];
+                fall::dodge_for_spp(map.slot(id).ok_or_else(|| bad("injuryType"))?)
+            }
             _ => return Err(bad("injuryType")),
         };
         return Ok(Sfc::Type(t).pack());
@@ -561,6 +568,9 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             Some(Action::new(act::BLOCK_CHOICE, i16::try_from(*die_index).ok()?, 0))
         }
         EngineAction::BloodlustAction { change } => Some(Action::new(act::BLOODLUST_ACTION, *change as i16, 0)),
+        // The bare answer to the interception question (`StepIntercept::handle_command`: an
+        // accepted attempt is the first of `find_interceptors`).
+        EngineAction::Intercept { attempt } => Some(Action::new(act::INTERCEPT, *attempt as i16, 0)),
         EngineAction::UseReRoll { use_reroll: false } => Some(Action::new(act::DECLINE_RE_ROLL, 0, 0)),
         // The bare accept: the source the step recorded. `UseNamedReRoll` / `UseSkillReRoll`
         // (a source the command names) stay unmapped.
@@ -1567,7 +1577,8 @@ mod tests {
         assert_eq!(held(&e), (Sfc::Type(ffb_fast::injury::fall::GFI).pack(), 1));
         assert!(typed("InjuryTypeDropDodge").is_err());
         assert!(steady(serde_json::json!({"deferredCommands": [], "injuryType": "dropDodge"})).is_err());
-        assert!(typed("InjuryTypeDropDodgeForSpp#home_01").is_err());
+        // The dodge fall next to an arm bar player names him; an id that is no player is refused.
+        assert!(typed("InjuryTypeDropDodgeForSpp#no such player").is_err());
         assert!(typed("InjuryTypeDropJump").is_err());
         assert_eq!(held(&steady(Value::Null).unwrap()), (0, 1));
         // Refused: another deferred command, a label, a bare injury result.

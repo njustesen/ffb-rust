@@ -47,6 +47,14 @@ pub const UNSET: &[&str] = &[];
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
+    // `Driver::apply_effects`: pushing a sequence that holds a Pass step makes a new pass
+    // state. This step is the first of that sequence and runs right after the push; it runs
+    // once (it never waits here: every command is unported).
+    pos.g.pass_skill_used = false;
+    pos.g.pass_result = crate::state::pass_result::NONE;
+    pos.g.interceptor = crate::board::NO_SLOT;
+    pos.g.interceptor_chosen = false;
+    pos.g.pass_old_turn_mode = None;
     if e.p[TARGET] != 0 {
         let target = Coord::unpack(e.p[TARGET] - 1);
         e.p[TARGET] = 0;

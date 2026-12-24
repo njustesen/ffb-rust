@@ -264,6 +264,10 @@ pub struct PlayerData {
     /// (`pickup_modifier_selection_service::minimum_roll`). [`PlayerData::new`] sets it to the
     /// agility of `stats`; a player with a temporary agility modifier gets it written after.
     pub base_agility: i8,
+    /// `Player.strength`, without the temporary modifiers: the Dauntless roll reads the
+    /// attacker's (`DauntlessBehaviour`). [`PlayerData::new`] sets it to the strength of
+    /// `stats`; the bridge writes the player's own.
+    pub base_strength: i8,
     /// `all_skill_ids()`: starting, extra and temporary skills. (`Player.used_skills` is
     /// `Position::used`: it changes during play, this struct does not.)
     skills: SkillSet,
@@ -312,6 +316,7 @@ impl PlayerData {
         get_even_with: false,
         stats: [0; 5],
         base_agility: 0,
+        base_strength: 0,
         skills: SkillSet::EMPTY,
         temp_props: PropSet::EMPTY,
         props: PropSet::EMPTY,
@@ -324,6 +329,7 @@ impl PlayerData {
         let mut p = PlayerData {
             stats,
             base_agility: stats[stat::AG],
+            base_strength: stats[stat::ST],
             skills,
             temp_props,
             props: PropSet::EMPTY,
@@ -611,6 +617,34 @@ pub struct Scalars {
     /// the field, on `steps::trap_door::TRAP_DOOR_SQUARES` (the only trap doors the engine
     /// makes; a position with any other set is not entered).
     pub trap_doors: bool,
+    /// `Game.pass_skill_used` (Java `PassState.passSkillUsed`): the pass step has offered the
+    /// thrower's Pass skill. Back to false when a Pass sequence is built (`StepInitPassing`
+    /// here, the first step of that sequence).
+    pub pass_skill_used: bool,
+    /// `Game.pass_result` (Java `PassState.result`), as the pass step left it: 0 none, else a
+    /// [`pass_result`] value. Reset with `pass_skill_used`.
+    pub pass_result: u8,
+    /// `Game.pass_interceptor_id` (Java `PassState.interceptorId`): who the coach chose to
+    /// intercept, `NO_SLOT` nobody. Reset with `pass_skill_used` and when the pass step starts.
+    pub interceptor: Slot,
+    /// `Game.interceptor_chosen` (Java `PassState.interceptorChosen`): the interception
+    /// question was answered. Reset as `interceptor`.
+    pub interceptor_chosen: bool,
+    /// `Game.pass_old_turn_mode` (Java `PassState.oldTurnMode`): the turn mode the interception
+    /// question replaced. Reset as `interceptor`.
+    pub pass_old_turn_mode: Option<TurnMode>,
+}
+
+/// `Scalars::pass_result`: the engine's `PassResult` names.
+pub mod pass_result {
+    pub const NONE: u8 = 0;
+    pub const ACCURATE: u8 = 1;
+    pub const INACCURATE: u8 = 2;
+    pub const FUMBLE: u8 = 3;
+    pub const SAVED_FUMBLE: u8 = 4;
+    pub const WILDLY_INACCURATE: u8 = 5;
+    /// The engine's names (`PassResult::get_name`), by value - 1.
+    pub const NAMES: [&str; 5] = ["ACCURATE", "INACCURATE", "FUMBLE", "SAVED_FUMBLE", "WILDLY_INACCURATE"];
 }
 
 /// `TargetSelectionState.Status`, in the order of the model enum.
@@ -761,6 +795,11 @@ impl Position {
                 secret_weapon_used: [0; 2],
                 masters_of_undeath: [false; 2],
                 trap_doors: false,
+                pass_skill_used: false,
+                pass_result: pass_result::NONE,
+                interceptor: NO_SLOT,
+                interceptor_chosen: false,
+                pass_old_turn_mode: None,
             },
             target: None,
             folded_blitz_target: NO_SLOT,

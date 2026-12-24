@@ -129,6 +129,9 @@ pub mod act {
     /// `Action::HandOff { receiver_id }`: `a` = the receiver's slot. Only `StepInitMoving`
     /// takes it (the hand-over of a HAND_OVER_MOVE player).
     pub const HAND_OFF: u8 = 31;
+    /// `Action::Intercept { attempt }`, the bare answer to the interception question: `a` = 1
+    /// to try with the first player who can, 0 for nobody. Only `StepIntercept` takes it.
+    pub const INTERCEPT: u8 = 32;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

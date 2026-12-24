@@ -483,7 +483,13 @@ pub const fn ported(step: StepId) -> bool {
 /// `Step::handle_command`. Only the kinds that wait for an action on a ported path.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     // The empty player choice: only where the step's `command` was written for it.
-    if a.kind == crate::rules::act::SELECT_NONE && !matches!(e.step, StepId::ApplyKickoffResult | StepId::InitFeeding | StepId::DivingTackle) {
+    if a.kind == crate::rules::act::SELECT_NONE
+        && !matches!(e.step, StepId::ApplyKickoffResult | StepId::InitFeeding | StepId::DivingTackle | StepId::Intercept)
+    {
+        return Flow::Unported;
+    }
+    // The bare answer to the interception question: only StepIntercept reads it.
+    if a.kind == crate::rules::act::INTERCEPT && e.step != StepId::Intercept {
         return Flow::Unported;
     }
     // The answers to the argue and bribe questions: only StepBribes reads them.
@@ -531,6 +537,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::AlwaysHungry => always_hungry::command(ctx, e, a, fx),
         StepId::CatchScatterThrowIn => catch_scatter_throw_in::command(ctx, e, a, fx),
         StepId::Pass => pass::command(ctx, e, a, fx),
+        StepId::Intercept => intercept::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),
@@ -544,6 +551,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::UnchannelledFury => unchannelled_fury::command(ctx, e, a, fx),
         // The steps that wait for the answer to a skill-use question.
         StepId::SteadyFooting => steady_footing::command(ctx, e, a, fx),
+        StepId::Dauntless => dauntless::command(ctx, e, a, fx),
         StepId::Wrestle => wrestle::command(ctx, e, a, fx),
         StepId::BlockDodge => block_dodge::command(ctx, e, a, fx),
         StepId::Juggernaut => juggernaut::command(ctx, e, a, fx),
