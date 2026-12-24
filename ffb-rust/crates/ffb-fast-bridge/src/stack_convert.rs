@@ -59,14 +59,26 @@ fn oracle_step(json: Value) -> Result<OracleStep, String> {
     Ok(OracleStep { entry: Entry::labelled(step, label), json })
 }
 
-pub fn oracle_stack(gs: &GameState) -> Result<OracleStack, String> {
+/// The engine's step state as its JSON: the current step, the stack top first, whether the
+/// current step is also the stack top (`GameState::step_stack_json`).
+pub type RawStack = (Option<Value>, Vec<Value>, bool);
+
+pub fn raw_stack(gs: &GameState) -> RawStack {
     // A step writes the keys of an upstream revision only to data of that revision
     // (`loading_revision`); the fast core is the newest revision, so the stack is written as
     // that.
     let _revision = ffb_model::model::server_revision::LoadingRevision::set(
         ffb_model::model::server_revision::ServerRevision::newest(),
     );
-    let (current, steps, self_on_stack) = gs.step_stack_json();
+    gs.step_stack_json()
+}
+
+pub fn oracle_stack(gs: &GameState) -> Result<OracleStack, String> {
+    oracle_stack_of(raw_stack(gs))
+}
+
+/// [`oracle_stack`] of the engine's JSON (a recorded one too, `cache.rs`).
+pub fn oracle_stack_of((current, steps, self_on_stack): RawStack) -> Result<OracleStack, String> {
     Ok(OracleStack {
         current: current.map(oracle_step).transpose()?,
         steps: steps.into_iter().map(oracle_step).collect::<Result<_, _>>()?,

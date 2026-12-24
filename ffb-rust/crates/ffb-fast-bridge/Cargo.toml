@@ -12,6 +12,13 @@ ffb-engine = { path = "../ffb-engine" }
 # Team construction only (`ffb_parity::harness_api`); see `tests/bridge_source_checks.rs`.
 ffb-parity = { path = "../ffb-parity" }
 serde_json = { workspace = true }
+# The differential cache (`src/cache.rs`): recordings are zstd streams, keyed by a SHA-256.
+zstd = "0.13"
+sha2 = { workspace = true }
+
+[build-dependencies]
+# The build key of the differential cache (`build.rs`).
+sha2 = { workspace = true }
 
 [features]
 # `fast-bench --speed` prints the fast core's work counters per command kind.

@@ -7,6 +7,8 @@
 //! loops over single functions at every `InitSelecting <- Move` decision: MICRO)
 //! `fast-bench --diff --matchups FILE|H:A,H:A.. --out DIR [--seeds A-B] [--agent random|heuristic|both]`
 //! `           [--scale F] [--threads N] [--max-seconds S]` (the parallel differential run, see `diff_run`)
+//! `           [--cache DIR [--cache-only]] [--no-cache]` (the engine's side from recordings under DIR,
+//! made on a miss, used on a hit; `--cache-only` fails a game without a recording; see `cache.rs`)
 //!
 //! Prints one line of totals: games, decisions, engine ms per game, engine µs per decision,
 //! agent ms per game, setup ms per game, dice per game.
@@ -39,6 +41,8 @@ struct DiffPart {
     /// (agent, the game was stopped before its end) → games, decisions, entered, native,
     /// games with a difference.
     split: BTreeMap<(&'static str, bool), [u64; 5]>,
+    /// What the cache did (`--cache`).
+    cache: ffb_fast_bridge::cache::CacheStats,
 }
 
 thread_local! {
@@ -103,13 +107,27 @@ fn diff_jobs(matchups: &str, seeds: (u64, u64), agents: &[(&'static str, AgentKi
 /// The parallel differential run: `diff_game` over every job on `threads` threads, each game
 /// with its own ledger; a panic is that game's failure. Writes `games.tsv` (one line per game,
 /// as it ends) and `summary.txt` (what is printed) under `out_dir`.
-fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads: usize, out_dir: &str, max_seconds: u64) {
+#[allow(clippy::too_many_arguments)]
+fn diff_run(
+    matchups: &str,
+    seeds: (u64, u64),
+    agent: &str,
+    scale: f32,
+    threads: usize,
+    out_dir: &str,
+    max_seconds: u64,
+    cache: Option<(&str, bool)>,
+) {
     assert!(!matchups.is_empty() && !out_dir.is_empty(), "--diff needs --matchups and --out");
     // The team files of this checkout, whatever the working directory (the harness would
     // otherwise look relative to it and then in the main checkout).
     if std::env::var_os("FFB_TEAMS_DIR").is_none() {
         std::env::set_var("FFB_TEAMS_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/teams"));
     }
+    // `--cache DIR`: recordings of the engine's side (made on a miss, used on a hit); its key
+    // reads the environment, so it is made after the team directory is set.
+    let cache = cache.map(|(dir, only)| ffb_fast_bridge::cache::Cache::new(dir, only));
+    let cache = cache.as_ref();
     let agents: Vec<(&'static str, AgentKind)> = match agent {
         "random" => vec![("random", AgentKind::Random)],
         "heuristic" => vec![("heuristic", AgentKind::Heuristic { temp_scale: scale })],
@@ -134,7 +152,7 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
     std::fs::create_dir_all(out_dir).expect("create --out");
     let games_path = format!("{out_dir}/games.tsv");
     let mut file = std::io::BufWriter::new(std::fs::File::create(&games_path).expect("create games.tsv"));
-    writeln!(file, "job\thome\taway\tagent\tseed\tdecisions\tentered\tnative\tout\tdifferences\tpanic\tms\tfirst_diff\tstop").unwrap();
+    writeln!(file, "job\thome\taway\tagent\tseed\tdecisions\tentered\tnative\tout\tdifferences\tpanic\tms\tfirst_diff\tstop\tcache").unwrap();
     let file = Mutex::new(file);
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
@@ -159,10 +177,24 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
             let Some(job) = jobs.get(idx) else { break };
             let mut l = Ledger::default();
             let t0 = Instant::now();
-            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                diff_game(job.seed, &job.home, &job.away, job.kind, &mut l)
+            let before = (part.cache.hits, part.cache.recorded, part.cache.failed);
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match cache {
+                Some(c) => c.diff_game(job.seed, &job.home, &job.away, job.kind, &mut l, &mut part.cache),
+                None => diff_game(job.seed, &job.home, &job.away, job.kind, &mut l),
             }));
             let ms = t0.elapsed().as_millis();
+            // The cache's part in the game: a hit, played live (and recorded), failed, or none.
+            let cached = if cache.is_none() {
+                "-"
+            } else if part.cache.hits > before.0 {
+                "hit"
+            } else if part.cache.failed > before.2 {
+                "failed"
+            } else if part.cache.recorded > before.1 {
+                "recorded"
+            } else {
+                "live"
+            };
             let panicked = ran.is_err();
             if panicked {
                 let what = LAST_PANIC.with(|p| p.borrow_mut().take()).unwrap_or_else(|| "?".to_string());
@@ -187,7 +219,7 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
                 let mut f = file.lock().unwrap();
                 writeln!(
                     f,
-                    "{idx}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{outs}\t{}\t{}\t{ms}\t{first}\t{stopped}",
+                    "{idx}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{outs}\t{}\t{}\t{ms}\t{first}\t{stopped}\t{cached}",
                     job.home,
                     job.away,
                     job.agent,
@@ -257,6 +289,7 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
         }
         total.differences.extend(p.differences);
         total.panics += p.panics;
+        total.cache.add(&p.cache);
         if let Some(s) = p.shortest {
             if total.shortest.as_ref().map_or(true, |t| s.0 < t.0) {
                 total.shortest = Some(s);
@@ -329,6 +362,10 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
         writeln!(text, "DIFFGROUP {n:>6} {key}").unwrap();
         writeln!(text, "  EXAMPLE {example}").unwrap();
     }
+    // What the cache did (one line, then the reasons of its misses).
+    if let Some(c) = cache {
+        text.push_str(&total.cache.lines(c));
+    }
     for (_, d) in &total.differences {
         writeln!(text, "DIFF {d}").unwrap();
     }
@@ -367,6 +404,9 @@ fn main() {
     let mut threads = 1usize;
     let mut out_dir = String::new();
     let mut max_seconds = 0u64;
+    let mut cache_dir: Option<String> = None;
+    let mut cache_only = false;
+    let mut no_cache = false;
     let mut i = 1;
     while i < args.len() {
         let value = args.get(i + 1).cloned().unwrap_or_default();
@@ -413,6 +453,17 @@ fn main() {
                 i += 1;
                 continue;
             }
+            "--cache" => cache_dir = Some(value),
+            "--cache-only" => {
+                cache_only = true;
+                i += 1;
+                continue;
+            }
+            "--no-cache" => {
+                no_cache = true;
+                i += 1;
+                continue;
+            }
             "--matchups" => matchups = value,
             "--threads" => threads = value.parse().expect("--threads N"),
             "--out" => out_dir = value,
@@ -431,9 +482,12 @@ fn main() {
         i += 2;
     }
     if diff {
-        diff_run(&matchups, (first, last), &agent, scale, threads, &out_dir, max_seconds);
+        assert!(!(cache_only && cache_dir.is_none()), "--cache-only needs --cache DIR");
+        let cache = if no_cache { None } else { cache_dir.as_deref().map(|d| (d, cache_only)) };
+        diff_run(&matchups, (first, last), &agent, scale, threads, &out_dir, max_seconds, cache);
         return;
     }
+    assert!(cache_dir.is_none() && !cache_only, "--cache is an option of --diff (--speed and the bench measure the engine)");
     let kind = match agent.as_str() {
         "random" => AgentKind::Random,
         "heuristic" => AgentKind::Heuristic { temp_scale: scale },
