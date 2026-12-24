@@ -73,7 +73,7 @@ fn is_block_action(a: PlayerAction) -> bool {
 
 /// `good_conditions_for_uf`: BLITZ_MOVE, kicking a downed player, BLITZ, a block action,
 /// MULTIPLE_BLOCK, STAND_UP_BLITZ.
-fn good_conditions(a: Option<PlayerAction>) -> bool {
+pub(crate) fn good_conditions(a: Option<PlayerAction>) -> bool {
     match a {
         Some(a) => {
             matches!(

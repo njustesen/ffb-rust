@@ -200,7 +200,7 @@ fn reset_for_turn(t: &mut TurnData) {
 }
 
 /// `Game::start_turn`.
-fn start_turn(pos: &mut Position) {
+pub(crate) fn start_turn(pos: &mut Position) {
     pos.g.pass_coordinate = Coord::NONE;
     pos.acting = Acting::NONE;
     reset_for_turn(&mut pos.turn[0]);
@@ -217,7 +217,7 @@ fn start_turn(pos: &mut Position) {
 /// `UtilServerGame::mark_played_and_secret_weapons`: in REGULAR and KICKOFF mode every player
 /// whose state can be set up next drive and is not RESERVE, with `getsSentOffAtEndOfDrive`,
 /// is marked as having used a secret weapon. (Turns played: a statistic, not held.)
-fn mark_played_and_secret_weapons(pos: &mut Position) {
+pub(crate) fn mark_played_and_secret_weapons(pos: &mut Position) {
     if !matches!(pos.g.turn_mode, TurnMode::Regular | TurnMode::Kickoff) {
         return;
     }
@@ -529,11 +529,37 @@ pub(crate) fn put_player_into_box(pos: &mut Position, slot: Slot) {
     };
     let x = if home { h } else { a };
     pos.board.remove_coord(slot);
+    let y = first_free_box_row(pos, x);
+    debug_assert_eq!(y, first_free_box_row_walk(pos, x));
+    pos.board.set_coord(slot, Coord::new(x, y));
+}
+
+/// The first row of box column `x` nobody is in: the rows taken, in one pass over the players
+/// (a box square holds a player exactly when one has its coordinate; at most `SLOTS` rows are
+/// taken, so a free one is among the first 64). The same row as the walk below
+/// (`tests::the_first_free_box_row_is_the_walks`).
+#[inline]
+fn first_free_box_row(pos: &Position, x: i8) -> i8 {
+    let mut taken = 0u64;
+    let mut s = 0;
+    while s < SLOTS {
+        let c = pos.board.coord(s as Slot);
+        if c.x == x && c.y >= 0 && c.y < 64 {
+            taken |= 1 << c.y;
+        }
+        s += 1;
+    }
+    (!taken).trailing_zeros() as i8
+}
+
+/// [`first_free_box_row`] as `put_player_into_box` walked first: row by row, asking who is there.
+#[allow(dead_code)]
+fn first_free_box_row_walk(pos: &Position, x: i8) -> i8 {
     let mut y = 0;
     while pos.board.player_at(Coord::new(x, y)) != NO_SLOT {
         y += 1;
     }
-    pos.board.set_coord(slot, Coord::new(x, y));
+    y
 }
 
 /// `recover_knockouts_and_fainting` at a drive end, without zapped players: per knocked-out
@@ -732,6 +758,59 @@ mod tests {
     use crate::rules::Action;
     use crate::state::{MoveSq, PlayerData};
     use crate::steps::{end_inducement, forgone_stalling, init_inducement, pick_me_up};
+
+    /// `first_free_box_row` against the walk it replaced, for every box column of random
+    /// positions: players in the boxes (few columns and low rows, so that rows fill up and
+    /// leave gaps), on the pitch and nowhere; and `put_player_into_box` puts the same player
+    /// on the same square either way.
+    #[test]
+    fn the_first_free_box_row_is_the_walks() {
+        use crate::geom::*;
+        use crate::pstate::{BADLY_HURT, RESERVE};
+        const COLUMNS: [i8; 14] = [
+            RSV_HOME_X, RSV_AWAY_X, KO_HOME_X, KO_AWAY_X, BH_HOME_X, BH_AWAY_X, SI_HOME_X, SI_AWAY_X, RIP_HOME_X, RIP_AWAY_X, BAN_HOME_X, BAN_AWAY_X,
+            MNG_HOME_X, MNG_AWAY_X,
+        ];
+        let mut r = crate::moves::tests::Rng(0xB0C5_0F7E_D06E_0075);
+        let (mut asked, mut gaps, mut deep, mut put) = (0u32, 0u32, 0u32, 0u32);
+        for i in 0..20_000u32 {
+            let mut pos = Position::blank();
+            let columns = 1 + r.below(4) as usize;
+            let rows = 1 + r.below(34);
+            for slot in 0..SLOTS as Slot {
+                match r.below(8) {
+                    0 => {}
+                    1 => pos.board.set_coord(slot, Coord::new(r.below(26) as i8, r.below(15) as i8)),
+                    _ => pos.board.set_coord(slot, Coord::new(COLUMNS[r.below(columns as u64) as usize], r.below(rows) as i8)),
+                }
+                pos.board.set_state(slot, PState([RESERVE, KNOCKED_OUT, BADLY_HURT, STANDING][r.below(4) as usize]));
+            }
+            for x in COLUMNS {
+                let y = first_free_box_row(&pos, x);
+                assert_eq!(y, first_free_box_row_walk(&pos, x), "case {i} column {x}");
+                asked += 1;
+                gaps += (0..SLOTS as Slot).any(|s| pos.board.coord(s).x == x && pos.board.coord(s).y > y) as u32;
+                deep += (y > 8) as u32;
+            }
+            // The whole helper, on a copy, against its walk written out.
+            let slot = r.below(SLOTS as u64) as Slot;
+            let mut boxed = pos;
+            put_player_into_box(&mut boxed, slot);
+            let at = boxed.board.coord(slot);
+            // (A standing player has no box and stays where he is.)
+            if pos.board.state(slot).is_some_and(|s| s.base() != STANDING) {
+                let mut walked = pos;
+                walked.board.remove_coord(slot);
+                assert!(COLUMNS.contains(&at.x), "case {i}: not boxed");
+                assert_eq!(at.y, first_free_box_row_walk(&walked, at.x), "case {i}: the player's row");
+                put += 1;
+            } else {
+                assert_eq!(at, pos.board.coord(slot), "case {i}: moved");
+            }
+        }
+        println!("BOXROW columns asked {asked}, with a gap below a player {gaps}, first free row past 8: {deep}; players boxed {put}");
+        assert!(asked > 200_000 && gaps > 20_000 && deep > 1_000 && put > 10_000, "{asked} {gaps} {deep} {put}");
+    }
 
     /// `start_game_mode_transitions_to_setup_and_calls_start_half`,
     /// `start_half_apothecaries_set_at_half_1`, `add_apothecaries_adds_wandering_from_inducement_set`,

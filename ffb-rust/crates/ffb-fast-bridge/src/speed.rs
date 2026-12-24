@@ -88,6 +88,9 @@ pub struct Speed {
     pub micro: Option<Micro>,
     /// `--verify-fastpath`: hold every fast path to the machine, in this (release) build.
     pub verify: Option<Verify>,
+    /// `--split` (with `--verify-fastpath`): the KIND rows keep the decisions a fast path took
+    /// at all but did not answer apart, as `... (machine)`.
+    pub split: bool,
 }
 
 /// `--verify-fastpath`: at every decision the fast core answers, the fast paths
@@ -110,7 +113,8 @@ pub struct Verify {
 }
 
 impl Verify {
-    fn check(&mut self, key: &str, m0: &Machine<Action>, ctx0: &Ctx<SeededDice>, a: Action, fx: &mut Fx) -> Result<(), String> {
+    /// `Ok(true)`: the fast paths take this kind of decision, and did not answer this one.
+    fn check(&mut self, key: &str, m0: &Machine<Action>, ctx0: &Ctx<SeededDice>, a: Action, fx: &mut Fx) -> Result<bool, String> {
         use ffb_fast::fastpath::{fast_or_why, mark_holds, same_machine, same_position, Miss};
         if !mark_holds(m0) {
             return Err(format!("{key}: entered with a marked stack that is not its constant"));
@@ -124,10 +128,12 @@ impl Verify {
         self.checked += 1;
         let row = self.kinds.entry(key.to_string()).or_default();
         row.0 += 1;
+        let mut missed = false;
         match answer {
             Err(why) => {
                 if !matches!(why, Miss::Command | Miss::WaitingStep) {
                     *self.misses.entry((key.to_string(), format!("{why:?}"))).or_default() += 1;
+                    missed = true;
                 }
                 if !(same_machine(&m, m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path && c.dice == ctx0.dice) {
                     return Err(format!("{key}: gave up after a change"));
@@ -152,7 +158,7 @@ impl Verify {
                 }
             }
         }
-        Ok(())
+        Ok(missed)
     }
 }
 
@@ -471,11 +477,15 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
                 Some(a) => {
                     let (m0, ctx0) = copy_of(&f.m, &f.ctx);
                     let step = f.m.current().map(|e| e.step);
-                    let key = format!("{} <- {}", step.map(|s| format!("{s:?}")).unwrap_or_default(), action_name(&action));
+                    let mut key = format!("{} <- {}", step.map(|s| format!("{s:?}")).unwrap_or_default(), action_name(&action));
                     if let Some(v) = out.verify.as_mut() {
-                        if let Err(e) = v.check(&key, &m0, &ctx0, a, &mut fx) {
-                            out.differences.push(format!("seed {seed} decision {d}: fast path: {e}"));
-                            return;
+                        match v.check(&key, &m0, &ctx0, a, &mut fx) {
+                            Err(e) => {
+                                out.differences.push(format!("seed {seed} decision {d}: fast path: {e}"));
+                                return;
+                            }
+                            Ok(true) if out.split => key.push_str(" (machine)"),
+                            Ok(_) => {}
                         }
                     }
                     match f.m.apply::<Rules>(&mut f.ctx, a, &mut fx) {

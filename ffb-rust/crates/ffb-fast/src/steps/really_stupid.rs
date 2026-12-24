@@ -57,7 +57,7 @@ fn check_negatraits(m: TurnMode) -> bool {
 
 /// `util_server_steps::mark_skill_used` for the acting player: the activation's set, and the
 /// player's own set when the skill's usage is tracked outside the activation.
-fn mark_skill_used(pos: &mut Position, skill: SkillId) {
+pub(crate) fn mark_skill_used(pos: &mut Position, skill: SkillId) {
     pos.acting.used_skills.insert(skill);
     let regular = SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 1;
     if !regular {
@@ -107,7 +107,7 @@ fn cancel_player_action(pos: &mut Position) {
 /// `has_helping_adjacent_teammate(game, player, true)` (REALLY_STUPID_DISTRACTED_NO_HELP on): a
 /// team-mate on an adjacent square who can be blocked (standing or moving), is not distracted
 /// and is not Really Stupid himself.
-fn has_helping_adjacent_teammate(pos: &Position, slot: Slot) -> bool {
+pub(crate) fn has_helping_adjacent_teammate(pos: &Position, slot: Slot) -> bool {
     let coord = pos.board.coord(slot);
     if coord.is_none() {
         return false;

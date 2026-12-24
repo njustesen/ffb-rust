@@ -27,10 +27,13 @@
 //! random positions; `fast-bench --speed --verify-fastpath` does it in a release build over real
 //! games (`ffb-fast-bridge` `speed.rs`).
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::{Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{GameStatus, PlayerAction, SkillId, StepId, TurnMode};
-use crate::pstate::{MOVING, STANDING};
+use crate::pstate::{BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_STAB_TARGET, MOVING, STANDING};
+use crate::select::{has_ball, is_considered_stalling};
+use crate::state::ind;
+use crate::steps::end_turn;
 use crate::reroll::skill_roll_successful;
 use crate::state::stat;
 use crate::steps::stand_up::MINIMUM_MOVE_TO_STAND_UP;
@@ -58,6 +61,10 @@ struct Waits {
     /// and the 45 steps under it.
     move_cur: Entry,
     move_rest: Stack,
+    /// The Select sequence a turn starts with (built with the persistence update) is, entry
+    /// for entry, the one above: its InitSelecting and the 18 steps under it. (The parameter
+    /// has no payload word.) [`plain_end_turn`] answers only while this holds.
+    turn_start_is_select: bool,
 }
 
 static WAITS: OnceLock<Waits> = OnceLock::new();
@@ -101,9 +108,12 @@ fn waits() -> &'static Waits {
                 &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None },
             )
         });
+        let (turn_cur, turn_rest) =
+            waiting(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
+        let turn_start_is_select = turn_cur == select_cur && turn_rest.entries() == select_rest.entries();
         select_rest.set_mark(MARK_SELECT);
         move_rest.set_mark(MARK_MOVE);
-        Waits { select_cur, select_rest, move_cur, move_rest }
+        Waits { select_cur, select_rest, move_cur, move_rest, turn_start_is_select }
     })
 }
 
@@ -193,10 +203,21 @@ pub enum Miss {
     NotSelectable,
     /// An activation of a player with a property the stalling check does not port.
     UnportedProperty,
+    /// The end of a turn that ends the half (both teams played their eight turns).
+    NewHalf,
+    /// The end of a turn with an inducement to offer in one of its windows.
+    Inducement,
+    /// The end of a turn with a player the turn change does not port or asks a coach about:
+    /// the Wisdom enhancement, a player that misses the turn, one that stands team-mates up.
+    TurnEndPlayer,
+    /// The end of a turn with a player marked as a multiple-block target.
+    BlockTargets,
+    /// The end of a turn of a team whose ball carrier stalls (or cannot be judged).
+    Staller,
 }
 
 impl Miss {
-    pub const COUNT: usize = Miss::UnportedProperty as usize + 1;
+    pub const COUNT: usize = Miss::Staller as usize + 1;
 }
 
 /// The acting-player flags a plain mover may have. Every other flag (standing up, jumping, held
@@ -268,25 +289,45 @@ fn plain_mover(pos: &Position, flags: u32) -> Result<(Slot, Option<SkillId>), Mi
     if (p.has_skill(SkillId::AnimalSavagery)
         && !used.has(SkillId::AnimalSavagery)
         && !pos.used[slot as usize].has(SkillId::AnimalSavagery))
-        || open(SkillId::ReallyStupid)
-        || open(SkillId::UnchannelledFury)
         || p.has_skill(SkillId::BloodLust)
     {
         return Err(Miss::Negatrait);
     }
-    // Bone Head and Take Root still to roll: one d6, 2+, and nothing but the mark of the roll
-    // on success ([`plain_square`] rolls it; the failure is the machine's). Take Root rolls
-    // only for a player that started the activation standing (the constants give the step no
-    // old state of its own); rooted players are pinned and left out by the paths.
+    // Bone Head, Really Stupid, Take Root and Unchannelled Fury still to roll: one d6, and
+    // nothing but the mark of the roll on success ([`plain_step`] rolls it, see
+    // [`negatrait_minimum`]; the failure is the machine's). Take Root rolls only for a player
+    // that started the activation standing (the constants give the step no old state of its
+    // own); rooted players are pinned and left out by the paths. Two rolls are the machine's.
     let bone_head = open(SkillId::BoneHead);
     let take_root = open(SkillId::TakeRoot) && pos.acting.old_state.is_none_or(|s| s.base() == STANDING);
-    let roll = match (bone_head, take_root) {
-        (false, false) => None,
-        (true, false) => Some(SkillId::BoneHead),
-        (false, true) => Some(SkillId::TakeRoot),
-        (true, true) => return Err(Miss::Negatrait),
+    let stupid = open(SkillId::ReallyStupid);
+    let fury = open(SkillId::UnchannelledFury);
+    let roll = match bone_head as u8 + take_root as u8 + stupid as u8 + fury as u8 {
+        0 => None,
+        1 if bone_head => Some(SkillId::BoneHead),
+        1 if take_root => Some(SkillId::TakeRoot),
+        1 if stupid => Some(SkillId::ReallyStupid),
+        1 => Some(SkillId::UnchannelledFury),
+        _ => return Err(Miss::Negatrait),
     };
     Ok((slot, roll))
+}
+
+/// What the one negatrait roll of a plain mover (action MOVE) needs, by the steps' own tests:
+/// Bone Head and Take Root 2+; Really Stupid 2+ with a helping team-mate next to him, else 4+;
+/// Unchannelled Fury by its action test (4+ for a MOVE).
+#[inline]
+fn negatrait_minimum(pos: &Position, slot: Slot, skill: SkillId) -> i32 {
+    let good = match skill {
+        SkillId::ReallyStupid => crate::steps::really_stupid::has_helping_adjacent_teammate(pos, slot),
+        SkillId::UnchannelledFury => crate::steps::unchannelled_fury::good_conditions(pos.acting.action),
+        _ => true,
+    };
+    if good {
+        2
+    } else {
+        4
+    }
 }
 
 /// What EndMoving (its end-of-action branch), the EndPlayerAction sequence and EndFeeding leave
@@ -402,16 +443,26 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     }
 
     // The one roll of a plain square, last of the tests: the negatrait the activation block
-    // rolls for (Bone Head or Take Root, 2+). Only with dice that can be taken back: a failed
+    // rolls for (Bone Head, Really Stupid, Take Root or Unchannelled Fury). Only with dice that can be taken back: a failed
     // roll puts them back and leaves the command, roll and all, to the machine.
     if let Some(skill) = roll {
+        // What the roll needs, on the position the step meets: the steps of the Select
+        // sequence before it change the mover's own state at most (the stand-up).
+        let minimum = negatrait_minimum(pos, slot, skill);
         let Some(before) = ctx.dice.snapshot() else { return Err(Miss::Negatrait) };
         let rolled = ctx.dice.d6(RollKind::Other);
-        if !skill_roll_successful(rolled, 2) {
+        if !skill_roll_successful(rolled, minimum) {
             ctx.dice = before;
             return Err(Miss::NegatraitFailed);
         }
-        ctx.pos.acting.used_skills.insert(skill);
+        // Really Stupid marks through `mark_skill_used` (the player's own set as well when
+        // the skill's use is kept outside the activation); the other three mark the
+        // activation's set, which is what that function does for them too.
+        if skill == SkillId::ReallyStupid {
+            crate::steps::really_stupid::mark_skill_used(&mut ctx.pos, skill);
+        } else {
+            ctx.pos.acting.used_skills.insert(skill);
+        }
     }
 
     // From here on nothing is left to the machine.
@@ -530,11 +581,162 @@ fn plain_activation<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Acti
     Ok(Halt::Decision)
 }
 
+/// What the end of a plain turn asks of the players, in one pass over the table. Left to the
+/// machine:
+///
+/// - a player with the Wisdom enhancement (`refresh_players_for_turn_start` cannot take the
+///   grant back: unported);
+/// - a player with a state that has to miss the turn (the Baleful Hex removal: unported; the
+///   step tests it only for the players it does not set active, the wider test hands more
+///   positions back);
+/// - a player with a state that stands team-mates up (PickMeUp asks a coach when one of them
+///   has a prone team-mate near; without such a player the step finds nobody);
+/// - a player marked as a stab or block target (EndSelecting's `clear_multi_block_targets`).
+#[inline]
+fn turn_end_players(pos: &Position) -> Result<(), Miss> {
+    let with_state = pos.board.state_slots();
+    let mut held = false;
+    let mut s = 0;
+    while s < SLOTS {
+        let p = &pos.players[s];
+        let on = with_state >> s & 1 == 1;
+        held |= p.wisdom_granted | (on & (p.has_prop(prop::HAS_TO_MISS_TURN) | p.has_prop(prop::CAN_STAND_UP_TEAM_MATES)));
+        s += 1;
+    }
+    if held {
+        return Err(Miss::TurnEndPlayer);
+    }
+    let mut left = with_state;
+    while left != 0 {
+        let s = left.trailing_zeros() as Slot;
+        left &= left - 1;
+        if pos.board.state(s).is_some_and(|ps| ps.has_bit(BIT_SELECTED_STAB_TARGET | BIT_SELECTED_BLOCK_TARGET)) {
+            return Err(Miss::BlockTargets);
+        }
+    }
+    Ok(())
+}
+
+/// ForgoneStalling at the end of a REGULAR turn with CHECK_FORGO: with the stalling check on,
+/// the first active ball carrier of the playing team (in team order) must not be considered
+/// stalling (the step's own search and `select::is_considered_stalling`). A staller, and a
+/// carrier that function cannot judge, are the machine's.
+#[inline]
+fn no_forgone_staller(pos: &Position) -> Result<(), Miss> {
+    // (`has_ball` holds for nobody without a ball that is in play and not moving.)
+    if pos.g.options & opt::ENABLE_STALLING_CHECK == 0 || !pos.g.ball_in_play || pos.g.ball_moving {
+        return Ok(());
+    }
+    let base = if pos.g.home_playing { 0 } else { TEAM_SLOTS };
+    let mut i = 0;
+    while i < TEAM_SLOTS {
+        let slot = (base + i) as Slot;
+        i += 1;
+        if has_ball(pos, slot) && pos.board.state(slot).is_some_and(|ps| ps.is_active()) {
+            return match is_considered_stalling(pos, slot) {
+                Ok(false) => Ok(()),
+                _ => Err(Miss::Staller),
+            };
+        }
+    }
+    Ok(())
+}
+
+/// `Action::EndTurn` given to the InitSelecting of a bare Select sequence while nobody is
+/// acting, in a REGULAR turn that ends neither the drive nor the half. The machine runs about
+/// 70 steps: the rest of the Select sequence from its END_SELECTING label, the EndPlayerAction
+/// sequence, PickMeUp, the inducement windows at the end of the own and of the opponent's
+/// turn, the EndTurn sequence, the window at the start of the next turn and the Select
+/// sequence up to its waiting InitSelecting. Of those, these change the position:
+///
+/// - StallingPlayer: the stalling mark reset; EndFeeding: no defender;
+/// - the two end-of-turn windows: BETWEEN_TURNS and back to REGULAR, twice (the second hands
+///   the play to the other team and back);
+/// - EndTurn: the secret weapon marks, the stalling mark and the additional assists of the
+///   team that played, the hand-over (the other team plays, its turn number, its turn not
+///   started), the players refreshed for the turn, the move squares cleared, `start_turn`.
+///
+/// Every step function is the step's own (`steps::end_turn`); what is left to prove is that
+/// the other steps do nothing. Left to the machine:
+///
+/// - an acting player (his retirement, the feeding, the stalling roll), a target selection;
+/// - every turn mode but REGULAR, a finished game;
+/// - a touchdown (the drive ends; asked without the pitch bounds, the widest of the three
+///   forms the steps ask) and a turn that ends the half;
+/// - a team with a wizard, a rock or a weather mage to offer in a window (either team, any
+///   of the three: wider than the windows ask);
+/// - the players of [`turn_end_players`] and the staller of [`no_forgone_staller`].
+#[inline]
+fn plain_end_turn<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits) -> Result<Halt, Miss> {
+    if !w.turn_start_is_select {
+        return Err(Miss::Stack);
+    }
+    let pos = &mut ctx.pos;
+    if pos.acting.slot != NO_SLOT {
+        return Err(Miss::ActingPlayer);
+    }
+    if pos.target.is_some() {
+        return Err(Miss::TargetSelection);
+    }
+    if pos.g.turn_mode != TurnMode::Regular {
+        return Err(Miss::TurnMode);
+    }
+    if pos.g.status == GameStatus::Finished {
+        return Err(Miss::GameFinished);
+    }
+    if end_turn::check_touchdown(pos, false) {
+        return Err(Miss::Touchdown);
+    }
+    if pos.turn[0].turn_nr >= 8 && pos.turn[1].turn_nr >= 8 {
+        return Err(Miss::NewHalf);
+    }
+    if (pos.turn[0].inducements | pos.turn[1].inducements) & (ind::SPELL_OR_ROCK | ind::WEATHER) != 0 {
+        return Err(Miss::Inducement);
+    }
+    turn_end_players(pos)?;
+    no_forgone_staller(pos)?;
+
+    // From here on nothing is left to the machine.
+    // StallingPlayer (nobody acts), EndFeeding.
+    pos.g.stalling = false;
+    pos.g.defender = NO_SLOT;
+    // The window at the end of the own turn, then the one at the end of the opponent's turn
+    // (InitInducement hands the play to the window's team, EndInducement hands it back).
+    end_turn::set_turn_mode(pos, TurnMode::BetweenTurns);
+    end_turn::set_turn_mode(pos, TurnMode::Regular);
+    end_turn::set_turn_mode(pos, TurnMode::BetweenTurns);
+    end_turn::set_turn_mode(pos, TurnMode::Regular);
+    // EndTurn, its REGULAR arm without a touchdown or a new half.
+    end_turn::mark_played_and_secret_weapons(pos);
+    pos.g.stalling = false;
+    let home = pos.g.home_playing;
+    if pos.turn[!home as usize].turn_nr >= 1 {
+        if home {
+            pos.g.home_additional_assists = 0;
+        } else {
+            pos.g.away_additional_assists = 0;
+        }
+    }
+    pos.turn[!home as usize].cheering_fans_block_assist = if home { pos.g.home_additional_assists } else { pos.g.away_additional_assists };
+    pos.g.home_playing = !home;
+    let t = pos.active_turn();
+    t.turn_nr += 1;
+    t.set_flag(td::TURN_STARTED, false);
+    t.set_flag(td::FIRST_TURN_AFTER_KICKOFF, false);
+    let refreshed = end_turn::refresh_players_for_turn_start(pos);
+    debug_assert!(refreshed.is_ok());
+    pos.move_squares.clear();
+    end_turn::start_turn(pos);
+    set_constant(&mut m.stack, &w.select_rest);
+    m.wait_at(w.select_cur);
+    Ok(Halt::Decision)
+}
+
 /// The fast paths alone: `Ok(halt)` with machine and context as the machine would leave them,
 /// or the reason with nothing changed.
 #[inline]
 pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action) -> Result<Halt, Miss> {
-    if a.kind != act::MOVE && a.kind != act::END_PLAYER_ACTION && a.kind != act::ACTIVATE {
+    if a.kind != act::MOVE && a.kind != act::END_PLAYER_ACTION && a.kind != act::ACTIVATE && a.kind != act::END_TURN {
         return Err(Miss::Command);
     }
     if !m.is_waiting() || m.forwarded().is_some() {
@@ -543,7 +745,7 @@ pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Actio
     let Some(&cur) = m.current() else { return Err(Miss::NotWaiting) };
     let w = waits();
     if cur == w.move_cur {
-        if a.kind == act::ACTIVATE {
+        if a.kind == act::ACTIVATE || a.kind == act::END_TURN {
             return Err(Miss::Command);
         }
         if !is_constant(&m.stack, &w.move_rest) {
@@ -563,6 +765,8 @@ pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Actio
         }
         if a.kind == act::MOVE {
             plain_square(m, ctx, a, w, true)
+        } else if a.kind == act::END_TURN {
+            plain_end_turn(m, ctx, w)
         } else {
             plain_activation(m, ctx, a, cur)
         }
@@ -693,8 +897,12 @@ mod tests {
     use crate::moves::tests::{random_position, Rng};
     use crate::pstate::{PState, BIT_ACTIVE, MOVING, STANDING};
     use crate::rules::Bb25;
+    use crate::state::SkillSet;
 
     type R = Bb25<SeededDice>;
+
+    /// The negatraits a plain square rolls for.
+    const ROLLED: [SkillId; 4] = [SkillId::BoneHead, SkillId::TakeRoot, SkillId::ReallyStupid, SkillId::UnchannelledFury];
 
     /// Blood Lust first, the others twice as often (the generator's draw).
     const NEGATRAITS: [SkillId; 6] = [
@@ -815,9 +1023,9 @@ mod tests {
                 }
                 pos.players[slot as usize].set_skills(skills);
             } else if r.below(6) == 0 {
-                // The one roll the squares make: Bone Head or Take Root, still open.
+                // The one roll the squares make, still open.
                 let mut skills = *pos.players[slot as usize].skills();
-                skills.insert(if r.below(2) == 0 { SkillId::BoneHead } else { SkillId::TakeRoot });
+                skills.insert(ROLLED[r.below(4) as usize]);
                 pos.players[slot as usize].set_skills(skills);
             }
             // The ball: nowhere, on the mover, next to him, moving or held.
@@ -891,9 +1099,12 @@ mod tests {
         // square / end of action.
         let (mut settled, mut stood_up) = ([[0u32; 6]; 2], [0u32; 2]);
         // Squares that rolled: at InitMoving / InitSelecting, for Bone Head / Take Root.
-        let mut rolled = [[0u32; 2]; 2];
+        let mut rolled = [[0u32; 4]; 2];
+        // Really Stupid rolls with and without a helping team-mate (2+ and 4+).
+        let mut helped = [0u32; 2];
         // First squares of a mover that stands up on the way (InitSelecting).
         let mut stands = 0u32;
+        let mut turn_ends = 0u32;
         for i in 0..120_000u32 {
             let pos = position(&mut r);
             let a = command(&mut r, &pos);
@@ -956,14 +1167,24 @@ mod tests {
                     if c.dice != ctx0.dice {
                         assert!(a.kind == act::MOVE, "case {i}: a roll off the squares");
                         let (before, after) = (&ctx0.pos.acting.used_skills, &c.pos.acting.used_skills);
-                        let bone = !before.has(SkillId::BoneHead) && after.has(SkillId::BoneHead);
-                        let root = !before.has(SkillId::TakeRoot) && after.has(SkillId::TakeRoot);
-                        assert!(bone != root, "case {i}: a roll without its one mark");
-                        rolled[at_select as usize][root as usize] += 1;
+                        let marks = ROLLED.map(|s| !before.has(s) && after.has(s));
+                        assert!(marks.iter().filter(|m| **m).count() == 1, "case {i}: a roll without its one mark");
+                        let which = marks.iter().position(|m| *m).unwrap();
+                        rolled[at_select as usize][which] += 1;
+                        if ROLLED[which] == SkillId::ReallyStupid {
+                            let help = crate::steps::really_stupid::has_helping_adjacent_teammate(&ctx0.pos, ctx0.pos.acting.slot);
+                            helped[help as usize] += 1;
+                        }
                     }
                     // The stack behaves as the machine's from here on (its runs included):
                     // the same publish walk.
                     assert_eq!(h, Halt::Decision, "case {i}");
+                    // (The end of a turn has its own test below.)
+                    if a.kind == act::END_TURN {
+                        assert!(at_select && ctx0.pos.acting.slot == NO_SLOT, "case {i}: an end of turn off its path");
+                        turn_ends += 1;
+                        continue;
+                    }
                     assert!(a.kind != act::END_PLAYER_ACTION || !at_select, "InitSelecting takes no EndPlayerAction fast path");
                     assert!(a.kind != act::ACTIVATE || at_select, "InitMoving takes no declaration");
                     hits[(at_select as usize) << 1 | (a.kind == act::MOVE) as usize] += 1;
@@ -1011,13 +1232,306 @@ mod tests {
         );
         assert!(stands > 20 && misses[Miss::StandUpRoll as usize] > 5, "{stands}");
         println!(
-            "FASTPATH random squares with the negatrait roll [InitMoving, InitSelecting] x [Bone Head, Take Root]: {rolled:?}; failed rolls left to the machine: {}",
+            "FASTPATH random squares with the negatrait roll [InitMoving, InitSelecting] x {ROLLED:?}: {rolled:?}; Really Stupid [alone, helped]: {helped:?}; failed rolls left to the machine: {}",
             misses[Miss::NegatraitFailed as usize]
         );
         assert!(rolled.iter().flatten().all(|n| *n > 10) && misses[Miss::NegatraitFailed as usize] > 10, "{rolled:?}");
+        assert!(helped.iter().all(|n| *n > 10), "{helped:?}");
         // Nearly every reason occurs (the machine of this test always waits; no player holds
-        // the Wisdom enhancement).
-        assert!(misses.iter().filter(|m| **m == 0).count() <= 4, "{misses:?}");
+        // the Wisdom enhancement). The reasons of the end of a turn have their own test.
+        assert!(misses[..=Miss::UnportedProperty as usize].iter().filter(|m| **m == 0).count() <= 4, "{misses:?}");
+        println!("FASTPATH random ends of a turn among these positions: {turn_ends}");
+    }
+
+    /// A random position as a turn ends: players of both teams all over the pitch and in the
+    /// boxes, in the states play leaves them in (and now and then any state), a ball that is
+    /// held, loose or off the pitch, turn data, marks and scalars a turn change resets, and
+    /// in random steps what the fast path leaves to the machine.
+    fn turn_end_position(r: &mut Rng) -> Position {
+        use crate::pstate::{BIT_USED_PRO, BLOCKED, FALLING, HIT_ON_GROUND, KNOCKED_OUT, RESERVE, STUNNED};
+        let mut pos = Position::blank();
+        pos.g.home_playing = r.below(2) == 0;
+        let plain = r.below(4) != 0;
+        for slot in 0..SLOTS as Slot {
+            if r.below(3) == 0 {
+                continue;
+            }
+            let boxed = r.below(10) == 0;
+            let c = if boxed { Coord::new(crate::geom::RSV_HOME_X, r.below(12) as i8) } else { Coord::new(r.below(26) as i8, r.below(15) as i8) };
+            // (Now and then two players on one square.)
+            if !boxed && pos.board.player_at(c) != NO_SLOT && r.below(8) != 0 {
+                continue;
+            }
+            pos.board.set_coord(slot, c);
+            let base = if boxed {
+                [RESERVE, KNOCKED_OUT][r.below(2) as usize]
+            } else {
+                match r.below(16) {
+                    0 | 1 => PRONE,
+                    2 | 3 => STUNNED,
+                    4 => MOVING,
+                    5 => BLOCKED,
+                    6 => FALLING,
+                    7 => HIT_ON_GROUND,
+                    8 if !plain => r.below(20) as u32,
+                    _ => STANDING,
+                }
+            };
+            let mut bits = 0;
+            if r.below(2) == 0 {
+                bits |= BIT_ACTIVE;
+            }
+            if r.below(8) == 0 {
+                bits |= BIT_USED_PRO;
+            }
+            if !plain && r.below(60) == 0 {
+                bits |= [BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_STAB_TARGET][r.below(2) as usize];
+            }
+            pos.board.set_state(slot, PState(base | bits));
+            let mut skills = SkillSet::EMPTY;
+            if r.below(6) == 0 {
+                skills.insert(SkillId::ALL[r.below(SkillId::COUNT as u64) as usize]);
+            }
+            if r.below(40) == 0 {
+                skills.insert(SkillId::SecretWeapon);
+            }
+            if !plain && r.below(60) == 0 {
+                skills.insert(SkillId::PickMeUp);
+            }
+            let mut temp = crate::props::PropSet::EMPTY;
+            if !plain && r.below(80) == 0 {
+                temp.0[(prop::HAS_TO_MISS_TURN.0 >> 6) as usize] |= 1 << (prop::HAS_TO_MISS_TURN.0 & 63);
+            }
+            pos.players[slot as usize] = crate::state::PlayerData::new([1 + r.below(9) as i8, 3, 3, 4, 9], skills, temp);
+            if !plain && r.below(120) == 0 {
+                pos.players[slot as usize].wisdom_granted = true;
+            }
+            for skill in [SkillId::Dodge, SkillId::Pro, SkillId::SureFeet, SkillId::Leader, SkillId::RaidingParty] {
+                if r.below(6) == 0 {
+                    pos.used[slot as usize].insert(skill);
+                }
+            }
+        }
+        for t in 0..2 {
+            pos.turn[t].turn_nr = if r.below(6) == 0 { 8 } else { r.below(8) as i16 };
+            pos.turn[t].flags = r.below(1 << 13) as u16;
+            pos.turn[t].acted = r.below(1 << 32) as u32;
+            pos.turn[t].blitzing = if r.below(3) == 0 { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
+            pos.turn[t].rerolls = r.below(4) as i8;
+            pos.turn[t].cheering_fans_block_assist = r.below(3) as i8;
+            if !plain && r.below(12) == 0 {
+                pos.turn[t].inducements = 1 << r.below(7);
+            }
+        }
+        pos.g.home_additional_assists = r.below(3) as i8;
+        pos.g.away_additional_assists = r.below(3) as i8;
+        pos.g.stalling = r.below(3) == 0;
+        if r.below(2) == 0 {
+            pos.g.options |= opt::ENABLE_STALLING_CHECK;
+        }
+        pos.g.half = 1 + r.below(2) as i8;
+        pos.g.defender = if r.below(3) == 0 { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
+        pos.g.last_defender = if r.below(3) == 0 { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
+        pos.g.thrower = if r.below(3) == 0 { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
+        pos.g.defender_action = if r.below(4) == 0 { Some(PlayerAction::Block) } else { None };
+        pos.g.thrower_action = if r.below(4) == 0 { Some(PlayerAction::Pass) } else { None };
+        pos.g.pass_coordinate = if r.below(4) == 0 { Coord::new(r.below(26) as i8, r.below(15) as i8) } else { Coord::NONE };
+        pos.g.timeout_enforced = r.below(6) == 0;
+        pos.g.concession_possible = r.below(2) == 0;
+        pos.g.trap_doors = r.below(12) == 0;
+        pos.g.secret_weapon_used = [if r.below(8) == 0 { 1 << r.below(32) } else { 0 }, 0];
+        pos.g.last_turn_mode = [None, Some(TurnMode::Regular), Some(TurnMode::BetweenTurns), Some(TurnMode::Kickoff)][r.below(4) as usize];
+        pos.g.turn_mode_null = r.below(30) == 0;
+        if !plain && r.below(3) == 0 {
+            pos.g.turn_mode = TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize];
+        }
+        if !plain && r.below(12) == 0 {
+            pos.g.status = GameStatus::Finished;
+        }
+        if !plain && r.below(10) == 0 {
+            pos.target = Some(crate::state::TargetSel::NEW);
+        }
+        // The ball: nowhere, held (often by the team that plays, now and then in an end
+        // zone), loose on a square, moving.
+        let holder = r.below(SLOTS as u64) as Slot;
+        match r.below(6) {
+            0 => {}
+            1 => {
+                pos.g.ball = Coord::new(r.below(26) as i8, r.below(15) as i8);
+                pos.g.ball_in_play = r.below(4) != 0;
+                pos.g.ball_moving = r.below(2) == 0;
+            }
+            _ => {
+                let mut at = pos.board.coord(holder);
+                if at.is_on_pitch() {
+                    if r.below(10) == 0 {
+                        at = Coord::new(if r.below(2) == 0 { 0 } else { FIELD_WIDTH - 1 }, at.y);
+                        if pos.board.player_at(at) == NO_SLOT {
+                            pos.board.set_coord(holder, at);
+                        }
+                    }
+                    pos.g.ball = at;
+                    pos.g.ball_in_play = r.below(10) != 0;
+                    pos.g.ball_moving = r.below(10) == 0;
+                }
+            }
+        }
+        // Nobody acts, mostly; else an acting player, or nobody with fields left behind.
+        match r.below(8) {
+            0 => {
+                pos.acting.slot = r.below(SLOTS as u64) as Slot;
+                pos.acting.action = Some(PlayerAction::Move);
+            }
+            1 => {
+                pos.acting.action = [None, Some(PlayerAction::Move), Some(PlayerAction::BlitzMove)][r.below(3) as usize];
+                pos.acting.flags = r.below(1 << 25) as u32;
+                pos.acting.current_move = r.below(9) as i16;
+                pos.acting.strength = r.below(6) as i16;
+                pos.acting.old_state = Some(PState(STANDING));
+                pos.acting.used_skills.insert(SkillId::Dodge);
+            }
+            _ => {}
+        }
+        for _ in 0..r.below(4) {
+            pos.move_squares.add(crate::state::MoveSq { c: Coord::new(r.below(26) as i8, r.below(15) as i8), dodge: r.below(7) as u8, gfi: r.below(4) as u8 });
+        }
+        pos
+    }
+
+    /// The end of a plain turn ([`plain_end_turn`]): wherever the fast path answers, the
+    /// machine leaves the same halt, position, dice, path and machine; wherever it does not,
+    /// nothing changed. Over random positions as a turn ends, at both waiting steps, with
+    /// stacks that are and are not the bare sequence. Every reason of its own occurs, and so
+    /// does every change the turn end makes.
+    #[test]
+    fn the_end_of_a_plain_turn_equals_the_machine_on_random_positions() {
+        use crate::pstate::STUNNED;
+        let w = waits();
+        // The Select sequence a turn starts with is the constant one, waiting step and all.
+        assert!(w.turn_start_is_select);
+        let mut r = Rng(0x51A7_E0FF_1CE5_EED5);
+        let mut fx = Box::new(Fx::new());
+        let (mut n, mut hits) = (0u32, 0u32);
+        let mut misses = [0u32; Miss::COUNT];
+        // What the answered turn ends did: stunned players turned, busy players stood up,
+        // used-Pro marks cleared, per-turn skills freed, secret weapons marked, a carrier of
+        // the team that played judged for stalling (not stalling), assists reset, moves
+        // squares cleared, a marked stack on the way in.
+        let (mut turned, mut stood, mut pro, mut freed, mut weapons, mut carriers, mut assists, mut squares, mut by_mark) =
+            (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+        let mut junk_acting = 0u32;
+        for i in 0..60_000u32 {
+            let pos = turn_end_position(&mut r);
+            let a = Action::new(act::END_TURN, 0, 0);
+            let at_select = r.below(10) != 0;
+            let (cur, rest) = if at_select { (w.select_cur, w.select_rest) } else { (w.move_cur, w.move_rest) };
+            let mut m0: Machine<Action> = Machine::at_decision(rest, cur);
+            match r.below(14) {
+                0 => assert!(m0.stack.insert(0, Entry::new(StepId::EndTurn))),
+                1 => {
+                    let at = r.below(m0.stack.len() as u64) as usize;
+                    m0.stack.entries_mut()[at].p[5] ^= 1;
+                }
+                2 => {
+                    let mut e = cur;
+                    e.p[4] ^= 1;
+                    m0 = Machine::at_decision(rest, e);
+                }
+                3..=6 => {
+                    let mut bare = Stack::new();
+                    for e in rest.entries() {
+                        assert!(bare.push(*e));
+                    }
+                    m0 = Machine::at_decision(bare, cur);
+                }
+                _ => {}
+            }
+            assert!(mark_holds(&m0));
+            let ctx0 = Ctx { pos, dice: SeededDice::new(i as u64), path: Path::EMPTY };
+            let mut m = m0;
+            let mut c = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            n += 1;
+            let answer = fast_or_why(&mut m, &mut c, &a);
+            assert!(mark_holds(&m), "case {i}: the mark");
+            match answer {
+                Err(why) => {
+                    misses[why as usize] += 1;
+                    assert!(same_machine(&m, &m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path, "case {i}: changed and gave up");
+                    assert!(c.dice == ctx0.dice, "case {i}: rolled and gave up");
+                }
+                Ok(h) => {
+                    hits += 1;
+                    let mut gm = m0;
+                    let mut gc = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+                    let want = gm.apply_generic::<R>(&mut gc, a, &mut fx);
+                    assert_eq!(h, want, "case {i}: halt");
+                    assert!(same_machine(&m, &gm), "case {i}: machine\n fast {:?}\n want {:?}", m.current(), gm.current());
+                    assert!(same_position(&c.pos, &gc.pos), "case {i}: position\n fast {:?} {:?} {:?}\n want {:?} {:?} {:?}", c.pos.acting, c.pos.g, c.pos.turn, gc.pos.acting, gc.pos.g, gc.pos.turn);
+                    assert!(c.path == gc.path && c.dice == gc.dice && c.dice == ctx0.dice, "case {i}: path or dice");
+                    assert_eq!(h, Halt::Decision, "case {i}");
+                    assert!(at_select && c.pos.g.home_playing != ctx0.pos.g.home_playing && c.pos.acting == crate::state::Acting::NONE, "case {i}");
+                    assert!(m.stack.mark() == MARK_SELECT && m.current() == Some(&w.select_cur), "case {i}");
+                    by_mark += (m0.stack.mark() != 0) as u32;
+                    junk_acting += (ctx0.pos.acting != crate::state::Acting::NONE) as u32;
+                    let (p0, p1) = (&ctx0.pos, &c.pos);
+                    for s in 0..SLOTS as Slot {
+                        let (Some(s0), Some(s1)) = (p0.board.state(s), p1.board.state(s)) else { continue };
+                        turned += (s0.base() == STUNNED && s1.base() == PRONE) as u32;
+                        stood += (s0.base() != STANDING && s1.base() == STANDING) as u32;
+                        pro += (s0.has_used_pro() && !s1.has_used_pro()) as u32;
+                        freed += (p0.used[s as usize] != p1.used[s as usize]) as u32;
+                    }
+                    weapons += (p0.g.secret_weapon_used != p1.g.secret_weapon_used) as u32;
+                    let team = if p0.g.home_playing { 0 } else { TEAM_SLOTS };
+                    carriers += (p0.g.options & opt::ENABLE_STALLING_CHECK != 0
+                        && (team..team + TEAM_SLOTS).any(|s| has_ball(p0, s as Slot) && p0.board.state(s as Slot).is_some_and(|ps| ps.is_active())))
+                        as u32;
+                    assists += ((p0.g.home_additional_assists, p0.g.away_additional_assists) != (p1.g.home_additional_assists, p1.g.away_additional_assists)) as u32;
+                    squares += (!p0.move_squares.as_slice().is_empty() && p1.move_squares.as_slice().is_empty()) as u32;
+                }
+            }
+        }
+        println!(
+            "FASTPATH turn ends positions={n} fast={hits} ({:.1}%) | stunned turned {turned}, stood up {stood}, used-Pro cleared {pro}, per-turn skills \
+             freed {freed}, secret weapons marked {weapons}, carriers judged not stalling {carriers}, assists reset {assists}, move squares cleared \
+             {squares}, marked stacks {by_mark}, nobody acting with fields left behind {junk_acting}",
+            100.0 * hits as f64 / n as f64
+        );
+        let mut ranked: Vec<(u32, usize)> = misses.iter().copied().zip(0..).filter(|m| m.0 > 0).collect();
+        ranked.sort_by(|a, b| b.cmp(a));
+        println!("FASTPATH turn end misses by first failed test: {ranked:?} (index = Miss as usize)");
+        assert!(hits > 10_000, "{hits}");
+        for (what, count) in [
+            ("turned", turned),
+            ("stood", stood),
+            ("pro", pro),
+            ("freed", freed),
+            ("weapons", weapons),
+            ("carriers", carriers),
+            ("assists", assists),
+            ("squares", squares),
+            ("by_mark", by_mark),
+            ("junk_acting", junk_acting),
+        ] {
+            assert!(count > 200, "{what}: {count}");
+        }
+        for why in [
+            Miss::Command,
+            Miss::Stack,
+            Miss::WaitingStep,
+            Miss::ActingPlayer,
+            Miss::TargetSelection,
+            Miss::TurnMode,
+            Miss::GameFinished,
+            Miss::Touchdown,
+            Miss::NewHalf,
+            Miss::Inducement,
+            Miss::TurnEndPlayer,
+            Miss::BlockTargets,
+            Miss::Staller,
+        ] {
+            assert!(misses[why as usize] > 20, "{why:?}: {}", misses[why as usize]);
+        }
     }
 
     /// Chains of commands on one game, as a search plays them: declarations, squares and ends
@@ -1031,6 +1545,7 @@ mod tests {
         let mut r = Rng(0xC0FF_EE11_D15E_A5E5);
         let mut fx = Box::new(Fx::new());
         let (mut commands, mut fast_n, mut marked_n, mut generic_between) = (0u32, 0u32, 0u32, 0u32);
+        let mut turn_ends = 0u32;
         for game in 0..300u32 {
             let mut pos = Position::blank();
             pos.g.home_playing = r.below(2) == 0;
@@ -1073,7 +1588,11 @@ mod tests {
                     break;
                 }
                 let acting = c.pos.acting.slot;
-                let a = if acting == NO_SLOT {
+                let a = if acting == NO_SLOT && r.below(8) == 0 {
+                    // The turn ends (until the half does: the kick-off of this bare position
+                    // does not come back, and the chain ends there).
+                    Action::new(act::END_TURN, 0, 0)
+                } else if acting == NO_SLOT {
                     // Mostly a player that can be selected.
                     let team = if c.pos.g.home_playing { 0 } else { 32 };
                     let mut slot = (team + r.below(32)) as Slot;
@@ -1104,6 +1623,7 @@ mod tests {
                     Some(h) => {
                         fast_n += 1;
                         marked_n += marked as u32;
+                        turn_ends += (a.kind == act::END_TURN) as u32;
                         h
                     }
                     None => {
@@ -1123,7 +1643,11 @@ mod tests {
                 }
             }
         }
-        println!("FASTPATH chains commands={commands} fast={fast_n} of them with a marked stack {marked_n}, machine {generic_between}");
+        println!(
+            "FASTPATH chains commands={commands} fast={fast_n} of them with a marked stack {marked_n}, machine {generic_between}, ends of a turn \
+             by a fast path {turn_ends}"
+        );
         assert!(commands > 8_000 && fast_n > 5_000 && marked_n > 3_000 && generic_between > 300, "{commands} {fast_n} {marked_n} {generic_between}");
+        assert!(turn_ends > 300, "{turn_ends}");
     }
 }

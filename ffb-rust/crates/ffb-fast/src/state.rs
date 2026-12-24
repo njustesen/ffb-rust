@@ -491,6 +491,20 @@ impl MoveSquares {
         }
     }
 
+    /// [`MoveSquares::clear`], then [`MoveSquares::push`] of every one of `squares` in order
+    /// (different squares, the caller knows), in one copy.
+    #[inline]
+    pub fn replace(&mut self, squares: &[MoveSq]) {
+        let k = if squares.len() < MoveSquares::CAP { squares.len() } else { MoveSquares::CAP };
+        self.sq[..k].copy_from_slice(&squares[..k]);
+        let mut i = k;
+        while i < self.n as usize {
+            self.sq[i] = MoveSquares::NO_SQ;
+            i += 1;
+        }
+        self.n = k as u8;
+    }
+
     #[inline]
     pub fn as_slice(&self) -> &[MoveSq] {
         &self.sq[..self.n as usize]

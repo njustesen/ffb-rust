@@ -360,6 +360,7 @@ fn main() {
     let mut only: Option<String> = None;
     let mut micro = false;
     let mut verify_fastpath = false;
+    let mut split = false;
     let mut diff = false;
     let mut matchups = String::new();
     let mut threads = 1usize;
@@ -383,6 +384,11 @@ fn main() {
             }
             "--verify-fastpath" => {
                 verify_fastpath = true;
+                i += 1;
+                continue;
+            }
+            "--split" => {
+                split = true;
                 i += 1;
                 continue;
             }
@@ -440,7 +446,7 @@ fn main() {
 
     if speed {
         // F6.7: the fast core against the engine on the decisions the fast core answers natively.
-        let mut s = ffb_fast_bridge::speed::Speed { only, micro: micro.then(Default::default), verify: verify_fastpath.then(Default::default), ..Default::default() };
+        let mut s = ffb_fast_bridge::speed::Speed { only, micro: micro.then(Default::default), verify: verify_fastpath.then(Default::default), split, ..Default::default() };
         let wall = Instant::now();
         for seed in first..=last {
             ffb_fast_bridge::speed::speed_game(seed, &home, &away, kind, reps, &mut s);

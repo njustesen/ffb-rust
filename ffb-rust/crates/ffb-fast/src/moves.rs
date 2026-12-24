@@ -438,9 +438,21 @@ fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported
     if slot == NO_SLOT {
         return Ok(());
     }
-    pos.move_squares.clear();
+    // (The engine clears the squares before it looks at anything: an unported answer leaves
+    // them cleared too.)
+    let plan = match plan(pos, slot, jumping) {
+        Ok(plan) => plan,
+        Err(e) => {
+            pos.move_squares.clear();
+            return Err(e);
+        }
+    };
+    // The plain case writes the whole list itself (`MoveSquares::replace` clears what is left).
+    if !matches!(plan, Plan::Neighbours(_)) || pos.g.turn_mode == TurnMode::KickoffReturn {
+        pos.move_squares.clear();
+    }
     let mut rolls = None;
-    match plan(pos, slot, jumping)? {
+    match plan {
         Plan::Nothing => {}
         Plan::Random(from) => {
             // The engine adds the four orthogonal squares without looking at who stands there.
@@ -458,10 +470,32 @@ fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported
             // reference (`tests::the_free_neighbours_are_the_walks`).
             let mut free = free_neighbours(pos.board.occupied_squares(), from);
             debug_assert_eq!(free, free_neighbours_walk(pos, from));
-            while free != 0 {
-                let k = free.trailing_zeros() as usize;
-                free &= free - 1;
-                add_move_square(pos, &mut rolls, from, from.add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]));
+            if free == 0 {
+                pos.move_squares.clear();
+            } else {
+                // What every square of this call shares (`add_move_square` asks it at the
+                // first square; it reads no move square). Without a dodge a square is its
+                // coordinate and the rush roll: the list is written in one piece.
+                let r = step_rolls(pos);
+                if r.dodging {
+                    pos.move_squares.clear();
+                    rolls = Some(r);
+                    while free != 0 {
+                        let k = free.trailing_zeros() as usize;
+                        free &= free - 1;
+                        add_move_square(pos, &mut rolls, from, from.add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]));
+                    }
+                } else {
+                    let mut squares = [MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 }; 8];
+                    let mut n = 0;
+                    while free != 0 {
+                        let k = free.trailing_zeros() as usize;
+                        free &= free - 1;
+                        squares[n] = MoveSq { c: from.add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]), dodge: 0, gfi: r.gfi };
+                        n += 1;
+                    }
+                    pos.move_squares.replace(&squares[..n]);
+                }
             }
         }
         Plan::Neighbours(from) => {
