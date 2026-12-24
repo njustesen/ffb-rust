@@ -150,6 +150,7 @@ pub mod end_throw_team_mate;
 pub mod init_throw_team_mate;
 // The coin and the choice to receive.
 pub mod coin_choice;
+pub mod consume_parameter;
 pub mod receive_choice;
 // The foul.
 pub mod bribes;
@@ -535,6 +536,7 @@ wired! {
     ResolveBomb => resolve_bomb,
     EndBomb => end_bomb,
     NextStep => next_step,
+    ConsumeParameter => consume_parameter,
     SpecialEffect => special_effect,
     BuyInducements => buy_inducements,
     RiotousRookies => riotous_rookies,
@@ -589,6 +591,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The Trickster square and the pick-up answer: only StepTrickster reads them.
     if matches!(a.kind, crate::rules::act::TRICKSTER_MOVE | crate::rules::act::PICK_UP_CHOICE) && e.step != StepId::Trickster {
+        return Flow::Unported;
+    }
+    // The block-die skill re-rolls: only StepBlockRoll reads them.
+    if matches!(a.kind, crate::rules::act::USE_BRAWLER | crate::rules::act::USE_PRO_BLOCK) && e.step != StepId::BlockRoll {
         return Flow::Unported;
     }
     // The empty purchase: only StepBuyInducements reads it.

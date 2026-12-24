@@ -791,7 +791,7 @@ pub mod result_roll {
 /// | Quick Snap | d3 | the receiving team plays in QUICK_SNAP mode, its marked players inactive, until END_TURN (nobody active: on at once) | a placement |
 /// | Charge | d3 | no kicking player free of tackle zones: KICKOFF mode, on; else the player choice, and nobody chosen: KICKOFF mode, on | a chosen player (the blitz turn) |
 /// | Dodgy Snack | d6, d6; a random player of the lower team (both on a tie); a d6 each | a 1: the player to the reserves; else the snack (`ov::SNACK`: MA - 1 and AV - 1 to the end of the drive); the state-dependent properties | a full overlay, the partner enhancement |
-/// | Pitch Invasion | d6, d6, d3 | - | the stuns (`stun_player`) |
+/// | Pitch Invasion | d6, d6, d3; a pick (`range`) a stunned player | the lower total (roll + fan factor), both on a tie, has up to d3 random standing players STUNNED, each with an APOTHECARY (the team's mode) and a CONSUME_PARAMETER pushed | a Ball & Chain player picked (his injury roll) |
 ///
 /// A step that has no result waits (the engine's `cont`).
 ///
@@ -805,7 +805,7 @@ pub mod apply_kickoff_result {
     use crate::enums::{Label, ParamKey, TurnMode, Weather};
     use crate::machine::{Flow, Fx, Param, Recv};
     use crate::moves::adjacent_with_tacklezones;
-    use crate::pstate::{EXHAUSTED, PRONE, RESERVE};
+    use crate::pstate::{EXHAUSTED, PRONE, RESERVE, STANDING};
     use crate::rules::{act, Action, Ctx};
     use crate::stack::Entry;
     use crate::state::{ind, ov, Position};
@@ -910,6 +910,39 @@ pub mod apply_kickoff_result {
             }
         }
         Flow::Next
+    }
+
+    /// `stun_players` on the newest revision (BALL_AND_CHAIN_PITCH_INVASION on): up to `count`
+    /// random standing players of the team, each drawn from those left (`range`); for each the
+    /// APOTHECARY step of the team's mode with a CONSUME_PARAMETER (INJURY_RESULT) below it is
+    /// pushed, then the player is stunned (`injury::stun_player`; the parameters the engine
+    /// returns are discarded). A Ball & Chain player (his injury roll) is not held.
+    fn stun_players<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, home: bool, count: i32) -> Result<(), crate::acting::Unported> {
+        use crate::enums::{ApothecaryMode, StepId};
+        use crate::steps::{apothecary, consume_parameter};
+        let mode = if home { ApothecaryMode::Home } else { ApothecaryMode::Away } as i16;
+        let mut standing = [0 as Slot; TEAM_SLOTS];
+        let mut n = 0;
+        for s in team_slots(home) {
+            if ctx.pos.board.state(s as Slot).is_some_and(|st| st.base() == STANDING) {
+                standing[n] = s as Slot;
+                n += 1;
+            }
+        }
+        for _ in 0..count {
+            if n == 0 {
+                break;
+            }
+            let i = ctx.dice.range(n as u32, RollKind::Kickoff) as usize;
+            let slot = standing[i];
+            standing.copy_within(i + 1..n, i);
+            n -= 1;
+            let apo = Entry::new(StepId::Apothecary).with(apothecary::APOTHECARY_MODE, mode + 1);
+            // The engine's ordered effects (`out.ordered`).
+            fx.then_push(&[apo, consume_parameter::injury_result_consumer()]);
+            crate::injury::stun_player(&mut ctx.pos, slot)?;
+        }
+        Ok(())
     }
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
@@ -1238,10 +1271,20 @@ pub mod apply_kickoff_result {
                 Flow::Next
             }
             result::PITCH_INVASION => {
-                ctx.dice.d6(RollKind::Kickoff);
-                ctx.dice.d6(RollKind::Kickoff);
-                ctx.dice.d3(RollKind::Kickoff);
-                Flow::Unported
+                let roll_home = ctx.dice.d6(RollKind::Kickoff);
+                let roll_away = ctx.dice.d6(RollKind::Kickoff);
+                let total_home = roll_home + ctx.pos.g.fan_factor[0] as i32;
+                let total_away = roll_away + ctx.pos.g.fan_factor[1] as i32;
+                let stunned = ctx.dice.d3(RollKind::Kickoff);
+                // The lower total (both on a tie) has up to d3 random standing players stunned,
+                // the home team's first.
+                for of_home in [true, false] {
+                    let hit = if of_home { total_home <= total_away } else { total_home >= total_away };
+                    if hit && stun_players(ctx, fx, of_home, stunned).is_err() {
+                        return Flow::Unported;
+                    }
+                }
+                Flow::Next
             }
             // No bb2025 roll gives another result; the engine goes to GOTO_LABEL_ON_END.
             _ => Flow::Goto(goto_on_end(e)),
@@ -1852,6 +1895,74 @@ mod tests {
         use crate::state::snacked;
         assert_eq!((snacked(1, 1, 9), snacked(2, 1, 9), snacked(0, 1, 9), snacked(11, 1, 9)), (1, 1, 0, 9));
         assert_eq!((snacked(3, 3, 11), snacked(4, 3, 11), snacked(12, 3, 11), snacked(13, 3, 11)), (3, 3, 11, 11));
+    }
+
+    /// step_apply_kickoff_result.rs `pitch_invasion_returns_next_step` and
+    /// `a_pitch_invasion_pushes_an_apothecary_step_per_stunned_player_from_the_switch_on` (the
+    /// newest revision; a Ball & Chain player is unported): the dice in the engine's order (d6
+    /// home, d6 away, d3, a pick per stunned player, home first), the lower total (fan factor
+    /// added; both on a tie) has that many standing players STUNNED and inactive, and each gets
+    /// an APOTHECARY of the team's mode with a CONSUME_PARAMETER below it.
+    #[test]
+    fn pitch_invasion_stuns_random_standing_players_of_the_lower_team() {
+        use crate::dice::RollKind::Kickoff as K;
+        use crate::steps::{apothecary, consume_parameter};
+        let mut stunned_total = 0;
+        for seed in 0..60 {
+            let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(seed), path: Path::EMPTY };
+            c.pos.g.fan_factor = [(seed % 3) as i8, 1];
+            // Three standing home players, two standing away players, one prone away player.
+            let home: [Slot; 3] = [1, 4, 6];
+            let away: [Slot; 2] = [33, 40];
+            for (i, s) in home.iter().chain(away.iter()).enumerate() {
+                stand(&mut c, *s, Coord::new(3 + i as i8, 5));
+            }
+            stand(&mut c, 35, Coord::new(12, 9));
+            c.pos.board.set_state(35, PState(crate::pstate::PRONE));
+            let mut probe = SeededDice::new(seed);
+            let (h, a) = (probe.d6(K) + c.pos.g.fan_factor[0] as i32, probe.d6(K) + 1);
+            let n = probe.d3(K);
+            let mut want: Vec<(Slot, bool)> = Vec::new();
+            for (of_home, hit) in [(true, h <= a), (false, h >= a)] {
+                if !hit {
+                    continue;
+                }
+                let mut left: Vec<Slot> = if of_home { home.to_vec() } else { away.to_vec() };
+                for _ in 0..n {
+                    if left.is_empty() {
+                        break;
+                    }
+                    want.push((left.remove(probe.range(left.len() as u32, K) as usize), of_home));
+                }
+            }
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(apply(&mut c, result::PITCH_INVASION, &mut fx).0, Flow::Next);
+            assert_eq!(c.dice.calls, probe.calls, "seed {seed}");
+            for s in home.iter().chain(away.iter()) {
+                let st = c.pos.board.state(*s).unwrap();
+                let hit = want.iter().any(|w| w.0 == *s);
+                assert_eq!(st.base() == crate::pstate::STUNNED, hit, "seed {seed} slot {s}");
+                assert_eq!(st.is_active(), !hit);
+            }
+            assert_eq!(c.pos.board.state(35).unwrap().base(), crate::pstate::PRONE);
+            let pushed = fx.pushed();
+            assert_eq!(pushed.len(), 2 * want.len());
+            for (i, (_, of_home)) in want.iter().enumerate() {
+                let mode = if *of_home { crate::enums::ApothecaryMode::Home } else { crate::enums::ApothecaryMode::Away };
+                assert_eq!(pushed[2 * i], Entry::new(StepId::Apothecary).with(apothecary::APOTHECARY_MODE, mode as i16 + 1));
+                assert_eq!(pushed[2 * i + 1], consume_parameter::injury_result_consumer());
+            }
+            stunned_total += want.len();
+        }
+        assert!(stunned_total > 40, "{stunned_total}");
+        // A Ball & Chain player picked: unported.
+        let mut c = ctx();
+        stand(&mut c, 1, Coord::new(5, 5));
+        stand(&mut c, 33, Coord::new(6, 5));
+        for s in [1, 33] {
+            c.pos.players[s] = with_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
+        }
+        assert_eq!(apply(&mut c, result::PITCH_INVASION, &mut Fx::new()).0, Flow::Unported);
     }
 
     /// step_apply_kickoff_result.rs `weather_change_sets_weather_field`, and the gust: in nice

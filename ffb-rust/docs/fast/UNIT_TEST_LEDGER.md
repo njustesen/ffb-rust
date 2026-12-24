@@ -42,32 +42,32 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,093 | 48 % |
+| Ported (P) | 1,103 | 49 % |
 | PARTIAL | 0 | |
-| b: the step is ported, the test is missing | 0 | 0 % |
-| a: the path is not ported yet | 735 | 32 % |
+| b: the step is ported, the test is missing | 1 | 0 % |
+| a: the path is not ported yet | 724 | 32 % |
 | c: not applicable to the fast design | 442 | 19 % |
 | d: differential runner only | 0 | |
 
-Of the 1,828 core tests that apply (all but c), 1,093 are ported (60 %). The 735 left are a: they wait for their path to be ported. Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,828 core tests that apply (all but c), 1,103 are ported (60 %). The 724 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
 **The whole workspace (17,660 tests, Part 2):**
 - **9,007** are in scope for the BB2025 rules: the core plus the other bb2025 directories, the edition-shared engine, mechanics and model code, and the report classes.
 - **8,653** are out of scope: BB2016/BB2020, client, server, protocol, parity, the fast bridge, agents, and ffb-fast's own 842.
-- Outside the core, the in-scope groups were classified at group level only. About 611 tests of shared steps sit behind 47 ported fast step modules. About 405 tests of shared steps have no fast step (class a or c). The rest is shared helpers and data, mostly d or c.
+- Outside the core, the in-scope groups were classified at group level only. About 617 tests of shared steps sit behind 48 ported fast step modules. About 399 tests of shared steps have no fast step (class a or c). (12-24: mixed/shared step_consume_parameter.rs, 6 tests, got `consume_parameter.rs`: P start_returns_next_step, consumes_registered_parameter, does_not_consume_unregistered_parameter (`consumes_the_injury_result_it_was_given`); c parameters_to_consume_itself_is_consumed, multiple_parameter_kinds_registered, json_round_trip_step_parameter_keys (key plumbing and JSON the fast payload does not have).) The rest is shared helpers and data, mostly d or c.
 
 Per area (core, step/bb2025 by directory):
 
 | Area | Tests | P | PARTIAL | b | a | c | d |
 |---|---|---|---|---|---|---|---|
-| block | 233 | 123 | 0 | 0 | 66 | 44 | 0 |
+| block | 233 | 130 | 0 | 0 | 59 | 44 | 0 |
 | move | 272 | 163 | 0 | 0 | 71 | 38 | 0 |
 | pass | 164 | 87 | 0 | 0 | 46 | 31 | 0 |
 | ttm | 169 | 103 | 0 | 0 | 36 | 30 | 0 |
-| kickoff | 113 | 58 | 0 | 0 | 29 | 26 | 0 |
-| shared | 379 | 239 | 0 | 0 | 85 | 55 | 0 |
+| kickoff | 113 | 59 | 0 | 0 | 28 | 26 | 0 |
+| shared | 379 | 240 | 0 | 1 | 83 | 55 | 0 |
 | special (bombs) | 53 | 37 | 0 | 0 | 8 | 8 | 0 |
 | start | 51 | 25 | 0 | 0 | 17 | 9 | 0 |
 | end | 44 | 6 | 0 | 0 | 26 | 12 | 0 |
@@ -77,10 +77,10 @@ Per area (core, step/bb2025 by directory):
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **912** | **0** | **0** | **636** | **343** | **0** |
+| **step/bb2025** | **1,891** | **941** | **0** | **1** | **606** | **343** | **0** |
 | generators | 213 | 107 | 0 | 0 | 88 | 18 | 0 |
-| skill behaviours | 166 | 54 | 0 | 0 | 31 | 81 | 0 |
-| **Core total** | **2,270** | **1,073** | **0** | **0** | **755** | **442** | **0** |
+| skill behaviours | 166 | 55 | 0 | 0 | 30 | 81 | 0 |
+| **Core total** | **2,270** | **1,103** | **0** | **1** | **724** | **442** | **0** |
 
 Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 27, Swoop 12, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (26), and the unported branches of ported steps (the rest).
 
@@ -100,10 +100,11 @@ Confidence of the matching: see the end of Part 4.
 - a (Strip Ball, and a step without a result, are unported; checked by `the_unported_branches_change_nothing`): no_block_result_stays_cont, strip_ball_pushing_carrier_knocks_ball_loose, strip_ball_cancelled_by_sure_hands_with_tacklezones, strip_ball_not_cancelled_when_carrier_has_no_tacklezones.
 - c (reports and events): pow_result_emits_report_block_choice, skull_result_emits_report_block_choice, tackle_cancels_dodge_emits_cancel_dodge_skill_use.
 
-**step_block_roll.rs** (51: P 27, a 16, c 8). Fast: `block_roll.rs`.
+**step_block_roll.rs** (51: P 34, a 9, c 8). Fast: `block_roll.rs`.
+- P (Brawler and Pro, 12-24): brawler_finds_both_down_die_and_rerolls_it, brawler_no_both_down_leaves_die_index_unchanged, brawler_finds_first_both_down_when_multiple, bb2025_brawler_rerolls_the_both_down_and_reports_it, a_gui_brawler_re_roll_rerolls_the_both_down_only (`brawler_re_rolls_the_first_both_down`); pro_rerolls_single_die_at_die_index, pro_block_reroll_rolls_for_pro_and_marks_it_used (`pro_re_rolls_the_die_at_the_index`).
 - P: start_rolls_correct_number_of_dice, start_defaults_to_one_die_when_nr_of_dice_is_zero, additional_assist_adds_a_block_die, successful_dauntless_matches_defender_strength_for_die_count (`the_dice_count_follows_the_strengths`, `assists_count_as_in_the_engine`); horns_adds_a_block_die_on_a_blitz_but_not_a_block (`a_blitz_counts_horns`); start_negative_nr_of_dice_treated_as_absolute_value (`dice_against_are_rolled_too`); rolled_dice_values_in_range_1_to_6 (also dice.rs); start_with_no_result_stays_cont, block_result_set_publishes_parameters_and_next_step, published_block_result_value_matches, published_nr_of_dice_value_matches, block_choice_command_sets_dice_index_and_block_result, block_choice_skull_mapped_correctly, block_choice_both_down_mapped_correctly, block_choice_pow_pushback_mapped_correctly, home_additional_assists_cleared_when_result_published, away_additional_assists_cleared_when_result_published, a_spent_cheering_fans_assist_clears_the_turn_data_mirror_from_the_switch_on (`the_roll_waits_and_the_choice_publishes`); trr_reroll_produces_fresh_set_of_dice, block_offers_the_team_reroll_before_the_die_choice, declining_keeps_the_same_dice_and_asks_for_the_die, accepting_spends_the_reroll_and_rolls_again, accepting_with_loner_rolls_for_it (`the_team_re_roll_rolls_the_dice_again`); block_asks_nothing_when_the_bank_is_empty, block_offers_nothing_during_a_kickoff_turn_mode (reroll.rs `the_team_re_roll_is_offered_while_it_is_open`); successful_dauntless_parameter_accepted, double_target_strength_parameter_accepted (`the_two_parameters_are_consumed`).
 - a (closed 12-24): a_prone_working_in_tandem_partner_does_not_mark_the_defender. A block with a Working in Tandem player is outside the fast block class (`block_class.rs`: Working in Tandem registers a block re-roll source), so the step is not reached.
-- a (every skill re-roll is unported): brawler_finds_both_down_die_and_rerolls_it, brawler_no_both_down_leaves_die_index_unchanged, brawler_finds_first_both_down_when_multiple, hatred_finds_skull_die_and_rerolls_it, hatred_no_skull_leaves_roll_unchanged, pro_rerolls_single_die_at_die_index, thinking_mans_troll_rerolls_one_block_die, savage_blow_rerolls_selected_dice_positions, savage_blow_empty_dice_indexes_does_fresh_roll, a_named_pro_composition_is_the_block_re_roll_source_from_the_switch_on, skill_half_answer_uses_explicit_die_skills, bb2025_brawler_rerolls_the_both_down_and_reports_it, a_gui_brawler_re_roll_rerolls_the_both_down_only, pro_block_reroll_rolls_for_pro_and_marks_it_used, block_skill_reroll_rule.
+- a (the other skill re-rolls are unported): hatred_finds_skull_die_and_rerolls_it, hatred_no_skull_leaves_roll_unchanged, thinking_mans_troll_rerolls_one_block_die, savage_blow_rerolls_selected_dice_positions, savage_blow_empty_dice_indexes_does_fresh_roll, a_named_pro_composition_is_the_block_re_roll_source_from_the_switch_on, skill_half_answer_uses_explicit_die_skills, block_skill_reroll_rule.
 - c: the_block_roll_clears_the_dice_decorations, block_dice_read_the_block_test_rolls (test-roll plumbing), roll_emits_report_block, roll_emits_report_block_roll, a_rerolled_block_reports_rerolled_in_its_coverage_event, the_block_dialog_lists_team_re_roll_properties_explicitly_from_the_switch_on, explicit_die_options_follow_the_java_dialog, bb2025_skill_half_lists_brawler_on_a_both_down_and_pro_always (dialog contents).
 
 **step_breathe_fire.rs** (13: P 7, a 2, c 4). Fast: `breathe_fire.rs` (ported 12-24).
@@ -313,10 +314,11 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - a (such an inducement is unported): a_declined_dialog_leaves_and_restores_the_playing_team, the_re_setup_reactivates_locked_players_only_from_its_switch, moving_an_unchosen_player_keeps_the_re_setup_waiting, an_end_turn_outside_the_re_setup_is_ignored_from_the_validator_switch.
 - c: json_round_trips.
 
-**step_apply_kickoff_result.rs** (31: P 19, a 7, c 5).
+**step_apply_kickoff_result.rs** (31: P 20, a 6, c 5).
+- P (the Pitch Invasion, 12-24): pitch_invasion_returns_next_step (`pitch_invasion_stuns_random_standing_players_of_the_lower_team`).
 - P: start_without_kickoff_result_waits, set_parameter_kickoff_result, set_parameter_goto_labels (`the_events_with_a_prompt_go_on_only_when_nothing_is_asked`); timeout_increments_turn_on_early_turn, timeout_decrements_turn_on_late_turn, get_the_ref_returns_next_step, get_the_ref_creates_bribe_when_none_exist, get_the_ref_increments_existing_bribes (`get_the_ref_and_time_out`); brilliant_coaching_grants_reroll_to_higher_total, brilliant_coaching_tie_follows_the_edition, cheering_fans_result_returns_next_step, cheering_fans_mirror_the_assist_into_turn_data_from_the_switch_on (`brilliant_coaching_and_cheering_fans`); weather_change_sets_weather_field (`weather_change_rolls_the_weather_and_the_gust`); dodgy_snack_returns_next_step, dodgy_snack_applies_ma_av_penalty_on_non_one_roll, dodgy_snack_rolls_both_players_then_both_snacks_and_benches_on_one (`dodgy_snack_benches_or_feeds_a_random_player_of_the_lower_team`); high_kick_skips_when_receiving_team_fully_pinned, quick_snap_ends_when_active_players_exhausted_before_cap (`the_events_with_a_prompt_go_on_only_when_nothing_is_asked`); solid_defence_empty_choice_leaves (`solid_defence_with_nobody_chosen_leaves`).
 - a (closed 12-24, was PARTIAL): charge_asks_the_coach_and_deactivates_the_unchosen. Its main assertion is the coach's choice of a player and the blitz turn, which are unported; the empty-choice half is covered by `the_events_with_a_prompt_go_on_only_when_nothing_is_asked`.
-- a: a_pitch_invasion_discards_scatter_parameters_and_bb2025_drops_the_chain_injury, a_pitch_invasion_pushes_an_apothecary_step_per_stunned_player_from_the_switch_on, pitch_invasion_returns_next_step (the stuns are unported), high_kick_waits_for_receiving_team, solid_defence_stays_active_when_setup_invalid, quick_snap_move_pushes_trap_door_and_re_enters (a placement is unported).
+- a: a_pitch_invasion_discards_scatter_parameters_and_bb2025_drops_the_chain_injury, a_pitch_invasion_pushes_an_apothecary_step_per_stunned_player_from_the_switch_on (both stun a Ball & Chain player, whose injury roll is unported; the pushes for a plain player are checked by `pitch_invasion_stuns_random_standing_players_of_the_lower_team`), high_kick_waits_for_receiving_team, solid_defence_stays_active_when_setup_invalid, quick_snap_move_pushes_trap_door_and_re_enters (a placement is unported).
 - c: officious_ref_stun_rolls_the_ball_and_chain_injury, brilliant_coaching_coach_ban_penalty_is_bb2020_only, non_bb2025_result_goto_end_label (other editions), each_kickoff_result_sets_its_animation, dodgy_snack_updates_the_markings_from_the_switches_on (markings).
 
 **step_blitz_turn.rs** (8: a 7, c 1). The fast step always answers Unported.
@@ -370,11 +372,13 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - a: ball_and_chain_violent_innovator_hits_for_spp, saboteur_defender_bypasses_steady_footing, saboteur_hook_actually_runs_and_flips_defender_falling.
 - c: unknown_parameter_rejected, bb2025_falling_attacker_defers_drop_command (an engine deferred-command object).
 
-**step_catch_scatter_throw_in.rs** (32: P 18, a 8, c 6). Fast: `catch_scatter_throw_in.rs`.
+**step_catch_scatter_throw_in.rs** (32: P 19, b 1, a 6, c 6). Fast: `catch_scatter_throw_in.rs`.
+- P (the Catch skill re-roll, 12-24): may_use_the_catch_re_roll_automatically_by_mode (`a_failed_catch_with_the_catch_skill_re_rolls`).
+- b (the path is ported 12-24, no fast test yet): failed_bomb_catch_by_a_catch_skill_player_offers_no_team_reroll.
 - P: start_without_mode_returns_next, mode_parameter_accepted, throw_in_coordinate_parameter_accepted (`without_a_mode_the_step_goes_on`, `the_parameters_are_stored_and_consumed_as_in_the_engine`); scatter_ball_no_ball_returns_next, scatter_ball_in_play_loops_until_terminal, a_bounce_out_of_the_field_publishes_ball_out_of_bounds_from_the_switch_on, throw_in_no_coordinate_becomes_scatter_ball, catch_ball_no_catcher_returns_next, terminal_publishes_catcher_id (`a_bounce_onto_an_empty_square_ends_the_step`, `a_bounce_off_the_pitch_is_a_throw_in`, `a_thrown_in_ball_is_a_loose_ball`, `the_end_names_the_player_under_the_ball`); catch_ball_with_standing_player_emits_catch_roll, failed_catch_transitions_to_scatter_ball, a_missed_pass_is_caught_in_its_own_mode_from_the_switch_on (`a_catch_rests_the_ball_on_the_catcher`, `a_failed_catch_bounces`, `the_catch_modifiers_follow_the_factory`); accepting_a_catch_reroll_does_not_itself_spend_from_the_bank, consumed_catch_reroll_rolls_a_fresh_die_not_the_stale_failed_roll, a_loose_ball_catch_re_roll_is_asked_from_the_switch_on (`a_failed_catch_offers_the_team_re_roll`); failed_deflection_conversion_transitions_to_three_square_scatter (`a_three_square_scatter_is_three_rolls_and_a_bounce`).
 - P (closed 12-24): spiked_ball_option_disabled_no_push (`a_failed_catch_bounces`).
 - P (bombs, 12-24): a_missed_bomb_is_caught_without_the_scatter_modifier (`a_bomb_is_caught_or_left_where_it_lies`).
-- a (a diving catcher, the Catch skill re-roll, Blast It and the other modes are unported): diving_catch_phase_progression_via_select_player, diving_catch_both_teams_declare_acting_team_controls, a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on, failed_bomb_catch_by_a_catch_skill_player_offers_no_team_reroll, spiked_ball_option_enabled_with_player_pushes_sequences, blast_it_makes_the_scatter_catch_one_easier, may_use_the_catch_re_roll_automatically_by_mode, consummate_professional_rescues_the_kept_catch_die.
+- a (a diving catcher, Blast It, Consummate Professional and the other modes are unported): diving_catch_phase_progression_via_select_player, diving_catch_both_teams_declare_acting_team_controls, a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on, spiked_ball_option_enabled_with_player_pushes_sequences, blast_it_makes_the_scatter_catch_one_easier, consummate_professional_rescues_the_kept_catch_die.
 - c: scatter_ball_emits_scatter_ball_event, throw_in_with_coordinate_emits_throw_in_event, catch_ball_adds_catch_roll_report, bounce_ball_adds_scatter_ball_report, the_step_carries_javas_next_action_across_runs (JSON), the_rescue_state_round_trips_in_json.
 
 **step_end_feeding.rs** (11: P 10, c 1). Fast: `end_feeding.rs` (all cited).
@@ -656,7 +660,7 @@ The engine runs skills as hooks on steps. ffb-fast writes the same rule inline i
 | eye_gouge_behaviour.rs | 6 | 3 | 0 | 0 | 3 | pushback / block steps |
 | monstrous_mouth_behaviour.rs | 6 | 2 | 0 | 1 | 3 | pushback.rs `a_rooted_or_chomped_defender_is_not_pushed`; a: chomped_defender_with_ball_prevents_strip_and_reports (strip ball unported) |
 | blood_lust_behaviour.rs | 4 | 3 | 0 | 0 | 1 | blood_lust.rs, end_selecting.rs `owe_move_stack_discard` |
-| catch_behaviour.rs | 5 | 1 | 0 | 1 | 3 | catch_scatter_throw_in.rs; a: catcher_with_catch_grants_reroll (Catch re-roll unported) |
+| catch_behaviour.rs | 5 | 2 | 0 | 0 | 3 | catch_scatter_throw_in.rs; P (12-24): catcher_with_catch_grants_reroll (`a_failed_catch_with_the_catch_skill_re_rolls`) |
 | sneaky_git_behaviour.rs | 14 | 3 | 0 | 1 | 10 | eject_player.rs / referee.rs (ban, argue, armour doubles); a: threw_two_bombs_reason_when_original_bombardier; c: ban reasons, box turn and half |
 | foul_appearance_behaviour.rs | 3 | 2 | 0 | 0 | 1 | foul_appearance.rs; P (closed 12-24): a_failed_foul_appearance_reverts_the_stand_up_only_before_the_switch_in_bb2025 (`a_failed_foul_appearance_keeps_the_stand_up`, the 1121 side) |
 | dump_off_behaviour.rs | 3 | 1 | 0 | 0 | 2 | `a_dump_off_pass_block_offers_no_dump_off` cited |

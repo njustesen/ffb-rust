@@ -81,8 +81,8 @@
 //! (`canRerollSingleSkull`), Pro (`canRerollOncePerTurn`), the single-die skills
 //! (`canRerollSingleDieOncePerPeriod`, the four `canRerollSingleBlockDie...`), Savage Blow
 //! (`canReRollAnyNumberOfBlockDice`). An attacker who has one of them, used or not, gets
-//! counted outcomes ([`FaceClasses::COUNTED`]): the multiset of classes. (The fast core does
-//! not play these re-rolls yet: `BlockRoll` answers them unported. The rule is here so the
+//! counted outcomes ([`FaceClasses::COUNTED`]): the multiset of classes. (The fast core plays
+//! Brawler and Pro; `BlockRoll` answers the others unported. The rule is here so the
 //! abstraction stays right when they are ported.)
 
 use crate::board::{is_home_slot, NO_SLOT};

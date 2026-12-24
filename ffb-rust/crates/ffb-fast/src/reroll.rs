@@ -187,6 +187,13 @@ pub const fn source_field(at: usize, shift: u8) -> Field {
     Field::new("reRollSource", at, FieldKind::Names(SOURCE_NAMES), 0).plus_one().packed(shift + ACTION_BITS, SOURCE_BITS)
 }
 
+/// The `reRollSource` field of a step whose sources are its own list `names` (index + 1, the
+/// first of them "Team ReRoll" so that [`source::TEAM`] stays 1), in the same three bits: for a
+/// step whose skill sources [`SOURCE_NAMES`] does not name (`StepBlockRoll`: Brawler, Pro).
+pub const fn source_field_named(at: usize, shift: u8, names: &'static [&'static str]) -> Field {
+    Field::new("reRollSource", at, FieldKind::Names(names), 0).plus_one().packed(shift + ACTION_BITS, SOURCE_BITS)
+}
+
 /// The re-rolled action of a payload word ([`action`]).
 #[inline]
 pub const fn action_of(w: i16, shift: u8) -> i16 {
@@ -593,6 +600,67 @@ pub fn mark_skill_used(pos: &mut Position, slot: Slot, skill: SkillId) {
     if SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 0 {
         pos.used[slot as usize].insert(skill);
     }
+}
+
+/// Whether the skill is tracked outside the activation (`track_outside_activation`: not of
+/// REGULAR usage).
+#[inline]
+pub const fn tracked(skill: SkillId) -> bool {
+    SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 0
+}
+
+/// `player.skill_id_with_property(property)` for `slot`: `Some(None)` when no skill of his has
+/// it, `Some(Some(skill))` for the one skill that has it. `None`, not decided: several skills
+/// have it (the engine takes the first in the player's list, which the skill set does not
+/// keep), or the player holds it through a temporary property.
+pub fn only_skill_with(pos: &Position, slot: Slot, property: Prop) -> Option<Option<SkillId>> {
+    let p = &pos.players[slot as usize];
+    if !p.has_prop(property) {
+        return Some(None);
+    }
+    if p.temp_props().has(property) {
+        return None;
+    }
+    let mut found = None;
+    let mut i = 0;
+    while i < SkillId::COUNT {
+        let s = SkillId::ALL[i];
+        i += 1;
+        if p.has_skill(s) && skill_props(s).has(property) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(s);
+        }
+    }
+    Some(found)
+}
+
+/// bb2025 `RollMechanic.MINIMUM_PRO_ROLL`.
+pub const MINIMUM_PRO_ROLL: i32 = 3;
+
+/// `use_reroll` with the source "Pro" (`decompose` → Pro alone → `use_pro_re_roll`) for a roll
+/// of `slot`: no Pro skill (`canRerollOncePerTurn`) or Pro used this activation → `false`,
+/// nothing changes; else the used-Pro bit of his state is set, a tracked Pro is marked used,
+/// and the Pro roll is one d6, successful on 3 or more. `None`: not decided here (nothing
+/// changed, no die drawn).
+pub fn use_pro<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option<bool> {
+    if slot == NO_SLOT || pos.g.named_re_roll != named::NONE {
+        return None;
+    }
+    let Some(skill) = only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN)? else {
+        return Some(false);
+    };
+    let state = pos.board.state(slot)?;
+    if state.has_used_pro() {
+        return Some(false);
+    }
+    pos.board.set_state(slot, state.change_used_pro(true));
+    if tracked(skill) {
+        mark_skill_used(pos, slot, skill);
+    }
+    let roll = dice.d6(RollKind::Other);
+    Some(skill_roll_successful(roll, MINIMUM_PRO_ROLL))
 }
 
 /// `use_reroll` with the source a step holds ([`source`]) for a roll of the acting player.

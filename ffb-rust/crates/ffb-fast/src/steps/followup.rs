@@ -15,8 +15,8 @@
 //! - a defender who has one of the two properties without the skill Fend / Taunt, or no state
 //!   on the pitch, or Fend without an old defender state;
 //! - a Taunt answer "yes" that the step can no longer use (the engine waits without a dialog);
-//! - an attacker who moves randomly while no choice is held (the Squig Rage rule of the forced
-//!   follow-up);
+//! - an attacker who moves randomly and has Squig Rage while no choice is held (the Squig Rage
+//!   rule of the forced follow-up; a Ball & Chain player without it is played as any other);
 //! - any command but the follow-up choice.
 //!
 //! Left out (no state a rule reads): the track number of a blitz, the sound, the reports.
@@ -93,7 +93,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
     let mut forced: Option<bool> = None;
     if e.p[FOLLOWUP_CHOICE] == 0 {
         let a = &pos.players[attacker as usize];
-        if a.has_prop(prop::MOVES_RANDOMLY) {
+        // A Ball & Chain block forced by Squig Rage does not force the follow-up
+        // (`is_block_action_forced_by_squig_rage`); without the Squig Rage skill it is never
+        // forced. The Squig Rage roll is not held.
+        if a.has_prop(prop::MOVES_RANDOMLY) && a.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) {
             return Flow::Unported;
         }
         // The engine finds Fend and Taunt by the property lists of all editions; only the
@@ -562,10 +565,24 @@ mod tests {
         }
     }
 
-    /// The random mover and the two actions: unported.
+    /// The random mover with Squig Rage and the two actions: unported. A Ball & Chain attacker
+    /// without Squig Rage is never forced by it (`is_block_action_forced_by_squig_rage` needs
+    /// the rolled skill): Ball & Chain forces the follow-up (`forceFollowup`).
     #[test]
     fn the_unported_branches_change_nothing() {
-        let mut cases = vec![skilled(ATT, SkillId::BallAndChain)];
+        let mut chained = skilled(ATT, SkillId::BallAndChain);
+        assert!(chained.pos.players[ATT as usize].has_prop(prop::FORCE_FOLLOWUP));
+        let mut e = step();
+        let (flow, out) = run(&mut chained, &mut e);
+        assert_eq!((flow, out[0]), (Flow::Next, (ParamKey::FollowupChoice, 1)));
+        assert_ne!(chained.pos.board.coord(ATT), FROM);
+        let mut raging = game();
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::BallAndChain);
+        skills.insert(SkillId::SquigRage);
+        raging.pos.players[ATT as usize].set_skills(skills);
+        assert!(raging.pos.players[ATT as usize].has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION));
+        let mut cases = vec![raging];
         for a in [PlayerAction::ViciousVines, PlayerAction::MultipleBlock] {
             let mut c = game();
             c.pos.acting.action = Some(a);

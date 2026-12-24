@@ -76,6 +76,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::ResolveBomb, &[K::CatcherId]),
     (StepId::EndBomb, &[K::EndTurn, K::CatcherId, K::BombExploded]),
     (StepId::NextStep, &[]),
+    (StepId::ConsumeParameter, &[K::InjuryResult]),
     (StepId::SpecialEffect, &[K::PlayerId, K::RollForEffect, K::GotoLabelOnFailure, K::SpecialEffectKey]),
     (StepId::PickUp, &[K::GotoLabelOnFailure, K::ThrownPlayerId, K::FollowupChoice, K::PlayerOnBallId, K::AttemptPickUp, K::PickUpOptional, K::Skip]),
     (StepId::CatchScatterThrowIn, &[K::CatchScatterThrowInMode, K::CatchScatterThrowInModeCleared, K::UsingModifyingSkill, K::ThrowInCoordinate, K::KickoffBounds]),

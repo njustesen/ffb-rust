@@ -197,6 +197,22 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 ),
             )
         }
+        StepId::CatchScatterThrowIn => {
+            use ffb_fast::props::prop;
+            let Some(e) = f.m.current() else { return String::new() };
+            let c = e.p[ffb_fast::steps::catch_scatter_throw_in::CATCHER];
+            let catcher = if c == 0 { NO_SLOT } else { (c - 1) as u8 };
+            let any = |pr| pos.players.iter().any(|p| p.has_prop(pr));
+            format!(
+                ", mode {} payload {:?}, turn mode {:?}, catcher {} divers {} quick bite {}",
+                ffb_fast::steps::catch_scatter_throw_in::MODE_NAMES[e.p[0].clamp(0, 20) as usize],
+                e.p,
+                pos.g.turn_mode,
+                skills(catcher, &[SkillId::Catch, SkillId::DivingCatch, SkillId::MonstrousMouth, SkillId::ConsummateProfessional, SkillId::Pro]),
+                any(prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES),
+                any(prop::CAN_ATTACK_OPPONENT_FOR_BALL_AFTER_CATCH),
+            )
+        }
         _ => String::new(),
     }
 }
@@ -879,6 +895,12 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             Some(Action::new(act::USE_RE_ROLL, ffb_fast::reroll::named::DRIVE_BONUS as i16, 0))
         }
         EngineAction::UseSkill { skill_id, use_skill } => Some(Action::new(act::USE_SKILL, *use_skill as i16, *skill_id as i16)),
+        // The block-die skill re-rolls (`StepBlockRoll::handle_command`; the bb2025 step does
+        // not read Brawler's target).
+        EngineAction::UseBrawler { .. } => Some(Action::new(act::USE_BRAWLER, 0, 0)),
+        EngineAction::UseProReRollForBlock { die_index } => {
+            Some(Action::new(act::USE_PRO_BLOCK, i16::try_from(*die_index).ok()?, 0))
+        }
         EngineAction::PushTo { coord } => Some(Action::new(act::PUSH_TO, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::FollowUp { follow_up } => Some(Action::new(act::FOLLOWUP, *follow_up as i16, 0)),
         EngineAction::Move { path } => {

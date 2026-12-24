@@ -163,6 +163,12 @@ pub mod act {
     pub const TRICKSTER_MOVE: u8 = 40;
     /// `Action::PickUpChoice { pick_up }`: `a` = 1 to pick up. Only `StepTrickster` takes it.
     pub const PICK_UP_CHOICE: u8 = 41;
+    /// `Action::UseBrawler { .. }` (the target is not read by the bb2025 step). Only
+    /// `StepBlockRoll` takes it.
+    pub const USE_BRAWLER: u8 = 42;
+    /// `Action::UseProReRollForBlock { die_index }`: `a` = the die index. Only `StepBlockRoll`
+    /// takes it.
+    pub const USE_PRO_BLOCK: u8 = 43;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

@@ -1210,6 +1210,33 @@ pub fn drop_player(pos: &mut Position, fx: &mut Fx, slot: Slot, eligible_for_saf
     update_move_squares(pos, false)
 }
 
+/// `stun_player_rng` where the engine discards the parameters it returns (the Pitch Invasion
+/// on the newest revision publishes only a Ball & Chain injury, which is not held): the player
+/// goes STUNNED and inactive, the ball he stands on comes loose (no parameter), the move squares
+/// are redone.
+pub fn stun_player(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
+    let coord = pos.board.coord(slot);
+    let Some(state) = pos.board.state(slot) else { return Ok(()) };
+    if coord == Coord::NONE {
+        return Ok(());
+    }
+    if pos.players[slot as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) {
+        return Err(Unported("ball and chain stunned"));
+    }
+    let base = state.base();
+    if base != PRONE && base != STUNNED {
+        let mut s = state;
+        if base != HIT_ON_GROUND {
+            s = s.change_rooted(false);
+        }
+        pos.board.set_state(slot, s.change_base(STUNNED).change_active(false));
+    }
+    if pos.g.ball == coord && pos.g.turn_mode != TurnMode::Blitz {
+        pos.g.ball_moving = true;
+    }
+    update_move_squares(pos, false)
+}
+
 /// `UtilBox::put_player_into_box` for a reserve, a knocked-out player or a casualty: the first
 /// free row of the column of his state and team. Nothing for another state.
 fn put_into_box(pos: &mut Position, slot: Slot) {

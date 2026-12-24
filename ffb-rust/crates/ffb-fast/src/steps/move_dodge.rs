@@ -318,9 +318,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 }
 
 /// `StallingExtension::would_end_of_turn_trigger_stalling_roll(game, excluded)`: in a regular
-/// turn up to turn 6 with the stalling check on, a team-mate of `excluded` holds the ball, is
-/// active and is considered stalling. `None`: not decided here (the route search).
-fn stalling_roll_at_end_of_turn(pos: &Position, excluded: Slot) -> Option<bool> {
+/// turn up to turn 6 with the stalling check on, a team-mate of `excluded` (of the playing team
+/// for `NO_SLOT`) holds the ball, is active and is considered stalling. `None`: not decided here
+/// (the route search).
+pub(crate) fn stalling_roll_at_end_of_turn(pos: &Position, excluded: Slot) -> Option<bool> {
     const LAST_STALLING_TURN: i16 = 6;
     let turn = &pos.turn[!pos.g.home_playing as usize];
     if pos.g.turn_mode != TurnMode::Regular
@@ -329,7 +330,8 @@ fn stalling_roll_at_end_of_turn(pos: &Position, excluded: Slot) -> Option<bool> 
     {
         return Some(false);
     }
-    let first = if is_home_slot(excluded) { 0 } else { TEAM_SLOTS };
+    let home = if excluded == NO_SLOT { pos.g.home_playing } else { is_home_slot(excluded) };
+    let first = if home { 0 } else { TEAM_SLOTS };
     let mut i = first;
     while i < first + TEAM_SLOTS {
         let mate = i as Slot;

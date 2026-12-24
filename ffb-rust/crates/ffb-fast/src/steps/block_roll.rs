@@ -14,11 +14,21 @@
 //! Loner roll); when it worked the same number of dice is rolled afresh, in order; when it did
 //! not, the dice stay. Either way the step waits for the die choice with the source kept.
 //!
+//! The Brawler re-roll (`UseBrawler`): the source "Brawler"; the step runs again: `use_reroll`
+//! (the skill branch, `reroll::use_skill`); when it worked, Brawler (`canRerollSingleBothDown`)
+//! is marked used (the option `allowBrawlerOnBothBlocks` is off: a game with it on is not
+//! entered), one block die is drawn and put in place of the first Both Down
+//! (`handle_implicit_reroll_index`; the index becomes the die index); when it did not, the dice
+//! stay. The Pro re-roll (`UseProReRollForBlock`): the source "Pro" and the die index; the step
+//! runs again: `use_reroll` (`reroll::use_pro`: the used-Pro bit and the Pro roll); when it
+//! worked, Pro (`canRerollOncePerTurn`) is marked used and one block die replaces the die at
+//! the index. Either way the step waits for the die choice with the source kept.
+//!
 //! Unported: a block on a player of the attacker's own team (before any die is drawn: the
-//! number of dice depends on assist rules that are not ported); every skill re-roll (Brawler,
-//! Hatred, Pro, the single-die and multi-dice skills: their commands have no action kind, and
-//! a step loaded with such a source answers Unported when it runs); a decline while a source
-//! is held.
+//! number of dice depends on assist rules that are not ported); the other skill re-rolls
+//! (Hatred, the single-die and multi-dice skills: their commands have no action kind, and a
+//! step loaded with such a source is not entered); a named Pro composition
+//! (`UseNamedProReRollForBlock`, no action kind); a decline while a source is held.
 //!
 //! Unported too: a target selection that used a skill (its `canAddBlockDie` skill adds a die).
 //!
@@ -30,10 +40,10 @@
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
-use crate::enums::{ParamKey, PlayerAction, TurnMode};
+use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::reroll::{self, action, source};
+use crate::reroll::{self, action};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{ap, stat, Position};
@@ -73,8 +83,21 @@ pub const FIELDS: &[Field] = &[
     Field::new("blockDieIndex", DIE_INDEX, FieldKind::Int, 0).plus_one(),
     Field::bit("successfulDauntless", STATE, 0),
     reroll::action_field(STATE, RR_SHIFT),
-    reroll::source_field(STATE, RR_SHIFT),
+    reroll::source_field_named(STATE, RR_SHIFT, SOURCE_NAMES),
 ];
+
+/// The re-roll sources of this step, by index + 1 ([`src`]): its own list
+/// (`reroll::source_field_named`).
+pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Brawler", "Pro"];
+
+/// `reRollSource` values of this step.
+pub mod src {
+    pub const NONE: i16 = 0;
+    /// The engine's "TRR"; the same value as `reroll::source::TEAM`.
+    pub const TEAM: i16 = crate::reroll::source::TEAM;
+    pub const BRAWLER: i16 = 2;
+    pub const PRO: i16 = 3;
+}
 /// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
 pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
@@ -190,6 +213,35 @@ pub fn total_block_dice(pos: &Position, successful_dauntless: bool, double_targe
     block_dice_count(attacker_str + additional as i32, defender_str)
 }
 
+/// `block_roll[i] = die` when the roll has a die `i` (`get_mut`).
+fn replace_die(e: &mut Entry, i: usize, die: i32) {
+    let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
+    if i >= n || i >= 5 {
+        return;
+    }
+    let shift = 3 * i;
+    e.p[BLOCK_ROLL] = (e.p[BLOCK_ROLL] & !(7 << shift)) | (((die & 7) as i16) << shift);
+}
+
+/// `handle_implicit_reroll_index`: one block die is drawn; the first die showing the face
+/// `face` (Brawler: Both Down) becomes the die index; the die at the die index, if there is
+/// one, is replaced.
+fn implicit_re_roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, face: i32) {
+    let die = ctx.dice.block_die();
+    let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
+    let mut i = 0;
+    while i < n && i < 5 {
+        if result_for_roll(packed_die(e.p[BLOCK_ROLL], i)) == result_for_roll(face) {
+            e.p[DIE_INDEX] = i as i16 + 1;
+            break;
+        }
+        i += 1;
+    }
+    if e.p[DIE_INDEX] > 0 {
+        replace_die(e, (e.p[DIE_INDEX] - 1) as usize, die);
+    }
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
@@ -210,12 +262,52 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if reroll::action_of(e.p[STATE], RR_SHIFT) == action::BLOCK {
         // `use_reroll` with the held source; when it does not work the dice stay and the dialog
         // is shown again.
+        let slot = pos.acting.slot;
         let consumed = match reroll::source_of(e.p[STATE], RR_SHIFT) {
-            source::NONE => false,
-            source::TEAM => match reroll::use_team(pos, &mut ctx.dice, pos.acting.slot) {
+            src::NONE => false,
+            src::TEAM => match reroll::use_team(pos, &mut ctx.dice, slot) {
                 Some(consumed) => consumed,
                 None => return Flow::Unported,
             },
+            src::BRAWLER => {
+                if slot == NO_SLOT {
+                    return Flow::Unported;
+                }
+                // The skill the Brawler arm marks, looked up before anything changes.
+                let Some(marked) = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN) else {
+                    return Flow::Unported;
+                };
+                if !reroll::use_skill(pos, slot, SkillId::Brawler) {
+                    return Flow::Continue;
+                }
+                if let Some(s) = marked {
+                    reroll::mark_skill_used(pos, slot, s);
+                }
+                implicit_re_roll(ctx, e, 2);
+                return Flow::Continue;
+            }
+            src::PRO => {
+                if slot == NO_SLOT {
+                    return Flow::Unported;
+                }
+                let Some(marked) = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN) else {
+                    return Flow::Unported;
+                };
+                match reroll::use_pro(pos, &mut ctx.dice, slot) {
+                    None => return Flow::Unported,
+                    Some(false) => return Flow::Continue,
+                    Some(true) => {}
+                }
+                // `handle_initial_roll_and_reroll_with_explicit_selection`, the Pro arm.
+                if let Some(s) = marked {
+                    reroll::mark_skill_used(&mut ctx.pos, slot, s);
+                }
+                let die = ctx.dice.block_die();
+                if e.p[DIE_INDEX] > 0 {
+                    replace_die(e, (e.p[DIE_INDEX] - 1) as usize, die);
+                }
+                return Flow::Continue;
+            }
             _ => return Flow::Unported,
         };
         if !consumed {
@@ -267,7 +359,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // was asked, which is not held: with a source the decline is not decided here (the
         // engine raises no offer then).
         act::DECLINE_RE_ROLL => {
-            if reroll::source_of(e.p[STATE], RR_SHIFT) != source::NONE {
+            if reroll::source_of(e.p[STATE], RR_SHIFT) != src::NONE {
                 return Flow::Unported;
             }
             Flow::Continue
@@ -275,7 +367,23 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // A bare accept: the re-rolled action BLOCK with the team re-roll as its source.
         act::USE_RE_ROLL => {
             reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
-            reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+            reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::TEAM);
+            start(ctx, e, fx)
+        }
+        // CLIENT_USE_BRAWLER: the source "Brawler", the re-rolled action BLOCK.
+        act::USE_BRAWLER => {
+            reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
+            reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::BRAWLER);
+            start(ctx, e, fx)
+        }
+        // CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK with no named source: "Pro", the die index.
+        act::USE_PRO_BLOCK => {
+            if a.a < 0 || a.a >= i16::MAX {
+                return Flow::Unported;
+            }
+            reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
+            reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::PRO);
+            e.p[DIE_INDEX] = a.a + 1;
             start(ctx, e, fx)
         }
         _ => Flow::Unported,
@@ -496,7 +604,7 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Continue);
         assert_eq!((c.dice.calls, c.pos.turn[0].rerolls), (4, 1));
         assert_eq!((e.p[NR_OF_DICE], e.p[BLOCK_ROLL]), (2, pack_dice(&second)));
-        assert_eq!(state(&e), (action::BLOCK, source::TEAM));
+        assert_eq!(state(&e), (action::BLOCK, src::TEAM));
         assert!(published(&fx).is_empty());
         // A decline with the source held is not decided here.
         assert_eq!(command(&mut c, &mut e.clone(), &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
@@ -510,7 +618,7 @@ mod tests {
         let rolled = e.p[BLOCK_ROLL];
         assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Continue);
         assert_eq!((c.dice.calls, c.pos.turn[0].rerolls, e.p[BLOCK_ROLL]), (1, 0, rolled));
-        assert_eq!(state(&e), (action::BLOCK, source::TEAM));
+        assert_eq!(state(&e), (action::BLOCK, src::TEAM));
         // A Loner rolls for the re-roll after the bank is charged: one die more than the block
         // dice when he fails (the dice stay), the block dice again when he passes.
         let mut c = game();
@@ -530,13 +638,97 @@ mod tests {
         } else {
             assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (2, rolled));
         }
-        // A step loaded with a skill source is not run.
+        // A step loaded with a source this step does not name is not run.
         let mut c = game();
         let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, 3);
         reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
-        reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::DODGE);
+        reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::PRO + 1);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
         assert_eq!(c.dice.calls, 0);
+    }
+
+    /// engine: step_block_roll.rs::brawler_finds_both_down_die_and_rerolls_it,
+    /// `brawler_finds_first_both_down_when_multiple`,
+    /// `brawler_no_both_down_leaves_die_index_unchanged`, `bb2025_brawler_rerolls_the_both_down_and_
+    /// reports_it`, `a_gui_brawler_re_roll_rerolls_the_both_down_only` (without the reports): the Brawler re-roll draws one die and
+    /// puts it in place of the first Both Down; Brawler is marked used (tracked or not, in the
+    /// activation's set); a used tracked Brawler draws nothing and keeps the dice.
+    #[test]
+    fn brawler_re_rolls_the_first_both_down() {
+        let brawl = Action::new(act::USE_BRAWLER, 0, 0);
+        for (dice, at) in [(&[3, 2, 2][..], Some(1usize)), (&[2, 6][..], Some(0)), (&[5, 1][..], None)] {
+            let mut c = game();
+            skill(&mut c, ATT, SkillId::Brawler);
+            let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, dice.len() as i16).with(BLOCK_ROLL, pack_dice(dice));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &brawl, &mut fx), Flow::Continue);
+            let new = SeededDice::new(7).block_die();
+            assert_eq!(c.dice.calls, 1);
+            let mut want = dice.to_vec();
+            if let Some(i) = at {
+                want[i] = new;
+            }
+            assert_eq!(e.p[BLOCK_ROLL], pack_dice(&want), "{dice:?}");
+            assert_eq!(e.p[DIE_INDEX], at.map_or(0, |i| i as i16 + 1));
+            assert_eq!(state(&e), (action::BLOCK, src::BRAWLER));
+            assert!(c.pos.acting.used_skills.has(SkillId::Brawler));
+            assert_eq!(c.pos.used[ATT as usize].has(SkillId::Brawler), reroll::tracked(SkillId::Brawler));
+            // The die choice then publishes the new dice.
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Flow::Next);
+            assert_eq!(published(&fx)[1], (ParamKey::BlockRoll, pack_dice(&want) as i32));
+        }
+        if reroll::tracked(SkillId::Brawler) {
+            let mut c = game();
+            skill(&mut c, ATT, SkillId::Brawler);
+            c.pos.used[ATT as usize].insert(SkillId::Brawler);
+            let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 2).with(BLOCK_ROLL, pack_dice(&[2, 3]));
+            assert_eq!(command(&mut c, &mut e, &brawl, &mut Box::new(Fx::new())), Flow::Continue);
+            assert_eq!((c.dice.calls, e.p[BLOCK_ROLL], e.p[DIE_INDEX]), (0, pack_dice(&[2, 3]), 0));
+        }
+        // Without the skill nothing is drawn either.
+        let mut c = game();
+        let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, pack_dice(&[2]));
+        assert_eq!(command(&mut c, &mut e, &brawl, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (0, pack_dice(&[2])));
+    }
+
+    /// engine: step_block_roll.rs::pro_rerolls_single_die_at_die_index,
+    /// `pro_block_reroll_rolls_for_pro_and_marks_it_used`, and util_server_re_roll.rs
+    /// (`use_pro_re_roll`): the Pro roll (3+) sets the used-Pro bit; when it works one block die
+    /// replaces the die at the index; when it fails the dice stay; a used Pro draws nothing.
+    #[test]
+    fn pro_re_rolls_the_die_at_the_index() {
+        for seed in 0..40u64 {
+            let mut c = game();
+            c.dice = SeededDice::new(seed);
+            skill(&mut c, ATT, SkillId::Pro);
+            let dice = [1, 4];
+            let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 2).with(BLOCK_ROLL, pack_dice(&dice));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_PRO_BLOCK, 0, 0), &mut fx), Flow::Continue);
+            let mut twin = SeededDice::new(seed);
+            let pro = twin.d6(crate::dice::RollKind::Other);
+            assert!(c.pos.board.state(ATT).unwrap().has_used_pro());
+            assert_eq!((e.p[DIE_INDEX], state(&e)), (1, (action::BLOCK, src::PRO)));
+            if reroll::skill_roll_successful(pro, 3) {
+                assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (2, pack_dice(&[twin.block_die(), 4])));
+                assert!(c.pos.acting.used_skills.has(SkillId::Pro));
+            } else {
+                assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (1, pack_dice(&dice)));
+            }
+        }
+        // Pro used this activation: no roll, the dice stay.
+        let mut c = game();
+        skill(&mut c, ATT, SkillId::Pro);
+        c.pos.board.set_state(ATT, PState(MOVING | BIT_ACTIVE | crate::pstate::BIT_USED_PRO));
+        let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, pack_dice(&[1]));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_PRO_BLOCK, 0, 0), &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (0, pack_dice(&[1])));
+        // The commands are read by this step only.
+        let mut e = Entry::new(StepId::BlockChoice);
+        assert_eq!(crate::steps::command(&mut c, &mut e, &Action::new(act::USE_BRAWLER, 0, 0), &mut Box::new(Fx::new())), Flow::Unported);
+        assert_eq!(SOURCE_NAMES[src::PRO as usize - 1], "Pro");
+        assert_eq!(SOURCE_NAMES[src::TEAM as usize - 1], reroll::SOURCE_NAMES[0]);
     }
 
     /// Dice against the attacker: three dice for half the strength, the count negative.

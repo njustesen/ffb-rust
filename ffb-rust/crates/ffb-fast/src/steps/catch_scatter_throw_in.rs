@@ -36,11 +36,20 @@
 //! without a coordinate; a player next to the ball who may dive for it
 //! (`canAttemptCatchInAdjacentSquares`, standing and not distracted: the catch choice), and a
 //! step that is past that choice (a diving-catch phase, a catcher who is not under the ball);
-//! a failed catch roll of a catcher with Catch, Monstrous Mouth or Consummate Professional
-//! (the skill re-roll and its dialog, the modifier options), and, on the first attempt, of a
-//! catcher with Pro or an unused single-die re-roll skill, or in a turn mode `crate::reroll`
-//! does not decide; an accepted re-roll whose source is not the team
-//! re-roll; a ball dropped onto a player with the spiked ball; and, at the end of the step, a
+//! a failed catch roll of a catcher with Monstrous Mouth or Consummate Professional (another
+//! catch re-roll source, the modifier options), and, on the first attempt, of a catcher with
+//! Pro or an unused single-die re-roll skill, or in a turn mode `crate::reroll` does not
+//! decide; a re-roll command other than the bare accept and the decline; a ball dropped onto
+//! a player with the spiked ball; and the Quick Bite at the end of the step (below).
+//!
+//! The Catch skill (`CatchBehaviour`'s hook on the first failed attempt: the action CATCH, the
+//! source Catch): on a bomb no re-roll; where `may_use_skill_re_roll_automatically` holds (not a
+//! loose ball or a missed pass, no stalling roll at the end of the turn) the catch is rolled
+//! again with the skill at once; otherwise the step waits on the dialog with Catch as its skill
+//! (Catch is usable every turn, so it lists no team re-roll; a catcher with Pro is not decided)
+//! and the bare accept uses the skill, the decline fails.
+//!
+//! At the end of the step (unported): a
 //! player under the ball with an opposing player next to it who stands with tackle zones and
 //! has the Quick Bite property (`canAttackOpponentForBallAfterCatch`, used or not: the engine
 //! asks for an unused one and pushes the Quick Bite sequence).
@@ -67,7 +76,7 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::find_tacklezones;
 use crate::passing::disturbing_presences;
 use crate::props::prop;
-use crate::reroll::{self, action, skill_roll_successful, source, Offer};
+use crate::reroll::{self, action, skill_roll_successful, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{opt, stat, Position};
@@ -162,9 +171,21 @@ pub const FIELDS: &[Field] = &[
     Field::bit("reRollUsed", STATE, 0),
     Field::bit("awaitingRescue", STATE, 1),
     reroll::action_field(STATE, RR_SHIFT),
-    reroll::source_field(STATE, RR_SHIFT),
+    reroll::source_field_named(STATE, RR_SHIFT, SOURCE_NAMES),
     Field::new("catcherId", CATCHER, FieldKind::Player, 0).plus_one(),
 ];
+
+/// The re-roll sources of this step, by index + 1 ([`src`]).
+pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Catch"];
+
+/// `reRollSource` values of this step.
+pub mod src {
+    pub const NONE: i16 = 0;
+    /// The engine's "TRR"; the same value as `reroll::source::TEAM`.
+    pub const TEAM: i16 = crate::reroll::source::TEAM;
+    /// The Catch skill (`CatchBehaviour`'s hook, or the offered skill).
+    pub const CATCH: i16 = 2;
+}
 /// The single-use re-roll key, the diving-catch lists and the 1121 modifier choice.
 pub const UNSET: &[&str] =
     &["playerIdSingleUseReRoll", "teamId", "playerIds", "selectedAgilityModifierSkills", "evaluate"];
@@ -391,11 +412,12 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
     if rerolled {
         let used = e.p[STATE] & USED == 0
             && match reroll::source_of(e.p[STATE], RR_SHIFT) {
-                source::NONE => false,
-                source::TEAM => match reroll::use_team(&mut ctx.pos, &mut ctx.dice, catcher) {
+                src::NONE => false,
+                src::TEAM => match reroll::use_team(&mut ctx.pos, &mut ctx.dice, catcher) {
                     Some(used) => used,
                     None => return Caught::Unported,
                 },
+                src::CATCH => reroll::use_skill(&mut ctx.pos, catcher, SkillId::Catch),
                 _ => return Caught::Unported,
             };
         if used {
@@ -428,9 +450,38 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             return Caught::Mode(mode::NONE);
         }
         let p = &pos.players[catcher as usize];
-        // The Catch re-roll (used at once or asked for) and the optional modifiers.
-        if p.has_skill(SkillId::Catch) || p.has_skill(SkillId::MonstrousMouth) || p.has_skill(SkillId::ConsummateProfessional) {
+        // Another skill with a catch re-roll source, the optional modifiers.
+        if p.has_skill(SkillId::MonstrousMouth) || p.has_skill(SkillId::ConsummateProfessional) {
             return Caught::Unported;
+        }
+        if p.has_skill(SkillId::Catch) {
+            // `CatchBehaviour`'s hook on the first attempt: the re-rolled action CATCH with the
+            // source Catch; the re-roll is available unless it is a bomb (CATCH_WORKS_FOR_BOMBS
+            // is off).
+            if rerolled {
+                return final_failure(ctx, e, catcher, m);
+            }
+            reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::CATCH);
+            reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::CATCH);
+            if is_bomb_mode(m) {
+                return final_failure(ctx, e, catcher, m);
+            }
+            match may_use_skill_re_roll_automatically(pos, m) {
+                None => return Caught::Unported,
+                // The step runs the catch again with the skill.
+                Some(true) => return catch_ball(ctx, e, fx, catcher),
+                Some(false) => {}
+            }
+            if e.p[STATE] & USED != 0 {
+                return final_failure(ctx, e, catcher, m);
+            }
+            // The re-roll dialog with Catch as its skill: a skill usable every turn leaves only
+            // Pro of the re-roll properties, and Pro is not decided here.
+            if !catch_offer_decided(pos, catcher) {
+                return Caught::Unported;
+            }
+            e.p[STATE] |= AWAITING;
+            return Caught::Wait;
         }
         if !rerolled && e.p[STATE] & USED == 0 {
             if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) || reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
@@ -448,7 +499,11 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             }
         }
     }
-    // The final failure.
+    final_failure(ctx, e, catcher, m)
+}
+
+/// The final failure of `catch_ball_1121`.
+fn final_failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, catcher: Slot, m: i16) -> Caught {
     e.p[STATE] &= !AWAITING;
     reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::NONE);
     let pos = &mut ctx.pos;
@@ -463,6 +518,25 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
         }
     }
     Caught::Mode(mode::FAILED_CATCH)
+}
+
+/// `may_use_skill_re_roll_automatically`: never on a loose ball, a bomb, a missed pass or a
+/// missed bomb (the switches are on); otherwise when failing would not trigger a stalling roll
+/// at the end of the turn (the acting player excluded). `None`: not decided here.
+fn may_use_skill_re_roll_automatically(pos: &Position, m: i16) -> Option<bool> {
+    if matches!(m, mode::CATCH_SCATTER | mode::CATCH_BOMB | mode::CATCH_MISSED_PASS | mode::CATCH_MISSED_BOMB) {
+        return Some(false);
+    }
+    Some(!crate::steps::move_dodge::stalling_roll_at_end_of_turn(pos, pos.acting.slot)?)
+}
+
+/// Whether the re-roll dialog of a failed catch with Catch as its skill is decided here: Catch
+/// is usable every turn (`ask_for_re_roll_modifier_choice_for` then keeps only Pro of the
+/// re-roll properties), and the catcher has no Pro (whether it is listed is not decided). The
+/// dialog then lists no re-roll property: a bare accept is the skill.
+fn catch_offer_decided(pos: &Position, catcher: Slot) -> bool {
+    let every_turn = crate::props::SKILLS_USABLE_EVERY_TURN[SkillId::Catch as usize >> 6] >> (SkillId::Catch as usize & 63) & 1 != 0;
+    every_turn && !pos.players[catcher as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
 }
 
 /// `ask_for_diving_catch` for the modes that ask: `false` for what is not ported (a player who
@@ -692,7 +766,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     let src = match a.kind {
-        act::DECLINE_RE_ROLL => source::NONE,
+        act::DECLINE_RE_ROLL => src::NONE,
         act::USE_RE_ROLL => {
             // The offer this module raises, and no other (a step loaded while it waits).
             if e.p[CATCHER] == 0 {
@@ -701,16 +775,24 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             let catcher = (e.p[CATCHER] - 1) as Slot;
             let pos = &ctx.pos;
             let p = &pos.players[catcher as usize];
-            if p.has_skill(SkillId::Catch)
-                || p.has_skill(SkillId::MonstrousMouth)
-                || p.has_skill(SkillId::ConsummateProfessional)
-                || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
-                || reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-                || reroll::team_offer_any(pos, catcher) != Offer::Asked
-            {
+            if p.has_skill(SkillId::MonstrousMouth) || p.has_skill(SkillId::ConsummateProfessional) {
                 return Flow::Unported;
             }
-            source::TEAM
+            if p.has_skill(SkillId::Catch) {
+                // The dialog with Catch and no re-roll property: the offered skill.
+                if !catch_offer_decided(pos, catcher) || reroll::source_of(e.p[STATE], RR_SHIFT) != src::CATCH {
+                    return Flow::Unported;
+                }
+                src::CATCH
+            } else {
+                if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+                    || reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                    || reroll::team_offer_any(pos, catcher) != Offer::Asked
+                {
+                    return Flow::Unported;
+                }
+                src::TEAM
+            }
         }
         _ => return Flow::Unported,
     };
@@ -1031,7 +1113,7 @@ pub(crate) mod tests {
             assert_eq!(e.p[STATE] & (USED | AWAITING), AWAITING);
             assert_eq!(
                 (reroll::action_of(e.p[STATE], RR_SHIFT), reroll::source_of(e.p[STATE], RR_SHIFT)),
-                (action::CATCH, source::NONE)
+                (action::CATCH, src::NONE)
             );
             assert_eq!((e.p[MODE], e.p[ROLL], r.c.dice.calls), (mode::CATCH_SCATTER, 1, 1));
             e
@@ -1077,19 +1159,18 @@ pub(crate) mod tests {
         assert_eq!((e.p[MODE], e.p[STATE]), (mode::FAILED_CATCH, 0));
     }
 
-    /// What a failed catch does not decide here: Catch (the skill re-roll), after the die.
+    /// What a failed catch does not decide here: Consummate Professional (its optional
+    /// modifier), after the die.
     #[test]
-    fn a_failed_catch_with_the_catch_skill_is_unported() {
+    fn a_failed_catch_with_consummate_professional_is_unported() {
         let seed = (0..64).find(|s| first_d6(*s) == 1).unwrap();
-        for skill in [SkillId::Catch, SkillId::ConsummateProfessional] {
-            let mut r = catch_rig(seed, HOME);
-            let mut skills = crate::state::SkillSet::EMPTY;
-            skills.insert(skill);
-            r.c.pos.players[HOME as usize].set_skills(skills);
-            let (halt, at) = drive(&mut r, step(mode::CATCH_HAND_OFF));
-            assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
-            assert_eq!((at.p[ROLL], r.c.dice.calls), (1, 1));
-        }
+        let mut r = catch_rig(seed, HOME);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::ConsummateProfessional);
+        r.c.pos.players[HOME as usize].set_skills(skills);
+        let (halt, at) = drive(&mut r, step(mode::CATCH_HAND_OFF));
+        assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
+        assert_eq!((at.p[ROLL], r.c.dice.calls), (1, 1));
         // A catcher who cannot catch: the ball bounces without a catch roll.
         let mut r = catch_rig(seed, HOME);
         grant(&mut r.c.pos, HOME, prop::PREVENT_CATCH);
@@ -1097,6 +1178,61 @@ pub(crate) mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
         assert_eq!((e.p[MODE], r.c.dice.calls), (mode::SCATTER_BALL, 0));
+    }
+
+    /// catch_behaviour.rs `catcher_with_catch_grants_reroll` with `catch_ball_1121`: on a
+    /// hand-off (no stalling roll) the Catch re-roll is used at once, a second die; on a loose
+    /// ball the step waits with the action CATCH and the source Catch, and the bare accept uses
+    /// the skill; a decline fails; a bomb is not re-rolled.
+    #[test]
+    fn a_failed_catch_with_the_catch_skill_re_rolls() {
+        let seed = (0..64).find(|s| first_d6(*s) == 1).unwrap();
+        let second = {
+            let mut d = SeededDice::new(seed);
+            d.d6(RollKind::Catch);
+            d.d6(RollKind::Catch)
+        };
+        let with_catch = |r: &mut Rig| {
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(SkillId::Catch);
+            r.c.pos.players[HOME as usize].set_skills(skills);
+        };
+        // At once on a hand-off.
+        let mut r = catch_rig(seed, HOME);
+        with_catch(&mut r);
+        let mut e = step(mode::CATCH_HAND_OFF);
+        let mut fx = Box::new(Fx::new());
+        let flow = start(&mut r.c, &mut e, &mut fx);
+        assert_eq!((r.c.dice.calls, e.p[ROLL]), (2, second as i16));
+        assert_eq!(e.p[STATE] & (USED | AWAITING), USED);
+        assert_eq!(reroll::source_of(e.p[STATE], RR_SHIFT), src::CATCH);
+        assert_eq!(flow == Flow::Next, skill_roll_successful(second, 3));
+        // Asked on a loose ball.
+        let waiting = |r: &mut Rig| {
+            with_catch(r);
+            let mut e = step(mode::CATCH_SCATTER);
+            assert_eq!(start(&mut r.c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+            assert_eq!(e.p[STATE] & (USED | AWAITING), AWAITING);
+            assert_eq!((reroll::action_of(e.p[STATE], RR_SHIFT), reroll::source_of(e.p[STATE], RR_SHIFT)), (action::CATCH, src::CATCH));
+            assert_eq!(r.c.dice.calls, 1);
+            e
+        };
+        let mut r = catch_rig(seed, HOME);
+        let mut e = waiting(&mut r);
+        let flow = command(&mut r.c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx);
+        assert_eq!((r.c.dice.calls, e.p[ROLL], e.p[STATE] & USED), (2, second as i16, USED));
+        assert_eq!(flow == Flow::Next, skill_roll_successful(second, 4));
+        let mut r = catch_rig(seed, HOME);
+        let mut e = waiting(&mut r);
+        assert_eq!(command(&mut r.c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], r.c.dice.calls), (mode::FAILED_CATCH, 1));
+        // Pro beside Catch: the dialog's Pro property is not decided.
+        let mut r = catch_rig(seed, HOME);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::Catch);
+        skills.insert(SkillId::Pro);
+        r.c.pos.players[HOME as usize].set_skills(skills);
+        assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER), &mut fx), Flow::Unported);
     }
 
     /// `ask_for_diving_catch`: a standing Diving Catch player next to the ball is the catch
