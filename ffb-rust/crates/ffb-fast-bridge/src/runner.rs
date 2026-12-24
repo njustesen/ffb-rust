@@ -1088,10 +1088,7 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         if current.phase & (PH_GOLD_HOME | PH_GOLD_AWAY) == PH_GOLD_HOME | PH_GOLD_AWAY {
             return Err("BuyInducements: the gold the first team spent is not in the stack JSON".into());
         }
-        let game = g.game();
-        if !game.turn_data_home.inducement_set.get_inducements().is_empty()
-            || !game.turn_data_away.inducement_set.get_inducements().is_empty()
-        {
+        if view.inducements {
             return Err("BuyInducements with an inducement in a team's set".into());
         }
     }

@@ -44,6 +44,9 @@ pub(crate) struct View {
     pub stack: Rc<Result<StackView, String>>,
     /// A coach has the setting `setting.dodgeBlock`.
     pub dodge_block: bool,
+    /// A team's inducement set is not empty (`runner::enter_view` refuses a waiting
+    /// BuyInducements then).
+    pub inducements: bool,
 }
 
 /// The engine facts of a view before the stack is converted.
@@ -57,6 +60,7 @@ pub(crate) struct Facts {
     /// A pushback square on the field is locked (`runner::loaded`).
     pub pushback_locked: bool,
     pub dodge_block: bool,
+    pub inducements: bool,
 }
 
 impl View {
@@ -67,6 +71,7 @@ impl View {
             collections: f.collections,
             stack: Rc::new(stack_view(f.os, map, &f.kickoff, f.pushback_locked)),
             dodge_block: f.dodge_block,
+            inducements: f.inducements,
         }
     }
 
@@ -98,6 +103,8 @@ pub(crate) fn facts(g: &GameState, map: &SlotMap, raw: Option<&mut Option<RawSta
         dodge_block: [true, false]
             .into_iter()
             .any(|home| g.game().get_gameplay_setting(home, "setting.dodgeBlock").is_some_and(|s| !s.is_empty())),
+        inducements: !g.game().turn_data_home.inducement_set.get_inducements().is_empty()
+            || !g.game().turn_data_away.inducement_set.get_inducements().is_empty(),
     }
 }
 

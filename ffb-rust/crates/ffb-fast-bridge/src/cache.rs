@@ -94,6 +94,8 @@ struct ViewRec {
     kickoff: Result<(), u32>,
     locked: bool,
     dodge: bool,
+    /// A team's inducement set is not empty (`View::inducements`).
+    inducements: bool,
 }
 
 /// What the runner asked the engine at one state (strings are indices into `GameRec::strings`).
@@ -311,7 +313,7 @@ pub(crate) fn encode(g: &GameRec) -> Vec<u8> {
             });
             w.var(v.stack as u64);
             w.res(&v.kickoff, |_, _| {});
-            w.u8(v.locked as u8 | (v.dodge as u8) << 1);
+            w.u8(v.locked as u8 | (v.dodge as u8) << 1 | (v.inducements as u8) << 2);
         }
         if let Some((home, a)) = s.act {
             w.u8(home as u8);
@@ -411,7 +413,7 @@ pub(crate) fn decode(b: &[u8]) -> Result<GameRec, String> {
             let stack = r.ix()?;
             let kickoff = r.res(|_| Ok(()))?;
             let f = r.u8()?;
-            s.view = Some(ViewRec { map, calls, collections, pos, stack, kickoff, locked: f & 1 != 0, dodge: f & 2 != 0 });
+            s.view = Some(ViewRec { map, calls, collections, pos, stack, kickoff, locked: f & 1 != 0, dodge: f & 2 != 0, inducements: f & 4 != 0 });
         }
         if has(7) {
             s.act = Some((r.u8()? != 0, r.ix()?));
@@ -643,6 +645,7 @@ impl EngineSide for Recorder<'_> {
             kickoff: f.kickoff.as_ref().map(|_| ()).map_err(|e| self.string(e)),
             locked: f.pushback_locked,
             dodge: f.dodge_block,
+            inducements: f.inducements,
         };
         self.st().view = Some(v);
         Ok(View::of_facts(f, map))
@@ -807,7 +810,7 @@ impl EngineSide for Replay {
                     sv
                 }
             };
-            Ok(View { pos, calls: v.calls, collections, stack, dodge_block: v.dodge })
+            Ok(View { pos, calls: v.calls, collections, stack, dodge_block: v.dodge, inducements: v.inducements })
         })
     }
     fn act(&mut self, _d: usize) -> Result<(TeamSide, EngineAction), Miss> {
