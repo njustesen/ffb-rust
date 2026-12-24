@@ -240,6 +240,11 @@ impl<D: Dice> Steps for Bb25<D> {
         crate::fastpath::shortcut(m, ctx, a)
     }
 
+    #[inline]
+    fn tail(m: &mut crate::machine::Machine<Action>, ctx: &mut Ctx<D>, e: &Entry) -> crate::machine::Tail {
+        crate::fastpath::tail(m, ctx, e)
+    }
+
     fn on_push(_ctx: &mut Ctx<D>, _seq: &[Entry]) {}
 
     fn finished(ctx: &Ctx<D>) -> bool {

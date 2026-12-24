@@ -279,8 +279,12 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
             None if ps.has_used_pro() => Some(ps.change_used_pro(false)),
             None => None,
         };
+        // (A state that stays as it is needs no write: `Board::set_state` with the state a
+        // player has changes nothing, the derived sets are functions of the states.)
         if let Some(n) = new {
-            pos.board.set_state(slot, n);
+            if n != ps {
+                pos.board.set_state(slot, n);
+            }
         }
         // The Baleful Hex enhancement (its source is not held) is removed here.
         if !set_active {
