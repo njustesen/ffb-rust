@@ -567,6 +567,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::Intercept
                 | StepId::PickMeUp
                 | StepId::MoveDodge
+                | StepId::CatchScatterThrowIn
         )
     {
         return Flow::Unported;
@@ -639,13 +640,24 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // spend it there is handed back.
     if a.kind == crate::rules::act::USE_RE_ROLL && a.a != 0 {
         if a.a != crate::reroll::named::DRIVE_BONUS as i16
-            || !matches!(e.step, StepId::GoForIt | StepId::MoveDodge | StepId::ThrowTeamMate | StepId::RightStuff | StepId::AlwaysHungry)
+            || !matches!(
+                e.step,
+                StepId::GoForIt
+                    | StepId::MoveDodge
+                    | StepId::ThrowTeamMate
+                    | StepId::RightStuff
+                    | StepId::AlwaysHungry
+                    | StepId::CatchScatterThrowIn
+                    | StepId::PickUp
+            )
         {
             return Flow::Unported;
         }
         ctx.pos.g.named_re_roll = crate::reroll::named::DRIVE_BONUS;
         let flow = match e.step {
             StepId::GoForIt => go_for_it::command(ctx, e, a, fx),
+            StepId::CatchScatterThrowIn => catch_scatter_throw_in::command(ctx, e, a, fx),
+            StepId::PickUp => pick_up::command(ctx, e, a, fx),
             StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
             StepId::RightStuff => right_stuff::command(ctx, e, a, fx),
             StepId::AlwaysHungry => always_hungry::command(ctx, e, a, fx),

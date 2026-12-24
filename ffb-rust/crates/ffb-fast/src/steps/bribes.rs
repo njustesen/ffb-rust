@@ -23,8 +23,8 @@
 //! 0 = not set). The engine step holds three more values and does not write them to its JSON
 //! (`unsaved_json` only, as Java keeps them on the step without saving them): the argue
 //! choice, the argue result and FOULER_HAS_BALL. They are kept in `Entry::phase` (value + 1 in
-//! two bits each), which the bridge neither loads nor compares; a waiting Bribes step is
-//! therefore not entered.
+//! two bits each), which the bridge does not compare; a waiting Bribes step is entered when
+//! [`load_waiting`] can tell them from the position (else the bridge refuses the entry).
 
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
@@ -119,6 +119,45 @@ fn ask_for_bribes(pos: &Position, s: &mut State) -> Result<(), ()> {
         s.bribes_choice = None;
     }
     Ok(())
+}
+
+/// The unsaved state of a Bribes step that waits, from its JSON state and the position: `false`
+/// when the position does not tell which question waits.
+///
+/// FOULER_HAS_BALL is what the first run read: nothing moved since. The step waits for the
+/// argue question (no argue state yet) or for the bribe question (the argue answered and not
+/// won). The bribe question waits after a failed bribe, and whenever the argue was never asked
+/// (the option off, the coach banned or the fouler a casualty: a ban by this argue's own roll
+/// also means the argue is done); with no bribe left only the argue question can wait. At the
+/// bribe question the argue state is stored as a declined argue: an argued and lost one plays
+/// the same from here (the step reads only `argue_successful == Some(true)`).
+pub fn load_waiting(pos: &Position, e: &mut Entry) -> bool {
+    let mut s = state_of(e);
+    let fouler = pos.acting.slot;
+    if fouler == NO_SLOT || s.bribes_choice.is_some() || s.bribe_successful == Some(true) {
+        return false;
+    }
+    let Some(left) = bribes_left(pos) else { return false };
+    let team = !pos.g.home_playing as usize;
+    let at = pos.board.coord(fouler);
+    s.fouler_has_ball = Some(at.is_some() && at == pos.g.ball);
+    let cased = pos.board.state(fouler).is_some_and(|st| st.is_casualty());
+    let argue_unasked = pos.g.options & opt::ARGUE_THE_CALL == 0 || pos.turn[team].flag(td::COACH_BANNED) || cased;
+    let bribe_question = if s.bribe_successful == Some(false) || argue_unasked {
+        true
+    } else if left == 0 {
+        false
+    } else {
+        return false;
+    };
+    if bribe_question {
+        if left == 0 {
+            return false;
+        }
+        s.argue_choice = Some(false);
+    }
+    store(e, &s);
+    true
 }
 
 /// `start` (`execute_step`).
@@ -475,6 +514,64 @@ mod tests {
         let mut e = entry();
         start(&mut c, &mut e, &mut fx);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
+    }
+
+    /// A waiting step as the stack JSON gives it: the payload only.
+    fn reloaded(e: &Entry) -> Entry {
+        Entry { phase: 0, ..e.clone() }
+    }
+
+    /// `load_waiting` gives back what the step held at its two waits; the run goes on as from
+    /// the step itself (the flows of `a_declined_argue_without_bribes_goes_to_the_ejection` and
+    /// `a_failed_bribe_asks_again_while_one_is_left`).
+    #[test]
+    fn a_waiting_step_is_loaded_when_the_position_tells_which_question_waits() {
+        // The argue question, no bribe left.
+        let mut c = ctx(&[]);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let mut loaded = reloaded(&e);
+        assert!(load_waiting(&c.pos, &mut loaded));
+        assert_eq!(loaded, e);
+        // The bribe question after a failed bribe, one bribe left.
+        let mut c = ctx(&[1]);
+        c.pos.turn[0].bribes = 2;
+        let mut e = entry();
+        start(&mut c, &mut e, &mut fx);
+        argue(&mut c, &mut e, &mut fx, false);
+        assert_eq!(bribe(&mut c, &mut e, &mut fx, true), Flow::Continue);
+        let mut loaded = reloaded(&e);
+        assert!(load_waiting(&c.pos, &mut loaded));
+        assert_eq!(state_of(&loaded), state_of(&e));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(bribe(&mut c, &mut loaded, &mut fx, false), Flow::Next);
+        // The bribe question of a banned coach (the argue's own 1): stored as a declined argue.
+        let mut c = ctx(&[1]);
+        c.pos.turn[0].bribes = 1;
+        let mut e = entry();
+        start(&mut c, &mut e, &mut fx);
+        assert_eq!(argue(&mut c, &mut e, &mut fx, true), Flow::Continue);
+        let mut loaded = reloaded(&e);
+        assert!(load_waiting(&c.pos, &mut loaded));
+        let s = state_of(&loaded);
+        assert_eq!((s.argue_choice, s.argue_successful, s.fouler_has_ball), (Some(false), None, Some(true)));
+    }
+
+    /// With a bribe left, the option on and the coach not banned, the position does not tell
+    /// the argue question from the bribe question after a declined argue: not loaded.
+    #[test]
+    fn an_undecidable_wait_is_not_loaded() {
+        let mut c = ctx(&[]);
+        c.pos.turn[0].bribes = 1;
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert!(!load_waiting(&c.pos, &mut reloaded(&e)));
+        assert_eq!(argue(&mut c, &mut e, &mut fx, false), Flow::Continue);
+        assert!(!load_waiting(&c.pos, &mut reloaded(&e)));
+        c.pos.turn[0].bribes_used = -1;
+        assert!(!load_waiting(&c.pos, &mut reloaded(&e)));
     }
 
     /// The JSON state round-trips through the payload, the unsaved state through the phase.

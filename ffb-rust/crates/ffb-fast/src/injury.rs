@@ -1246,10 +1246,17 @@ pub const FOUL_INJURY_DOUBLE: i32 = 2;
 /// the armour roll did not take it. With the result, the doubles the referee looks at
 /// ([`FOUL_ARMOUR_DOUBLE`], [`FOUL_INJURY_DOUBLE`]).
 ///
+/// The chainsaw of either player plays no part (`InjuryTypeFoul` without `usingChainsaw` adds
+/// no chainsaw modifier, `foul_armour_roll` does not read the defender's, and the factory's
+/// Chainsaw modifier never applies). A defender with Iron Hard Skin
+/// (`ignoresArmourModifiersFromSkills`, unused) takes no foul assists (`getFoulAssist`) and no
+/// Dirty Player on the armour roll (`find_armor_modifiers` gives only the skill's value-0
+/// marker), so Dirty Player goes on the injury roll of a broken armour.
+///
 /// `None`: `Scalars::foul_unheld`; a fouler and a defender of one team; a defender that is
-/// not plain; a fouler with an injury modification skill, a chainsaw or A Sneaky Pair; a
-/// broken armour of a defender with a niggling injury (`find_injury_modifiers` looks its
-/// modifier up; the fast core does not hold that table).
+/// not plain (but for the chainsaw); Iron Hard Skin marked used; a fouler with an injury
+/// modification skill or A Sneaky Pair; a broken armour of a defender with a niggling injury
+/// (`find_injury_modifiers` looks its modifier up; the fast core does not hold that table).
 pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<(Injury, i32)> {
     if attacker as usize >= SLOTS || defender as usize >= SLOTS || ctx.pos.g.foul_unheld {
         return None;
@@ -1259,25 +1266,24 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) ->
     }
     let a = &ctx.pos.players[attacker as usize];
     let d = &ctx.pos.players[defender as usize];
-    if !plain_defender(d) || has_modification_skill(a) || a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) || a.has_skill(SkillId::ASneakyPair) {
+    if !plain_but_chainsaw(d) || has_modification_skill(a) || a.has_skill(SkillId::ASneakyPair) {
         return None;
     }
-    // Iron Hard Skin replaces the foul assists and Dirty Player: not ported.
-    if d.has_prop(prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS) {
-        return None;
-    }
+    let iron_hard_skin = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     let av = ctx.pos.av(defender) as i32;
     let niggling = d.niggling > 0;
     let dirty_player = a.has_skill(SkillId::DirtyPlayer);
-    let net = net_foul_assists(&ctx.pos, attacker, defender);
+    let net = if iron_hard_skin { 0 } else { net_foul_assists(&ctx.pos, attacker, defender) };
     let assists = if (-5..=7).contains(&net) { net } else { 0 };
+    // Iron Hard Skin: Dirty Player is not an armour modifier, so it waits for the injury roll.
+    let dirty_player_armour = dirty_player && !iron_hard_skin;
     let d1 = ctx.dice.d6(RollKind::Armour);
     let d2 = ctx.dice.d6(RollKind::Armour);
     let mut doubles = if d1 == d2 { FOUL_ARMOUR_DOUBLE } else { 0 };
     let sum = d1 + d2 + assists;
     let (broken, injury_modifier) = if sum >= av {
         (true, dirty_player as i32)
-    } else if dirty_player {
+    } else if dirty_player_armour {
         (sum + 1 >= av, 0)
     } else {
         (false, 0)
@@ -2006,13 +2012,19 @@ mod tests {
         c.pos.board.set_state(5, PState(PRONE));
         c.pos.board.set_state(41, PState(PRONE));
         assert_eq!(net_foul_assists(&c.pos, A, P), 0);
-        // Not held: what `foul_unheld` covers, a chainsaw, A Sneaky Pair, an injury
-        // modification, a defender that is not plain (no die), a team-mate, and a broken
-        // armour of a player with a niggling injury (after the armour dice).
+        // Not held: what `foul_unheld` covers, A Sneaky Pair, an injury modification, a
+        // defender that is not plain (no die), a team-mate, and a broken armour of a player
+        // with a niggling injury (after the armour dice). The fouler's chainsaw is held (no
+        // `usingChainsaw`: it adds nothing).
         let mut c = game(&[6, 6], 9);
         c.pos.g.foul_unheld = true;
         assert_eq!(foul(&mut c), (None, 0));
-        for s in [SkillId::Chainsaw, SkillId::ASneakyPair, SkillId::OldPro] {
+        let mut c = game(&[4, 4], 9);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Chainsaw);
+        c.pos.players[A as usize].set_skills(skills);
+        assert_eq!(foul(&mut c), (Some((PRONE, false, FOUL_ARMOUR_DOUBLE)), 2));
+        for s in [SkillId::ASneakyPair, SkillId::OldPro] {
             let mut c = game(&[6, 6], 9);
             let mut skills = SkillSet::EMPTY;
             skills.insert(s);
@@ -2206,10 +2218,24 @@ mod tests {
         assert_eq!(handle_dodge_for_spp(&mut c, P, A).map(|i| (i.base, i.attacker)), Some((PRONE, A)));
         let mut c = game(&[4, 5, 3, 4], &[SkillId::ArmBar]);
         assert_eq!(handle_dodge_for_spp(&mut c, P, A).map(|i| i.base), Some(STUNNED));
-        // A foul is not ported, and neither is the skill marked used: no die.
+        // A foul: no assists and no Dirty Player on the armour roll (`foul_armour_roll`,
+        // `find_armor_modifiers`), Dirty Player on the injury roll. The skill marked used is
+        // not held: no die.
+        let foul = |rolls, attacker: &[SkillId]| {
+            let mut c = game(rolls, attacker);
+            c.pos.board.set_state(P, PState(PRONE));
+            c.pos.board.set_coord(A, Coord::new(6, 5));
+            c.pos.board.set_state(A, PState(MOVING | BIT_ACTIVE));
+            c.pos.board.set_coord(5, Coord::new(7, 5));
+            c.pos.board.set_state(5, PState(MOVING | BIT_ACTIVE));
+            assert_eq!(net_foul_assists(&c.pos, A, P), -1);
+            (handle_foul(&mut c, A, P).map(|(i, _)| (i.base, i.armor_broken)), c.dice.main_calls())
+        };
+        assert_eq!(foul(&[4, 5, 3, 4], &[]), (Some((STUNNED, true)), 4));
+        assert_eq!(foul(&[4, 4], &[SkillId::DirtyPlayer]), (Some((PRONE, false)), 2));
+        assert_eq!(foul(&[4, 5, 3, 4], &[SkillId::DirtyPlayer]), (Some((KNOCKED_OUT, true)), 4));
         let mut c = game(&[], &[]);
-        c.pos.board.set_state(P, PState(PRONE));
-        c.pos.board.set_coord(A, Coord::new(6, 5));
+        c.pos.used[P as usize].insert(SkillId::IronHardSkin);
         assert_eq!((handle_foul(&mut c, A, P), c.dice.main_calls()), (None, 0));
         let mut c = game(&[], &[]);
         c.pos.used[P as usize].insert(SkillId::IronHardSkin);

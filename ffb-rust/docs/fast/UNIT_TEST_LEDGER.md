@@ -42,14 +42,14 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,141 | 50 % |
+| Ported (P) | 1,142 | 50 % |
 | PARTIAL | 0 | |
 | b: the step is ported, the test is missing | 1 | 0 % |
-| a: the path is not ported yet | 686 | 30 % |
-| c: not applicable to the fast design | 442 | 19 % |
+| a: the path is not ported yet | 683 | 30 % |
+| c: not applicable to the fast design | 444 | 20 % |
 | d: differential runner only | 0 | |
 
-Of the 1,828 core tests that apply (all but c), 1,141 are ported (62 %). The 686 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,826 core tests that apply (all but c), 1,142 are ported (63 %). The 683 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The DIVING_CATCH_CHOICE catcher choice (12-24) moved 3 rows of step_catch_scatter_throw_in.rs from a: 1 to P, 2 to c (they test the 3.2.0 DECLARE_DIVING_CATCH flow). The PickUp failures without a roll (no tackle zones, preventHoldBall / preventPickup) and the Drive Bonus accept on PickUp got fast tests with no engine counterpart. The foul of a victim with Iron Hard Skin and of a fouler or victim with a chainsaw (12-24) got fast tests from injury_type_foul.rs (outside the core: `iron_hard_skin_ignores_foul_assist_modifiers`, `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`, `non_chainsaw_foul_no_chainsaw_modifier`); the load of a waiting Bribes step (`bribes::load_waiting`) is a bridge path with fast tests only. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
@@ -67,7 +67,7 @@ Per area (core, step/bb2025 by directory):
 | pass | 164 | 87 | 0 | 0 | 46 | 31 | 0 |
 | ttm | 169 | 122 | 0 | 0 | 17 | 30 | 0 |
 | kickoff | 113 | 59 | 0 | 0 | 28 | 26 | 0 |
-| shared | 379 | 240 | 0 | 1 | 83 | 55 | 0 |
+| shared | 379 | 241 | 0 | 1 | 80 | 57 | 0 |
 | special (bombs) | 53 | 37 | 0 | 0 | 8 | 8 | 0 |
 | start | 51 | 25 | 0 | 0 | 17 | 9 | 0 |
 | end | 44 | 6 | 0 | 0 | 26 | 12 | 0 |
@@ -77,10 +77,10 @@ Per area (core, step/bb2025 by directory):
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **974** | **0** | **1** | **573** | **343** | **0** |
+| **step/bb2025** | **1,891** | **975** | **0** | **1** | **570** | **345** | **0** |
 | generators | 213 | 108 | 0 | 0 | 87 | 18 | 0 |
 | skill behaviours | 166 | 59 | 0 | 0 | 26 | 81 | 0 |
-| **Core total** | **2,270** | **1,141** | **0** | **1** | **686** | **442** | **0** |
+| **Core total** | **2,270** | **1,142** | **0** | **1** | **683** | **444** | **0** |
 
 Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 13, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (22), and the unported branches of ported steps (the rest).
 
@@ -378,13 +378,15 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - a: ball_and_chain_violent_innovator_hits_for_spp, saboteur_defender_bypasses_steady_footing, saboteur_hook_actually_runs_and_flips_defender_falling.
 - c: unknown_parameter_rejected, bb2025_falling_attacker_defers_drop_command (an engine deferred-command object).
 
-**step_catch_scatter_throw_in.rs** (32: P 19, b 1, a 6, c 6). Fast: `catch_scatter_throw_in.rs`.
+**step_catch_scatter_throw_in.rs** (32: P 20, b 1, a 3, c 8). Fast: `catch_scatter_throw_in.rs`.
+- P (the DIVING_CATCH_CHOICE catcher choice, 12-24): a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on (`a_kick_off_diving_catch_is_one_catcher_choice`; also `a_diving_catcher_next_to_the_ball_opens_the_choice`, `the_acting_team_declines_then_the_other_team_is_asked`, `the_list_of_divers_is_made_once`).
+- c (12-24, pinned to the 3.2.0 DECLARE_DIVING_CATCH flow, server revision base): diving_catch_phase_progression_via_select_player, diving_catch_both_teams_declare_acting_team_controls.
 - P (the Catch skill re-roll, 12-24): may_use_the_catch_re_roll_automatically_by_mode (`a_failed_catch_with_the_catch_skill_re_rolls`).
 - b (the path is ported 12-24, no fast test yet): failed_bomb_catch_by_a_catch_skill_player_offers_no_team_reroll.
 - P: start_without_mode_returns_next, mode_parameter_accepted, throw_in_coordinate_parameter_accepted (`without_a_mode_the_step_goes_on`, `the_parameters_are_stored_and_consumed_as_in_the_engine`); scatter_ball_no_ball_returns_next, scatter_ball_in_play_loops_until_terminal, a_bounce_out_of_the_field_publishes_ball_out_of_bounds_from_the_switch_on, throw_in_no_coordinate_becomes_scatter_ball, catch_ball_no_catcher_returns_next, terminal_publishes_catcher_id (`a_bounce_onto_an_empty_square_ends_the_step`, `a_bounce_off_the_pitch_is_a_throw_in`, `a_thrown_in_ball_is_a_loose_ball`, `the_end_names_the_player_under_the_ball`); catch_ball_with_standing_player_emits_catch_roll, failed_catch_transitions_to_scatter_ball, a_missed_pass_is_caught_in_its_own_mode_from_the_switch_on (`a_catch_rests_the_ball_on_the_catcher`, `a_failed_catch_bounces`, `the_catch_modifiers_follow_the_factory`); accepting_a_catch_reroll_does_not_itself_spend_from_the_bank, consumed_catch_reroll_rolls_a_fresh_die_not_the_stale_failed_roll, a_loose_ball_catch_re_roll_is_asked_from_the_switch_on (`a_failed_catch_offers_the_team_re_roll`); failed_deflection_conversion_transitions_to_three_square_scatter (`a_three_square_scatter_is_three_rolls_and_a_bounce`).
 - P (closed 12-24): spiked_ball_option_disabled_no_push (`a_failed_catch_bounces`).
 - P (bombs, 12-24): a_missed_bomb_is_caught_without_the_scatter_modifier (`a_bomb_is_caught_or_left_where_it_lies`).
-- a (a diving catcher, Blast It, Consummate Professional and the other modes are unported): diving_catch_phase_progression_via_select_player, diving_catch_both_teams_declare_acting_team_controls, a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on, spiked_ball_option_enabled_with_player_pushes_sequences, blast_it_makes_the_scatter_catch_one_easier, consummate_professional_rescues_the_kept_catch_die.
+- a (Blast It, Consummate Professional and the other modes are unported): spiked_ball_option_enabled_with_player_pushes_sequences, blast_it_makes_the_scatter_catch_one_easier, consummate_professional_rescues_the_kept_catch_die.
 - c: scatter_ball_emits_scatter_ball_event, throw_in_with_coordinate_emits_throw_in_event, catch_ball_adds_catch_roll_report, bounce_ball_adds_scatter_ball_report, the_step_carries_javas_next_action_across_runs (JSON), the_rescue_state_round_trips_in_json.
 
 **step_end_feeding.rs** (11: P 10, c 1). Fast: `end_feeding.rs` (all cited).

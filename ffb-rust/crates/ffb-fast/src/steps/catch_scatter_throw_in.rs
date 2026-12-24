@@ -31,11 +31,24 @@
 //!   tackle zones catches it as a ball; otherwise, or when the catch fails, the bomb lies where
 //!   it is, moving, and the step ends with the catcher of a bomb at rest (`bomb_mode`);
 //!
+//! - the catch choice (`ask_for_diving_catch`, DIVING_CATCH_CHOICE) in the bomb modes,
+//!   CATCH_KICKOFF, CATCH_ACCURATE_PASS, CATCH_THROW_IN, CATCH_ACCURATE_PASS_EMPTY_SQUARE and
+//!   CATCH_MISSED_PASS: once per step the players next to the catch square (inside the scatter
+//!   bounds) with `canAttemptCatchInAdjacentSquares`, standing and not distracted, are the
+//!   divers. None: the player under the ball (bomb) is the catcher. Else the acting team
+//!   (ASK_ACTIVE), then the other team (ASK_PASSIVE), is asked to name one catcher among its
+//!   divers and the player under the ball when he is theirs; a team with no candidate is
+//!   skipped, and PROCESS follows. The step waits for the answer (`SelectPlayer`, the empty id
+//!   for nobody); a named player becomes the catcher and the ball (bomb) moves to his square;
+//!   then the catch as above. JD-013: in CATCH_THROW_IN (always a re-run after
+//!   `pushCurrentStepOnStack()`) a choice to ask ends the step instead, nothing caught, the
+//!   ball still moving where it landed. In PROCESS a failed catch leaves the ball as it is;
+//! - a re-roll accept that names the Drive Bonus source (`steps::command`).
+//!
 //! Unported: the deflection modes, CATCH_PUNT, a throw-in from a square that is not
 //! on the edge (the engine step rolls and waits without a question); a ball in play
-//! without a coordinate; a player next to the ball who may dive for it
-//! (`canAttemptCatchInAdjacentSquares`, standing and not distracted: the catch choice), and a
-//! step that is past that choice (a diving-catch phase, a catcher who is not under the ball);
+//! without a coordinate; a catcher who is not under the ball after the catch choice (a
+//! catcher held from elsewhere); a diving catcher named who is not on the pitch;
 //! a failed catch roll of a catcher with Monstrous Mouth or Consummate Professional (another
 //! catch re-roll source, the modifier options), and, on the first attempt, of a catcher with
 //! Pro or an unused single-die re-roll skill, or in a turn mode `crate::reroll` does not
@@ -65,8 +78,13 @@
 //! coordinate (a square on the pitch, packed + 1), the re-roll state (re-roll used, awaiting
 //! rescue, the re-rolled action and its source) and the catcher (slot + 1). Not held: the
 //! scatter bounds, which the engine sets anew on every execution with a
-//! mode. `Entry::phase` bit [`PH_NO_DIVERS`]: the step has looked for diving catchers and found
-//! none (the engine looks once per step and keeps the list, outside its JSON).
+//! mode. The diving catchers (`playerIds`, the engine's list, computed once per step and kept):
+//! their number in bits 5 to 8 of the phase word ([`DIVERS_SHIFT`]); who they are is read from
+//! the board again while the step asks (nothing has moved since the list was made; a number
+//! that no longer matches hands the step back), and once the choice is made only "there were
+//! some" is read. `Entry::phase`: [`PH_RUN`] the step has run with a mode (the engine then
+//! writes `scatterBounds`), [`PH_IDS`] `playerIds` is written; the list has been computed when
+//! both are set (an engine step that has not run writes an empty `playerIds` too).
 
 use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
@@ -104,8 +122,22 @@ const USED: i16 = 1 << 0;
 const AWAITING: i16 = 1 << 1;
 pub const RR_SHIFT: u8 = 2;
 
-/// `Entry::phase`: `naf_diving_catchers` is an empty list.
-pub const PH_NO_DIVERS: u8 = 1 << 7;
+/// Bits 5 to 8 of the phase word: the number of diving catchers (`playerIds`).
+pub const DIVERS_SHIFT: u8 = 5;
+const DIVERS_MASK: i16 = 15 << DIVERS_SHIFT;
+
+/// The `stepPhase` values of the catch choice (indices into [`PHASE_NAMES`]).
+pub mod phase {
+    pub const ASK_HOME: i16 = 0;
+    pub const PROCESS: i16 = 2;
+    pub const ASK_ACTIVE: i16 = 3;
+    pub const ASK_PASSIVE: i16 = 4;
+}
+
+/// `Entry::phase`: `playerIds` is written (the list of diving catchers, or an empty list).
+pub const PH_IDS: u8 = 1 << 7;
+/// `Entry::phase`: the step has run with a mode (`scatterBounds` is written).
+pub const PH_RUN: u8 = 1 << 6;
 
 /// The payload values of the modes this module names: the engine enum's discriminant + 1.
 pub mod mode {
@@ -161,12 +193,13 @@ pub const PHASE_NAMES: &[&str] = &["ASK_HOME", "ASK_AWAY", "PROCESS", "ASK_ACTIV
 /// them).
 pub const FIELDS: &[Field] = &[
     Field::new("reportList", MODE, FieldKind::NonEmpty, 0),
-    Field::new("scatterBounds", MODE, FieldKind::NonEmpty, 0),
+    Field::new("scatterBounds", MODE, FieldKind::NonEmpty, 0).written(PH_RUN),
     Field::new("catchScatterThrowInMode", MODE, FieldKind::Names(MODE_NAMES), 0),
     Field::new("roll", ROLL, FieldKind::Int, 0),
     Field::new("stepPhase", PHASE, FieldKind::Names(PHASE_NAMES), 0).packed(0, 3),
     Field::bit("usingModifyingSkill", USING_MODIFYING_SKILL, 3),
     Field::bit("bombMode", PHASE, 4),
+    Field::new("playerIds", PHASE, FieldKind::Count, 0).packed(DIVERS_SHIFT, 4).written(PH_IDS),
     Field::new("throwInCoordinate", THROW_IN, FieldKind::Coord, 0).plus_one(),
     Field::bit("reRollUsed", STATE, 0),
     Field::bit("awaitingRescue", STATE, 1),
@@ -186,9 +219,8 @@ pub mod src {
     /// The Catch skill (`CatchBehaviour`'s hook, or the offered skill).
     pub const CATCH: i16 = 2;
 }
-/// The single-use re-roll key, the diving-catch lists and the 1121 modifier choice.
-pub const UNSET: &[&str] =
-    &["playerIdSingleUseReRoll", "teamId", "playerIds", "selectedAgilityModifierSkills", "evaluate"];
+/// The single-use re-roll key, the 3.2.0 diving-catch team and the 1121 modifier choice.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "teamId", "selectedAgilityModifierSkills", "evaluate"];
 
 /// `Direction::for_roll`: 1..=8, north then clockwise.
 pub(crate) const DIRECTIONS: [Dir; 8] = [
@@ -508,7 +540,8 @@ fn final_failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, catcher: Slot, m: i16
     reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::NONE);
     let pos = &mut ctx.pos;
     let at = pos.board.coord(catcher);
-    if at.is_some() {
+    // After the catch choice the ball (bomb) stays as it is.
+    if at.is_some() && e.p[PHASE] & PHASE_MASK != phase::PROCESS {
         if is_bomb_mode(m) {
             pos.g.bomb = at;
             pos.g.bomb_moving = true;
@@ -539,44 +572,93 @@ fn catch_offer_decided(pos: &Position, catcher: Slot) -> bool {
     every_turn && !pos.players[catcher as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
 }
 
-/// `ask_for_diving_catch` for the modes that ask: `false` for what is not ported (a player who
-/// may dive for the ball, a step past that choice). With nobody to dive, the player under the
-/// ball becomes the catcher.
-fn no_diving_catch(pos: &Position, e: &mut Entry, columns: (i8, i8)) -> bool {
-    if e.p[PHASE] & PHASE_MASK != 0 {
-        return false;
+/// The diving catchers next to `center` (`divingCatchers`: the adjacent squares inside the
+/// scatter bounds, a player with `canAttemptCatchInAdjacentSquares` who stands and is not
+/// distracted), counted for the home team and for the away team.
+fn divers(pos: &Position, center: Coord, columns: (i8, i8)) -> [i16; 2] {
+    let mut n = [0; 2];
+    if center.is_none() {
+        return n;
     }
+    for c in center.neighbours() {
+        if !in_bounds(columns, c) {
+            continue;
+        }
+        let o = pos.board.player_at(c);
+        if o != NO_SLOT
+            && pos.players[o as usize].has_prop(prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES)
+            && pos.board.state(o).is_some_and(|s| s.is_standing() && !s.is_distracted())
+        {
+            n[!is_home_slot(o) as usize] += 1;
+        }
+    }
+    n
+}
+
+/// What `ask_for_diving_catch` leaves the step with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ask {
+    /// No dialog: the step goes on to the catch.
+    No,
+    /// The catch choice is open: the step waits.
+    Wait,
+    /// JD-013: the choice is shown on a re-run that keeps NEXT_STEP: the step ends.
+    Drop,
+    Unported,
+}
+
+/// `ask_for_diving_catch` for the modes that ask. The list of divers is made once per step
+/// (its number kept in the phase word). Without divers the player under the ball (bomb) is the
+/// catcher; with divers the acting team, then the other team, is asked while the step is in
+/// ASK_ACTIVE / ASK_PASSIVE, each when it has a candidate (its divers, and the player under
+/// the ball if he is theirs).
+fn ask_for_diving_catch(pos: &Position, e: &mut Entry, columns: (i8, i8)) -> Ask {
     // `catch_coordinate`: the bomb's square in a bomb mode.
     let ball = if is_bomb_mode(e.p[MODE]) { pos.g.bomb } else { pos.g.ball };
-    if e.phase & PH_NO_DIVERS == 0 {
-        if ball.is_some() {
-            for n in ball.neighbours() {
-                if !in_bounds(columns, n) {
-                    continue;
-                }
-                let o = pos.board.player_at(n);
-                if o != NO_SLOT
-                    && pos.players[o as usize].has_prop(prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES)
-                    && pos.board.state(o).is_some_and(|s| s.is_standing() && !s.is_distracted())
-                {
-                    return false;
-                }
-            }
-        }
-        e.phase |= PH_NO_DIVERS;
+    let known = e.phase & (PH_IDS | PH_RUN) == PH_IDS | PH_RUN;
+    if !known {
+        let n = divers(pos, ball, columns);
+        e.p[PHASE] = e.p[PHASE] & !DIVERS_MASK | (n[0] + n[1]) << DIVERS_SHIFT;
+        e.phase |= PH_IDS;
     }
     let direct = if ball.is_some() { pos.board.player_at(ball) } else { NO_SLOT };
-    if direct != NO_SLOT {
-        e.p[CATCHER] = direct as i16 + 1;
+    let count = (e.p[PHASE] & DIVERS_MASK) >> DIVERS_SHIFT;
+    if count == 0 {
+        if direct != NO_SLOT {
+            e.p[CATCHER] = direct as i16 + 1;
+        }
+        return Ask::No;
     }
-    true
+    let mut step_phase = e.p[PHASE] & PHASE_MASK;
+    if step_phase == phase::ASK_HOME {
+        step_phase = phase::ASK_ACTIVE;
+    }
+    if step_phase != phase::ASK_ACTIVE && step_phase != phase::ASK_PASSIVE {
+        // PROCESS (the choice is made), or the 3.2.0 ASK_AWAY: no dialog.
+        e.p[PHASE] = e.p[PHASE] & !PHASE_MASK | step_phase;
+        return Ask::No;
+    }
+    // Who the divers are: the board has not changed since the list was made.
+    let n = divers(pos, ball, columns);
+    if n[0] + n[1] != count {
+        return Ask::Unported;
+    }
+    while step_phase != phase::PROCESS {
+        let home = if step_phase == phase::ASK_ACTIVE { pos.g.home_playing } else { !pos.g.home_playing };
+        let candidates = n[!home as usize] + (direct != NO_SLOT && is_home_slot(direct) == home) as i16;
+        if candidates > 0 {
+            e.p[PHASE] = e.p[PHASE] & !PHASE_MASK | step_phase;
+            // CATCH_THROW_IN only follows the throw-in's `pushCurrentStepOnStack()`.
+            return if e.p[MODE] == mode::CATCH_THROW_IN { Ask::Drop } else { Ask::Wait };
+        }
+        step_phase = if step_phase == phase::ASK_ACTIVE { phase::ASK_PASSIVE } else { phase::PROCESS };
+    }
+    e.p[PHASE] = e.p[PHASE] & !PHASE_MASK | step_phase;
+    Ask::No
 }
 
 /// `handle_regular_catch` on the newest revision.
 fn regular_catch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caught {
-    if e.p[PHASE] & PHASE_MASK != 0 {
-        return Caught::Unported;
-    }
     let pos = &ctx.pos;
     let ball = pos.g.ball;
     let under = if ball.is_some() { pos.board.player_at(ball) } else { NO_SLOT };
@@ -640,9 +722,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let columns = scatter_columns(&ctx.pos);
+    // `scatter_bounds_set`: from the first run with a mode the engine's list of divers is its
+    // own (an `playerIds` written before is the 3.2.0 field, empty).
+    if e.phase & PH_RUN == 0 {
+        e.phase = e.phase & !PH_IDS | PH_RUN;
+    }
     let m = e.p[MODE];
     let bomb = is_bomb_mode(m);
-    if (bomb
+    if bomb
         || matches!(
             m,
             mode::CATCH_KICKOFF
@@ -650,10 +737,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 | mode::CATCH_THROW_IN
                 | mode::CATCH_ACCURATE_PASS_EMPTY_SQUARE
                 | mode::CATCH_MISSED_PASS
-        ))
-        && !no_diving_catch(&ctx.pos, e, columns)
+        )
     {
-        return Flow::Unported;
+        match ask_for_diving_catch(&ctx.pos, e, columns) {
+            Ask::No => {}
+            Ask::Wait => return Flow::Continue,
+            Ask::Drop => return Flow::Next,
+            Ask::Unported => return Flow::Unported,
+        }
     }
     // `bomb_mode`: set by the bomb modes, cleared by every other mode.
     e.p[PHASE] = e.p[PHASE] & !BOMB_MODE | if bomb { BOMB_MODE } else { 0 };
@@ -762,6 +853,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// `handle_command_1121`: the answer to the re-roll offer of a failed catch. A bare accept is
 /// the team re-roll (the offer lists no skill).
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let step_phase = e.p[PHASE] & PHASE_MASK;
+    if step_phase == phase::ASK_ACTIVE || step_phase == phase::ASK_PASSIVE {
+        return player_choice(ctx, e, a, fx, step_phase);
+    }
     if e.p[STATE] & AWAITING == 0 || reroll::action_of(e.p[STATE], RR_SHIFT) != action::CATCH {
         return Flow::Unported;
     }
@@ -797,6 +892,36 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         _ => return Flow::Unported,
     };
     reroll::set_source(&mut e.p[STATE], RR_SHIFT, src);
+    start(ctx, e, fx)
+}
+
+/// `handle_player_choice` (the catch choice, `SelectPlayer`: one player or the empty id), then
+/// `execute_step`. ASK_ACTIVE: nobody → ASK_PASSIVE, a player → he is the catcher, PROCESS;
+/// ASK_PASSIVE: a player is the catcher, PROCESS either way. The ball (bomb) then moves to the
+/// catcher's square, if the step holds one.
+fn player_choice<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx, step_phase: i16) -> Flow {
+    let chosen = match a.kind {
+        act::SELECT_PLAYER => a.a as Slot,
+        act::SELECT_NONE => NO_SLOT,
+        // A re-roll answer or another command while the choice is open.
+        _ => return Flow::Unported,
+    };
+    let catcher = if chosen != NO_SLOT { chosen as i16 + 1 } else { e.p[CATCHER] };
+    let at = if catcher != 0 { ctx.pos.board.coord((catcher - 1) as Slot) } else { Coord::NONE };
+    if catcher != 0 && at.is_none() {
+        // A catcher who is not on the pitch: the ball would have no square.
+        return Flow::Unported;
+    }
+    let next = if chosen == NO_SLOT && step_phase == phase::ASK_ACTIVE { phase::ASK_PASSIVE } else { phase::PROCESS };
+    e.p[PHASE] = e.p[PHASE] & !PHASE_MASK | next;
+    e.p[CATCHER] = catcher;
+    if catcher != 0 {
+        if is_bomb_mode(e.p[MODE]) {
+            ctx.pos.g.bomb = at;
+        } else {
+            ctx.pos.g.ball = at;
+        }
+    }
     start(ctx, e, fx)
 }
 
@@ -1235,10 +1360,17 @@ pub(crate) mod tests {
         assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER), &mut fx), Flow::Unported);
     }
 
-    /// `ask_for_diving_catch`: a standing Diving Catch player next to the ball is the catch
-    /// choice (not ported) in the modes that ask; the hand-off and the loose ball do not ask.
+    fn divers_of(e: &Entry) -> i16 {
+        (e.p[PHASE] & DIVERS_MASK) >> DIVERS_SHIFT
+    }
+
+    /// `ask_for_diving_catch` (`a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on`):
+    /// a standing Diving Catch player next to the ball opens the catch choice in the modes that
+    /// ask (no die, the step waits; in CATCH_THROW_IN the step ends, JD-013); the hand-off and
+    /// the loose ball do not ask. A prone diver does not count: the list is empty and the
+    /// player under the ball catches.
     #[test]
-    fn a_diving_catcher_next_to_the_ball_is_unported() {
+    fn a_diving_catcher_next_to_the_ball_opens_the_choice() {
         let seed = (0..64).find(|s| first_d6(*s) >= 3).unwrap();
         for (m, asks) in [
             (mode::CATCH_ACCURATE_PASS, true),
@@ -1255,22 +1387,137 @@ pub(crate) mod tests {
             let mut e = step(m);
             let mut fx = Box::new(Fx::new());
             let flow = start(&mut r.c, &mut e, &mut fx);
-            assert_eq!(flow == Flow::Unported, asks, "{m}");
+            let want = match (asks, m) {
+                (false, _) => flow,
+                (true, mode::CATCH_THROW_IN) => Flow::Next,
+                (true, _) => Flow::Continue,
+            };
+            assert_eq!(flow, want, "{m}");
             assert_eq!(r.c.dice.calls, if asks { 0 } else { 1 });
-            // Prone, he does not dive: the step remembers that nobody does.
+            if asks {
+                // The acting (home) team has the player under the ball: it is asked first.
+                assert_eq!((e.p[PHASE] & PHASE_MASK, divers_of(&e), e.p[CATCHER]), (phase::ASK_ACTIVE, 1, 0));
+                assert_eq!(e.phase & (PH_IDS | PH_RUN), PH_IDS | PH_RUN);
+                assert_eq!((r.c.pos.g.ball, r.c.pos.g.ball_moving), (Coord::new(5, 5), true));
+            }
+            // Prone, he does not dive: the list is empty, the player under the ball catches.
             r.c.pos.board.set_state(AWAY, PState(PRONE));
             let mut e = step(m);
             assert_ne!(start(&mut r.c, &mut e, &mut fx), Flow::Unported);
-            assert_eq!(e.phase & PH_NO_DIVERS != 0, asks);
+            assert_eq!(e.phase & PH_IDS != 0, asks);
+            assert_eq!((divers_of(&e), e.p[PHASE] & PHASE_MASK), (0, 0));
         }
-        // A step past the choice (a diving-catch phase) is not played.
+        // The catch of a held catcher who is not under the ball is not played.
         let mut r = catch_rig(seed, HOME);
         let mut fx = Box::new(Fx::new());
-        assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER).with(PHASE, 2), &mut fx), Flow::Unported);
-        // Nor is the catch of a held catcher who is not under the ball.
         assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER).with(CATCHER, AWAY as i16 + 1), &mut fx), Flow::Repeat);
         place(&mut r.c.pos, AWAY, Coord::new(6, 5), STANDING);
         assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER).with(CATCHER, AWAY as i16 + 1), &mut fx), Flow::Unported);
+    }
+
+    /// `a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on`: a kick-off lands
+    /// on an empty square next to a receiving Diving Catch player; the kicking team has no
+    /// candidate, the receiving team is asked (ASK_PASSIVE), and the player it names becomes
+    /// the catcher: the ball moves to him and the catch is rolled.
+    #[test]
+    fn a_kick_off_diving_catch_is_one_catcher_choice() {
+        let land = Coord::new(18, 8);
+        let diver_at = Coord::new(19, 7);
+        for seed in 0..8 {
+            let mut r = rig(seed);
+            r.c.pos.g.turn_mode = TurnMode::Kickoff;
+            r.c.pos.g.home_playing = true;
+            r.c.pos.g.ball = land;
+            r.c.pos.g.ball_moving = true;
+            place(&mut r.c.pos, AWAY, diver_at, STANDING);
+            r.c.pos.players[AWAY as usize].stats[stat::AG] = 3;
+            grant(&mut r.c.pos, AWAY, prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES);
+            let mut e = step(mode::CATCH_KICKOFF);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Continue);
+            assert_eq!((e.p[PHASE] & PHASE_MASK, divers_of(&e), r.c.dice.calls), (phase::ASK_PASSIVE, 1, 0));
+            let roll = SeededDice::new(seed).d6(RollKind::Catch);
+            let flow = command(&mut r.c, &mut e, &Action::new(act::SELECT_PLAYER, AWAY as i16, 0), &mut fx);
+            assert_eq!((e.p[PHASE] & PHASE_MASK, e.p[CATCHER]), (phase::PROCESS, AWAY as i16 + 1));
+            assert_eq!(r.c.dice.calls, 1, "the catch is rolled");
+            assert_eq!(r.c.pos.g.ball, diver_at, "the ball moves to the chosen catcher");
+            if skill_roll_successful(roll, 3) {
+                assert_eq!((flow, r.c.pos.g.ball_moving), (Flow::Next, false));
+            } else {
+                // In PROCESS a failed catch leaves the ball as it is; it then bounces.
+                assert_eq!((flow, e.p[MODE]), (Flow::Repeat, mode::FAILED_CATCH));
+                assert!(r.c.pos.g.ball_moving);
+            }
+        }
+        // Declined by the receiving team: PROCESS, nobody under the ball, it bounces.
+        let mut r = rig(0);
+        r.c.pos.g.turn_mode = TurnMode::Kickoff;
+        r.c.pos.g.ball = land;
+        r.c.pos.g.ball_moving = true;
+        place(&mut r.c.pos, AWAY, diver_at, STANDING);
+        grant(&mut r.c.pos, AWAY, prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES);
+        let mut e = step(mode::CATCH_KICKOFF);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut r.c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut fx), Flow::Repeat);
+        assert_eq!((e.p[PHASE] & PHASE_MASK, e.p[MODE], e.p[CATCHER], r.c.dice.calls), (phase::PROCESS, mode::SCATTER_BALL, 0, 0));
+        assert_eq!(r.c.pos.g.ball, land);
+        // Another command while the choice is open is not played.
+        let mut e = step(mode::CATCH_KICKOFF).with(PHASE, phase::ASK_PASSIVE | 1 << DIVERS_SHIFT);
+        e.phase = PH_IDS | PH_RUN;
+        assert_eq!(command(&mut r.c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
+    }
+
+    /// The acting team declines (ASK_ACTIVE → ASK_PASSIVE), the other team is then asked; a
+    /// loaded step whose number of divers no longer matches the board is handed back.
+    #[test]
+    fn the_acting_team_declines_then_the_other_team_is_asked() {
+        let mut r = catch_rig(0, HOME);
+        r.c.pos.g.ball_moving = true;
+        // A home diver and an away diver next to the home player under the ball.
+        place(&mut r.c.pos, HOME + 1, Coord::new(4, 4), STANDING);
+        place(&mut r.c.pos, AWAY, Coord::new(6, 6), STANDING);
+        grant(&mut r.c.pos, HOME + 1, prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES);
+        grant(&mut r.c.pos, AWAY, prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES);
+        let mut e = step(mode::CATCH_ACCURATE_PASS);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((e.p[PHASE] & PHASE_MASK, divers_of(&e)), (phase::ASK_ACTIVE, 2));
+        let loaded = e;
+        assert_eq!(command(&mut r.c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!((e.p[PHASE] & PHASE_MASK, r.c.dice.calls), (phase::ASK_PASSIVE, 0));
+        // The away diver dives: the ball goes to (6, 6).
+        let flow = command(&mut r.c, &mut e, &Action::new(act::SELECT_PLAYER, AWAY as i16, 0), &mut fx);
+        assert_ne!(flow, Flow::Unported);
+        assert_eq!((r.c.pos.g.ball, e.p[CATCHER], r.c.dice.calls), (Coord::new(6, 6), AWAY as i16 + 1, 1));
+        // A diver gone from the board: the kept number does not match.
+        let mut r = catch_rig(0, HOME);
+        place(&mut r.c.pos, AWAY, Coord::new(6, 6), STANDING);
+        grant(&mut r.c.pos, AWAY, prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES);
+        let mut e = loaded;
+        assert_eq!(command(&mut r.c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut fx), Flow::Unported);
+    }
+
+    /// The list is made once per step: a step that found none keeps none (the player under the
+    /// ball catches), and an engine step that has not run (its `playerIds` written empty) makes
+    /// its own at the first run.
+    #[test]
+    fn the_list_of_divers_is_made_once() {
+        let seed = (0..64).find(|s| first_d6(*s) >= 3).unwrap();
+        let mut r = catch_rig(seed, HOME);
+        place(&mut r.c.pos, AWAY, Coord::new(6, 5), STANDING);
+        grant(&mut r.c.pos, AWAY, prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES);
+        let mut fx = Box::new(Fx::new());
+        // Computed empty before: no choice.
+        let mut e = step(mode::CATCH_ACCURATE_PASS);
+        e.phase = PH_IDS | PH_RUN;
+        assert_ne!(start(&mut r.c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((e.p[CATCHER], r.c.dice.calls), (HOME as i16 + 1, 1));
+        // Written by a step that has not run: computed now.
+        let mut e = step(mode::CATCH_ACCURATE_PASS);
+        e.phase = PH_IDS;
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(divers_of(&e), 1);
     }
 
     /// CATCH_THROW_IN: a player under the ball catches it as a loose ball, else it bounces.
@@ -1602,7 +1849,8 @@ pub(crate) mod tests {
             r.c.pos.g.ball = Coord::new(5, 5);
             let (halt, at) = drive(&mut r, step(m));
             assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn), "{m}");
-            assert_eq!(at, step(m));
+            // The payload is untouched (the step only noted that it has run).
+            assert_eq!((at.p, at.phase), (step(m).p, PH_RUN));
             assert_eq!((r.c.dice.calls, r.n, r.c.pos.g.ball_moving), (0, 0, false));
         }
         // A ball in play that is nowhere.

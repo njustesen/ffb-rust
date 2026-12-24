@@ -26,18 +26,23 @@
 //! for an optional pick-up); the steps that take those parameters decide whether they are
 //! ported.
 //!
-//! Unported: a picker without tackle zones and a picker that cannot pick up or hold the ball;
-//! a failed roll of a picker with Consummate Professional (the modifier options of the dialog);
-//! an offer `crate::reroll` does not decide; an accepted re-roll that is not the team re-roll
-//! (a single-die skill, Pro, the mascot); every command but the two re-roll answers (the
-//! pick-up choice of an optional pick-up).
+//! A picker without tackle zones: no roll, FAILED_PICK_UP, END_TURN for a player of the acting
+//! team without `preventPickup`, the failure label (also for an optional pick-up). A picker
+//! with `preventHoldBall` or `preventPickup`: no roll, the failure, which with `preventPickup`
+//! goes on to the next step without END_TURN. An accept that names the Drive Bonus source
+//! (`steps::command`).
+//!
+//! Unported: a failed roll of a picker with Consummate Professional (the modifier options of
+//! the dialog); an offer `crate::reroll` does not decide; an accepted re-roll that is not the
+//! team re-roll (a single-die skill, Pro, the mascot); every command but the two re-roll
+//! answers (the pick-up choice of an optional pick-up).
 //!
 //! Payload: the failure label, ignore, secure the ball, optional, attempt, and one word for
 //! the roll (3 bits), re-roll used, awaiting rescue and the re-roll state. Not held: the thrown
 //! player and the player on the ball (the picker is the acting player) and the selected
 //! modifier skills.
 
-use crate::board::NO_SLOT;
+use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{Label, ParamKey, PlayerAction, SkillId, Weather};
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -120,9 +125,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !is_pick_up {
         return Flow::Next;
     }
-    // No tackle zones: the pick-up fails without a roll.
+    // No tackle zones: the pick-up fails without a roll, to the failure label (even for an
+    // optional pick-up), the turn ending for a player of the acting team who may pick up.
     if !pos.board.state(slot).map_or(true, |s| s.has_tacklezones()) {
-        return Flow::Unported;
+        fx.publish(ParamKey::CatchScatterThrowInMode, FAILED_PICK_UP);
+        if is_home_slot(slot) == pos.g.home_playing && !pos.players[slot as usize].has_prop(prop::PREVENT_PICKUP) {
+            fx.publish(ParamKey::EndTurn, 1);
+        }
+        return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
     }
     if e.p[STATE] & AWAITING != 0 {
         e.p[STATE] &= !AWAITING;
@@ -134,7 +144,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 None => return Flow::Unported,
             };
         if !used {
-            return fail_pick_up(e, fx);
+            return fail_pick_up(e, fx, false);
         }
         e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
     }
@@ -147,7 +157,9 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
         let pos = &ctx.pos;
         let p = &pos.players[slot as usize];
         if p.has_prop(prop::PREVENT_HOLD_BALL) || p.has_prop(prop::PREVENT_PICKUP) {
-            return Flow::Unported;
+            // No roll: the failure, which for a player who may not pick up the ball neither
+            // goes to the failure label nor ends the turn.
+            return fail_pick_up(e, fx, p.has_prop(prop::PREVENT_PICKUP));
         }
         // `minimum_roll`: 2 for Secure the Ball, else `Player.agility` (without modifiers).
         let agility = if secure { 2 } else { p.base_agility as i32 };
@@ -186,7 +198,7 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
             } else if let Some(skill) = reroll::unused_action_skill(pos, action::PICK_UP) {
                 reroll::set_source(&mut e.p[STATE], RR_SHIFT, reroll::source_of_skill(skill));
                 if !reroll::use_skill(pos, slot, skill) {
-                    return fail_pick_up(e, fx);
+                    return fail_pick_up(e, fx, false);
                 }
                 e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
                 continue;
@@ -199,7 +211,7 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
             }
         };
         if !asked {
-            return fail_pick_up(e, fx);
+            return fail_pick_up(e, fx, false);
         }
         e.p[STATE] |= AWAITING;
         reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
@@ -207,9 +219,10 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
     }
 }
 
-/// `fail_pick_up` for a picker who may pick up (the callers ruled `preventPickup` out).
-fn fail_pick_up(e: &Entry, fx: &mut Fx) -> Flow {
-    let goto = e.p[OPTIONAL] == 0;
+/// `fail_pick_up`: `prevent_pickup` is `consider_prevent_pickup` and the picker's
+/// `preventPickup` (only the failure of `pick_up_1121` considers it).
+fn fail_pick_up(e: &Entry, fx: &mut Fx, prevent_pickup: bool) -> Flow {
+    let goto = e.p[OPTIONAL] == 0 && !prevent_pickup;
     fx.publish(ParamKey::FeedingAllowed, 0);
     if goto {
         fx.publish(ParamKey::EndTurn, 1);
@@ -587,12 +600,55 @@ mod tests {
         assert_eq!(minimum_roll(3, 2), 5);
     }
 
+    /// `execute_step_1121`'s `!has_tacklezones` branch (the 1121 form of
+    /// `failure_publishes_end_turn_and_catch_mode`): no die, FAILED_PICK_UP, END_TURN for a player
+    /// of the acting team without `preventPickup`, the failure label even for an optional
+    /// pick-up; FEEDING_ALLOWED is not published.
     #[test]
-    fn a_picker_without_tackle_zones_is_unported() {
+    fn a_picker_without_tackle_zones_fails_without_a_roll() {
+        let mode = Param { key: ParamKey::CatchScatterThrowInMode, v: FAILED_PICK_UP };
+        let end_turn = Param { key: ParamKey::EndTurn, v: 1 };
+        // (home playing, preventPickup) -> END_TURN
+        for (home_playing, prevent, ends) in [(true, false, true), (false, false, false), (true, true, false)] {
+            let mut c = ctx(&[], PlayerAction::Move);
+            c.pos.board.set_state(3, PState(STANDING | BIT_ACTIVE | BIT_HYPNOTIZED));
+            c.pos.g.home_playing = home_playing;
+            if prevent {
+                crate::steps::catch_scatter_throw_in::tests::grant(&mut c.pos, 3, prop::PREVENT_PICKUP);
+            }
+            let mut e = entry();
+            set_param(&mut e, &Param { key: ParamKey::PickUpOptional, v: 1 });
+            set_param(&mut e, &Param { key: ParamKey::AttemptPickUp, v: 1 });
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), FAILED);
+            assert_eq!(c.dice.main_calls(), 0);
+            assert_eq!(fx.published(0), Some(mode));
+            assert_eq!(fx.published(1), if ends { Some(end_turn) } else { None });
+            assert!(fx.published(2).is_none());
+            assert!(c.pos.g.ball_moving);
+        }
+    }
+
+    /// `pick_up_1121`'s `prevent` branch with `fail_pick_up(.., true)`: no die; `preventHoldBall`
+    /// is the plain failure (FEEDING_ALLOWED false, END_TURN, the mode, the label);
+    /// `preventPickup` goes on to the next step without END_TURN.
+    #[test]
+    fn a_picker_who_may_not_hold_the_ball_fails_without_a_roll() {
+        let feeding = Param { key: ParamKey::FeedingAllowed, v: 0 };
+        let mode = Param { key: ParamKey::CatchScatterThrowInMode, v: FAILED_PICK_UP };
+        let end_turn = Param { key: ParamKey::EndTurn, v: 1 };
         let mut c = ctx(&[], PlayerAction::Move);
-        c.pos.board.set_state(3, PState(STANDING | BIT_ACTIVE | BIT_HYPNOTIZED));
-        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        crate::steps::catch_scatter_throw_in::tests::grant(&mut c.pos, 3, prop::PREVENT_HOLD_BALL);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), FAILED);
+        assert_eq!((fx.published(0), fx.published(1), fx.published(2)), (Some(feeding), Some(end_turn), Some(mode)));
+        let mut c = ctx(&[], PlayerAction::Move);
+        crate::steps::catch_scatter_throw_in::tests::grant(&mut c.pos, 3, prop::PREVENT_PICKUP);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Next);
+        assert_eq!((fx.published(0), fx.published(1), fx.published(2)), (Some(feeding), Some(mode), None));
         assert_eq!(c.dice.main_calls(), 0);
+        assert!(c.pos.g.ball_moving);
     }
 
     #[test]

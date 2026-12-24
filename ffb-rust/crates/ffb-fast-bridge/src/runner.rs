@@ -213,6 +213,39 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 any(prop::CAN_ATTACK_OPPONENT_FOR_BALL_AFTER_CATCH),
             )
         }
+        StepId::Foul => {
+            let Some(e) = f.m.current() else { return String::new() };
+            let (d, a) = (pos.g.defender, pos.acting.slot);
+            let ids = [SkillId::DirtyPlayer, SkillId::SneakyGit, SkillId::ASneakyPair, SkillId::Stunty, SkillId::ThickSkull];
+            format!(
+                ", payload {:?}, unheld {}, iron hard skin {}, fouler {} modification {}, defender {} niggling {}, same team {}",
+                e.p,
+                pos.g.foul_unheld,
+                d != NO_SLOT && pos.players[d as usize].has_prop(ffb_fast::props::prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS),
+                skills(a, &ids),
+                a != NO_SLOT && ffb_fast::injury::has_modification_skill(&pos.players[a as usize]),
+                skills(d, &ids),
+                d != NO_SLOT && pos.players[d as usize].niggling > 0,
+                a != NO_SLOT && d != NO_SLOT && ffb_fast::board::is_home_slot(a) == ffb_fast::board::is_home_slot(d),
+            )
+        }
+        StepId::PickUp => {
+            use ffb_fast::props::prop;
+            let Some(e) = f.m.current() else { return String::new() };
+            let a = pos.acting.slot;
+            let has = |pr| a != NO_SLOT && pos.players[a as usize].has_prop(pr);
+            format!(
+                ", payload {:?}, turn mode {:?}, tz {}, prevent {}/{}, rerolls {}/{}, picker {}",
+                e.p,
+                pos.g.turn_mode,
+                a != NO_SLOT && pos.board.state(a).is_some_and(|s| s.has_tacklezones()),
+                has(prop::PREVENT_HOLD_BALL),
+                has(prop::PREVENT_PICKUP),
+                pos.turn[0].rerolls,
+                pos.turn[1].rerolls,
+                skills(a, &[SkillId::SureHands, SkillId::Pro, SkillId::ConsummateProfessional, SkillId::Loner, SkillId::BigHand]),
+            )
+        }
         StepId::InitScatterPlayer => {
             use ffb_fast::props::prop;
             let Some(e) = f.m.current() else { return String::new() };
@@ -1212,12 +1245,6 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         }
         current.flags |= ffb_fast::machine::F_SELF_ON_STACK;
     }
-    // `StepBribes` holds the argue choice, the argue result and FOULER_HAS_BALL outside its
-    // JSON (`unsaved_json` only): a waiting Bribes step cannot be loaded. (Below a waiting
-    // step it has not run yet and holds none of them.)
-    if current.step == StepId::Bribes {
-        return Err("Bribes: the argue state is not in the stack JSON".into());
-    }
     // `StepBuyInducements` holds the gold the teams spent and the prayers they bought outside
     // its JSON. At the first dialog both are 0; once both gold fields are set (the second
     // dialog, or a first team that could afford nothing) the first team may have bought
@@ -1299,6 +1326,12 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         return Err("a coach has the setting dodgeBlock".into());
     }
     let pos = view.pos.clone()?;
+    // `StepBribes` holds the argue choice, the argue result and FOULER_HAS_BALL outside its
+    // JSON (`unsaved_json` only): a waiting Bribes step is loaded when the position tells
+    // them (`bribes::load_waiting`). (Below a waiting step it has not run yet and holds none.)
+    if current.step == StepId::Bribes && !ffb_fast::steps::bribes::load_waiting(&pos, &mut current) {
+        return Err("Bribes: the argue state is not in the stack JSON".into());
+    }
     let resets =stack.entries().iter().filter(|e| e.step == StepId::ResetToMove).count();
     if resets > (current.step == StepId::InitThrowTeamMate) as usize
         && pos.g.options & ffb_fast::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0

@@ -9,6 +9,9 @@
 //!
 //! Not carried: the foul report, the sound.
 //!
+//! A fouler or a victim with a chainsaw fouls as without it (no `usingChainsaw`); a victim
+//! with Iron Hard Skin as `injury::handle_foul` describes.
+//!
 //! Unported: a foul with the chainsaw, a foul without an acting player, and what
 //! `injury::handle_foul` does not hold (`Scalars::foul_unheld` covers END_TURN of the option
 //! CHAINSAW_TURNOVER "allAvBreaks" and the Fouling Frenzy injury type).
@@ -69,11 +72,11 @@ mod tests {
     use super::*;
     use crate::board::{Slot, TEAM_SLOTS};
     use crate::dice::RollKind;
-    use crate::enums::{ApothecaryMode, StepId};
+    use crate::enums::{ApothecaryMode, SkillId, StepId};
     use crate::geom::{Coord, Path};
     use crate::injury::{kind, Injury, FOUL_ARMOUR_DOUBLE};
-    use crate::pstate::{PState, PRONE, STANDING, STUNNED};
-    use crate::state::{stat, Position};
+    use crate::pstate::{PState, KNOCKED_OUT, PRONE, STANDING, STUNNED};
+    use crate::state::{stat, Position, SkillSet};
 
     struct Fixed(&'static [i32], usize);
     impl Dice for Fixed {
@@ -149,6 +152,81 @@ mod tests {
         assert!(fx.published(2).is_none());
         // The fouled player is not touched by the step.
         assert_eq!(c.pos.board.state(VICTIM), Some(PState(PRONE)));
+    }
+
+    fn give(c: &mut Ctx<Fixed>, slot: Slot, ids: &[SkillId]) {
+        let mut skills = SkillSet::EMPTY;
+        for id in ids {
+            skills.insert(*id);
+        }
+        c.pos.players[slot as usize].set_skills(skills);
+    }
+
+    /// The injury of the foul, and the dice it used.
+    fn foul(c: &mut Ctx<Fixed>) -> (Injury, u64) {
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(c, &mut Entry::new(StepId::Foul), &mut fx), Flow::Next);
+        let p = fx.published(1).unwrap();
+        assert_eq!(p.key, ParamKey::DropPlayerContext);
+        (DropCtx::unpack(p.v).unwrap().injury, c.dice.main_calls())
+    }
+
+    /// injury_type_foul.rs `iron_hard_skin_ignores_foul_assist_modifiers`: two defensive assists
+    /// take 2 off the armour roll of a plain victim, nothing off one with Iron Hard Skin.
+    #[test]
+    fn iron_hard_skin_ignores_the_foul_assists() {
+        for ihs in [false, true] {
+            let mut c = ctx(&[4, 5, 3, 3]);
+            for (s, at) in [(VICTIM + 1, Coord::new(4, 5)), (VICTIM + 2, Coord::new(5, 4))] {
+                c.pos.board.set_coord(s, at);
+                c.pos.board.set_state(s, PState(STANDING));
+            }
+            if ihs {
+                give(&mut c, VICTIM, &[SkillId::IronHardSkin]);
+            }
+            let (injury, dice) = foul(&mut c);
+            assert_eq!(injury.armor_broken, ihs);
+            assert_eq!(dice, if ihs { 4 } else { 2 });
+        }
+    }
+
+    /// injury_type_foul.rs `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`
+    /// against Iron Hard Skin (`find_armor_modifiers` gives only the skill's marker): Dirty Player
+    /// does not break the armour, and goes on the injury roll of a broken one.
+    #[test]
+    fn against_iron_hard_skin_dirty_player_is_on_the_injury_roll() {
+        // 4+4 against AV 9: Dirty Player breaks a plain victim's armour, not Iron Hard Skin.
+        for ihs in [false, true] {
+            let mut c = ctx(&[4, 4, 3, 3]);
+            give(&mut c, FOULER, &[SkillId::DirtyPlayer]);
+            if ihs {
+                give(&mut c, VICTIM, &[SkillId::IronHardSkin]);
+            }
+            assert_eq!(foul(&mut c).0.armor_broken, !ihs);
+        }
+        // 4+5 breaks: the injury 3+4 with Dirty Player's 1 is a knock-out.
+        let mut c = ctx(&[4, 5, 3, 4]);
+        give(&mut c, FOULER, &[SkillId::DirtyPlayer]);
+        give(&mut c, VICTIM, &[SkillId::IronHardSkin]);
+        let (injury, dice) = foul(&mut c);
+        assert_eq!((injury.armor_broken, injury.base, dice), (true, KNOCKED_OUT, 4));
+    }
+
+    /// injury_type_foul.rs `non_chainsaw_foul_no_chainsaw_modifier`: a foul without
+    /// `usingChainsaw` adds no chainsaw, the fouler's or the victim's.
+    #[test]
+    fn a_chainsaw_plays_no_part_in_a_plain_foul() {
+        for (fouler, victim) in [(true, false), (false, true), (true, true)] {
+            let mut c = ctx(&[4, 4]);
+            if fouler {
+                give(&mut c, FOULER, &[SkillId::Chainsaw]);
+            }
+            if victim {
+                give(&mut c, VICTIM, &[SkillId::Chainsaw]);
+            }
+            let (injury, dice) = foul(&mut c);
+            assert_eq!((injury.armor_broken, dice), (false, 2), "{fouler} {victim}");
+        }
     }
 
     /// `no_defender_returns_next`.
