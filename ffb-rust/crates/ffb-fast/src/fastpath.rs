@@ -28,9 +28,13 @@
 //! games (`ffb-fast-bridge` `speed.rs`).
 
 use crate::board::{Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
-use crate::dice::{Dice, RollKind};
-use crate::enums::{GameStatus, PlayerAction, SkillId, StepId, TurnMode};
-use crate::pstate::{BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_STAB_TARGET, MOVING, STANDING};
+use crate::dice::{Dice, RollKind, SeededDice};
+use crate::enums::{GameStatus, ParamKey, PlayerAction, SkillId, StepId, TurnMode};
+use crate::geom::Path;
+use crate::machine::{Param, Recv};
+use crate::pstate::{PState, BIT_ACTIVE, BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_STAB_TARGET, BLOCKED, MOVING, STANDING};
+use crate::state::{ts, TargetSel};
+use crate::steps::block_roll;
 use crate::select::{has_ball, is_considered_stalling};
 use crate::state::ind;
 use crate::steps::end_turn;
@@ -65,6 +69,268 @@ struct Waits {
     /// for entry, the one above: its InitSelecting and the 18 steps under it. (The parameter
     /// has no payload word.) [`plain_end_turn`] answers only while this holds.
     turn_start_is_select: bool,
+    /// The block roll of a declared BLOCK and of the block of a blitz ([`Prompt`]).
+    block: Prompt,
+    blitz: Prompt,
+    /// The re-roll prompt of a failed dodge ([`DodgePrompt`]), for a square given to
+    /// InitMoving and for one given to InitSelecting (the step publishes its parameters only
+    /// when it takes the command itself, and EndMoving keeps which ones arrived).
+    dodge: [DodgePrompt; 2],
+}
+
+/// The most entries one parameter of a [`Prompt`] is delivered to.
+const DELIVERIES: usize = 24;
+
+/// A prompt of the block chain as the machine leaves it: the waiting step and the stack under
+/// it. Unlike the two sequences above, the stack is not one constant: the steps that ran before
+/// the prompt published the defender's state and square (OLD_DEFENDER_STATE, DEFENDER_POSITION),
+/// which entries that are still on the stack have taken. So the prompt is kept as the machine
+/// left it for one canonical pair of players ([`canonical_block`]), together with the entries
+/// the publish walk delivers each of the two parameters to; a fast path copies the stack and
+/// delivers the two parameters of its own position to those entries with the steps' own
+/// `set_param` ([`deliver`]). (Everything else the steps on the way publish or write is the
+/// same in every position the fast paths take: the tests hold the result to the machine.)
+struct Prompt {
+    /// The canonical run ended at the prompt and every delivery was passed on unchanged.
+    ok: bool,
+    /// The waiting step, its position-dependent words cleared.
+    cur: Entry,
+    rest: Stack,
+    /// Indices into `rest.entries()`, in the order of the publish walk (top down).
+    old_state: [u8; DELIVERIES],
+    n_old_state: u8,
+    position: [u8; DELIVERIES],
+    n_position: u8,
+    /// The last entry of the list consumes the parameter (the walk ends there).
+    old_state_consumed: bool,
+    position_consumed: bool,
+}
+
+/// The publish walk of `key` over `stack`, as far as the fast paths replay it: every entry
+/// whose kind takes the key, top down. `false` (the prompt is not used) when an entry does
+/// anything but pass the canonical value on and keep the words the machine left it with.
+fn deliveries(stack: &Stack, key: ParamKey, canonical: i32, out: &mut [u8; DELIVERIES], n: &mut u8, consumed: &mut bool) -> bool {
+    let entries = stack.entries();
+    let mut i = entries.len();
+    while i > 0 {
+        i -= 1;
+        if !crate::interest::takes(entries[i].step, key) {
+            continue;
+        }
+        let mut e = entries[i];
+        let got = crate::steps::set_param(&mut e, &Param { key, v: canonical });
+        if got == Recv::Unknown || e != entries[i] || *n as usize >= DELIVERIES {
+            return false;
+        }
+        out[*n as usize] = i as u8;
+        *n += 1;
+        // The walk ends at the entry that consumes the parameter ([`deliver`] holds the last
+        // entry of the list to that answer, and every other to passing it on).
+        if got == Recv::Consumed {
+            *consumed = true;
+            break;
+        }
+    }
+    true
+}
+
+/// The block roll the machine reaches from the Select wait for a canonical pair (a standing
+/// attacker next to a standing defender, nothing else on the pitch): for the declared BLOCK
+/// (`act::ACTIVATE_BLOCK`), or for the block of a blitz (`act::BLOCK` on the second pass).
+fn canonical_block(select_cur: Entry, select_rest: &Stack, blitz: bool) -> Prompt {
+    const ATTACKER: Slot = 0;
+    const DEFENDER: Slot = TEAM_SLOTS as Slot;
+    let mut pos = Position::blank();
+    pos.g.home_playing = true;
+    let old = PState(STANDING | BIT_ACTIVE);
+    let square = Coord::new(6, 5);
+    pos.board.set_coord(ATTACKER, Coord::new(5, 5));
+    pos.board.set_coord(DEFENDER, square);
+    pos.board.set_state(DEFENDER, old);
+    // Two plain players (the blank table's have no movement: the block of a blitz would rush).
+    static PLAYERS: OnceLock<crate::players::Table> = OnceLock::new();
+    pos.players = crate::players::Players::shared(PLAYERS.get_or_init(|| {
+        [crate::state::PlayerData::new([6, 3, 3, 4, 9], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY); SLOTS]
+    }));
+    let a = if blitz {
+        pos.board.set_state(ATTACKER, PState(MOVING | BIT_ACTIVE));
+        pos.acting.slot = ATTACKER;
+        pos.acting.action = Some(PlayerAction::BlitzMove);
+        pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEFENDER, ..TargetSel::NEW });
+        pos.folded_blitz_target = DEFENDER;
+        Action::new(act::BLOCK, DEFENDER as i16, 0)
+    } else {
+        pos.board.set_state(ATTACKER, old);
+        Action::new(act::ACTIVATE_BLOCK, ATTACKER as i16, DEFENDER as i16)
+    };
+    let mut m: Machine<Action> = Machine::at_decision(*select_rest, select_cur);
+    let mut ctx = Ctx { pos, dice: SeededDice::new(0), path: Path::EMPTY };
+    let mut fx = Fx::new();
+    let halt = m.apply_generic::<crate::rules::Bb25<SeededDice>>(&mut ctx, a, &mut fx);
+    let mut p = Prompt {
+        ok: false,
+        cur: Entry::new(StepId::NoOp),
+        rest: m.stack,
+        old_state: [0; DELIVERIES],
+        n_old_state: 0,
+        position: [0; DELIVERIES],
+        n_position: 0,
+        old_state_consumed: false,
+        position_consumed: false,
+    };
+    let Some(&cur) = m.current() else { return p };
+    if halt != Halt::Decision || !m.is_waiting() || m.forwarded().is_some() || cur.step != StepId::BlockRoll {
+        return p;
+    }
+    p.cur = cur;
+    p.cur.p[block_roll::NR_OF_DICE] = 0;
+    p.cur.p[block_roll::BLOCK_ROLL] = 0;
+    p.rest.set_mark(0);
+    p.ok = deliveries(&p.rest, ParamKey::OldDefenderState, old.0 as i32, &mut p.old_state, &mut p.n_old_state, &mut p.old_state_consumed)
+        && deliveries(&p.rest, ParamKey::DefenderPosition, square.pack() as i32, &mut p.position, &mut p.n_position, &mut p.position_consumed);
+    p
+}
+
+/// Delivers the defender's state and square to the entries of a copy of `c.rest`, as the
+/// publish walk of InitBlocking's two parameters did. `false`: an entry did not pass one on
+/// (a value its step does not hold); the stack is then left half written.
+#[inline]
+fn deliver(stack: &mut Stack, c: &Prompt, old_state: PState, square: Coord) -> bool {
+    let entries = stack.entries_mut();
+    let mut ok = true;
+    let p = Param { key: ParamKey::OldDefenderState, v: old_state.0 as i32 };
+    let n = c.n_old_state as usize;
+    let mut k = 0;
+    while k < n {
+        let want = if c.old_state_consumed && k + 1 == n { Recv::Consumed } else { Recv::Pass };
+        ok &= crate::steps::set_param(&mut entries[c.old_state[k] as usize], &p) == want;
+        k += 1;
+    }
+    let p = Param { key: ParamKey::DefenderPosition, v: square.pack() as i32 };
+    let n = c.n_position as usize;
+    let mut k = 0;
+    while k < n {
+        let want = if c.position_consumed && k + 1 == n { Recv::Consumed } else { Recv::Pass };
+        ok &= crate::steps::set_param(&mut entries[c.position[k] as usize], &p) == want;
+        k += 1;
+    }
+    ok
+}
+
+/// One parameter of a [`DodgePrompt`]: the entries of its stack the publish walk delivers it to.
+#[derive(Clone, Copy)]
+struct Delivery {
+    key: ParamKey,
+    at: [u8; DELIVERIES],
+    n: u8,
+    consumed: bool,
+}
+
+/// The re-roll prompt of a failed dodge (MoveDodge waiting, the rest of the Move sequence under
+/// it), kept like [`Prompt`]: the machine's stack for one canonical failed dodge, and the
+/// entries that took the four parameters the steps on the way publish from the position:
+/// InitMoving's COORDINATE_FROM and COORDINATE_TO, Move's PLAYER_ENTERING_SQUARE, MoveDodge's
+/// DODGE_ROLL, in that order. (The others they publish on a plain one-square path are the same
+/// every time: no ball and chain setting, an empty rest of the path, no modifier choice.)
+struct DodgePrompt {
+    ok: bool,
+    /// MoveDodge as it waits, its two squares and its roll cleared.
+    cur: Entry,
+    rest: Stack,
+    /// With MOVE_START (the square left, after the two coordinates) where InitMoving took the
+    /// command; EndMoving holds it.
+    d: [Delivery; 5],
+}
+
+/// The prompt the machine reaches from a wait (InitMoving on the rest of its Move sequence, or
+/// InitSelecting on the rest of its Select sequence) when a canonical mover (next to one
+/// standing opponent, a team re-roll left) fails his dodge.
+fn canonical_dodge(move_cur: Entry, move_rest: &Stack, at_select: bool) -> DodgePrompt {
+    use crate::steps::move_dodge;
+    const MOVER: Slot = 0;
+    let keys = [ParamKey::CoordinateFrom, ParamKey::CoordinateTo, ParamKey::MoveStart, ParamKey::PlayerEnteringSquare, ParamKey::DodgeRoll];
+    let mut p = DodgePrompt {
+        ok: false,
+        cur: Entry::new(StepId::NoOp),
+        rest: *move_rest,
+        d: keys.map(|key| Delivery { key, at: [0; DELIVERIES], n: 0, consumed: false }),
+    };
+    let (from, to) = (Coord::new(5, 5), Coord::new(4, 4));
+    let mut pos = Position::blank();
+    pos.g.home_playing = true;
+    pos.board.set_coord(MOVER, from);
+    pos.board.set_state(MOVER, PState(MOVING | BIT_ACTIVE));
+    pos.board.set_coord(TEAM_SLOTS as Slot, Coord::new(6, 6));
+    pos.board.set_state(TEAM_SLOTS as Slot, PState(STANDING | BIT_ACTIVE));
+    static PLAYERS: OnceLock<crate::players::Table> = OnceLock::new();
+    pos.players = crate::players::Players::shared(PLAYERS.get_or_init(|| {
+        [crate::state::PlayerData::new([6, 3, 3, 4, 9], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY); SLOTS]
+    }));
+    pos.acting.slot = MOVER;
+    pos.acting.action = Some(PlayerAction::Move);
+    pos.turn[0].rerolls = 1;
+    let Some(path) = Path::from_slice(&[to]) else { return p };
+    let a = Action { kind: act::MOVE, a: 0, b: 0, path };
+    // The first dice whose dodge roll fails.
+    let mut seed = 0;
+    while seed < 64 {
+        let mut m: Machine<Action> = Machine::at_decision(*move_rest, move_cur);
+        let mut ctx = Ctx { pos, dice: SeededDice::new(seed), path: Path::EMPTY };
+        let mut fx = Fx::new();
+        let halt = m.apply_generic::<crate::rules::Bb25<SeededDice>>(&mut ctx, a, &mut fx);
+        seed += 1;
+        let Some(&cur) = m.current() else { continue };
+        if halt != Halt::Decision || !m.is_waiting() || m.forwarded().is_some() || cur.step != StepId::MoveDodge {
+            continue;
+        }
+        let roll = cur.p[move_dodge::ROLL] as i32;
+        p.cur = cur;
+        p.cur.p[move_dodge::FROM] = 0;
+        p.cur.p[move_dodge::TO] = 0;
+        p.cur.p[move_dodge::ROLL] = 0;
+        p.rest = m.stack;
+        p.rest.set_mark(0);
+        let canonical = [from.pack() as i32, to.pack() as i32, from.pack() as i32, MOVER as i32, roll];
+        p.ok = cur.p[move_dodge::FROM] == from.pack() && cur.p[move_dodge::TO] == to.pack();
+        let mut k = 0;
+        while k < p.d.len() {
+            // MOVE_START is published by InitMoving's command only: a square given to
+            // InitSelecting reaches InitMoving as the sequence's parameter.
+            if !(at_select && p.d[k].key == ParamKey::MoveStart) {
+                let mut d = p.d[k];
+                p.ok &= deliveries(&p.rest, d.key, canonical[k], &mut d.at, &mut d.n, &mut d.consumed);
+                p.d[k] = d;
+            }
+            k += 1;
+        }
+        break;
+    }
+    p
+}
+
+/// The stack of the prompt for a mover `slot` whose dodge from `from` to `to` rolled `roll`:
+/// the four parameters delivered to a copy of `c.rest` in the order they were published.
+/// `None`: an entry did not answer as in the canonical run.
+#[inline]
+fn dodge_prompt_stack(c: &DodgePrompt, from: Coord, to: Coord, slot: Slot, roll: i32) -> Option<Stack> {
+    let mut stack = c.rest;
+    let values = [from.pack() as i32, to.pack() as i32, from.pack() as i32, slot as i32, roll];
+    let entries = stack.entries_mut();
+    let mut ok = true;
+    let mut k = 0;
+    while k < c.d.len() {
+        let d = &c.d[k];
+        let p = Param { key: d.key, v: values[k] };
+        let n = d.n as usize;
+        let mut i = 0;
+        while i < n {
+            let want = if d.consumed && i + 1 == n { Recv::Consumed } else { Recv::Pass };
+            ok &= crate::steps::set_param(&mut entries[d.at[i] as usize], &p) == want;
+            i += 1;
+        }
+        k += 1;
+    }
+    ok.then_some(stack)
 }
 
 static WAITS: OnceLock<Waits> = OnceLock::new();
@@ -111,9 +377,12 @@ fn waits() -> &'static Waits {
         let (turn_cur, turn_rest) =
             waiting(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
         let turn_start_is_select = turn_cur == select_cur && turn_rest.entries() == select_rest.entries();
+        let block = canonical_block(select_cur, &select_rest, false);
+        let blitz = canonical_block(select_cur, &select_rest, true);
+        let dodge = [canonical_dodge(move_cur, &move_rest, false), canonical_dodge(select_cur, &select_rest, true)];
         select_rest.set_mark(MARK_SELECT);
         move_rest.set_mark(MARK_MOVE);
-        Waits { select_cur, select_rest, move_cur, move_rest, turn_start_is_select }
+        Waits { select_cur, select_rest, move_cur, move_rest, turn_start_is_select, block, blitz, dodge }
     })
 }
 
@@ -220,10 +489,20 @@ pub enum Miss {
     DodgeNeighbour,
     /// The dodge roll of a plain square failed (the dice were put back).
     DodgeFailed,
+    /// A block of a player, or on a player, with a skill that acts before the block roll
+    /// (Dauntless, Foul Appearance, Dump-Off, a move before being blocked, an added block die).
+    BlockSkill,
+    /// The block roll's stack is not at hand: the canonical run did not end there, or an entry
+    /// did not take the defender's state or square.
+    BlockPrompt,
+    /// A path that rolls, with dice that cannot be taken back.
+    Dice,
+    /// `act::BLOCK` outside the second pass of a blitz.
+    NotBlitzWait,
 }
 
 impl Miss {
-    pub const COUNT: usize = Miss::DodgeFailed as usize + 1;
+    pub const COUNT: usize = Miss::NotBlitzWait as usize + 1;
 }
 
 /// The dodge of a plain square, when the fast path makes it: what the roll needs (`StepMoveDodge`
@@ -274,6 +553,23 @@ fn plain_dodge(pos: &Position, slot: Slot, from: Coord, to: Coord) -> Result<i32
         }
     }
     Ok((p.stats[stat::AG] as i32 + crate::steps::move_dodge::modifier_sum(pos, from, to)).max(2))
+}
+
+/// The stack MoveDodge waits on after the first dodge roll of a plain square failed with
+/// `rolled`, when the step raises the re-roll dialog: the acting player has no unused skill
+/// that re-rolls a dodge (so none is used without asking, and none is cancelled), and
+/// `reroll::choice` raises the prompt (a team re-roll, the mascot, or what it lists besides).
+/// `None`: the step does something else (the fall), or the prompt is not held.
+#[inline]
+fn failed_dodge_prompt(pos: &Position, c: &DodgePrompt, from: Coord, to: Coord, slot: Slot, rolled: i32) -> Option<Stack> {
+    use crate::reroll::{action, choice, unused_action_skill, Choice};
+    if !c.ok || unused_action_skill(pos, action::DODGE).is_some() {
+        return None;
+    }
+    if !matches!(choice(pos, action::DODGE, false), Choice::Asked(_)) {
+        return None;
+    }
+    dodge_prompt_stack(c, from, to, slot, rolled)
 }
 
 /// The acting-player flags a plain mover may have. Every other flag (standing up, jumping, held
@@ -503,6 +799,7 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     // roll puts them back and leaves the command, roll and all, to the machine.
     // After it the dodge roll (MoveDodge, later in the Move sequence), on the same terms: a
     // failed roll puts the dice back as they were before both.
+    let mut prompt = None;
     if roll.is_some() || dodge != 0 {
         let Some(before) = ctx.dice.snapshot() else { return Err(if roll.is_some() { Miss::Negatrait } else { Miss::Dodge }) };
         if let Some(skill) = roll {
@@ -518,8 +815,19 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
         if dodge != 0 {
             let rolled = ctx.dice.d6(RollKind::Dodge);
             if !skill_roll_successful(rolled, dodge) {
-                ctx.dice = before;
-                return Err(Miss::DodgeFailed);
+                // MoveDodge's `offer_rescue` for a first roll (a mover with Break Tackle or the
+                // modifier choice never comes here, [`plain_dodge`]): with no skill that
+                // re-rolls a dodge, the re-roll dialog when there is something to offer; the
+                // step then waits, the failed roll kept ([`failed_dodge_prompt`]). Everything
+                // else (the Dodge skill's re-roll, the fall) is the machine's.
+                let c = &w.dodge[m.current().is_some_and(|e| e.step == StepId::InitSelecting) as usize];
+                match failed_dodge_prompt(pos, c, from, to, slot, rolled) {
+                    Some(stack) => prompt = Some((stack, rolled, c.cur)),
+                    None => {
+                        ctx.dice = before;
+                        return Err(Miss::DodgeFailed);
+                    }
+                }
             }
         }
         // Really Stupid marks through `mark_skill_used` (the player's own set as well when
@@ -573,6 +881,20 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     crate::moves::neighbour_squares(pos, to);
     #[cfg(debug_assertions)]
     assert!(pos.move_squares.as_slice() == want.as_slice(), "the neighbour squares are not the update's");
+    // A failed dodge with its re-roll dialog: the Move sequence stops at MoveDodge, with the
+    // position as Move left it (which is the above: EndMoving would only have updated the
+    // move squares again).
+    if let Some((stack, rolled, cur)) = prompt {
+        use crate::steps::move_dodge;
+        debug_assert!(matches!(crate::reroll::choice(pos, crate::reroll::action::DODGE, false), crate::reroll::Choice::Asked(_)));
+        let mut e = cur;
+        e.p[move_dodge::FROM] = from.pack();
+        e.p[move_dodge::TO] = to.pack();
+        e.p[move_dodge::ROLL] = rolled as i16;
+        m.stack.copy_from(&stack);
+        m.wait_at(e);
+        return Ok(Halt::Decision);
+    }
     set_constant(&mut m.stack, &w.move_rest);
     m.wait_at(w.move_cur);
     Ok(Halt::Decision)
@@ -817,11 +1139,360 @@ fn plain_end_turn<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits)
     Ok(Halt::Decision)
 }
 
+/// What the two block declarations ask of the pair, in a REGULAR turn. The steps between the
+/// declaration and the block roll that are left to the machine by it:
+///
+/// - the activation rolls of the attacker (Animal Savagery, Bone Head, Really Stupid, Take
+///   Root, Unchannelled Fury, Blood Lust: any player with the skill), Dauntless, a player that
+///   moves randomly or rushes after a block (BlockBallAndChain, the second GoForIt), the
+///   properties the stalling check and the retirement do not port;
+/// - Foul Appearance and Dump-Off of the defender, a defender that may move before being
+///   blocked (Trickster);
+/// - a moving ball on the attacker's square (PickUp);
+/// - a defender of the attacker's team (BlockRoll: unported), a player without a state, off
+///   the pitch or not next to the other.
+///
+/// Every other step before the roll passes: Stab, BlockChainsaw, ProjectileVomit, BreatheFire
+/// and Chomp without their block kind, SteadyFooting, HandleDropPlayerContext and Apothecary
+/// without a context, CatchScatterThrowIn without a mode, JumpUp for a player that does not
+/// stand up. `Ok`: the defender's state.
+#[inline]
+fn plain_pair(pos: &Position, slot: Slot, defender: Slot) -> Result<PState, Miss> {
+    if pos.g.turn_mode != TurnMode::Regular {
+        return Err(Miss::TurnMode);
+    }
+    if pos.g.status == GameStatus::Finished {
+        return Err(Miss::GameFinished);
+    }
+    if pos.g.timeout_enforced {
+        return Err(Miss::TimeoutEnforced);
+    }
+    if crate::board::is_home_slot(defender) == crate::board::is_home_slot(slot) {
+        return Err(Miss::Defender);
+    }
+    let (at, to) = (pos.board.coord(slot), pos.board.coord(defender));
+    if !at.is_on_pitch() || !to.is_on_pitch() || !at.is_adjacent(to) {
+        return Err(Miss::Square);
+    }
+    let Some(old) = pos.board.state(defender) else { return Err(Miss::NoState) };
+    if pos.board.state(slot).is_none() {
+        return Err(Miss::NoState);
+    }
+    let p = &pos.players[slot as usize];
+    if p.has_prop(prop::MOVES_RANDOMLY) || p.has_prop(prop::GO_FOR_IT_AFTER_BLOCK) {
+        return Err(Miss::SpecialMover);
+    }
+    if p.has_prop(prop::CAN_CARRY_PARTNER) || p.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) {
+        return Err(Miss::UnportedProperty);
+    }
+    if p.has_skill(SkillId::AnimalSavagery)
+        || p.has_skill(SkillId::BoneHead)
+        || p.has_skill(SkillId::ReallyStupid)
+        || p.has_skill(SkillId::TakeRoot)
+        || p.has_skill(SkillId::UnchannelledFury)
+        || p.has_skill(SkillId::BloodLust)
+    {
+        return Err(Miss::Negatrait);
+    }
+    let d = &pos.players[defender as usize];
+    if p.has_skill(SkillId::Dauntless)
+        || d.has_skill(SkillId::FoulAppearance)
+        || d.has_skill(SkillId::DumpOff)
+        || d.has_prop(prop::CAN_MOVE_BEFORE_BEING_BLOCKED)
+    {
+        return Err(Miss::BlockSkill);
+    }
+    if pos.g.ball_in_play && pos.g.ball_moving && pos.g.ball == at {
+        return Err(Miss::PickUp);
+    }
+    Ok(old)
+}
+
+/// The assists `block_roll::block_strength(pos, attacker, strength, defender)` adds to the
+/// strength, for a defender on a pitch square from column 2 on: the attacker's team-mates that
+/// count are the top players of the eight squares around the defender, and the opponents that
+/// mark such a team-mate are the top players of the eight squares around him (`marks` asks for
+/// the top player of a square with tackle zones). The walk over every slot finds the same
+/// players: it can find more only in the reserve box next to column 0, which column 2 keeps
+/// out of both rings.
+#[inline]
+fn assists(pos: &Position, attacker: Slot, defender: Slot) -> i32 {
+    use crate::board::is_home_slot;
+    let centre = pos.board.coord(defender);
+    let attacker_home = is_home_slot(attacker);
+    let defender_home = is_home_slot(defender);
+    let guard_can_be_cancelled = pos.g.turn_mode != TurnMode::Blitz && pos.is_active_team(attacker);
+    let mut total = 0;
+    for c in centre.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let mate = pos.board.player_at(c);
+        if mate == NO_SLOT || mate == attacker || is_home_slot(mate) != attacker_home {
+            continue;
+        }
+        let Some(state) = pos.board.state(mate) else { continue };
+        if !state.has_tacklezones() || state.is_eye_gouged() {
+            continue;
+        }
+        let mut others = 0;
+        let mut canceller = false;
+        for o in c.neighbours() {
+            if !o.is_on_pitch() {
+                continue;
+            }
+            let opp = pos.board.player_at(o);
+            if opp == NO_SLOT || is_home_slot(opp) != defender_home || !pos.board.state(opp).is_some_and(|ps| ps.has_tacklezones()) {
+                continue;
+            }
+            if opp != defender {
+                others += 1;
+            }
+            canceller |= pos.players[opp as usize].has_prop(prop::CANCELS_ASSISTS_BLOCKS_IN_TACKLEZONES);
+        }
+        let guard = pos.players[mate as usize].has_prop(prop::ASSISTS_BLOCKS_IN_TACKLEZONES);
+        if (guard && !(guard_can_be_cancelled && canceller)) || others == 0 {
+            total += 1;
+        }
+    }
+    total
+}
+
+/// `block_roll::total_block_dice(pos, false, false)` for an attacker and a defender of two
+/// teams on pitch squares: the same sums with the assists of [`assists`] where both stand
+/// from column 2 on, else the step's own function. (Held to it where assertions run, and by
+/// the number of dice in the waiting step wherever a check compares the machines.)
+#[inline]
+fn block_dice(pos: &Position) -> i32 {
+    let (attacker, defender) = (pos.acting.slot, pos.g.defender);
+    let (at, to) = (pos.board.coord(attacker), pos.board.coord(defender));
+    if at.x < 2 || to.x < 2 || !at.is_on_pitch() || !to.is_on_pitch() {
+        return block_roll::total_block_dice(pos, false, false);
+    }
+    let a = &pos.players[attacker as usize];
+    let d = &pos.players[defender as usize];
+    let mut attacker_str = a.stats[stat::ST] as i32;
+    let defender_str = d.stats[stat::ST] as i32;
+    if matches!(pos.acting.action, Some(PlayerAction::Blitz) | Some(PlayerAction::BlitzMove)) {
+        if a.has_prop(prop::ADD_STRENGTH_ON_BLITZ) {
+            attacker_str += 1;
+        }
+        if pos.acting.flag(ap::HAS_MOVED) && d.has_prop(prop::WEAKEN_OPPOSING_BLITZER) {
+            attacker_str -= 1;
+        }
+    }
+    let attacker_str = attacker_str + assists(pos, attacker, defender);
+    let defender_str = defender_str + assists(pos, defender, attacker);
+    let additional = if pos.g.home_playing { pos.g.home_additional_assists } else { pos.g.away_additional_assists };
+    let n = block_roll::block_dice_count(attacker_str + additional as i32, defender_str);
+    debug_assert_eq!(n, block_roll::total_block_dice(pos, false, false));
+    n
+}
+
+/// BlockStatistics and BlockRoll, the end of both block declarations: the first block of the
+/// activation is marked, the number of dice is found on the position as it stands, the dice are
+/// rolled in order and the step waits for the coach.
+#[inline]
+fn block_roll_prompt<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, c: &Prompt) -> Result<Halt, Miss> {
+    let pos = &mut ctx.pos;
+    if !pos.acting.flag(ap::HAS_BLOCKED) {
+        pos.acting.set_flag(ap::HAS_BLOCKED, true);
+        pos.active_turn().set_flag(td::TURN_STARTED, true);
+        pos.g.concession_possible = false;
+    }
+    let mut e = c.cur;
+    let n = block_dice(pos);
+    e.p[block_roll::NR_OF_DICE] = n as i16;
+    let count = (n.unsigned_abs() as usize).min(5);
+    let mut dice = [0i32; 5];
+    let mut i = 0;
+    while i < count {
+        dice[i] = ctx.dice.block_die();
+        i += 1;
+    }
+    e.p[block_roll::BLOCK_ROLL] = crate::steps::pack_dice(&dice[..count]);
+    m.wait_at(e);
+    Ok(Halt::Decision)
+}
+
+/// The declaration of a BLOCK with its defender (`act::ACTIVATE_BLOCK`) given to the
+/// InitSelecting of a bare Select sequence while nobody is acting, up to the block roll's wait.
+/// The machine runs InitSelecting's dispatch, the end of the Select sequence, and the Block
+/// sequence up to BlockRoll: 24 steps, of which these change the position:
+///
+/// - InitSelecting: the acting-player change, the stalling check (the steps' own functions);
+/// - InitBlocking: the defender, the acting strength, the defender BLOCKED;
+/// - InitActivation: the attacker's tackle zones back, no eye gouge;
+/// - BlockStatistics and BlockRoll ([`block_roll_prompt`]).
+///
+/// Left to the machine, besides [`plain_pair`]: a player that is acting already, a target
+/// selection, a player that cannot be selected or may not block, a prone attacker (the
+/// stand-up, Jump Up), dice that cannot be taken back.
+#[inline]
+fn plain_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w: &Waits) -> Result<Halt, Miss> {
+    let c = &w.block;
+    if !c.ok {
+        return Err(Miss::BlockPrompt);
+    }
+    let pos = &ctx.pos;
+    if a.a < 0 || a.a >= SLOTS as i16 || a.b < 0 || a.b >= SLOTS as i16 {
+        return Err(Miss::Defender);
+    }
+    let (slot, defender) = (a.a as Slot, a.b as Slot);
+    if pos.acting.slot != NO_SLOT {
+        return Err(Miss::ActingPlayer);
+    }
+    if pos.target.is_some() {
+        return Err(Miss::TargetSelection);
+    }
+    let selectable = pos.is_active_team(slot)
+        && pos.board.state(slot).is_some_and(|ps| ps.is_active())
+        && !crate::init_selecting::interrupted_by_dump_off(pos, slot);
+    if !selectable || !crate::limits::allows(pos, slot, Some(PlayerAction::Block)) {
+        return Err(Miss::NotSelectable);
+    }
+    let old = plain_pair(pos, slot, defender)?;
+    if pos.board.state(slot).is_some_and(|ps| ps.base() == PRONE) {
+        return Err(Miss::StandUpRoll);
+    }
+    // The acting-player change stands the BLOCKED and MOVING players up before InitBlocking
+    // reads the defender's state: such a defender is the machine's.
+    if matches!(old.base(), BLOCKED | MOVING) {
+        return Err(Miss::Defender);
+    }
+    if ctx.dice.snapshot().is_none() {
+        return Err(Miss::Dice);
+    }
+    // The stack first: an entry that does not take the defender's state or square leaves the
+    // command to the machine, with the Select sequence put back.
+    m.stack.copy_from(&c.rest);
+    if !deliver(&mut m.stack, c, old, pos.board.coord(defender)) {
+        m.stack.copy_from(&w.select_rest);
+        return Err(Miss::BlockPrompt);
+    }
+    // From here on nothing is left to the machine.
+    let pos = &mut ctx.pos;
+    // InitSelecting. (The moving updates do nothing for a BLOCK of a player that does not
+    // stand up. Neither function answers unported here: nobody is retired, the action does not
+    // move, and `plain_pair` named the properties the stalling check does not port.)
+    let changed = crate::select::change_player_action(pos, slot, PlayerAction::Block, false);
+    debug_assert!(changed.is_ok() && !pos.acting.flag(ap::STANDING_UP));
+    let judged = crate::select::check_for_staller(pos);
+    debug_assert!(judged.is_ok());
+    // InitBlocking.
+    pos.g.defender = defender;
+    pos.acting.strength = pos.players[slot as usize].stats[stat::ST] as i16;
+    pos.board.set_state(defender, old.change_base(BLOCKED));
+    // InitActivation.
+    if let Some(state) = pos.board.state(slot) {
+        pos.board.set_state(slot, state.recover_tacklezones().change_eye_gouged(false));
+    }
+    block_roll_prompt(m, ctx, c)
+}
+
+/// The block of a blitz (`act::BLOCK`) given to the InitSelecting of a bare Select sequence on
+/// the second pass (the acting player's action is BLITZ_MOVE and a target selection exists), up
+/// to the block roll's wait. The machine runs InitSelecting's dispatch, the end of the Select
+/// sequence and the BlitzBlock sequence up to BlockRoll, of which these change the position:
+///
+/// - InitSelecting: the Blood Lust discard settled, the folded blitz target taken (the
+///   defender is the command's);
+/// - InitBlocking: the defender, the acting strength, the defender BLOCKED, the action BLITZ
+///   (the steps' own function);
+/// - GoForIt: the blitz of the turn used, one square counted, the rush mark;
+/// - Horns: the skill marked used;
+/// - BlockStatistics and BlockRoll ([`block_roll_prompt`]).
+///
+/// Left to the machine, besides [`plain_pair`]: a block that names the acting player (the
+/// step refuses it), a blitzer with any flag outside [`PLAIN_FLAGS`] but the Blood Lust
+/// discard (standing up, jumping, a block already thrown, a pending Fumblerooskie, Blood
+/// Lust), a skill of the target selection or one that adds a block die, a selected player with
+/// Foul Appearance (the step reads the selection, not the defender), a block that needs a rush
+/// roll, dice that cannot be taken back.
+#[inline]
+fn plain_blitz_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w: &Waits) -> Result<Halt, Miss> {
+    let c = &w.blitz;
+    if !c.ok {
+        return Err(Miss::BlockPrompt);
+    }
+    let pos = &ctx.pos;
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return Err(Miss::NoActingPlayer);
+    }
+    if a.a < 0 || a.a >= SLOTS as i16 || a.a == slot as i16 {
+        return Err(Miss::Defender);
+    }
+    let defender = a.a as Slot;
+    let Some(t) = pos.target else { return Err(Miss::NotBlitzWait) };
+    if pos.acting.action != Some(PlayerAction::BlitzMove) {
+        return Err(Miss::NotBlitzWait);
+    }
+    if !t.used_skills.is_empty() {
+        return Err(Miss::TargetSelection);
+    }
+    // (A blitzer who stood up is left to the machine too: the flow then runs the steps between
+    // InitSelecting and the jump's label, and the position it leaves was found to differ.)
+    if pos.acting.flags & !(PLAIN_FLAGS | ap::BLOOD_LUST_DISCARDS_MOVE_STACK) != 0 {
+        return Err(Miss::ActingFlags);
+    }
+    let old = plain_pair(pos, slot, defender)?;
+    let p = &pos.players[slot as usize];
+    if p.has_prop(prop::CAN_ADD_BLOCK_DIE) || (t.selected != NO_SLOT && pos.players[t.selected as usize].has_skill(SkillId::FoulAppearance)) {
+        return Err(Miss::BlockSkill);
+    }
+    // GoForIt counts the block as a square, and rolls for it beyond the movement.
+    if pos.acting.current_move + 1 > p.stats[stat::MA] as i16 {
+        return Err(Miss::Rush);
+    }
+    if ctx.dice.snapshot().is_none() {
+        return Err(Miss::Dice);
+    }
+    m.stack.copy_from(&c.rest);
+    if !deliver(&mut m.stack, c, old, pos.board.coord(defender)) {
+        m.stack.copy_from(&w.select_rest);
+        return Err(Miss::BlockPrompt);
+    }
+    // From here on nothing is left to the machine.
+    let pos = &mut ctx.pos;
+    // InitSelecting.
+    pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, false);
+    pos.folded_blitz_target = NO_SLOT;
+    // InitBlocking. (The action change of the same player retires nobody, and its move squares
+    // are not unported: no jump, a REGULAR turn.)
+    pos.g.defender = defender;
+    pos.acting.strength = pos.players[slot as usize].stats[stat::ST] as i16;
+    pos.board.set_state(defender, old.change_base(BLOCKED));
+    let changed = crate::select::change_player_action(pos, slot, PlayerAction::Blitz, false);
+    debug_assert!(changed.is_ok());
+    // GoForIt, the first of the two (the player does not rush after a block).
+    pos.set_blitz_used(true);
+    pos.acting.current_move += 1;
+    let rush = is_next_move_going_for_it(pos);
+    pos.acting.set_flag(ap::GOES_FOR_IT, rush);
+    debug_assert!(pos.acting.current_move <= pos.players[slot as usize].stats[stat::MA] as i16);
+    // Horns (`steps::horns`).
+    if pos.players[slot as usize].has_skill(SkillId::Horns) {
+        let skill = SkillId::Horns;
+        pos.acting.used_skills.insert(skill);
+        if crate::props::SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 0 {
+            pos.used[slot as usize].insert(skill);
+        }
+    }
+    block_roll_prompt(m, ctx, c)
+}
+
 /// The fast paths alone: `Ok(halt)` with machine and context as the machine would leave them,
 /// or the reason with nothing changed.
 #[inline]
 pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action) -> Result<Halt, Miss> {
-    if a.kind != act::MOVE && a.kind != act::END_PLAYER_ACTION && a.kind != act::ACTIVATE && a.kind != act::END_TURN {
+    if a.kind != act::MOVE
+        && a.kind != act::END_PLAYER_ACTION
+        && a.kind != act::ACTIVATE
+        && a.kind != act::END_TURN
+        && a.kind != act::ACTIVATE_BLOCK
+        && a.kind != act::BLOCK
+    {
         return Err(Miss::Command);
     }
     if !m.is_waiting() || m.forwarded().is_some() {
@@ -830,7 +1501,7 @@ pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Actio
     let Some(&cur) = m.current() else { return Err(Miss::NotWaiting) };
     let w = waits();
     if cur == w.move_cur {
-        if a.kind == act::ACTIVATE || a.kind == act::END_TURN {
+        if a.kind != act::MOVE && a.kind != act::END_PLAYER_ACTION {
             return Err(Miss::Command);
         }
         if !is_constant(&m.stack, &w.move_rest) {
@@ -852,6 +1523,10 @@ pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Actio
             plain_square(m, ctx, a, w, true)
         } else if a.kind == act::END_TURN {
             plain_end_turn(m, ctx, w)
+        } else if a.kind == act::ACTIVATE_BLOCK {
+            plain_block(m, ctx, a, w)
+        } else if a.kind == act::BLOCK {
+            plain_blitz_block(m, ctx, a, w)
         } else {
             plain_activation(m, ctx, a, cur)
         }
@@ -1357,6 +2032,157 @@ mod tests {
         assert!(misses[Miss::DodgeFailed as usize] > 50 && misses[Miss::DodgeNeighbour as usize] > 20, "{misses:?}");
     }
 
+    /// The failed dodge of a plain square with its re-roll dialog: random movers next to an
+    /// opponent, with and without something to re-roll with (team re-rolls, used or not, the
+    /// mascot, Dodge, Pro, a single-die skill, Break Tackle), at both waits. Where the fast path
+    /// answers, the machine leaves the same prompt; both then take the same answer to it.
+    #[test]
+    fn failed_dodges_with_the_re_roll_dialog_equal_the_machine() {
+        use crate::steps::move_dodge;
+        let w = waits();
+        for c in &w.dodge {
+            println!(
+                "FASTPATH dodge prompt: ok {}, {} entries under MoveDodge, entries that take [from, to, move start, entering player, roll]: {:?}",
+                c.ok,
+                c.rest.len(),
+                c.d.map(|d| d.n)
+            );
+            assert!(c.ok && c.cur.step == StepId::MoveDodge);
+        }
+        let mut r = Rng(0xD0D6_E5F0_0D1A_1060);
+        let mut fx = Box::new(Fx::new());
+        let (mut n, mut hits, mut prompts) = (0u32, 0u32, [0u32; 2]);
+        // Prompts by the failed roll (1 to 5), after a negatrait roll, with the ball carried,
+        // with the mascot alone, from or to a square of the pitch's edge, of a mover who stood up.
+        let (mut by_roll, mut after_negatrait, mut carried, mut mascot, mut edge, mut stood) = ([0u32; 6], 0u32, 0u32, 0u32, 0u32, 0u32);
+        // Failed dodges left to the machine: all, of a mover with a skill that re-rolls the
+        // dodge, with nothing to re-roll with.
+        let mut left = [0u32; 4];
+        let mut answers = [0u32; 2];
+        for i in 0..300_000u32 {
+            let mut pos = position(&mut r);
+            let slot = pos.acting.slot;
+            if slot == NO_SLOT || !pos.board.coord(slot).is_on_pitch() {
+                continue;
+            }
+            let at = pos.board.coord(slot);
+            let step = |r: &mut Rng, c: Coord| Coord::new(c.x.saturating_add(r.below(3) as i8 - 1), c.y.saturating_add(r.below(3) as i8 - 1));
+            // An opponent with tackle zones next to the mover.
+            let opponent = ((if is_home_slot(slot) { 32 } else { 0 }) + r.below(32)) as Slot;
+            let c = step(&mut r, at);
+            if c.is_on_pitch() && pos.board.player_at(c) == NO_SLOT {
+                pos.board.set_coord(opponent, c);
+                pos.board.set_state(opponent, PState(STANDING | BIT_ACTIVE));
+            }
+            for t in 0..2 {
+                pos.turn[t].rerolls = r.below(3) as i8;
+                if r.below(8) == 0 {
+                    pos.turn[t].set_flag(td::REROLL_USED, true);
+                }
+                if r.below(8) == 0 {
+                    pos.turn[t].inducements |= ind::MASCOT;
+                }
+            }
+            if r.below(5) == 0 {
+                let wanted = [prop::CAN_REROLL_ONCE_PER_TURN, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD][r.below(2) as usize];
+                let skill = match r.below(3) {
+                    0 => Some(SkillId::Dodge),
+                    _ => SkillId::ALL.iter().copied().find(|s| crate::props::skill_props(*s).has(wanted)),
+                };
+                if let Some(skill) = skill {
+                    let mut skills = *pos.players[slot as usize].skills();
+                    skills.insert(skill);
+                    pos.players[slot as usize].set_skills(skills);
+                    if r.below(3) == 0 {
+                        pos.used[slot as usize].insert(skill);
+                    }
+                }
+            }
+            pos.players[slot as usize].stats[stat::AG] = 2 + r.below(4) as i8;
+            let a = Action { kind: act::MOVE, a: 0, b: 0, path: Path::from_slice(&[step(&mut r, at)]).unwrap() };
+            let at_select = r.below(2) == 0;
+            let (cur, rest) = if at_select { (w.select_cur, w.select_rest) } else { (w.move_cur, w.move_rest) };
+            let m0: Machine<Action> = Machine::at_decision(rest, cur);
+            let ctx0 = Ctx { pos, dice: SeededDice::new(i as u64), path: Path::EMPTY };
+            let mut m = m0;
+            let mut c = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            n += 1;
+            let answer = fast_or_why(&mut m, &mut c, &a);
+            assert!(mark_holds(&m), "case {i}: the mark");
+            match answer {
+                Err(why) => {
+                    assert!(same_machine(&m, &m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path, "case {i}: changed and gave up");
+                    assert!(c.dice == ctx0.dice, "case {i}: rolled and gave up");
+                    if why == Miss::DodgeFailed {
+                        // Every failed dodge whose dialog is raised without more ado is taken.
+                        left[0] += 1;
+                        let own = crate::reroll::unused_action_skill(&ctx0.pos, crate::reroll::action::DODGE).is_some();
+                        let choice = crate::reroll::choice(&ctx0.pos, crate::reroll::action::DODGE, false);
+                        left[1] += own as u32;
+                        left[2] += (!own && choice == crate::reroll::Choice::None) as u32;
+                        left[3] += (!own && choice == crate::reroll::Choice::Unknown) as u32;
+                        assert!(own || !matches!(choice, crate::reroll::Choice::Asked(_)), "case {i}: a dialog left to the machine");
+                    }
+                }
+                Ok(h) => {
+                    hits += 1;
+                    let mut gm = m0;
+                    let mut gc = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+                    let want = gm.apply_generic::<R>(&mut gc, a, &mut fx);
+                    assert_eq!(h, want, "case {i}: halt");
+                    assert!(
+                        same_machine(&m, &gm),
+                        "case {i}: machine\n fast {:?}\n want {:?}\n fast {:?}\n want {:?}",
+                        m.current(),
+                        gm.current(),
+                        m.stack.entries(),
+                        gm.stack.entries()
+                    );
+                    assert!(same_position(&c.pos, &gc.pos), "case {i}: position\n fast {:?} {:?}\n want {:?} {:?}", c.pos.acting, c.pos.g, gc.pos.acting, gc.pos.g);
+                    assert!(c.path == gc.path && c.dice == gc.dice, "case {i}: path or dice");
+                    let e = *m.current().unwrap();
+                    if e.step != StepId::MoveDodge {
+                        continue;
+                    }
+                    prompts[at_select as usize] += 1;
+                    let roll = e.p[move_dodge::ROLL] as usize;
+                    assert!((1..=5).contains(&roll), "case {i}: a failed {roll}");
+                    by_roll[roll] += 1;
+                    let draws = c.dice.main_calls() - ctx0.dice.main_calls();
+                    assert!(draws == 1 || draws == 2, "case {i}: {draws} draws");
+                    after_negatrait += (draws == 2) as u32;
+                    carried += (c.pos.g.ball != ctx0.pos.g.ball) as u32;
+                    let turn = &ctx0.pos.turn[!ctx0.pos.g.home_playing as usize];
+                    mascot += (turn.rerolls == 0) as u32;
+                    let (from, to) = (ctx0.pos.board.coord(slot), c.pos.board.coord(slot));
+                    edge += (from.y == 0 || from.y == 14 || to.y == 0 || to.y == 14 || to.x == 0 || to.x == 25) as u32;
+                    stood += (ctx0.pos.acting.flags & (ap::STANDING_UP | ap::WAS_PRONE) != 0) as u32;
+                    // The answer to the dialog, by the machine on both.
+                    let use_it = r.below(2) == 0;
+                    answers[use_it as usize] += 1;
+                    let b = Action::new(if use_it { act::USE_RE_ROLL } else { act::DECLINE_RE_ROLL }, 0, 0);
+                    let got = m.apply_generic::<R>(&mut c, b, &mut fx);
+                    let want = gm.apply_generic::<R>(&mut gc, b, &mut fx);
+                    assert_eq!(got, want, "case {i}: the answer's halt");
+                    assert!(same_machine(&m, &gm) && same_position(&c.pos, &gc.pos) && c.dice == gc.dice && c.path == gc.path, "case {i}: after the answer");
+                }
+            }
+        }
+        println!(
+            "FASTPATH failed dodges positions={n} fast={hits} prompts [InitMoving, InitSelecting]={prompts:?} | by failed roll [-, 1..5] {by_roll:?}, after a \
+             negatrait roll {after_negatrait}, ball carried {carried}, no team re-roll (mascot or a listed skill) {mascot}, at the pitch's edge {edge}, \
+             of a mover who stood up {stood} | answers [declined, used] {answers:?} | failed dodges left to the machine {} (own dodge re-roll {}, \
+             nothing to offer {}, a dialog the re-roll rules do not decide {})",
+            left[0], left[1], left[2], left[3]
+        );
+        assert_eq!(left[0], left[1] + left[2] + left[3]);
+        assert!(prompts.iter().all(|p| *p > 200), "{prompts:?}");
+        assert!(by_roll[1..=3].iter().all(|k| *k > 50) && by_roll[4] > 10, "{by_roll:?}");
+        assert!(after_negatrait > 5 && carried > 30 && mascot > 10 && edge > 30 && stood > 10, "{after_negatrait} {carried} {mascot} {edge} {stood}");
+        assert!(answers.iter().all(|k| *k > 100), "{answers:?}");
+        assert!(left.iter().all(|k| *k > 50), "{left:?}");
+    }
+
     /// A random position as a turn ends: players of both teams all over the pitch and in the
     /// boxes, in the states play leaves them in (and now and then any state), a ball that is
     /// held, loose or off the pitch, turn data, marks and scalars a turn change resets, and
@@ -1648,6 +2474,442 @@ mod tests {
         }
     }
 
+    /// A random position for the two block declarations: players of both teams packed into a
+    /// small box (at a corner, an edge or the middle of the pitch), mostly standing and active,
+    /// with random state marks, strengths and skills (any skill of the game, and often the ones
+    /// the block roll counts), a ball that is held, loose or absent, and in random steps what
+    /// the paths leave to the machine. `blitz`: a blitzer on the second pass with his target.
+    /// The command names an attacker of the playing team and mostly an opponent next to him.
+    fn block_position(r: &mut Rng, blitz: bool) -> (Position, Action) {
+        use crate::pstate::{BIT_CHOMPED, BIT_CONFUSED, BIT_EYE_GOUGED, BIT_HYPNOTIZED, BIT_ROOTED, BIT_SELECTED_BLITZ_TARGET, BIT_USED_PRO, STUNNED};
+        let mut pos = Position::blank();
+        pos.g.home_playing = r.below(2) == 0;
+        let (ox, oy) = ([0, 3, 18][r.below(3) as usize], [0, 4, 9][r.below(3) as usize]);
+        let counted: [SkillId; 4] = [SkillId::Guard, SkillId::Horns, SkillId::Defensive, SkillId::Block];
+        for slot in 0..SLOTS as Slot {
+            if r.below(5) >= 2 {
+                continue;
+            }
+            let c = Coord::new(ox + r.below(8) as i8, oy + r.below(6) as i8);
+            if pos.board.player_at(c) != NO_SLOT {
+                continue;
+            }
+            pos.board.set_coord(slot, c);
+            let base = match r.below(14) {
+                0 => PRONE,
+                1 => STUNNED,
+                2 => MOVING,
+                3 => BLOCKED,
+                _ => STANDING,
+            };
+            let mut bits = if r.below(10) != 0 { BIT_ACTIVE } else { 0 };
+            for bit in [BIT_CONFUSED, BIT_HYPNOTIZED, BIT_USED_PRO, BIT_ROOTED, BIT_EYE_GOUGED, BIT_SELECTED_BLITZ_TARGET, BIT_CHOMPED] {
+                if r.below(20) == 0 {
+                    bits |= bit;
+                }
+            }
+            pos.board.set_state(slot, PState(base | bits));
+            let mut skills = SkillSet::EMPTY;
+            if r.below(6) == 0 {
+                skills.insert(SkillId::ALL[r.below(SkillId::COUNT as u64) as usize]);
+            }
+            if r.below(6) == 0 {
+                skills.insert(counted[r.below(4) as usize]);
+            }
+            pos.players[slot as usize] =
+                crate::state::PlayerData::new([1 + r.below(8) as i8, 1 + r.below(6) as i8, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
+            for skill in [SkillId::Horns, SkillId::Dauntless, SkillId::Pro] {
+                if r.below(12) == 0 {
+                    pos.used[slot as usize].insert(skill);
+                }
+            }
+        }
+        // Now and then players in the reserve box next to column 0, in a state with tackle
+        // zones: the walk over every slot counts them as assists, the rings of `assists` do not
+        // see them (`block_dice` leaves the first two columns to the walk).
+        if r.below(3) == 0 {
+            for _ in 0..3 {
+                let slot = r.below(SLOTS as u64) as Slot;
+                if pos.board.coord(slot) == Coord::NONE {
+                    pos.board.set_coord(slot, Coord::new(crate::geom::RSV_HOME_X, oy + r.below(6) as i8));
+                    pos.board.set_state(slot, PState(STANDING | BIT_ACTIVE));
+                }
+            }
+        }
+        // The ball: held or loose on a player's square, or elsewhere.
+        let holder = r.below(SLOTS as u64) as Slot;
+        if r.below(2) == 0 && pos.board.coord(holder).is_on_pitch() {
+            pos.g.ball = pos.board.coord(holder);
+            pos.g.ball_in_play = r.below(8) != 0;
+            pos.g.ball_moving = r.below(5) == 0;
+        }
+        if r.below(3) == 0 {
+            pos.g.options |= opt::ENABLE_STALLING_CHECK;
+            pos.g.stalling = r.below(4) == 0;
+        }
+        if r.below(4) == 0 {
+            pos.g.home_additional_assists = r.below(3) as i8;
+            pos.g.away_additional_assists = r.below(3) as i8;
+        }
+        pos.g.concession_possible = r.below(2) == 0;
+        pos.g.defender = if r.below(3) == 0 { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
+        pos.g.last_defender = if r.below(3) == 0 { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
+        pos.g.timeout_enforced = r.below(40) == 0;
+        if r.below(40) == 0 {
+            pos.g.status = GameStatus::Finished;
+        }
+        if r.below(30) == 0 {
+            pos.g.turn_mode = TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize];
+        }
+        for t in 0..2 {
+            pos.turn[t].flags = r.below(1 << 13) as u16;
+            if r.below(4) != 0 {
+                pos.turn[t].set_flag(td::BLITZ_USED, false);
+            }
+        }
+        // The attacker: a player of the playing team on the pitch (mostly), and an opponent
+        // next to him (mostly).
+        let team = if pos.g.home_playing { 0 } else { TEAM_SLOTS as u64 };
+        let mut slot = (team + r.below(TEAM_SLOTS as u64)) as Slot;
+        let mut tries = 40;
+        while tries > 0 && !(pos.board.coord(slot).is_on_pitch() && pos.board.state(slot).is_some_and(|s| s.is_active())) {
+            slot = (team + r.below(TEAM_SLOTS as u64)) as Slot;
+            tries -= 1;
+        }
+        if r.below(20) == 0 {
+            slot = r.below(SLOTS as u64) as Slot;
+        }
+        let at = pos.board.coord(slot);
+        let mut defender = r.below(SLOTS as u64) as i16;
+        if at.is_on_pitch() && r.below(12) != 0 {
+            let first = r.below(8) as usize;
+            for k in 0..8 {
+                let c = at.neighbours()[(first + k) % 8];
+                if !c.is_on_pitch() {
+                    continue;
+                }
+                let s = pos.board.player_at(c);
+                if s != NO_SLOT && is_home_slot(s) != is_home_slot(slot) {
+                    defender = s as i16;
+                    break;
+                }
+            }
+        }
+        if r.below(40) == 0 {
+            defender = r.below(90) as i16 - 10;
+        }
+        if !blitz {
+            // Now and then a ball carrier among opponents without tackle zones: the stalling
+            // check of the declaration can mark him.
+            if r.below(8) == 0 && at.is_on_pitch() {
+                for o in 0..SLOTS as Slot {
+                    if is_home_slot(o) != is_home_slot(slot) {
+                        if let Some(st) = pos.board.state(o) {
+                            pos.board.set_state(o, st.change_confused(true));
+                        }
+                    }
+                }
+                pos.g.ball = at;
+                pos.g.ball_in_play = true;
+                pos.g.ball_moving = false;
+                pos.g.options |= opt::ENABLE_STALLING_CHECK;
+                pos.g.stalling = false;
+            }
+            match r.below(30) {
+                0 => {
+                    pos.acting.slot = r.below(SLOTS as u64) as Slot;
+                    pos.acting.action = Some(PlayerAction::Move);
+                }
+                1 => pos.target = Some(TargetSel::NEW),
+                // Nobody acting with fields left behind.
+                2 | 3 => {
+                    pos.acting.flags = r.below(1 << 25) as u32;
+                    pos.acting.current_move = r.below(9) as i16;
+                    pos.acting.strength = r.below(6) as i16;
+                    pos.acting.old_state = Some(PState(PRONE));
+                    pos.acting.used_skills.insert(SkillId::Horns);
+                }
+                _ => {}
+            }
+            let a = if r.below(40) == 0 { r.below(90) as i16 - 10 } else { slot as i16 };
+            return (pos, Action::new(act::ACTIVATE_BLOCK, a, defender));
+        }
+        // The blitzer of a second pass: BLITZ_MOVE, moving, some squares on the counter (around
+        // the movement), plain flags, the target selected and folded.
+        pos.acting.slot = slot;
+        pos.acting.action = Some(if r.below(20) == 0 { [PlayerAction::Move, PlayerAction::Blitz, PlayerAction::Block][r.below(3) as usize] } else { PlayerAction::BlitzMove });
+        if let Some(st) = pos.board.state(slot) {
+            if r.below(10) != 0 {
+                pos.board.set_state(slot, st.change_base(MOVING));
+            }
+        }
+        let ma = pos.players[slot as usize].stats[stat::MA].max(0) as u64;
+        pos.acting.current_move = if r.below(3) == 0 { ma as i16 - 1 + r.below(3) as i16 - 1 } else { r.below(ma + 2) as i16 };
+        pos.acting.strength = r.below(6) as i16;
+        pos.acting.old_state = if r.below(6) == 0 { None } else { Some(PState(STANDING | BIT_ACTIVE)) };
+        for flag in [ap::GOES_FOR_IT, ap::TOOK_SQUARE, ap::HAS_MOVED, ap::DODGING, ap::BLOOD_LUST_DISCARDS_MOVE_STACK] {
+            if r.below(3) == 0 {
+                pos.acting.flags |= flag;
+            }
+        }
+        if r.below(12) == 0 {
+            pos.acting.flags |= 1 << r.below(25);
+        }
+        // A blitzer who stood up (with and without a move made since).
+        if r.below(4) == 0 {
+            pos.acting.flags |= [ap::STANDING_UP | ap::WAS_PRONE, ap::STANDING_UP, ap::WAS_PRONE][r.below(3) as usize];
+            if r.below(4) != 0 {
+                pos.acting.flags |= ap::HAS_MOVED;
+            }
+            if r.below(3) == 0 {
+                pos.acting.old_state = Some(PState(PRONE | BIT_ACTIVE));
+            }
+        }
+        if r.below(10) == 0 {
+            pos.acting.used_skills.insert([SkillId::Horns, SkillId::Dodge, SkillId::Dauntless][r.below(3) as usize]);
+        }
+        let selected = match r.below(12) {
+            0 => NO_SLOT,
+            1 => r.below(SLOTS as u64) as Slot,
+            _ if defender >= 0 && defender < SLOTS as i16 => defender as Slot,
+            _ => NO_SLOT,
+        };
+        let mut t = TargetSel { status: ts::SELECTED, selected, committed: r.below(3) == 0, ..TargetSel::NEW };
+        if r.below(4) == 0 {
+            t.old_state = Some(PState(STANDING | BIT_ACTIVE));
+        }
+        if r.below(30) == 0 {
+            t.used_skills.insert(SkillId::Horns);
+        }
+        if r.below(30) == 0 {
+            t.status = [ts::STARTED, ts::SKIPPED, ts::CANCELED, ts::FAILED][r.below(4) as usize];
+        }
+        pos.target = if r.below(30) == 0 { None } else { Some(t) };
+        pos.folded_blitz_target = match r.below(8) {
+            0 => NO_SLOT,
+            1 => r.below(SLOTS as u64) as Slot,
+            _ => selected,
+        };
+        if r.below(30) == 0 {
+            defender = slot as i16;
+        }
+        (pos, Action::new(act::BLOCK, defender, 0))
+    }
+
+    /// The two block declarations ([`plain_block`], [`plain_blitz_block`]): wherever a fast path
+    /// answers, the machine leaves the same halt, position, dice, path and machine (the block
+    /// roll's wait with the defender's state and square delivered to the stack); wherever it
+    /// does not, nothing changed. Every number of dice occurs on both paths, and so do the
+    /// boundaries of the predicates.
+    #[test]
+    fn the_block_declarations_equal_the_machine_on_random_positions() {
+        let w = waits();
+        assert!(
+            w.block.ok && w.blitz.ok,
+            "the canonical block rolls: {} {:?} {} {} | {} {:?} {} {}",
+            w.block.ok,
+            w.block.cur,
+            w.block.n_old_state,
+            w.block.n_position,
+            w.blitz.ok,
+            w.blitz.cur,
+            w.blitz.n_old_state,
+            w.blitz.n_position
+        );
+        println!(
+            "FASTPATH block prompts: declared BLOCK {} entries under BlockRoll ({} take the defender's state, {} his square), blitz {} entries ({}, {})",
+            w.block.rest.len(),
+            w.block.n_old_state,
+            w.block.n_position,
+            w.blitz.rest.len(),
+            w.blitz.n_old_state,
+            w.blitz.n_position
+        );
+        assert!(w.block.n_old_state > 0 && w.block.n_position > 0 && w.blitz.n_old_state > 0 && w.blitz.n_position > 0);
+        let mut r = Rng(0xB10C_4B10_C4B1_0C4B);
+        let mut fx = Box::new(Fx::new());
+        let mut n = [0u32; 2];
+        let mut hits = [0u32; 2];
+        let mut misses = [[0u32; Miss::COUNT]; 2];
+        // By path: the number of dice (-3, -2, 1, 2, 3).
+        let mut dice = [[0u32; 7]; 2];
+        // Defender states that differ from the canonical one (marks, a moving base); defenders
+        // that are not the canonical square's neighbour direction; first blocks that started
+        // the turn; declarations that marked a staller; blitzes that count the square as the
+        // last of the movement (the rush mark), with Horns marked, whose defender is not the
+        // selected player, that used up the blitz of the turn.
+        let (mut odd_states, mut started, mut stallers, mut last_square, mut horns, mut other_target, mut blitz_used) =
+            (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+        let mut assisted = 0u32;
+        let mut corner = 0u32;
+        // Blitzers that stood up this activation: with the flag still set, and prone before.
+        let mut stood_up = [0u32; 2];
+        for i in 0..160_000u32 {
+            let blitz = r.below(2) == 0;
+            let (pos, a) = block_position(&mut r, blitz);
+            let at_select = r.below(12) != 0;
+            let (cur, rest) = if at_select { (w.select_cur, w.select_rest) } else { (w.move_cur, w.move_rest) };
+            let mut m0: Machine<Action> = Machine::at_decision(rest, cur);
+            match r.below(16) {
+                0 => assert!(m0.stack.insert(0, Entry::new(StepId::EndTurn))),
+                1 => {
+                    let at = r.below(m0.stack.len() as u64) as usize;
+                    m0.stack.entries_mut()[at].p[5] ^= 1;
+                }
+                2 => {
+                    let mut e = cur;
+                    e.p[4] ^= 1;
+                    m0 = Machine::at_decision(rest, e);
+                }
+                3..=8 => {
+                    let mut bare = Stack::new();
+                    for e in rest.entries() {
+                        assert!(bare.push(*e));
+                    }
+                    m0 = Machine::at_decision(bare, cur);
+                }
+                _ => {}
+            }
+            assert!(mark_holds(&m0));
+            let ctx0 = Ctx { pos, dice: SeededDice::new(i as u64), path: Path::EMPTY };
+            let mut m = m0;
+            let mut c = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            let k = blitz as usize;
+            n[k] += 1;
+            let answer = fast_or_why(&mut m, &mut c, &a);
+            assert!(mark_holds(&m), "case {i}: the mark");
+            match answer {
+                Err(why) => {
+                    misses[k][why as usize] += 1;
+                    assert!(same_machine(&m, &m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path, "case {i}: changed and gave up ({why:?})");
+                    assert!(c.dice == ctx0.dice, "case {i}: rolled and gave up");
+                }
+                Ok(h) => {
+                    hits[k] += 1;
+                    let mut gm = m0;
+                    let mut gc = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+                    let want = gm.apply_generic::<R>(&mut gc, a, &mut fx);
+                    assert_eq!(h, want, "case {i}: halt");
+                    assert!(
+                        same_machine(&m, &gm),
+                        "case {i}: machine\n fast {:?}\n want {:?}\n fast {:?}\n want {:?}",
+                        m.current(),
+                        gm.current(),
+                        m.stack.entries(),
+                        gm.stack.entries()
+                    );
+                    assert!(
+                        same_position(&c.pos, &gc.pos),
+                        "case {i}: position\n fast {:?} {:?} {:?}\n want {:?} {:?} {:?}",
+                        c.pos.acting,
+                        c.pos.g,
+                        c.pos.turn,
+                        gc.pos.acting,
+                        gc.pos.g,
+                        gc.pos.turn
+                    );
+                    assert!(c.path == gc.path && c.dice == gc.dice, "case {i}: path or dice");
+                    assert_eq!(h, Halt::Decision, "case {i}");
+                    let e = *m.current().unwrap();
+                    assert_eq!(e.step, StepId::BlockRoll, "case {i}");
+                    let nr = e.p[block_roll::NR_OF_DICE] as i32;
+                    assert!(matches!(nr, -3 | -2 | 1 | 2 | 3), "case {i}: {nr} dice");
+                    assert_eq!(c.dice.main_calls() - ctx0.dice.main_calls(), nr.unsigned_abs() as u64, "case {i}: the draws");
+                    dice[k][(nr + 3) as usize] += 1;
+                    let (p0, p1) = (&ctx0.pos, &c.pos);
+                    let (slot, defender) = (p1.acting.slot, p1.g.defender);
+                    let old = p0.board.state(defender).unwrap();
+                    odd_states += (old != PState(STANDING | BIT_ACTIVE)) as u32;
+                    let to = p0.board.coord(defender);
+                    corner += (to.pack() == 0) as u32;
+                    started += (!p0.turn[!p0.g.home_playing as usize].flag(td::TURN_STARTED)) as u32;
+                    stallers += (p1.g.stalling && !p0.g.stalling) as u32;
+                    assisted += (nr != block_roll::block_dice_count(
+                        p1.players[slot as usize].stats[stat::ST] as i32,
+                        p1.players[defender as usize].stats[stat::ST] as i32,
+                    )) as u32;
+                    if blitz {
+                        last_square += p1.acting.flag(ap::GOES_FOR_IT) as u32;
+                        horns += (p1.acting.used_skills.has(SkillId::Horns) && !p0.acting.used_skills.has(SkillId::Horns)) as u32;
+                        other_target += (p0.target.unwrap().selected != defender) as u32;
+                        blitz_used += (!p0.turn[!p0.g.home_playing as usize].flag(td::BLITZ_USED)) as u32;
+                        stood_up[0] += p0.acting.flag(ap::STANDING_UP) as u32;
+                        stood_up[1] += (p0.acting.flag(ap::WAS_PRONE) && p0.acting.old_state.is_some_and(|s| s.base() == PRONE)) as u32;
+                        assert!(p1.acting.action == Some(PlayerAction::Blitz) && p1.folded_blitz_target == NO_SLOT, "case {i}");
+                    } else {
+                        assert!(p1.acting.action == Some(PlayerAction::Block) && p0.acting.slot == NO_SLOT, "case {i}");
+                    }
+                    assert!(at_select && p1.acting.flag(ap::HAS_BLOCKED) && p1.board.state(defender).unwrap().base() == BLOCKED, "case {i}");
+                }
+            }
+        }
+        println!(
+            "FASTPATH blocks positions={n:?} [declared BLOCK, blitz] fast={hits:?} | dice [-3, -2, -, -, 1, 2, 3] {dice:?} | defender states other than \
+             standing and active {odd_states}, defenders on square (0, 0) {corner}, dice counts that differ from the bare strengths {assisted}, turns \
+             started {started}, stallers marked {stallers} | blitz: last square of the movement {last_square}, Horns marked {horns}, defender not \
+             the selected player {other_target}, blitz of the turn used up {blitz_used}"
+        );
+        for k in 0..2 {
+            let mut ranked: Vec<(u32, usize)> = misses[k].iter().copied().zip(0..).filter(|m| m.0 > 0).collect();
+            ranked.sort_by(|a, b| b.cmp(a));
+            println!("FASTPATH blocks misses of path {k} by first failed test: {ranked:?} (index = Miss as usize)");
+        }
+        assert!(hits.iter().all(|h| *h > 8_000), "{hits:?}");
+        for row in dice {
+            for at in [0, 1, 4, 5, 6] {
+                assert!(row[at] > 100, "{dice:?}");
+            }
+        }
+        for (what, count) in [
+            ("odd_states", odd_states),
+            ("assisted", assisted),
+            ("started", started),
+            ("last_square", last_square),
+            ("horns", horns),
+            ("other_target", other_target),
+            ("blitz_used", blitz_used),
+        ] {
+            assert!(count > 100, "{what}: {count}");
+        }
+        assert!(stallers > 10, "{stallers}");
+        // A blitzer who stood up is never answered here.
+        assert_eq!(stood_up[0], 0);
+        let _ = stood_up[1];
+        // Every reason of the two paths occurs.
+        for (k, why) in [
+            (0, Miss::Command),
+            (0, Miss::Stack),
+            (0, Miss::Defender),
+            (0, Miss::ActingPlayer),
+            (0, Miss::TargetSelection),
+            (0, Miss::NotSelectable),
+            (0, Miss::TurnMode),
+            (0, Miss::GameFinished),
+            (0, Miss::TimeoutEnforced),
+            (0, Miss::Square),
+            (0, Miss::SpecialMover),
+            (0, Miss::UnportedProperty),
+            (0, Miss::Negatrait),
+            (0, Miss::BlockSkill),
+            (0, Miss::PickUp),
+            (0, Miss::StandUpRoll),
+            (1, Miss::Command),
+            (1, Miss::Stack),
+            (1, Miss::Defender),
+            (1, Miss::NotBlitzWait),
+            (1, Miss::TargetSelection),
+            (1, Miss::ActingFlags),
+            (1, Miss::TurnMode),
+            (1, Miss::Square),
+            (1, Miss::Negatrait),
+            (1, Miss::BlockSkill),
+            (1, Miss::PickUp),
+            (1, Miss::Rush),
+        ] {
+            assert!(misses[k][why as usize] > 5, "path {k} {why:?}: {}", misses[k][why as usize]);
+        }
+    }
+
     /// Chains of commands on one game, as a search plays them: declarations, squares and ends
     /// of actions in a row, each applied by the fast paths (or the machine where they give up)
     /// to one machine and by the machine alone to another. The two stay the same after every
@@ -1661,8 +2923,20 @@ mod tests {
         let (mut commands, mut fast_n, mut marked_n, mut generic_between) = (0u32, 0u32, 0u32, 0u32);
         let mut turn_ends = 0u32;
         let mut chain_dodges = 0u32;
-        for game in 0..300u32 {
+        // Declared BLOCKs and blocks of a blitz answered by a fast path, and the commands the
+        // chains went on with after a block roll was resolved.
+        let mut chain_blocks = [0u32; 2];
+        let mut after_block = 0u32;
+        // Re-roll dialogs of a failed dodge raised by a fast path.
+        let mut chain_prompts = 0u32;
+        for game in 0..900u32 {
+            let mut seen_block = false;
             let mut pos = Position::blank();
+            // Team re-rolls in two games of three (the dialog of a failed dodge).
+            if game % 3 != 0 {
+                pos.turn[0].rerolls = 2;
+                pos.turn[1].rerolls = 2;
+            }
             pos.g.home_playing = r.below(2) == 0;
             for slot in 0..SLOTS as Slot {
                 if r.below(3) == 0 {
@@ -1699,11 +2973,70 @@ mod tests {
                 // turn, and this bare position has no teams to kick off with): no dodge, no
                 // rush, no carrier into an end zone. Squares off the pitch, occupied squares,
                 // players that stand up and players that cannot be selected stay in.
-                if !matches!(m.current().map(|e| e.step), Some(StepId::InitSelecting) | Some(StepId::InitMoving)) {
+                // (Blocks are in as well: a declared BLOCK and a blitz on a standing opponent
+                // next to the player, up to the block roll, whose first die the machine then
+                // resolves on both sides; the chain goes on where that leaves one of the waits.)
+                let waiting = m.current().map(|e| e.step);
+                if !matches!(
+                    waiting,
+                    Some(StepId::InitSelecting) | Some(StepId::InitMoving) | Some(StepId::BlockRoll) | Some(StepId::SelectBlitzTarget) | Some(StepId::MoveDodge)
+                ) {
                     break;
                 }
+                // The re-roll dialog of a failed dodge (a fast path raised it, or the machine):
+                // the machine takes the answer on both sides.
+                if waiting == Some(StepId::MoveDodge) {
+                    let b = Action::new(if r.below(3) == 0 { act::DECLINE_RE_ROLL } else { act::USE_RE_ROLL }, 0, 0);
+                    let h = m.apply_generic::<R>(&mut c, b, &mut fx);
+                    let want = gm.apply_generic::<R>(&mut gc, b, &mut fx);
+                    assert_eq!(h, want, "game {game} step {step}: the dodge re-roll");
+                    assert!(same_machine(&m, &gm) && same_position(&c.pos, &gc.pos) && c.dice == gc.dice, "game {game} step {step}: the dodge re-roll");
+                    if h != Halt::Decision {
+                        break;
+                    }
+                    continue;
+                }
                 let acting = c.pos.acting.slot;
-                let a = if acting == NO_SLOT && r.below(8) == 0 {
+                // A standing opponent next to `slot`.
+                let victim = |pos: &Position, slot: Slot| -> Option<Slot> {
+                    let at = pos.board.coord(slot);
+                    if !at.is_on_pitch() {
+                        return None;
+                    }
+                    at.neighbours().iter().filter(|n| n.is_on_pitch()).map(|n| pos.board.player_at(*n)).find(|o| {
+                        *o != NO_SLOT
+                            && crate::board::is_home_slot(*o) != crate::board::is_home_slot(slot)
+                            && pos.board.state(*o).is_some_and(|s| s.base() == STANDING)
+                    })
+                };
+                let blitz_block = waiting == Some(StepId::InitSelecting)
+                    && acting != NO_SLOT
+                    && c.pos.acting.action == Some(PlayerAction::BlitzMove)
+                    && c.pos.target.is_some();
+                let a = if waiting == Some(StepId::BlockRoll) {
+                    Action::new(act::BLOCK_CHOICE, 0, 0)
+                } else if waiting == Some(StepId::SelectBlitzTarget) {
+                    match victim(&c.pos, acting) {
+                        Some(o) => Action::new(act::SELECT_PLAYER, o as i16, 0),
+                        None => break,
+                    }
+                } else if blitz_block && victim(&c.pos, acting).is_some() {
+                    Action::new(act::BLOCK, victim(&c.pos, acting).unwrap() as i16, 0)
+                } else if acting == NO_SLOT && r.below(10) == 0 && {
+                    let team = if c.pos.g.home_playing { 0 } else { 32 };
+                    (team..team + 32).any(|s| c.pos.board.state(s as Slot).is_some_and(|st| st.is_active() && st.base() == STANDING) && victim(&c.pos, s as Slot).is_some())
+                } {
+                    let team = if c.pos.g.home_playing { 0 } else { 32 };
+                    let slot = (team..team + 32)
+                        .map(|s| s as Slot)
+                        .find(|s| c.pos.board.state(*s).is_some_and(|st| st.is_active() && st.base() == STANDING) && victim(&c.pos, *s).is_some())
+                        .unwrap();
+                    if r.below(2) == 0 {
+                        Action::new(act::ACTIVATE_BLOCK, slot as i16, victim(&c.pos, slot).unwrap() as i16)
+                    } else {
+                        Action::new(act::ACTIVATE, slot as i16, PlayerAction::Blitz as i16)
+                    }
+                } else if acting == NO_SLOT && r.below(8) == 0 {
                     // The turn ends (until the half does: the kick-off of this bare position
                     // does not come back, and the chain ends there).
                     Action::new(act::END_TURN, 0, 0)
@@ -1743,6 +3076,9 @@ mod tests {
                         marked_n += marked as u32;
                         turn_ends += (a.kind == act::END_TURN) as u32;
                         chain_dodges += (a.kind == act::MOVE && c.pos.acting.flag(ap::DODGING)) as u32;
+                        chain_prompts += (m.current().map(|e| e.step) == Some(StepId::MoveDodge)) as u32;
+                        chain_blocks[0] += (a.kind == act::ACTIVATE_BLOCK) as u32;
+                        chain_blocks[1] += (a.kind == act::BLOCK) as u32;
                         h
                     }
                     None => {
@@ -1752,6 +3088,8 @@ mod tests {
                 };
                 let want = gm.apply_generic::<R>(&mut gc, a, &mut fx);
                 commands += 1;
+                after_block += (seen_block && a.kind != act::BLOCK_CHOICE) as u32;
+                seen_block |= a.kind == act::BLOCK_CHOICE;
                 assert_eq!(h, want, "game {game} step {step}: halt");
                 assert!(mark_holds(&m), "game {game} step {step}: the mark");
                 assert!(same_machine(&m, &gm), "game {game} step {step}: machine");
@@ -1770,5 +3108,9 @@ mod tests {
         assert!(turn_ends > 300, "{turn_ends}");
         println!("FASTPATH chains dodges by a fast path: {chain_dodges}");
         assert!(chain_dodges > 50, "{chain_dodges}");
+        println!("FASTPATH chains blocks by a fast path [declared BLOCK, blitz]: {chain_blocks:?}, commands after a resolved block roll: {after_block}");
+        assert!(chain_blocks.iter().all(|n| *n > 30) && after_block > 100, "{chain_blocks:?} {after_block}");
+        println!("FASTPATH chains re-roll dialogs of a failed dodge raised by a fast path: {chain_prompts}");
+        assert!(chain_prompts > 30, "{chain_prompts}");
     }
 }
