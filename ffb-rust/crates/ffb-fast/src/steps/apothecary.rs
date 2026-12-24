@@ -180,9 +180,9 @@ fn first_type(pos: &Position, home: bool) -> i16 {
     }
 }
 
-/// The value of `ParamKey::InjuryResultShared`: the result (`Injury::pack`, 25 bits) and above
+/// The value of `ParamKey::InjuryResultShared`: the result (`Injury::pack`, 26 bits) and above
 /// it the status and regeneration bits of the state word.
-const SHARED_STATE_SHIFT: u8 = 25;
+const SHARED_STATE_SHIFT: u8 = 26;
 
 /// The engine's holders of one published result hold one object: after each execution of the
 /// running step the driver writes its result into every stack step that holds the same one

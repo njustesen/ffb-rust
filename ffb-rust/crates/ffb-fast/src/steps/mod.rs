@@ -652,6 +652,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Intercept => intercept::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::FoulAppearance => foul_appearance::command(ctx, e, a, fx),
+        StepId::ProjectileVomit => projectile_vomit::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
         StepId::GettingEven => getting_even::command(ctx, e, a, fx),
         StepId::Animosity => animosity::command(ctx, e, a, fx),

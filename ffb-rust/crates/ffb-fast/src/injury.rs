@@ -52,15 +52,16 @@
 //! An injury result is seven values: the defender, the apothecary mode, the injury (PRONE,
 //! STUNNED, KNOCKED OUT, a casualty, or RESERVE after an apothecary), whether the armour
 //! broke, the attacker, whether the apothecary is asked for (DO_REQUEST), and the injury type.
-//! They pack into 25 bits ([`Injury`]), so a result travels as a parameter value and rests in
+//! They pack into 26 bits ([`Injury`]), so a result travels as a parameter value and rests in
 //! two payload words. No side store (in the machine or in `Position`) is used: everything a
 //! rule the fast core plays reads of a result fits these bits, a store would have to be
 //! filled, emptied and compared at every decision, and `Ctx` is built by a struct literal in
 //! every test module. What the engine's result holds beyond this (dice, modifier names, the
 //! lasting injury, the send-to-box turn) is report data. A drop-player context is the result
-//! plus its five flags ([`DropCtx`], 30 bits; no label and no victim state key are held). A
-//! steady-footing context is an injury type ([`fall`]) or a drop-player context ([`Sfc`], 31
-//! bits).
+//! plus its five flags ([`DropCtx`], 31 bits; no victim state key is held, and the label is the
+//! one its kind names, `kind::context_label`). A steady-footing context is an injury type
+//! ([`fall`]) or a drop-player context ([`Sfc`], 31 bits; never of a kind with the third kind
+//! bit, which the steady-footing steps never take).
 //!
 //! The contexts rest in the step that took them only from the publish to that step's own
 //! `start`, inside one run between two decisions: in words the engine step's JSON has no
@@ -96,7 +97,7 @@ use crate::geom::{
 use crate::machine::Fx;
 use crate::moves::update_move_squares;
 use crate::props::prop;
-use crate::pstate::{BADLY_HURT, BANNED, HIT_ON_GROUND, KNOCKED_OUT, PRONE, RESERVE, RIP, SERIOUS_INJURY, STUNNED};
+use crate::pstate::{BADLY_HURT, BANNED, HIT_ON_GROUND, KNOCKED_OUT, PRONE, RESERVE, RIP, SERIOUS_INJURY, STUNNED, UNKNOWN};
 use crate::rules::Ctx;
 use crate::select::has_ball;
 #[cfg(test)]
@@ -156,10 +157,46 @@ pub mod kind {
     /// (with one: the acting player of a team with the Fan Interaction prayer); only with the
     /// apothecary mode CROWD_PUSH.
     pub const CROWD_PUSH: u8 = 7;
+    /// `InjuryTypeStab` (an attacker without `grantsSppFromSpecialActionsCas`); the mode
+    /// DEFENDER. A result whose armour held has no injury (`pstate::UNKNOWN`). Its drop-player
+    /// context goes to the label DEFENDER_DROPPED (`StabBehaviour`).
+    pub const STAB: u8 = 8;
+    /// `InjuryTypeStabForSpp` (the attacker has `grantsSppFromSpecialActionsCas`); otherwise as
+    /// [`STAB`].
+    pub const STAB_FOR_SPP: u8 = 9;
+    /// `InjuryTypeProjectileVomit`: the mode DEFENDER (the vomit hit the defender; its context
+    /// goes to DEFENDER_DROPPED) or ATTACKER (the vomiter hit himself and is the result's
+    /// attacker; ATTACKER_DROPPED). A result whose armour held has no injury
+    /// (`pstate::UNKNOWN`).
+    pub const PROJECTILE_VOMIT: u8 = 10;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
     pub(super) const SPECIAL_CODE: i32 = 3;
+    /// The kinds from this one on set the third kind bit; the two low bits are the kind less
+    /// this.
+    pub(super) const HIGH: u8 = 8;
+    /// The kinds of the third kind bit.
+    pub(super) const HIGH_KINDS: u8 = 3;
+
+    /// A result of this kind leaves its drop-player context's label to the kind and the mode:
+    /// the label the context goes to (`DropPlayerContext::label`), `None` for a context without
+    /// one.
+    pub const fn context_label(k: u8, mode: crate::enums::ApothecaryMode) -> Option<crate::enums::Label> {
+        match k {
+            STAB | STAB_FOR_SPP => Some(crate::enums::Label::DEFENDER_DROPPED),
+            PROJECTILE_VOMIT if matches!(mode, crate::enums::ApothecaryMode::Attacker) => {
+                Some(crate::enums::Label::ATTACKER_DROPPED)
+            }
+            PROJECTILE_VOMIT => Some(crate::enums::Label::DEFENDER_DROPPED),
+            _ => None,
+        }
+    }
+
+    /// A result of this kind can have no injury (`saved_by_armour` leaves none).
+    pub const fn may_have_no_injury(k: u8) -> bool {
+        matches!(k, STAB | STAB_FOR_SPP | PROJECTILE_VOMIT)
+    }
 
     /// The kind the fourth code stands for with this mode.
     pub const fn special_of(mode: crate::enums::ApothecaryMode) -> Option<u8> {
@@ -207,13 +244,20 @@ impl Injury {
         kind: kind::GFI,
     };
 
-    /// 25 bits: bit 0 set, the injury (3 bits), armour broken, the mode (4 bits), the defender
-    /// (6 bits), the attacker + 1 (7 bits), the request, the kind (2 bits: GFI, DODGE, BLOCK,
-    /// or "the kind of the mode", `kind::special_of`). Never 0. A FOUL, TTM_LANDING or
-    /// TTM_HIT_PLAYER with another mode than its own does not come back from `unpack` as it
-    /// went in.
+    /// 26 bits: bit 0 set, the injury (3 bits; 7 is no injury, `pstate::UNKNOWN`), armour
+    /// broken, the mode (4 bits), the defender (6 bits), the attacker + 1 (7 bits), the
+    /// request, the kind (2 bits: GFI, DODGE, BLOCK, or "the kind of the mode",
+    /// `kind::special_of`; with bit 25 set the kind less `kind::HIGH`). Never 0. A FOUL,
+    /// TTM_LANDING or TTM_HIT_PLAYER with another mode than its own does not come back from
+    /// `unpack` as it went in.
     pub const fn pack(self) -> i32 {
-        let kind_code = if self.kind > kind::BLOCK { kind::SPECIAL_CODE } else { self.kind as i32 };
+        let kind_code = if self.kind >= kind::HIGH {
+            (self.kind - kind::HIGH) as i32 | 4
+        } else if self.kind > kind::BLOCK {
+            kind::SPECIAL_CODE
+        } else {
+            self.kind as i32
+        };
         let o = match self.base {
             STUNNED => 1,
             KNOCKED_OUT => 2,
@@ -221,6 +265,7 @@ impl Injury {
             SERIOUS_INJURY => 4,
             RIP => 5,
             RESERVE => 6,
+            UNKNOWN => 7,
             _ => 0,
         };
         let attacker = if self.attacker == NO_SLOT { 0 } else { self.attacker as i32 + 1 };
@@ -236,7 +281,7 @@ impl Injury {
     /// The result of a packed value; `None` for 0 ("no result") and for a value [`Injury::pack`]
     /// does not make.
     pub const fn unpack(v: i32) -> Option<Injury> {
-        if v & 1 == 0 || v >> 25 != 0 {
+        if v & 1 == 0 || v >> 26 != 0 {
             return None;
         }
         let base = match v >> 1 & 7 {
@@ -247,14 +292,19 @@ impl Injury {
             4 => SERIOUS_INJURY,
             5 => RIP,
             6 => RESERVE,
-            _ => return None,
+            _ => UNKNOWN,
         };
         let attacker = v >> 15 & 0x7f;
         if attacker > SLOTS as i32 {
             return None;
         }
         let mode = ApothecaryMode::from_u8((v >> 5 & 15) as u8);
-        let kind = if v >> 23 & 3 == kind::SPECIAL_CODE {
+        let kind = if v >> 25 & 1 == 1 {
+            if (v >> 23 & 3) as u8 >= kind::HIGH_KINDS {
+                return None;
+            }
+            (v >> 23 & 3) as u8 + kind::HIGH
+        } else if v >> 23 & 3 == kind::SPECIAL_CODE {
             match kind::special_of(mode) {
                 Some(k) => k,
                 None => return None,
@@ -312,10 +362,16 @@ impl DropCtx {
     const ARMOUR_BREAK: i32 = 1 << 27;
     const DROPPED: i32 = 1 << 28;
     const WITHOUT_KNOCKDOWN: i32 = 1 << 29;
+    /// Bit 25 of the injury (the third kind bit).
+    const HIGH_KIND: i32 = 1 << 30;
+    /// The injury's low 25 bits.
+    const LOW: i32 = 0x1ff_ffff;
 
-    /// The injury in the low 25 bits, a flag per bit above: 30 bits. Never 0.
+    /// The injury's low 25 bits, a flag per bit above, and the injury's bit 25 in bit 30: 31
+    /// bits. Never 0 and never negative.
     pub const fn pack(self) -> i32 {
-        let mut v = self.injury.pack();
+        let i = self.injury.pack();
+        let mut v = i & DropCtx::LOW | (i >> 25 & 1) * DropCtx::HIGH_KIND;
         if self.end_turn {
             v |= DropCtx::END_TURN;
         }
@@ -335,10 +391,10 @@ impl DropCtx {
     }
 
     pub const fn unpack(v: i32) -> Option<DropCtx> {
-        if v >> 30 != 0 {
+        if v < 0 {
             return None;
         }
-        let Some(injury) = Injury::unpack(v & 0x1ff_ffff) else { return None };
+        let Some(injury) = Injury::unpack(v & DropCtx::LOW | (v >> 30 & 1) << 25) else { return None };
         Some(DropCtx {
             injury,
             end_turn: v & DropCtx::END_TURN != 0,
@@ -388,6 +444,8 @@ impl Sfc {
         match v & 3 {
             1 if fall::is_known(v >> 2) => Some(Sfc::Type(v >> 2)),
             1 => None,
+            // (A context with the third kind bit packs above bit 30 and is not taken: no
+            // steady-footing step is given one.)
             code => match DropCtx::unpack((v >> 2) << 1 | 1) {
                 Some(d) if code == 2 => Some(Sfc::Drop(d)),
                 Some(d) if code == 3 => Some(Sfc::DropDeferred(d)),
@@ -739,6 +797,68 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
 }
 
+/// `handle_injury` for `InjuryTypeStab` / `InjuryTypeStabForSpp` with injury modifiers
+/// (`StabBehaviour`, apothecary mode DEFENDER): the stab of `attacker` on `defender`
+/// (`injury_type_stab.rs`, `modification_aware_handle_injury`). The armour roll (**D6, D6**)
+/// takes the attacker's armour modifiers for a stab (`ArmorModifierFactory` with `isStab`: of
+/// the bb2025 skills only A Sneaky Pair; the Iron Hard Skin modifier is worth 0); armour the
+/// dice did not break is a result without an injury (`saved_by_armour`: `pstate::UNKNOWN`), no
+/// prone placement (`failed_armour_places_prone` is false). Broken: the injury roll with the
+/// stab's injury modifiers (Stunty and Thick Skull as [`injury_roll`] applies them; Mighty
+/// Blow and the other block modifiers do not apply to a stab).
+///
+/// `None`, no die drawn: an attacker with A Sneaky Pair (its modifier on the armour roll the
+/// dice did not break, else on the injury roll) or an injury modification skill (Master
+/// Assassin and the others: the alternate context), a defender who is not plain but for a
+/// chainsaw (a stab adds no chainsaw), or who has a niggling injury (its injury modifier is not
+/// held); and as [`handle_fall`] for the outcome.
+pub fn handle_stab<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
+    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
+        return None;
+    }
+    let a = &ctx.pos.players[attacker as usize];
+    let d = &ctx.pos.players[defender as usize];
+    if !plain_but_chainsaw(d) || d.niggling > 0 || has_modification_skill(a) || a.has_skill(SkillId::ASneakyPair) {
+        return None;
+    }
+    let k = if a.has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) { kind::STAB_FOR_SPP } else { kind::STAB };
+    let stabbed = Injury { defender, mode: ApothecaryMode::Defender, attacker, kind: k, ..Injury::FALL };
+    if !armour_roll(ctx, defender, 0) {
+        return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..stabbed });
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..stabbed })
+}
+
+/// `handle_injury` for `InjuryTypeProjectileVomit` (`StepProjectileVomit`): the vomit of
+/// `attacker` on `defender` in the mode DEFENDER, or on himself in the mode ATTACKER
+/// (`defender == attacker`; SELF_INJURY_HAS_ATTACKER: the vomiter is his own attacker). The
+/// armour roll (**D6, D6**, `do_armor_roll`) takes no modifier; armour the dice did not break
+/// is a result without an injury (`saved_by_armour`: `pstate::UNKNOWN`), no prone placement.
+/// Broken: the injury roll with the vomit's injury modifiers (`isVomitLike`: no skill modifier
+/// of the attacker; Stunty and Thick Skull as [`injury_roll`] applies them).
+///
+/// `None`, no die drawn: an attacker with an injury modification skill (the alternate
+/// context), a defender who is not plain but for a chainsaw (the vomit adds no armour
+/// modifier) or who has a niggling injury (its injury modifier is not held); and as
+/// [`handle_fall`] for the outcome.
+pub fn handle_vomit<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
+    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
+        return None;
+    }
+    let a = &ctx.pos.players[attacker as usize];
+    let d = &ctx.pos.players[defender as usize];
+    if !plain_but_chainsaw(d) || d.niggling > 0 || has_modification_skill(a) {
+        return None;
+    }
+    let hit = Injury { defender, mode, attacker, kind: kind::PROJECTILE_VOMIT, ..Injury::FALL };
+    if !armour_roll(ctx, defender, 0) {
+        return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit });
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+}
+
 /// `handle_injury` for `InjuryTypeBlock` in the mode USE_ARMOUR_MODIFIERS_ONLY_AGAINST_TEAM_MATES
 /// with the attacker's chainsaw allowed, apothecary mode ANIMAL_SAVAGERY (the lash-out of
 /// `AnimalSavageryBehaviour::lash_out`): the attacker's Claws and Mighty Blow count on the
@@ -1035,6 +1155,10 @@ pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
     // weapon.
     if pos.players[slot as usize].has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE) {
         pos.g.secret_weapon_used[slot as usize / TEAM_SLOTS] |= 1 << (slot as usize % TEAM_SLOTS);
+    }
+    // A result without an injury (a stab the armour held) changes nothing more.
+    if injury.base == UNKNOWN {
+        return Ok(());
     }
     let current = pos.board.state(slot);
     let set = match current.and_then(|c| rank(c.base())) {

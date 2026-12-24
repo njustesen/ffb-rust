@@ -3,11 +3,14 @@
 //!
 //! Ported: the step without a drop-player context, which goes on and changes nothing; and
 //! with one the fast core made (`injury::DropCtx`): the player is dropped unless he already
-//! was (`injury::drop_player`), END_TURN (when the context ends the turn) and INJURY_RESULT
-//! are published, and the move squares are redone.
+//! was or the armour break the context requires did not happen (`injury::drop_player`),
+//! END_TURN (when the context ends the turn) and INJURY_RESULT are published, the move squares
+//! are redone, and the step goes to the context's label (the one its result's kind and mode
+//! name, `injury::kind::context_label`: DEFENDER_DROPPED for a stab and a vomit on the
+//! defender, ATTACKER_DROPPED for a vomit on the vomiter), else on.
 //!
-//! Unported: a context of another kind (`Recv::Unknown`: one that needs an armour break, a
-//! label, a victim state key), a Ball and Chain player placed prone, and the Pro answer.
+//! Unported: a context of another kind (`Recv::Unknown`: a label of its own, a victim state
+//! key), a Ball and Chain player placed prone, and the Pro answer.
 //!
 //! The context is taken (consumed) and rests in two words the engine's JSON has no field for,
 //! from DROP_PLAYER_CONTEXT to `start` in the same run. SUCCESSFUL_PRO is consumed as in the
@@ -15,6 +18,7 @@
 
 use crate::dice::Dice;
 use crate::enums::ParamKey;
+use crate::injury::kind::context_label;
 use crate::injury::{drop_player, DropCtx};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
@@ -28,7 +32,7 @@ pub const FIELDS: &[Field] = &[];
 pub const UNSET: &[&str] =
     &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll", "dropPlayerContext", "playerId", "skill"];
 
-/// The context taken (`DropCtx::pack`, 19 bits): the low 16 bits and the rest. Both 0 at
+/// The context taken (`DropCtx::pack`, 31 bits): the low 16 bits and the rest. Both 0 at
 /// every decision the fast core plays (see `crate::injury`).
 pub const CONTEXT_LOW: usize = 0;
 pub const CONTEXT_HIGH: usize = 1;
@@ -60,7 +64,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if update_move_squares(pos, jumping).is_err() {
         return Flow::Unported;
     }
-    Flow::Next
+    // The context's label (the one its kind names).
+    match context_label(c.injury.kind, c.injury.mode) {
+        Some(label) => Flow::Goto(label),
+        None => Flow::Next,
+    }
 }
 
 /// `set_parameter` with `consumes_parameter`: both keys are consumed.

@@ -230,6 +230,11 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // "for SPP" type has one (the fast core tells the two apart by that alone).
         Some("crowdpush") if o.get("attackerId").is_none_or(Value::is_null) => kind::CROWD_PUSH,
         Some("crowdpushForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::CROWD_PUSH,
+        // The stab, mode DEFENDER (the round trip below refuses another).
+        Some("stab") => kind::STAB,
+        Some("stabForSpp") => kind::STAB_FOR_SPP,
+        // The vomit, mode DEFENDER or ATTACKER (checked below).
+        Some("projectileVomit") => kind::PROJECTILE_VOMIT,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -237,9 +242,15 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         None | Some(Value::Null) => ffb_fast::board::NO_SLOT,
         Some(id) => id.as_str().and_then(|id| map.slot(id)).ok_or_else(|| bad("attackerId"))?,
     };
-    let base = o.get("injury").and_then(Value::as_i64).ok_or_else(|| bad("injury"))?;
-    if !(ffb_fast::pstate::PRONE as i64..=ffb_fast::pstate::RESERVE as i64).contains(&base)
-        || base == ffb_fast::pstate::BANNED as i64
+    let base = match o.get("injury") {
+        // A stab or vomit the armour held has no injury (`saved_by_armour`); no other result is
+        // without one.
+        None | Some(Value::Null) if kind::may_have_no_injury(k) => ffb_fast::pstate::UNKNOWN as i64,
+        v => v.and_then(Value::as_i64).ok_or_else(|| bad("injury"))?,
+    };
+    if base != ffb_fast::pstate::UNKNOWN as i64
+        && (!(ffb_fast::pstate::PRONE as i64..=ffb_fast::pstate::RESERVE as i64).contains(&base)
+            || base == ffb_fast::pstate::BANNED as i64)
     {
         return Err(bad("injury"));
     }
@@ -270,6 +281,18 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
     // The packing must hold the value (a state outside its table would not come back).
     if Injury::unpack(injury.pack()) != Some(injury) {
         return Err(bad("injury"));
+    }
+    // A stab the fast core makes: mode DEFENDER; a vomit: DEFENDER, or ATTACKER on the vomiter
+    // as his own attacker; either with an injury exactly when the armour broke.
+    if kind::may_have_no_injury(k) {
+        let mode_held = match injury.mode {
+            ffb_fast::enums::ApothecaryMode::Defender => true,
+            ffb_fast::enums::ApothecaryMode::Attacker => k == kind::PROJECTILE_VOMIT && injury.attacker == injury.defender,
+            _ => false,
+        };
+        if !mode_held || (injury.base == ffb_fast::pstate::UNKNOWN) == injury.armor_broken {
+            return Err(bad("injury"));
+        }
     }
     let passed = !o.get("preRegeneration").and_then(Value::as_bool).unwrap_or(true);
     let w = injury.words();
@@ -725,6 +748,19 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // The throw and the hand-over of a player that declared the MOVE form.
         EngineAction::Pass { coord } => Some(Action::new(act::PASS, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::HandOff { receiver_id } => Some(Action::new(act::HAND_OFF, map.slot(receiver_id)? as i16, 0)),
+        // A stab or a vomit declared with its defender (the declaration and CLIENT_BLOCK with
+        // the block kind).
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action: choice @ (PlayerActionChoice::Stab | PlayerActionChoice::ProjectileVomit),
+            block_defender_id: Some(target),
+        } => {
+            let declared = match choice {
+                PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
+                _ => ffb_fast::enums::PlayerAction::ProjectileVomit,
+            };
+            Some(Action::new(act::ACTIVATE_WITH_TARGET, map.slot(player_id)? as i16, declared as i16 | (map.slot(target)? as i16) << 8))
+        }
         // A foul declared with the player to foul.
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Foul, block_defender_id: Some(target) } => {
             Some(Action::new(

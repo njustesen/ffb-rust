@@ -218,7 +218,33 @@ pub struct BlockParams {
 /// `Block::build_sequence` (JUMP_UP before FOUL_APPEARANCE, no STAND_UP; with the
 /// HANDLE_DROP_PLAYER_CONTEXT of the attacker's fall).
 pub fn block(fx: &mut Fx, params: &BlockParams) {
-    emit(fx, &templates!(2)[block_shape(params)], |seq| block_build(seq, params));
+    block_with_kinds(fx, params, 0);
+}
+
+/// The block kinds of `BlockParams` / `BlitzBlockParams` (`using_stab`, `using_chainsaw`,
+/// `using_vomit`, `using_breathe_fire`, `using_chomp`), one bit each.
+pub mod kinds {
+    pub const STAB: u8 = 1 << 0;
+    pub const CHAINSAW: u8 = 1 << 1;
+    pub const VOMIT: u8 = 1 << 2;
+    pub const BREATHE_FIRE: u8 = 1 << 3;
+    pub const CHOMP: u8 = 1 << 4;
+}
+
+/// [`block`] with the block kinds `k` ([`kinds`]).
+pub fn block_with_kinds(fx: &mut Fx, params: &BlockParams, k: u8) {
+    emit(fx, &templates!(2)[block_shape(params)], |seq| block_build(seq, params, k));
+}
+
+/// The INIT_BLOCKING parameters of the five block kinds.
+fn kind_params(k: u8) -> [(K, i32); 5] {
+    [
+        (K::UsingStab, (k & kinds::STAB != 0) as i32),
+        (K::UsingChainsaw, (k & kinds::CHAINSAW != 0) as i32),
+        (K::UsingVomit, (k & kinds::VOMIT != 0) as i32),
+        (K::UsingBreatheFire, (k & kinds::BREATHE_FIRE != 0) as i32),
+        (K::UsingChomp, (k & kinds::CHOMP != 0) as i32),
+    ]
 }
 
 /// With a defender the activation block has its SET_DEFENDER.
@@ -226,17 +252,18 @@ fn block_shape(params: &BlockParams) -> usize {
     (params.block_defender != crate::board::NO_SLOT) as usize
 }
 
-fn block_build(seq: &mut Builder, params: &BlockParams) {
+fn block_build(seq: &mut Builder, params: &BlockParams, k: u8) {
     let fl = Label::END_BLOCKING as i32;
     let defender_dropped = Label::DEFENDER_DROPPED as i32;
     let attacker_dropped = Label::ATTACKER_DROPPED as i32;
+    let using = kind_params(k);
     let init = [
         (K::GotoLabelOnEnd, fl),
-        (K::UsingStab, 0),
-        (K::UsingChainsaw, 0),
-        (K::UsingVomit, 0),
-        (K::UsingBreatheFire, 0),
-        (K::UsingChomp, 0),
+        using[0],
+        using[1],
+        using[2],
+        using[3],
+        using[4],
         (K::AskForBlockKind, 0),
         (K::PublishDefender, 0),
         (K::BlockDefenderId, params.block_defender as i32),
@@ -394,21 +421,27 @@ pub struct BlitzBlockParams {
 /// REMOVE_TARGET_SELECTION_STATE (retaining the model data) after the pushback, after the
 /// falls and at the end.
 pub fn blitz_block(fx: &mut Fx, params: &BlitzBlockParams) {
-    emit(fx, &templates!(1)[0], |seq| blitz_block_build(seq, params));
+    blitz_block_with_kinds(fx, params, 0);
 }
 
-fn blitz_block_build(seq: &mut Builder, params: &BlitzBlockParams) {
+/// [`blitz_block`] with the block kinds `k` ([`kinds`]).
+pub fn blitz_block_with_kinds(fx: &mut Fx, params: &BlitzBlockParams, k: u8) {
+    emit(fx, &templates!(1)[0], |seq| blitz_block_build(seq, params, k));
+}
+
+fn blitz_block_build(seq: &mut Builder, params: &BlitzBlockParams, k: u8) {
     let fl = Label::END_BLOCKING as i32;
     let defender_dropped = Label::DEFENDER_DROPPED as i32;
     let attacker_dropped = Label::ATTACKER_DROPPED as i32;
     let drop_falling = Label::DROP_FALLING_PLAYERS;
+    let using = kind_params(k);
     let init = [
         (K::GotoLabelOnEnd, fl),
-        (K::UsingStab, 0),
-        (K::UsingChainsaw, 0),
-        (K::UsingVomit, 0),
-        (K::UsingBreatheFire, 0),
-        (K::UsingChomp, 0),
+        using[0],
+        using[1],
+        using[2],
+        using[3],
+        using[4],
         (K::AskForBlockKind, 0),
         (K::PublishDefender, params.publish_defender as i32),
         (K::BlockDefenderId, params.block_defender as i32),
@@ -1011,8 +1044,13 @@ mod tests {
         }
         check("move", &sets, move_shape, move_build);
 
-        let sets: Vec<BlockParams> = slots.iter().map(|&block_defender| BlockParams { block_defender }).collect();
-        check("block", &sets, block_shape, block_build);
+        let mut sets = Vec::new();
+        for &block_defender in &slots {
+            for k in [0, kinds::STAB, kinds::CHAINSAW | kinds::CHOMP, 31] {
+                sets.push((BlockParams { block_defender }, k));
+            }
+        }
+        check("block", &sets, |p| block_shape(&p.0), |seq, p| block_build(seq, &p.0, p.1));
 
         check("select_blitz_target", &[(), ()], |_| 0, |seq, _| select_blitz_target_build(seq));
         check("end_moving_ending_the_action", &[(), ()], |_| 0, |seq, _| end_moving_ending_the_action_build(seq));
@@ -1031,10 +1069,12 @@ mod tests {
         let mut sets = Vec::new();
         for block_defender in slots {
             for publish_defender in bools {
-                sets.push(BlitzBlockParams { block_defender, publish_defender });
+                for k in [0, kinds::STAB, kinds::VOMIT | kinds::BREATHE_FIRE] {
+                    sets.push((BlitzBlockParams { block_defender, publish_defender }, k));
+                }
             }
         }
-        check("blitz_block", &sets, |_| 0, blitz_block_build);
+        check("blitz_block", &sets, |_| 0, |seq, p| blitz_block_build(seq, &p.0, p.1));
 
         let sets: Vec<PassParams> = squares.iter().map(|&target_coordinate| PassParams { target_coordinate }).collect();
         check("pass", &sets, |_| 0, pass_build);
@@ -1141,7 +1181,9 @@ mod tests {
             let p = FoulParams { defender: if i & 1 != 0 { 40 } else { crate::board::NO_SLOT }, using_chainsaw: i & 2 != 0 };
             assert_eq!(pushed(|fx| foul(fx, &p)), whole(|seq| foul_build(seq, &p)));
             let p = BlockParams { block_defender: if i & 1 != 0 { 40 } else { crate::board::NO_SLOT } };
-            assert_eq!(pushed(|fx| block(fx, &p)), whole(|seq| block_build(seq, &p)));
+            assert_eq!(pushed(|fx| block(fx, &p)), whole(|seq| block_build(seq, &p, 0)));
+            let k = if i & 2 != 0 { kinds::STAB } else { 0 };
+            assert_eq!(pushed(|fx| block_with_kinds(fx, &p, k)), whole(|seq| block_build(seq, &p, k)));
         }
     }
 

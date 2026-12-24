@@ -10,7 +10,9 @@
 //!
 //! Unported, each at its branch: the return from the block-kind choice (turn mode
 //! SELECT_BLOCK_KIND) and the question itself (`ask_for_block_kind`); a block without a
-//! defender that has to wait for one (the commands of this step are not ported); the Kick 'em and Putrid Regurgitation actions (they mark a skill used).
+//! defender that has to wait for one (the commands of this step are not ported); every action
+//! but BLOCK, BLITZ, BLITZ_MOVE, STAB and PROJECTILE_VOMIT with a defender (Kick 'em and Putrid Regurgitation
+//! mark a skill used; the others were not looked into).
 //!
 //! Payload: the label, the defender (slot + 1, 0 = none) and one word of flags. The multiple
 //! block defender has no word; MULTI_BLOCK_DEFENDER_ID with a player is `Recv::Unknown`.
@@ -143,9 +145,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if flag(e, F_ASK_FOR_BLOCK_KIND) {
         return Flow::Unported;
     }
-    // Kick 'em and Putrid Regurgitation mark their skill used here.
+    // Kick 'em and Putrid Regurgitation mark their skill used here (STAB marks nothing).
     let slot = pos.acting.slot;
-    if slot != NO_SLOT && !matches!(action, None | Some(PlayerAction::Block) | Some(PlayerAction::Blitz) | Some(PlayerAction::BlitzMove)) {
+    if slot != NO_SLOT
+        && !matches!(
+            action,
+            None | Some(PlayerAction::Block)
+                | Some(PlayerAction::Blitz)
+                | Some(PlayerAction::BlitzMove)
+                | Some(PlayerAction::Stab)
+                | Some(PlayerAction::ProjectileVomit)
+        )
+    {
         return Flow::Unported;
     }
     pos.g.defender = defender;

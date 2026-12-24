@@ -6,10 +6,10 @@
 //! built with a TARGET_PLAYER_ID.
 //!
 //! Payload: the action status (0 = waiting for the skill use) and the trigger (0 = BLOCK, as
-//! `seqs::trickster_trigger`). `phase` bits 0-1: `using_trickster` (0 not asked, 1 no, 2 yes);
-//! bits 2-6: using stab, chainsaw, vomit, breathe fire, chomp; bit 7: a TARGET_PLAYER_ID was
-//! given. OLD_DEFENDER_STATE is read only after the skill was used; it is held (word 2) because
-//! the engine step shows it in its JSON.
+//! `seqs::trickster_trigger`); word 3 ([`KINDS`]) bits 0-4: using stab, chainsaw, vomit,
+//! breathe fire, chomp. `phase` bits 0-1: `using_trickster` (0 not asked, 1 no, 2 yes); bit 7:
+//! a TARGET_PLAYER_ID was given. OLD_DEFENDER_STATE is read only after the skill was used; it
+//! is held (word 2) because the engine step shows it in its JSON.
 
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::Dice;
@@ -29,32 +29,35 @@ pub const TRIGGER: usize = 1;
 /// The step waits below a re-roll offer of the activation (Bone Head in a block) with it.
 pub const OLD_DEFENDER_STATE: usize = 2;
 
+/// The five block kinds, one bit each ([`K_STAB`] ...): the step's JSON shows them, and the
+/// step can lie unexecuted below a waiting step of its sequence (the vomit re-roll offer).
+pub const KINDS: usize = 3;
+
 pub const PH_USING_MASK: u8 = 0b11;
 pub const PH_NOT_ASKED: u8 = 0;
 pub const PH_NOT_USING: u8 = 1;
 pub const PH_USING: u8 = 2;
-pub const PH_STAB: u8 = 1 << 2;
-pub const PH_CHAINSAW: u8 = 1 << 3;
-pub const PH_VOMIT: u8 = 1 << 4;
-pub const PH_BREATHE_FIRE: u8 = 1 << 5;
-pub const PH_CHOMP: u8 = 1 << 6;
+pub const K_STAB: i16 = 1 << 0;
+pub const K_CHAINSAW: i16 = 1 << 1;
+pub const K_VOMIT: i16 = 1 << 2;
+pub const K_BREATHE_FIRE: i16 = 1 << 3;
+pub const K_CHOMP: i16 = 1 << 4;
 /// A TARGET_PLAYER_ID was given at build time (the player himself is not held).
 pub const PH_TARGET_GIVEN: u8 = 1 << 7;
-const PH_REPLACES_BLOCK: u8 = PH_STAB | PH_CHAINSAW | PH_VOMIT | PH_BREATHE_FIRE | PH_CHOMP;
 
 pub const FIELDS: &[Field] = &[
     Field::new("status", STATUS, FieldKind::Names(&["WAITING_FOR_SKILL_USE", "SKILL_CHOICE_YES"]), 0),
     Field::new("tricksterTrigger", TRIGGER, FieldKind::Names(&["BLOCK", "HYPNOTIC_GAZE", "STAR_PLAYER_RULE"]), 0),
     Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
+    Field::bit("usingStab", KINDS, 0),
+    Field::bit("usingChainsaw", KINDS, 1),
+    Field::bit("usingVomit", KINDS, 2),
+    Field::bit("usingBreatheFire", KINDS, 3),
+    Field::bit("usingChomp", KINDS, 4),
 ];
 /// `usingTrickster: false` loads as "not asked": the engine step never stays on the stack
 /// with it (it is set on the way to the next step).
 pub const UNSET: &[&str] = &[
-    "usingStab",
-    "usingChainsaw",
-    "usingVomit",
-    "usingBreatheFire",
-    "usingChomp",
     "lastTurnMode",
     "fieldCoordinates",
     "usingTrickster",
@@ -102,7 +105,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             let attacker = pos.acting.slot;
             let attacker_cancels = attacker != NO_SLOT
                 && has_skill_with_prop(&pos.players[attacker as usize], prop::CANCELS_CAN_MOVE_BEFORE_BEING_BLOCKED);
-            let replaces_block = e.phase & PH_REPLACES_BLOCK != 0;
+            let replaces_block = e.p[KINDS] != 0;
             let trigger = e.p[TRIGGER] as i32;
             if defender_has_trickster
                 && (trigger != trickster_trigger::HYPNOTIC_GAZE || is_gaze_attempted(pos))
@@ -126,14 +129,22 @@ fn set_bit(e: &mut Entry, bit: u8, v: i32) {
     }
 }
 
+fn set_kind(e: &mut Entry, bit: i16, v: i32) {
+    if v != 0 {
+        e.p[KINDS] |= bit;
+    } else {
+        e.p[KINDS] &= !bit;
+    }
+}
+
 /// `set_parameter`; nothing is consumed.
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
-        ParamKey::UsingStab => set_bit(e, PH_STAB, p.v),
-        ParamKey::UsingChainsaw => set_bit(e, PH_CHAINSAW, p.v),
-        ParamKey::UsingVomit => set_bit(e, PH_VOMIT, p.v),
-        ParamKey::UsingBreatheFire => set_bit(e, PH_BREATHE_FIRE, p.v),
-        ParamKey::UsingChomp => set_bit(e, PH_CHOMP, p.v),
+        ParamKey::UsingStab => set_kind(e, K_STAB, p.v),
+        ParamKey::UsingChainsaw => set_kind(e, K_CHAINSAW, p.v),
+        ParamKey::UsingVomit => set_kind(e, K_VOMIT, p.v),
+        ParamKey::UsingBreatheFire => set_kind(e, K_BREATHE_FIRE, p.v),
+        ParamKey::UsingChomp => set_kind(e, K_CHOMP, p.v),
         // OLD_DEFENDER_STATE: stored; read only after the skill was used, which is unported.
         ParamKey::OldDefenderState => match crate::steps::block_ball_and_chain::state_word(p.v) {
             Some(w) => e.p[OLD_DEFENDER_STATE] = w,
@@ -286,14 +297,14 @@ mod tests {
     fn the_parameters_are_stored() {
         let mut e = Entry::new(StepId::Trickster);
         for (key, bit) in [
-            (ParamKey::UsingStab, PH_STAB),
-            (ParamKey::UsingChainsaw, PH_CHAINSAW),
-            (ParamKey::UsingVomit, PH_VOMIT),
-            (ParamKey::UsingBreatheFire, PH_BREATHE_FIRE),
-            (ParamKey::UsingChomp, PH_CHOMP),
+            (ParamKey::UsingStab, K_STAB),
+            (ParamKey::UsingChainsaw, K_CHAINSAW),
+            (ParamKey::UsingVomit, K_VOMIT),
+            (ParamKey::UsingBreatheFire, K_BREATHE_FIRE),
+            (ParamKey::UsingChomp, K_CHOMP),
         ] {
             assert_eq!(set_param(&mut e, &Param { key, v: 1 }), Recv::Pass);
-            assert_eq!(e.phase & bit, bit);
+            assert_eq!(e.p[KINDS] & bit, bit);
         }
         let before = e;
         for key in [ParamKey::TricksterTrigger, ParamKey::TargetPlayerId] {
