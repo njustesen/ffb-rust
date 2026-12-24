@@ -9,6 +9,7 @@
 pub mod cache;
 pub mod cache_run;
 pub mod census;
+mod codec;
 pub mod convert;
 pub mod enum_maps;
 pub mod harness;
