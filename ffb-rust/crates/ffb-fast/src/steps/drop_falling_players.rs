@@ -219,6 +219,8 @@ mod tests {
 
     /// `defender_falling_rolls_injury`: the block injury of the defender in a steady-footing
     /// context; no turnover.
+    /// engine: step_drop_falling_players.rs::a_stripped_ball_leaves_no_safe_pair_of_hands_from_the_switch_on
+    /// (the 1121 rows: loose, not eligible; not loose, eligible).
     #[test]
     fn a_falling_defender_gets_the_block_injury() {
         let mut e = Entry::new(StepId::DropFallingPlayers);
@@ -270,6 +272,48 @@ mod tests {
         c.pos.players[DEF as usize].set_skills(skills);
         assert!(c.pos.players[DEF as usize].has_prop(prop::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN));
         assert_eq!(run(&mut c), Flow::Unported);
+    }
+
+    /// engine: step_drop_falling_players.rs::a_falling_players_rooted_bit_stays_on_the_field
+    #[test]
+    fn a_falling_players_rooted_bit_stays_on_the_field() {
+        let mut c = Ctx { pos: game(FALLING, FALLING).pos, dice: Fixed(&[1, 1, 1, 1], 0), path: Path::EMPTY };
+        for s in [ATT, DEF] {
+            c.pos.players[s as usize].stats[crate::state::stat::AV] = 9;
+            let st = c.pos.board.state(s).unwrap().change_rooted(true);
+            c.pos.board.set_state(s, st);
+        }
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut Entry::new(StepId::DropFallingPlayers), &mut fx), Flow::Next);
+        assert!(c.pos.board.state(ATT).unwrap().is_rooted());
+        assert!(c.pos.board.state(DEF).unwrap().is_rooted());
+    }
+
+    /// engine: step_drop_falling_players.rs::a_failed_block_on_a_chainsaw_player_gets_no_chainsaw_modifier_from_the_switch_on
+    /// (the 1121 side): the defender's Chainsaw adds nothing to the falling attacker's armour
+    /// roll (4 + 4 against 9 holds; with the 3 it would break).
+    #[test]
+    fn a_failed_block_on_a_chainsaw_player_gets_no_chainsaw_modifier() {
+        let mut c = Ctx { pos: game(FALLING, STANDING).pos, dice: Fixed(&[4, 4], 0), path: Path::EMPTY };
+        c.pos.players[ATT as usize].stats[crate::state::stat::AV] = 9;
+        c.pos.players[DEF as usize].stats[crate::state::stat::AV] = 9;
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(crate::enums::SkillId::Chainsaw);
+        c.pos.players[DEF as usize].set_skills(skills);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut Entry::new(StepId::DropFallingPlayers), &mut fx), Flow::Next);
+        let want = Sfc::DropDeferred(drop_ctx(ATT, ApothecaryMode::Attacker, PRONE, false));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
+        assert_eq!(c.dice.main_calls(), 2);
+    }
+
+    /// engine: step_drop_falling_players.rs::a_falling_player_off_the_field_gets_no_block_injury
+    #[test]
+    fn a_falling_player_off_the_field_gets_no_block_injury() {
+        let mut c = game(FALLING, FALLING);
+        c.pos.board.remove_coord(ATT);
+        c.pos.board.remove_coord(DEF);
+        assert_eq!(run(&mut c), Flow::Next);
     }
 
     /// `set_parameter_old_defender_state`, `set_parameter_ball_knocked_loose`.

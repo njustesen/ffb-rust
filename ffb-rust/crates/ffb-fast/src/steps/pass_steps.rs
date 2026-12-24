@@ -695,12 +695,14 @@ pub mod missed_pass {
 /// INTERCEPTION, the mode before it goes to the pass state) and its answers (nobody, the first
 /// player who can, a named player who can); the interception roll (one D6 against the agility
 /// plus [`modifiers`](intercept::modifiers)) when it fails and nothing is offered: the turn
-/// mode is restored, INTERCEPTOR_ID none, the failure label. The interceptor and the fact that
-/// the question was answered live in the pass state (`Scalars::interceptor`,
+/// mode is restored, INTERCEPTOR_ID none, the failure label; a successful roll: the ball stops,
+/// the turn mode is restored, INTERCEPTOR_ID and INTERCEPTION_SUCCESSFUL go to RESOLVE_PASS
+/// (the ball to the interceptor) and END_PASSING (the turnover), the next step. The interceptor
+/// and the fact that the question was answered live in the pass state (`Scalars::interceptor`,
 /// `Scalars::interceptor_chosen`), as in the engine.
 ///
-/// Unported, each at its branch: a successful roll (after the die: RESOLVE_PASS and END_PASSING
-/// do not play an interception); a failed roll of an interceptor with Consummate Professional
+/// Unported, each at its branch: a candidate who intercepts easily (the dialog's skill, a flat
+/// 2+; before the question); a failed roll of an interceptor with Consummate Professional
 /// (the optional modifier), Pro or an unused skill that re-rolls a single die, or to whom a team
 /// re-roll is offered (after the die); a thrower who does not PASS (bombs, the dump-off) or
 /// whose passes are not intercepted; a pass state without a result; a step that holds anything
@@ -831,6 +833,15 @@ pub mod intercept {
             return Flow::Unported;
         }
         if !pos.g.interceptor_chosen {
+            // A candidate who intercepts easily goes on the dialog and makes the roll a flat 2+
+            // (`interception_skill`); not played here.
+            let mut s = 0;
+            while s < SLOTS {
+                if can_try(pos, thrower, s as Slot) && pos.players[s].has_prop(prop::CAN_INTERCEPT_EASILY) {
+                    return Flow::Unported;
+                }
+                s += 1;
+            }
             // The interception question (`enter_interception_mode`).
             pos.g.pass_old_turn_mode = Some(pos.g.turn_mode);
             set_turn_mode(pos, TurnMode::Interception);
@@ -841,9 +852,14 @@ pub mod intercept {
             let p = &pos.players[interceptor as usize];
             let minimum = (p.stats[stat::AG] as i32 + modifiers(pos, interceptor)).max(2);
             let roll = ctx.dice.d6(RollKind::Interception);
-            // A success: the ball goes to the interceptor in the steps after this one.
+            // A success stops the ball (a pass, not a bomb: see above); the ball goes to the
+            // interceptor in StepResolvePass, the turn over in StepEndPassing.
             if reroll::skill_roll_successful(roll, minimum) {
-                return Flow::Unported;
+                pos.g.ball_moving = false;
+                restore_turn_mode(pos);
+                fx.publish(ParamKey::InterceptorId, interceptor as i32);
+                fx.publish(ParamKey::InterceptionSuccessful, 1);
+                return Flow::Next;
             }
             // `offerRescue`: the optional modifier, and what the re-roll dialog would list.
             if p.has_skill(SkillId::ConsummateProfessional)
@@ -881,12 +897,11 @@ pub mod intercept {
         start(ctx, e, fx)
     }
 
-    /// `set_parameter`; nothing is consumed. An interceptor is not held.
+    /// `set_parameter`; nothing is consumed. The step's own interceptor is not held: on this
+    /// edition the step reads the pass state's (`Scalars::interceptor`).
     pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
-        match p.key {
-            ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
-            ParamKey::InterceptorId if p.v != NO_PLAYER as i32 => return Recv::Unknown,
-            _ => {}
+        if p.key == ParamKey::GotoLabelOnFailure {
+            e.p[GOTO_ON_FAILURE] = p.v as i16;
         }
         Recv::Pass
     }
@@ -897,8 +912,7 @@ pub mod intercept {
 /// The engine step has no JSON field; what it receives (PASS_ACCURATE, CATCHER_ID) is kept in
 /// `Entry::phase`: bit 7 the accurate pass, the bits below the catcher as slot + 1.
 ///
-/// Unported: a bomb; a pass that left the pitch (the throw-in); an interception (the
-/// parameters of one are `Recv::Unknown`).
+/// Unported: a bomb; a pass that left the pitch (the throw-in).
 pub mod resolve_pass {
     use crate::board::{Slot, NO_SLOT, SLOTS};
     use crate::dice::Dice;
@@ -911,6 +925,10 @@ pub mod resolve_pass {
 
     pub const PH_ACCURATE: u8 = 1 << 7;
     pub const PH_CATCHER: u8 = 0x7f;
+    /// INTERCEPTOR_ID (slot + 1, 0 = none) and INTERCEPTION_SUCCESSFUL (1), received from
+    /// StepIntercept in the same run of steps (no decision lies between: never loaded).
+    pub const INTERCEPTOR: usize = 0;
+    pub const INTERCEPTED: usize = 1;
 
     pub const FIELDS: &[Field] = &[];
     pub const UNSET: &[&str] = &[];
@@ -919,6 +937,19 @@ pub mod resolve_pass {
         let pos = &mut ctx.pos;
         if matches!(pos.g.thrower_action, Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)) {
             return Flow::Unported;
+        }
+        // `interception_successful`: the ball goes to the interceptor's square; a successful
+        // interception is a catch (no catch mode).
+        if e.p[INTERCEPTED] != 0 {
+            let interceptor = e.p[INTERCEPTOR];
+            if interceptor != 0 {
+                let c = pos.board.coord((interceptor - 1) as Slot);
+                if c.is_some() {
+                    pos.g.ball = c;
+                }
+            }
+            fx.publish(ParamKey::PassAccurate, 0);
+            return Flow::Next;
         }
         let target = pos.g.pass_coordinate;
         // `state.getResult() == ACCURATE`: the game's pass result; the published PASS_ACCURATE
@@ -981,8 +1012,16 @@ pub mod resolve_pass {
                 };
                 e.phase = e.phase & !PH_CATCHER | w;
             }
-            ParamKey::InterceptorId if p.v != NO_PLAYER as i32 => return Recv::Unknown,
-            ParamKey::InterceptionSuccessful if p.v != 0 => return Recv::Unknown,
+            ParamKey::InterceptorId => {
+                e.p[INTERCEPTOR] = if p.v == NO_PLAYER as i32 {
+                    0
+                } else if p.v >= 0 && p.v < SLOTS as i32 {
+                    p.v as i16 + 1
+                } else {
+                    return Recv::Unknown;
+                };
+            }
+            ParamKey::InterceptionSuccessful => e.p[INTERCEPTED] = (p.v != 0) as i16,
             _ => {}
         }
         Recv::Pass
@@ -1669,8 +1708,9 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(intercept::start(&mut c, &mut e, &mut fx), Flow::Goto(Label::RESOLVE_PASS));
         assert!(published(&fx).is_empty());
-        assert_eq!(intercept::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: 4 }), Recv::Unknown);
+        assert_eq!(intercept::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: 4 }), Recv::Pass);
         assert_eq!(intercept::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: NO_PLAYER as i32 }), Recv::Pass);
+        assert_eq!(e.p[1..], [0; 5]);
         assert_eq!(c.dice.calls, 0);
     }
 
@@ -1721,11 +1761,22 @@ mod tests {
             assert_eq!(published(&fx), none);
             assert_eq!((c.pos.g.turn_mode, c.pos.g.interceptor, c.pos.g.ball_moving, c.dice.1), (TurnMode::Regular, OPP, false, 1));
         }
-        // A success is not played here; the die is drawn.
+        // `successful_interception_publishes_interceptor_id`: a 5 succeeds; the ball stops, the
+        // turn mode is back, INTERCEPTOR_ID and INTERCEPTION_SUCCESSFUL, the next step.
         let (mut c, mut e) = intercept_rig(&[5], pass_result::INACCURATE);
+        c.pos.g.ball_moving = true;
         assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
-        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new()), Flow::Unported);
-        assert_eq!(c.dice.1, 1);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::InterceptorId, OPP as i32), (ParamKey::InterceptionSuccessful, 1)]);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.interceptor, c.pos.g.ball_moving, c.dice.1), (TurnMode::Regular, OPP, false, 1));
+        // A candidate who intercepts easily is not asked here.
+        let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::Yoink]));
+        if c.pos.players[OPP as usize].has_prop(prop::CAN_INTERCEPT_EASILY) {
+            assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+            assert_eq!(c.pos.g.turn_mode, TurnMode::Regular);
+        }
         // The accurate pass is +3: the 5 fails. A fumbled one has no modifier: a 2 fails.
         for (result, die) in [(pass_result::ACCURATE, &[5][..]), (pass_result::FUMBLE, &[2][..])] {
             let die: &'static [i32] = if die[0] == 5 { &[5] } else { &[2] };
@@ -1748,6 +1799,24 @@ mod tests {
         let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
         e.p[2] = 3;
         assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// engine: step_intercept.rs::a_player_who_cannot_catch_is_not_an_interceptor: a No Hands
+    /// opponent under the ruler is no interceptor (nobody: the failure label); an ordinary
+    /// opponent beside him still is one (the question is asked).
+    #[test]
+    fn a_player_who_cannot_catch_is_not_an_interceptor() {
+        use crate::state::pass_result;
+        let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::NoHands]));
+        assert!(c.pos.players[OPP as usize].has_prop(prop::PREVENT_CATCH));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(intercept::start(&mut c, &mut e, &mut fx), Flow::Goto(Label::RESOLVE_PASS));
+        assert_eq!(published(&fx), vec![(ParamKey::InterceptorId, NO_PLAYER as i32)]);
+        c.pos.board.set_coord(OPP + 1, Coord::new(14, 7));
+        c.pos.board.set_state(OPP + 1, PState(STANDING));
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, OPP as i16, 0), &mut Fx::new()), Flow::Unported);
     }
 
     /// `InterceptionModifierFactory` (bb2025 collection, skill modifiers).
@@ -1855,9 +1924,26 @@ mod tests {
         c.pos.g.out_of_bounds = true;
         assert_eq!(resolve(&mut c, false, NO_SLOT).0, Flow::Unported);
         assert_eq!(resolve(&mut game(PlayerAction::ThrowBomb), true, MATE).0, Flow::Unported);
+        // `intercepted_pass_moves_ball_to_interceptor`: the ball to the interceptor's square, no
+        // catch mode, PASS_ACCURATE taken back.
+        let mut c = game(PlayerAction::Pass);
+        c.pos.board.set_coord(OPP, Coord::new(13, 7));
         let mut e = Entry::new(StepId::ResolvePass);
-        assert_eq!(resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 1 }), Recv::Unknown);
-        assert_eq!(resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: 3 }), Recv::Unknown);
+        assert_eq!(resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: OPP as i32 }), Recv::Pass);
+        assert_eq!(resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 1 }), Recv::Pass);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(resolve_pass::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassAccurate, 0)]);
+        assert_eq!(c.pos.g.ball, Coord::new(13, 7));
+        // `a_stale_interceptor_id_without_a_success_flag_does_not_move_the_ball`.
+        let mut c = game(PlayerAction::Pass);
+        c.pos.board.set_coord(OPP, Coord::new(13, 7));
+        let mut e = Entry::new(StepId::ResolvePass);
+        assert_eq!(resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: OPP as i32 }), Recv::Pass);
         assert_eq!(resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 0 }), Recv::Pass);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(resolve_pass::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_ne!(c.pos.g.ball, c.pos.board.coord(OPP));
+        assert_eq!(resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: 999 }), Recv::Unknown);
     }
 }

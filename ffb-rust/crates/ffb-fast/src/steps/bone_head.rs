@@ -486,6 +486,16 @@ mod tests {
         assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (2, 1));
     }
 
+    /// engine: bone_head_behaviour.rs::declined_reroll_marks_the_target_selection_failed
+    #[test]
+    fn a_declined_re_roll_marks_the_target_selection_failed() {
+        let mut c = with_bank(&[1], 2);
+        c.pos.target = Some(crate::state::TargetSel::NEW);
+        let (_, label, c, _) = drive_answer(c, Some(act::DECLINE_RE_ROLL));
+        assert_eq!(label, Label::END_SELECTING);
+        assert_eq!(c.c.pos.target.map(|t| t.status), Some(crate::state::ts::FAILED));
+    }
+
     /// An accepted team re-roll takes one from the bank and rolls again: 2+ goes on, a second
     /// failure is final (no second offer).
     #[test]

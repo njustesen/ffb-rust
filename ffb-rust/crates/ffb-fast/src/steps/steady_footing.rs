@@ -501,6 +501,8 @@ mod tests {
     /// `declined_offer_answer_fails_the_step`, `success_on_roll_six_returns_next_step`,
     /// `success_publishes_end_turn_false_for_active_player`,
     /// `failure_on_low_roll_goes_to_failure_label`.
+    /// engine: step_steady_footing.rs::seed48_injury_type_name_context_resolves_acting_player_and_rolls
+    /// (the GFI type context names no player: the acting player rolls one d6).
     #[test]
     fn the_roll_is_asked_for_and_made() {
         let (mut c, mut e) = steady(&[6]);
@@ -525,6 +527,18 @@ mod tests {
         // Another command is not held.
         let (mut c, mut e) = steady(&[]);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
+    }
+
+    /// engine: step_steady_footing.rs::from_the_switch_revert_end_turn_false_keeps_the_turnover
+    /// (the 0909-on side): with REVERT_END_TURN false a success takes nothing back.
+    #[test]
+    fn revert_end_turn_false_keeps_the_turnover() {
+        let (mut c, mut e) = steady(&[6]);
+        assert_eq!(give(&mut e, ParamKey::RevertEndTurn, 0), Recv::Pass);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Next);
+        assert!(!published(&fx).iter().any(|p| p.0 == ParamKey::EndTurn));
+        assert_eq!(c.dice.1, 1);
     }
 
     /// The re-roll of a failed roll: offered once with the team re-roll; accepted it is spent

@@ -1478,6 +1478,69 @@ mod tests {
         assert_eq!(c.pos.g.home_additional_assists, 1);
     }
 
+    /// engine: step_end_turn.rs::additional_assist_cleared_at_real_turn_end_even_without_turn_started
+    #[test]
+    fn the_additional_assist_is_cleared_without_a_started_turn() {
+        let mut c = ctx();
+        c.pos.g.home_playing = true;
+        c.pos.turn[0].turn_nr = 1;
+        c.pos.turn[0].set_flag(td::TURN_STARTED, false);
+        c.pos.g.home_additional_assists = 1;
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!(c.pos.g.home_additional_assists, 0);
+    }
+
+    /// engine: step_end_turn.rs::dodgy_snack_enhancement_cleared_at_end_of_drive
+    #[test]
+    fn the_dodgy_snack_is_cleared_at_the_end_of_the_drive() {
+        let mut c = ctx();
+        c.pos.turn[0].turn_nr = 8;
+        c.pos.turn[1].turn_nr = 8;
+        place(&mut c.pos, 3, 5, 5, STANDING);
+        c.pos.players[3].stats[crate::state::stat::AV] = 9;
+        c.pos.players[3].stats[crate::state::stat::MA] = 6;
+        assert!(c.pos.g.overlay.add(3, crate::state::ov::SNACK, 0));
+        assert_eq!((c.pos.av(3), c.pos.ma(3)), (8, 5));
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert!(!c.pos.g.overlay.has(3, crate::state::ov::SNACK));
+        assert_eq!((c.pos.av(3), c.pos.ma(3)), (9, 6));
+    }
+
+    /// engine: step_end_turn.rs::touchdown_on_the_last_turn_of_the_game_keeps_once_per_drive_marks
+    #[test]
+    fn a_touchdown_that_ends_the_game_keeps_the_once_per_drive_marks() {
+        let mut c = ctx();
+        c.pos.g.half = 2;
+        c.pos.turn[0].turn_nr = 8;
+        c.pos.turn[1].turn_nr = 8;
+        touchdown(&mut c);
+        place(&mut c.pos, 6, 5, 5, STANDING);
+        c.pos.used[6].insert(SkillId::BeerBarrelBash);
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!(c.pos.g.score, [1, 0]);
+        assert!(c.pos.used[6].has(SkillId::BeerBarrelBash));
+    }
+
+    /// A touchdown on turn 8 of the first half ends the half, not the game: the second half
+    /// starts with its kick-off, no END_GAME. The half-2 cases are in
+    /// `a_touchdown_that_ends_the_game_keeps_the_once_per_drive_marks` and
+    /// `the_unported_branches_report_themselves`.
+    /// engine: step_end_turn.rs::a_half_one_turn_eight_touchdown_is_not_the_end_of_the_game
+    #[test]
+    fn a_half_one_turn_eight_touchdown_starts_the_second_half() {
+        let mut c = ctx();
+        c.pos.turn[0].turn_nr = 8;
+        c.pos.turn[1].turn_nr = 8;
+        touchdown(&mut c);
+        let (flow, _, fx) = run(&mut c);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.pos.g.score, [1, 0]);
+        assert_eq!((c.pos.g.half, c.pos.g.turn_mode), (2, TurnMode::Setup));
+        let ids: Vec<StepId> = fx.pushed().iter().map(|e| e.step).collect();
+        assert_eq!(ids[0], StepId::InitKickoff);
+        assert!(!ids.contains(&StepId::EndGame));
+    }
+
     /// util_player.rs `refresh_players_for_turn_start`: the transitions per base, the stunned
     /// player of the team now playing, the used-Pro bit, the once-per-turn skills.
     #[test]

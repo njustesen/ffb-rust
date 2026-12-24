@@ -2012,3 +2012,36 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
   - **Parity debts added:** EndMoving `move_start` has no JSON key and no entry refusal;
     interception modifiers checked by diff runs only; successful interception, crowd push,
     raising a player natively are Unported.
+- **2026-12-24 (later): tuning passes five to nine, porting to 99.62 %, block classes, test
+  ledger.** Every merge of the tuning and porting lines got both crates' tests and a full
+  matrix on the combined tree before `fast-core` moved; differences=0 at every push.
+  - **Native share** (full matrix, 13,612 games): 98.94 -> 99.19 -> 99.29 -> 99.38 (overlay of
+    per-position player changes: hatred, snacks; MA/AV read through `pos.ma` / `pos.av`)
+    -> 99.42 (16-bit stored player states `PState::to_word`; Hit and Run declined, pinned
+    follow-up, Claws with Mighty Blow, chainsaw armour, FallDown square (0,0)) -> 99.62
+    (inducement window with no purchase, successful interception, bribes used in a bridge
+    test, moveStart (0,0) in GoForIt and Jump). Hand-backs 120,183 -> 39,341.
+  - **Speed** (lineman, seeds 1-20, fork + apply, ns per decision): pass five 238, six 202,
+    seven 179, eight 162, nine about 157 quiet (tails: the rest of a run answered by a fast
+    path at the turn end and action end; a blitzer's end of action as one command). On the
+    merged tree, busy machine: 190 ns, 374x the engine; release `--verify-fastpath`
+    0 mismatches on 18,885 decisions; blitz Block fast path 75.4 %.
+  - **Merge lessons:** changed payload encodings (`sq_word` squares, compact state words) broke
+    fast-path and block-class code that wrote or read the words directly; a textually clean
+    merge is not a semantic one, so the combined tree is always tested and matrix-run.
+  - **Withdrawn idea:** incremental reachable squares (the list is anchored on the mover's
+    square; nearly everything changes per step). Lazy reachable squares stays the only large
+    lever on that cost.
+  - **F16 block outcome classes** (`block_class.rs`, branch `fast-core-search`; user decision
+    12-24, also in `ALPHA_BACKLOG.md`): faces merged only where provably one game for this
+    attacker, defender, position and stack. 13.16 M comparisons equal; 4.1 / 10.5 / 16.8
+    outcomes on average for 1 / 2 / 3 dice.
+  - **F14.3 unit-test ledger** (`docs/fast/UNIT_TEST_LEDGER.md`): of the 2,270 engine tests in
+    the BB2025 steps, generators and skill behaviours, 1,828 apply to the fast design;
+    1,022 ported, 806 wait for their step, 0 known gaps. The workspace's 17,660 tests:
+    9,007 in scope for the BB2025 rules, 8,653 out of scope (other editions, client, server,
+    harness).
+  - **User rules of the day:** parity runs cache the slow engine's side so later runs execute
+    only the fast engine (being built); subagents run on Opus.
+  - **Robustness item:** `setup::execute` loops forever on a team with no players (only in
+    artificial positions); the machine has no step bound.

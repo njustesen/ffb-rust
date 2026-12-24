@@ -154,6 +154,9 @@ pub mod act {
     /// players: the players in the command's order in `Action::path`. Only `StepEndTurn` takes
     /// it (the secret weapons to bribe for).
     pub const BRIBE_PLAYERS: u8 = 37;
+    /// `Action::BuyInducements` that buys nothing and hires nobody (every list empty). Only
+    /// `StepBuyInducements` takes it.
+    pub const BUY_NOTHING: u8 = 38;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

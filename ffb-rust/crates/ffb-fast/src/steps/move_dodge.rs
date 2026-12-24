@@ -1167,6 +1167,49 @@ mod tests {
         assert_eq!(c.dice.main_calls(), 2);
     }
 
+    /// engine: step_move_dodge.rs::break_tackle_not_needed_is_not_consumed: a roll that
+    /// succeeds without Break Tackle leaves the skill unused and asks nothing.
+    #[test]
+    fn break_tackle_not_needed_is_not_consumed() {
+        let mut c = break_tackler(&[6], 5, 0);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Next);
+        assert_eq!(e.p[RE_ROLL_USED], 0);
+        assert!(!c.pos.used[3].has(SkillId::BreakTackle) && !c.pos.acting.used_skills.has(SkillId::BreakTackle));
+    }
+
+    /// engine: step_move_dodge.rs::success_publishes_re_roll_used_false: a plain success
+    /// publishes RE_ROLL_USED false after the roll.
+    #[test]
+    fn a_success_publishes_re_roll_used_false() {
+        let mut c = ctx(&[3]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Next);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::DodgeRoll, v: 3 }));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::ReRollUsed, v: 0 }));
+        assert!(fx.published(3).is_none());
+    }
+
+    /// engine: step_move_dodge.rs::the_arm_bar_answer_fails_the_dodge_from_the_switch_on (the
+    /// fixed half): the arm bar answer after a team-re-rolled, failed dodge spends no second
+    /// re-roll, rolls no die and goes to the failure label.
+    #[test]
+    fn the_arm_bar_answer_after_a_re_rolled_dodge_falls() {
+        let mut c = dodger_with(&[], None, 1);
+        opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::ArmBar));
+        let mut e = entry();
+        set_param(&mut e, &Param { key: ParamKey::DodgeRoll, v: 1 });
+        reroll::set_action(&mut e.p[RE_ROLL_USED], RR_SHIFT, action::DODGE);
+        reroll::set_source(&mut e.p[RE_ROLL_USED], RR_SHIFT, source::TEAM);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, 40, 0), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.main_calls()), (1, 0));
+        assert_eq!(
+            fx.published(0),
+            Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Type(fall::dodge_for_spp(40)).pack() })
+        );
+    }
+
     #[test]
     fn the_retry_keeps_the_die_and_adds_two() {
         let mut c = ctx(&[]);

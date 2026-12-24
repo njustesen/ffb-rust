@@ -170,6 +170,10 @@ pub mod pass_steps;
 use pass_steps::{animosity, bombardier, dispatch_passing, hand_over, intercept, missed_pass, pass, pass_block, resolve_pass};
 // The kick-off.
 pub mod setup;
+// The start of the game.
+pub mod buy_inducements;
+pub mod prayers;
+pub mod riotous_rookies;
 
 /// How a JSON field of an engine step maps to a payload word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -239,6 +243,9 @@ pub enum FieldKind {
     /// keyword its place in `keyword::NAMES`, a custom keyword of the match's players
     /// `keyword::OFFICIAL` + its place among them). Any other name refuses the step.
     Keyword,
+    /// A sum of gold or a team value → the number of thousands. A number that is no whole
+    /// thousand, or does not fit the word, refuses the step.
+    Thousands,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
@@ -517,6 +524,9 @@ wired! {
     ResolvePass => resolve_pass,
     HandOver => hand_over,
     EndPassing => end_passing,
+    BuyInducements => buy_inducements,
+    RiotousRookies => riotous_rookies,
+    Prayers => prayers,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -559,6 +569,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The answers that name several players: only StepEndTurn reads them.
     if matches!(a.kind, crate::rules::act::ARGUE_PLAYERS | crate::rules::act::BRIBE_PLAYERS) && e.step != StepId::EndTurn {
+        return Flow::Unported;
+    }
+    // The empty purchase: only StepBuyInducements reads it.
+    if a.kind == crate::rules::act::BUY_NOTHING && e.step != StepId::BuyInducements {
         return Flow::Unported;
     }
     // The keyword to get even with: only StepApothecary reads it.
@@ -628,6 +642,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::CoinChoice => coin_choice::command(ctx, e, a, fx),
         StepId::ReceiveChoice => receive_choice::command(ctx, e, a, fx),
         StepId::Mvp => mvp::command(ctx, e, a, fx),
+        StepId::BuyInducements => buy_inducements::command(ctx, e, a, fx),
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
         StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
         StepId::RightStuff => right_stuff::command(ctx, e, a, fx),
@@ -637,6 +652,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Intercept => intercept::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::FoulAppearance => foul_appearance::command(ctx, e, a, fx),
+        StepId::ProjectileVomit => projectile_vomit::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
         StepId::GettingEven => getting_even::command(ctx, e, a, fx),
         StepId::Animosity => animosity::command(ctx, e, a, fx),

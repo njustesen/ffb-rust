@@ -496,6 +496,23 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
     }
 
+    /// engine: step_right_stuff.rs::failed_landing_ignores_the_throwers_single_die_reroll: the
+    /// thrower's single-die re-roll skill (Thinking Man's Troll) is not the thrown player's, so
+    /// a failed landing without a team re-roll is offered nothing.
+    #[test]
+    fn a_failed_landing_ignores_the_throwers_single_die_re_roll() {
+        let mut c = game(&[2, 3, 4]);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::ThinkingMansTroll);
+        c.pos.players[THROWER as usize].set_skills(skills);
+        assert!(c.pos.players[THROWER as usize].has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD));
+        let mut e = step(0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(e.p[STATE] & AWAITING, 0);
+        assert_eq!(published(&fx)[1].0, ParamKey::SteadyFootingContext);
+    }
+
     /// The fumble of a thrower whose team-mates land safely; the players whose skills shape
     /// the dialog are not held.
     #[test]

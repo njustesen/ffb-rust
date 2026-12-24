@@ -311,6 +311,18 @@ mod tests {
         }
     }
 
+    /// engine: foul_appearance_behaviour.rs::a_failed_foul_appearance_reverts_the_stand_up_only_before_the_switch_in_bb2025
+    /// (the bb2025 0909-on row): the stand-up is not taken back, the player stays standing.
+    #[test]
+    fn a_failed_foul_appearance_keeps_the_stand_up() {
+        let mut c = rolls(game(PlayerAction::Block, OPP).pos, &[1]);
+        c.pos.board.set_coord(ATT, crate::geom::Coord::new(5, 5));
+        c.pos.board.set_state(ATT, crate::pstate::PState(crate::pstate::STANDING | crate::pstate::BIT_ACTIVE));
+        c.pos.acting.set_flag(ap::STANDING_UP, true);
+        assert_eq!(start(&mut c, &mut entry(), &mut Fx::new()), Flow::Goto(Label::END_BLOCKING));
+        assert_eq!(c.pos.board.state(ATT).map(|s| s.base()), Some(crate::pstate::STANDING));
+    }
+
     /// A failed first roll with a team re-roll waits; a decline fails, an accept spends the
     /// re-roll and rolls again, and the second roll is final.
     #[test]

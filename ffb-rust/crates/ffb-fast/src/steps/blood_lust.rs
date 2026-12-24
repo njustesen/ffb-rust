@@ -396,6 +396,23 @@ mod tests {
         assert_eq!(c.dice.calls, 1);
     }
 
+    /// engine: step_blood_lust.rs::the_blood_lust_roll_commits_the_target_selection: a failed
+    /// roll commits the selection too (the success is in `the_roll_succeeds_on_the_skills_value`);
+    /// without the skill there is no roll and no commit.
+    #[test]
+    fn the_blood_lust_roll_commits_the_target_selection() {
+        let (mut c, mut e) = failing(PlayerAction::BlitzMove, 1, 0);
+        c.pos.target = Some(crate::state::TargetSel::NEW);
+        let _ = start(&mut c, &mut e, &mut Fx::new());
+        assert_eq!(c.dice.1, 1);
+        assert!(c.pos.target.unwrap().committed);
+        let mut c = ctx();
+        c.pos.players[P as usize].set_skills(SkillSet::EMPTY);
+        c.pos.target = Some(crate::state::TargetSel::NEW);
+        assert_eq!(run(&mut c), Flow::Next);
+        assert!(!c.pos.target.unwrap().committed);
+    }
+
     fn failing(action: PlayerAction, dice: i32, rerolls: i8) -> (Ctx<Fixed>, Entry) {
         let mut c = Ctx { pos: ctx().pos, dice: Fixed(dice, 0), path: Path::EMPTY };
         c.pos.acting.action = Some(action);

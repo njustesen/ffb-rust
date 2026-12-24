@@ -367,6 +367,8 @@ mod tests {
 
     /// `rolled_success_clears_standing_up_but_free_stand_up_does_not` (the rolled half): 4+
     /// stands up; `standingUp` is cleared; the target selection is committed.
+    /// engine: step_stand_up.rs::pinned_and_successful_goes_to_label_without_end_player_action
+    /// (the pinned half).
     #[test]
     fn a_rolled_stand_up_succeeds_on_four() {
         let mut c = roller(&[4], PlayerAction::Move, 0);
@@ -383,6 +385,40 @@ mod tests {
         assert_eq!(start(&mut c, &mut entry(), &mut fx), FAILED);
         assert_eq!(c.pos.board.state(P1), Some(PState(MOVING | BIT_ACTIVE | BIT_ROOTED)));
         assert!(fx.published(0).is_none());
+    }
+
+    /// engine: step_stand_up.rs::a_rolled_stand_up_commits_the_target_selection: a rolled
+    /// stand-up commits the target selection whether it fails (1) or works (6); a player that
+    /// is not standing up commits nothing.
+    #[test]
+    fn a_rolled_stand_up_commits_the_target_selection() {
+        use crate::state::TargetSel;
+        for roll in [&[1][..], &[6][..]] {
+            let rolls: &'static [i32] = if roll[0] == 1 { &[1] } else { &[6] };
+            let mut c = roller(rolls, PlayerAction::Move, 0);
+            c.pos.target = Some(TargetSel::NEW);
+            start(&mut c, &mut entry(), &mut Box::new(Fx::new()));
+            assert!(c.pos.target.expect("state kept").committed, "roll {roll:?}");
+        }
+        let mut c = roller(&[6], PlayerAction::Move, 0);
+        c.pos.acting.set_flag(ap::STANDING_UP, false);
+        c.pos.target = Some(TargetSel::NEW);
+        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Next);
+        assert!(!c.pos.target.unwrap().committed);
+    }
+
+    /// engine: step_stand_up.rs::pinned_and_failed_roll_still_offers_reroll: a rooted player
+    /// whose roll fails is still offered the team re-roll (the step waits).
+    #[test]
+    fn a_pinned_player_whose_roll_fails_is_offered_the_re_roll() {
+        let mut c = roller(&[1], PlayerAction::Move, 1);
+        c.pos.board.set_state(P1, PState(PRONE | BIT_ACTIVE | BIT_ROOTED));
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(e.p[RR], action::STAND_UP | reroll::source::TEAM << 5);
+        assert!(fx.published(0).is_none());
+        assert_eq!(c.pos.board.state(P1), Some(PState(PRONE | BIT_ACTIVE | BIT_ROOTED)));
     }
 
     /// The failure without an offer: PRONE and inactive with the other bits kept, the action's

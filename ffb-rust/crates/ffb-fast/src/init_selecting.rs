@@ -5,7 +5,11 @@
 //! (`Action::Move`), the deselect (`Action::EndPlayerAction`), `Action::EndTurn`, and
 //! `execute_step` for the end of the turn, the end of the action and a MOVE dispatch; the
 //! declaration of a plain BLOCK with its folded defender (`act::ACTIVATE_BLOCK`) and its
-//! dispatch. The blitz: its declaration (`Action::ActivatePlayer` with
+//! dispatch; a STAB or PROJECTILE_VOMIT declared with its defender (`act::ACTIVATE_WITH_TARGET`:
+//! a BLOCK dispatch that carries USING_STAB / USING_VOMIT; the other block alternatives are
+//! unported). The block kind of a
+//! STAB, Chainsaw, Projectile Vomit, Breathe Fire or Chomp action is published with the
+//! defender of a BLOCK or BLITZ dispatch. The blitz: its declaration (`Action::ActivatePlayer` with
 //! `PlayerActionChoice::Blitz`: BLITZ_MOVE with a BLITZ_SELECT dispatch), the wait of the second
 //! pass (BLITZ_MOVE with a target selection), the block that ends it (`Action::Block`: a BLITZ
 //! dispatch with the folded blitz target, or BLOCK without a selection), `Action::BlitzMove`,
@@ -327,6 +331,42 @@ fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, de
     flow
 }
 
+/// The `Action::ActivatePlayer` arm for a declared block alternative (`special_block`: held for
+/// STAB and PROJECTILE_VOMIT) with its folded defender: the acting action is the declared one, BLOCK is dispatched
+/// at once (`forceGotoOnDispatch`), then the stand-up movement, the move squares and the
+/// stalling check; `execute_step` publishes the dispatch, the defender and the block kind the
+/// acting action names, and the Select sequence's jump is told to skip the stand-up
+/// (USE_ALTERNATE_LABEL). (The selectable gate and the once-per-turn limit ran in the caller.)
+fn activate_special_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction, defender: i16) -> Flow {
+    // `passState.reset()`: not carried (see `plain_move`).
+    if change_player_action(pos, slot, declared, false).is_err() {
+        return Flow::Unported;
+    }
+    e.p[FORCE_GOTO] = 1;
+    e.p[DISPATCH] = dispatch_word(PlayerAction::Block);
+    if apply_moving_activation_updates(pos, slot, declared).is_err() || check_for_staller(pos).is_err() {
+        return Flow::Unported;
+    }
+    let flow = execute_step(pos, e, fx, defender, false);
+    if flow != Flow::Unported && defender != NO_PLAYER {
+        fx.publish(ParamKey::UseAlternateLabel, 1);
+    }
+    flow
+}
+
+/// The block kind (`ParamKey::UsingStab` and the others) a declared block alternative carries
+/// into the Block or BlitzBlock sequence (`target_params` of `execute_step`).
+fn block_kind_of(action: Option<PlayerAction>) -> Option<ParamKey> {
+    match action? {
+        PlayerAction::Stab | PlayerAction::TheFlashingBlade => Some(ParamKey::UsingStab),
+        PlayerAction::Chainsaw | PlayerAction::KickEmBlock => Some(ParamKey::UsingChainsaw),
+        PlayerAction::ProjectileVomit => Some(ParamKey::UsingVomit),
+        PlayerAction::BreatheFire => Some(ParamKey::UsingBreatheFire),
+        PlayerAction::Chomp => Some(ParamKey::UsingChomp),
+        _ => None,
+    }
+}
+
 /// The `Action::ActivatePlayer` arm for a choice that declares `declared` and nothing else.
 fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction) -> Flow {
     let selectable = pos.is_active_team(slot)
@@ -418,6 +458,12 @@ fn activate_with_target(
             Ok(()) => execute_step(pos, e, fx, target, false),
             Err(Unported(_)) => Flow::Unported,
         };
+    }
+    if matches!(declared, PlayerAction::Stab | PlayerAction::ProjectileVomit) {
+        if fired {
+            return Flow::Unported;
+        }
+        return activate_special_block(pos, e, fx, slot, declared, target);
     }
     if !matches!(declared, PlayerAction::ThrowTeamMate | PlayerAction::Pass | PlayerAction::HandOver) {
         return Flow::Unported;
@@ -574,32 +620,21 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             return if standing_up { Flow::Next } else { Flow::Goto(label) };
         }
         if e.p[DISPATCH] == dispatch_word(PlayerAction::Block) {
-            // The block kind of a declared BLOCK is chosen at the block in BB2025
-            // (`client_block_alternative` is none): the defender is the only parameter.
+            // With a defender: the defender, and the block kind a declared block alternative
+            // names (CLIENT_BLOCK's flag). The block kind of a declared BLOCK is chosen at the
+            // block in BB2025 (`client_block_alternative` is none).
             fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Block as i32);
             if target != NO_PLAYER {
                 fx.publish(ParamKey::BlockDefenderId, target as i32);
+                if let Some(k) = block_kind_of(pos.acting.action) {
+                    fx.publish(k, 1);
+                }
             }
             return if standing_up { Flow::Next } else { Flow::Goto(label) };
         }
         if e.p[DISPATCH] == dispatch_word(PlayerAction::Blitz) {
             let folded = pos.folded_blitz_target;
             let defender = if folded != NO_SLOT { folded as i16 } else { target };
-            // With a defender the block kind the acting action names is published too.
-            if defender != NO_PLAYER
-                && matches!(
-                    pos.acting.action,
-                    Some(PlayerAction::Stab)
-                        | Some(PlayerAction::TheFlashingBlade)
-                        | Some(PlayerAction::Chainsaw)
-                        | Some(PlayerAction::KickEmBlock)
-                        | Some(PlayerAction::ProjectileVomit)
-                        | Some(PlayerAction::BreatheFire)
-                        | Some(PlayerAction::Chomp)
-                )
-            {
-                return Flow::Unported;
-            }
             // `folded_blitz_target.take()`
             pos.folded_blitz_target = NO_SLOT;
             // A blitz with nobody to block ends the turn.
@@ -611,6 +646,10 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Blitz as i32);
             if defender != NO_PLAYER {
                 fx.publish(ParamKey::BlockDefenderId, defender as i32);
+                // With a defender the block kind the acting action names is published too.
+                if let Some(k) = block_kind_of(pos.acting.action) {
+                    fx.publish(k, 1);
+                }
             }
             return if standing_up { Flow::Next } else { Flow::Goto(label) };
         }
@@ -728,6 +767,30 @@ mod tests {
         assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(PlayerAction::Block)));
     }
 
+    /// The special-block arm of `client_activate_player` (STAB with its defender): the acting
+    /// action is STAB, BLOCK is dispatched at once, and `execute_step` publishes the dispatch,
+    /// the defender and USING_STAB, then the alternate label.
+    #[test]
+    fn a_stab_with_its_defender_is_dispatched_as_a_block_with_the_stab() {
+        let mut c = game();
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::Stab as i16 | (DEF as i16) << 8);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(c.dice.calls, 0);
+        assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::Stab)));
+        assert_eq!(
+            published(&fx),
+            vec![
+                (ParamKey::DispatchPlayerAction, PlayerAction::Block as i32),
+                (ParamKey::BlockDefenderId, DEF as i32),
+                (ParamKey::UsingStab, 1),
+                (ParamKey::UseAlternateLabel, 1),
+            ]
+        );
+        assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(PlayerAction::Block)));
+    }
+
     /// `activate_player_block_without_defender`: no defender and no alternate label.
     #[test]
     fn a_block_without_a_defender_publishes_the_dispatch_only() {
@@ -787,6 +850,32 @@ mod tests {
         let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Blitz as i16);
         assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Continue);
         assert_eq!(c.pos.acting.slot, NO_SLOT);
+    }
+
+    /// engine: step_init_selecting.rs::activate_prone_player_blitz_no_target_suppresses_standup:
+    /// the prone player is already the acting player (no new player), so the blitz declaration
+    /// does not stand him up; BLITZ_SELECT goes to the label.
+    #[test]
+    fn a_prone_acting_player_declaring_a_blitz_does_not_stand_up() {
+        let mut c = game();
+        c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
+        c.pos.acting.slot = ATT;
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Blitz as i16);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert!(!c.pos.acting.flag(ap::STANDING_UP));
+        assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::BlitzSelect as i32)]);
+    }
+
+    /// engine: step_init_selecting.rs::the_blitz_block_settles_the_blood_lust_move_stack_debt
+    #[test]
+    fn the_blitz_block_settles_the_blood_lust_move_stack_debt() {
+        let mut c = second_pass();
+        c.pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, true);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut step(), &Action::new(act::BLOCK, DEF as i16, 0), &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert!(!c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK));
     }
 
     /// A gaze declared without a victim: the action is GAZE_MOVE, the stalling mark is reset

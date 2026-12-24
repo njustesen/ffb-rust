@@ -43,11 +43,28 @@ pub const END_TURN: usize = 0;
 pub const END_PLAYER_ACTION: usize = 1;
 /// Bits 0 to 6: `dispatch_player_action`, 0 = none, else the `PlayerAction` discriminant + 1,
 /// so that an entry a sequence builds (all words 0) holds none. Bits 7 to 10: `nr_of_dice`
-/// (two's complement; stored and never read, as in the engine).
+/// (two's complement; stored and never read, as in the engine). Bits 11 to 15: the five block
+/// kinds `using_stab` (unset and false are the same bit), `using_chainsaw`, `using_vomit`,
+/// `using_breathe_fire`, `using_chomp` (`seqs::kinds` shifted by [`KINDS_SHIFT`]).
 pub const DISPATCH: usize = 2;
 const DISPATCH_MASK: i16 = 0x7f;
 const DICE_SHIFT: u8 = 7;
 const DICE_MASK: i16 = 0xf << DICE_SHIFT;
+pub const KINDS_SHIFT: u8 = 11;
+
+/// The block kinds the step holds (`seqs::kinds`).
+fn kinds_of(e: &Entry) -> u8 {
+    (e.p[DISPATCH] as u16 >> KINDS_SHIFT) as u8 & 0x1f
+}
+
+fn set_kind(e: &mut Entry, k: u8, on: bool) {
+    let bit = ((k as u16) << KINDS_SHIFT) as i16;
+    if on {
+        e.p[DISPATCH] |= bit;
+    } else {
+        e.p[DISPATCH] &= !bit;
+    }
+}
 /// Bit 0: the step holds a move stack (the squares are `Ctx::path`). The bits above:
 /// `move_start`, 0 = none, else the pitch square's index + 1. The engine step's JSON has no
 /// key for `move_start`, so a loaded entry holds none.
@@ -151,6 +168,11 @@ pub const FIELDS: &[Field] = &[
     Field::flag("endPlayerAction", END_PLAYER_ACTION),
     Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(DISPATCH_NAMES), 0).packed(0, 7),
     Field::new("nrOfDice", DISPATCH, FieldKind::Int, 0).packed(DICE_SHIFT, 4),
+    Field::bit("usingStab", DISPATCH, KINDS_SHIFT),
+    Field::bit("usingChainsaw", DISPATCH, KINDS_SHIFT + 1),
+    Field::bit("usingVomit", DISPATCH, KINDS_SHIFT + 2),
+    Field::bit("usingBreatheFire", DISPATCH, KINDS_SHIFT + 3),
+    Field::bit("usingChomp", DISPATCH, KINDS_SHIFT + 4),
     Field::new("moveStack", MOVE, FieldKind::NonEmpty, 0),
     Field::new("targetCoordinate", TARGET, FieldKind::Coord, 0).plus_one(),
     Field::bit("checkForgo", CHECK_FORGO, 0),
@@ -160,16 +182,11 @@ pub const FIELDS: &[Field] = &[
 pub const UNSET: &[&str] = &[
     "gazeVictimId",
     "blockDefenderId",
-    "usingStab",
-    "usingChainsaw",
-    "usingVomit",
-    "usingBreatheFire",
     "hailMaryPass",
     "kickedPlayerId",
     "selectedBlockTargets",
     "targetPlayerId",
     "playerAction",
-    "usingChomp",
 ];
 
 /// The payload word of a dispatch action.
@@ -343,21 +360,23 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             );
             Flow::Next
         }
-        // The BlitzBlock sequence and nothing else; the block kinds are false as for BLOCK.
+        // The BlitzBlock sequence and nothing else, with the defender and the block kinds.
         PlayerAction::Blitz => {
             let defender = if with_param && e.phase != 0 { (e.phase - 1) as Slot } else { NO_SLOT };
-            seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: defender, publish_defender: false });
+            let k = if with_param { kinds_of(e) } else { 0 };
+            seqs::blitz_block_with_kinds(fx, &seqs::BlitzBlockParams { block_defender: defender, publish_defender: false }, k);
             Flow::Next
         }
         PlayerAction::Forgo => {
             pos.acting.set_flag(ap::FORGONE, true);
             end_action(fx)
         }
-        // The block kinds (stab, chainsaw, vomit, fire, chomp) have no word: they are false,
-        // the value a parameter may give them here.
+        // The Block sequence with the defender and the block kinds (stab, chainsaw, vomit, fire,
+        // chomp).
         PlayerAction::Block => {
             let defender = if with_param && e.phase != 0 { (e.phase - 1) as Slot } else { NO_SLOT };
-            seqs::block(fx, &seqs::BlockParams { block_defender: defender });
+            let k = if with_param { kinds_of(e) } else { 0 };
+            seqs::block_with_kinds(fx, &seqs::BlockParams { block_defender: defender }, k);
             Flow::Next
         }
         // The ThrowTeamMate sequence with the thrown player the step holds. `kicked` and the
@@ -367,11 +386,11 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player, is_kicked: false });
             Flow::Next
         }
-        // The Foul sequence with the fouled player the step holds; the chainsaw flag has no
-        // word (false).
+        // The Foul sequence with the fouled player and the chainsaw flag the step holds.
         PlayerAction::Foul => {
             let defender = if with_param { fouled_of(e) } else { NO_SLOT };
-            seqs::foul(fx, &seqs::FoulParams { defender, using_chainsaw: false });
+            let using_chainsaw = with_param && kinds_of(e) & seqs::kinds::CHAINSAW != 0;
+            seqs::foul(fx, &seqs::FoulParams { defender, using_chainsaw });
             Flow::Next
         }
         // The Pass sequence with the target square the step holds. (HAIL_MARY_PASS and the
@@ -467,12 +486,12 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             return unheld(p.v == NO_PLAYER as i32)
         }
         // USING_STAB false makes the engine's unset field `false`, which dispatches the same.
-        ParamKey::UsingStab
-        | ParamKey::UsingChainsaw
-        | ParamKey::UsingVomit
-        | ParamKey::UsingBreatheFire
-        | ParamKey::UsingChomp
-        | ParamKey::HailMaryPassFlag
+        ParamKey::UsingStab => set_kind(e, seqs::kinds::STAB, p.v != 0),
+        ParamKey::UsingChainsaw => set_kind(e, seqs::kinds::CHAINSAW, p.v != 0),
+        ParamKey::UsingVomit => set_kind(e, seqs::kinds::VOMIT, p.v != 0),
+        ParamKey::UsingBreatheFire => set_kind(e, seqs::kinds::BREATHE_FIRE, p.v != 0),
+        ParamKey::UsingChomp => set_kind(e, seqs::kinds::CHOMP, p.v != 0),
+        ParamKey::HailMaryPassFlag
         | ParamKey::IsKickedPlayer
         | ParamKey::BlockTargets => return unheld(p.v == 0),
         ParamKey::BloodLustAction | ParamKey::BallAndChainRrSetting => return unheld(p.v == NONE as i32),
@@ -1034,11 +1053,6 @@ mod tests {
             (ParamKey::GazeVictimId, 40),
             (ParamKey::KickedPlayerId, 4),
             (ParamKey::TargetPlayerId, 40),
-            (ParamKey::UsingStab, 1),
-            (ParamKey::UsingChainsaw, 1),
-            (ParamKey::UsingVomit, 1),
-            (ParamKey::UsingBreatheFire, 1),
-            (ParamKey::UsingChomp, 1),
             (ParamKey::HailMaryPassFlag, 1),
             (ParamKey::IsKickedPlayer, 1),
             (ParamKey::BlockTargets, 2),
@@ -1050,6 +1064,42 @@ mod tests {
             assert_eq!(give(&mut e, key, v), Recv::Unknown, "{key:?}");
             assert_eq!(e, step());
         }
+        // The block kinds are held, each its own bit, and false clears it again.
+        let kinds = [
+            (ParamKey::UsingStab, seqs::kinds::STAB),
+            (ParamKey::UsingChainsaw, seqs::kinds::CHAINSAW),
+            (ParamKey::UsingVomit, seqs::kinds::VOMIT),
+            (ParamKey::UsingBreatheFire, seqs::kinds::BREATHE_FIRE),
+            (ParamKey::UsingChomp, seqs::kinds::CHOMP),
+        ];
+        for (key, k) in kinds {
+            let mut e = step();
+            assert_eq!(give(&mut e, key, 1), Recv::Consumed, "{key:?}");
+            assert_eq!(kinds_of(&e), k);
+            assert_eq!(dispatch_of(&e), dispatch_of(&step()));
+            assert_eq!(give(&mut e, key, 0), Recv::Consumed, "{key:?}");
+            assert_eq!(e, step());
+        }
+    }
+
+    /// The engine's `dispatch_player_action` BLOCK arm (`Block::with_param(.., using_stab, ..)`):
+    /// a dispatched BLOCK with the defender and USING_STAB pushes the Block sequence with the
+    /// stab; without the parameters (the acting player's own action) it is a plain block.
+    #[test]
+    fn a_dispatched_block_carries_the_block_kinds() {
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::BlockDefenderId, 40), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::UsingStab, 1), Recv::Consumed);
+        let mut c = ctx();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(dispatch_player_action(&mut c, &e, &mut fx, PlayerAction::Block, true), Flow::Next);
+        let want = pushed_by(|fx| seqs::block_with_kinds(fx, &seqs::BlockParams { block_defender: 40 }, seqs::kinds::STAB));
+        assert_eq!(fx.pushed().to_vec(), want);
+        let plain = pushed_by(|fx| seqs::block(fx, &seqs::BlockParams { block_defender: NO_SLOT }));
+        assert_ne!(want, plain);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(dispatch_player_action(&mut c, &e, &mut fx, PlayerAction::Block, false), Flow::Next);
+        assert_eq!(fx.pushed().to_vec(), plain);
     }
 
     /// `dispatch_player_action_throw_team_mate_pushes_sequence`: the ThrowTeamMate sequence,

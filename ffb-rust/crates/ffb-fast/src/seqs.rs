@@ -218,7 +218,33 @@ pub struct BlockParams {
 /// `Block::build_sequence` (JUMP_UP before FOUL_APPEARANCE, no STAND_UP; with the
 /// HANDLE_DROP_PLAYER_CONTEXT of the attacker's fall).
 pub fn block(fx: &mut Fx, params: &BlockParams) {
-    emit(fx, &templates!(2)[block_shape(params)], |seq| block_build(seq, params));
+    block_with_kinds(fx, params, 0);
+}
+
+/// The block kinds of `BlockParams` / `BlitzBlockParams` (`using_stab`, `using_chainsaw`,
+/// `using_vomit`, `using_breathe_fire`, `using_chomp`), one bit each.
+pub mod kinds {
+    pub const STAB: u8 = 1 << 0;
+    pub const CHAINSAW: u8 = 1 << 1;
+    pub const VOMIT: u8 = 1 << 2;
+    pub const BREATHE_FIRE: u8 = 1 << 3;
+    pub const CHOMP: u8 = 1 << 4;
+}
+
+/// [`block`] with the block kinds `k` ([`kinds`]).
+pub fn block_with_kinds(fx: &mut Fx, params: &BlockParams, k: u8) {
+    emit(fx, &templates!(2)[block_shape(params)], |seq| block_build(seq, params, k));
+}
+
+/// The INIT_BLOCKING parameters of the five block kinds.
+fn kind_params(k: u8) -> [(K, i32); 5] {
+    [
+        (K::UsingStab, (k & kinds::STAB != 0) as i32),
+        (K::UsingChainsaw, (k & kinds::CHAINSAW != 0) as i32),
+        (K::UsingVomit, (k & kinds::VOMIT != 0) as i32),
+        (K::UsingBreatheFire, (k & kinds::BREATHE_FIRE != 0) as i32),
+        (K::UsingChomp, (k & kinds::CHOMP != 0) as i32),
+    ]
 }
 
 /// With a defender the activation block has its SET_DEFENDER.
@@ -226,17 +252,18 @@ fn block_shape(params: &BlockParams) -> usize {
     (params.block_defender != crate::board::NO_SLOT) as usize
 }
 
-fn block_build(seq: &mut Builder, params: &BlockParams) {
+fn block_build(seq: &mut Builder, params: &BlockParams, k: u8) {
     let fl = Label::END_BLOCKING as i32;
     let defender_dropped = Label::DEFENDER_DROPPED as i32;
     let attacker_dropped = Label::ATTACKER_DROPPED as i32;
+    let using = kind_params(k);
     let init = [
         (K::GotoLabelOnEnd, fl),
-        (K::UsingStab, 0),
-        (K::UsingChainsaw, 0),
-        (K::UsingVomit, 0),
-        (K::UsingBreatheFire, 0),
-        (K::UsingChomp, 0),
+        using[0],
+        using[1],
+        using[2],
+        using[3],
+        using[4],
         (K::AskForBlockKind, 0),
         (K::PublishDefender, 0),
         (K::BlockDefenderId, params.block_defender as i32),
@@ -394,21 +421,27 @@ pub struct BlitzBlockParams {
 /// REMOVE_TARGET_SELECTION_STATE (retaining the model data) after the pushback, after the
 /// falls and at the end.
 pub fn blitz_block(fx: &mut Fx, params: &BlitzBlockParams) {
-    emit(fx, &templates!(1)[0], |seq| blitz_block_build(seq, params));
+    blitz_block_with_kinds(fx, params, 0);
 }
 
-fn blitz_block_build(seq: &mut Builder, params: &BlitzBlockParams) {
+/// [`blitz_block`] with the block kinds `k` ([`kinds`]).
+pub fn blitz_block_with_kinds(fx: &mut Fx, params: &BlitzBlockParams, k: u8) {
+    emit(fx, &templates!(1)[0], |seq| blitz_block_build(seq, params, k));
+}
+
+fn blitz_block_build(seq: &mut Builder, params: &BlitzBlockParams, k: u8) {
     let fl = Label::END_BLOCKING as i32;
     let defender_dropped = Label::DEFENDER_DROPPED as i32;
     let attacker_dropped = Label::ATTACKER_DROPPED as i32;
     let drop_falling = Label::DROP_FALLING_PLAYERS;
+    let using = kind_params(k);
     let init = [
         (K::GotoLabelOnEnd, fl),
-        (K::UsingStab, 0),
-        (K::UsingChainsaw, 0),
-        (K::UsingVomit, 0),
-        (K::UsingBreatheFire, 0),
-        (K::UsingChomp, 0),
+        using[0],
+        using[1],
+        using[2],
+        using[3],
+        using[4],
         (K::AskForBlockKind, 0),
         (K::PublishDefender, params.publish_defender as i32),
         (K::BlockDefenderId, params.block_defender as i32),
@@ -1011,8 +1044,13 @@ mod tests {
         }
         check("move", &sets, move_shape, move_build);
 
-        let sets: Vec<BlockParams> = slots.iter().map(|&block_defender| BlockParams { block_defender }).collect();
-        check("block", &sets, block_shape, block_build);
+        let mut sets = Vec::new();
+        for &block_defender in &slots {
+            for k in [0, kinds::STAB, kinds::CHAINSAW | kinds::CHOMP, 31] {
+                sets.push((BlockParams { block_defender }, k));
+            }
+        }
+        check("block", &sets, |p| block_shape(&p.0), |seq, p| block_build(seq, &p.0, p.1));
 
         check("select_blitz_target", &[(), ()], |_| 0, |seq, _| select_blitz_target_build(seq));
         check("end_moving_ending_the_action", &[(), ()], |_| 0, |seq, _| end_moving_ending_the_action_build(seq));
@@ -1031,10 +1069,12 @@ mod tests {
         let mut sets = Vec::new();
         for block_defender in slots {
             for publish_defender in bools {
-                sets.push(BlitzBlockParams { block_defender, publish_defender });
+                for k in [0, kinds::STAB, kinds::VOMIT | kinds::BREATHE_FIRE] {
+                    sets.push((BlitzBlockParams { block_defender, publish_defender }, k));
+                }
             }
         }
-        check("blitz_block", &sets, |_| 0, blitz_block_build);
+        check("blitz_block", &sets, |_| 0, |seq, p| blitz_block_build(seq, &p.0, p.1));
 
         let sets: Vec<PassParams> = squares.iter().map(|&target_coordinate| PassParams { target_coordinate }).collect();
         check("pass", &sets, |_| 0, pass_build);
@@ -1141,7 +1181,9 @@ mod tests {
             let p = FoulParams { defender: if i & 1 != 0 { 40 } else { crate::board::NO_SLOT }, using_chainsaw: i & 2 != 0 };
             assert_eq!(pushed(|fx| foul(fx, &p)), whole(|seq| foul_build(seq, &p)));
             let p = BlockParams { block_defender: if i & 1 != 0 { 40 } else { crate::board::NO_SLOT } };
-            assert_eq!(pushed(|fx| block(fx, &p)), whole(|seq| block_build(seq, &p)));
+            assert_eq!(pushed(|fx| block(fx, &p)), whole(|seq| block_build(seq, &p, 0)));
+            let k = if i & 2 != 0 { kinds::STAB } else { 0 };
+            assert_eq!(pushed(|fx| block_with_kinds(fx, &p, k)), whole(|seq| block_build(seq, &p, k)));
         }
     }
 
@@ -1265,6 +1307,122 @@ mod tests {
         assert_eq!(s.iter().filter(|e| e.label == Label::ATTACKER_DROPPED).count(), 2);
         let s = pushed(|fx| blitz_block(fx, &BlitzBlockParams { block_defender: crate::board::NO_SLOT, publish_defender: false }));
         assert_eq!((s.len(), s[0].p[init_blocking::DEFENDER]), (53, 0));
+    }
+
+    /// generator/bb2025/throw_team_mate.rs tests at the newest revision: INIT_THROW_TEAM_MATE,
+    /// the activation block (SET_DEFENDER only with a thrown player), the labels of
+    /// DISPATCH_SCATTER_PLAYER, EAT_TEAM_MATE, the thrown-player APOTHECARY and
+    /// CATCH_SCATTER_THROW_IN, HANDLE_DROP_PLAYER_CONTEXT after the RIGHT_STUFF STEADY_FOOTING,
+    /// no PICK_UP, END_THROW_TEAM_MATE last. The engine's 25 steps (base revision) are 26 here:
+    /// DWARFEN_GRIT adds HANDLE_DROP_PLAYER_CONTEXT.
+    /// engine: throw_team_mate.rs::the_landing_context_is_handled_from_the_switch_on
+    /// engine: throw_team_mate.rs::throw_team_mate_has_25_steps_with_activation
+    /// engine: throw_team_mate.rs::throw_team_mate_sets_eventual_defender_when_thrown_player_id_present
+    /// engine: throw_team_mate.rs::throw_team_mate_ends_with_end_throw_team_mate
+    /// engine: throw_team_mate.rs::throw_team_mate_eat_team_mate_is_labelled
+    /// engine: throw_team_mate.rs::throw_team_mate_apothecary_thrown_player_is_labelled
+    /// engine: throw_team_mate.rs::throw_team_mate_resolve_pass_is_labelled
+    #[test]
+    fn the_throw_team_mate_sequence_has_the_engines_shape() {
+        use StepId::*;
+        let s = pushed(|fx| throw_team_mate(fx, &ThrowTeamMateParams { thrown_player: crate::board::NO_SLOT, is_kicked: false }));
+        let activation = whole(|seq| Activation::new(Label::END_THROW_TEAM_MATE).add_to(seq));
+        assert_eq!(s.len(), 26);
+        assert_eq!(s[0].step, InitThrowTeamMate);
+        assert_eq!(s[1..=13], activation[..]);
+        assert_eq!(s[1].step, InitActivation);
+        assert_eq!(
+            ids(&s[14..]),
+            [
+                AlwaysHungry, ThrowTeamMate, DispatchScatterPlayer, RightStuff, SteadyFooting, HandleDropPlayerContext,
+                GotoLabel, EatTeamMate, Apothecary, CatchScatterThrowIn, ResetToMove, EndThrowTeamMate
+            ]
+        );
+        let t = &s[14..];
+        assert_eq!(
+            (t[2].label, t[3].label, t[7].label, t[8].label, t[9].label, t[10].label),
+            (
+                Label::RESOLVE_PASS,
+                Label::RIGHT_STUFF,
+                Label::EAT_TEAM_MATE,
+                Label::APOTHECARY_THROWN_PLAYER,
+                Label::END_SCATTER_PLAYER,
+                Label::END_THROW_TEAM_MATE
+            )
+        );
+        assert!(!ids(&s).contains(&PickUp));
+        assert!(!ids(&s).contains(&SetDefender));
+        // With a thrown player the activation block has its SET_DEFENDER: one step more.
+        let s = pushed(|fx| throw_team_mate(fx, &ThrowTeamMateParams { thrown_player: 9, is_kicked: false }));
+        assert_eq!(s.len(), 27);
+        let sd = s.iter().find(|e| e.step == SetDefender).unwrap();
+        assert_ne!(sd.p[crate::steps::set_defender::DEFENDER], 0);
+        assert_ne!(s[0].p[crate::steps::init_throw_team_mate::THROWN], 0);
+        assert_eq!(s.last().unwrap().step, EndThrowTeamMate);
+    }
+
+    /// generator/bb2025/foul.rs tests: INIT_FOULING first, END_FOULING last, the APOTHECARY
+    /// labelled APOTHECARY_ATTACKER, CATCH_SCATTER_THROW_IN labelled END_FOULING; the steps
+    /// between, as the engine builds them.
+    /// engine: foul.rs::foul_sequence_starts_with_init_fouling
+    /// engine: foul.rs::foul_sequence_ends_with_end_fouling
+    /// engine: foul.rs::foul_catch_scatter_is_labelled_end_fouling
+    /// engine: foul.rs::foul_apothecary_attacker_is_labelled
+    #[test]
+    fn the_foul_sequence_has_the_engines_shape() {
+        use StepId::*;
+        let s = pushed(|fx| foul(fx, &FoulParams { defender: crate::board::NO_SLOT, using_chainsaw: false }));
+        let activation = whole(|seq| Activation::new(Label::END_FOULING).add_to(seq));
+        assert_eq!(s[0].step, InitFouling);
+        assert_eq!(s[1..=13], activation[..]);
+        assert_eq!(
+            ids(&s[14..]),
+            [
+                FoulChainsaw, HandleDropPlayerContext, Foul, HandleDropPlayerContext, Apothecary, Referee, Bribes, EjectPlayer,
+                GotoLabel, Apothecary, CatchScatterThrowIn, EndFouling
+            ]
+        );
+        let t = &s[14..];
+        assert_eq!((t[9].label, t[10].label), (Label::APOTHECARY_ATTACKER, Label::END_FOULING));
+        assert_eq!(s.iter().filter(|e| e.label == Label::APOTHECARY_ATTACKER).count(), 1);
+        // With a defender: the activation block's SET_DEFENDER.
+        let s = pushed(|fx| foul(fx, &FoulParams { defender: 40, using_chainsaw: true }));
+        assert_eq!(s.len(), 27);
+        assert!(ids(&s).contains(&SetDefender));
+        assert_eq!(s.last().unwrap().step, EndFouling);
+    }
+
+    /// generator/bb2025/scatter_player.rs tests without Swoop at the newest revision: the
+    /// engine's 8 steps (base revision) are 9, DWARFEN_GRIT adds HANDLE_DROP_PLAYER_CONTEXT after
+    /// STEADY_FOOTING; END_SCATTER_PLAYER labelled END last, the APOTHECARY labelled
+    /// APOTHECARY_HIT_PLAYER.
+    /// engine: scatter_player.rs::the_hit_player_context_is_handled_from_the_switch_on
+    /// engine: scatter_player.rs::scatter_player_without_swoop_has_8_steps
+    /// engine: scatter_player.rs::scatter_player_ends_with_end_scatter_player_labelled_end
+    /// engine: scatter_player.rs::scatter_player_apothecary_hit_player_is_labelled
+    #[test]
+    fn the_scatter_player_sequence_has_the_engines_shape() {
+        use StepId::*;
+        let s = pushed(|fx| {
+            scatter_player(
+                fx,
+                &ScatterPlayerParams {
+                    thrown_player: 9,
+                    thrown_player_state: None,
+                    thrown_player_has_ball: false,
+                    thrown_player_coordinate: Coord::NONE,
+                    throw_scatter: false,
+                },
+            )
+        });
+        assert_eq!(
+            ids(&s),
+            [InitScatterPlayer, TrapDoor, Apothecary, SteadyFooting, HandleDropPlayerContext, PlaceBall, Apothecary, CatchScatterThrowIn, EndScatterPlayer]
+        );
+        assert_eq!(s[1].label, Label::SCATTER_BALL);
+        assert_eq!(s[6].label, Label::APOTHECARY_HIT_PLAYER);
+        assert_eq!((s[8].step, s[8].label), (EndScatterPlayer, Label::END));
+        assert_eq!(s.iter().filter(|e| e.label == Label::APOTHECARY_HIT_PLAYER).count(), 1);
     }
 
     /// generator/bb2025/end_player_action.rs and end_turn.rs tests.

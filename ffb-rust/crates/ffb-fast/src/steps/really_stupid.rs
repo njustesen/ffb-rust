@@ -427,6 +427,7 @@ mod tests {
 
     /// Who does not help: a team-mate two squares away, prone, confused, hypnotized or Really
     /// Stupid himself, and any opponent.
+    /// engine: really_stupid_behaviour.rs::a_distracted_team_mate_gives_no_help_from_the_switch_on (the 1121 row)
     #[test]
     fn who_does_not_help() {
         let mut c = ctx(&[3], PlayerAction::Move);
@@ -456,6 +457,7 @@ mod tests {
     }
 
     /// THROW_TEAM_MATE and KICK_TEAM_MATE force the good conditions; their move forms do not.
+    /// engine: really_stupid_behaviour.rs::a_lone_ttm_move_thrower_rolls_without_good_conditions
     #[test]
     fn throwing_or_kicking_a_team_mate_is_two_plus() {
         for action in [PlayerAction::ThrowTeamMate, PlayerAction::KickTeamMate] {

@@ -3,13 +3,21 @@
 //! `ffb-engine/src/skill_behaviour/bb2025/stab_behaviour.rs`.
 //!
 //! Ported: a block that is not a stab (USING_STAB not true, no acting player, no defender, or no
-//! unused skill that stabs): the next step. Unported: the stab (an armour roll and an injury).
+//! unused skill that stabs): the next step. The stab: `handle_injury` with `InjuryTypeStab`
+//! (`InjuryTypeStabForSpp` for an attacker with `grantsSppFromSpecialActionsCas`) of the
+//! acting player on the defender, mode DEFENDER (`injury::handle_stab`), then the drop-player
+//! context of the defender (eligible for Safe Pair of Hands, requires an armour break, the
+//! label on success, no end of turn) is published, and the next step.
+//!
+//! Unported: the label on success is not DEFENDER_DROPPED (the context's label is the one its
+//! kind names, `injury::kind::context_label`); a stab `injury::handle_stab` does not hold.
 //!
 //! Payload: the label on success, `using_stab` (unset and false are the same word).
 
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
-use crate::enums::ParamKey;
+use crate::enums::{ApothecaryMode, Label, ParamKey};
+use crate::injury::{handle_stab, kind, DropCtx};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::rules::Ctx;
@@ -23,16 +31,30 @@ pub const FIELDS: &[Field] = &[Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCES
 pub const UNSET: &[&str] = &[];
 
 /// `start` (the hook).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &ctx.pos;
     let slot = pos.acting.slot;
-    if e.p[USING] == 0 || slot == NO_SLOT || pos.g.defender == NO_SLOT {
+    let defender = pos.g.defender;
+    if e.p[USING] == 0 || slot == NO_SLOT || defender == NO_SLOT {
         return Flow::Next;
     }
     if !pos.has_unused_prop(slot, prop::CAN_PERFORM_ARMOUR_ROLL_INSTEAD_OF_BLOCK) {
         return Flow::Next;
     }
-    Flow::Unported
+    if Some(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8)) != kind::context_label(kind::STAB, ApothecaryMode::Defender) {
+        return Flow::Unported;
+    }
+    let Some(injury) = handle_stab(ctx, slot, defender) else { return Flow::Unported };
+    let context = DropCtx {
+        injury,
+        end_turn: false,
+        eligible_for_safe_pair_of_hands: true,
+        requires_armour_break: true,
+        already_dropped: false,
+        end_turn_without_knockdown: false,
+    };
+    fx.publish(ParamKey::DropPlayerContext, context.pack());
+    Flow::Next
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -90,10 +112,115 @@ mod tests {
         assert_eq!(run(&mut c, &mut using()), Flow::Next);
     }
 
-    /// `using_stab_rolls_armour`: unported.
+    /// Dice in the order they are asked for.
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, _sides: u32, _kind: crate::dice::RollKind) -> i32 {
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            0
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    fn stab(rolls: &'static [i32], av: i8, skills: &[SkillId]) -> (Flow, Box<Fx>, usize) {
+        let c = ctx(true);
+        let mut c = Ctx { pos: c.pos, dice: Fixed(rolls, 0), path: Path::EMPTY };
+        c.pos.players[40].stats[crate::state::stat::AV] = av;
+        let mut s = SkillSet::EMPTY;
+        for k in skills {
+            s.insert(*k);
+        }
+        c.pos.players[40].set_skills(s);
+        let mut e = using();
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::DEFENDER_DROPPED as i32 });
+        let mut fx = Box::new(Fx::new());
+        let flow = start(&mut c, &mut e, &mut fx);
+        (flow, fx, c.dice.1)
+    }
+
+    fn published_context(fx: &Fx) -> DropCtx {
+        let Some(Param { key: ParamKey::DropPlayerContext, v }) = fx.published(0) else { panic!("no context") };
+        assert!(fx.published(1).is_none());
+        DropCtx::unpack(v).unwrap()
+    }
+
+    /// `bb2016_armor_not_broken_goes_to_label_without_defender_prone` and
+    /// `bb2020_armor_not_broken_still_publishes_context_and_next_step` (bb2025: the context,
+    /// with the label, and the next step; `injury_type_stab::armor_save_leaves_no_injury`).
     #[test]
-    fn the_stab_is_unported() {
-        assert_eq!(run(&mut ctx(true), &mut using()), Flow::Unported);
+    fn armour_that_holds_leaves_a_result_without_an_injury() {
+        let (flow, fx, rolls) = stab(&[4, 4], 10, &[]);
+        assert_eq!((flow, rolls), (Flow::Next, 2));
+        let d = published_context(&fx);
+        assert_eq!(d.injury.base, crate::pstate::UNKNOWN);
+        assert!(!d.injury.armor_broken);
+        assert_eq!((d.injury.defender, d.injury.attacker, d.injury.kind), (40, 3, kind::STAB));
+        assert_eq!(d.injury.mode, crate::enums::ApothecaryMode::Defender);
+        assert!(d.requires_armour_break && d.eligible_for_safe_pair_of_hands && !d.end_turn);
+        assert!(!d.already_dropped && !d.end_turn_without_knockdown);
+        assert_eq!(kind::context_label(d.injury.kind, d.injury.mode), Some(Label::DEFENDER_DROPPED));
+    }
+
+    /// `bb2020_has_property_publishes_drop_player_context_and_always_next_step`,
+    /// `injury_type_stab::armor_break_results_in_injury_roll`.
+    #[test]
+    fn broken_armour_rolls_the_injury() {
+        // 6 + 6 breaks AV 2; the injury 4 + 4 is a knock-out.
+        let (flow, fx, rolls) = stab(&[6, 6, 4, 4], 2, &[]);
+        assert_eq!((flow, rolls), (Flow::Next, 4));
+        let d = published_context(&fx);
+        assert!(d.injury.armor_broken);
+        assert_eq!(d.injury.base, crate::pstate::KNOCKED_OUT);
+        // Stunty applies to a stab in bb2025 (`stab_without_injury_modifiers_ignores_stunty`
+        // is the other way round): a 7 is a knock-out.
+        let (_, fx, _) = stab(&[6, 6, 3, 4], 2, &[SkillId::Stunty]);
+        assert_eq!(published_context(&fx).injury.base, crate::pstate::KNOCKED_OUT);
+    }
+
+    /// `bb2025_with_violent_innovator_uses_injury_type_stab_for_spp`.
+    #[test]
+    fn an_spp_granting_attacker_stabs_for_spp() {
+        let c = ctx(true);
+        let mut c = Ctx { pos: c.pos, dice: Fixed(&[1, 1], 0), path: Path::EMPTY };
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Stab);
+        skills.insert(SkillId::ViolentInnovator);
+        c.pos.players[3].set_skills(skills);
+        c.pos.players[40].stats[crate::state::stat::AV] = 9;
+        let mut e = using();
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::DEFENDER_DROPPED as i32 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(published_context(&fx).injury.kind, kind::STAB_FOR_SPP);
+    }
+
+    /// The stabs that are not held, no die drawn: A Sneaky Pair, an injury modification of the
+    /// attacker, a defender who is not plain, another label.
+    #[test]
+    fn the_stabs_not_held_are_unported() {
+        let (flow, _, rolls) = stab(&[], 8, &[SkillId::IronHardSkin, SkillId::DwarfenGrit]);
+        assert_eq!((flow, rolls), (Flow::Unported, 0));
+        for k in [SkillId::ASneakyPair, SkillId::MasterAssassin] {
+            let c = ctx(true);
+            let mut c = Ctx { pos: c.pos, dice: Fixed(&[], 0), path: Path::EMPTY };
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::Stab);
+            skills.insert(k);
+            c.pos.players[3].set_skills(skills);
+            let mut e = using();
+            set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::DEFENDER_DROPPED as i32 });
+            assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+            assert_eq!(c.dice.1, 0);
+        }
+        let mut c = ctx(true);
+        let mut e = using();
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::END_BLOCKING as i32 });
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
     }
 
     #[test]

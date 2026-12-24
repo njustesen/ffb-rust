@@ -118,6 +118,9 @@ pub mod action {
     /// The engine's "ANIMOSITY": the roll of the thrower (the acting player, or the defender
     /// of a Dump-Off). No skill registers a source for it.
     pub const ANIMOSITY: i16 = 21;
+    /// The engine's "PROJECTILE_VOMIT": the vomit roll of the acting player. No skill registers
+    /// a source for it.
+    pub const PROJECTILE_VOMIT: i16 = 22;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -143,6 +146,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "com.fumbbl.ffb.skill.common.FoulAppearance",
     "Getting Even",
     "Animosity",
+    "Projectile Vomit",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -918,7 +922,8 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::ANIMOSITY);
+        assert_eq!(ACTION_NAMES.len() as i16, action::PROJECTILE_VOMIT);
+        assert_eq!(ACTION_NAMES[action::PROJECTILE_VOMIT as usize - 1], "Projectile Vomit");
         assert_eq!(ACTION_NAMES[action::ANIMOSITY as usize - 1], "Animosity");
         assert_eq!(ACTION_NAMES[action::GETTING_EVEN as usize - 1], "Getting Even");
         assert_eq!(ACTION_NAMES[action::FOUL_APPEARANCE as usize - 1], "com.fumbbl.ffb.skill.common.FoulAppearance");
