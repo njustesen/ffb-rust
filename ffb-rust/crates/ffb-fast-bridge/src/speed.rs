@@ -86,6 +86,59 @@ pub struct Speed {
     pub kind_runs: Vec<u64>,
     /// `--micro`: also time single functions at every `InitSelecting <- Move` decision.
     pub micro: Option<Micro>,
+    /// `--verify-fastpath`: hold every fast path to the machine, in this (release) build.
+    pub verify: Option<Verify>,
+}
+
+/// `--verify-fastpath`: at every decision the fast core answers, the fast paths
+/// (`ffb_fast::fastpath::fast`) and the machine alone (`Machine::apply_generic`) each run the
+/// command on a copy of the entered state. Where a fast path answers, halt, machine (stack,
+/// waiting step, forwarded command), position, path and dice must be the same; where it does
+/// not, it must have changed nothing.
+#[derive(Default, Debug)]
+pub struct Verify {
+    /// Decisions checked, and those a fast path answered.
+    pub checked: u64,
+    pub fast: u64,
+    /// Waiting step and command → (decisions, answered by a fast path).
+    pub kinds: BTreeMap<String, (u64, u64)>,
+}
+
+impl Verify {
+    fn check(&mut self, key: &str, m0: &Machine<Action>, ctx0: &Ctx<SeededDice>, a: Action, fx: &mut Fx) -> Result<(), String> {
+        use ffb_fast::fastpath::{fast, same_machine, same_position};
+        let (mut m, mut c) = copy_of(m0, ctx0);
+        let answer = fast(&mut m, &mut c, &a);
+        self.checked += 1;
+        let row = self.kinds.entry(key.to_string()).or_default();
+        row.0 += 1;
+        match answer {
+            None => {
+                if !(same_machine(&m, m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path && c.dice == ctx0.dice) {
+                    return Err(format!("{key}: gave up after a change"));
+                }
+            }
+            Some(h) => {
+                row.1 += 1;
+                self.fast += 1;
+                let (mut gm, mut gc) = copy_of(m0, ctx0);
+                let want = gm.apply_generic::<Rules>(&mut gc, a, fx);
+                if h != want {
+                    return Err(format!("{key}: halt {h:?}, the machine {want:?}"));
+                }
+                if !same_machine(&m, &gm) {
+                    return Err(format!("{key}: the machine state differs"));
+                }
+                if !same_position(&c.pos, &gc.pos) {
+                    return Err(format!("{key}: the position differs"));
+                }
+                if c.path != gc.path || c.dice != gc.dice {
+                    return Err(format!("{key}: the path or the dice differ"));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What `--micro` times, each in a loop of its own on the state of a parked Move decision.
@@ -232,22 +285,25 @@ fn fork_into(m: &mut Machine<Action>, c: &mut Ctx<SeededDice>, m0: &Machine<Acti
 /// (mean, fastest batch, fastest copy-only batch), nanoseconds per repetition.
 fn time_fast(m0: &Machine<Action>, ctx0: &Ctx<SeededDice>, a: Action, want: Halt, reps: u32, fx: &mut Fx) -> (f64, f64, f64) {
     let (mut sum, mut best, mut best_copy) = (0f64, f64::MAX, f64::MAX);
-    let (mut m, mut c) = copy_of(m0, ctx0);
+    // The node a search forks into is a buffer of its own, not a neighbour of the source on
+    // this thread's stack (see `fork_into`).
+    let mut node = Box::new(copy_of(m0, ctx0));
+    let (m, c) = (&mut node.0, &mut node.1);
     for _ in 0..BATCHES {
         let t0 = Instant::now();
         for _ in 0..reps {
-            fork_into(&mut m, &mut c, black_box(m0), black_box(ctx0));
-            let h = m.apply::<Rules>(&mut c, black_box(a), fx);
+            fork_into(m, c, black_box(m0), black_box(ctx0));
+            let h = m.apply::<Rules>(c, black_box(a), fx);
             assert!(h == want, "a repetition halted at {h:?}, the first run at {want:?}");
-            black_box((&mut m, &mut c));
+            black_box((&mut *m, &mut *c));
         }
         let t = t0.elapsed().as_nanos() as f64 / reps as f64;
         sum += t;
         best = best.min(t);
         let t0 = Instant::now();
         for _ in 0..reps {
-            fork_into(&mut m, &mut c, black_box(m0), black_box(ctx0));
-            black_box((&mut m, &mut c));
+            fork_into(m, c, black_box(m0), black_box(ctx0));
+            black_box((&mut *m, &mut *c));
         }
         best_copy = best_copy.min(t0.elapsed().as_nanos() as f64 / reps as f64);
     }
@@ -299,9 +355,15 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
                 Some(a) => {
                     let (m0, ctx0) = copy_of(&f.m, &f.ctx);
                     let step = f.m.current().map(|e| e.step);
+                    let key = format!("{} <- {}", step.map(|s| format!("{s:?}")).unwrap_or_default(), action_name(&action));
+                    if let Some(v) = out.verify.as_mut() {
+                        if let Err(e) = v.check(&key, &m0, &ctx0, a, &mut fx) {
+                            out.differences.push(format!("seed {seed} decision {d}: fast path: {e}"));
+                            return;
+                        }
+                    }
                     match f.m.apply::<Rules>(&mut f.ctx, a, &mut fx) {
                         Halt::Decision => {
-                            let key = format!("{} <- {}", step.map(|s| format!("{s:?}")).unwrap_or_default(), action_name(&action));
                             timed = Some((key, m0, ctx0, a));
                         }
                         Halt::Overflow => {
@@ -537,6 +599,18 @@ impl Speed {
                     *called as f64 / *n as f64,
                     *walked as f64 / *n as f64
                 );
+            }
+        }
+        if let Some(v) = &self.verify {
+            println!(
+                "FASTPATH {name} checked={} fast={} fast_pct={:.1} mismatches={}",
+                v.checked,
+                v.fast,
+                100.0 * v.fast as f64 / v.checked.max(1) as f64,
+                self.differences.iter().filter(|d| d.contains("fast path:")).count()
+            );
+            for (key, (n, hit)) in &v.kinds {
+                println!("FASTPATH {:>7} {:>7} {:>6.1}%  {key}", n, hit, 100.0 * *hit as f64 / (*n).max(1) as f64);
             }
         }
         if let Some(mi) = &self.micro {

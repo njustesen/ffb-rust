@@ -206,6 +206,11 @@ impl<D: Dice> Steps for Bb25<D> {
         crate::interest::takes(step, key)
     }
 
+    #[inline]
+    fn shortcut(m: &mut crate::machine::Machine<Action>, ctx: &mut Ctx<D>, a: &Action) -> Option<crate::machine::Halt> {
+        crate::fastpath::shortcut(m, ctx, a)
+    }
+
     fn on_push(_ctx: &mut Ctx<D>, _seq: &[Entry]) {}
 
     fn finished(ctx: &Ctx<D>) -> bool {

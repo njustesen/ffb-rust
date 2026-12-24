@@ -190,6 +190,15 @@ impl Fx {
         &self.entries[..self.n_entries as usize]
     }
 
+    /// The sequence pushed last, in its own order, with its masks when it came with them: for
+    /// a caller that runs a generator by hand and pushes the result itself (`fastpath.rs`).
+    pub fn last_push(&self) -> Option<(&[Entry], Option<&'static KeyMasks>)> {
+        self.ops[..self.n_ops as usize].iter().rev().find_map(|op| match *op {
+            Op::Push { at, len, masks, .. } => Some((&self.entries[at as usize..(at + len) as usize], masks)),
+            _ => None,
+        })
+    }
+
     /// The `n`-th parameter published so far (`publish` and `then_publish`), in call order.
     pub fn published(&self, n: usize) -> Option<Param> {
         self.ops[..self.n_ops as usize]
@@ -239,6 +248,13 @@ pub trait Steps {
     #[inline]
     fn takes(_step: StepId, _key: ParamKey) -> bool {
         true
+    }
+    /// A whole command answered without the step machine (`fastpath.rs`): `Some(halt)` when
+    /// the rule set took the command and left machine and context exactly as
+    /// [`Machine::apply_generic`] would have; `None` (nothing changed) for the machine to run.
+    #[inline]
+    fn shortcut(_m: &mut Machine<Self::Action>, _ctx: &mut Self::Ctx, _a: &Self::Action) -> Option<Halt> {
+        None
     }
     /// What the engine driver does when a sequence is pushed (a pass sequence resets the pass
     /// state).
@@ -302,9 +318,34 @@ impl<A: Copy> Machine<A> {
         self.current.is_some() && self.waiting
     }
 
-    /// `DriverGameState::apply_action`: hand the command to the waiting step, then drive.
+    /// The command on its way to the next step, if any.
+    #[inline]
+    pub fn forwarded(&self) -> Option<&A> {
+        self.forwarded.as_ref()
+    }
+
+    /// Leaves the machine at a decision: `current` waits for a command over the stack as it
+    /// is. For a shortcut (`Steps::shortcut`), which must leave what the machine would have.
+    #[inline]
+    pub fn wait_at(&mut self, current: Entry) {
+        self.current = Some(current);
+        self.waiting = true;
+    }
+
+    /// `DriverGameState::apply_action`: hand the command to the waiting step, then drive. The
+    /// rule set may answer a whole command itself (`Steps::shortcut`).
     #[inline]
     pub fn apply<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
+        if let Some(h) = R::shortcut(self, ctx, &a) {
+            counters::add(counters::APPLIES, 1);
+            return h;
+        }
+        self.apply_generic::<R>(ctx, a, fx)
+    }
+
+    /// [`Machine::apply`] by the step machine alone: the reference of every shortcut.
+    #[inline]
+    pub fn apply_generic<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
         counters::add(counters::APPLIES, 1);
         let t0 = counters::now();
         let h = self.apply_command::<R>(ctx, a, fx);

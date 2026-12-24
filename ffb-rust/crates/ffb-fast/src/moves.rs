@@ -432,7 +432,7 @@ fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::props::PropSet;
     use crate::pstate::PState;
@@ -493,7 +493,7 @@ mod tests {
         Ok(())
     }
 
-    struct Rng(u64);
+    pub(crate) struct Rng(pub(crate) u64);
     impl Rng {
         fn next(&mut self) -> u64 {
             self.0 ^= self.0 << 13;
@@ -501,7 +501,7 @@ mod tests {
             self.0 ^= self.0 << 17;
             self.0
         }
-        fn below(&mut self, n: u64) -> u64 {
+        pub(crate) fn below(&mut self, n: u64) -> u64 {
             self.next() % n
         }
     }
@@ -509,7 +509,7 @@ mod tests {
     /// A crowded random position around an acting player: players of both teams with random
     /// states and skills on a small patch (borders included), random acting-player flags, move
     /// spent, action, turn mode, weather, moles, options.
-    fn random_position(r: &mut Rng) -> Position {
+    pub(crate) fn random_position(r: &mut Rng) -> Position {
         let mut pos = Position::blank();
         let (x0, y0) = match r.below(4) {
             0 => (0, 0),
