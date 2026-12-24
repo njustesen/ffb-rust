@@ -179,8 +179,10 @@ pub mod kind {
     /// attacker); only with the apothecary mode ATTACKER.
     pub const DODGE_FOR_SPP: u8 = 6;
     /// `InjuryTypeCrowdPush` (a result without an attacker) and `InjuryTypeCrowdPushForSpp`
-    /// (with one: the acting player of a team with the Fan Interaction prayer); only with the
-    /// apothecary mode CROWD_PUSH.
+    /// (with one: the acting player of a team with the Fan Interaction prayer); with the
+    /// apothecary mode CROWD_PUSH, as whose fourth code it packs, or THROWN_PLAYER (a thrown
+    /// player who left the pitch, `TtmToCrowdHandler`, no attacker), in which it packs as the
+    /// code of [`GFI`] (no GFI fall has that mode).
     pub const CROWD_PUSH: u8 = 7;
     /// `InjuryTypeStab` (an attacker without `grantsSppFromSpecialActionsCas`); the mode
     /// DEFENDER. A result whose armour held has no injury (`pstate::UNKNOWN`). Its drop-player
@@ -297,7 +299,8 @@ impl Injury {
     /// request, the kind (2 bits: GFI, DODGE, BLOCK, or "the kind of the mode",
     /// `kind::special_of`, BOMB among them; with bit 25 set the kind less `kind::HIGH`). Never 0. A FOUL, BOMB,
     /// TTM_LANDING or TTM_HIT_PLAYER with another mode than its own does not come back from
-    /// `unpack` as it went in.
+    /// `unpack` as it went in; in THROWN_PLAYER the codes of GFI, DODGE and BLOCK are CROWD_PUSH,
+    /// EAT_PLAYER and KTM_FUMBLE.
     pub const fn pack(self) -> i32 {
         let kind_code = if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
             kind::SPECIAL_CODE
@@ -305,6 +308,8 @@ impl Injury {
             kind::BLOCK as i32
         } else if self.kind == kind::EAT_PLAYER {
             kind::DODGE as i32
+        } else if self.kind == kind::CROWD_PUSH && matches!(self.mode, ApothecaryMode::ThrownPlayer) {
+            kind::GFI as i32
         } else if self.kind >= kind::HIGH {
             (self.kind - kind::HIGH) as i32 | 4
         } else if self.kind > kind::BLOCK {
@@ -368,6 +373,8 @@ impl Injury {
             kind::KTM_FUMBLE
         } else if v >> 23 & 3 == kind::DODGE as i32 && matches!(mode, ApothecaryMode::ThrownPlayer) {
             kind::EAT_PLAYER
+        } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::ThrownPlayer) {
+            kind::CROWD_PUSH
         } else {
             (v >> 23 & 3) as u8
         };
@@ -911,6 +918,13 @@ pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Sl
         &ctx.pos,
         Injury { defender, mode: ApothecaryMode::CrowdPush, base, armor_broken: true, attacker, request: false, kind: kind::CROWD_PUSH },
     )
+}
+
+/// `TtmToCrowdHandler::handle`'s `handle_injury`: `InjuryTypeCrowdPush` for a thrown player who
+/// left the pitch, no attacker, in the mode THROWN_PLAYER. `None` as [`handle_crowd_push`].
+pub fn handle_ttm_crowd<D: Dice>(ctx: &mut Ctx<D>, thrown: Slot) -> Option<Injury> {
+    let pushed = handle_crowd_push(ctx, NO_SLOT, thrown)?;
+    Some(Injury { mode: ApothecaryMode::ThrownPlayer, ..pushed })
 }
 
 /// `handle_injury` for `InjuryTypeBlock` (REGULAR, the attacker's chainsaw not allowed): a
@@ -1658,6 +1672,16 @@ mod tests {
         assert_eq!(Sfc::unpack(Sfc::Type(fall::drop_jump(41)).pack()), Some(Sfc::Type(fall::drop_jump(41))));
         let wrong = Injury { mode: ApothecaryMode::Defender, kind: kind::TTM_LANDING, ..Injury::FALL };
         assert_eq!(Injury::unpack(wrong.pack()).map(|i| i.kind), Some(kind::FOUL));
+        // The thrown player in the crowd: CROWD_PUSH in THROWN_PLAYER takes the code of GFI (a
+        // knock-out he keeps apart from a landing: the apothecary heals it to RESERVE).
+        for mode in [ApothecaryMode::CrowdPush, ApothecaryMode::ThrownPlayer] {
+            let crowd = Injury { defender: 63, mode, kind: kind::CROWD_PUSH, base: KNOCKED_OUT, armor_broken: true, request: true, ..Injury::FALL };
+            assert_eq!(Injury::unpack(crowd.pack()), Some(crowd));
+            let w = crowd.words();
+            assert_eq!(Injury::of_words(w[0], w[1]), Some(crowd));
+        }
+        let gfi = Injury { mode: ApothecaryMode::ThrownPlayer, ..Injury::FALL };
+        assert_eq!(Injury::unpack(gfi.pack()).map(|i| i.kind), Some(kind::CROWD_PUSH));
 
         let hit = DropCtx {
             injury: Injury { defender: 0, mode: ApothecaryMode::HitPlayer, kind: kind::TTM_HIT_PLAYER, ..Injury::FALL },

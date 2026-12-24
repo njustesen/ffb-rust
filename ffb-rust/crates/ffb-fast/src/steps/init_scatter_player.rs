@@ -8,12 +8,13 @@
 //! player gets his square and state, the defender is cleared) and on another player (the hit:
 //! `injury::handle_ttm_hit`, the steady-footing context with the drop-player context of the
 //! player landed upon, the thrown player on top of him), with the parameters of
-//! `handle_landing` in the engine's order.
+//! `handle_landing` in the engine's order; a scatter that leaves the pitch (the crowd:
+//! `TtmToCrowdHandler`, see [`to_crowd`]).
 //!
 //! Unported, each at its branch: a thrower with Bullseye on a throw scatter (the reduction and
 //! re-roll choices) and a Bullseye choice the step already holds; the Swoop flight
-//! (`Recv::Unknown` for DIRECTION); a scatter that leaves the pitch (the crowd, after its
-//! dice); a hit that counts for star player points (Lethal Flight, a kick by a Violent
+//! (`Recv::Unknown` for DIRECTION); a crowd injury `injury::handle_ttm_crowd` does not hold
+//! (after the scatter dice); a hit that counts for star player points (Lethal Flight, a kick by a Violent
 //! Innovator); a hit player or outcome `injury::handle_ttm_hit` does not hold.
 //!
 //! Payload: the thrown player's state and his state before the throw (`PlayerState` ids; held
@@ -26,10 +27,17 @@ use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
 use crate::enums::{ApothecaryMode, ParamKey};
 use crate::geom::Coord;
-use crate::injury::{handle_ttm_hit, DropCtx, Sfc};
+use crate::dice::RollKind;
+use crate::geom::Dir;
+use crate::injury::{handle_ttm_crowd, handle_ttm_hit, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::pstate::{IN_THE_AIR, PICKED_UP};
+use crate::pstate::{PState, FALLING, IN_THE_AIR, PICKED_UP};
+use crate::reroll::{self, Offer};
+use crate::rules::{act, Action};
+use crate::state::MoveSq;
+use crate::steps::catch_scatter_throw_in::mode as catch_mode;
+use crate::steps::pushback::{DIRS, DIR_NAMES};
 use crate::rules::Ctx;
 use crate::stack::Entry;
 use crate::state::opt;
@@ -46,7 +54,19 @@ pub const COORDINATE: usize = 2;
 pub const FLAGS: usize = 3;
 /// `thrown_player_id`: slot + 1, 0 = none.
 pub const THROWN: usize = 4;
+/// Bits 0 to 7: the scatter count. Bits 8 and 9: the swoop's scatter result (bit 8 held, bit
+/// 9 `outOfBounds`; its square is the thrown player's coordinate).
 pub const SCATTER_COUNT: usize = 5;
+const COUNT_MASK: i16 = 0xff;
+const SR_HELD: i16 = 1 << 8;
+const SR_OUT: i16 = 1 << 9;
+/// Bits 9 to 12 of [`FLAGS`]: the swoop direction (DIRECTION, `Direction` in the engine's
+/// order + 1, 0 = none). Bit 13: `reRolledAction` is SWOOP_DISTANCE. Bit 14: `reRollSource` is
+/// the team re-roll.
+const DIR_SHIFT: u8 = 9;
+const DIR_MASK: i16 = 15 << DIR_SHIFT;
+pub const F_RE_ROLLED: i16 = 1 << 13;
+pub const F_SOURCE_TEAM: i16 = 1 << 14;
 
 pub const F_HAS_BALL: i16 = 1 << 0;
 pub const F_THROW_SCATTER: i16 = 1 << 1;
@@ -80,27 +100,30 @@ pub const FIELDS: &[Field] = &[
     Field::new("usingBullseye", FLAGS, FieldKind::Bool, 0).plus_one().packed(BULLSEYE_SHIFT, 2),
     Field::new("passResult", FLAGS, FieldKind::Names(PASS_RESULT_NAMES), 0).packed(RESULT_SHIFT, 2),
     Field::new("thrownPlayerId", THROWN, FieldKind::Player, 0).plus_one(),
-    Field::new("scatterCount", SCATTER_COUNT, FieldKind::Int, 0),
+    Field::new("scatterCount", SCATTER_COUNT, FieldKind::Int, 0).packed(0, 8),
+    Field::new("scatterResult", SCATTER_COUNT, FieldKind::ScatterResult, 0).packed(8, 2),
+    Field::new("scatterDirection", FLAGS, FieldKind::Names(&DIR_NAMES), 0).plus_one().packed(DIR_SHIFT, 4),
+    Field::new("reRolledAction", FLAGS, FieldKind::Names(&["Swoop Distance"]), 0).plus_one().packed(13, 1),
+    Field::new("reRollSource", FLAGS, FieldKind::Names(&["Team ReRoll"]), 0).plus_one().packed(14, 1),
 ];
-pub const UNSET: &[&str] = &[
-    "reRolledAction",
-    "reRollSource",
-    "playerIdSingleUseReRoll",
-    "scatterDirection",
-    "scatterResult",
-    "coordinateFrom",
-    "coordinateTo",
-    "reRolling",
-];
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "coordinateFrom", "coordinateTo", "reRolling"];
 
 fn flag(e: &mut Entry, bit: i16, on: bool) {
     e.p[FLAGS] = e.p[FLAGS] & !bit | if on { bit } else { 0 };
 }
 
-/// `start` (`execute_step`; the step never has a Swoop direction).
+fn direction_of(e: &Entry) -> Option<Dir> {
+    match (e.p[FLAGS] & DIR_MASK) >> DIR_SHIFT {
+        0 => None,
+        d => Some(DIRS[(d - 1) as usize & 7]),
+    }
+}
+
+/// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let thrown = if e.p[THROWN] == 0 { NO_SLOT } else { (e.p[THROWN] - 1) as Slot };
-    if thrown != NO_SLOT && e.phase & PH_STATE != 0 {
+    let swooping = direction_of(e).is_some() && e.p[FLAGS] & F_USING_SWOOP != 0;
+    if !swooping && thrown != NO_SLOT && e.phase & PH_STATE != 0 {
         let state = word_state(e.p[THROWN_STATE]);
         if state.base() == PICKED_UP {
             let up = state.change_base(IN_THE_AIR);
@@ -121,7 +144,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             start = ctx.pos.g.pass_coordinate;
         }
     }
-    let (end, in_bounds) = if throw_scatter {
+    let (end, in_bounds) = if swooping {
+        match swoop(ctx, e, thrown, start) {
+            Some(Some(scatter)) => scatter,
+            Some(None) => return Flow::Continue,
+            None => return Flow::Unported,
+        }
+    } else if throw_scatter {
         // `scatter_thrown_player`: the reduction and the re-rolls are the thrower's Bullseye.
         let thrower = ctx.pos.acting.slot;
         if e.p[FLAGS] & BULLSEYE_MASK != 0
@@ -131,7 +160,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         let mut at = start;
         let mut in_bounds = true;
-        while in_bounds && e.p[SCATTER_COUNT] < THROW_SCATTERS {
+        while in_bounds && e.p[SCATTER_COUNT] & COUNT_MASK < THROW_SCATTERS {
             let roll = ctx.dice.scatter_direction();
             let to = at.step(DIRECTIONS[(roll - 1) as usize], 1);
             in_bounds = to.is_on_pitch();
@@ -152,10 +181,104 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     };
     if !in_bounds {
-        // `TtmToCrowdHandler`: the crowd injury and the throw-in.
-        return Flow::Unported;
+        return to_crowd(ctx, e, fx, thrown, end);
     }
     handle_landing(ctx, e, fx, thrown, end)
+}
+
+/// The swoop branch of `execute_step` (a DIRECTION from `StepSwoop` and USING_SWOOP): the
+/// distance (**D6**, the `swoopDistance` option at its default) along the direction from
+/// `start`; the thrown player's coordinate becomes the last square of that line on the pitch,
+/// which is the move square when the line ends on the pitch; the scatter result is kept. The
+/// rolled distance is offered the re-roll once (`reroll::offer` for SWOOP_DISTANCE: the
+/// swooping player is the acting player); the answer rolls again with a team re-roll
+/// `reroll::use_team` grants, else keeps the result. Then the player is in the air.
+///
+/// `Some(Some((end, in_bounds)))`: the scatter; `Some(None)`: the step waits for the re-roll
+/// answer; `None`: unported (a thrown player who is not the acting player, a re-roll use or an
+/// offer not decided here).
+fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -> Option<Option<(Coord, bool)>> {
+    if ctx.pos.acting.slot != thrown {
+        return None;
+    }
+    let do_roll = e.p[FLAGS] & F_RE_ROLLED == 0
+        || (e.p[FLAGS] & F_SOURCE_TEAM != 0 && reroll::use_team(&mut ctx.pos, &mut ctx.dice, thrown)?);
+    if do_roll || e.p[SCATTER_COUNT] & SR_HELD == 0 {
+        let dir = direction_of(e)?;
+        let distance = ctx.dice.d6(RollKind::Scatter) as i8;
+        let end = start.step(dir, distance);
+        let (mut last, mut valid) = (end, distance);
+        while !last.is_on_pitch() && valid > 0 {
+            valid -= 1;
+            last = start.step(dir, valid);
+        }
+        let in_bounds = end.is_on_pitch();
+        e.p[COORDINATE] = last.pack();
+        let pos = &mut ctx.pos;
+        pos.move_squares.clear();
+        if in_bounds {
+            pos.move_squares.add(MoveSq { c: last, dodge: 0, gfi: 0 });
+        }
+        e.p[SCATTER_COUNT] = e.p[SCATTER_COUNT] & COUNT_MASK | SR_HELD | if in_bounds { 0 } else { SR_OUT };
+        if e.p[FLAGS] & F_RE_ROLLED == 0 {
+            match reroll::offer(pos, reroll::action::NONE, false) {
+                Offer::Unknown => return None,
+                Offer::Asked => {
+                    e.p[FLAGS] |= F_RE_ROLLED | F_SOURCE_TEAM;
+                    return Some(None);
+                }
+                Offer::None => {}
+            }
+        }
+    }
+    if e.phase & PH_STATE != 0 {
+        let up = word_state(e.p[THROWN_STATE]).change_base(IN_THE_AIR);
+        e.p[THROWN_STATE] = state_word(up.0 as i32)?;
+        ctx.pos.board.set_state(thrown, up);
+    }
+    Some(Some((Coord::unpack(e.p[COORDINATE]), e.p[SCATTER_COUNT] & SR_OUT == 0)))
+}
+
+/// `handle_command` (`execute_step` again) for the answer to the swoop distance re-roll: a
+/// decline drops the source. Any other command is unported.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let waiting = e.p[FLAGS] & (F_RE_ROLLED | F_USING_SWOOP) == F_RE_ROLLED | F_USING_SWOOP
+        && e.p[SCATTER_COUNT] & SR_HELD != 0
+        && direction_of(e).is_some();
+    if !waiting || !matches!(a.kind, act::USE_RE_ROLL | act::DECLINE_RE_ROLL) {
+        return Flow::Unported;
+    }
+    if a.kind == act::DECLINE_RE_ROLL {
+        e.p[FLAGS] &= !F_SOURCE_TEAM;
+    }
+    start(ctx, e, fx)
+}
+
+/// The crowd branch of `execute_step` (`TtmToCrowdHandler::handle` with `InjuryTypeCrowdPush`):
+/// the thrown player is FALLING where he is (his square does not change: the THROWN_PLAYER
+/// apothecary step applies the result), the crowd injury at the last square on the pitch is
+/// published, a ball carrier's ball is thrown in from there and ends the turn; then
+/// (CROWD_TURNOVER_BB2025) a player of the playing team ends the turn, and the step's four
+/// parameters. `Unported`: an injury `injury::handle_ttm_crowd` does not hold.
+fn to_crowd<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, thrown: Slot, end: Coord) -> Flow {
+    ctx.pos.board.set_state(thrown, PState(FALLING));
+    let Some(injury) = handle_ttm_crowd(ctx, thrown) else { return Flow::Unported };
+    fx.publish(ParamKey::InjuryResult, injury.pack());
+    let has_ball = e.p[FLAGS] & F_HAS_BALL != 0;
+    if has_ball {
+        fx.publish(ParamKey::CatchScatterThrowInMode, catch_mode::THROW_IN as i32 - 1);
+        fx.publish(ParamKey::ThrowInCoordinate, end.pack() as i32);
+        fx.publish(ParamKey::EndTurn, 1);
+    }
+    fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);
+    if ctx.pos.is_active_team(thrown) {
+        fx.publish(ParamKey::EndTurn, 1);
+    }
+    fx.publish(ParamKey::ThrownPlayerId, thrown as i32);
+    fx.publish(ParamKey::ThrownPlayerState, if e.phase & PH_STATE != 0 { word_state(e.p[THROWN_STATE]).0 as i32 } else { 0 });
+    fx.publish(ParamKey::ThrownPlayerHasBall, has_ball as i32);
+    fx.publish(ParamKey::IsKickedPlayer, (e.p[FLAGS] & F_KICKED != 0) as i32);
+    Flow::Next
 }
 
 /// `handle_landing`.
@@ -248,8 +371,13 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         },
         ParamKey::ThrowScatter => flag(e, F_THROW_SCATTER, p.v != 0),
         ParamKey::IsKickedPlayer => flag(e, F_KICKED, p.v != 0),
-        // The Swoop flight is not held.
-        ParamKey::Direction => return Recv::Unknown,
+        // The swoop direction (`Dir as i32`, the engine's order), from StepSwoop.
+        ParamKey::Direction => {
+            if !(0..8).contains(&p.v) {
+                return Recv::Unknown;
+            }
+            e.p[FLAGS] = e.p[FLAGS] & !DIR_MASK | (p.v as i16 + 1) << DIR_SHIFT;
+        }
         ParamKey::UsingBullseye => {
             e.p[FLAGS] = e.p[FLAGS] & !BULLSEYE_MASK | (1 + (p.v != 0) as i16) << BULLSEYE_SHIFT;
         }
@@ -449,16 +577,126 @@ mod tests {
         }
     }
 
-    /// A scatter off the pitch draws its die and is not ported; Bullseye and the Swoop
-    /// direction are not held.
+    /// `ttm_to_crowd_handler.rs` (`handle` publishes the injury, the throw-in of a carrier, the
+    /// null coordinate) with `CROWD_TURNOVER_BB2025`: a scatter off the pitch makes the player
+    /// FALLING where he is, publishes his crowd injury (THROWN_PLAYER, armour broken, a stun is
+    /// a RESERVE) and the turn-over of a player of the playing team; with the ball, the throw-in
+    /// from the last square on the pitch.
+    #[test]
+    fn a_scatter_off_the_pitch_goes_to_the_crowd() {
+        for has_ball in [false, true] {
+            let mut c = game(&[N, 3, 3]);
+            c.pos.g.pass_coordinate = Coord::new(10, 0);
+            let mut e = step(true);
+            give(&mut e, ParamKey::ThrownPlayerHasBall, has_ball as i32);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            assert_eq!(c.pos.board.state(MATE), Some(PState(FALLING)));
+            assert_eq!(c.pos.board.coord(MATE), Coord::new(5, 6));
+            let injury = crate::injury::Injury {
+                defender: MATE,
+                mode: ApothecaryMode::ThrownPlayer,
+                base: crate::pstate::RESERVE,
+                armor_broken: true,
+                attacker: NO_SLOT,
+                request: false,
+                kind: crate::injury::kind::CROWD_PUSH,
+            };
+            let mut want = vec![(ParamKey::InjuryResult, injury.pack())];
+            if has_ball {
+                want.push((ParamKey::CatchScatterThrowInMode, catch_mode::THROW_IN as i32 - 1));
+                want.push((ParamKey::ThrowInCoordinate, Coord::new(10, 0).pack() as i32));
+                want.push((ParamKey::EndTurn, 1));
+            }
+            want.extend([
+                (ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32),
+                (ParamKey::EndTurn, 1),
+                (ParamKey::ThrownPlayerId, MATE as i32),
+                (ParamKey::ThrownPlayerState, IN_THE_AIR as i32),
+                (ParamKey::ThrownPlayerHasBall, has_ball as i32),
+                (ParamKey::IsKickedPlayer, 0),
+            ]);
+            assert_eq!(published(&fx), want);
+            assert_eq!(c.dice.1, 3);
+        }
+    }
+
+    /// A swoop east from `pass` (the swooping player is the acting player), `rerolls` team
+    /// re-rolls.
+    fn swooping(dice: &'static [i32], pass: Coord, rerolls: i8) -> (Ctx<Fixed>, Entry) {
+        let mut c = game(dice);
+        c.pos.g.pass_coordinate = pass;
+        c.pos.board.set_coord(MATE, pass);
+        c.pos.acting.slot = MATE;
+        c.pos.turn[0].rerolls = rerolls;
+        let mut e = step(true);
+        assert_eq!(give(&mut e, ParamKey::Direction, Dir::East as i32), Recv::Pass);
+        assert_eq!(give(&mut e, ParamKey::UsingSwoop, 1), Recv::Pass);
+        (c, e)
+    }
+
+    fn swoop_tail(coordinate: Coord) -> Vec<(ParamKey, i32)> {
+        tail(coordinate).into_iter().map(|(k, v)| if k == ParamKey::UsingSwoop { (k, 1) } else { (k, v) }).collect()
+    }
+
+    /// `swoop_scatter_returns_scatter_result`, `handle_landing_publishes_using_swoop`: the D6
+    /// distance along the direction from the pass square; the player lands there in the air
+    /// (the change to IN_THE_AIR comes after the scatter) and USING_SWOOP true goes out.
+    #[test]
+    fn a_swoop_flies_the_rolled_distance() {
+        let (mut c, mut e) = swooping(&[3], Coord::new(10, 6), 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(13, 6));
+        assert_eq!(c.pos.board.state(MATE), Some(PState(IN_THE_AIR)));
+        assert_eq!(published(&fx), swoop_tail(Coord::NONE));
+        assert_eq!(e.p[SCATTER_COUNT], SR_HELD);
+        assert_eq!(c.dice.1, 1);
+    }
+
+    /// `swoop_scatter`: a line that ends off the pitch leaves the player on its last square on
+    /// the pitch, out of bounds: the crowd.
+    #[test]
+    fn a_swoop_off_the_pitch_goes_to_the_crowd() {
+        let (mut c, mut e) = swooping(&[5, 3, 3], Coord::new(23, 6), 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(Coord::unpack(e.p[COORDINATE]), Coord::new(25, 6));
+        assert_eq!(e.p[SCATTER_COUNT], SR_HELD | SR_OUT);
+        assert_eq!(c.pos.board.state(MATE), Some(PState(FALLING)));
+        assert_eq!(published(&fx)[0].0, ParamKey::InjuryResult);
+        assert_eq!(c.dice.1, 3);
+    }
+
+    /// The SWOOP_DISTANCE offer (`ask_for_reroll_if_available_for` with the team re-roll): the
+    /// step waits with the result kept, the re-rolled action and the team re-roll recorded;
+    /// declined, the result stands without a die; used, the distance is rolled again.
+    #[test]
+    fn the_swoop_distance_is_offered_the_team_re_roll() {
+        let (mut c, mut e) = swooping(&[2], Coord::new(10, 6), 1);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(e.p[FLAGS] & (F_RE_ROLLED | F_SOURCE_TEAM), F_RE_ROLLED | F_SOURCE_TEAM);
+        assert_eq!((Coord::unpack(e.p[COORDINATE]), e.p[SCATTER_COUNT]), (Coord::new(12, 6), SR_HELD));
+        assert_eq!(c.pos.board.state(MATE), Some(PState(PICKED_UP | BIT_ACTIVE)));
+        assert!(published(&fx).is_empty());
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(12, 6));
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (1, 1));
+
+        let (mut c, mut e) = swooping(&[2, 4], Coord::new(10, 6), 1);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(14, 6));
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
+    }
+
+    /// Bullseye is not held.
     #[test]
     fn the_branches_that_are_not_ported() {
-        let mut c = game(&[N]);
-        c.pos.g.pass_coordinate = Coord::new(10, 0);
         let mut fx = Box::new(Fx::new());
-        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Unported);
-        assert_eq!(c.dice.1, 1);
-
         let mut c = game(&[]);
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(crate::enums::SkillId::Bullseye);
@@ -468,7 +706,7 @@ mod tests {
         assert_eq!(c.dice.1, 0);
 
         let mut e = step(true);
-        assert_eq!(give(&mut e, ParamKey::Direction, 2), Recv::Unknown);
+        assert_eq!(give(&mut e, ParamKey::Direction, 8), Recv::Unknown);
         assert_eq!(give(&mut e, ParamKey::UsingBullseye, 0), Recv::Pass);
         let mut c = game(&[]);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);

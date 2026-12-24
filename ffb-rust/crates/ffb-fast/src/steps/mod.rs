@@ -254,6 +254,10 @@ pub enum FieldKind {
     /// A sum of gold or a team value → the number of thousands. A number that is no whole
     /// thousand, or does not fit the word, refuses the step.
     Thousands,
+    /// A `ScatterResult` object (`fieldCoordinate`, `outOfBounds`) whose square is the step's
+    /// `thrownPlayerCoordinate` → 1, and 2 for `outOfBounds`; `null` or absent → 0. Another
+    /// square refuses the step.
+    ScatterResult,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
@@ -597,6 +601,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if matches!(a.kind, crate::rules::act::TRICKSTER_MOVE | crate::rules::act::PICK_UP_CHOICE) && e.step != StepId::Trickster {
         return Flow::Unported;
     }
+    // The swoop square: only StepSwoop reads it.
+    if a.kind == crate::rules::act::SWOOP && e.step != StepId::Swoop {
+        return Flow::Unported;
+    }
     // The block-die skill re-rolls: only StepBlockRoll reads them.
     if matches!(a.kind, crate::rules::act::USE_BRAWLER | crate::rules::act::USE_PRO_BLOCK) && e.step != StepId::BlockRoll {
         return Flow::Unported;
@@ -630,12 +638,17 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // first team re-roll use of the command spends the named source; a command that did not
     // spend it there is handed back.
     if a.kind == crate::rules::act::USE_RE_ROLL && a.a != 0 {
-        if a.a != crate::reroll::named::DRIVE_BONUS as i16 || !matches!(e.step, StepId::GoForIt | StepId::MoveDodge) {
+        if a.a != crate::reroll::named::DRIVE_BONUS as i16
+            || !matches!(e.step, StepId::GoForIt | StepId::MoveDodge | StepId::ThrowTeamMate | StepId::RightStuff | StepId::AlwaysHungry)
+        {
             return Flow::Unported;
         }
         ctx.pos.g.named_re_roll = crate::reroll::named::DRIVE_BONUS;
         let flow = match e.step {
             StepId::GoForIt => go_for_it::command(ctx, e, a, fx),
+            StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
+            StepId::RightStuff => right_stuff::command(ctx, e, a, fx),
+            StepId::AlwaysHungry => always_hungry::command(ctx, e, a, fx),
             _ => move_dodge::command(ctx, e, a, fx),
         };
         if std::mem::replace(&mut ctx.pos.g.named_re_roll, crate::reroll::named::NONE) != crate::reroll::named::NONE {
@@ -710,6 +723,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // The steps that wait for the answer to a skill-use question.
         StepId::SteadyFooting => steady_footing::command(ctx, e, a, fx),
         StepId::Swoop => swoop::command(ctx, e, a, fx),
+        StepId::InitScatterPlayer => init_scatter_player::command(ctx, e, a, fx),
         StepId::Dauntless => dauntless::command(ctx, e, a, fx),
         StepId::Wrestle => wrestle::command(ctx, e, a, fx),
         StepId::BlockDodge => block_dodge::command(ctx, e, a, fx),

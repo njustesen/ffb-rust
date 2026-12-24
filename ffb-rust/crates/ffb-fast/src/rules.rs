@@ -172,6 +172,9 @@ pub mod act {
     /// `Action::DeclareJump`: the acting player declares a jump. Only `StepInitSelecting` and
     /// `StepInitMoving` take it.
     pub const DECLARE_JUMP: u8 = 44;
+    /// `Action::Swoop { coord }`: `a` its `Coord::pack` (as the command carries it, before the
+    /// step's transform). Only `StepSwoop` takes it.
+    pub const SWOOP: u8 = 45;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

@@ -17,7 +17,12 @@
 //!
 //! Also ported: THROW_TEAM_MATE and KICK_TEAM_MATE (the ThrowTeamMate sequence, kicked for a
 //! kick or a held IS_KICKED_PLAYER). The `kicked` field has no key in the engine step's JSON: it
-//! lives in a bit of the end-player-action word, and a loaded entry holds false.
+//! lives in a bit of the end-player-action word, and a loaded entry holds false. That is the
+//! engine's value whenever an entry can be loaded: the bridge loads an EndSelecting only while
+//! InitSelecting is the current step (`move_start` has no key either), and IS_KICKED_PLAYER
+//! reaches EndSelecting only from InitSelecting's KICK_TEAM_MATE dispatch and the scatter steps
+//! after it. The bit is compared like the rest of the word (no mask), so a fast entry that
+//! holds it where the engine's JSON cannot show it is a difference, not a silent pass.
 //!
 //! Also ported: the dispatch of BLOCK (the Block sequence, with the defender InitSelecting
 //! published). The defender has no payload word: it is kept in `Entry::phase` as slot + 1

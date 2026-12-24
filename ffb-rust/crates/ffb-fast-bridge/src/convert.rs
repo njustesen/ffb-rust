@@ -436,6 +436,11 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     if ffb_model::option::util_game_option::is_option_enabled(game, ffb_model::option::game_option_id::ALLOW_BRAWLER_ON_BOTH_BLOCKS) {
         return Err("allowBrawlerOnBothBlocks is on".into());
     }
+    // `StepInitScatterPlayer::swoop_scatter` rolls the distance when `swoopDistance` is 0 (the
+    // default); the fast core plays the default.
+    if ffb_model::option::util_game_option::get_int_option(game, ffb_model::option::game_option_id::SWOOP_DISTANCE) != 0 {
+        return Err("swoopDistance is set".into());
+    }
     let mut board = Board::new(map.id_rank());
     for id in fm.player_coordinates.keys().chain(fm.player_states.keys()) {
         if map.slot(id).is_none() {

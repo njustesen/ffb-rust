@@ -11,8 +11,11 @@
 //! team-mate (`kicked`) is the same roll: the re-rolled action is KICK_TEAM_MATE and the team's
 //! kick of the turn is used.
 //!
-//! Unported, each at its branch: a thrower with The Ballista when the throw is not accurate (the skill is offered as
-//! the re-roll source); an offer `reroll::offer` does not decide; every command but the
+//! A thrower's unused The Ballista raises the offer as its re-roll skill (BALLISTA_RE_ROLL_OFFERED);
+//! the recorded source stays the team re-roll. An accept that names the drive bonus re-roll
+//! spends it (`steps::command`).
+//!
+//! Unported, each at its branch: an offer `reroll::offer_with` does not decide; every command but the
 //! answer to the offer.
 //!
 //! Payload: the thrown player's state (the `PlayerState` id, 0 = none; stored, never read by
@@ -107,13 +110,20 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let result = evaluate_ttm(can_pass, pos, thrower, roll, modifier_sum);
     set_result(e, result_value(result));
     if result != TtmResult::Complete && first && can_pass {
-        // The Ballista is the re-roll skill of the offer.
-        if pos.players[thrower as usize].has_skill(SkillId::TheBallista) {
-            return Flow::Unported;
-        }
-        match reroll::ask(pos, &mut e.p[RR], 0, rerolled) {
+        // `get_unused_reroll_source_ignoring` (BALLISTA_RE_ROLL_OFFERED): the thrower's unused
+        // The Ballista is the re-roll skill of the offer; the recorded source stays the team
+        // re-roll, which a bare accept spends.
+        let p = &pos.players[thrower as usize];
+        let ballista = p.has_skill(SkillId::TheBallista)
+            && !pos.used[thrower as usize].has(SkillId::TheBallista)
+            && !pos.acting.used_skills.has(SkillId::TheBallista);
+        match reroll::offer_with(pos, ballista) {
             Offer::Unknown => return Flow::Unported,
-            Offer::Asked => return Flow::Continue,
+            Offer::Asked => {
+                reroll::set_action(&mut e.p[RR], 0, rerolled);
+                reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
+                return Flow::Continue;
+            }
             Offer::None => {}
         }
     }
@@ -349,21 +359,55 @@ mod tests {
         assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
     }
 
-    /// Out of range: nothing is rolled or published. The Ballista is unported.
+    /// Out of range: nothing is rolled or published.
     #[test]
-    fn the_branches_that_are_not_ported() {
+    fn out_of_range_rolls_nothing() {
         let mut c = game(&[], 1);
         c.pos.g.pass_coordinate = Coord::new(25, 7);
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Next);
         assert!(published(&fx).is_empty());
         assert!(c.pos.turn[0].flag(td::TTM_USED));
+    }
 
-        let mut c = game(&[3], 1);
-        let mut skills = crate::state::SkillSet::EMPTY;
-        skills.insert(SkillId::TheBallista);
-        c.pos.players[THROWER as usize].set_skills(skills);
-        assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Unported);
+    /// engine: throw_team_mate_behaviour.rs (BALLISTA_RE_ROLL_OFFERED, `ask_for_reroll_if_available_with_messages`
+    /// with the thrower's unused re-roll skill): an unused The Ballista raises the offer without
+    /// a team re-roll, with the team re-roll recorded as the source; a used one does not.
+    #[test]
+    fn an_unused_ballista_raises_the_offer() {
+        for used in [false, true] {
+            let mut c = game(&[3], 0);
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(SkillId::TheBallista);
+            c.pos.players[THROWER as usize].set_skills(skills);
+            if used {
+                c.pos.used[THROWER as usize].insert(SkillId::TheBallista);
+            }
+            let mut e = step();
+            let mut fx = Box::new(Fx::new());
+            if used {
+                assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+                assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 1)]);
+            } else {
+                assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+                assert_eq!((reroll::action_of(e.p[RR], 0), reroll::source_of(e.p[RR], 0)), (action::THROW_TEAM_MATE, source::TEAM));
+            }
+        }
+    }
+
+    /// The accept naming the drive bonus re-roll (`steps::command`): the team re-roll use
+    /// spends the drive bonus source and the throw is rolled again.
+    #[test]
+    fn a_drive_bonus_accept_spends_the_drive_bonus() {
+        let mut c = game(&[3, 6], 1);
+        c.pos.turn[0].reroll_show_star_one_drive = 1;
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let named = Action::new(act::USE_RE_ROLL, reroll::named::DRIVE_BONUS as i16, 0);
+        assert_eq!(crate::steps::command(&mut c, &mut e, &named, &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::PassResultParam, 0)]);
+        assert_eq!((c.pos.turn[0].rerolls, c.pos.turn[0].reroll_show_star_one_drive, c.dice.1), (0, 0, 2));
     }
 
     #[test]

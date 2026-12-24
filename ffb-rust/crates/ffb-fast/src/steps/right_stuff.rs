@@ -9,14 +9,16 @@
 //! landed on another, was prone, stunned or distracted before the throw; a fumble by a thrower
 //! whose fumbled team-mates land safely succeeds; a success goes to its label (a touchdown
 //! ends the turn, a ball on the square bounces); a failure is offered the team re-roll once
-//! (the answer: used with its Loner roll, or declined); the failed landing
+//! (the answer: used with its Loner roll, or declined; an accept naming the drive bonus
+//! re-roll); a swooping player's failed roll is re-rolled with his Swoop at once (no prompt,
+//! once); the failed landing
 //! (`injury::handle_ttm_landing`, for a fumbled kick `injury::handle_ktm_fumble`) publishes the
 //! steady-footing context with the drop-player context of the thrown player (the turn ends when
 //! he had the ball).
 //!
 //! Unported, each at its branch: a failed roll of a player with Consummate Professional (the
-//! modifier options), and, while the re-roll is still open, of a player with Swoop, an unused
-//! single-die re-roll skill or Pro (they shape the dialog), or an offer `reroll::team_offer`
+//! modifier options), and, while the re-roll is still open, of the acting player, of a player
+//! with an unused single-die re-roll skill or Pro (they shape the dialog), or an offer `reroll::team_offer`
 //! does not decide; an injury the two injury functions do not hold; every command but the two re-roll answers (the
 //! modifier choice, a skill use).
 //!
@@ -90,8 +92,12 @@ pub const FIELDS: &[Field] = &[
     Field::bit("reRollUsed", STATE, 3),
     Field::bit("awaitingRescue", STATE, 4),
     reroll::action_field(STATE, RR_SHIFT),
-    reroll::source_field(STATE, RR_SHIFT),
+    reroll::source_field_named(STATE, RR_SHIFT, SOURCE_NAMES),
 ];
+/// The step's re-roll sources (index + 1): the team re-roll and a swooping player's Swoop.
+pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Swoop"];
+/// The [`SOURCE_NAMES`] value of Swoop.
+const SWOOP: i16 = 2;
 pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "selectedAgilityModifierSkills"];
 
 fn flag(e: &mut Entry, bit: i16, on: bool) {
@@ -144,6 +150,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     Some(used) => used,
                     None => return Flow::Unported,
                 },
+                // `use_pro_or_skill_re_roll`, the skill branch (the source names the skill).
+                SWOOP => reroll::use_skill(pos, thrown, SkillId::Swoop),
                 _ => return Flow::Unported,
             };
         if used {
@@ -184,9 +192,20 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if p.has_skill(SkillId::ConsummateProfessional) {
             return Flow::Unported;
         }
+        // A swooping player (no modifier option): his Swoop is the re-roll, used at once (the
+        // engine's REPEAT through `execute_step`).
+        if e.p[STATE] & USED == 0 && e.p[FLAGS] & F_USING_SWOOP != 0 && p.has_prop(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) {
+            if reroll::only_skill_with(pos, thrown, prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) != Some(Some(SkillId::Swoop)) {
+                return Flow::Unported;
+            }
+            reroll::set_source(&mut e.p[STATE], RR_SHIFT, SWOOP);
+            e.p[STATE] |= AWAITING;
+            return start(ctx, e, fx);
+        }
+        // The dialog's skill: for a thrown player who is not acting, `find_player_reroll_source`
+        // takes only skills of REGULAR usage, so Swoop (once per turn by a team-mate) is none.
         if e.p[STATE] & USED == 0 {
             if thrown == pos.acting.slot
-                || p.has_prop(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION)
                 || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
                 || reroll::has_unused_skill_with(pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
             {
@@ -537,8 +556,38 @@ mod tests {
         };
         assert!(game(&[]).pos.players[THROWER as usize].stats[stat::AG] == 0);
         assert_eq!(with(MATE, SkillId::ConsummateProfessional, 0, 0), Flow::Unported);
-        assert_eq!(with(MATE, SkillId::Swoop, 0, 0), Flow::Unported);
+        // A thrown player who did not swoop: his Swoop is not REGULAR, so it shapes nothing.
+        assert_eq!(with(MATE, SkillId::Swoop, 0, 0), Flow::Next);
         assert_eq!(with(MATE, SkillId::Pro, 0, 0), Flow::Unported);
         assert_eq!(with(MATE, SkillId::Loner, 0, 0), Flow::Next);
+    }
+
+    /// engine: step_right_stuff.rs::set_using_swoop and `offer_rescue` (a lone Swoop re-roll is
+    /// used at once): a swooping player's failed landing re-rolls with Swoop, once, without a
+    /// prompt; Swoop is marked used; the second failure is the failed landing. A Swoop that was
+    /// used already fails at once.
+    #[test]
+    fn a_swooping_player_re_rolls_with_swoop() {
+        for spent in [false, true] {
+            let mut c = game(&[2, 2, 3, 4]);
+            c.pos.turn[0].rerolls = 1;
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::Swoop);
+            c.pos.players[MATE as usize].set_skills(skills);
+            if spent {
+                c.pos.used[MATE as usize].insert(SkillId::Swoop);
+            }
+            let mut e = step(0);
+            assert_eq!(give(&mut e, ParamKey::UsingSwoop, 1), Recv::Pass);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            let p = published(&fx);
+            assert_eq!((p[0], p[1]), ((ParamKey::ThrownPlayerState, OLD), (ParamKey::ThrownPlayerState, OLD)));
+            assert_eq!(p[2].0, ParamKey::SteadyFootingContext);
+            assert!(c.pos.used[MATE as usize].has(SkillId::Swoop));
+            assert_eq!(e.p[STATE] & (USED | AWAITING), if spent { 0 } else { USED });
+            assert_eq!(reroll::source_of(e.p[STATE], RR_SHIFT), SWOOP);
+            assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, if spent { 3 } else { 4 }));
+        }
     }
 }

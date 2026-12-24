@@ -213,6 +213,21 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 any(prop::CAN_ATTACK_OPPONENT_FOR_BALL_AFTER_CATCH),
             )
         }
+        StepId::InitScatterPlayer => {
+            use ffb_fast::props::prop;
+            let Some(e) = f.m.current() else { return String::new() };
+            let t = e.p[ffb_fast::steps::init_scatter_player::THROWN];
+            let thrown = if t == 0 { NO_SLOT } else { (t - 1) as u8 };
+            let thrower = pos.acting.slot;
+            let has = |s: u8, pr| s != NO_SLOT && pos.players[s as usize].has_prop(pr);
+            format!(
+                ", payload {:?}, bullseye {} lethal {} violent {}",
+                e.p,
+                has(thrower, prop::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW),
+                has(thrown, prop::GRANTS_SPP_WHEN_HITTING_OPPONENT_ON_TTM),
+                has(thrower, prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS),
+            )
+        }
         _ => String::new(),
     }
 }
@@ -251,7 +266,8 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         Some("foul") => kind::FOUL,
         // The dodge fall next to an arm bar player (the result's attacker), mode ATTACKER.
         Some("dropDodgeForSpp") => kind::DODGE_FOR_SPP,
-        // The push into the crowd, mode CROWD_PUSH: the plain type has no attacker, the
+        // The push into the crowd, mode CROWD_PUSH (or THROWN_PLAYER for a thrown player who
+        // left the pitch, plain type only: the round trip refuses another): the plain type has no attacker, the
         // "for SPP" type has one (the fast core tells the two apart by that alone).
         Some("crowdpush") if o.get("attackerId").is_none_or(Value::is_null) => kind::CROWD_PUSH,
         Some("crowdpushForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::CROWD_PUSH,
@@ -685,6 +701,14 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                     let name = v.as_str().ok_or_else(bad)?;
                     names.iter().position(|n| *n == name).ok_or_else(bad)? as i16
                 }
+                FieldKind::ScatterResult => {
+                    let o = v.as_object().filter(|o| o.len() == 2).ok_or_else(bad)?;
+                    let square = o.get("fieldCoordinate").filter(|c| !c.is_null()).ok_or_else(bad)?;
+                    if obj.get("thrownPlayerCoordinate") != Some(square) {
+                        return Err(bad());
+                    }
+                    1 | (o.get("outOfBounds").and_then(Value::as_bool).ok_or_else(bad)? as i16) << 1
+                }
             }
         };
         if f.bits == 0 {
@@ -828,6 +852,9 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // The Trickster square and the pick-up answer of a defender put on the moving ball.
         EngineAction::TricksterMove { coord } => Some(Action::new(act::TRICKSTER_MOVE, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::PickUpChoice { pick_up } => Some(Action::new(act::PICK_UP_CHOICE, *pick_up as i16, 0)),
+        // The swoop square, as the command carries it (`StepSwoop` transforms it for the away
+        // team).
+        EngineAction::Swoop { coord } => Some(Action::new(act::SWOOP, crate::convert::coord(*coord).ok()?.pack(), 0)),
         // The throw and the hand-over of a player that declared the MOVE form.
         EngineAction::Pass { coord } => Some(Action::new(act::PASS, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::HandOff { receiver_id } => Some(Action::new(act::HAND_OFF, map.slot(receiver_id)? as i16, 0)),
@@ -2039,7 +2066,11 @@ mod tests {
         assert_eq!(e.phase, is::PH_COORDINATE | is::PH_STATE | is::PH_OLD);
         let e = ld(StepId::InitScatterPlayer, json!({"usingBullseye": false, "passResult": "FUMBLE"}));
         assert_eq!(e.p[is::FLAGS], 1 << 5 | 3 << 7);
-        let swoop = OracleStep { entry: Entry::new(StepId::InitScatterPlayer), json: json!({"scatterDirection": "North"}) };
+        // The swoop's direction is held (bits 9-12, the direction + 1); a set field of the
+        // unset list is refused.
+        let e = ld(StepId::InitScatterPlayer, json!({"scatterDirection": "North"}));
+        assert_ne!(e.p[is::FLAGS] >> 9 & 15, 0);
+        let swoop = OracleStep { entry: Entry::new(StepId::InitScatterPlayer), json: json!({"coordinateFrom": [1, 1]}) };
         assert!(load_payload(&swoop, &map).is_err());
         let e = ld(
             StepId::EndScatterPlayer,
