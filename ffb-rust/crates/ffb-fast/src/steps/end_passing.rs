@@ -4,9 +4,12 @@
 //! the EndPlayerAction sequence, or lets a thrower who may move after his pass or hand-off move
 //! on. The statistics (completions, catches, passing yards) and the range ruler are not held.
 //!
-//! Unported, each at its branch: a bomb (the acting player's bomb action, a bomb turn); blood
-//! lust with a blood-lust action; the animosity re-try (a new Pass sequence for the same
-//! player); a ball snatcher; a bomb out of bounds (its parameter is `Recv::Unknown`). A
+//! The bomb: the end of a bomb action pushes the EndPlayerAction sequence; the bombardier's
+//! move after a quick bomb is recorded; a bomb turn pushes the Bomb sequence (the interceptor
+//! who caught the bomb as its catcher) and passes BOMB_OUT_OF_BOUNDS on.
+//!
+//! Unported, each at its branch: blood lust with a blood-lust action; the animosity re-try (a
+//! new Pass sequence for the same player); a ball snatcher. A
 //! successful interception puts the ball on the interceptor and stops it (the statistic is not
 //! held).
 //!
@@ -45,6 +48,9 @@ pub const F_DONT_DROP_FUMBLE: i16 = 1 << 4;
 /// INTERCEPTION_SUCCESSFUL (received, not consumed; not in the step's JSON: it comes from
 /// StepIntercept in the same run of steps, so a loaded step never holds it).
 pub const F_INTERCEPTED: i16 = 1 << 5;
+/// BOMB_OUT_OF_BOUNDS (consumed; not in the step's JSON: StepResolvePass publishes it in the
+/// same run of steps).
+pub const F_BOMB_OUT: i16 = 1 << 6;
 
 /// `PassingDistance::name`, in discriminant order.
 pub const DISTANCE_NAMES: &[&str] = &["Quick Pass", "Short Pass", "Long Pass", "Long Bomb", "Pass to Partner"];
@@ -91,7 +97,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let action = pos.acting.action;
     let end_player_action = flag(e, F_END_PLAYER_ACTION);
     if end_player_action && matches!(action, Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)) {
-        return Flow::Unported;
+        return end(e, fx);
     }
     let blood_lust = pos.acting.flag(ap::SUFFERING_BLOOD_LUST);
     if blood_lust && e.p[BLOODLUST_ACTION] != 0 {
@@ -104,8 +110,25 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         e.p[DISTANCE] == QUICK_PASS as i16 + 1 && thrower_has(prop::CAN_MOVE_AFTER_QUICK_PASS) && !pass_fumble;
     let allow_move_after_hand_off =
         pos.g.thrower_action == Some(PlayerAction::HandOver) && thrower_has(prop::CAN_MOVE_AFTER_HAND_OFF);
+    // The Running Pass bombardier keeps moving after a quick bomb (StepEndBomb reads it).
+    if pos.acting.slot != NO_SLOT && pos.acting.slot == pos.g.original_bombardier {
+        pos.g.allow_move_after_bomb = allow_move_after_pass && !flag(e, F_DONT_DROP_FUMBLE);
+    }
     if is_bomb_turn(pos.g.turn_mode) {
-        return Flow::Unported;
+        // The Bomb sequence, with the interceptor who caught the bomb as its catcher.
+        let catcher = if e.p[INTERCEPTOR] != 0 && flag(e, F_INTERCEPTED) { e.p[INTERCEPTOR] } else { e.p[CATCHER] };
+        seqs::bomb(
+            fx,
+            &seqs::BombParams {
+                catcher: if catcher == 0 { NO_SLOT } else { (catcher - 1) as Slot },
+                pass_fumble,
+                dont_drop_fumble: flag(e, F_DONT_DROP_FUMBLE),
+            },
+        );
+        if flag(e, F_BOMB_OUT) {
+            fx.publish(ParamKey::BombOutOfBounds, 1);
+        }
+        return Flow::Next;
     }
     let animosity = pos.acting.flag(ap::SUFFERING_ANIMOSITY);
     if animosity && !end_player_action && pos.g.pass_coordinate == Coord::NONE {
@@ -184,8 +207,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             set_flag(e, F_INTERCEPTED, on);
             return Recv::Pass;
         }
-        ParamKey::BombOutOfBounds if on => return Recv::Unknown,
-        ParamKey::BombOutOfBounds => {}
+        ParamKey::BombOutOfBounds => set_flag(e, F_BOMB_OUT, on),
         ParamKey::InterceptorId => return put_slot(e, INTERCEPTOR, p.v),
         ParamKey::CatcherId => return put_slot(e, CATCHER, p.v),
         ParamKey::PlayerId => return put_slot(e, SNATCHER, p.v),
@@ -376,13 +398,71 @@ mod tests {
         assert!(same_pushes(&fx, &ended(true, false)));
     }
 
+    /// The Bomb sequence as pushed with these parameters.
+    fn bombed(catcher: Slot, pass_fumble: bool, dont_drop_fumble: bool) -> Box<Fx> {
+        let mut fx = Box::new(Fx::new());
+        seqs::bomb(&mut fx, &seqs::BombParams { catcher, pass_fumble, dont_drop_fumble });
+        fx
+    }
+
+    /// step_end_passing.rs `end_player_action_with_throw_bomb_pushes_end_player_action`,
+    /// `end_player_action_with_hail_mary_bomb_pushes_end_player_action`,
+    /// `bomb_turn_pushes_bomb_sequence`, `bomb_turn_uses_interceptor_id_when_set`,
+    /// `bomb_turn_publishes_bomb_out_of_bounds_when_set`.
+    #[test]
+    fn a_bomb_turn_pushes_the_bomb_sequence() {
+        for a in [PlayerAction::ThrowBomb, PlayerAction::HailMaryBomb] {
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut game(a), &mut step(&[(ParamKey::EndPlayerAction, 1)]), &mut fx), Flow::Next);
+            assert!(same_pushes(&fx, &ended(true, false)));
+        }
+        let mut c = game(PlayerAction::ThrowBomb);
+        c.pos.g.turn_mode = TurnMode::BombHome;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(&[(ParamKey::CatcherId, MATE as i32)]), &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &bombed(MATE, false, false)));
+        assert_eq!(fx.pushed()[0].step, StepId::InitBomb);
+        assert_eq!(fx.published(0), None);
+        // The interceptor who caught it, a fumble kept by Safe Pass, the bomb off the pitch.
+        let mut e = step(&[(ParamKey::CatcherId, MATE as i32), (ParamKey::InterceptorId, OPP as i32), (ParamKey::PassFumble, 1), (ParamKey::DontDropFumble, 1), (ParamKey::BombOutOfBounds, 1)]);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 1 }), Recv::Pass);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &bombed(OPP, true, true)));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::BombOutOfBounds, v: 1 }));
+        // A failed interception: the catcher.
+        let mut e = step(&[(ParamKey::CatcherId, MATE as i32), (ParamKey::InterceptorId, OPP as i32)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &bombed(MATE, false, false)));
+    }
+
+    /// step_end_passing.rs (bb2025 :178-180): the original bombardier may move after a quick
+    /// bomb unless the fumble was kept; another acting player changes nothing.
+    #[test]
+    fn the_bombardier_may_move_after_a_quick_bomb() {
+        let mut set = SkillSet::EMPTY;
+        set.insert(SkillId::RunningPass);
+        for (dont_drop, want) in [(0, true), (1, false)] {
+            let mut c = game(PlayerAction::ThrowBomb);
+            c.pos.players[THROWER as usize].set_skills(set);
+            c.pos.g.turn_mode = TurnMode::BombAway;
+            c.pos.g.original_bombardier = THROWER;
+            let mut e = step(&[(ParamKey::PassingDistance, 0), (ParamKey::DontDropFumble, dont_drop)]);
+            assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+            assert_eq!(c.pos.g.allow_move_after_bomb, want);
+        }
+        let mut c = game(PlayerAction::ThrowBomb);
+        c.pos.players[THROWER as usize].set_skills(set);
+        c.pos.g.turn_mode = TurnMode::BombAway;
+        c.pos.g.original_bombardier = MATE;
+        assert_eq!(start(&mut c, &mut step(&[(ParamKey::PassingDistance, 0)]), &mut Fx::new()), Flow::Next);
+        assert!(!c.pos.g.allow_move_after_bomb);
+    }
+
     /// The branches that are not played here, and the parameters.
     #[test]
     fn the_unported_branches_and_the_parameters() {
-        let mut c = game(PlayerAction::Pass);
-        c.pos.g.turn_mode = TurnMode::BombHome;
-        assert_eq!(start(&mut c, &mut step(&[]), &mut Fx::new()), Flow::Unported);
-        assert_eq!(start(&mut game(PlayerAction::ThrowBomb), &mut step(&[(ParamKey::EndPlayerAction, 1)]), &mut Fx::new()), Flow::Unported);
         assert_eq!(start(&mut game(PlayerAction::Pass), &mut step(&[(ParamKey::PlayerId, OPP as i32)]), &mut Fx::new()), Flow::Unported);
         let mut c = game(PlayerAction::Pass);
         c.pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true);
@@ -416,7 +496,8 @@ mod tests {
         assert_eq!(e.p[FLAGS], 0b11011);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 1 }), Recv::Pass);
         assert_eq!(e.p[FLAGS], 0b111011);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::BombOutOfBounds, v: 1 }), Recv::Unknown);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::BombOutOfBounds, v: 1 }), Recv::Consumed);
+        assert_eq!(e.p[FLAGS], 0b1111011);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::GotoLabelOnEnd, v: 1 }), Recv::Pass);
     }
 }

@@ -16,7 +16,7 @@
 //! state, turns a FALLING attacker MOVING, and goes to the success label (or on).
 //!
 //! Unported: a player with the property and without the skill Steady Footing (Ball and
-//! Chain), a bomb turn (the original bombardier decides), a re-roll offer or use that
+//! Chain), a re-roll offer or use that
 //! `reroll` does not decide, the success of a Special Effect step loaded from the engine
 //! (`revertEndTurn` is not in its JSON), a command other than the three answers, a context
 //! without a player, and a context of another kind (`Recv::Unknown`).
@@ -139,9 +139,9 @@ fn skip(e: &Entry) -> bool {
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let Some(c) = context(e) else { return Flow::Next };
     // `player_id = context.get_player_id()`, else the acting player.
-    let slot = match c {
-        Sfc::Type(_) => ctx.pos.acting.slot,
-        Sfc::Drop(d) | Sfc::DropDeferred(d) | Sfc::DropTurnOver(d) => d.injury.defender,
+    let slot = match c.drop_context() {
+        None => ctx.pos.acting.slot,
+        Some(d) => d.injury.defender,
     };
     if slot == NO_SLOT {
         return Flow::Unported;
@@ -156,13 +156,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if !p.has_skill(SkillId::SteadyFooting) {
             return Flow::Unported;
         }
-        // `is_during_activation`; in a bomb turn the original bombardier decides (not held).
+        // `is_during_activation`; in a bomb turn only the original bombardier's.
         let mode = pos.g.turn_mode;
-        if crate::injury::is_bomb_turn(mode) {
-            return Flow::Unported;
-        }
         let own_activation = pos.acting.slot == slot
-            && !matches!(mode, TurnMode::PassBlock | TurnMode::DumpOffPassBlock | TurnMode::KickoffReturn);
+            && !matches!(mode, TurnMode::PassBlock | TurnMode::DumpOffPassBlock | TurnMode::KickoffReturn)
+            && (!crate::injury::is_bomb_turn(mode) || pos.g.original_bombardier == slot);
         // No state on the pitch counts as HIT_ON_GROUND.
         let stands = pos.board.state(slot).is_some_and(|s| {
             !s.is_hypnotized() && !s.is_confused() && s.base() != HIT_ON_GROUND && !s.is_prone_or_stunned()
@@ -262,6 +260,34 @@ fn fail<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: Sfc) -> Flow {
         Sfc::DropTurnOver(d) => {
             fx.publish(ParamKey::EndTurn, 1);
             fx.publish(ParamKey::DropPlayerContext, d.pack());
+        }
+        // `DropPlayerFromBombCommand`: the drop; a bomb victim who is not the original
+        // bombardier and lies prone or stunned keeps his active flag from before the blast;
+        // END_TURN when the command causes the turnover or the drop lost the ball (the
+        // suppression is off with the default options), then the context.
+        Sfc::DropFromBomb { injury, was_active, causes_turnover } => {
+            let slot = injury.defender;
+            let before = fx.ops_len();
+            if drop_player(&mut ctx.pos, fx, slot, true, injury.mode).is_err() {
+                return Flow::Unported;
+            }
+            // `drop_player` publishes END_TURN last when the ball carrier of the bomb's side
+            // dropped it.
+            let dropped_ball = fx.ops_len() > before && fx.last_published().is_some_and(|p| p.key == ParamKey::EndTurn);
+            let pos = &mut ctx.pos;
+            if slot != pos.g.original_bombardier {
+                if let Some(s) = pos.board.state(slot) {
+                    if s.is_prone_or_stunned() {
+                        pos.board.set_state(slot, s.change_active(was_active));
+                    }
+                }
+            }
+            if causes_turnover && !dropped_ball {
+                fx.publish(ParamKey::EndTurn, 1);
+            }
+            if let Some(d) = c.drop_context() {
+                fx.publish(ParamKey::DropPlayerContext, d.pack());
+            }
         }
         Sfc::Drop(d) => fx.publish(ParamKey::DropPlayerContext, d.pack()),
         Sfc::Type(t) => fx.publish(ParamKey::InjuryTypeName, t),
@@ -497,6 +523,51 @@ mod tests {
         out
     }
 
+    /// drop_player_from_bomb_command.rs `from_the_switch_a_downed_acting_team_player_raises_the_turnover`,
+    /// `restores_active_flag_for_non_bombardier_prone_or_stunned_player`,
+    /// `does_not_restore_active_flag_for_original_bombardier`: the bomb's context drops the
+    /// player (prone), gives a victim who is not the bombardier his active flag back, raises
+    /// END_TURN when the drop causes the turnover (once, also when he lost the ball), and hands
+    /// on the already dropped context.
+    #[test]
+    fn the_bomb_drops_its_victim() {
+        use crate::injury::kind;
+        let bomb = |base, defender| Injury { defender, mode: ApothecaryMode::SpecialEffect, base, kind: kind::BOMB, ..Injury::FALL };
+        for (victim, was_active, causes_turnover, carries) in
+            [(5, true, true, false), (5, false, false, false), (3, true, false, false), (5, true, true, true)]
+        {
+            let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY };
+            c.pos.g.home_playing = true;
+            c.pos.g.turn_mode = TurnMode::BombHome;
+            c.pos.g.original_bombardier = 3;
+            c.pos.acting.slot = 3;
+            for s in [3, 5] {
+                c.pos.board.set_coord(s, crate::geom::Coord::new(s as i8, 5));
+                c.pos.board.set_state(s, PState(crate::pstate::STANDING | crate::pstate::BIT_ACTIVE));
+            }
+            if carries {
+                c.pos.g.ball = crate::geom::Coord::new(victim as i8, 5);
+                c.pos.g.ball_in_play = true;
+            }
+            let ctx = Sfc::DropFromBomb { injury: bomb(crate::pstate::PRONE, victim), was_active, causes_turnover };
+            assert_eq!(Sfc::unpack(ctx.pack()), Some(ctx));
+            let mut e = Entry::new(StepId::SteadyFooting);
+            give(&mut e, ParamKey::GotoLabelOnSuccess, Label::END_SPECIAL_EFFECT as i32);
+            assert_eq!(give(&mut e, ParamKey::SteadyFootingContext, ctx.pack()), Recv::Consumed);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            let s = c.pos.board.state(victim).unwrap();
+            assert_eq!(s.base(), crate::pstate::PRONE);
+            // The bombardier (the acting player) stays inactive.
+            assert_eq!(s.is_active(), was_active && victim != 3);
+            let out = published(&fx);
+            assert_eq!(out.iter().filter(|p| p.0 == ParamKey::EndTurn).count(), (causes_turnover || carries) as usize);
+            let d = ctx.drop_context().unwrap();
+            assert!(d.already_dropped && !d.end_turn && !d.eligible_for_safe_pair_of_hands);
+            assert_eq!(out.last(), Some(&(ParamKey::DropPlayerContext, d.pack())));
+        }
+    }
+
     /// `undecided_use_skill_raises_a_skill_use_prompt_and_rolls_nothing`,
     /// `declined_offer_answer_fails_the_step`, `success_on_roll_six_returns_next_step`,
     /// `success_publishes_end_turn_false_for_active_player`,
@@ -617,10 +688,17 @@ mod tests {
             assert_ne!(start(&mut c, &mut e, &mut fx), Flow::Continue, "case {case}");
             assert_eq!(c.dice.1, 0);
         }
-        // A bomb turn and a Special Effect step loaded from the engine are not held.
+        // step_steady_footing.rs `is_during_activation`: in a bomb turn only the original
+        // bombardier is asked.
         let (mut c, mut e) = steady(&[]);
         c.pos.g.turn_mode = TurnMode::BombHome;
-        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_ne!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let (mut c, mut e) = steady(&[]);
+        c.pos.g.turn_mode = TurnMode::BombAwayBlitz;
+        c.pos.g.original_bombardier = 3;
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        // A Special Effect step loaded from the engine is not held.
         let (mut c, mut e) = steady(&[6]);
         give(&mut e, ParamKey::GotoLabelOnSuccess, Label::END_SPECIAL_EFFECT as i32);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut Fx::new()), Flow::Unported);

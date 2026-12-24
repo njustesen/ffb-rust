@@ -210,6 +210,19 @@ impl Fx {
             .nth(n)
     }
 
+    /// The last parameter published so far.
+    pub fn last_published(&self) -> Option<Param> {
+        self.ops[..self.n_ops as usize].iter().rev().find_map(|op| match *op {
+            Op::Publish { p, .. } => Some(p),
+            _ => None,
+        })
+    }
+
+    /// The number of operations so far (pushes and publishes).
+    pub fn ops_len(&self) -> usize {
+        self.n_ops as usize
+    }
+
     /// A sequence did not fit its builder: the machine halts with `Halt::Overflow`.
     pub fn mark_overflow(&mut self) {
         self.overflow = true;

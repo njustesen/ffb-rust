@@ -43,9 +43,12 @@ fn put_slot(e: &mut Entry, at: usize, v: i32) -> bool {
 
 /// `StepBombardier`: nothing but the Bombardier hook, which makes a bomb throw a bomb turn.
 pub mod bombardier {
+    use crate::board::{is_home_slot, NO_SLOT};
     use crate::dice::Dice;
-    use crate::enums::PlayerAction;
+    use crate::enums::{PlayerAction, SkillId, TurnMode};
     use crate::injury::is_bomb_turn;
+    use crate::reroll::mark_skill_used;
+    use crate::steps::end_turn::set_turn_mode;
     use crate::machine::{Flow, Fx, Param, Recv};
     use crate::rules::Ctx;
     use crate::stack::Entry;
@@ -54,12 +57,26 @@ pub mod bombardier {
     pub const FIELDS: &[Field] = &[];
     pub const UNSET: &[&str] = &[];
 
-    /// Unported: a bomb action outside a bomb turn (the bomb turn mode).
+    /// The hook (`BombardierStepModifier`, run for whoever acts): a bomb action outside a bomb
+    /// turn marks Bombardier used on the acting player and makes the turn a bomb turn of his
+    /// team (the blitz kind in a blitz turn).
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
-        let pos = &ctx.pos;
+        let pos = &mut ctx.pos;
         let bomb = matches!(pos.acting.action, Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb));
         if bomb && !is_bomb_turn(pos.g.turn_mode) {
-            return Flow::Unported;
+            let slot = pos.acting.slot;
+            if slot != NO_SLOT {
+                mark_skill_used(pos, slot, SkillId::Bombardier);
+            }
+            let home = slot != NO_SLOT && is_home_slot(slot);
+            let blitz = pos.g.turn_mode == TurnMode::Blitz;
+            let mode = match (home, blitz) {
+                (true, true) => TurnMode::BombHomeBlitz,
+                (true, false) => TurnMode::BombHome,
+                (false, true) => TurnMode::BombAwayBlitz,
+                (false, false) => TurnMode::BombAway,
+            };
+            set_turn_mode(pos, mode);
         }
         Flow::Next
     }
@@ -380,6 +397,7 @@ pub mod pass {
     use crate::board::NO_SLOT;
     use crate::dice::{Dice, RollKind};
     use crate::enums::{Label, ParamKey, PlayerAction, SkillId};
+    use crate::geom::Coord;
     use crate::machine::{Flow, Fx, Param, Recv};
     use crate::passing::{evaluate_pass, pass_distance, pass_minimum_roll, pass_modifiers, PassOutcome};
     use crate::props::prop;
@@ -445,9 +463,10 @@ pub mod pass {
         let Some(thrower_action) = pos.g.thrower_action else {
             return Flow::Unported;
         };
-        if thrower == NO_SLOT || thrower != pos.acting.slot || thrower_action != PlayerAction::Pass {
+        if thrower == NO_SLOT || thrower != pos.acting.slot || !matches!(thrower_action, PlayerAction::Pass | PlayerAction::ThrowBomb) {
             return Flow::Unported;
         }
+        let bomb = thrower_action == PlayerAction::ThrowBomb;
         if pos.players[thrower as usize].has_prop(prop::CAN_PASS_TO_PARTNER_WITH_NO_MODIFIERS) {
             return Flow::Unported;
         }
@@ -462,7 +481,16 @@ pub mod pass {
             }
             Answered::Failed => true,
         };
-        pos.g.ball_moving = true;
+        // A bomb: the bomb moves, and its thrower is the original bombardier unless one is
+        // recorded.
+        if bomb {
+            pos.g.bomb_moving = true;
+            if pos.g.original_bombardier == NO_SLOT {
+                pos.g.original_bombardier = thrower;
+            }
+        } else {
+            pos.g.ball_moving = true;
+        }
         let p = &pos.players[thrower as usize];
         let from = pos.board.coord(thrower);
         let distance = pass_distance(pos, from, pos.g.pass_coordinate);
@@ -480,10 +508,16 @@ pub mod pass {
             e.p[ROLL] = if minimum > 0 { ctx.dice.d6(RollKind::Pass) as i16 } else { 0 };
         }
         let Some(d) = distance else {
-            // Out of range: never thrown. The ball stays with the thrower, the drive turns over.
+            // Out of range: never thrown. The ball (the bomb) stays with the thrower, the drive
+            // turns over.
             if from.is_some() {
-                pos.g.ball = from;
-                pos.g.ball_moving = false;
+                if bomb {
+                    pos.g.bomb = from;
+                    pos.g.bomb_moving = false;
+                } else {
+                    pos.g.ball = from;
+                    pos.g.ball_moving = false;
+                }
             }
             pos.g.pass_result = pass_result::FUMBLE;
             fx.publish(ParamKey::PassFumble, 1);
@@ -506,7 +540,11 @@ pub mod pass {
         let flow = match result {
             PassOutcome::Accurate => {
                 if pos.g.pass_coordinate.is_some() {
-                    pos.g.ball = pos.g.pass_coordinate;
+                    if bomb {
+                        pos.g.bomb = pos.g.pass_coordinate;
+                    } else {
+                        pos.g.ball = pos.g.pass_coordinate;
+                    }
                 }
                 fx.publish(ParamKey::PassResultParam, RESULT_COMPLETE);
                 fx.publish(ParamKey::PassAccurate, 1);
@@ -546,28 +584,49 @@ pub mod pass {
                         return Flow::Continue;
                     }
                     reroll::mark_skill_used(pos, thrower, SkillId::SafePass);
-                    if from.is_some() {
-                        pos.g.ball = from;
+                    if bomb {
+                        // The saved bomb is gone: nobody catches it.
+                        pos.g.bomb = Coord::NONE;
+                        pos.g.bomb_moving = false;
+                    } else {
+                        if from.is_some() {
+                            pos.g.ball = from;
+                        }
+                        pos.g.ball_moving = false;
                     }
-                    pos.g.ball_moving = false;
                     fx.publish(ParamKey::PassFumble, 0);
                     fx.publish(ParamKey::DontDropFumble, 1);
                     fx.publish(ParamKey::PassResultParam, RESULT_FUMBLE);
+                    if bomb {
+                        fx.publish(ParamKey::CatcherId, NO_PLAYER as i32);
+                    }
                     Flow::Goto(Label::from_u8(e.p[GOTO_ON_SAVED_FUMBLE] as u8))
                 } else if result == PassOutcome::Fumble {
+                    // A fumbled bomb lies on the thrower's square, still moving; only a ball
+                    // scatters here.
                     if from.is_some() {
-                        pos.g.ball = from;
-                        pos.g.ball_moving = false;
+                        if bomb {
+                            pos.g.bomb = from;
+                        } else {
+                            pos.g.ball = from;
+                            pos.g.ball_moving = false;
+                        }
                     }
                     fx.publish(ParamKey::PassFumble, 1);
                     fx.publish(ParamKey::DontDropFumble, 0);
                     fx.publish(ParamKey::CatcherId, NO_PLAYER as i32);
                     fx.publish(ParamKey::PassResultParam, RESULT_FUMBLE);
-                    fx.publish(ParamKey::CatchScatterThrowInMode, (mode::SCATTER_BALL - 1) as i32);
+                    if !bomb {
+                        fx.publish(ParamKey::CatchScatterThrowInMode, (mode::SCATTER_BALL - 1) as i32);
+                    }
                     Flow::Next
                 } else {
                     if pos.g.pass_coordinate.is_some() {
-                        pos.g.ball = pos.g.pass_coordinate;
+                        if bomb {
+                            pos.g.bomb = pos.g.pass_coordinate;
+                        } else {
+                            pos.g.ball = pos.g.pass_coordinate;
+                        }
                     }
                     fx.publish(ParamKey::CatcherId, NO_PLAYER as i32);
                     fx.publish(ParamKey::PassResultParam, RESULT_INACCURATE);
@@ -653,12 +712,12 @@ pub mod missed_pass {
     ];
     pub const UNSET: &[&str] = &["doRoll", "reRolling", "directionArray"];
 
-    /// Unported: a bomb, a Hail Mary pass (the Blast It dialog), a step that has rolled before,
-    /// no pass coordinate.
+    /// A bomb scatters as a ball does and lands as the bomb. Unported: a Hail Mary pass (the
+    /// Blast It dialog), a step that has rolled before, no pass coordinate.
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
-        if matches!(pos.g.thrower_action, Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb))
-            || pos.acting.action == Some(PlayerAction::HailMaryPass)
+        let bomb = matches!(pos.g.thrower_action, Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb));
+        if pos.acting.action == Some(PlayerAction::HailMaryPass)
             || e.p != [0; 6]
             || pos.g.pass_coordinate.is_none()
         {
@@ -677,8 +736,13 @@ pub mod missed_pass {
         }
         pos.g.pass_coordinate = last_valid;
         pos.g.out_of_bounds = last_valid != end;
-        pos.g.ball = last_valid;
-        pos.g.ball_moving = true;
+        if bomb {
+            pos.g.bomb = last_valid;
+            pos.g.bomb_moving = true;
+        } else {
+            pos.g.ball = last_valid;
+            pos.g.ball_moving = true;
+        }
         pos.move_squares.clear();
         Flow::Next
     }
@@ -826,7 +890,7 @@ pub mod intercept {
         // is not the acting player's PASS has its own terms (the bomb modifier, the re-roll
         // team of a dump-off); the modifiers read the pass state's result.
         if pos.players[thrower as usize].has_prop(prop::PASSES_ARE_NOT_INTERCEPTED)
-            || pos.g.thrower_action != Some(PlayerAction::Pass)
+            || !matches!(pos.g.thrower_action, Some(PlayerAction::Pass) | Some(PlayerAction::ThrowBomb))
             || thrower != pos.acting.slot
             || pos.g.pass_result == pass_result::NONE
         {
@@ -855,7 +919,11 @@ pub mod intercept {
             // A success stops the ball (a pass, not a bomb: see above); the ball goes to the
             // interceptor in StepResolvePass, the turn over in StepEndPassing.
             if reroll::skill_roll_successful(roll, minimum) {
-                pos.g.ball_moving = false;
+                if pos.g.thrower_action == Some(PlayerAction::ThrowBomb) {
+                    pos.g.bomb_moving = false;
+                } else {
+                    pos.g.ball_moving = false;
+                }
                 restore_turn_mode(pos);
                 fx.publish(ParamKey::InterceptorId, interceptor as i32);
                 fx.publish(ParamKey::InterceptionSuccessful, 1);
@@ -917,6 +985,7 @@ pub mod resolve_pass {
     use crate::board::{Slot, NO_SLOT, SLOTS};
     use crate::dice::Dice;
     use crate::enums::{ParamKey, PlayerAction};
+    use crate::geom::Coord;
     use crate::machine::{Flow, Fx, Param, Recv};
     use crate::rules::Ctx;
     use crate::stack::Entry;
@@ -936,7 +1005,9 @@ pub mod resolve_pass {
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
         if matches!(pos.g.thrower_action, Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)) {
-            return Flow::Unported;
+            resolve_bomb(pos, e, fx);
+            fx.publish(ParamKey::PassAccurate, 0);
+            return Flow::Next;
         }
         // `interception_successful`: the ball goes to the interceptor's square; a successful
         // interception is a catch (no catch mode).
@@ -996,6 +1067,64 @@ pub mod resolve_pass {
         // Every way out but the accurate pass to a catcher with tackle zones takes it back.
         fx.publish(ParamKey::PassAccurate, 0);
         Flow::Next
+    }
+
+    /// The bomb branches of `execute_step` (the bomb lands where the ball would; an accurate
+    /// bomb is never PASS_ACCURATE, which the caller takes back on every way out): the
+    /// interceptor's square; an accurate bomb to a catcher with tackle zones (CATCH_ACCURATE_BOMB),
+    /// to one without or an inaccurate bomb (CATCH_MISSED_BOMB on this revision), to an empty
+    /// square (CATCH_ACCURATE_BOMB_EMPTY_SQUARE); an inaccurate bomb off the pitch is gone
+    /// (BOMB_OUT_OF_BOUNDS).
+    fn resolve_bomb(pos: &mut crate::state::Position, e: &Entry, fx: &mut Fx) {
+        if e.p[INTERCEPTED] != 0 {
+            let interceptor = e.p[INTERCEPTOR];
+            if interceptor != 0 {
+                let c = pos.board.coord((interceptor - 1) as Slot);
+                if c.is_some() {
+                    pos.g.bomb = c;
+                }
+            }
+            return;
+        }
+        let target = pos.g.pass_coordinate;
+        let accurate = match pos.g.pass_result {
+            crate::state::pass_result::NONE => e.phase & PH_ACCURATE != 0,
+            r => r == crate::state::pass_result::ACCURATE,
+        };
+        if accurate {
+            let held = e.phase & PH_CATCHER;
+            let catcher = if held != 0 {
+                (held - 1) as Slot
+            } else if target.is_some() {
+                pos.board.player_at(target)
+            } else {
+                NO_SLOT
+            };
+            if catcher == NO_SLOT {
+                if target.is_some() {
+                    pos.g.bomb = target;
+                }
+                fx.publish(ParamKey::CatchScatterThrowInMode, (mode::CATCH_ACCURATE_BOMB_EMPTY_SQUARE - 1) as i32);
+            } else if !pos.board.state(catcher).is_some_and(|s| s.can_be_blocked()) {
+                if target.is_some() {
+                    pos.g.bomb = target;
+                }
+                fx.publish(ParamKey::CatchScatterThrowInMode, (mode::CATCH_MISSED_BOMB - 1) as i32);
+            } else {
+                fx.publish(ParamKey::CatchScatterThrowInMode, (mode::CATCH_ACCURATE_BOMB - 1) as i32);
+            }
+            return;
+        }
+        if pos.g.out_of_bounds {
+            pos.g.bomb = Coord::NONE;
+            fx.publish(ParamKey::BombOutOfBounds, 1);
+            return;
+        }
+        if target.is_some() {
+            pos.g.bomb = target;
+            pos.g.bomb_moving = true;
+        }
+        fx.publish(ParamKey::CatchScatterThrowInMode, (mode::CATCH_MISSED_BOMB - 1) as i32);
     }
 
     /// `set_parameter`; nothing is consumed.
@@ -1159,17 +1288,33 @@ mod tests {
         set
     }
 
-    /// step_bombardier.rs `throw_bomb_action_sets_bomb_home_turn_mode` (not played),
-    /// `bomb_turn_mode_is_not_changed`, and every other action: the next step.
+    /// step_bombardier.rs `throw_bomb_action_sets_bomb_home_turn_mode`,
+    /// `bomb_turn_mode_is_not_changed`, and every other action: the next step. The hook marks
+    /// Bombardier used on the acting player; a blitz turn becomes the blitz kind, an away
+    /// thrower's the away kind.
     #[test]
-    fn the_bombardier_step_only_passes_what_is_no_new_bomb() {
+    fn the_bombardier_step_makes_a_new_bomb_a_bomb_turn() {
         let mut e = Entry::new(StepId::Bombardier);
         let mut fx = Box::new(Fx::new());
-        assert_eq!(bombardier::start(&mut game(PlayerAction::Pass), &mut e, &mut fx), Flow::Next);
-        assert_eq!(bombardier::start(&mut game(PlayerAction::ThrowBomb), &mut e, &mut fx), Flow::Unported);
+        let mut c = game(PlayerAction::Pass);
+        assert_eq!(bombardier::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::Regular);
+        let mut c = game(PlayerAction::ThrowBomb);
+        assert_eq!(bombardier::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.last_turn_mode), (TurnMode::BombHome, Some(TurnMode::Regular)));
+        assert!(c.pos.acting.used_skills.has(SkillId::Bombardier));
+        let mut c = game(PlayerAction::ThrowBomb);
+        c.pos.g.turn_mode = TurnMode::Blitz;
+        bombardier::start(&mut c, &mut e, &mut fx);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::BombHomeBlitz);
+        let mut c = game(PlayerAction::ThrowBomb);
+        c.pos.acting.slot = OPP;
+        bombardier::start(&mut c, &mut e, &mut fx);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::BombAway);
         let mut c = game(PlayerAction::ThrowBomb);
         c.pos.g.turn_mode = TurnMode::BombHome;
         assert_eq!(bombardier::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(!c.pos.acting.used_skills.has(SkillId::Bombardier));
         assert_eq!(bombardier::set_param(&mut e, &Param { key: ParamKey::CatcherId, v: 2 }), Recv::Pass);
         assert_eq!(e, Entry::new(StepId::Bombardier));
     }
@@ -1512,8 +1657,46 @@ mod tests {
         assert!(c.pos.players[THROWER as usize].has_prop(prop::CAN_ADD_STRENGTH_TO_PASS));
         assert_eq!(pass::start(&mut c, &mut pass_step(), &mut Fx::new()), Flow::Unported);
         assert_eq!(c.dice.1, 1);
-        assert_eq!(pass::start(&mut fixed(PlayerAction::ThrowBomb, &[]), &mut pass_step(), &mut Fx::new()), Flow::Unported);
+        assert_eq!(pass::start(&mut fixed(PlayerAction::HailMaryBomb, &[]), &mut pass_step(), &mut Fx::new()), Flow::Unported);
         assert_eq!(pass::set_param(&mut pass_step(), &Param { key: ParamKey::UsingModifyingSkill, v: 1 }), Recv::Unknown);
+    }
+
+    /// step_pass.rs `bomb_action_sets_bomb_moving`, `original_bombardier_is_recorded_except_in_bb2016`
+    /// and `fumbled_bomb_does_not_publish_scatter_ball`: a bomb moves the bomb, not the ball, and
+    /// records its thrower as the original bombardier; an accurate bomb lands on the target, an
+    /// inaccurate one there too (MISSED_PASS), a fumbled one on the thrower without SCATTER_BALL.
+    #[test]
+    fn a_bomb_moves_the_bomb() {
+        // Accurate (PA 3, quick pass: 6 is accurate).
+        let mut c = fixed(PlayerAction::ThrowBomb, &[6]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut fx), Flow::Goto(Label::INTERCEPT));
+        assert_eq!((c.pos.g.bomb, c.pos.g.bomb_moving, c.pos.g.ball_moving), (Coord::new(11, 7), true, false));
+        assert_eq!(c.pos.g.ball, Coord::new(10, 7));
+        assert_eq!(c.pos.g.original_bombardier, THROWER);
+        assert_eq!(published(&fx)[..2], [(ParamKey::PassResultParam, pass::RESULT_COMPLETE), (ParamKey::PassAccurate, 1)]);
+        // A recorded bombardier stays.
+        let mut c = fixed(PlayerAction::ThrowBomb, &[6]);
+        c.pos.g.original_bombardier = MATE;
+        pass::start(&mut c, &mut pass_step(), &mut Box::new(Fx::new()));
+        assert_eq!(c.pos.g.original_bombardier, MATE);
+        // Fumble (a 1), no re-roll on offer: the bomb lies on the thrower, still moving.
+        let mut c = fixed(PlayerAction::ThrowBomb, &[1]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.bomb, c.pos.g.bomb_moving), (Coord::new(10, 7), true));
+        assert!(!published(&fx).iter().any(|p| p.0 == ParamKey::CatchScatterThrowInMode));
+        // Inaccurate (a 2 from PA 3 at a quick pass with no modifier is inaccurate).
+        let mut c = fixed(PlayerAction::ThrowBomb, &[2]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut fx), Flow::Goto(Label::MISSED_PASS));
+        assert_eq!(c.pos.g.bomb, Coord::new(11, 7));
+        // Out of range: the bomb stays with the thrower and stops.
+        let mut c = fixed(PlayerAction::ThrowBomb, &[]);
+        c.pos.g.pass_coordinate = Coord::new(25, 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.bomb, c.pos.g.bomb_moving), (Coord::new(10, 7), false));
     }
 
     fn use_skill(skill: SkillId, used: bool) -> Action {
@@ -1679,6 +1862,17 @@ mod tests {
         let mut c = fixed(PlayerAction::Pass, &[]);
         c.pos.acting.action = Some(PlayerAction::HailMaryPass);
         assert_eq!(missed_pass::start(&mut c, &mut Entry::new(StepId::MissedPass), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_missed_pass.rs `bomb_sets_bomb_coordinate_not_ball`, `hail_mary_bomb_sets_bomb_coordinate`.
+    #[test]
+    fn a_missed_bomb_scatters_the_bomb() {
+        for a in [PlayerAction::ThrowBomb, PlayerAction::HailMaryBomb] {
+            let mut c = fixed(a, &[3, 3, 3]);
+            assert_eq!(missed_pass::start(&mut c, &mut Entry::new(StepId::MissedPass), &mut Fx::new()), Flow::Next);
+            assert_eq!((c.pos.g.bomb, c.pos.g.bomb_moving), (Coord::new(14, 7), true));
+            assert_eq!((c.pos.g.ball, c.pos.g.ball_moving), (Coord::new(10, 7), false));
+        }
     }
 
     /// step_intercept.rs: no thrower and no interceptor go to the failure label (the second
@@ -1923,7 +2117,31 @@ mod tests {
         let mut c = game(PlayerAction::Pass);
         c.pos.g.out_of_bounds = true;
         assert_eq!(resolve(&mut c, false, NO_SLOT).0, Flow::Unported);
-        assert_eq!(resolve(&mut game(PlayerAction::ThrowBomb), true, MATE).0, Flow::Unported);
+
+        // `accurate_bomb_with_catcher_publishes_catch_accurate_bomb` (no PASS_ACCURATE),
+        // `an_inaccurate_bomb_lands_as_a_missed_bomb_from_the_switch_on`,
+        // `missed_bomb_out_of_bounds_clears_bomb_coordinate_and_publishes_bomb_out_of_bounds`.
+        let mode_of = |m: i16| (ParamKey::CatchScatterThrowInMode, (m - 1) as i32);
+        let taken_back = (ParamKey::PassAccurate, 0);
+        let mut c = game(PlayerAction::ThrowBomb);
+        assert_eq!(resolve(&mut c, true, MATE), (Flow::Next, vec![mode_of(mode::CATCH_ACCURATE_BOMB), taken_back]));
+        let mut c = game(PlayerAction::ThrowBomb);
+        c.pos.board.set_state(MATE, PState(PRONE));
+        assert_eq!(resolve(&mut c, true, MATE), (Flow::Next, vec![mode_of(mode::CATCH_MISSED_BOMB), taken_back]));
+        assert_eq!(c.pos.g.bomb, Coord::new(11, 7));
+        let mut c = game(PlayerAction::ThrowBomb);
+        c.pos.g.pass_coordinate = Coord::new(12, 9);
+        assert_eq!(resolve(&mut c, true, NO_SLOT), (Flow::Next, vec![mode_of(mode::CATCH_ACCURATE_BOMB_EMPTY_SQUARE), taken_back]));
+        assert_eq!(c.pos.g.bomb, Coord::new(12, 9));
+        let mut c = game(PlayerAction::ThrowBomb);
+        c.pos.g.pass_coordinate = Coord::new(12, 9);
+        assert_eq!(resolve(&mut c, false, NO_SLOT), (Flow::Next, vec![mode_of(mode::CATCH_MISSED_BOMB), taken_back]));
+        assert_eq!((c.pos.g.bomb, c.pos.g.bomb_moving, c.pos.g.ball), (Coord::new(12, 9), true, Coord::new(10, 7)));
+        let mut c = game(PlayerAction::ThrowBomb);
+        c.pos.g.out_of_bounds = true;
+        c.pos.g.bomb = Coord::new(12, 9);
+        assert_eq!(resolve(&mut c, false, NO_SLOT), (Flow::Next, vec![(ParamKey::BombOutOfBounds, 1), taken_back]));
+        assert_eq!(c.pos.g.bomb, Coord::NONE);
         // `intercepted_pass_moves_ball_to_interceptor`: the ball to the interceptor's square, no
         // catch mode, PASS_ACCURATE taken back.
         let mut c = game(PlayerAction::Pass);

@@ -169,6 +169,9 @@ pub mod kind {
     /// attacker; ATTACKER_DROPPED). A result whose armour held has no injury
     /// (`pstate::UNKNOWN`).
     pub const PROJECTILE_VOMIT: u8 = 10;
+    /// `InjuryTypeBombWithModifier` (no attacker); only with the apothecary mode
+    /// SPECIAL_EFFECT, as whose fourth code it packs. Armour that held places the player PRONE.
+    pub const BOMB: u8 = 11;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
@@ -206,6 +209,7 @@ pub mod kind {
             crate::enums::ApothecaryMode::ThrownPlayer => Some(TTM_LANDING),
             crate::enums::ApothecaryMode::HitPlayer => Some(TTM_HIT_PLAYER),
             crate::enums::ApothecaryMode::CrowdPush => Some(CROWD_PUSH),
+            crate::enums::ApothecaryMode::SpecialEffect => Some(BOMB),
             _ => None,
         }
     }
@@ -247,11 +251,13 @@ impl Injury {
     /// 26 bits: bit 0 set, the injury (3 bits; 7 is no injury, `pstate::UNKNOWN`), armour
     /// broken, the mode (4 bits), the defender (6 bits), the attacker + 1 (7 bits), the
     /// request, the kind (2 bits: GFI, DODGE, BLOCK, or "the kind of the mode",
-    /// `kind::special_of`; with bit 25 set the kind less `kind::HIGH`). Never 0. A FOUL,
+    /// `kind::special_of`, BOMB among them; with bit 25 set the kind less `kind::HIGH`). Never 0. A FOUL, BOMB,
     /// TTM_LANDING or TTM_HIT_PLAYER with another mode than its own does not come back from
     /// `unpack` as it went in.
     pub const fn pack(self) -> i32 {
-        let kind_code = if self.kind >= kind::HIGH {
+        let kind_code = if self.kind == kind::BOMB {
+            kind::SPECIAL_CODE
+        } else if self.kind >= kind::HIGH {
             (self.kind - kind::HIGH) as i32 | 4
         } else if self.kind > kind::BLOCK {
             kind::SPECIAL_CODE
@@ -421,19 +427,56 @@ pub enum Sfc {
     /// player landed on a player whose fall ends the turn). Only for a context of the mode
     /// HIT_PLAYER.
     DropTurnOver(DropCtx),
+    /// The bomb's context (`StepSpecialEffect`, DWARFEN_GRIT and BOMB_TURNOVER_WHEN_DOWN on):
+    /// `DropPlayerContext(injury, player, SPECIAL_EFFECT, false)` already dropped, with one
+    /// deferred `DropPlayerFromBombCommand(player, SPECIAL_EFFECT, true, was_active,
+    /// suppress_end_turn = false, causes_turnover)`. Only for a BOMB result in the mode
+    /// SPECIAL_EFFECT.
+    DropFromBomb { injury: Injury, was_active: bool, causes_turnover: bool },
 }
 
 impl Sfc {
     /// Two bits of kind (1 the type, 2 the drop-player context, 3 the same with the deferred
-    /// drop, 0 the same with the deferred turn-over) and the value above them (a drop-player
-    /// context without its bit 0, which is always set): 31 bits. Never 0 (the mode HIT_PLAYER
-    /// of a turn-over context is not 0) and never negative.
+    /// drop, 0 the same with the deferred turn-over or, in the mode SPECIAL_EFFECT, the bomb's
+    /// command) and the value above them (a drop-player context without its bit 0, which is
+    /// always set): 31 bits. Never 0 (the modes HIT_PLAYER and SPECIAL_EFFECT are not 0) and
+    /// never negative. The bomb's context is always already dropped and has no other flag of
+    /// its own: its `end_turn` bit carries `causes_turnover`, its Safe Pair of Hands bit
+    /// `was_active`.
     pub const fn pack(self) -> i32 {
         match self {
             Sfc::Type(t) => 1 | t << 2,
             Sfc::Drop(d) => 2 | (d.pack() >> 1) << 2,
             Sfc::DropDeferred(d) => 3 | (d.pack() >> 1) << 2,
             Sfc::DropTurnOver(d) => (d.pack() >> 1) << 2,
+            Sfc::DropFromBomb { injury, was_active, causes_turnover } => {
+                let d = DropCtx {
+                    injury,
+                    end_turn: causes_turnover,
+                    eligible_for_safe_pair_of_hands: was_active,
+                    requires_armour_break: false,
+                    already_dropped: true,
+                    end_turn_without_knockdown: false,
+                };
+                (d.pack() >> 1) << 2
+            }
+        }
+    }
+
+    /// The drop-player context a steady-footing step hands on (DROP_PLAYER_CONTEXT); `None`
+    /// for an injury type.
+    pub const fn drop_context(self) -> Option<DropCtx> {
+        match self {
+            Sfc::Type(_) => None,
+            Sfc::Drop(d) | Sfc::DropDeferred(d) | Sfc::DropTurnOver(d) => Some(d),
+            Sfc::DropFromBomb { injury, .. } => Some(DropCtx {
+                injury,
+                end_turn: false,
+                eligible_for_safe_pair_of_hands: false,
+                requires_armour_break: false,
+                already_dropped: true,
+                end_turn_without_knockdown: false,
+            }),
         }
     }
 
@@ -450,6 +493,19 @@ impl Sfc {
                 Some(d) if code == 2 => Some(Sfc::Drop(d)),
                 Some(d) if code == 3 => Some(Sfc::DropDeferred(d)),
                 Some(d) if matches!(d.injury.mode, ApothecaryMode::HitPlayer) => Some(Sfc::DropTurnOver(d)),
+                Some(d)
+                    if matches!(d.injury.mode, ApothecaryMode::SpecialEffect)
+                        && d.injury.kind == kind::BOMB
+                        && d.already_dropped
+                        && !d.requires_armour_break
+                        && !d.end_turn_without_knockdown =>
+                {
+                    Some(Sfc::DropFromBomb {
+                        injury: d.injury,
+                        was_active: d.eligible_for_safe_pair_of_hands,
+                        causes_turnover: d.end_turn,
+                    })
+                }
                 _ => None,
             },
         }
@@ -461,6 +517,7 @@ impl Sfc {
         match self {
             Sfc::Type(_) => ApothecaryMode::Attacker,
             Sfc::Drop(d) | Sfc::DropDeferred(d) | Sfc::DropTurnOver(d) => d.injury.mode,
+            Sfc::DropFromBomb { injury, .. } => injury.mode,
         }
     }
 }
@@ -859,6 +916,32 @@ pub fn handle_vomit<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
 }
 
+/// `handle_injury` for `InjuryTypeBombWithModifier` (`StepSpecialEffect`, the mode
+/// SPECIAL_EFFECT, no attacker; `bomb_armour_roll` / `bomb_injury_roll` of
+/// `injury_type_bomb_with_modifier.rs`): the armour roll (**D6, D6**, `do_armor_roll`); BB2025
+/// has no BOMB armour or injury modifier (Iron Hard Skin's marker is worth 0), so armour the
+/// dice did not break places the player PRONE; broken, the injury roll with the defender's
+/// injury modifiers (Stunty and Thick Skull as [`injury_roll`] applies them).
+///
+/// `None`, no die drawn: a defender who is not plain but for a chainsaw (the bomb adds no
+/// armour modifier) or who has a niggling injury (its injury modifier is not held); and as
+/// [`handle_fall`] for the outcome.
+pub fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS {
+        return None;
+    }
+    let d = &ctx.pos.players[defender as usize];
+    if !plain_but_chainsaw(d) || d.niggling > 0 {
+        return None;
+    }
+    let hit = Injury { defender, mode: ApothecaryMode::SpecialEffect, kind: kind::BOMB, ..Injury::FALL };
+    if !armour_roll(ctx, defender, 0) {
+        return evaluated(&ctx.pos, hit);
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+}
+
 /// `handle_injury` for `InjuryTypeBlock` in the mode USE_ARMOUR_MODIFIERS_ONLY_AGAINST_TEAM_MATES
 /// with the attacker's chainsaw allowed, apothecary mode ANIMAL_SAVAGERY (the lash-out of
 /// `AnimalSavageryBehaviour::lash_out`): the attacker's Claws and Mighty Blow count on the
@@ -1173,13 +1256,13 @@ pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
     if boxed && !state_dependent_properties_held(pos) {
         return Err(Unported("leader or partner at a knock-out or casualty"));
     }
-    if injury.base == STUNNED && !pos.is_active_team(slot) && is_bomb_turn(pos.g.turn_mode) {
-        // The original bombardier's team decides, and he is not held.
-        return Err(Unported("stunned in a bomb turn"));
-    }
     let state = current.unwrap_or(crate::pstate::PState(injury.base)).change_base(injury.base);
     pos.board.set_state(slot, state);
-    if injury.base == STUNNED && pos.is_active_team(slot) {
+    // A stunned player is inactive when his team plays, or when it is the team of the original
+    // bombardier (a bomb that hits his own team-mates).
+    let bomber = pos.g.original_bombardier;
+    let bomber_team = bomber != NO_SLOT && is_home_slot(bomber) == is_home_slot(slot);
+    if injury.base == STUNNED && (pos.is_active_team(slot) || bomber_team) {
         pos.board.set_state(slot, state.change_active(false));
     }
     if boxed {

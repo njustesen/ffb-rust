@@ -15,13 +15,13 @@
 //!    once per period: the prompt comes, whatever the team has;
 //! 2. the team re-roll: the player is on the re-roll team, the team has a re-roll left, none was
 //!    marked used this turn, the turn mode allows one (not KICKOFF, DUMP_OFF, QUICK_SNAP,
-//!    BETWEEN_TURNS);
+//!    BETWEEN_TURNS), and in a bomb turn mode the player is on the bomb's team;
 //! 3. the Team Mascot (an inducement with usage CONDITIONAL_REROLL and a use left), under the
 //!    conditions of 2 without "a re-roll left";
 //! 4. Pro (`canRerollOncePerTurn`, not used this activation, `eligible_for_pro`).
 //!
-//! Not decided here ([`Offer::Unknown`], the caller returns `Flow::Unported`): a pass-block or
-//! bomb turn mode (the re-roll team and the bomb side terms), a player who is not on the
+//! Not decided here ([`Offer::Unknown`], the caller returns `Flow::Unported`): a pass-block
+//! turn mode (the re-roll team term), a player who is not on the
 //! playing team, and an unused Pro when nothing before it raised the prompt (`eligible_for_pro`
 //! reads what the activation did, negative traits apart).
 //!
@@ -56,7 +56,7 @@
 //! `playerIdSingleUseReRoll` is never set by a bb2025 step (Lord of Chaos's single-use re-roll
 //! is a bb2016 / bb2020 branch of `use_reroll`) and stays in the step's `UNSET`.
 
-use crate::board::{Slot, NO_SLOT};
+use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{LeaderState, SkillId, TurnMode};
 use crate::props::{prop, skill_props, Prop, SKILLS_USAGE_REGULAR};
@@ -289,23 +289,26 @@ const fn mode_allows_team_re_roll(m: TurnMode) -> bool {
     !matches!(m, TurnMode::Kickoff | TurnMode::DumpOff | TurnMode::QuickSnap | TurnMode::BetweenTurns)
 }
 
-/// The turn modes in which the re-roll team or the bomb side decide, which are not held.
+/// The turn modes in which the re-roll team decides, which are not held.
 const fn mode_undecided(m: TurnMode) -> bool {
-    matches!(
-        m,
-        TurnMode::PassBlock
-            | TurnMode::DumpOffPassBlock
-            | TurnMode::BombHome
-            | TurnMode::BombHomeBlitz
-            | TurnMode::BombAway
-            | TurnMode::BombAwayBlitz
-    )
+    matches!(m, TurnMode::PassBlock | TurnMode::DumpOffPassBlock)
 }
 
-/// `RollMechanic::is_team_re_roll_available_amount` for a player of the playing team outside
-/// the undecided turn modes, with `amount`.
-fn team_re_roll_open(pos: &Position, turn: &TurnData, amount: i32) -> bool {
-    !turn.flag(td::REROLL_USED) && amount > 0 && mode_allows_team_re_roll(pos.g.turn_mode)
+/// The four bomb-mode terms of `RollMechanic::is_team_re_roll_available_amount`: during a bomb
+/// only a player of the bomb's team (the home team in BOMB_HOME and BOMB_HOME_BLITZ) has the
+/// team re-roll, even when an opponent caught the bomb and throws it on.
+fn bomb_side_ok(pos: &Position, slot: Slot) -> bool {
+    match pos.g.turn_mode {
+        TurnMode::BombHome | TurnMode::BombHomeBlitz => is_home_slot(slot),
+        TurnMode::BombAway | TurnMode::BombAwayBlitz => !is_home_slot(slot),
+        _ => true,
+    }
+}
+
+/// `RollMechanic::is_team_re_roll_available_amount` for `slot`, a player of the playing team,
+/// outside the undecided turn modes, with `amount`.
+fn team_re_roll_open(pos: &Position, slot: Slot, turn: &TurnData, amount: i32) -> bool {
+    !turn.flag(td::REROLL_USED) && amount > 0 && mode_allows_team_re_roll(pos.g.turn_mode) && bomb_side_ok(pos, slot)
 }
 
 /// `re_roll_offer` (through `ask_for_reroll_if_available` or `ask_for_re_roll_modifier_choice`
@@ -342,10 +345,10 @@ pub fn offer_with(pos: &Position, action_skill: bool) -> Offer {
         return Offer::Asked;
     }
     let turn = &pos.turn[!pos.g.home_playing as usize];
-    if team_re_roll_open(pos, turn, turn.rerolls as i32) {
+    if team_re_roll_open(pos, slot, turn, turn.rerolls as i32) {
         return Offer::Asked;
     }
-    if turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, turn, 1) {
+    if turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, slot, turn, 1) {
         return Offer::Asked;
     }
     if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) && !pos.board.state(slot).is_some_and(|s| s.has_used_pro()) {
@@ -364,7 +367,7 @@ pub fn team_offer(pos: &Position, slot: Slot) -> Offer {
         return Offer::Unknown;
     }
     let turn = &pos.turn[!pos.g.home_playing as usize];
-    if team_re_roll_open(pos, turn, turn.rerolls as i32) || (turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, turn, 1)) {
+    if team_re_roll_open(pos, slot, turn, turn.rerolls as i32) || (turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, slot, turn, 1)) {
         Offer::Asked
     } else {
         Offer::None
@@ -439,8 +442,8 @@ pub fn choice(pos: &Position, a: i16, canceled: bool) -> Choice {
         return Choice::Asked(Bare::Unknown);
     }
     let turn = &pos.turn[!pos.g.home_playing as usize];
-    if team_re_roll_open(pos, turn, turn.rerolls as i32)
-        || (turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, turn, 1))
+    if team_re_roll_open(pos, slot, turn, turn.rerolls as i32)
+        || (turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, slot, turn, 1))
     {
         return Choice::Asked(Bare::Team);
     }
@@ -491,7 +494,7 @@ pub fn use_team<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option
     }
     let turn_at = !pos.g.home_playing as usize;
     let t = pos.turn[turn_at];
-    if !team_re_roll_open(pos, &t, t.rerolls as i32) {
+    if !team_re_roll_open(pos, slot, &t, t.rerolls as i32) {
         return Some(false);
     }
     // The source the command named (`Scalars::named_re_roll`), taken by this use.
@@ -740,7 +743,7 @@ mod tests {
         assert_eq!(offer(&p, action::BONE_HEAD, false), Offer::None);
     }
 
-    /// What is not decided: Pro alone, the pass-block and bomb modes, a player of the other team.
+    /// What is not decided: Pro alone, the pass-block modes, a player of the other team.
     #[test]
     fn pro_alone_and_the_special_turn_modes_are_unknown() {
         let mut p = pos(&[]);
@@ -753,7 +756,7 @@ mod tests {
         p.board.set_state(P, PState(STANDING | BIT_ACTIVE));
         p.turn[0].rerolls = 1;
         assert_eq!(offer(&p, action::RUSH, false), Offer::Asked);
-        for mode in [TurnMode::PassBlock, TurnMode::DumpOffPassBlock, TurnMode::BombHome, TurnMode::BombAwayBlitz] {
+        for mode in [TurnMode::PassBlock, TurnMode::DumpOffPassBlock] {
             let mut p = pos(&[]);
             p.g.turn_mode = mode;
             assert_eq!(offer(&p, action::DODGE, false), Offer::Unknown);
@@ -762,6 +765,29 @@ mod tests {
         let mut p = pos(&[]);
         p.g.home_playing = false;
         assert_eq!(offer(&p, action::DODGE, false), Offer::Unknown);
+    }
+
+    /// util_server_re_roll.rs (`team_re_roll_available`, the four bomb-mode terms of
+    /// `RollMechanic.isTeamReRollAvailable`): in a bomb turn only a player of the bomb's team
+    /// has the team re-roll; a home player during BOMB_AWAY has none, offered or used.
+    #[test]
+    fn in_a_bomb_turn_only_the_bombs_team_re_rolls() {
+        for (mode, has) in [
+            (TurnMode::BombHome, true),
+            (TurnMode::BombHomeBlitz, true),
+            (TurnMode::BombAway, false),
+            (TurnMode::BombAwayBlitz, false),
+        ] {
+            let mut p = pos(&[]);
+            p.turn[0].rerolls = 1;
+            p.g.turn_mode = mode;
+            assert!(is_home_slot(P));
+            assert_eq!(offer(&p, action::DODGE, false), if has { Offer::Asked } else { Offer::None }, "{mode:?}");
+            if !has {
+                assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), Some(false));
+                assert_eq!(p.turn[0].rerolls, 1);
+            }
+        }
     }
 
     /// `use_reroll_trr_decrements_count`, and from the switch on

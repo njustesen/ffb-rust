@@ -168,6 +168,10 @@ pub mod end_passing;
 pub mod init_passing;
 pub mod pass_steps;
 use pass_steps::{animosity, bombardier, dispatch_passing, hand_over, intercept, missed_pass, pass, pass_block, resolve_pass};
+pub mod bomb_steps;
+use bomb_steps::{end_bomb, init_bomb, recheck_explode_skill, resolve_bomb};
+pub mod next_step;
+pub mod special_effect;
 // The kick-off.
 pub mod setup;
 // The start of the game.
@@ -524,6 +528,12 @@ wired! {
     ResolvePass => resolve_pass,
     HandOver => hand_over,
     EndPassing => end_passing,
+    InitBomb => init_bomb,
+    RecheckExplodeSkill => recheck_explode_skill,
+    ResolveBomb => resolve_bomb,
+    EndBomb => end_bomb,
+    NextStep => next_step,
+    SpecialEffect => special_effect,
     BuyInducements => buy_inducements,
     RiotousRookies => riotous_rookies,
     Prayers => prayers,
@@ -585,7 +595,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The throw and the hand-over of a player that declared the MOVE form: only StepInitMoving
     // reads them here.
-    if matches!(a.kind, crate::rules::act::PASS | crate::rules::act::HAND_OFF) && e.step != StepId::InitMoving {
+    // The throw also answers the wait of StepInitPassing.
+    if a.kind == crate::rules::act::HAND_OFF && e.step != StepId::InitMoving
+        || a.kind == crate::rules::act::PASS && !matches!(e.step, StepId::InitMoving | StepId::InitPassing)
+    {
         return Flow::Unported;
     }
     // An accept that names its source (`reroll::named`): only at the steps whose engine step
@@ -672,6 +685,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::BlockDodge => block_dodge::command(ctx, e, a, fx),
         StepId::Juggernaut => juggernaut::command(ctx, e, a, fx),
         StepId::DivingTackle => diving_tackle::command(ctx, e, a, fx),
+        StepId::InitBomb => init_bomb::command(ctx, e, a, fx),
+        StepId::InitPassing => init_passing::command(ctx, e, a, fx),
+        StepId::RecheckExplodeSkill => recheck_explode_skill::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }

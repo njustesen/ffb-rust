@@ -42,14 +42,14 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,022 | 45 % |
+| Ported (P) | 1,073 | 47 % |
 | PARTIAL | 0 | |
 | b: the step is ported, the test is missing | 0 | 0 % |
-| a: the path is not ported yet | 806 | 36 % |
+| a: the path is not ported yet | 755 | 33 % |
 | c: not applicable to the fast design | 442 | 19 % |
 | d: differential runner only | 0 | |
 
-Of the 1,828 core tests that apply (all but c), 1,022 are ported (56 %). The 806 left are a: they wait for their path to be ported. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,828 core tests that apply (all but c), 1,073 are ported (59 %). The 755 left are a: they wait for their path to be ported. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
@@ -64,11 +64,11 @@ Per area (core, step/bb2025 by directory):
 |---|---|---|---|---|---|---|---|
 | block | 233 | 107 | 0 | 0 | 82 | 44 | 0 |
 | move | 272 | 159 | 0 | 0 | 75 | 38 | 0 |
-| pass | 164 | 74 | 0 | 0 | 59 | 31 | 0 |
+| pass | 164 | 87 | 0 | 0 | 46 | 31 | 0 |
 | ttm | 169 | 103 | 0 | 0 | 36 | 30 | 0 |
 | kickoff | 113 | 58 | 0 | 0 | 29 | 26 | 0 |
-| shared | 379 | 238 | 0 | 0 | 86 | 55 | 0 |
-| special (bombs) | 53 | 0 | 0 | 0 | 45 | 8 | 0 |
+| shared | 379 | 239 | 0 | 0 | 85 | 55 | 0 |
+| special (bombs) | 53 | 37 | 0 | 0 | 8 | 8 | 0 |
 | start | 51 | 25 | 0 | 0 | 17 | 9 | 0 |
 | end | 44 | 6 | 0 | 0 | 26 | 12 | 0 |
 | foul | 33 | 23 | 0 | 0 | 2 | 8 | 0 |
@@ -77,12 +77,12 @@ Per area (core, step/bb2025 by directory):
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **861** | **0** | **0** | **687** | **343** | **0** |
+| **step/bb2025** | **1,891** | **912** | **0** | **0** | **636** | **343** | **0** |
 | generators | 213 | 107 | 0 | 0 | 88 | 18 | 0 |
 | skill behaviours | 166 | 54 | 0 | 0 | 31 | 81 | 0 |
-| **Core total** | **2,270** | **1,022** | **0** | **0** | **806** | **442** | **0** |
+| **Core total** | **2,270** | **1,073** | **0** | **0** | **755** | **442** | **0** |
 
-Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, bombs 45, punt 30, Hail Mary 25, jump 27, Swoop 12, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (26), and the unported branches of ported steps (the rest).
+Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 27, Swoop 12, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (26), and the unported branches of ported steps (the rest).
 
 Confidence of the matching: see the end of Part 4.
 
@@ -216,25 +216,28 @@ Confidence of the matching: see the end of Part 4.
 
 Fast: `pass_steps.rs` (modules pass, missed_pass, intercept, resolve_pass, hand_over) and `end_passing.rs`. The pass state travels as PASS_ACCURATE / CATCHER_ID. Reports, events, statistics and the range ruler are not held.
 
-**step_resolve_pass.rs** (14: P 7, a 4, c 3).
+**step_resolve_pass.rs** (14: P 10, a 1, c 3).
 - P: accurate_pass_to_a_catcher_without_tackle_zones_is_a_missed_pass, accurate_pass_with_catcher_publishes_catch_accurate_pass, accurate_pass_falls_back_to_player_at_pass_coordinate_when_catcher_id_missing, missed_pass_publishes_catch_missed_pass_mode, accurate_pass_no_catcher_publishes_empty_square_mode (`the_pass_is_resolved_into_a_catch_mode`); intercepted_pass_moves_ball_to_interceptor (end_passing.rs `an_intercepted_pass_ends_the_turn_with_the_ball_on_the_interceptor`).
 - P (closed 12-24): a_stale_interceptor_id_without_a_success_flag_does_not_move_the_ball (`the_pass_is_resolved_into_a_catch_mode`).
-- a (a bomb, and a pass that left the pitch, are unported): an_inaccurate_bomb_lands_as_a_missed_bomb_from_the_switch_on, accurate_bomb_with_catcher_publishes_catch_accurate_bomb, missed_pass_out_of_bounds_publishes_throw_in_not_catch_missed_pass, missed_bomb_out_of_bounds_clears_bomb_coordinate_and_publishes_bomb_out_of_bounds.
+- P (bombs, 12-24): an_inaccurate_bomb_lands_as_a_missed_bomb_from_the_switch_on, accurate_bomb_with_catcher_publishes_catch_accurate_bomb, missed_bomb_out_of_bounds_clears_bomb_coordinate_and_publishes_bomb_out_of_bounds (pass_steps.rs resolve_pass bomb test).
+- a (a pass that left the pitch is unported): missed_pass_out_of_bounds_publishes_throw_in_not_catch_missed_pass.
 - c: a_bb2020_deflection_publishes_the_deflected_mode_and_bb2025_does_not, a_bb2020_easy_intercept_is_a_catch_not_a_deflection (BB2020), the_pass_animation_carries_type_squares_and_interceptor.
 
 **step_hail_mary_pass.rs** (29: a 25, c 4). StepHailMaryPass is not wired (`rules.rs the_ported_kinds_are_listed` asserts it).
 - a: declined_reroll_spends_nothing_and_keeps_the_roll, roll_5_or_higher_routes_to_next_step_for_pa2_thrower, modified_result_of_one_or_less_is_a_fumble, a_modified_one_hail_mary_deviates_from_the_switch_on, roll_1_fumble_goto_failure_publishes_pass_fumble_true, roll_1_with_safe_pass_is_saved_fumble_goto_label, accurate_roll_result_stored_as_inaccurate, a_hail_mary_sets_the_ball_moving_before_the_pass_skill_dialog, fumbled_hmp_prompts_for_the_pass_skill_reroll, accepted_pass_skill_reroll_rolls_again, declined_pass_skill_reroll_stands_on_the_fumble, set_parameter_goto_label_accepted, roll_cached_not_re_rolled, minimum_roll_set_to_4_on_first_execute, minimum_roll_is_computed_from_thrower_passing_stat_as_a_long_bomb, pass_fumble_false_for_inaccurate_roll, the_ballista_use_skill_true_sets_pass_rerolled_action_and_source, the_ballista_use_skill_false_clears_source, the_ballista_reroll_actually_consumes_the_skill_and_forces_a_second_roll, fumbled_roll_offers_a_team_reroll_when_available, accepting_the_offered_reroll_consumes_it_and_forces_a_second_roll, no_reroll_available_falls_through_to_goto_failure_unchanged, saved_fumble_offers_the_pass_reroll_then_asks_safe_pass, modifying_skill_use_unaffected_by_ballista_wiring, strong_passing_game_adds_strength_to_a_hail_mary_roll.
 - c: a_rerolled_hmp_fumble_reports_both_rolls, accurate_roll_emits_pass_roll_report, every_rolled_hmp_die_emits_a_pass_roll_event, fumble_roll_emits_pass_roll_report.
 
-**step_missed_pass.rs** (19: P 10, a 5, c 4). Fast: `a_missed_pass_scatters_three_squares`.
+**step_missed_pass.rs** (19: P 12, a 3, c 4). Fast: `a_missed_pass_scatters_three_squares`.
 - P: bb2025_ignores_wildly_inaccurate_and_uses_the_scatter_loop, start_returns_next_step, accumulates_at_most_three_scatter_rolls, initialises_coordinate_start_from_pass_coordinate, sets_ball_coordinate_to_last_valid, sets_ball_moving_true, clears_move_squares_at_end, direction_for_roll_maps_all_eight_values, publishes_nothing_even_when_the_ball_goes_out_of_bounds, pass_coordinate_set_to_last_valid.
-- a (bombs, a Hail Mary pass and its Blast It dialog are unported): bomb_sets_bomb_coordinate_not_ball, hail_mary_bomb_sets_bomb_coordinate, handle_command_use_skill_true_sets_do_roll_and_re_rolling, handle_command_use_skill_false_keeps_direction, handle_command_never_use_sets_using_blast_it_false.
+- P (bombs, 12-24): bomb_sets_bomb_coordinate_not_ball, hail_mary_bomb_sets_bomb_coordinate (`a_missed_bomb_scatters_the_bomb`).
+- a (the Blast It dialog is unported): handle_command_use_skill_true_sets_do_roll_and_re_rolling, handle_command_use_skill_false_keeps_direction, handle_command_never_use_sets_using_blast_it_false.
 - c: json_round_trip, the_scatter_report_has_its_event, sets_range_ruler_with_thrower_id, no_range_ruler_without_thrower_id (the range ruler is not held).
 
-**step_end_passing.rs** (31: P 14, a 11, c 6). Fast: `end_passing.rs`.
+**step_end_passing.rs** (31: P 19, a 6, c 6). Fast: `end_passing.rs`.
 - P: set_parameter_interceptor_id_accepted, set_parameter_pass_accurate_accepted, set_parameter_revert_end_turn_sets_end_turn_false, set_parameter_pass_fumble, set_parameter_dont_drop_fumble, set_parameter_passing_distance, set_parameter_catcher_id (`the_unported_branches_and_the_parameters`); ball_ending_with_thrower_opponent_is_a_turnover, pass_fumble_and_thrower_is_acting_forces_end_player_action (`a_lost_ball_ends_the_turn`); end_turn_true_pushes_end_player_action_sequence, end_player_action_true_pushes_end_player_action_sequence, start_returns_next_step (`a_caught_pass_ends_the_action`); quick_pass_accurate_allows_move_continuation (`a_running_pass_moves_on`).
 - P (closed 12-24): bloodlust_not_suffering_does_not_reset_has_passed (`a_blood_lust_action_without_blood_lust_keeps_has_passed`).
-- a (bombs, a blood-lust action and a ball snatcher are unported): set_parameter_bomb_out_of_bounds, set_parameter_player_id_is_ball_snatcher, set_parameter_bloodlust_action, bomb_turn_pushes_bomb_sequence, bomb_turn_uses_interceptor_id_when_set, bomb_turn_publishes_bomb_out_of_bounds_when_set, end_player_action_with_throw_bomb_pushes_end_player_action, end_player_action_with_hail_mary_bomb_pushes_end_player_action, bloodlust_move_restores_the_move_squares, bloodlust_action_pushes_move_sequence_and_resets_has_passed, bloodlust_suffering_without_feeding_forces_end_player_action_path.
+- P (bombs, 12-24): bomb_turn_pushes_bomb_sequence, bomb_turn_uses_interceptor_id_when_set, bomb_turn_publishes_bomb_out_of_bounds_when_set, end_player_action_with_throw_bomb_pushes_end_player_action, end_player_action_with_hail_mary_bomb_pushes_end_player_action (`a_bomb_turn_pushes_the_bomb_sequence`).
+- a (a blood-lust action and a ball snatcher are unported; the bomb-out parameter has no test of its own): set_parameter_bomb_out_of_bounds, set_parameter_player_id_is_ball_snatcher, set_parameter_bloodlust_action, bloodlust_move_restores_the_move_squares, bloodlust_action_pushes_move_sequence_and_resets_has_passed, bloodlust_suffering_without_feeding_forces_end_player_action_path.
 - c (statistics, SPP and the range ruler are not held): clears_range_ruler_on_start, accurate_pass_awards_completion_spp, accurate_pass_not_held_awards_nothing, prayer_spp_grants_extra_spp_and_increments_counter, passing_yards_calculated_on_accurate_pass, interception_increments_player_result.
 
 **step_hand_over.rs** (7: P 5, c 2). Fast: `a_hand_over_puts_the_ball_on_the_adjacent_catcher`.
@@ -242,9 +245,10 @@ Fast: `pass_steps.rs` (modules pass, missed_pass, intercept, resolve_pass, hand_
 - P (closed 12-24): publishes_end_player_action_when_no_move_skill (`a_hand_over_puts_the_ball_on_the_adjacent_catcher`).
 - c: adjacent_catcher_adds_hand_over_report, non_adjacent_catcher_does_not_add_hand_over_report.
 
-**step_pass.rs** (36: P 24, a 6, c 6).
+**step_pass.rs** (36: P 27, a 3, c 6).
 - P: a_saved_fumble_always_jumps_to_the_saved_fumble_label, saved_fumble_asks_the_thrower_about_safe_pass, declining_safe_pass_is_a_real_fumble, using_safe_pass_saves_the_fumble_and_marks_the_acting_players_skill (`a_saved_fumble_asks_about_safe_pass`); a_used_pass_reroll_is_spent_and_a_later_reentry_does_not_roll_again (`a_used_pass_re_roll_is_spent`); fumble_offers_the_pass_skill_rather_than_spending_it, accepting_the_pass_skill_spends_it_and_declining_does_not, the_pass_skill_is_offered_only_once_per_step (`a_failed_pass_offers_the_pass_skill_once`); the_failed_pass_re_roll_is_asked_for_the_thrower_at_every_revision, inaccurate_with_trr_offers_reroll_prompt, decline_pass_reroll_goes_to_missed_label (`a_failed_pass_is_offered_the_team_re_roll_once`, `a_failed_pass_without_a_re_roll_stands`); roll_4_accurate_goes_to_end_label, accurate_pass_places_ball_at_pass_coordinate, pass_result_param_published_on_accurate (`an_accurate_pass_goes_to_the_interception`); fumble_pa_zero_publishes_pass_fumble_true, roll_1_publishes_pass_fumble_true, fumble_places_ball_at_thrower_coordinate, fumbled_pass_still_publishes_scatter_ball, pass_result_param_published_on_fumble (`the_pass_without_a_roll_and_the_unported_throwers`, `the_pass_step_keeps_its_result_in_the_pass_state`); pa_3_quick_pass_roll_3_is_accurate, pa_3_quick_pass_roll_2_is_inaccurate (passing.rs evaluate); set_parameter_catcher_id_accepted, set_parameter_goto_label_on_missed_pass_accepted, set_parameter_goto_label_on_saved_fumble_accepted (labels given by the generator).
-- a: no_thrower_stays_put_matching_java_implicit_continue_default (the waiting step), a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head, strong_passing_game_is_offered_and_adds_strength_to_the_same_roll, bomb_action_sets_bomb_moving, original_bombardier_is_recorded_except_in_bb2016, fumbled_bomb_does_not_publish_scatter_ball.
+- a: no_thrower_stays_put_matching_java_implicit_continue_default (the waiting step), a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head, strong_passing_game_is_offered_and_adds_strength_to_the_same_roll.
+- P (bombs, 12-24): bomb_action_sets_bomb_moving, original_bombardier_is_recorded_except_in_bb2016, fumbled_bomb_does_not_publish_scatter_ball (`a_bomb_moves_the_bomb`).
 - c: bb2016_out_of_range_pass_keeps_ball_and_does_not_scatter (BB2016), forced_fumble_roll_goes_to_next_step, forced_accurate_roll_goes_to_end_label, forced_inaccurate_roll_goes_to_missed_label (forced test rolls), accurate_pass_emits_report_pass_roll, fumble_emits_report_pass_roll.
 
 **step_intercept.rs** (28: P 14, a 8, c 6).
@@ -366,10 +370,11 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - a: ball_and_chain_violent_innovator_hits_for_spp, saboteur_defender_bypasses_steady_footing, saboteur_hook_actually_runs_and_flips_defender_falling.
 - c: unknown_parameter_rejected, bb2025_falling_attacker_defers_drop_command (an engine deferred-command object).
 
-**step_catch_scatter_throw_in.rs** (32: P 17, a 9, c 6). Fast: `catch_scatter_throw_in.rs`.
+**step_catch_scatter_throw_in.rs** (32: P 18, a 8, c 6). Fast: `catch_scatter_throw_in.rs`.
 - P: start_without_mode_returns_next, mode_parameter_accepted, throw_in_coordinate_parameter_accepted (`without_a_mode_the_step_goes_on`, `the_parameters_are_stored_and_consumed_as_in_the_engine`); scatter_ball_no_ball_returns_next, scatter_ball_in_play_loops_until_terminal, a_bounce_out_of_the_field_publishes_ball_out_of_bounds_from_the_switch_on, throw_in_no_coordinate_becomes_scatter_ball, catch_ball_no_catcher_returns_next, terminal_publishes_catcher_id (`a_bounce_onto_an_empty_square_ends_the_step`, `a_bounce_off_the_pitch_is_a_throw_in`, `a_thrown_in_ball_is_a_loose_ball`, `the_end_names_the_player_under_the_ball`); catch_ball_with_standing_player_emits_catch_roll, failed_catch_transitions_to_scatter_ball, a_missed_pass_is_caught_in_its_own_mode_from_the_switch_on (`a_catch_rests_the_ball_on_the_catcher`, `a_failed_catch_bounces`, `the_catch_modifiers_follow_the_factory`); accepting_a_catch_reroll_does_not_itself_spend_from_the_bank, consumed_catch_reroll_rolls_a_fresh_die_not_the_stale_failed_roll, a_loose_ball_catch_re_roll_is_asked_from_the_switch_on (`a_failed_catch_offers_the_team_re_roll`); failed_deflection_conversion_transitions_to_three_square_scatter (`a_three_square_scatter_is_three_rolls_and_a_bounce`).
 - P (closed 12-24): spiked_ball_option_disabled_no_push (`a_failed_catch_bounces`).
-- a (a diving catcher, the Catch skill re-roll, bombs, Blast It and the other modes are unported): diving_catch_phase_progression_via_select_player, diving_catch_both_teams_declare_acting_team_controls, a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on, failed_bomb_catch_by_a_catch_skill_player_offers_no_team_reroll, spiked_ball_option_enabled_with_player_pushes_sequences, blast_it_makes_the_scatter_catch_one_easier, a_missed_bomb_is_caught_without_the_scatter_modifier, may_use_the_catch_re_roll_automatically_by_mode, consummate_professional_rescues_the_kept_catch_die.
+- P (bombs, 12-24): a_missed_bomb_is_caught_without_the_scatter_modifier (`a_bomb_is_caught_or_left_where_it_lies`).
+- a (a diving catcher, the Catch skill re-roll, Blast It and the other modes are unported): diving_catch_phase_progression_via_select_player, diving_catch_both_teams_declare_acting_team_controls, a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on, failed_bomb_catch_by_a_catch_skill_player_offers_no_team_reroll, spiked_ball_option_enabled_with_player_pushes_sequences, blast_it_makes_the_scatter_catch_one_easier, may_use_the_catch_re_roll_automatically_by_mode, consummate_professional_rescues_the_kept_catch_die.
 - c: scatter_ball_emits_scatter_ball_event, throw_in_with_coordinate_emits_throw_in_event, catch_ball_adds_catch_roll_report, bounce_ball_adds_scatter_ball_report, the_step_carries_javas_next_action_across_runs (JSON), the_rescue_state_round_trips_in_json.
 
 **step_end_feeding.rs** (11: P 10, c 1). Fast: `end_feeding.rs` (all cited).
@@ -448,24 +453,27 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - P (closed 12-24): from_the_switch_revert_end_turn_false_keeps_the_turnover (`revert_end_turn_false_keeps_the_turnover`); seed48_injury_type_name_context_resolves_acting_player_and_rolls (`the_roll_is_asked_for_and_made`).
 - a: the_stalling_rock_bypasses_steady_footing_from_the_switch_on (Throw a Rock is not wired).
 
-### step/bb2025/special (53 tests: a 45, c 8)
+### step/bb2025/special (53 tests: P 37, a 8, c 8)
 
-No step of the bomb chain is wired (InitBomb, RecheckExplodeSkill, ResolveBomb, SpecialEffect). Every behavioural test is class a.
+The bomb chain is wired (12-24): `steps/bomb_steps.rs` (InitBomb, RecheckExplodeSkill, ResolveBomb, EndBomb) and `steps/special_effect.rs` (the bomb; the other effects are unported).
 
-**step_special_effect.rs** (20: a 17, c 3).
-- a: no_player_returns_next_step, unknown_player_id_returns_next_step, set_parameter_player_id, set_parameter_roll_for_effect, set_parameter_goto_label, set_parameter_special_effect_key, no_roll_lightning_does_not_publish_injury_result, fireball_steady_footing_context_carries_drop_player_command, fireball_and_bomb_are_drop_player_contexts_from_the_switch_on, bomb_steady_footing_context_carries_drop_player_from_bomb_command, no_roll_fireball_publishes_steady_footing_context, roll_for_effect_failure_goes_to_label, lightning_on_own_team_player_publishes_end_turn, fireball_does_not_publish_end_turn, bomb_uses_bomb_with_modifier_injury_type, bomb_original_bombardier_is_same_as_player_and_option_disabled_suppresses_end_turn, from_the_switch_the_bomb_turnover_moves_into_the_drop_command.
+**step_special_effect.rs** (20: P 11, a 6, c 3). Fast: `special_effect.rs`.
+- P: no_player_returns_next_step, unknown_player_id_returns_next_step (`without_a_player_the_step_goes_on`); set_parameter_player_id, set_parameter_roll_for_effect, set_parameter_goto_label, set_parameter_special_effect_key (`the_other_effects_are_unported`); fireball_and_bomb_are_drop_player_contexts_from_the_switch_on (the bomb half), bomb_steady_footing_context_carries_drop_player_from_bomb_command, roll_for_effect_failure_goes_to_label, bomb_uses_bomb_with_modifier_injury_type (`the_bomb_hits_on_four_or_more`); from_the_switch_the_bomb_turnover_moves_into_the_drop_command (`the_drop_of_a_standing_bomb_team_player_causes_the_turnover`).
+- a (lightning, fireball and a bomb option off its default are unported or refused): no_roll_lightning_does_not_publish_injury_result, fireball_steady_footing_context_carries_drop_player_command, no_roll_fireball_publishes_steady_footing_context, lightning_on_own_team_player_publishes_end_turn, fireball_does_not_publish_end_turn, bomb_original_bombardier_is_same_as_player_and_option_disabled_suppresses_end_turn.
 - c: no_roll_lightning_emits_spell_effect_roll_report, roll_failure_still_emits_spell_effect_roll_report, json_round_trip_matches_java_keys.
 
-**step_init_bomb.rs** (18: a 15, c 3).
-- a: from_the_recheck_switch_a_bounce_onto_a_player_publishes_skip_false, a_bomb_caught_on_the_bounce_publishes_the_catch_mode_and_no_skip, use_skill_for_unrelated_skill_does_not_set_explode_skill_used, bomb_used_is_set_in_bb2020_and_bb2025_but_never_in_bb2016, no_catcher_returns_next_step, already_used_explode_skill_skips_dialog, pass_fumble_clears_catcher_returns_next_step, bomb_out_of_bounds_clears_catcher, catcher_without_explode_skill_auto_skips_to_label, catcher_with_explode_skill_used_routes_to_label, no_catcher_publishes_catcher_id_null, catcher_present_publishes_catcher_id, no_catcher_reads_bomb_coordinate_from_field_model, bomb_out_clears_field_model_bomb_coordinate, dont_drop_fumble_prevents_bomb_out.
+**step_init_bomb.rs** (18: P 14, a 1, c 3). Fast: `bomb_steps.rs` init_bomb.
+- P: no_catcher_returns_next_step, no_catcher_publishes_catcher_id_null, bomb_used_is_set_in_bb2020_and_bb2025_but_never_in_bb2016, bomb_out_clears_field_model_bomb_coordinate, dont_drop_fumble_prevents_bomb_out (`without_a_catcher_the_bomb_comes_down`); pass_fumble_clears_catcher_returns_next_step, bomb_out_of_bounds_clears_catcher, catcher_without_explode_skill_auto_skips_to_label, catcher_present_publishes_catcher_id (`a_catcher_goes_to_the_label_unless_the_bomb_is_lost`); already_used_explode_skill_skips_dialog, use_skill_for_unrelated_skill_does_not_set_explode_skill_used, catcher_with_explode_skill_used_routes_to_label (`kaboom_asks_whether_the_bomb_explodes`); a_bomb_caught_on_the_bounce_publishes_the_catch_mode_and_no_skip, from_the_recheck_switch_a_bounce_onto_a_player_publishes_skip_false (`a_bomb_on_an_empty_square_bounces`).
+- a (no fast test reads a set bomb square without a catcher): no_catcher_reads_bomb_coordinate_from_field_model.
 - c: null_bomb_coordinate_adds_bomb_out_of_bounds_report, catcher_set_no_bomb_out_does_not_add_bomb_out_report, json_round_trip_matches_java_keys.
 
-**step_resolve_bomb.rs** (9: a 8, c 1).
-- a: no_bomb_coordinate_returns_next_step_no_push, bomb_with_catcher_returns_next_no_explosion, bomb_explodes_clears_bomb_state, bomb_with_no_players_publishes_bomb_exploded, bomb_with_adjacent_player_pushes_special_effect_sequence, affected_players_are_pushed_in_java_coordinate_order, player_at_bomb_square_gets_no_roll_for_effect, set_catcher_id_accepted.
+**step_resolve_bomb.rs** (9: P 7, a 1, c 1). Fast: `bomb_steps.rs` resolve_bomb.
+- P: no_bomb_coordinate_returns_next_step_no_push, bomb_with_catcher_returns_next_no_explosion, bomb_explodes_clears_bomb_state, bomb_with_no_players_publishes_bomb_exploded, bomb_with_adjacent_player_pushes_special_effect_sequence, affected_players_are_pushed_in_java_coordinate_order, player_at_bomb_square_gets_no_roll_for_effect (`the_bomb_explodes`).
+- a (no fast test of its own): set_catcher_id_accepted.
 - c: json_round_trip_matches_java_keys.
 
-**step_recheck_explode_skill.rs** (6: a 5, c 1).
-- a: skip_by_default_passes_the_catcher_through, not_skipped_with_kaboom_asks_the_thrower, using_kaboom_clears_the_catcher_and_marks_the_skill, without_an_explode_skill_the_catcher_is_kept, an_unrelated_skill_command_is_unhandled.
+**step_recheck_explode_skill.rs** (6: P 5, c 1). Fast: `bomb_steps.rs` recheck_explode_skill.
+- P (`the_recheck_asks_again_after_the_bounce`): skip_by_default_passes_the_catcher_through, not_skipped_with_kaboom_asks_the_thrower, using_kaboom_clears_the_catcher_and_marks_the_skill, without_an_explode_skill_the_catcher_is_kept, an_unrelated_skill_command_is_unhandled.
 - c: json_round_trip.
 
 ### step/bb2025/start (51 tests: P 25, a 17, c 9)
@@ -565,7 +573,7 @@ Deferred command objects. ffb-fast runs their effect inline in the step that wou
 - animal_savagery_cancel_action_command.rs (4): P blitz_action_sets_blitz_used, pass_action_sets_pass_used, clears_pass_coordinate (animal_savagery.rs `a_failed_roll_with_no_target_cancels_the_action`); c returns_empty_params.
 - standing_up_command.rs (4): P clears_standing_up_flag (stand_up.rs), noop_when_already_not_standing_up (closed 12-24, stand_up.rs `a_player_that_is_not_standing_up_goes_on`); c id_returns_stand_up_variant, execute_returns_empty_params.
 - drop_player_command.rs (4): c execute_returns_empty_stub, execute_with_sph_false_still_returns_empty_stub, stores_player_id_and_apothecary_mode, a_ball_and_chain_drop_still_redoes_the_move_squares (move squares).
-- drop_player_from_bomb_command.rs (6): a suppress_end_turn_removes_end_turn_param, from_the_switch_a_downed_acting_team_player_raises_the_turnover, stores_all_fields, restores_active_flag_for_non_bombardier_prone_or_stunned_player, does_not_restore_active_flag_for_original_bombardier (bombs are unported); c execute_returns_empty_stub.
+- drop_player_from_bomb_command.rs (6): P from_the_switch_a_downed_acting_team_player_raises_the_turnover, restores_active_flag_for_non_bombardier_prone_or_stunned_player, does_not_restore_active_flag_for_original_bombardier (steady_footing.rs `the_bomb_drops_its_victim`, 12-24); a suppress_end_turn_removes_end_turn_param (the option is refused off its default), stores_all_fields (no fast test of its own); c execute_returns_empty_stub.
 
 ### step/bb2025 root files (219 tests: P 38, a 135, c 46)
 

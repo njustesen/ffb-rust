@@ -749,6 +749,19 @@ pub struct Scalars {
     /// `Game.pass_old_turn_mode` (Java `PassState.oldTurnMode`): the turn mode the interception
     /// question replaced. Reset as `interceptor`.
     pub pass_old_turn_mode: Option<TurnMode>,
+    /// `Game.original_bombardier` (Java `PassState.originalBombardier`): the player who declared
+    /// the bomb (or threw it first), `NO_SLOT` none. Set by a bomb declaration and by the pass
+    /// step of a bomb, cleared by every other declaration and at the start of a turn; it outlives
+    /// the pass sequences.
+    pub original_bombardier: Slot,
+    /// `Game.throw_two_bombs` (Java `PassState.throwTwoBombs`).
+    pub throw_two_bombs: Option<bool>,
+    /// `Game.allow_move_after_bomb` (Java `PassState.allowMoveAfterBomb`).
+    pub allow_move_after_bomb: bool,
+    /// `FieldModel.bomb_coordinate`, `Coord::NONE` none.
+    pub bomb: Coord,
+    /// `FieldModel.bomb_moving`.
+    pub bomb_moving: bool,
     /// `Game.active_shadowers` (Java `GameState.addShadower` / `getShadowerCount`): the players
     /// that rolled Shadowing since the last end of a turn, in the order of their first roll
     /// (`NO_SLOT` = unused), and in `shadow_counts` how often each did. The engine keeps one
@@ -1081,6 +1094,11 @@ impl Position {
                 interceptor: NO_SLOT,
                 interceptor_chosen: false,
                 pass_old_turn_mode: None,
+                original_bombardier: NO_SLOT,
+                throw_two_bombs: None,
+                allow_move_after_bomb: false,
+                bomb: Coord::NONE,
+                bomb_moving: false,
                 shadowers: [NO_SLOT; 4],
                 shadow_counts: [0; 4],
                 named_re_roll: 0,

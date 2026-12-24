@@ -1623,6 +1623,7 @@ fn plain_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w
     // InitSelecting. (The moving updates do nothing for a BLOCK of a player that does not
     // stand up. Neither function answers unported here: nobody is retired, the action does not
     // move, and `plain_pair` named the properties the stalling check does not port.)
+    crate::init_selecting::declare_pass_state(pos, slot, PlayerAction::Block);
     let changed = crate::select::change_player_action(pos, slot, PlayerAction::Block, false);
     debug_assert!(changed.is_ok() && !pos.acting.flag(ap::STANDING_UP));
     let judged = crate::select::check_for_staller(pos);

@@ -405,12 +405,26 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         }
     };
     let folded_blitz_target = map.opt(&game.folded_blitz_target, "folded blitz target")?;
-    if game.original_bombardier.is_some() || game.throw_two_bombs.is_some() {
-        return Err("bomb pass state".into());
-    }
     // `PassState.usingBlastIt`: the "Blast It!" catch modifier, which the fast core does not hold.
     if game.using_blast_it == Some(true) {
         return Err("blast it pass state".into());
+    }
+    // The bomb steps play the factory defaults of the bomb options (`StepInitBomb`,
+    // `StepRecheckExplodeSkill`, `StepCatchScatterThrowIn`, `StepSpecialEffect`, the bomb
+    // injury type); a game that sets one otherwise is not entered.
+    {
+        use ffb_model::option::game_option_id::GameOptionId as O;
+        for (key, default) in [
+            (O::BOMB_BOUNCES_ON_EMPTY_SQUARES, "true"),
+            (O::CATCH_WORKS_FOR_BOMBS, "false"),
+            (O::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER, "true"),
+            (O::BOMBER_PLACED_PRONE_IGNORES_TURNOVER, "false"),
+            (O::BOMB_USES_MB, "false"),
+        ] {
+            if game.options.get_option_with_default(key).get_value_as_string() != default {
+                return Err("a bomb game option off its default".into());
+            }
+        }
     }
     let mut board = Board::new(map.id_rank());
     for id in fm.player_coordinates.keys().chain(fm.player_states.keys()) {
@@ -709,6 +723,11 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         interceptor: map.opt(&game.pass_interceptor_id, "interceptor")?,
         interceptor_chosen: game.interceptor_chosen,
         pass_old_turn_mode: game.pass_old_turn_mode.map(|m| fe::TurnMode::from_u8(m as u8)),
+        original_bombardier: map.opt(&game.original_bombardier, "original bombardier")?,
+        throw_two_bombs: game.throw_two_bombs,
+        allow_move_after_bomb: game.allow_move_after_bomb,
+        bomb: opt_coord(fm.bomb_coordinate)?,
+        bomb_moving: fm.bomb_moving,
         shadowers: shadowers.0,
         shadow_counts: shadowers.1,
         // Set only while a command runs; any source left at a decision is a difference (the

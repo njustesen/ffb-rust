@@ -74,6 +74,22 @@ pub fn interrupted_by_dump_off(pos: &Position, slot: Slot) -> bool {
     is_pass_block(pos.g.turn_mode) && pos.board.state(slot).is_some_and(|ps| ps.base() == MOVING)
 }
 
+/// The declaration's pass state (`CLIENT_ACTING_PLAYER`): a bomb declaration names the
+/// bombardier (ALL_YOU_CAN_EAT also commits to two bombs), any other `passState.reset()`'s
+/// bombardier and two-bomb flag. (`PlayerAction::is_bomb`: THROW_BOMB and ALL_YOU_CAN_EAT, which
+/// delegates to it; a HAIL_MARY_BOMB is not.)
+pub(crate) fn declare_pass_state(pos: &mut Position, slot: Slot, declared: PlayerAction) {
+    if matches!(declared, PlayerAction::ThrowBomb | PlayerAction::AllYouCanEat) {
+        pos.g.original_bombardier = slot;
+        if declared == PlayerAction::AllYouCanEat {
+            pos.g.throw_two_bombs = Some(true);
+        }
+    } else {
+        pos.g.original_bombardier = NO_SLOT;
+        pos.g.throw_two_bombs = None;
+    }
+}
+
 /// Squig Rage state (`SquigRageService`) is not carried: a rage player is unported wherever the
 /// engine asks the service.
 fn rage_player(pos: &Position) -> bool {
@@ -312,7 +328,7 @@ fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, de
     if !selectable || !limits::allows(pos, slot, Some(PlayerAction::Block)) {
         return Flow::Continue;
     }
-    // `passState.reset()`: not carried (see `plain_move`).
+    declare_pass_state(pos, slot, PlayerAction::Block);
     if change_player_action(pos, slot, PlayerAction::Block, false).is_err() {
         return Flow::Unported;
     }
@@ -338,7 +354,7 @@ fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, de
 /// acting action names, and the Select sequence's jump is told to skip the stand-up
 /// (USE_ALTERNATE_LABEL). (The selectable gate and the once-per-turn limit ran in the caller.)
 fn activate_special_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction, defender: i16) -> Flow {
-    // `passState.reset()`: not carried (see `plain_move`).
+    declare_pass_state(pos, slot, declared);
     if change_player_action(pos, slot, declared, false).is_err() {
         return Flow::Unported;
     }
@@ -402,11 +418,11 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     if declared == PlayerAction::Gaze {
         // A gaze declared without a victim (the agents found nobody to gaze at): the
         // declaration GAZE_MOVE with its stalling check, then the deselect, which resets the
-        // stalling mark and ends the action. `passState.reset()`: not carried (see
-        // `plain_move`).
+        // stalling mark and ends the action.
         if pos.target.is_some() {
             return Flow::Unported;
         }
+        declare_pass_state(pos, slot, PlayerAction::Gaze);
         if change_player_action(pos, slot, PlayerAction::GazeMove, false).is_err() || check_for_staller(pos).is_err() {
             return Flow::Unported;
         }
@@ -465,7 +481,7 @@ fn activate_with_target(
         }
         return activate_special_block(pos, e, fx, slot, declared, target);
     }
-    if !matches!(declared, PlayerAction::ThrowTeamMate | PlayerAction::Pass | PlayerAction::HandOver) {
+    if !matches!(declared, PlayerAction::ThrowTeamMate | PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb) {
         return Flow::Unported;
     }
     match declare_targetless(pos, e, slot, declared) {
@@ -478,7 +494,7 @@ fn activate_with_target(
 /// declaration (FOUL_MOVE) and the foul (FOUL); the dispatch is FOUL (not forced), then the
 /// stand-up movement, the move squares and the stalling check.
 fn declare_foul(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
-    // `passState.reset()`: not carried (see `plain_move`).
+    declare_pass_state(pos, slot, PlayerAction::Foul);
     change_player_action(pos, slot, PlayerAction::FoulMove, false)?;
     change_player_action(pos, slot, PlayerAction::Foul, false)?;
     e.p[FORCE_GOTO] = 0;
@@ -490,7 +506,10 @@ fn declare_foul(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unp
 /// The declarations `act::ACTIVATE` carries besides MOVE and BLITZ: PASS, HAND_OVER,
 /// THROW_TEAM_MATE and KICK_TEAM_MATE, each without its folded target.
 fn targetless_throw(a: PlayerAction) -> bool {
-    matches!(a, PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate)
+    matches!(
+        a,
+        PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate | PlayerAction::ThrowBomb
+    )
 }
 
 /// A PASS, HAND_OVER, THROW_TEAM_MATE or KICK_TEAM_MATE declared without a target (the general
@@ -498,7 +517,7 @@ fn targetless_throw(a: PlayerAction) -> bool {
 /// forced), a team-mate thrower does not stand up, then the stand-up movement, the move squares
 /// and the stalling check. `execute_step` then gives the action up (no target).
 fn declare_targetless(pos: &mut Position, e: &mut Entry, slot: Slot, declared: PlayerAction) -> Result<(), Unported> {
-    // `passState.reset()`: not carried (see `plain_move`).
+    declare_pass_state(pos, slot, declared);
     change_player_action(pos, slot, declared, false)?;
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = dispatch_word(declared);
@@ -513,7 +532,8 @@ fn declare_targetless(pos: &mut Position, e: &mut Entry, slot: Slot, declared: P
 /// dispatched at once (`forceGotoOnDispatch`), then the stand-up movement, the move squares and
 /// the stalling check.
 fn declare_blitz(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
-    // `original_bombardier = None`: pass state is not carried (see `plain_move`).
+    // The engine's blitz arm resets the bombardier alone (the two-bomb flag stays).
+    pos.g.original_bombardier = NO_SLOT;
     // The move squares of this change are written again by the moving updates below.
     change_player_action_before_moving_updates(pos, slot, PlayerAction::BlitzMove, false)?;
     e.p[DISPATCH] = dispatch_word(PlayerAction::BlitzSelect);
@@ -525,8 +545,7 @@ fn declare_blitz(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Un
 /// A plain MOVE declaration parks: no dispatch, the stalling check, the stand-up movement and
 /// the move squares; the step then waits for the path or the deselect.
 pub(crate) fn plain_move(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
-    // `passState.reset()` (original bombardier, two bombs): pass state is not carried, and a
-    // position that has it set is not entered.
+    declare_pass_state(pos, slot, PlayerAction::Move);
     // The move squares of this change are written again by the moving updates below; the
     // stalling check in between reads no move square and leaves the acting player's slot.
     change_player_action_before_moving_updates(pos, slot, PlayerAction::Move, false)?;
@@ -576,7 +595,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         // A ball or team-mate throw without a target is given up: the deselect, which also
         // resets the stalling mark. (`thrown_by_command` belongs to a command that is not
         // mapped.) With a target the action's sequence is not ported.
-        if [PlayerAction::HandOver, PlayerAction::Pass, PlayerAction::ThrowTeamMate, PlayerAction::KickTeamMate]
+        if [PlayerAction::HandOver, PlayerAction::Pass, PlayerAction::ThrowTeamMate, PlayerAction::KickTeamMate, PlayerAction::ThrowBomb]
             .iter()
             .any(|a| e.p[DISPATCH] == dispatch_word(*a))
         {
@@ -586,9 +605,9 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
                 return Flow::Goto(label);
             }
             // With the team-mate to throw: the dispatch and the thrown player, for
-            // EndSelecting. With the receiver of a pass or a hand-over: the dispatch and his
-            // square. (A kick with its target: not ported.)
-            for a in [PlayerAction::Pass, PlayerAction::HandOver] {
+            // EndSelecting. With the receiver of a pass or a hand-over, or the player a bomb is
+            // thrown at: the dispatch and his square. (A kick with its target: not ported.)
+            for a in [PlayerAction::Pass, PlayerAction::HandOver, PlayerAction::ThrowBomb] {
                 if e.p[DISPATCH] == dispatch_word(a) {
                     let at = if (target as usize) < crate::board::SLOTS { pos.board.coord(target as Slot) } else { Coord::NONE };
                     if !at.is_on_pitch() {

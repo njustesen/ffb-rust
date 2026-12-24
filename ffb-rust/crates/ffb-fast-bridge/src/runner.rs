@@ -235,6 +235,9 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         Some("stabForSpp") => kind::STAB_FOR_SPP,
         // The vomit, mode DEFENDER or ATTACKER (checked below).
         Some("projectileVomit") => kind::PROJECTILE_VOMIT,
+        // The bomb without SPP (no attacker), mode SPECIAL_EFFECT (the round trip refuses
+        // another).
+        Some("bomb") if o.get("attackerId").is_none_or(Value::is_null) => kind::BOMB,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -691,6 +694,18 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             };
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
         }
+        // A bomb declared with the player whose square it is thrown at, or without one (the
+        // declaration alone, given up at once).
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::ThrowBomb, block_defender_id: Some(target) } => {
+            Some(Action::new(
+                act::ACTIVATE_WITH_TARGET,
+                map.slot(player_id)? as i16,
+                ffb_fast::enums::PlayerAction::ThrowBomb as i16 | (map.slot(target)? as i16) << 8,
+            ))
+        }
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::ThrowBomb, block_defender_id: None } => {
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::ThrowBomb as i16))
+        }
         // A team-mate throw declared with the team-mate to throw.
         EngineAction::ActivatePlayer {
             player_id,
@@ -1121,6 +1136,15 @@ pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, Str
     if current.step == StepId::InitFeeding || stack.entries().iter().any(|e| e.step == StepId::InitFeeding) {
         return Err("InitFeeding.endPlayerAction is not in the stack JSON".into());
     }
+    // `StepEndBomb::bomb_exploded` has no JSON key: the ResolveBomb of its sequence publishes
+    // it. An EndBomb with no ResolveBomb above it on the stack (that step has run) cannot be
+    // loaded.
+    {
+        let es = stack.entries();
+        if es.iter().enumerate().any(|(i, e)| e.step == StepId::EndBomb && !es[i + 1..].iter().any(|x| x.step == StepId::ResolveBomb)) {
+            return Err("EndBomb.bombExploded is not in the stack JSON".into());
+        }
+    }
     // The two results of the apothecary's choice prompt are outside the step's JSON: a step
     // waiting for that choice (it has its apothecary type) cannot be loaded.
     {
@@ -1209,6 +1233,10 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
         // coach chooses between two) is outside the step's JSON.
         if e.step == StepId::Apothecary {
             p[ffb_fast::steps::apothecary::STATE] &= !ffb_fast::steps::apothecary::ST_NEW;
+        }
+        // `StepEndBomb::bomb_exploded` (published by the ResolveBomb above it) has no JSON key.
+        if e.step == StepId::EndBomb {
+            p[ffb_fast::steps::bomb_steps::end_bomb::FLAGS] &= !ffb_fast::steps::bomb_steps::end_bomb::F_EXPLODED;
         }
         p
     };

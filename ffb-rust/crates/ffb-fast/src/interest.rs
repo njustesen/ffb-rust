@@ -71,6 +71,12 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::HandOver, &[K::CatcherId]),
     (StepId::MissedPass, &[]),
     (StepId::EndPassing, &[K::EndTurn, K::EndPlayerAction, K::DontDropFumble, K::RevertEndTurn, K::PassAccurate, K::PassFumble, K::PassingDistance, K::CatcherId, K::InterceptorId, K::BombOutOfBounds, K::BloodLustAction, K::PlayerId, K::InterceptionSuccessful]),
+    (StepId::InitBomb, &[K::GotoLabelOnEnd, K::CatcherId, K::PassFumble, K::DontDropFumble, K::BombOutOfBounds]),
+    (StepId::RecheckExplodeSkill, &[K::CatcherId, K::Skip]),
+    (StepId::ResolveBomb, &[K::CatcherId]),
+    (StepId::EndBomb, &[K::EndTurn, K::CatcherId, K::BombExploded]),
+    (StepId::NextStep, &[]),
+    (StepId::SpecialEffect, &[K::PlayerId, K::RollForEffect, K::GotoLabelOnFailure, K::SpecialEffectKey]),
     (StepId::PickUp, &[K::GotoLabelOnFailure, K::ThrownPlayerId, K::FollowupChoice, K::PlayerOnBallId, K::AttemptPickUp, K::PickUpOptional, K::Skip]),
     (StepId::CatchScatterThrowIn, &[K::CatchScatterThrowInMode, K::CatchScatterThrowInModeCleared, K::UsingModifyingSkill, K::ThrowInCoordinate, K::KickoffBounds]),
     (StepId::Apothecary, &[K::AttackerPoisoned, K::DefenderPoisoned, K::InjuryResult, K::ApothecaryMode, K::UsingPilingOn, K::InjuryResultShared]),
@@ -389,7 +395,7 @@ mod tests {
         pairs.push(("InitSelecting".into(), "init_selecting".into()));
         pairs.push(("GotoLabel".into(), "goto_label".into()));
         assert!(pairs.len() > 100);
-        let files = ["steps/kickoff.rs", "steps/end_game.rs", "steps/pass_steps.rs", "rules.rs"];
+        let files = ["steps/kickoff.rs", "steps/end_game.rs", "steps/pass_steps.rs", "steps/bomb_steps.rs", "rules.rs"];
         let mut checked = 0;
         let mut missing: Vec<String> = Vec::new();
         for (kind, module) in pairs {

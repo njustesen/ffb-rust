@@ -1,0 +1,263 @@
+//! bb2025 `StepSpecialEffect`: `ffb-engine/src/step/bb2025/special/step_special_effect.rs`, the
+//! first step of the SpecialEffect sequence, for the bomb (DWARFEN_GRIT and
+//! BOMB_TURNOVER_WHEN_DOWN on, the bomb game options at their defaults: the convert refuses
+//! others).
+//!
+//! No player: the next step. Else whether the player stands (not prone or stunned) and is
+//! active is read first; with `rollForEffect` one d6, the effect works on 4 or more, else the
+//! failure label. The bomb: the injury (`injury::handle_bomb`, the mode SPECIAL_EFFECT, no
+//! attacker) goes out in a steady-footing context with the deferred drop
+//! (`injury::Sfc::DropFromBomb`: the active flag from before and whether the drop causes the
+//! turnover, `causes_turnover`); the bomb's END_TURN waits for that drop.
+//!
+//! Unported, each at its branch: the effects other than the bomb (lightning, fireball, zap);
+//! a bomb that gives its bombardier SPP (`InjuryTypeBombWithModifierForSpp`: a bombardier with
+//! `grantsSppFromSpecialActionsCas` hits a player of the other team); an injury
+//! `injury::handle_bomb` does not hold.
+//!
+//! Payload: the failure label, the player (slot + 1), `rollForEffect`, the effect (its index in
+//! [`seqs::special_effect_key::NAMES`] + 1, 0 = none).
+
+use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{Label, ParamKey, TurnMode};
+use crate::injury::{handle_bomb, Sfc};
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::props::prop;
+use crate::rules::Ctx;
+use crate::seqs::special_effect_key;
+use crate::stack::Entry;
+use crate::state::Position;
+use crate::steps::{Field, FieldKind, NO_PLAYER};
+
+pub const GOTO_ON_FAILURE: usize = 0;
+/// `player_id`: slot + 1, 0 = none.
+pub const PLAYER: usize = 1;
+pub const FLAGS: usize = 2;
+pub const F_ROLL_FOR_EFFECT: i16 = 1 << 0;
+/// `special_effect`: the index in `special_effect_key::NAMES` + 1, 0 = none.
+pub const EFFECT: usize = 3;
+
+pub const FIELDS: &[Field] = &[
+    Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
+    Field::new("playerId", PLAYER, FieldKind::Player, 0).plus_one(),
+    Field::bit("rollForEffect", FLAGS, 0),
+    Field::new("specialEffect", EFFECT, FieldKind::Names(special_effect_key::NAMES), 0).plus_one(),
+];
+pub const UNSET: &[&str] = &[];
+
+/// `start` = `handle_command` (`execute_step`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if e.p[PLAYER] == 0 {
+        return Flow::Next;
+    }
+    let slot = (e.p[PLAYER] - 1) as Slot;
+    let state = ctx.pos.board.state(slot);
+    let is_standing = state.map_or(true, |s| !s.is_prone_or_stunned());
+    let was_active = state.is_some_and(|s| s.is_active());
+    if e.p[FLAGS] & F_ROLL_FOR_EFFECT != 0 {
+        let roll = ctx.dice.d6(RollKind::Other);
+        // `is_special_effect_successful`: the bomb (and the fireball) on 4 or more.
+        if e.p[EFFECT] != special_effect_key::BOMB as i16 + 1 {
+            return Flow::Unported;
+        }
+        if roll < 4 {
+            return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
+        }
+    }
+    match e.p[EFFECT] {
+        0 => return Flow::Next,
+        v if v == special_effect_key::BOMB as i16 + 1 => {}
+        _ => return Flow::Unported,
+    }
+    let pos = &ctx.pos;
+    let bomber = pos.g.original_bombardier;
+    if bomber != NO_SLOT
+        && is_home_slot(bomber) != is_home_slot(slot)
+        && pos.players[bomber as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
+    {
+        return Flow::Unported;
+    }
+    let Some(injury) = handle_bomb(ctx, slot) else { return Flow::Unported };
+    let causes_turnover = causes_turnover(&ctx.pos, slot, is_standing);
+    fx.publish(ParamKey::SteadyFootingContext, Sfc::DropFromBomb { injury, was_active, causes_turnover }.pack());
+    Flow::Next
+}
+
+/// `causes_turnover` (BOMB_TURNOVER_WHEN_DOWN; the suppression is off with the default
+/// options): a standing player of the bomb's team in BOMB_HOME and BOMB_AWAY, else of the
+/// playing team.
+pub fn causes_turnover(pos: &Position, slot: Slot, is_standing: bool) -> bool {
+    if !is_standing {
+        return false;
+    }
+    match pos.g.turn_mode {
+        TurnMode::BombHome => is_home_slot(slot),
+        TurnMode::BombAway => !is_home_slot(slot),
+        _ => is_home_slot(slot) == pos.g.home_playing,
+    }
+}
+
+/// `set_parameter`; nothing is consumed.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    match p.key {
+        ParamKey::PlayerId => {
+            e.p[PLAYER] = if p.v == NO_PLAYER as i32 {
+                0
+            } else if p.v >= 0 && p.v < SLOTS as i32 {
+                p.v as i16 + 1
+            } else {
+                return Recv::Unknown;
+            }
+        }
+        ParamKey::RollForEffect => e.p[FLAGS] = e.p[FLAGS] & !F_ROLL_FOR_EFFECT | if p.v != 0 { F_ROLL_FOR_EFFECT } else { 0 },
+        ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
+        ParamKey::SpecialEffectKey => {
+            if p.v < 0 || p.v >= special_effect_key::NAMES.len() as i32 {
+                return Recv::Unknown;
+            }
+            e.p[EFFECT] = p.v as i16 + 1;
+        }
+        _ => {}
+    }
+    Recv::Pass
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::{ApothecaryMode, SkillId, StepId};
+    use crate::geom::{Coord, Path};
+    use crate::injury::kind;
+    use crate::pstate::{PState, BIT_ACTIVE, PRONE, STANDING};
+    use crate::state::SkillSet;
+
+    const BOMBER: Slot = 1;
+    const MATE: Slot = 2;
+    const OPP: Slot = 40;
+
+    fn game(seed: u64) -> Ctx<SeededDice> {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.g.turn_mode = TurnMode::BombHome;
+        pos.g.original_bombardier = BOMBER;
+        for (s, x) in [(BOMBER, 5), (MATE, 6), (OPP, 7)] {
+            pos.board.set_coord(s, Coord::new(x, 5));
+            pos.board.set_state(s, PState(STANDING | BIT_ACTIVE));
+            pos.players[s as usize].stats[crate::state::stat::AV] = 9;
+        }
+        Ctx { pos, dice: SeededDice::new(seed), path: Path::EMPTY }
+    }
+
+    fn step(player: Slot, roll: bool) -> Entry {
+        let mut e = Entry::new(StepId::SpecialEffect);
+        for (key, v) in [
+            (ParamKey::SpecialEffectKey, special_effect_key::BOMB),
+            (ParamKey::PlayerId, player as i32),
+            (ParamKey::RollForEffect, roll as i32),
+            (ParamKey::GotoLabelOnFailure, Label::END_SPECIAL_EFFECT as i32),
+        ] {
+            assert_eq!(set_param(&mut e, &Param { key, v }), Recv::Pass);
+        }
+        e
+    }
+
+    fn context(fx: &Fx) -> Option<Sfc> {
+        let p = fx.published(0)?;
+        assert_eq!(p.key, ParamKey::SteadyFootingContext);
+        Sfc::unpack(p.v)
+    }
+
+    /// step_special_effect.rs `no_player_returns_next_step`, `unknown_player_id_returns_next_step`
+    /// (an unknown id is no player).
+    #[test]
+    fn without_a_player_the_step_goes_on() {
+        let mut c = game(1);
+        let mut e = step(BOMBER, true);
+        e.p[PLAYER] = 0;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((c.dice.calls, fx.published(0)), (0, None));
+    }
+
+    /// The bomb on 4 or more of one d6: a failure goes to the label; a success, or a hit with
+    /// no roll, publishes the steady-footing context with the deferred drop
+    /// (`fireball_and_bomb_are_drop_player_contexts_from_the_switch_on`,
+    /// `bomb_steady_footing_context_carries_drop_player_from_bomb_command`,
+    /// `roll_for_effect_failure_goes_to_label`, `bomb_uses_bomb_with_modifier_injury_type`).
+    #[test]
+    fn the_bomb_hits_on_four_or_more() {
+        let mut seen = [false; 2];
+        for seed in 0..40 {
+            let mut c = game(seed);
+            let roll = SeededDice::new(seed).d6(RollKind::Other);
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut step(MATE, true), &mut fx);
+            if roll < 4 {
+                assert_eq!((flow, c.dice.calls), (Flow::Goto(Label::END_SPECIAL_EFFECT), 1));
+                assert_eq!(fx.published(0), None);
+                seen[0] = true;
+            } else {
+                assert_eq!(flow, Flow::Next);
+                assert!(c.dice.calls >= 3);
+                let Some(Sfc::DropFromBomb { injury, was_active, causes_turnover }) = context(&fx) else { panic!() };
+                assert_eq!((injury.defender, injury.mode, injury.kind, injury.attacker), (MATE, ApothecaryMode::SpecialEffect, kind::BOMB, NO_SLOT));
+                assert_eq!(injury.base == PRONE, !injury.armor_broken);
+                assert!(was_active && causes_turnover);
+                seen[1] = true;
+            }
+        }
+        assert_eq!(seen, [true, true]);
+        // The player on the bomb's square: no roll, the armour die first.
+        let mut c = game(3);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(BOMBER, false), &mut fx), Flow::Next);
+        assert!(matches!(context(&fx), Some(Sfc::DropFromBomb { .. })));
+    }
+
+    /// `causes_turnover` (BOMB_TURNOVER_WHEN_DOWN): a standing player of the bomb's team, in
+    /// BOMB_HOME / BOMB_AWAY; in the blitz modes the playing team's; never a player down
+    /// (`from_the_switch_the_bomb_turnover_moves_into_the_drop_command`).
+    #[test]
+    fn the_drop_of_a_standing_bomb_team_player_causes_the_turnover() {
+        let mut c = game(1);
+        assert!(causes_turnover(&c.pos, MATE, true));
+        assert!(!causes_turnover(&c.pos, OPP, true));
+        assert!(!causes_turnover(&c.pos, MATE, false));
+        c.pos.g.turn_mode = TurnMode::BombAway;
+        assert!(causes_turnover(&c.pos, OPP, true) && !causes_turnover(&c.pos, MATE, true));
+        c.pos.g.turn_mode = TurnMode::BombAwayBlitz;
+        assert!(causes_turnover(&c.pos, MATE, true) && !causes_turnover(&c.pos, OPP, true));
+        // A prone player hit: not standing, not active.
+        let mut c = game(5);
+        c.pos.board.set_state(OPP, PState(PRONE));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(OPP, false), &mut fx), Flow::Next);
+        assert!(matches!(context(&fx), Some(Sfc::DropFromBomb { was_active: false, causes_turnover: false, .. })));
+    }
+
+    /// The other effects and the bombardier who gets SPP are not played; the parameters
+    /// (`set_parameter_player_id`, `set_parameter_roll_for_effect`, `set_parameter_goto_label`,
+    /// `set_parameter_special_effect_key`).
+    #[test]
+    fn the_other_effects_are_unported() {
+        let mut c = game(1);
+        let mut e = step(MATE, false);
+        e.p[EFFECT] = 2;
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        let mut c = game(1);
+        let mut set = SkillSet::EMPTY;
+        set.insert(SkillId::ViolentInnovator);
+        c.pos.players[BOMBER as usize].set_skills(set);
+        assert!(c.pos.players[BOMBER as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS));
+        assert_eq!(start(&mut c, &mut step(OPP, false), &mut Fx::new()), Flow::Unported);
+        assert_eq!(start(&mut game(1), &mut step(MATE, false), &mut Box::new(Fx::new())), Flow::Next);
+        let e = step(OPP, true);
+        assert_eq!(e.p[..4], [Label::END_SPECIAL_EFFECT as i16, OPP as i16 + 1, 1, special_effect_key::BOMB as i16 + 1]);
+        let mut e = Entry::new(StepId::SpecialEffect);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::SpecialEffectKey, v: 4 }), Recv::Unknown);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::PlayerId, v: NO_PLAYER as i32 }), Recv::Pass);
+        assert_eq!(e.p[PLAYER], 0);
+    }
+}

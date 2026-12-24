@@ -26,7 +26,12 @@
 //!   the direction; inside the pitch CATCH_THROW_IN, else THROW_IN again from the last square
 //!   inside, the ball without a coordinate. Without a coordinate: SCATTER_BALL;
 //!
-//! Unported: the bomb and deflection modes, CATCH_PUNT, a throw-in from a square that is not
+//! - the bomb modes CATCH_BOMB, CATCH_MISSED_BOMB, CATCH_ACCURATE_BOMB and
+//!   CATCH_ACCURATE_BOMB_EMPTY_SQUARE (`handle_bomb`): the player under the moving bomb with
+//!   tackle zones catches it as a ball; otherwise, or when the catch fails, the bomb lies where
+//!   it is, moving, and the step ends with the catcher of a bomb at rest (`bomb_mode`);
+//!
+//! Unported: the deflection modes, CATCH_PUNT, a throw-in from a square that is not
 //! on the edge (the engine step rolls and waits without a question); a ball in play
 //! without a coordinate; a player next to the ball who may dive for it
 //! (`canAttemptCatchInAdjacentSquares`, standing and not distracted: the catch choice), and a
@@ -77,6 +82,8 @@ pub const PHASE: usize = 2;
 pub const USING_MODIFYING_SKILL: usize = PHASE;
 const PHASE_MASK: i16 = 7;
 pub const UMS: i16 = 1 << 3;
+/// Bit 4 of the phase word: `bomb_mode`.
+pub const BOMB_MODE: i16 = 1 << 4;
 /// `throw_in_coordinate`: `Coord::pack` + 1 of a square on the pitch; 0 = none.
 pub const THROW_IN: usize = 3;
 /// Bit 0 re-roll used, bit 1 awaiting rescue, the re-roll state from [`RR_SHIFT`].
@@ -94,10 +101,14 @@ pub const PH_NO_DIVERS: u8 = 1 << 7;
 /// The payload values of the modes this module names: the engine enum's discriminant + 1.
 pub mod mode {
     pub const NONE: i16 = 0;
+    pub const CATCH_ACCURATE_BOMB: i16 = 1;
+    pub const CATCH_ACCURATE_BOMB_EMPTY_SQUARE: i16 = 2;
     pub const CATCH_ACCURATE_PASS: i16 = 3;
     pub const CATCH_ACCURATE_PASS_EMPTY_SQUARE: i16 = 4;
     pub const CATCH_HAND_OFF: i16 = 6;
+    pub const CATCH_BOMB: i16 = 5;
     pub const CATCH_KICKOFF: i16 = 7;
+    pub const CATCH_MISSED_BOMB: i16 = 8;
     pub const CATCH_MISSED_PASS: i16 = 9;
     pub const CATCH_SCATTER: i16 = 11;
     pub const CATCH_THROW_IN: i16 = 12;
@@ -146,6 +157,7 @@ pub const FIELDS: &[Field] = &[
     Field::new("roll", ROLL, FieldKind::Int, 0),
     Field::new("stepPhase", PHASE, FieldKind::Names(PHASE_NAMES), 0).packed(0, 3),
     Field::bit("usingModifyingSkill", USING_MODIFYING_SKILL, 3),
+    Field::bit("bombMode", PHASE, 4),
     Field::new("throwInCoordinate", THROW_IN, FieldKind::Coord, 0).plus_one(),
     Field::bit("reRollUsed", STATE, 0),
     Field::bit("awaitingRescue", STATE, 1),
@@ -153,10 +165,9 @@ pub const FIELDS: &[Field] = &[
     reroll::source_field(STATE, RR_SHIFT),
     Field::new("catcherId", CATCHER, FieldKind::Player, 0).plus_one(),
 ];
-/// The single-use re-roll key, the bomb flag, the diving-catch lists and the 1121 modifier
-/// choice.
+/// The single-use re-roll key, the diving-catch lists and the 1121 modifier choice.
 pub const UNSET: &[&str] =
-    &["playerIdSingleUseReRoll", "bombMode", "teamId", "playerIds", "selectedAgilityModifierSkills", "evaluate"];
+    &["playerIdSingleUseReRoll", "teamId", "playerIds", "selectedAgilityModifierSkills", "evaluate"];
 
 /// `Direction::for_roll`: 1..=8, north then clockwise.
 pub(crate) const DIRECTIONS: [Dir; 8] = [
@@ -338,7 +349,7 @@ pub fn catch_modifiers(pos: &Position, catcher: Slot, m: i16) -> i32 {
     if pos.g.weather == Weather::PouringRain {
         sum += 1;
     }
-    if m == mode::CATCH_SCATTER {
+    if m == mode::CATCH_SCATTER || m == mode::CATCH_BOMB {
         sum += 1;
     }
     if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_CATCHING) {
@@ -348,10 +359,16 @@ pub fn catch_modifiers(pos: &Position, catcher: Slot, m: i16) -> i32 {
     if p.has_skill(SkillId::ExtraArms) {
         sum -= 1;
     }
-    if p.has_skill(SkillId::DivingCatch) && m == mode::CATCH_ACCURATE_PASS {
+    if p.has_skill(SkillId::DivingCatch) && (m == mode::CATCH_ACCURATE_PASS || m == mode::CATCH_ACCURATE_BOMB) {
         sum -= 1;
     }
     sum
+}
+
+/// `CatchScatterThrowInMode::is_bomb` for the bomb modes this module plays (DEFLECTED_BOMB is
+/// not ported).
+const fn is_bomb_mode(m: i16) -> bool {
+    matches!(m, mode::CATCH_BOMB | mode::CATCH_MISSED_BOMB | mode::CATCH_ACCURATE_BOMB_EMPTY_SQUARE | mode::CATCH_ACCURATE_BOMB)
 }
 
 /// What a catch attempt leaves the step with.
@@ -394,8 +411,13 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
         let roll = ctx.dice.d6(RollKind::Catch);
         e.p[ROLL] = roll as i16;
         if skill_roll_successful(roll, minimum) {
-            pos.g.ball = pos.board.coord(catcher);
-            pos.g.ball_moving = false;
+            if is_bomb_mode(m) {
+                pos.g.bomb = pos.board.coord(catcher);
+                pos.g.bomb_moving = false;
+            } else {
+                pos.g.ball = pos.board.coord(catcher);
+                pos.g.ball_moving = false;
+            }
             reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::NONE);
             if (m == mode::CATCH_HAND_OFF || m == mode::CATCH_ACCURATE_PASS)
                 && pos.g.turn_mode != TurnMode::DumpOff
@@ -430,8 +452,16 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
     e.p[STATE] &= !AWAITING;
     reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::NONE);
     let pos = &mut ctx.pos;
-    pos.g.ball = pos.board.coord(catcher);
-    pos.g.ball_moving = true;
+    let at = pos.board.coord(catcher);
+    if at.is_some() {
+        if is_bomb_mode(m) {
+            pos.g.bomb = at;
+            pos.g.bomb_moving = true;
+        } else {
+            pos.g.ball = at;
+            pos.g.ball_moving = true;
+        }
+    }
     Caught::Mode(mode::FAILED_CATCH)
 }
 
@@ -442,7 +472,8 @@ fn no_diving_catch(pos: &Position, e: &mut Entry, columns: (i8, i8)) -> bool {
     if e.p[PHASE] & PHASE_MASK != 0 {
         return false;
     }
-    let ball = pos.g.ball;
+    // `catch_coordinate`: the bomb's square in a bomb mode.
+    let ball = if is_bomb_mode(e.p[MODE]) { pos.g.bomb } else { pos.g.ball };
     if e.phase & PH_NO_DIVERS == 0 {
         if ball.is_some() {
             for n in ball.neighbours() {
@@ -495,6 +526,40 @@ fn regular_catch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caugh
     catch_ball(ctx, e, fx, catcher)
 }
 
+/// `handle_bomb` (no deflected bomb on this edition) on the newest revision: the player under
+/// the bomb catches it if he has tackle zones and the bomb moves; else, or when the catch
+/// fails, the bomb lies where it is, moving, and the mode is gone.
+fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caught {
+    let pos = &ctx.pos;
+    let at = pos.g.bomb;
+    let under = if at.is_some() { pos.board.player_at(at) } else { NO_SLOT };
+    if e.p[CATCHER] == 0 && under != NO_SLOT {
+        e.p[CATCHER] = under as i16 + 1;
+    }
+    let next = if e.p[CATCHER] != 0 {
+        let catcher = (e.p[CATCHER] - 1) as Slot;
+        if pos.board.state(catcher).is_some_and(|s| s.has_tacklezones()) && pos.g.bomb_moving {
+            if catcher != under {
+                // A diving catcher: the catch of a player who is not under the bomb.
+                return Caught::Unported;
+            }
+            match catch_ball(ctx, e, fx, catcher) {
+                Caught::Mode(m) => m,
+                other => return other,
+            }
+        } else {
+            mode::SCATTER_BALL
+        }
+    } else {
+        mode::SCATTER_BALL
+    };
+    if next == mode::FAILED_CATCH || next == mode::SCATTER_BALL {
+        ctx.pos.g.bomb_moving = true;
+        return Caught::Mode(mode::NONE);
+    }
+    Caught::Mode(next)
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[MODE] == mode::NONE {
@@ -502,19 +567,31 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let columns = scatter_columns(&ctx.pos);
     let m = e.p[MODE];
-    if matches!(
-        m,
-        mode::CATCH_KICKOFF
-            | mode::CATCH_ACCURATE_PASS
-            | mode::CATCH_THROW_IN
-            | mode::CATCH_ACCURATE_PASS_EMPTY_SQUARE
-            | mode::CATCH_MISSED_PASS
-    ) && !no_diving_catch(&ctx.pos, e, columns)
+    let bomb = is_bomb_mode(m);
+    if (bomb
+        || matches!(
+            m,
+            mode::CATCH_KICKOFF
+                | mode::CATCH_ACCURATE_PASS
+                | mode::CATCH_THROW_IN
+                | mode::CATCH_ACCURATE_PASS_EMPTY_SQUARE
+                | mode::CATCH_MISSED_PASS
+        ))
+        && !no_diving_catch(&ctx.pos, e, columns)
     {
         return Flow::Unported;
     }
+    // `bomb_mode`: set by the bomb modes, cleared by every other mode.
+    e.p[PHASE] = e.p[PHASE] & !BOMB_MODE | if bomb { BOMB_MODE } else { 0 };
     let under = if ctx.pos.g.ball.is_some() { ctx.pos.board.player_at(ctx.pos.g.ball) } else { NO_SLOT };
     e.p[MODE] = match m {
+        mode::CATCH_BOMB | mode::CATCH_MISSED_BOMB | mode::CATCH_ACCURATE_BOMB_EMPTY_SQUARE | mode::CATCH_ACCURATE_BOMB => {
+            match handle_bomb(ctx, e, fx) {
+                Caught::Mode(next) => next,
+                Caught::Wait => return Flow::Continue,
+                Caught::Unported => return Flow::Unported,
+            }
+        }
         mode::CATCH_ACCURATE_PASS
         | mode::CATCH_HAND_OFF
         | mode::CATCH_KICKOFF
@@ -573,6 +650,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
     // The mode is gone: the step ends.
     let pos = &ctx.pos;
+    if e.p[PHASE] & BOMB_MODE != 0 {
+        // The catcher of a bomb that came to rest, no Quick Bite.
+        let at = pos.g.bomb;
+        let catcher = if !pos.g.bomb_moving && at.is_some() { pos.board.player_at(at) } else { NO_SLOT };
+        fx.publish(ParamKey::CatcherId, if catcher == NO_SLOT { NO_PLAYER as i32 } else { catcher as i32 });
+        if pos.g.turn_mode == TurnMode::Kickoff && pos.g.ball.is_some() && !in_bounds(columns, pos.g.ball) {
+            fx.publish(ParamKey::Touchback, 1);
+        }
+        return Flow::Next;
+    }
     let ball = pos.g.ball;
     let catcher = pos.board.player_at(ball);
     if catcher != NO_SLOT {
@@ -1310,11 +1397,54 @@ pub(crate) mod tests {
         assert_eq!((e.p[MODE], e.p[CATCHER], r.c.dice.calls), (mode::SCATTER_BALL, 4, 1));
     }
 
-    /// The bomb and deflection modes, the punt catch and the throw-in are unported, before
-    /// anything changes.
+    /// `a_missed_bomb_is_caught_without_the_scatter_modifier` (CATCH_BOMB +1, CATCH_MISSED_BOMB
+    /// none) and `handle_bomb`: the player under the moving bomb catches it (the bomb at rest,
+    /// CATCHER_ID him) or fails (the bomb moving on his square, CATCHER_ID none); an empty
+    /// square and a prone player roll nothing and leave the bomb moving. The ball stays.
+    #[test]
+    fn a_bomb_is_caught_or_left_where_it_lies() {
+        let at = Coord::new(10, 7);
+        for seed in 0..12 {
+            for (m, extra) in [(mode::CATCH_ACCURATE_BOMB, 0), (mode::CATCH_MISSED_BOMB, 0), (mode::CATCH_BOMB, 1)] {
+                let roll = SeededDice::new(seed).d6(RollKind::Catch);
+                let mut r = rig(seed);
+                place(&mut r.c.pos, HOME, at, STANDING);
+                r.c.pos.players[HOME as usize].stats[stat::AG] = 3;
+                r.c.pos.g.bomb = at;
+                r.c.pos.g.bomb_moving = true;
+                r.c.pos.g.ball = Coord::new(2, 2);
+                let (halt, end) = drive(&mut r, step(m));
+                assert_eq!((halt, end.step), (Halt::Decision, StepId::NoOp));
+                assert_eq!(r.c.dice.calls, 1);
+                let caught = roll >= 3 + extra;
+                assert_eq!((r.c.pos.g.bomb, r.c.pos.g.bomb_moving), (at, !caught), "{seed} {m}");
+                let catcher = if caught { HOME as i32 } else { NO_PLAYER as i32 };
+                assert_eq!(r.seen, [param(ParamKey::CatcherId, catcher), None, None, None]);
+                assert_eq!((r.c.pos.g.ball, r.c.pos.g.ball_moving), (Coord::new(2, 2), false));
+            }
+        }
+        for state in [None, Some(PRONE)] {
+            let mut r = rig(0);
+            if let Some(s) = state {
+                place(&mut r.c.pos, HOME, at, s);
+            }
+            r.c.pos.g.bomb = at;
+            let (halt, _) = drive(&mut r, step(mode::CATCH_ACCURATE_BOMB_EMPTY_SQUARE));
+            assert_eq!(halt, Halt::Decision);
+            assert_eq!(r.c.dice.calls, 0);
+            assert!(r.c.pos.g.bomb_moving);
+            assert_eq!(r.seen[0], param(ParamKey::CatcherId, NO_PLAYER as i32));
+        }
+    }
+
+    /// The deflection modes, the punt catch and the throw-in are unported, before anything
+    /// changes.
     #[test]
     fn the_other_modes_are_unported() {
         for m in 1..MODE_NAMES.len() as i16 {
+            if is_bomb_mode(m) {
+                continue;
+            }
             if matches!(
                 m,
                 mode::SCATTER_BALL

@@ -559,6 +559,75 @@ fn pass_build(seq: &mut Builder, params: &PassParams) {
     seq.add(StepId::EndPassing, &[]);
 }
 
+/// `generator/bb2025/bomb.rs` `BombParams`: the catcher (`NO_SLOT` for none).
+pub struct BombParams {
+    pub catcher: Slot,
+    pub pass_fumble: bool,
+    pub dont_drop_fumble: bool,
+}
+
+/// `Bomb::build_sequence` (with RECHECK_EXPLODE_SKILL, BOMB_RECHECK_EXPLODE_SKILL on).
+pub fn bomb(fx: &mut Fx, params: &BombParams) {
+    emit(fx, &templates!(2)[bomb_shape(params)], |seq| bomb_build(seq, params));
+}
+
+/// With a catcher INIT_BOMB has its CATCHER_ID.
+fn bomb_shape(params: &BombParams) -> usize {
+    (params.catcher != crate::board::NO_SLOT) as usize
+}
+
+fn bomb_build(seq: &mut Builder, params: &BombParams) {
+    let init = [
+        (K::GotoLabelOnEnd, Label::END_BOMB as i32),
+        (K::PassFumble, params.pass_fumble as i32),
+        (K::DontDropFumble, params.dont_drop_fumble as i32),
+        (K::CatcherId, params.catcher as i32),
+    ];
+    seq.var(StepId::InitBomb, &init[..if params.catcher == crate::board::NO_SLOT { 3 } else { 4 }]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::RecheckExplodeSkill, &[]);
+    seq.add(StepId::ResolveBomb, &[]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::EndBomb, Label::END_BOMB, &[]);
+}
+
+/// `SpecialEffect` (the model enum) as SPECIAL_EFFECT_KEY values and the step's JSON names.
+pub mod special_effect_key {
+    pub const NAMES: &[&str] = &["lightning", "fireball", "zap", "bomb"];
+    pub const BOMB: i32 = 3;
+}
+
+/// `generator/bb2025/special_effect.rs` `SpecialEffectParams` for the bomb (the only effect
+/// the fast core plays).
+pub struct SpecialEffectParams {
+    pub player: Slot,
+    pub roll_for_effect: bool,
+}
+
+/// `SpecialEffect::build_sequence` (REVERT_END_TURN false: BOMB_TURNOVER_WHEN_DOWN on;
+/// HANDLE_DROP_PLAYER_CONTEXT: DWARFEN_GRIT on).
+pub fn special_effect(fx: &mut Fx, params: &SpecialEffectParams) {
+    emit(fx, &templates!(1)[0], |seq| special_effect_build(seq, params));
+}
+
+fn special_effect_build(seq: &mut Builder, params: &SpecialEffectParams) {
+    let end = Label::END_SPECIAL_EFFECT as i32;
+    seq.var(
+        StepId::SpecialEffect,
+        &[
+            (K::SpecialEffectKey, special_effect_key::BOMB),
+            (K::PlayerId, params.player as i32),
+            (K::RollForEffect, params.roll_for_effect as i32),
+            (K::GotoLabelOnFailure, end),
+        ],
+    );
+    seq.add(StepId::SteadyFooting, &[(K::GotoLabelOnSuccess, end), (K::RevertEndTurn, 0)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::PlaceBall, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::SpecialEffect as i32)]);
+    seq.add_labelled(StepId::NextStep, Label::END_SPECIAL_EFFECT, &[]);
+}
+
 /// `generator/bb2025/throw_team_mate.rs` `ThrowTeamMateParams`. The target coordinate is never
 /// held by the step that builds the sequence: none.
 pub struct ThrowTeamMateParams {
@@ -1078,6 +1147,24 @@ mod tests {
 
         let sets: Vec<PassParams> = squares.iter().map(|&target_coordinate| PassParams { target_coordinate }).collect();
         check("pass", &sets, |_| 0, pass_build);
+
+        let mut sets = Vec::new();
+        for catcher in slots {
+            for pass_fumble in bools {
+                for dont_drop_fumble in bools {
+                    sets.push(BombParams { catcher, pass_fumble, dont_drop_fumble });
+                }
+            }
+        }
+        check("bomb", &sets, bomb_shape, bomb_build);
+
+        let mut sets = Vec::new();
+        for player in [0, 5, 31, 32, 63] {
+            for roll_for_effect in bools {
+                sets.push(SpecialEffectParams { player, roll_for_effect });
+            }
+        }
+        check("special_effect", &sets, |_| 0, special_effect_build);
 
         let mut sets = Vec::new();
         for thrown_player in slots {

@@ -345,6 +345,9 @@ fn reset_for_turn(t: &mut TurnData) {
 /// `Game::start_turn`.
 pub(crate) fn start_turn(pos: &mut Position) {
     pos.g.pass_coordinate = Coord::NONE;
+    pos.g.original_bombardier = NO_SLOT;
+    pos.g.throw_two_bombs = None;
+    pos.g.allow_move_after_bomb = false;
     pos.acting = Acting::NONE;
     reset_for_turn(&mut pos.turn[0]);
     reset_for_turn(&mut pos.turn[1]);
