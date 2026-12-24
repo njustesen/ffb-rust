@@ -659,6 +659,17 @@ pub struct Scalars {
     /// `Game.pass_old_turn_mode` (Java `PassState.oldTurnMode`): the turn mode the interception
     /// question replaced. Reset as `interceptor`.
     pub pass_old_turn_mode: Option<TurnMode>,
+    /// `Game.active_shadowers` (Java `GameState.addShadower` / `getShadowerCount`): the players
+    /// that rolled Shadowing since the last end of a turn, in the order of their first roll
+    /// (`NO_SLOT` = unused), and in `shadow_counts` how often each did. The engine keeps one
+    /// list entry a roll and reads only the count of a player; more than four players are not
+    /// held (the position is not entered, the fifth roll is unported).
+    pub shadowers: [Slot; 4],
+    pub shadow_counts: [u8; 4],
+    /// `Game::command_re_roll_source`: the source the accept of a re-roll offer names
+    /// (`reroll::named`), set only while that command runs (`steps::command`); 0 at every
+    /// decision.
+    pub named_re_roll: u8,
 }
 
 /// `Scalars::pass_result`: the engine's `PassResult` names.
@@ -828,6 +839,9 @@ impl Position {
                 interceptor: NO_SLOT,
                 interceptor_chosen: false,
                 pass_old_turn_mode: None,
+                shadowers: [NO_SLOT; 4],
+                shadow_counts: [0; 4],
+                named_re_roll: 0,
             },
             target: None,
             folded_blitz_target: NO_SLOT,
@@ -844,6 +858,40 @@ impl Position {
     #[inline]
     pub fn has_unused_prop(&self, slot: Slot, p: Prop) -> bool {
         self.players[slot as usize].has_unused_prop(&self.used[slot as usize], p)
+    }
+
+    /// `Game::shadowing_count`: how often the player rolled Shadowing since the last end of a
+    /// turn.
+    pub fn shadowing_count(&self, slot: Slot) -> u8 {
+        let mut i = 0;
+        while i < 4 {
+            if self.g.shadowers[i] == slot {
+                return self.g.shadow_counts[i];
+            }
+            i += 1;
+        }
+        0
+    }
+
+    /// `Game::add_shadower`. `false`: a fifth player, which is not held (nothing changed).
+    pub fn add_shadower(&mut self, slot: Slot) -> bool {
+        let mut i = 0;
+        while i < 4 {
+            if self.g.shadowers[i] == slot || self.g.shadowers[i] == NO_SLOT {
+                self.g.shadowers[i] = slot;
+                self.g.shadow_counts[i] = self.g.shadow_counts[i].saturating_add(1);
+                return self.g.shadow_counts[i] != u8::MAX;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// `active_shadowers.clear()`.
+    #[inline]
+    pub fn clear_shadowers(&mut self) {
+        self.g.shadowers = [NO_SLOT; 4];
+        self.g.shadow_counts = [0; 4];
     }
 
     /// The turn data of the team that is playing (`home_playing`).

@@ -3,28 +3,43 @@
 //! `ffb-engine/src/skill_behaviour/bb2025/foul_appearance_behaviour.rs` (`execute`).
 //!
 //! Ported: every condition that decides whether the roll is made (the defender, the action
-//! gate, the defender's skill, the attacker's cancelling skill). The roll itself with its
-//! re-roll and its failure is unported.
+//! gate, the defender's skill, the attacker's cancelling skill), the roll (one d6, 2+; a
+//! success commits the target selection) and the failed roll (`fail`).
+//!
+//! The re-roll (`reroll.rs`): a failed first roll with an offer waits ([`Flow::Continue`]) with
+//! the re-rolled action FOUL_APPEARANCE and the team re-roll as source; a decline clears the
+//! source and the roll stands failed; an accept uses the source (the team re-roll, with the
+//! Loner roll) and, when that works, rolls again; the second roll is final.
 //!
 //! With a target selection its selected player is the defender, whatever the action; without
 //! one the game's defender behind the action gate.
 //!
-//! Payload: the label to go to on failure. The re-roll fields are not held.
+//! Unported: a failed first roll whose offer `reroll::offer` does not decide, a command other
+//! than the two answers.
+//!
+//! Payload: the label to go to on failure; the re-roll state ([`RR`]). The engine step's `roll`
+//! is not in its JSON and is 0 whenever the step runs again.
 
 use crate::board::{is_home_slot, NO_SLOT};
-use crate::dice::Dice;
-use crate::enums::{ParamKey, PlayerAction, SkillId};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{Label, ParamKey, PlayerAction, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::{prop, skill_props, Prop};
-use crate::rules::Ctx;
+use crate::reroll::{self, action, Answered, Offer};
+use crate::rules::{Action, Ctx};
 use crate::stack::Entry;
-use crate::state::PlayerData;
+use crate::state::{ap, td, PlayerData, Position};
 use crate::steps::Field;
 
 pub const GOTO_ON_FAILURE: usize = 0;
 
-pub const FIELDS: &[Field] = &[Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE)];
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+/// The re-roll state (`reroll` payload convention, shift 0).
+pub const RR: usize = 1;
+
+pub const FIELDS: &[Field] =
+    &[Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE), reroll::action_field(RR, 0), reroll::source_field(RR, 0)];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
 /// A skill of the player has the property (`has_skill_to_cancel_property_in`,
 /// `skill_id_with_property(..).is_some()`): temporary property grants do not count.
@@ -53,7 +68,7 @@ fn action_can_block(a: PlayerAction) -> bool {
 }
 
 /// `start` (`execute_step` → `foul_appearance_behaviour::execute`).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &ctx.pos;
     // A target selection is the only source while it exists, even without a selected player.
     let (defender, from_target) = match pos.target {
@@ -76,8 +91,80 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
     if !defender_has_fa || attacker_cancels {
         return Flow::Next;
     }
-    // The Foul Appearance roll.
-    Flow::Unported
+    let pos = &mut ctx.pos;
+    match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::FOUL_APPEARANCE) {
+        Answered::Unknown => return Flow::Unported,
+        Answered::Failed => return fail(pos, e, fx),
+        Answered::ReRoll | Answered::First => {}
+    }
+    // The Foul Appearance roll: one d6, `minimum_roll_resisting_foul_appearance` = 2.
+    let roll = ctx.dice.d6(RollKind::Other);
+    if reroll::skill_roll_successful(roll, 2) {
+        // `step.commitTargetSelection()`
+        pos.commit_target();
+        return Flow::Next;
+    }
+    // No skill registers a re-roll source for the action: the offer, or the failure.
+    match reroll::ask(pos, &mut e.p[RR], 0, action::FOUL_APPEARANCE) {
+        Offer::Unknown => Flow::Unported,
+        Offer::Asked => Flow::Continue,
+        Offer::None => fail(pos, e, fx),
+    }
+}
+
+/// `fail_fa` of bb2025 with JUMP_UP_BEFORE_FOUL_APPEARANCE on (no stand-up is taken back): the
+/// player has blocked, the turn has started, the target selection failed (a blitzer's blitz is
+/// used), the game has no defender; the failure label, and END_PLAYER_ACTION for a gaze, a
+/// block action or a blitz.
+fn fail(pos: &mut Position, e: &Entry, fx: &mut Fx) -> Flow {
+    let action = pos.acting.action;
+    pos.acting.set_flag(ap::HAS_BLOCKED, true);
+    pos.active_turn().set_flag(td::TURN_STARTED, true);
+    let blitzing = matches!(
+        action,
+        Some(
+            PlayerAction::Blitz
+                | PlayerAction::BlitzSelect
+                | PlayerAction::BlitzMove
+                | PlayerAction::PutridRegurgitationMove
+                | PlayerAction::KickEmBlitz
+        )
+    );
+    if pos.target.is_some() {
+        pos.fail_target();
+        if blitzing {
+            pos.set_blitz_used(true);
+        }
+    }
+    let end_action = blitzing
+        || matches!(
+            action,
+            Some(
+                PlayerAction::Gaze
+                    | PlayerAction::GazeMove
+                    | PlayerAction::GazeSelect
+                    | PlayerAction::Block
+                    | PlayerAction::ViciousVines
+                    | PlayerAction::BreatheFire
+                    | PlayerAction::Chainsaw
+                    | PlayerAction::Stab
+                    | PlayerAction::ProjectileVomit
+                    | PlayerAction::Chomp
+            )
+        );
+    pos.g.defender = NO_SLOT;
+    if end_action {
+        fx.publish(ParamKey::EndPlayerAction, 1);
+    }
+    Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
+}
+
+/// `handle_command`: a declined offer clears the source; the step runs again.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if !reroll::answer(&mut e.p[RR], 0, a.kind) {
+        return Flow::Unported;
+    }
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -142,7 +229,126 @@ mod tests {
         // The selected player has the skill, under an action that cannot block.
         let mut c = game(PlayerAction::PassMove, NO_SLOT);
         c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: OPP, ..TargetSel::NEW });
-        assert_eq!(run(&mut c), Flow::Unported);
+        let mut c = rolls(c.pos, &[4]);
+        assert_eq!(start(&mut c, &mut entry(), &mut Fx::new()), Flow::Next);
+        assert!(c.pos.target.is_some_and(|t| t.committed), "a passed roll commits the target");
+    }
+
+    /// The dice of a test: the listed rolls, in order.
+    struct Fixed {
+        rolls: &'static [i32],
+        n: usize,
+    }
+
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            let r = self.rolls[self.n];
+            self.n += 1;
+            r
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.n as u64
+        }
+    }
+
+    fn rolls(pos: Position, rolls: &'static [i32]) -> Ctx<Fixed> {
+        Ctx { pos, dice: Fixed { rolls, n: 0 }, path: Path::EMPTY }
+    }
+
+    fn entry() -> Entry {
+        let mut e = Entry::new(StepId::FoulAppearance);
+        e.p[GOTO_ON_FAILURE] = Label::END_BLOCKING as i16;
+        e
+    }
+
+    /// foul_appearance_behaviour.rs `execute`: a block or blitz against the skill, a mover
+    /// against a lashed-out team-mate and against an opposing defender (a shadower) roll one
+    /// d6; 2+ is the next step.
+    #[test]
+    fn the_roll_is_made_and_two_or_more_passes() {
+        for (action, defender) in [
+            (PlayerAction::Block, OPP),
+            (PlayerAction::BlitzMove, OPP),
+            (PlayerAction::Move, MATE),
+            (PlayerAction::PassMove, OPP),
+            (PlayerAction::FoulMove, OPP),
+        ] {
+            let mut c = rolls(game(action, defender).pos, &[2]);
+            assert_eq!(start(&mut c, &mut entry(), &mut Fx::new()), Flow::Next, "{action:?}");
+            assert_eq!(c.dice.n, 1);
+            assert_eq!(c.pos.g.defender, defender);
+        }
+    }
+
+    /// `fail_fa`: a failed roll with no re-roll to offer. The player has blocked, the turn has
+    /// started, the defender is cleared, the failure label; END_PLAYER_ACTION for a block or a
+    /// blitz, not for a mover
+    /// (`a_foul_move_mover_rolls_foul_appearance_against_the_shadower_defender`).
+    #[test]
+    fn a_failed_roll_without_an_offer_goes_to_the_failure_label() {
+        use crate::state::{ts, TargetSel};
+        for (action, ends) in [(PlayerAction::Block, true), (PlayerAction::Blitz, true), (PlayerAction::FoulMove, false)] {
+            let mut c = rolls(game(action, OPP).pos, &[1]);
+            c.pos.target = (action == PlayerAction::Blitz).then_some(TargetSel { status: ts::SELECTED, selected: OPP, ..TargetSel::NEW });
+            let mut fx = Fx::new();
+            assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Goto(Label::END_BLOCKING), "{action:?}");
+            assert!(c.pos.acting.flag(ap::HAS_BLOCKED));
+            assert!(c.pos.turn[0].flag(td::TURN_STARTED));
+            assert_eq!(c.pos.g.defender, NO_SLOT);
+            let published = (0..8).any(|i| fx.published(i).is_some_and(|p| p.key == ParamKey::EndPlayerAction && p.v == 1));
+            assert_eq!(published, ends, "{action:?}");
+            if action == PlayerAction::Blitz {
+                assert_eq!(c.pos.target.map(|t| t.status), Some(ts::FAILED));
+                assert!(c.pos.turn[0].flag(td::BLITZ_USED));
+                assert_eq!(c.pos.turn[0].blitzing, ATT);
+            } else {
+                assert!(!c.pos.turn[0].flag(td::BLITZ_USED));
+            }
+        }
+    }
+
+    /// A failed first roll with a team re-roll waits; a decline fails, an accept spends the
+    /// re-roll and rolls again, and the second roll is final.
+    #[test]
+    fn a_failed_roll_offers_the_team_re_roll_once() {
+        use crate::rules::act;
+        let offered = || {
+            let mut pos = game(PlayerAction::Block, OPP).pos;
+            pos.turn[0].rerolls = 2;
+            pos
+        };
+        // Declined.
+        let mut c = rolls(offered(), &[1]);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(reroll::action_of(e.p[RR], 0), action::FOUL_APPEARANCE);
+        assert_eq!(reroll::source_of(e.p[RR], 0), reroll::source::TEAM);
+        assert!(!c.pos.acting.flag(ap::HAS_BLOCKED));
+        let decline = Action::new(act::DECLINE_RE_ROLL, 0, 0);
+        assert_eq!(command(&mut c, &mut e, &decline, &mut Fx::new()), Flow::Goto(Label::END_BLOCKING));
+        assert_eq!((c.dice.n, c.pos.turn[0].rerolls), (1, 2));
+        // Accepted, and passed.
+        let mut c = rolls(offered(), &[1, 5]);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let accept = Action::new(act::USE_RE_ROLL, 0, 0);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.n, c.pos.turn[0].rerolls), (2, 1));
+        // Accepted, and failed again: no second offer.
+        let mut c = rolls(offered(), &[1, 1]);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut Fx::new()), Flow::Goto(Label::END_BLOCKING));
+        assert!(c.pos.acting.flag(ap::HAS_BLOCKED));
+        // Any other command is not handled.
+        let mut c = rolls(offered(), &[1]);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
     }
 
     /// step_foul_appearance.rs `no_defender_returns_next_step`,
@@ -161,18 +367,6 @@ mod tests {
     #[test]
     fn a_pass_move_does_not_roll_against_its_receiver() {
         assert_eq!(run(&mut game(PlayerAction::PassMove, MATE)), Flow::Next);
-    }
-
-    /// The roll is due (and unported): a block or blitz against the skill,
-    /// `move_rolls_foul_appearance_against_a_lashed_out_team_mate`, and an opposing defender
-    /// under any other action (a shadower).
-    #[test]
-    fn the_roll_is_unported() {
-        assert_eq!(run(&mut game(PlayerAction::Block, OPP)), Flow::Unported);
-        assert_eq!(run(&mut game(PlayerAction::BlitzMove, OPP)), Flow::Unported);
-        assert_eq!(run(&mut game(PlayerAction::Move, MATE)), Flow::Unported);
-        assert_eq!(run(&mut game(PlayerAction::PassMove, OPP)), Flow::Unported);
-        assert_eq!(run(&mut game(PlayerAction::FoulMove, OPP)), Flow::Unported);
     }
 
     /// Without an action only the block gate could open, and it does not.

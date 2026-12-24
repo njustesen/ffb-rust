@@ -343,8 +343,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         pos.turn[!home as usize].cheering_fans_block_assist =
             if home { pos.g.home_additional_assists } else { pos.g.away_additional_assists };
-        // `active_shadowers` is not held.
     }
+    // `active_shadowers.clear()`: at every end of a turn the skipped modes do not take.
+    pos.clear_shadowers();
     if touchdown {
         // (The scorer's touchdown count is a statistic, not held.)
         pos.g.score[!scorer_home as usize] += 1;

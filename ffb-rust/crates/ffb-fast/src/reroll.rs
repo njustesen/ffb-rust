@@ -109,6 +109,8 @@ pub mod action {
     pub const ESCAPE: i16 = 17;
     /// The engine's "BLOOD_LUST". No skill registers a source for it.
     pub const BLOOD_LUST: i16 = 18;
+    /// The engine's "FOUL_APPEARANCE". No skill registers a source for it.
+    pub const FOUL_APPEARANCE: i16 = 19;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -131,6 +133,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "Always Hungry",
     "Escape",
     "Bloodlust",
+    "com.fumbbl.ffb.skill.common.FoulAppearance",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -444,8 +447,22 @@ fn drive_bonus_source(t: &TurnData) -> u8 {
     }
 }
 
-/// `use_reroll` with the source "TRR" for a roll of `slot` (see the module comment). `None`:
-/// not decided here, nothing was changed and no die drawn.
+/// The source an accept names (`UseNamedReRoll`; the engine's `Game::command_re_roll_source`),
+/// held in `Scalars::named_re_roll` while the command runs: the first `use_reroll` of the
+/// command spends it in place of the step's source. `steps::command` sets it from the action
+/// and clears it; a command that did not spend it through [`use_team`] is handed back.
+pub mod named {
+    pub const NONE: u8 = 0;
+    /// "Drive Bonus ReRoll": `a` of `act::USE_RE_ROLL`.
+    pub const DRIVE_BONUS: u8 = 1;
+    /// A skill re-roll was used while a source was named.
+    pub const NOT_DECIDED: u8 = 2;
+}
+
+/// `use_reroll` with the source "TRR" for a roll of `slot` (see the module comment), or with
+/// the named source "Drive Bonus ReRoll" (`use_team_re_rolls` with that composition: the same
+/// terms, and the spent source is the first drive bonus source; without one nothing is spent).
+/// `None`: not decided here, nothing was changed and no die drawn.
 pub fn use_team<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option<bool> {
     if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) {
         return None;
@@ -459,17 +476,32 @@ pub fn use_team<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option
     if !team_re_roll_open(pos, &t, t.rerolls as i32) {
         return Some(false);
     }
-    // `find_used_team_re_roll_source_by_selection(td, TEAM_RE_ROLL)`
-    let leader = t.leader_state == LeaderState::Available;
-    let regular = t.rerolls as i32
-        - t.rerolls_brilliant_coaching_one_drive as i32
-        - t.rerolls_pump_up_the_crowd_one_drive as i32
-        - t.reroll_show_star_one_drive as i32
-        - leader as i32;
-    let bonus = if leader || regular > 0 { 0 } else { drive_bonus_source(&t) };
-    if !leader && regular <= 0 && bonus == 0 {
-        return Some(false);
-    }
+    // The source the command named (`Scalars::named_re_roll`), taken by this use.
+    let named = std::mem::replace(&mut pos.g.named_re_roll, named::NONE);
+    let (leader, bonus) = match named {
+        // `find_used_team_re_roll_source_by_selection(td, TEAM_RE_ROLL)`
+        named::NONE => {
+            let leader = t.leader_state == LeaderState::Available;
+            let regular = t.rerolls as i32
+                - t.rerolls_brilliant_coaching_one_drive as i32
+                - t.rerolls_pump_up_the_crowd_one_drive as i32
+                - t.reroll_show_star_one_drive as i32
+                - leader as i32;
+            let bonus = if leader || regular > 0 { 0 } else { drive_bonus_source(&t) };
+            if !leader && regular <= 0 && bonus == 0 {
+                return Some(false);
+            }
+            (leader, bonus)
+        }
+        // `find_used_team_re_roll_source_by_selection(td, DRIVE_BONUS_RE_ROLL)`: the first drive
+        // bonus source with re-rolls left, and nothing else.
+        named::DRIVE_BONUS => match drive_bonus_source(&t) {
+            0 => return Some(false),
+            bonus => (false, bonus),
+        },
+        // A skill re-roll was used first under the named source: not decided here.
+        _ => return None,
+    };
     // `update_turn_data_after_re_roll_usage`
     let t = &mut pos.turn[turn_at];
     t.rerolls -= 1;
@@ -495,6 +527,11 @@ pub fn use_team<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option
 /// `use_reroll` with a skill source for a roll of the acting player `slot`
 /// (`use_pro_or_skill_re_roll`, the skill branch; never Pro).
 pub fn use_skill(pos: &mut Position, slot: Slot, skill: SkillId) -> bool {
+    // Under a named source the engine's `use_reroll` spends that source here, not the skill:
+    // the command is handed back (`steps::command`).
+    if pos.g.named_re_roll != named::NONE {
+        pos.g.named_re_roll = named::NOT_DECIDED;
+    }
     if slot == NO_SLOT || !pos.players[slot as usize].has_skill(skill) {
         return false;
     }
@@ -760,6 +797,40 @@ mod tests {
         assert_eq!((p.turn[0].rerolls, p.turn[0].reroll_show_star_one_drive), (0, 0));
     }
 
+    /// util_server_re_roll.rs, "Drive Bonus ReRoll spends the drive bonus source"
+    /// (`spent_source(.., "Drive Bonus ReRoll")`) and
+    /// `the_command_re_roll_source_wins_over_the_steps_and_is_taken`: the named source spends
+    /// the first drive bonus source, not the Leader or a regular re-roll, once; without a drive
+    /// bonus re-roll it spends nothing.
+    #[test]
+    fn the_named_drive_bonus_source_spends_the_drive_bonus_re_roll() {
+        let mut d = Fixed(&[], 0);
+        let mut p = pos(&[]);
+        p.turn[0].rerolls = 3;
+        p.turn[0].leader_state = LeaderState::Available;
+        p.turn[0].reroll_show_star_one_drive = 1;
+        p.g.named_re_roll = named::DRIVE_BONUS;
+        assert_eq!(use_source(&mut p, &mut d, source::TEAM), Some(true));
+        assert_eq!((p.turn[0].rerolls, p.turn[0].leader_state), (2, LeaderState::Available));
+        assert_eq!((p.turn[0].reroll_show_star_one_drive, p.g.named_re_roll), (0, named::NONE));
+        // The next use is the step's own source again.
+        assert_eq!(use_team(&mut p, &mut d, P), Some(true));
+        assert_eq!((p.turn[0].rerolls, p.turn[0].leader_state), (1, LeaderState::Used));
+        // No drive bonus source: nothing is spent, the name is taken.
+        p.g.named_re_roll = named::DRIVE_BONUS;
+        assert_eq!(use_team(&mut p, &mut d, P), Some(false));
+        assert_eq!((p.turn[0].rerolls, p.g.named_re_roll), (1, named::NONE));
+        // A skill re-roll under a named source is not decided: the name stays, marked.
+        let mut p = pos(&[SkillId::SureHands]);
+        p.turn[0].rerolls = 1;
+        p.turn[0].rerolls_brilliant_coaching_one_drive = 1;
+        p.g.named_re_roll = named::DRIVE_BONUS;
+        use_source(&mut p, &mut d, source::SURE_HANDS);
+        assert_eq!(p.g.named_re_roll, named::NOT_DECIDED);
+        assert_eq!(use_team(&mut p, &mut d, P), None);
+        assert_eq!((p.turn[0].rerolls, d.1), (1, 0));
+    }
+
     /// `a_loner_rolls_for_the_team_reroll_and_spends_it_either_way`.
     #[test]
     fn a_loner_rolls_for_the_team_re_roll_and_spends_it_either_way() {
@@ -833,7 +904,8 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::BLOOD_LUST);
+        assert_eq!(ACTION_NAMES.len() as i16, action::FOUL_APPEARANCE);
+        assert_eq!(ACTION_NAMES[action::FOUL_APPEARANCE as usize - 1], "com.fumbbl.ffb.skill.common.FoulAppearance");
         assert_eq!(ACTION_NAMES[action::ALWAYS_HUNGRY as usize - 1], "Always Hungry");
         assert_eq!(ACTION_NAMES[action::ESCAPE as usize - 1], "Escape");
         assert_eq!(ACTION_NAMES[action::BLOOD_LUST as usize - 1], "Bloodlust");

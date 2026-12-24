@@ -74,8 +74,10 @@ pub mod act {
     /// `Action::ConfirmSetup`.
     pub const CONFIRM_SETUP: u8 = 14;
     /// `Action::UseReRoll { use_reroll: true }`: the offer is accepted with the source the step
-    /// recorded (the team re-roll, or the offered skill where the step says so). The named
-    /// sources (`UseNamedReRoll`, `UseSkillReRoll`) have no action here.
+    /// recorded (the team re-roll, or the offered skill where the step says so). `a` = 0, or
+    /// `reroll::named::DRIVE_BONUS` for `UseNamedReRoll` with "Drive Bonus ReRoll" (taken at
+    /// `StepGoForIt` and `StepMoveDodge` only). The other named sources (`UseNamedReRoll`,
+    /// `UseSkillReRoll`) have no action here.
     pub const USE_RE_ROLL: u8 = 15;
     /// `Action::KickBall { coord }`: `a` = the square as the command names it (home side; the
     /// step mirrors it when the away team kicks), packed.
@@ -132,6 +134,14 @@ pub mod act {
     /// `Action::Intercept { attempt }`, the bare answer to the interception question: `a` = 1
     /// to try with the first player who can, 0 for nobody. Only `StepIntercept` takes it.
     pub const INTERCEPT: u8 = 32;
+    /// `Action::PlayerChoice` of mode PICK_ME_UP: the chosen players in the command's order in
+    /// `Action::path` (`steps::pick_me_up::selection`), none for the empty choice. Only
+    /// `StepPickMeUp` takes it.
+    pub const PICK_ME_UP: u8 = 33;
+    /// `Action::PlayerChoice` of mode SHADOWING (`b` = 0) or TENTACLES (`b` = 1): `a` = the
+    /// chosen player's slot, `steps::NO_PLAYER` for nobody. Only `StepShadowing` and
+    /// `StepTentacles` take it, each its own mode.
+    pub const SHADOW_CHOICE: u8 = 34;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /
@@ -205,12 +215,13 @@ impl<D: Dice> Steps for Bb25<D> {
 
     fn set_param(ctx: &mut Ctx<D>, e: &mut Entry, p: &Param) -> Recv {
         // `StepKickoffReturn::consumes_parameter`: END_TURN and END_PLAYER_ACTION while its
-        // window is open, which is KICKOFF_RETURN mode. The window is not ported.
+        // window is open, which is KICKOFF_RETURN mode.
         if e.step == StepId::KickoffReturn
             && ctx.pos.g.turn_mode == crate::enums::TurnMode::KickoffReturn
             && matches!(p.key, crate::enums::ParamKey::EndTurn | crate::enums::ParamKey::EndPlayerAction)
         {
-            return Recv::Unknown;
+            steps::set_param(e, p);
+            return Recv::Consumed;
         }
         steps::set_param(e, p)
     }
