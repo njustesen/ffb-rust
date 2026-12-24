@@ -255,6 +255,25 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             }
             flow
         }
+        act::DECLARE_JUMP => {
+            // The client's CLIENT_ACTING_PLAYER for the player already acting, same action,
+            // jumping: held for a parked MOVE.
+            let pos = &mut ctx.pos;
+            let slot = pos.acting.slot;
+            if slot == NO_SLOT || pos.acting.action != Some(PlayerAction::Move) {
+                return Flow::Unported;
+            }
+            let selectable = pos.is_active_team(slot)
+                && pos.board.state(slot).is_some_and(|ps| ps.is_active())
+                && !interrupted_by_dump_off(pos, slot);
+            if !selectable || !limits::allows(pos, slot, Some(PlayerAction::Move)) {
+                return Flow::Unported;
+            }
+            match declared_move(pos, e, slot, true) {
+                Ok(()) => Flow::Continue,
+                Err(Unported(_)) => Flow::Unported,
+            }
+        }
         act::END_TURN => {
             if rage_player(&ctx.pos) {
                 return Flow::Unported;
@@ -567,10 +586,16 @@ fn declare_blitz(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Un
 /// A plain MOVE declaration parks: no dispatch, the stalling check, the stand-up movement and
 /// the move squares; the step then waits for the path or the deselect.
 pub(crate) fn plain_move(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
+    declared_move(pos, e, slot, false)
+}
+
+/// [`plain_move`], `jumping` as declared (`declare_player(.., jumping)`: a jump declared at a
+/// parked MOVE parks again with the jump squares).
+fn declared_move(pos: &mut Position, e: &mut Entry, slot: Slot, jumping: bool) -> Result<(), Unported> {
     declare_pass_state(pos, slot, PlayerAction::Move);
     // The move squares of this change are written again by the moving updates below; the
     // stalling check in between reads no move square and leaves the acting player's slot.
-    change_player_action_before_moving_updates(pos, slot, PlayerAction::Move, false)?;
+    change_player_action_before_moving_updates(pos, slot, PlayerAction::Move, jumping)?;
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = NO_ACTION;
     check_for_staller(pos)?;
@@ -589,7 +614,16 @@ fn no_step(pos: &Position, slot: Slot) -> Result<bool, Unported> {
         return Ok(true);
     }
     if pos.acting.flag(ap::JUMPING) {
-        return Err(Unported("jump targets"));
+        // `jump_move_targets`: a free pitch square two steps away that is a valid jump.
+        for dx in -2i8..=2 {
+            for dy in -2i8..=2 {
+                let c = start.add(dx, dy);
+                if c.is_on_pitch() && pos.board.player_at(c) == NO_SLOT && crate::moves::is_valid_jump(pos, slot, start, c) {
+                    return Ok(false);
+                }
+            }
+        }
+        return Ok(true);
     }
     Ok(!start.neighbours().iter().any(|n| n.is_on_pitch() && pos.board.player_at(*n) == NO_SLOT))
 }

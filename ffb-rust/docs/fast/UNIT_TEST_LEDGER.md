@@ -42,14 +42,14 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,103 | 49 % |
+| Ported (P) | 1,117 | 49 % |
 | PARTIAL | 0 | |
 | b: the step is ported, the test is missing | 1 | 0 % |
-| a: the path is not ported yet | 724 | 32 % |
+| a: the path is not ported yet | 710 | 31 % |
 | c: not applicable to the fast design | 442 | 19 % |
 | d: differential runner only | 0 | |
 
-Of the 1,828 core tests that apply (all but c), 1,103 are ported (60 %). The 724 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,828 core tests that apply (all but c), 1,117 are ported (61 %). The 710 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
@@ -63,7 +63,7 @@ Per area (core, step/bb2025 by directory):
 | Area | Tests | P | PARTIAL | b | a | c | d |
 |---|---|---|---|---|---|---|---|
 | block | 233 | 130 | 0 | 0 | 59 | 44 | 0 |
-| move | 272 | 163 | 0 | 0 | 71 | 38 | 0 |
+| move | 272 | 177 | 0 | 0 | 57 | 38 | 0 |
 | pass | 164 | 87 | 0 | 0 | 46 | 31 | 0 |
 | ttm | 169 | 103 | 0 | 0 | 36 | 30 | 0 |
 | kickoff | 113 | 59 | 0 | 0 | 28 | 26 | 0 |
@@ -77,12 +77,12 @@ Per area (core, step/bb2025 by directory):
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **941** | **0** | **1** | **606** | **343** | **0** |
+| **step/bb2025** | **1,891** | **955** | **0** | **1** | **592** | **343** | **0** |
 | generators | 213 | 107 | 0 | 0 | 88 | 18 | 0 |
 | skill behaviours | 166 | 55 | 0 | 0 | 30 | 81 | 0 |
-| **Core total** | **2,270** | **1,103** | **0** | **1** | **724** | **442** | **0** |
+| **Core total** | **2,270** | **1,117** | **0** | **1** | **710** | **442** | **0** |
 
-Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 27, Swoop 12, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (26), and the unported branches of ported steps (the rest).
+Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 13, Swoop 12, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (26), and the unported branches of ported steps (the rest).
 
 Confidence of the matching: see the end of Part 4.
 
@@ -181,9 +181,9 @@ Confidence of the matching: see the end of Part 4.
 - P: no_acting_player_returns_next_step, moves_player_to_coordinate_to, publishes_player_entering_square, increments_current_move_by_one_for_non_jumping, increments_current_move_by_two_for_jumping, rooted_player_does_not_move, ball_moves_with_carrier, no_coordinate_to_returns_next_step, extra_gfi_once_skill_used_adds_skill_use_report, extra_gfi_once_not_triggered_within_free_rushes.
 - c: rushing_stat_updated_when_ball_moves_with_player_home_playing, rushing_stat_not_updated_when_not_carrying_ball (statistics that no rule reads are not held).
 
-**step_jump.rs** (33: P 3, a 27, c 3). Fast: `jump.rs`. A jump is unported.
-- P: not_jumping_returns_next_step (`not_jumping_is_next_and_a_jump_is_unported`); set_parameter_move_start_accepted, set_parameter_goto_label_on_failure_accepted (`set_parameter_move_start_and_failure_label_accepted`).
-- a: jumping_but_cannot_still_jump_returns_next_step, success_clears_jumping_flag, success_publishes_jumped_true, failure_goes_to_failure_label, failure_roll_2_below_ag3_goes_to_label, failure_roll_gt_1_publishes_coordinate_from, failure_roll_1_no_coordinate_from, failure_with_trr_offers_reroll_prompt, decline_reroll_goes_to_failure_label, accept_reroll_with_success_returns_next_step, failure_publishes_steady_footing_context_drop_jump, high_agility_lowers_minimum_roll, tackle_zone_at_destination_increases_minimum_roll, no_tackle_zones_roll_equals_agility_succeeds, bounding_leap_ignores_modifiers_and_is_spent, bounding_leap_failure_rerolls_without_a_dialog, undeclared_bounding_leap_is_not_a_reroll, diving_tackle_can_stop_a_leap, an_after_roll_skill_keeps_the_failed_leap_waiting_without_re_rolls, consummate_professional_rescues_a_failed_jump, a_declined_rescue_fails_the_jump, the_team_re_roll_is_offered_and_rolls_again, swift_as_the_breeze_is_a_modifier_option, diving_tackle_is_always_asked, an_undeclared_diving_tackle_counts_in_the_rescue_options, a_free_jump_skill_is_asked_when_a_stalling_roll_is_at_stake, a_declined_free_skill_fails_the_jump.
+**step_jump.rs** (33: P 17, a 13, c 3). Fast: `jump.rs`. The roll, the success, the team re-roll and the fall are ported; Bounding Leap, Diving Tackle, the rescue options and the free-skill question are unported.
+- P: not_jumping_returns_next_step, jumping_but_cannot_still_jump_returns_next_step (`not_jumping_or_unable_to_jump_is_next`); set_parameter_move_start_accepted, set_parameter_goto_label_on_failure_accepted (`set_parameter_move_start_and_failure_label_accepted`); success_clears_jumping_flag, success_publishes_jumped_true, no_tackle_zones_roll_equals_agility_succeeds, high_agility_lowers_minimum_roll (`a_success_clears_jumping_and_publishes_jumped`); tackle_zone_at_destination_increases_minimum_roll (`a_tackle_zone_raises_the_minimum`); failure_goes_to_failure_label, failure_roll_2_below_ag3_goes_to_label, failure_roll_gt_1_publishes_coordinate_from, failure_publishes_steady_footing_context_drop_jump (`a_failure_without_a_re_roll_falls`); failure_roll_1_no_coordinate_from (`a_roll_of_one_goes_back_to_the_move_start`); failure_with_trr_offers_reroll_prompt, decline_reroll_goes_to_failure_label, accept_reroll_with_success_returns_next_step (`the_team_re_roll_is_offered_and_answered`).
+- a: bounding_leap_ignores_modifiers_and_is_spent, bounding_leap_failure_rerolls_without_a_dialog, undeclared_bounding_leap_is_not_a_reroll, diving_tackle_can_stop_a_leap, an_after_roll_skill_keeps_the_failed_leap_waiting_without_re_rolls, consummate_professional_rescues_a_failed_jump, a_declined_rescue_fails_the_jump, the_team_re_roll_is_offered_and_rolls_again, swift_as_the_breeze_is_a_modifier_option, diving_tackle_is_always_asked, an_undeclared_diving_tackle_counts_in_the_rescue_options, a_free_jump_skill_is_asked_when_a_stalling_roll_is_at_stake, a_declined_free_skill_fails_the_jump.
 - c: success_adds_jump_roll_report, failure_adds_jump_roll_report, the_1121_state_round_trips_in_json.
 
 **step_init_moving.rs** (43: P 25, a 13, c 5). Fast: `init_moving.rs`.
@@ -695,7 +695,7 @@ Counts are `rg -c "#\[test\]"` per directory. Groups B to E are classified at gr
 
 | Group | Tests | Scope | Status against ffb-fast |
 |---|---|---|---|
-| **A. Core** (Part 1): step/bb2025, step/generator/bb2025, skill_behaviour/bb2025 | 2,270 | in | per test: P 1,022, a 806, c 442 |
+| **A. Core** (Part 1): step/bb2025, step/generator/bb2025, skill_behaviour/bb2025 | 2,270 | in | per test: P 1,117, b 1, a 710, c 442 |
 | **B. Other bb2025 directories** | 629 | in | not mapped per test (note B) |
 | **C. Edition-shared engine code** the BB2025 steps run through | 2,873 | in | not mapped per test (note C) |
 | **D. Edition-shared ffb-mechanics** | 840 | in | not mapped per test (note D) |

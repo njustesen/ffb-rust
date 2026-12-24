@@ -169,6 +169,9 @@ pub mod act {
     /// `Action::UseProReRollForBlock { die_index }`: `a` = the die index. Only `StepBlockRoll`
     /// takes it.
     pub const USE_PRO_BLOCK: u8 = 43;
+    /// `Action::DeclareJump`: the acting player declares a jump. Only `StepInitSelecting` and
+    /// `StepInitMoving` take it.
+    pub const DECLARE_JUMP: u8 = 44;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

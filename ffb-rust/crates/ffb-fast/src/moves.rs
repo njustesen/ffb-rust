@@ -125,24 +125,24 @@ pub fn is_next_move_going_for_it(pos: &Position) -> bool {
 
 /// `UtilServerPlayerMove::trim_unsafe_move_stack` (TRIM_UNSAFE_MOVE_STACK on): the first square
 /// must be next to `from`, else the path is emptied; every later square that would need a roll
-/// (not adjacent, a dodge, a rush) is cut together with the rest. A jump's first square is
-/// unported.
+/// (not adjacent, a dodge, a rush) is cut together with the rest. With `jumping` the first
+/// square must be a valid jump instead, and the simulated move starts two further. (`Result`
+/// is kept for the callers: nothing is unported.)
 pub fn trim_unsafe_move_stack(pos: &Position, from: Coord, path: &crate::geom::Path, jumping: bool) -> Result<crate::geom::Path, Unported> {
     let slot = pos.acting.slot;
     if from == Coord::NONE || path.is_empty() || slot == NO_SLOT {
         return Ok(*path);
     }
-    if jumping {
-        return Err(Unported("jump path"));
-    }
     let squares = path.as_slice();
-    if from.distance_in_steps(squares[0]) != 1 {
+    // A jump's first square must be a valid jump.
+    let first_ok = if jumping { is_valid_jump(pos, slot, from, squares[0]) } else { from.distance_in_steps(squares[0]) == 1 };
+    if !first_ok {
         return Ok(crate::geom::Path::EMPTY);
     }
     let p = &pos.players[slot as usize];
     let ma = pos.ma(slot) as i16;
     let mut previous = squares[0];
-    let mut simulated_current_move = pos.acting.current_move + 1;
+    let mut simulated_current_move = pos.acting.current_move + if jumping { 2 } else { 1 };
     for (i, &c) in squares.iter().enumerate().skip(1) {
         // `step_requires_roll`
         let dodging = !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING)
@@ -218,6 +218,12 @@ fn adjacent_with_tacklezones_and(pos: &Position, home_team: bool, coord: Coord, 
 /// thrower (nor, during a dump-off, the attacker or defender), is not pinned, and, under
 /// `divingTackleLeavingTzOnly`, is not next to `to`.
 pub fn has_eligible_diving_tackler(pos: &Position, from: Coord, to: Coord) -> bool {
+    has_eligible_tackler(pos, from, to, prop::CAN_ATTEMPT_TO_TACKLE_DODGING_PLAYER)
+}
+
+/// [`has_eligible_diving_tackler`] with the tackler's property `tackle` (the dodge's, or
+/// `find_eligible_jump_tacklers`' CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER).
+fn has_eligible_tackler(pos: &Position, from: Coord, to: Coord, tackle: Prop) -> bool {
     let a = pos.acting.slot;
     if a == NO_SLOT {
         return false;
@@ -236,7 +242,7 @@ pub fn has_eligible_diving_tackler(pos: &Position, from: Coord, to: Coord) -> bo
             continue;
         }
         let Some(st) = pos.board.state(s) else { continue };
-        if !st.has_tacklezones() || !pos.players[s as usize].has_prop(prop::CAN_ATTEMPT_TO_TACKLE_DODGING_PLAYER) {
+        if !st.has_tacklezones() || !pos.players[s as usize].has_prop(tackle) {
             continue;
         }
         if s == pos.g.thrower || (pos.g.turn_mode == TurnMode::DumpOff && s == pos.g.defender) {
@@ -496,10 +502,12 @@ enum Plan {
     Random(Coord),
     /// The free neighbouring squares.
     Neighbours(Coord),
+    /// The free squares two steps away that are a valid jump.
+    Jump(Coord),
 }
 
 /// The branch `update_move_squares(pos, jumping)` takes for an acting player, in the engine's
-/// order of checks; `Err` where it is unported (jumping, the pass block turn modes).
+/// order of checks; `Err` where it is unported (the pass block turn modes).
 fn plan(pos: &Position, slot: Slot, jumping: bool) -> Result<Plan, Unported> {
     let from = pos.board.coord(slot);
     if from == Coord::NONE {
@@ -509,16 +517,17 @@ fn plan(pos: &Position, slot: Slot, jumping: bool) -> Result<Plan, Unported> {
         return Ok(Plan::Nothing);
     }
     if pos.players[slot as usize].has_prop(prop::MOVES_RANDOMLY) {
+        // The four orthogonal squares are one step away: no valid jump among them.
         if jumping {
-            return Err(Unported("jump move squares"));
+            return Ok(Plan::Nothing);
         }
         return Ok(Plan::Random(from));
     }
-    if jumping {
-        return Err(Unported("jump move squares"));
-    }
     if is_pass_block(pos.g.turn_mode) {
         return Err(Unported("pass block move squares"));
+    }
+    if jumping {
+        return Ok(Plan::Jump(from));
     }
     Ok(Plan::Neighbours(from))
 }
@@ -535,8 +544,8 @@ pub fn move_squares_unported(pos: &Position, jumping: bool) -> Result<(), Unport
     plan(pos, slot, jumping).map(|_| ())
 }
 
-/// `UtilServerPlayerMove::update_move_squares(game, jumping)`. Unported: jumping, and the pass
-/// block turn modes.
+/// `UtilServerPlayerMove::update_move_squares(game, jumping)`. Unported: the pass block turn
+/// modes.
 #[inline]
 pub fn update_move_squares(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
     crate::counters::add(crate::counters::MOVE_SQUARES, 1);
@@ -591,6 +600,175 @@ pub fn neighbour_squares(pos: &mut Position, from: Coord) {
     pos.move_squares.replace(&squares[..n]);
 }
 
+/// The jump branch of `update_move_squares(game, true)` for an acting player on the pitch
+/// square `from` (the list is cleared): the squares `dx, dy` in -2..=2 (dx outer), free, on
+/// the pitch (in a kick-off return in the own half), that are a valid jump; each with the jump
+/// minimum (`add_move_square`: `max(2, AG)` for a jump without modifiers, else the undeclared
+/// preview) and the rush minimum when the two squares go past the movement.
+fn jump_squares(pos: &mut Position, from: Coord) {
+    let slot = pos.acting.slot;
+    let p = &pos.players[slot as usize];
+    let ma = pos.ma(slot) as i16;
+    let gfi = if pos.acting.flag(ap::STANDING_UP) && !acted(pos) && !p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
+        3 + 2 > ma
+    } else {
+        pos.acting.current_move + 2 > ma
+    };
+    let gfi = if gfi { minimum_roll_gfi(pos) } else { 0 };
+    let without_modifiers = pos.acting.flag(ap::JUMPS_WITHOUT_MODIFIERS);
+    let ag = p.stats[stat::AG] as i16;
+    for dx in -2i8..=2 {
+        for dy in -2i8..=2 {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let to = from.add(dx, dy);
+            if !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
+                continue;
+            }
+            if pos.g.turn_mode == TurnMode::KickoffReturn {
+                let in_own_half = if pos.g.home_playing { to.x <= 12 } else { to.x >= 13 };
+                if !in_own_half {
+                    continue;
+                }
+            }
+            if !is_valid_jump(pos, slot, from, to) {
+                continue;
+            }
+            let dodge = if without_modifiers { ag.max(2) as u8 } else { minimum_roll_jump_preview(pos, from, to) };
+            pos.move_squares.push(MoveSq { c: to, dodge, gfi });
+        }
+    }
+}
+
+/// bb2025 `JumpMechanic::is_valid_jump`: two steps, and the player can leap or a prone or
+/// stunned player lies on a square of the path (`PathFinderExtension::find_possible_path_squares`).
+pub fn is_valid_jump(pos: &Position, slot: Slot, from: Coord, to: Coord) -> bool {
+    if from == to || from.distance_in_steps(to) != 2 {
+        return false;
+    }
+    if pos.players[slot as usize].has_prop(prop::CAN_LEAP) {
+        return true;
+    }
+    // `dimension_variance`: a difference of 2 passes its half, of 1 itself or 0, of 0 0.
+    let variance = |d: i8| -> ([i8; 2], usize) {
+        match d.abs() {
+            2 => ([d / 2, 0], 1),
+            1 => ([d, 0], 2),
+            _ => ([0, 0], 1),
+        }
+    };
+    let (xs, nx) = variance(to.x - from.x);
+    let (ys, ny) = variance(to.y - from.y);
+    for &x in &xs[..nx] {
+        for &y in &ys[..ny] {
+            let c = from.add(x, y);
+            if !c.is_on_pitch() {
+                continue;
+            }
+            let s = pos.board.player_at(c);
+            if s != NO_SLOT && pos.board.state(s).is_some_and(|st| st.is_prone_or_stunned()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// bb2025 `JumpMechanic::can_still_jump`: the player can leap or a prone or stunned player lies
+/// next to him, and he does not move randomly.
+pub fn can_still_jump(pos: &Position) -> bool {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return false;
+    }
+    let p = &pos.players[slot as usize];
+    if p.has_prop(prop::MOVES_RANDOMLY) {
+        return false;
+    }
+    if p.has_prop(prop::CAN_LEAP) {
+        return true;
+    }
+    let at = pos.board.coord(slot);
+    at != Coord::NONE
+        && at.neighbours().iter().any(|&c| {
+            c.is_on_pitch() && {
+                let s = pos.board.player_at(c);
+                s != NO_SLOT && pos.board.state(s).is_some_and(|st| st.is_prone_or_stunned())
+            }
+        })
+}
+
+/// `DivingTackleModifierService.jumpModifiers` is not empty: the jumper does not cancel the
+/// tackle of a jumping player and `find_eligible_jump_tacklers(from, to)` names somebody.
+pub fn jump_tackle_pending(pos: &Position, from: Coord, to: Coord) -> bool {
+    let slot = pos.acting.slot;
+    !pos.players[slot as usize].has_prop(prop::CANCELS_CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER)
+        && has_eligible_tackler(pos, from, to, prop::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER)
+}
+
+/// The jump modifiers of `find_declared` for the acting player (bb2025 `JumpModifierFactory`):
+/// the tackle zones (`max(from, to)`, unless Pogo applies), Prehensile Tail (+1, unless
+/// cancelled), Very Long Legs (-1, applies unless the free modifiers are optional and it is not
+/// selected), Consummate Professional (-1 when `cp`), and Leap (-1) when the sum with `prior`
+/// (and the count with `prior_count`) calls for it. `pogo`: Pogo's tackle zone immunity applies.
+pub fn jump_modifier_sum(pos: &Position, from: Coord, to: Coord, pogo: bool, vll: bool, cp: bool, leap: bool, prior: i16, prior_count: i16) -> i16 {
+    let slot = pos.acting.slot;
+    let p = &pos.players[slot as usize];
+    let opp_home = !is_home_slot(slot);
+    let mut sum = 0i16;
+    let mut count = prior_count;
+    if !pogo {
+        let n = adjacent_with_tacklezones(pos, opp_home, from).max(adjacent_with_tacklezones(pos, opp_home, to)) as i16;
+        if n > 0 {
+            sum += n;
+            count += 1;
+        }
+    }
+    if !p.has_prop(prop::CANCELS_MAKES_JUMPING_HARDER)
+        && adjacent_with_tacklezones_and(pos, opp_home, from, prop::MAKES_JUMPING_HARDER, true) > 0
+    {
+        sum += 1;
+        count += 1;
+    }
+    if vll {
+        sum -= 1;
+        count += 1;
+    }
+    if cp {
+        sum -= 1;
+        count += 1;
+    }
+    let acc = prior + sum;
+    if leap && (acc > 1 || (acc > 0 && count > 1)) {
+        sum -= 1;
+    }
+    sum
+}
+
+/// `minimum_roll_jump(find_undeclared(from, to))`, the move square preview of a jump: every
+/// unused every-turn optional modifier selected (Very Long Legs; Consummate Professional is
+/// once a game), the free modifiers not optional, and a Diving Tackle an opponent could still
+/// declare (+2, counted before Leap).
+pub fn minimum_roll_jump_preview(pos: &Position, from: Coord, to: Coord) -> u8 {
+    let slot = pos.acting.slot;
+    let p = &pos.players[slot as usize];
+    let dt = jump_tackle_pending(pos, from, to);
+    let prior = if dt { 2 } else { 0 };
+    let sum = jump_modifier_sum(
+        pos,
+        from,
+        to,
+        p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_JUMPING),
+        p.has_skill(SkillId::VeryLongLegs),
+        false,
+        p.has_skill(SkillId::Leap),
+        prior,
+        dt as i16,
+    ) + prior;
+    (p.stats[stat::AG] as i16 + sum).max(2) as u8
+}
+
 fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
     let slot = pos.acting.slot;
     if slot == NO_SLOT {
@@ -621,6 +799,7 @@ fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported
                 }
             }
         }
+        Plan::Jump(from) => jump_squares(pos, from),
         Plan::Neighbours(from) if pos.g.turn_mode != TurnMode::KickoffReturn => neighbour_squares(pos, from),
         Plan::Neighbours(from) => {
             // Eight different squares into the cleared list.
@@ -673,21 +852,46 @@ pub(crate) mod tests {
             return Ok(());
         }
         if pos.players[slot as usize].has_prop(prop::MOVES_RANDOMLY) {
-            if jumping {
-                return Err(Unported("jump move squares"));
-            }
             for to in [from.add(-1, 0), from.add(1, 0), from.add(0, -1), from.add(0, 1)] {
-                if to.is_on_pitch() {
+                if to.is_on_pitch() && (!jumping || is_valid_jump(pos, slot, from, to)) {
                     add(pos, from, to);
                 }
             }
             return Ok(());
         }
-        if jumping {
-            return Err(Unported("jump move squares"));
-        }
         if is_pass_block(pos.g.turn_mode) {
             return Err(Unported("pass block move squares"));
+        }
+        if jumping {
+            for dx in -2i8..=2 {
+                for dy in -2i8..=2 {
+                    let to = from.add(dx, dy);
+                    if (dx, dy) == (0, 0) || !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
+                        continue;
+                    }
+                    if pos.g.turn_mode == TurnMode::KickoffReturn && (to.x <= 12) != pos.g.home_playing {
+                        continue;
+                    }
+                    if !is_valid_jump(pos, slot, from, to) {
+                        continue;
+                    }
+                    let p = &pos.players[slot as usize];
+                    let dodge = if pos.acting.flag(ap::JUMPS_WITHOUT_MODIFIERS) {
+                        (p.stats[stat::AG] as i16).max(2) as u8
+                    } else {
+                        minimum_roll_jump_preview(pos, from, to)
+                    };
+                    let ma = pos.ma(slot) as i16;
+                    let rush = if pos.acting.flag(ap::STANDING_UP) && !acted(pos) && !p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
+                        3 + from.distance_in_steps(to) as i16 > ma
+                    } else {
+                        pos.acting.current_move + from.distance_in_steps(to) as i16 > ma
+                    };
+                    let gfi = if rush { minimum_roll_gfi(pos) } else { 0 };
+                    pos.move_squares.add(MoveSq { c: to, dodge, gfi });
+                }
+            }
+            return Ok(());
         }
         for to in from.neighbours() {
             if !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
@@ -831,7 +1035,7 @@ pub(crate) mod tests {
     #[test]
     fn update_move_squares_equals_its_first_form() {
         let mut r = Rng(0x2545_F491_4F6C_DD1D);
-        let (mut filled, mut dodges, mut rushes, mut unported, mut random) = (0, 0, 0, 0, 0);
+        let (mut filled, mut dodges, mut rushes, mut unported, mut random, mut jumps) = (0, 0, 0, 0, 0, 0);
         for i in 0..30_000 {
             let pos = random_position(&mut r);
             let jumping = i % 7 == 0;
@@ -848,9 +1052,13 @@ pub(crate) mod tests {
             rushes += (rb.is_ok() && sq.iter().any(|m| m.gfi > 0)) as u32;
             unported += rb.is_err() as u32;
             random += (rb.is_ok() && !sq.is_empty() && pos.acting.slot != NO_SLOT && pos.players[pos.acting.slot as usize].has_prop(prop::MOVES_RANDOMLY)) as u32;
+            jumps += (rb.is_ok() && jumping && !sq.is_empty()) as u32;
         }
-        // The sample reaches every branch.
-        assert!(filled > 700 && dodges > 500 && rushes > 400 && unported > 30 && random > 20, "{filled} {dodges} {rushes} {unported} {random}");
+        // The sample reaches every branch (only the pass block turn modes are unported).
+        assert!(
+            filled > 700 && dodges > 500 && rushes > 400 && unported > 10 && random > 20 && jumps > 10,
+            "{filled} {dodges} {rushes} {unported} {random} {jumps}"
+        );
     }
 
     /// `DodgeFrom` gives `minimum_roll_dodge_preview` for every pitch square next to the acting

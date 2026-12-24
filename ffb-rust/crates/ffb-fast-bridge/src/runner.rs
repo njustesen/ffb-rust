@@ -260,6 +260,9 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // The bomb without SPP (no attacker), mode SPECIAL_EFFECT (the round trip refuses
         // another).
         Some("bomb") if o.get("attackerId").is_none_or(Value::is_null) => kind::BOMB,
+        // The jumper's fall, mode ATTACKER, without an attacker (the round trip refuses
+        // another).
+        Some("dropLeap") if o.get("attackerId").is_none_or(Value::is_null) => kind::DROP_JUMP,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -410,6 +413,13 @@ fn steady_footing_context(v: &Value, map: &SlotMap) -> Result<i32, String> {
             Some(name) if !deferred && name.starts_with("InjuryTypeDropDodgeForSpp#") => {
                 let id = &name["InjuryTypeDropDodgeForSpp#".len()..];
                 fall::dodge_for_spp(map.slot(id).ok_or_else(|| bad("injuryType"))?)
+            }
+            // `StepJump::handle_failure`: "InjuryTypeDropJump" (written "dropLeap"), or with the
+            // game's defender as the diving tackler in the name.
+            Some("dropLeap") if !deferred => fall::DROP_JUMP,
+            Some(name) if !deferred && name.starts_with("InjuryTypeDropJump#dt:") => {
+                let id = &name["InjuryTypeDropJump#dt:".len()..];
+                fall::drop_jump(map.slot(id).ok_or_else(|| bad("injuryType"))?)
             }
             _ => return Err(bad("injuryType")),
         };
@@ -620,6 +630,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                         "InjuryTypeDropDodge#noArmBar" => fall::DODGE,
                         name if name.starts_with("InjuryTypeDropDodgeForSpp#") => {
                             fall::dodge_for_spp(map.slot(&name["InjuryTypeDropDodgeForSpp#".len()..]).ok_or_else(bad)?)
+                        }
+                        "dropLeap" => fall::DROP_JUMP,
+                        name if name.starts_with("InjuryTypeDropJump#dt:") => {
+                            fall::drop_jump(map.slot(&name["InjuryTypeDropJump#dt:".len()..]).ok_or_else(bad)?)
                         }
                         _ => return Err(bad()),
                     };
@@ -901,6 +915,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::UseProReRollForBlock { die_index } => {
             Some(Action::new(act::USE_PRO_BLOCK, i16::try_from(*die_index).ok()?, 0))
         }
+        EngineAction::DeclareJump => Some(Action::new(act::DECLARE_JUMP, 0, 0)),
         EngineAction::PushTo { coord } => Some(Action::new(act::PUSH_TO, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::FollowUp { follow_up } => Some(Action::new(act::FOLLOWUP, *follow_up as i16, 0)),
         EngineAction::Move { path } => {
@@ -2148,7 +2163,11 @@ mod tests {
         assert!(steady(serde_json::json!({"deferredCommands": [], "injuryType": "dropDodge"})).is_err());
         // The dodge fall next to an arm bar player names him; an id that is no player is refused.
         assert!(typed("InjuryTypeDropDodgeForSpp#no such player").is_err());
-        assert!(typed("InjuryTypeDropJump").is_err());
+        // The jumper's fall (`StepJump::handle_failure`), with and without the diving tackler;
+        // one that is no player is refused.
+        let e = typed("InjuryTypeDropJump").unwrap();
+        assert_eq!(held(&e), (Sfc::Type(ffb_fast::injury::fall::DROP_JUMP).pack(), 1));
+        assert!(typed("InjuryTypeDropJump#dt:no such player").is_err());
         assert_eq!(held(&steady(Value::Null).unwrap()), (0, 1));
         // Refused: another deferred command, a label, a bare injury result.
         assert!(steady(serde_json::json!({"deferredCommands": ["STAND_UP"], "dropPlayerContext": drop(Value::Null)})).is_err());

@@ -597,6 +597,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if matches!(a.kind, crate::rules::act::USE_BRAWLER | crate::rules::act::USE_PRO_BLOCK) && e.step != StepId::BlockRoll {
         return Flow::Unported;
     }
+    // The jump declaration: only StepInitSelecting and StepInitMoving read it.
+    if a.kind == crate::rules::act::DECLARE_JUMP && !matches!(e.step, StepId::InitSelecting | StepId::InitMoving) {
+        return Flow::Unported;
+    }
     // The empty purchase: only StepBuyInducements reads it.
     if a.kind == crate::rules::act::BUY_NOTHING && e.step != StepId::BuyInducements {
         return Flow::Unported;
@@ -691,6 +695,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Animosity => animosity::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),
         StepId::GoForIt => go_for_it::command(ctx, e, a, fx),
+        StepId::Jump => jump::command(ctx, e, a, fx),
         StepId::JumpUp => jump_up::command(ctx, e, a, fx),
         StepId::MoveDodge => move_dodge::command(ctx, e, a, fx),
         StepId::PickUp => pick_up::command(ctx, e, a, fx),

@@ -129,9 +129,34 @@ pub mod fall {
         }
     }
 
+    /// `InjuryTypeDropJump` without a diving tackler ("dropLeap"); with the diving tackler in
+    /// slot `s` (`InjuryTypeDropJump#dt:<id>`, the defender `StepJump::handle_failure` passes):
+    /// `DROP_JUMP + 1 + s`.
+    pub const DROP_JUMP: i32 = 128;
+
+    /// The type of a failed jump with the diving tackler `tackler` (`NO_SLOT` for none).
+    pub const fn drop_jump(tackler: crate::board::Slot) -> i32 {
+        if tackler == crate::board::NO_SLOT {
+            DROP_JUMP
+        } else {
+            DROP_JUMP + 1 + tackler as i32
+        }
+    }
+
+    /// The diving tackler (`NO_SLOT` for none) of a [`DROP_JUMP`] type.
+    pub const fn jump_tackler_of(t: i32) -> Option<crate::board::Slot> {
+        if t == DROP_JUMP {
+            Some(crate::board::NO_SLOT)
+        } else if t > DROP_JUMP && t <= DROP_JUMP + crate::board::SLOTS as i32 {
+            Some((t - DROP_JUMP - 1) as crate::board::Slot)
+        } else {
+            None
+        }
+    }
+
     /// One of the types above.
     pub const fn is_known(t: i32) -> bool {
-        t == GFI || t == DODGE || arm_bar_of(t).is_some()
+        t == GFI || t == DODGE || arm_bar_of(t).is_some() || jump_tackler_of(t).is_some()
     }
 }
 
@@ -178,6 +203,10 @@ pub mod kind {
     /// `InjuryTypeBombWithModifier` (no attacker); only with the apothecary mode
     /// SPECIAL_EFFECT, as whose fourth code it packs. Armour that held places the player PRONE.
     pub const BOMB: u8 = 12;
+    /// `InjuryTypeDropJump` ("dropLeap") without an attacker; only with the apothecary mode
+    /// ATTACKER, whose fourth code it shares with [`DODGE_FOR_SPP`] (which always has its arm
+    /// bar player as the attacker): the fourth code without an attacker is this kind.
+    pub const DROP_JUMP: u8 = 13;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
@@ -261,7 +290,7 @@ impl Injury {
     /// TTM_LANDING or TTM_HIT_PLAYER with another mode than its own does not come back from
     /// `unpack` as it went in.
     pub const fn pack(self) -> i32 {
-        let kind_code = if self.kind == kind::BOMB {
+        let kind_code = if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
             kind::SPECIAL_CODE
         } else if self.kind >= kind::HIGH {
             (self.kind - kind::HIGH) as i32 | 4
@@ -318,6 +347,7 @@ impl Injury {
             (v >> 23 & 3) as u8 + kind::HIGH
         } else if v >> 23 & 3 == kind::SPECIAL_CODE {
             match kind::special_of(mode) {
+                Some(kind::DODGE_FOR_SPP) if attacker == 0 => kind::DROP_JUMP,
                 Some(k) => k,
                 None => return None,
             }
@@ -746,6 +776,53 @@ pub fn handle_dodge_for_spp<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, arm_bar: 
     }
     let base = injury_roll(ctx, defender, injury_modifier)?;
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
+}
+
+/// `handle_injury` for `InjuryTypeDropJump` (`injury_type_drop_jump.rs`, modification-aware;
+/// `StepFallDown` passes no attacker): the fall of a jumper, mode ATTACKER, kind DROP_JUMP.
+/// `vacated` is the square the jump left (COORDINATE_FROM, `Coord::NONE` for none), `tackler`
+/// the diving tackler the type names (`NO_SLOT` for none). `None`: as [`handle_fall`], and an
+/// Arm Bar that applies (`av_or_inj`: an opponent with tackle zones next to the vacated square,
+/// else the faller's square, or the player on the vacated square, with
+/// AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_JUMP; the diving tackler with ..._ON_DODGE; none against a
+/// defender who ignores the armour modifiers of skills), no die drawn.
+pub fn handle_drop_jump<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, vacated: Coord, tackler: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS || (tackler != NO_SLOT && tackler as usize >= SLOTS) {
+        return None;
+    }
+    if !ignores_skill_armour_modifiers(&ctx.pos, defender)? && drop_jump_arm_bar(&ctx.pos, defender, vacated, tackler) {
+        return None;
+    }
+    handle_fall(ctx, defender, ApothecaryMode::Attacker, kind::DROP_JUMP)
+}
+
+/// `InjuryTypeDropJump::has_av_or_inj_skill`.
+fn drop_jump_arm_bar(pos: &Position, defender: Slot, vacated: Coord, tackler: Slot) -> bool {
+    let from = if vacated != Coord::NONE { vacated } else { pos.board.coord(defender) };
+    if from == Coord::NONE {
+        return false;
+    }
+    let opp_home = !is_home_slot(defender);
+    for c in from.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s != NO_SLOT
+            && is_home_slot(s) == opp_home
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones())
+            && pos.players[s as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_JUMP)
+        {
+            return true;
+        }
+    }
+    if vacated != Coord::NONE && vacated.is_on_pitch() {
+        let s = pos.board.player_at(vacated);
+        if s != NO_SLOT && pos.players[s as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_JUMP) {
+            return true;
+        }
+    }
+    tackler != NO_SLOT && pos.players[tackler as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)
 }
 
 /// `handle_injury` for `InjuryTypeTTMHitPlayer` without an attacker (the player a thrown
@@ -1523,8 +1600,18 @@ mod tests {
         // A kind with another mode than its own does not come back.
         let wrong = Injury { mode: ApothecaryMode::Catcher, kind: kind::FOUL, ..Injury::FALL };
         assert_eq!(Injury::unpack(wrong.pack()), None);
-        let wrong = Injury { mode: ApothecaryMode::Attacker, kind: kind::FOUL, ..Injury::FALL };
+        let wrong = Injury { mode: ApothecaryMode::Attacker, kind: kind::FOUL, attacker: 5, ..Injury::FALL };
         assert_eq!(Injury::unpack(wrong.pack()).map(|i| i.kind), Some(kind::DODGE_FOR_SPP));
+        // The fourth code of the mode ATTACKER without an attacker: the jumper's fall.
+        let wrong = Injury { mode: ApothecaryMode::Attacker, kind: kind::FOUL, ..Injury::FALL };
+        assert_eq!(Injury::unpack(wrong.pack()).map(|i| i.kind), Some(kind::DROP_JUMP));
+        let jump = Injury { defender: 7, mode: ApothecaryMode::Attacker, kind: kind::DROP_JUMP, base: STUNNED, armor_broken: true, ..Injury::FALL };
+        assert_eq!(Injury::unpack(jump.pack()), Some(jump));
+        assert_eq!(DropCtx::unpack(DropCtx { injury: jump, end_turn: true, eligible_for_safe_pair_of_hands: true, requires_armour_break: false, already_dropped: false, end_turn_without_knockdown: false }.pack()).map(|d| d.injury), Some(jump));
+        assert_eq!(fall::jump_tackler_of(fall::drop_jump(NO_SLOT)), Some(NO_SLOT));
+        assert_eq!(fall::jump_tackler_of(fall::drop_jump(41)), Some(41));
+        assert!(fall::is_known(fall::DROP_JUMP) && !fall::is_known(fall::DROP_JUMP - 1));
+        assert_eq!(Sfc::unpack(Sfc::Type(fall::drop_jump(41)).pack()), Some(Sfc::Type(fall::drop_jump(41))));
         let wrong = Injury { mode: ApothecaryMode::Defender, kind: kind::TTM_LANDING, ..Injury::FALL };
         assert_eq!(Injury::unpack(wrong.pack()).map(|i| i.kind), Some(kind::FOUL));
 

@@ -112,6 +112,19 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             execute_step(ctx, e, fx, None)
         }
         act::PASS | act::HAND_OFF => throw(ctx, e, a, fx),
+        act::DECLARE_JUMP => {
+            // `change_player_action(acting, its action, true)`, then `execute_step`.
+            let pos = &mut ctx.pos;
+            let slot = pos.acting.slot;
+            if slot != NO_SLOT {
+                if let Some(action) = pos.acting.action {
+                    if crate::select::change_player_action(pos, slot, action, true).is_err() {
+                        return Flow::Unported;
+                    }
+                }
+            }
+            execute_step(ctx, e, fx, None)
+        }
         _ => Flow::Unported,
     }
 }

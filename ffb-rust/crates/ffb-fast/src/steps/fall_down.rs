@@ -1,8 +1,9 @@
 //! bb2025 `StepFallDown`: `ffb-engine/src/step/bb2025/move_/step_fall_down.rs`.
 //!
 //! Ported: no acting player, so nothing falls; and the fall of the acting player on the pitch:
-//! the injury of a fall (`injury::handle_fall`, or `injury::handle_dodge_for_spp` for a dodge
-//! fall next to an arm bar player; the armour and injury dice) published as a
+//! the injury of a fall (`injury::handle_fall`, `injury::handle_dodge_for_spp` for a dodge
+//! fall next to an arm bar player, `injury::handle_drop_jump` for a failed jump, the square
+//! left being its vacated square; the armour and injury dice) published as a
 //! drop-player context (mode ATTACKER, eligible for Safe Pair of Hands, `end_turn` outside a
 //! pass block).
 //!
@@ -45,9 +46,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // No type is DropGFI; DropGFI and DropDodge roll alike, DropDodgeForSpp with the arm bar.
     let t = e.p[TYPE] as i32;
     e.p[TYPE] = 0;
-    let injury = match fall::arm_bar_of(t) {
-        Some(arm_bar) => crate::injury::handle_dodge_for_spp(ctx, slot, arm_bar),
-        None => {
+    let injury = match (fall::arm_bar_of(t), fall::jump_tackler_of(t)) {
+        (Some(arm_bar), _) => crate::injury::handle_dodge_for_spp(ctx, slot, arm_bar),
+        (None, Some(tackler)) => {
+            let vacated = crate::steps::word_sq(e.p[FROM]);
+            crate::injury::handle_drop_jump(ctx, slot, vacated, tackler)
+        }
+        (None, None) => {
             let kind = if t == fall::DODGE { crate::injury::kind::DODGE } else { crate::injury::kind::GFI };
             handle_fall(ctx, slot, ApothecaryMode::Attacker, kind)
         }
