@@ -9,6 +9,7 @@
 //! reads, no process spawning, no random generator outside `dice`.
 
 pub mod acting;
+pub mod block_class;
 pub mod board;
 pub mod consumers;
 pub mod counters;

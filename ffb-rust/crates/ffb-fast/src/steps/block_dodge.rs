@@ -55,7 +55,7 @@ pub const UNSET: &[&str] = &[];
 /// attacker without Grab: the regular pushback squares hold a player (a chain push), or one
 /// of them is on the edge of the pitch or in the attacker's half in his first turn after the
 /// kick-off.
-fn find_dodge_choice(pos: &Position) -> bool {
+pub(crate) fn find_dodge_choice(pos: &Position) -> bool {
     let attacker = pos.acting.slot;
     let defender = pos.g.defender;
     if attacker == NO_SLOT || defender == NO_SLOT {
