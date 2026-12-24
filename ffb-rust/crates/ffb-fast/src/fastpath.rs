@@ -41,7 +41,7 @@ use crate::steps::end_turn;
 use crate::reroll::skill_roll_successful;
 use crate::steps::stand_up::MINIMUM_MOVE_TO_STAND_UP;
 use crate::geom::{Coord, FIELD_WIDTH, SQUARES};
-use crate::machine::{Fx, Halt, Machine};
+use crate::machine::{Fx, Halt, Machine, Tail};
 use crate::moves::{find_tacklezones, is_next_move_going_for_it, is_next_move_possible};
 use crate::props::prop;
 use crate::pstate::PRONE;
@@ -75,6 +75,35 @@ struct Waits {
     /// InitMoving and for one given to InitSelecting (the step publishes its parameters only
     /// when it takes the command itself, and EndMoving keeps which ones arrived).
     dodge: [DodgePrompt; 2],
+    /// The end of a REGULAR turn as EndFeeding leaves it ([`turn_tail`]): PickMeUp about to
+    /// start over the two end-of-turn windows, by `[home team plays][CHECK_FORGO]`.
+    pick_me_up: Entry,
+    turn_tail: [[Stack; 2]; 2],
+    /// The EndPlayerAction sequences that end the action ([`action_tail`]): the first step
+    /// (the same in all) and the 14 under it, by `feeding allowed | end turn << 1 | CHECK_FORGO
+    /// << 2`.
+    end_cur: Entry,
+    ends: [Stack; END_SHAPES],
+}
+
+const END_SHAPES: usize = 8;
+
+/// What EndFeeding pushes at the end of a REGULAR turn, under its PickMeUp: the window at the
+/// end of the opponent's turn, then the one at the end of the own turn.
+fn turn_tail_stack(home: bool, check_forgo: bool) -> Stack {
+    use crate::steps::end_feeding::{inducement, END_OF_OPPONENT_TURN, END_OF_OWN_TURN};
+    let mut stack = Stack::new();
+    for (phase, team, forgo) in [(END_OF_OPPONENT_TURN, !home, check_forgo), (END_OF_OWN_TURN, home, false)] {
+        let mut fx = Fx::new();
+        inducement(&mut fx, phase, team, forgo);
+        if let Some((seq, masks)) = fx.last_push() {
+            match masks {
+                Some(masks) => stack.push_masked(seq, masks),
+                None => stack.push_sequence(seq),
+            };
+        }
+    }
+    stack
 }
 
 /// The most entries one parameter of a [`Prompt`] is delivered to.
@@ -310,12 +339,13 @@ fn canonical_dodge(move_cur: Entry, move_rest: &Stack, at_select: bool) -> Dodge
     p
 }
 
-/// The stack of the prompt for a mover `slot` whose dodge from `from` to `to` rolled `roll`:
-/// the four parameters delivered to a copy of `c.rest` in the order they were published.
-/// `None`: an entry did not answer as in the canonical run.
+/// Makes `stack` the stack of the prompt for a mover `slot` whose dodge from `from` to `to`
+/// rolled `roll`: a copy of `c.rest` with the parameters delivered in the order they were
+/// published. `false`: an entry did not answer as in the canonical run (the stack is then left
+/// half written).
 #[inline]
-fn dodge_prompt_stack(c: &DodgePrompt, from: Coord, to: Coord, slot: Slot, roll: i32) -> Option<Stack> {
-    let mut stack = c.rest;
+fn dodge_prompt_stack(stack: &mut Stack, c: &DodgePrompt, from: Coord, to: Coord, slot: Slot, roll: i32) -> bool {
+    stack.copy_from(&c.rest);
     let values = [from.pack() as i32, to.pack() as i32, from.pack() as i32, slot as i32, roll];
     let entries = stack.entries_mut();
     let mut ok = true;
@@ -332,7 +362,7 @@ fn dodge_prompt_stack(c: &DodgePrompt, from: Coord, to: Coord, slot: Slot, roll:
         }
         k += 1;
     }
-    ok.then_some(stack)
+    ok
 }
 
 static WAITS: OnceLock<Waits> = OnceLock::new();
@@ -384,7 +414,34 @@ fn waits() -> &'static Waits {
         let dodge = [canonical_dodge(move_cur, &move_rest, false), canonical_dodge(select_cur, &select_rest, true)];
         select_rest.set_mark(MARK_SELECT);
         move_rest.set_mark(MARK_MOVE);
-        Waits { select_cur, select_rest, move_cur, move_rest, turn_start_is_select, block, blitz, dodge }
+        let turn_tail =
+            [[turn_tail_stack(false, false), turn_tail_stack(false, true)], [turn_tail_stack(true, false), turn_tail_stack(true, true)]];
+        let pick_me_up = crate::steps::pick_me_up::entry();
+        let end = |shape: usize| {
+            waiting(|fx| {
+                seqs::end_player_action(
+                    fx,
+                    &seqs::EndPlayerActionParams {
+                        feeding_allowed: shape & 1 != 0,
+                        end_player_action: true,
+                        end_turn: shape & 2 != 0,
+                        check_forgo: shape & 4 != 0,
+                    },
+                )
+            })
+        };
+        let end_cur = end(0).0;
+        let mut ends = [Stack::new(); END_SHAPES];
+        let mut shape = 0;
+        while shape < END_SHAPES {
+            let (cur, rest) = end(shape);
+            // A first step that differs gives a stack no run can hold.
+            if cur == end_cur {
+                ends[shape] = rest;
+            }
+            shape += 1;
+        }
+        Waits { select_cur, select_rest, move_cur, move_rest, turn_start_is_select, block, blitz, dodge, pick_me_up, turn_tail, end_cur, ends }
     })
 }
 
@@ -557,21 +614,15 @@ fn plain_dodge(pos: &Position, slot: Slot, from: Coord, to: Coord) -> Result<i32
     Ok((p.stats[stat::AG] as i32 + crate::steps::move_dodge::modifier_sum(pos, from, to)).max(2))
 }
 
-/// The stack MoveDodge waits on after the first dodge roll of a plain square failed with
-/// `rolled`, when the step raises the re-roll dialog: the acting player has no unused skill
-/// that re-rolls a dodge (so none is used without asking, and none is cancelled), and
-/// `reroll::choice` raises the prompt (a team re-roll, the mascot, or what it lists besides).
-/// `None`: the step does something else (the fall), or the prompt is not held.
+/// Whether MoveDodge raises the re-roll dialog after the first dodge roll of a plain square
+/// failed: the acting player has no unused skill that re-rolls a dodge (so none is used without
+/// asking, and none is cancelled), and `reroll::choice` raises the prompt (a team re-roll, the
+/// mascot, or what it lists besides). `false`: the step does something else (the fall), or the
+/// prompt is not held.
 #[inline]
-fn failed_dodge_prompt(pos: &Position, c: &DodgePrompt, from: Coord, to: Coord, slot: Slot, rolled: i32) -> Option<Stack> {
+fn failed_dodge_asks(pos: &Position, c: &DodgePrompt) -> bool {
     use crate::reroll::{action, choice, unused_action_skill, Choice};
-    if !c.ok || unused_action_skill(pos, action::DODGE).is_some() {
-        return None;
-    }
-    if !matches!(choice(pos, action::DODGE, false), Choice::Asked(_)) {
-        return None;
-    }
-    dodge_prompt_stack(c, from, to, slot, rolled)
+    c.ok && unused_action_skill(pos, action::DODGE).is_none() && matches!(choice(pos, action::DODGE, false), Choice::Asked(_))
 }
 
 /// The acting-player flags a plain mover may have. Every other flag (standing up, jumping, held
@@ -597,22 +648,44 @@ const MOVING_FLAGS: u32 = PLAIN_FLAGS | ap::STANDING_UP | ap::WAS_PRONE;
 ///   a block (Ball and Chain), one with a once-only extra rush, one with the Wisdom
 ///   enhancement;
 /// - the stalling mark with the stalling check on (StallingPlayer may roll).
+const NO_END: u8 = 0;
+const END_COMMAND: u8 = 1;
+const END_TAIL: u8 = 2;
+
 #[inline]
-fn plain_mover(pos: &Position, flags: u32) -> Result<(Slot, Option<SkillId>), Miss> {
+fn plain_mover(pos: &Position, flags: u32, end: u8) -> Result<(Slot, Option<SkillId>), Miss> {
     let slot = pos.acting.slot;
     if slot == NO_SLOT {
         return Err(Miss::NoActingPlayer);
     }
-    if pos.acting.action != Some(PlayerAction::Move) {
+    // The end of a blitzer's action after his block (`END_COMMAND`: [`plain_end`]): the action
+    // is BLITZ, the block is marked, the target selection is still held (the BlitzBlock
+    // sequence retains it) and the defenders are whoever was blocked. The steps of the end read
+    // none of these but RemoveTargetSelectionState, which `plain_end` does.
+    // The EndPlayerAction sequence alone (`END_TAIL`: [`action_tail`]) reads the action only
+    // in the retirement (the step's own function), so a blocker and a blitzer on his way end
+    // there as a mover does; the mark of a triggered effect is read only by the retirement.
+    let action = pos.acting.action;
+    // (A blitzer who goes on after his block is a BLITZ_MOVE over the plain Move sequence:
+    // InitMoving's end of an action and EndMoving's first branch ask no action.)
+    let blitz_end = (end == END_COMMAND && matches!(action, Some(PlayerAction::Blitz | PlayerAction::BlitzMove)))
+        || (end == END_TAIL && matches!(action, Some(PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::Block)));
+    if action != Some(PlayerAction::Move) && !blitz_end {
         return Err(Miss::NotMoveAction);
     }
+    let blitz_end = blitz_end || end == END_TAIL;
+    let flags = match end {
+        END_TAIL => flags | ap::HAS_BLOCKED | ap::HAS_TRIGGERED_EFFECT,
+        _ if blitz_end => flags | ap::HAS_BLOCKED,
+        _ => flags,
+    };
     if pos.acting.flags & !flags != 0 {
         return Err(Miss::ActingFlags);
     }
-    if pos.target.is_some() {
+    if pos.target.is_some() && !blitz_end {
         return Err(Miss::TargetSelection);
     }
-    if pos.g.defender != NO_SLOT || pos.g.last_defender != NO_SLOT {
+    if (pos.g.defender != NO_SLOT || pos.g.last_defender != NO_SLOT) && !blitz_end {
         return Err(Miss::Defender);
     }
     if pos.g.turn_mode != TurnMode::Regular {
@@ -740,7 +813,7 @@ fn plain_square<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, 
 #[inline]
 fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w: &Waits) -> Result<Halt, Miss> {
     let pos = &ctx.pos;
-    let (slot, roll) = plain_mover(pos, MOVING_FLAGS)?;
+    let (slot, roll) = plain_mover(pos, MOVING_FLAGS, NO_END)?;
     // A mover that stands up and has not moved yet (the stand-up itself marks him moved): his
     // rush test reads the stand-up cost before the step and the counter after it, so "no rush
     // now" does not give "a move left afterwards".
@@ -822,14 +895,19 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
                 // re-rolls a dodge, the re-roll dialog when there is something to offer; the
                 // step then waits, the failed roll kept ([`failed_dodge_prompt`]). Everything
                 // else (the Dodge skill's re-roll, the fall) is the machine's.
-                let c = &w.dodge[m.current().is_some_and(|e| e.step == StepId::InitSelecting) as usize];
-                match failed_dodge_prompt(pos, c, from, to, slot, rolled) {
-                    Some(stack) => prompt = Some((stack, rolled, c.cur)),
-                    None => {
-                        ctx.dice = before;
-                        return Err(Miss::DodgeFailed);
+                // The stack is written here, before the position: a prompt that is not at hand
+                // leaves the command to the machine with the sequence put back.
+                let at_select = m.current().is_some_and(|e| e.step == StepId::InitSelecting);
+                let c = &w.dodge[at_select as usize];
+                let asks = failed_dodge_asks(pos, c);
+                if !asks || !dodge_prompt_stack(&mut m.stack, c, from, to, slot, rolled) {
+                    if asks {
+                        m.stack.copy_from(if at_select { &w.select_rest } else { &w.move_rest });
                     }
+                    ctx.dice = before;
+                    return Err(Miss::DodgeFailed);
                 }
+                prompt = Some((rolled, c.cur));
             }
         }
         // Really Stupid marks through `mark_skill_used` (the player's own set as well when
@@ -886,14 +964,13 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     // A failed dodge with its re-roll dialog: the Move sequence stops at MoveDodge, with the
     // position as Move left it (which is the above: EndMoving would only have updated the
     // move squares again).
-    if let Some((stack, rolled, cur)) = prompt {
+    if let Some((rolled, cur)) = prompt {
         use crate::steps::move_dodge;
         debug_assert!(matches!(crate::reroll::choice(pos, crate::reroll::action::DODGE, false), crate::reroll::Choice::Asked(_)));
         let mut e = cur;
         e.p[move_dodge::FROM] = crate::steps::sq_word(from);
         e.p[move_dodge::TO] = crate::steps::sq_word(to);
         e.p[move_dodge::ROLL] = rolled as i16;
-        m.stack.copy_from(&stack);
         m.wait_at(e);
         return Ok(Halt::Decision);
     }
@@ -909,7 +986,7 @@ fn plain_end<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits) -> R
     let pos = &mut ctx.pos;
     // (The end of an action runs no activation block: a roll still open stays open. Left to
     // the machine all the same; it does not occur in play at InitMoving.)
-    if plain_mover(pos, MOVING_FLAGS)?.1.is_some() {
+    if plain_mover(pos, MOVING_FLAGS, END_COMMAND)?.1.is_some() {
         return Err(Miss::Negatrait);
     }
     // The retirement of a Squig Rage player that stands up is unported.
@@ -925,10 +1002,83 @@ fn plain_end<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits) -> R
     {
         pos.acting.set_flag(ap::HAS_MOVED, false);
     }
+    remove_target_selection(pos);
     end_action(pos);
     set_constant(&mut m.stack, &w.select_rest);
     m.wait_at(w.select_cur);
     Ok(Halt::Decision)
+}
+
+/// RemoveTargetSelectionState of the EndPlayerAction sequence (it does not retain): the
+/// selected player loses his target marks, a committed selection marks the acting player, the
+/// selection goes.
+#[inline]
+fn remove_target_selection(pos: &mut Position) {
+    if let Some(t) = pos.target {
+        if t.selected != NO_SLOT {
+            if let Some(state) = pos.board.state(t.selected) {
+                pos.board.set_state(t.selected, state.remove_all_target_selections());
+            }
+        }
+        if t.committed {
+            pos.acting.set_flag(ap::HAS_TRIGGERED_EFFECT, true);
+        }
+        pos.target = None;
+    }
+}
+
+/// The rest of a run from the first step of an EndPlayerAction sequence (built to end the
+/// action, with or without the end of the turn) with nothing under it, for an acting player
+/// [`plain_mover`] takes at the end of an action: what [`plain_end`] does from that step on.
+/// With the end of the turn, EndFeeding leaves the PickMeUp of [`tail_or_why`]'s turn tail,
+/// which is taken at once when it answers; when it does not, the machine goes on from there.
+/// Left to the machine: a touchdown, a Squig Rage player (his retirement), an acting player
+/// with a state the stalling roll could meet (the stalling mark, by `plain_mover`).
+#[inline]
+fn action_tail<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, e: &Entry, w: &Waits) -> Result<Tail, Miss> {
+    if *e != w.end_cur || m.is_waiting() || m.forwarded().is_some() {
+        return Err(Miss::NotWaiting);
+    }
+    let entries = m.stack.entries();
+    let mut shape = 0;
+    while shape < END_SHAPES && entries != w.ends[shape].entries() {
+        shape += 1;
+    }
+    if shape == END_SHAPES {
+        return Err(Miss::Stack);
+    }
+    let (end_turn, check_forgo) = (shape & 2 != 0, shape & 4 != 0);
+    let pos = &mut ctx.pos;
+    if plain_mover(pos, MOVING_FLAGS, END_TAIL)?.1.is_some() {
+        return Err(Miss::Negatrait);
+    }
+    if pos.players[pos.acting.slot as usize].has_skill(SkillId::SquigRage) {
+        return Err(Miss::SpecialMover);
+    }
+    if check_touchdown(pos) {
+        return Err(Miss::Touchdown);
+    }
+    remove_target_selection(pos);
+    if !end_turn {
+        end_action(pos);
+        set_constant(&mut m.stack, &w.select_rest);
+        m.wait_at(w.select_cur);
+        return Ok(Tail::Decision);
+    }
+    // StallingPlayer, then EndFeeding's end of a REGULAR turn: no defender, the acting player
+    // retired and cleared, the two windows and PickMeUp.
+    pos.g.stalling = false;
+    pos.g.defender = NO_SLOT;
+    let retired = change_player_action_to_none(pos);
+    debug_assert!(retired.is_ok());
+    m.stack.copy_from(&w.turn_tail[pos.g.home_playing as usize][check_forgo as usize]);
+    match turn_end(m, ctx, w, check_forgo) {
+        Ok(_) => Ok(Tail::Decision),
+        Err(_) => {
+            m.resume_at(w.pick_me_up);
+            Ok(Tail::Moved)
+        }
+    }
 }
 
 /// The declaration of a plain MOVE (`act::ACTIVATE` with MOVE) given to the InitSelecting of a
@@ -1073,6 +1223,100 @@ fn no_forgone_staller(pos: &Position) -> Result<(), Miss> {
 /// - the players of [`turn_end_players`] and the staller of [`no_forgone_staller`].
 #[inline]
 fn plain_end_turn<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits) -> Result<Halt, Miss> {
+    // (InitSelecting publishes CHECK_FORGO with the command.)
+    turn_end(m, ctx, w, true)
+}
+
+/// The rest of a run from the PickMeUp EndFeeding pushes at the end of a REGULAR turn, with
+/// nothing but its two windows under it: what [`plain_end_turn`] does from that step on, for
+/// the end of a turn the machine came to by itself (a turnover, the end of the last action that
+/// ends the turn). The position there is one the command's run passes through with the same
+/// tests (nobody acting, no defender, no stalling mark: EndFeeding and StallingPlayer ran), and
+/// the stack is the one it has there but for CHECK_FORGO, which only ForgoneStalling reads:
+/// without it the step passes, so the staller test is not asked.
+#[inline]
+pub fn tail_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, e: &Entry) -> Result<Tail, Miss> {
+    match e.step {
+        StepId::PickMeUp => turn_tail(m, ctx, e, waits()).map(|_| Tail::Decision),
+        StepId::PlaceCarriedPlayer => action_tail(m, ctx, e, waits()),
+        _ => Err(Miss::WaitingStep),
+    }
+}
+
+#[inline]
+fn turn_tail<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, e: &Entry, w: &Waits) -> Result<(), Miss> {
+    if *e != w.pick_me_up || m.is_waiting() || m.forwarded().is_some() {
+        return Err(Miss::NotWaiting);
+    }
+    let t = &w.turn_tail[ctx.pos.g.home_playing as usize];
+    let entries = m.stack.entries();
+    let check_forgo = if entries == t[0].entries() {
+        false
+    } else if entries == t[1].entries() {
+        true
+    } else {
+        return Err(Miss::Stack);
+    };
+    if ctx.pos.g.stalling {
+        return Err(Miss::StallingMark);
+    }
+    if ctx.pos.g.defender != NO_SLOT {
+        return Err(Miss::Defender);
+    }
+    turn_end(m, ctx, w, check_forgo).map(|_| ())
+}
+
+/// `Steps::tail` of the BB2025 rule set: [`tail_or_why`]. A build with debug assertions holds
+/// every answer to the machine, as [`shortcut`] does.
+#[inline]
+pub fn tail<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, e: &Entry) -> Tail {
+    #[cfg(debug_assertions)]
+    {
+        if e.step != StepId::PickMeUp && e.step != StepId::PlaceCarriedPlayer {
+            return Tail::No;
+        }
+        let (m0, pos0, path0, calls0) = (*m, ctx.pos, ctx.path, ctx.dice.main_calls());
+        let answer = tail_or_why(m, ctx, e).unwrap_or(Tail::No);
+        assert!(mark_holds(m), "a tail left a marked stack that is not its constant");
+        if answer == Tail::No {
+            assert!(same_machine(m, &m0) && same_position(&ctx.pos, &pos0) && ctx.path == path0, "a tail gave up after a change");
+            assert!(ctx.dice.main_calls() == calls0, "a tail gave up after a roll");
+            return answer;
+        }
+        assert!(ctx.dice.main_calls() == calls0, "a tail rolled");
+        // A tail that moved on is not held to the machine here: the rest of the run may roll,
+        // and the machine has no way to stop where the tail did. The test of the action tail
+        // and `fast-bench --verify-fastpath` hold the whole run to the machine alone.
+        if answer == Tail::Moved {
+            assert!(!m.is_waiting() && m.current().is_some(), "a tail moved on to no step");
+            return answer;
+        }
+        let (m1, pos1, path1) = (*m, ctx.pos, ctx.path);
+        *m = m0;
+        ctx.pos = pos0;
+        ctx.path = path0;
+        m.resume_at(*e);
+        let mut fx = Fx::new();
+        let want = m.run::<crate::rules::Bb25<D>>(ctx, &mut fx);
+        assert!(want == Halt::Decision, "tail to a decision, machine {want:?}");
+        assert!(same_machine(m, &m1), "tail and machine differ in the stack");
+        assert!(same_position(&ctx.pos, &pos1), "tail and machine differ in the position");
+        assert!(ctx.path == path1, "tail and machine differ in the path");
+        assert!(ctx.dice.main_calls() == calls0, "the machine rolled where a tail did not");
+        // (The machine's run leaves no mark; the tail's stack is the marked constant.)
+        *m = m1;
+        answer
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        tail_or_why(m, ctx, e).unwrap_or(Tail::No)
+    }
+}
+
+/// [`plain_end_turn`] and [`tail_or_why`]: the tests and the change. `check_forgo`: what
+/// ForgoneStalling is given.
+#[inline]
+fn turn_end<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits, check_forgo: bool) -> Result<Halt, Miss> {
     if !w.turn_start_is_select {
         return Err(Miss::Stack);
     }
@@ -1103,7 +1347,9 @@ fn plain_end_turn<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits)
         return Err(Miss::TurnEndPlayer);
     }
     turn_end_players(pos)?;
-    no_forgone_staller(pos)?;
+    if check_forgo {
+        no_forgone_staller(pos)?;
+    }
 
     // From here on nothing is left to the machine.
     // StallingPlayer (nobody acts), EndFeeding.
@@ -1663,6 +1909,63 @@ mod tests {
 
     type R = Bb25<SeededDice>;
 
+    thread_local! {
+        static STEPS_LEFT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The BB2025 rule set with a budget of started steps: past it every step answers
+    /// unported. For runs on random positions no game has, which the machine alone does not
+    /// always bring to a halt; a run that used its budget up is not judged.
+    struct Capped;
+
+    impl crate::machine::Steps for Capped {
+        type Ctx = Ctx<SeededDice>;
+        type Action = Action;
+        fn ported(step: StepId) -> bool {
+            R::ported(step)
+        }
+        fn start(ctx: &mut Self::Ctx, e: &mut Entry, fx: &mut Fx) -> crate::machine::Flow {
+            let left = STEPS_LEFT.get();
+            if left == 0 {
+                return crate::machine::Flow::Unported;
+            }
+            STEPS_LEFT.set(left - 1);
+            R::start(ctx, e, fx)
+        }
+        fn command(ctx: &mut Self::Ctx, e: &mut Entry, a: &Action, fx: &mut Fx) -> crate::machine::Flow {
+            R::command(ctx, e, a, fx)
+        }
+        fn set_param(ctx: &mut Self::Ctx, e: &mut Entry, p: &Param) -> Recv {
+            R::set_param(ctx, e, p)
+        }
+        fn takes(step: StepId, key: ParamKey) -> bool {
+            R::takes(step, key)
+        }
+        fn tail(m: &mut Machine<Action>, ctx: &mut Self::Ctx, e: &Entry) -> Tail {
+            R::tail(m, ctx, e)
+        }
+        fn on_push(ctx: &mut Self::Ctx, seq: &[Entry]) {
+            R::on_push(ctx, seq)
+        }
+        fn finished(ctx: &Self::Ctx) -> bool {
+            R::finished(ctx)
+        }
+    }
+
+    const STEP_BUDGET: u32 = 3_000;
+
+    /// A ball held in an end zone (either form of the test), or a turn that ends the half.
+    fn drive_ends(pos: &Position) -> bool {
+        end_turn::check_touchdown(pos, false) || check_touchdown(pos) || (pos.turn[0].turn_nr >= 8 && pos.turn[1].turn_nr >= 8)
+    }
+
+    /// A run of the capped machine, alone or asking for tails; `None`: the budget ran out.
+    fn capped_run(m: &mut Machine<Action>, c: &mut Ctx<SeededDice>, fx: &mut Fx, tailed: bool) -> Option<Halt> {
+        STEPS_LEFT.set(STEP_BUDGET);
+        let h = if tailed { m.run_tailed::<Capped>(c, fx) } else { m.run::<Capped>(c, fx) };
+        (STEPS_LEFT.get() > 0).then_some(h)
+    }
+
     /// The negatraits a plain square rolls for.
     const ROLLED: [SkillId; 4] = [SkillId::BoneHead, SkillId::TakeRoot, SkillId::ReallyStupid, SkillId::UnchannelledFury];
 
@@ -2185,6 +2488,221 @@ mod tests {
         assert!(left.iter().all(|k| *k > 50), "{left:?}");
     }
 
+    /// The end of a blitzer's action after his block ([`plain_end`] with the action BLITZ):
+    /// random movers made blitzers, with and without the block mark, a target selection (none,
+    /// selected or not, committed or not, the selected player with and without his target
+    /// marks), defenders left behind, stood-up blitzers, at both waits. Where the fast path
+    /// answers, the machine leaves the same state; where it does not, nothing changed.
+    #[test]
+    fn the_end_of_a_blitzers_action_equals_the_machine() {
+        use crate::pstate::BIT_SELECTED_BLITZ_TARGET;
+        let w = waits();
+        let mut r = Rng(0xB117_2E4D_0FAC_7104);
+        let mut fx = Box::new(Fx::new());
+        let (mut n, mut hits) = (0u32, 0u32);
+        let mut blitz_moves = 0u32;
+        let mut misses = [0u32; Miss::COUNT];
+        // Answered ends: with a selection, a committed one, a selected player who lost a target
+        // mark, a defender or last defender left behind, a blitzer who stood up, one who took
+        // no square, one without the block mark, with the stalling mark reset.
+        let (mut selections, mut committed, mut unmarked, mut defenders, mut stood, mut no_square, mut no_block, mut stalling) =
+            (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+        for i in 0..120_000u32 {
+            let mut pos = position(&mut r);
+            let slot = pos.acting.slot;
+            if slot == NO_SLOT {
+                continue;
+            }
+            pos.acting.action = Some(match r.below(12) {
+                0..=4 => PlayerAction::BlitzMove,
+                5 => PlayerAction::Move,
+                6 => PlayerAction::Block,
+                _ => PlayerAction::Blitz,
+            });
+            if r.below(8) != 0 {
+                pos.acting.flags |= ap::HAS_BLOCKED;
+            }
+            if r.below(30) == 0 {
+                pos.acting.flags |= 1 << r.below(25);
+            }
+            let other = ((if is_home_slot(slot) { 32 } else { 0 }) + r.below(32)) as Slot;
+            if pos.board.state(other).is_some() && r.below(2) == 0 {
+                let st = pos.board.state(other).unwrap();
+                pos.board.set_state(other, PState(st.0 | BIT_SELECTED_BLITZ_TARGET));
+            }
+            pos.target = match r.below(6) {
+                0 => None,
+                1 => Some(TargetSel::NEW),
+                _ => Some(TargetSel {
+                    status: [ts::SELECTED, ts::SELECTED, ts::STARTED, ts::FAILED][r.below(4) as usize],
+                    selected: if r.below(8) == 0 { NO_SLOT } else { other },
+                    committed: r.below(2) == 0,
+                    old_state: if r.below(2) == 0 { Some(PState(STANDING | BIT_ACTIVE)) } else { None },
+                    used_skills: SkillSet::EMPTY,
+                }),
+            };
+            if r.below(2) == 0 {
+                pos.g.defender = other;
+            }
+            if r.below(2) == 0 {
+                pos.g.last_defender = other;
+            }
+            pos.folded_blitz_target = if r.below(10) == 0 { other } else { NO_SLOT };
+            let a = Action::new(act::END_PLAYER_ACTION, 0, 0);
+            let at_select = r.below(10) == 0;
+            let (cur, rest) = if at_select { (w.select_cur, w.select_rest) } else { (w.move_cur, w.move_rest) };
+            let m0: Machine<Action> = Machine::at_decision(rest, cur);
+            let ctx0 = Ctx { pos, dice: SeededDice::new(i as u64), path: Path::EMPTY };
+            let mut m = m0;
+            let mut c = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            n += 1;
+            let answer = fast_or_why(&mut m, &mut c, &a);
+            assert!(mark_holds(&m), "case {i}: the mark");
+            match answer {
+                Err(why) => {
+                    misses[why as usize] += 1;
+                    assert!(same_machine(&m, &m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path, "case {i}: changed and gave up");
+                    assert!(c.dice == ctx0.dice, "case {i}: rolled and gave up");
+                }
+                Ok(h) => {
+                    let mut gm = m0;
+                    let mut gc = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+                    let want = gm.apply_generic::<R>(&mut gc, a, &mut fx);
+                    assert_eq!(h, want, "case {i}: halt");
+                    assert!(same_machine(&m, &gm), "case {i}: machine\n fast {:?}\n want {:?}", m.current(), gm.current());
+                    assert!(
+                        same_position(&c.pos, &gc.pos),
+                        "case {i}: position\n fast {:?} {:?} {:?}\n want {:?} {:?} {:?}",
+                        c.pos.acting,
+                        c.pos.g,
+                        c.pos.target,
+                        gc.pos.acting,
+                        gc.pos.g,
+                        gc.pos.target
+                    );
+                    assert!(c.path == gc.path && c.dice == gc.dice && c.dice == ctx0.dice, "case {i}: path or dice");
+                    assert!(!at_select && c.pos.acting == crate::state::Acting::NONE && c.pos.target.is_none(), "case {i}");
+                    let p0 = &ctx0.pos;
+                    if !matches!(p0.acting.action, Some(PlayerAction::Blitz | PlayerAction::BlitzMove)) {
+                        assert!(p0.acting.action == Some(PlayerAction::Move) && p0.target.is_none(), "case {i}: an end that is no mover's and no blitzer's");
+                        continue;
+                    }
+                    hits += 1;
+                    blitz_moves += (p0.acting.action == Some(PlayerAction::BlitzMove)) as u32;
+                    selections += p0.target.is_some() as u32;
+                    committed += p0.target.is_some_and(|t| t.committed) as u32;
+                    unmarked += p0.target.is_some_and(|t| t.selected != NO_SLOT && p0.board.state(t.selected) != c.pos.board.state(t.selected)) as u32;
+                    defenders += (p0.g.defender != NO_SLOT || p0.g.last_defender != NO_SLOT) as u32;
+                    stood += (p0.acting.flags & (ap::STANDING_UP | ap::WAS_PRONE) != 0) as u32;
+                    no_square += (!p0.acting.flag(ap::TOOK_SQUARE)) as u32;
+                    no_block += (!p0.acting.flag(ap::HAS_BLOCKED)) as u32;
+                    stalling += (p0.g.stalling && !c.pos.g.stalling) as u32;
+                }
+            }
+        }
+        println!(
+            "FASTPATH blitz ends positions={n} fast={hits} (BLITZ_MOVE {blitz_moves}) | with a target selection {selections} (committed {committed}, the selected player's marks \
+             taken {unmarked}), defenders left behind {defenders}, stood up {stood}, no square taken {no_square}, no block mark {no_block}, stalling \
+             mark reset {stalling}"
+        );
+        let mut ranked: Vec<(u32, usize)> = misses.iter().copied().zip(0..).filter(|m| m.0 > 0).collect();
+        ranked.sort_by(|a, b| b.cmp(a));
+        println!("FASTPATH blitz end misses by first failed test: {ranked:?} (index = Miss as usize)");
+        assert!(hits > 5_000 && blitz_moves > 2_000, "{hits} {blitz_moves}");
+        for (what, count) in [
+            ("selections", selections),
+            ("committed", committed),
+            ("unmarked", unmarked),
+            ("defenders", defenders),
+            ("stood", stood),
+            ("no_square", no_square),
+            ("no_block", no_block),
+        ] {
+            assert!(count > 100, "{what}: {count}");
+        }
+        for why in [Miss::NotMoveAction, Miss::ActingFlags, Miss::Command, Miss::Touchdown, Miss::StallingMark, Miss::Negatrait, Miss::TurnMode] {
+            assert!(misses[why as usize] > 5, "{why:?}: {}", misses[why as usize]);
+        }
+    }
+
+    /// One block of a pair, by the machine, stage by stage: the declaration, the first die
+    /// (a push), the push to the square straight behind, the follow-up choice.
+    fn explore_chain(blitz: bool, variant: bool, follow: bool) -> Vec<Machine<Action>> {
+        let w = waits();
+        let (att, def): (Slot, Slot) = if variant { (3, 40) } else { (0, 32) };
+        let at = if variant { Coord::new(9, 7) } else { Coord::new(5, 5) };
+        let to = if variant { Coord::new(10, 8) } else { Coord::new(6, 5) };
+        let behind = if variant { Coord::new(11, 9) } else { Coord::new(7, 5) };
+        let old = PState(STANDING | BIT_ACTIVE | if variant { crate::pstate::BIT_USED_PRO } else { 0 });
+        for seed in 0..200u64 {
+            let mut pos = Position::blank();
+            pos.board.set_coord(att, at);
+            pos.board.set_coord(def, to);
+            pos.board.set_state(def, old);
+            pos.players[att as usize].stats = [6, 3, 3, 4, 9];
+            pos.players[def as usize].stats = [6, 3, 3, 4, 9];
+            let a = if blitz {
+                pos.board.set_state(att, PState(MOVING | BIT_ACTIVE));
+                pos.acting.slot = att;
+                pos.acting.action = Some(PlayerAction::BlitzMove);
+                pos.target = Some(TargetSel { status: ts::SELECTED, selected: def, ..TargetSel::NEW });
+                pos.folded_blitz_target = def;
+                Action::new(act::BLOCK, def as i16, 0)
+            } else {
+                pos.board.set_state(att, PState(STANDING | BIT_ACTIVE));
+                Action::new(act::ACTIVATE_BLOCK, att as i16, def as i16)
+            };
+            let mut m: Machine<Action> = Machine::at_decision(w.select_rest, w.select_cur);
+            let mut c = Ctx { pos, dice: SeededDice::new(seed), path: Path::EMPTY };
+            let mut fx = Box::new(Fx::new());
+            let mut out = Vec::new();
+            assert_eq!(m.apply_generic::<R>(&mut c, a, &mut fx), Halt::Decision);
+            out.push(m);
+            let die = crate::steps::packed_die(m.current().unwrap().p[block_roll::BLOCK_ROLL], 0);
+            if die != 3 && die != 4 {
+                continue;
+            }
+            assert_eq!(m.apply_generic::<R>(&mut c, Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Halt::Decision);
+            out.push(m);
+            assert_eq!(m.apply_generic::<R>(&mut c, Action::new(act::PUSH_TO, behind.pack(), 0), &mut fx), Halt::Decision);
+            out.push(m);
+            assert_eq!(m.apply_generic::<R>(&mut c, Action::new(act::FOLLOWUP, follow as i16, 0), &mut fx), Halt::Decision);
+            out.push(m);
+            return out;
+        }
+        panic!("no push among the seeds");
+    }
+
+    /// A probe, not a check (run it with `--ignored --nocapture`): which entries of the block
+    /// chain's stacks depend on the pair, stage by stage. For the canonical prompts of the
+    /// block's tail, which are not written yet.
+    #[test]
+    #[ignore]
+    fn explore_block_chain() {
+        let w = waits();
+        for blitz in [false, true] {
+            for follow in [false, true] {
+                let a = explore_chain(blitz, false, follow);
+                let b = explore_chain(blitz, true, follow);
+                for (stage, (ma, mb)) in a.iter().zip(&b).enumerate() {
+                    let (ca, cb) = (ma.current().unwrap(), mb.current().unwrap());
+                    println!("EXPLORE blitz={blitz} follow={follow} stage {stage}: waits at {:?} over {} entries; cur a {:?} {} {:?} b {:?} {} {:?}", ca.step, ma.stack.len(), ca.p, ca.phase, ca.flags, cb.p, cb.phase, cb.flags);
+                    assert_eq!(ma.stack.len(), mb.stack.len());
+                    for (i, (ea, eb)) in ma.stack.entries().iter().zip(mb.stack.entries()).enumerate() {
+                        if ea != eb {
+                            println!("EXPLORE   entry {i} {:?}: a {:?} ph {} fl {} | b {:?} ph {} fl {}", ea.step, ea.p, ea.phase, ea.flags, eb.p, eb.phase, eb.flags);
+                        }
+                    }
+                    if stage == 3 {
+                        let sel = ma.stack.entries() == w.select_rest.entries() && *ca == w.select_cur;
+                        let mov = ma.stack.entries() == w.move_rest.entries() && *ca == w.move_cur;
+                        println!("EXPLORE   end: the Select constant {sel}, the Move constant {mov}");
+                    }
+                }
+            }
+        }
+    }
+
     /// A random position as a turn ends: players of both teams all over the pitch and in the
     /// boxes, in the states play leaves them in (and now and then any state), a ball that is
     /// held, loose or off the pitch, turn data, marks and scalars a turn change resets, and
@@ -2345,6 +2863,303 @@ mod tests {
     /// nothing changed. Over random positions as a turn ends, at both waiting steps, with
     /// stacks that are and are not the bare sequence. Every reason of its own occurs, and so
     /// does every change the turn end makes.
+    /// The action tail ([`action_tail`]): the EndPlayerAction sequence is started on random
+    /// positions of an acting player (movers, blitzers before and after the block, blockers,
+    /// other actions; block and effect marks, target selections, defenders left behind, a
+    /// player who fell), in each of its eight ending shapes, now and then in a shape that does
+    /// not end the action or with something under it. The machine alone and the machine that
+    /// asks for tails must leave the same state; the tail's own answer is held to both.
+    #[test]
+    fn the_action_tail_equals_the_machine_on_random_positions() {
+        use crate::pstate::{BIT_SELECTED_BLITZ_TARGET, STUNNED};
+        let w = waits();
+        let mut r = Rng(0xAC71_0E7A_11ED_0001);
+        let mut fx = Box::new(Fx::new());
+        let mut n = 0u32;
+        // Per shape: ended at the Select decision, ended through the turn tail, moved on to
+        // PickMeUp (the turn tail refused).
+        let mut by_shape = [[0u32; 3]; END_SHAPES];
+        // Tails taken per action [MOVE, BLITZ, BLITZ_MOVE, BLOCK]; with a target selection,
+        // a defender left behind, a fallen acting player, the marks of a block or an effect.
+        let mut by_action = [0u32; 4];
+        let (mut selections, mut defenders, mut fallen, mut marks) = (0u32, 0u32, 0u32, 0u32);
+        let (mut unhalted, mut not_run) = (0u32, 0u32);
+        let mut misses = [0u32; Miss::COUNT];
+        for i in 0..50_000u32 {
+            let mut pos = position(&mut r);
+            let slot = pos.acting.slot;
+            if slot == NO_SLOT {
+                continue;
+            }
+            pos.acting.action = Some(match r.below(9) {
+                0 | 1 => PlayerAction::Move,
+                2 | 3 => PlayerAction::BlitzMove,
+                4 | 5 => PlayerAction::Block,
+                6 => PlayerAction::Foul,
+                _ => PlayerAction::Blitz,
+            });
+            if r.below(2) == 0 {
+                pos.acting.flags |= ap::HAS_BLOCKED;
+            }
+            if r.below(4) == 0 {
+                pos.acting.flags |= ap::HAS_TRIGGERED_EFFECT;
+            }
+            if r.below(30) == 0 {
+                pos.acting.flags |= 1 << r.below(25);
+            }
+            if r.below(6) == 0 {
+                if let Some(st) = pos.board.state(slot) {
+                    pos.board.set_state(slot, st.change_base(if r.below(2) == 0 { PRONE } else { STUNNED }));
+                }
+            }
+            let other = ((if is_home_slot(slot) { 32 } else { 0 }) + r.below(32)) as Slot;
+            if pos.board.state(other).is_some() && r.below(2) == 0 {
+                let st = pos.board.state(other).unwrap();
+                pos.board.set_state(other, PState(st.0 | BIT_SELECTED_BLITZ_TARGET));
+            }
+            pos.target = match r.below(6) {
+                0 | 1 => None,
+                2 => Some(TargetSel::NEW),
+                _ => Some(TargetSel {
+                    status: [ts::SELECTED, ts::SELECTED, ts::STARTED, ts::FAILED][r.below(4) as usize],
+                    selected: if r.below(8) == 0 { NO_SLOT } else { other },
+                    committed: r.below(2) == 0,
+                    old_state: if r.below(2) == 0 { Some(PState(STANDING | BIT_ACTIVE)) } else { None },
+                    used_skills: SkillSet::EMPTY,
+                }),
+            };
+            if r.below(2) == 0 {
+                pos.g.defender = other;
+            }
+            if r.below(2) == 0 {
+                pos.g.last_defender = other;
+            }
+            let shape = r.below(END_SHAPES as u64) as usize;
+            let (mut cur, mut rest) = (w.end_cur, w.ends[shape]);
+            if r.below(12) == 0 {
+                // A sequence that does not end the action.
+                (cur, rest) = waiting(|fx| {
+                    seqs::end_player_action(
+                        fx,
+                        &seqs::EndPlayerActionParams {
+                            feeding_allowed: shape & 1 != 0,
+                            end_player_action: false,
+                            end_turn: shape & 2 != 0,
+                            check_forgo: shape & 4 != 0,
+                        },
+                    )
+                });
+            }
+            let mut m0: Machine<Action> = Machine::new();
+            m0.stack = rest;
+            if r.below(15) == 0 {
+                assert!(m0.stack.insert(0, Entry::new(StepId::EndTurn)));
+            }
+            m0.resume_at(cur);
+            let ctx0 = Ctx { pos, dice: SeededDice::new(i as u64), path: Path::EMPTY };
+            n += 1;
+            // The tail's own answer.
+            let mut tm = m0;
+            let mut tc = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            let answer = tail_or_why(&mut tm, &mut tc, &cur);
+            assert!(mark_holds(&tm), "case {i}: the mark");
+            assert!(tc.dice == ctx0.dice, "case {i}: a tail rolled");
+            // (The end of a drive or a half: see the test of the turn tail. Not run; no tail
+            // may have gone to a decision. Nor is a refused position with an acting flag
+            // outside the tail's own set run: with some of them, the fumblerooskie mark over a
+            // moving ball for one, a step of the machine alone does not return on these
+            // boards.)
+            let odd_flags = ctx0.pos.acting.flags & !(MOVING_FLAGS | ap::HAS_BLOCKED | ap::HAS_TRIGGERED_EFFECT) != 0;
+            if drive_ends(&ctx0.pos) || (odd_flags && answer.is_err()) {
+                match answer {
+                    Err(why) => misses[why as usize] += 1,
+                    Ok(Tail::Moved) => {}
+                    Ok(_) => panic!("case {i}: a tail to a decision at the end of a drive"),
+                }
+                not_run += 1;
+                continue;
+            }
+            // The machine alone, and the machine that asks.
+            let mut gm = m0;
+            let mut gc = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            let Some(want) = capped_run(&mut gm, &mut gc, &mut fx, false) else {
+                assert!(!matches!(answer, Ok(Tail::Decision)), "case {i}: a tail to a decision where the machine does not halt");
+                unhalted += 1;
+                continue;
+            };
+            let mut m = m0;
+            let mut c = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            let got = capped_run(&mut m, &mut c, &mut fx, true).expect("the machine alone halts, the machine with tails does not");
+            assert_eq!(got, want, "case {i}: halt");
+            assert!(same_machine(&m, &gm), "case {i}: machine\n tail {:?}\n want {:?}", m.current(), gm.current());
+            assert!(
+                same_position(&c.pos, &gc.pos),
+                "case {i}: position\n tail {:?} {:?} {:?}\n want {:?} {:?} {:?}",
+                c.pos.acting,
+                c.pos.g,
+                c.pos.target,
+                gc.pos.acting,
+                gc.pos.g,
+                gc.pos.target
+            );
+            assert!(c.path == gc.path && c.dice == gc.dice, "case {i}: path or dice");
+            assert!(mark_holds(&m), "case {i}: the mark of the run");
+            let p0 = &ctx0.pos;
+            match answer {
+                Err(why) => {
+                    misses[why as usize] += 1;
+                    assert!(same_machine(&tm, &m0) && same_position(&tc.pos, &ctx0.pos) && tc.path == ctx0.path, "case {i}: changed and gave up");
+                    continue;
+                }
+                Ok(Tail::No) => panic!("case {i}: an answer that is none"),
+                Ok(Tail::Decision) => {
+                    assert!(want == Halt::Decision && same_machine(&tm, &gm) && same_position(&tc.pos, &gc.pos), "case {i}: the tail's decision");
+                    assert!(tm.current() == Some(&w.select_cur) && tm.stack.mark() == MARK_SELECT && tc.pos.acting == crate::state::Acting::NONE, "case {i}");
+                    by_shape[shape][(shape & 2 != 0) as usize] += 1;
+                    assert_eq!(tc.pos.g.home_playing != p0.g.home_playing, shape & 2 != 0, "case {i}: whose turn");
+                }
+                Ok(Tail::Moved) => {
+                    assert!(shape & 2 != 0 && tm.current() == Some(&w.pick_me_up) && !tm.is_waiting(), "case {i}: moved on");
+                    assert!(tc.pos.acting == crate::state::Acting::NONE && tc.pos.g.home_playing == p0.g.home_playing, "case {i}");
+                    by_shape[shape][2] += 1;
+                }
+            }
+            by_action[match p0.acting.action {
+                Some(PlayerAction::Move) => 0,
+                Some(PlayerAction::Blitz) => 1,
+                Some(PlayerAction::BlitzMove) => 2,
+                Some(PlayerAction::Block) => 3,
+                other => panic!("case {i}: a tail for {other:?}"),
+            }] += 1;
+            selections += p0.target.is_some() as u32;
+            defenders += (p0.g.defender != NO_SLOT || p0.g.last_defender != NO_SLOT) as u32;
+            fallen += p0.board.state(slot).is_some_and(|s| s.is_prone_or_stunned()) as u32;
+            marks += (p0.acting.flags & (ap::HAS_BLOCKED | ap::HAS_TRIGGERED_EFFECT) != 0) as u32;
+        }
+        println!(
+            "FASTPATH action tails runs={n} per shape [to Select, through the turn tail, moved on to PickMeUp]={by_shape:?} | per action [MOVE, BLITZ, \
+             BLITZ_MOVE, BLOCK]={by_action:?}, with a target selection {selections}, defenders left behind {defenders}, a fallen player {fallen}, \
+             block or effect marks {marks} | not judged: the machine alone did not halt within {STEP_BUDGET} steps {unhalted}; not run (end of a drive, odd flags) {not_run}"
+        );
+        let mut ranked: Vec<(u32, usize)> = misses.iter().copied().zip(0..).filter(|m| m.0 > 0).collect();
+        ranked.sort_by(|a, b| b.cmp(a));
+        println!("FASTPATH action tail misses by first failed test: {ranked:?} (index = Miss as usize)");
+        for (shape, k) in by_shape.iter().enumerate() {
+            if shape & 2 == 0 {
+                assert!(k[0] > 300, "shape {shape}: {k:?}");
+            } else {
+                assert!(k[1] > 50 && k[2] > 50, "shape {shape}: {k:?}");
+            }
+        }
+        assert!(by_action.iter().all(|k| *k > 300), "{by_action:?}");
+        assert!(selections > 300 && defenders > 300 && fallen > 100 && marks > 300, "{selections} {defenders} {fallen} {marks}");
+        for why in [Miss::NotMoveAction, Miss::ActingFlags, Miss::Stack, Miss::Touchdown, Miss::StallingMark, Miss::Negatrait, Miss::TurnMode] {
+            assert!(misses[why as usize] > 5, "{why:?}: {}", misses[why as usize]);
+        }
+    }
+
+    /// The turn tail ([`tail_or_why`]): an EndFeeding that ends the turn is run on random
+    /// turn-end positions (now and then with a player still acting, a stalling mark, a
+    /// defender, something else on the stack), by the machine alone and by the machine that
+    /// asks for tails. Both must leave the same state; the tail must be taken, with and
+    /// without CHECK_FORGO, for both teams.
+    #[test]
+    fn the_turn_tail_equals_the_machine_on_random_positions() {
+        use crate::steps::end_feeding::{CHECK_FORGO, END_TURN};
+        let w = waits();
+        let mut r = Rng(0x7A11_0F7E_E2D0_F7A1);
+        let mut fx = Box::new(Fx::new());
+        let n = 60_000u32;
+        // Tails taken by [team that played][CHECK_FORGO]; with a player who was acting; runs
+        // that ended elsewhere (a decision, an unported step, the end of the stack).
+        let mut taken = [[0u32; 2]; 2];
+        let (mut was_acting, mut other, mut deeper, mut staller_skipped) = (0u32, 0u32, 0u32, 0u32);
+        let (mut touchdowns, mut unhalted) = (0u32, 0u32);
+        for i in 0..n {
+            let mut pos = turn_end_position(&mut r);
+            if r.below(3) == 0 {
+                // A player of the playing team still acting (a turnover in his action).
+                let base = if pos.g.home_playing { 0 } else { TEAM_SLOTS };
+                let slot = (base + r.below(TEAM_SLOTS as u64) as usize) as Slot;
+                if let Some(st) = pos.board.state(slot) {
+                    if r.below(2) == 0 {
+                        pos.board.set_state(slot, st.change_base([MOVING, PRONE, STANDING][r.below(3) as usize]));
+                    }
+                    pos.acting = crate::state::Acting::NONE;
+                    pos.acting.slot = slot;
+                    pos.acting.action = Some([PlayerAction::Move, PlayerAction::Blitz, PlayerAction::Block][r.below(3) as usize]);
+                    pos.acting.flags = [0, ap::ACTED, ap::ACTED | ap::HAS_MOVED, ap::STANDING_UP | ap::WAS_PRONE][r.below(4) as usize];
+                    pos.acting.old_state = Some(st);
+                }
+            }
+            if r.below(12) == 0 {
+                pos.g.defender = r.below(SLOTS as u64) as Slot;
+            }
+            let forgo = r.below(2) == 0;
+            let mut e = Entry::new(StepId::EndFeeding);
+            e.p[END_TURN] = 1;
+            e.p[CHECK_FORGO] = forgo as i16;
+            let mut m0: Machine<Action> = Machine::new();
+            let below = r.below(20) == 0;
+            if below {
+                assert!(m0.stack.push(Entry::new(StepId::EndTurn)));
+            }
+            m0.resume_at(e);
+            let ctx0 = Ctx { pos, dice: SeededDice::new(i as u64), path: Path::EMPTY };
+            let mut gm = m0;
+            let mut gc = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            // (The end of a drive or a half on a random board: a step of the machine alone
+            // does not always return there (no game has such a board), so a ball held in an
+            // end zone and a turn that ends the half are not run. The tail refuses both, which
+            // the test of the plain turn end counts.)
+            if drive_ends(&ctx0.pos) {
+                touchdowns += 1;
+                continue;
+            }
+            let Some(want) = capped_run(&mut gm, &mut gc, &mut fx, false) else {
+                unhalted += 1;
+                continue;
+            };
+            let mut m = m0;
+            let mut c = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            let got = capped_run(&mut m, &mut c, &mut fx, true).expect("the machine alone halts, the machine with tails does not");
+            assert_eq!(got, want, "case {i}: halt");
+            assert!(same_machine(&m, &gm), "case {i}: machine\n tail {:?}\n want {:?}", m.current(), gm.current());
+            assert!(
+                same_position(&c.pos, &gc.pos),
+                "case {i}: position\n tail {:?} {:?} {:?}\n want {:?} {:?} {:?}",
+                c.pos.acting,
+                c.pos.g,
+                c.pos.turn,
+                gc.pos.acting,
+                gc.pos.g,
+                gc.pos.turn
+            );
+            assert!(c.path == gc.path && c.dice == gc.dice, "case {i}: path or dice");
+            assert!(mark_holds(&m), "case {i}: the mark");
+            if m.stack.mark() == MARK_SELECT {
+                assert!(got == Halt::Decision && m.current() == Some(&w.select_cur) && !below, "case {i}");
+                assert!(ctx0.pos.g.turn_mode == TurnMode::Regular && c.pos.g.home_playing != ctx0.pos.g.home_playing, "case {i}");
+                taken[ctx0.pos.g.home_playing as usize][forgo as usize] += 1;
+                was_acting += (ctx0.pos.acting.slot != NO_SLOT) as u32;
+                // Without CHECK_FORGO the staller test is not asked: a turn it would have
+                // handed back.
+                let mut after = ctx0.pos;
+                after.acting = crate::state::Acting::NONE;
+                staller_skipped += (!forgo && no_forgone_staller(&after).is_err()) as u32;
+            } else {
+                other += 1;
+                deeper += below as u32;
+            }
+        }
+        println!(
+            "FASTPATH turn tails runs={n} taken [away, home] x [no CHECK_FORGO, CHECK_FORGO]={taken:?}, of a player who was acting {was_acting}, \
+             without the staller test where it would have refused {staller_skipped} | left to the machine {other} (something under the windows {deeper}) | not run: a ball held in an end zone {touchdowns}; not judged: no halt within {STEP_BUDGET} steps {unhalted}"
+        );
+        assert!(taken.iter().flatten().all(|k| *k > 1_000), "{taken:?}");
+        assert!(was_acting > 1_000 && deeper > 1_000, "{was_acting} {deeper}");
+    }
+
     #[test]
     fn the_end_of_a_plain_turn_equals_the_machine_on_random_positions() {
         use crate::pstate::STUNNED;

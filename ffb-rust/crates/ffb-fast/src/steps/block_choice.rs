@@ -36,7 +36,7 @@ use crate::pstate::{PState, FALLING};
 use crate::rules::Ctx;
 use crate::stack::Entry;
 use crate::state::Position;
-use crate::steps::block_ball_and_chain::state_word;
+use crate::steps::block_ball_and_chain::{state_word, word_state};
 use crate::steps::block_roll::{result, RESULT_NAMES};
 use crate::steps::pushback::square_word;
 use crate::steps::{Field, FieldKind};
@@ -57,7 +57,7 @@ pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnPushback", GOTO_ON_PUSHBACK),
     // A known key no word holds: it is listed on a word the next field overwrites.
     Field::new("blockRoll", OLD_DEFENDER_STATE, FieldKind::NonEmpty, 0),
-    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::new("blockResult", BLOCK_RESULT, FieldKind::Names(RESULT_NAMES), 0),
     Field::new("nrOfDice", REPORT, FieldKind::Int, 0).packed(0, 3),
     Field::new("diceIndex", REPORT, FieldKind::Int, 0).packed(3, 3),
@@ -109,7 +109,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[BLOCK_RESULT] == 0 {
         return Flow::Unported;
     }
-    let old_state = PState(e.p[OLD_DEFENDER_STATE] as u32);
+    let old_state = word_state(e.p[OLD_DEFENDER_STATE]);
     let pushback = Label::from_u8(e.p[GOTO_ON_PUSHBACK] as u8);
     let defender = pos.g.defender;
     let attacker = pos.acting.slot;
@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn the_parameters_are_stored() {
         let mut e = step(result::POW_PUSHBACK);
-        assert_eq!(e.p, [Label::DODGE_BLOCK as i16, Label::JUGGERNAUT as i16, Label::PUSHBACK as i16, OLD as i16, 4, 2 | 1 << 3]);
+        assert_eq!(e.p, [Label::DODGE_BLOCK as i16, Label::JUGGERNAUT as i16, Label::PUSHBACK as i16, state_word(OLD as i32).unwrap(), 4, 2 | 1 << 3]);
         assert_eq!(give(&mut e, ParamKey::NrOfDice, -3), Recv::Pass);
         assert_eq!(e.p[REPORT], 0b101 | 1 << 3);
         assert_eq!(give(&mut e, ParamKey::ShowNameInReport, 1), Recv::Pass);

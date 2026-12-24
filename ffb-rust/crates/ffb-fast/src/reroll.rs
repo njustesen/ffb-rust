@@ -253,6 +253,11 @@ pub fn unused_action_skill(pos: &Position, a: i16) -> Option<SkillId> {
 /// there one.
 pub fn has_unused_skill_with(pos: &Position, slot: Slot, property: Prop) -> bool {
     let (p, used) = (&pos.players[slot as usize], &pos.used[slot as usize]);
+    // The player's properties hold those of every skill he has (`PlayerData::refresh`): without
+    // the property among them no skill has it.
+    if !p.has_prop(property) {
+        return false;
+    }
     let mut i = 0;
     while i < SkillId::COUNT {
         let s = SkillId::ALL[i];

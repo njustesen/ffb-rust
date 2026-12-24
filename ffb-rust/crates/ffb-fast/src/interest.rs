@@ -148,6 +148,9 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::BloodLust, &[K::GotoLabelOnFailure, K::BloodLustAction]),
     (StepId::PlaceCarriedPlayer, &[]),
     (StepId::DwarfenWisdom, &[K::HandleReceivingTeam]),
+    (StepId::BuyInducements, &[]),
+    (StepId::RiotousRookies, &[]),
+    (StepId::Prayers, &[K::TvHome, K::TvAway, K::PrayersBoughtHome, K::PrayersBoughtAway]),
 ];
 
 const fn build() -> [StepSet; K::COUNT] {

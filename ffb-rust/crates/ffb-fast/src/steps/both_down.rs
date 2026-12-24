@@ -14,15 +14,15 @@ use crate::dice::Dice;
 use crate::enums::ParamKey;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::pstate::{PState, FALLING};
+use crate::pstate::FALLING;
 use crate::rules::Ctx;
 use crate::stack::Entry;
-use crate::steps::block_ball_and_chain::state_word;
+use crate::steps::block_ball_and_chain::{state_word, word_state};
 use crate::steps::{Field, FieldKind};
 
 pub const OLD_DEFENDER_STATE: usize = 0;
 
-pub const FIELDS: &[Field] = &[Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0)];
+pub const FIELDS: &[Field] = &[Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0)];
 pub const UNSET: &[&str] = &[];
 
 /// `start` (`execute_step`).
@@ -40,7 +40,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             if e.p[OLD_DEFENDER_STATE] == 0 {
                 return Flow::Unported;
             }
-            pos.board.set_state(defender, PState(e.p[OLD_DEFENDER_STATE] as u32));
+            pos.board.set_state(defender, word_state(e.p[OLD_DEFENDER_STATE]));
         }
     }
     let attacker = pos.acting.slot;
@@ -70,7 +70,7 @@ mod tests {
     use crate::dice::SeededDice;
     use crate::enums::{SkillId, StepId};
     use crate::geom::{Coord, Path};
-    use crate::pstate::{BIT_ACTIVE, BIT_CONFUSED, BLOCKED, MOVING, STANDING};
+    use crate::pstate::{PState, BIT_ACTIVE, BIT_CONFUSED, BLOCKED, MOVING, STANDING};
     use crate::state::{Position, SkillSet};
 
     const ATT: Slot = 1;
@@ -130,6 +130,18 @@ mod tests {
         let mut c = game(false, true);
         let mut e = Entry::new(StepId::BothDown);
         assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x8101 }), Recv::Unknown);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x80101 }), Recv::Unknown);
+    }
+
+    /// An eye-gouged defender with Block gets the whole old state back.
+    #[test]
+    fn a_state_with_a_high_flag_is_restored() {
+        let old = OLD | crate::pstate::BIT_EYE_GOUGED | crate::pstate::BIT_CHOMPED;
+        let mut c = game(false, true);
+        c.pos.board.set_state(DEF, PState(BLOCKED | BIT_ACTIVE | crate::pstate::BIT_EYE_GOUGED | crate::pstate::BIT_CHOMPED));
+        let mut e = Entry::new(StepId::BothDown);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: old as i32 }), Recv::Pass);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(c.pos.board.state(DEF), Some(PState(old)));
     }
 }

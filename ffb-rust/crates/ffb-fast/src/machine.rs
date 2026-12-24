@@ -256,11 +256,33 @@ pub trait Steps {
     fn shortcut(_m: &mut Machine<Self::Action>, _ctx: &mut Self::Ctx, _a: &Self::Action) -> Option<Halt> {
         None
     }
+    /// The rest of a run, or a stretch of it, answered without the step machine
+    /// (`fastpath.rs`): asked by [`Machine::apply`] before a step starts (`e`, taken off the
+    /// stack, no command on its way). See [`Tail`]. [`Machine::run`] and
+    /// [`Machine::apply_generic`] never ask.
+    #[inline]
+    fn tail(_m: &mut Machine<Self::Action>, _ctx: &mut Self::Ctx, _e: &Entry) -> Tail {
+        Tail::No
+    }
     /// What the engine driver does when a sequence is pushed (a pass sequence resets the pass
     /// state).
     fn on_push(ctx: &mut Self::Ctx, seq: &[Entry]);
     /// `Game::is_finished`.
     fn finished(ctx: &Self::Ctx) -> bool;
+}
+
+/// The answer of `Steps::tail`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tail {
+    /// Nothing changed: the machine starts the step.
+    No,
+    /// Machine and context are exactly what [`Machine::run`] would have left from here: at a
+    /// decision.
+    Decision,
+    /// Machine and context are exactly what [`Machine::run`] has at a later point of the same
+    /// run, about to start the step left as the current one (`Machine::resume_at`), which it
+    /// reaches without a halt.
+    Moved,
 }
 
 /// Why the machine stopped.
@@ -332,30 +354,44 @@ impl<A: Copy> Machine<A> {
         self.waiting = true;
     }
 
+    /// Leaves the machine about to start `e` (as [`Machine::run`] holds a step it took off the
+    /// stack). For the check of a `Steps::tail`.
+    #[inline]
+    pub fn resume_at(&mut self, e: Entry) {
+        self.current = Some(e);
+        self.waiting = false;
+    }
+
     /// `DriverGameState::apply_action`: hand the command to the waiting step, then drive. The
-    /// rule set may answer a whole command itself (`Steps::shortcut`).
+    /// rule set may answer a whole command itself (`Steps::shortcut`), or the rest of the run
+    /// from some step on (`Steps::tail`).
     #[inline]
     pub fn apply<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
         if let Some(h) = R::shortcut(self, ctx, &a) {
             counters::add(counters::APPLIES, 1);
             return h;
         }
-        self.apply_generic::<R>(ctx, a, fx)
+        counters::add(counters::APPLIES, 1);
+        self.stack.set_mark(0);
+        let t0 = counters::now();
+        let h = self.apply_command::<R, true>(ctx, a, fx);
+        counters::lap(counters::NS_APPLY, t0);
+        h
     }
 
-    /// [`Machine::apply`] by the step machine alone: the reference of every shortcut.
+    /// [`Machine::apply`] by the step machine alone: the reference of every shortcut and tail.
     #[inline]
     pub fn apply_generic<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
         counters::add(counters::APPLIES, 1);
         // What a shortcut knew of the stack (`Stack::mark`) is not carried across the machine.
         self.stack.set_mark(0);
         let t0 = counters::now();
-        let h = self.apply_command::<R>(ctx, a, fx);
+        let h = self.apply_command::<R, false>(ctx, a, fx);
         counters::lap(counters::NS_APPLY, t0);
         h
     }
 
-    fn apply_command<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
+    fn apply_command<R: Steps<Action = A>, const TAIL: bool>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
         let Some(mut e) = self.current.take() else { return Halt::Empty };
         fx.reset();
         counters::add(counters::STEPS, 1);
@@ -365,11 +401,22 @@ impl<A: Copy> Machine<A> {
         if let Err(h) = self.finish::<R>(ctx, e, flow, Some(&a), fx) {
             return h;
         }
-        self.run::<R>(ctx, fx)
+        self.run_with::<R, TAIL>(ctx, fx)
     }
 
-    /// `DriverGameState::drive`.
+    /// `DriverGameState::drive`, by the step machine alone.
     pub fn run<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, fx: &mut Fx) -> Halt {
+        self.run_with::<R, false>(ctx, fx)
+    }
+
+    /// [`Machine::run`] that asks the rule set for tails, as [`Machine::apply`] does.
+    pub fn run_tailed<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, fx: &mut Fx) -> Halt {
+        self.run_with::<R, true>(ctx, fx)
+    }
+
+    /// [`Machine::run`]; with `TAIL` the rule set is asked for the rest of the run before every
+    /// step that starts without a command (`Steps::tail`).
+    fn run_with<R: Steps<Action = A>, const TAIL: bool>(&mut self, ctx: &mut R::Ctx, fx: &mut Fx) -> Halt {
         loop {
             if R::finished(ctx) {
                 self.stack.clear();
@@ -390,6 +437,13 @@ impl<A: Copy> Machine<A> {
                     }
                 },
             };
+            if TAIL && self.forwarded.is_none() {
+                match R::tail(self, ctx, &e) {
+                    Tail::No => {}
+                    Tail::Decision => return Halt::Decision,
+                    Tail::Moved => continue,
+                }
+            }
             if !R::ported(e.step) {
                 let step = e.step;
                 self.current = Some(e);

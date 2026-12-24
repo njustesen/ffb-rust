@@ -31,7 +31,6 @@ use crate::board::NO_SLOT;
 use crate::dice::Dice;
 use crate::enums::{Label, ParamKey, PlayerAction, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::pstate::PState;
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::steps::block_ball_and_chain::state_word;
@@ -46,7 +45,7 @@ pub const USING: usize = 2;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
-    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::flag("usingJuggernaut", USING).plus_one(),
 ];
 pub const UNSET: &[&str] = &[];
@@ -76,7 +75,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
             let defender = pos.g.defender;
             if defender != NO_SLOT {
-                pos.board.set_state(defender, PState(e.p[OLD_DEFENDER_STATE] as u32));
+                pos.board.set_state(defender, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
             }
             fx.publish(ParamKey::BlockResult, result::PUSHBACK);
             if !init_pushback(pos, fx) {
@@ -147,7 +146,7 @@ mod tests {
 
     fn blitz() -> (Ctx<SeededDice>, Entry) {
         use crate::geom::Coord;
-        use crate::pstate::{BIT_ACTIVE, FALLING, MOVING};
+        use crate::pstate::{PState, BIT_ACTIVE, FALLING, MOVING};
         let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: Path::EMPTY };
         c.pos.g.home_playing = true;
         c.pos.acting.slot = 3;
@@ -202,7 +201,7 @@ mod tests {
         let (mut c, mut e) = blitz();
         let (flow, fx) = answer(&mut c, &mut e, SkillId::Juggernaut, true);
         assert_eq!(flow, Flow::Goto(Label::PUSHBACK));
-        assert_eq!(c.pos.board.state(40), Some(PState(0x101)));
+        assert_eq!(c.pos.board.state(40), Some(crate::pstate::PState(0x101)));
         assert_eq!(fx.published(0), Some(Param { key: ParamKey::BlockResult, v: result::PUSHBACK }));
         let square = square_word(Coord::new(6, 5), Dir::East, true, false, false);
         assert_eq!(fx.published(1), Some(Param { key: ParamKey::StartingPushbackSquare, v: square as i32 }));
@@ -215,7 +214,7 @@ mod tests {
         let mut e = Entry::new(StepId::Juggernaut);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::PUSHBACK as i32 }), Recv::Pass);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x101 }), Recv::Pass);
-        assert_eq!(e.p[..3], [Label::PUSHBACK as i16, 0x101, 0]);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x8101 }), Recv::Unknown);
+        assert_eq!(e.p[..3], [Label::PUSHBACK as i16, state_word(0x101).unwrap(), 0]);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x80101 }), Recv::Unknown);
     }
 }

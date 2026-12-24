@@ -91,6 +91,9 @@ pub struct Speed {
     /// `--split` (with `--verify-fastpath`): the KIND rows keep the decisions a fast path took
     /// at all but did not answer apart, as `... (machine)`.
     pub split: bool,
+    /// `--split-next`: the KIND rows also keep apart where the command ended (the next waiting
+    /// step, and whether the other team plays).
+    pub split_next: bool,
 }
 
 /// `--verify-fastpath`: at every decision the fast core answers, the fast paths
@@ -110,6 +113,10 @@ pub struct Verify {
     pub misses: BTreeMap<(String, String), u64>,
     /// Decisions entered with a marked stack (`Stack::mark`), each held to its constant.
     pub marked: u64,
+    /// Decisions the machine ran with a tail taken (`Steps::tail`), each held to the machine
+    /// alone, and their kinds.
+    pub tails: u64,
+    pub tail_kinds: BTreeMap<String, u64>,
 }
 
 impl Verify {
@@ -137,6 +144,22 @@ impl Verify {
                 }
                 if !(same_machine(&m, m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path && c.dice == ctx0.dice) {
                     return Err(format!("{key}: gave up after a change"));
+                }
+                // The machine that asks for tails (`Machine::apply`) against the machine alone.
+                let (mut tm, mut tc) = copy_of(m0, ctx0);
+                let got = tm.apply::<Rules>(&mut tc, a, fx);
+                let (mut gm, mut gc) = copy_of(m0, ctx0);
+                let want = gm.apply_generic::<Rules>(&mut gc, a, fx);
+                if got != want || !same_machine(&tm, &gm) || !same_position(&tc.pos, &gc.pos) || tc.path != gc.path || tc.dice != gc.dice {
+                    return Err(format!("{key}: with a tail the machine differs from the machine alone"));
+                }
+                if !mark_holds(&tm) {
+                    return Err(format!("{key}: a tail left a marked stack that is not its constant"));
+                }
+                // (The machine alone leaves no mark.)
+                if tm.stack.mark() != 0 {
+                    self.tails += 1;
+                    *self.tail_kinds.entry(key.to_string()).or_default() += 1;
                 }
             }
             Ok(h) => {
@@ -499,7 +522,13 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
                             Ok(_) => {}
                         }
                     }
-                    match f.m.apply::<Rules>(&mut f.ctx, a, &mut fx) {
+                    let halt = f.m.apply::<Rules>(&mut f.ctx, a, &mut fx);
+                    if out.split_next {
+                        let next = f.m.current().map(|e| format!("{:?}", e.step)).unwrap_or_default();
+                        let turn = if f.ctx.pos.g.home_playing != ctx0.pos.g.home_playing { ", the other team's turn" } else { "" };
+                        key.push_str(&format!(" -> {next}{turn}"));
+                    }
+                    match halt {
                         Halt::Decision => {
                             timed = Some((key, m0, ctx0, a));
                         }
@@ -753,7 +782,12 @@ impl Speed {
             for (key, (n, hit)) in &v.kinds {
                 println!("FASTPATH {:>7} {:>7} {:>6.1}%  {key}", n, hit, 100.0 * *hit as f64 / (*n).max(1) as f64);
             }
-            println!("FASTPATH decisions entered with a marked stack (each held to its constant): {}", v.marked);            let mut misses: Vec<_> = v.misses.iter().collect();
+            println!("FASTPATH decisions entered with a marked stack (each held to its constant): {}", v.marked);
+            println!("FASTPATH decisions of the machine with a tail taken (each held to the machine alone): {}", v.tails);
+            for (key, n) in &v.tail_kinds {
+                println!("TAIL {:>7}  {key}", n);
+            }
+            let mut misses: Vec<_> = v.misses.iter().collect();
             misses.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             for ((key, why), n) in misses {
                 println!("MISS {:>7} {:>5.2}%  {why:<20} {key}", n, 100.0 * *n as f64 / v.checked.max(1) as f64);

@@ -90,7 +90,7 @@ pub const PH_OPEN: u8 = 1 << 0;
 pub const PH_CHAIN: u8 = 1 << 1;
 
 pub const FIELDS: &[Field] = &[
-    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::new("startingPushbackSquare", STARTING_SQUARE, FieldKind::PushbackSquare, 0),
     Field::new("usingSideStep", SIDE_STEP, FieldKind::PlayerAnswer, 0),
     Field::new("usingStandFirm", STAND_FIRM, FieldKind::PlayerAnswer, 0),
@@ -259,7 +259,7 @@ fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
     if (stand_firm || side_step) && e.p[OLD_DEFENDER_STATE] == 0 {
         return Outcome::Unported;
     }
-    let old_tacklezones = crate::pstate::PState(e.p[OLD_DEFENDER_STATE] as u16 as u32).has_tacklezones();
+    let old_tacklezones = crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]).has_tacklezones();
     if stand_firm {
         if !old_tacklezones
             || (a.has_prop(prop::CANCELS_CAN_REFUSE_TO_BE_PUSHED)
@@ -1213,7 +1213,7 @@ mod tests {
     #[test]
     fn the_parameters_are_stored() {
         let e = step();
-        assert_eq!(e.p[..2], [(STANDING | BIT_ACTIVE) as i16, square_word(Coord::new(6, 5), Dir::East, true, false, false)]);
+        assert_eq!(e.p[..2], [state_word((STANDING | BIT_ACTIVE) as i32).unwrap(), square_word(Coord::new(6, 5), Dir::East, true, false, false)]);
         let mut e = e;
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Pass);
         assert_eq!(e, step());

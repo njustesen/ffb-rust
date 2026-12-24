@@ -45,7 +45,7 @@ const PH_REPLACES_BLOCK: u8 = PH_STAB | PH_CHAINSAW | PH_VOMIT | PH_BREATHE_FIRE
 pub const FIELDS: &[Field] = &[
     Field::new("status", STATUS, FieldKind::Names(&["WAITING_FOR_SKILL_USE", "SKILL_CHOICE_YES"]), 0),
     Field::new("tricksterTrigger", TRIGGER, FieldKind::Names(&["BLOCK", "HYPNOTIC_GAZE", "STAR_PLAYER_RULE"]), 0),
-    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
 ];
 /// `usingTrickster: false` loads as "not asked": the engine step never stays on the stack
 /// with it (it is set on the way to the next step).
@@ -302,8 +302,8 @@ mod tests {
         assert_eq!(e, before);
         // OLD_DEFENDER_STATE is stored as the engine step stores it (`set_parameter`, :192).
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x101 }), Recv::Pass);
-        assert_eq!(e.p[OLD_DEFENDER_STATE], 0x101);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x1_0000 }), Recv::Unknown);
+        assert_eq!(e.p[OLD_DEFENDER_STATE], crate::steps::block_ball_and_chain::state_word(0x101).unwrap());
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x8_0000 }), Recv::Unknown);
         e.p[OLD_DEFENDER_STATE] = 0;
         init_param(&mut e, &Param { key: ParamKey::UsingStab, v: 0 });
         assert_eq!(e, before);

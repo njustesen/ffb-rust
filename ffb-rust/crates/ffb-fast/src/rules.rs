@@ -154,6 +154,9 @@ pub mod act {
     /// players: the players in the command's order in `Action::path`. Only `StepEndTurn` takes
     /// it (the secret weapons to bribe for).
     pub const BRIBE_PLAYERS: u8 = 37;
+    /// `Action::BuyInducements` that buys nothing and hires nobody (every list empty). Only
+    /// `StepBuyInducements` takes it.
+    pub const BUY_NOTHING: u8 = 38;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /
@@ -246,6 +249,11 @@ impl<D: Dice> Steps for Bb25<D> {
     #[inline]
     fn shortcut(m: &mut crate::machine::Machine<Action>, ctx: &mut Ctx<D>, a: &Action) -> Option<crate::machine::Halt> {
         crate::fastpath::shortcut(m, ctx, a)
+    }
+
+    #[inline]
+    fn tail(m: &mut crate::machine::Machine<Action>, ctx: &mut Ctx<D>, e: &Entry) -> crate::machine::Tail {
+        crate::fastpath::tail(m, ctx, e)
     }
 
     fn on_push(_ctx: &mut Ctx<D>, _seq: &[Entry]) {}

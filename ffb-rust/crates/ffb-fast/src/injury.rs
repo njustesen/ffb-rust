@@ -443,15 +443,23 @@ pub fn has_modification_skill(p: &PlayerData) -> bool {
 /// fall as the rules give them for a player without skills (Stunty and Thick Skull are
 /// applied by [`injury_roll`], so they are plain here).
 pub fn plain_defender(p: &PlayerData) -> bool {
+    plain_but_chainsaw(p) && !p.has_prop(prop::BLOCKS_LIKE_CHAINSAW)
+}
+
+/// [`plain_defender`] but for the chainsaw (`blocksLikeChainsaw`), which the caller applies:
+/// its 3 on the armour roll of its own player.
+fn plain_but_chainsaw(p: &PlayerData) -> bool {
     // Of the modifications only Dwarfen Grit applies to the defender.
     !(p.has_skill(SkillId::DwarfenGrit)
         || p.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
         || p.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
         || p.has_prop(prop::CONVERT_STUN_TO_K_O)
-        || p.has_prop(prop::BLOCKS_LIKE_CHAINSAW)
         || p.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
         || p.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS))
 }
+
+/// The armour modifier of the chainsaw.
+const CHAINSAW: i32 = 3;
 
 /// The defender ignores the armour modifiers of skills (`ignoresArmourModifiersFromSkills`:
 /// Iron Hard Skin). The injury types ask for an unused skill with the property and
@@ -558,11 +566,20 @@ pub fn is_zapped(pos: &Position, slot: Slot) -> bool {
 /// `InjuryTypeDropDodge` built without arm bar modifiers; the two differ in the send-to-box
 /// reason only). `None`: an outcome or a defender that is not held.
 pub fn handle_fall<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMode, kind: u8) -> Option<Injury> {
-    if defender as usize >= SLOTS || !plain_defender(&ctx.pos.players[defender as usize]) {
+    if defender as usize >= SLOTS || !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
         return None;
     }
+    // `standard_armour_roll`: the chainsaw of the player who falls adds 3 to his armour roll,
+    // unless he ignores the armour modifiers of skills.
+    let chainsaw = if ctx.pos.players[defender as usize].has_prop(prop::BLOCKS_LIKE_CHAINSAW)
+        && !ignores_skill_armour_modifiers(&ctx.pos, defender)?
+    {
+        CHAINSAW
+    } else {
+        0
+    };
     let fallen = Injury { defender, mode, kind, ..Injury::FALL };
-    if !armour_roll(ctx, defender, 0) {
+    if !armour_roll(ctx, defender, chainsaw) {
         return Some(fallen);
     }
     let base = injury_roll(ctx, defender, 0)?;
@@ -649,15 +666,16 @@ pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Sl
 /// and the dice alone did not break it; the injury roll takes his injury modifiers. Held:
 /// none; Claws alone (armour above 8 breaks on 8); Mighty Blow alone (an attacker who is not
 /// distracted adds its value to the armour roll the dice did not break, else to the injury
-/// roll). `None`: an outcome or a pair that is not held: Claws with Mighty Blow (the option
-/// `clawDoesNotStack` is not held), a chainsaw, an injury modification skill of the attacker,
-/// a defender that is not plain.
+/// roll); Claws with Mighty Blow (Claws alone first, then Mighty Blow with them, or in their
+/// place under `clawDoesNotStack`). `None`: an outcome or a pair that is not held: a chainsaw,
+/// an injury modification skill of the attacker, a defender that is not plain.
 pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
     if attacker as usize >= SLOTS || defender as usize >= SLOTS {
         return None;
     }
     let a = &ctx.pos.players[attacker as usize];
-    if !plain_defender(&ctx.pos.players[defender as usize]) || has_modification_skill(a) || a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) {
+    let d = &ctx.pos.players[defender as usize];
+    if !plain_but_chainsaw(d) || has_modification_skill(a) {
         return None;
     }
     let av = ctx.pos.av(defender) as i32;
@@ -666,12 +684,14 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     // `InjuryTypeBlock` REGULAR: the modifiers of a player of the other team only.
     let opponents = is_home_slot(attacker) != is_home_slot(defender);
-    let claws = !ignores && opponents && a.has_skill(SkillId::Claw) && av > 8;
+    // The attacker's chainsaw is not allowed: it adds nothing, but his Claws do not apply
+    // (`Claws::appliesToContext`). The chainsaw of the player who falls adds 3.
+    let chainsaw = if !ignores && d.has_prop(prop::BLOCKS_LIKE_CHAINSAW) { CHAINSAW } else { 0 };
+    let claws = !ignores && opponents && a.has_skill(SkillId::Claw) && !a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) && av > 8;
     let distracted = ctx.pos.board.state(attacker).is_some_and(|s| s.is_distracted());
     let mighty_blow = if opponents && a.has_skill(SkillId::MightyBlow) && !distracted { Some(a.mighty_blow as i32) } else { None };
-    if claws && mighty_blow.is_some() {
-        return None;
-    }
+    let no_stack = ctx.pos.g.options & crate::state::opt::CLAW_DOES_NOT_STACK != 0;
+    let mb_stacks = ctx.pos.g.options & crate::state::opt::MB_STACKS_AGAINST_CHAINSAW != 0;
     let d1 = ctx.dice.d6(RollKind::Armour);
     let d2 = ctx.dice.d6(RollKind::Armour);
     let sum = d1 + d2;
@@ -681,8 +701,31 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
         (true, mighty_blow.unwrap_or(0))
     } else if ignores {
         (false, 0)
+    } else if chainsaw != 0 && !mb_stacks {
+        // Without `mbStacksAgainstChainsaw` the chainsaw alone goes on the armour roll (of a
+        // team-mate too), and Mighty Blow stays for the injury roll.
+        (sum + chainsaw >= av, mighty_blow.unwrap_or(0))
+    } else if !opponents {
+        // No modifier applies between team-mates, the chainsaw included.
+        (false, 0)
     } else if claws {
-        (sum >= 8, 0)
+        // Claws alone first (armour above 8 breaks on 8): Mighty Blow then stays for the injury
+        // roll. Else Mighty Blow joins the armour roll: with the Claws, or (`clawDoesNotStack`)
+        // in their place, and only then with the chainsaw.
+        match mighty_blow {
+            _ if sum >= 8 => (true, mighty_blow.unwrap_or(0)),
+            _ if no_stack => (sum + mighty_blow.unwrap_or(0) + chainsaw >= av, 0),
+            Some(value) => (sum + value >= 8, 0),
+            None => (false, 0),
+        }
+    } else if chainsaw != 0 {
+        // `handleChainsawAndMb`: the chainsaw first; Mighty Blow joins it only when that did
+        // not break the armour, else it stays for the injury roll.
+        match mighty_blow {
+            _ if sum + chainsaw >= av => (true, mighty_blow.unwrap_or(0)),
+            Some(value) => (sum + chainsaw + value >= av, 0),
+            None => (false, 0),
+        }
     } else if let Some(value) = mighty_blow {
         (sum + value >= av, 0)
     } else {
@@ -701,7 +744,7 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
 /// `AnimalSavageryBehaviour::lash_out`): the attacker's Claws and Mighty Blow count on the
 /// armour roll whatever the teams, nothing of his on the injury roll.
 ///
-/// `None` as [`handle_block`] (Claws with Mighty Blow, a chainsaw, an injury modification
+/// `None` as [`handle_block`] (a chainsaw, an injury modification
 /// skill of the attacker, a defender that is not plain, an outcome that is not held).
 pub fn handle_savagery<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
     if attacker as usize >= SLOTS || defender as usize >= SLOTS {
@@ -717,16 +760,20 @@ pub fn handle_savagery<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
     let claws = !ignores && a.has_skill(SkillId::Claw) && av > 8;
     let distracted = ctx.pos.board.state(attacker).is_some_and(|s| s.is_distracted());
     let mighty_blow = if !ignores && a.has_skill(SkillId::MightyBlow) && !distracted { Some(a.mighty_blow as i32) } else { None };
-    if claws && mighty_blow.is_some() {
-        return None;
-    }
+    let no_stack = ctx.pos.g.options & crate::state::opt::CLAW_DOES_NOT_STACK != 0;
     let d1 = ctx.dice.d6(RollKind::Armour);
     let d2 = ctx.dice.d6(RollKind::Armour);
     let sum = d1 + d2;
     let broken = if sum >= av {
         true
     } else if claws {
-        sum >= 8
+        // As in `handle_block`: Claws alone, then with Mighty Blow (or it in their place).
+        match mighty_blow {
+            _ if sum >= 8 => true,
+            Some(value) if no_stack => sum + value >= av,
+            Some(value) => sum + value >= 8,
+            None => false,
+        }
     } else if let Some(value) = mighty_blow {
         sum + value >= av
     } else {
@@ -1452,9 +1499,11 @@ mod tests {
         assert_eq!(block(&[3, 4], 9, Some(SkillId::Claw)), (Some((PRONE, false, ApothecaryMode::Defender)), 2));
         // Claws do nothing against armour 8 or less.
         assert_eq!(block(&[3, 4], 8, Some(SkillId::Claw)), (Some((PRONE, false, ApothecaryMode::Defender)), 2));
-        for s in [SkillId::OldPro, SkillId::Ram, SkillId::Chainsaw] {
+        for s in [SkillId::OldPro, SkillId::Ram] {
             assert_eq!(block(&[4, 4], 9, Some(s)), (None, 0), "{s:?}");
         }
+        // The attacker's own chainsaw adds nothing to a block injury.
+        assert_eq!(block(&[4, 4], 9, Some(SkillId::Chainsaw)), (Some((PRONE, false, ApothecaryMode::Defender)), 2));
         // Mighty Blow: on the armour roll the dice did not break, and then not on the injury
         // roll (3 + 4 stays a stun); else on the injury roll (3 + 4 + 1 is a knock-out).
         let mb = Some(SkillId::MightyBlow);
@@ -1476,16 +1525,85 @@ mod tests {
         let mut c = ctx(&[4, 4], 9);
         c.pos.players[5].set_skills(skills);
         assert_eq!(handle_block(&mut c, 5, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
-        let mut c = ctx(&[4, 4], 9);
+        // Claws with Mighty Blow against armour 10 (`InjuryTypeBlock::armour_roll`, the Claws
+        // branch): 8 breaks by the Claws alone and Mighty Blow goes on the injury roll (3 + 4 + 1
+        // a knock-out); 7 breaks with Mighty Blow on the armour roll (3 + 4 a stun); 6 holds.
+        // With `clawDoesNotStack` Mighty Blow counts against the real armour: 7 + 1 holds.
         skills.insert(SkillId::Claw);
-        c.pos.players[A as usize].set_skills(skills);
-        assert_eq!((handle_block(&mut c, A, P, ApothecaryMode::Defender), c.dice.main_calls()), (None, 0));
+        let both = |rolls, no_stack: bool| {
+            let mut c = ctx(rolls, 10);
+            c.pos.players[A as usize].set_skills(skills);
+            if no_stack {
+                c.pos.g.options |= crate::state::opt::CLAW_DOES_NOT_STACK;
+            }
+            let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
+            (r.map(|i| (i.base, i.armor_broken)), c.dice.main_calls())
+        };
+        assert_eq!(both(&[4, 4, 3, 4], false), (Some((KNOCKED_OUT, true)), 4));
+        assert_eq!(both(&[3, 4, 3, 4], false), (Some((STUNNED, true)), 4));
+        assert_eq!(both(&[3, 3], false), (Some((PRONE, false)), 2));
+        assert_eq!(both(&[4, 4, 3, 4], true), (Some((KNOCKED_OUT, true)), 4));
+        assert_eq!(both(&[3, 4], true), (Some((PRONE, false)), 2));
+        assert_eq!(both(&[4, 5, 3, 4], true), (Some((KNOCKED_OUT, true)), 4));
         // A team-mate's claws do not count.
         let mut c = ctx(&[4, 4], 9);
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::Claw);
         c.pos.players[5].set_skills(skills);
         assert_eq!(handle_block(&mut c, 5, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
+    }
+
+    /// The chainsaw of the player who falls (`InjuryTypeBlock::armour_roll` with
+    /// `allow_attacker_chainsaw` false, its tests `chainsaw_*`; `standard_armour_roll` for a
+    /// fall): 3 on his armour roll. Without `mbStacksAgainstChainsaw` nothing else goes on it;
+    /// with it Mighty Blow joins only when the chainsaw did not break the armour, and nothing
+    /// applies between team-mates. Iron Hard Skin keeps the chainsaw off.
+    #[test]
+    fn a_chainsaw_adds_three_to_its_players_armour_roll() {
+        const A: Slot = 40;
+        let block = |rolls, attacker: Slot, mb: bool, stacks: bool| {
+            let mut c = ctx(rolls, 9);
+            with_skill(&mut c, SkillId::Chainsaw);
+            if mb {
+                let mut skills = SkillSet::EMPTY;
+                skills.insert(SkillId::MightyBlow);
+                c.pos.players[attacker as usize].set_skills(skills);
+                c.pos.players[attacker as usize].mighty_blow = 1;
+            }
+            if stacks {
+                c.pos.g.options |= crate::state::opt::MB_STACKS_AGAINST_CHAINSAW;
+            }
+            let r = handle_block(&mut c, attacker, P, ApothecaryMode::Defender);
+            (r.map(|i| (i.base, i.armor_broken)), c.dice.main_calls())
+        };
+        for stacks in [false, true] {
+            assert_eq!(block(&[3, 3, 3, 4], A, false, stacks), (Some((STUNNED, true)), 4));
+            assert_eq!(block(&[2, 3], A, false, stacks), (Some((PRONE, false)), 2));
+            // The chainsaw broke it: Mighty Blow is on the injury roll (3 + 4 + 1).
+            assert_eq!(block(&[3, 3, 3, 4], A, true, stacks), (Some((KNOCKED_OUT, true)), 4));
+        }
+        // 5 + 3 holds; with the option Mighty Blow joins the chainsaw (and is off the injury).
+        assert_eq!(block(&[2, 3], A, true, false), (Some((PRONE, false)), 2));
+        assert_eq!(block(&[2, 3, 3, 4], A, true, true), (Some((STUNNED, true)), 4));
+        // A team-mate: the chainsaw alone without the option, nothing with it.
+        assert_eq!(block(&[3, 3, 3, 4], 5, true, false), (Some((STUNNED, true)), 4));
+        assert_eq!(block(&[3, 3], 5, true, true), (Some((PRONE, false)), 2));
+        // A fall: 3 on the armour roll; not with Iron Hard Skin.
+        let mut c = ctx(&[3, 3, 3, 4], 9);
+        with_skill(&mut c, SkillId::Chainsaw);
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).map(|i| i.base), Some(STUNNED));
+        let mut c = ctx(&[2, 3], 9);
+        with_skill(&mut c, SkillId::Chainsaw);
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).map(|i| i.base), Some(PRONE));
+        let mut c = ctx(&[3, 3], 9);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Chainsaw);
+        skills.insert(SkillId::IronHardSkin);
+        c.pos.players[P as usize].set_skills(skills);
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).map(|i| i.base), Some(PRONE));
+        let mut c = ctx(&[3, 3], 9);
+        c.pos.players[P as usize].set_skills(skills);
+        assert_eq!(handle_block(&mut c, A, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
     }
 
     /// `ArmorModifierFactory::find_armor_modifiers` for a defender with

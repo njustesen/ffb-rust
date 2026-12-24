@@ -150,7 +150,7 @@ pub fn change_player_action_to_none(pos: &mut Position) -> Result<(), Unported> 
 }
 
 /// `sequences::inducement_sequence_with_check_forgo`.
-fn inducement(fx: &mut Fx, phase: i32, home_team: bool, check_forgo: bool) {
+pub(crate) fn inducement(fx: &mut Fx, phase: i32, home_team: bool, check_forgo: bool) {
     static TEMPLATE: Template = Template::new();
     emit(fx, &TEMPLATE, |seq| crate::steps::init_inducement::inducement_build(seq, phase, home_team, check_forgo));
 }

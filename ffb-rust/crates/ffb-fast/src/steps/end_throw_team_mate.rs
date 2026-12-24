@@ -18,7 +18,6 @@ use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::pstate::PState;
 use crate::rules::Ctx;
 use crate::seqs;
 use crate::stack::Entry;
@@ -44,8 +43,8 @@ const THROWN_MASK: i16 = 0x7f << THROWN_SHIFT;
 pub const PH_COORDINATE: u8 = 1 << 0;
 
 pub const FIELDS: &[Field] = &[
-    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::Int, 0),
-    Field::new("oldDefenderState", OLD_STATE, FieldKind::Int, 0),
+    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::State, 0),
+    Field::new("oldDefenderState", OLD_STATE, FieldKind::State, 0),
     Field::new("thrownPlayerCoordinate", COORDINATE, FieldKind::Coord, 0).written(PH_COORDINATE),
     Field::bit("endTurn", FLAGS, 0),
     Field::bit("endPlayerAction", FLAGS, 1),
@@ -72,10 +71,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let slot = (thrown - 1) as Slot;
         let coord = Coord::unpack(e.p[COORDINATE]);
         let ending = e.p[FLAGS] & F_END_PLAYER_ACTION != 0 || move_due_to_bloodlust;
-        if ending && e.p[OLD_STATE] > 0 {
-            pos.board.set_state(slot, PState(e.p[OLD_STATE] as u32));
-        } else if e.p[THROWN_STATE] > 0 {
-            pos.board.set_state(slot, PState(e.p[THROWN_STATE] as u32));
+        // (A state word is 0 exactly for id 0; the engine's `> 0` on the id.)
+        if ending && e.p[OLD_STATE] != 0 {
+            pos.board.set_state(slot, crate::steps::block_ball_and_chain::word_state(e.p[OLD_STATE]));
+        } else if e.p[THROWN_STATE] != 0 {
+            pos.board.set_state(slot, crate::steps::block_ball_and_chain::word_state(e.p[THROWN_STATE]));
         }
         pos.board.set_coord(slot, coord);
         if e.p[FLAGS] & F_HAS_BALL != 0 {
@@ -152,7 +152,7 @@ mod tests {
     use crate::dice::SeededDice;
     use crate::enums::StepId;
     use crate::geom::Path;
-    use crate::pstate::{BIT_ACTIVE, PICKED_UP, PRONE, STANDING};
+    use crate::pstate::{PState, BIT_ACTIVE, PICKED_UP, PRONE, STANDING};
     use crate::state::Position;
 
     const MATE: Slot = 2;

@@ -41,8 +41,8 @@ pub const PH_STATE: u8 = 1 << 1;
 pub const PH_OLD: u8 = 1 << 2;
 
 pub const FIELDS: &[Field] = &[
-    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::Int, 0).written(PH_STATE),
-    Field::new("oldDefenderState", OLD_STATE, FieldKind::Int, 0).written(PH_OLD),
+    Field::new("thrownPlayerState", THROWN_STATE, FieldKind::State, 0).written(PH_STATE),
+    Field::new("oldDefenderState", OLD_STATE, FieldKind::State, 0).written(PH_OLD),
     Field::new("thrownPlayerCoordinate", COORDINATE, FieldKind::Coord, 0).written(PH_COORDINATE),
     Field::bit("thrownPlayerHasBall", FLAGS, 0),
     Field::bit("isKickedPlayer", FLAGS, 1),
@@ -64,7 +64,7 @@ pub fn start<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         fx,
         &seqs::ScatterPlayerParams {
             thrown_player: (e.p[THROWN] - 1) as Slot,
-            thrown_player_state: Some(e.p[THROWN_STATE] as i32),
+            thrown_player_state: Some(crate::steps::block_ball_and_chain::word_state(e.p[THROWN_STATE]).0 as i32),
             thrown_player_has_ball: e.p[FLAGS] & F_HAS_BALL != 0,
             thrown_player_coordinate: Coord::unpack(e.p[COORDINATE]),
             throw_scatter: false,
@@ -73,7 +73,7 @@ pub fn start<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[FLAGS] & F_KICKED != 0 {
         fx.publish(ParamKey::IsKickedPlayer, 1);
     }
-    fx.publish(ParamKey::OldDefenderState, if e.phase & PH_OLD != 0 { e.p[OLD_STATE] as i32 } else { 0 });
+    fx.publish(ParamKey::OldDefenderState, if e.phase & PH_OLD != 0 { crate::steps::block_ball_and_chain::word_state(e.p[OLD_STATE]).0 as i32 } else { 0 });
     fx.publish(ParamKey::IsCarriedPlayer, (e.p[FLAGS] & F_CARRIED != 0) as i32);
     Flow::Next
 }

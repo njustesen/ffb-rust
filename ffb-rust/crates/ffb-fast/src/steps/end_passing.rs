@@ -6,8 +6,9 @@
 //!
 //! Unported, each at its branch: a bomb (the acting player's bomb action, a bomb turn); blood
 //! lust with a blood-lust action; the animosity re-try (a new Pass sequence for the same
-//! player); an interceptor or a ball snatcher; an interception or a bomb out of bounds (their
-//! parameters are `Recv::Unknown`).
+//! player); a ball snatcher; a bomb out of bounds (its parameter is `Recv::Unknown`). A
+//! successful interception puts the ball on the interceptor and stops it (the statistic is not
+//! held).
 //!
 //! Payload: the interceptor and the catcher (slot + 1, 0 = none), one word of flags, the
 //! passing distance (discriminant + 1, 0 = none), the blood-lust action (discriminant + 1) and
@@ -41,6 +42,9 @@ pub const F_PASS_FUMBLE: i16 = 1 << 1;
 pub const F_END_TURN: i16 = 1 << 2;
 pub const F_END_PLAYER_ACTION: i16 = 1 << 3;
 pub const F_DONT_DROP_FUMBLE: i16 = 1 << 4;
+/// INTERCEPTION_SUCCESSFUL (received, not consumed; not in the step's JSON: it comes from
+/// StepIntercept in the same run of steps, so a loaded step never holds it).
+pub const F_INTERCEPTED: i16 = 1 << 5;
 
 /// `PassingDistance::name`, in discriminant order.
 pub const DISTANCE_NAMES: &[&str] = &["Quick Pass", "Short Pass", "Long Pass", "Long Bomb", "Pass to Partner"];
@@ -107,7 +111,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if animosity && !end_player_action && pos.g.pass_coordinate == Coord::NONE {
         return Flow::Unported;
     }
-    if e.p[INTERCEPTOR] != 0 || e.p[SNATCHER] != 0 {
+    if e.p[SNATCHER] != 0 {
         return Flow::Unported;
     }
     let thrower_is_acting = thrower == pos.acting.slot;
@@ -122,6 +126,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             set_flag(e, F_END_TURN, true);
         }
         return end(e, fx);
+    }
+    // The interception (the statistic is not held): the ball with the interceptor, stopped.
+    if e.p[INTERCEPTOR] != 0 && action != Some(PlayerAction::ThrowBomb) && flag(e, F_INTERCEPTED) {
+        let c = pos.board.coord((e.p[INTERCEPTOR] - 1) as Slot);
+        if c.is_some() {
+            pos.g.ball = c;
+        }
+        pos.g.ball_moving = false;
     }
     if !thrower_is_acting {
         pos.g.defender_action = None;
@@ -168,7 +180,10 @@ fn put_slot(e: &mut Entry, at: usize, v: i32) -> Recv {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     let on = p.v != 0;
     match p.key {
-        ParamKey::InterceptionSuccessful => return if on { Recv::Unknown } else { Recv::Pass },
+        ParamKey::InterceptionSuccessful => {
+            set_flag(e, F_INTERCEPTED, on);
+            return Recv::Pass;
+        }
         ParamKey::BombOutOfBounds if on => return Recv::Unknown,
         ParamKey::BombOutOfBounds => {}
         ParamKey::InterceptorId => return put_slot(e, INTERCEPTOR, p.v),
@@ -322,6 +337,32 @@ mod tests {
         assert!(same_pushes(&fx, &ended(true, false)));
     }
 
+    /// step_end_passing.rs `interception_increments_player_result` (the second half): the
+    /// acting player's intercepted pass puts the ball on the interceptor, stops it, and the
+    /// ball with an opponent ends the turn. A failed interception (no success flag) leaves
+    /// the ball where it lies.
+    #[test]
+    fn an_intercepted_pass_ends_the_turn_with_the_ball_on_the_interceptor() {
+        let mut c = game(PlayerAction::Pass);
+        c.pos.g.ball = Coord::new(15, 3);
+        c.pos.g.ball_moving = true;
+        let mut e = step(&[(ParamKey::InterceptorId, OPP as i32)]);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 1 }), Recv::Pass);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.ball, c.pos.g.ball_moving), (Coord::new(12, 7), false));
+        assert!(same_pushes(&fx, &ended(true, true)));
+        // Without the flag the interceptor does nothing: the ball on the empty square, a turnover.
+        let mut c = game(PlayerAction::Pass);
+        c.pos.g.ball = Coord::new(15, 3);
+        c.pos.g.ball_moving = true;
+        let mut e = step(&[(ParamKey::InterceptorId, OPP as i32)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.ball, c.pos.g.ball_moving), (Coord::new(15, 3), true));
+        assert!(same_pushes(&fx, &ended(true, true)));
+    }
+
     /// The branches that are not played here, and the parameters.
     #[test]
     fn the_unported_branches_and_the_parameters() {
@@ -329,7 +370,6 @@ mod tests {
         c.pos.g.turn_mode = TurnMode::BombHome;
         assert_eq!(start(&mut c, &mut step(&[]), &mut Fx::new()), Flow::Unported);
         assert_eq!(start(&mut game(PlayerAction::ThrowBomb), &mut step(&[(ParamKey::EndPlayerAction, 1)]), &mut Fx::new()), Flow::Unported);
-        assert_eq!(start(&mut game(PlayerAction::Pass), &mut step(&[(ParamKey::InterceptorId, OPP as i32)]), &mut Fx::new()), Flow::Unported);
         assert_eq!(start(&mut game(PlayerAction::Pass), &mut step(&[(ParamKey::PlayerId, OPP as i32)]), &mut Fx::new()), Flow::Unported);
         let mut c = game(PlayerAction::Pass);
         c.pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true);
@@ -360,7 +400,9 @@ mod tests {
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::RevertEndTurn, v: 1 }), Recv::Consumed);
         assert_eq!(e.p[FLAGS], 0b11011);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 0 }), Recv::Pass);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 1 }), Recv::Unknown);
+        assert_eq!(e.p[FLAGS], 0b11011);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 1 }), Recv::Pass);
+        assert_eq!(e.p[FLAGS], 0b111011);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::BombOutOfBounds, v: 1 }), Recv::Unknown);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::GotoLabelOnEnd, v: 1 }), Recv::Pass);
     }

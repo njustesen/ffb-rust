@@ -38,6 +38,9 @@ pub struct Ledger {
     /// Games that ended otherwise than by finishing or by a difference, by reason: the engine
     /// refused an action, the engine stood still, the decision limit.
     pub stops: BTreeMap<String, u64>,
+    /// The commands the fast core played to its next decision, by `act` kind (each is then
+    /// checked by the comparison at that decision).
+    pub played: BTreeMap<u8, u64>,
 }
 
 /// `FFB_FAST_OUT_DETAIL`: what the position says about the players of a step that was handed
@@ -564,6 +567,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 }
                 FieldKind::Bool => v.as_bool().ok_or_else(bad)? as i16,
                 FieldKind::Int => i16::try_from(v.as_i64().ok_or_else(bad)?).map_err(|_| bad())?,
+                FieldKind::State => i32::try_from(v.as_i64().ok_or_else(bad)?)
+                    .ok()
+                    .and_then(ffb_fast::pstate::PState::to_word)
+                    .ok_or_else(bad)?,
                 FieldKind::Label => match v.as_str().ok_or_else(bad)? {
                     "" => f.absent,
                     l => label_of_java(l)? as i16,
@@ -588,6 +595,13 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                     ffb_model::enums::PlayerAction::for_name_loaded(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16
                 }
                 FieldKind::Keyword => map.keyword(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16,
+                FieldKind::Thousands => {
+                    let n = v.as_i64().ok_or_else(bad)?;
+                    if n % 1000 != 0 {
+                        return Err(bad());
+                    }
+                    i16::try_from(n / 1000).map_err(|_| bad())?
+                }
                 FieldKind::Names(names) => {
                     let name = v.as_str().ok_or_else(bad)?;
                     names.iter().position(|n| *n == name).ok_or_else(bad)? as i16
@@ -830,6 +844,24 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::PlayerChoice { player_id: Some(id), mode, .. } if mode == "ANIMAL_SAVAGERY" => {
             Some(Action::new(act::SAVAGERY_TARGET, map.slot(id)? as i16, 0))
         }
+        // A purchase of nothing: every list empty (a purchase of a count of 0 still adds the
+        // inducement to the set, and is not mapped). `home` is not read: with nothing bought
+        // `apply_purchase` changes nothing for either team.
+        EngineAction::BuyInducements {
+            home: _,
+            purchases,
+            star_player_position_ids,
+            mercenary_position_ids,
+            mercenary_skills,
+            staff_position_ids,
+        } if purchases.is_empty()
+            && star_player_position_ids.is_empty()
+            && mercenary_position_ids.is_empty()
+            && mercenary_skills.is_empty()
+            && staff_position_ids.is_empty() =>
+        {
+            Some(Action::new(act::BUY_NOTHING, 0, 0))
+        }
         EngineAction::KickBall { coord } => Some(Action::new(act::KICK_BALL, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::Touchback { player_id } => Some(Action::new(act::TOUCHBACK, map.slot(player_id)? as i16, 0)),
         EngineAction::UseApothecary { player_id, use_apothecary, apothecary_type } => {
@@ -1027,6 +1059,23 @@ pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, Str
     // step it has not run yet and holds none of them.)
     if current.step == StepId::Bribes {
         return Err("Bribes: the argue state is not in the stack JSON".into());
+    }
+    // `StepBuyInducements` holds the gold the teams spent and the prayers they bought outside
+    // its JSON. At the first dialog both are 0; once both gold fields are set (the second
+    // dialog, or a first team that could afford nothing) the first team may have bought
+    // something. And the fast step's leave relies on empty inducement sets (it grants Bribery
+    // and Corruption into nothing and replaces no bought Josef Bugman).
+    if current.step == StepId::BuyInducements {
+        use ffb_fast::steps::buy_inducements::{PH_GOLD_AWAY, PH_GOLD_HOME};
+        if current.phase & (PH_GOLD_HOME | PH_GOLD_AWAY) == PH_GOLD_HOME | PH_GOLD_AWAY {
+            return Err("BuyInducements: the gold the first team spent is not in the stack JSON".into());
+        }
+        let game = g.game();
+        if !game.turn_data_home.inducement_set.get_inducements().is_empty()
+            || !game.turn_data_away.inducement_set.get_inducements().is_empty()
+        {
+            return Err("BuyInducements with an inducement in a team's set".into());
+        }
     }
     // `StepInitFeeding::end_player_action` has no JSON key. The EndPlayerAction generator gives
     // it to the step, whose pusher has left the stack; `StepEndPassing` passes its own flag
@@ -1361,6 +1410,7 @@ pub fn diff_game_with(
         if let Some(f) = fast.as_mut() {
             let mapped = action_of(&action, mp);
             let played = mapped.is_some();
+            let kind = mapped.map_or(0, |a| a.kind);
             let halt = match mapped {
                 Some(a) => f.m.apply::<Rules>(&mut f.ctx, a, &mut fx),
                 None => {
@@ -1374,7 +1424,7 @@ pub fn diff_game_with(
                 }
             };
             match halt {
-                Halt::Decision => {}
+                Halt::Decision => *ledger.played.entry(kind).or_default() += 1,
                 Halt::Unported(step) => {
                     // `FFB_FAST_OUT_DETAIL`: the reason also says what the fast core was
                     // answering (for finding the unported branch; the reasons no longer group).
@@ -1600,6 +1650,54 @@ mod tests {
         assert!(several.get() > 0, "no answer named several players");
     }
 
+    /// The agents buy nothing, so no team has a bribe. Here every team that has gold buys as
+    /// many bribes as it can afford (up to three), and every bribe question is answered with
+    /// as many players as it allows: the bribe rolls of `StepEndTurn` (the secret weapons) and
+    /// of `StepBribes` (a sent-off fouler) run next to the engine. The purchase itself is
+    /// handed back; the fast core goes in again after it.
+    #[test]
+    fn bought_bribes_used_natively_run_without_a_difference() {
+        use ffb_engine::action::InducementPurchase;
+        use ffb_model::prompts::AgentPrompt;
+        let mut l = Ledger::default();
+        let (bought, asked) = (std::cell::Cell::new(0u32), std::cell::Cell::new(0u32));
+        for (home, away) in [("goblin", "chaos_chosen"), ("snotling", "human"), ("dwarf", "ogre"), ("halfling", "dwarf"), ("goblin", "orc")] {
+            for seed in [3, 4, 5, 6] {
+                diff_game_with(seed, home, away, AgentKind::Random, &mut l, |g, _, a| match (g.current_prompt(), a) {
+                    (Some(AgentPrompt::BuyPrayersAndInducements { available, budget, .. }), EngineAction::BuyInducements { home, .. }) => {
+                        let price = available.iter().find(|(id, _)| id == "bribes").map_or(0, |(_, c)| *c);
+                        let count = if price > 0 { (*budget / price).clamp(0, 3) as u32 } else { 0 };
+                        bought.set(bought.get() + count);
+                        let purchases = if count > 0 { vec![InducementPurchase { id: "bribes".into(), count }] } else { Vec::new() };
+                        EngineAction::BuyInducements {
+                            home,
+                            purchases,
+                            star_player_position_ids: Vec::new(),
+                            mercenary_position_ids: Vec::new(),
+                            mercenary_skills: Vec::new(),
+                            staff_position_ids: Vec::new(),
+                        }
+                    }
+                    (
+                        Some(AgentPrompt::Bribes { player_ids, max_nr_of_bribes, .. }),
+                        EngineAction::UseInducement { inducement_type, card_id: None, .. },
+                    ) => {
+                        let ids: Vec<String> = player_ids.iter().take((*max_nr_of_bribes).max(0) as usize).cloned().collect();
+                        asked.set(asked.get() + !ids.is_empty() as u32);
+                        EngineAction::UseInducement { inducement_type, card_id: None, player_ids: ids }
+                    }
+                    (_, a) => a,
+                });
+            }
+        }
+        l.print();
+        let used = l.played.get(&act::USE_BRIBE).copied().unwrap_or(0) + l.played.get(&act::BRIBE_PLAYERS).copied().unwrap_or(0);
+        println!("BRIBES bought={} answers with a bribe={} played natively={used} (all bribe answers)", bought.get(), asked.get());
+        assert!(l.differences.is_empty(), "{:?}", l.differences);
+        assert!(bought.get() > 0, "no team bought a bribe");
+        assert!(used > 0, "no bribe answer was played natively");
+    }
+
     fn a_map() -> SlotMap {
         SlotMap::of(new_oracle_game(1, "lineman", "lineman").game()).unwrap()
     }
@@ -1722,7 +1820,8 @@ mod tests {
                 "thrownPlayerState": 272, "thrownPlayerHasBall": true, "passResult": "INACCURATE", "isKickedPlayer": false}),
         );
         assert_eq!(e.p[tt::RR], 12 | 1 << 5 | tt::F_HAS_BALL | 2 << 10);
-        assert_eq!((e.p[tt::THROWN_STATE], e.p[tt::THROWN]), (272, 3));
+        let word = |v| ffb_fast::pstate::PState::to_word(v).unwrap();
+        assert_eq!((e.p[tt::THROWN_STATE], e.p[tt::THROWN]), (word(272), 3));
         let bullseye = OracleStep { entry: Entry::new(StepId::ThrowTeamMate), json: json!({"usingBullseye": true}) };
         assert!(load_payload(&bullseye, &map).is_err());
         let e = ld(
@@ -1733,7 +1832,7 @@ mod tests {
         assert_eq!(e.p[et::FLAGS], et::F_END_TURN | et::F_HAS_BALL | et::F_CHECK_FORGO | 3 << 4);
         assert_eq!(
             (e.p[et::THROWN_STATE], e.p[et::OLD_STATE], e.p[et::COORDINATE], e.phase),
-            (3, 257, Coord::new(14, 9).pack(), et::PH_COORDINATE)
+            (3, word(257), Coord::new(14, 9).pack(), et::PH_COORDINATE)
         );
     }
 
@@ -1752,7 +1851,8 @@ mod tests {
             json!({"thrownPlayerId": id, "thrownPlayerState": 272, "thrownPlayerHasBall": true, "passResult": "INACCURATE",
                 "isKickedPlayer": false, "oldDefenderState": 257}),
         );
-        assert_eq!((e.p[ds::THROWN_STATE], e.p[ds::OLD_STATE], e.p[ds::THROWN]), (272, 257, 3));
+        let word = |v| ffb_fast::pstate::PState::to_word(v).unwrap();
+        assert_eq!((e.p[ds::THROWN_STATE], e.p[ds::OLD_STATE], e.p[ds::THROWN]), (word(272), word(257), 3));
         assert_eq!((e.p[ds::FLAGS], e.phase), (ds::F_HAS_BALL | ds::R_INACCURATE << 2, ds::PH_STATE));
         let e = ld(StepId::DispatchScatterPlayer, json!({"thrownPlayerId": null, "passResult": "FUMBLE", "thrownPlayerState": null}));
         assert_eq!((e.p, e.phase), ([0; 6], 0));
@@ -1764,7 +1864,7 @@ mod tests {
                 "isCarriedPlayer": false, "passResult": "ACCURATE", "scatterCount": 0, "coordinateFrom": null,
                 "coordinateTo": null, "reRolling": false}),
         );
-        assert_eq!((e.p[is::THROWN_STATE], e.p[is::OLD_STATE], e.p[is::COORDINATE]), (21, 257, Coord::new(4, 6).pack()));
+        assert_eq!((e.p[is::THROWN_STATE], e.p[is::OLD_STATE], e.p[is::COORDINATE]), (21, word(257), Coord::new(4, 6).pack()));
         assert_eq!((e.p[is::FLAGS], e.p[is::THROWN], e.p[is::SCATTER_COUNT]), (is::F_THROW_SCATTER | 1 << 7, 3, 0));
         assert_eq!(e.phase, is::PH_COORDINATE | is::PH_STATE | is::PH_OLD);
         let e = ld(StepId::InitScatterPlayer, json!({"usingBullseye": false, "passResult": "FUMBLE"}));
@@ -1785,7 +1885,7 @@ mod tests {
                 "oldDefenderState": 257, "usingSwoop": false, "rightStuffRoll": 2, "reRollUsed": false,
                 "awaitingRescue": true, "selectedAgilityModifierSkills": []}),
         );
-        assert_eq!((e.p[rs::OLD_STATE], e.p[rs::THROWN], e.p[rs::FLAGS], e.phase), (257, 3, 1 | 2 << 5, rs::PH_OLD));
+        assert_eq!((e.p[rs::OLD_STATE], e.p[rs::THROWN], e.p[rs::FLAGS], e.phase), (word(257), 3, 1 | 2 << 5, rs::PH_OLD));
         assert_eq!(e.p[rs::STATE], 2 | 1 << 4 | 13 << rs::RR_SHIFT | 1 << (rs::RR_SHIFT + 5));
         let e = ld(StepId::RightStuff, json!({"thrownPlayerHasBall": true, "passResult": null}));
         assert_eq!(e.p[rs::FLAGS], 2);

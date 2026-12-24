@@ -484,6 +484,62 @@ pub mod opt {
     pub const ONLY_ONE_BRIBE_PER_SEND_OFF: u16 = 1 << 12;
     /// `grabCancelsSidestepDuringBlitz` (the Grab and Side Step hooks of `StepPushback`).
     pub const GRAB_CANCELS_SIDESTEP_DURING_BLITZ: u16 = 1 << 13;
+    /// `clawDoesNotStack` (`InjuryTypeBlock::armour_roll`).
+    pub const CLAW_DOES_NOT_STACK: u16 = 1 << 14;
+    /// `mbStacksAgainstChainsaw` (`InjuryTypeBlock::armour_roll`).
+    pub const MB_STACKS_AGAINST_CHAINSAW: u16 = 1 << 15;
+}
+
+/// `Pregame::flags` bits.
+pub mod pg {
+    /// The option `inducementsAlwaysUseTreasury`.
+    pub const ALWAYS_USE_TREASURY: u8 = 1 << 0;
+    /// The option `inducementsAllowUnderdogSpending` (on by default).
+    pub const ALLOW_UNDERDOG_SPENDING: u8 = 1 << 1;
+    /// The home / the away team has the special rule Bribery and Corruption (`<< 1` for away).
+    pub const BRIBERY_AND_CORRUPTION_HOME: u8 = 1 << 2;
+    pub const BRIBERY_AND_CORRUPTION_AWAY: u8 = 1 << 3;
+    /// The option `inducementPrayersAvailableForUnderdog` (on by default).
+    pub const PRAYERS_FOR_UNDERDOG: u8 = 1 << 4;
+    /// The home / the away team's inducement set holds an inducement with usage ADD_LINEMEN
+    /// (`StepRiotousRookies`). Not fixed: it is what the sets hold (nothing in the fast core
+    /// adds one: only a purchase would, which it does not play).
+    pub const ADD_LINEMEN_HOME: u8 = 1 << 5;
+    pub const ADD_LINEMEN_AWAY: u8 = 1 << 6;
+}
+
+/// What the pre-game steps read that no other step does (`StepBuyInducements`,
+/// `StepRiotousRookies`, `StepPrayers`). Fixed for a game but for `pg::ADD_LINEMEN_*`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pregame {
+    /// `team.team_value`, home, away.
+    pub team_value: [i32; 2],
+    /// `team.treasury`.
+    pub treasury: [i32; 2],
+    /// `game_result.{home,away}.petty_cash_from_tv_diff`.
+    pub petty_cash_from_tv_diff: [i32; 2],
+    /// `minimum_inducement_cost(game, team)`.
+    pub min_inducement_cost: [i32; 2],
+    /// The option `freeInducementCash`.
+    pub free_cash: i32,
+    /// The team value a free prayer of `StepPrayers` costs (`inducementPrayersCost`, the
+    /// default when it is not above 0); 0 when the step grants none (the option set to 0 or
+    /// less, `PRAYER_COST_ZERO_SKIPS`).
+    pub prayers_cost: i32,
+    /// The `pg::*` bits.
+    pub flags: u8,
+}
+
+impl Pregame {
+    pub const BLANK: Pregame = Pregame {
+        team_value: [0; 2],
+        treasury: [0; 2],
+        petty_cash_from_tv_diff: [0; 2],
+        min_inducement_cost: [0; 2],
+        free_cash: 0,
+        prayers_cost: 50_000,
+        flags: pg::ALLOW_UNDERDOG_SPENDING | pg::PRAYERS_FOR_UNDERDOG,
+    };
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and
@@ -706,6 +762,8 @@ pub struct Scalars {
     pub named_re_roll: u8,
     /// What a player gained or lost in this game on top of the player table ([`Overlay`]).
     pub overlay: Overlay,
+    /// What the pre-game steps read ([`Pregame`]).
+    pub pregame: Pregame,
 }
 
 /// The official keywords of a position (`ffb-model` `Keyword`), in the order the engine sorts
@@ -1027,6 +1085,7 @@ impl Position {
                 shadow_counts: [0; 4],
                 named_re_roll: 0,
                 overlay: Overlay::EMPTY,
+                pregame: Pregame::BLANK,
             },
             target: None,
             folded_blitz_target: NO_SLOT,

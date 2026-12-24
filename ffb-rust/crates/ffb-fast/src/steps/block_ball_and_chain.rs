@@ -24,18 +24,20 @@ pub const PH_END_TURN: u8 = 1 << 0;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnPushback", GOTO_ON_PUSHBACK),
-    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
 ];
 pub const UNSET: &[&str] = &[];
 
-/// A `PlayerState` id as a payload word; `None` when it does not fit (a state with one of the
-/// three highest flag bits).
+/// A `PlayerState` id as a payload word (`PState::to_word`: the base and every flag bit in 16
+/// bits); `None` for a number that is no state. Read back with [`word_state`].
 pub const fn state_word(v: i32) -> Option<i16> {
-    if v < 0 || v > i16::MAX as i32 {
-        None
-    } else {
-        Some(v as i16)
-    }
+    crate::pstate::PState::to_word(v)
+}
+
+/// The state a [`state_word`] holds.
+#[inline]
+pub const fn word_state(w: i16) -> crate::pstate::PState {
+    crate::pstate::PState::from_word(w)
 }
 
 /// `start` (`execute_step`).
@@ -103,9 +105,15 @@ mod tests {
         let mut e = Entry::new(StepId::BlockBallAndChain);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::GotoLabelOnPushback, v: Label::PUSHBACK as i32 }), Recv::Pass);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x101 }), Recv::Pass);
-        assert_eq!(e.p[..2], [Label::PUSHBACK as i16, 0x101]);
+        let w = state_word(0x101).unwrap();
+        assert_eq!(e.p[..2], [Label::PUSHBACK as i16, w]);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Pass);
-        assert_eq!((e.phase, e.p[..2] == [Label::PUSHBACK as i16, 0x101]), (PH_END_TURN, true));
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x8101 }), Recv::Unknown);
+        assert_eq!((e.phase, e.p[..2] == [Label::PUSHBACK as i16, w]), (PH_END_TURN, true));
+        // A selected block target, an eye-gouged and a chomped defender fit the word.
+        for v in [0x8101, 0x20101, 0x40101] {
+            assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v }), Recv::Pass);
+            assert_eq!(word_state(e.p[OLD_DEFENDER_STATE]).0, v as u32);
+        }
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x80101 }), Recv::Unknown);
     }
 }
