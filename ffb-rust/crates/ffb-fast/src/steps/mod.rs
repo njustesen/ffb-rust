@@ -619,7 +619,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     // The keyword to get even with: only StepApothecary reads it.
-    if a.kind == crate::rules::act::KEYWORD_SELECTION && e.step != StepId::Apothecary {
+    if matches!(a.kind, crate::rules::act::KEYWORD_SELECTION | crate::rules::act::POSITION_SELECTION) && e.step != StepId::Apothecary {
         return Flow::Unported;
     }
     // The answer to the action-change dialog: only StepBloodLust reads it.

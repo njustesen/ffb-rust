@@ -33,7 +33,7 @@ use ffb_engine::action::Action as EngineAction;
 use ffb_engine::legal_actions::TeamSide;
 use ffb_engine::step::GameState;
 use ffb_fast::board::SLOTS;
-use ffb_fast::players::Table;
+use ffb_fast::players::{Players, TableX};
 use ffb_fast::state::Position;
 use serde_json::Value;
 use std::cell::Cell;
@@ -230,6 +230,12 @@ pub(crate) fn encode(g: &GameRec) -> Vec<u8> {
         for c in &m.customs {
             w.bytes(c.as_bytes());
         }
+        for ids in &m.raise {
+            w.var(ids.len() as u64);
+            for id in ids {
+                w.bytes(id.as_bytes());
+            }
+        }
     }
     w.var(g.stacks.len() as u64);
     for s in &g.stacks {
@@ -347,7 +353,13 @@ pub(crate) fn decode(b: &[u8]) -> Result<GameRec, String> {
         for _ in 0..r.var()? {
             customs.push(r.str()?);
         }
-        g.maps.push(SlotMap { ids, teams, customs });
+        let mut raise: [Vec<String>; 2] = Default::default();
+        for ids in raise.iter_mut() {
+            for _ in 0..r.var()? {
+                ids.push(r.str()?);
+            }
+        }
+        g.maps.push(SlotMap { ids, teams, customs, raise });
     }
     for _ in 0..r.var()? {
         let current = match r.u8()? {
@@ -427,16 +439,18 @@ pub(crate) fn decode(b: &[u8]) -> Result<GameRec, String> {
 // ---------------------------------------------------------------------------------------------
 // Positions as bytes (`codec.rs`).
 
-/// The tables of the replayed positions, one per content for the life of the process (as
-/// `convert::position_of` keeps its own).
-fn shared_table_of_bytes(b: &[u8]) -> Result<&'static Table, String> {
-    static TABLES: Mutex<Option<HashMap<Vec<u8>, &'static Table>>> = Mutex::new(None);
+/// The tables of the replayed positions with their raise candidates, one per content for the
+/// life of the process, each with the tables a raise leads to, made as `convert::position_of`
+/// makes its own (`convert::keep_table`, `TableX::build`).
+fn shared_table_of_bytes(b: &[u8]) -> Result<&'static TableX, String> {
+    static TABLES: Mutex<Option<HashMap<Vec<u8>, &'static TableX>>> = Mutex::new(None);
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
     let tables = tables.get_or_insert_with(HashMap::new);
     if let Some(t) = tables.get(b) {
         return Ok(t);
     }
-    let t: &'static Table = Box::leak(Box::new(crate::codec::table_of_bytes(b)?));
+    let (t, r) = crate::codec::table_of_bytes(b)?;
+    let t = crate::convert::keep_table(&t, &r)?;
     tables.insert(b.to_vec(), t);
     Ok(t)
 }
@@ -449,6 +463,8 @@ fn comes_back(p: &Position, back: &Position, bytes: &[u8], map: &SlotMap) -> boo
     let n = p.move_squares.as_slice().len();
     want.move_squares.replace(&p.move_squares.sorted()[..n]);
     ffb_fast::fastpath::same_position(&want, back)
+        && back.players.raise() == p.players.raise()
+        && back.players.cell() == p.players.cell()
         && back.board.check().is_ok()
         && diff(p, back, map) == diff(p, p, map)
         && position_bytes(back) == bytes
@@ -518,7 +534,7 @@ impl<'t> Recorder<'t> {
         }
     }
 
-    fn table(&mut self, t: &Table) -> u32 {
+    fn table(&mut self, t: &Players) -> u32 {
         let b = table_bytes(t);
         if let Some(i) = self.tables.get(&b) {
             return *i;
@@ -659,7 +675,7 @@ pub(crate) struct Replay {
 
 impl Replay {
     pub(crate) fn new(rec: GameRec) -> Result<Replay, String> {
-        let tables: Vec<&'static Table> = rec.tables.iter().map(|t| shared_table_of_bytes(t)).collect::<Result<_, _>>()?;
+        let tables: Vec<&'static TableX> = rec.tables.iter().map(|t| shared_table_of_bytes(t)).collect::<Result<_, _>>()?;
         let ranks: Vec<[u8; SLOTS]> = rec.maps.iter().map(SlotMap::id_rank).collect();
         let mut positions = Vec::with_capacity(rec.states.len());
         for s in &rec.states {

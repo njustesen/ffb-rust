@@ -10,29 +10,199 @@
 //! life of the process. A change the fast core does not make itself (a skill or a stat that
 //! changes in the engine) arrives as a new position with its own table.
 //!
+//! The one player the fast core adds itself is a raised one (`StepApothecary`'s RIP arm,
+//! `UtilServerInjury::raise_player`): he is appended to the raising team's list, so he takes the
+//! team's next free slot, and the players he may be ([`Raise`]: one per Lineman-keyword roster
+//! position, built by the engine's own `Player::from_position`) are known when the table is
+//! made. So a table is a [`TableX`]: the players, the raise candidates of the match, and per
+//! team and candidate the table with that candidate in his slot ([`TableX::build`] makes them
+//! all at once, at most `(1 + 3) * (1 + 3)` tables for a match where both teams can raise). A
+//! raise moves the position's reference to that table ([`Players::add`]); the reference stays
+//! one pointer and the reads (`pos.players[slot]`) stay what they were: the table is the first
+//! field of a `TableX`.
+//!
 //! In this crate's unit tests the table is held in the position itself, so a test can write a
-//! player the way it always did (`pos.players[3].stats[..] = ..`); reads are the same code.
+//! player the way it always did (`pos.players[3].stats[..] = ..`); reads are the same code, and
+//! a raise writes the candidate into the slot.
 
-use crate::board::SLOTS;
+use crate::board::{Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
 use crate::state::PlayerData;
 use core::ops::Deref;
 
 /// The players by slot.
 pub type Table = [PlayerData; SLOTS];
 
-/// Every player with no stats and no skills.
-pub static BLANK: Table = [PlayerData::EMPTY; SLOTS];
+/// The most raise positions a team's roster may have for its raise to be held
+/// (`InjuryMechanic::raise_positions`; no roster of the matrix has more than two).
+pub const RAISE_CANDIDATES: usize = 3;
+
+/// What a raise adds, per team (index 0 home, 1 away: the raising team, the dead player's
+/// opponent). Fixed for a table: the bridge builds it from the engine's game
+/// (`convert::raise_of`); nothing in the fast core changes it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Raise {
+    /// The team's candidates are held: the team could raise when the table was made (Masters
+    /// of Undeath, or a player of the match with `allowsRaisingLineman`), it has not raised
+    /// yet, its raise positions are at most [`RAISE_CANDIDATES`], it has a free slot, and every
+    /// candidate's keywords are keywords of the match. A raise of a team whose candidates are
+    /// not held is unported.
+    pub held: [bool; 2],
+    /// The number of candidates (the raise positions in the engine's order), 0 to
+    /// [`RAISE_CANDIDATES`]. 0 with `held`: the roster has no raise position (nothing is raised).
+    pub n: [u8; 2],
+    /// The raised player is MISSING (`RaiseType::THRALL`), not a RESERVE (ZOMBIE, ROTTER).
+    pub missing: [bool; 2],
+    /// The slot a raised player takes: the team's first slot after its players.
+    pub slot: [Slot; 2],
+    /// The candidates' `PlayerData`, in the order of `n`.
+    pub cands: [[PlayerData; RAISE_CANDIDATES]; 2],
+}
+
+impl Raise {
+    /// No team can raise.
+    pub const NONE: Raise = Raise {
+        held: [false; 2],
+        n: [0; 2],
+        missing: [false; 2],
+        slot: [NO_SLOT; 2],
+        cands: [[PlayerData::EMPTY; RAISE_CANDIDATES]; 2],
+    };
+
+    /// Whether the candidates are consistent: `n` within its bound, the slot of a held team its
+    /// team's and within it.
+    pub fn valid(&self) -> bool {
+        let mut t = 0;
+        while t < 2 {
+            if self.n[t] as usize > RAISE_CANDIDATES {
+                return false;
+            }
+            if self.held[t] {
+                let s = self.slot[t] as usize;
+                if s < t * TEAM_SLOTS || s >= (t + 1) * TEAM_SLOTS {
+                    return false;
+                }
+            }
+            t += 1;
+        }
+        true
+    }
+}
+
+/// A players' table with the raise candidates of its match and the tables a raise leads to.
+/// The table is the first field (`repr(C)`): a reference to a `TableX` reads its players with
+/// no offset.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TableX {
+    pub t: Table,
+    pub raise: Raise,
+    /// The candidate each team's raise slot holds: 0 none, else the candidate's index + 1.
+    pub cell: [u8; 2],
+    /// Per team and candidate: the table with the candidate added (`None`: the team raised
+    /// already in this table, or holds no such candidate).
+    next: [[Option<&'static TableX>; RAISE_CANDIDATES]; 2],
+}
+
+impl TableX {
+    /// A table whose match raises nobody.
+    pub const fn plain(t: Table) -> TableX {
+        TableX { t, raise: Raise::NONE, cell: [0; 2], next: [[None; RAISE_CANDIDATES]; 2] }
+    }
+
+    /// The table `t` of a match that raises `raise`, and every table a raise leads to, each
+    /// stored by `keep` (which keeps it for the life of the process: the bridge leaks it; a
+    /// fast-alone game would keep it in its own arena). `None`: `raise` is not valid.
+    pub fn build(t: &Table, raise: &Raise, keep: &mut dyn FnMut(TableX) -> &'static TableX) -> Option<&'static TableX> {
+        if !raise.valid() {
+            return None;
+        }
+        const C: usize = RAISE_CANDIDATES + 1;
+        let n = [
+            if raise.held[0] { raise.n[0] as usize } else { 0 },
+            if raise.held[1] { raise.n[1] as usize } else { 0 },
+        ];
+        let mut made: [[Option<&'static TableX>; C]; C] = [[None; C]; C];
+        // From the tables with both candidates in down to the table of the match: the tables a
+        // raise leads to are made first.
+        let mut h = n[0] + 1;
+        while h > 0 {
+            h -= 1;
+            let mut a = n[1] + 1;
+            while a > 0 {
+                a -= 1;
+                let mut x = TableX::plain(*t);
+                x.raise = *raise;
+                x.cell = [h as u8, a as u8];
+                if h > 0 {
+                    x.t[raise.slot[0] as usize] = raise.cands[0][h - 1];
+                }
+                if a > 0 {
+                    x.t[raise.slot[1] as usize] = raise.cands[1][a - 1];
+                }
+                let mut c = 0;
+                while c < RAISE_CANDIDATES {
+                    if h == 0 && c < n[0] {
+                        x.next[0][c] = made[c + 1][a];
+                    }
+                    if a == 0 && c < n[1] {
+                        x.next[1][c] = made[h][c + 1];
+                    }
+                    c += 1;
+                }
+                made[h][a] = Some(keep(x));
+            }
+        }
+        made[0][0]
+    }
+
+    /// The table with the candidate `choice` of `team` added, `None` when there is none.
+    #[inline]
+    pub fn after_raise(&self, team: usize, choice: usize) -> Option<&'static TableX> {
+        if team < 2 && choice < RAISE_CANDIDATES {
+            self.next[team][choice]
+        } else {
+            None
+        }
+    }
+}
+
+/// Every player with no stats and no skills, in a match that raises nobody.
+pub static BLANK: TableX = TableX::plain([PlayerData::EMPTY; SLOTS]);
 
 #[cfg(not(test))]
 #[derive(Clone, Copy)]
-pub struct Players(&'static Table);
+pub struct Players(&'static TableX);
 
 #[cfg(not(test))]
 impl Players {
     /// The players of a table that lives as long as the process.
     #[inline]
-    pub const fn shared(table: &'static Table) -> Players {
+    pub const fn shared(table: &'static TableX) -> Players {
         Players(table)
+    }
+
+    /// The raise candidates of the match.
+    #[inline]
+    pub fn raise(&self) -> &Raise {
+        &self.0.raise
+    }
+
+    /// The candidate each team's raise slot holds (`TableX::cell`).
+    #[inline]
+    pub fn cell(&self) -> [u8; 2] {
+        self.0.cell
+    }
+
+    /// `team` raises its candidate `choice` into its raise slot. `false`: there is no such
+    /// candidate, or the team raised already (nothing changed).
+    pub fn add(&mut self, team: usize, choice: usize) -> bool {
+        match self.0.after_raise(team, choice) {
+            Some(next) => {
+                self.0 = next;
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -42,7 +212,7 @@ impl Deref for Players {
 
     #[inline]
     fn deref(&self) -> &Table {
-        self.0
+        &self.0.t
     }
 }
 
@@ -56,13 +226,45 @@ impl Players {
 
 #[cfg(test)]
 #[derive(Clone, Copy)]
-pub struct Players(Table);
+pub struct Players {
+    t: Table,
+    raise: Raise,
+    cell: [u8; 2],
+}
 
 #[cfg(test)]
 impl Players {
     #[inline]
-    pub const fn shared(table: &'static Table) -> Players {
-        Players(*table)
+    pub const fn shared(table: &'static TableX) -> Players {
+        Players { t: table.t, raise: table.raise, cell: table.cell }
+    }
+
+    #[inline]
+    pub fn raise(&self) -> &Raise {
+        &self.raise
+    }
+
+    #[inline]
+    pub fn cell(&self) -> [u8; 2] {
+        self.cell
+    }
+
+    /// A test's raise candidates (the table's players stay as they are).
+    pub fn set_raise(&mut self, raise: Raise) {
+        assert!(raise.valid());
+        self.raise = raise;
+        self.cell = [0; 2];
+    }
+
+    /// As the shared table's: the candidate is written into the raise slot.
+    pub fn add(&mut self, team: usize, choice: usize) -> bool {
+        let r = &self.raise;
+        if team >= 2 || !r.held[team] || choice >= r.n[team] as usize || self.cell[team] != 0 {
+            return false;
+        }
+        self.t[r.slot[team] as usize] = r.cands[team][choice];
+        self.cell[team] = choice as u8 + 1;
+        true
     }
 }
 
@@ -72,7 +274,7 @@ impl Deref for Players {
 
     #[inline]
     fn deref(&self) -> &Table {
-        &self.0
+        &self.t
     }
 }
 
@@ -80,14 +282,14 @@ impl Deref for Players {
 impl core::ops::DerefMut for Players {
     #[inline]
     fn deref_mut(&mut self) -> &mut Table {
-        &mut self.0
+        &mut self.t
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{stat, Position};
+    use crate::state::{stat, Position, SkillSet};
 
     #[test]
     fn a_test_writes_a_player_of_its_own_position_only() {
@@ -98,5 +300,71 @@ mod tests {
         assert_eq!(b.players[3].stats[stat::MA], 0);
         assert_eq!(Players::blank()[3], PlayerData::EMPTY);
         assert_eq!(a.players.len(), SLOTS);
+    }
+
+    fn cand(ma: i8) -> PlayerData {
+        PlayerData::new([ma, 3, 3, 4, 8], SkillSet::EMPTY, crate::props::PropSet::EMPTY)
+    }
+
+    /// Home (index 0) raises into slot 12 from two candidates, away into slot 40 from one.
+    fn raise() -> Raise {
+        let mut r = Raise::NONE;
+        r.held = [true, true];
+        r.n = [2, 1];
+        r.slot = [12, 40];
+        r.cands[0][0] = cand(4);
+        r.cands[0][1] = cand(5);
+        r.cands[1][0] = cand(6);
+        r
+    }
+
+    fn keep(x: TableX) -> &'static TableX {
+        std::boxed::Box::leak(std::boxed::Box::new(x))
+    }
+
+    /// The tables a raise leads to: each with the chosen candidate in the team's raise slot and
+    /// nothing else changed; a team raises once; the other team still can, and both orders
+    /// reach a table with the same players.
+    #[test]
+    fn a_raise_leads_to_the_table_with_the_candidate_in_his_slot() {
+        let mut base = [PlayerData::EMPTY; SLOTS];
+        base[0] = cand(7);
+        let root = TableX::build(&base, &raise(), &mut keep).unwrap();
+        assert_eq!(root.t, base);
+        assert_eq!(root.cell, [0, 0]);
+        let home = root.after_raise(0, 1).unwrap();
+        assert_eq!(home.cell, [2, 0]);
+        assert_eq!(home.t[12], cand(5));
+        assert_eq!((home.t[0], home.t[40]), (cand(7), PlayerData::EMPTY));
+        assert!(home.after_raise(0, 0).is_none());
+        let both = home.after_raise(1, 0).unwrap();
+        assert_eq!((both.t[12], both.t[40]), (cand(5), cand(6)));
+        assert!(both.after_raise(0, 0).is_none() && both.after_raise(1, 0).is_none());
+        let other = root.after_raise(1, 0).unwrap().after_raise(0, 1).unwrap();
+        assert_eq!(other.t, both.t);
+        // No third home candidate, no second away one.
+        assert!(root.after_raise(0, 2).is_none() && root.after_raise(1, 1).is_none());
+        // A team whose candidates are not held raises nobody.
+        let mut r = raise();
+        r.held[1] = false;
+        let root = TableX::build(&base, &r, &mut keep).unwrap();
+        assert!(root.after_raise(1, 0).is_none() && root.after_raise(0, 0).is_some());
+        // A slot outside the team is refused.
+        let mut r = raise();
+        r.slot[1] = 12;
+        assert!(TableX::build(&base, &r, &mut keep).is_none());
+    }
+
+    /// The test build's players do what the shared table does.
+    #[test]
+    fn a_test_position_raises_into_its_own_table() {
+        let mut p = Position::blank();
+        p.players.set_raise(raise());
+        assert!(!p.players.add(0, 2));
+        assert!(p.players.add(0, 0));
+        assert_eq!((p.players[12], p.players.cell()), (cand(4), [1, 0]));
+        assert!(!p.players.add(0, 1));
+        assert!(p.players.add(1, 0));
+        assert_eq!(p.players[40], cand(6));
     }
 }

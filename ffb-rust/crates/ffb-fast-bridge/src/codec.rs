@@ -27,7 +27,7 @@
 use ffb_fast::board::{Board, Slot, NO_SLOT, SLOTS};
 use ffb_fast::enums::{GameStatus, LeaderState, PlayerAction, TurnMode, Weather};
 use ffb_fast::geom::Coord;
-use ffb_fast::players::{Players, Table};
+use ffb_fast::players::{Players, Raise, Table, TableX};
 use ffb_fast::props::PropSet;
 use ffb_fast::pstate::PState;
 use ffb_fast::state::{
@@ -270,6 +270,8 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
+fields!(Raise { held, n, missing, slot, cands });
+
 fields!(Pregame { team_value, treasury, petty_cash_from_tv_diff, min_inducement_cost, free_cash, prayers_cost, flags });
 
 fields!(Scalars {
@@ -305,6 +307,7 @@ fields!(Scalars {
     max_players_in_wide_zone,
     min_players_on_los,
     team_players,
+    raised,
     kicking_swarmers,
     swarming_team,
     leaders,
@@ -514,7 +517,7 @@ pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
 
 /// A position from [`position_bytes`], with `table` as its players and `rank` (the slot map's
 /// `id_rank`) as its board's tie-break order.
-pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Table) -> Result<Position, String> {
+pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static TableX) -> Result<Position, String> {
     let mut i = In::new(b);
     let p = Position {
         target: Code::get(&mut i)?,
@@ -532,19 +535,26 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
     Ok(p)
 }
 
-/// The bytes of a players' table.
-pub(crate) fn table_bytes(t: &Table) -> Vec<u8> {
-    let mut o = Vec::with_capacity(8192);
+/// The bytes of a position's players: the table, then the raise candidates of the match (a
+/// converted position's table holds no raised candidate: `Players::cell` is `[0, 0]`).
+pub(crate) fn table_bytes(p: &Players) -> Vec<u8> {
+    let mut o = Vec::with_capacity(9216);
+    let t: &Table = p;
     t.put(&mut o);
+    p.raise().put(&mut o);
     o
 }
 
-/// A players' table from [`table_bytes`].
-pub(crate) fn table_of_bytes(b: &[u8]) -> Result<Table, String> {
+/// A players' table and its raise candidates from [`table_bytes`].
+pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise), String> {
     let mut i = In::new(b);
     let t = Table::get(&mut i)?;
+    let r = Raise::get(&mut i)?;
     i.end()?;
-    Ok(t)
+    if !r.valid() {
+        return Err("raise candidates out of range".into());
+    }
+    Ok((t, r))
 }
 
 #[cfg(test)]
@@ -635,8 +645,8 @@ mod tests {
         out
     }
 
-    fn leak(t: Table) -> &'static Table {
-        Box::leak(Box::new(t))
+    fn leak(t: Table, r: Raise) -> &'static TableX {
+        crate::convert::keep_table(&t, &r).unwrap()
     }
 
     /// Everything of two positions, part by part (a position has no `==`): `==` where the part
@@ -687,15 +697,15 @@ mod tests {
         let mut r = Lcg(42);
         for (k, (p, map)) in positions.iter().enumerate() {
             let rank = map.id_rank();
-            let table = leak(*p.players);
+            let table = leak(*p.players, *p.players.raise());
             let b = position_bytes(p);
             assert_eq!(b.len(), len);
             let back = position_of_bytes(&b, &rank, table).unwrap();
             assert_same(p, &back, map);
             assert_eq!(position_bytes(&back), b);
-            // The table.
+            // The table and its raise candidates.
             let tb = table_bytes(&p.players);
-            assert_eq!(table_of_bytes(&tb).unwrap(), *p.players);
+            assert_eq!(table_of_bytes(&tb).unwrap(), (*p.players, *p.players.raise()));
             if k % 7 != 0 {
                 continue;
             }
@@ -745,7 +755,8 @@ mod tests {
             q.g.shadowers = [r.byte(), r.byte(), r.byte(), r.byte()];
             q.g.shadow_counts = [r.byte(), r.byte(), r.byte(), r.byte()];
             q.g.moles = [r.bit(), r.bit()];
-            q.g.options = r.next() as u16;
+            q.g.options = r.next() as u32;
+            q.g.raised = [r.bit(), r.bit()];
             q.g.chainsaw_turnover = r.below(4) as u8;
             q.g.trap_doors = r.bit();
             q.g.pregame.team_value = [r.next() as i32, r.next() as i32];
@@ -792,15 +803,28 @@ mod tests {
             for pl in t.iter_mut() {
                 *pl = random_player(&mut r);
             }
-            let table = leak(t);
+            // Random raise candidates: per team held or not, 0 to 3 random players, a slot of
+            // the team.
+            let mut raise = Raise::NONE;
+            for k in 0..2 {
+                raise.held[k] = r.bit();
+                raise.n[k] = r.below(ffb_fast::players::RAISE_CANDIDATES as u64 + 1) as u8;
+                raise.missing[k] = r.bit();
+                let team = ffb_fast::board::TEAM_SLOTS;
+                raise.slot[k] = (k * team) as Slot + r.below(team as u64) as Slot;
+                for c in raise.cands[k].iter_mut() {
+                    *c = random_player(&mut r);
+                }
+            }
+            let table = leak(t, raise);
             q.players = Players::shared(table);
             let b = position_bytes(&q);
             assert_eq!(b.len(), len);
             let back = position_of_bytes(&b, &rank, table).unwrap();
             assert_same(&q, &back, map);
             assert_eq!(position_bytes(&back), b);
-            let tb = table_bytes(&t);
-            assert_eq!(table_of_bytes(&tb).unwrap(), t);
+            let tb = table_bytes(&q.players);
+            assert_eq!(table_of_bytes(&tb).unwrap(), (t, table.raise));
         }
         println!("CODEC positions={} bytes per position={len}", positions.len());
     }

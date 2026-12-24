@@ -12,7 +12,7 @@ use ffb_fast::enums as fe;
 use ffb_fast::geom::Coord;
 use ffb_fast::pstate::PState;
 use ffb_fast::props::{PropSet, PROP_KEYS};
-use ffb_fast::players::{Players, Table};
+use ffb_fast::players::{Players, Table, TableX};
 use ffb_fast::state::{ap, ind, opt, td, ts, Acting, MoveSq, MoveSquares, PlayerData, Position, Scalars, SkillSet, TargetSel, TurnData};
 use ffb_model::model::acting_player::ActingPlayer;
 use ffb_model::model::game::Game;
@@ -30,6 +30,18 @@ pub struct SlotMap {
     /// lower case), in that order (`Keyword.compareTo` of two custom keywords) and without
     /// repeats. A custom keyword is `keyword::OFFICIAL` + its place here in the fast core.
     pub customs: Vec<String>,
+    /// Per team (home, away) the ids of its raise positions (`InjuryMechanic::raise_positions`,
+    /// the engine's order): the candidates of `Raise` are these, and `Action::PositionSelection`
+    /// names one of them.
+    pub raise: [Vec<String>; 2],
+}
+
+/// `InjuryMechanic::raise_positions` (bb2025) of a team: the Lineman-keyword positions of its
+/// roster in the engine's order.
+pub fn raise_positions(game: &Game, home: bool) -> Vec<ffb_model::model::roster_position::RosterPosition> {
+    use ffb_mechanics::injury_mechanic::InjuryMechanic as _;
+    let team = if home { &game.team_home } else { &game.team_away };
+    ffb_mechanics::bb2025::injury_mechanic::InjuryMechanic::new().raise_positions(team, game.rules)
 }
 
 impl SlotMap {
@@ -51,7 +63,8 @@ impl SlotMap {
         }
         customs.sort();
         customs.dedup();
-        Ok(SlotMap { ids, teams: [game.team_home.id.clone(), game.team_away.id.clone()], customs })
+        let raise = [true, false].map(|home| raise_positions(game, home).into_iter().map(|p| p.id).collect());
+        Ok(SlotMap { ids, teams: [game.team_home.id.clone(), game.team_away.id.clone()], customs, raise })
     }
 
     /// A keyword as the fast core holds it: the place of an official keyword in
@@ -530,6 +543,14 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             if game.options.is_enabled("extraMvp") {
                 bits |= opt::EXTRA_MVP;
             }
+            // `StepEndMoving::ask_for_block_kind`, the throw team-mate test of a prone thrower:
+            // `game.options.is_enabled(..)`.
+            if game.options.is_enabled(id::ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN) {
+                bits |= opt::ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN;
+            }
+            if game.options.is_enabled(id::ALLOW_SPECIAL_ACTIONS_FROM_PRONE) {
+                bits |= opt::ALLOW_SPECIAL_ACTIONS_FROM_PRONE;
+            }
             // `StepCatchScatterThrowIn::handle_failed_catch`.
             if game.options.is_enabled(id::SPIKED_BALL)
                 || game.is_active(ffb_model::model::property::named_properties::NamedProperties::DROPPED_BALL_CAUSES_ARMOUR_ROLL)
@@ -556,6 +577,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         },
         // `SlotMap::of` refused a team above 32 players.
         team_players: [game.team_home.players.len() as u8, game.team_away.players.len() as u8],
+        raised: [game.game_result.home.raised_dead != 0, game.game_result.away.raised_dead != 0],
         kicking_swarmers: small(game.kicking_swarmers, "kicking swarmers")?,
         swarming_team: {
             use ffb_model::model::SpecialRule;
@@ -796,6 +818,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         }
         used[s] = player_used(p);
     }
+    let raise = raise_of(game, map, &players, &g)?;
     Ok(Position {
         target,
         folded_blitz_target,
@@ -803,7 +826,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         acting: acting(&game.acting_player, map)?,
         turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
         board,
-        players: Players::shared(shared_table(players)),
+        players: Players::shared(shared_table(players, raise)?),
         used,
         move_squares,
         // `StepPassBlock`'s saved states are on the step, not in the game: the runner fills them
@@ -812,18 +835,83 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     })
 }
 
-/// The table of a position's players, kept for the life of the process: one per distinct
-/// content (a match has one, and a new one whenever a skill, a stat or a property of a
-/// player changes in the engine). The newest are looked at first.
-fn shared_table(players: Table) -> &'static Table {
-    static TABLES: std::sync::Mutex<Vec<&'static Table>> = std::sync::Mutex::new(Vec::new());
-    let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = tables.iter().rev().find(|t| ***t == players) {
-        return t;
+/// The raise candidates of the match (`Raise`), per raising team, as `handle_rip_raise` would
+/// raise them now: the team's raise positions (`raise_positions`), each player made by the
+/// engine's own `Player::from_position` and converted by [`player_data`]; the state of
+/// `raise_type` (MISSING for a THRALL); the team's next slot. A team's candidates are held only
+/// when the team can raise at all (Masters of Undeath, or a player of the match with
+/// `allowsRaisingLineman`), has not raised yet, has at most `RAISE_CANDIDATES` raise
+/// positions and a free slot, and every candidate's custom keywords are the match's already
+/// (a new one would change the keyword numbers of the slot map built after the raise).
+///
+/// `Err`: a game of a server revision without PLAGUE_RIDDEN_BLOCK_ONLY where a player could
+/// raise by `allowsRaisingLineman` (the fast core plays the block-only gate).
+pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Result<ffb_fast::players::Raise, String> {
+    use ffb_fast::players::{Raise, RAISE_CANDIDATES};
+    use ffb_fast::props::prop;
+    use ffb_mechanics::injury_mechanic::InjuryMechanic as _;
+    use ffb_model::util::raise_type::RaiseType;
+    let infected = players.iter().any(|p| p.has_prop(prop::ALLOWS_RAISING_LINEMAN));
+    if infected && !game.server_revision.is_on(ffb_model::model::server_revision::sw::PLAGUE_RIDDEN_BLOCK_ONLY) {
+        return Err("a player that raises infected players in a revision without PLAGUE_RIDDEN_BLOCK_ONLY".into());
     }
-    let t: &'static Table = Box::leak(Box::new(players));
+    let mut r = Raise::NONE;
+    for (t, home) in [(0, true), (1, false)] {
+        if !(g.masters_of_undeath[t] || infected) || g.raised[t] {
+            continue;
+        }
+        let team = if home { &game.team_home } else { &game.team_away };
+        let positions = raise_positions(game, home);
+        if positions.len() > RAISE_CANDIDATES || team.players.len() >= TEAM_SLOTS {
+            continue;
+        }
+        if positions.iter().map(|p| p.id.as_str()).ne(map.raise[t].iter().map(String::as_str)) {
+            return Err("the raise positions differ from the slot map's".into());
+        }
+        let mut cands = [PlayerData::EMPTY; RAISE_CANDIDATES];
+        let mut held = true;
+        for (i, pos) in positions.iter().enumerate() {
+            let p = ffb_model::model::player::Player::from_position("raise candidate", "raise candidate", 0, pos);
+            if p.keywords.iter().any(|k| matches!(newest_keyword(k), ffb_model::enums::Keyword::CUSTOM(_)) && map.keyword(k).is_none()) {
+                held = false;
+                break;
+            }
+            cands[i] = player_data(&p, map)?;
+        }
+        if !held {
+            continue;
+        }
+        let mechanic = ffb_mechanics::bb2025::injury_mechanic::InjuryMechanic::new();
+        r.held[t] = true;
+        r.n[t] = positions.len() as u8;
+        r.missing[t] = mechanic.raise_type(team) == RaiseType::THRALL;
+        r.slot[t] = (t * TEAM_SLOTS + team.players.len()) as Slot;
+        r.cands[t] = cands;
+    }
+    Ok(r)
+}
+
+/// The table of a position's players with the raise candidates of its match, kept for the life
+/// of the process: one per distinct content (a match has one, and a new one whenever a skill,
+/// a stat or a property of a player changes in the engine), with the tables a raise leads to
+/// (`TableX::build`). The newest are looked at first.
+fn shared_table(players: Table, raise: ffb_fast::players::Raise) -> Result<&'static TableX, String> {
+    static TABLES: std::sync::Mutex<Vec<&'static TableX>> = std::sync::Mutex::new(Vec::new());
+    let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = tables.iter().rev().find(|t| t.t == players && t.raise == raise) {
+        return Ok(t);
+    }
+    let t = keep_table(&players, &raise)?;
     tables.push(t);
-    t
+    Ok(t)
+}
+
+/// `TableX::build` with every table leaked (kept for the life of the process).
+pub(crate) fn keep_table(players: &Table, raise: &ffb_fast::players::Raise) -> Result<&'static TableX, String> {
+    if raise.held == [false; 2] {
+        return Ok(Box::leak(Box::new(TableX::plain(*players))));
+    }
+    TableX::build(players, raise, &mut |x| &*Box::leak(Box::new(x))).ok_or_else(|| "raise candidates out of range".to_string())
 }
 
 /// `Player.used_skills`.

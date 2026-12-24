@@ -32,7 +32,12 @@ pub struct Board {
     arrival: [u32; SLOTS],
     arrival_counter: u32,
     /// Order of the player ids as strings; breaks an arrival tie as the engine's `player_at`
-    /// does. Fixed for the match.
+    /// does. Fixed for the match, also when a player is added in the game (a raised player,
+    /// `steps::apothecary`): his slot keeps the rank of the unused slot it was, which is not his
+    /// id's rank among the others, and the others keep their order among themselves. That
+    /// never decides anything: only two players with the same arrival stamp compare ranks, and
+    /// the added player takes a new stamp of his own when he is put into his box (no other
+    /// slot ever has it). The bridge's comparison does not read the ranks.
     id_rank: [u8; SLOTS],
     /// Per pitch square: the slot `player_at` answers, or `NO_SLOT`.
     top: [Slot; SQUARES],
@@ -534,6 +539,31 @@ mod tests {
         b.load(7, Coord::new(1, 1), Some(PState(pstate::STANDING)), 0);
         b.load_done(0);
         assert_eq!(b.player_at(Coord::new(1, 1)), 2);
+        b.check().unwrap();
+    }
+
+    /// The `id_rank` invariant: a player added in the game (slot 12, the rank of an unused slot,
+    /// above every player's) takes a stamp no other slot has, so whatever his rank, the squares
+    /// he shares answer by stamp: an unstamped player under him, and a later arrival over him.
+    #[test]
+    fn an_added_players_rank_never_decides_a_square() {
+        let mut rank = [0u8; SLOTS];
+        for (i, r) in rank.iter_mut().enumerate() {
+            *r = (SLOTS - 1 - i) as u8;
+        }
+        rank[12] = 63;
+        let mut b = Board::new(rank);
+        b.load(3, Coord::new(RSV_HOME_X, 0), Some(PState(pstate::RESERVE)), 0);
+        b.load_done(5);
+        b.set_state(12, PState(pstate::RESERVE));
+        b.set_coord(12, Coord::new(RSV_HOME_X, 0));
+        assert_eq!(b.arrival(12), 6);
+        assert_eq!(b.player_at(Coord::new(RSV_HOME_X, 0)), 12);
+        b.set_coord(4, Coord::new(RSV_HOME_X, 0));
+        assert_eq!(b.player_at(Coord::new(RSV_HOME_X, 0)), 4);
+        for s in 0..SLOTS as Slot {
+            assert!(s == 12 || b.arrival(s) != b.arrival(12));
+        }
         b.check().unwrap();
     }
 

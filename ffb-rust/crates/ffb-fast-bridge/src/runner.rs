@@ -1131,6 +1131,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::KeywordSelection { player_id, keywords } if keywords.len() == 1 => {
             Some(Action::new(act::KEYWORD_SELECTION, map.slot(player_id)? as i16, map.keyword(&keywords[0])? as i16))
         }
+        // One position (the RAISE_DEAD dialog asks for exactly one), by its place among the
+        // team's raise positions. A position that is not one of them (the engine then raises
+        // nobody) is handed back.
+        EngineAction::PositionSelection { team_id, positions } if positions.len() == 1 => {
+            let home = map.home_team(team_id)?;
+            let i = map.raise[(home == 0) as usize].iter().position(|p| *p == positions[0])?;
+            Some(Action::new(act::POSITION_SELECTION, i as i16, home))
+        }
         _ => None,
     }
 }
@@ -1390,6 +1398,27 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         return Err("a coach has the setting dodgeBlock".into());
     }
     let pos = view.pos.clone()?;
+    // The RAISE_DEAD position prompt (`handle_rip_raise` with several raise positions): the
+    // engine keeps no field for it, and the step's JSON shows its result as it was applied. An
+    // Apothecary step waits with a RIP result past the regeneration mark, with none of the
+    // statuses of its other waits (WAIT_FOR_APOTHECARY_USE, WAIT_FOR_GETTING_EVEN, the pastries
+    // and the Igor offer, which do not load), only there; the fast step waits there with
+    // `PH_RAISE_ASKED`, when the raising team's candidates are held.
+    {
+        use ffb_fast::steps::apothecary::{status, PH_RAISE_ASKED, RESULT, STATE, ST_PASSED, ST_STATUS};
+        if current.step == StepId::Apothecary
+            && current.p[STATE] & ST_PASSED != 0
+            && matches!(current.p[STATE] & ST_STATUS, status::FRESH | status::DO_NOT_USE_APOTHECARY | status::RESULT_CHOICE)
+        {
+            if let Some(i) = ffb_fast::injury::Injury::of_words(current.p[RESULT], current.p[RESULT + 1]) {
+                let t = ffb_fast::board::is_home_slot(i.defender) as usize;
+                let r = pos.players.raise();
+                if i.base == ffb_fast::pstate::RIP && r.held[t] && r.n[t] > 1 && !pos.g.raised[t] {
+                    current.phase |= PH_RAISE_ASKED;
+                }
+            }
+        }
+    }
     // `StepBribes` holds the argue choice, the argue result and FOULER_HAS_BALL outside its
     // JSON (`unsaved_json` only): a waiting Bribes step is loaded when the position tells
     // them (`bribes::load_waiting`). (Below a waiting step it has not run yet and holds none.)
@@ -1990,6 +2019,47 @@ mod tests {
         assert!(l.differences.is_empty(), "{:?}", l.differences);
         assert!(bought.get() > 0, "no team bought a bribe");
         assert!(used > 0, "no bribe answer was played natively");
+    }
+
+    /// Raising a dead player (`StepApothecary::handle_rip_raise`, `raise_dead_player`,
+    /// `UtilServerInjury::raise_player`; engine tests `handle_raise_dead_creates_zombie_for_
+    /// necromancer_team`, `handle_raise_dead_raises_thrall_for_vampire_lord_team`) runs next to
+    /// the engine in the matrix games of the raising rosters: the raised player, his slot, state
+    /// and box, the team's count and `raisedDead` show no difference, and the RAISE_DEAD answer
+    /// is played natively.
+    #[test]
+    fn raised_dead_players_run_without_a_difference() {
+        let mut l = Ledger::default();
+        let (raised, asked) = (std::cell::Cell::new(0u32), std::cell::Cell::new(0u32));
+        for (home, away, seeds) in [
+            ("necromantic", "necromantic", 20205..=20210),
+            ("undead", "undead", 20439..=20444),
+            ("nurgle", "nurgle", 20535..=20540),
+            ("vampire", "vampire", 20109..=20114),
+        ] {
+            for seed in seeds {
+                for agent in [AgentKind::Heuristic { temp_scale: 1.0 }, AgentKind::Random] {
+                    let seen = std::cell::Cell::new(false);
+                    diff_game_with(seed, home, away, agent, &mut l, |g, _, a| {
+                        let r = &g.game().game_result;
+                        if !seen.get() && (r.home.raised_dead != 0 || r.away.raised_dead != 0) {
+                            seen.set(true);
+                            raised.set(raised.get() + 1);
+                        }
+                        if matches!(a, EngineAction::PositionSelection { .. }) {
+                            asked.set(asked.get() + 1);
+                        }
+                        a
+                    });
+                }
+            }
+        }
+        l.print();
+        let played = l.played.get(&act::POSITION_SELECTION).copied().unwrap_or(0);
+        println!("RAISE games with a raise={} position answers={} played natively={played}", raised.get(), asked.get());
+        assert!(l.differences.is_empty(), "{:?}", l.differences);
+        assert!(raised.get() > 0, "no player was raised");
+        assert!(!l.out.keys().any(|k| k.contains("PositionSelection")), "{:?}", l.out);
     }
 
     fn a_map() -> SlotMap {

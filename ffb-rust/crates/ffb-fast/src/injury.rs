@@ -92,12 +92,13 @@ use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, LeaderState, ParamKey, SkillId, TurnMode};
 use crate::geom::{
-    Coord, BH_AWAY_X, BH_HOME_X, KO_AWAY_X, KO_HOME_X, RIP_AWAY_X, RIP_HOME_X, RSV_AWAY_X, RSV_HOME_X, SI_AWAY_X, SI_HOME_X,
+    Coord, BH_AWAY_X, BH_HOME_X, KO_AWAY_X, KO_HOME_X, MNG_AWAY_X, MNG_HOME_X, RIP_AWAY_X, RIP_HOME_X, RSV_AWAY_X, RSV_HOME_X,
+    SI_AWAY_X, SI_HOME_X,
 };
 use crate::machine::Fx;
 use crate::moves::update_move_squares;
 use crate::props::prop;
-use crate::pstate::{BADLY_HURT, BANNED, HIT_ON_GROUND, KNOCKED_OUT, PRONE, RESERVE, RIP, SERIOUS_INJURY, STUNNED, UNKNOWN};
+use crate::pstate::{BADLY_HURT, BANNED, HIT_ON_GROUND, KNOCKED_OUT, MISSING, PRONE, RESERVE, RIP, SERIOUS_INJURY, STUNNED, UNKNOWN};
 use crate::rules::Ctx;
 use crate::select::has_ball;
 #[cfg(test)]
@@ -1463,11 +1464,14 @@ pub fn stun_player(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
     update_move_squares(pos, false)
 }
 
-/// `UtilBox::put_player_into_box` for a reserve, a knocked-out player or a casualty: the first
-/// free row of the column of his state and team. Nothing for another state.
-fn put_into_box(pos: &mut Position, slot: Slot) {
+/// `UtilBox::put_player_into_box` for a reserve, a knocked-out player, a casualty or a missing
+/// player (a raised Thrall): the first free row of the column of his state and team. Nothing for
+/// another state.
+pub(crate) fn put_into_box(pos: &mut Position, slot: Slot) {
     let home = is_home_slot(slot);
     let x = match pos.board.state(slot).map(|s| s.base()) {
+        Some(MISSING) if home => MNG_HOME_X,
+        Some(MISSING) => MNG_AWAY_X,
         Some(RESERVE) if home => RSV_HOME_X,
         Some(RESERVE) => RSV_AWAY_X,
         Some(KNOCKED_OUT) if home => KO_HOME_X,
@@ -2489,5 +2493,28 @@ mod tests {
         assert!(apply(&mut c.pos, inj).is_err());
         c.pos.turn[1].leader_state = LeaderState::Used;
         assert!(apply(&mut c.pos, inj).is_ok());
+    }
+
+    /// `UtilBox::put_player_into_box` (the engine's `put_player_into_box_*` tests): a MISSING
+    /// player (a raised Thrall, who has no square yet) goes to the first free row of his team's
+    /// missing column, with a new arrival stamp; a player of no boxed state stays where he is.
+    #[test]
+    fn a_missing_player_goes_to_the_missing_box() {
+        use crate::pstate::{MISSING, STANDING};
+        let mut c = ctx(&[], 8);
+        c.pos.board.set_state(44, PState(MISSING));
+        c.pos.board.set_coord(44, Coord::new(MNG_AWAY_X, 0));
+        c.pos.board.set_state(45, PState(MISSING));
+        let stamps = c.pos.board.arrival_counter();
+        put_into_box(&mut c.pos, 45);
+        assert_eq!(c.pos.board.coord(45), Coord::new(MNG_AWAY_X, 1));
+        assert_eq!(c.pos.board.arrival(45), stamps + 1);
+        c.pos.board.set_state(5, PState(MISSING));
+        put_into_box(&mut c.pos, 5);
+        assert_eq!(c.pos.board.coord(5), Coord::new(MNG_HOME_X, 0));
+        c.pos.board.set_state(6, PState(STANDING));
+        c.pos.board.set_coord(6, Coord::new(3, 3));
+        put_into_box(&mut c.pos, 6);
+        assert_eq!(c.pos.board.coord(6), Coord::new(3, 3));
     }
 }

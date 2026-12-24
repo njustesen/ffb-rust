@@ -18,8 +18,12 @@
 //!     SERIOUS INJURY by an attacker whose position has keywords the defender can get even
 //!     with and does not hate yet: one keyword pushes its GETTING_EVEN step, several are put
 //!     to the defender's coach (WAIT_FOR_GETTING_EVEN) and `Action::KeywordSelection` with one
-//!     keyword pushes the step); no raised player and no Pump Up the Crowd re-roll for the
-//!     players that cannot have them.
+//!     keyword pushes the step); the raised player (`handle_rip_raise`: a RIP when the other
+//!     team can raise, `can_raise_dead` / `can_raise_infected_players_in`): one raise position
+//!     raises at once, several are put to the raising team's coach (SELECT_POSITION, RAISE_DEAD:
+//!     [`PH_RAISE_ASKED`]) and `Action::PositionSelection` raises the chosen one
+//!     (`raise_player`: the candidates are `Players::raise`); no Pump Up the Crowd re-roll for
+//!     the players that cannot have it.
 //!
 //! Unported (`Flow::Unported` at that branch):
 //!
@@ -36,12 +40,13 @@
 //! - a result `injury::apply` does not hold (a Leader or partner property in play when a
 //!   player goes to a box, a stun of the other team in a bomb turn);
 //! - the tail: Getting Even with an attacker whose position has a keyword that is not held
-//!   (`keyword::UNHELD`), and a keyword answer with several keywords; a RIP when the other team has
-//!   Masters of Undeath or the attacker can raise linemen (the raised player); a casualty of a
+//!   (`keyword::UNHELD`), and a keyword answer with several keywords; a raise whose candidates
+//!   the table does not hold (`Raise::held`: more than three raise positions, a full team, a
+//!   candidate keyword the match does not have) or whose slot is not free; a casualty of a
 //!   block by an attacker with Pump Up the Crowd;
 //! - any other command than `Action::UseApothecary` for the injured player while the step waits
-//!   (the pastries answer, the keyword and position selections), and a result of another kind
-//!   (`Recv::Unknown`).
+//!   (the pastries answer, several keywords), any answer but a held position at the RAISE_DEAD
+//!   prompt, and a result of another kind (`Recv::Unknown`).
 //!
 //! The result is stored when its mode is the step's (not consumed).
 //!
@@ -56,17 +61,17 @@
 //! (`apothecary_choice_pending`), so [`ST_NEW`] cannot be loaded from an engine stack or
 //! compared with one.
 
-use crate::board::{is_home_slot, Slot, NO_SLOT};
+use crate::board::{is_home_slot, Slot, NO_SLOT, TEAM_SLOTS};
 use crate::dice::{Dice, RollKind};
-use crate::enums::{ApothecaryMode, ParamKey};
-use crate::injury::{apply, casualty_modifier, kind, knockout_reserve_on_offer, regenerate, Injury};
+use crate::enums::{ApothecaryMode, ParamKey, PlayerAction};
+use crate::injury::{apply, casualty_modifier, kind, knockout_reserve_on_offer, put_into_box, regenerate, Injury};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::pstate::{BADLY_HURT, KNOCKED_OUT, RESERVE, RIP, SERIOUS_INJURY, STUNNED};
+use crate::pstate::{PState, BADLY_HURT, KNOCKED_OUT, MISSING, RESERVE, RIP, SERIOUS_INJURY, STUNNED};
 use crate::reroll::{has_unused_skill_with, team_offer_any, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{ind, keyword, opt, Position};
+use crate::state::{ind, keyword, opt, stat, Position};
 use crate::steps::steady_footing::APOTHECARY_MODE_NAMES;
 use crate::steps::{Field, FieldKind};
 
@@ -118,6 +123,10 @@ pub const PH_HIDE_REPORT: u8 = 1 << 0;
 pub const PH_DEFENDER_POISONED: u8 = 1 << 1;
 /// `Entry::phase`: `attacker_poisoned`.
 pub const PH_ATTACKER_POISONED: u8 = 1 << 2;
+/// `Entry::phase`: the step waits at the RAISE_DEAD position prompt (`handle_rip_raise` with
+/// several raise positions). The engine keeps no field for it (its JSON shows the result as it
+/// is); the bridge does not load a step waiting there.
+pub const PH_RAISE_ASKED: u8 = 1 << 3;
 
 /// `showReport` is a known key whose value no payload word takes: it is listed first on the
 /// word the next field overwrites (`FieldKind::NonEmpty` loads 0 for it). `injuryResult` fills
@@ -213,6 +222,28 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// casualty results (`use` picks the second).
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     let Some(mut injury) = result(e) else { return Flow::Unported };
+    if e.phase & PH_RAISE_ASKED != 0 || a.kind == act::POSITION_SELECTION {
+        // CLIENT_POSITION_SELECTION at the RAISE_DEAD prompt: the dead player raised as the
+        // chosen position, and the next step. (The engine takes the position from the command
+        // and the team from the dead player; held here: the raising team named, one of its
+        // candidates.) Any other answer at this prompt is unported.
+        let t = is_home_slot(injury.defender) as usize;
+        let n = ctx.pos.players.raise().n[t] as i16;
+        if a.kind != act::POSITION_SELECTION
+            || e.phase & PH_RAISE_ASKED == 0
+            || a.b != (t == 0) as i16
+            || !(0..n).contains(&a.a)
+            || !raise_player(&mut ctx.pos, t, a.a as usize)
+        {
+            return Flow::Unported;
+        }
+        e.phase &= !PH_RAISE_ASKED;
+        share(e, fx);
+        e.p[RESULT] = 0;
+        e.p[RESULT + 1] = 0;
+        e.p[STATE] = 0;
+        return Flow::Next;
+    }
     if a.kind == act::KEYWORD_SELECTION {
         // CLIENT_KEYWORD_SELECTION while WAIT_FOR_GETTING_EVEN: one GETTING_EVEN step for the
         // chosen keyword, and the next step. (The engine takes the player and any keywords
@@ -391,6 +422,19 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             share(e, fx);
             return Flow::Continue;
         }
+        // One raise position: the player is raised now. Several: the raising team's coach
+        // chooses (SELECT_POSITION, RAISE_DEAD); the step waits with its result as it is.
+        Tail::Raise(t) => {
+            if ctx.pos.players.raise().n[t] == 1 {
+                if !raise_player(&mut ctx.pos, t, 0) {
+                    return Flow::Unported;
+                }
+            } else {
+                e.phase |= PH_RAISE_ASKED;
+                share(e, fx);
+                return Flow::Continue;
+            }
+        }
     }
     // The engine step keeps its result when it goes on; the other holders see it as it is now.
     share(e, fx);
@@ -429,27 +473,87 @@ fn failed_regeneration_asks(pos: &Position, defender: Slot) -> bool {
 /// What `finish_tail` does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tail {
-    /// Something the fast core does not hold: a raised player, a Pump Up the Crowd re-roll, a
-    /// keyword to get even with beyond the custom keywords a match holds.
+    /// Something the fast core does not hold: a raise whose candidates are not held
+    /// (`Raise::held`), a Pump Up the Crowd re-roll, a keyword to get even with beyond the
+    /// custom keywords a match holds.
     Unheld,
     Nothing,
     /// Getting Even: the keywords to get even with (bits of `keyword::NAMES`, not empty).
     GetEven(u64),
+    /// `handle_rip_raise`: the dead player is raised by the team (index 0 home, 1 away), which
+    /// has at least one raise position.
+    Raise(usize),
 }
 
-/// `finish_tail`: Getting Even (`getting_even_keywords`), the raised player, Pump Up the Crowd.
+/// `InjuryMechanic::can_raise_dead` (bb2025) for the raising team `t` (index 0 home, 1 away):
+/// Masters of Undeath, nobody raised yet, the dead player's strength with modifiers at most 4,
+/// no `preventRaiseFromDead`.
+fn can_raise_dead(pos: &Position, t: usize, dead: Slot) -> bool {
+    let d = &pos.players[dead as usize];
+    pos.g.masters_of_undeath[t] && !pos.g.raised[t] && d.stats[stat::ST] <= 4 && !d.has_prop(prop::PREVENT_RAISE_FROM_DEAD)
+}
+
+/// `InjuryMechanic::can_raise_infected_players_in` (bb2025, with PLAGUE_RIDDEN_BLOCK_ONLY: the
+/// bridge does not enter a game of a revision without it where a player could raise): the acting
+/// player's action is a block (BLOCK, VICIOUS_VINES, BLITZ), nobody raised yet, the attacker has
+/// `allowsRaisingLineman`, the dead player's position is not a Big Guy, he has no
+/// `preventRaiseFromDead` and no skill that cancels `allowsRaisingLineman`.
+fn can_raise_infected(pos: &Position, t: usize, attacker: Slot, dead: Slot) -> bool {
+    let d = &pos.players[dead as usize];
+    matches!(pos.acting.action, Some(PlayerAction::Block | PlayerAction::ViciousVines | PlayerAction::Blitz))
+        && !pos.g.raised[t]
+        && attacker != NO_SLOT
+        && pos.players[attacker as usize].has_prop(prop::ALLOWS_RAISING_LINEMAN)
+        && d.keywords & 1 << keyword::BIG_GUY == 0
+        && !d.has_prop(prop::PREVENT_RAISE_FROM_DEAD)
+        && !d.has_prop(prop::CANCELS_ALLOWS_RAISING_LINEMAN)
+}
+
+/// `UtilServerInjury::raise_player`, the part `Position` holds: the team's `raised_dead` count
+/// (`Scalars::raised`), the player appended to the team's list (the team's next slot, with the
+/// candidate's data: `Players::add`), his state (RESERVE, or MISSING for a Thrall) and his box
+/// (`put_player_into_box`, a new arrival stamp). `false`: the candidate or the slot is not the
+/// table's (nothing changed).
+fn raise_player(pos: &mut Position, team: usize, choice: usize) -> bool {
+    let r = pos.players.raise();
+    let (slot, missing) = (r.slot[team], r.missing[team]);
+    if team * TEAM_SLOTS + pos.g.team_players[team] as usize != slot as usize
+        || pos.board.state(slot).is_some()
+        || pos.board.coord(slot).is_some()
+    {
+        return false;
+    }
+    if !pos.players.add(team, choice) {
+        return false;
+    }
+    pos.g.raised[team] = true;
+    pos.g.team_players[team] += 1;
+    pos.board.set_state(slot, PState(if missing { MISSING } else { RESERVE }));
+    put_into_box(pos, slot);
+    true
+}
+
+/// `finish_tail`: Getting Even (`getting_even_keywords`), the raised player
+/// (`handle_rip_raise`), Pump Up the Crowd.
 fn tail(pos: &Position, injury: Injury) -> Tail {
     let attacker = injury.attacker;
     let state = pos.board.state(injury.defender);
     let is_si = state.is_some_and(|s| s.base() == SERIOUS_INJURY);
-    // The dead player raised by the other team (`can_raise_dead`) or by the attacker
-    // (`can_raise_infected_players`).
-    if injury.base == RIP {
-        if pos.g.masters_of_undeath[is_home_slot(injury.defender) as usize] {
-            return Tail::Unheld;
-        }
-        if attacker != NO_SLOT && pos.players[attacker as usize].has_prop(prop::ALLOWS_RAISING_LINEMAN) {
-            return Tail::Unheld;
+    // The dead player raised by the other team (`can_raise_dead`) or because of the attacker
+    // (`can_raise_infected_players`): the RIP arm of the if / else whose first arm is Getting
+    // Even's `is_si && attacker`.
+    let mut raise = None;
+    if injury.base == RIP && !(is_si && attacker != NO_SLOT) {
+        let t = is_home_slot(injury.defender) as usize;
+        if can_raise_dead(pos, t, injury.defender) || can_raise_infected(pos, t, attacker, injury.defender) {
+            let r = pos.players.raise();
+            if !r.held[t] {
+                return Tail::Unheld;
+            }
+            // A roster without a raise position raises nobody.
+            if r.n[t] > 0 {
+                raise = Some(t);
+            }
         }
     }
     // `handle_pump_up`: a casualty of a block by a player with the skill.
@@ -459,6 +563,9 @@ fn tail(pos: &Position, injury: Injury) -> Tail {
         && pos.players[attacker as usize].has_prop(prop::GRANTS_TEAM_RE_ROLL_WHEN_CAUSING_BLOCK_CAS)
     {
         return Tail::Unheld;
+    }
+    if let Some(t) = raise {
+        return Tail::Raise(t);
     }
     // Getting Even: the keywords of the attacker's position the defender can get even with,
     // less the ones he hates already (his Hatred values, and what he gained in this game).
@@ -516,7 +623,7 @@ mod tests {
     use crate::board::Slot;
     use crate::dice::SeededDice;
     use crate::enums::StepId;
-    use crate::geom::{Coord, Path, BH_HOME_X, KO_HOME_X, RIP_HOME_X, RSV_HOME_X, SI_HOME_X};
+    use crate::geom::{Coord, Path, BH_HOME_X, KO_HOME_X, RIP_HOME_X, RSV_AWAY_X, RSV_HOME_X, SI_HOME_X};
     use crate::pstate::{PState, BIT_ACTIVE, PRONE};
 
     /// Dice in the order they are asked for.
@@ -967,5 +1074,184 @@ mod tests {
         let before = e;
         assert_eq!(give(&mut e, ParamKey::EndTurn, 1), Recv::Pass);
         assert_eq!(e, before);
+    }
+
+    /// The raise slot of the away team in [`raising`]: its twelfth player.
+    const RAISED: Slot = 43;
+
+    fn candidate(ma: i8) -> crate::state::PlayerData {
+        crate::state::PlayerData::new([ma, 3, 3, 0, 8], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY)
+    }
+
+    /// P (home) is blocked by A (away); the away team has Masters of Undeath, eleven players, a
+    /// reserve in its box, and `n` raise positions (MA 4, 5, ..) held.
+    fn raising(n: u8, missing: bool) -> Ctx<Fixed> {
+        let mut c = fallen(&[]);
+        c.pos.g.team_players = [11, 11];
+        c.pos.g.masters_of_undeath = [false, true];
+        c.pos.acting.action = Some(PlayerAction::Block);
+        c.pos.board.set_state(33, PState(RESERVE));
+        c.pos.board.set_coord(33, Coord::new(RSV_AWAY_X, 0));
+        let mut r = crate::players::Raise::NONE;
+        r.held = [false, true];
+        r.n = [0, n];
+        r.missing = [false, missing];
+        r.slot = [NO_SLOT, RAISED];
+        for i in 0..n as usize {
+            r.cands[1][i] = candidate(4 + i as i8);
+        }
+        c.pos.players.set_raise(r);
+        c
+    }
+
+    fn dead(c: &mut Ctx<Fixed>) -> (Entry, Flow, Box<Fx>) {
+        let injury = Injury { attacker: A, kind: kind::BLOCK, mode: ApothecaryMode::Defender, ..result_of(RIP) };
+        let mut e = with_mode(injury.mode);
+        give(&mut e, ParamKey::InjuryResult, injury.pack());
+        let mut fx = Box::new(Fx::new());
+        let flow = start(c, &mut e, &mut fx);
+        (e, flow, fx)
+    }
+
+    fn nobody_raised(c: &Ctx<Fixed>) -> bool {
+        c.pos.g.raised == [false; 2] && c.pos.g.team_players == [11, 11] && c.pos.board.state(RAISED).is_none()
+    }
+
+    /// `a_bb2025_rip_raises_a_lineman_onto_the_other_team_but_bb2020_does_not` (khemri, one
+    /// Lineman-keyword position): the dead player is raised onto the other team at once, as
+    /// its next player (`raise_player`: `raised_dead` + 1, appended, RESERVE, in his box with a
+    /// new stamp), and the step goes on. No die.
+    #[test]
+    fn a_rip_raises_a_lineman_onto_the_other_team() {
+        let mut c = raising(1, false);
+        let stamps = c.pos.board.arrival_counter();
+        let (e, flow, fx) = dead(&mut c);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(e, with_mode(ApothecaryMode::Defender));
+        assert!(fx.published(0).is_some());
+        assert_eq!(c.pos.board.state(P), Some(PState(RIP)));
+        assert_eq!((c.pos.g.raised, c.pos.g.team_players), ([false, true], [11, 12]));
+        assert_eq!(c.pos.board.state(RAISED), Some(PState(RESERVE)));
+        assert_eq!(c.pos.board.coord(RAISED), Coord::new(RSV_AWAY_X, 1));
+        // The dead player's box and then the raised player's: two new stamps.
+        assert_eq!(c.pos.board.arrival(RAISED), stamps + 2);
+        assert_eq!(c.pos.players[RAISED as usize], candidate(4));
+        assert_eq!(c.pos.players.cell(), [0, 1]);
+        assert_eq!(c.dice.main_calls(), 0);
+        // A Thrall (a Vampire Lord's team) is MISSING, in the missing box.
+        let mut c = raising(1, true);
+        assert_eq!(dead(&mut c).1, Flow::Next);
+        assert_eq!(c.pos.board.state(RAISED), Some(PState(MISSING)));
+        assert_eq!(c.pos.board.coord(RAISED), Coord::new(crate::geom::MNG_AWAY_X, 0));
+        // A roster without a raise position raises nobody.
+        let mut c = raising(0, false);
+        assert_eq!(dead(&mut c).1, Flow::Next);
+        assert!(nobody_raised(&c));
+    }
+
+    /// `a_bb2025_raise_with_two_positions_asks_once_and_raises_once` (undead: Zombie, Skeleton):
+    /// nothing is raised before the raising coach answers; his answer raises the chosen
+    /// position once, and the step goes on.
+    #[test]
+    fn a_raise_with_two_positions_asks_once_and_raises_once() {
+        let mut c = raising(2, false);
+        let (mut e, flow, fx) = dead(&mut c);
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.phase & PH_RAISE_ASKED, PH_RAISE_ASKED);
+        assert!(fx.published(0).is_some());
+        assert!(nobody_raised(&c));
+        assert_eq!(c.pos.board.state(P), Some(PState(RIP)));
+        // The result stays as it was applied (the engine's JSON shows it).
+        assert_eq!(result(&e).map(|i| i.base), Some(RIP));
+        // Not this prompt's answers: the other team, a third position, another command.
+        let mut fx = Box::new(Fx::new());
+        for a in [
+            Action::new(act::POSITION_SELECTION, 0, 1),
+            Action::new(act::POSITION_SELECTION, 2, 0),
+            Action::new(act::USE_APOTHECARY, P as i16, 0),
+        ] {
+            let mut c2 = raising(2, false);
+            let (mut e2, _, _) = dead(&mut c2);
+            assert_eq!(command(&mut c2, &mut e2, &a, &mut fx), Flow::Unported, "{a:?}");
+        }
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::POSITION_SELECTION, 1, 0), &mut fx), Flow::Next);
+        assert_eq!(e, with_mode(ApothecaryMode::Defender));
+        assert_eq!((c.pos.g.raised, c.pos.g.team_players), ([false, true], [11, 12]));
+        assert_eq!(c.pos.players[RAISED as usize], candidate(5));
+        assert_eq!(c.pos.board.coord(RAISED), Coord::new(RSV_AWAY_X, 1));
+        // A position answer without the prompt is not held.
+        let mut c = fallen(&[]);
+        let (mut e, _) = started(&mut c, Injury { request: true, ..result_of(SERIOUS_INJURY) });
+        c.pos.turn[0].apothecaries = 1;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::POSITION_SELECTION, 0, 0), &mut fx), Flow::Unported);
+    }
+
+    /// The gates (`can_raise_dead`, `can_raise_infected_players_in`): a strong dead player, one
+    /// who cannot be raised, a team that raised already, no Masters of Undeath; the infected
+    /// raise only from a block of an attacker with `allowsRaisingLineman`, not of a Big Guy nor
+    /// of a player who cancels it. A raise whose candidates are not held is unported.
+    #[test]
+    fn the_raise_gates() {
+        use crate::props::PropSet;
+        let prop_set = |p: crate::props::Prop| {
+            let mut s = PropSet::EMPTY;
+            s.0[(p.0 >> 6) as usize] |= 1 << (p.0 & 63);
+            s
+        };
+        let no_raise = |c: &mut Ctx<Fixed>| {
+            assert_eq!(dead(c).1, Flow::Next);
+            assert!(nobody_raised(c));
+        };
+        let mut c = raising(1, false);
+        c.pos.players[P as usize].stats[stat::ST] = 5;
+        no_raise(&mut c);
+        let mut c = raising(1, false);
+        c.pos.players[P as usize].set_temp_props(prop_set(prop::PREVENT_RAISE_FROM_DEAD));
+        no_raise(&mut c);
+        let mut c = raising(1, false);
+        c.pos.g.raised = [false, true];
+        assert_eq!(dead(&mut c).1, Flow::Next);
+        assert_eq!(c.pos.board.state(RAISED), None);
+        // The other team's Masters of Undeath raise nothing for this one.
+        let mut c = raising(1, false);
+        c.pos.g.masters_of_undeath = [true, false];
+        no_raise(&mut c);
+        // Infected: the attacker's property, a block action.
+        let infected = || {
+            let mut c = raising(1, false);
+            c.pos.g.masters_of_undeath = [false, false];
+            c.pos.players[A as usize].set_temp_props(prop_set(prop::ALLOWS_RAISING_LINEMAN));
+            c.pos.players[P as usize].stats[stat::ST] = 5;
+            c
+        };
+        let mut c = infected();
+        assert_eq!(dead(&mut c).1, Flow::Next);
+        assert_eq!(c.pos.g.raised, [false, true]);
+        for action in [PlayerAction::Blitz, PlayerAction::ViciousVines] {
+            let mut c = infected();
+            c.pos.acting.action = Some(action);
+            assert_eq!(dead(&mut c).1, Flow::Next);
+            assert_eq!(c.pos.g.raised, [false, true]);
+        }
+        let mut c = infected();
+        c.pos.acting.action = Some(PlayerAction::Foul);
+        no_raise(&mut c);
+        let mut c = infected();
+        c.pos.players[P as usize].keywords = 1 << keyword::BIG_GUY;
+        no_raise(&mut c);
+        let mut c = infected();
+        c.pos.players[P as usize].set_temp_props(prop_set(prop::CANCELS_ALLOWS_RAISING_LINEMAN));
+        no_raise(&mut c);
+        // Not held, or the slot taken: unported.
+        let mut c = raising(1, false);
+        let mut r = *c.pos.players.raise();
+        r.held = [false; 2];
+        c.pos.players.set_raise(r);
+        assert_eq!(dead(&mut c).1, Flow::Unported);
+        let mut c = raising(1, false);
+        c.pos.g.team_players = [11, 10];
+        assert_eq!(dead(&mut c).1, Flow::Unported);
     }
 }

@@ -456,38 +456,44 @@ impl PlayerData {
 /// Game options the rules read, one bit each (`Scalars::options`). Fixed for a game.
 pub mod opt {
     /// `divingTackleLeavingTzOnly`.
-    pub const DIVING_TACKLE_LEAVING_TZ_ONLY: u16 = 1 << 0;
+    pub const DIVING_TACKLE_LEAVING_TZ_ONLY: u32 = 1 << 0;
     /// `enableStallingCheck`.
-    pub const ENABLE_STALLING_CHECK: u16 = 1 << 1;
+    pub const ENABLE_STALLING_CHECK: u32 = 1 << 1;
     /// `standFirmNoDropOnFailedDodge`.
-    pub const STAND_FIRM_NO_DROP_ON_FAILED_DODGE: u16 = 1 << 2;
+    pub const STAND_FIRM_NO_DROP_ON_FAILED_DODGE: u32 = 1 << 2;
     /// `askForKickAfterRoll` (the kick-off sequence then holds KickoffScatterRollAskAfter).
-    pub const ASK_FOR_KICK_AFTER_ROLL: u16 = 1 << 3;
+    pub const ASK_FOR_KICK_AFTER_ROLL: u32 = 1 << 3;
     /// `overtime`.
-    pub const OVERTIME: u16 = 1 << 4;
+    pub const OVERTIME: u32 = 1 << 4;
     /// `overtimeKickOffResults` is "all" (the default).
-    pub const OVERTIME_KICKOFF_ALL: u16 = 1 << 5;
+    pub const OVERTIME_KICKOFF_ALL: u32 = 1 << 5;
     /// `enableGettingEven`.
-    pub const ENABLE_GETTING_EVEN: u16 = 1 << 6;
+    pub const ENABLE_GETTING_EVEN: u32 = 1 << 6;
     /// `endTurnWhenHittingAnyPlayerWithTtm`.
-    pub const END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM: u16 = 1 << 7;
+    pub const END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM: u32 = 1 << 7;
     /// `extraMvp`: two MVPs a team.
-    pub const EXTRA_MVP: u16 = 1 << 8;
+    pub const EXTRA_MVP: u32 = 1 << 8;
     /// `animalSavageryLashOutEndsActivation` (on unless the game stores "false").
-    pub const SAVAGERY_LASH_OUT_ENDS_ACTIVATION: u16 = 1 << 9;
+    pub const SAVAGERY_LASH_OUT_ENDS_ACTIVATION: u32 = 1 << 9;
     /// `spikedBall`, or an active card with `droppedBallCausesArmourRoll`: a ball dropped onto
     /// a player stabs him (`StepCatchScatterThrowIn::handle_failed_catch`).
-    pub const SPIKED_BALL: u16 = 1 << 10;
+    pub const SPIKED_BALL: u32 = 1 << 10;
     /// `argueTheCall` (`StepBribes::ask_for_argue_the_call`).
-    pub const ARGUE_THE_CALL: u16 = 1 << 11;
+    pub const ARGUE_THE_CALL: u32 = 1 << 11;
     /// `onlyOneBribePerSendOff` (`StepBribes::roll_bribes`).
-    pub const ONLY_ONE_BRIBE_PER_SEND_OFF: u16 = 1 << 12;
+    pub const ONLY_ONE_BRIBE_PER_SEND_OFF: u32 = 1 << 12;
     /// `grabCancelsSidestepDuringBlitz` (the Grab and Side Step hooks of `StepPushback`).
-    pub const GRAB_CANCELS_SIDESTEP_DURING_BLITZ: u16 = 1 << 13;
+    pub const GRAB_CANCELS_SIDESTEP_DURING_BLITZ: u32 = 1 << 13;
     /// `clawDoesNotStack` (`InjuryTypeBlock::armour_roll`).
-    pub const CLAW_DOES_NOT_STACK: u16 = 1 << 14;
+    pub const CLAW_DOES_NOT_STACK: u32 = 1 << 14;
     /// `mbStacksAgainstChainsaw` (`InjuryTypeBlock::armour_roll`).
-    pub const MB_STACKS_AGAINST_CHAINSAW: u16 = 1 << 15;
+    pub const MB_STACKS_AGAINST_CHAINSAW: u32 = 1 << 15;
+    /// `allowSpecialBlocksWithBallAndChain` (`StepEndMoving::ask_for_block_kind`). Carried,
+    /// not read yet.
+    pub const ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN: u32 = 1 << 16;
+    /// `allowSpecialActionsFromProne` (the throw team-mate test of a prone thrower in
+    /// `StepEndMoving`). Carried, not read yet.
+    pub const ALLOW_SPECIAL_ACTIONS_FROM_PRONE: u32 = 1 << 17;
 }
 
 /// `Scalars::chainsaw_turnover`: the value of the option CHAINSAW_TURNOVER as
@@ -674,7 +680,7 @@ pub struct Scalars {
     pub ball_in_play: bool,
     pub out_of_bounds: bool,
     /// The `opt::*` bits.
-    pub options: u16,
+    pub options: u32,
     /// `PrayerState.moles_under_the_pitch` holds the home / the away team.
     pub moles: [bool; 2],
     /// The game options `maxPlayersOnField`, `maxPlayersInWideZone`, `minPlayersOnLos`
@@ -683,9 +689,13 @@ pub struct Scalars {
     pub max_players_on_field: i8,
     pub max_players_in_wide_zone: i8,
     pub min_players_on_los: i8,
-    /// `team_home.players.len()`, `team_away.players.len()`. Fixed for a game here (raised
-    /// players are not ported).
+    /// `team_home.players.len()`, `team_away.players.len()`. A raised player is appended to
+    /// his team's list (`steps::apothecary`, `UtilServerInjury::raise_player`): one more, in
+    /// the slot after the others (`Raise::slot`).
     pub team_players: [u8; 2],
+    /// `game_result.{home,away}.raised_dead != 0`: the team raised a dead player in this game
+    /// (`can_raise_dead` and `can_raise_infected_players` ask for `raised_dead == 0`).
+    pub raised: [bool; 2],
     /// `Game.kicking_swarmers`.
     pub kicking_swarmers: i8,
     /// The home / the away team has the special rule SWARMING. Fixed for a game.
@@ -818,6 +828,9 @@ pub mod keyword {
     /// The bit of `PlayerData::get_even` for "the position has a keyword that is not held"
     /// (more custom keywords in the match than `CUSTOMS`).
     pub const UNHELD: u64 = 1 << 63;
+    /// "Big Guy" (`Keyword::BIG_GUY`): a dead player of the position is not raised by
+    /// `allowsRaisingLineman` (`can_raise_infected_players`).
+    pub const BIG_GUY: u8 = 4;
 }
 
 /// [`OvEntry::kind`] values.
@@ -1116,6 +1129,7 @@ impl Position {
                 max_players_in_wide_zone: 2,
                 min_players_on_los: 3,
                 team_players: [0; 2],
+                raised: [false; 2],
                 kicking_swarmers: 0,
                 swarming_team: [false; 2],
                 leaders: [0; 2],

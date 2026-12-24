@@ -176,9 +176,11 @@ fn canonical_block(select_cur: Entry, select_rest: &Stack, blitz: bool) -> Promp
     pos.board.set_coord(DEFENDER, square);
     pos.board.set_state(DEFENDER, old);
     // Two plain players (the blank table's have no movement: the block of a blitz would rush).
-    static PLAYERS: OnceLock<crate::players::Table> = OnceLock::new();
+    static PLAYERS: OnceLock<crate::players::TableX> = OnceLock::new();
     pos.players = crate::players::Players::shared(PLAYERS.get_or_init(|| {
-        [crate::state::PlayerData::new([6, 3, 3, 4, 9], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY); SLOTS]
+        crate::players::TableX::plain(
+            [crate::state::PlayerData::new([6, 3, 3, 4, 9], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY); SLOTS],
+        )
     }));
     let a = if blitz {
         pos.board.set_state(ATTACKER, PState(MOVING | BIT_ACTIVE));
@@ -290,9 +292,11 @@ fn canonical_dodge(move_cur: Entry, move_rest: &Stack, at_select: bool) -> Dodge
     pos.board.set_state(MOVER, PState(MOVING | BIT_ACTIVE));
     pos.board.set_coord(TEAM_SLOTS as Slot, Coord::new(6, 6));
     pos.board.set_state(TEAM_SLOTS as Slot, PState(STANDING | BIT_ACTIVE));
-    static PLAYERS: OnceLock<crate::players::Table> = OnceLock::new();
+    static PLAYERS: OnceLock<crate::players::TableX> = OnceLock::new();
     pos.players = crate::players::Players::shared(PLAYERS.get_or_init(|| {
-        [crate::state::PlayerData::new([6, 3, 3, 4, 9], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY); SLOTS]
+        crate::players::TableX::plain(
+            [crate::state::PlayerData::new([6, 3, 3, 4, 9], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY); SLOTS],
+        )
     }));
     pos.acting.slot = MOVER;
     pos.acting.action = Some(PlayerAction::Move);

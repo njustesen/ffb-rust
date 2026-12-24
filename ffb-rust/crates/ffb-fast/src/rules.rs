@@ -175,6 +175,11 @@ pub mod act {
     /// `Action::Swoop { coord }`: `a` its `Coord::pack` (as the command carries it, before the
     /// step's transform). Only `StepSwoop` takes it.
     pub const SWOOP: u8 = 45;
+    /// `Action::PositionSelection { team_id, positions }` with one position: `a` = the index of
+    /// the position among the raising team's raise positions (`Players::raise`, the engine's
+    /// order), `b` = 1 for the home team, 0 for the away team. Only `StepApothecary` takes it
+    /// (the RAISE_DEAD prompt).
+    pub const POSITION_SELECTION: u8 = 46;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

@@ -1,7 +1,8 @@
 # Raising a dead player in ffb-fast (BB2025): design
 
-Status 2026-12-24: designed (read-only study of the engine and fast core), not implemented.
-About 400 decisions of the 13,612-game matrix hand back here (Apothecary on a RIP, PositionSelection).
+Status 2026-12-24 (evening): plan steps 1-7 implemented (see "As built" at the end; it supersedes the
+fast-side, bridge and cache sections where they differ). Before: about 400 decisions of the 13,612-game
+matrix handed back here (Apothecary on a RIP 358, PositionSelection at Apothecary 38).
 
 ## Engine truth
 
@@ -79,3 +80,37 @@ port engine tests `a_bb2025_rip_raises_a_lineman_onto_the_other_team_but_bb2020_
 action_of + seed tests (Khemri bb2025 seed 57, undead_sk seed 10). 6. codec / cache + round-trip and
 live-vs-replay tests. 7. Full matrix: ~400 fewer OUTs, 0 differences, lineman speed unchanged. 8. Later:
 entry at the RAISE_DEAD prompt, multi-block raise, Riotous Rookies (same append mechanism).
+
+## As built (deviations from the design above, and why)
+
+- **The raise rides on the table, not on a separate `Raise` grid.** `players.rs`: `TableX { t: Table, raise:
+  Raise, cell: [u8; 2], next: [[Option<&'static TableX>; 3]; 2] }` (`repr(C)`, table first, so `Players`
+  stays one pointer and `pos.players[s]` reads at offset 0). `TableX::build(t, raise, keep)` makes the match
+  table and every table a raise leads to, bottom-up (a DAG of at most (3+1)^2 = 16 tables, no cycles);
+  `Players::add(team, choice)` follows `next`. One struct instead of `TableX` + `&Raise` + grid: no second
+  pointer chase, and the cache records the candidates inside the table bytes. `Raise { held, n, missing,
+  slot, cands }` is plain data. `build` takes a `keep` closure: the bridge leaks; a fast-alone game would keep
+  the tables in its own arena.
+- **`held[t]` decides, not an entry refusal.** A team's candidates are held only when it can raise at all
+  (Masters of Undeath, or a match player with `allowsRaisingLineman`), has not raised, has at most 3 raise
+  positions and a free slot, and every candidate's custom keywords are the slot map's. Otherwise the raise is
+  unported at the raise (an OUT, never a wrong state), and tables stay one per match for every other roster.
+- **Infected raise: block-only gate.** The fast gate is the newest one (acting Block / Vicious Vines / Blitz). `convert::raise_of` refuses entry (`Err`) in a game whose server revision lacks
+  PLAGUE_RIDDEN_BLOCK_ONLY when a player has `allowsRaisingLineman` (new entry refusal; no matrix game has
+  such a revision).
+- **SlotMap carries `raise: [Vec<String>; 2]`**, the raise position ids per team in the engine's order
+  (`InjuryMechanic::raise_positions`, bb2025 mechanic, called directly since `injury_mechanic_for` is
+  crate-private); `action_of` maps `PositionSelection { team_id, [id] }` to `POSITION_SELECTION` (a = index,
+  b = 1 home / 0 away). Recorded in the cache's map bytes and compared by `==`.
+- **Entry at the RAISE_DEAD prompt is not refused**: `enter_view` sets `PH_RAISE_ASKED` when the current
+  Apothecary step has passed its rolls (ST_PASSED), waits in none of its other statuses, holds a RIP result and
+  the raising team's candidates are held with n > 1. `PH_RAISE_ASKED` is a hidden field (phase bit, not in the
+  engine's JSON; the runner does not compare phases).
+- **New state**: `Scalars::raised: [bool; 2]`; `Scalars::options` widened u16 -> u32 with two carried, not yet
+  read bits (`ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN`, `ALLOW_SPECIAL_ACTIONS_FROM_PRONE`), batched so the
+  cache re-records once. `keyword::BIG_GUY`. `act::POSITION_SELECTION = 46`.
+- **Fast-alone games**: ffb-fast has no game-start path of its own today (only `end_turn::start_game(pos)` on a
+  given position; positions come from the bridge or tests). So the Raise tables are built from the bridge
+  only (`convert::raise_of` + `keep_table`); a future F12 pregame builds the same `Raise` from roster data and
+  calls `TableX::build` with its own `keep`.
+- **Payload words**: the Apothecary step's words are unchanged; the raise needs only the phase bit.
