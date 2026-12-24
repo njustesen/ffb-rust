@@ -6,7 +6,7 @@
 
 use crate::enums::{Label, ParamKey, StepId};
 use crate::machine::{Fx, Param};
-use crate::stack::Entry;
+use crate::stack::{Entry, KeyMasks};
 
 pub struct Seq {
     n: usize,
@@ -168,21 +168,38 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// A generator's template for one shape: the sequence built whole, once, on first use.
-pub type Template = std::sync::OnceLock<Seq>;
+/// What a template holds: the sequence built whole, and for every parameter key which of its
+/// steps take it (`interest::key_masks`). A patch changes payloads, never a step kind, so the
+/// masks are those of every sequence made from the template.
+pub struct Tmpl {
+    seq: Seq,
+    masks: KeyMasks,
+}
+
+impl Tmpl {
+    /// The steps in authored order.
+    pub fn as_slice(&self) -> &[Entry] {
+        self.seq.as_slice()
+    }
+}
+
+/// A generator's template for one shape: made once, on first use.
+pub type Template = std::sync::OnceLock<Tmpl>;
 
 /// Pushes a generator's sequence through `fx`: a copy of the template, patched by the
 /// generator; built whole when the generator does not fit the template (which no generator
 /// does that keeps the contract of [`Builder`]).
 #[inline]
-pub fn emit(fx: &mut Fx, template: &Template, build: impl Fn(&mut Builder)) {
-    let t = template.get_or_init(|| {
+pub fn emit(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Builder)) {
+    let tmpl = template.get_or_init(|| {
         let mut seq = Seq::new();
         build(&mut Builder::whole(&mut seq));
-        seq
+        let masks = crate::interest::key_masks(seq.as_slice());
+        Tmpl { seq, masks }
     });
+    let t = &tmpl.seq;
     if !t.overflow {
-        let dst = fx.push(t.as_slice());
+        let dst = fx.push_masked(t.as_slice(), &tmpl.masks);
         if dst.len() != t.n {
             // The effects buffer is full; `fx` holds the overflow mark.
             return;

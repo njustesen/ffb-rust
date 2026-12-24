@@ -18,9 +18,24 @@ pub const ENTRIES: usize = 4;
 pub const MOVE_SQUARES: usize = 5;
 /// Published parameters (walks).
 pub const PUBLISHES: usize = 6;
-pub const N: usize = 7;
+/// Nanoseconds inside `Steps::start` / `Steps::command` (with the clock's own cost: see
+/// [`now`]).
+pub const NS_STEP: usize = 7;
+/// Nanoseconds pushing sequences onto the stack.
+pub const NS_PUSH: usize = 8;
+/// Nanoseconds in publish walks.
+pub const NS_PUBLISH: usize = 9;
+/// Nanoseconds of an empty interval, once a step: the clock's own cost, to subtract.
+pub const NS_CLOCK: usize = 10;
+pub const N: usize = 11;
 
-pub const NAMES: [&str; N] = ["steps", "set_param", "skipped", "init_param", "entries", "move_squares", "publishes"];
+pub const NAMES: [&str; N] = [
+    "steps", "set_param", "skipped", "init_param", "entries", "move_squares", "publishes", "ns_step", "ns_push", "ns_publish",
+    "ns_clock",
+];
+
+/// Step kinds the per-kind clock holds.
+pub const KINDS: usize = 256;
 
 /// Whether the crate was built with the counters.
 pub const ENABLED: bool = cfg!(feature = "counters");
@@ -36,6 +51,18 @@ mod on {
     #[inline]
     pub fn add(which: usize, n: u64) {
         COUNT[which].fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub static KIND_NS: [AtomicU64; super::KINDS] = [ZERO; super::KINDS];
+    pub static KIND_N: [AtomicU64; super::KINDS] = [ZERO; super::KINDS];
+    pub static KEY_N: [AtomicU64; super::KINDS] = [ZERO; super::KINDS];
+    pub static KEY_CALLED: [AtomicU64; super::KINDS] = [ZERO; super::KINDS];
+    pub static KEY_WALKED: [AtomicU64; super::KINDS] = [ZERO; super::KINDS];
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+    #[inline]
+    pub fn now() -> u64 {
+        START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
     }
 
     pub fn take() -> [u64; super::N] {
@@ -59,6 +86,90 @@ pub fn add(which: usize, n: u64) {
 #[cfg(not(feature = "counters"))]
 #[inline(always)]
 pub fn add(_which: usize, _n: u64) {}
+
+/// A clock reading in nanoseconds (0 without the feature). The clock is coarse (100 ns on
+/// Windows) and costs about as much as a small step: only sums over many intervals mean
+/// anything, and `NS_CLOCK` holds what an empty interval reads.
+#[cfg(feature = "counters")]
+#[inline]
+pub fn now() -> u64 {
+    on::now()
+}
+
+#[cfg(not(feature = "counters"))]
+#[inline(always)]
+pub fn now() -> u64 {
+    0
+}
+
+/// Add the time since `t0` (a [`now`] reading) to a counter.
+#[inline(always)]
+pub fn lap(which: usize, t0: u64) {
+    if ENABLED {
+        add(which, now().wrapping_sub(t0));
+    }
+}
+
+/// Add the time since `t0` to `NS_STEP` and to the clock of a step kind, and an empty
+/// interval to `NS_CLOCK`.
+#[cfg(feature = "counters")]
+#[inline]
+pub fn lap_kind(kind: usize, t0: u64) {
+    use core::sync::atomic::Ordering;
+    let t1 = now();
+    add(NS_STEP, t1.wrapping_sub(t0));
+    on::KIND_NS[kind % KINDS].fetch_add(t1.wrapping_sub(t0), Ordering::Relaxed);
+    on::KIND_N[kind % KINDS].fetch_add(1, Ordering::Relaxed);
+    add(NS_CLOCK, now().wrapping_sub(t1));
+}
+
+#[cfg(not(feature = "counters"))]
+#[inline(always)]
+pub fn lap_kind(_kind: usize, _t0: u64) {}
+
+/// One publish of parameter key `key`: `called` `set_param` calls over `walked` entries.
+#[cfg(feature = "counters")]
+#[inline]
+pub fn publish_of(key: usize, called: u64, walked: u64) {
+    use core::sync::atomic::Ordering;
+    on::KEY_N[key % KINDS].fetch_add(1, Ordering::Relaxed);
+    on::KEY_CALLED[key % KINDS].fetch_add(called, Ordering::Relaxed);
+    on::KEY_WALKED[key % KINDS].fetch_add(walked, Ordering::Relaxed);
+}
+
+#[cfg(not(feature = "counters"))]
+#[inline(always)]
+pub fn publish_of(_key: usize, _called: u64, _walked: u64) {}
+
+/// The publishes of parameter key `key` since the start: (publishes, `set_param` calls,
+/// entries walked). All 0 without the feature.
+#[cfg(feature = "counters")]
+pub fn key_count(key: usize) -> (u64, u64, u64) {
+    use core::sync::atomic::Ordering;
+    (
+        on::KEY_N[key % KINDS].load(Ordering::Relaxed),
+        on::KEY_CALLED[key % KINDS].load(Ordering::Relaxed),
+        on::KEY_WALKED[key % KINDS].load(Ordering::Relaxed),
+    )
+}
+
+#[cfg(not(feature = "counters"))]
+pub fn key_count(_key: usize) -> (u64, u64, u64) {
+    (0, 0, 0)
+}
+
+/// The clock of step kind `kind` since the start: (nanoseconds, runs). (0, 0) without the
+/// feature.
+#[cfg(feature = "counters")]
+pub fn kind_clock(kind: usize) -> (u64, u64) {
+    use core::sync::atomic::Ordering;
+    (on::KIND_NS[kind % KINDS].load(Ordering::Relaxed), on::KIND_N[kind % KINDS].load(Ordering::Relaxed))
+}
+
+#[cfg(not(feature = "counters"))]
+pub fn kind_clock(_kind: usize) -> (u64, u64) {
+    (0, 0)
+}
 
 /// Read every counter and set it back to 0. All 0 without the feature.
 #[cfg(feature = "counters")]

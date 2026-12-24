@@ -307,6 +307,53 @@ impl Speed {
                 println!("COUNT {:>7} {}  {key}", r.n, r.counts.map(|c| format!("{:>12.1}", c as f64 / k)).join(" "));
             }
         }
+        if ffb_fast::counters::ENABLED {
+            // The clock per step kind, over every run of the process (the repetitions too). An
+            // interval holds the clock's own cost: the COUNT column ns_clock per step.
+            let mut rows: Vec<(u64, u64, ffb_fast::enums::StepId)> = ffb_fast::enums::StepId::ALL
+                .into_iter()
+                .map(|s| {
+                    let (ns, n) = ffb_fast::counters::kind_clock(s as usize);
+                    (ns, n, s)
+                })
+                .filter(|r| r.1 > 0)
+                .collect();
+            rows.sort_by(|a, b| b.0.cmp(&a.0));
+            let all: u64 = rows.iter().map(|r| r.0).sum();
+            println!("STEPNS {:>6} {:>12} {:>9}  step kind", "pct", "runs", "ns/run");
+            for (ns, n, s) in rows.iter().take(45) {
+                println!("STEPNS {:>6.1} {:>12} {:>9.1}  {s:?}", 100.0 * *ns as f64 / all.max(1) as f64, n, *ns as f64 / *n as f64);
+            }
+        }
+        if ffb_fast::counters::ENABLED {
+            // The publishes per parameter key, over every run of the process.
+            // (A key's name is read off the interest table; a key no wired kind takes prints
+            // its number.)
+            let name = |k: usize| {
+                ffb_fast::interest::TAKES
+                    .iter()
+                    .flat_map(|(_, keys)| keys.iter())
+                    .find(|key| **key as usize == k)
+                    .map(|key| format!("{key:?}"))
+                    .unwrap_or_else(|| format!("key {k}"))
+            };
+            let mut rows: Vec<((u64, u64, u64), String)> = (0..ffb_fast::enums::ParamKey::COUNT)
+                .map(|k| (ffb_fast::counters::key_count(k), name(k)))
+                .filter(|r| r.0 .0 > 0)
+                .collect();
+            rows.sort_by(|a, b| b.0 .2.cmp(&a.0 .2));
+            let all: u64 = rows.iter().map(|r| r.0 .2).sum();
+            println!("KEYS {:>6} {:>12} {:>9} {:>9}  parameter key", "walk%", "publishes", "calls/p", "walked/p");
+            for ((n, called, walked), k) in rows.iter().take(40) {
+                println!(
+                    "KEYS {:>6.1} {:>12} {:>9.2} {:>9.1}  {k}",
+                    100.0 * *walked as f64 / all.max(1) as f64,
+                    n,
+                    *called as f64 / *n as f64,
+                    *walked as f64 / *n as f64
+                );
+            }
+        }
         for d in &self.differences {
             println!("DIFF {d}");
         }

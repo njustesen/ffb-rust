@@ -185,6 +185,25 @@ pub fn takes(step: StepId, key: K) -> bool {
     BY_KEY[key as usize][step as usize >> 6] >> (step as usize & 63) & 1 != 0
 }
 
+/// For every key, the takers among the steps of `seq` as the stack holds them
+/// (`stack::KeyMasks`): bit `j` of a key's mask stands for `seq[seq.len() - 1 - j]`. Steps
+/// past the 64th from the end get no bit (`stack::MASKED_LEN`; the stack walks such a sequence
+/// entry by entry).
+pub fn key_masks(seq: &[crate::stack::Entry]) -> crate::stack::KeyMasks {
+    let mut masks = [0u64; K::COUNT];
+    let mut j = 0;
+    while j < seq.len() && j < crate::stack::MASKED_LEN {
+        let step = seq[seq.len() - 1 - j].step as usize;
+        let mut k = 0;
+        while k < K::COUNT {
+            masks[k] |= (BY_KEY[k][step >> 6] >> (step & 63) & 1) << j;
+            k += 1;
+        }
+        j += 1;
+    }
+    masks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

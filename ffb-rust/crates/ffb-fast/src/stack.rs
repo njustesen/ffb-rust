@@ -10,7 +10,7 @@
 //! is the part §5.3 names as the largest semantic risk. Folding entries into frames with typed
 //! contexts is a tuning step (F15) once the differential runner covers the steps.
 
-use crate::enums::{Label, StepId};
+use crate::enums::{Label, ParamKey, StepId};
 
 /// Most entries the stack can hold. F1.3 measures the real maximum; an overflow is reported by
 /// `push`, never silent.
@@ -51,15 +51,41 @@ impl Entry {
     }
 }
 
+/// Per parameter key, which entries of one pushed sequence take it: bit `j` stands for the
+/// entry `j` places above the sequence's lowest entry (its last step). Made once per sequence
+/// template (`seq.rs`) from the same `takes` the publish walk asks.
+pub type KeyMasks = [u64; ParamKey::COUNT];
+
+/// Most entries a sequence pushed with masks can have (the bits of a mask).
+pub const MASKED_LEN: usize = 64;
+
+/// A run of stack entries that were pushed as one sequence with its [`KeyMasks`]: the entries
+/// `base .. base + len`. An entry's step kind never changes while it is on the stack, so the
+/// masks stay true for as long as the entries are there.
+#[derive(Clone, Copy)]
+struct Seg {
+    base: u8,
+    len: u8,
+    masks: Option<&'static KeyMasks>,
+}
+
+/// Runs the stack remembers. When more are pushed, the lowest is forgotten: its entries are
+/// then walked one by one, as every entry outside a run is.
+const SEGS: usize = 12;
+
 #[derive(Clone, Copy)]
 pub struct Stack {
     n: u16,
+    /// The runs, lowest first; they do not overlap. A run may reach above the length after a
+    /// pop (it is cut down by the next push and by every reader).
+    nseg: u8,
+    seg: [Seg; SEGS],
     e: [Entry; STACK_CAP],
 }
 
 impl Stack {
     pub const fn new() -> Stack {
-        Stack { n: 0, e: [Entry::new(StepId::NoOp); STACK_CAP] }
+        Stack { n: 0, nseg: 0, seg: [Seg { base: 0, len: 0, masks: None }; SEGS], e: [Entry::new(StepId::NoOp); STACK_CAP] }
     }
 
     /// Makes this stack equal to `o` by copying the entries `o` holds and no more. (The slots
@@ -69,6 +95,100 @@ impl Stack {
         let n = o.n as usize;
         self.e[..n].copy_from_slice(&o.e[..n]);
         self.n = o.n;
+        self.nseg = o.nseg;
+        self.seg = o.seg;
+    }
+
+    /// Cuts the runs down to the length: called before entries are added, so no run ever
+    /// covers an entry it was not pushed with.
+    #[inline]
+    fn trim(&mut self) {
+        let n = self.n as usize;
+        while self.nseg > 0 {
+            let s = &mut self.seg[self.nseg as usize - 1];
+            if s.base as usize >= n {
+                self.nseg -= 1;
+            } else {
+                if s.base as usize + s.len as usize > n {
+                    s.len = (n - s.base as usize) as u8;
+                }
+                break;
+            }
+        }
+    }
+
+    /// [`Stack::push_sequence`] with the takers of every key among the sequence's entries
+    /// (bit `j` of a mask: `seq[seq.len() - 1 - j]`).
+    #[must_use]
+    pub fn push_masked(&mut self, seq: &[Entry], masks: &'static KeyMasks) -> bool {
+        let n = self.n as usize;
+        if !self.push_sequence(seq) {
+            return false;
+        }
+        // (`push_sequence` cut the runs down to `n`.) A sequence too long for a mask stays
+        // plain entries.
+        if !seq.is_empty() && seq.len() <= MASKED_LEN {
+            if self.nseg as usize == SEGS {
+                self.seg.copy_within(1.., 0);
+                self.nseg -= 1;
+            }
+            self.seg[self.nseg as usize] = Seg { base: n as u8, len: seq.len() as u8, masks: Some(masks) };
+            self.nseg += 1;
+        }
+        true
+    }
+
+    /// Calls `f` on the entries that take `key`, top down, until `f` answers `true` (stop).
+    /// `takes` is asked for the entries outside the runs; inside a run its mask answers. (A
+    /// build with debug assertions holds every mask bit to `takes`.) The answer: how many
+    /// entries `takes` was asked for.
+    #[inline]
+    pub fn walk_takers(&mut self, key: ParamKey, takes: impl Fn(StepId) -> bool, mut f: impl FnMut(&mut Entry) -> bool) -> usize {
+        let mut asked = 0;
+        // The entries from `hi` up are done.
+        let mut hi = self.n as usize;
+        let mut s = self.nseg as usize;
+        while s > 0 {
+            s -= 1;
+            let Seg { base, len, masks } = self.seg[s];
+            let (base, Some(masks)) = (base as usize, masks) else { continue };
+            if base >= hi {
+                continue;
+            }
+            let end = (base + len as usize).min(hi);
+            // The plain entries above the run.
+            let mut i = hi;
+            while i > end {
+                i -= 1;
+                asked += 1;
+                if takes(self.e[i].step) && f(&mut self.e[i]) {
+                    return asked;
+                }
+            }
+            let live = end - base;
+            let mut m = masks[key as usize] & (u64::MAX >> (64 - live));
+            #[cfg(debug_assertions)]
+            for j in 0..live {
+                assert!(m >> j & 1 == takes(self.e[base + j].step) as u64, "the mask of {:?} for {key:?}", self.e[base + j].step);
+            }
+            while m != 0 {
+                let j = 63 - m.leading_zeros() as usize;
+                m &= !(1 << j);
+                if f(&mut self.e[base + j]) {
+                    return asked;
+                }
+            }
+            hi = base;
+        }
+        let mut i = hi;
+        while i > 0 {
+            i -= 1;
+            asked += 1;
+            if takes(self.e[i].step) && f(&mut self.e[i]) {
+                return asked;
+            }
+        }
+        asked
     }
 
     #[inline]
@@ -99,6 +219,7 @@ impl Stack {
         if self.n as usize == STACK_CAP {
             return false;
         }
+        self.trim();
         self.e[self.n as usize] = entry;
         self.n += 1;
         true
@@ -110,6 +231,7 @@ impl Stack {
         if self.n as usize + seq.len() > STACK_CAP {
             return false;
         }
+        self.trim();
         let mut i = seq.len();
         while i > 0 {
             i -= 1;
@@ -148,6 +270,19 @@ impl Stack {
         let n = self.n as usize;
         if n == STACK_CAP || index > n {
             return false;
+        }
+        // The runs from `index` up move with their entries; a run `index` falls into keeps its
+        // lower part (the entries above it are plain from now on).
+        self.trim();
+        let mut s = 0;
+        while s < self.nseg as usize {
+            let seg = &mut self.seg[s];
+            if seg.base as usize >= index {
+                seg.base += 1;
+            } else if seg.base as usize + seg.len as usize > index {
+                seg.len = (index - seg.base as usize) as u8;
+            }
+            s += 1;
         }
         let mut i = n;
         while i > index {
@@ -307,6 +442,113 @@ mod tests {
         let empty = Stack::new();
         dst.copy_from(&empty);
         assert!(dst.is_empty() && dst.pop().is_none());
+    }
+
+    /// A toy interest: which kinds take which key.
+    fn toy_takes(step: StepId, key: ParamKey) -> bool {
+        (step as usize * 7 + key as usize * 3) % 4 == 0
+    }
+
+    fn toy_masks(seq: &[Entry]) -> &'static KeyMasks {
+        let keys = [ParamKey::EndTurn, ParamKey::MoveStack, ParamKey::CoordinateTo, ParamKey::GotoLabel, ParamKey::FoulDoubles];
+        let mut masks = [0u64; ParamKey::COUNT];
+        for key in keys {
+            for j in 0..seq.len().min(MASKED_LEN) {
+                masks[key as usize] |= (toy_takes(seq[seq.len() - 1 - j].step, key) as u64) << j;
+            }
+        }
+        Box::leak(Box::new(masks))
+    }
+
+    /// `walk_takers` visits exactly the entries a walk over every entry would deliver to, in
+    /// the same order, and stops where that walk stops: on stacks built by random pushes (with
+    /// and without masks), pops, gotos, cuts, inserts and clears, more runs than the stack
+    /// remembers included.
+    #[test]
+    fn the_walk_over_takers_equals_the_walk_over_every_entry() {
+        struct Rng(u64);
+        impl Rng {
+            fn below(&mut self, n: u64) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0 % n
+            }
+        }
+        let keys = [ParamKey::EndTurn, ParamKey::MoveStack, ParamKey::CoordinateTo, ParamKey::GotoLabel, ParamKey::FoulDoubles];
+        let labels = [Label::None, Label::None, Label::END, Label::END_MOVING, Label::FALL_DOWN];
+        let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut s = Stack::new();
+        let mut serial = 0i16;
+        let (mut walks, mut masked_hits, mut deep) = (0, 0, 0);
+        for _ in 0..40_000 {
+            let mut seq = [Entry::new(StepId::NoOp); 70];
+            let len = match r.below(6) {
+                0 => 1,
+                1 => 64,
+                2 => 70,
+                _ => 1 + r.below(12) as usize,
+            };
+            for e in seq.iter_mut().take(len) {
+                serial = serial.wrapping_add(1);
+                *e = Entry::labelled(StepId::ALL[r.below(StepId::COUNT as u64) as usize], labels[r.below(5) as usize]).with(0, serial);
+            }
+            match r.below(12) {
+                0..=2 => {
+                    let masks = toy_masks(&seq[..len]);
+                    let _ = s.push_masked(&seq[..len], masks);
+                }
+                3 => {
+                    let _ = s.push_sequence(&seq[..len.min(5)]);
+                }
+                4 => {
+                    let _ = s.push(seq[0]);
+                }
+                5 | 6 => {
+                    for _ in 0..r.below(20) {
+                        s.pop();
+                    }
+                }
+                7 => {
+                    let _ = s.goto_label(labels[2 + r.below(3) as usize]);
+                }
+                8 => s.cleanup(labels[2 + r.below(3) as usize]),
+                9 | 10 => {
+                    let at = r.below(s.len() as u64 + 1) as usize;
+                    let _ = s.insert(at, seq[0]);
+                }
+                _ => {
+                    if r.below(6) == 0 {
+                        s.clear();
+                    }
+                }
+            }
+            deep += (s.nseg as usize == SEGS) as u32;
+            for key in keys {
+                // Stop after the `stop`-th taker (the consumer), or never.
+                let stop = r.below(4) as usize;
+                let mut want = Vec::new();
+                for e in s.entries().iter().rev() {
+                    if toy_takes(e.step, key) {
+                        want.push(*e);
+                        if want.len() == stop {
+                            break;
+                        }
+                    }
+                }
+                let mut got = Vec::new();
+                let before = s.entries().to_vec();
+                s.walk_takers(key, |step| toy_takes(step, key), |e| {
+                    got.push(*e);
+                    got.len() == stop
+                });
+                assert_eq!(got, want, "{key:?}");
+                assert_eq!(s.entries(), &before[..]);
+                walks += 1;
+                masked_hits += (!want.is_empty() && s.nseg > 0) as u32;
+            }
+        }
+        assert!(walks == 200_000 && masked_hits > 20_000 && deep > 100, "{walks} {masked_hits} {deep}");
     }
 
     #[test]

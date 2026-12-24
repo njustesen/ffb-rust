@@ -12,7 +12,7 @@
 
 use crate::counters;
 use crate::enums::{Label, ParamKey, StepId};
-use crate::stack::{Entry, Stack, F_RE_PUSHED};
+use crate::stack::{Entry, KeyMasks, Stack, F_RE_PUSHED};
 
 /// `DriverStepEntry.self_on_stack`: the waiting step is also the stack top (Java
 /// `pushCurrentStepOnStack()` with nothing pushed over it).
@@ -60,7 +60,9 @@ pub const FX_OPS: usize = 24;
 
 #[derive(Clone, Copy)]
 enum Op {
-    Push { at: u16, len: u16, ordered: bool },
+    /// `masks`: the takers of every key among the entries (`Stack::push_masked`), when the
+    /// sequence came with them.
+    Push { at: u16, len: u16, ordered: bool, masks: Option<&'static KeyMasks> },
     Publish { p: Param, ordered: bool },
 }
 
@@ -86,7 +88,7 @@ impl Fx {
             n_entries: 0,
             n_ops: 0,
             entries: [Entry::new(StepId::NoOp); FX_ENTRIES],
-            ops: [Op::Push { at: 0, len: 0, ordered: false }; FX_OPS],
+            ops: [Op::Push { at: 0, len: 0, ordered: false, masks: None }; FX_OPS],
         }
     }
 
@@ -99,6 +101,13 @@ impl Fx {
         self.n_ops = 0;
     }
 
+    /// Nothing was asked since the reset: no clear, cut, push, publish or re-insertion, and
+    /// no overflow.
+    #[inline]
+    fn untouched(&self) -> bool {
+        self.n_ops == 0 && !self.clear_stack && !self.push_self && !self.overflow && self.cleanup as u8 == Label::None as u8
+    }
+
     fn op(&mut self, op: Op) {
         if self.n_ops as usize == FX_OPS {
             self.overflow = true;
@@ -108,7 +117,7 @@ impl Fx {
         }
     }
 
-    fn seq(&mut self, seq: &[Entry], ordered: bool) -> &mut [Entry] {
+    fn seq(&mut self, seq: &[Entry], ordered: bool, masks: Option<&'static KeyMasks>) -> &mut [Entry] {
         let at = self.n_entries as usize;
         if at + seq.len() > FX_ENTRIES {
             self.overflow = true;
@@ -116,8 +125,15 @@ impl Fx {
         }
         self.entries[at..at + seq.len()].copy_from_slice(seq);
         self.n_entries += seq.len() as u16;
-        self.op(Op::Push { at: at as u16, len: seq.len() as u16, ordered });
+        self.op(Op::Push { at: at as u16, len: seq.len() as u16, ordered, masks });
         &mut self.entries[at..at + seq.len()]
+    }
+
+    /// [`Fx::push`] for a sequence that comes with the takers of every key among its entries
+    /// (bit `j` of a mask: `seq[seq.len() - 1 - j]`), by the `Steps::takes` of the rule set
+    /// that runs the machine. The caller may change the copy's payloads, never a step kind.
+    pub fn push_masked(&mut self, seq: &[Entry], masks: &'static KeyMasks) -> &mut [Entry] {
+        self.seq(seq, false, Some(masks))
     }
 
     /// Takes back the push made last (`push` or `then_push`), when the last effect asked for
@@ -150,7 +166,7 @@ impl Fx {
     /// `StepOutcome::push_seq`: the sequence in its own order (first step runs first). The
     /// copy is returned so the caller can fill in parameters.
     pub fn push(&mut self, seq: &[Entry]) -> &mut [Entry] {
-        self.seq(seq, false)
+        self.seq(seq, false, None)
     }
 
     /// `StepOutcome::publish`.
@@ -160,7 +176,7 @@ impl Fx {
 
     /// `StepOutcome::then_push`.
     pub fn then_push(&mut self, seq: &[Entry]) -> &mut [Entry] {
-        self.seq(seq, true)
+        self.seq(seq, true, None)
     }
 
     /// Every entry pushed so far, in push order.
@@ -285,7 +301,9 @@ impl<A: Copy> Machine<A> {
         let Some(mut e) = self.current.take() else { return Halt::Empty };
         fx.reset();
         counters::add(counters::STEPS, 1);
+        let t0 = counters::now();
         let flow = R::command(ctx, &mut e, &a, fx);
+        counters::lap_kind(e.step as usize, t0);
         if let Err(h) = self.finish::<R>(ctx, e, flow, Some(&a), fx) {
             return h;
         }
@@ -304,20 +322,21 @@ impl<A: Copy> Machine<A> {
             if self.current.is_some() && self.waiting {
                 return Halt::Decision;
             }
-            if self.current.is_none() {
-                match self.stack.pop() {
-                    Some(e) => self.current = Some(e),
+            let mut e = match self.current.take() {
+                Some(e) => e,
+                None => match self.stack.pop() {
+                    Some(e) => e,
                     None => {
                         self.waiting = false;
                         return Halt::Empty;
                     }
-                }
-            }
-            let step = self.current.as_ref().map(|e| e.step).unwrap_or(StepId::NoOp);
-            if !R::ported(step) {
+                },
+            };
+            if !R::ported(e.step) {
+                let step = e.step;
+                self.current = Some(e);
                 return Halt::Unported(step);
             }
-            let Some(mut e) = self.current.take() else { return Halt::Empty };
             fx.reset();
             counters::add(counters::STEPS, 1);
             // A forwarded command is rare: the common step moves no command at all.
@@ -329,7 +348,16 @@ impl<A: Copy> Machine<A> {
                 };
                 self.finish::<R>(ctx, e, flow, cmd.as_ref(), fx)
             } else {
+                let t0 = counters::now();
                 let flow = R::start(ctx, &mut e, fx);
+                counters::lap_kind(e.step as usize, t0);
+                if flow == Flow::Next && fx.untouched() {
+                    // The common step: it asked nothing of the stack and goes on. What
+                    // `finish` does then is this and no more (no effect to apply, no
+                    // re-insertion, the entry dropped).
+                    self.waiting = false;
+                    continue;
+                }
                 self.finish::<R>(ctx, e, flow, None, fx)
             };
             if let Err(h) = done {
@@ -418,8 +446,8 @@ impl<A: Copy> Machine<A> {
         let ops = &fx.ops[..fx.n_ops as usize];
         let mut pushed_len = 0;
         for op in ops {
-            if let Op::Push { at, len, ordered: false } = *op {
-                self.push_seq::<R>(ctx, &fx.entries[at as usize..(at + len) as usize])?;
+            if let Op::Push { at, len, ordered: false, masks } = *op {
+                self.push_seq::<R>(ctx, &fx.entries[at as usize..(at + len) as usize], masks)?;
                 pushed_len += len as usize;
             }
         }
@@ -430,8 +458,8 @@ impl<A: Copy> Machine<A> {
         }
         for op in ops {
             match *op {
-                Op::Push { at, len, ordered: true } => {
-                    self.push_seq::<R>(ctx, &fx.entries[at as usize..(at + len) as usize])?
+                Op::Push { at, len, ordered: true, masks } => {
+                    self.push_seq::<R>(ctx, &fx.entries[at as usize..(at + len) as usize], masks)?
                 }
                 Op::Publish { p, ordered: true } => self.publish::<R>(ctx, e, &p)?,
                 _ => {}
@@ -440,10 +468,21 @@ impl<A: Copy> Machine<A> {
         Ok(pushed_len)
     }
 
-    fn push_seq<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, seq: &[Entry]) -> Result<(), Halt> {
+    fn push_seq<R: Steps<Action = A>>(
+        &mut self,
+        ctx: &mut R::Ctx,
+        seq: &[Entry],
+        masks: Option<&'static KeyMasks>,
+    ) -> Result<(), Halt> {
         R::on_push(ctx, seq);
         counters::add(counters::ENTRIES, seq.len() as u64);
-        if self.stack.push_sequence(seq) {
+        let t0 = counters::now();
+        let pushed = match masks {
+            Some(masks) => self.stack.push_masked(seq, masks),
+            None => self.stack.push_sequence(seq),
+        };
+        counters::lap(counters::NS_PUSH, t0);
+        if pushed {
             Ok(())
         } else {
             Err(Halt::Overflow)
@@ -456,10 +495,8 @@ impl<A: Copy> Machine<A> {
     #[inline]
     fn deliver<R: Steps<Action = A>>(ctx: &mut R::Ctx, entry: &mut Entry, p: &Param) -> Recv {
         if R::takes(entry.step, p.key) {
-            counters::add(counters::SET_PARAM, 1);
             return R::set_param(ctx, entry, p);
         }
-        counters::add(counters::SKIPPED, 1);
         #[cfg(debug_assertions)]
         {
             let mut copy = *entry;
@@ -474,22 +511,64 @@ impl<A: Copy> Machine<A> {
     /// publishing step itself consumed, the top stack step still receives the parameter.
     fn publish<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, e: &mut Entry, p: &Param) -> Result<(), Halt> {
         counters::add(counters::PUBLISHES, 1);
-        let mut consumed = match Self::deliver::<R>(ctx, e, p) {
+        let t0 = counters::now();
+        let r = self.publish_walk::<R>(ctx, e, p);
+        counters::lap(counters::NS_PUBLISH, t0);
+        r
+    }
+
+    fn publish_walk<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, e: &mut Entry, p: &Param) -> Result<(), Halt> {
+        let consumed = match Self::deliver::<R>(ctx, e, p) {
             Recv::Pass => false,
             Recv::Consumed => true,
             Recv::Unknown => return Err(Halt::Unported(e.step)),
         };
-        for entry in self.stack.entries_mut().iter_mut().rev() {
-            match Self::deliver::<R>(ctx, entry, p) {
-                Recv::Pass => {}
-                Recv::Consumed => consumed = true,
-                Recv::Unknown => return Err(Halt::Unported(entry.step)),
+        // Counted in locals and added once, so the walk carries no shared write.
+        let mut called = R::takes(e.step, p.key) as u64;
+        if consumed {
+            // The top entry and no further.
+            if let Some(top) = self.stack.entries_mut().last_mut() {
+                called += R::takes(top.step, p.key) as u64;
+                if let Recv::Unknown = Self::deliver::<R>(ctx, top, p) {
+                    return Err(Halt::Unported(top.step));
+                }
             }
-            if consumed {
-                break;
+            counters::add(counters::SET_PARAM, called);
+            counters::publish_of(p.key as usize, called, 1);
+            return Ok(());
+        }
+        // The walk: an entry that does not take the key passes the parameter on unchanged, so
+        // only the takers are visited (`Stack::walk_takers`), top down, to the first that
+        // consumes. A build with debug assertions holds every other entry to that first.
+        #[cfg(debug_assertions)]
+        for entry in self.stack.entries_mut().iter_mut() {
+            if !R::takes(entry.step, p.key) {
+                let _ = Self::deliver::<R>(ctx, entry, p);
             }
         }
-        Ok(())
+        let mut unknown = None;
+        let asked = self.stack.walk_takers(
+            p.key,
+            |step| R::takes(step, p.key),
+            |entry| {
+                called += 1;
+                match R::set_param(ctx, entry, p) {
+                    Recv::Pass => false,
+                    Recv::Consumed => true,
+                    Recv::Unknown => {
+                        unknown = Some(entry.step);
+                        true
+                    }
+                }
+            },
+        );
+        counters::add(counters::SET_PARAM, called);
+        counters::add(counters::SKIPPED, asked as u64);
+        counters::publish_of(p.key as usize, called, asked as u64);
+        match unknown {
+            Some(step) => Err(Halt::Unported(step)),
+            None => Ok(()),
+        }
     }
 }
 

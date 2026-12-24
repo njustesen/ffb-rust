@@ -221,8 +221,11 @@ fn mark_played_and_secret_weapons(pos: &mut Position) {
     if !matches!(pos.g.turn_mode, TurnMode::Regular | TurnMode::Kickoff) {
         return;
     }
-    let mut s = 0;
-    while s < SLOTS {
+    // The slots with a state, in slot order.
+    let mut left = pos.board.state_slots();
+    while left != 0 {
+        let s = left.trailing_zeros() as usize;
+        left &= left - 1;
         if let Some(ps) = pos.board.state(s as Slot) {
             if ps.can_be_set_up_next_drive()
                 && ps.base() != RESERVE
@@ -231,7 +234,6 @@ fn mark_played_and_secret_weapons(pos: &mut Position) {
                 pos.g.secret_weapon_used[s / crate::board::TEAM_SLOTS] |= 1 << (s % crate::board::TEAM_SLOTS);
             }
         }
-        s += 1;
     }
 }
 
@@ -252,10 +254,11 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
         }
         s += 1;
     }
-    let mut s = 0;
-    while s < SLOTS {
-        let slot = s as Slot;
-        s += 1;
+    // The slots with a state, in slot order (a pass sets states and takes none away).
+    let mut left = pos.board.state_slots();
+    while left != 0 {
+        let slot = left.trailing_zeros() as Slot;
+        left &= left - 1;
         let Some(ps) = pos.board.state(slot) else { continue };
         let is_home = is_home_slot(slot);
         let on_team_from_last_turn = !is_home && home_playing;

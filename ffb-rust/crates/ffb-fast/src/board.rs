@@ -38,6 +38,38 @@ pub struct Board {
     top: [Slot; SQUARES],
     /// Per pitch square: how many slots stand on it.
     count: [u8; SQUARES],
+    /// Per team (home, away) and pitch column, bit `y`: the square's `player_at` is of that
+    /// team and its state has tackle zones. Derived from `top` and `state`; kept by every
+    /// write (`refresh_square`), held to the slots by `check`.
+    tz: [Columns; 2],
+    /// Per pitch column, bit `y`: a player stands on the square.
+    occ: Columns,
+}
+
+/// A set of pitch squares: per column `x` a word with bit `y` (15 rows; bit 15 stays clear).
+pub type Columns = [u16; COLS];
+pub const COLS: usize = crate::geom::FIELD_WIDTH as usize;
+/// The rows of a column.
+pub const ROWS_MASK: u16 = 0x7fff;
+
+/// Every square of `set` and the squares next to one (the pitch's borders end it).
+#[inline]
+pub fn dilate(set: &Columns) -> Columns {
+    let mut tall = [0u16; COLS];
+    let mut x = 0;
+    while x < COLS {
+        let v = set[x];
+        tall[x] = (v | v << 1 | v >> 1) & ROWS_MASK;
+        x += 1;
+    }
+    let mut out = tall;
+    let mut x = 1;
+    while x < COLS {
+        out[x] |= tall[x - 1];
+        out[x - 1] |= tall[x];
+        x += 1;
+    }
+    out
 }
 
 impl Board {
@@ -51,6 +83,54 @@ impl Board {
             id_rank,
             top: [NO_SLOT; SQUARES],
             count: [0; SQUARES],
+            tz: [[0; COLS]; 2],
+            occ: [0; COLS],
+        }
+    }
+
+    /// The squares whose `player_at` is of the home (or away) team with tackle zones.
+    #[inline]
+    pub fn tacklezone_squares(&self, home_team: bool) -> &Columns {
+        &self.tz[!home_team as usize]
+    }
+
+    /// The pitch squares a player stands on.
+    #[inline]
+    pub fn occupied_squares(&self) -> &Columns {
+        &self.occ
+    }
+
+    /// How many squares next to the pitch square `c` (not `c` itself) are in `set`.
+    #[inline]
+    pub fn count_next_to(set: &Columns, c: Coord) -> u8 {
+        Self::next_to(set, c).iter().map(|w| w.count_ones() as u8).sum()
+    }
+
+    /// The members of `set` next to the pitch square `c`, as the columns `x - 1`, `x`, `x + 1`.
+    #[inline]
+    pub fn next_to(set: &Columns, c: Coord) -> [u16; 3] {
+        let (x, y) = (c.x as usize, c.y as u32);
+        // Rows y - 1 ..= y + 1.
+        let rows = ((7u32 << y) >> 1) as u16 & ROWS_MASK;
+        let left = if x > 0 { set[x - 1] & rows } else { 0 };
+        let right = if x + 1 < COLS { set[x + 1] & rows } else { 0 };
+        [left, set[x] & rows & !(1 << y), right]
+    }
+
+    /// The derived sets of one pitch square, from its `top` and that player's state.
+    #[inline]
+    fn refresh_square(&mut self, i: usize) {
+        let (x, bit) = (i / 15, 1u16 << (i % 15));
+        let s = self.top[i];
+        self.tz[0][x] &= !bit;
+        self.tz[1][x] &= !bit;
+        if s == NO_SLOT {
+            self.occ[x] &= !bit;
+        } else {
+            self.occ[x] |= bit;
+            if self.has_state >> s & 1 == 1 && self.state[s as usize].has_tacklezones() {
+                self.tz[!is_home_slot(s) as usize][x] |= bit;
+            }
         }
     }
 
@@ -70,6 +150,12 @@ impl Board {
         } else {
             None
         }
+    }
+
+    /// Bit per slot: `state` answers `Some`.
+    #[inline]
+    pub fn state_slots(&self) -> u64 {
+        self.has_state
     }
 
     #[inline]
@@ -129,6 +215,10 @@ impl Board {
     pub fn set_state(&mut self, s: Slot, state: PState) {
         self.state[s as usize] = state;
         self.has_state |= 1 << s;
+        let c = self.coord[s as usize];
+        if c.is_on_pitch() && self.top[c.index()] == s {
+            self.refresh_square(c.index());
+        }
     }
 
     /// `FieldModel::set_player_coordinate`: only a changed coordinate takes a new arrival stamp.
@@ -146,6 +236,7 @@ impl Board {
             self.count[i] += 1;
             // The newest stamp is the largest, so the arriving player is the square's answer.
             self.top[i] = s;
+            self.refresh_square(i);
         }
     }
 
@@ -170,10 +261,55 @@ impl Board {
             RSV_HOME_X, RSV_AWAY_X, KO_HOME_X, KO_AWAY_X, BH_HOME_X, BH_AWAY_X, SI_HOME_X, SI_AWAY_X, RIP_HOME_X,
             RIP_AWAY_X, BAN_HOME_X, BAN_AWAY_X, MNG_HOME_X, MNG_AWAY_X,
         ];
+        // One pass over the slots: per box column the rows in use and the players in it. A
+        // column whose n players stand on the rows 0 .. n - 1, one each, is left as it is by
+        // `refresh_box` (every player is put on the square it stands on, which `set_coord`
+        // ignores); a column without players too. Only the other columns are refreshed, in
+        // the same order (a refresh moves players within its own column only).
+        let mut rows = [0u64; BOXES.len()];
+        let mut n = [0u32; BOXES.len()];
+        let mut odd = [false; BOXES.len()];
+        let mut s = 0;
+        while s < SLOTS {
+            let c = self.coord[s];
+            s += 1;
+            // (Every box column is off the pitch: x < 0 or x >= 30.)
+            if c.is_none() || (c.x >= 0 && c.x < 30) {
+                continue;
+            }
+            let mut k = 0;
+            while k < BOXES.len() {
+                if BOXES[k] == c.x {
+                    n[k] += 1;
+                    if c.y >= 0 && c.y < 64 {
+                        rows[k] |= 1 << c.y;
+                    } else {
+                        odd[k] = true;
+                    }
+                    break;
+                }
+                k += 1;
+            }
+        }
         let mut i = 0;
         while i < BOXES.len() {
-            self.refresh_box(BOXES[i]);
+            let packed = !odd[i] && n[i] < 64 && rows[i] == (1u64 << n[i]) - 1;
+            if n[i] > 0 && !packed {
+                self.refresh_box(BOXES[i]);
+            }
             i += 1;
+        }
+    }
+
+    /// `refresh_boxes` as it was written first: every column refreshed.
+    #[cfg(test)]
+    fn refresh_boxes_plain(&mut self) {
+        use crate::geom::*;
+        for x in [
+            RSV_HOME_X, RSV_AWAY_X, KO_HOME_X, KO_AWAY_X, BH_HOME_X, BH_AWAY_X, SI_HOME_X, SI_AWAY_X, RIP_HOME_X,
+            RIP_AWAY_X, BAN_HOME_X, BAN_AWAY_X, MNG_HOME_X, MNG_AWAY_X,
+        ] {
+            self.refresh_box(x);
         }
     }
 
@@ -213,6 +349,7 @@ impl Board {
             let i = old.index();
             self.count[i] -= 1;
             self.top[i] = if self.count[i] == 0 { NO_SLOT } else { self.scan_top(old) };
+            self.refresh_square(i);
         }
     }
 
@@ -248,6 +385,7 @@ impl Board {
             if self.count[i] > 0 {
                 self.top[i] = self.scan_top(Coord::from_index(i));
             }
+            self.refresh_square(i);
             i += 1;
         }
     }
@@ -275,7 +413,24 @@ impl Board {
             if self.top[i] != want {
                 return Err("square answer differs from the slots");
             }
+            // The derived sets, from the slots alone.
+            let (x, bit) = (i / 15, 1u16 << (i % 15));
+            let zones = want != NO_SLOT && self.state(want).is_some_and(|st| st.has_tacklezones());
+            let home = want != NO_SLOT && is_home_slot(want);
+            if (self.occ[x] & bit != 0) != (want != NO_SLOT)
+                || (self.tz[0][x] & bit != 0) != (zones && home)
+                || (self.tz[1][x] & bit != 0) != (zones && !home)
+            {
+                return Err("square sets differ from the slots");
+            }
             i += 1;
+        }
+        let mut x = 0;
+        while x < COLS {
+            if (self.occ[x] | self.tz[0][x] | self.tz[1][x]) & !ROWS_MASK != 0 {
+                return Err("square set past the last row");
+            }
+            x += 1;
         }
         Ok(())
     }
@@ -374,6 +529,104 @@ mod tests {
         b.remove(4);
         assert_eq!(b.state(4), None);
         b.check().unwrap();
+    }
+
+    /// The tackle zone and occupancy sets follow every write: random placements, moves onto
+    /// shared squares, removals, state changes and bridge loads, each checked against the
+    /// slots (`check`), and the neighbour count against a walk over the eight squares.
+    #[test]
+    fn the_square_sets_follow_every_write() {
+        struct Rng(u64);
+        impl Rng {
+            fn below(&mut self, n: u64) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0 % n
+            }
+        }
+        fn state(r: &mut Rng) -> PState {
+            let flags = [0, 0, 0, pstate::BIT_CONFUSED, pstate::BIT_HYPNOTIZED, pstate::BIT_ACTIVE];
+            PState(r.below(20) as u32 | flags[r.below(6) as usize])
+        }
+        fn square(r: &mut Rng) -> Coord {
+            match r.below(10) {
+                0 => Coord::new(RSV_HOME_X, r.below(12) as i8),
+                // A small patch (a border corner included), so squares are shared and crowded.
+                1..=6 => Coord::new(r.below(5) as i8, r.below(5) as i8),
+                _ => Coord::new(r.below(26) as i8, r.below(15) as i8),
+            }
+        }
+        let mut r = Rng(0x1234_5678_9ABC_DEF1);
+        let mut b = board();
+        let (mut zones, mut shared, mut refreshed, mut kept) = (0u32, 0u32, 0u32, 0u32);
+        for step in 0..60_000 {
+            let s = r.below(SLOTS as u64) as Slot;
+            match r.below(16) {
+                0..=5 => b.set_coord(s, square(&mut r)),
+                6..=10 => b.set_state(s, state(&mut r)),
+                11 => b.remove_coord(s),
+                12 => b.remove(s),
+                13 => {
+                    // The refresh that skips packed columns leaves what the plain one leaves.
+                    let before = b.arrival_counter();
+                    let mut plain = b;
+                    plain.refresh_boxes_plain();
+                    b.refresh_boxes();
+                    assert_eq!(b.arrival_counter(), plain.arrival_counter(), "step {step}");
+                    for t in 0..SLOTS as Slot {
+                        assert_eq!((b.coord(t), b.arrival(t), b.state(t)), (plain.coord(t), plain.arrival(t), plain.state(t)), "step {step}");
+                    }
+                    if b.arrival_counter() != before {
+                        refreshed += 1;
+                    } else {
+                        kept += 1;
+                    }
+                }
+                14 => {
+                    if r.below(50) == 0 {
+                        // A bridge load of a fresh board.
+                        let mut n = board();
+                        for t in 0..SLOTS as Slot {
+                            let st = if r.below(4) == 0 { None } else { Some(state(&mut r)) };
+                            let c = if r.below(5) == 0 { Coord::NONE } else { square(&mut r) };
+                            n.load(t, c, st, r.below(9) as u32);
+                        }
+                        n.load_done(9);
+                        b = n;
+                    }
+                }
+                _ => {
+                    let c = b.coord(s);
+                    b.set_coord(s, c);
+                }
+            }
+            b.check().unwrap_or_else(|e| panic!("step {step}: {e}"));
+            let c = if step % 2 == 0 {
+                Coord::new(r.below(6) as i8, r.below(6) as i8)
+            } else {
+                Coord::new(r.below(26) as i8, r.below(15) as i8)
+            };
+            for home in [true, false] {
+                let mut want = 0;
+                for n in c.neighbours() {
+                    if !n.is_on_pitch() {
+                        continue;
+                    }
+                    let t = b.player_at(n);
+                    if t != NO_SLOT && is_home_slot(t) == home && b.state(t).is_some_and(|st| st.has_tacklezones()) {
+                        want += 1;
+                    }
+                }
+                assert_eq!(Board::count_next_to(b.tacklezone_squares(home), c), want, "step {step}");
+                zones += (want > 0) as u32;
+                // `dilate`: the square or a neighbour is in the set.
+                let own = b.tacklezone_squares(home)[c.x as usize] >> c.y & 1 == 1;
+                assert_eq!(dilate(b.tacklezone_squares(home))[c.x as usize] >> c.y & 1 == 1, want > 0 || own, "step {step}");
+            }
+            shared += (b.count_at(c) > 1) as u32;
+        }
+        assert!(zones > 5_000 && shared > 500 && refreshed > 200 && kept > 200, "{zones} {shared} {refreshed} {kept}");
     }
 
     #[test]

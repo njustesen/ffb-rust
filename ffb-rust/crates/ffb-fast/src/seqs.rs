@@ -963,12 +963,12 @@ mod tests {
                         // Another shape is another template; the steps need not line up.
                         continue;
                     }
-                    let template = Template::new();
+                    let template: &'static Template = Box::leak(Box::new(Template::new()));
                     let mut fx = Box::new(Fx::new());
-                    emit(&mut fx, &template, |seq| build(seq, a));
+                    emit(&mut fx, template, |seq| build(seq, a));
                     assert_eq!(fx.pushed(), &whole(|seq| build(seq, a))[..], "{name}: the first use of a template");
                     let mut fx = Box::new(Fx::new());
-                    emit(&mut fx, &template, |seq| build(seq, b));
+                    emit(&mut fx, template, |seq| build(seq, b));
                     let want = whole(|seq| build(seq, b));
                     assert_eq!(fx.pushed(), &want[..], "{name}: a patched template");
                     // The patch was the path taken: the generator's steps fit the copy.
@@ -1161,11 +1161,11 @@ mod tests {
                 seq.add(StepId::EndMoving, &[]);
             }
         };
-        let template = Template::new();
+        let template: &'static Template = Box::leak(Box::new(Template::new()));
         for n in [2, 3, 1, 2, 9, 2] {
             let mut fx = Box::new(Fx::new());
             fx.publish(K::EndTurn, 1);
-            emit(&mut fx, &template, |seq| build(seq, n));
+            emit(&mut fx, template, |seq| build(seq, n));
             assert_eq!(fx.pushed(), &whole(|seq| build(seq, n))[..], "{n}");
             assert_eq!(fx.published(0).map(|p| p.key), Some(K::EndTurn));
         }

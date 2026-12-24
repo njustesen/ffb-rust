@@ -25,6 +25,20 @@ pub fn is_pass_block(m: TurnMode) -> bool {
 /// `find_adjacent_players_with_tacklezones(game, team, coord, false).len()`: players of the
 /// home (or away) team on the squares next to `coord` whose state has tackle zones.
 pub fn adjacent_with_tacklezones(pos: &Position, home_team: bool, coord: Coord) -> u8 {
+    // The board keeps the squares whose `player_at` is of a team with tackle zones
+    // (`Board::tacklezone_squares`, held to the slots by `Board::check`): the count is the
+    // members next to the square. Off the pitch (a box square next to the pitch's border
+    // column) the walk below answers.
+    if coord.is_on_pitch() {
+        let n = crate::board::Board::count_next_to(pos.board.tacklezone_squares(home_team), coord);
+        debug_assert_eq!(n, adjacent_with_tacklezones_walk(pos, home_team, coord));
+        return n;
+    }
+    adjacent_with_tacklezones_walk(pos, home_team, coord)
+}
+
+/// [`adjacent_with_tacklezones`] by a walk over the eight squares.
+pub fn adjacent_with_tacklezones_walk(pos: &Position, home_team: bool, coord: Coord) -> u8 {
     let mut n = 0;
     for c in coord.neighbours() {
         if !c.is_on_pitch() {
@@ -178,6 +192,10 @@ fn every_turn(s: SkillId) -> bool {
 /// Players of the home (or away) team with tackle zones next to `coord` that hold (`want`) or
 /// lack (`!want`) the property.
 fn adjacent_with_tacklezones_and(pos: &Position, home_team: bool, coord: Coord, p: Prop, want: bool) -> i16 {
+    // No player of the team with tackle zones next to the square: none with the property.
+    if coord.is_on_pitch() && crate::board::Board::next_to(pos.board.tacklezone_squares(home_team), coord) == [0; 3] {
+        return 0;
+    }
     let mut n = 0;
     for c in coord.neighbours() {
         if !c.is_on_pitch() {
@@ -205,6 +223,10 @@ pub fn has_eligible_diving_tackler(pos: &Position, from: Coord, to: Coord) -> bo
         return false;
     }
     let leaving_only = pos.g.options & opt::DIVING_TACKLE_LEAVING_TZ_ONLY != 0;
+    // Every tackler is an opponent with tackle zones next to `from`.
+    if from.is_on_pitch() && crate::board::Board::next_to(pos.board.tacklezone_squares(!is_home_slot(a)), from) == [0; 3] {
+        return false;
+    }
     for c in from.neighbours() {
         if !c.is_on_pitch() {
             continue;

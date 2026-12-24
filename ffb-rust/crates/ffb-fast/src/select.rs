@@ -120,7 +120,72 @@ pub fn is_considered_stalling(pos: &Position, slot: Slot) -> Result<bool, Unport
 /// to an opponent with tackle zones or is a trap door, unless it is an end zone square. (The
 /// ball's square is the start. An opponent with tackle zones next to the start ends the search:
 /// guard 3.) `trap_doors`: the two squares of the Treacherous Trapdoor hold one.
+///
+/// The search as a flood fill over sets of squares (`board::Columns`): the squares at `k` steps
+/// are the neighbours of those at `k - 1` that may be entered (free, not next to an opposing
+/// tackle zone, no trap door, not in the end zone) and were not reached before; a free end zone
+/// square next to a square at fewer steps than the movement is a path. The breadth-first search
+/// expands exactly the squares at 0 .. movement - 1 steps, in that order, and answers at the
+/// first such end zone square: the same answer (`open_path_to_endzone_bfs`, the test's
+/// reference).
 fn open_path_to_endzone(pos: &Position, slot: Slot, trap_doors: bool) -> bool {
+    use crate::board::{dilate, COLS};
+    let home = is_home_slot(slot);
+    let target_x = if home { FIELD_WIDTH - 1 } else { 0 };
+    let start = pos.board.coord(slot);
+    if !start.is_on_pitch() || start.x == target_x {
+        return false;
+    }
+    if adjacent_with_tacklezones(pos, !home, start) > 0 {
+        return false;
+    }
+    let max_distance = pos.players[slot as usize].stats[stat::MA] as i32;
+    let occ = pos.board.occupied_squares();
+    // Next to an opposing tackle zone (such a player's own square is occupied anyway).
+    let marked = dilate(pos.board.tacklezone_squares(!home));
+    let mut enter = [0u16; COLS];
+    let mut x = 0;
+    while x < COLS {
+        enter[x] = !occ[x] & !marked[x] & crate::board::ROWS_MASK;
+        x += 1;
+    }
+    let goal = !occ[target_x as usize] & crate::board::ROWS_MASK;
+    enter[target_x as usize] = 0;
+    if trap_doors {
+        for c in crate::steps::trap_door::TRAP_DOOR_SQUARES {
+            if c.x != target_x {
+                enter[c.x as usize] &= !(1 << c.y);
+            }
+        }
+    }
+    let mut reached = [0u16; COLS];
+    reached[start.x as usize] = 1 << start.y;
+    let mut frontier = reached;
+    let mut k = 0;
+    while k < max_distance {
+        let next = dilate(&frontier);
+        if next[target_x as usize] & goal != 0 {
+            return true;
+        }
+        let mut any = 0;
+        let mut x = 0;
+        while x < COLS {
+            frontier[x] = next[x] & enter[x] & !reached[x];
+            reached[x] |= frontier[x];
+            any |= frontier[x];
+            x += 1;
+        }
+        if any == 0 {
+            return false;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// [`open_path_to_endzone`] as the breadth-first search it was written as first.
+#[cfg(test)]
+fn open_path_to_endzone_bfs(pos: &Position, slot: Slot, trap_doors: bool) -> bool {
     const SQUARES: usize = FIELD_WIDTH as usize * 15;
     let home = is_home_slot(slot);
     // The end zone the player attacks: ENDZONE_AWAY (x 25) for a home player.
@@ -200,6 +265,67 @@ mod tests {
         pos.g.ball = Coord::new(x, y);
         pos.g.ball_in_play = true;
         pos
+    }
+
+    /// The flood fill over square sets answers as the breadth-first search does: random
+    /// carriers of either team and any movement, among random players of both teams (walls,
+    /// crowds near the end zones, shared squares, states with and without tackle zones), with
+    /// and without the trap doors.
+    #[test]
+    fn the_flood_fill_answers_as_the_breadth_first_search() {
+        struct Rng(u64);
+        impl Rng {
+            fn below(&mut self, n: u64) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0 % n
+            }
+        }
+        let mut r = Rng(0x0DDB_1A5E_5BAD_5EED);
+        let (mut open, mut closed, mut differ_by_trap_door) = (0u32, 0u32, 0u32);
+        for i in 0..40_000 {
+            let mut pos = Position::blank();
+            let slot = r.below(crate::board::SLOTS as u64) as Slot;
+            let home = is_home_slot(slot);
+            // Mostly within reach of the end zone the carrier attacks.
+            let span = if r.below(4) == 0 { 26 } else { 9 };
+            let dx = r.below(span) as i8;
+            let x = if r.below(8) == 0 { r.below(26) as i8 } else if home { 25 - dx } else { dx };
+            let start = if r.below(60) == 0 { Coord::new(crate::geom::RSV_HOME_X, 0) } else { Coord::new(x, r.below(15) as i8) };
+            let others = r.below(40);
+            for _ in 0..others {
+                let s = r.below(crate::board::SLOTS as u64) as Slot;
+                if s == slot {
+                    continue;
+                }
+                let c = match r.below(4) {
+                    // A wall in front of an end zone, or in it.
+                    0 => Coord::new(if r.below(2) == 0 { 24 + r.below(2) as i8 } else { r.below(2) as i8 }, r.below(15) as i8),
+                    1 => Coord::new((start.x + r.below(7) as i8 - 3).clamp(0, 25), (start.y + r.below(7) as i8 - 3).clamp(0, 14)),
+                    2 => crate::steps::trap_door::TRAP_DOOR_SQUARES[r.below(2) as usize].add(r.below(3) as i8 - 1, r.below(3) as i8 - 1),
+                    _ => Coord::new(r.below(26) as i8, r.below(15) as i8),
+                };
+                if !c.is_on_pitch() {
+                    continue;
+                }
+                let flags = [0, 0, crate::pstate::BIT_CONFUSED, crate::pstate::BIT_HYPNOTIZED];
+                place(&mut pos, s, c.x, c.y, [STANDING, STANDING, PRONE, crate::pstate::MOVING][r.below(4) as usize] | flags[r.below(4) as usize]);
+            }
+            place(&mut pos, slot, start.x, start.y, STANDING);
+            pos.players[slot as usize].stats[stat::MA] = r.below(13) as i8 - 1;
+            pos.board.check().unwrap();
+            let mut answers = [false; 2];
+            for (n, trap_doors) in [false, true].into_iter().enumerate() {
+                let want = open_path_to_endzone_bfs(&pos, slot, trap_doors);
+                assert_eq!(open_path_to_endzone(&pos, slot, trap_doors), want, "position {i}, trap doors {trap_doors}");
+                answers[n] = want;
+            }
+            open += answers[0] as u32;
+            closed += !answers[0] as u32;
+            differ_by_trap_door += (answers[0] != answers[1]) as u32;
+        }
+        assert!(open > 4_000 && closed > 4_000 && differ_by_trap_door > 10, "{open} {closed} {differ_by_trap_door}");
     }
 
     fn stalling(pos: &Position, slot: Slot) -> Option<bool> {
