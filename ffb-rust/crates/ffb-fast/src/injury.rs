@@ -77,12 +77,13 @@
 //! goes to the Steady Footing step of mode DEFENDER, the attacker's (with the drop deferred to
 //! that step) to the one of mode ATTACKER.
 //!
-//! Not held, so `None` / `Err` here and `Flow::Unported` at the caller: a casualty, or a
-//! knock-out or casualty the apothecary could be asked about, while a zapped player may be in
-//! the game (`drive_end_unheld`); an injury with an
+//! A zapped player (`Scalars::zapped`) has no apothecary type, so his knock-out or casualty
+//! asks for none; the bb2025 injury and casualty rolls do not read the zap.
+//!
+//! Not held, so `None` / `Err` here and `Flow::Unported` at the caller: an injury with an
 //! attacker's or the defender's injury modification skill (Old Pro, Dwarfen Grit, ...), a
 //! defender whose properties change the rolls or the fall (Ball and Chain, Lucky Charm, Iron
-//! Hard Skin, chainsaw, stun-to-KO, the armour and injury modification blockers), and a
+//! Hard Skin at a foul or marked used, chainsaw, stun-to-KO, the armour and injury modification blockers), and a
 //! knock-out while a Leader re-roll or a partner property could change with it.
 
 use crate::acting::Unported;
@@ -149,6 +150,10 @@ pub mod kind {
     /// `InjuryTypeDropDodgeForSpp` (a dodge fall next to an arm bar player, who is the result's
     /// attacker); only with the apothecary mode ATTACKER.
     pub const DODGE_FOR_SPP: u8 = 6;
+    /// `InjuryTypeCrowdPush` (a result without an attacker) and `InjuryTypeCrowdPushForSpp`
+    /// (with one: the acting player of a team with the Fan Interaction prayer); only with the
+    /// apothecary mode CROWD_PUSH.
+    pub const CROWD_PUSH: u8 = 7;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
@@ -161,6 +166,7 @@ pub mod kind {
             crate::enums::ApothecaryMode::Defender => Some(FOUL),
             crate::enums::ApothecaryMode::ThrownPlayer => Some(TTM_LANDING),
             crate::enums::ApothecaryMode::HitPlayer => Some(TTM_HIT_PLAYER),
+            crate::enums::ApothecaryMode::CrowdPush => Some(CROWD_PUSH),
             _ => None,
         }
     }
@@ -440,10 +446,24 @@ pub fn plain_defender(p: &PlayerData) -> bool {
         || p.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
         || p.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
         || p.has_prop(prop::CONVERT_STUN_TO_K_O)
-        || p.has_prop(prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS)
         || p.has_prop(prop::BLOCKS_LIKE_CHAINSAW)
         || p.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
         || p.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS))
+}
+
+/// The defender ignores the armour modifiers of skills (`ignoresArmourModifiersFromSkills`:
+/// Iron Hard Skin). The injury types ask for an unused skill with the property and
+/// `ArmorModifierFactory::find_armor_modifiers` for the property alone; the two agree unless
+/// the skill is marked used, which is `None` (not held). With it nothing of another player
+/// goes on the armour roll (Claws, Mighty Blow, the arm bar); a fall, whose armour roll takes
+/// no modifier, rolls as without it. The skill's own modifier (value 0) only names it.
+pub fn ignores_skill_armour_modifiers(pos: &Position, slot: Slot) -> Option<bool> {
+    let p = &pos.players[slot as usize];
+    let has = p.has_prop(prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS);
+    if has != p.has_unused_prop(&pos.used[slot as usize], prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS) {
+        return None;
+    }
+    Some(has)
 }
 
 /// `ApothecaryMechanic::apothecary_types` (bb2025) is not empty for a player of the team: a
@@ -470,16 +490,11 @@ pub fn casualty_modifier(p: &PlayerData) -> i32 {
 /// `RollMechanic::roll_casualty` and `interpret_casualty_roll_and_add_modifiers` (bb2025): a
 /// **D16** and a **D6**; the D16 with the casualty modifiers gives BADLY HURT (up to 8),
 /// SERIOUS INJURY (9 to 14) or RIP. The D6 picks the lasting injury of the serious-injury
-/// table (`interpret_serious_injury_roll` draws nothing more), which is not held.
-///
-/// `None`: a zapped player may be in the game (he is BADLY HURT whatever the dice say, and
-/// `Position` does not say who is zapped).
+/// table (`interpret_serious_injury_roll` draws nothing more), which is not held. (Only the
+/// bb2016 injury roll reads a zap; `Option` is kept for the callers.)
 pub fn casualty_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<u32> {
     let d16 = ctx.dice.die(16, RollKind::Casualty);
     let _lasting = ctx.dice.d6(RollKind::Casualty);
-    if ctx.pos.g.drive_end_unheld {
-        return None;
-    }
     let total = d16 + casualty_modifier(&ctx.pos.players[defender as usize]);
     Some(if total >= 15 {
         RIP
@@ -524,17 +539,17 @@ pub fn injury_roll_dice<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, modifier: i32
 
 /// The part of `handle_injury` after the injury type (`evaluate_injury_context`): a knock-out
 /// or a casualty asks for the apothecary (DO_REQUEST) when the team has an apothecary type
-/// for the player. `None`: the team has one and a zapped player, who has none, may be in the
-/// game.
+/// for the player: a zapped player has none. (`Option` is kept for the callers.)
 fn evaluated(pos: &Position, mut injury: Injury) -> Option<Injury> {
     if injury.base == KNOCKED_OUT || injury.is_casualty() {
-        let has = team_has_apothecary(pos, injury.defender);
-        if has && pos.g.drive_end_unheld {
-            return None;
-        }
-        injury.request = has;
+        injury.request = team_has_apothecary(pos, injury.defender) && !is_zapped(pos, injury.defender);
     }
     Some(injury)
+}
+
+/// `Player::is_zapped`.
+pub fn is_zapped(pos: &Position, slot: Slot) -> bool {
+    pos.g.zapped[slot as usize / TEAM_SLOTS] >> (slot as usize % TEAM_SLOTS) & 1 == 1
 }
 
 /// `handle_injury` for a fall without an attacker (`InjuryTypeDropGFI`, and
@@ -562,7 +577,9 @@ pub fn handle_dodge_for_spp<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, arm_bar: 
         return None;
     }
     let av = ctx.pos.players[defender as usize].stats[stat::AV] as i32;
-    let adds = ctx.pos.players[arm_bar as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE) as i32;
+    // `has_av_or_inj_skill`: none against a defender who ignores the modifiers of skills.
+    let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
+    let adds = (!ignores && ctx.pos.players[arm_bar as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)) as i32;
     let d1 = ctx.dice.d6(RollKind::Armour);
     let d2 = ctx.dice.d6(RollKind::Armour);
     let sum = d1 + d2;
@@ -596,6 +613,32 @@ pub fn handle_ttm_landing<D: Dice>(ctx: &mut Ctx<D>, thrower: Slot, thrown: Slot
     Some(Injury { attacker: thrower, ..landed })
 }
 
+/// `handle_injury` for `InjuryTypeCrowdPush` and `InjuryTypeCrowdPushForSpp`
+/// (`crowd_handle_injury`): a player pushed off the pitch. The armour counts as broken without
+/// a roll; the injury roll (**D6, D6**, a casualty the **D16, D6**) has no modifier of the
+/// pusher (the crowd causes the injury: `CROWD_INJURY_NO_ATTACKER_MODIFIERS`); anything short
+/// of a knock-out is RESERVE. The apothecary mode is CROWD_PUSH. `attacker` (`NO_SLOT` for
+/// the plain type) is only the result's attacker.
+///
+/// `None`: a defender that is not plain or has a niggling injury (`find_injury_modifiers`
+/// looks its modifier up; the fast core does not hold that table), no die drawn; and as
+/// [`handle_fall`] for the outcome.
+pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS {
+        return None;
+    }
+    let d = &ctx.pos.players[defender as usize];
+    if !plain_defender(d) || d.niggling > 0 {
+        return None;
+    }
+    let rolled = injury_roll(ctx, defender, 0)?;
+    let base = if rolled == KNOCKED_OUT || matches!(rolled, BADLY_HURT | SERIOUS_INJURY | RIP) { rolled } else { RESERVE };
+    evaluated(
+        &ctx.pos,
+        Injury { defender, mode: ApothecaryMode::CrowdPush, base, armor_broken: true, attacker, request: false, kind: kind::CROWD_PUSH },
+    )
+}
+
 /// `handle_injury` for `InjuryTypeBlock` (REGULAR, the attacker's chainsaw not allowed): a
 /// player knocked down in a block. `attacker` is the injury's attacker, the other player of
 /// the block.
@@ -616,9 +659,12 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
         return None;
     }
     let av = ctx.pos.players[defender as usize].stats[stat::AV] as i32;
+    // `find_armor_modifiers`: nothing of the attacker against a defender who ignores the
+    // armour modifiers of skills; his Mighty Blow then goes on the injury roll.
+    let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     // `InjuryTypeBlock` REGULAR: the modifiers of a player of the other team only.
     let opponents = is_home_slot(attacker) != is_home_slot(defender);
-    let claws = opponents && a.has_skill(SkillId::Claw) && av > 8;
+    let claws = !ignores && opponents && a.has_skill(SkillId::Claw) && av > 8;
     let distracted = ctx.pos.board.state(attacker).is_some_and(|s| s.is_distracted());
     let mighty_blow = if opponents && a.has_skill(SkillId::MightyBlow) && !distracted { Some(a.mighty_blow as i32) } else { None };
     if claws && mighty_blow.is_some() {
@@ -631,6 +677,8 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     // not on the injury roll.
     let (broken, injury_modifier) = if sum >= av {
         (true, mighty_blow.unwrap_or(0))
+    } else if ignores {
+        (false, 0)
     } else if claws {
         (sum >= 8, 0)
     } else if let Some(value) = mighty_blow {
@@ -662,9 +710,11 @@ pub fn handle_savagery<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
         return None;
     }
     let av = ctx.pos.players[defender as usize].stats[stat::AV] as i32;
-    let claws = a.has_skill(SkillId::Claw) && av > 8;
+    // `find_armor_modifiers`: nothing against a defender who ignores the modifiers of skills.
+    let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
+    let claws = !ignores && a.has_skill(SkillId::Claw) && av > 8;
     let distracted = ctx.pos.board.state(attacker).is_some_and(|s| s.is_distracted());
-    let mighty_blow = if a.has_skill(SkillId::MightyBlow) && !distracted { Some(a.mighty_blow as i32) } else { None };
+    let mighty_blow = if !ignores && a.has_skill(SkillId::MightyBlow) && !distracted { Some(a.mighty_blow as i32) } else { None };
     if claws && mighty_blow.is_some() {
         return None;
     }
@@ -770,6 +820,10 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) ->
     let a = &ctx.pos.players[attacker as usize];
     let d = &ctx.pos.players[defender as usize];
     if !plain_defender(d) || has_modification_skill(a) || a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) || a.has_skill(SkillId::ASneakyPair) {
+        return None;
+    }
+    // Iron Hard Skin replaces the foul assists and Dirty Player: not ported.
+    if d.has_prop(prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS) {
         return None;
     }
     let av = d.stats[stat::AV] as i32;
@@ -961,6 +1015,21 @@ pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
         // re-rolls are what is left of `update_player_state_dependent_properties`.
         update_single_use_rerolls(pos);
     }
+    Ok(())
+}
+
+/// `handle_regeneration_with_state`, the success branch: the player is a RESERVE (the state
+/// is the injury context's with that base, so no bit of his state on the pitch stays), in his
+/// box, every box is packed (`UtilBox::refresh_boxes`), and the state-dependent properties
+/// are redone. `Err`: as [`apply`] for a player who goes to a box.
+pub fn regenerate(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
+    if !state_dependent_properties_held(pos) {
+        return Err(Unported("leader or partner at a regeneration"));
+    }
+    pos.board.set_state(slot, crate::pstate::PState(RESERVE));
+    put_into_box(pos, slot);
+    pos.board.refresh_boxes();
+    update_single_use_rerolls(pos);
     Ok(())
 }
 
@@ -1202,10 +1271,11 @@ mod tests {
         c.pos.players[P as usize].niggling = 1;
         with_skill(&mut c, SkillId::Decay);
         assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().base, RIP);
-        // A zapped player may be in the game: not held, after the dice.
+        // The bb2025 rolls do not read a zap (only bb2016's injury roll does).
         let mut c = ctx(&[6, 6, 5, 5, 8, 3], 8);
         c.pos.g.drive_end_unheld = true;
-        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI), None);
+        c.pos.g.zapped = [1 << P, 0];
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().base, BADLY_HURT);
         assert_eq!(c.dice.main_calls(), 6);
     }
 
@@ -1237,11 +1307,15 @@ mod tests {
         let mut c = ctx(&[6, 6, 4, 4], 8);
         c.pos.turn[0].apothecaries = 1;
         assert!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().request);
-        // Not held while a zapped player may be in the game.
-        let mut c = ctx(&[6, 6, 4, 4], 8);
-        c.pos.turn[0].apothecaries = 1;
-        c.pos.g.drive_end_unheld = true;
-        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI), None);
+        // `ApothecaryMechanic::apothecary_types` (bb2025): a zapped player has none; another
+        // player's zap does not matter.
+        for (zapped, want) in [(P, false), (P + 1, true)] {
+            let mut c = ctx(&[6, 6, 4, 4], 8);
+            c.pos.turn[0].apothecaries = 1;
+            c.pos.g.drive_end_unheld = true;
+            c.pos.g.zapped = [1 << zapped, 0];
+            assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).unwrap().request, want);
+        }
         // The other team's apothecary does not matter, nor does it for a stun.
         let mut c = ctx(&[6, 6, 4, 4], 8);
         c.pos.turn[1].apothecaries = 1;
@@ -1410,6 +1484,60 @@ mod tests {
         skills.insert(SkillId::Claw);
         c.pos.players[5].set_skills(skills);
         assert_eq!(handle_block(&mut c, 5, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
+    }
+
+    /// `ArmorModifierFactory::find_armor_modifiers` for a defender with
+    /// `ignoresArmourModifiersFromSkills` (Iron Hard Skin; `defender_ignores` in
+    /// `InjuryTypeBlock::armour_roll` and `InjuryTypeDropDodgeForSpp`; no engine test covers
+    /// the block case, the cases are read off that code): nothing of another player goes on his armour roll. Mighty Blow, never on the armour
+    /// roll, is on the injury roll; a fall rolls as ever; the arm bar adds nothing.
+    #[test]
+    fn iron_hard_skin_keeps_skills_off_the_armour_roll() {
+        const A: Slot = 40;
+        let game = |rolls, attacker: &[SkillId]| {
+            let mut c = ctx(rolls, 9);
+            with_skill(&mut c, SkillId::IronHardSkin);
+            let mut skills = SkillSet::EMPTY;
+            for s in attacker {
+                skills.insert(*s);
+            }
+            c.pos.players[A as usize].set_skills(skills);
+            c.pos.players[A as usize].mighty_blow = 1;
+            c
+        };
+        let block = |rolls, attacker: &[SkillId]| {
+            let mut c = game(rolls, attacker);
+            let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
+            (r.map(|i| (i.base, i.armor_broken)), c.dice.main_calls())
+        };
+        // Claws do not cap the armour; Mighty Blow does not break it, and adds to the injury
+        // roll of an armour the dice broke (3 + 4 + 1 is a knock-out); both together are held.
+        assert_eq!(block(&[4, 4], &[SkillId::Claw]), (Some((PRONE, false)), 2));
+        assert_eq!(block(&[4, 4], &[SkillId::MightyBlow]), (Some((PRONE, false)), 2));
+        assert_eq!(block(&[4, 5, 3, 4], &[SkillId::MightyBlow]), (Some((KNOCKED_OUT, true)), 4));
+        assert_eq!(block(&[4, 4], &[SkillId::Claw, SkillId::MightyBlow]), (Some((PRONE, false)), 2));
+        assert_eq!(block(&[4, 5, 3, 4], &[SkillId::Claw, SkillId::MightyBlow]), (Some((KNOCKED_OUT, true)), 4));
+        assert_eq!(block(&[4, 5, 3, 4], &[]), (Some((STUNNED, true)), 4));
+        // The lash-out of Animal Savagery: the dice alone, nothing on the injury roll.
+        let mut c = game(&[4, 4], &[SkillId::MightyBlow]);
+        assert_eq!(handle_savagery(&mut c, A, P).map(|i| i.base), Some(PRONE));
+        let mut c = game(&[4, 5, 3, 4], &[SkillId::MightyBlow]);
+        assert_eq!(handle_savagery(&mut c, A, P).map(|i| i.base), Some(STUNNED));
+        // A fall, and a dodge fall next to an arm bar player (no +1 on either roll).
+        let mut c = game(&[4, 5, 3, 4], &[]);
+        assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).map(|i| i.base), Some(STUNNED));
+        let mut c = game(&[4, 4], &[SkillId::ArmBar]);
+        assert_eq!(handle_dodge_for_spp(&mut c, P, A).map(|i| (i.base, i.attacker)), Some((PRONE, A)));
+        let mut c = game(&[4, 5, 3, 4], &[SkillId::ArmBar]);
+        assert_eq!(handle_dodge_for_spp(&mut c, P, A).map(|i| i.base), Some(STUNNED));
+        // A foul is not ported, and neither is the skill marked used: no die.
+        let mut c = game(&[], &[]);
+        c.pos.board.set_state(P, PState(PRONE));
+        c.pos.board.set_coord(A, Coord::new(6, 5));
+        assert_eq!((handle_foul(&mut c, A, P), c.dice.main_calls()), (None, 0));
+        let mut c = game(&[], &[]);
+        c.pos.used[P as usize].insert(SkillId::IronHardSkin);
+        assert_eq!((handle_block(&mut c, A, P, ApothecaryMode::Defender), c.dice.main_calls()), (None, 0));
     }
 
     /// `drop_player` tests of util_server_injury.rs: prone, not rooted, the acting player

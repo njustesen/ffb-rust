@@ -40,6 +40,106 @@ pub struct Ledger {
     pub stops: BTreeMap<String, u64>,
 }
 
+/// `FFB_FAST_OUT_DETAIL`: what the position says about the players of a step that was handed
+/// back (the skills its unported branches name), so the reasons tell the branches apart.
+fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
+    use ffb_fast::board::NO_SLOT;
+    use ffb_fast::enums::{SkillId, StepId};
+    let pos = &f.ctx.pos;
+    let skills = |slot: u8, ids: &[SkillId]| -> String {
+        if slot == NO_SLOT {
+            return "none".into();
+        }
+        let p = &pos.players[slot as usize];
+        let held: Vec<String> = ids.iter().filter(|id| p.has_skill(**id)).map(|id| format!("{id:?}")).collect();
+        use ffb_fast::props::prop;
+        let mut plain = String::new();
+        if !ffb_fast::injury::plain_defender(p) {
+            plain.push_str(" not-plain:");
+            for (name, pr) in [
+                ("proneInjury", prop::PLACED_PRONE_CAUSES_INJURY_ROLL),
+                ("firstBreak", prop::IGNORE_FIRST_ARMOUR_BREAK),
+                ("stunToKo", prop::CONVERT_STUN_TO_K_O),
+                ("ironHardSkin", prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS),
+                ("chainsaw", prop::BLOCKS_LIKE_CHAINSAW),
+                ("noArmourMods", prop::PREVENT_ARMOUR_MODIFICATIONS),
+                ("noInjuryMods", prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS),
+            ] {
+                if p.has_prop(pr) {
+                    plain.push_str(name);
+                }
+            }
+        }
+        format!("[{}{plain}]", held.join(" "))
+    };
+    match step {
+        StepId::Pushback => {
+            let word = f.m.current().map_or(0, |e| e.p[ffb_fast::steps::pushback::STARTING_SQUARE]);
+            let (d, a) = (pos.g.defender, pos.acting.slot);
+            format!(
+                ", square {} flags {}, attacker {}, defender {} state {:?} on pitch {}",
+                (word != 0) as u8,
+                if word == 0 { 0 } else { (word - 1) >> 12 },
+                skills(a, &[SkillId::Grab, SkillId::EyeGouge, SkillId::Juggernaut]),
+                skills(d, &[SkillId::StandFirm, SkillId::Sidestep, SkillId::SideStep, SkillId::DwarfenGrit]),
+                if d == NO_SLOT { None } else { pos.board.state(d).map(|s| s.0 & 0xff) },
+                d != NO_SLOT && pos.board.coord(d).is_on_pitch(),
+            )
+        }
+        StepId::DropFallingPlayers | StepId::Followup | StepId::EndBlocking | StepId::FallDown => {
+            let (d, a) = (pos.g.defender, pos.acting.slot);
+            let ids = [
+                SkillId::MightyBlow,
+                SkillId::Claw,
+                SkillId::DwarfenGrit,
+                SkillId::Saboteur,
+                SkillId::Fend,
+                SkillId::Taunt,
+                SkillId::Frenzy,
+                SkillId::Juggernaut,
+                SkillId::Horns,
+                SkillId::Dauntless,
+                SkillId::HitAndRun,
+                SkillId::PileDriver,
+                SkillId::ThickSkull,
+                SkillId::Stunty,
+            ];
+            let state = |s: u8| if s == NO_SLOT { None } else { pos.board.state(s).map(|s| s.0 & 0xff) };
+            format!(
+                ", payload {:?}, attacker {} state {:?}, defender {} state {:?}, modification {}, drive end unheld {}",
+                f.m.current().map(|e| e.p),
+                skills(a, &ids),
+                state(a),
+                skills(d, &ids),
+                state(d),
+                a != NO_SLOT && ffb_fast::injury::has_modification_skill(&pos.players[a as usize]),
+                pos.g.drive_end_unheld,
+            )
+        }
+        StepId::Apothecary => {
+            use ffb_fast::props::prop;
+            let Some(e) = f.m.current() else { return String::new() };
+            let injury = ffb_fast::injury::Injury::of_words(e.p[1], e.p[2]);
+            let any = |pr| pos.players.iter().any(|p| p.has_prop(pr));
+            let team = injury.map(|i| &pos.turn[!ffb_fast::board::is_home_slot(i.defender) as usize]);
+            format!(
+                ", state {} phase {}, injury {:?}, apos {:?}, leaders {:?}/{:?} leader on a team {}, partner {}, regeneration {}, attacker {}",
+                e.p[3],
+                e.phase,
+                injury.map(|i| (i.base & 0xff, i.kind, i.mode, i.request, i.attacker != NO_SLOT)),
+                team.map(|t| (t.apothecaries, t.wandering_apothecaries, t.plague_doctors, t.inducements)),
+                pos.turn[0].leader_state,
+                pos.turn[1].leader_state,
+                any(prop::GRANTS_TEAM_RE_ROLL_WHEN_ON_PITCH),
+                any(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT),
+                injury.is_some_and(|i| pos.players[i.defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)),
+                injury.map_or(String::new(), |i| skills(i.attacker, &[SkillId::PumpUpTheCrowd])),
+            )
+        }
+        _ => String::new(),
+    }
+}
+
 /// An engine `InjuryResult` (its JSON object) as the fast core holds one: `Injury::words` and
 /// the status and regeneration bits of `apothecary::STATE`. Refused: an injury type, state or
 /// apothecary status the fast core does not make, a modified injury context, a Decay result.
@@ -69,6 +169,10 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         Some("foul") => kind::FOUL,
         // The dodge fall next to an arm bar player (the result's attacker), mode ATTACKER.
         Some("dropDodgeForSpp") => kind::DODGE_FOR_SPP,
+        // The push into the crowd, mode CROWD_PUSH: the plain type has no attacker, the
+        // "for SPP" type has one (the fast core tells the two apart by that alone).
+        Some("crowdpush") if o.get("attackerId").is_none_or(Value::is_null) => kind::CROWD_PUSH,
+        Some("crowdpushForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::CROWD_PUSH,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -735,6 +839,16 @@ fn loaded(os: &OracleStack, map: &SlotMap, game: &ffb_model::model::game::Game) 
         }
     }
     if let Some(c) = current.as_mut() {
+        // `StepPushback::pushback_stack` has no JSON key. A waiting step without a starting
+        // square (after a side step or a Grab) has an empty one when no pushback square on
+        // the field is locked: a push onto an occupied square, the only push that stays on
+        // the stack, locks the square it chose until all pushes are made.
+        if c.step == StepId::Pushback
+            && c.p[ffb_fast::steps::pushback::STARTING_SQUARE] == 0
+            && !game.field_model.pushback_squares.iter().any(|sq| sq.locked)
+        {
+            c.phase |= ffb_fast::steps::pushback::PH_OPEN;
+        }
         if c.step == StepId::GoForIt && !os.self_on_stack {
             let es = stack.entries();
             c.phase |= go_for_it_kind(n.checked_sub(1).map(|j| &es[j]), n.checked_sub(2).map(|j| &es[j]));
@@ -1066,7 +1180,27 @@ pub fn diff_game_with(
                     ledger.entered += 1;
                     fast = Some(f);
                 }
-                Err(why) => out(ledger, why),
+                Err(why) => {
+                    // `FFB_FAST_OUT_DETAIL`: where the refused FallDown step lies and what it holds.
+                    let more = match oracle_stack(&g) {
+                        Ok(os) if detail && why.starts_with("FallDown.injuryType") => {
+                            let all: Vec<&OracleStep> = os.current.iter().chain(os.steps.iter()).collect();
+                            let id = |s: &OracleStep| s.json.get("stepId").and_then(Value::as_str).unwrap_or("?").to_string();
+                            let at = all.iter().position(|s| s.json.get("injuryType").is_some_and(|v| !v.is_null()));
+                            format!(
+                                ", prompt {}, current {}, at {:?} of {}, type {}, above {:?}",
+                                prompt_name(&g),
+                                all.first().map(|s| id(s)).unwrap_or_default(),
+                                at,
+                                all.len(),
+                                at.map(|i| all[i].json["injuryType"].to_string().chars().take(28).collect::<String>()).unwrap_or_default(),
+                                at.map(|i| all[..i].iter().map(|s| id(s)).collect::<Vec<_>>()),
+                            )
+                        }
+                        _ => String::new(),
+                    };
+                    out(ledger, why + &more)
+                }
             }
         }
         let side = g.active_side();
@@ -1100,9 +1234,10 @@ pub fn diff_game_with(
                         out(
                             ledger,
                             format!(
-                                "{step:?} on {last_action}, waiting {phase:?}, acting {:?} jumping {}",
+                                "{step:?} on {last_action}, waiting {phase:?}, acting {:?} jumping {}{}",
                                 a.action,
-                                a.flag(ffb_fast::state::ap::JUMPING)
+                                a.flag(ffb_fast::state::ap::JUMPING),
+                                unported_facts(f, step)
                             ),
                         );
                     } else {

@@ -22,11 +22,22 @@
 //!   one (a position entered inside a chain push);
 //! - a player on the starting square who is not the game's defender (two players on one
 //!   square);
-//! - no square behind the pushed player: a push into the crowd (an injury);
+//! - a push into the crowd of a chain-pushed player, or with an injury that is not held
+//!   (`injury::handle_crowd_push`);
 //! - a third push of a chain; a chain after a side step; a chain-pushed player who is rooted or
 //!   chomped or has Stand Firm or Side Step;
-//! - a defender who is both rooted and chomped; an attacker with Grab
-//!   (`canPushBackToAnySquare`) or Eye Gouge (`canRemoveOpponentAssists`).
+//! - a defender who is both rooted and chomped; an attacker who has Grab or Eye Gouge without
+//!   the skill's properties (or the properties without the skill); Grab under Vicious Vines;
+//!   a Grab that applies to a chain-pushed player.
+//!
+//! Eye Gouge (priority 3) sets the eye-gouged bit of the game's defender whenever the hooks
+//! reach it. Grab (priority 5; [`grab_applies`]) cancels the defender's Side Step and gives
+//! the attacker the free squares around the defender: at once when the regular squares are
+//! all free, else after the Grab question (`act::USE_SKILL`); declined, the answer is kept
+//! and the regular push (or the crowd) follows.
+//!
+//! The push into the crowd of the game's defender (no square behind him, after the hooks): see
+//! [`crowd_push`].
 //!
 //! A rooted defender (the Take Root hook) or a chomped one (the Monstrous Mouth hook) is not
 //! pushed: the hook publishes FOLLOWUP_CHOICE (no), BALL_KNOCKED_LOOSE (no) and the cleared
@@ -38,20 +49,21 @@
 //! engine pushes at once.
 //!
 //! Payload: the old defender state (`PlayerState` id) and the starting square as one word
-//! ([`square_word`], 0 = none). `grabbing` and the two answer maps are only set on unported
-//! paths.
+//! ([`square_word`], 0 = none), the two answer maps ([`answer_word`]) and `grabbing`.
 
 use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction, SkillId};
 use crate::steps::init_feeding::SCATTER_BALL;
 use crate::geom::{Coord, Dir};
+use crate::injury::handle_crowd_push;
+use crate::steps::catch_scatter_throw_in::mode as catch_mode;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
 use crate::props::prop;
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::state::Position;
+use crate::state::{opt, Position};
 use crate::steps::block_ball_and_chain::state_word;
 use crate::steps::{Field, FieldKind};
 
@@ -64,9 +76,15 @@ pub const SIDE_STEP: usize = 2;
 /// `standing_firm`: [`answer_word`].
 pub const STAND_FIRM: usize = 3;
 
-/// `Entry::phase`: this machine made the side step itself (the wait for the side-stepper's
-/// square has no starting square; see `command`).
-pub const PH_SIDE_STEPPED: u8 = 1 << 0;
+/// `grabbing`: unset 0, false 1, true 2 (true only between the answer and the hooks, which
+/// take it back).
+pub const GRAB: usize = 4;
+
+/// `Entry::phase`: the step waits for a square without a starting square (after a side step
+/// or a Grab) and the engine's stack of pushes is empty: this machine came to the wait itself,
+/// or the bridge loaded a waiting step while the field held no locked pushback square (each
+/// push of a chain locks the square it chose until the pushes are made).
+pub const PH_OPEN: u8 = 1 << 0;
 /// `Entry::phase`: this machine took the first push of a chain itself: the engine's stack of
 /// pushes (not in its JSON) holds the game's defender and the locked starting square.
 pub const PH_CHAIN: u8 = 1 << 1;
@@ -76,8 +94,9 @@ pub const FIELDS: &[Field] = &[
     Field::new("startingPushbackSquare", STARTING_SQUARE, FieldKind::PushbackSquare, 0),
     Field::new("usingSideStep", SIDE_STEP, FieldKind::PlayerAnswer, 0),
     Field::new("usingStandFirm", STAND_FIRM, FieldKind::PlayerAnswer, 0),
+    Field::flag("usingGrab", GRAB).plus_one(),
 ];
-pub const UNSET: &[&str] = &["usingGrab"];
+pub const UNSET: &[&str] = &[];
 
 /// `Direction::name`, in the engine's order.
 pub const DIR_NAMES: [&str; 8] = ["North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest"];
@@ -180,6 +199,13 @@ enum Outcome {
     SideSteps,
     /// The step waits for the coach's square behind the defender.
     Regular,
+    /// No square behind the defender: he goes into the crowd.
+    Crowd,
+    /// The Grab question is open.
+    AskGrab,
+    /// The attacker grabs: the step waits for one of the free squares around the defender,
+    /// without a starting square.
+    Grabs,
 }
 
 /// The hooks of `execute_step` (Stand Firm, priority 2; Side Step, priority 4) for the first
@@ -206,12 +232,13 @@ fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
         (false, false) => {}
         (true, true) => return Outcome::Unported,
     }
-    // Eye Gouge and Grab are not held.
-    if a.has_skill(SkillId::Grab)
-        || a.has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE)
-        || a.has_prop(prop::CANCELS_CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE)
-        || a.has_skill(SkillId::EyeGouge)
-        || a.has_prop(prop::CAN_REMOVE_OPPONENT_ASSISTS)
+    // Grab is found by the skill and cancels Side Step by its two properties; Eye Gouge is
+    // found by its property. An attacker with one and not the other is not held.
+    let grab = a.has_skill(SkillId::Grab);
+    if grab != a.has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE)
+        || grab != a.has_prop(prop::CANCELS_CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE)
+        || a.has_skill(SkillId::EyeGouge) != a.has_prop(prop::CAN_REMOVE_OPPONENT_ASSISTS)
+        || (grab && pos.acting.action == Some(PlayerAction::ViciousVines))
     {
         return Outcome::Unported;
     }
@@ -248,22 +275,97 @@ fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
             Some(false) => {}
         }
     }
-    if side_step && side.unwrap_or(true) && old_tacklezones {
-        // `free_square_around_defender`.
-        let free = square.neighbours().iter().any(|c| c.is_on_pitch() && pos.board.player_at(*c) == NO_SLOT);
-        if free {
-            return match side {
-                None => Outcome::AskSideStep,
-                _ => Outcome::SideSteps,
-            };
+    // `free_square_around_defender`.
+    let free = square.neighbours().iter().any(|c| c.is_on_pitch() && pos.board.player_at(*c) == NO_SLOT);
+    // Grab cancels the Side Step of the game's defender, unless the attacker blitzes without
+    // the option or has a property Grab conflicts with.
+    let blitz_grab = !is_blitzing(pos.acting.action) || pos.g.options & opt::GRAB_CANCELS_SIDESTEP_DURING_BLITZ != 0;
+    let grab_void = a.has_prop(prop::FORCE_SECOND_BLOCK) || a.has_prop(prop::MOVES_RANDOMLY);
+    let grab_cancels = grab && blitz_grab && !grab_void;
+    if side_step && side.unwrap_or(true) && old_tacklezones && free && !grab_cancels {
+        return match side {
+            None => Outcome::AskSideStep,
+            _ => Outcome::SideSteps,
+        };
+    }
+    // Grab (priority 5), unless it was declined: with a free square around the defender, in a
+    // block action of an attacker next to him. With the regular squares all free it is used
+    // without a question; with an occupied one, or with none, the attacker is asked.
+    if grab_applies(pos, e, square) {
+        if e.p[GRAB] == 0 && squares(pos, square, dir) != Squares::Free {
+            return Outcome::AskGrab;
         }
+        return Outcome::Grabs;
     }
     // The step waits with free squares and with three occupied ones (a chain push must start);
     // without squares the defender goes into the crowd.
     if squares(pos, square, dir) == Squares::Crowd {
-        return Outcome::Unported;
+        return Outcome::Crowd;
     }
     Outcome::Regular
+}
+
+/// The condition of the Grab hook for the player on `square` (the game's defender or a
+/// chain-pushed player): the acting player has Grab and has not declined it, a square around
+/// the pushed player is free, the action is a block action (a blitz is none) or a Multiple
+/// Block, the attacker stands next to the square and has no property Grab conflicts with
+/// (Frenzy's, Ball and Chain's). No bb2025 skill of the pushed player cancels Grab.
+fn grab_applies(pos: &Position, e: &Entry, square: Coord) -> bool {
+    let attacker = pos.acting.slot;
+    if attacker == NO_SLOT {
+        return false;
+    }
+    let a = &pos.players[attacker as usize];
+    let action = pos.acting.action;
+    a.has_skill(SkillId::Grab)
+        && e.p[GRAB] != 1
+        && square.neighbours().iter().any(|c| c.is_on_pitch() && pos.board.player_at(*c) == NO_SLOT)
+        && (!is_blitzing(action) || pos.g.options & opt::GRAB_CANCELS_SIDESTEP_DURING_BLITZ != 0)
+        && pos.board.coord(attacker).is_some()
+        && pos.board.coord(attacker).is_adjacent(square)
+        && !(a.has_prop(prop::FORCE_SECOND_BLOCK) || a.has_prop(prop::MOVES_RANDOMLY))
+        && matches!(
+            action,
+            Some(
+                PlayerAction::Block
+                    | PlayerAction::ViciousVines
+                    | PlayerAction::BreatheFire
+                    | PlayerAction::Chainsaw
+                    | PlayerAction::Stab
+                    | PlayerAction::ProjectileVomit
+                    | PlayerAction::Chomp
+                    | PlayerAction::MultipleBlock
+            )
+        )
+}
+
+/// The push into the crowd of the game's defender, who stands on `square`: the crowd injury
+/// (`InjuryTypeCrowdPush`, or `InjuryTypeCrowdPushForSpp` with the acting player as its
+/// attacker when the playing team has the Fan Interaction prayer and pushes an opponent), the
+/// player off the pitch, his ball thrown in from his square, a turnover for a player of the
+/// playing team, and the step's two parameters. `false`: an injury that is not held.
+fn crowd_push<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, square: Coord) -> bool {
+    let defender = ctx.pos.g.defender;
+    let same_team = ctx.pos.is_active_team(defender);
+    let for_spp = ctx.pos.g.fan_interaction[!ctx.pos.g.home_playing as usize] && !same_team;
+    let attacker = if for_spp { ctx.pos.acting.slot } else { NO_SLOT };
+    let Some(injury) = handle_crowd_push(ctx, attacker, defender) else { return false };
+    let pos = &mut ctx.pos;
+    fx.publish(ParamKey::InjuryResult, injury.pack());
+    pos.board.remove_coord(defender);
+    if pos.g.ball == square {
+        pos.g.ball = Coord::NONE;
+        fx.publish(ParamKey::CatchScatterThrowInMode, catch_mode::THROW_IN as i32 - 1);
+        fx.publish(ParamKey::ThrowInCoordinate, square.pack() as i32);
+    }
+    // `CROWD_TURNOVER_BB2025`: with or without the ball.
+    if same_team {
+        fx.publish(ParamKey::EndTurn, 1);
+    }
+    e.p[STARTING_SQUARE] = 0;
+    fx.publish(ParamKey::DefenderPushed, 1);
+    fx.publish(ParamKey::StartingPushbackSquare, 0);
+    true
 }
 
 /// What `find_pushback_squares_standard` offers.
@@ -309,13 +411,10 @@ fn chain_waits(pos: &Position, e: &Entry) -> bool {
         return false;
     }
     let d = &pos.players[pushed as usize];
-    let a = &pos.players[attacker as usize];
+    // Eye Gouge marks the game's defender only. A Grab that applies to this player is not
+    // held (the attacker stands next to him too).
     if pos.board.state(pushed).map_or(true, |s| s.is_rooted() || s.is_chomped())
-        || a.has_skill(SkillId::Grab)
-        || a.has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE)
-        || a.has_prop(prop::CANCELS_CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE)
-        || a.has_skill(SkillId::EyeGouge)
-        || a.has_prop(prop::CAN_REMOVE_OPPONENT_ASSISTS)
+        || grab_applies(pos, e, square)
         || d.has_skill(SkillId::StandFirm)
         || d.has_prop(prop::CAN_REFUSE_TO_BE_PUSHED)
         || d.has_prop(prop::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE)
@@ -354,12 +453,45 @@ fn publish_push(fx: &mut Fx, player: Slot, on_ball: bool) {
 /// `execute_step` with an empty stack of pushes.
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let before = *e;
-    match hooks(&ctx.pos, e) {
+    let outcome = hooks(&ctx.pos, e);
+    // Eye Gouge (priority 3: after a Stand Firm that did not end the hooks, before Side Step
+    // and Grab) marks the game's defender, each time the hooks run.
+    let defender = ctx.pos.g.defender;
+    let old_state = if defender == NO_SLOT { None } else { ctx.pos.board.state(defender) };
+    if !matches!(outcome, Outcome::Unported | Outcome::AskStandFirm | Outcome::StandsFirm | Outcome::Chomped)
+        && ctx.pos.players[ctx.pos.acting.slot as usize].has_skill(SkillId::EyeGouge)
+    {
+        if let Some(s) = old_state {
+            ctx.pos.board.set_state(defender, s.change_eye_gouged(true));
+        }
+    }
+    match outcome {
         Outcome::Unported => {
             *e = before;
             Flow::Unported
         }
-        Outcome::AskStandFirm | Outcome::AskSideStep | Outcome::Regular => Flow::Continue,
+        Outcome::AskStandFirm | Outcome::AskSideStep | Outcome::AskGrab | Outcome::Regular => Flow::Continue,
+        Outcome::Crowd => {
+            let (square, _) = square_of(e.p[STARTING_SQUARE]);
+            if crowd_push(ctx, e, fx, square) {
+                Flow::Next
+            } else {
+                *e = before;
+                if let Some(s) = old_state {
+                    ctx.pos.board.set_state(defender, s);
+                }
+                Flow::Unported
+            }
+        }
+        Outcome::Grabs => {
+            // The free squares around the defender are the attacker's choice; the starting
+            // square goes, and so does the answer (the engine keeps `grabbing` only while it
+            // is "no").
+            e.p[STARTING_SQUARE] = 0;
+            e.p[GRAB] = 0;
+            e.phase |= PH_OPEN;
+            Flow::Continue
+        }
         Outcome::StandsFirm => {
             // No push: the squares go, the hook's parameters, then the step's two.
             e.p[STARTING_SQUARE] = 0;
@@ -384,7 +516,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         Outcome::SideSteps => {
             // The squares around the defender are his team's choice; the starting square goes.
             e.p[STARTING_SQUARE] = 0;
-            e.phase |= PH_SIDE_STEPPED;
+            e.phase |= PH_OPEN;
             Flow::Continue
         }
     }
@@ -406,6 +538,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         match hooks(&ctx.pos, &mut probe) {
             Outcome::AskStandFirm => e.p[STAND_FIRM] = answer_word(defender, a.a != 0),
             Outcome::AskSideStep => e.p[SIDE_STEP] = answer_word(defender, a.a != 0),
+            Outcome::AskGrab => e.p[GRAB] = (a.a != 0) as i16 + 1,
             // No question is open: the engine runs the step again on an answer it does not
             // file. Not held.
             _ => return Flow::Unported,
@@ -444,13 +577,14 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         publish_push(fx, first, first_on_ball);
         return Flow::Next;
     }
-    // After a side step the step holds no starting square; the pushed player is the game's
-    // defender. Only a wait this machine came to itself is taken (the engine's stack of
-    // pushes, which a chain push fills, is not in its JSON).
+    // After a side step or a Grab the step holds no starting square; the pushed player is the
+    // game's defender, alone on his square. Only a wait with an empty stack of pushes is taken
+    // ([`PH_OPEN`]: that stack, which a chain push fills, is not in the engine's JSON).
     let side_stepped = word == 0
-        && e.phase & PH_SIDE_STEPPED != 0
+        && e.phase & PH_OPEN != 0
         && pos.g.defender != NO_SLOT
-        && e.p[SIDE_STEP] == answer_word(pos.g.defender, true);
+        && pos.board.coord(pos.g.defender).is_on_pitch()
+        && pos.board.player_at(pos.board.coord(pos.g.defender)) == pos.g.defender;
     if !side_stepped && (word == 0 || (word - 1) & (SQ_LOCKED | SQ_SELECTED) != 0) {
         return Flow::Unported;
     }
@@ -739,7 +873,191 @@ mod tests {
         }
     }
 
-    /// The crowd push and the hooks are unported and change nothing.
+    /// `crowd_push_removes_defender_and_publishes_injury_result`,
+    /// `crowd_push_with_ball_at_defender_publishes_throw_in`,
+    /// `an_own_player_pushed_into_the_crowd_ends_the_turn_with_or_without_the_ball`, and the
+    /// Fan Interaction variant.
+    #[test]
+    fn a_push_into_the_crowd() {
+        use crate::injury::{kind, Injury};
+        use crate::enums::ApothecaryMode;
+        // (the defender's slot, the ball under him, fan interaction of the playing team)
+        for (def, ball, fans) in [(DEF, false, false), (DEF, true, false), (DEF, false, true), (2, false, true), (2, true, false)] {
+            let mut c = game();
+            c.pos.g.defender = def;
+            c.pos.board.remove_coord(DEF);
+            c.pos.board.set_coord(def, Coord::new(6, 0));
+            c.pos.board.set_state(def, PState(STANDING | BIT_ACTIVE));
+            c.pos.g.fan_interaction = [fans, false];
+            if ball {
+                c.pos.g.ball = Coord::new(6, 0);
+            }
+            let mut e = step();
+            e.p[STARTING_SQUARE] = square_word(Coord::new(6, 0), Dir::North, true, false, false);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            let mut out = Vec::new();
+            while let Some(p) = fx.published(out.len()) {
+                out.push((p.key, p.v));
+            }
+            // Two injury dice at least; no armour roll.
+            assert!(c.dice.calls >= 2);
+            let injury = Injury::unpack(out[0].1).unwrap();
+            assert_eq!(out[0].0, ParamKey::InjuryResult);
+            assert_eq!((injury.defender, injury.mode, injury.kind, injury.armor_broken), (def, ApothecaryMode::CrowdPush, kind::CROWD_PUSH, true));
+            assert_eq!(injury.attacker, if fans && def == DEF { ATT } else { NO_SLOT });
+            assert!(injury.base != crate::pstate::STUNNED && injury.base != crate::pstate::PRONE);
+            let mut want = Vec::new();
+            if ball {
+                want.push((ParamKey::CatchScatterThrowInMode, catch_mode::THROW_IN as i32 - 1));
+                want.push((ParamKey::ThrowInCoordinate, Coord::new(6, 0).pack() as i32));
+            }
+            if def != DEF {
+                want.push((ParamKey::EndTurn, 1));
+            }
+            want.push((ParamKey::DefenderPushed, 1));
+            want.push((ParamKey::StartingPushbackSquare, 0));
+            assert_eq!(out[1..], want[..]);
+            assert_eq!((c.pos.board.coord(def), e.p[STARTING_SQUARE]), (Coord::NONE, 0));
+            assert_eq!(c.pos.g.ball.is_some(), false);
+            c.pos.board.check().unwrap();
+        }
+        // An injury that is not held: nothing changes.
+        let mut c = game();
+        c.pos.board.set_coord(DEF, Coord::new(6, 0));
+        with_skill(&mut c, DEF, SkillId::DwarfenGrit);
+        let mut e = step();
+        e.p[STARTING_SQUARE] = square_word(Coord::new(6, 0), Dir::North, true, false, false);
+        let before = e;
+        assert_eq!(wait(&mut c, &mut e), Flow::Unported);
+        assert_eq!((e, c.pos.board.coord(DEF)), (before, Coord::new(6, 0)));
+    }
+
+    /// eye_gouge_behaviour.rs: `main_defender_with_gouge_property_gets_gouged_and_reports`,
+    /// `no_eye_gouge_property_returns_false`; the hook runs after a Stand Firm that did not end
+    /// the hooks.
+    #[test]
+    fn eye_gouge_marks_the_defender() {
+        let gouged = |c: &Ctx<SeededDice>| c.pos.board.state(DEF).unwrap().is_eye_gouged();
+        let mut c = game();
+        let mut e = step();
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert!(!gouged(&c));
+        with_skill(&mut c, ATT, SkillId::EyeGouge);
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert!(gouged(&c));
+        assert_eq!(e, step());
+        assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)).0, Flow::Next);
+        // Stand Firm: asked first; used, the hooks end before Eye Gouge; declined, it marks.
+        let mut c = game();
+        with_skill(&mut c, ATT, SkillId::EyeGouge);
+        with_skill(&mut c, DEF, SkillId::StandFirm);
+        let mut e = step();
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert!(!gouged(&c));
+        assert_eq!(answer(&mut c, &mut e.clone(), true).0, Flow::Next);
+        assert!(!gouged(&c));
+        assert_eq!(answer(&mut c, &mut e, false).0, Flow::Continue);
+        assert!(gouged(&c));
+    }
+
+    /// grab_behaviour.rs: `grab_with_free_pushback_squares_auto_grabs`,
+    /// `grab_clears_starting_square_when_applied`,
+    /// `grab_with_occupied_pushback_square_parks_the_offer`,
+    /// `a_blitz_never_grabs_at_either_revision`; the declined answer, the conflicting
+    /// property and the crowd from the hook's conditions; sidestep_behaviour.rs: Grab cancels
+    /// Side Step.
+    #[test]
+    fn grab_gives_the_attacker_the_squares_around_the_defender() {
+        let grabber = || {
+            let mut c = game();
+            with_skill(&mut c, ATT, SkillId::Grab);
+            c
+        };
+        // The regular squares are free: used without a question; any free square around the
+        // defender takes the push.
+        let mut c = grabber();
+        let mut e = step();
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!((e.p[STARTING_SQUARE], e.p[GRAB], e.phase), (0, 0, PH_OPEN));
+        let (flow, out) = push(&mut c, &mut e, Coord::new(6, 4));
+        assert_eq!((flow, c.pos.board.coord(DEF)), (Flow::Next, Coord::new(6, 4)));
+        assert_eq!(out[0], (ParamKey::DefenderPushed, 1));
+        // An occupied square is not offered.
+        let mut c = grabber();
+        place(&mut c, 41, 6, 4);
+        let mut e = step();
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!(push(&mut c, &mut e, Coord::new(6, 4)).0, Flow::Unported);
+        // A blitz is no block action (and without the option Grab does not cancel Side Step).
+        let mut c = grabber();
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        let mut e = step();
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!(e, step());
+        with_skill(&mut c, DEF, SkillId::Sidestep);
+        assert_eq!(answer(&mut c, &mut e, true).0, Flow::Continue);
+        assert_eq!(e.p[SIDE_STEP], answer_word(DEF, true));
+        // In a block Grab cancels Side Step.
+        let mut c = grabber();
+        with_skill(&mut c, DEF, SkillId::Sidestep);
+        let mut e = step();
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!((e.p[STARTING_SQUARE], e.p[SIDE_STEP], e.phase), (0, 0, PH_OPEN));
+        // A Frenzy attacker cannot grab: the regular wait, and Side Step is asked.
+        let mut c = game();
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Grab);
+        skills.insert(SkillId::Frenzy);
+        c.pos.players[ATT as usize].set_skills(skills);
+        let mut e = step();
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!(e, step());
+        // Three occupied squares: the attacker is asked.
+        let chain = || {
+            let mut c = grabber();
+            place(&mut c, 41, 7, 4);
+            place(&mut c, 42, 7, 5);
+            place(&mut c, 43, 7, 6);
+            c
+        };
+        let mut c = chain();
+        let mut e = step();
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!(e, step());
+        assert_eq!(answer(&mut c, &mut e, true), (Flow::Continue, vec![]));
+        assert_eq!((e.p[STARTING_SQUARE], e.p[GRAB], e.phase), (0, 0, PH_OPEN));
+        assert_eq!(push(&mut c, &mut e, Coord::new(6, 6)).0, Flow::Next);
+        assert_eq!(c.pos.board.coord(DEF), Coord::new(6, 6));
+        // Declined: the answer stays, and the chain push follows.
+        let mut c = chain();
+        let mut e = step();
+        assert_eq!(answer(&mut c, &mut e, false), (Flow::Continue, vec![]));
+        assert_eq!((e.p[STARTING_SQUARE], e.p[GRAB], e.phase), (step().p[STARTING_SQUARE], 1, 0));
+        assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)).0, Flow::Continue);
+        assert_eq!(push(&mut c, &mut e, Coord::new(8, 5)).0, Flow::Next);
+        // No square behind the defender: asked; declined, he goes into the crowd.
+        let crowd = || {
+            let mut c = grabber();
+            c.pos.board.set_coord(ATT, Coord::new(6, 1));
+            c.pos.board.set_coord(DEF, Coord::new(6, 0));
+            let mut e = step();
+            e.p[STARTING_SQUARE] = square_word(Coord::new(6, 0), Dir::North, true, false, false);
+            (c, e)
+        };
+        let (mut c, mut e) = crowd();
+        let before = e;
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!(e, before);
+        let (flow, out) = answer(&mut c, &mut e, false);
+        assert_eq!((flow, out[0].0, c.pos.board.coord(DEF)), (Flow::Next, ParamKey::InjuryResult, Coord::NONE));
+        let (mut c, mut e) = crowd();
+        assert_eq!(answer(&mut c, &mut e, true), (Flow::Continue, vec![]));
+        assert_eq!(push(&mut c, &mut e, Coord::new(5, 0)).0, Flow::Next);
+        assert_eq!(c.pos.board.coord(DEF), Coord::new(5, 0));
+    }
+
+    /// The hooks and the chain branches that are unported change nothing.
     #[test]
     fn the_unported_branches_change_nothing() {
         // A push onto an occupied square.
@@ -748,12 +1066,6 @@ mod tests {
         let mut e = step();
         assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)), (Flow::Unported, vec![]));
         assert_eq!((c.pos.board.coord(DEF), e), (Coord::new(6, 5), step()));
-        // No square at all: the crowd.
-        let mut c = game();
-        c.pos.board.set_coord(DEF, Coord::new(6, 0));
-        let mut e = step();
-        e.p[STARTING_SQUARE] = square_word(Coord::new(6, 0), Dir::North, true, false, false);
-        assert_eq!(wait(&mut c, &mut e), Flow::Unported);
         // A locked starting square: a chain push under way.
         let mut c = game();
         let mut e = step();
@@ -769,10 +1081,11 @@ mod tests {
         let mut c = game();
         c.pos.board.set_state(DEF, PState(STANDING | BIT_ROOTED | crate::pstate::BIT_CHOMPED));
         assert_eq!(wait(&mut c, &mut step()), Flow::Unported);
-        for (slot, id) in [(ATT, SkillId::Grab), (ATT, SkillId::EyeGouge)] {
+        // The property of Grab or Eye Gouge without the skill.
+        for p in [prop::CAN_PUSH_BACK_TO_ANY_SQUARE, prop::CAN_REMOVE_OPPONENT_ASSISTS] {
             let mut c = game();
-            with_skill(&mut c, slot, id);
-            assert_eq!(wait(&mut c, &mut step()), Flow::Unported, "{id:?}");
+            crate::steps::catch_scatter_throw_in::tests::grant(&mut c.pos, ATT, p);
+            assert_eq!(wait(&mut c, &mut step()), Flow::Unported);
         }
         // A skill answer with no question open; a push after a side step this machine did
         // not make itself.

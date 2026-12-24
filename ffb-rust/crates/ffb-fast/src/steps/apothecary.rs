@@ -20,11 +20,12 @@
 //! Unported (`Flow::Unported` at that branch):
 //!
 //! - a poisoned player (the flags belong to steps that are not ported);
-//! - a casualty of a player with Regeneration (the roll, its inducements and its re-roll offer);
+//! - a failed Regeneration roll (the roll itself is ported: one **D6**, 4 or more makes the
+//!   casualty a RESERVE in his box and no apothecary is asked) when the team has a
+//!   Regeneration inducement left or a re-roll could be offered (`failed_regeneration_passes`);
 //! - a knock-out the Bretonnian Pastries could be offered for on their own (no apothecary left,
 //!   or none at all);
 //! - a Plague Doctor as the apothecary used (the inducement's uses are not held);
-//! - the second casualty roll while a zapped player may be in the game;
 //! - a result `injury::apply` does not hold (a Leader or partner property in play when a
 //!   player goes to a box, a stun of the other team in a bomb turn);
 //! - the tail: a SERIOUS INJURY by an attacker whose position has a keyword the defender can
@@ -48,16 +49,17 @@
 //! (`apothecary_choice_pending`), so [`ST_NEW`] cannot be loaded from an engine stack or
 //! compared with one.
 
-use crate::board::{is_home_slot, NO_SLOT};
+use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, ParamKey};
-use crate::injury::{apply, casualty_modifier, kind, knockout_reserve_on_offer, Injury};
+use crate::injury::{apply, casualty_modifier, kind, knockout_reserve_on_offer, regenerate, Injury};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::{BADLY_HURT, KNOCKED_OUT, RESERVE, RIP, SERIOUS_INJURY, STUNNED};
+use crate::reroll::{has_unused_skill_with, team_offer_any, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{opt, Position};
+use crate::state::{ind, opt, Position};
 use crate::steps::steady_footing::APOTHECARY_MODE_NAMES;
 use crate::steps::{Field, FieldKind};
 
@@ -247,7 +249,22 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // The pre-regeneration block (every kind of injury held here can use the apothecary).
     if e.p[STATE] & ST_PASSED == 0 {
         if injury.is_casualty() && ctx.pos.players[defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY) {
-            return Flow::Unported;
+            // `handle_regeneration_with_state`: one D6, 4 or more saves the player.
+            let roll = ctx.dice.d6(RollKind::Other);
+            if roll >= 4 {
+                if regenerate(&mut ctx.pos, defender).is_err() {
+                    return Flow::Unported;
+                }
+                injury.base = RESERVE;
+                // RESULT_CHOICE replaces the status `Injury::request` stands for (DO_REQUEST
+                // or NO_APOTHECARY); a result whose status the step changed is held with the
+                // bit set, as the other statuses of the state word are.
+                injury.request = true;
+                set_result(e, injury);
+                set_status(e, status::RESULT_CHOICE);
+            } else if !failed_regeneration_passes(&ctx.pos, defender) {
+                return Flow::Unported;
+            }
         }
         e.p[STATE] |= ST_PASSED;
     }
@@ -283,9 +300,6 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             // The casualty again, on a new context: the same modifiers of the player.
             let d16 = ctx.dice.die(16, RollKind::Casualty);
             let _lasting = ctx.dice.d6(RollKind::Casualty);
-            if ctx.pos.g.drive_end_unheld {
-                return Flow::Unported;
-            }
             let total = d16 + casualty_modifier(&ctx.pos.players[defender as usize]);
             if total >= 9 {
                 // Not BADLY HURT: the coach chooses between the two.
@@ -296,9 +310,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 return Flow::Continue;
             }
         }
-        // Healed: a knock-out is a stun (every kind held here allows it), anything else a
-        // reserve.
-        injury.base = if first == KNOCKED_OUT { STUNNED } else { RESERVE };
+        // Healed: a knock-out is a stun, anything else a reserve; a player in the crowd
+        // (`can_apo_ko_into_stun` is false for the crowd types) is a reserve either way.
+        injury.base = if first == KNOCKED_OUT && injury.kind != kind::CROWD_PUSH { STUNNED } else { RESERVE };
         set_result(e, injury);
         set_status(e, status::RESULT_CHOICE);
     }
@@ -316,6 +330,21 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     e.p[RESULT + 1] = 0;
     e.p[STATE] = 0;
     Flow::Next
+}
+
+/// After a failed Regeneration roll nothing is put to a coach: the team has no inducement
+/// with usage REGENERATION left (`regeneration_inducement_type`), and
+/// `ask_for_reroll_if_available_for(player, "REGENERATION")` raises no prompt. No skill
+/// re-rolls that action, so its terms are: an unused skill of the player that re-rolls a
+/// single die once per period; then, for a player of the re-roll team only, the team re-roll,
+/// the Team Mascot and Pro. `false`: one of them could be offered, or it is not decided here
+/// (`reroll::team_offer_any`; Pro is not looked into).
+fn failed_regeneration_passes(pos: &Position, defender: Slot) -> bool {
+    let p = &pos.players[defender as usize];
+    pos.turn[!is_home_slot(defender) as usize].inducements & ind::REGENERATION == 0
+        && !has_unused_skill_with(pos, defender, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+        && !p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+        && team_offer_any(pos, defender) == Offer::None
 }
 
 /// `finish_tail` does nothing the fast core would have to do: no Getting Even, no raised
@@ -630,12 +659,50 @@ mod tests {
     #[test]
     fn regeneration_getting_even_raising_and_pump_up_are_not_held() {
         let block = |base| Injury { attacker: A, kind: kind::BLOCK, mode: ApothecaryMode::Defender, ..result_of(base) };
-        // Regeneration.
-        let mut c = fallen(&[]);
-        let mut skills = crate::state::SkillSet::EMPTY;
-        skills.insert(crate::enums::SkillId::Regeneration);
-        c.pos.players[P as usize].set_skills(skills);
-        assert_eq!(started(&mut c, result_of(BADLY_HURT)).1, Flow::Unported);
+        // Regeneration (`handle_regeneration_with_state`; the engine's
+        // `a_failed_regeneration_offers_the_regeneration_inducement`): one D6 for a casualty,
+        // none for a knock-out. P is of the home team, which does not play here, so no team
+        // re-roll is offered after a failure.
+        let regenerating = |rolls| {
+            let mut c = fallen(rolls);
+            c.pos.g.home_playing = false;
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(crate::enums::SkillId::Regeneration);
+            c.pos.players[P as usize].set_skills(skills);
+            c.pos.turn[0].apothecaries = 1;
+            c.pos.turn[0].rerolls = 2;
+            c
+        };
+        // 4 or more: a RESERVE in his box, no bit of his old state, and nobody is asked.
+        let mut c = regenerating(&[4]);
+        c.pos.board.set_state(P, PState(PRONE | BIT_ACTIVE));
+        // A reserve further down his column: the boxes are packed (`refresh_boxes`).
+        c.pos.board.set_state(P + 1, PState(RESERVE));
+        c.pos.board.set_coord(P + 1, Coord::new(RSV_HOME_X, 3));
+        let (e, flow) = started(&mut c, Injury { request: true, ..result_of(SERIOUS_INJURY) });
+        assert_eq!((flow, c.dice.main_calls()), (Flow::Next, 1));
+        assert_eq!(e, with_mode(ApothecaryMode::Attacker));
+        assert_eq!(c.pos.board.state(P), Some(PState(RESERVE)));
+        assert_eq!(c.pos.board.coord(P), Coord::new(RSV_HOME_X, 0));
+        assert_eq!(c.pos.board.coord(P + 1), Coord::new(RSV_HOME_X, 1));
+        assert_eq!(c.pos.turn[0].apothecaries, 1);
+        // 3 or less: the casualty stands and the apothecary is asked.
+        let mut c = regenerating(&[3]);
+        let (e, flow) = started(&mut c, Injury { request: true, ..result_of(RIP) });
+        assert_eq!((flow, c.dice.main_calls()), (Flow::Continue, 1));
+        assert_eq!(e.p[STATE], status::WAIT_FOR_APOTHECARY_USE | ST_PASSED);
+        assert_eq!(c.pos.board.state(P), Some(PState(PRONE)));
+        // A failure of the playing team with a team re-roll, or with a Regeneration inducement:
+        // the offer is not ported (after the die).
+        let mut c = regenerating(&[3]);
+        c.pos.g.home_playing = true;
+        assert_eq!((started(&mut c, result_of(BADLY_HURT)).1, c.dice.main_calls()), (Flow::Unported, 1));
+        let mut c = regenerating(&[3]);
+        c.pos.turn[0].inducements = crate::state::ind::REGENERATION;
+        assert_eq!((started(&mut c, result_of(BADLY_HURT)).1, c.dice.main_calls()), (Flow::Unported, 1));
+        // A knock-out rolls nothing.
+        let mut c = regenerating(&[]);
+        c.pos.turn[0].apothecaries = 0;
         assert_eq!(started(&mut c, result_of(KNOCKED_OUT)).1, Flow::Next);
         // Getting Even: only with the option, an attacker and his keyword.
         let mut c = fallen(&[]);
