@@ -494,6 +494,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::BLOODLUST_ACTION && e.step != StepId::BloodLust {
         return Flow::Unported;
     }
+    // The throw and the hand-over of a player that declared the MOVE form: only StepInitMoving
+    // reads them here.
+    if matches!(a.kind, crate::rules::act::PASS | crate::rules::act::HAND_OFF) && e.step != StepId::InitMoving {
+        return Flow::Unported;
+    }
     match e.step {
         StepId::BloodLust => blood_lust::command(ctx, e, a, fx),
         StepId::Bribes => bribes::command(ctx, e, a, fx),

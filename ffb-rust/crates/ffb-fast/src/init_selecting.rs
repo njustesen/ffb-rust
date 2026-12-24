@@ -179,11 +179,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         act::ACTIVATE => activate(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
         act::ACTIVATE_BLOCK => activate_block(&mut ctx.pos, e, fx, a.a as Slot, a.b),
         act::ACTIVATE_WITH_TARGET => {
-            let target = a.b >> 8;
+            let fired = a.b & act::FIRED != 0;
+            let target = (a.b & !act::FIRED) >> 8;
             if target < 0 || target >= crate::board::SLOTS as i16 || (a.b & 0xff) as usize >= PlayerAction::COUNT {
                 return Flow::Unported;
             }
-            activate_with_target(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8((a.b & 0xff) as u8), target)
+            activate_with_target(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8((a.b & 0xff) as u8), target, fired)
         }
         act::BLOCK => {
             // `client_block`: BLITZ with a target selection, else BLOCK; the defender, the five
@@ -343,7 +344,10 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             Err(Unported(_)) => Flow::Unported,
         };
     }
-    if targetless_throw(declared) {
+    // PASS_MOVE and HAND_OVER_MOVE take the same general tail: the action is its own dispatch
+    // (not forced), and the receiver folded into the declaration is read by nothing (the
+    // engine's `execute_step` gives a target to the dispatches PASS and HAND_OVER only).
+    if targetless_throw(declared) || matches!(declared, PlayerAction::PassMove | PlayerAction::HandOverMove) {
         // A target selection left by another activation: not looked into here.
         if pos.target.is_some() {
             return Flow::Unported;
@@ -380,12 +384,32 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
 /// The `Action::ActivatePlayer` arm for a THROW_TEAM_MATE declared with the team-mate to throw
 /// (the folded target): the declaration of the targetless throw, then the dispatch with the
 /// thrown player. Every other declared action is unported.
-fn activate_with_target(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction, target: i16) -> Flow {
+fn activate_with_target(
+    pos: &mut Position,
+    e: &mut Entry,
+    fx: &mut Fx,
+    slot: Slot,
+    declared: PlayerAction,
+    target: i16,
+    fired: bool,
+) -> Flow {
     let selectable = pos.is_active_team(slot)
         && pos.board.state(slot).is_some_and(|ps| ps.is_active())
         && !interrupted_by_dump_off(pos, slot);
     if !selectable || !limits::allows(pos, slot, Some(declared)) {
         return Flow::Continue;
+    }
+    if fired {
+        // The fired MOVE form: the declaration of the MOVE form (`fired_declaration`), then the
+        // PASS or HAND_OVER as declared with its receiver.
+        let first = match declared {
+            PlayerAction::Pass => PlayerAction::PassMove,
+            PlayerAction::HandOver => PlayerAction::HandOverMove,
+            _ => return Flow::Unported,
+        };
+        if change_player_action(pos, slot, first, false).is_err() {
+            return Flow::Unported;
+        }
     }
     if declared == PlayerAction::Foul {
         return match declare_foul(pos, e, slot) {
@@ -596,6 +620,14 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         if e.p[DISPATCH] == dispatch_word(PlayerAction::BlitzMove) {
             fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::BlitzMove as i32);
             return if standing_up { Flow::Next } else { Flow::Goto(label) };
+        }
+        // The MOVE forms of the pass and the hand-over: the dispatch alone (EndSelecting opens
+        // the Move sequence, where the player moves or throws).
+        for a in [PlayerAction::PassMove, PlayerAction::HandOverMove] {
+            if e.p[DISPATCH] == dispatch_word(a) {
+                fx.publish(ParamKey::DispatchPlayerAction, a as i32);
+                return if standing_up { Flow::Next } else { Flow::Goto(label) };
+            }
         }
         if e.p[DISPATCH] != dispatch_word(PlayerAction::Move) {
             return Flow::Unported;
@@ -971,6 +1003,69 @@ mod tests {
             assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(declared)));
             assert_eq!(c.dice.calls, 0);
         }
+    }
+
+    /// The MOVE forms (step_init_selecting.rs, the general tail of the ActivatePlayer arm with
+    /// `pa.delegate().unwrap_or(pa)` as the dispatch): the player is acting with PASS_MOVE or
+    /// HAND_OVER_MOVE, the action is dispatched alone to the label (a prone player stands up in
+    /// the Select sequence first), the stalling mark stays.
+    #[test]
+    fn a_pass_move_is_dispatched_without_a_target() {
+        use crate::state::td;
+        for (declared, used) in [(PlayerAction::PassMove, td::PASS_USED), (PlayerAction::HandOverMove, td::HAND_OVER_USED)] {
+            for prone in [false, true] {
+                let mut c = game();
+                c.pos.g.stalling = true;
+                if prone {
+                    c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
+                }
+                let mut e = step();
+                let mut fx = Box::new(Fx::new());
+                let a = Action::new(act::ACTIVATE, ATT as i16, declared as i16);
+                let want = if prone { Flow::Next } else { Flow::Goto(Label::END_SELECTING) };
+                assert_eq!(command(&mut c, &mut e, &a, &mut fx), want, "{declared:?}");
+                assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, declared as i32)]);
+                assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(declared)));
+                assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(declared)));
+                assert!(c.pos.g.stalling);
+                assert_eq!(c.pos.acting.flag(ap::STANDING_UP), prone);
+                assert_eq!(c.dice.calls, 0);
+            }
+            let mut c = game();
+            c.pos.active_turn().set_flag(used, true);
+            let a = Action::new(act::ACTIVATE, ATT as i16, declared as i16);
+            assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Continue);
+            assert_eq!(c.pos.acting.slot, NO_SLOT);
+        }
+    }
+
+    /// The fired MOVE form with its receiver (`split_fired`): the MOVE form is declared first,
+    /// then the PASS or HAND_OVER is dispatched with the receiver's square.
+    #[test]
+    fn a_fired_pass_move_is_the_pass_with_its_receiver() {
+        const MATE: i16 = 2;
+        for declared in [PlayerAction::Pass, PlayerAction::HandOver] {
+            let mut c = game();
+            c.pos.board.set_coord(MATE as Slot, Coord::new(2, 2));
+            c.pos.board.set_state(MATE as Slot, PState(STANDING | BIT_ACTIVE));
+            let mut plain = Box::new(Ctx { pos: c.pos, dice: SeededDice::new(1), path: crate::geom::Path::EMPTY });
+            let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, declared as i16 | MATE << 8 | act::FIRED);
+            let mut e = step();
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+            assert_eq!(
+                published(&fx),
+                vec![(ParamKey::DispatchPlayerAction, declared as i32), (ParamKey::TargetCoordinate, Coord::new(2, 2).pack() as i32)]
+            );
+            assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(declared)));
+            // The same position as the plain declaration with the receiver.
+            let b = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, declared as i16 | MATE << 8);
+            assert_eq!(command(&mut plain, &mut step(), &b, &mut Fx::new()), Flow::Goto(Label::END_SELECTING));
+            assert!(c.pos.acting == plain.pos.acting && c.pos.g == plain.pos.g);
+        }
+        // Only a pass or a hand-over has a fired form.
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::ThrowTeamMate as i16 | MATE << 8 | act::FIRED);
+        assert_eq!(command(&mut game(), &mut step(), &a, &mut Fx::new()), Flow::Unported);
     }
 
     /// `skip_inactive_selection`: a player who is not active, or of the other team, changes

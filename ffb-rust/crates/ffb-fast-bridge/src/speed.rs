@@ -159,7 +159,7 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
             break;
         }
         assert!(d < e1.len(), "seed {seed}: the differential pass is longer than the engine pass");
-        if map.is_none() {
+        if !map.as_ref().is_some_and(|m| m.covers(g.game())) {
             map = SlotMap::of(g.game()).ok();
         }
         let Some(mp) = map.as_ref() else { break };

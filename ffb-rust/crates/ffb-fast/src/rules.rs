@@ -123,6 +123,17 @@ pub mod act {
     /// Lust roll: `a` = 1 to change to the alternate action, 0 to keep the declared one. Only
     /// `StepBloodLust` takes it.
     pub const BLOODLUST_ACTION: u8 = 29;
+    /// `Action::Pass { coord }`: `a` = the target square, packed. Only `StepInitMoving` takes
+    /// it (the throw of a PASS_MOVE player).
+    pub const PASS: u8 = 30;
+    /// `Action::HandOff { receiver_id }`: `a` = the receiver's slot. Only `StepInitMoving`
+    /// takes it (the hand-over of a HAND_OVER_MOVE player).
+    pub const HAND_OFF: u8 = 31;
+
+    /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
+    /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /
+    /// HAND_OVER_MOVE first and then the PASS / HAND_OVER the low byte names.
+    pub const FIRED: i16 = 1 << 14;
 }
 
 pub struct Bb25<D>(PhantomData<D>);

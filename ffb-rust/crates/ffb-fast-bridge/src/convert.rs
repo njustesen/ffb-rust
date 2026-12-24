@@ -42,6 +42,19 @@ impl SlotMap {
         Ok(SlotMap { ids, teams: [game.team_home.id.clone(), game.team_away.id.clone()] })
     }
 
+    /// Whether the map is still the game's: every player of the two team lists has the slot of
+    /// his place in the list, and no slot holds anybody else. The engine adds a player in a
+    /// game (a raised player: `raise_player` pushes him at the end of his team's list), which
+    /// leaves the slots of the others as they are; the map is then built again.
+    pub fn covers(&self, game: &Game) -> bool {
+        [(0, &game.team_home), (TEAM_SLOTS, &game.team_away)].into_iter().all(|(base, team)| {
+            let n = team.players.len();
+            n <= TEAM_SLOTS
+                && (n == TEAM_SLOTS || self.ids[base + n].is_empty())
+                && (n == 0 || self.ids[base + n - 1] == team.players[n - 1].id)
+        })
+    }
+
     /// A team id as the fast core holds a team: 1 for the home team, 0 for the away team.
     pub fn home_team(&self, id: &str) -> Option<i16> {
         if id == self.teams[0] {

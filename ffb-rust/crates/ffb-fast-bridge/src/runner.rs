@@ -472,6 +472,41 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             };
             Some(Action::new(act::ACTIVATE_WITH_TARGET, map.slot(player_id)? as i16, declared as i16 | (map.slot(target)? as i16) << 8))
         }
+        // The MOVE form of a pass or a hand-over. The receiver the agents fold into the
+        // declaration is dropped: `StepInitSelecting` hands a folded target on only for the
+        // dispatches its `execute_step` lists (PASS and HAND_OVER among them, not the MOVE
+        // forms), and reads it nowhere else for these two declarations.
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action: choice @ (PlayerActionChoice::PassMove | PlayerActionChoice::HandOffMove),
+            block_defender_id: _,
+        } => {
+            let declared = match choice {
+                PlayerActionChoice::PassMove => ffb_fast::enums::PlayerAction::PassMove,
+                _ => ffb_fast::enums::PlayerAction::HandOverMove,
+            };
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
+        }
+        // The fired MOVE form with its receiver: the MOVE form is declared, then the PASS or
+        // HAND_OVER with the receiver (`act::FIRED`).
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action: choice @ (PlayerActionChoice::PassMoveFired | PlayerActionChoice::HandOffMoveFired),
+            block_defender_id: Some(target),
+        } => {
+            let declared = match choice {
+                PlayerActionChoice::PassMoveFired => ffb_fast::enums::PlayerAction::Pass,
+                _ => ffb_fast::enums::PlayerAction::HandOver,
+            };
+            Some(Action::new(
+                act::ACTIVATE_WITH_TARGET,
+                map.slot(player_id)? as i16,
+                declared as i16 | (map.slot(target)? as i16) << 8 | act::FIRED,
+            ))
+        }
+        // The throw and the hand-over of a player that declared the MOVE form.
+        EngineAction::Pass { coord } => Some(Action::new(act::PASS, crate::convert::coord(*coord).ok()?.pack(), 0)),
+        EngineAction::HandOff { receiver_id } => Some(Action::new(act::HAND_OFF, map.slot(receiver_id)? as i16, 0)),
         // A foul declared with the player to foul.
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Foul, block_defender_id: Some(target) } => {
             Some(Action::new(
@@ -998,7 +1033,9 @@ pub fn diff_game_with(
             }
         }
         ledger.decisions += 1;
-        if map.is_none() {
+        // A player added in the game (a raised one) gets his slot here; the slots of the others
+        // stay (`SlotMap::covers`).
+        if !map.as_ref().is_some_and(|m| m.covers(g.game())) {
             map = SlotMap::of(g.game()).ok();
         }
         let Some(mp) = map.as_ref() else {
