@@ -223,6 +223,9 @@ fn inducement_bits(set: &ffb_model::model::inducement_set::InducementSet) -> u8 
         if i.has_usage(Usage::RESETUP_D3_PLAYERS) {
             bits |= ind::RESETUP;
         }
+        if i.has_usage(Usage::REGENERATION) {
+            bits |= ind::REGENERATION;
+        }
     }
     bits
 }
@@ -383,6 +386,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 (opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION, id::ANIMAL_SAVAGERY_LASH_OUT_ENDS_ACTIVATION),
                 (opt::ARGUE_THE_CALL, id::ARGUE_THE_CALL),
                 (opt::ONLY_ONE_BRIBE_PER_SEND_OFF, id::ONLY_ONE_BRIBE_PER_SEND_OFF),
+                (opt::GRAB_CANCELS_SIDESTEP_DURING_BLITZ, id::GRAB_CANCELS_SIDESTEP_DURING_BLITZ),
             ] {
                 if ffb_model::option::util_game_option::is_option_enabled(game, key) {
                     bits |= bit;
@@ -532,6 +536,22 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         friends_with_ref: [
             game.prayer_state.is_friends_with_ref(&game.team_home.id),
             game.prayer_state.is_friends_with_ref(&game.team_away.id),
+        ],
+        // What `ApothecaryMechanic::apothecary_types` reads of the player.
+        zapped: {
+            let mut bits = [0u32; 2];
+            for p in game.team_home.players.iter().chain(game.team_away.players.iter()) {
+                if p.is_zapped() {
+                    let s = map.slot(&p.id).ok_or_else(|| format!("player {} has no slot", p.id))? as usize;
+                    bits[s / TEAM_SLOTS] |= 1 << (s % TEAM_SLOTS);
+                }
+            }
+            bits
+        },
+        // What `StepPushback` reads of the prayers at a push into the crowd.
+        fan_interaction: [
+            game.prayer_state.has_fan_interaction(&game.team_home.id),
+            game.prayer_state.has_fan_interaction(&game.team_away.id),
         ],
         argue_unheld: {
             use ffb_model::inducement::usage::Usage;

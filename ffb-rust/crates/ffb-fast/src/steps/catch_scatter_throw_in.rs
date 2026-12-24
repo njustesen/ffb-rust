@@ -21,7 +21,13 @@
 //! - the end of the step once the mode is gone: CATCHER_ID, and TOUCHBACK on a kick-off whose
 //!   ball is outside the receiving half.
 //!
-//! Unported: the bomb and deflection modes, CATCH_PUNT and the throw-in; a ball in play
+//! - THROW_IN with a coordinate on the edge of the pitch (`throw_in_ball`): the direction die
+//!   (a D3 in a corner, else a D6), two D6 of distance, the ball `distance - 1` squares along
+//!   the direction; inside the pitch CATCH_THROW_IN, else THROW_IN again from the last square
+//!   inside, the ball without a coordinate. Without a coordinate: SCATTER_BALL;
+//!
+//! Unported: the bomb and deflection modes, CATCH_PUNT, a throw-in from a square that is not
+//! on the edge (the engine step rolls and waits without a question); a ball in play
 //! without a coordinate; a player next to the ball who may dive for it
 //! (`canAttemptCatchInAdjacentSquares`, standing and not distracted: the catch choice), and a
 //! step that is past that choice (a diving-catch phase, a catcher who is not under the ball);
@@ -41,10 +47,10 @@
 //! Payload (a fresh entry is all zeros, which is the engine step's `new()`): the mode
 //! (discriminant + 1, 0 = none), the kept catch roll, the diving-catch phase,
 //! `usingModifyingSkill` (1 = true; "false" cannot be told from "not given" in one zero-default
-//! word, so the value false is `Recv::Unknown`), the re-roll state (re-roll used, awaiting
+//! word, so the value false is `Recv::Unknown`; it shares the phase word), the throw-in
+//! coordinate (a square on the pitch, packed + 1), the re-roll state (re-roll used, awaiting
 //! rescue, the re-rolled action and its source) and the catcher (slot + 1). Not held: the
-//! throw-in coordinate, which only the unported throw-in reads, so THROW_IN_COORDINATE is
-//! `Recv::Unknown`; the scatter bounds, which the engine sets anew on every execution with a
+//! scatter bounds, which the engine sets anew on every execution with a
 //! mode. `Entry::phase` bit [`PH_NO_DIVERS`]: the step has looked for diving catchers and found
 //! none (the engine looks once per step and keeps the list, outside its JSON).
 
@@ -65,10 +71,14 @@ use crate::steps::{Field, FieldKind, NO_PLAYER};
 /// `CatchScatterThrowInMode as i16 + 1` ([`mode`]); 0 = none.
 pub const MODE: usize = 0;
 pub const ROLL: usize = 1;
-/// Index into [`PHASE_NAMES`].
+/// Bits 0 to 2: the index into [`PHASE_NAMES`]. Bit 3 ([`UMS`]): `usingModifyingSkill` is
+/// `Some(true)` (0 = `None`).
 pub const PHASE: usize = 2;
-/// 1 = `Some(true)`, 0 = `None`.
-pub const USING_MODIFYING_SKILL: usize = 3;
+pub const USING_MODIFYING_SKILL: usize = PHASE;
+const PHASE_MASK: i16 = 7;
+pub const UMS: i16 = 1 << 3;
+/// `throw_in_coordinate`: `Coord::pack` + 1 of a square on the pitch; 0 = none.
+pub const THROW_IN: usize = 3;
 /// Bit 0 re-roll used, bit 1 awaiting rescue, the re-roll state from [`RR_SHIFT`].
 pub const STATE: usize = 4;
 /// `catcher_id`: slot + 1, 0 = none.
@@ -126,17 +136,17 @@ pub const MODE_NAMES: &[&str] = &[
 /// `DivingCatchPhase`.
 pub const PHASE_NAMES: &[&str] = &["ASK_HOME", "ASK_AWAY", "PROCESS", "ASK_ACTIVE", "ASK_PASSIVE"];
 
-/// `reportList`, `scatterBounds` and `throwInCoordinate` are known keys whose value no payload
-/// word takes: they are listed first on the word the mode then overwrites
-/// (`FieldKind::NonEmpty` loads 0 or 1 for them).
+/// `reportList` and `scatterBounds` are known keys whose value no payload word takes: they are
+/// listed first on the word the mode then overwrites (`FieldKind::NonEmpty` loads 0 or 1 for
+/// them).
 pub const FIELDS: &[Field] = &[
     Field::new("reportList", MODE, FieldKind::NonEmpty, 0),
     Field::new("scatterBounds", MODE, FieldKind::NonEmpty, 0),
-    Field::new("throwInCoordinate", MODE, FieldKind::NonEmpty, 0),
     Field::new("catchScatterThrowInMode", MODE, FieldKind::Names(MODE_NAMES), 0),
     Field::new("roll", ROLL, FieldKind::Int, 0),
-    Field::new("stepPhase", PHASE, FieldKind::Names(PHASE_NAMES), 0),
-    Field::flag("usingModifyingSkill", USING_MODIFYING_SKILL),
+    Field::new("stepPhase", PHASE, FieldKind::Names(PHASE_NAMES), 0).packed(0, 3),
+    Field::bit("usingModifyingSkill", USING_MODIFYING_SKILL, 3),
+    Field::new("throwInCoordinate", THROW_IN, FieldKind::Coord, 0).plus_one(),
     Field::bit("reRollUsed", STATE, 0),
     Field::bit("awaitingRescue", STATE, 1),
     reroll::action_field(STATE, RR_SHIFT),
@@ -205,7 +215,8 @@ fn bounce_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, columns: (
     reset_catch(e);
     let roll = ctx.dice.scatter_direction();
     let pos = &mut ctx.pos;
-    let end = pos.g.ball.step(DIRECTIONS[(roll - 1) as usize], 1);
+    let start = pos.g.ball;
+    let end = start.step(DIRECTIONS[(roll - 1) as usize], 1);
     pos.g.ball = end;
     pos.g.ball_moving = true;
     if in_bounds(columns, end) {
@@ -213,6 +224,8 @@ fn bounce_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, columns: (
     } else {
         pos.g.out_of_bounds = true;
         if columns == (0, FIELD_WIDTH - 1) {
+            // The ball is thrown in from the last square inside.
+            e.p[THROW_IN] = start.pack() + 1;
             fx.publish(ParamKey::BallOutOfBounds, 1);
             mode::THROW_IN
         } else {
@@ -244,6 +257,73 @@ fn scatter_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, columns: (i8, i8)) -> 
     if inside {
         landing_mode(pos, e, last_valid, mode::SCATTER_BALL)
     } else {
+        e.p[THROW_IN] = last_valid.pack() + 1;
+        mode::THROW_IN
+    }
+}
+
+/// `is_throw_in_edge`: a square on the outermost ring of the pitch.
+const fn is_edge(c: Coord) -> bool {
+    c.x < 1 || c.x > FIELD_WIDTH - 2 || c.y < 1 || c.y > FIELD_HEIGHT - 2
+}
+
+/// `ThrowInMechanic::interpret_throw_in_direction_roll` (bb2025) for a square of the edge: a
+/// corner throws along one of its three inward directions (the D3), a side along the inward
+/// direction or one of its two diagonals (the D6 in pairs).
+fn throw_in_direction(start: Coord, roll: i32) -> Dir {
+    let (west, east) = (start.x < 1, start.x > FIELD_WIDTH - 2);
+    let (north, south) = (start.y < 1, start.y > FIELD_HEIGHT - 2);
+    let third = ((roll - 1) / 2) as usize;
+    let corner = ((roll - 1) as usize).min(2);
+    if west && north {
+        [Dir::East, Dir::Southeast, Dir::South][corner]
+    } else if east && north {
+        [Dir::South, Dir::Southwest, Dir::West][corner]
+    } else if west && south {
+        [Dir::North, Dir::Northeast, Dir::East][corner]
+    } else if east && south {
+        [Dir::West, Dir::Northwest, Dir::North][corner]
+    } else if west {
+        [Dir::Northeast, Dir::East, Dir::Southeast][third]
+    } else if east {
+        [Dir::Southwest, Dir::West, Dir::Northwest][third]
+    } else if south {
+        [Dir::Northwest, Dir::North, Dir::Northeast][third]
+    } else {
+        [Dir::Southeast, Dir::South, Dir::Southwest][third]
+    }
+}
+
+/// `throw_in_ball` from the edge square `start`: the direction (**D3** in a corner, else
+/// **D6**) and the distance (**D6, D6**); the ball flies `distance - 1` squares. Inside the
+/// pitch it comes down (CATCH_THROW_IN); else it is thrown in again from the last square
+/// inside.
+fn throw_in_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord) -> i16 {
+    e.p[CATCHER] = 0;
+    let corner = (start.x < 1 || start.x > FIELD_WIDTH - 2) && (start.y < 1 || start.y > FIELD_HEIGHT - 2);
+    let direction_roll = if corner { ctx.dice.d3(RollKind::ThrowIn) } else { ctx.dice.d6(RollKind::ThrowIn) };
+    let direction = throw_in_direction(start, direction_roll);
+    let distance = ctx.dice.d6(RollKind::ThrowIn) + ctx.dice.d6(RollKind::ThrowIn);
+    let mut end = start;
+    let mut last_valid = start;
+    let mut i = 0;
+    while i < distance {
+        end = start.step(direction, i as i8);
+        if end.is_on_pitch() {
+            last_valid = end;
+        }
+        i += 1;
+    }
+    let pos = &mut ctx.pos;
+    pos.g.ball_moving = true;
+    if end == last_valid {
+        pos.g.out_of_bounds = false;
+        pos.g.ball = last_valid;
+        e.p[THROW_IN] = 0;
+        mode::CATCH_THROW_IN
+    } else {
+        pos.g.ball = Coord::NONE;
+        e.p[THROW_IN] = last_valid.pack() + 1;
         mode::THROW_IN
     }
 }
@@ -359,7 +439,7 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
 /// may dive for the ball, a step past that choice). With nobody to dive, the player under the
 /// ball becomes the catcher.
 fn no_diving_catch(pos: &Position, e: &mut Entry, columns: (i8, i8)) -> bool {
-    if e.p[PHASE] != 0 {
+    if e.p[PHASE] & PHASE_MASK != 0 {
         return false;
     }
     let ball = pos.g.ball;
@@ -389,7 +469,7 @@ fn no_diving_catch(pos: &Position, e: &mut Entry, columns: (i8, i8)) -> bool {
 
 /// `handle_regular_catch` on the newest revision.
 fn regular_catch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caught {
-    if e.p[PHASE] != 0 {
+    if e.p[PHASE] & PHASE_MASK != 0 {
         return Caught::Unported;
     }
     let pos = &ctx.pos;
@@ -469,6 +549,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 scatter_ball(ctx, e, columns)
             } else {
                 bounce_ball(ctx, e, fx, columns)
+            }
+        }
+        mode::THROW_IN => {
+            if e.p[THROW_IN] == 0 {
+                mode::SCATTER_BALL
+            } else {
+                let from = Coord::unpack(e.p[THROW_IN] - 1);
+                if !is_edge(from) || !from.is_on_pitch() {
+                    // A throw-in from inside the pitch has no direction: the engine step
+                    // rolls and then waits without a question.
+                    return Flow::Unported;
+                }
+                throw_in_ball(ctx, e, from)
             }
         }
         _ => return Flow::Unported,
@@ -551,13 +644,20 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             e.p[MODE] = p.v as i16 + 1;
             Recv::Consumed
         }
-        // Not held (the engine stores and consumes it).
-        ParamKey::ThrowInCoordinate => Recv::Unknown,
+        // Stored and consumed. Only a square on the pitch is held.
+        ParamKey::ThrowInCoordinate => {
+            let c = Coord::unpack(p.v as i16);
+            if p.v != c.pack() as i32 || !c.is_on_pitch() {
+                return Recv::Unknown;
+            }
+            e.p[THROW_IN] = c.pack() + 1;
+            Recv::Consumed
+        }
         ParamKey::UsingModifyingSkill => {
             if p.v == 0 {
                 return Recv::Unknown;
             }
-            e.p[USING_MODIFYING_SKILL] = 1;
+            e.p[USING_MODIFYING_SKILL] |= UMS;
             Recv::Pass
         }
         _ => Recv::Pass,
@@ -972,11 +1072,79 @@ pub(crate) mod tests {
         let (_, to) = first(seed, from);
         let mut r = rig(seed);
         r.c.pos.g.ball = from;
-        let (halt, at) = drive(&mut r, step(mode::SCATTER_BALL));
-        assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
-        assert_eq!(at.p[MODE], mode::THROW_IN);
-        assert_eq!(r.seen, [param(ParamKey::BallOutOfBounds, 1), None, None, None]);
+        let mut e = step(mode::SCATTER_BALL);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[THROW_IN]), (mode::THROW_IN, from.pack() + 1));
+        assert_eq!(fx.published(0).map(|p| (p.key, p.v)), Some((ParamKey::BallOutOfBounds, 1)));
         assert_eq!((r.c.pos.g.ball, r.c.pos.g.ball_moving, r.c.pos.g.out_of_bounds), (to, true, true));
+    }
+
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            self.1 += 1;
+            assert!(self.0[self.1 - 1] <= sides as i32);
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            0
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    /// `throw_in_ball`, `ThrowInMechanic` (bb2025): `sideline_south_roll_3_is_east`,
+    /// `corner_northwest_roll_1_is_east`, `distance_sums_two_dice`, and the step's
+    /// `throw_in_*` tests: the direction die (a D3 in a corner), two distance dice, the ball
+    /// `distance - 1` squares along the direction; off the pitch it is thrown in again from the
+    /// last square inside, with no ball coordinate.
+    #[test]
+    fn a_throw_in_rolls_direction_and_distance() {
+        let throw = |from: Coord, rolls: &'static [i32]| {
+            let mut c = Ctx { pos: Position::blank(), dice: Fixed(rolls, 0), path: Path::EMPTY };
+            c.pos.g.ball_in_play = true;
+            c.pos.g.ball = Coord::NONE;
+            c.pos.g.out_of_bounds = true;
+            let mut e = step(mode::THROW_IN).with(THROW_IN, from.pack() + 1).with(CATCHER, 4);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Repeat);
+            assert!(fx.published(0).is_none());
+            assert_eq!((c.dice.1, e.p[CATCHER], c.pos.g.ball_moving), (rolls.len(), 0, true));
+            (e.p[MODE], e.p[THROW_IN], c.pos.g.ball, c.pos.g.out_of_bounds)
+        };
+        // The upper sideline: 3 or 4 is straight south; 2 + 5 = 7 is six squares.
+        assert_eq!(throw(Coord::new(12, 0), &[3, 2, 5]), (mode::CATCH_THROW_IN, 0, Coord::new(12, 6), false));
+        assert_eq!(throw(Coord::new(12, 0), &[1, 1, 1]), (mode::CATCH_THROW_IN, 0, Coord::new(13, 1), false));
+        assert_eq!(throw(Coord::new(12, 0), &[6, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(10, 2), false));
+        // The lower sideline, the two end zones.
+        assert_eq!(throw(Coord::new(12, 14), &[1, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(10, 12), false));
+        assert_eq!(throw(Coord::new(12, 14), &[4, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(12, 12), false));
+        assert_eq!(throw(Coord::new(0, 7), &[2, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(2, 5), false));
+        assert_eq!(throw(Coord::new(0, 7), &[5, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(2, 9), false));
+        assert_eq!(throw(Coord::new(25, 7), &[1, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(23, 9), false));
+        assert_eq!(throw(Coord::new(25, 7), &[6, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(23, 5), false));
+        // The corners roll a D3.
+        assert_eq!(throw(Coord::new(0, 0), &[1, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(2, 0), false));
+        assert_eq!(throw(Coord::new(0, 0), &[2, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(2, 2), false));
+        assert_eq!(throw(Coord::new(25, 0), &[3, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(23, 0), false));
+        assert_eq!(throw(Coord::new(0, 14), &[1, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(0, 12), false));
+        assert_eq!(throw(Coord::new(25, 14), &[2, 1, 2]), (mode::CATCH_THROW_IN, 0, Coord::new(23, 12), false));
+        // Out again along the diagonal: from (12, 0) south-east 12 squares leaves at row 14.
+        let last = Coord::new(23, 11);
+        assert_eq!(throw(Coord::new(12, 0), &[1, 6, 6]), (mode::CATCH_THROW_IN, 0, last, false));
+        let (m, word, ball, out) = throw(Coord::new(20, 0), &[1, 6, 6]);
+        assert_eq!((m, word, ball, out), (mode::THROW_IN, Coord::new(25, 5).pack() + 1, Coord::NONE, true));
+        // Without a coordinate the ball bounces; a coordinate inside the pitch is not held.
+        let mut r = rig(0);
+        r.c.pos.g.ball = Coord::new(5, 5);
+        let mut e = step(mode::THROW_IN);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], r.c.dice.calls), (mode::SCATTER_BALL, 0));
+        let mut e = step(mode::THROW_IN).with(THROW_IN, Coord::new(5, 5).pack() + 1);
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Unported);
     }
 
     /// A kick-off bounce over the half-way line: TOUCHBACK from the bounce, CATCHER_ID (the
@@ -1044,10 +1212,12 @@ pub(crate) mod tests {
         let seed = (0..64).find(|s| !first(*s, from).1.is_on_pitch()).unwrap();
         let mut r = rig(seed);
         r.c.pos.g.ball = from;
-        let (halt, at) = drive(&mut r, step(mode::THREE_SQUARE_SCATTER));
-        assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
-        assert_eq!(at.p[MODE], mode::THROW_IN);
-        assert_eq!((r.c.dice.calls, r.n), (1, 0));
+        let mut e = step(mode::THREE_SQUARE_SCATTER);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[THROW_IN]), (mode::THROW_IN, from.pack() + 1));
+        assert!(fx.published(0).is_none());
+        assert_eq!(r.c.dice.calls, 1);
         assert_eq!((r.c.pos.g.ball, r.c.pos.g.ball_moving, r.c.pos.g.out_of_bounds), (from, true, false));
     }
 
@@ -1156,6 +1326,7 @@ pub(crate) mod tests {
                     | mode::CATCH_THROW_IN
                     | mode::FAILED_CATCH
                     | mode::FAILED_PICK_UP
+                    | mode::THROW_IN
             ) {
                 continue;
             }
@@ -1188,8 +1359,10 @@ pub(crate) mod tests {
         assert_eq!(give(&mut e, ParamKey::Touchback, 1), Recv::Pass);
         assert_eq!(e, Entry::new(StepId::CatchScatterThrowIn));
         assert_eq!(give(&mut e, ParamKey::UsingModifyingSkill, 1), Recv::Pass);
-        assert_eq!(e.p[USING_MODIFYING_SKILL], 1);
+        assert_eq!(e.p[USING_MODIFYING_SKILL], UMS);
         assert_eq!(give(&mut e, ParamKey::UsingModifyingSkill, 0), Recv::Unknown);
-        assert_eq!(give(&mut e, ParamKey::ThrowInCoordinate, Coord::new(0, 5).pack() as i32), Recv::Unknown);
+        assert_eq!(give(&mut e, ParamKey::ThrowInCoordinate, Coord::new(0, 5).pack() as i32), Recv::Consumed);
+        assert_eq!(e.p[THROW_IN], Coord::new(0, 5).pack() + 1);
+        assert_eq!(give(&mut e, ParamKey::ThrowInCoordinate, Coord::new(-1, 5).pack() as i32), Recv::Unknown);
     }
 }

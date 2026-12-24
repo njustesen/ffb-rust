@@ -91,6 +91,10 @@ pub mod ind {
     /// The set holds an inducement with usage CONDITIONAL_REROLL (`for_usage(..).is_some()`);
     /// its uses, which `start_half` resets, are not held.
     pub const CONDITIONAL_REROLL: u8 = 1 << 6;
+    /// An inducement with usage REGENERATION has a use left (a Mortuary Assistant, a Plague
+    /// Doctor: `StepApothecary::regeneration_inducement_type`). Read by the Apothecary step
+    /// after a failed Regeneration roll; the offer itself is not ported.
+    pub const REGENERATION: u8 = 1 << 7;
 }
 
 /// `ffb-model` `TurnData`, the rules fields. Of the inducement set only the `ind::*` bits are
@@ -443,6 +447,8 @@ pub mod opt {
     pub const ARGUE_THE_CALL: u16 = 1 << 11;
     /// `onlyOneBribePerSendOff` (`StepBribes::roll_bribes`).
     pub const ONLY_ONE_BRIBE_PER_SEND_OFF: u16 = 1 << 12;
+    /// `grabCancelsSidestepDuringBlitz` (the Grab and Side Step hooks of `StepPushback`).
+    pub const GRAB_CANCELS_SIDESTEP_DURING_BLITZ: u16 = 1 << 13;
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and
@@ -617,6 +623,12 @@ pub struct Scalars {
     pub foul_unheld: bool,
     /// `PrayerState::is_friends_with_ref` of the home / the away team.
     pub friends_with_ref: [bool; 2],
+    /// `PrayerState::has_fan_interaction` of the home / the away team (a player the team pushes
+    /// into the crowd is injured "for SPP", with the pusher as the result's attacker).
+    pub fan_interaction: [bool; 2],
+    /// `Player::is_zapped`, a bit per team slot (home, away): a zapped player has no
+    /// apothecary type (`ApothecaryMechanic::apothecary_types`).
+    pub zapped: [u32; 2],
     /// State the argue-the-call roll reads that `Position` does not hold: a team with more
     /// than one inducement of the usage ADD_TO_ARGUE_ROLL or of the usage REROLL_ARGUE (the
     /// engine then reads the first of an unordered map). `StepBribes` is unported at the roll
@@ -805,6 +817,8 @@ impl Position {
                 drive_end_unheld: false,
                 foul_unheld: false,
                 friends_with_ref: [false; 2],
+                fan_interaction: [false; 2],
+                zapped: [0; 2],
                 argue_unheld: false,
                 secret_weapon_used: [0; 2],
                 masters_of_undeath: [false; 2],
