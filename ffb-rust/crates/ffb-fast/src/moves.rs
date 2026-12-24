@@ -384,8 +384,16 @@ pub fn move_squares_unported(pos: &Position, jumping: bool) -> Result<(), Unport
 
 /// `UtilServerPlayerMove::update_move_squares(game, jumping)`. Unported: jumping, and the pass
 /// block turn modes.
+#[inline]
 pub fn update_move_squares(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
     crate::counters::add(crate::counters::MOVE_SQUARES, 1);
+    let t0 = crate::counters::now();
+    let r = move_squares_update(pos, jumping);
+    crate::counters::lap(crate::counters::NS_MOVE_SQUARES, t0);
+    r
+}
+
+fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
     let slot = pos.acting.slot;
     if slot == NO_SLOT {
         return Ok(());

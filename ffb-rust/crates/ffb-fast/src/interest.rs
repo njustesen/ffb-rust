@@ -370,7 +370,10 @@ mod tests {
     #[test]
     fn every_key_a_set_param_names_is_listed() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mod_rs = std::fs::read_to_string(src.join("steps/mod.rs")).unwrap();
+        // The text of a source file with `\n` line ends, whatever the checkout wrote (the
+        // block ends below are searched as `\n}\n`).
+        let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap().replace("\r\n", "\n");
+        let mod_rs = read(src.join("steps/mod.rs"));
         // `Kind => module,` lines of `wired!`, and where a module lives when it is not a file.
         let wired = &mod_rs[mod_rs.find("wired! {").unwrap()..];
         let wired = &wired[..wired.find("\n}").unwrap()];
@@ -390,13 +393,13 @@ mod tests {
             let own = if module == "init_selecting" { src.join("init_selecting.rs") } else { src.join(format!("steps/{module}.rs")) };
             // The module's text: its own file, or its `pub mod` block in a shared file.
             let text = if own.exists() {
-                std::fs::read_to_string(&own).unwrap()
+                read(own.clone())
             } else {
                 let name = module.trim_end_matches("_step");
                 files
                     .iter()
                     .find_map(|f| {
-                        let t = std::fs::read_to_string(src.join(f)).unwrap();
+                        let t = read(src.join(f));
                         let at = t.find(&format!("pub mod {name} {{"))?;
                         let rest = &t[at..];
                         let end = rest.find("\n}\n").map(|i| i + 2).unwrap_or(rest.len());

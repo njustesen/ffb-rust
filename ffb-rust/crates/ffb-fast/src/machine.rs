@@ -101,6 +101,12 @@ impl Fx {
         self.n_ops = 0;
     }
 
+    /// Forgets everything asked so far (what the machine does before every step): for a caller
+    /// that runs a generator or a step by hand.
+    pub fn clear(&mut self) {
+        self.reset();
+    }
+
     /// Nothing was asked since the reset: no clear, cut, push, publish or re-insertion, and
     /// no overflow.
     #[inline]
@@ -297,7 +303,16 @@ impl<A: Copy> Machine<A> {
     }
 
     /// `DriverGameState::apply_action`: hand the command to the waiting step, then drive.
+    #[inline]
     pub fn apply<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
+        counters::add(counters::APPLIES, 1);
+        let t0 = counters::now();
+        let h = self.apply_command::<R>(ctx, a, fx);
+        counters::lap(counters::NS_APPLY, t0);
+        h
+    }
+
+    fn apply_command<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
         let Some(mut e) = self.current.take() else { return Halt::Empty };
         fx.reset();
         counters::add(counters::STEPS, 1);
@@ -356,6 +371,7 @@ impl<A: Copy> Machine<A> {
                     // `finish` does then is this and no more (no effect to apply, no
                     // re-insertion, the entry dropped).
                     self.waiting = false;
+                    counters::add(counters::PLAIN_STEPS, 1);
                     continue;
                 }
                 self.finish::<R>(ctx, e, flow, None, fx)
@@ -371,7 +387,15 @@ impl<A: Copy> Machine<A> {
 
     /// `apply_effects`, then the re-insertion or the flow. `cmd` is the command the step was
     /// given, if it ran on one.
-    fn finish<R: Steps<Action = A>>(
+    #[inline]
+    fn finish<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, e: Entry, flow: Flow, cmd: Option<&A>, fx: &mut Fx) -> Result<(), Halt> {
+        let t0 = counters::now();
+        let r = self.finish_step::<R>(ctx, e, flow, cmd, fx);
+        counters::lap(counters::NS_FINISH, t0);
+        r
+    }
+
+    fn finish_step<R: Steps<Action = A>>(
         &mut self,
         ctx: &mut R::Ctx,
         mut e: Entry,

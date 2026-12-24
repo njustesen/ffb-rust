@@ -77,6 +77,121 @@ pub struct Speed {
     /// Answered natively to a halt at a decision, but the game had no next decision to compare.
     pub unconfirmed: u64,
     pub differences: Vec<String>,
+    /// `--only`: time only the decisions whose kind (`waiting step <- command`) contains this.
+    pub only: Option<String>,
+    /// The work counters over every timed repetition (all 0 without the feature `counters`).
+    pub rep_counts: [u64; ffb_fast::counters::N],
+    /// Clock ticks and runs per step kind over every timed repetition.
+    pub kind_ticks: Vec<u64>,
+    pub kind_runs: Vec<u64>,
+    /// `--micro`: also time single functions at every `InitSelecting <- Move` decision.
+    pub micro: Option<Micro>,
+}
+
+/// What `--micro` times, each in a loop of its own on the state of a parked Move decision.
+pub const MICRO_NAMES: [&str; 8] = [
+    "emit Move sequence (template into the effects, patched)",
+    "emit EndPlayerAction sequence",
+    "stack: copy the live stack (the base of the two below)",
+    "stack: copy + push the Move sequence (46 entries)",
+    "stack: copy + push the EndPlayerAction sequence (15 entries)",
+    "update_move_squares",
+    "is_considered_stalling, acting player without the ball",
+    "is_considered_stalling, acting player with the ball",
+];
+
+/// Sums of nanoseconds per call and the number of decisions they were taken at, per
+/// [`MICRO_NAMES`] row.
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Micro {
+    pub ns: [f64; 8],
+    pub n: [u64; 8],
+}
+
+fn micro_loop(reps: u32, mut f: impl FnMut()) -> f64 {
+    let mut best = f64::MAX;
+    for _ in 0..BATCHES {
+        let t0 = Instant::now();
+        for _ in 0..reps {
+            f();
+        }
+        best = best.min(t0.elapsed().as_nanos() as f64 / reps as f64);
+    }
+    best
+}
+
+/// The single functions of a Move, each timed alone on the state `m0` / `ctx0` of a decision
+/// where the acting player is parked (fastest of the batches).
+fn micro(m0: &Machine<Action>, ctx0: &Ctx<SeededDice>, reps: u32, fx: &mut Fx, out: &mut Micro) {
+    use ffb_fast::seqs;
+    let slot = ctx0.pos.acting.slot;
+    if slot == ffb_fast::board::NO_SLOT {
+        return;
+    }
+    let mut add = |row: usize, ns: f64| {
+        out.ns[row] += ns;
+        out.n[row] += 1;
+    };
+    let mv = seqs::MoveParams {
+        move_stack_len: 1,
+        gaze_victim: ffb_fast::board::NO_SLOT,
+        move_start: ctx0.pos.board.coord(slot),
+        bloodlust_action: None,
+    };
+    add(0, micro_loop(reps, || {
+        fx.clear();
+        seqs::move_(fx, black_box(&mv));
+        black_box(&mut *fx);
+    }));
+    let mut move_seq = [ffb_fast::stack::Entry::new(ffb_fast::enums::StepId::NoOp); 64];
+    let move_len = fx.pushed().len();
+    move_seq[..move_len].copy_from_slice(fx.pushed());
+    let epa = seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn: false, check_forgo: false };
+    add(1, micro_loop(reps, || {
+        fx.clear();
+        seqs::end_player_action(fx, black_box(&epa));
+        black_box(&mut *fx);
+    }));
+    let mut epa_seq = [ffb_fast::stack::Entry::new(ffb_fast::enums::StepId::NoOp); 64];
+    let epa_len = fx.pushed().len();
+    epa_seq[..epa_len].copy_from_slice(fx.pushed());
+    fx.clear();
+    let mut s = m0.stack;
+    add(2, micro_loop(reps, || {
+        s.copy_from(black_box(&m0.stack));
+        black_box(&mut s);
+    }));
+    add(3, micro_loop(reps, || {
+        s.copy_from(black_box(&m0.stack));
+        black_box(s.push_sequence(black_box(&move_seq[..move_len])));
+        black_box(&mut s);
+    }));
+    add(4, micro_loop(reps, || {
+        s.copy_from(black_box(&m0.stack));
+        black_box(s.push_sequence(black_box(&epa_seq[..epa_len])));
+        black_box(&mut s);
+    }));
+    let mut pos = ctx0.pos;
+    add(5, micro_loop(reps, || {
+        let _ = black_box(ffb_fast::moves::update_move_squares(black_box(&mut pos), false));
+    }));
+    let pos = ctx0.pos;
+    let row = if ffb_fast::select::has_ball(&pos, slot) { 7 } else { 6 };
+    add(row, micro_loop(reps, || {
+        let _ = black_box(ffb_fast::select::is_considered_stalling(black_box(&pos), black_box(slot)));
+    }));
+}
+
+/// Nanoseconds per tick of `ffb_fast::counters::now` (the time stamp counter), measured against
+/// the system clock over 50 ms.
+fn tick_ns() -> f64 {
+    let t0 = Instant::now();
+    let c0 = ffb_fast::counters::now();
+    while t0.elapsed().as_millis() < 50 {
+        std::hint::spin_loop();
+    }
+    let c1 = ffb_fast::counters::now();
+    t0.elapsed().as_nanos() as f64 / (c1.wrapping_sub(c0)).max(1) as f64
 }
 
 /// The engine alone: nanoseconds of `apply` per decision.
@@ -205,6 +320,7 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
         if r.is_err() {
             break;
         }
+        let timed = timed.filter(|t| out.only.as_ref().map_or(true, |o| t.0.contains(o.as_str())));
         if let (Some((key, m0, ctx0, a)), Some(f)) = (timed, fast.as_ref()) {
             // One run outside the timing: the copy does what the first run did.
             let (mut m, mut c) = copy_of(&m0, &ctx0);
@@ -221,7 +337,26 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
                 h == Halt::Decision && c.dice == f.ctx.dice && m.stack.entries() == f.m.stack.entries() && m.current() == f.m.current(),
                 "seed {seed} decision {d}: the fork ran differently"
             );
+            if let Some(mi) = out.micro.as_mut() {
+                if key == "InitSelecting <- Move" {
+                    micro(&m0, &ctx0, reps, &mut fx, mi);
+                    let _ = ffb_fast::counters::take();
+                }
+            }
+            ffb_fast::counters::reset_kinds();
             let (mean, min, copy) = time_fast(&m0, &ctx0, a, Halt::Decision, reps, &mut fx);
+            if ffb_fast::counters::ENABLED {
+                for (sum, c) in out.rep_counts.iter_mut().zip(ffb_fast::counters::take()) {
+                    *sum += c;
+                }
+                out.kind_ticks.resize(ffb_fast::counters::KINDS, 0);
+                out.kind_runs.resize(ffb_fast::counters::KINDS, 0);
+                for k in 0..ffb_fast::counters::KINDS {
+                    let (ticks, runs) = ffb_fast::counters::kind_clock(k);
+                    out.kind_ticks[k] += ticks;
+                    out.kind_runs[k] += runs;
+                }
+            }
             let row = Row {
                 n: 1,
                 engine_mean: (e1[d] + e2[d]) as f64 / 2.0,
@@ -302,28 +437,78 @@ impl Speed {
             let mut kinds: Vec<(&str, &Row)> = self.kinds.iter().map(|(k, r)| (k.as_str(), r)).collect();
             kinds.sort_by(|a, b| b.1.engine_mean.total_cmp(&a.1.engine_mean));
             kinds.insert(0, ("(all)", t));
+            // The time columns: clock ticks made nanoseconds.
+            let tick = tick_ns();
             for (key, r) in kinds {
                 let k = r.n.max(1) as f64;
-                println!("COUNT {:>7} {}  {key}", r.n, r.counts.map(|c| format!("{:>12.1}", c as f64 / k)).join(" "));
+                let mut i = 0;
+                let cells = r.counts.map(|c| {
+                    let v = c as f64 / k * if ffb_fast::counters::is_time(i) { tick } else { 1.0 };
+                    i += 1;
+                    format!("{v:>12.1}")
+                });
+                println!("COUNT {:>7} {}  {key}", r.n, cells.join(" "));
             }
-        }
-        if ffb_fast::counters::ENABLED {
-            // The clock per step kind, over every run of the process (the repetitions too). An
-            // interval holds the clock's own cost: the COUNT column ns_clock per step.
+            // The picture of one apply, over the timed repetitions: every figure is per apply.
+            // An interval holds the clock's own cost (`clock`, measured once a step): `net`
+            // figures have one clock cost taken off per interval.
+            use ffb_fast::counters as c;
+            let rc = &self.rep_counts;
+            let applies = rc[c::APPLIES].max(1) as f64;
+            let per = |which: usize| rc[which] as f64 / applies;
+            let clock = rc[c::NS_CLOCK] as f64 / rc[c::STEPS].max(1) as f64 * tick;
+            println!(
+                "PICTURE applies={} tick_ns={tick:.4} clock_ns_per_interval={clock:.1} | per apply: steps={:.1} plain_steps={:.1} \
+                 inert_steps={:.1} entries={:.1} emits={:.2} publishes={:.2} set_param={:.2} move_squares={:.2} stalling={:.2}",
+                rc[c::APPLIES],
+                per(c::STEPS),
+                per(c::PLAIN_STEPS),
+                per(c::INERT_STEPS),
+                per(c::ENTRIES),
+                per(c::EMITS),
+                per(c::PUBLISHES),
+                per(c::SET_PARAM),
+                per(c::MOVE_SQUARES),
+                per(c::STALLING),
+            );
+            let part = |name: &str, which: usize, intervals: f64| {
+                let raw = per(which) * tick;
+                let n = intervals / applies;
+                println!(
+                    "PART {name:<22} ns_per_apply raw={raw:>8.1} net={:>8.1}  intervals_per_apply={n:>6.2} net_ns_per_interval={:>7.1}",
+                    raw - n * clock,
+                    if n > 0.0 { (raw - n * clock) / n } else { 0.0 }
+                );
+            };
+            part("apply (all)", c::NS_APPLY, applies);
+            part("steps (start/command)", c::NS_STEP, rc[c::STEPS] as f64);
+            part("finish (push+publish)", c::NS_FINISH, (rc[c::STEPS] - rc[c::PLAIN_STEPS]) as f64);
+            part("  stack push", c::NS_PUSH, rc[c::EMITS] as f64);
+            part("  publish walks", c::NS_PUBLISH, rc[c::PUBLISHES] as f64);
+            part("in steps: emit", c::NS_EMIT, rc[c::EMITS] as f64);
+            part("in steps: move squares", c::NS_MOVE_SQUARES, rc[c::MOVE_SQUARES] as f64);
+            part("in steps: stalling", c::NS_STALLING, rc[c::STALLING] as f64);
             let mut rows: Vec<(u64, u64, ffb_fast::enums::StepId)> = ffb_fast::enums::StepId::ALL
                 .into_iter()
-                .map(|s| {
-                    let (ns, n) = ffb_fast::counters::kind_clock(s as usize);
-                    (ns, n, s)
-                })
-                .filter(|r| r.1 > 0)
+                .filter(|s| (*s as usize) < self.kind_runs.len() && self.kind_runs[*s as usize] > 0)
+                .map(|s| (self.kind_ticks[s as usize], self.kind_runs[s as usize], s))
                 .collect();
             rows.sort_by(|a, b| b.0.cmp(&a.0));
-            let all: u64 = rows.iter().map(|r| r.0).sum();
-            println!("STEPNS {:>6} {:>12} {:>9}  step kind", "pct", "runs", "ns/run");
-            for (ns, n, s) in rows.iter().take(45) {
-                println!("STEPNS {:>6.1} {:>12} {:>9.1}  {s:?}", 100.0 * *ns as f64 / all.max(1) as f64, n, *ns as f64 / *n as f64);
+            let all: f64 = rows.iter().map(|r| r.0 as f64 * tick - r.1 as f64 * clock).sum();
+            println!("STEPNS {:>6} {:>9} {:>9} {:>9} {:>11}  step kind (net of the clock)", "pct", "runs/app", "ns/run", "net/run", "net/apply");
+            for (ticks, n, s) in rows.iter().take(60) {
+                let raw = *ticks as f64 * tick;
+                let net = raw - *n as f64 * clock;
+                println!(
+                    "STEPNS {:>6.1} {:>9.2} {:>9.1} {:>9.1} {:>11.1}  {s:?}",
+                    100.0 * net / all.max(1.0),
+                    *n as f64 / applies,
+                    raw / *n as f64,
+                    net / *n as f64,
+                    net / applies
+                );
             }
+            println!("STEPNS total net/apply={:.1}", all / applies);
         }
         if ffb_fast::counters::ENABLED {
             // The publishes per parameter key, over every run of the process.
@@ -352,6 +537,11 @@ impl Speed {
                     *called as f64 / *n as f64,
                     *walked as f64 / *n as f64
                 );
+            }
+        }
+        if let Some(mi) = &self.micro {
+            for (row, name) in MICRO_NAMES.iter().enumerate() {
+                println!("MICRO {:>8.1} ns  n={:>6}  {name}", mi.ns[row] / mi.n[row].max(1) as f64, mi.n[row]);
             }
         }
         for d in &self.differences {

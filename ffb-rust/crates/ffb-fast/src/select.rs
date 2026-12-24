@@ -226,7 +226,16 @@ fn open_path_to_endzone_bfs(pos: &Position, slot: Slot, trap_doors: bool) -> boo
 }
 
 /// `StepInitSelecting::check_for_staller`.
+#[inline]
 pub fn check_for_staller(pos: &mut Position) -> Result<(), Unported> {
+    crate::counters::add(crate::counters::STALLING, 1);
+    let t0 = crate::counters::now();
+    let r = staller_check(pos);
+    crate::counters::lap(crate::counters::NS_STALLING, t0);
+    r
+}
+
+fn staller_check(pos: &mut Position) -> Result<(), Unported> {
     let slot = pos.acting.slot;
     if slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::CAN_CARRY_PARTNER) {
         return Err(Unported("pick-up partners"));

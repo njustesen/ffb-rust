@@ -9,7 +9,7 @@
 //! (`Position::move_squares`): `change_acting_player` clears them when the player changes, the
 //! caller's `moves::update_move_squares` fills them.
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::{Slot, NO_SLOT};
 use crate::enums::{PlayerAction, SkillId, TurnMode};
 use crate::props::{prop, skill_props, SKILLS_USAGE_REGULAR};
 use crate::pstate::{BLOCKED, MOVING, PRONE, STANDING};
@@ -134,7 +134,13 @@ fn cleanup_granted_skills_on_deselect(pos: &Position) -> Result<(), Unported> {
 /// the acting player and the thrower, and not during a pass block on a dump-off.
 pub fn reset_blocked_and_moving_players(pos: &mut Position) {
     let dump_off_pass_block = pos.g.turn_mode == TurnMode::DumpOffPassBlock;
-    for s in 0..SLOTS as Slot {
+    // Only the BLOCKED and MOVING players can change, and a reset changes no other player's
+    // state: they are found in one pass, then visited in slot order as the loop over every
+    // slot did (`tests::reset_visits_the_players_the_full_loop_does`).
+    let mut todo = pos.board.slots_with_base(BLOCKED, MOVING);
+    while todo != 0 {
+        let s = todo.trailing_zeros() as Slot;
+        todo &= todo - 1;
         let Some(ps) = pos.board.state(s) else { continue };
         let base = ps.base();
         let reset = base == BLOCKED
@@ -199,4 +205,84 @@ pub fn change_acting_player(pos: &mut Position, slot: Slot, action: PlayerAction
         reset_blocked_and_moving_players(pos);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::SLOTS;
+    use crate::geom::Coord;
+    use crate::pstate::PState;
+
+    /// `reset_blocked_and_moving_players` as it was written first: every slot in turn.
+    fn reference(pos: &mut Position) {
+        let dump_off_pass_block = pos.g.turn_mode == TurnMode::DumpOffPassBlock;
+        for s in 0..SLOTS as Slot {
+            let Some(ps) = pos.board.state(s) else { continue };
+            let base = ps.base();
+            let reset = base == BLOCKED
+                || (base == MOVING && s != pos.acting.slot && s != pos.g.thrower && !dump_off_pass_block);
+            if reset {
+                pos.board.set_state(s, ps.change_base(STANDING));
+            }
+        }
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+    }
+
+    /// On random boards (players with and without a state entry, on shared squares, in the
+    /// boxes, every base, random flag bits, every turn mode, any acting player and thrower)
+    /// the reset leaves the board the loop over every slot leaves.
+    #[test]
+    fn reset_visits_the_players_the_full_loop_does() {
+        let mut r = Rng(0x2545_F491_4F6C_DD1D);
+        let mut resets = 0;
+        for i in 0..20_000 {
+            let mut pos = Position::blank();
+            for s in 0..SLOTS as Slot {
+                match r.next() % 8 {
+                    0 => continue,
+                    1 => pos.board.set_coord(s, Coord::new(-1 - (r.next() % 3) as i8, (r.next() % 15) as i8)),
+                    // A narrow strip, so players share squares.
+                    _ => pos.board.set_coord(s, Coord::new((r.next() % 6) as i8, (r.next() % 5) as i8)),
+                }
+                if r.next() % 10 != 0 {
+                    let base = match r.next() % 4 {
+                        0 => BLOCKED,
+                        1 => MOVING,
+                        2 => STANDING,
+                        _ => (r.next() % 0x14) as u32,
+                    };
+                    let flags = if r.next() % 2 == 0 { (r.next() as u32) & 0xffff_ff00 } else { 0 };
+                    pos.board.set_state(s, PState(base | flags));
+                }
+            }
+            pos.g.turn_mode = TurnMode::ALL[(r.next() % TurnMode::COUNT as u64) as usize];
+            pos.acting.slot = if r.next() % 4 == 0 { NO_SLOT } else { (r.next() % SLOTS as u64) as Slot };
+            pos.g.thrower = if r.next() % 2 == 0 { NO_SLOT } else { (r.next() % SLOTS as u64) as Slot };
+            let (mut a, mut b) = (pos, pos);
+            reset_blocked_and_moving_players(&mut a);
+            reference(&mut b);
+            for s in 0..SLOTS as Slot {
+                assert_eq!(a.board.state(s), b.board.state(s), "position {i} slot {s}");
+                assert_eq!(a.board.coord(s), b.board.coord(s), "position {i} slot {s}");
+                resets += (b.board.state(s) != pos.board.state(s)) as u32;
+            }
+            assert_eq!(a.board.state_slots(), b.board.state_slots(), "position {i}");
+            assert_eq!(a.board.occupied_squares(), b.board.occupied_squares(), "position {i}");
+            for home in [true, false] {
+                assert_eq!(a.board.tacklezone_squares(home), b.board.tacklezone_squares(home), "position {i}");
+            }
+            assert!(a.board.check().is_ok(), "position {i}");
+        }
+        assert!(resets > 100_000, "only {resets} resets");
+    }
 }

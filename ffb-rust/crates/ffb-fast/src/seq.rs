@@ -82,9 +82,10 @@ fn built(step: StepId, label: Label, params: &[(ParamKey, i32)]) -> Entry {
 /// - **patch** (`Builder::patch`): the sequence is already there as a copy of a template the
 ///   same generator built whole (for other parameters of the same *shape*); only the steps
 ///   the generator marks as varying ([`Builder::var`], [`Builder::var_labelled`]) are built
-///   again. Every step is checked against the copy (step kind and label); a generator whose
-///   steps do not line up with the template reports it ([`Builder::fits`]) and the caller
-///   builds the sequence whole.
+///   again. The steps are counted and a varying step is checked against the copy (step kind
+///   and label); a generator whose steps do not line up with the template reports it
+///   ([`Builder::fits`]) and the caller builds the sequence whole. A build with debug
+///   assertions compares every patched copy with the sequence built whole ([`emit`]).
 ///
 /// The contract of a generator: for two parameter sets of one shape, a step added with `add`,
 /// `add_labelled` or `jump` is the same entry. `seqs.rs` tests it for every generator.
@@ -109,22 +110,33 @@ impl<'a> Builder<'a> {
         !self.bad && (self.whole.is_some() || self.i == self.dst.len())
     }
 
-    #[inline]
-    fn fixed(&mut self, step: StepId, label: Label, params: &[(ParamKey, i32)]) {
+    /// A step of a whole run. Kept out of line: the patch run is the hot one, and a generator
+    /// is compiled once for both.
+    #[inline(never)]
+    fn put_whole(&mut self, step: StepId, label: Label, params: &[(ParamKey, i32)]) {
         if let Some(seq) = self.whole.as_mut() {
             seq.put(Entry::labelled(step, label), params);
-            return;
-        }
-        match self.dst.get(self.i) {
-            Some(e) if e.step as u8 == step as u8 && e.label as u8 == label as u8 => self.i += 1,
-            _ => self.bad = true,
         }
     }
 
-    #[inline]
+    /// In a patch run a fixed step is only counted: the copy already holds it. That it is the
+    /// same step is the generator's contract, which a build with debug assertions holds in
+    /// full at every [`emit`] (the patched copy against the sequence built whole) and
+    /// `seqs.rs` tests for every generator; here only the number of steps is checked
+    /// ([`Builder::fits`]).
+    #[inline(always)]
+    fn fixed(&mut self, step: StepId, label: Label, params: &[(ParamKey, i32)]) {
+        if self.whole.is_some() {
+            self.put_whole(step, label, params);
+            return;
+        }
+        self.i += 1;
+    }
+
+    #[inline(always)]
     fn varying(&mut self, step: StepId, label: Label, params: &[(ParamKey, i32)]) {
-        if let Some(seq) = self.whole.as_mut() {
-            seq.put(Entry::labelled(step, label), params);
+        if self.whole.is_some() {
+            self.put_whole(step, label, params);
             return;
         }
         match self.dst.get_mut(self.i) {
@@ -191,6 +203,14 @@ pub type Template = std::sync::OnceLock<Tmpl>;
 /// does that keeps the contract of [`Builder`]).
 #[inline]
 pub fn emit(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Builder)) {
+    crate::counters::add(crate::counters::EMITS, 1);
+    let t0 = crate::counters::now();
+    emit_patched(fx, template, build);
+    crate::counters::lap(crate::counters::NS_EMIT, t0);
+}
+
+#[inline]
+fn emit_patched(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Builder)) {
     let tmpl = template.get_or_init(|| {
         let mut seq = Seq::new();
         build(&mut Builder::whole(&mut seq));
@@ -207,6 +227,18 @@ pub fn emit(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Builde
         let mut b = Builder::patch(dst);
         build(&mut b);
         if b.fits() {
+            // The whole contract of a generator, where it is affordable: the patched copy is
+            // the sequence built whole, entry for entry.
+            #[cfg(debug_assertions)]
+            {
+                let mut whole = Seq::new();
+                build(&mut Builder::whole(&mut whole));
+                let n = fx.pushed().len();
+                assert!(
+                    n >= t.n && fx.pushed()[n - t.n..] == *whole.as_slice(),
+                    "a generator's patched template differs from its sequence built whole"
+                );
+            }
             return;
         }
         fx.unpush();

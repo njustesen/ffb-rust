@@ -232,12 +232,13 @@ impl Stack {
             return false;
         }
         self.trim();
-        let mut i = seq.len();
-        while i > 0 {
-            i -= 1;
-            self.e[self.n as usize] = seq[i];
-            self.n += 1;
+        // One pass over two slices of the same length (no index to check, the length written
+        // once): the sequence's last step lowest.
+        let n = self.n as usize;
+        for (d, s) in self.e[n..n + seq.len()].iter_mut().zip(seq.iter().rev()) {
+            *d = *s;
         }
+        self.n = (n + seq.len()) as u16;
         true
     }
 

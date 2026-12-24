@@ -1,7 +1,10 @@
 //! F1.1: engine time per game through the engine seam, one thread, no other process.
 //!
 //! `fast-bench [--home R] [--away R] [--seeds A-B] [--agent random|heuristic] [--scale F] [--census]`
-//! `fast-bench --speed [--matchup HOME,AWAY] [--seeds A-B] [--reps N]` (F6.7, see `speed.rs`)
+//! `fast-bench --speed [--matchup HOME,AWAY] [--seeds A-B] [--reps N] [--only KIND]` (F6.7, see `speed.rs`;
+//! `--only "InitSelecting <- Move"` times only the decisions whose kind contains the text; built with the
+//! feature `counters` it also prints the cost picture of one apply: PICTURE, PART, STEPNS; `--micro` adds
+//! loops over single functions at every `InitSelecting <- Move` decision: MICRO)
 //! `fast-bench --diff --matchups FILE|H:A,H:A.. --out DIR [--seeds A-B] [--agent random|heuristic|both]`
 //! `           [--scale F] [--threads N] [--max-seconds S]` (the parallel differential run, see `diff_run`)
 //!
@@ -354,6 +357,8 @@ fn main() {
     let mut census = false;
     let mut speed = false;
     let mut reps = 1000u32;
+    let mut only: Option<String> = None;
+    let mut micro = false;
     let mut diff = false;
     let mut matchups = String::new();
     let mut threads = 1usize;
@@ -369,6 +374,12 @@ fn main() {
                 continue;
             }
             "--reps" => reps = value.parse().expect("--reps N"),
+            "--only" => only = Some(value),
+            "--micro" => {
+                micro = true;
+                i += 1;
+                continue;
+            }
             "--matchup" => {
                 let (h, a) = value.split_once(',').expect("--matchup HOME,AWAY");
                 home = h.to_string();
@@ -423,7 +434,7 @@ fn main() {
 
     if speed {
         // F6.7: the fast core against the engine on the decisions the fast core answers natively.
-        let mut s = ffb_fast_bridge::speed::Speed::default();
+        let mut s = ffb_fast_bridge::speed::Speed { only, micro: micro.then(Default::default), ..Default::default() };
         let wall = Instant::now();
         for seed in first..=last {
             ffb_fast_bridge::speed::speed_game(seed, &home, &away, kind, reps, &mut s);

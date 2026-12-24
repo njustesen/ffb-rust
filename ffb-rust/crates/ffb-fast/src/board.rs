@@ -158,6 +158,20 @@ impl Board {
         self.has_state
     }
 
+    /// Bit per slot: `state` answers a state whose base is `a` or `b`. (One pass without a
+    /// branch over the states; a slot without an entry holds `PState(0)` and is masked out.)
+    #[inline]
+    pub fn slots_with_base(&self, a: u32, b: u32) -> u64 {
+        let mut m = 0u64;
+        let mut s = 0;
+        while s < SLOTS {
+            let base = self.state[s].base();
+            m |= (((base == a) | (base == b)) as u64) << s;
+            s += 1;
+        }
+        m & self.has_state
+    }
+
     #[inline]
     pub fn arrival(&self, s: Slot) -> u32 {
         self.arrival[s as usize]
