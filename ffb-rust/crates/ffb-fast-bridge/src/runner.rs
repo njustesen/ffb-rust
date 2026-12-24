@@ -458,6 +458,23 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             }
             continue;
         }
+        if let FieldKind::TeamSet(home) = f.kind {
+            if !v.is_null() {
+                let mut bits = 0u32;
+                for id in v.as_array().ok_or_else(bad)? {
+                    let s = map.slot(id.as_str().ok_or_else(bad)?).ok_or_else(bad)?;
+                    if ffb_fast::board::is_home_slot(s) == home {
+                        bits |= 1 << (s as usize % ffb_fast::board::TEAM_SLOTS);
+                    }
+                }
+                // A player the one word of the team does not hold.
+                if bits >> 16 != 0 {
+                    return Err(bad());
+                }
+                e.p[f.at] = bits as u16 as i16;
+            }
+            continue;
+        }
         if f.kind == FieldKind::FoulFacts {
             if !v.is_null() {
                 e.p[f.at] = foul_facts(v, map)?;
@@ -520,6 +537,7 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 | FieldKind::Injury
                 | FieldKind::FoulFacts
                 | FieldKind::PlayerSet
+                | FieldKind::TeamSet(_)
                 | FieldKind::SteadyFooting => 0,
                 FieldKind::Bounds => {
                     let corner = |key: &str| -> Option<(i64, i64)> {
@@ -593,6 +611,13 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
 }
 
 /// The fast core's action for an engine action; `None` while its kind is not ported.
+/// An answer that names several players (`act::ARGUE_PLAYERS`, `act::BRIBE_PLAYERS`): the
+/// players in the command's order in `Action::path`.
+fn named_players(kind: u8, player_ids: &[String], map: &SlotMap) -> Option<Action> {
+    let slots: Vec<u8> = player_ids.iter().map(|id| map.slot(id)).collect::<Option<_>>()?;
+    Some(Action { path: ffb_fast::steps::pick_me_up::selection(&slots)?, ..Action::new(kind, 0, 0) })
+}
+
 pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
     match a {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Move, block_defender_id: None } => {
@@ -726,6 +751,11 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 None => 0,
             };
             Some(Action::new(act::USE_BRIBE, named, 0))
+        }
+        // `StepEndTurn::handle_command` reads the whole list, in its order.
+        EngineAction::ArgueTheCall { player_ids } => named_players(act::ARGUE_PLAYERS, player_ids, map),
+        EngineAction::UseInducement { inducement_type: Some(t), card_id: None, player_ids } if t == "bribes" => {
+            named_players(act::BRIBE_PLAYERS, player_ids, map)
         }
         EngineAction::Block { defender_id } => Some(Action::new(act::BLOCK, map.slot(defender_id)? as i16, 0)),
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Block, block_defender_id } => {
@@ -1102,6 +1132,8 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
     let decided = |e: &Entry| match e.step {
         StepId::DivingTackle => e.phase & ffb_fast::steps::diving_tackle::DECIDED,
         StepId::MoveDodge => e.phase & ffb_fast::steps::move_dodge::DT_SET,
+        // Which of the step's six optional booleans hold a value.
+        StepId::EndTurn => e.phase & ffb_fast::steps::end_turn::PH_LOADED,
         _ => 0,
     };
     let same = |a: &Entry, b: &Entry| {
@@ -1182,18 +1214,19 @@ impl Still {
 }
 
 pub fn diff_game(seed: u64, home: &str, away: &str, agent: AgentKind, ledger: &mut Ledger) {
-    diff_game_with(seed, home, away, agent, ledger, |_, a| a)
+    diff_game_with(seed, home, away, agent, ledger, |_, _, a| a)
 }
 
-/// [`diff_game`] with the agent's action passed through `tweak` (the decision's index and the
-/// action) before both engines get it: for answers the agents never give.
+/// [`diff_game`] with the agent's action passed through `tweak` (the engine's game at the
+/// decision, the decision's index and the action) before both engines get it: for answers the
+/// agents never give.
 pub fn diff_game_with(
     seed: u64,
     home: &str,
     away: &str,
     agent: AgentKind,
     ledger: &mut Ledger,
-    tweak: impl Fn(usize, EngineAction) -> EngineAction,
+    tweak: impl Fn(&GameState, usize, EngineAction) -> EngineAction,
 ) {
     let mut g = new_oracle_game(seed, home, away);
     let mut p = Player::new(agent, seed);
@@ -1317,7 +1350,7 @@ pub fn diff_game_with(
             }
         }
         let side = g.active_side();
-        let action = tweak(d, p.act(&g));
+        let action = tweak(&g, d, p.act(&g));
         last_action = action_name(&action);
         if trace.is_some_and(|(a, b)| (a..=b).contains(&d)) {
             eprintln!("  ACTION {action:?}");
@@ -1518,7 +1551,7 @@ mod tests {
         let answers = std::cell::Cell::new(0u32);
         for (home, away) in [("lineman", "lineman"), ("skaven", "dwarf"), ("ogre", "wood_elf")] {
             for seed in [5, 6] {
-                diff_game_with(seed, home, away, AgentKind::Random, &mut l, |d, a| match a {
+                diff_game_with(seed, home, away, AgentKind::Random, &mut l, |_, d, a| match a {
                     EngineAction::UseApothecary { player_id, apothecary_type, .. } => {
                         answers.set(answers.get() + 1);
                         EngineAction::UseApothecary { player_id, use_apothecary: d % 3 != 0, apothecary_type }
@@ -1531,6 +1564,40 @@ mod tests {
         println!("APOTHECARY answers={}", answers.get());
         assert!(l.differences.is_empty(), "{:?}", l.differences);
         assert!(answers.get() > 5, "answers {}", answers.get());
+    }
+
+    /// The agents argue for one secret weapon an answer and never bribe. Here every weapon
+    /// offered is argued for in one answer, and the bribe question is answered with as many
+    /// players as it allows: the answers that name several players (`act::ARGUE_PLAYERS`,
+    /// `act::BRIBE_PLAYERS`) and the bribe rolls of `StepEndTurn` run next to the engine.
+    #[test]
+    fn secret_weapons_argued_and_bribed_for_together_run_natively_without_a_difference() {
+        use ffb_model::prompts::AgentPrompt;
+        let mut l = Ledger::default();
+        let (several, bribed) = (std::cell::Cell::new(0u32), std::cell::Cell::new(0u32));
+        for (home, away) in [("goblin", "snotling"), ("dwarf", "goblin"), ("snotling", "chaos_dwarf")] {
+            for seed in [3, 4, 5, 6] {
+                diff_game_with(seed, home, away, AgentKind::Random, &mut l, |g, _, a| match (g.current_prompt(), a) {
+                    (Some(AgentPrompt::ArgueTheCall { player_ids, .. }), EngineAction::ArgueTheCall { .. }) => {
+                        several.set(several.get() + (player_ids.len() > 1) as u32);
+                        EngineAction::ArgueTheCall { player_ids: player_ids.clone() }
+                    }
+                    (
+                        Some(AgentPrompt::Bribes { player_ids, max_nr_of_bribes, .. }),
+                        EngineAction::UseInducement { inducement_type, card_id: None, .. },
+                    ) => {
+                        let ids: Vec<String> = player_ids.iter().take((*max_nr_of_bribes).max(0) as usize).cloned().collect();
+                        bribed.set(bribed.get() + ids.len() as u32);
+                        EngineAction::UseInducement { inducement_type, card_id: None, player_ids: ids }
+                    }
+                    (_, a) => a,
+                });
+            }
+        }
+        l.print();
+        println!("WEAPONS answers naming several players={} players bribed for={}", several.get(), bribed.get());
+        assert!(l.differences.is_empty(), "{:?}", l.differences);
+        assert!(several.get() > 0, "no answer named several players");
     }
 
     fn a_map() -> SlotMap {

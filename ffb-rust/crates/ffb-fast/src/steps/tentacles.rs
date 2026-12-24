@@ -34,7 +34,7 @@ use crate::select::has_ball;
 use crate::stack::Entry;
 use crate::state::{ap, stat};
 use crate::steps::shadowing::failed_roll_stands;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::{Field, NO_PLAYER};
 
 pub const GOTO_ON_SUCCESS: usize = 0;
 pub const FROM: usize = 1;
@@ -44,7 +44,7 @@ pub const DECIDED: u8 = 1;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
-    Field::new("coordinateFrom", FROM, FieldKind::Coord, 0),
+    Field::square("coordinateFrom", FROM),
     Field::flag("usingTentacles", USING),
 ];
 pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
@@ -89,7 +89,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             return Flow::Unported;
         }
         if e.p[FROM] != 0 && mover != NO_SLOT {
-            let from = Coord::unpack(e.p[FROM]);
+            let from = crate::steps::word_sq(e.p[FROM]);
             let has_ball = has_ball(pos, mover);
             pos.board.set_coord(mover, from);
             if has_ball {
@@ -125,7 +125,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                 return Flow::Unported;
             }
             // `find_adjacent_opposing_players_with_skill(.., TENTACLES, false)`
-            let from = Coord::unpack(e.p[FROM]);
+            let from = crate::steps::word_sq(e.p[FROM]);
             for c in from.neighbours() {
                 if !c.is_on_pitch() {
                     continue;
@@ -155,17 +155,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::GotoLabelOnSuccess => e.p[GOTO_ON_SUCCESS] = p.v as i16,
-        ParamKey::CoordinateFrom => {
-            let c = Coord::unpack(p.v as i16);
-            if c.is_none() {
-                e.p[FROM] = 0;
-            } else if c.pack() == 0 {
-                // Square (0, 0) packs to the word for "none".
-                return Recv::Unknown;
-            } else {
-                e.p[FROM] = c.pack();
-            }
-        }
+        ParamKey::CoordinateFrom => e.p[FROM] = crate::steps::sq_word(Coord::unpack(p.v as i16)),
         _ => {}
     }
     Recv::Pass

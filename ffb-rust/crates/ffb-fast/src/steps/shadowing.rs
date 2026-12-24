@@ -35,7 +35,7 @@ use crate::stack::Entry;
 #[cfg(test)]
 use crate::state::stat;
 use crate::state::{ap, Position};
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::{sq_word, word_sq, Field, NO_PLAYER};
 
 pub const DEFENDER_POSITION: usize = 0;
 pub const FROM: usize = 1;
@@ -47,25 +47,12 @@ pub const USING_SHADOWING_KEY: usize = 3;
 pub const NOT_USED: u8 = 1;
 
 pub const FIELDS: &[Field] = &[
-    Field::new("defenderPosition", DEFENDER_POSITION, FieldKind::Coord, 0),
-    Field::new("coordinateFrom", FROM, FieldKind::Coord, 0),
+    Field::square("defenderPosition", DEFENDER_POSITION),
+    Field::square("coordinateFrom", FROM),
     Field::flag("usingDivingTackle", USING_DIVING_TACKLE),
     Field::flag("usingShadowing", USING_SHADOWING_KEY),
 ];
 pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll", "shadowerWasPreviousDefender"];
-
-/// A coordinate parameter as a payload word (0 = none); `None` for square (0, 0), which packs
-/// to the same word.
-fn coord_word(v: i32) -> Option<i16> {
-    let c = Coord::unpack(v as i16);
-    if c.is_none() {
-        Some(0)
-    } else if c.pack() == 0 {
-        None
-    } else {
-        Some(c.pack())
-    }
-}
 
 /// `do_shadowing` and a square left: the hook looks for shadowers at all.
 fn shadowing_is_on(pos: &Position, e: &Entry) -> bool {
@@ -117,7 +104,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         }
         if using {
             // The shadower moves to the square left, with the ball he holds.
-            let from = Coord::unpack(e.p[FROM]);
+            let from = word_sq(e.p[FROM]);
             if was_previous_defender {
                 e.p[DEFENDER_POSITION] = e.p[FROM];
             }
@@ -134,7 +121,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     e.phase |= NOT_USED;
     if e.p[DEFENDER_POSITION] != 0 {
-        pos.g.defender = pos.board.player_at(Coord::unpack(e.p[DEFENDER_POSITION]));
+        pos.g.defender = pos.board.player_at(word_sq(e.p[DEFENDER_POSITION]));
     }
     Flow::Next
 }
@@ -149,7 +136,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         }
         // `find_adjacent_opposing_players_with_skill(.., SHADOWING, true)`, less the thrower
         // and, during a dump-off, the acting player and the defender.
-        let from = Coord::unpack(e.p[FROM]);
+        let from = word_sq(e.p[FROM]);
         let dump_off = pos.g.turn_mode == TurnMode::DumpOff;
         for c in from.neighbours() {
             if !c.is_on_pitch() {
@@ -176,7 +163,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         e.phase |= NOT_USED;
     }
     if e.p[DEFENDER_POSITION] != 0 {
-        pos.g.defender = pos.board.player_at(Coord::unpack(e.p[DEFENDER_POSITION]));
+        pos.g.defender = pos.board.player_at(word_sq(e.p[DEFENDER_POSITION]));
     }
     Flow::Next
 }
@@ -185,8 +172,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::CoordinateFrom | ParamKey::DefenderPosition => {
-            let Some(w) = coord_word(p.v) else { return Recv::Unknown };
-            e.p[if p.key == ParamKey::CoordinateFrom { FROM } else { DEFENDER_POSITION }] = w;
+            e.p[if p.key == ParamKey::CoordinateFrom { FROM } else { DEFENDER_POSITION }] = sq_word(Coord::unpack(p.v as i16));
         }
         ParamKey::UsingDivingTackle => {
             e.p[USING_DIVING_TACKLE] = (p.v != 0) as i16;
@@ -353,7 +339,7 @@ mod tests {
         let mut e = entry();
         set_param(&mut e, &Param { key: ParamKey::DefenderPosition, v: Coord::new(4, 5).pack() as i32 });
         assert_eq!(answer(&mut c, &mut e, 40).0, Flow::Next);
-        assert_eq!(e.p[DEFENDER_POSITION], Coord::new(5, 5).pack());
+        assert_eq!(e.p[DEFENDER_POSITION], sq_word(Coord::new(5, 5)));
         assert_eq!(c.pos.g.defender, 40);
     }
 

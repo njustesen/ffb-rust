@@ -79,53 +79,196 @@
 //! (the one-drive re-rolls, `prepare_for_setup`, the leader state at half time) and 6.7
 //! (`start_half`).
 //!
-//! Unported, where it is met (see `start` and `drive_end_is_held`): the Star of the Show
-//! prompt; a drive end with a used secret weapon (4, 5, 6.1), a zapped player or a Dodgy
-//! Snack; the end of the second half and of overtime (the end of the game, the overtime
-//! kick-off) and a touchdown in overtime; a new half with a CONDITIONAL_REROLL inducement.
+//! The secret weapons at a drive end (4, 5, 6.1): the 2d6 against the penalty value of each
+//! used weapon that has one, at every drive end; at a drive end that is not the end of the
+//! game the four gates in the engine's order (argue the call away, home, bribes away, home),
+//! each a wait the step is entered at and re-entered from (`command`): the argue roll per
+//! player named (a 6 keeps the weapon, with Friends with the Ref and a Biased Referee; a
+//! natural 1 bans the coach unless a Bribery and Corruption re-roll is left, which is used
+//! unasked, as bb2025 always does), the bribe roll per player named (a 1 fails, with
+//! ONLY_ONE_BRIBE_PER_SEND_OFF the player is not offered again), the I'll be back! skill spent
+//! in place of the first send-off; then the weapons still marked are BANNED and boxed.
 //!
-//! Payload: the half and the turn number the engine step keeps from its first pass. All other
-//! fields of the engine step are set only while it waits on a prompt, which is not entered.
+//! Unported, where it is met (see `start`, `command` and `drive_end_is_held`): the Star of the
+//! Show prompt and its answer; a zapped player at a drive end; the end of overtime, the
+//! overtime kick-off and a touchdown in overtime; a new half with a CONDITIONAL_REROLL
+//! inducement; a secret weapon or a player named in an answer beyond the first [`SET_SLOTS`]
+//! players of his team, or of the other team; the argue roll while `Scalars::argue_unheld`;
+//! the bribe question while `TurnData::bribes_used` is -1; a command that is not the answer to
+//! the open gate; a captured turn number above 63.
+//!
+//! Payload (all of it loaded from the engine step's JSON and compared):
+//! - [`W0`]: the half (two bits) and the turn number (six bits) the engine step keeps from its
+//!   first pass, and the scorer (slot + 1, seven bits).
+//! - [`W1`]: `nextSequencePushed`, `removeUsedSecretWeapons`, `newHalf`, `endGame`,
+//!   `withinSecretWeaponHandling`, and the values of the six optional booleans; whether each of
+//!   those six holds a value is its bit of `Entry::phase` (`PH_*`).
+//! - [`ARGUED`], [`ARGUED`] + 1: `playerIdsArgued` of the home and of the away team, a bit a
+//!   team slot; [`FAILED`], [`FAILED`] + 1: `playerIdsFailedBribe` likewise.
+//! Not held: `playerIdsNaturalOnes` (always empty on the newest revision: a natural 1 bans the
+//! coach, so it is re-rolled at once or not at all).
 
 use crate::acting::Unported;
-use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
-use crate::dice::Dice;
+use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
+use crate::dice::{Dice, RollKind};
 use crate::enums::{ParamKey, SkillId, TurnMode};
 use crate::state::{ind, opt};
 use crate::geom::FIELD_WIDTH;
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::props::{prop, SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN, SKILLS_USABLE_EVERY_TURN, SKILLS_USAGE_REGULAR};
-use crate::pstate::{BLOCKED, FALLING, HIT_ON_GROUND, MOVING, PRONE, RESERVE, STANDING, STUNNED};
-use crate::rules::Ctx;
+use crate::props::{prop, skill_props, SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN, SKILLS_USABLE_EVERY_TURN, SKILLS_USAGE_REGULAR};
+use crate::pstate::{BANNED, BLOCKED, FALLING, HIT_ON_GROUND, MOVING, PRONE, RESERVE, STANDING, STUNNED};
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{td, Acting, Position, SkillSet, TurnData};
 use crate::steps::{Field, FieldKind};
 use crate::geom::Coord;
 
-pub const HALF: usize = 0;
-pub const TURN_NR: usize = 1;
+/// Half (bits 0 and 1), turn number (bits 2 to 7), scorer + 1 (bits 8 to 14).
+pub const W0: usize = 0;
+/// The `B_*` bits.
+pub const W1: usize = 1;
+/// `playerIdsArgued`: home in this word, away in the next.
+pub const ARGUED: usize = 2;
+/// `playerIdsFailedBribe`: home in this word, away in the next.
+pub const FAILED: usize = 4;
+
+const HALF_BITS: u8 = 2;
+const TURN_SHIFT: u8 = 2;
+const TURN_BITS: u8 = 6;
+const SCORER_SHIFT: u8 = 8;
+const SCORER_BITS: u8 = 7;
+
+pub const B_NEXT_SEQUENCE_PUSHED: u8 = 0;
+pub const B_REMOVE_USED_SECRET_WEAPONS: u8 = 1;
+pub const B_NEW_HALF: u8 = 2;
+pub const B_END_GAME: u8 = 3;
+pub const B_WITHIN: u8 = 4;
+pub const B_TOUCHDOWN: u8 = 5;
+pub const B_ARGUE_HOME: u8 = 6;
+pub const B_ARGUE_AWAY: u8 = 7;
+pub const B_BRIBES_HOME: u8 = 8;
+pub const B_BRIBES_AWAY: u8 = 9;
+pub const B_STAR: u8 = 10;
+
+/// `Entry::phase`: the optional boolean holds a value.
+pub const PH_TOUCHDOWN: u8 = 1 << 0;
+pub const PH_ARGUE_HOME: u8 = 1 << 1;
+pub const PH_ARGUE_AWAY: u8 = 1 << 2;
+pub const PH_BRIBES_HOME: u8 = 1 << 3;
+pub const PH_BRIBES_AWAY: u8 = 1 << 4;
+pub const PH_STAR: u8 = 1 << 5;
+/// The `Entry::phase` bits the engine step's JSON carries (the bridge compares them).
+pub const PH_LOADED: u8 = PH_TOUCHDOWN | PH_ARGUE_HOME | PH_ARGUE_AWAY | PH_BRIBES_HOME | PH_BRIBES_AWAY | PH_STAR;
+
+/// The team slots a player set of the payload holds (a word a team).
+pub const SET_SLOTS: usize = 16;
 
 pub const FIELDS: &[Field] = &[
-    Field::new("half", HALF, FieldKind::Int, 0),
-    Field::new("turnNr", TURN_NR, FieldKind::Int, 0),
+    Field::new("half", W0, FieldKind::Int, 0).packed(0, HALF_BITS),
+    Field::new("turnNr", W0, FieldKind::Int, 0).packed(TURN_SHIFT, TURN_BITS),
+    Field::new("playerIdTouchdown", W0, FieldKind::Player, 0).plus_one().packed(SCORER_SHIFT, SCORER_BITS),
+    Field::bit("nextSequencePushed", W1, B_NEXT_SEQUENCE_PUSHED),
+    Field::bit("removeUsedSecretWeapons", W1, B_REMOVE_USED_SECRET_WEAPONS),
+    Field::bit("newHalf", W1, B_NEW_HALF),
+    Field::bit("endGame", W1, B_END_GAME),
+    Field::bit("withinSecretWeaponHandling", W1, B_WITHIN),
+    Field::bit("touchdown", W1, B_TOUCHDOWN).written(PH_TOUCHDOWN),
+    Field::bit("argueTheCallChoiceHome", W1, B_ARGUE_HOME).written(PH_ARGUE_HOME),
+    Field::bit("argueTheCallChoiceAway", W1, B_ARGUE_AWAY).written(PH_ARGUE_AWAY),
+    Field::bit("bribesChoiceHome", W1, B_BRIBES_HOME).written(PH_BRIBES_HOME),
+    Field::bit("bribesChoiceAway", W1, B_BRIBES_AWAY).written(PH_BRIBES_AWAY),
+    Field::bit("useStarOfTheShow", W1, B_STAR).written(PH_STAR),
+    Field::new("playerIdsArgued", ARGUED, FieldKind::TeamSet(true), 0),
+    Field::new("playerIdsArgued", ARGUED + 1, FieldKind::TeamSet(false), 0),
+    Field::new("playerIdsFailedBribe", FAILED, FieldKind::TeamSet(true), 0),
+    Field::new("playerIdsFailedBribe", FAILED + 1, FieldKind::TeamSet(false), 0),
 ];
-pub const UNSET: &[&str] = &[
-    "touchdown",
-    "argueTheCallChoiceHome",
-    "argueTheCallChoiceAway",
-    "bribesChoiceHome",
-    "bribesChoiceAway",
-    "nextSequencePushed",
-    "removeUsedSecretWeapons",
-    "newHalf",
-    "endGame",
-    "withinSecretWeaponHandling",
-    "playerIdsNaturalOnes",
-    "playerIdsFailedBribe",
-    "playerIdsArgued",
-    "useStarOfTheShow",
-    "playerIdTouchdown",
-];
+pub const UNSET: &[&str] = &["playerIdsNaturalOnes"];
+
+/// The engine step's fields for one execution.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct State {
+    pub half: i16,
+    pub turn_nr: i16,
+    /// `touchdown_player_id`, `NO_SLOT` for none.
+    pub scorer: Slot,
+    pub next_sequence_pushed: bool,
+    pub remove_used_secret_weapons: bool,
+    pub new_half: bool,
+    pub end_game: bool,
+    pub within: bool,
+    pub touchdown: Option<bool>,
+    /// Home, away.
+    pub argue: [Option<bool>; 2],
+    pub bribes: [Option<bool>; 2],
+    pub star: Option<bool>,
+    /// A bit a team slot; home, away.
+    pub argued: [u16; 2],
+    pub failed: [u16; 2],
+}
+
+pub fn state_of(e: &Entry) -> State {
+    let (w0, w1) = (e.p[W0] as u16, e.p[W1] as u16);
+    let bit = |b: u8| w1 >> b & 1 == 1;
+    let opt = |b: u8, ph: u8| if e.phase & ph != 0 { Some(bit(b)) } else { None };
+    let scorer = (w0 >> SCORER_SHIFT) & ((1 << SCORER_BITS) - 1);
+    State {
+        half: (w0 & ((1 << HALF_BITS) - 1)) as i16,
+        turn_nr: ((w0 >> TURN_SHIFT) & ((1 << TURN_BITS) - 1)) as i16,
+        scorer: if scorer == 0 { NO_SLOT } else { (scorer - 1) as Slot },
+        next_sequence_pushed: bit(B_NEXT_SEQUENCE_PUSHED),
+        remove_used_secret_weapons: bit(B_REMOVE_USED_SECRET_WEAPONS),
+        new_half: bit(B_NEW_HALF),
+        end_game: bit(B_END_GAME),
+        within: bit(B_WITHIN),
+        touchdown: opt(B_TOUCHDOWN, PH_TOUCHDOWN),
+        argue: [opt(B_ARGUE_HOME, PH_ARGUE_HOME), opt(B_ARGUE_AWAY, PH_ARGUE_AWAY)],
+        bribes: [opt(B_BRIBES_HOME, PH_BRIBES_HOME), opt(B_BRIBES_AWAY, PH_BRIBES_AWAY)],
+        star: opt(B_STAR, PH_STAR),
+        argued: [e.p[ARGUED] as u16, e.p[ARGUED + 1] as u16],
+        failed: [e.p[FAILED] as u16, e.p[FAILED + 1] as u16],
+    }
+}
+
+/// Writes the state to the entry. `false`: a value the payload cannot hold (nothing written).
+pub fn store(e: &mut Entry, s: &State) -> bool {
+    if !(0..1 << HALF_BITS).contains(&s.half) || !(0..1 << TURN_BITS).contains(&s.turn_nr) {
+        return false;
+    }
+    let scorer = if s.scorer == NO_SLOT { 0 } else { s.scorer as u16 + 1 };
+    e.p[W0] = (s.half as u16 | (s.turn_nr as u16) << TURN_SHIFT | scorer << SCORER_SHIFT) as i16;
+    let mut w1 = 0u16;
+    let mut phase = e.phase & !PH_LOADED;
+    for (b, v) in [
+        (B_NEXT_SEQUENCE_PUSHED, s.next_sequence_pushed),
+        (B_REMOVE_USED_SECRET_WEAPONS, s.remove_used_secret_weapons),
+        (B_NEW_HALF, s.new_half),
+        (B_END_GAME, s.end_game),
+        (B_WITHIN, s.within),
+    ] {
+        w1 |= (v as u16) << b;
+    }
+    for (b, ph, v) in [
+        (B_TOUCHDOWN, PH_TOUCHDOWN, s.touchdown),
+        (B_ARGUE_HOME, PH_ARGUE_HOME, s.argue[0]),
+        (B_ARGUE_AWAY, PH_ARGUE_AWAY, s.argue[1]),
+        (B_BRIBES_HOME, PH_BRIBES_HOME, s.bribes[0]),
+        (B_BRIBES_AWAY, PH_BRIBES_AWAY, s.bribes[1]),
+        (B_STAR, PH_STAR, s.star),
+    ] {
+        if let Some(v) = v {
+            phase |= ph;
+            w1 |= (v as u16) << b;
+        }
+    }
+    e.p[W1] = w1 as i16;
+    e.phase = phase;
+    e.p[ARGUED] = s.argued[0] as i16;
+    e.p[ARGUED + 1] = s.argued[1] as i16;
+    e.p[FAILED] = s.failed[0] as i16;
+    e.p[FAILED + 1] = s.failed[1] as i16;
+    true
+}
 
 /// `Game::set_turn_mode`: the mode, and the mode before it as the last one.
 pub fn set_turn_mode(pos: &mut Position, mode: TurnMode) {
@@ -293,12 +436,16 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
 /// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
-    // A step that ran before waited on a prompt (Star of the Show, argue the call, bribes).
-    if e.p[TURN_NR] != 0 || e.p[HALF] != 0 {
+    // The machine starts a step once; a step that ran before waits and gets `command`.
+    let mut s = state_of(e);
+    if e.p != [0; crate::stack::PAYLOAD] || e.phase & PH_LOADED != 0 {
         return Flow::Unported;
     }
-    e.p[TURN_NR] = pos.turn[!pos.g.home_playing as usize].turn_nr;
-    e.p[HALF] = pos.g.half as i16;
+    s.turn_nr = pos.turn[!pos.g.home_playing as usize].turn_nr;
+    s.half = pos.g.half as i16;
+    if !store(e, &s) {
+        return Flow::Unported;
+    }
     if matches!(
         pos.g.turn_mode,
         TurnMode::Blitz
@@ -392,10 +539,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         reset_used(pos, &ONCE_PER_DRIVE_SKILLS);
     }
     // `push_next_sequence`.
-    // The end of the second half (`drive_end_is_held`: not drawn with overtime): `end_game`,
-    // the EndGame sequence is pushed at the end and no half starts.
+    // The end of the second half: `end_game`, the EndGame sequence is pushed at the end and no
+    // half starts. Drawn with overtime (asked here, with the score of this touchdown, as
+    // `draw_with_overtime` is): the overtime kick-off with its coin toss, which is not held.
+    if new_half && pos.g.half == 2 && pos.g.options & opt::OVERTIME != 0 && pos.g.score[0] == pos.g.score[1] {
+        return Flow::Unported;
+    }
     let end_game = new_half && pos.g.half == 2;
     if end_game {
+        // (The engine pushes it in its last pass; a game that ends asks nothing, so the first
+        // pass is the last.)
         crate::seqs::end_game(fx);
     } else if drive_end {
         // Half 1 ends, or a touchdown before overtime: the kick-off (`drive_end_is_held`).
@@ -403,9 +556,374 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     } else {
         super::init_inducement::inducement(fx, super::init_inducement::phase::START_OF_OWN_TURN, pos.g.home_playing, false);
     }
-    // No secret weapon was used (`drive_end_is_held`): nothing is rolled or asked for one. The
-    // weather stays (WEATHER_MAGE_STAYS); BB2025 prayers all last until the end of the game;
-    // cards are not held.
+    s.touchdown = Some(touchdown);
+    s.star = Some(false);
+    s.scorer = scorer;
+    s.next_sequence_pushed = true;
+    s.new_half = new_half;
+    s.end_game = end_game;
+    // `push_next_sequence`: with every kick-off it pushes.
+    s.remove_used_secret_weapons = drive_end && !end_game;
+    // `report_secret_weapons_used`, at every drive end (the end of the game too).
+    if drive_end {
+        report_secret_weapons_used(ctx);
+    }
+    finish(ctx, e, &mut s)
+}
+
+/// `handle_command`: the answer to the open secret-weapon gate, then `execute_step` from the
+/// gates on (`withinSecretWeaponHandling`).
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
+    let mut s = state_of(e);
+    // The gates wait after the first pass at a drive end that is not the end of the game. (A
+    // step waiting for the Star of the Show answer has pushed nothing yet.)
+    if !s.next_sequence_pushed
+        || s.star != Some(false)
+        || s.end_game
+        || !(s.new_half || s.touchdown == Some(true))
+        || s.touchdown.is_none()
+    {
+        return Flow::Unported;
+    }
+    // The gate that waits: the first without a value, in the order `secret_weapon_gates` asks.
+    let (bribe, home) = if s.argue[1].is_none() {
+        (false, false)
+    } else if s.argue[0].is_none() {
+        (false, true)
+    } else if s.bribes[1].is_none() {
+        (true, false)
+    } else if s.bribes[0].is_none() {
+        (true, true)
+    } else {
+        return Flow::Unported;
+    };
+    // The players the answer names, in its order.
+    let mut named = [NO_SLOT; crate::geom::Path::CAP];
+    let n = match a.kind {
+        act::ARGUE_THE_CALL | act::USE_BRIBE => {
+            if a.a != 0 {
+                named[0] = (a.a - 1) as Slot;
+            }
+            (a.a != 0) as usize
+        }
+        act::ARGUE_PLAYERS | act::BRIBE_PLAYERS => {
+            let squares = a.path.as_slice();
+            let mut i = 0;
+            while i < squares.len() {
+                named[i] = squares[i].x as Slot;
+                i += 1;
+            }
+            squares.len()
+        }
+        _ => return Flow::Unported,
+    };
+    let is_bribe = matches!(a.kind, act::USE_BRIBE | act::BRIBE_PLAYERS);
+    if is_bribe != bribe {
+        return Flow::Unported;
+    }
+    // A player of the other team is skipped by the engine but kept in its sets, and a slot
+    // beyond the sets' words cannot be kept: neither is held.
+    for slot in &named[..n] {
+        if *slot as usize >= SLOTS || is_home_slot(*slot) != home || *slot as usize % TEAM_SLOTS >= SET_SLOTS {
+            return Flow::Unported;
+        }
+    }
+    // `execute_step`: the turn number is captured again while it is 0.
+    if s.turn_nr == 0 {
+        s.turn_nr = ctx.pos.turn[!ctx.pos.g.home_playing as usize].turn_nr;
+        s.half = ctx.pos.g.half as i16;
+    }
+    let answered = if bribe {
+        // The answer counts when the team's set holds the named inducement "bribes" with the
+        // usage AVOID_BAN; with a bribe left (the question was asked) it does.
+        match bribes_left(&ctx.pos, home) {
+            Some(left) if left > 0 => {}
+            _ => return Flow::Unported,
+        }
+        s.within = true;
+        use_secret_weapon_bribes(ctx, &mut s, home, &named[..n])
+    } else {
+        let r = argue_the_call(ctx, &mut s, home, &named[..n]);
+        s.within = true;
+        r
+    };
+    if answered.is_err() {
+        return Flow::Unported;
+    }
+    finish(ctx, e, &mut s)
+}
+
+/// The uses the team's bribes have left (`Inducement::get_uses_left`); `None` while the set
+/// does not hold them as the one inducement "bribes".
+fn bribes_left(pos: &Position, home: bool) -> Option<i8> {
+    let t = &pos.turn[!home as usize];
+    if t.bribes_used < 0 {
+        return None;
+    }
+    Some(if t.bribes > t.bribes_used { t.bribes - t.bribes_used } else { 0 })
+}
+
+#[inline]
+fn weapon_flag(pos: &Position, slot: Slot) -> bool {
+    pos.g.secret_weapon_used[slot as usize / TEAM_SLOTS] >> (slot as usize % TEAM_SLOTS) & 1 == 1
+}
+
+#[inline]
+fn clear_weapon_flag(pos: &mut Position, slot: Slot) {
+    pos.g.secret_weapon_used[slot as usize / TEAM_SLOTS] &= !(1 << (slot as usize % TEAM_SLOTS));
+}
+
+/// `StepEndTurn::report_secret_weapons_used`: per player marked as having used a secret weapon
+/// (home team first) whose weapon has a penalty value, 2d6; the mark stays when the total
+/// reaches the value. A weapon without a value keeps its mark without a roll.
+fn report_secret_weapons_used<D: Dice>(ctx: &mut Ctx<D>) {
+    let mut s = 0;
+    while s < SLOTS {
+        let slot = s as Slot;
+        s += 1;
+        if !weapon_flag(&ctx.pos, slot) {
+            continue;
+        }
+        let p = &ctx.pos.players[slot as usize];
+        let penalty = p.weapon_penalty as i32;
+        if p.has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE) && penalty > 0 {
+            let total = ctx.dice.d6(RollKind::Other) + ctx.dice.d6(RollKind::Other);
+            if total < penalty {
+                clear_weapon_flag(&mut ctx.pos, slot);
+            }
+        }
+    }
+}
+
+/// `StepEndTurn::secret_weapon_player_ids` (bb2025): the team's players marked as having used a
+/// secret weapon that are no casualty and not banned, as a bit a team slot. A player with an
+/// unused skill that ignores the first send-off (I'll be back!) spends it here instead: the
+/// mark is taken away and the skill is used. `Err`: one of the players is beyond the team
+/// slots the step's sets hold.
+fn secret_weapon_players(pos: &mut Position, home: bool) -> Result<u16, Unported> {
+    let base = if home { 0 } else { TEAM_SLOTS };
+    let mut out = 0u32;
+    let mut i = 0;
+    while i < TEAM_SLOTS {
+        let slot = (base + i) as Slot;
+        i += 1;
+        if !weapon_flag(pos, slot) {
+            continue;
+        }
+        // No state: removed (`unwrap_or(true)`).
+        let Some(state) = pos.board.state(slot) else { continue };
+        if state.is_casualty() || state.base() == BANNED {
+            continue;
+        }
+        // The first unused skill of the player with the property.
+        let p = &pos.players[slot as usize];
+        let mut ignore = None;
+        if p.has_prop(prop::IGNORE_FIRST_SECRET_WEAPON_SENT_OFF) {
+            let mut k = 0;
+            while k < SkillId::COUNT {
+                let sk = SkillId::ALL[k];
+                k += 1;
+                if p.has_skill(sk)
+                    && !pos.used[slot as usize].has(sk)
+                    && skill_props(sk).has(prop::IGNORE_FIRST_SECRET_WEAPON_SENT_OFF)
+                {
+                    ignore = Some(sk);
+                    break;
+                }
+            }
+        }
+        match ignore {
+            Some(sk) => {
+                clear_weapon_flag(pos, slot);
+                pos.used[slot as usize].insert(sk);
+            }
+            None => out |= 1 << (slot as usize % TEAM_SLOTS),
+        }
+    }
+    if out >> SET_SLOTS != 0 {
+        return Err(Unported("a secret weapon beyond the team slots the step's sets hold"));
+    }
+    Ok(out as u16)
+}
+
+/// `players_for_argue`.
+fn players_for_argue(pos: &mut Position, s: &State, home: bool) -> Result<u16, Unported> {
+    Ok(secret_weapon_players(pos, home)? & !s.argued[!home as usize])
+}
+
+/// `players_for_bribe`.
+fn players_for_bribe(pos: &mut Position, s: &State, home: bool) -> Result<u16, Unported> {
+    Ok(secret_weapon_players(pos, home)? & !s.failed[!home as usize])
+}
+
+/// `ask_for_argue_the_call`: the question is asked with the option on, a weapon left to argue
+/// for and the coach not banned.
+fn ask_for_argue_the_call(pos: &mut Position, s: &State, home: bool) -> Result<bool, Unported> {
+    if pos.g.options & opt::ARGUE_THE_CALL == 0 {
+        return Ok(false);
+    }
+    let players = players_for_argue(pos, s, home)?;
+    Ok(players != 0 && !pos.turn[!home as usize].flag(td::COACH_BANNED))
+}
+
+/// `ask_for_secret_weapon_bribes`: the question is asked with a weapon left to bribe for and a
+/// bribe left.
+fn ask_for_secret_weapon_bribes(pos: &mut Position, s: &State, home: bool) -> Result<bool, Unported> {
+    if players_for_bribe(pos, s, home)? == 0 {
+        return Ok(false);
+    }
+    match bribes_left(pos, home) {
+        None => Err(Unported("bribes that are not the one inducement")),
+        Some(left) => Ok(left > 0),
+    }
+}
+
+/// `argue_the_call` (bb2025), the answer to the argue question: the players are kept as
+/// argued; the question is answered when nobody is left to argue for or nobody was named; a
+/// d6 per player named while the coach is not banned.
+fn argue_the_call<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool, named: &[Slot]) -> Result<(), Unported> {
+    let t = !home as usize;
+    let provided = !named.is_empty();
+    for slot in named {
+        s.argued[t] |= 1 << (*slot as usize % TEAM_SLOTS);
+    }
+    if players_for_argue(&mut ctx.pos, s, home)? == 0 || !provided {
+        s.argue[t] = Some(provided);
+    }
+    for slot in named {
+        loop {
+            if ctx.pos.turn[t].flag(td::COACH_BANNED) {
+                break;
+            }
+            // The bonus and the re-roll of a team with several such inducements are not held.
+            if ctx.pos.g.argue_unheld {
+                return Err(Unported("argue the call with several inducements of a usage"));
+            }
+            let roll = ctx.dice.d6(RollKind::Other);
+            let friends = ctx.pos.g.friends_with_ref[t];
+            let modified = if friends && roll > 1 { roll + 1 } else { roll } + ctx.pos.turn[t].argue_bonus as i32;
+            if modified > 5 {
+                clear_weapon_flag(&mut ctx.pos, *slot);
+            }
+            // The natural roll bans the coach (ARGUE_THE_CALL_NATURAL_BAN), so a natural 1 with
+            // a Bribery and Corruption re-roll left is re-rolled at once (`re_roll_argue`: one
+            // use, then `argue_the_call` for this player again).
+            if roll == 1 && ctx.pos.turn[t].bribery_left > 0 {
+                ctx.pos.turn[t].bribery_left -= 1;
+                if players_for_argue(&mut ctx.pos, s, home)? == 0 {
+                    s.argue[t] = Some(true);
+                }
+                continue;
+            }
+            if roll < 2 {
+                ctx.pos.turn[t].set_flag(td::COACH_BANNED, true);
+            }
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `use_secret_weapon_bribes`, the answer to the bribe question: with enough bribes left one
+/// is used per player named and a d6 rolled for each (a 1 fails; with
+/// ONLY_ONE_BRIBE_PER_SEND_OFF the player is not offered again); the question is answered when
+/// nobody is left to bribe for or nobody was named.
+fn use_secret_weapon_bribes<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool, named: &[Slot]) -> Result<(), Unported> {
+    let t = !home as usize;
+    let n = named.len();
+    let Some(left) = bribes_left(&ctx.pos, home) else {
+        return Err(Unported("bribes that are not the one inducement"));
+    };
+    if n > 0 && left as usize >= n {
+        ctx.pos.turn[t].bribes_used += n as i8;
+        for slot in named {
+            if ctx.dice.d6(RollKind::Other) > 1 {
+                clear_weapon_flag(&mut ctx.pos, *slot);
+            } else if ctx.pos.g.options & opt::ONLY_ONE_BRIBE_PER_SEND_OFF != 0 {
+                s.failed[t] |= 1 << (*slot as usize % TEAM_SLOTS);
+            }
+        }
+    }
+    if players_for_bribe(&mut ctx.pos, s, home)? == 0 || n == 0 {
+        s.bribes[t] = Some(n != 0);
+        s.failed = [0; 2];
+    }
+    Ok(())
+}
+
+/// `secret_weapon_gates`: argue the call away, home, then the bribes away, home; each is asked
+/// only at a drive end that is not the end of the game (`ask`). `Ok(true)`: a question waits.
+/// (`re_roll_argue_failures` never has a natural one to ask for: see `argue_the_call`.)
+fn secret_weapon_gates(pos: &mut Position, s: &mut State, ask: bool) -> Result<bool, Unported> {
+    // Away is 1, home is 0.
+    if s.argue[1].is_none() {
+        s.argue[1] = Some(false);
+        if ask && ask_for_argue_the_call(pos, s, false)? {
+            s.argue[1] = None;
+        }
+    }
+    if s.argue[0].is_none() && s.argue[1].is_some() {
+        s.argue[0] = Some(false);
+        if ask && ask_for_argue_the_call(pos, s, true)? {
+            s.argue[0] = None;
+        }
+    }
+    let argued = s.argue[0].is_some() && s.argue[1].is_some();
+    if s.bribes[1].is_none() && argued {
+        s.bribes[1] = Some(false);
+        if ask && ask_for_secret_weapon_bribes(pos, s, false)? {
+            s.bribes[1] = None;
+        }
+    }
+    if s.bribes[0].is_none() && s.bribes[1].is_some() && argued {
+        s.bribes[0] = Some(false);
+        if ask && ask_for_secret_weapon_bribes(pos, s, true)? {
+            s.bribes[0] = None;
+        }
+    }
+    Ok(s.argue[0].is_none() || s.argue[1].is_none() || s.bribes[0].is_none() || s.bribes[1].is_none())
+}
+
+/// `remove_used_secret_weapons`: every player still marked (home team first) loses the mark
+/// and, unless he is a casualty or banned already, is BANNED and boxed.
+fn remove_used_secret_weapons(pos: &mut Position) {
+    let mut s = 0;
+    while s < SLOTS {
+        let slot = s as Slot;
+        s += 1;
+        if !weapon_flag(pos, slot) {
+            continue;
+        }
+        clear_weapon_flag(pos, slot);
+        let Some(state) = pos.board.state(slot) else { continue };
+        if state.is_casualty() || state.base() == BANNED {
+            continue;
+        }
+        pos.board.set_state(slot, state.change_base(BANNED));
+        put_player_into_box(pos, slot);
+    }
+}
+
+/// `execute_step` from the secret-weapon gates on: the gates (a wait), then with all four
+/// choices made the send-off, the end of the drive and the start of the turn.
+fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State) -> Flow {
+    let touchdown = s.touchdown == Some(true);
+    let (new_half, end_game) = (s.new_half, s.end_game);
+    let drive_end = touchdown || new_half;
+    // `is_end_of_game` is `end_game` on every path that gets here (`drive_end_is_held`: the
+    // half is 1 or 2, a half-2 tie with overtime is unported): in half 1 both are false; in
+    // half 2 a new half is both, and a touchdown that leaves a turn to play is neither.
+    let ask = drive_end && !end_game;
+    match secret_weapon_gates(&mut ctx.pos, s, ask) {
+        Err(_) => return Flow::Unported,
+        Ok(true) => return if store(e, s) { Flow::Continue } else { Flow::Unported },
+        Ok(false) => {}
+    }
+    if ask {
+        remove_used_secret_weapons(&mut ctx.pos);
+    }
+    // The weather stays (WEATHER_MAGE_STAYS); BB2025 prayers all last until the end of the
+    // game; cards are not held.
     if drive_end {
         recover_knockouts_and_fainting(ctx);
         let pos = &mut ctx.pos;
@@ -463,15 +981,14 @@ fn reset_used(pos: &mut Position, skills: &[SkillId]) {
 }
 
 /// Whether the end of this drive is made of state `Position` holds. Not held, and so unported:
-/// a zapped player, a used secret weapon (its ban roll, the argue
-/// and bribe prompts, the send-off); the end of the second half or of overtime (the end of the
-/// game, or the overtime kick-off with its coin toss); a touchdown in overtime (golden goal);
+/// a zapped player; the end of the second half drawn with overtime (the overtime kick-off with
+/// its coin toss) and the end of overtime; a touchdown in overtime (golden goal);
 /// at a new half the uses of a CONDITIONAL_REROLL inducement, a used skill whose usage type
 /// the generated table may not list, and the partner enhancement
 /// (`reducesLonerRollIfPartnerIsHurt`); a half that ends outside REGULAR mode without a
 /// touchdown.
 fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
-    if pos.g.drive_end_unheld || pos.g.secret_weapon_used != [0; 2] {
+    if pos.g.drive_end_unheld {
         return false;
     }
     if new_half {
@@ -923,7 +1440,9 @@ mod tests {
         pos.move_squares.add(MoveSq { c: Coord::new(3, 3), dodge: 0, gfi: 0 });
         let (flow, e, fx) = run(&mut c);
         assert_eq!(flow, Flow::Next);
-        assert_eq!((e.p[TURN_NR], e.p[HALF]), (3, 1));
+        // (A step that ends writes only what it captured at its start.)
+        let s = state_of(&e);
+        assert_eq!((s.turn_nr, s.half), (3, 1));
         let pos = &c.pos;
         assert!(!pos.g.home_playing);
         assert_eq!(pos.g.turn_mode, TurnMode::Regular);
@@ -1234,8 +1753,13 @@ mod tests {
         touchdown(&mut c);
         c.pos.players[46] = weapon;
         place(&mut c.pos, 46, 5, 5, PRONE);
-        assert_eq!(run(&mut c).0, Flow::Unported);
-        assert_eq!(c.pos.g.secret_weapon_used, [0, 1 << 14]);
+        // `secret_weapon_player_is_banned_at_the_drive_end`: nothing to argue with (the option
+        // is off) and no bribe: the weapon is sent off.
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!(c.pos.g.secret_weapon_used, [0, 0]);
+        assert_eq!(c.pos.board.state(46).unwrap().base(), BANNED);
+        assert_eq!(c.pos.board.coord(46), Coord::new(crate::geom::BAN_AWAY_X, 0));
+        assert_eq!(c.dice.calls, 0);
         // A Wisdom of the White Dwarf grant.
         let mut c = ctx();
         c.pos.players[6].wisdom_granted = true;
@@ -1256,8 +1780,221 @@ mod tests {
         assert_eq!(c.pos.board.state(40).unwrap().0, STANDING | BIT_ACTIVE);
         // A step that ran before.
         let mut c = ctx();
-        let mut e = Entry::new(StepId::EndTurn).with(HALF, 1);
+        let mut e = Entry::new(StepId::EndTurn).with(W0, 1);
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+    }
+
+    fn weapon(penalty: i8, extra: &[SkillId]) -> PlayerData {
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::SecretWeapon);
+        for k in extra {
+            skills.insert(*k);
+        }
+        let mut p = PlayerData::new([0; 5], skills, PropSet::EMPTY);
+        p.weapon_penalty = penalty;
+        p
+    }
+
+    fn argue(c: &mut Ctx<SeededDice>, e: &mut Entry, slot: Option<Slot>) -> Flow {
+        command(c, e, &Action::new(act::ARGUE_THE_CALL, slot.map_or(0, |s| s as i16 + 1), 0), &mut Fx::new())
+    }
+
+    /// The payload holds every state the step can be in, and a fresh entry is the engine
+    /// step's default.
+    #[test]
+    fn the_state_round_trips_through_the_payload() {
+        let fresh = state_of(&Entry::new(StepId::EndTurn));
+        assert_eq!((fresh.half, fresh.turn_nr, fresh.scorer), (0, 0, NO_SLOT));
+        assert_eq!((fresh.touchdown, fresh.argue, fresh.bribes, fresh.star), (None, [None; 2], [None; 2], None));
+        assert!(!fresh.next_sequence_pushed && !fresh.remove_used_secret_weapons && !fresh.new_half && !fresh.end_game && !fresh.within);
+        let s = State {
+            half: 2,
+            turn_nr: 8,
+            scorer: 63,
+            next_sequence_pushed: true,
+            remove_used_secret_weapons: true,
+            new_half: true,
+            end_game: false,
+            within: true,
+            touchdown: Some(true),
+            argue: [None, Some(true)],
+            bribes: [Some(false), None],
+            star: Some(false),
+            argued: [1 << 15 | 1, 2],
+            failed: [4, 1 << 15],
+        };
+        let mut e = Entry::new(StepId::EndTurn);
+        assert!(store(&mut e, &s));
+        assert_eq!(state_of(&e), s);
+        // A value the words cannot hold is not written.
+        assert!(!store(&mut e, &State { turn_nr: 64, ..s }));
+        assert_eq!(state_of(&e), s);
+    }
+
+    /// step_end_turn.rs `the_kickoff_is_pushed_once_before_the_argue_the_call_dialogs`,
+    /// `argue_the_call_*`: the step waits at the away gate with the kick-off pushed, the roll
+    /// decides (6 keeps the weapon, 1 bans the coach), then the home gate, then the send-off.
+    #[test]
+    fn the_argue_gates_wait_away_first_then_home() {
+        for seed in 0..40 {
+            let mut c = ctx();
+            c.dice = SeededDice::new(seed);
+            touchdown(&mut c);
+            c.pos.g.options |= opt::ARGUE_THE_CALL;
+            c.pos.players[6] = weapon(0, &[]);
+            c.pos.players[46] = weapon(0, &[]);
+            place(&mut c.pos, 6, 5, 5, STANDING);
+            place(&mut c.pos, 46, 6, 5, PRONE);
+            let roll = SeededDice::new(seed).d6(RollKind::Other);
+            let (flow, mut e, fx) = run(&mut c);
+            assert_eq!(flow, Flow::Continue);
+            assert_eq!(fx.pushed().len(), 20);
+            let s = state_of(&e);
+            assert_eq!((s.touchdown, s.star, s.argue, s.bribes), (Some(true), Some(false), [None, None], [None, None]));
+            assert!(s.next_sequence_pushed && s.remove_used_secret_weapons && !s.within && !s.new_half && !s.end_game);
+            assert_eq!((s.scorer, s.turn_nr, s.half), (5, 3, 1));
+            assert_eq!((c.dice.calls, c.pos.g.secret_weapon_used), (0, [1 << 6, 1 << 14]));
+            // A bribe is not the answer to the argue gate; neither is a home player.
+            let mut pc = Ctx { pos: c.pos, dice: SeededDice::new(seed), path: Path::EMPTY };
+            assert_eq!(command(&mut pc, &mut e.clone(), &Action::new(act::USE_BRIBE, 0, 0), &mut Fx::new()), Flow::Unported);
+            assert_eq!(argue(&mut pc, &mut e.clone(), Some(6)), Flow::Unported);
+            // The away coach argues for his weapon.
+            assert_eq!(argue(&mut c, &mut e, Some(46)), Flow::Continue);
+            let s = state_of(&e);
+            assert_eq!((s.argue, s.argued, s.within), ([None, Some(true)], [0, 1 << 14], true));
+            assert_eq!(c.dice.calls, 1);
+            assert_eq!(c.pos.g.secret_weapon_used[1] != 0, roll < 6);
+            assert_eq!(c.pos.turn[1].flag(td::COACH_BANNED), roll == 1);
+            // The home coach does not.
+            assert_eq!(argue(&mut c, &mut e, None), Flow::Next);
+            assert_eq!(c.dice.calls, 1);
+            assert_eq!(c.pos.g.secret_weapon_used, [0, 0]);
+            assert_eq!(c.pos.board.state(6).unwrap().base(), BANNED);
+            assert_eq!(c.pos.board.coord(6).x, crate::geom::BAN_HOME_X);
+            assert_eq!(c.pos.board.state(46).unwrap().base(), if roll < 6 { BANNED } else { RESERVE });
+            assert_eq!((c.pos.g.turn_mode, c.pos.g.score), (TurnMode::Setup, [1, 0]));
+        }
+    }
+
+    /// `argue_the_call` with Friends with the Ref (+1 unless the roll is 1) and a Bribery and
+    /// Corruption re-roll (a natural 1 is rolled again, one use).
+    #[test]
+    fn friends_with_the_ref_and_bribery_and_corruption_change_the_argue_roll() {
+        let (mut fives, mut ones) = (0, 0);
+        for seed in 0..200 {
+            let mut c = ctx();
+            c.dice = SeededDice::new(seed);
+            touchdown(&mut c);
+            c.pos.g.options |= opt::ARGUE_THE_CALL;
+            c.pos.g.friends_with_ref[1] = true;
+            c.pos.turn[1].bribery_left = 1;
+            c.pos.players[46] = weapon(0, &[]);
+            place(&mut c.pos, 46, 6, 5, PRONE);
+            let mut d = SeededDice::new(seed);
+            let (first, second) = (d.d6(RollKind::Other), d.d6(RollKind::Other));
+            let (flow, mut e, _) = run(&mut c);
+            assert_eq!(flow, Flow::Continue);
+            assert_eq!(argue(&mut c, &mut e, Some(46)), Flow::Next);
+            let last = if first == 1 { second } else { first };
+            assert_eq!(c.dice.calls, 1 + (first == 1) as u64);
+            assert_eq!(c.pos.turn[1].bribery_left, (first != 1) as i8);
+            assert_eq!(c.pos.turn[1].flag(td::COACH_BANNED), last == 1);
+            assert_eq!(c.pos.board.state(46).unwrap().base(), if last >= 5 { RESERVE } else { BANNED }, "seed {seed}");
+            fives += (last == 5) as u32;
+            ones += (first == 1) as u32;
+        }
+        assert!(fives > 0 && ones > 0);
+    }
+
+    /// `report_secret_weapons_used`: 2d6 against the penalty value, the weapon stays marked
+    /// when the total reaches it. `use_secret_weapon_bribes`: a bribe a player, a d6 each, a
+    /// 1 fails.
+    #[test]
+    fn the_penalty_roll_and_the_bribes() {
+        let (mut kept, mut lost) = (0, 0);
+        for seed in 0..60 {
+            let mut c = ctx();
+            c.dice = SeededDice::new(seed);
+            touchdown(&mut c);
+            c.pos.turn[1].bribes = 3;
+            c.pos.players[44] = weapon(8, &[]);
+            c.pos.players[45] = weapon(0, &[]);
+            c.pos.players[46] = weapon(0, &[]);
+            for s in [44, 45, 46] {
+                place(&mut c.pos, s, s as i8 - 40, 5, STANDING);
+            }
+            // A weapon beyond the team slots the step's sets hold is handed back.
+            if seed == 0 {
+                let mut far = Ctx { pos: c.pos, dice: SeededDice::new(seed), path: Path::EMPTY };
+                far.pos.players[48] = weapon(0, &[]);
+                place(&mut far.pos, 48, 9, 5, STANDING);
+                assert_eq!(run(&mut far).0, Flow::Unported);
+            }
+            let mut d = SeededDice::new(seed);
+            let total = d.d6(RollKind::Other) + d.d6(RollKind::Other);
+            let (flow, mut e, _) = run(&mut c);
+            assert_eq!(flow, Flow::Continue);
+            assert_eq!(c.dice.calls, 2);
+            assert_eq!(c.pos.g.secret_weapon_used, [0, (total >= 8) as u32 * (1 << 12) | 3 << 13]);
+            let s = state_of(&e);
+            assert_eq!((s.argue, s.bribes), ([Some(false), Some(false)], [None, None]));
+            // An argue answer is not the answer to the bribe gate.
+            assert_eq!(argue(&mut Ctx { pos: c.pos, dice: SeededDice::new(0), path: Path::EMPTY }, &mut e.clone(), None), Flow::Unported);
+            let a = Action { path: pick_me_up::selection(&[46, 45]).unwrap(), ..Action::new(act::BRIBE_PLAYERS, 0, 0) };
+            let (r46, r45) = (d.d6(RollKind::Other), d.d6(RollKind::Other));
+            let flow = command(&mut c, &mut e, &a, &mut Fx::new());
+            assert_eq!(c.dice.calls, 4);
+            assert_eq!(c.pos.turn[1].bribes_used, 2);
+            let open = total >= 8;
+            // With a weapon still marked the gate asks again (a bribe is left).
+            let again = open || r45 == 1 || r46 == 1;
+            assert_eq!(flow, if again { Flow::Continue } else { Flow::Next }, "seed {seed}");
+            if again {
+                assert_eq!(state_of(&e).bribes, [None, None]);
+                assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_BRIBE, 0, 0), &mut Fx::new()), Flow::Next);
+                assert_eq!(c.pos.turn[1].bribes_used, 2);
+                kept += 1;
+            } else {
+                lost += 1;
+            }
+            assert_eq!(c.pos.board.state(44).unwrap().base(), if open { BANNED } else { RESERVE });
+            assert_eq!(c.pos.board.state(45).unwrap().base(), if r45 > 1 { RESERVE } else { BANNED });
+            assert_eq!(c.pos.board.state(46).unwrap().base(), if r46 > 1 { RESERVE } else { BANNED });
+            assert_eq!(c.pos.g.secret_weapon_used, [0, 0]);
+        }
+        assert!(kept > 0 && lost > 0);
+    }
+
+    /// `secret_weapon_player_ids`: an unused I'll be back! is spent in place of the send-off,
+    /// before anything is asked; `is_end_of_game`: at the end of the game the weapons are
+    /// rolled for and nothing else.
+    #[test]
+    fn ill_be_back_and_the_end_of_the_game() {
+        let mut c = ctx();
+        touchdown(&mut c);
+        c.pos.g.options |= opt::ARGUE_THE_CALL;
+        c.pos.players[46] = weapon(0, &[SkillId::IllBeBack]);
+        place(&mut c.pos, 46, 6, 5, STANDING);
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert!(c.pos.used[46].has(SkillId::IllBeBack));
+        assert_eq!(c.pos.board.state(46).unwrap().base(), RESERVE);
+        assert_eq!(c.pos.g.secret_weapon_used, [0, 0]);
+        // The end of the game.
+        let mut c = ctx();
+        c.pos.g.half = 2;
+        c.pos.turn[0].turn_nr = 8;
+        c.pos.turn[1].turn_nr = 8;
+        c.pos.g.options |= opt::ARGUE_THE_CALL;
+        c.pos.players[46] = weapon(7, &[]);
+        c.pos.players[47] = weapon(0, &[]);
+        place(&mut c.pos, 46, 6, 5, STANDING);
+        place(&mut c.pos, 47, 7, 5, STANDING);
+        let (flow, _, fx) = run(&mut c);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.dice.calls, 2);
+        assert!(!fx.pushed().is_empty());
+        assert_eq!(c.pos.g.secret_weapon_used[1] & 1 << 15, 1 << 15);
+        assert_ne!(c.pos.board.state(47).unwrap().base(), BANNED);
     }
 
     /// The whole turn change on the machine: END_TURN pushes the Inducement sequence over

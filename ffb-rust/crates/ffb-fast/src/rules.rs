@@ -146,6 +146,14 @@ pub mod act {
     /// player's slot, `b` = the keyword (index of `state::keyword::NAMES`). Only
     /// `StepApothecary` takes it (the keyword to get even with).
     pub const KEYWORD_SELECTION: u8 = 35;
+    /// `Action::ArgueTheCall { player_ids }` with several players: the players in the
+    /// command's order in `Action::path` (`steps::pick_me_up::selection`). Only `StepEndTurn`
+    /// takes it (the secret weapons to argue for).
+    pub const ARGUE_PLAYERS: u8 = 36;
+    /// `Action::UseInducement` naming the inducement type "bribes" and no card, with several
+    /// players: the players in the command's order in `Action::path`. Only `StepEndTurn` takes
+    /// it (the secret weapons to bribe for).
+    pub const BRIBE_PLAYERS: u8 = 37;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /
