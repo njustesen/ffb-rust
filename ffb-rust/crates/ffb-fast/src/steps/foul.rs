@@ -9,10 +9,11 @@
 //!
 //! Not carried: the foul report, the sound.
 //!
-//! A fouler or a victim with a chainsaw fouls as without it (no `usingChainsaw`); a victim
+//! A fouler or a victim with a chainsaw fouls as without it unless `usingChainsaw`
+//! (`InjuryTypeFoulChainsaw`: the chainsaw's armour modifier, kind FOUL_CHAINSAW); a victim
 //! with Iron Hard Skin as `injury::handle_foul` describes.
 //!
-//! Unported: a foul with the chainsaw, a foul without an acting player, and what
+//! Unported: a foul without an acting player, and what
 //! `injury::handle_foul` does not hold (`Scalars::foul_unheld` covers END_TURN of the option
 //! CHAINSAW_TURNOVER "allAvBreaks" and the Fouling Frenzy injury type).
 //!
@@ -39,10 +40,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let fouler = ctx.pos.acting.slot;
-    if fouler == NO_SLOT || e.p[USING_CHAINSAW] != 0 {
+    if fouler == NO_SLOT {
         return Flow::Unported;
     }
-    let Some((injury, doubles)) = handle_foul(ctx, fouler, defender) else { return Flow::Unported };
+    let Some((injury, doubles)) = handle_foul(ctx, fouler, defender, e.p[USING_CHAINSAW] != 0) else { return Flow::Unported };
     fx.publish(ParamKey::FoulDoubles, doubles);
     let context = DropCtx {
         injury,
@@ -117,10 +118,13 @@ mod tests {
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::UsingChainsaw, v: 0 }), Recv::Consumed);
         assert_eq!(e, Entry::new(StepId::Foul));
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::UsingChainsaw, v: 1 }), Recv::Consumed);
-        let mut c = ctx(&[]);
+        // `chainsaw_foul_uses_foul_with_chainsaw_type`: with the flag the result is the
+        // chainsaw foul's (no chainsaw skill: no armour modifier, 4 + 4 against 9 holds).
+        let mut c = ctx(&[4, 4]);
         let mut fx = Box::new(Fx::new());
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
-        assert_eq!(c.dice.main_calls(), 0);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        let Some(Param { key: ParamKey::DropPlayerContext, v }) = fx.published(1) else { panic!("no context") };
+        assert_eq!(DropCtx::unpack(v).unwrap().injury.kind, kind::FOUL_CHAINSAW);
     }
 
     /// `drop_player_context_has_correct_defender_id` and the context of Java's four-argument

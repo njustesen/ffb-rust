@@ -662,6 +662,21 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 || game.turn_data_home.inducement_set.value(Usage::SPOT_FOUL) > 0
                 || game.turn_data_away.inducement_set.value(Usage::SPOT_FOUL) > 0
         },
+        // CHAINSAW_TURNOVER as `StepBlockChainsaw` and `StepFoulChainsaw` compare it.
+        chainsaw_turnover: {
+            use ffb_fast::state::chainsaw_turnover as ct;
+            use ffb_model::option::{game_option_id as id, game_option_string as text};
+            let v = game.options.get(id::CHAINSAW_TURNOVER).unwrap_or(text::CHAINSAW_TURNOVER_KICKBACK);
+            if v == text::CHAINSAW_TURNOVER_KICKBACK {
+                ct::KICKBACK
+            } else if v.eq_ignore_ascii_case(text::CHAINSAW_TURNOVER_NEVER) {
+                ct::NEVER
+            } else if v.eq_ignore_ascii_case(text::CHAINSAW_TURNOVER_ALL_AV_BREAKS) {
+                ct::ALL_AV_BREAKS
+            } else {
+                ct::OTHER
+            }
+        },
         // What `StepBribes::roll_argue` reads outside the position.
         friends_with_ref: [
             game.prayer_state.is_friends_with_ref(&game.team_home.id),

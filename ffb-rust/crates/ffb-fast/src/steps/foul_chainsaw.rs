@@ -1,30 +1,60 @@
 //! `StepFoulChainsaw`: `ffb-engine/src/step/mixed/foul/step_foul_chainsaw.rs`.
 //!
 //! Ported: the step of a fouler without an unused chainsaw, or of a foul that does not use
-//! it: the next step.
+//! it: the next step. The chainsaw roll, in full:
 //!
-//! Unported: the chainsaw roll (a fouler with an unused chainsaw who uses it).
+//! 1. the re-roll answer (`reroll::answered`, the re-rolled action CHAINSAW): declined, or a
+//!    source that does not work, is the kickback without a new roll;
+//! 2. one d6, 2 or more: USING_CHAINSAW true is published (`StepFoul` takes it), the next step;
+//! 3. a failed first roll: no skill re-rolls the chainsaw (`find_skill_reroll_source` finds
+//!    none), so the team re-roll offer (`reroll::ask`); else, like a failed re-roll, the
+//!    kickback: `InjuryTypeChainsaw` on the fouler without an attacker, mode ATTACKER
+//!    (`injury::handle_chainsaw`, kind CHAINSAW_FOUL_KICKBACK). The turn ends when he holds
+//!    the ball (the ball on his square) or the armour broke and the option is not "never";
+//!    armour that held with the option "kickback" publishes END_TURN first. Its drop-player
+//!    context (CHAINSAW_KICKBACK_KNOCKS_DOWN: no armour break required; eligible for Safe
+//!    Pair of Hands) goes to the label on failure. Then the next step.
 //!
-//! Payload: the label to go to on a failure and the chainsaw flag.
+//! Not carried: the chainsaw roll report, the sound. `modifiedInjuryEndsTurn` (true) is read
+//! only with a modified injury, which `handle_chainsaw` does not make.
+//!
+//! Unported: a label on failure other than APOTHECARY_ATTACKER; an option CHAINSAW_TURNOVER
+//! the steps do not name; an offer `reroll::offer` does not decide; an injury
+//! `injury::handle_chainsaw` does not hold; a command other than the two re-roll answers.
+//!
+//! Payload: the label to go to on a failure, the chainsaw flag, the re-roll state ([`RR`],
+//! `reroll` convention, shift 0).
 
 use crate::board::NO_SLOT;
-use crate::dice::Dice;
-use crate::enums::ParamKey;
+use crate::dice::{Dice, RollKind};
+use crate::enums::{ApothecaryMode, Label, ParamKey};
+use crate::geom::Coord;
+use crate::injury::{handle_chainsaw, kind, DropCtx};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
-use crate::rules::Ctx;
+use crate::reroll::{self, action, Answered, Offer};
+use crate::rules::{Action, Ctx};
 use crate::stack::Entry;
+use crate::state::chainsaw_turnover;
+use crate::steps::block_chainsaw::MINIMUM_ROLL;
 use crate::steps::Field;
 
 pub const GOTO_ON_FAILURE: usize = 0;
 pub const USING_CHAINSAW: usize = 1;
+/// The re-roll state (`reroll` payload convention, shift 0).
+pub const RR: usize = 2;
 
-pub const FIELDS: &[Field] = &[Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE), Field::flag("usingChainsaw", USING_CHAINSAW)];
-/// `AbstractStepWithReRoll`'s keys: the step never waits for a re-roll answer here.
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+pub const FIELDS: &[Field] = &[
+    Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
+    Field::flag("usingChainsaw", USING_CHAINSAW),
+    reroll::action_field(RR, 0),
+    reroll::source_field(RR, 0),
+];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
 /// `start` (`execute_step`).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = ctx.pos.acting.slot;
     if slot == NO_SLOT {
         return Flow::Next;
@@ -32,7 +62,57 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if !ctx.pos.has_unused_prop(slot, prop::BLOCKS_LIKE_CHAINSAW) || e.p[USING_CHAINSAW] == 0 {
         return Flow::Next;
     }
-    Flow::Unported
+    let turnover = ctx.pos.g.chainsaw_turnover;
+    if Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) != kind::context_label(kind::CHAINSAW_FOUL_KICKBACK, ApothecaryMode::Attacker)
+        || turnover == chainsaw_turnover::OTHER
+    {
+        return Flow::Unported;
+    }
+    let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::CHAINSAW) {
+        Answered::Unknown => return Flow::Unported,
+        Answered::Failed => None,
+        Answered::ReRoll => Some(true),
+        Answered::First => Some(false),
+    };
+    if let Some(re_rolled) = re_rolled {
+        let roll = ctx.dice.d6(RollKind::Other);
+        if roll >= MINIMUM_ROLL {
+            fx.publish(ParamKey::UsingChainsaw, 1);
+            return Flow::Next;
+        }
+        if !re_rolled {
+            match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::CHAINSAW) {
+                Offer::Unknown => return Flow::Unported,
+                Offer::Asked => return Flow::Continue,
+                Offer::None => {}
+            }
+        }
+    }
+    let Some(injury) = handle_chainsaw(ctx, NO_SLOT, slot, kind::CHAINSAW_FOUL_KICKBACK) else { return Flow::Unported };
+    let c = ctx.pos.board.coord(slot);
+    let has_ball = c != Coord::NONE && ctx.pos.g.ball == c;
+    let end_turn = has_ball || (injury.armor_broken && turnover != chainsaw_turnover::NEVER);
+    if !injury.armor_broken && turnover == chainsaw_turnover::KICKBACK {
+        fx.publish(ParamKey::EndTurn, 1);
+    }
+    let context = DropCtx {
+        injury,
+        end_turn,
+        eligible_for_safe_pair_of_hands: true,
+        requires_armour_break: false,
+        already_dropped: false,
+        end_turn_without_knockdown: false,
+    };
+    fx.publish(ParamKey::DropPlayerContext, context.pack());
+    Flow::Next
+}
+
+/// `handle_command`: a declined offer clears the source; the step runs again.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if !reroll::answer(&mut e.p[RR], 0, a.kind) {
+        return Flow::Unported;
+    }
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -49,28 +129,121 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 mod tests {
     use super::*;
     use crate::dice::SeededDice;
-    use crate::enums::{Label, SkillId, StepId};
+    use crate::enums::{SkillId, StepId};
     use crate::geom::Path;
-    use crate::state::{Position, SkillSet};
+    use crate::pstate::{PState, STANDING, STUNNED, UNKNOWN};
+    use crate::rules::act;
+    use crate::state::{stat, Position, SkillSet};
+
+    const FOULER: u8 = 4;
 
     /// `set_parameter_using_chainsaw_accepted`, `set_parameter_goto_label_accepted`; without a
-    /// chainsaw in use the step goes on, and the chainsaw roll is not ported.
+    /// chainsaw in use the step goes on.
     #[test]
-    fn only_a_foul_without_the_chainsaw_is_played() {
+    fn a_foul_without_the_chainsaw_goes_on() {
         let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: Path::EMPTY };
         let mut fx = Box::new(Fx::new());
         let mut e = Entry::new(StepId::FoulChainsaw);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFailure, v: Label::APOTHECARY_ATTACKER as i32 }), Recv::Pass);
         assert_eq!(e.p[GOTO_ON_FAILURE], Label::APOTHECARY_ATTACKER as i16);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
-        c.pos.acting.slot = 4;
+        c.pos.acting.slot = FOULER;
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::Chainsaw);
-        c.pos.players[4].set_skills(skills);
+        c.pos.players[FOULER as usize].set_skills(skills);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::UsingChainsaw, v: 1 }), Recv::Pass);
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
+        c.pos.used[FOULER as usize].insert(SkillId::Chainsaw);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         assert_eq!(c.dice.calls, 0);
+    }
+
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            0
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    fn fixed(rolls: &'static [i32], rerolls: i8) -> (Ctx<Fixed>, Entry) {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.acting.slot = FOULER;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Chainsaw);
+        pos.players[FOULER as usize].set_skills(skills);
+        pos.players[FOULER as usize].stats[stat::AV] = 9;
+        pos.board.set_coord(FOULER, Coord::new(5, 5));
+        pos.board.set_state(FOULER, PState(STANDING));
+        pos.turn[0].rerolls = rerolls;
+        let mut e = Entry::new(StepId::FoulChainsaw);
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFailure, v: Label::APOTHECARY_ATTACKER as i32 });
+        set_param(&mut e, &Param { key: ParamKey::UsingChainsaw, v: 1 });
+        (Ctx { pos, dice: Fixed(rolls, 0), path: Path::EMPTY }, e)
+    }
+
+    /// `successful_chainsaw_roll_publishes_using_chainsaw`: a roll of 2 publishes
+    /// USING_CHAINSAW true and goes on.
+    #[test]
+    fn a_successful_roll_hands_the_chainsaw_on() {
+        let (mut c, mut e) = fixed(&[2], 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::UsingChainsaw, v: 1 }));
+        assert!(fx.published(1).is_none());
+    }
+
+    /// `failed_chainsaw_kickback_without_armour_break_ends_turn_under_kickback`,
+    /// `failed_chainsaw_kickback_breaking_armour_ends_turn`: a roll of 1 without a re-roll: the
+    /// fouler's own injury without an attacker, mode ATTACKER; armour held with the default
+    /// option publishes END_TURN before the context; broken armour ends the turn in the
+    /// context.
+    #[test]
+    fn a_failed_roll_kicks_back() {
+        let (mut c, mut e) = fixed(&[1, 2, 2], 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+        let Some(Param { key: ParamKey::DropPlayerContext, v }) = fx.published(1) else { panic!("no context") };
+        let d = DropCtx::unpack(v).unwrap();
+        assert_eq!((d.injury.defender, d.injury.attacker, d.injury.mode), (FOULER, NO_SLOT, ApothecaryMode::Attacker));
+        assert_eq!((d.injury.kind, d.injury.base, d.injury.armor_broken), (kind::CHAINSAW_FOUL_KICKBACK, UNKNOWN, false));
+        assert!(!d.end_turn && !d.requires_armour_break && d.eligible_for_safe_pair_of_hands);
+        assert_eq!(kind::context_label(d.injury.kind, d.injury.mode), Some(Label::APOTHECARY_ATTACKER));
+
+        let (mut c, mut e) = fixed(&[1, 4, 3, 3, 4], 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        let Some(Param { key: ParamKey::DropPlayerContext, v }) = fx.published(0) else { panic!("no context") };
+        let d = DropCtx::unpack(v).unwrap();
+        assert_eq!((d.injury.base, d.injury.armor_broken, d.end_turn), (STUNNED, true, true));
+    }
+
+    /// `reroll_offered_after_failed_roll`, `declined_reroll_kicks_back`: a failed first roll
+    /// with a team re-roll waits; declined, the kickback without a new roll; accepted, the
+    /// team re-roll is spent and the roll made again.
+    #[test]
+    fn the_re_roll_offer_is_answered() {
+        let (mut c, mut e) = fixed(&[1, 2, 2], 1);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(reroll::action_of(e.p[RR], 0), action::CHAINSAW);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, 3));
+
+        let (mut c, mut e) = fixed(&[1, 5], 1);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.pos.turn[0].rerolls, 0);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::UsingChainsaw, v: 1 }));
     }
 }

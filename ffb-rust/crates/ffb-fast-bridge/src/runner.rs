@@ -246,6 +246,21 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 skills(a, &[SkillId::SureHands, SkillId::Pro, SkillId::ConsummateProfessional, SkillId::Loner, SkillId::BigHand]),
             )
         }
+        StepId::InitSelecting | StepId::EndSelecting | StepId::EndMoving => {
+            let Some(e) = f.m.current() else { return String::new() };
+            let a = pos.acting.slot;
+            format!(
+                ", payload {:?} phase {}, turn mode {:?}, target selection {}, acting state {:?} skills {}, defender {}, used {:?}",
+                e.p,
+                e.phase,
+                pos.g.turn_mode,
+                pos.target.is_some(),
+                if a == NO_SLOT { None } else { pos.board.state(a).map(|s| s.0) },
+                skills(a, &[SkillId::Chainsaw, SkillId::Leap, SkillId::Frenzy, SkillId::BoneHead, SkillId::ReallyStupid, SkillId::TakeRoot]),
+                pos.g.defender != NO_SLOT,
+                pos.acting.used_skills,
+            )
+        }
         StepId::InitScatterPlayer => {
             use ffb_fast::props::prop;
             let Some(e) = f.m.current() else { return String::new() };
@@ -297,6 +312,16 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // The eaten team-mate, mode THROWN_PLAYER, without an attacker.
         Some("eatPlayer") if o.get("attackerId").is_none_or(Value::is_null) => kind::EAT_PLAYER,
         Some("foul") => kind::FOUL,
+        // The chainsaw foul, mode DEFENDER (the round trip refuses another).
+        Some("foulWithChainsaw") => kind::FOUL_CHAINSAW,
+        // The chainsaw (the "for SPP" type is not made): on the defender (mode DEFENDER), on the
+        // blocker himself (mode ATTACKER, his own attacker) or on the fouler (mode ATTACKER, no
+        // attacker); checked below.
+        Some("chainsaw") => match text("apothecaryMode") {
+            Some("attacker") if o.get("attackerId").is_none_or(Value::is_null) => kind::CHAINSAW_FOUL_KICKBACK,
+            Some("attacker") => kind::CHAINSAW_KICKBACK,
+            _ => kind::CHAINSAW,
+        },
         // The dodge fall next to an arm bar player (the result's attacker), mode ATTACKER.
         Some("dropDodgeForSpp") => kind::DODGE_FOR_SPP,
         // The push into the crowd, mode CROWD_PUSH (or THROWN_PLAYER for a thrown player who
@@ -369,9 +394,17 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
     if kind::may_have_no_injury(k) {
         let mode_held = match injury.mode {
             ffb_fast::enums::ApothecaryMode::Defender => true,
-            ffb_fast::enums::ApothecaryMode::Attacker => k == kind::PROJECTILE_VOMIT && injury.attacker == injury.defender,
+            ffb_fast::enums::ApothecaryMode::Attacker => match k {
+                kind::PROJECTILE_VOMIT | kind::CHAINSAW_KICKBACK => injury.attacker == injury.defender,
+                kind::CHAINSAW_FOUL_KICKBACK => injury.attacker == ffb_fast::board::NO_SLOT,
+                _ => false,
+            },
             _ => false,
         };
+        // The chainsaw on the defender has an attacker other than him.
+        if k == kind::CHAINSAW && (injury.attacker == ffb_fast::board::NO_SLOT || injury.attacker == injury.defender) {
+            return Err(bad("attackerId"));
+        }
         if !mode_held || (injury.base == ffb_fast::pstate::UNKNOWN) == injury.armor_broken {
             return Err(bad("injury"));
         }
@@ -404,7 +437,7 @@ fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
     let bad = |what: &str| format!("Referee.injuryResultDefender.{what}: {v}");
     let w = injury_words(v, map)?;
     let injury = Injury::of_words(w[0], w[1]).ok_or_else(|| bad("injury"))?;
-    if injury.kind != kind::FOUL || injury.mode != ffb_fast::enums::ApothecaryMode::Defender {
+    if (injury.kind != kind::FOUL && injury.kind != kind::FOUL_CHAINSAW) || injury.mode != ffb_fast::enums::ApothecaryMode::Defender {
         return Err(bad("injuryType"));
     }
     let pair = |key: &str| -> Result<Option<bool>, String> {
@@ -482,11 +515,19 @@ fn steady_footing_context(v: &Value, map: &SlotMap) -> Result<i32, String> {
     let d = d.as_object().ok_or_else(|| bad("dropPlayerContext"))?;
     let flag = |key: &str| d.get(key).and_then(Value::as_bool).ok_or_else(|| bad(key));
     let set = |key: &str| d.get(key).is_some_and(|x| !x.is_null() && x.as_str() != Some("") && x.as_array().map_or(true, |a| !a.is_empty()));
-    if set("label") || set("stepParameterKey") || set("stepParameterKeys") || flag("modifiedInjuryEndsTurn")? {
+    if set("stepParameterKey") || set("stepParameterKeys") || flag("modifiedInjuryEndsTurn")? {
         return Err(bad("dropPlayerContext"));
     }
     let w = injury_words(d.get("injuryResult").ok_or_else(|| bad("injuryResult"))?, map)?;
     let injury = Injury::of_words(w[0], w[1]).ok_or_else(|| bad("injuryResult"))?;
+    // The label: none, or the one the result's kind and mode name (`kind::context_label`).
+    let label = match d.get("label").and_then(Value::as_str) {
+        None | Some("") => None,
+        Some(l) => Some(label_of_java(l)?),
+    };
+    if (set("label") && label.is_none()) || label != ffb_fast::injury::kind::context_label(injury.kind, injury.mode) {
+        return Err(bad("label"));
+    }
     // The context's result is as `handle_injury` left it.
     if w[2] != 0 {
         return Err(bad("injuryResult status"));
@@ -895,15 +936,38 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // with the block kind).
         EngineAction::ActivatePlayer {
             player_id,
-            player_action: choice @ (PlayerActionChoice::Stab | PlayerActionChoice::ProjectileVomit | PlayerActionChoice::BreatheFire),
+            player_action:
+                choice @ (PlayerActionChoice::Stab
+                | PlayerActionChoice::ProjectileVomit
+                | PlayerActionChoice::BreatheFire
+                | PlayerActionChoice::Chainsaw),
             block_defender_id: Some(target),
         } => {
             let declared = match choice {
                 PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
                 PlayerActionChoice::BreatheFire => ffb_fast::enums::PlayerAction::BreatheFire,
+                PlayerActionChoice::Chainsaw => ffb_fast::enums::PlayerAction::Chainsaw,
                 _ => ffb_fast::enums::PlayerAction::ProjectileVomit,
             };
             Some(Action::new(act::ACTIVATE_WITH_TARGET, map.slot(player_id)? as i16, declared as i16 | (map.slot(target)? as i16) << 8))
+        }
+        // A block alternative declared without a defender (the special block's arm with none).
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action:
+                choice @ (PlayerActionChoice::Stab
+                | PlayerActionChoice::ProjectileVomit
+                | PlayerActionChoice::BreatheFire
+                | PlayerActionChoice::Chainsaw),
+            block_defender_id: None,
+        } => {
+            let declared = match choice {
+                PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
+                PlayerActionChoice::BreatheFire => ffb_fast::enums::PlayerAction::BreatheFire,
+                PlayerActionChoice::Chainsaw => ffb_fast::enums::PlayerAction::Chainsaw,
+                _ => ffb_fast::enums::PlayerAction::ProjectileVomit,
+            };
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
         }
         // A foul declared with the player to foul.
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Foul, block_defender_id: Some(target) } => {

@@ -321,6 +321,7 @@ fields!(Scalars {
     mvp_ineligible,
     drive_end_unheld,
     foul_unheld,
+    chainsaw_turnover,
     friends_with_ref,
     fan_interaction,
     zapped,
@@ -745,6 +746,7 @@ mod tests {
             q.g.shadow_counts = [r.byte(), r.byte(), r.byte(), r.byte()];
             q.g.moles = [r.bit(), r.bit()];
             q.g.options = r.next() as u16;
+            q.g.chainsaw_turnover = r.below(4) as u8;
             q.g.trap_doors = r.bit();
             q.g.pregame.team_value = [r.next() as i32, r.next() as i32];
             q.g.pregame.free_cash = r.next() as i32;

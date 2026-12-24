@@ -218,6 +218,25 @@ pub mod kind {
     /// the armour broken, no dice, `can_use_apo` false); only with the apothecary mode
     /// THROWN_PLAYER, in which it packs as the code of [`DODGE`] (no dodge fall has that mode).
     pub const EAT_PLAYER: u8 = 15;
+    /// `InjuryTypeChainsaw` ("chainsaw") of a successful chainsaw attack (`StepBlockChainsaw`):
+    /// only with the apothecary mode DEFENDER, in which it packs as the code of [`GFI`] (no GFI
+    /// fall has that mode). A result whose armour held has no injury (`pstate::UNKNOWN`); its
+    /// context goes to DEFENDER_DROPPED. The "for SPP" type is not made.
+    pub const CHAINSAW: u8 = 16;
+    /// `InjuryTypeFoulChainsaw` ("foulWithChainsaw", `StepFoul` with `usingChainsaw`): only with
+    /// the apothecary mode DEFENDER, in which it packs as the code of [`DODGE`] (no dodge fall
+    /// has that mode). Otherwise as [`FOUL`].
+    pub const FOUL_CHAINSAW: u8 = 17;
+    /// `InjuryTypeChainsaw` on the attacker whose chainsaw kicked back in a block
+    /// (SELF_INJURY_HAS_ATTACKER: he is the result's attacker): only with the apothecary mode
+    /// ATTACKER, in which it packs as the third-bit code of [`STAB`] (no stab has that mode).
+    /// No injury when the armour held; its context goes to ATTACKER_DROPPED.
+    pub const CHAINSAW_KICKBACK: u8 = 18;
+    /// `InjuryTypeChainsaw` on the fouler whose chainsaw kicked back (`StepFoulChainsaw`, no
+    /// attacker): only with the apothecary mode ATTACKER, in which it packs as the third-bit
+    /// code of [`STAB_FOR_SPP`]. No injury when the armour held; its context goes to
+    /// APOTHECARY_ATTACKER.
+    pub const CHAINSAW_FOUL_KICKBACK: u8 = 19;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
@@ -238,13 +257,16 @@ pub mod kind {
                 Some(crate::enums::Label::ATTACKER_DROPPED)
             }
             PROJECTILE_VOMIT | BREATHE_FIRE => Some(crate::enums::Label::DEFENDER_DROPPED),
+            CHAINSAW => Some(crate::enums::Label::DEFENDER_DROPPED),
+            CHAINSAW_KICKBACK => Some(crate::enums::Label::ATTACKER_DROPPED),
+            CHAINSAW_FOUL_KICKBACK => Some(crate::enums::Label::APOTHECARY_ATTACKER),
             _ => None,
         }
     }
 
     /// A result of this kind can have no injury (`saved_by_armour` leaves none).
     pub const fn may_have_no_injury(k: u8) -> bool {
-        matches!(k, STAB | STAB_FOR_SPP | PROJECTILE_VOMIT)
+        matches!(k, STAB | STAB_FOR_SPP | PROJECTILE_VOMIT | CHAINSAW | CHAINSAW_KICKBACK | CHAINSAW_FOUL_KICKBACK)
     }
 
     /// The kind the fourth code stands for with this mode.
@@ -300,7 +322,9 @@ impl Injury {
     /// `kind::special_of`, BOMB among them; with bit 25 set the kind less `kind::HIGH`). Never 0. A FOUL, BOMB,
     /// TTM_LANDING or TTM_HIT_PLAYER with another mode than its own does not come back from
     /// `unpack` as it went in; in THROWN_PLAYER the codes of GFI, DODGE and BLOCK are CROWD_PUSH,
-    /// EAT_PLAYER and KTM_FUMBLE.
+    /// EAT_PLAYER and KTM_FUMBLE; in DEFENDER the codes of GFI and DODGE are CHAINSAW and
+    /// FOUL_CHAINSAW; in ATTACKER the third-bit codes of STAB and STAB_FOR_SPP are
+    /// CHAINSAW_KICKBACK and CHAINSAW_FOUL_KICKBACK.
     pub const fn pack(self) -> i32 {
         let kind_code = if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
             kind::SPECIAL_CODE
@@ -310,6 +334,14 @@ impl Injury {
             kind::DODGE as i32
         } else if self.kind == kind::CROWD_PUSH && matches!(self.mode, ApothecaryMode::ThrownPlayer) {
             kind::GFI as i32
+        } else if self.kind == kind::CHAINSAW {
+            kind::GFI as i32
+        } else if self.kind == kind::FOUL_CHAINSAW {
+            kind::DODGE as i32
+        } else if self.kind == kind::CHAINSAW_KICKBACK {
+            (kind::STAB - kind::HIGH) as i32 | 4
+        } else if self.kind == kind::CHAINSAW_FOUL_KICKBACK {
+            (kind::STAB_FOR_SPP - kind::HIGH) as i32 | 4
         } else if self.kind >= kind::HIGH {
             (self.kind - kind::HIGH) as i32 | 4
         } else if self.kind > kind::BLOCK {
@@ -362,7 +394,15 @@ impl Injury {
             if (v >> 23 & 3) as u8 >= kind::HIGH_KINDS {
                 return None;
             }
-            (v >> 23 & 3) as u8 + kind::HIGH
+            match ((v >> 23 & 3) as u8 + kind::HIGH, mode) {
+                (kind::STAB, ApothecaryMode::Attacker) => kind::CHAINSAW_KICKBACK,
+                (kind::STAB_FOR_SPP, ApothecaryMode::Attacker) => kind::CHAINSAW_FOUL_KICKBACK,
+                (k, _) => k,
+            }
+        } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::Defender) {
+            kind::CHAINSAW
+        } else if v >> 23 & 3 == kind::DODGE as i32 && matches!(mode, ApothecaryMode::Defender) {
+            kind::FOUL_CHAINSAW
         } else if v >> 23 & 3 == kind::SPECIAL_CODE {
             match kind::special_of(mode) {
                 Some(kind::DODGE_FOR_SPP) if attacker == 0 => kind::DROP_JUMP,
@@ -1104,6 +1144,45 @@ pub fn handle_breathe_fire<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: 
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
 }
 
+/// `handle_injury` for `InjuryTypeChainsaw` (`injury_type_chainsaw.rs`): kind
+/// [`kind::CHAINSAW`] (the chainsaw of `attacker` on `defender`, mode DEFENDER),
+/// [`kind::CHAINSAW_KICKBACK`] (the block's kickback, `attacker == defender`, mode ATTACKER) or
+/// [`kind::CHAINSAW_FOUL_KICKBACK`] (the foul's kickback, `attacker` NO_SLOT, mode ATTACKER).
+/// The armour roll (**D6, D6**, `do_armor_roll`) takes the chainsaw's 3 unless the defender
+/// ignores the armour modifiers of skills; armour the dice did not break is a result without
+/// an injury (`saved_by_armour`: `pstate::UNKNOWN`). Broken: the injury roll with the
+/// chainsaw's injury modifiers (`find_injury_modifiers_chainsaw`: no Mighty Blow, Dirty Player
+/// and A Sneaky Pair only on a foul or stab; Stunty and Thick Skull as [`injury_roll`] applies
+/// them).
+///
+/// `None`, no die drawn: an injury modification skill of the attacker, or of the defender when
+/// there is no attacker (the alternate context); a defender who is not plain but for a
+/// chainsaw, who has a niggling injury (its injury modifier is not held), or whose Iron Hard
+/// Skin is marked used; and as [`handle_fall`] for the outcome.
+pub fn handle_chainsaw<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, k: u8) -> Option<Injury> {
+    if defender as usize >= SLOTS || (attacker != NO_SLOT && attacker as usize >= SLOTS) {
+        return None;
+    }
+    let mode = match k {
+        kind::CHAINSAW if attacker != NO_SLOT && attacker != defender => ApothecaryMode::Defender,
+        kind::CHAINSAW_KICKBACK if attacker == defender => ApothecaryMode::Attacker,
+        kind::CHAINSAW_FOUL_KICKBACK if attacker == NO_SLOT => ApothecaryMode::Attacker,
+        _ => return None,
+    };
+    let d = &ctx.pos.players[defender as usize];
+    let modifying = if attacker == NO_SLOT { d } else { &ctx.pos.players[attacker as usize] };
+    if !plain_but_chainsaw(d) || d.niggling > 0 || has_modification_skill(modifying) {
+        return None;
+    }
+    let modifier = if ignores_skill_armour_modifiers(&ctx.pos, defender)? { 0 } else { CHAINSAW };
+    let hit = Injury { defender, mode, attacker, kind: k, ..Injury::FALL };
+    if !armour_roll(ctx, defender, modifier) {
+        return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit });
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+}
+
 /// `handle_injury` for `InjuryTypeBombWithModifier` (`StepSpecialEffect`, the mode
 /// SPECIAL_EFFECT, no attacker; `bomb_armour_roll` / `bomb_injury_roll` of
 /// `injury_type_bomb_with_modifier.rs`): the armour roll (**D6, D6**, `do_armor_roll`); BB2025
@@ -1257,7 +1336,11 @@ pub const FOUL_INJURY_DOUBLE: i32 = 2;
 /// not plain (but for the chainsaw); Iron Hard Skin marked used; a fouler with an injury
 /// modification skill or A Sneaky Pair; a broken armour of a defender with a niggling injury
 /// (`find_injury_modifiers` looks its modifier up; the fast core does not hold that table).
-pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<(Injury, i32)> {
+///
+/// `using_chainsaw` (`InjuryTypeFoulChainsaw`, kind [`kind::FOUL_CHAINSAW`]): the first armour
+/// roll takes the chainsaw's 3 as well when the fouler blocks like a chainsaw and the defender
+/// does not ignore the armour modifiers of skills.
+pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, using_chainsaw: bool) -> Option<(Injury, i32)> {
     if attacker as usize >= SLOTS || defender as usize >= SLOTS || ctx.pos.g.foul_unheld {
         return None;
     }
@@ -1274,7 +1357,10 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) ->
     let niggling = d.niggling > 0;
     let dirty_player = a.has_skill(SkillId::DirtyPlayer);
     let net = if iron_hard_skin { 0 } else { net_foul_assists(&ctx.pos, attacker, defender) };
-    let assists = if (-5..=7).contains(&net) { net } else { 0 };
+    let mut assists = if (-5..=7).contains(&net) { net } else { 0 };
+    if using_chainsaw && !iron_hard_skin && a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) {
+        assists += CHAINSAW;
+    }
     // Iron Hard Skin: Dirty Player is not an armour modifier, so it waits for the injury roll.
     let dirty_player_armour = dirty_player && !iron_hard_skin;
     let d1 = ctx.dice.d6(RollKind::Armour);
@@ -1288,7 +1374,8 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) ->
     } else {
         (false, 0)
     };
-    let fallen = Injury { defender, mode: ApothecaryMode::Defender, attacker, kind: kind::FOUL, ..Injury::FALL };
+    let k = if using_chainsaw { kind::FOUL_CHAINSAW } else { kind::FOUL };
+    let fallen = Injury { defender, mode: ApothecaryMode::Defender, attacker, kind: k, ..Injury::FALL };
     if !broken {
         return Some((fallen, doubles));
     }
@@ -1565,7 +1652,8 @@ mod tests {
             for (defender, mode) in [(0, ApothecaryMode::Attacker), (63, ApothecaryMode::SquigRage), (40, ApothecaryMode::Defender)] {
                 for armor_broken in [false, true] {
                     let attacker = if armor_broken { 63 - defender } else { NO_SLOT };
-                    let k = if base == RIP { kind::BLOCK } else { kind::DODGE };
+                    // (No dodge fall has the mode DEFENDER: its code is FOUL_CHAINSAW's there.)
+                    let k = if base == RIP || mode == ApothecaryMode::Defender { kind::BLOCK } else { kind::DODGE };
                     let i = Injury { defender, mode, base, armor_broken, attacker, request: armor_broken, kind: k };
                     assert_eq!(Injury::unpack(i.pack()), Some(i));
                     let w = i.words();
@@ -1712,8 +1800,17 @@ mod tests {
     /// drop-player context in the modes ATTACKER and DEFENDER packs into 31 bits and back.
     #[test]
     fn a_high_kind_context_packs_into_a_steady_footing_context() {
-        for k in [kind::STAB, kind::STAB_FOR_SPP, kind::PROJECTILE_VOMIT, kind::BREATHE_FIRE] {
-            for mode in [ApothecaryMode::Attacker, ApothecaryMode::Defender] {
+        // The stabs have the mode DEFENDER only, the chainsaw kickbacks (with their codes) the
+        // mode ATTACKER only.
+        for (k, modes) in [
+            (kind::STAB, &[ApothecaryMode::Defender][..]),
+            (kind::STAB_FOR_SPP, &[ApothecaryMode::Defender][..]),
+            (kind::CHAINSAW_KICKBACK, &[ApothecaryMode::Attacker][..]),
+            (kind::CHAINSAW_FOUL_KICKBACK, &[ApothecaryMode::Attacker][..]),
+            (kind::PROJECTILE_VOMIT, &[ApothecaryMode::Attacker, ApothecaryMode::Defender][..]),
+            (kind::BREATHE_FIRE, &[ApothecaryMode::Attacker, ApothecaryMode::Defender][..]),
+        ] {
+            for &mode in modes {
                 for (defender, attacker, base, broken) in [(0, 0, PRONE, false), (63, 40, RIP, true), (40, 63, UNKNOWN, false)] {
                     let injury = Injury { defender, mode, base, armor_broken: broken, attacker, request: broken, kind: k };
                     assert_eq!(Injury::unpack(injury.pack()), Some(injury));
@@ -1738,6 +1835,12 @@ mod tests {
         assert_eq!(kind::context_label(kind::BREATHE_FIRE, ApothecaryMode::Defender), Some(crate::enums::Label::DEFENDER_DROPPED));
         assert_eq!(kind::context_label(kind::BREATHE_FIRE, ApothecaryMode::Attacker), Some(crate::enums::Label::ATTACKER_DROPPED));
         assert!(!kind::may_have_no_injury(kind::BREATHE_FIRE));
+        // The chainsaw kinds of the mode DEFENDER take the codes of GFI and DODGE.
+        for k in [kind::CHAINSAW, kind::FOUL_CHAINSAW] {
+            let i = Injury { defender: 40, mode: ApothecaryMode::Defender, base: UNKNOWN, attacker: 3, kind: k, ..Injury::FALL };
+            assert_eq!(Injury::unpack(i.pack()), Some(i));
+        }
+        assert_eq!(kind::context_label(kind::CHAINSAW_FOUL_KICKBACK, ApothecaryMode::Attacker), Some(crate::enums::Label::APOTHECARY_ATTACKER));
         // The bomb keeps its fourth code with its mode.
         let bomb = Injury { mode: ApothecaryMode::SpecialEffect, kind: kind::BOMB, ..Injury::FALL };
         assert_eq!(Injury::unpack(bomb.pack()), Some(bomb));
@@ -1964,14 +2067,26 @@ mod tests {
             c.pos.players[A as usize].set_skills(skills);
         };
         let foul = |c: &mut Ctx<Fixed>| {
-            let r = handle_foul(c, A, P);
+            let r = handle_foul(c, A, P, false);
             (r.map(|(i, d)| (i.base, i.armor_broken, d)), c.dice.main_calls())
         };
+        // `chainsaw_foul_adds_chainsaw_modifier`, `chainsaw_foul_no_chainsaw_on_attacker_no_modifier`:
+        // with usingChainsaw the 3 goes on the armour roll of a fouler with a chainsaw (4 + 2 + 3
+        // against 9), of the kind FOUL_CHAINSAW; without the skill nothing is added.
+        let mut c = game(&[4, 2, 3, 4], 9);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Chainsaw);
+        c.pos.players[A as usize].set_skills(skills);
+        let r = handle_foul(&mut c, A, P, true).unwrap().0;
+        assert_eq!((r.kind, r.base, r.armor_broken), (kind::FOUL_CHAINSAW, STUNNED, true));
+        assert_eq!(Injury::unpack(r.pack()), Some(r));
+        let r = handle_foul(&mut game(&[4, 2], 9), A, P, true).unwrap().0;
+        assert_eq!((r.kind, r.base, r.armor_broken), (kind::FOUL_CHAINSAW, PRONE, false));
         // No assists, no skills: 2D6 against the armour, then the injury roll.
         assert_eq!(foul(&mut game(&[4, 4], 9)), (Some((PRONE, false, FOUL_ARMOUR_DOUBLE)), 2));
         assert_eq!(foul(&mut game(&[4, 5, 3, 3], 9)), (Some((STUNNED, true, FOUL_INJURY_DOUBLE)), 4));
         assert_eq!(foul(&mut game(&[3, 6, 3, 5], 9)), (Some((KNOCKED_OUT, true, 0)), 4));
-        let r = handle_foul(&mut game(&[4, 5, 3, 4], 9), A, P).unwrap().0;
+        let r = handle_foul(&mut game(&[4, 5, 3, 4], 9), A, P, false).unwrap().0;
         assert_eq!((r.kind, r.mode, r.attacker, r.defender), (kind::FOUL, ApothecaryMode::Defender, A, P));
         // Dirty Player: on an armour roll one short, and then not on the injury roll (3 + 4
         // stays a stun); else on the injury roll (3 + 4 + 1 is a knock-out).
@@ -2035,7 +2150,7 @@ mod tests {
         with_skill(&mut c, SkillId::DwarfenGrit);
         assert_eq!(foul(&mut c), (None, 0));
         let mut c = game(&[6, 6], 9);
-        assert_eq!(handle_foul(&mut c, 5, P), None);
+        assert_eq!(handle_foul(&mut c, 5, P, false), None);
         assert_eq!(c.dice.main_calls(), 0);
         let mut c = game(&[6, 6], 9);
         c.pos.players[P as usize].niggling = 1;
@@ -2229,14 +2344,14 @@ mod tests {
             c.pos.board.set_coord(5, Coord::new(7, 5));
             c.pos.board.set_state(5, PState(MOVING | BIT_ACTIVE));
             assert_eq!(net_foul_assists(&c.pos, A, P), -1);
-            (handle_foul(&mut c, A, P).map(|(i, _)| (i.base, i.armor_broken)), c.dice.main_calls())
+            (handle_foul(&mut c, A, P, false).map(|(i, _)| (i.base, i.armor_broken)), c.dice.main_calls())
         };
         assert_eq!(foul(&[4, 5, 3, 4], &[]), (Some((STUNNED, true)), 4));
         assert_eq!(foul(&[4, 4], &[SkillId::DirtyPlayer]), (Some((PRONE, false)), 2));
         assert_eq!(foul(&[4, 5, 3, 4], &[SkillId::DirtyPlayer]), (Some((KNOCKED_OUT, true)), 4));
         let mut c = game(&[], &[]);
         c.pos.used[P as usize].insert(SkillId::IronHardSkin);
-        assert_eq!((handle_foul(&mut c, A, P), c.dice.main_calls()), (None, 0));
+        assert_eq!((handle_foul(&mut c, A, P, false), c.dice.main_calls()), (None, 0));
         let mut c = game(&[], &[]);
         c.pos.used[P as usize].insert(SkillId::IronHardSkin);
         assert_eq!((handle_block(&mut c, A, P, ApothecaryMode::Defender), c.dice.main_calls()), (None, 0));

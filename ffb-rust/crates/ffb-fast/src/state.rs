@@ -490,6 +490,20 @@ pub mod opt {
     pub const MB_STACKS_AGAINST_CHAINSAW: u16 = 1 << 15;
 }
 
+/// `Scalars::chainsaw_turnover`: the value of the option CHAINSAW_TURNOVER as
+/// `StepBlockChainsaw` and `StepFoulChainsaw` compare it ("kickback" with `==`, the other two
+/// ignoring case).
+pub mod chainsaw_turnover {
+    /// "kickback", the default.
+    pub const KICKBACK: u8 = 0;
+    /// "never", in any case.
+    pub const NEVER: u8 = 1;
+    /// "allAvBreaks", in any case.
+    pub const ALL_AV_BREAKS: u8 = 2;
+    /// Any other value (the steps are unported).
+    pub const OTHER: u8 = 3;
+}
+
 /// `Pregame::flags` bits.
 pub mod pg {
     /// The option `inducementsAlwaysUseTreasury`.
@@ -711,6 +725,9 @@ pub struct Scalars {
     /// active card that breaks armour without a roll, the prayers Fouling Frenzy and Under
     /// Scrutiny, a Biased Referee. `StepFoul` and `StepReferee` are unported while it is set.
     pub foul_unheld: bool,
+    /// The option CHAINSAW_TURNOVER (default "kickback") as the chainsaw steps compare it, one
+    /// of [`chainsaw_turnover`]. Fixed for a game.
+    pub chainsaw_turnover: u8,
     /// `PrayerState::is_friends_with_ref` of the home / the away team.
     pub friends_with_ref: [bool; 2],
     /// `PrayerState::has_fan_interaction` of the home / the away team (a player the team pushes
@@ -1115,6 +1132,7 @@ impl Position {
                 mvp_ineligible: [0; 2],
                 drive_end_unheld: false,
                 foul_unheld: false,
+                chainsaw_turnover: chainsaw_turnover::KICKBACK,
                 friends_with_ref: [false; 2],
                 fan_interaction: [false; 2],
                 zapped: [0; 2],

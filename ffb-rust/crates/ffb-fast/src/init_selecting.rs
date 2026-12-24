@@ -449,6 +449,10 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
         e.p[END_PLAYER_ACTION] = 1;
         return execute_step(pos, e, fx, NO_PLAYER, false);
     }
+    // A block alternative declared without a defender: the special block's arm with none.
+    if matches!(declared, PlayerAction::Stab | PlayerAction::ProjectileVomit | PlayerAction::BreatheFire | PlayerAction::Chainsaw) {
+        return activate_special_block(pos, e, fx, slot, declared, NO_PLAYER);
+    }
     if declared != PlayerAction::Move {
         return Flow::Unported;
     }
@@ -494,7 +498,7 @@ fn activate_with_target(
             Err(Unported(_)) => Flow::Unported,
         };
     }
-    if matches!(declared, PlayerAction::Stab | PlayerAction::ProjectileVomit | PlayerAction::BreatheFire) {
+    if matches!(declared, PlayerAction::Stab | PlayerAction::ProjectileVomit | PlayerAction::BreatheFire | PlayerAction::Chainsaw) {
         if fired {
             return Flow::Unported;
         }
@@ -882,6 +886,24 @@ mod tests {
             ]
         );
         assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(PlayerAction::Block)));
+    }
+
+    /// The special-block arm without a defender (CHAINSAW, STAB, PROJECTILE_VOMIT, BREATHE_FIRE
+    /// declared alone): the acting action is the declared one, BLOCK is dispatched at once with
+    /// neither a defender nor a block kind, and no alternate label.
+    #[test]
+    fn a_block_alternative_without_a_defender_is_dispatched_as_a_bare_block() {
+        for declared in [PlayerAction::Chainsaw, PlayerAction::Stab, PlayerAction::ProjectileVomit, PlayerAction::BreatheFire] {
+            let mut c = game();
+            let mut e = step();
+            let mut fx = Box::new(Fx::new());
+            let a = Action::new(act::ACTIVATE, ATT as i16, declared as i16);
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+            assert_eq!(c.dice.calls, 0);
+            assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(declared)));
+            assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::Block as i32)]);
+            assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(PlayerAction::Block)));
+        }
     }
 
     /// The special-block arm for BREATHE_FIRE: dispatched as a BLOCK with USING_BREATHE_FIRE.

@@ -1,33 +1,80 @@
 //! bb2025 `StepBlockChainsaw`: `ffb-engine/src/step/bb2025/block/step_block_chainsaw.rs`.
 //!
 //! Ported: a block that is no chainsaw attack (no acting player, no skill that blocks like a
-//! chainsaw, or USING_CHAINSAW false): the next step. Unported: the chainsaw roll.
+//! chainsaw, or USING_CHAINSAW false): the next step. The chainsaw attack, in full:
 //!
-//! Payload: the two labels and `using_chainsaw`. The re-roll fields are only set on the
-//! unported path.
+//! 1. the re-roll answer (`reroll::answered`, the re-rolled action CHAINSAW): declined, or a
+//!    source that does not work, is the kickback without a new roll;
+//! 2. the unused skill with `blocksLikeChainsaw` is marked used, and in a Maximum Carnage
+//!    action the unused skill with `canPerformSecondChainsawAttack`;
+//! 3. the roll: one d6, 2 or more. A success with a defender: `handle_injury` with
+//!    `InjuryTypeChainsaw` on him, mode DEFENDER (`injury::handle_chainsaw`, kind CHAINSAW), his
+//!    selected-blitz-target bit cleared, and the drop-player context (eligible for Safe Pair of
+//!    Hands, requires an armour break, already dropped when he lies prone or stunned, the end
+//!    of the turn for the option "allAvBreaks") published. A success without a defender: the
+//!    next step. A failed first roll: the re-roll offer (`reroll::ask`, the team re-roll as
+//!    source), else, like a failed re-roll, the kickback: `InjuryTypeChainsaw` on the attacker
+//!    in the mode ATTACKER with himself as attacker (kind CHAINSAW_KICKBACK), and its context
+//!    (CHAINSAW_KICKBACK_KNOCKS_DOWN: no armour break required; the end of the turn by
+//!    `causes_turn_over_chainsaw`, END_TURN without a knock-down for the option "kickback")
+//!    as the STEADY_FOOTING_CONTEXT. Then the next step.
+//!
+//! Not carried: the chainsaw roll report, the skill-use report of the second attack, the sound.
+//!
+//! Unported: labels other than DEFENDER_DROPPED on success and ATTACKER_DROPPED on failure; an
+//! option CHAINSAW_TURNOVER the steps do not name (`chainsaw_turnover::OTHER`); a player with
+//! the property through a temporary property or from several skills (the same for the second
+//! attack's property); an attacker with `grantsSppFromSpecialActionsCas` against a defender
+//! (the "for SPP" type); an offer `reroll::offer` does not decide; an injury
+//! `injury::handle_chainsaw` does not hold; a command other than the two re-roll answers.
+//!
+//! Payload: the two labels, `using_chainsaw`, the re-roll state ([`RR`], `reroll` convention,
+//! shift 0).
 
-use crate::board::NO_SLOT;
-use crate::dice::Dice;
-use crate::enums::ParamKey;
+use crate::board::{Slot, NO_SLOT};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{ApothecaryMode, Label, ParamKey, PlayerAction};
+use crate::injury::{handle_chainsaw, kind, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::props::prop;
-use crate::rules::Ctx;
+use crate::props::{prop, Prop};
+use crate::reroll::{self, action, Answered, Offer};
+use crate::rules::{Action, Ctx};
+use crate::select::has_ball;
 use crate::stack::Entry;
+use crate::state::{chainsaw_turnover, Position};
 use crate::steps::Field;
 
 pub const GOTO_ON_SUCCESS: usize = 0;
 pub const GOTO_ON_FAILURE: usize = 1;
 pub const USING: usize = 2;
+/// The re-roll state (`reroll` payload convention, shift 0).
+pub const RR: usize = 3;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
     Field::flag("usingChainsaw", USING),
+    reroll::action_field(RR, 0),
+    reroll::source_field(RR, 0),
 ];
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
+
+/// `minimum_roll_chainsaw`.
+pub const MINIMUM_ROLL: i32 = 2;
+
+/// `UtilCards::get_unused_skill_with_property`: the one skill of `slot` with the property, if
+/// it is not in his own used set. `Err`: the engine's pick is not decided here (see
+/// `reroll::only_skill_with`).
+pub fn unused_skill_with(pos: &Position, slot: Slot, property: Prop) -> Result<Option<crate::enums::SkillId>, ()> {
+    match reroll::only_skill_with(pos, slot, property) {
+        None => Err(()),
+        Some(s) => Ok(s.filter(|s| !pos.used[slot as usize].has(*s))),
+    }
+}
 
 /// `start` (`execute_step`).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = ctx.pos.acting.slot;
     if slot == NO_SLOT {
         return Flow::Next;
@@ -35,7 +82,101 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if !ctx.pos.players[slot as usize].has_prop(prop::BLOCKS_LIKE_CHAINSAW) || e.p[USING] == 0 {
         return Flow::Next;
     }
-    Flow::Unported
+    let defender = ctx.pos.g.defender;
+    let turnover = ctx.pos.g.chainsaw_turnover;
+    if Some(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8)) != kind::context_label(kind::CHAINSAW, ApothecaryMode::Defender)
+        || Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) != kind::context_label(kind::CHAINSAW_KICKBACK, ApothecaryMode::Attacker)
+        || turnover == chainsaw_turnover::OTHER
+        || (defender != NO_SLOT && ctx.pos.players[slot as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS))
+    {
+        return Flow::Unported;
+    }
+    let Ok(chainsaw) = unused_skill_with(&ctx.pos, slot, prop::BLOCKS_LIKE_CHAINSAW) else { return Flow::Unported };
+    let second = if ctx.pos.acting.action == Some(PlayerAction::MaximumCarnage) {
+        let Ok(s) = unused_skill_with(&ctx.pos, slot, prop::CAN_PERFORM_SECOND_CHAINSAW_ATTACK) else { return Flow::Unported };
+        s
+    } else {
+        None
+    };
+    // The re-roll answer first (the skill marks below do not change what it reads), so that an
+    // undecided source changes nothing.
+    let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::CHAINSAW) {
+        Answered::Unknown => return Flow::Unported,
+        Answered::Failed => None,
+        Answered::ReRoll => Some(true),
+        Answered::First => Some(false),
+    };
+    for s in [chainsaw, second].into_iter().flatten() {
+        reroll::mark_skill_used(&mut ctx.pos, slot, s);
+    }
+    if let Some(re_rolled) = re_rolled {
+        let roll = ctx.dice.d6(RollKind::Other);
+        if roll >= MINIMUM_ROLL {
+            if defender == NO_SLOT {
+                return Flow::Next;
+            }
+            let state = ctx.pos.board.state(defender);
+            let Some(injury) = handle_chainsaw(ctx, slot, defender, kind::CHAINSAW) else { return Flow::Unported };
+            let context = DropCtx {
+                injury,
+                end_turn: turnover == chainsaw_turnover::ALL_AV_BREAKS,
+                eligible_for_safe_pair_of_hands: true,
+                requires_armour_break: true,
+                already_dropped: state.is_some_and(|s| s.is_prone_or_stunned()),
+                end_turn_without_knockdown: false,
+            };
+            if let Some(s) = state {
+                ctx.pos.board.set_state(defender, s.change_selected_blitz_target(false));
+            }
+            fx.publish(ParamKey::DropPlayerContext, context.pack());
+            return Flow::Next;
+        }
+        if !re_rolled {
+            match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::CHAINSAW) {
+                Offer::Unknown => return Flow::Unported,
+                Offer::Asked => return Flow::Continue,
+                Offer::None => {}
+            }
+        }
+    }
+    kickback(ctx, fx, slot, turnover)
+}
+
+/// `causes_turn_over_chainsaw` with the option as [`chainsaw_turnover`].
+pub const fn kickback_ends_turn(has_ball: bool, turnover: u8, armor_broken: bool) -> bool {
+    if armor_broken {
+        if turnover == chainsaw_turnover::NEVER {
+            has_ball
+        } else {
+            true
+        }
+    } else {
+        turnover == chainsaw_turnover::KICKBACK
+    }
+}
+
+/// `backfire`: the chainsaw kicks back on the attacker.
+fn kickback<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, turnover: u8) -> Flow {
+    let ball = has_ball(&ctx.pos, slot);
+    let Some(injury) = handle_chainsaw(ctx, slot, slot, kind::CHAINSAW_KICKBACK) else { return Flow::Unported };
+    let context = DropCtx {
+        injury,
+        end_turn: kickback_ends_turn(ball, turnover, injury.armor_broken),
+        eligible_for_safe_pair_of_hands: true,
+        requires_armour_break: false,
+        already_dropped: false,
+        end_turn_without_knockdown: turnover == chainsaw_turnover::KICKBACK,
+    };
+    fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(context).pack());
+    Flow::Next
+}
+
+/// `handle_command`: a declined offer clears the source; the step runs again.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if !reroll::answer(&mut e.p[RR], 0, a.kind) {
+        return Flow::Unported;
+    }
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -53,18 +194,25 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 mod tests {
     use super::*;
     use crate::dice::SeededDice;
-    use crate::enums::{Label, SkillId, StepId};
-    use crate::geom::Path;
-    use crate::state::{Position, SkillSet};
+    use crate::enums::{SkillId, StepId};
+    use crate::geom::{Coord, Path};
+    use crate::injury::Injury;
+    use crate::pstate::{PState, BIT_SELECTED_BLITZ_TARGET, KNOCKED_OUT, PRONE, STANDING, STUNNED, UNKNOWN};
+    use crate::rules::act;
+    use crate::state::{stat, SkillSet};
+
+    const ATT: u8 = 3;
+    const DEF: u8 = 40;
 
     fn ctx(chainsaw: bool) -> Ctx<SeededDice> {
         let mut pos = Position::blank();
-        pos.acting.slot = 3;
-        pos.g.defender = 40;
+        pos.g.home_playing = true;
+        pos.acting.slot = ATT;
+        pos.g.defender = DEF;
         if chainsaw {
             let mut skills = SkillSet::EMPTY;
             skills.insert(SkillId::Chainsaw);
-            pos.players[3].set_skills(skills);
+            pos.players[ATT as usize].set_skills(skills);
         }
         Ctx { pos, dice: SeededDice::new(1), path: Path::EMPTY }
     }
@@ -88,15 +236,140 @@ mod tests {
     }
 
     /// `no_chainsaw_skill_goes_next`, `not_using_chainsaw_goes_next`,
-    /// `no_acting_player_returns_next`; the roll is unported.
+    /// `no_acting_player_returns_next`.
     #[test]
-    fn only_a_chainsaw_attack_is_unported() {
+    fn a_block_that_is_no_chainsaw_attack_goes_on() {
         assert_eq!(run(&mut ctx(false), &mut step(true)), Flow::Next);
         assert_eq!(run(&mut ctx(true), &mut step(false)), Flow::Next);
         let mut c = ctx(true);
         c.pos.acting.slot = NO_SLOT;
         assert_eq!(run(&mut c, &mut step(true)), Flow::Next);
-        assert_eq!(run(&mut ctx(true), &mut step(true)), Flow::Unported);
         assert_eq!(step(true).p[..3], [Label::DEFENDER_DROPPED as i16, Label::ATTACKER_DROPPED as i16, 1]);
+    }
+
+    /// Dice in the order they are asked for.
+    struct Fixed(&'static [i32], usize);
+    impl Dice for Fixed {
+        fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            0
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    fn fixed(rolls: &'static [i32], rerolls: i8) -> Ctx<Fixed> {
+        let c = ctx(true);
+        let mut c = Ctx { pos: c.pos, dice: Fixed(rolls, 0), path: Path::EMPTY };
+        c.pos.players[DEF as usize].stats[stat::AV] = 9;
+        c.pos.players[ATT as usize].stats[stat::AV] = 9;
+        c.pos.board.set_coord(ATT, Coord::new(5, 5));
+        c.pos.board.set_state(ATT, PState(STANDING));
+        c.pos.board.set_coord(DEF, Coord::new(6, 5));
+        c.pos.board.set_state(DEF, PState(STANDING | BIT_SELECTED_BLITZ_TARGET));
+        c.pos.turn[0].rerolls = rerolls;
+        c
+    }
+
+    fn published(fx: &Fx, key: ParamKey) -> i32 {
+        let Some(Param { key: k, v }) = fx.published(0) else { panic!("nothing published") };
+        assert_eq!(k, key);
+        assert!(fx.published(1).is_none());
+        v
+    }
+
+    /// `successful_chainsaw_publishes_defender_drop_context`, `chainsaw_marks_skill_used`: a
+    /// roll of 2 hits the defender (the chainsaw's 3 on the armour: 4 + 2 + 3 against 9), mode
+    /// DEFENDER, the chainsaw user as attacker; his blitz-target bit is cleared; the skill is
+    /// marked used. Armour that holds leaves a result without an injury.
+    #[test]
+    fn a_successful_chainsaw_hits_the_defender() {
+        let mut c = fixed(&[2, 4, 2, 4, 5], 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let d = DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap();
+        assert_eq!((d.injury.defender, d.injury.attacker, d.injury.kind), (DEF, ATT, kind::CHAINSAW));
+        assert_eq!((d.injury.mode, d.injury.base, d.injury.armor_broken), (ApothecaryMode::Defender, KNOCKED_OUT, true));
+        assert!(d.requires_armour_break && d.eligible_for_safe_pair_of_hands && !d.end_turn && !d.already_dropped);
+        assert!(!c.pos.board.state(DEF).unwrap().is_selected_blitz_target());
+        assert!(c.pos.acting.used_skills.has(SkillId::Chainsaw));
+        assert_eq!(Injury::unpack(d.injury.pack()), Some(d.injury));
+
+        let mut c = fixed(&[2, 1, 2], 0);
+        c.pos.board.set_state(DEF, PState(PRONE));
+        c.pos.g.chainsaw_turnover = chainsaw_turnover::ALL_AV_BREAKS;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let d = DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap();
+        assert_eq!((d.injury.base, d.injury.armor_broken), (UNKNOWN, false));
+        assert!(d.already_dropped && d.end_turn);
+    }
+
+    /// `failed_chainsaw_kicks_back_on_attacker`: a roll of 1 with no re-roll: the kickback on
+    /// the attacker, mode ATTACKER, himself the attacker, the steady-footing context with the
+    /// default option's turnover (armour held: END_TURN without a knock-down; broken: the end
+    /// of the turn).
+    #[test]
+    fn a_failed_chainsaw_kicks_back() {
+        let mut c = fixed(&[1, 2, 2], 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let Some(Sfc::Drop(d)) = Sfc::unpack(published(&fx, ParamKey::SteadyFootingContext)) else { panic!("no context") };
+        assert_eq!((d.injury.defender, d.injury.attacker, d.injury.mode, d.injury.kind), (ATT, ATT, ApothecaryMode::Attacker, kind::CHAINSAW_KICKBACK));
+        assert_eq!((d.injury.base, d.injury.armor_broken), (UNKNOWN, false));
+        assert!(d.end_turn && d.end_turn_without_knockdown && !d.requires_armour_break && d.eligible_for_safe_pair_of_hands);
+        assert_eq!(kind::context_label(d.injury.kind, d.injury.mode), Some(Label::ATTACKER_DROPPED));
+
+        let mut c = fixed(&[1, 4, 3, 3, 4], 0);
+        c.pos.g.chainsaw_turnover = chainsaw_turnover::NEVER;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let Some(Sfc::Drop(d)) = Sfc::unpack(published(&fx, ParamKey::SteadyFootingContext)) else { panic!("no context") };
+        assert_eq!((d.injury.base, d.injury.armor_broken), (STUNNED, true));
+        assert!(!d.end_turn && !d.end_turn_without_knockdown);
+        assert!(kickback_ends_turn(true, chainsaw_turnover::NEVER, true));
+        assert!(kickback_ends_turn(false, chainsaw_turnover::ALL_AV_BREAKS, true));
+        assert!(!kickback_ends_turn(true, chainsaw_turnover::ALL_AV_BREAKS, false));
+    }
+
+    /// `accepting_reroll_offer_rerolls_chainsaw`, `declining_reroll_offer_kicks_back`: a failed
+    /// first roll with a team re-roll waits with the source recorded; accepted, the team
+    /// re-roll is spent and the roll made again; declined, the kickback without a new roll.
+    #[test]
+    fn the_re_roll_offer_is_answered() {
+        let mut c = fixed(&[1, 3, 2, 2], 1);
+        let mut e = step(true);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(reroll::action_of(e.p[RR], 0), action::CHAINSAW);
+        assert_eq!(reroll::source_of(e.p[RR], 0), reroll::source::TEAM);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.pos.turn[0].rerolls, 0);
+        assert_eq!(DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap().injury.defender, DEF);
+
+        let mut c = fixed(&[1, 2, 2], 1);
+        let mut e = step(true);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, 3));
+        let Some(Sfc::Drop(d)) = Sfc::unpack(published(&fx, ParamKey::SteadyFootingContext)) else { panic!("no context") };
+        assert_eq!(d.injury.defender, ATT);
+    }
+
+    /// The refusals: other labels, an unnamed option, a "for SPP" attacker (no die).
+    #[test]
+    fn the_attacks_not_held_are_unported() {
+        let mut c = ctx(true);
+        let mut e = step(true);
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFailure, v: Label::END_BLOCKING as i32 });
+        assert_eq!(run(&mut c, &mut e), Flow::Unported);
+        let mut c = ctx(true);
+        c.pos.g.chainsaw_turnover = chainsaw_turnover::OTHER;
+        assert_eq!(run(&mut c, &mut step(true)), Flow::Unported);
     }
 }

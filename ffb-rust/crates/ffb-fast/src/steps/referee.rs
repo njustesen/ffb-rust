@@ -84,7 +84,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::InjuryResult => {
             let Some(injury) = Injury::unpack(p.v) else { return Recv::Unknown };
             if injury.mode == ApothecaryMode::Defender {
-                if injury.kind != kind::FOUL {
+                if injury.kind != kind::FOUL && injury.kind != kind::FOUL_CHAINSAW {
                     return Recv::Unknown;
                 }
                 e.p[FACTS] = e.p[FACTS] & !F_ARMOUR_BROKEN | F_HELD | if injury.armor_broken { F_ARMOUR_BROKEN } else { 0 };

@@ -717,6 +717,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::FoulAppearance => foul_appearance::command(ctx, e, a, fx),
         StepId::ProjectileVomit => projectile_vomit::command(ctx, e, a, fx),
+        StepId::BlockChainsaw => block_chainsaw::command(ctx, e, a, fx),
+        StepId::FoulChainsaw => foul_chainsaw::command(ctx, e, a, fx),
         StepId::BreatheFire => breathe_fire::command(ctx, e, a, fx),
         StepId::HypnoticGaze => hypnotic_gaze::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),

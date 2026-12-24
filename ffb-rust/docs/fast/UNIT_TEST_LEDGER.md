@@ -42,14 +42,14 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,142 | 50 % |
+| Ported (P) | 1,146 | 50 % |
 | PARTIAL | 0 | |
 | b: the step is ported, the test is missing | 1 | 0 % |
-| a: the path is not ported yet | 683 | 30 % |
+| a: the path is not ported yet | 679 | 30 % |
 | c: not applicable to the fast design | 444 | 20 % |
 | d: differential runner only | 0 | |
 
-Of the 1,826 core tests that apply (all but c), 1,142 are ported (63 %). The 683 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The DIVING_CATCH_CHOICE catcher choice (12-24) moved 3 rows of step_catch_scatter_throw_in.rs from a: 1 to P, 2 to c (they test the 3.2.0 DECLARE_DIVING_CATCH flow). The PickUp failures without a roll (no tackle zones, preventHoldBall / preventPickup) and the Drive Bonus accept on PickUp got fast tests with no engine counterpart. The foul of a victim with Iron Hard Skin and of a fouler or victim with a chainsaw (12-24) got fast tests from injury_type_foul.rs (outside the core: `iron_hard_skin_ignores_foul_assist_modifiers`, `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`, `non_chainsaw_foul_no_chainsaw_modifier`); the load of a waiting Bribes step (`bribes::load_waiting`) is a bridge path with fast tests only. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,826 core tests that apply (all but c), 1,146 are ported (63 %). The 679 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The chainsaw (12-24: StepBlockChainsaw's attack and kickback, StepFoulChainsaw, the chainsaw foul, the activation with and without a defender) moved 4 rows of step_block_chainsaw.rs from a to P. The DIVING_CATCH_CHOICE catcher choice (12-24) moved 3 rows of step_catch_scatter_throw_in.rs from a: 1 to P, 2 to c (they test the 3.2.0 DECLARE_DIVING_CATCH flow). The PickUp failures without a roll (no tackle zones, preventHoldBall / preventPickup) and the Drive Bonus accept on PickUp got fast tests with no engine counterpart. The foul of a victim with Iron Hard Skin and of a fouler or victim with a chainsaw (12-24) got fast tests from injury_type_foul.rs (outside the core: `iron_hard_skin_ignores_foul_assist_modifiers`, `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`, `non_chainsaw_foul_no_chainsaw_modifier`); the load of a waiting Bribes step (`bribes::load_waiting`) is a bridge path with fast tests only. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
@@ -62,7 +62,7 @@ Per area (core, step/bb2025 by directory):
 
 | Area | Tests | P | PARTIAL | b | a | c | d |
 |---|---|---|---|---|---|---|---|
-| block | 233 | 130 | 0 | 0 | 59 | 44 | 0 |
+| block | 233 | 134 | 0 | 0 | 55 | 44 | 0 |
 | move | 272 | 177 | 0 | 0 | 57 | 38 | 0 |
 | pass | 164 | 87 | 0 | 0 | 46 | 31 | 0 |
 | ttm | 169 | 122 | 0 | 0 | 17 | 30 | 0 |
@@ -77,10 +77,10 @@ Per area (core, step/bb2025 by directory):
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **975** | **0** | **1** | **570** | **345** | **0** |
+| **step/bb2025** | **1,891** | **979** | **0** | **1** | **566** | **345** | **0** |
 | generators | 213 | 108 | 0 | 0 | 87 | 18 | 0 |
 | skill behaviours | 166 | 59 | 0 | 0 | 26 | 81 | 0 |
-| **Core total** | **2,270** | **1,142** | **0** | **1** | **683** | **444** | **0** |
+| **Core total** | **2,270** | **1,146** | **0** | **1** | **679** | **444** | **0** |
 
 Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 13, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (22), and the unported branches of ported steps (the rest).
 
@@ -88,11 +88,11 @@ Confidence of the matching: see the end of Part 4.
 
 ## Part 1: core scope, per engine file
 
-### step/bb2025/block (233 tests: P 107, a 82, c 44)
+### step/bb2025/block (233 tests: P 111, a 78, c 44)
 
-**step_block_chainsaw.rs** (9: P 3, a 5, c 1). Fast: `block_chainsaw.rs`.
-- P: not_using_chainsaw_returns_next_step, using_chainsaw_but_player_has_no_skill_returns_next_step, set_parameter_using_chainsaw_accepted. Fast test: `only_a_chainsaw_attack_is_unported`.
-- a (a chainsaw attack is unported): successful_hit_publishes_drop_player_context, failed_hit_publishes_steady_footing_context, the_kickback_needs_an_armour_break_only_before_the_switch, successful_hit_with_grants_spp_skill_uses_spp_injury_type, successful_hit_clears_defender_selected_blitz_target.
+**step_block_chainsaw.rs** (9: P 7, a 1, c 1). Fast: `block_chainsaw.rs`.
+- P: not_using_chainsaw_returns_next_step, using_chainsaw_but_player_has_no_skill_returns_next_step, set_parameter_using_chainsaw_accepted (`a_block_that_is_no_chainsaw_attack_goes_on`); successful_hit_publishes_drop_player_context, successful_hit_clears_defender_selected_blitz_target (`a_successful_chainsaw_hits_the_defender`); failed_hit_publishes_steady_footing_context, the_kickback_needs_an_armour_break_only_before_the_switch (the switch on; `a_failed_chainsaw_kicks_back`).
+- a (the "for SPP" type is not made; checked by `the_attacks_not_held_are_unported`): successful_hit_with_grants_spp_skill_uses_spp_injury_type.
 - c: json_round_trip.
 
 **step_block_choice.rs** (16: P 9, a 4, c 3). Fast: `block_choice.rs`.
