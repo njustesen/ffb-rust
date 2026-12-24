@@ -98,7 +98,8 @@ pub mod action {
     /// step that re-rolls it turns such a catcher away.
     pub const CATCH: i16 = 14;
     /// The engine's "PASS": the pass roll of the thrower. Pass and The Ballista register a
-    /// source for it, which [`skill_for`] does not name: the step turns such a thrower away.
+    /// source for it, which [`skill_for`] does not name: the pass step asks
+    /// [`unused_pass_skill`](super::unused_pass_skill) and [`offer_with`](super::offer_with).
     pub const PASS: i16 = 15;
     /// The engine's "ALWAYS_HUNGRY": the thrower's roll not to eat the team-mate. No skill
     /// registers a source for it.
@@ -140,10 +141,14 @@ pub mod source {
     pub const DODGE: i16 = 2;
     pub const SURE_FEET: i16 = 3;
     pub const SURE_HANDS: i16 = 4;
+    /// The Pass skill, as the StepPass command hook of the skill records it.
+    pub const PASS: i16 = 5;
+    /// The Ballista, as its StepPass command hook records it.
+    pub const THE_BALLISTA: i16 = 6;
 }
 
 /// The JSON names (`re_roll_sources::java_name`) of the [`source`] values, in their order.
-pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Dodge", "Sure Feet", "Sure Hands"];
+pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Dodge", "Sure Feet", "Sure Hands", "Pass", "The Ballista"];
 
 /// The `reRolledAction` field of a step that keeps its re-roll state at `shift` of word `at`.
 pub const fn action_field(at: usize, shift: u8) -> Field {
@@ -195,6 +200,8 @@ pub const fn source_of_skill(s: SkillId) -> i16 {
         SkillId::Dodge => source::DODGE,
         SkillId::SureFeet => source::SURE_FEET,
         SkillId::SureHands => source::SURE_HANDS,
+        SkillId::Pass => source::PASS,
+        SkillId::TheBallista => source::THE_BALLISTA,
         _ => source::NONE,
     }
 }
@@ -205,6 +212,8 @@ pub const fn skill_of_source(s: i16) -> Option<SkillId> {
         source::DODGE => Some(SkillId::Dodge),
         source::SURE_FEET => Some(SkillId::SureFeet),
         source::SURE_HANDS => Some(SkillId::SureHands),
+        source::PASS => Some(SkillId::Pass),
+        source::THE_BALLISTA => Some(SkillId::TheBallista),
         _ => None,
     }
 }
@@ -282,12 +291,30 @@ fn team_re_roll_open(pos: &Position, turn: &TurnData, amount: i32) -> bool {
 /// with no modifier option) for a failed roll of the acting player on action `a`. `canceled`:
 /// the action's skill is skipped (the dodge re-roll cancelled by an opponent's Tackle).
 pub fn offer(pos: &Position, a: i16, canceled: bool) -> Offer {
+    offer_with(pos, !canceled && unused_action_skill(pos, a).is_some())
+}
+
+/// The acting player's unused skill that re-rolls a pass (`get_unused_reroll_source_ignoring`
+/// for "PASS"): Pass or The Ballista, unused in the activation's set and in the player's own.
+pub fn unused_pass_skill(pos: &Position) -> bool {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return false;
+    }
+    let p = &pos.players[slot as usize];
+    let unused = |s: SkillId| p.has_skill(s) && !pos.used[slot as usize].has(s) && !pos.acting.used_skills.has(s);
+    unused(SkillId::Pass) || unused(SkillId::TheBallista)
+}
+
+/// [`offer`] with the answer to its first term given: `action_skill`, whether the acting
+/// player has an unused skill that re-rolls the action.
+pub fn offer_with(pos: &Position, action_skill: bool) -> Offer {
     let slot = pos.acting.slot;
     if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) || !pos.is_active_team(slot) {
         return Offer::Unknown;
     }
     let p = &pos.players[slot as usize];
-    if !canceled && unused_action_skill(pos, a).is_some() {
+    if action_skill {
         return Offer::Asked;
     }
     if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
@@ -814,7 +841,11 @@ mod tests {
         assert_eq!(ACTION_NAMES[action::CATCH as usize - 1], "Catch");
         assert_eq!(ACTION_NAMES[action::RIGHT_STUFF as usize - 1], "Right Stuff");
         assert_eq!(ACTION_NAMES[action::THROW_TEAM_MATE as usize - 1], "Throw Team-Mate");
-        assert_eq!(SOURCE_NAMES.len() as i16, source::SURE_HANDS);
+        assert_eq!(SOURCE_NAMES.len() as i16, source::THE_BALLISTA);
+        assert_eq!(SOURCE_NAMES[source::PASS as usize - 1], "Pass");
+        for s in [SkillId::Pass, SkillId::TheBallista] {
+            assert_eq!(skill_of_source(source_of_skill(s)), Some(s));
+        }
         let f = source_field(2, 3);
         assert_eq!((f.at, f.shift, f.bits, f.bias, f.json), (2, 8, 3, 1, "reRollSource"));
         for a in [action::DODGE, action::RUSH, action::PICK_UP] {

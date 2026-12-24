@@ -23,6 +23,9 @@ pub const PAYLOAD: usize = 6;
 pub const F_RE_PUSHED: u8 = 1 << 0;
 /// The entry received a parameter its step kind cannot store yet (the kind is not ported).
 pub const F_STALE: u8 = 1 << 1;
+/// Free for the step kind, as `Entry::phase` is (a ninth bit for it). The machine never reads
+/// or writes it (bit 2 is `machine::F_SELF_ON_STACK`). Used by `steps::end_moving`.
+pub const F_STEP: u8 = 1 << 7;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Entry {

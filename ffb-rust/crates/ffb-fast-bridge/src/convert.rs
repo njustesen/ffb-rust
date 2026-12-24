@@ -42,6 +42,19 @@ impl SlotMap {
         Ok(SlotMap { ids, teams: [game.team_home.id.clone(), game.team_away.id.clone()] })
     }
 
+    /// Whether the map is still the game's: every player of the two team lists has the slot of
+    /// his place in the list, and no slot holds anybody else. The engine adds a player in a
+    /// game (a raised player: `raise_player` pushes him at the end of his team's list), which
+    /// leaves the slots of the others as they are; the map is then built again.
+    pub fn covers(&self, game: &Game) -> bool {
+        [(0, &game.team_home), (TEAM_SLOTS, &game.team_away)].into_iter().all(|(base, team)| {
+            let n = team.players.len();
+            n <= TEAM_SLOTS
+                && (n == TEAM_SLOTS || self.ids[base + n].is_empty())
+                && (n == 0 || self.ids[base + n - 1] == team.players[n - 1].id)
+        })
+    }
+
     /// A team id as the fast core holds a team: 1 for the home team, 0 for the away team.
     pub fn home_team(&self, id: &str) -> Option<i16> {
         if id == self.teams[0] {
@@ -564,6 +577,17 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             }
             held[0]
         },
+        pass_skill_used: game.pass_skill_used,
+        pass_result: match game.pass_result.as_deref() {
+            None => ffb_fast::state::pass_result::NONE,
+            Some(name) => match ffb_fast::state::pass_result::NAMES.iter().position(|n| *n == name) {
+                Some(i) => i as u8 + 1,
+                None => return Err(format!("pass result {name}")),
+            },
+        },
+        interceptor: map.opt(&game.pass_interceptor_id, "interceptor")?,
+        interceptor_chosen: game.interceptor_chosen,
+        pass_old_turn_mode: game.pass_old_turn_mode.map(|m| fe::TurnMode::from_u8(m as u8)),
     };
     let mut move_squares = MoveSquares::EMPTY;
     if fm.move_squares.len() > MoveSquares::CAP {
@@ -652,6 +676,7 @@ pub fn player_data(p: &ffb_model::model::player::Player) -> Result<PlayerData, S
     }
     let mut d = PlayerData::new(stats, skills, temp);
     d.base_agility = small(p.agility, "base AG")?;
+    d.base_strength = small(p.strength, "base ST")?;
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
     d.lineman = p.is_lineman;
     d.thrall = p.is_thrall;
@@ -807,6 +832,142 @@ mod tests {
         assert_eq!(obj["reRollSource"], reroll::SOURCE_NAMES[source::TEAM as usize - 1]);
     }
 
+    /// What the fast pass step takes from the engine's skill tables: which skill of regular
+    /// usage re-rolls a pass (the one the step offers), which skills re-roll a pass at all (the
+    /// re-roll dialog's skill), which skills a skill-use answer at the step acts on, and the
+    /// JSON names of the two skill sources.
+    #[test]
+    fn the_pass_skills_equal_the_engines() {
+        use ffb_engine::model::step_modifier::RerollHookState;
+        use ffb_engine::step::{StepCommandStatus, StepId};
+        use ffb_fast::reroll::{self, source};
+        use ffb_model::enums::{Rules, SkillId, SkillUsageType};
+        use ffb_model::model::property::named_properties::NamedProperties;
+        let mut game = new_oracle_game(3, "lineman", "lineman").game().clone();
+        // The fast interception step plays the 1121 flow without "Thrower has Stunty".
+        for sw in [
+            ffb_model::model::server_revision::sw::OPTIONAL_DODGE_MODIFIERS,
+            ffb_model::model::server_revision::sw::STUNTY_NO_EASIER_INTERCEPTION,
+        ] {
+            assert!(game.rules == Rules::Bb2025 && game.server_revision.is_on(sw));
+        }
+        // No bb2025 skill re-rolls an interception.
+        for (skill, _) in crate::enum_maps::SKILL_IDS {
+            assert!(!skill.reroll_sources_for(Rules::Bb2025).iter().any(|(a, _)| *a == "INTERCEPTION"), "{skill:?}");
+        }
+        for (skill, fast) in crate::enum_maps::SKILL_IDS {
+            assert_eq!(skill as u8, fast as u8);
+            let re_rolls = skill.reroll_sources_for(Rules::Bb2025).iter().any(|(a, _)| *a == "PASS");
+            assert_eq!(re_rolls, matches!(skill, SkillId::Pass | SkillId::TheBallista), "{skill:?}");
+            if re_rolls {
+                assert_eq!(skill.usage_type() == SkillUsageType::Regular, skill == SkillId::Pass, "{skill:?}");
+            }
+            assert_eq!(
+                skill.properties().contains(&NamedProperties::DONT_DROP_FUMBLES),
+                matches!(skill, SkillId::SafePass | SkillId::SafeThrow),
+                "{skill:?}"
+            );
+            assert_eq!(
+                skill.properties().contains(&NamedProperties::CAN_ADD_STRENGTH_TO_PASS),
+                skill == SkillId::StrongPassingGame,
+                "{skill:?}"
+            );
+            for used in [true, false] {
+                let mut hs = RerollHookState::default();
+                let status = ffb_engine::skill_behaviour::dispatch::handle_skill_command(&mut game, StepId::Pass, &mut hs, skill, used);
+                if matches!(skill, SkillId::Pass | SkillId::TheBallista) {
+                    assert_eq!(status, StepCommandStatus::ExecuteStep, "{skill:?}");
+                    assert_eq!(hs.re_rolled_action.as_deref(), Some("PASS"), "{skill:?}");
+                    let src = if skill == SkillId::Pass { source::PASS } else { source::THE_BALLISTA };
+                    let mut obj = serde_json::Map::new();
+                    ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, hs.re_rolled_action.as_deref(), hs.re_roll_source.as_deref(), None);
+                    assert_eq!(obj["reRolledAction"], reroll::ACTION_NAMES[reroll::action::PASS as usize - 1]);
+                    if used {
+                        assert_eq!(obj["reRollSource"], reroll::SOURCE_NAMES[src as usize - 1], "{skill:?}");
+                        assert_eq!(reroll::skill_of_source(src).map(|s| s as u8), Some(skill as u8));
+                    } else {
+                        assert!(hs.re_roll_source.is_none());
+                    }
+                } else {
+                    assert_ne!(status, StepCommandStatus::ExecuteStep, "{skill:?}");
+                    assert!(hs.re_rolled_action.is_none() && hs.re_roll_source.is_none(), "{skill:?}");
+                }
+            }
+        }
+    }
+
+    /// What the fast Dauntless step takes from the engine's tables: the three skills with a
+    /// hook on the step, the one skill whose answer sets the status, the one whose answer
+    /// records the re-roll, that no other skill re-rolls the action, and the JSON names of the
+    /// step's re-roll state and status.
+    #[test]
+    fn the_dauntless_skills_equal_the_engines() {
+        use ffb_engine::model::step_modifier::StepModifierTrait;
+        use ffb_engine::step::action::block::step_dauntless::{DauntlessStatus, StepDauntless, StepDauntlessHookState, StepDauntlessState};
+        use ffb_engine::step::{Step, StepId};
+        use ffb_fast::steps::dauntless;
+        use ffb_model::enums::{Rules, SkillId};
+        use ffb_model::model::property::named_properties::NamedProperties;
+        let mut game = new_oracle_game(3, "lineman", "lineman").game().clone();
+        let registry = ffb_engine::skill_behaviour::registry::registry_for(Rules::Bb2025);
+        let mut hooked: Vec<u16> = registry
+            .behaviours_iter()
+            .filter(|(_, sb)| sb.get_step_modifiers().iter().any(|m| m.applies_to(StepId::Dauntless)))
+            .map(|(s, _)| *s as u16)
+            .collect();
+        hooked.sort();
+        let mut want = vec![SkillId::BlindRage as u16, SkillId::Dauntless as u16, SkillId::Indomitable as u16];
+        want.sort();
+        assert_eq!(hooked, want);
+        for (skill, fast) in crate::enum_maps::SKILL_IDS {
+            assert_eq!(skill as u8, fast as u8);
+            assert_eq!(
+                skill.properties().contains(&NamedProperties::CAN_DOUBLE_STRENGTH_AFTER_DAUNTLESS),
+                skill == SkillId::Indomitable,
+                "{skill:?}"
+            );
+            if skill != SkillId::BlindRage {
+                assert!(!skill.reroll_sources_for(Rules::Bb2025).iter().any(|(a, _)| *a == "DAUNTLESS"), "{skill:?}");
+            }
+            for used in [true, false] {
+                let mut hs = StepDauntlessHookState { state: StepDauntlessState::default(), outcome: None };
+                ffb_engine::skill_behaviour::dispatch::handle_skill_command(&mut game, StepId::Dauntless, &mut hs, skill, used);
+                let s = &hs.state;
+                match skill {
+                    SkillId::Indomitable => {
+                        let want = if used { DauntlessStatus::SkillChoiceYes } else { DauntlessStatus::SkillChoiceNo };
+                        assert_eq!(s.status, Some(want));
+                        assert!(s.re_rolled_action.is_none() && s.re_roll_source.is_none());
+                    }
+                    SkillId::BlindRage => {
+                        assert!(s.status.is_none());
+                        assert_eq!(s.re_rolled_action.as_deref(), Some("DAUNTLESS"));
+                        assert_eq!(s.re_roll_source.as_deref(), used.then_some("Blind Rage"));
+                    }
+                    _ => assert!(s.status.is_none() && s.re_rolled_action.is_none() && s.re_roll_source.is_none(), "{skill:?}"),
+                }
+            }
+        }
+        // The names in the step's JSON.
+        for (source, name) in [("TRR", dauntless::SOURCE_NAMES[0]), ("Blind Rage", dauntless::SOURCE_NAMES[1])] {
+            let mut obj = serde_json::Map::new();
+            ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, Some("DAUNTLESS"), Some(source), None);
+            assert_eq!(obj["reRolledAction"], dauntless::ACTION_NAMES[0]);
+            assert_eq!(obj["reRollSource"], name);
+        }
+        for (status, name) in [
+            (DauntlessStatus::WaitingForSkillUse, dauntless::STATUS_NAMES[0]),
+            (DauntlessStatus::SkillChoiceYes, dauntless::STATUS_NAMES[1]),
+            (DauntlessStatus::SkillChoiceNo, dauntless::STATUS_NAMES[2]),
+        ] {
+            let mut step = StepDauntless::new();
+            step.state.status = Some(status);
+            let mut obj = serde_json::Map::new();
+            step.json_fields(Rules::Bb2025, &mut obj);
+            assert_eq!(obj["status"], name);
+        }
+    }
+
     #[test]
     fn a_changed_field_shows_in_the_diff() {
         let mut g = new_oracle_game(3, "lineman", "lineman");
@@ -867,6 +1028,7 @@ mod tests {
             ("weather mage", Box::new(|x| x.turn_data_away.inducement_set.add_inducement(
                 ffb_model::inducement::inducement::Inducement::new("weatherMage", 1, vec![ffb_model::inducement::usage::Usage::CHANGE_WEATHER])))),
             ("base agility", Box::new(|x| x.team_home.players[0].agility += 1)),
+            ("base strength", Box::new(|x| x.team_home.players[0].strength += 1)),
             ("thrall", Box::new(|x| x.team_home.players[1].is_thrall ^= true)),
             ("pastries", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(
                 ffb_model::inducement::inducement::Inducement::new("bretonnianPastries", 1, vec![ffb_model::inducement::usage::Usage::KNOCKOUT_RESERVE])))),
@@ -877,6 +1039,11 @@ mod tests {
             ("masters of undeath", Box::new(|x| x.team_away.special_rules.push(
                 ffb_model::model::SpecialRule::MASTERS_OF_UNDEATH.get_rule_name().into()))),
             ("get-even keyword", Box::new(|x| x.team_home.players[1].keywords.push("Troll".into()))),
+            ("pass skill used", Box::new(|x| x.pass_skill_used = !x.pass_skill_used)),
+            ("pass result", Box::new(|x| x.pass_result = Some("INACCURATE".into()))),
+            ("interceptor", Box::new(|x| x.pass_interceptor_id = Some(x.team_away.players[0].id.clone()))),
+            ("interceptor chosen", Box::new(|x| x.interceptor_chosen = !x.interceptor_chosen)),
+            ("pass old turn mode", Box::new(|x| x.pass_old_turn_mode = Some(ffb_model::enums::TurnMode::Regular))),
             ("acting move", Box::new(|x| x.acting_player.current_move += 1)),
             ("acting flag", Box::new(|x| x.acting_player.has_blocked = !x.acting_player.has_blocked)),
             ("acted", Box::new(|x| {

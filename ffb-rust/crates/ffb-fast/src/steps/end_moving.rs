@@ -39,8 +39,8 @@ pub const FEEDING_ALLOWED: usize = 2;
 pub const MOVE_STACK: usize = 3;
 pub const CHECK_FORGO: usize = 4;
 
-/// `Entry::phase` for a move start that does not fit (a square index above 253).
-pub const START_UNHELD: u8 = 255;
+/// The [`start_word`] of a move start that is neither none nor a pitch square.
+pub const START_UNHELD: u16 = 511;
 
 pub const FIELDS: &[Field] = &[
     Field::flag("endTurn", END_TURN),
@@ -48,21 +48,62 @@ pub const FIELDS: &[Field] = &[
     Field::flag("feedingAllowed", FEEDING_ALLOWED).plus_one(),
     Field::new("moveStack", MOVE_STACK, FieldKind::NonEmpty, 0),
     Field::flag("checkForgo", CHECK_FORGO),
+    Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(crate::steps::end_selecting::DISPATCH_NAMES), 0),
 ];
-pub const UNSET: &[&str] = &["dispatchPlayerAction", "blockDefenderId", "usingChainsaw", "thrownPlayerId", "playerAction"];
+pub const UNSET: &[&str] = &["blockDefenderId", "usingChainsaw", "thrownPlayerId", "playerAction"];
 
-/// `move_start` as `Entry::phase`: 0 = none, square index + 1, [`START_UNHELD`] when that does
-/// not fit in the byte.
-pub fn start_word(c: Coord) -> u8 {
+/// `dispatch_player_action`: 0 = none, else the `PlayerAction` discriminant + 1. A parameter
+/// sets PASS or HAND_OVER only (any other action answers `Recv::Unknown`); an entry loaded from
+/// the engine may hold any action, and `start` is unported for the others.
+pub const DISPATCH: usize = 5;
+
+/// `do_dispatch_player_action` for PASS and HAND_OVER (StepInitMoving's answer to the throw of
+/// a player that declared the MOVE form): the acting player's action becomes the dispatched
+/// one, and the Pass sequence is pushed without a target square (the thrower and the pass
+/// coordinate are in the game already).
+fn dispatch<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx) -> Flow {
+    let w = e.p[DISPATCH];
+    let action = if w == PlayerAction::Pass as i16 + 1 {
+        PlayerAction::Pass
+    } else if w == PlayerAction::HandOver as i16 + 1 {
+        PlayerAction::HandOver
+    } else {
+        return Flow::Unported;
+    };
+    let pos = &mut ctx.pos;
+    let slot = pos.acting.slot;
+    if slot != NO_SLOT {
+        let jumping = pos.acting.flag(ap::JUMPING);
+        if crate::select::change_player_action(pos, slot, action, jumping).is_err() {
+            return Flow::Unported;
+        }
+    }
+    seqs::pass(fx, &seqs::PassParams { target_coordinate: Coord::NONE });
+    Flow::Next
+}
+
+/// `move_start` as nine bits: 0 = none, the square index + 1 (1..=390), [`START_UNHELD`] for
+/// a coordinate that is no pitch square. The low eight bits are `Entry::phase`, the ninth is
+/// `stack::F_STEP` of `Entry::flags` ([`hold_start`], [`held_start`]).
+pub fn start_word(c: Coord) -> u16 {
     if !c.is_on_pitch() {
         return if c.is_none() { 0 } else { START_UNHELD };
     }
-    let i = c.index() + 1;
-    if i < START_UNHELD as usize {
-        i as u8
+    c.index() as u16 + 1
+}
+
+fn hold_start(e: &mut Entry, w: u16) {
+    e.phase = w as u8;
+    if w > 0xff {
+        e.flags |= crate::stack::F_STEP;
     } else {
-        START_UNHELD
+        e.flags &= !crate::stack::F_STEP;
     }
+}
+
+/// The [`start_word`] the entry holds.
+pub fn held_start(e: &Entry) -> u16 {
+    e.phase as u16 | if e.flags & crate::stack::F_STEP != 0 { 0x100 } else { 0 }
 }
 
 /// `util_server_steps::check_touchdown`.
@@ -102,6 +143,9 @@ fn end_action(e: &Entry, fx: &mut Fx) -> Flow {
 
 /// `start`: no dispatched action is held, so `execute_step`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if e.p[DISPATCH] != 0 {
+        return dispatch(ctx, e, fx);
+    }
     let pos = &mut ctx.pos;
     // END_MOVING_CLEARS_DEFENDER
     pos.g.defender = NO_SLOT;
@@ -133,10 +177,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let blitz_kind = matches!(action, Some(PlayerAction::KickEmBlitz) | Some(PlayerAction::PutridRegurgitationMove));
     // Branch 4: the rest of the path.
     if e.p[MOVE_STACK] != 0 {
-        if blitz_kind || ctx.path.is_empty() || e.phase == START_UNHELD {
+        let held = held_start(e);
+        if blitz_kind || ctx.path.is_empty() || held == START_UNHELD {
             return Flow::Unported;
         }
-        let move_start = if e.phase == 0 { Coord::NONE } else { Coord::from_index(e.phase as usize - 1) };
+        let move_start = if held == 0 { Coord::NONE } else { Coord::from_index(held as usize - 1) };
         if blitz_move {
             seqs::blitz_move(fx, &BlitzMoveParams { move_stack_len: ctx.path.len(), gaze_victim: NO_SLOT, move_start });
             return Flow::Next;
@@ -202,9 +247,18 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::CheckForgo => e.p[CHECK_FORGO] = (v != 0) as i16,
         ParamKey::FeedingAllowed => e.p[FEEDING_ALLOWED] = 1 + (v != 0) as i16,
         ParamKey::MoveStack => e.p[MOVE_STACK] = (v > 0) as i16,
-        ParamKey::MoveStart => e.phase = start_word(Coord::unpack(v)),
-        ParamKey::BloodLustAction | ParamKey::DispatchPlayerAction => {
+        ParamKey::MoveStart => hold_start(e, start_word(Coord::unpack(v))),
+        ParamKey::BloodLustAction => {
             if v != NONE {
+                return Recv::Unknown;
+            }
+        }
+        ParamKey::DispatchPlayerAction => {
+            if v == NONE {
+                e.p[DISPATCH] = 0;
+            } else if v == PlayerAction::Pass as i16 || v == PlayerAction::HandOver as i16 {
+                e.p[DISPATCH] = v + 1;
+            } else {
                 return Recv::Unknown;
             }
         }
@@ -286,28 +340,54 @@ mod tests {
     }
 
     #[test]
-    fn a_move_start_that_does_not_fit_is_unported_only_when_read() {
+    fn a_move_start_off_the_pitch_is_unported_only_when_read() {
+        let mut c = ctx();
+        mover(&mut c, Coord::new(20, 5), 6, 1);
+        c.path = Path::from_slice(&[Coord::new(21, 5)]).unwrap();
+        let mut e = Entry::new(StepId::EndMoving);
+        set_param(&mut e, &Param { key: ParamKey::MoveStack, v: 1 });
+        set_param(&mut e, &Param { key: ParamKey::MoveStart, v: Coord::new(26, 5).pack() as i32 });
+        assert_eq!(held_start(&e), START_UNHELD);
+        assert_eq!(run(&mut c, &mut e).0, Flow::Unported);
+        e.p[MOVE_STACK] = 0;
+        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
+    }
+
+    /// Every pitch square is held (the ninth bit is `stack::F_STEP`, which leaves the machine's
+    /// flags alone), and the rest of the path goes on from it.
+    #[test]
+    fn the_move_start_round_trips_through_the_phase() {
+        use crate::machine::F_SELF_ON_STACK;
+        use crate::stack::{F_RE_PUSHED, F_STALE, F_STEP};
+        assert_eq!(F_STEP & (F_RE_PUSHED | F_STALE | F_SELF_ON_STACK), 0);
+        for i in 0..390 {
+            let c = Coord::from_index(i);
+            let mut e = Entry::new(StepId::EndMoving);
+            e.flags = F_RE_PUSHED | F_SELF_ON_STACK;
+            set_param(&mut e, &Param { key: ParamKey::MoveStart, v: c.pack() as i32 });
+            let w = held_start(&e);
+            assert!(w != 0 && w != START_UNHELD);
+            assert_eq!(Coord::from_index(w as usize - 1), c);
+            assert_eq!(e.flags & !F_STEP, F_RE_PUSHED | F_SELF_ON_STACK);
+            set_param(&mut e, &Param { key: ParamKey::MoveStart, v: Coord::NONE.pack() as i32 });
+            assert_eq!((held_start(&e), e.flags), (0, F_RE_PUSHED | F_SELF_ON_STACK));
+        }
+        assert_eq!(start_word(Coord::NONE), 0);
+        // A square the byte alone could not hold.
         let mut c = ctx();
         mover(&mut c, Coord::new(20, 5), 6, 1);
         c.path = Path::from_slice(&[Coord::new(21, 5)]).unwrap();
         let mut e = Entry::new(StepId::EndMoving);
         set_param(&mut e, &Param { key: ParamKey::MoveStack, v: 1 });
         set_param(&mut e, &Param { key: ParamKey::MoveStart, v: Coord::new(19, 5).pack() as i32 });
-        assert_eq!(e.phase, START_UNHELD);
-        assert_eq!(run(&mut c, &mut e).0, Flow::Unported);
-        e.p[MOVE_STACK] = 0;
-        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
-    }
-
-    #[test]
-    fn the_move_start_round_trips_through_the_phase() {
-        for c in [Coord::new(0, 0), Coord::new(4, 5), Coord::new(16, 13)] {
-            let w = start_word(c);
-            assert!(w != 0 && w != START_UNHELD);
-            assert_eq!(Coord::from_index(w as usize - 1), c);
-        }
-        assert_eq!(start_word(Coord::NONE), 0);
-        assert_eq!(start_word(Coord::new(16, 14)), START_UNHELD);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::move_(
+            &mut want,
+            &MoveParams { move_stack_len: 1, gaze_victim: NO_SLOT, move_start: Coord::new(19, 5), bloodlust_action: None },
+        );
+        assert_eq!(pushed, want.pushed().to_vec());
     }
 
     #[test]
@@ -419,6 +499,40 @@ mod tests {
             );
             assert_eq!(pushed, want.pushed().to_vec());
         }
+    }
+
+    /// `handle_command_pass_dispatches_player_action` / `..hand_off..` (here through `start`,
+    /// as StepInitMoving's dispatch arrives): the acting player's action becomes the dispatched
+    /// one and the Pass sequence is pushed without a target; no touchdown or end-of-action test
+    /// runs. Another held dispatch is not played.
+    #[test]
+    fn a_dispatched_pass_or_hand_over_pushes_the_pass_sequence() {
+        for (declared, dispatched) in
+            [(PlayerAction::PassMove, PlayerAction::Pass), (PlayerAction::HandOverMove, PlayerAction::HandOver)]
+        {
+            let mut c = ctx();
+            mover(&mut c, Coord::new(5, 5), 6, 1);
+            c.pos.acting.action = Some(declared);
+            c.pos.g.defender = 40;
+            let mut e = Entry::new(StepId::EndMoving);
+            assert_eq!(set_param(&mut e, &Param { key: ParamKey::DispatchPlayerAction, v: dispatched as i32 }), Recv::Consumed);
+            assert_eq!(e.p[DISPATCH], dispatched as i16 + 1);
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(c.pos.acting.action, Some(dispatched));
+            assert_eq!(c.pos.g.defender, 40);
+            let mut want = Box::new(Fx::new());
+            seqs::pass(&mut want, &seqs::PassParams { target_coordinate: Coord::NONE });
+            assert_eq!(pushed, want.pushed().to_vec());
+            assert_eq!(c.dice.calls, 0);
+        }
+        let mut c = ctx();
+        mover(&mut c, Coord::new(5, 5), 6, 1);
+        let mut e = Entry::new(StepId::EndMoving);
+        e.p[DISPATCH] = PlayerAction::Blitz as i16 + 1;
+        assert_eq!(run(&mut c, &mut e).0, Flow::Unported);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::DispatchPlayerAction, v: NONE as i32 }), Recv::Consumed);
+        assert_eq!(e.p[DISPATCH], 0);
     }
 
     #[test]

@@ -108,6 +108,27 @@ pub mod fall {
     pub const GFI: i32 = 1;
     /// `InjuryTypeDropDodge#noArmBar`.
     pub const DODGE: i32 = 2;
+    /// `InjuryTypeDropDodgeForSpp` with the arm bar player in slot `s`: `DODGE_FOR_SPP + s`.
+    pub const DODGE_FOR_SPP: i32 = 3;
+
+    /// The type of a dodge fall next to the arm bar player in `slot`.
+    pub const fn dodge_for_spp(slot: crate::board::Slot) -> i32 {
+        DODGE_FOR_SPP + slot as i32
+    }
+
+    /// The arm bar player of a [`DODGE_FOR_SPP`] type.
+    pub const fn arm_bar_of(t: i32) -> Option<crate::board::Slot> {
+        if t >= DODGE_FOR_SPP && t < DODGE_FOR_SPP + crate::board::SLOTS as i32 {
+            Some((t - DODGE_FOR_SPP) as crate::board::Slot)
+        } else {
+            None
+        }
+    }
+
+    /// One of the types above.
+    pub const fn is_known(t: i32) -> bool {
+        t == GFI || t == DODGE || arm_bar_of(t).is_some()
+    }
 }
 
 /// The injury types the fast core makes (`InjuryContext::injury_type_name`), as
@@ -125,6 +146,9 @@ pub mod kind {
     pub const TTM_LANDING: u8 = 4;
     /// `InjuryTypeTTMHitPlayer`; only with the apothecary mode HIT_PLAYER.
     pub const TTM_HIT_PLAYER: u8 = 5;
+    /// `InjuryTypeDropDodgeForSpp` (a dodge fall next to an arm bar player, who is the result's
+    /// attacker); only with the apothecary mode ATTACKER.
+    pub const DODGE_FOR_SPP: u8 = 6;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
@@ -133,6 +157,7 @@ pub mod kind {
     /// The kind the fourth code stands for with this mode.
     pub const fn special_of(mode: crate::enums::ApothecaryMode) -> Option<u8> {
         match mode {
+            crate::enums::ApothecaryMode::Attacker => Some(DODGE_FOR_SPP),
             crate::enums::ApothecaryMode::Defender => Some(FOUL),
             crate::enums::ApothecaryMode::ThrownPlayer => Some(TTM_LANDING),
             crate::enums::ApothecaryMode::HitPlayer => Some(TTM_HIT_PLAYER),
@@ -353,7 +378,7 @@ impl Sfc {
             return None;
         }
         match v & 3 {
-            1 if v >> 2 == fall::GFI || v >> 2 == fall::DODGE => Some(Sfc::Type(v >> 2)),
+            1 if fall::is_known(v >> 2) => Some(Sfc::Type(v >> 2)),
             1 => None,
             code => match DropCtx::unpack((v >> 2) << 1 | 1) {
                 Some(d) if code == 2 => Some(Sfc::Drop(d)),
@@ -524,6 +549,30 @@ pub fn handle_fall<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMo
         return Some(fallen);
     }
     let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
+}
+
+/// `handle_injury` for `InjuryTypeDropDodgeForSpp` (`armour_roll` / `injury_roll` of
+/// `injury_type_drop_dodge_for_spp.rs`; `StepFallDown` passes no attacker, so no injury
+/// modification of his is looked up): the fall of a dodger next to the arm bar player
+/// `arm_bar`, who is the result's attacker. His property adds one to the armour roll the dice
+/// alone did not break, else one to the injury roll. `None` as [`handle_fall`].
+pub fn handle_dodge_for_spp<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, arm_bar: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS || arm_bar as usize >= SLOTS || !plain_defender(&ctx.pos.players[defender as usize]) {
+        return None;
+    }
+    let av = ctx.pos.players[defender as usize].stats[stat::AV] as i32;
+    let adds = ctx.pos.players[arm_bar as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE) as i32;
+    let d1 = ctx.dice.d6(RollKind::Armour);
+    let d2 = ctx.dice.d6(RollKind::Armour);
+    let sum = d1 + d2;
+    let (broken, injury_modifier) = if sum >= av { (true, adds) } else { (sum + adds >= av, 0) };
+    let fallen =
+        Injury { defender, mode: ApothecaryMode::Attacker, attacker: arm_bar, kind: kind::DODGE_FOR_SPP, ..Injury::FALL };
+    if !broken {
+        return Some(fallen);
+    }
+    let base = injury_roll(ctx, defender, injury_modifier)?;
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
 }
 
@@ -1000,7 +1049,48 @@ mod tests {
             assert_eq!(Sfc::unpack(Sfc::Type(t).pack()), Some(Sfc::Type(t)));
             assert_eq!(Sfc::Type(t).mode(), ApothecaryMode::Attacker);
         }
-        assert_eq!(Sfc::unpack(Sfc::Type(3).pack()), None);
+        // A dodge fall next to an arm bar player carries his slot.
+        for slot in [0, 31, 63] {
+            let t = fall::dodge_for_spp(slot);
+            assert_eq!(fall::arm_bar_of(t), Some(slot));
+            assert_eq!(Sfc::unpack(Sfc::Type(t).pack()), Some(Sfc::Type(t)));
+        }
+        assert_eq!(fall::arm_bar_of(fall::DODGE), None);
+        assert_eq!(Sfc::unpack(Sfc::Type(0).pack()), None);
+        assert_eq!(Sfc::unpack(Sfc::Type(fall::DODGE_FOR_SPP + SLOTS as i32).pack()), None);
+    }
+
+    /// `InjuryTypeDropDodgeForSpp` (`armour_roll`, `injury_roll`): the arm bar player is the
+    /// attacker; his +1 goes on the armour roll the dice did not break, else on the injury roll.
+    #[test]
+    fn a_dodge_fall_next_to_an_arm_bar_player() {
+        const A: Slot = 40;
+        let rig = |rolls: &'static [i32], av| {
+            let mut c = ctx(rolls, av);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::ArmBar);
+            c.pos.players[A as usize].set_skills(skills);
+            c
+        };
+        // 7 against 8: the +1 breaks the armour, the injury roll has no modifier (7: stunned).
+        let mut c = rig(&[3, 4, 3, 4], 8);
+        let i = handle_dodge_for_spp(&mut c, P, A).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.attacker, i.kind, i.mode), (STUNNED, true, A, kind::DODGE_FOR_SPP, ApothecaryMode::Attacker));
+        assert_eq!(Injury::unpack(i.pack()), Some(i));
+        assert_eq!(c.dice.main_calls(), 4);
+        // 6 against 8: holds.
+        let mut c = rig(&[3, 3], 8);
+        let i = handle_dodge_for_spp(&mut c, P, A).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.attacker), (PRONE, false, A));
+        assert_eq!(Injury::unpack(i.pack()), Some(i));
+        // The dice break it alone: the +1 is on the injury roll (7 + 1: knocked out).
+        let mut c = rig(&[4, 4, 3, 4], 8);
+        assert_eq!(handle_dodge_for_spp(&mut c, P, A).unwrap().base, KNOCKED_OUT);
+        // A defender who is not plain: not held, no die.
+        let mut c = rig(&[4, 4, 3, 4], 8);
+        with_skill(&mut c, SkillId::DwarfenGrit);
+        assert_eq!(handle_dodge_for_spp(&mut c, P, A), None);
+        assert_eq!(c.dice.main_calls(), 0);
     }
 
     /// The kinds that go with one apothecary mode share the fourth kind code; the turn-over
@@ -1011,6 +1101,7 @@ mod tests {
             (ApothecaryMode::Defender, kind::FOUL),
             (ApothecaryMode::ThrownPlayer, kind::TTM_LANDING),
             (ApothecaryMode::HitPlayer, kind::TTM_HIT_PLAYER),
+            (ApothecaryMode::Attacker, kind::DODGE_FOR_SPP),
         ] {
             for defender in [0, 63] {
                 let i = Injury { defender, mode, kind: k, attacker: 5, ..Injury::FALL };
@@ -1023,8 +1114,10 @@ mod tests {
             }
         }
         // A kind with another mode than its own does not come back.
-        let wrong = Injury { mode: ApothecaryMode::Attacker, kind: kind::FOUL, ..Injury::FALL };
+        let wrong = Injury { mode: ApothecaryMode::Catcher, kind: kind::FOUL, ..Injury::FALL };
         assert_eq!(Injury::unpack(wrong.pack()), None);
+        let wrong = Injury { mode: ApothecaryMode::Attacker, kind: kind::FOUL, ..Injury::FALL };
+        assert_eq!(Injury::unpack(wrong.pack()).map(|i| i.kind), Some(kind::DODGE_FOR_SPP));
         let wrong = Injury { mode: ApothecaryMode::Defender, kind: kind::TTM_LANDING, ..Injury::FALL };
         assert_eq!(Injury::unpack(wrong.pack()).map(|i| i.kind), Some(kind::FOUL));
 

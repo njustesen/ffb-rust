@@ -29,8 +29,8 @@
 //!
 //! Unported: a failed roll of a player with Break Tackle or a skill that ignores the dodge
 //! modifiers after the roll (the modifier choice), a fall with the option
-//! `standFirmNoDropOnFailedDodge` on or with an opposing arm bar player next to the square
-//! left, a possible stalling roll at step 2 (the route search), a dialog or a bare accept that
+//! `standFirmNoDropOnFailedDodge` on or with several opposing arm bar players next to the
+//! square left (one is the arm bar player of the fall, "DropDodgeForSpp"), a possible stalling roll at step 2 (the route search), a dialog or a bare accept that
 //! `reroll::choice` does not decide (Pro, a single-die skill), a command other than the two
 //! answers, a success that Diving Tackle could flip (the rescue offer), and no acting
 //! player.
@@ -346,9 +346,12 @@ fn fail_dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if pos.g.options & opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE != 0 {
         return Flow::Unported;
     }
-    // An opponent next to the square left who adds to the armour or injury roll (Arm Bar) is
-    // not held.
+    // `find_adjacent_opposing_players_with_property(game, acting, from, ARM_BAR, true)` less
+    // the thrower: the opponents next to the square left who have tackle zones, are able to
+    // move and add to the armour or injury roll. One is taken as he is; the coach picks among
+    // several (the player choice, not held).
     let opp_home = !is_home_slot(pos.acting.slot);
+    let mut arm_bar = NO_SLOT;
     for c in Coord::unpack(e.p[FROM]).neighbours() {
         if !c.is_on_pitch() {
             continue;
@@ -356,12 +359,18 @@ fn fail_dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let s = pos.board.player_at(c);
         if s != NO_SLOT
             && is_home_slot(s) == opp_home
+            && s != pos.g.thrower
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones() && st.is_able_to_move())
             && pos.players[s as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)
         {
-            return Flow::Unported;
+            if arm_bar != NO_SLOT {
+                return Flow::Unported;
+            }
+            arm_bar = s;
         }
     }
-    fx.publish(ParamKey::SteadyFootingContext, Sfc::Type(fall::DODGE).pack());
+    let t = if arm_bar == NO_SLOT { fall::DODGE } else { fall::dodge_for_spp(arm_bar) };
+    fx.publish(ParamKey::SteadyFootingContext, Sfc::Type(t).pack());
     Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
 }
 
@@ -490,8 +499,39 @@ mod tests {
         assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
         let mut c = ctx(&[2]);
         used(&mut c);
+        // `fail_dodge_single_arm_bar_...` (step_move_dodge.rs): one arm bar player next to the
+        // square left, with tackle zones and able to move, is the fall's arm bar player; one
+        // who cannot move is none; two are the coach's choice.
         opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::ArmBar));
         assert!(c.pos.players[40].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Type(fall::DODGE).pack() }));
+        let mut c = ctx(&[2]);
+        used(&mut c);
+        opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::ArmBar));
+        c.pos.board.set_state(40, PState(STANDING | crate::pstate::BIT_ACTIVE));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!(
+            fx.published(2),
+            Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Type(fall::dodge_for_spp(40)).pack() })
+        );
+        // The thrower is no arm bar player.
+        let mut c = ctx(&[2]);
+        used(&mut c);
+        opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::ArmBar));
+        c.pos.board.set_state(40, PState(STANDING | crate::pstate::BIT_ACTIVE));
+        c.pos.g.thrower = 40;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Type(fall::DODGE).pack() }));
+        let mut c = ctx(&[2]);
+        used(&mut c);
+        opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::ArmBar));
+        opponent(&mut c, 41, Coord::new(4, 4), Some(SkillId::ArmBar));
+        c.pos.board.set_state(40, PState(STANDING | crate::pstate::BIT_ACTIVE));
+        c.pos.board.set_state(41, PState(STANDING | crate::pstate::BIT_ACTIVE));
         assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
         let mut c = ctx(&[2]);
         used(&mut c);

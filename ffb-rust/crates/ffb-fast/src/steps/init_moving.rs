@@ -111,8 +111,59 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             e.p[END_TURN] = 1;
             execute_step(ctx, e, fx, None)
         }
+        act::PASS | act::HAND_OFF => throw(ctx, e, a, fx),
         _ => Flow::Unported,
     }
+}
+
+/// `Action::Pass { coord }` and `Action::HandOff { receiver_id }`: the throw of a player that
+/// declared the MOVE form. The thrower, his action and the pass coordinate are set here (the
+/// engine's stand-in for the command StepInitPassing takes), PASS or HAND_OVER is dispatched to
+/// the end label and the catcher published. A pass out of range dispatches PASS and sets
+/// nothing (`PassRangeService::ignores_client_pass`). Any other declared action (a Hail Mary
+/// among them) is unported.
+fn throw<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
+    let label = Label::from_u8(e.p[GOTO_ON_END] as u8);
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return Flow::Unported;
+    }
+    if a.kind == act::HAND_OFF {
+        if !matches!(pos.acting.action, Some(PlayerAction::HandOverMove) | Some(PlayerAction::HandOver)) {
+            return Flow::Unported;
+        }
+        if a.a < 0 || a.a >= crate::board::SLOTS as i16 {
+            return Flow::Unported;
+        }
+        let at = pos.board.coord(a.a as u8);
+        if at.is_some() {
+            pos.g.pass_coordinate = at;
+        }
+        pos.g.thrower = slot;
+        pos.g.thrower_action = Some(PlayerAction::HandOver);
+        fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::HandOver as i32);
+        fx.publish(ParamKey::CatcherId, a.a as i32);
+        return Flow::Goto(label);
+    }
+    if !matches!(pos.acting.action, Some(PlayerAction::PassMove) | Some(PlayerAction::Pass)) {
+        return Flow::Unported;
+    }
+    let target = Coord::unpack(a.a);
+    if !target.is_on_pitch() {
+        return Flow::Unported;
+    }
+    let from = pos.board.coord(slot);
+    let in_range = from.is_some() && crate::passing::pass_distance(pos, from, target).is_some();
+    fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Pass as i32);
+    if in_range {
+        let catcher = pos.board.player_at(target);
+        pos.g.pass_coordinate = target;
+        pos.g.thrower = slot;
+        pos.g.thrower_action = Some(PlayerAction::Pass);
+        fx.publish(ParamKey::CatcherId, if catcher == NO_SLOT { NO_PLAYER as i32 } else { catcher as i32 });
+    }
+    Flow::Goto(label)
 }
 
 /// `execute_step`. `taken` is the path `take_path` stored on this command (`Some(empty)`: the
@@ -576,6 +627,67 @@ mod tests {
         let mut ctx = mover(PlayerAction::Move);
         let mut fx = Box::new(Fx::new());
         assert_eq!(command(&mut ctx, &mut entry(), &Action::new(act::ACTIVATE, 3, 0), &mut fx), Flow::Unported);
+    }
+
+    fn published(fx: &Fx) -> Vec<(ParamKey, i32)> {
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        out
+    }
+
+    /// step_init_moving.rs, the `Action::Pass` arm: a PASS_MOVE (or PASS) player's throw sets
+    /// the pass coordinate, the thrower and the thrower action PASS, dispatches PASS to the
+    /// end label and publishes the catcher on the square (none for an empty square). Out of
+    /// range (`ignores_client_pass`): the dispatch alone, nothing is set.
+    #[test]
+    fn a_pass_of_a_pass_move_player_is_dispatched() {
+        for (target, catcher) in [(Coord::new(8, 5), 4i32), (Coord::new(8, 6), NO_PLAYER as i32)] {
+            let mut ctx = mover(PlayerAction::PassMove);
+            ctx.pos.board.set_coord(4, Coord::new(8, 5));
+            ctx.pos.board.set_state(4, PState(STANDING | BIT_ACTIVE));
+            let mut fx = Box::new(Fx::new());
+            let a = Action::new(act::PASS, target.pack(), 0);
+            assert_eq!(command(&mut ctx, &mut entry(), &a, &mut fx), Flow::Goto(Label::END_MOVING));
+            assert_eq!(
+                published(&fx),
+                vec![(ParamKey::DispatchPlayerAction, PlayerAction::Pass as i32), (ParamKey::CatcherId, catcher)]
+            );
+            let g = &ctx.pos.g;
+            assert_eq!((g.pass_coordinate, g.thrower, g.thrower_action), (target, P, Some(PlayerAction::Pass)));
+            assert_eq!(ctx.pos.acting.action, Some(PlayerAction::PassMove));
+            assert_eq!(ctx.dice.calls, 0);
+        }
+        // (5, 5) to (25, 5) is out of range.
+        let mut ctx = mover(PlayerAction::PassMove);
+        let before = ctx.pos.g;
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::PASS, Coord::new(25, 5).pack(), 0);
+        assert_eq!(command(&mut ctx, &mut entry(), &a, &mut fx), Flow::Goto(Label::END_MOVING));
+        assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::Pass as i32)]);
+        assert!(ctx.pos.g == before);
+        // Another declared action is not played.
+        let mut ctx = mover(PlayerAction::Move);
+        let a = Action::new(act::PASS, Coord::new(8, 5).pack(), 0);
+        assert_eq!(command(&mut ctx, &mut entry(), &a, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// The `Action::HandOff` arm: the receiver's square is the pass coordinate, the acting
+    /// player the thrower with HAND_OVER, which is dispatched with the receiver as the catcher.
+    #[test]
+    fn a_hand_off_of_a_hand_over_move_player_is_dispatched() {
+        let mut ctx = mover(PlayerAction::HandOverMove);
+        ctx.pos.board.set_coord(4, Coord::new(6, 5));
+        ctx.pos.board.set_state(4, PState(STANDING | BIT_ACTIVE));
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::HAND_OFF, 4, 0);
+        assert_eq!(command(&mut ctx, &mut entry(), &a, &mut fx), Flow::Goto(Label::END_MOVING));
+        assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::HandOver as i32), (ParamKey::CatcherId, 4)]);
+        let g = &ctx.pos.g;
+        assert_eq!((g.pass_coordinate, g.thrower, g.thrower_action), (Coord::new(6, 5), P, Some(PlayerAction::HandOver)));
+        let mut ctx = mover(PlayerAction::PassMove);
+        assert_eq!(command(&mut ctx, &mut entry(), &a, &mut Fx::new()), Flow::Unported);
     }
 
     /// `set_parameter`: the six keys, nothing consumed; a real re-roll setting cannot be held.

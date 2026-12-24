@@ -10,16 +10,27 @@
 //! CATCH_SCATTER_THROW_IN_MODE (scatter) and PUSHED_ON_BALL, then PLAYER_ENTERING_SQUARE and
 //! PLAYER_WAS_PUSHED.
 //!
+//! The chain push of one more player: with the three squares on the pitch and occupied the step
+//! waits; the push command onto one of them makes it the starting square (selected, locked),
+//! and the step waits for the square of the player standing there; his push to a free square
+//! moves him and then the defender, with the parameters of both pushes. The engine holds that
+//! chain in a stack of pushes outside its JSON, so only a chain this machine started itself is
+//! continued ([`PH_CHAIN`]; the stack is then the game's defender and the locked square).
+//!
 //! Unported:
 //! - `start` without a starting square (the engine waits without a question), or with a locked
-//!   one (a chain push is under way: the stack of pushes is not in the engine's JSON);
-//! - a player on the starting square who is not the game's defender (chain push, or two
-//!   players on one square);
-//! - no free square behind the defender: a chain push or a push into the crowd (an injury);
-//! - a hook that acts or asks: a rooted or chomped defender; a defender with Stand Firm
-//!   (`canRefuseToBePushed`) or Side Step (`canChooseOwnPushedBackSquare`); an attacker with
-//!   Grab (`canPushBackToAnySquare`) or Eye Gouge (`canRemoveOpponentAssists`);
-//! - a push command onto an occupied square (the chain push starts).
+//!   one (a position entered inside a chain push);
+//! - a player on the starting square who is not the game's defender (two players on one
+//!   square);
+//! - no square behind the pushed player: a push into the crowd (an injury);
+//! - a third push of a chain; a chain after a side step; a chain-pushed player who is rooted or
+//!   chomped or has Stand Firm or Side Step;
+//! - a defender who is both rooted and chomped; an attacker with Grab
+//!   (`canPushBackToAnySquare`) or Eye Gouge (`canRemoveOpponentAssists`).
+//!
+//! A rooted defender (the Take Root hook) or a chomped one (the Monstrous Mouth hook) is not
+//! pushed: the hook publishes FOLLOWUP_CHOICE (no), BALL_KNOCKED_LOOSE (no) and the cleared
+//! catch mode, and the other hooks do not run.
 //!
 //! Not carried: the pushback squares of the field model. The engine marks the chosen one and
 //! clears them all when the push is made; nothing else reads them on the ported path. The
@@ -56,6 +67,9 @@ pub const STAND_FIRM: usize = 3;
 /// `Entry::phase`: this machine made the side step itself (the wait for the side-stepper's
 /// square has no starting square; see `command`).
 pub const PH_SIDE_STEPPED: u8 = 1 << 0;
+/// `Entry::phase`: this machine took the first push of a chain itself: the engine's stack of
+/// pushes (not in its JSON) holds the game's defender and the locked starting square.
+pub const PH_CHAIN: u8 = 1 << 1;
 
 pub const FIELDS: &[Field] = &[
     Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::Int, 0),
@@ -158,8 +172,10 @@ enum Outcome {
     AskStandFirm,
     /// The Side Step question is open.
     AskSideStep,
-    /// The defender stands firm: no push.
+    /// The defender stands firm or is rooted: no push.
     StandsFirm,
+    /// The defender is chomped: no push.
+    Chomped,
     /// The defender side-steps: the step waits for his square without a starting square.
     SideSteps,
     /// The step waits for the coach's square behind the defender.
@@ -182,9 +198,16 @@ fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
     let d = &pos.players[defender as usize];
     let a = &pos.players[attacker as usize];
     let state = pos.board.state(defender);
-    // Take Root, Monstrous Mouth, Eye Gouge and Grab are not held.
-    if state.is_some_and(|s| s.is_rooted() || s.is_chomped())
-        || a.has_skill(SkillId::Grab)
+    // Take Root and Monstrous Mouth (both priority 1) end the push and stop the other hooks; a
+    // defender who is both is not held (their order).
+    match state.map_or((false, false), |s| (s.is_rooted(), s.is_chomped())) {
+        (true, false) => return Outcome::StandsFirm,
+        (false, true) => return Outcome::Chomped,
+        (false, false) => {}
+        (true, true) => return Outcome::Unported,
+    }
+    // Eye Gouge and Grab are not held.
+    if a.has_skill(SkillId::Grab)
         || a.has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE)
         || a.has_prop(prop::CANCELS_CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE)
         || a.has_skill(SkillId::EyeGouge)
@@ -235,10 +258,97 @@ fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
             };
         }
     }
-    if !has_free_square(pos, square, dir) {
+    // The step waits with free squares and with three occupied ones (a chain push must start);
+    // without squares the defender goes into the crowd.
+    if squares(pos, square, dir) == Squares::Crowd {
         return Outcome::Unported;
     }
     Outcome::Regular
+}
+
+/// What `find_pushback_squares_standard` offers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Squares {
+    /// The free ones of the three squares.
+    Free,
+    /// All three are on the pitch and occupied: the push goes on with the player on the one
+    /// the coach picks.
+    Chain,
+    /// None: a push into the crowd.
+    Crowd,
+}
+
+/// The three squares behind `from` seen along `dir`, in the engine's order.
+fn behind(from: Coord, dir: Dir) -> [(Coord, Dir); 3] {
+    let d = dir as usize;
+    [DIRS[(d + 7) % 8], dir, DIRS[(d + 1) % 8]].map(|side| (from.step(side, 1), side))
+}
+
+/// `find_pushback_squares_standard`.
+fn squares(pos: &Position, from: Coord, dir: Dir) -> Squares {
+    let three = behind(from, dir);
+    let on_pitch = three.iter().filter(|(c, _)| c.is_on_pitch()).count();
+    if three.iter().any(|(c, _)| c.is_on_pitch() && pos.board.player_at(*c) == NO_SLOT) {
+        Squares::Free
+    } else if on_pitch == 3 {
+        Squares::Chain
+    } else {
+        Squares::Crowd
+    }
+}
+
+/// `execute_step` after the first push went onto an occupied square (the step's stack holds
+/// that one push; the starting square is the chosen one, selected and locked): does the step
+/// wait for the square of the player standing there, with no hook acting? The six hooks run for
+/// him as they run for the defender; any that could act is not held.
+fn chain_waits(pos: &Position, e: &Entry) -> bool {
+    let (square, dir) = square_of(e.p[STARTING_SQUARE]);
+    let pushed = pos.board.player_at(square);
+    let attacker = pos.acting.slot;
+    if pushed == NO_SLOT || pushed == pos.g.defender || attacker == NO_SLOT || pushed == attacker {
+        return false;
+    }
+    let d = &pos.players[pushed as usize];
+    let a = &pos.players[attacker as usize];
+    if pos.board.state(pushed).map_or(true, |s| s.is_rooted() || s.is_chomped())
+        || a.has_skill(SkillId::Grab)
+        || a.has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE)
+        || a.has_prop(prop::CANCELS_CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE)
+        || a.has_skill(SkillId::EyeGouge)
+        || a.has_prop(prop::CAN_REMOVE_OPPONENT_ASSISTS)
+        || d.has_skill(SkillId::StandFirm)
+        || d.has_prop(prop::CAN_REFUSE_TO_BE_PUSHED)
+        || d.has_prop(prop::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE)
+        || d.has_skill(SkillId::Sidestep)
+        || d.has_skill(SkillId::SideStep)
+    {
+        return false;
+    }
+    squares(pos, square, dir) != Squares::Crowd
+}
+
+/// `push_player` without its parameters: the player moves (a ball at rest on his square goes
+/// along) and the move squares are updated. `Ok(true)`: he was pushed onto a moving ball.
+fn push_player(pos: &mut Position, player: Slot, to: Coord) -> Result<bool, ()> {
+    let old = pos.board.coord(player);
+    if !pos.g.ball_moving && old.is_some() && old == pos.g.ball {
+        pos.g.ball = to;
+    }
+    pos.board.set_coord(player, to);
+    if update_move_squares(pos, false).is_err() {
+        return Err(());
+    }
+    Ok(pos.g.ball_moving && pos.g.ball == to)
+}
+
+/// The parameters of one `push_player`.
+fn publish_push(fx: &mut Fx, player: Slot, on_ball: bool) {
+    if on_ball {
+        fx.publish(ParamKey::CatchScatterThrowInMode, SCATTER_BALL);
+        fx.publish(ParamKey::PushedOnBall, 1);
+    }
+    fx.publish(ParamKey::PlayerEnteringSquare, player as i32);
+    fx.publish(ParamKey::PlayerWasPushed, 1);
 }
 
 /// `execute_step` with an empty stack of pushes.
@@ -253,6 +363,17 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         Outcome::StandsFirm => {
             // No push: the squares go, the hook's parameters, then the step's two.
             e.p[STARTING_SQUARE] = 0;
+            fx.publish(ParamKey::FollowupChoice, 0);
+            fx.publish(ParamKey::BallKnockedLoose, 0);
+            fx.publish(ParamKey::CatchScatterThrowInModeCleared, 0);
+            fx.publish(ParamKey::DefenderPushed, 1);
+            fx.publish(ParamKey::StartingPushbackSquare, 0);
+            Flow::Next
+        }
+        Outcome::Chomped => {
+            // The Monstrous Mouth hook publishes the cleared square itself, first.
+            e.p[STARTING_SQUARE] = 0;
+            fx.publish(ParamKey::StartingPushbackSquare, 0);
             fx.publish(ParamKey::FollowupChoice, 0);
             fx.publish(ParamKey::BallKnockedLoose, 0);
             fx.publish(ParamKey::CatchScatterThrowInModeCleared, 0);
@@ -296,6 +417,33 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     let pos = &mut ctx.pos;
     let word = e.p[STARTING_SQUARE];
+    let to = Coord::unpack(a.a);
+    // The second push of a chain this machine started: the player on the chosen square goes to
+    // `to`, then the defender onto the chosen square (the engine pops its stack of pushes).
+    if word != 0 && (word - 1) & (SQ_LOCKED | SQ_SELECTED) == SQ_LOCKED | SQ_SELECTED && e.phase & PH_CHAIN != 0 {
+        let (chosen, _) = square_of(word);
+        let first = pos.g.defender;
+        let second = pos.board.player_at(chosen);
+        // An occupied square: a third push, which the payload cannot hold.
+        if first == NO_SLOT
+            || second == NO_SLOT
+            || second == first
+            || !pos.board.coord(first).is_some()
+            || !to.is_on_pitch()
+            || pos.board.player_at(to) != NO_SLOT
+        {
+            return Flow::Unported;
+        }
+        let Ok(second_on_ball) = push_player(pos, second, to) else { return Flow::Unported };
+        let Ok(first_on_ball) = push_player(pos, first, chosen) else { return Flow::Unported };
+        e.p[STARTING_SQUARE] = 0;
+        e.phase &= !PH_CHAIN;
+        fx.publish(ParamKey::DefenderPushed, 1);
+        fx.publish(ParamKey::StartingPushbackSquare, 0);
+        publish_push(fx, second, second_on_ball);
+        publish_push(fx, first, first_on_ball);
+        return Flow::Next;
+    }
     // After a side step the step holds no starting square; the pushed player is the game's
     // defender. Only a wait this machine came to itself is taken (the engine's stack of
     // pushes, which a chain push fills, is not in its JSON).
@@ -307,28 +455,35 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     let player = if side_stepped { pos.g.defender } else { pushed(pos, square_of(word).0) };
-    let to = Coord::unpack(a.a);
-    if player == NO_SLOT || player != pos.g.defender || !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
+    if player == NO_SLOT || player != pos.g.defender || !to.is_on_pitch() {
         return Flow::Unported;
     }
-    // `push_player`.
-    let old = pos.board.coord(player);
-    if !pos.g.ball_moving && old.is_some() && old == pos.g.ball {
-        pos.g.ball = to;
+    if pos.board.player_at(to) != NO_SLOT {
+        // The chain push starts: the engine keeps the push on its stack, makes the chosen
+        // square (one of those it offered) the starting square, selected and locked, and runs
+        // again for the player standing there. Only from the regular squares of a first push.
+        if side_stepped || pos.board.coord(player) != square_of(word).0 {
+            return Flow::Unported;
+        }
+        let (square, dir) = square_of(word);
+        if squares(pos, square, dir) != Squares::Chain {
+            return Flow::Unported;
+        }
+        let Some((_, side)) = behind(square, dir).into_iter().find(|(c, _)| *c == to) else { return Flow::Unported };
+        let before = *e;
+        e.p[STARTING_SQUARE] = square_word(to, side, pos.g.home_playing, true, true);
+        e.phase |= PH_CHAIN;
+        if !chain_waits(pos, e) {
+            *e = before;
+            return Flow::Unported;
+        }
+        return Flow::Continue;
     }
-    pos.board.set_coord(player, to);
-    if update_move_squares(pos, false).is_err() {
-        return Flow::Unported;
-    }
+    let Ok(on_ball) = push_player(pos, player, to) else { return Flow::Unported };
     e.p[STARTING_SQUARE] = 0;
     fx.publish(ParamKey::DefenderPushed, 1);
     fx.publish(ParamKey::StartingPushbackSquare, 0);
-    if pos.g.ball_moving && pos.g.ball == to {
-        fx.publish(ParamKey::CatchScatterThrowInMode, SCATTER_BALL);
-        fx.publish(ParamKey::PushedOnBall, 1);
-    }
-    fx.publish(ParamKey::PlayerEnteringSquare, player as i32);
-    fx.publish(ParamKey::PlayerWasPushed, 1);
+    publish_push(fx, player, on_ball);
     Flow::Next
 }
 
@@ -482,7 +637,109 @@ mod tests {
         assert_eq!(out.len(), 4);
     }
 
-    /// The chain push, the crowd push and the hooks are unported and change nothing.
+    /// `push_to_occupied_square_starts_chain_and_stays_cont` and the chain's end: three occupied
+    /// squares wait; the push onto one makes it the locked starting square; the push of the
+    /// player there moves him first, then the defender.
+    #[test]
+    fn a_chain_push_of_one_more_player() {
+        let rig = || {
+            let mut c = game();
+            place(&mut c, 41, 7, 4);
+            place(&mut c, 42, 7, 5);
+            place(&mut c, 43, 7, 6);
+            let mut e = step();
+            assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+            assert_eq!(e, step());
+            (c, e)
+        };
+        let (mut c, mut e) = rig();
+        assert_eq!(push(&mut c, &mut e, Coord::new(7, 4)), (Flow::Continue, vec![]));
+        assert_eq!(e.p[STARTING_SQUARE], square_word(Coord::new(7, 4), Dir::Northeast, true, true, true));
+        assert_eq!(e.phase & PH_CHAIN, PH_CHAIN);
+        assert_eq!((c.pos.board.coord(DEF), c.pos.board.coord(41)), (Coord::new(6, 5), Coord::new(7, 4)));
+        // A ball at rest under the chain-pushed player goes along; a moving ball on the freed
+        // square is hit by the defender.
+        let (flow, out) = push(&mut c, &mut e, Coord::new(8, 3));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!((c.pos.board.coord(DEF), c.pos.board.coord(41)), (Coord::new(7, 4), Coord::new(8, 3)));
+        assert_eq!((e.p[STARTING_SQUARE], e.phase & PH_CHAIN), (0, 0));
+        assert_eq!(
+            out,
+            vec![
+                (ParamKey::DefenderPushed, 1),
+                (ParamKey::StartingPushbackSquare, 0),
+                (ParamKey::PlayerEnteringSquare, 41),
+                (ParamKey::PlayerWasPushed, 1),
+                (ParamKey::PlayerEnteringSquare, DEF as i32),
+                (ParamKey::PlayerWasPushed, 1),
+            ]
+        );
+        // The ball under the chain-pushed player goes with him.
+        let (mut c, mut e) = rig();
+        c.pos.g.ball = Coord::new(7, 5);
+        assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)).0, Flow::Continue);
+        let (flow, out) = push(&mut c, &mut e, Coord::new(8, 5));
+        assert_eq!((flow, out.len(), c.pos.g.ball), (Flow::Next, 6, Coord::new(8, 5)));
+        // A third push is not held, and changes nothing.
+        let (mut c, mut e) = rig();
+        place(&mut c, 44, 8, 5);
+        assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)).0, Flow::Continue);
+        let waiting = e;
+        assert_eq!(push(&mut c, &mut e, Coord::new(8, 5)), (Flow::Unported, vec![]));
+        assert_eq!((e, c.pos.board.coord(42)), (waiting, Coord::new(7, 5)));
+        // A chain-pushed player with Stand Firm, or one who goes into the crowd: not held.
+        let (mut c, mut e) = rig();
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::StandFirm);
+        c.pos.players[42].set_skills(skills);
+        assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)), (Flow::Unported, vec![]));
+        assert_eq!(e, step());
+        // A square that was not offered (one of the three is free).
+        let mut c = game();
+        place(&mut c, 41, 7, 4);
+        let mut e = step();
+        assert_eq!(push(&mut c, &mut e, Coord::new(7, 4)), (Flow::Unported, vec![]));
+        assert_eq!(e, step());
+        // A chain entered from outside (no phase bit) is not continued.
+        let (mut c, mut e) = rig();
+        assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)).0, Flow::Continue);
+        e.phase = 0;
+        assert_eq!(push(&mut c, &mut e, Coord::new(8, 5)).0, Flow::Unported);
+    }
+
+    /// take_root_behaviour.rs and monstrous_mouth_behaviour.rs, the Pushback hooks: a rooted
+    /// or chomped defender is not pushed, whatever the attacker's skills; the other hooks do
+    /// not run.
+    #[test]
+    fn a_rooted_or_chomped_defender_is_not_pushed() {
+        for (bit, first) in [(BIT_ROOTED, ParamKey::FollowupChoice), (crate::pstate::BIT_CHOMPED, ParamKey::StartingPushbackSquare)] {
+            let mut c = game();
+            c.pos.board.set_state(DEF, PState(STANDING | bit));
+            with_skill(&mut c, ATT, SkillId::Grab);
+            with_skill(&mut c, DEF, SkillId::StandFirm);
+            let mut e = step();
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            assert_eq!((e.p[STARTING_SQUARE], e.p[STAND_FIRM]), (0, 0));
+            assert_eq!(c.pos.board.coord(DEF), Coord::new(6, 5));
+            let mut out = Vec::new();
+            while let Some(p) = fx.published(out.len()) {
+                out.push((p.key, p.v));
+            }
+            assert_eq!(out[0], (first, 0));
+            let tail = vec![
+                (ParamKey::FollowupChoice, 0),
+                (ParamKey::BallKnockedLoose, 0),
+                (ParamKey::CatchScatterThrowInModeCleared, 0),
+                (ParamKey::DefenderPushed, 1),
+                (ParamKey::StartingPushbackSquare, 0),
+            ];
+            assert_eq!(out[out.len() - 5..], tail[..]);
+            assert_eq!(out.len(), if bit == BIT_ROOTED { 5 } else { 6 });
+        }
+    }
+
+    /// The crowd push and the hooks are unported and change nothing.
     #[test]
     fn the_unported_branches_change_nothing() {
         // A push onto an occupied square.
@@ -491,10 +748,12 @@ mod tests {
         let mut e = step();
         assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)), (Flow::Unported, vec![]));
         assert_eq!((c.pos.board.coord(DEF), e), (Coord::new(6, 5), step()));
-        // No free square.
-        place(&mut c, 42, 7, 4);
-        place(&mut c, 43, 7, 6);
-        assert_eq!(wait(&mut c, &mut step()), Flow::Unported);
+        // No square at all: the crowd.
+        let mut c = game();
+        c.pos.board.set_coord(DEF, Coord::new(6, 0));
+        let mut e = step();
+        e.p[STARTING_SQUARE] = square_word(Coord::new(6, 0), Dir::North, true, false, false);
+        assert_eq!(wait(&mut c, &mut e), Flow::Unported);
         // A locked starting square: a chain push under way.
         let mut c = game();
         let mut e = step();
@@ -508,7 +767,7 @@ mod tests {
         assert_eq!(push(&mut c, &mut step(), Coord::new(7, 5)).0, Flow::Unported);
         // The hooks.
         let mut c = game();
-        c.pos.board.set_state(DEF, PState(STANDING | BIT_ROOTED));
+        c.pos.board.set_state(DEF, PState(STANDING | BIT_ROOTED | crate::pstate::BIT_CHOMPED));
         assert_eq!(wait(&mut c, &mut step()), Flow::Unported);
         for (slot, id) in [(ATT, SkillId::Grab), (ATT, SkillId::EyeGouge)] {
             let mut c = game();
