@@ -873,6 +873,11 @@ pub fn player_data(p: &ffb_model::model::player::Player, map: &SlotMap) -> Resul
     }
     d.mighty_blow = small(p.get_skill_value_int(ffb_model::enums::SkillId::MightyBlow, 1), "Mighty Blow value")?;
     d.blood_lust = small(p.get_skill_value_int(ffb_model::enums::SkillId::BloodLust, 2), "Blood Lust value")?;
+    // `StepEndTurn::report_secret_weapons_used`: the penalty value of the secret weapon.
+    d.weapon_penalty = small(
+        p.get_skill_int_value(ffb_model::model::property::named_properties::NamedProperties::GETS_SENT_OFF_AT_END_OF_DRIVE),
+        "secret weapon penalty",
+    )?;
     d.loner = small(
         p.get_skill_int_value(ffb_model::model::property::named_properties::NamedProperties::HAS_TO_ROLL_TO_USE_TEAM_REROLL),
         "Loner value",

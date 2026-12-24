@@ -329,12 +329,17 @@ pub struct PlayerData {
     /// `Player.is_thrall`: a team-mate a hungry player may feed on
     /// (`UtilPlayer::find_adjacent_players_to_feed_on`). [`PlayerData::new`] sets it to false.
     pub thrall: bool,
+    /// `Player::get_skill_int_value(getsSentOffAtEndOfDrive)`: the penalty value of the
+    /// player's secret weapon (`StepEndTurn::report_secret_weapons_used` rolls 2d6 against it
+    /// when it is above 0), 0 without a value (and without the skill).
+    pub weapon_penalty: i8,
 }
 
 impl PlayerData {
     pub const EMPTY: PlayerData = PlayerData {
         can_pass: false,
         thrall: false,
+        weapon_penalty: 0,
         lineman: false,
         loner: 0,
         niggling: 0,
@@ -375,6 +380,7 @@ impl PlayerData {
             animosity_all: false,
             can_pass: stats[stat::PA] != 0,
             thrall: false,
+            weapon_penalty: 0,
         };
         p.refresh();
         p

@@ -221,6 +221,10 @@ pub enum FieldKind {
     /// A list of player ids of one team → a bit a player (slot % TEAM_SLOTS), the low 16 bits
     /// in this word and the high 16 in the next; `null` or `[]` → 0.
     PlayerSet,
+    /// A list of player ids of both teams → the players of the home (`true`) or of the away
+    /// team among them, a bit a player (slot % TEAM_SLOTS) in this one word; `null` or `[]` →
+    /// 0. A player of that team beyond team slot 15 refuses the step.
+    TeamSet(bool),
     /// A `FieldCoordinateBounds` object → `kickoff::BOUNDS_HALF_HOME` / `BOUNDS_HALF_AWAY`;
     /// `null` or absent → 0. Other bounds refuse the step.
     Bounds,
@@ -314,6 +318,32 @@ impl Field {
     /// A coordinate, `Coord::NONE` packed when absent.
     pub const fn coord(json: &'static str, at: usize) -> Field {
         Field::new(json, at, FieldKind::Coord, crate::geom::Coord::NONE.pack())
+    }
+    /// An optional coordinate as [`sq_word`] holds it: `Coord::pack` + 1, 0 when absent (the
+    /// word of a fresh entry).
+    pub const fn square(json: &'static str, at: usize) -> Field {
+        Field::new(json, at, FieldKind::Coord, 0).plus_one()
+    }
+}
+
+/// An optional square as a payload word: 0 for none, else `Coord::pack` + 1 (square (0, 0)
+/// packs to 0, the word of a fresh entry, which has to read as "none").
+#[inline]
+pub const fn sq_word(c: crate::geom::Coord) -> i16 {
+    if c.is_none() {
+        0
+    } else {
+        c.pack() + 1
+    }
+}
+
+/// The square of a [`sq_word`]; `Coord::NONE` for 0.
+#[inline]
+pub const fn word_sq(w: i16) -> crate::geom::Coord {
+    if w == 0 {
+        crate::geom::Coord::NONE
+    } else {
+        crate::geom::Coord::unpack(w - 1)
     }
 }
 
@@ -496,7 +526,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::SELECT_NONE
         && !matches!(
             e.step,
-            StepId::ApplyKickoffResult | StepId::InitFeeding | StepId::DivingTackle | StepId::Intercept | StepId::PickMeUp
+            StepId::ApplyKickoffResult
+                | StepId::InitFeeding
+                | StepId::DivingTackle
+                | StepId::Intercept
+                | StepId::PickMeUp
+                | StepId::MoveDodge
         )
     {
         return Flow::Unported;
@@ -513,8 +548,14 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::INTERCEPT && e.step != StepId::Intercept {
         return Flow::Unported;
     }
-    // The answers to the argue and bribe questions: only StepBribes reads them.
-    if matches!(a.kind, crate::rules::act::ARGUE_THE_CALL | crate::rules::act::USE_BRIBE) && e.step != StepId::Bribes {
+    // The answers to the argue and bribe questions: only StepBribes and StepEndTurn read them.
+    if matches!(a.kind, crate::rules::act::ARGUE_THE_CALL | crate::rules::act::USE_BRIBE)
+        && !matches!(e.step, StepId::Bribes | StepId::EndTurn)
+    {
+        return Flow::Unported;
+    }
+    // The answers that name several players: only StepEndTurn reads them.
+    if matches!(a.kind, crate::rules::act::ARGUE_PLAYERS | crate::rules::act::BRIBE_PLAYERS) && e.step != StepId::EndTurn {
         return Flow::Unported;
     }
     // The keyword to get even with: only StepApothecary reads it.
@@ -546,6 +587,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         if std::mem::replace(&mut ctx.pos.g.named_re_roll, crate::reroll::named::NONE) != crate::reroll::named::NONE {
             return Flow::Unported;
         }
+        // The step waits again (a modifier choice, a Diving Tackle that could come, the arm
+        // bar choice): the engine step then holds the named source, which no payload does.
+        if flow == Flow::Continue {
+            return Flow::Unported;
+        }
         return flow;
     }
     match e.step {
@@ -562,6 +608,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::InitFeeding => init_feeding::command(ctx, e, a, fx),
         StepId::StallingPlayer => stalling_player::command(ctx, e, a, fx),
         StepId::EndFeeding => end_feeding::command(ctx, e, a, fx),
+        StepId::EndTurn => end_turn::command(ctx, e, a, fx),
         StepId::InitMoving => init_moving::command(ctx, e, a, fx),
         StepId::BlockRoll => block_roll::command(ctx, e, a, fx),
         StepId::Pushback => pushback::command(ctx, e, a, fx),

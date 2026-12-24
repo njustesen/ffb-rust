@@ -319,7 +319,10 @@ fn canonical_dodge(move_cur: Entry, move_rest: &Stack, at_select: bool) -> Dodge
         p.rest = m.stack;
         p.rest.set_mark(0);
         let canonical = [from.pack() as i32, to.pack() as i32, from.pack() as i32, MOVER as i32, roll];
-        p.ok = cur.p[move_dodge::FROM] == from.pack() && cur.p[move_dodge::TO] == to.pack();
+        // The step holds its squares as `sq_word`s and its roll with no arm bar choice above it.
+        p.ok = cur.p[move_dodge::FROM] == crate::steps::sq_word(from)
+            && cur.p[move_dodge::TO] == crate::steps::sq_word(to)
+            && cur.p[move_dodge::ROLL] & !move_dodge::ROLL_MASK == 0;
         let mut k = 0;
         while k < p.d.len() {
             // MOVE_START is published by InitMoving's command only: a square given to
@@ -965,8 +968,8 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
         use crate::steps::move_dodge;
         debug_assert!(matches!(crate::reroll::choice(pos, crate::reroll::action::DODGE, false), crate::reroll::Choice::Asked(_)));
         let mut e = cur;
-        e.p[move_dodge::FROM] = from.pack();
-        e.p[move_dodge::TO] = to.pack();
+        e.p[move_dodge::FROM] = crate::steps::sq_word(from);
+        e.p[move_dodge::TO] = crate::steps::sq_word(to);
         e.p[move_dodge::ROLL] = rolled as i16;
         m.wait_at(e);
         return Ok(Halt::Decision);

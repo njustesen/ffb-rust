@@ -24,7 +24,7 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::has_eligible_diving_tackler;
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::steps::{Field, FieldKind};
+use crate::steps::{sq_word, word_sq, Field, FieldKind};
 
 pub const GOTO_ON_SUCCESS: usize = 0;
 pub const FROM: usize = 1;
@@ -37,26 +37,13 @@ pub const DECIDED: u8 = 2;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
-    Field::new("coordinateFrom", FROM, FieldKind::Coord, 0),
-    Field::new("coordinateTo", TO, FieldKind::Coord, 0),
+    Field::square("coordinateFrom", FROM),
+    Field::square("coordinateTo", TO),
     Field::new("dodgeRoll", ROLL, FieldKind::Int, 0),
     // The engine writes the key only while it holds a value: `DECIDED` loads with it.
     Field::flag("usingDivingTackle", USING).written(DECIDED),
 ];
 pub const UNSET: &[&str] = &["usingBreakTackle", "usingModifyingSkill", "selectedDodgeModifierSkills"];
-
-/// A coordinate parameter as a payload word (0 = none); `None` for square (0, 0), which packs
-/// to the same word.
-fn coord_word(v: i32) -> Option<i16> {
-    let c = Coord::unpack(v as i16);
-    if c.is_none() {
-        Some(0)
-    } else if c.pack() == 0 {
-        None
-    } else {
-        Some(c.pack())
-    }
-}
 
 /// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
@@ -66,9 +53,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // `execute_step_optional_dodge_modifiers`
         pos.g.defender = NO_SLOT;
         if e.p[FROM] != 0 {
-            let from = Coord::unpack(e.p[FROM]);
+            let from = word_sq(e.p[FROM]);
             if pos.board.player_at(from) == NO_SLOT {
-                let to = if e.p[TO] == 0 { from } else { Coord::unpack(e.p[TO]) };
+                let to = if e.p[TO] == 0 { from } else { word_sq(e.p[TO]) };
                 if has_eligible_diving_tackler(pos, from, to) && e.p[ROLL] > 0 {
                     // The player choice: the step waits, still undecided.
                     return Flow::Continue;
@@ -119,8 +106,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             e.phase |= BUILT;
         }
         ParamKey::CoordinateFrom | ParamKey::CoordinateTo => {
-            let Some(w) = coord_word(p.v) else { return Recv::Unknown };
-            e.p[if p.key == ParamKey::CoordinateFrom { FROM } else { TO }] = w;
+            e.p[if p.key == ParamKey::CoordinateFrom { FROM } else { TO }] = sq_word(Coord::unpack(p.v as i16));
         }
         ParamKey::DodgeRoll => e.p[ROLL] = p.v as i16,
         ParamKey::UsingDivingTackle => {

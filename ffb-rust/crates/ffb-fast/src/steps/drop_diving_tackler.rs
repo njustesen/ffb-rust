@@ -21,14 +21,14 @@ use crate::moves::update_move_squares;
 use crate::rules::Ctx;
 use crate::state::ap;
 use crate::stack::Entry;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::{Field, NO_PLAYER};
 
 pub const USING_DIVING_TACKLE: usize = 0;
 pub const FROM: usize = 1;
 
 pub const FIELDS: &[Field] = &[
     Field::flag("usingDivingTackle", USING_DIVING_TACKLE),
-    Field::new("coordinateFrom", FROM, FieldKind::Coord, 0),
+    Field::square("coordinateFrom", FROM),
 ];
 pub const UNSET: &[&str] = &[];
 
@@ -40,7 +40,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // `update_player_and_ball_position`: the tackler goes to the square left, with the
         // ball he holds.
         if e.p[FROM] != 0 {
-            let to = Coord::unpack(e.p[FROM]);
+            let to = crate::steps::word_sq(e.p[FROM]);
             let old = pos.board.coord(defender);
             if !pos.g.ball_moving && old.is_some() && old == pos.g.ball {
                 pos.g.ball = to;
@@ -65,17 +65,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::UsingDivingTackle => e.p[USING_DIVING_TACKLE] = (p.v != 0) as i16,
-        ParamKey::CoordinateFrom => {
-            let c = Coord::unpack(p.v as i16);
-            if c.is_none() {
-                e.p[FROM] = 0;
-            } else if c.pack() == 0 {
-                // Square (0, 0) packs to the word for "none".
-                return Recv::Unknown;
-            } else {
-                e.p[FROM] = c.pack();
-            }
-        }
+        ParamKey::CoordinateFrom => e.p[FROM] = crate::steps::sq_word(Coord::unpack(p.v as i16)),
         _ => {}
     }
     Recv::Pass
