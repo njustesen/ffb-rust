@@ -475,11 +475,20 @@ fn activate_with_target(
             Err(Unported(_)) => Flow::Unported,
         };
     }
-    if matches!(declared, PlayerAction::Stab | PlayerAction::ProjectileVomit) {
+    if matches!(declared, PlayerAction::Stab | PlayerAction::ProjectileVomit | PlayerAction::BreatheFire) {
         if fired {
             return Flow::Unported;
         }
         return activate_special_block(pos, e, fx, slot, declared, target);
+    }
+    if declared == PlayerAction::Gaze {
+        if fired || pos.target.is_some() {
+            return Flow::Unported;
+        }
+        return match declare_gaze(pos, e, slot) {
+            Ok(()) => execute_step(pos, e, fx, target, false),
+            Err(Unported(_)) => Flow::Unported,
+        };
     }
     if !matches!(declared, PlayerAction::ThrowTeamMate | PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb) {
         return Flow::Unported;
@@ -500,6 +509,19 @@ fn declare_foul(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unp
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Foul);
     apply_moving_activation_updates(pos, slot, PlayerAction::Foul)?;
+    check_for_staller(pos)
+}
+
+/// A GAZE declared with its victim: the engine replays the client's two commands, the
+/// declaration (GAZE_MOVE) and CLIENT_GAZE (GAZE); the dispatch is GAZE (not forced), then the
+/// stand-up movement, the move squares and the stalling check.
+fn declare_gaze(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
+    declare_pass_state(pos, slot, PlayerAction::Gaze);
+    change_player_action(pos, slot, PlayerAction::GazeMove, false)?;
+    change_player_action(pos, slot, PlayerAction::Gaze, false)?;
+    e.p[FORCE_GOTO] = 0;
+    e.p[DISPATCH] = dispatch_word(PlayerAction::Gaze);
+    apply_moving_activation_updates(pos, slot, PlayerAction::Gaze)?;
     check_for_staller(pos)
 }
 
@@ -689,6 +711,16 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
                 return if standing_up { Flow::Next } else { Flow::Goto(label) };
             }
         }
+        // A gaze with its victim (CLIENT_GAZE's GAZE_VICTIM_ID), for EndSelecting. (A gaze
+        // declared without one is given up at the declaration.)
+        if e.p[DISPATCH] == dispatch_word(PlayerAction::Gaze) {
+            if target == NO_PLAYER {
+                return Flow::Unported;
+            }
+            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Gaze as i32);
+            fx.publish(ParamKey::GazeVictimId, target as i32);
+            return if standing_up { Flow::Next } else { Flow::Goto(label) };
+        }
         if e.p[DISPATCH] != dispatch_word(PlayerAction::Move) {
             return Flow::Unported;
         }
@@ -808,6 +840,43 @@ mod tests {
             ]
         );
         assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(PlayerAction::Block)));
+    }
+
+    /// The special-block arm for BREATHE_FIRE: dispatched as a BLOCK with USING_BREATHE_FIRE.
+    #[test]
+    fn a_fire_with_its_defender_is_dispatched_as_a_block_with_the_fire() {
+        let mut c = game();
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::BreatheFire as i16 | (DEF as i16) << 8);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::BreatheFire)));
+        let out = published(&fx);
+        assert_eq!(out[..2], [(ParamKey::DispatchPlayerAction, PlayerAction::Block as i32), (ParamKey::BlockDefenderId, DEF as i32)]);
+        assert!(out.contains(&(ParamKey::UsingBreatheFire, 1)));
+        assert_eq!(out.last(), Some(&(ParamKey::UseAlternateLabel, 1)));
+    }
+
+    /// `a_parked_gaze_takes_the_gaze_command` (the declaration and CLIENT_GAZE in one): the
+    /// action is GAZE, GAZE is dispatched (not forced) with the victim, the step jumps to its
+    /// label; a prone gazer stands up first (the next step).
+    #[test]
+    fn a_gaze_with_its_victim_is_dispatched() {
+        for prone in [false, true] {
+            let mut c = game();
+            if prone {
+                c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
+            }
+            let mut e = step();
+            let mut fx = Box::new(Fx::new());
+            let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::Gaze as i16 | (DEF as i16) << 8);
+            let want = if prone { Flow::Next } else { Flow::Goto(Label::END_SELECTING) };
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), want);
+            assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::Gaze)));
+            assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::Gaze as i32), (ParamKey::GazeVictimId, DEF as i32)]);
+            assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(PlayerAction::Gaze)));
+            assert_eq!(c.dice.calls, 0);
+        }
     }
 
     /// `activate_player_block_without_defender`: no defender and no alternate label.

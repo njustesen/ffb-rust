@@ -42,14 +42,14 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,073 | 47 % |
+| Ported (P) | 1,093 | 48 % |
 | PARTIAL | 0 | |
 | b: the step is ported, the test is missing | 0 | 0 % |
-| a: the path is not ported yet | 755 | 33 % |
+| a: the path is not ported yet | 735 | 32 % |
 | c: not applicable to the fast design | 442 | 19 % |
 | d: differential runner only | 0 | |
 
-Of the 1,828 core tests that apply (all but c), 1,073 are ported (59 %). The 755 left are a: they wait for their path to be ported. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,828 core tests that apply (all but c), 1,093 are ported (60 %). The 735 left are a: they wait for their path to be ported. Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
@@ -62,8 +62,8 @@ Per area (core, step/bb2025 by directory):
 
 | Area | Tests | P | PARTIAL | b | a | c | d |
 |---|---|---|---|---|---|---|---|
-| block | 233 | 107 | 0 | 0 | 82 | 44 | 0 |
-| move | 272 | 159 | 0 | 0 | 75 | 38 | 0 |
+| block | 233 | 123 | 0 | 0 | 66 | 44 | 0 |
+| move | 272 | 163 | 0 | 0 | 71 | 38 | 0 |
 | pass | 164 | 87 | 0 | 0 | 46 | 31 | 0 |
 | ttm | 169 | 103 | 0 | 0 | 36 | 30 | 0 |
 | kickoff | 113 | 58 | 0 | 0 | 29 | 26 | 0 |
@@ -106,9 +106,9 @@ Confidence of the matching: see the end of Part 4.
 - a (every skill re-roll is unported): brawler_finds_both_down_die_and_rerolls_it, brawler_no_both_down_leaves_die_index_unchanged, brawler_finds_first_both_down_when_multiple, hatred_finds_skull_die_and_rerolls_it, hatred_no_skull_leaves_roll_unchanged, pro_rerolls_single_die_at_die_index, thinking_mans_troll_rerolls_one_block_die, savage_blow_rerolls_selected_dice_positions, savage_blow_empty_dice_indexes_does_fresh_roll, a_named_pro_composition_is_the_block_re_roll_source_from_the_switch_on, skill_half_answer_uses_explicit_die_skills, bb2025_brawler_rerolls_the_both_down_and_reports_it, a_gui_brawler_re_roll_rerolls_the_both_down_only, pro_block_reroll_rolls_for_pro_and_marks_it_used, block_skill_reroll_rule.
 - c: the_block_roll_clears_the_dice_decorations, block_dice_read_the_block_test_rolls (test-roll plumbing), roll_emits_report_block, roll_emits_report_block_roll, a_rerolled_block_reports_rerolled_in_its_coverage_event, the_block_dialog_lists_team_re_roll_properties_explicitly_from_the_switch_on, explicit_die_options_follow_the_java_dialog, bb2025_skill_half_lists_brawler_on_a_both_down_and_pro_always (dialog contents).
 
-**step_breathe_fire.rs** (13: P 1, a 8, c 4). Fast: `breathe_fire.rs`.
-- P: not_using_breathe_fire_returns_next_step (`only_breathing_fire_is_unported`).
-- a (breathing fire is unported): evaluate_roll_6_is_knock_down, evaluate_roll_1_is_failure, evaluate_effective_roll_below_4_is_no_effect, evaluate_effective_roll_4_or_more_is_prone, no_effect_result_gotos_goto_on_end, set_parameter_goto_on_end_accepted (read only on the unported branch), prone_result_on_ball_and_chain_defender_rolls_injury, grants_spp_property_resolved_via_util_cards.
+**step_breathe_fire.rs** (13: P 7, a 2, c 4). Fast: `breathe_fire.rs` (ported 12-24).
+- P: not_using_breathe_fire_returns_next_step, set_parameter_goto_on_end_accepted (`a_block_that_breathes_no_fire_goes_on`); evaluate_roll_6_is_knock_down, evaluate_roll_1_is_failure, evaluate_effective_roll_below_4_is_no_effect, evaluate_effective_roll_4_or_more_is_prone (`the_roll_is_evaluated`, also `a_knock_down_hits_the_defender`, `a_failure_hits_the_breather`); no_effect_result_gotos_goto_on_end (`no_effect_and_prone`). The re-roll offer: `the_re_roll_offer_is_answered`; the injury: injury.rs `the_breathe_fire_injury`.
+- a: prone_result_on_ball_and_chain_defender_rolls_injury (a Ball and Chain defender placed prone is `Flow::Unported`, `the_fires_not_held_are_unported`); grants_spp_property_resolved_via_util_cards (the "for SPP" injury type is not made: `handle_breathe_fire` refuses it).
 - c: json_round_trip, report_breathe_fire_successful_is_only_knock_down, report_breathe_fire_minimum_roll_strong_vs_normal, the_re_roll_dialog_carries_the_breathe_fire_messages.
 
 **step_chomp.rs** (9: P 3, a 5, c 1). Fast: `chomp.rs`.
@@ -116,10 +116,11 @@ Confidence of the matching: see the end of Part 4.
 - a: a_stood_up_blitzer_chomps_from_the_switch_on, set_parameter_goto_label_on_end_accepted, chomp_roll_success_minimum_roll_is_3, chomp_roll_re_rolled_flag_set_when_re_rolled_action_is_chomp, decline_reroll_clears_re_roll_source.
 - c: json_round_trip.
 
-**step_end_blocking.rs** (33: P 19, a 9, c 5). Fast: `end_blocking.rs`.
+**step_end_blocking.rs** (33: P 20, a 8, c 5). Fast: `end_blocking.rs`.
+- P (12-24): use_skill_hit_and_run_flag_set_then_overridden_by_execute (`hit_and_run_is_asked_and_declined`: the used answer pushes the HitAndRun step over this one).
 - P: default_state_pushes_end_player_action_sequence, normal_path_no_special_skills_pushes_end_player_action, no_putrid_regurgitation_skill_auto_declines_and_proceeds, pile_driver_disabled_when_no_knocked_down_players (`a_plain_block_ends_the_action`); end_turn_clears_defender_and_pushes_end_player_action, end_turn_sequence_carries_end_turn_flag, end_player_action_clears_defender_and_pushes_sequence, an_ended_block_leaves_the_defender_blocked_until_deselection (`the_early_end_keeps_the_block_states`); remove_player_block_states_resets_blocked_to_standing, remove_player_block_states_defender_prone_restored, remove_player_block_states_non_blocked_player_unchanged (`the_block_states_are_taken_back`); no_hit_and_run_skill_auto_declines_and_proceeds (`hit_and_run_is_asked_and_declined`); set_parameter_all_bool_flags_accepted, set_parameter_old_defender_state_accepted, set_parameter_unrecognised_returns_false, set_parameter_injury_result_adds_defender_to_knocked_down, set_parameter_injury_result_no_defender_id_accepted, check_forgo_propagates_to_end_feeding (`the_parameters_are_consumed_as_in_the_engine`).
 - P (closed 12-24): check_touchdown_sets_end_turn (`a_plain_block_ends_the_action`).
-- a: a_vomit_blitz_moves_on_only_before_the_switch, set_parameter_target_player_id_adds_to_multi_block_list (`Recv::Unknown`), select_player_non_empty_sets_target_and_triggers_pile_driver_check, select_player_empty_id_disables_pile_driver, use_skill_hit_and_run_flag_set_then_overridden_by_execute, maximum_carnage_needs_the_skill_unused, putrid_regurgitation_used_pushes_the_block_and_starts_it, a_blitzer_with_a_spent_putrid_regurgitation_moves_on_as_blitz_move, pile_driver_true_pushes_pile_driver_sequence_and_returns_early.
+- a: a_vomit_blitz_moves_on_only_before_the_switch, set_parameter_target_player_id_adds_to_multi_block_list (`Recv::Unknown`), select_player_non_empty_sets_target_and_triggers_pile_driver_check, select_player_empty_id_disables_pile_driver, maximum_carnage_needs_the_skill_unused, putrid_regurgitation_used_pushes_the_block_and_starts_it, a_blitzer_with_a_spent_putrid_regurgitation_moves_on_as_blitz_move, pile_driver_true_pushes_pile_driver_sequence_and_returns_early.
 - c: use_skill_without_matching_property_adds_no_report, use_skill_without_matching_property_report_count_is_zero, use_skill_add_block_die_without_target_selection_state_adds_no_report, a_frenzy_blitz_with_an_unused_add_block_die_skill_decorates_the_second_block, a_blitzer_moving_on_decorates_without_the_old_target_selection (dice decorations).
 
 **step_followup.rs** (12: P 7, a 2, c 3). Fast: `followup.rs`.
@@ -128,8 +129,8 @@ Confidence of the matching: see the end of Part 4.
 - a: vicious_vines_forces_no_followup, multiple_block_forces_no_followup.
 - c: a_blitz_follow_up_leaves_a_track_number_on_the_square_left (track numbers), fend_no_tacklezone_emits_no_tacklezone_report, fend_no_tacklezone_emits_exactly_one_report.
 
-**step_hit_and_run.rs** (12: a 9, c 3). StepHitAndRun is not wired.
-- a: no_hit_and_run_skill_returns_next_step, end_turn_with_skill_returns_next_step, set_parameter_end_turn_accepted, set_parameter_end_player_action_accepted, hit_and_run_command_sets_coordinate, a_chomped_attacker_may_hit_and_run_in_bb2020_but_not_bb2025, eligible_squares_populate_move_squares_and_set_hit_and_run_mode, find_squares_excludes_square_adjacent_to_prone_opponent, selecting_coordinate_moves_player_and_clears_hit_and_run_mode.
+**step_hit_and_run.rs** (12: P 9, c 3). Fast: `hit_and_run.rs` (ported 12-24).
+- P: no_hit_and_run_skill_returns_next_step, end_turn_with_skill_returns_next_step, set_parameter_end_turn_accepted, set_parameter_end_player_action_accepted, a_chomped_attacker_may_hit_and_run_in_bb2020_but_not_bb2025 (`no_skill_or_the_end_goes_on`); eligible_squares_populate_move_squares_and_set_hit_and_run_mode, find_squares_excludes_square_adjacent_to_prone_opponent (`the_step_waits_with_the_free_squares`); hit_and_run_command_sets_coordinate, selecting_coordinate_moves_player_and_clears_hit_and_run_mode (`the_chosen_square_moves_the_player`; CLIENT_END_TURN: `the_end_of_the_turn_in_the_wait`).
 - c: eligible_squares_adds_report_skill_use_move_square, selecting_coordinate_adds_report_hit_and_run, json_round_trip_matches_java_keys.
 
 **step_init_blocking.rs** (29: P 16, a 11, c 2). Fast: `init_blocking.rs`.
@@ -190,9 +191,8 @@ Confidence of the matching: see the end of Part 4.
 - a (`other_commands_are_unported`; a jump is unported): a_first_command_that_is_not_a_move_still_settles_the_discard, handle_command_block_on_blitz_move_dispatches_blitz, handle_command_block_not_dispatched_when_already_blocked, handle_command_foul_on_foul_move_dispatches_foul, handle_command_hail_mary_pass_sets_the_pass_coordinate_and_thrower, handle_command_gaze_sets_victim_and_executes, dodge_square_not_set_when_jumping, declare_jump_sets_jumping_and_keeps_the_declared_action, an_acting_player_command_changes_the_action_and_the_jump_flag, an_acting_player_command_with_punt_dispatches_the_punt, an_acting_player_command_with_putrid_regurgitation_blitz_clears_the_target_selection, use_fumblerooskie_adds_report_and_sets_pending_when_moving_and_carrying_ball, use_fumblerooskie_is_noop_without_ball.
 - c: a_gui_move_carries_its_ball_and_chain_re_roll_setting (a string the payload does not hold), base_a_move_path_is_taken_whole (an older revision), use_skill_non_block_die_does_not_add_report, use_skill_false_does_not_add_report, json_round_trip_matches_java_keys.
 
-**step_hypnotic_gaze.rs** (11: P 5, a 4, c 2). Fast: `hypnotic_gaze.rs`. The gaze roll is unported.
-- P: non_gaze_action_returns_next_step, no_action_returns_next_step, gaze_no_defender_returns_next_step (`no_gaze_clears_the_defender_and_goes_on`); gaze_with_defender_clears_defender_and_goes_to_end_label (`a_gaze_without_the_skill_ends_the_action`); set_parameter_goto_label_on_end_accepted (`the_end_label_is_stored`).
-- a: mesmerising_dance_re_rolls_the_gaze_without_a_team_re_roll, a_cancelled_gaze_rolls_nothing, successful_gaze_sets_defender_confused, gaze_marks_hypnotic_gaze_skill_used.
+**step_hypnotic_gaze.rs** (11: P 9, c 2). Fast: `hypnotic_gaze.rs` (the gaze roll and its re-rolls ported 12-24).
+- P: non_gaze_action_returns_next_step, no_action_returns_next_step, gaze_no_defender_returns_next_step (`no_gaze_clears_the_defender_and_goes_on`); gaze_with_defender_clears_defender_and_goes_to_end_label, a_cancelled_gaze_rolls_nothing (`a_gaze_without_a_usable_skill_ends_the_action`); successful_gaze_sets_defender_confused, gaze_marks_hypnotic_gaze_skill_used (`a_successful_gaze_confuses_the_defender`); mesmerising_dance_re_rolls_the_gaze_without_a_team_re_roll (`mesmerising_dance_re_rolls_the_gaze`; the team re-roll: `a_failed_gaze_and_its_re_roll`); set_parameter_goto_label_on_end_accepted (`the_end_label_is_stored`).
 - c: bb2020_gaze_minimum_counts_tacklezones (BB2020), gaze_adds_hypnotic_gaze_roll_report.
 
 **step_go_for_it.rs** (21: P 15, a 4, c 2). Fast: `go_for_it.rs`.

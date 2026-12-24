@@ -11,7 +11,7 @@
 //! Unported, each at its branch: the return from the block-kind choice (turn mode
 //! SELECT_BLOCK_KIND) and the question itself (`ask_for_block_kind`); a block without a
 //! defender that has to wait for one (the commands of this step are not ported); every action
-//! but BLOCK, BLITZ, BLITZ_MOVE, STAB and PROJECTILE_VOMIT with a defender (Kick 'em and Putrid Regurgitation
+//! but BLOCK, BLITZ, BLITZ_MOVE, STAB, PROJECTILE_VOMIT and BREATHE_FIRE with a defender (Kick 'em and Putrid Regurgitation
 //! mark a skill used; the others were not looked into).
 //!
 //! Payload: the label, the defender (slot + 1, 0 = none) and one word of flags. The multiple
@@ -155,6 +155,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 | Some(PlayerAction::BlitzMove)
                 | Some(PlayerAction::Stab)
                 | Some(PlayerAction::ProjectileVomit)
+                | Some(PlayerAction::BreatheFire)
         )
     {
         return Flow::Unported;

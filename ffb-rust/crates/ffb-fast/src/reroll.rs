@@ -121,6 +121,12 @@ pub mod action {
     /// The engine's "PROJECTILE_VOMIT": the vomit roll of the acting player. No skill registers
     /// a source for it.
     pub const PROJECTILE_VOMIT: i16 = 22;
+    /// The engine's "HYPNOTIC_GAZE": the gaze roll of the acting player. Mesmerising Dance
+    /// registers a source for it ([`skill_for`](super::skill_for)).
+    pub const HYPNOTIC_GAZE: i16 = 23;
+    /// The engine's "BREATHE_FIRE": the fire roll of the acting player. No skill registers a
+    /// source for it.
+    pub const BREATHE_FIRE: i16 = 24;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -147,6 +153,8 @@ pub const ACTION_NAMES: &[&str] = &[
     "Getting Even",
     "Animosity",
     "Projectile Vomit",
+    "Hypnotic Gaze",
+    "Breathe Fire",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -161,10 +169,13 @@ pub mod source {
     pub const PASS: i16 = 5;
     /// The Ballista, as its StepPass command hook records it.
     pub const THE_BALLISTA: i16 = 6;
+    /// Mesmerising Dance, as the StepHypnoticGaze command hook records it (the last code of
+    /// the three bits).
+    pub const MESMERISING_DANCE: i16 = 7;
 }
 
 /// The JSON names (`re_roll_sources::java_name`) of the [`source`] values, in their order.
-pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Dodge", "Sure Feet", "Sure Hands", "Pass", "The Ballista"];
+pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Dodge", "Sure Feet", "Sure Hands", "Pass", "The Ballista", "Mesmerising Dance"];
 
 /// The `reRolledAction` field of a step that keeps its re-roll state at `shift` of word `at`.
 pub const fn action_field(at: usize, shift: u8) -> Field {
@@ -206,6 +217,9 @@ pub const fn skill_for(a: i16) -> Option<SkillId> {
         action::DODGE => Some(SkillId::Dodge),
         action::RUSH => Some(SkillId::SureFeet),
         action::PICK_UP => Some(SkillId::SureHands),
+        // (The bb2020 Mesmerizing Dance registers HYPNOTIC_GAZE too; the gaze step turns a
+        // player with it away.)
+        action::HYPNOTIC_GAZE => Some(SkillId::MesmerisingDance),
         _ => None,
     }
 }
@@ -218,6 +232,7 @@ pub const fn source_of_skill(s: SkillId) -> i16 {
         SkillId::SureHands => source::SURE_HANDS,
         SkillId::Pass => source::PASS,
         SkillId::TheBallista => source::THE_BALLISTA,
+        SkillId::MesmerisingDance => source::MESMERISING_DANCE,
         _ => source::NONE,
     }
 }
@@ -230,6 +245,7 @@ pub const fn skill_of_source(s: i16) -> Option<SkillId> {
         source::SURE_HANDS => Some(SkillId::SureHands),
         source::PASS => Some(SkillId::Pass),
         source::THE_BALLISTA => Some(SkillId::TheBallista),
+        source::MESMERISING_DANCE => Some(SkillId::MesmerisingDance),
         _ => None,
     }
 }
@@ -948,8 +964,10 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::PROJECTILE_VOMIT);
+        assert_eq!(ACTION_NAMES.len() as i16, action::BREATHE_FIRE);
         assert_eq!(ACTION_NAMES[action::PROJECTILE_VOMIT as usize - 1], "Projectile Vomit");
+        assert_eq!(ACTION_NAMES[action::HYPNOTIC_GAZE as usize - 1], "Hypnotic Gaze");
+        assert_eq!(ACTION_NAMES[action::BREATHE_FIRE as usize - 1], "Breathe Fire");
         assert_eq!(ACTION_NAMES[action::ANIMOSITY as usize - 1], "Animosity");
         assert_eq!(ACTION_NAMES[action::GETTING_EVEN as usize - 1], "Getting Even");
         assert_eq!(ACTION_NAMES[action::FOUL_APPEARANCE as usize - 1], "com.fumbbl.ffb.skill.common.FoulAppearance");
@@ -960,14 +978,15 @@ mod tests {
         assert_eq!(ACTION_NAMES[action::CATCH as usize - 1], "Catch");
         assert_eq!(ACTION_NAMES[action::RIGHT_STUFF as usize - 1], "Right Stuff");
         assert_eq!(ACTION_NAMES[action::THROW_TEAM_MATE as usize - 1], "Throw Team-Mate");
-        assert_eq!(SOURCE_NAMES.len() as i16, source::THE_BALLISTA);
+        assert_eq!(SOURCE_NAMES.len() as i16, source::MESMERISING_DANCE);
         assert_eq!(SOURCE_NAMES[source::PASS as usize - 1], "Pass");
-        for s in [SkillId::Pass, SkillId::TheBallista] {
+        assert_eq!(SOURCE_NAMES[source::MESMERISING_DANCE as usize - 1], "Mesmerising Dance");
+        for s in [SkillId::Pass, SkillId::TheBallista, SkillId::MesmerisingDance] {
             assert_eq!(skill_of_source(source_of_skill(s)), Some(s));
         }
         let f = source_field(2, 3);
         assert_eq!((f.at, f.shift, f.bits, f.bias, f.json), (2, 8, 3, 1, "reRollSource"));
-        for a in [action::DODGE, action::RUSH, action::PICK_UP] {
+        for a in [action::DODGE, action::RUSH, action::PICK_UP, action::HYPNOTIC_GAZE] {
             let skill = skill_for(a).unwrap();
             assert_eq!(skill_of_source(source_of_skill(skill)), Some(skill));
         }

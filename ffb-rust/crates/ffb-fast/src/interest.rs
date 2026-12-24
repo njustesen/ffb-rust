@@ -113,6 +113,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::Dauntless, &[K::UsingChainsaw, K::UsingStab, K::UsingBreatheFire, K::UsingChomp, K::UsingVomit]),
     (StepId::SetDefender, &[K::BlockDefenderId, K::GazeVictimId, K::IgnoreNullValue]),
     (StepId::Stab, &[K::GotoLabelOnSuccess, K::UsingStab]),
+    (StepId::HitAndRun, &[K::EndTurn, K::EndPlayerAction]),
     (StepId::HandleDropPlayerContext, &[K::DropPlayerContext, K::SuccessfulPro]),
     (StepId::FoulChainsaw, &[K::GotoLabelOnFailure, K::UsingChainsaw]),
     (StepId::FoulAppearance, &[K::GotoLabelOnFailure]),

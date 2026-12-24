@@ -60,8 +60,8 @@
 //! lasting injury, the send-to-box turn) is report data. A drop-player context is the result
 //! plus its five flags ([`DropCtx`], 31 bits; no victim state key is held, and the label is the
 //! one its kind names, `kind::context_label`). A steady-footing context is an injury type
-//! ([`fall`]) or a drop-player context ([`Sfc`], 31 bits; never of a kind with the third kind
-//! bit, which the steady-footing steps never take).
+//! ([`fall`]) or a drop-player context ([`Sfc`], 31 bits; one of a kind with the third kind
+//! bit only without deferred commands, as the breathe fire makes it).
 //!
 //! The contexts rest in the step that took them only from the publish to that step's own
 //! `start`, inside one run between two decisions: in words the engine step's JSON has no
@@ -169,9 +169,15 @@ pub mod kind {
     /// attacker; ATTACKER_DROPPED). A result whose armour held has no injury
     /// (`pstate::UNKNOWN`).
     pub const PROJECTILE_VOMIT: u8 = 10;
+    /// `InjuryTypeBreatheFire`: the mode DEFENDER (the fire knocked the defender down; its
+    /// context goes to DEFENDER_DROPPED) or ATTACKER (the breather's failure, he is the result's
+    /// attacker; ATTACKER_DROPPED). Armour that held places the player PRONE. The "for SPP" type
+    /// (`InjuryTypeBreatheFireForSpp`, an attacker with `grantsSppFromSpecialActionsCas` in the
+    /// mode DEFENDER) is not made: `handle_breathe_fire` turns it away.
+    pub const BREATHE_FIRE: u8 = 11;
     /// `InjuryTypeBombWithModifier` (no attacker); only with the apothecary mode
     /// SPECIAL_EFFECT, as whose fourth code it packs. Armour that held places the player PRONE.
-    pub const BOMB: u8 = 11;
+    pub const BOMB: u8 = 12;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
@@ -180,7 +186,7 @@ pub mod kind {
     /// this.
     pub(super) const HIGH: u8 = 8;
     /// The kinds of the third kind bit.
-    pub(super) const HIGH_KINDS: u8 = 3;
+    pub(super) const HIGH_KINDS: u8 = 4;
 
     /// A result of this kind leaves its drop-player context's label to the kind and the mode:
     /// the label the context goes to (`DropPlayerContext::label`), `None` for a context without
@@ -188,10 +194,10 @@ pub mod kind {
     pub const fn context_label(k: u8, mode: crate::enums::ApothecaryMode) -> Option<crate::enums::Label> {
         match k {
             STAB | STAB_FOR_SPP => Some(crate::enums::Label::DEFENDER_DROPPED),
-            PROJECTILE_VOMIT if matches!(mode, crate::enums::ApothecaryMode::Attacker) => {
+            PROJECTILE_VOMIT | BREATHE_FIRE if matches!(mode, crate::enums::ApothecaryMode::Attacker) => {
                 Some(crate::enums::Label::ATTACKER_DROPPED)
             }
-            PROJECTILE_VOMIT => Some(crate::enums::Label::DEFENDER_DROPPED),
+            PROJECTILE_VOMIT | BREATHE_FIRE => Some(crate::enums::Label::DEFENDER_DROPPED),
             _ => None,
         }
     }
@@ -443,9 +449,15 @@ impl Sfc {
     /// never negative. The bomb's context is always already dropped and has no other flag of
     /// its own: its `end_turn` bit carries `causes_turnover`, its Safe Pair of Hands bit
     /// `was_active`.
+    ///
+    /// A drop-player context whose result has the third kind bit (its bit 30) would not fit:
+    /// it packs with the kind 0 and without that bit, which the modes ATTACKER and DEFENDER
+    /// (the modes of those kinds, and never of the turn-over or the bomb) stand for. Only a
+    /// plain `Drop` of such a result is held.
     pub const fn pack(self) -> i32 {
         match self {
             Sfc::Type(t) => 1 | t << 2,
+            Sfc::Drop(d) if d.pack() & DropCtx::HIGH_KIND != 0 => ((d.pack() & !DropCtx::HIGH_KIND) >> 1) << 2,
             Sfc::Drop(d) => 2 | (d.pack() >> 1) << 2,
             Sfc::DropDeferred(d) => 3 | (d.pack() >> 1) << 2,
             Sfc::DropTurnOver(d) => (d.pack() >> 1) << 2,
@@ -487,8 +499,17 @@ impl Sfc {
         match v & 3 {
             1 if fall::is_known(v >> 2) => Some(Sfc::Type(v >> 2)),
             1 => None,
-            // (A context with the third kind bit packs above bit 30 and is not taken: no
-            // steady-footing step is given one.)
+            // A plain drop-player context of a result with the third kind bit (see `pack`).
+            0 if matches!(
+                ApothecaryMode::from_u8((((v >> 2) << 1) >> 5 & 15) as u8),
+                ApothecaryMode::Attacker | ApothecaryMode::Defender
+            ) =>
+            {
+                match DropCtx::unpack((v >> 2) << 1 | 1 | DropCtx::HIGH_KIND) {
+                    Some(d) => Some(Sfc::Drop(d)),
+                    None => None,
+                }
+            }
             code => match DropCtx::unpack((v >> 2) << 1 | 1) {
                 Some(d) if code == 2 => Some(Sfc::Drop(d)),
                 Some(d) if code == 3 => Some(Sfc::DropDeferred(d)),
@@ -911,6 +932,40 @@ pub fn handle_vomit<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     let hit = Injury { defender, mode, attacker, kind: kind::PROJECTILE_VOMIT, ..Injury::FALL };
     if !armour_roll(ctx, defender, 0) {
         return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit });
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+}
+
+/// `handle_injury` for `InjuryTypeBreatheFire` (`StepBreatheFire`): the fire of `attacker` on
+/// `defender` in the mode DEFENDER, or the breather's failure on himself in the mode ATTACKER
+/// (`defender == attacker`; SELF_INJURY_HAS_ATTACKER: the breather is his own attacker). The
+/// armour roll (**D6, D6**, `do_armor_roll`) takes no modifier; armour the dice did not break
+/// places the player PRONE (`saved_by_armour`'s default). Broken: the injury roll with the
+/// fire's injury modifiers (`isVomitLike`: no skill modifier of the attacker; Stunty and Thick
+/// Skull as [`injury_roll`] applies them).
+///
+/// `None`, no die drawn: the mode DEFENDER with an attacker who has
+/// `grantsSppFromSpecialActionsCas` (the engine names `InjuryTypeBreatheFireForSpp`, which the
+/// fast core does not make), an attacker with an injury modification skill (the alternate
+/// context), a defender who is not plain but for a chainsaw (the fire adds no armour modifier;
+/// a Ball and Chain defender would arrive with the armour broken) or who has a niggling injury
+/// (its injury modifier is not held); and as [`handle_fall`] for the outcome.
+pub fn handle_breathe_fire<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
+    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
+        return None;
+    }
+    let a = &ctx.pos.players[attacker as usize];
+    let d = &ctx.pos.players[defender as usize];
+    if !plain_but_chainsaw(d) || d.niggling > 0 || has_modification_skill(a) {
+        return None;
+    }
+    if matches!(mode, ApothecaryMode::Defender) && a.has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) {
+        return None;
+    }
+    let hit = Injury { defender, mode, attacker, kind: kind::BREATHE_FIRE, ..Injury::FALL };
+    if !armour_roll(ctx, defender, 0) {
+        return evaluated(&ctx.pos, hit);
     }
     let base = injury_roll(ctx, defender, 0)?;
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
@@ -1459,9 +1514,80 @@ mod tests {
         assert_eq!(Sfc::unpack(v), Some(Sfc::DropTurnOver(hit)));
         assert_eq!(Sfc::DropTurnOver(hit).mode(), ApothecaryMode::HitPlayer);
         assert_ne!(v, Sfc::Drop(hit).pack());
-        // Only a HIT_PLAYER context has the turn-over command.
-        let other = DropCtx { injury: Injury { mode: ApothecaryMode::Defender, kind: kind::BLOCK, ..hit.injury }, ..hit };
+        // Only a HIT_PLAYER context has the turn-over command. (The kind code 0 of the modes
+        // ATTACKER and DEFENDER is the plain context of a result with the third kind bit.)
+        let other = DropCtx { injury: Injury { mode: ApothecaryMode::Catcher, kind: kind::BLOCK, ..hit.injury }, ..hit };
         assert_eq!(Sfc::unpack(Sfc::DropTurnOver(other).pack()), None);
+    }
+
+    /// The kinds of the third kind bit in a steady-footing context (the breathe fire's): a plain
+    /// drop-player context in the modes ATTACKER and DEFENDER packs into 31 bits and back.
+    #[test]
+    fn a_high_kind_context_packs_into_a_steady_footing_context() {
+        for k in [kind::STAB, kind::STAB_FOR_SPP, kind::PROJECTILE_VOMIT, kind::BREATHE_FIRE] {
+            for mode in [ApothecaryMode::Attacker, ApothecaryMode::Defender] {
+                for (defender, attacker, base, broken) in [(0, 0, PRONE, false), (63, 40, RIP, true), (40, 63, UNKNOWN, false)] {
+                    let injury = Injury { defender, mode, base, armor_broken: broken, attacker, request: broken, kind: k };
+                    assert_eq!(Injury::unpack(injury.pack()), Some(injury));
+                    for (end_turn, flags) in [(false, false), (true, true)] {
+                        let d = DropCtx {
+                            injury,
+                            end_turn,
+                            eligible_for_safe_pair_of_hands: !flags,
+                            requires_armour_break: flags,
+                            already_dropped: flags,
+                            end_turn_without_knockdown: flags,
+                        };
+                        let v = Sfc::Drop(d).pack();
+                        assert!(v > 0, "{k} {mode:?}");
+                        assert_eq!(Sfc::unpack(v), Some(Sfc::Drop(d)), "{k} {mode:?}");
+                        assert_eq!(Sfc::Drop(d).mode(), mode);
+                        assert_eq!(Sfc::Drop(d).drop_context(), Some(d));
+                    }
+                }
+            }
+        }
+        assert_eq!(kind::context_label(kind::BREATHE_FIRE, ApothecaryMode::Defender), Some(crate::enums::Label::DEFENDER_DROPPED));
+        assert_eq!(kind::context_label(kind::BREATHE_FIRE, ApothecaryMode::Attacker), Some(crate::enums::Label::ATTACKER_DROPPED));
+        assert!(!kind::may_have_no_injury(kind::BREATHE_FIRE));
+        // The bomb keeps its fourth code with its mode.
+        let bomb = Injury { mode: ApothecaryMode::SpecialEffect, kind: kind::BOMB, ..Injury::FALL };
+        assert_eq!(Injury::unpack(bomb.pack()), Some(bomb));
+    }
+
+    /// `InjuryTypeBreatheFire` (`armor_save_results_in_prone`, `armor_break_results_in_injury_roll`,
+    /// `pre_broken_armour_is_not_rerolled` as a Ball and Chain defender that is not held): armour
+    /// that holds places the player prone, broken armour rolls the injury; the "for SPP" type
+    /// and a defender with a niggling injury are not held (no die).
+    #[test]
+    fn the_breathe_fire_injury() {
+        const A: Slot = 40;
+        let mut c = ctx(&[3, 4], 8);
+        let i = handle_breathe_fire(&mut c, A, P, ApothecaryMode::Defender).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.attacker, i.kind, i.mode), (PRONE, false, A, kind::BREATHE_FIRE, ApothecaryMode::Defender));
+        assert_eq!(Injury::unpack(i.pack()), Some(i));
+        let mut c = ctx(&[4, 4, 4, 4], 8);
+        let i = handle_breathe_fire(&mut c, P, P, ApothecaryMode::Attacker).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.attacker, i.mode), (KNOCKED_OUT, true, P, ApothecaryMode::Attacker));
+        assert_eq!(c.dice.main_calls(), 4);
+        for skill in [SkillId::BallAndChain, SkillId::DwarfenGrit] {
+            let mut c = ctx(&[4, 4, 4, 4], 8);
+            with_skill(&mut c, skill);
+            assert_eq!(handle_breathe_fire(&mut c, A, P, ApothecaryMode::Defender), None);
+            assert_eq!(c.dice.main_calls(), 0);
+        }
+        let mut c = ctx(&[4, 4, 4, 4], 8);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::ViolentInnovator);
+        c.pos.players[A as usize].set_skills(skills);
+        assert_eq!(handle_breathe_fire(&mut c, A, P, ApothecaryMode::Defender), None);
+        // His own failure is the plain type.
+        let mut c = ctx(&[3, 4], 8);
+        c.pos.players[P as usize].set_skills(skills);
+        assert_eq!(handle_breathe_fire(&mut c, P, P, ApothecaryMode::Attacker).map(|i| i.base), Some(PRONE));
+        let mut c = ctx(&[4, 4, 4, 4], 8);
+        c.pos.players[P as usize].niggling = 1;
+        assert_eq!(handle_breathe_fire(&mut c, A, P, ApothecaryMode::Defender), None);
     }
 
     /// `InjuryTypeTTMHitPlayer` / `InjuryTypeTTMLanding` (`armor_save_results_in_prone`,

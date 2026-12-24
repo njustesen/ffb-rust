@@ -157,6 +157,8 @@ pub mod act {
     /// `Action::BuyInducements` that buys nothing and hires nobody (every list empty). Only
     /// `StepBuyInducements` takes it.
     pub const BUY_NOTHING: u8 = 38;
+    /// `Action::HitAndRun` with a square: `a` its `Coord::pack`. Only `StepHitAndRun` takes it.
+    pub const HIT_AND_RUN: u8 = 39;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

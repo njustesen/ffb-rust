@@ -119,6 +119,7 @@ pub mod breathe_fire;
 pub mod chomp;
 pub mod dauntless;
 pub mod end_blocking;
+pub mod hit_and_run;
 pub mod init_blocking;
 pub mod projectile_vomit;
 // The blitz.
@@ -466,6 +467,7 @@ wired! {
     BlockBallAndChain => block_ball_and_chain,
     BlockRoll => block_roll,
     EndBlocking => end_blocking,
+    HitAndRun => hit_and_run,
     BlockChoice => block_choice,
     BlockDodge => block_dodge,
     Pushback => pushback,
@@ -581,6 +583,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if matches!(a.kind, crate::rules::act::ARGUE_PLAYERS | crate::rules::act::BRIBE_PLAYERS) && e.step != StepId::EndTurn {
         return Flow::Unported;
     }
+    // The Hit and Run square: only StepHitAndRun reads it.
+    if a.kind == crate::rules::act::HIT_AND_RUN && e.step != StepId::HitAndRun {
+        return Flow::Unported;
+    }
     // The empty purchase: only StepBuyInducements reads it.
     if a.kind == crate::rules::act::BUY_NOTHING && e.step != StepId::BuyInducements {
         return Flow::Unported;
@@ -644,6 +650,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Pushback => pushback::command(ctx, e, a, fx),
         StepId::Followup => followup::command(ctx, e, a, fx),
         StepId::EndBlocking => end_blocking::command(ctx, e, a, fx),
+        StepId::HitAndRun => hit_and_run::command(ctx, e, a, fx),
         StepId::SelectBlitzTarget => select_blitz_target::command(ctx, e, a, fx),
         StepId::Setup => setup::command(ctx, e, a, fx),
         StepId::Kickoff => kick::command(ctx, e, a, fx),
@@ -666,6 +673,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::FoulAppearance => foul_appearance::command(ctx, e, a, fx),
         StepId::ProjectileVomit => projectile_vomit::command(ctx, e, a, fx),
+        StepId::BreatheFire => breathe_fire::command(ctx, e, a, fx),
+        StepId::HypnoticGaze => hypnotic_gaze::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
         StepId::GettingEven => getting_even::command(ctx, e, a, fx),
         StepId::Animosity => animosity::command(ctx, e, a, fx),

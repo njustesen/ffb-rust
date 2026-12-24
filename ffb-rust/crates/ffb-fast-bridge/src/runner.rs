@@ -239,6 +239,8 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         Some("stabForSpp") => kind::STAB_FOR_SPP,
         // The vomit, mode DEFENDER or ATTACKER (checked below).
         Some("projectileVomit") => kind::PROJECTILE_VOMIT,
+        // The fire, mode DEFENDER or ATTACKER (checked below). The "for SPP" type is not made.
+        Some("breatheFire") => kind::BREATHE_FIRE,
         // The bomb without SPP (no attacker), mode SPECIAL_EFFECT (the round trip refuses
         // another).
         Some("bomb") if o.get("attackerId").is_none_or(Value::is_null) => kind::BOMB,
@@ -298,6 +300,18 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
             _ => false,
         };
         if !mode_held || (injury.base == ffb_fast::pstate::UNKNOWN) == injury.armor_broken {
+            return Err(bad("injury"));
+        }
+    }
+    // A fire the fast core makes: mode DEFENDER, or ATTACKER on the breather as his own
+    // attacker.
+    if k == kind::BREATHE_FIRE {
+        let mode_held = match injury.mode {
+            ffb_fast::enums::ApothecaryMode::Defender => true,
+            ffb_fast::enums::ApothecaryMode::Attacker => injury.attacker == injury.defender,
+            _ => false,
+        };
+        if !mode_held {
             return Err(bad("injury"));
         }
     }
@@ -680,6 +694,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::HypnoticGaze, block_defender_id: None } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Gaze as i16))
         }
+        // A gaze declared with its victim (the declaration GAZE_MOVE and CLIENT_GAZE).
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::HypnoticGaze, block_defender_id: Some(target) } => {
+            Some(Action::new(
+                act::ACTIVATE_WITH_TARGET,
+                map.slot(player_id)? as i16,
+                ffb_fast::enums::PlayerAction::Gaze as i16 | (map.slot(target)? as i16) << 8,
+            ))
+        }
         // A ball or team-mate throw declared without its target: the declaration alone.
         EngineAction::ActivatePlayer {
             player_id,
@@ -764,18 +786,21 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 declared as i16 | (map.slot(target)? as i16) << 8 | act::FIRED,
             ))
         }
+        // The Hit and Run square. (Without one the engine step waits again; not mapped.)
+        EngineAction::HitAndRun { coord: Some(c) } => Some(Action::new(act::HIT_AND_RUN, crate::convert::coord(*c).ok()?.pack(), 0)),
         // The throw and the hand-over of a player that declared the MOVE form.
         EngineAction::Pass { coord } => Some(Action::new(act::PASS, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::HandOff { receiver_id } => Some(Action::new(act::HAND_OFF, map.slot(receiver_id)? as i16, 0)),
-        // A stab or a vomit declared with its defender (the declaration and CLIENT_BLOCK with
-        // the block kind).
+        // A stab, a vomit or a fire declared with its defender (the declaration and CLIENT_BLOCK
+        // with the block kind).
         EngineAction::ActivatePlayer {
             player_id,
-            player_action: choice @ (PlayerActionChoice::Stab | PlayerActionChoice::ProjectileVomit),
+            player_action: choice @ (PlayerActionChoice::Stab | PlayerActionChoice::ProjectileVomit | PlayerActionChoice::BreatheFire),
             block_defender_id: Some(target),
         } => {
             let declared = match choice {
                 PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
+                PlayerActionChoice::BreatheFire => ffb_fast::enums::PlayerAction::BreatheFire,
                 _ => ffb_fast::enums::PlayerAction::ProjectileVomit,
             };
             Some(Action::new(act::ACTIVATE_WITH_TARGET, map.slot(player_id)? as i16, declared as i16 | (map.slot(target)? as i16) << 8))

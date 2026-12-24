@@ -12,18 +12,21 @@
 //! defender stays).
 //!
 //! Unported:
-//! - any action other than BLOCK, BLITZ, STAB and PROJECTILE_VOMIT (Kick 'em, Vicious Vines, The
-//!   Flashing Blade, a Ball and Chain move, Multiple Block);
-//! - a block kind but the stab and the vomit (chainsaw, fire, chomp) on the normal end, and
-//!   ALLOW_SECOND_BLOCK_ACTION. (A stab or a vomit: no blitz moves on after it; a Frenzy block
-//!   after a stab is a stab again, after a vomit a plain block; Hit and Run is not asked after
-//!   a vomit.)
+//! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT and BREATHE_FIRE (Kick 'em,
+//!   Vicious Vines, The Flashing Blade, a Ball and Chain move, Multiple Block);
+//! - a block kind but the stab, the vomit and the fire (chainsaw, chomp) on the normal end, and
+//!   ALLOW_SECOND_BLOCK_ACTION. (A stab, a vomit or a fire: no blitz moves on after it; a Frenzy
+//!   block after a stab is a stab again, after a vomit or a fire a plain block; Hit and Run is
+//!   not asked after a vomit or a fire.)
 //! - a defender with an unused skill that ignores the first Defender Stumbles (it is marked
 //!   used here; which skill is not resolved);
 //! - a Blood Lust follow-up move;
 //! - an attacker whose Horns / Dauntless strength would be taken back, or with a skill that
-//!   moves after the block (Hit and Run), fouls after it (Pile Driver) or vomits after it
-//!   (Putrid Regurgitation): each is a dialog, a new sequence or a mark on a skill;
+//!   fouls after the block (Pile Driver) or vomits after it (Putrid Regurgitation): each is a
+//!   dialog, a new sequence or a mark on a skill;
+//!
+//! Hit and Run: asked on a regular block or a stab (the step waits); used, the answer becomes
+//! "no" and the step waits under the HitAndRun step it pushes (`push_self`), then runs again.
 //! - an attacker with the property `forceSecondBlock` and without the skill Frenzy.
 //!
 //! Frenzy (unused in this activation): the rush flag is set; a defender who was pushed, can
@@ -43,7 +46,7 @@
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
-use crate::enums::{ParamKey, PlayerAction, SkillId};
+use crate::enums::{ParamKey, PlayerAction, SkillId, StepId};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::pstate::MOVING;
 use crate::rules::{act, Action};
@@ -139,7 +142,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let attacker = pos.acting.slot;
     let is_blitz = pos.acting.action == Some(PlayerAction::Blitz);
     if !(is_blitz
-        || matches!(pos.acting.action, Some(PlayerAction::Block) | Some(PlayerAction::Stab) | Some(PlayerAction::ProjectileVomit)))
+        || matches!(
+            pos.acting.action,
+            Some(PlayerAction::Block) | Some(PlayerAction::Stab) | Some(PlayerAction::ProjectileVomit) | Some(PlayerAction::BreatheFire)
+        ))
         || attacker == NO_SLOT
     {
         return Flow::Unported;
@@ -165,8 +171,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
         return Flow::Unported;
     }
-    // Of the block kinds the stab and the vomit are held.
-    if e.p[FLAGS] & KINDS & !(F_USING_STAB | F_USING_VOMIT) != 0 || flag(e, F_ALLOW_SECOND_BLOCK_ACTION) {
+    // Of the block kinds the stab, the vomit and the fire are held.
+    if e.p[FLAGS] & KINDS & !(F_USING_STAB | F_USING_VOMIT | F_USING_BREATHE_FIRE) != 0 || flag(e, F_ALLOW_SECOND_BLOCK_ACTION) {
         return Flow::Unported;
     }
     let p = &pos.players[attacker as usize];
@@ -181,18 +187,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // but for the BLOCKED states, which `knocked_down_after` allows for): `None` when the
     // skill is not asked about, else the knocked-down bit as the engine's filter leaves it.
     let mut hit_and_run_asks: Option<bool> = None;
+    // Used: `Some` the knocked-down bit as the engine's filter leaves it.
+    let mut hit_and_run_moves: Option<bool> = None;
     if p.has_prop(prop::CAN_MOVE_AFTER_BLOCK) {
         match e.p[FLAGS] >> 10 & 3 {
             // Declined, or the step is back after the move.
             1 => {}
-            // Asked on a regular block or a stab only.
-            0 if !(regular_block || using_stab) || !can_move_after_block(pos, attacker) => {}
-            0 => match knocked_down_after(pos, e, attacker) {
-                Some(left) => hit_and_run_asks = Some(left),
+            // Asked (and used) on a regular block or a stab only.
+            0 | 2 if !(regular_block || using_stab) || !can_move_after_block(pos, attacker) => {}
+            v => match knocked_down_after(pos, e, attacker) {
+                Some(left) if v == 0 => hit_and_run_asks = Some(left),
+                Some(left) => hit_and_run_moves = Some(left),
                 None => return Flow::Unported,
             },
-            // Used: the HitAndRun step is unported.
-            _ => return Flow::Unported,
         }
     }
     // The engine finds the skill that forces a second block by the property lists of all
@@ -241,11 +248,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         set_flag(e, F_KNOCKED_DOWN, left);
         return Flow::Continue;
     }
+    if let Some(left) = hit_and_run_moves {
+        // Used: the answer becomes "no", and this step waits under the HitAndRun step.
+        set_flag(e, F_KNOCKED_DOWN, left);
+        e.p[FLAGS] |= 1 << 10;
+        fx.push(&[Entry::new(StepId::HitAndRun)]);
+        fx.push_self();
+        return Flow::Next;
+    }
     e.p[FLAGS] |= 1 << 10;
     // A blitzer who can still move moves on (not after a stab or a vomit, `can_move_on`): the
     // selection goes, the action is BLITZ_MOVE and the Move sequence follows. The last defender
     // stays.
-    if is_blitz && !using_stab && !using_vomit && attacker_tacklezones && is_next_move_possible(pos, false) {
+    if is_blitz && !using_stab && !using_vomit && !flag(e, F_USING_BREATHE_FIRE) && attacker_tacklezones && is_next_move_possible(pos, false) {
         pos.g.defender = NO_SLOT;
         pos.target = None;
         let jumping = pos.acting.flag(ap::JUMPING);
@@ -333,14 +348,14 @@ fn knocked_down_after(pos: &Position, e: &Entry, attacker: Slot) -> Option<bool>
     Some(left)
 }
 
-/// `handle_command`: CLIENT_USE_SKILL for the Hit and Run question, declined. (The engine takes
-/// the answer by the skill's property; only the skill itself is taken here, and using it leads
-/// to the unported HitAndRun step.) The step then runs again from its start, as in the engine.
+/// `handle_command`: CLIENT_USE_SKILL for the Hit and Run question, declined or used. (The
+/// engine takes the answer by the skill's property; only the skill itself is taken here.) The
+/// step then runs again from its start, as in the engine.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     let attacker = ctx.pos.acting.slot;
     if a.kind != act::USE_SKILL
         || a.b != SkillId::HitAndRun as i16
-        || a.a != 0
+        || !matches!(a.a, 0 | 1)
         || attacker == NO_SLOT
         || !ctx.pos.players[attacker as usize].has_skill(SkillId::HitAndRun)
         || !ctx.pos.players[attacker as usize].has_prop(prop::CAN_MOVE_AFTER_BLOCK)
@@ -348,7 +363,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     let before = *e;
-    e.p[FLAGS] = (e.p[FLAGS] & !(3 << 10)) | (1 << 10);
+    e.p[FLAGS] = (e.p[FLAGS] & !(3 << 10)) | ((1 + a.a) << 10);
     let flow = start(ctx, e, fx);
     if flow == Flow::Unported {
         *e = before;
@@ -632,45 +647,48 @@ mod tests {
         assert_eq!(pushed, want.pushed().to_vec());
     }
 
-    /// `a_vomit_blitz_moves_on_only_before_the_switch` (the switch is on) and the vomit gates of
-    /// `execute_step`: a vomit ends the action like a block, a vomiting blitzer does not move
-    /// on, a Frenzy block after a vomit is a plain block.
+    /// `a_vomit_blitz_moves_on_only_before_the_switch` (the switch is on), the vomit gates of
+    /// `execute_step`, and 3.2.0 `canMoveOn` (`!usingBreatheFire`): a vomit or a fire ends the
+    /// action like a block, a vomiting or fire-breathing blitzer does not move on, a Frenzy block
+    /// after either is a plain block.
     #[test]
     fn a_vomit_ends_the_action_and_frenzy_blocks_plainly() {
         use crate::state::{ts, TargetSel};
-        let vomit_step = || {
-            let mut e = step();
-            assert_eq!(give(&mut e, ParamKey::UsingVomit, 1), Recv::Consumed);
-            e
-        };
-        let mut c = game();
-        c.pos.acting.action = Some(PlayerAction::ProjectileVomit);
-        let (flow, pushed) = run(&mut c, &mut vomit_step());
-        assert_eq!(flow, Flow::Next);
-        assert_eq!(pushed, end_seq(false, false));
+        for (key, action) in [(ParamKey::UsingVomit, PlayerAction::ProjectileVomit), (ParamKey::UsingBreatheFire, PlayerAction::BreatheFire)] {
+            let kind_step = || {
+                let mut e = step();
+                assert_eq!(give(&mut e, key, 1), Recv::Consumed);
+                e
+            };
+            let mut c = game();
+            c.pos.acting.action = Some(action);
+            let (flow, pushed) = run(&mut c, &mut kind_step());
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(pushed, end_seq(false, false));
 
-        let mut c = game();
-        c.pos.acting.action = Some(PlayerAction::Blitz);
-        c.pos.acting.current_move = 2;
-        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
-        let (flow, pushed) = run(&mut c, &mut vomit_step());
-        assert_eq!(flow, Flow::Next);
-        assert_eq!(pushed, end_seq(false, false));
+            let mut c = game();
+            c.pos.acting.action = Some(PlayerAction::Blitz);
+            c.pos.acting.current_move = 2;
+            c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
+            let (flow, pushed) = run(&mut c, &mut kind_step());
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(pushed, end_seq(false, false));
 
-        let mut c = game();
-        c.pos.acting.action = Some(PlayerAction::ProjectileVomit);
-        let mut skills = SkillSet::EMPTY;
-        skills.insert(SkillId::Frenzy);
-        c.pos.players[ATT as usize].set_skills(skills);
-        c.pos.board.set_coord(DEF, Coord::new(6, 5));
-        c.pos.board.set_state(DEF, PState(STANDING | BIT_ACTIVE));
-        let mut e = vomit_step();
-        assert_eq!(give(&mut e, ParamKey::DefenderPushed, 1), Recv::Consumed);
-        let (flow, pushed) = run(&mut c, &mut e);
-        assert_eq!(flow, Flow::Next);
-        let mut want = Box::new(Fx::new());
-        seqs::block(&mut want, &seqs::BlockParams { block_defender: DEF });
-        assert_eq!(pushed, want.pushed().to_vec());
+            let mut c = game();
+            c.pos.acting.action = Some(action);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::Frenzy);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.board.set_coord(DEF, Coord::new(6, 5));
+            c.pos.board.set_state(DEF, PState(STANDING | BIT_ACTIVE));
+            let mut e = kind_step();
+            assert_eq!(give(&mut e, ParamKey::DefenderPushed, 1), Recv::Consumed);
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            let mut want = Box::new(Fx::new());
+            seqs::block(&mut want, &seqs::BlockParams { block_defender: DEF });
+            assert_eq!(pushed, want.pushed().to_vec());
+        }
     }
 
     /// Hit and Run (`execute_step` from "Hit and Run", `handle_command` UseSkill): an attacker
@@ -696,12 +714,20 @@ mod tests {
         assert_eq!(c.pos.g.defender, DEF);
         // Pile Driver and Putrid Regurgitation "no", Hit and Run open.
         assert_eq!(e.p[FLAGS] >> 8, 0b01_0001);
-        // Using it, and another skill's answer: unported, nothing changes.
-        for a in [Action::new(act::USE_SKILL, 1, SkillId::HitAndRun as i16), Action::new(act::USE_SKILL, 0, SkillId::Block as i16)] {
-            let before = e;
-            assert_eq!(command(&mut c, &mut e, &a, &mut Box::new(Fx::new())), Flow::Unported);
-            assert_eq!(e, before);
-        }
+        // Another skill's answer: unported, nothing changes.
+        let before = e;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 0, SkillId::Block as i16), &mut Box::new(Fx::new())), Flow::Unported);
+        assert_eq!(e, before);
+        // Used: the answer becomes "no" and the HitAndRun step is pushed over this one
+        // (`push_self`).
+        let (mut c2, mut e2) = (hit_and_run(), step());
+        assert_eq!(run(&mut c2, &mut e2).0, Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        let used = Action::new(act::USE_SKILL, 1, SkillId::HitAndRun as i16);
+        assert_eq!(command(&mut c2, &mut e2, &used, &mut fx), Flow::Next);
+        assert_eq!(fx.pushed().iter().map(|e| e.step).collect::<Vec<_>>(), vec![StepId::HitAndRun]);
+        assert_eq!(e2.p[FLAGS] >> 8, 0b01_0101);
+        assert_eq!(c2.pos.g.defender, DEF);
         let mut fx = Box::new(Fx::new());
         assert_eq!(command(&mut c, &mut e, &decline, &mut fx), Flow::Next);
         assert_eq!(fx.pushed().to_vec(), end_seq(false, false));
@@ -753,11 +779,8 @@ mod tests {
             c
         };
         let mut cases: Vec<(Ctx<SeededDice>, Entry)> = vec![(skilled(SkillId::PileDriver, ATT), step())];
-        // Hit and Run already used, and an opponent lying next to the attacker who is not the
-        // defender while the list has a player.
-        let mut e = step();
-        e.p[FLAGS] |= 2 << 10;
-        cases.push((skilled(SkillId::HitAndRun, ATT), e));
+        // An opponent lying next to the attacker who is not the defender while the list has a
+        // player.
         let mut c = skilled(SkillId::HitAndRun, ATT);
         c.pos.board.set_coord(41, Coord::new(5, 6));
         c.pos.board.set_state(41, PState(PRONE));
@@ -772,7 +795,7 @@ mod tests {
         let mut e = step();
         assert_eq!(give(&mut e, ParamKey::BloodLustAction, PlayerAction::Move as i32), Recv::Consumed);
         cases.push((c, e));
-        for key in [ParamKey::UsingChainsaw, ParamKey::UsingBreatheFire, ParamKey::UsingChomp] {
+        for key in [ParamKey::UsingChainsaw, ParamKey::UsingChomp] {
             let mut e = step();
             assert_eq!(give(&mut e, key, 1), Recv::Consumed);
             cases.push((game(), e));

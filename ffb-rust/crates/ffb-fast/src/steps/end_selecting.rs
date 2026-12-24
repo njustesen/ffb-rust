@@ -20,10 +20,11 @@
 //! (0 = none), and `blockDefenderId` stays in `UNSET`, so a stack whose EndSelecting holds a
 //! defender is not entered (natively the step runs in the pass that gives it the defender).
 //!
-//! Payload: end turn, end player action, the action to dispatch, the move word, the number of
-//! dice (stored and never read, as in the engine), check forgo. Sixteen fields of the engine
-//! step have no word; their parameters are taken (consumed) only with the value the field
-//! already has, any other value answers `Recv::Unknown`.
+//! Payload: end turn, end player action with the gaze victim (the Move and BlitzMove sequences
+//! get it with the parameters; Blood Lust forgets it for a GAZE), the action to dispatch, the
+//! move word, the number of dice (stored and never read, as in the engine), check forgo. The
+//! other fields of the engine step without a word have their parameters taken (consumed) only
+//! with the value the field already has, any other value answers `Recv::Unknown`.
 
 use crate::board::{Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
@@ -40,7 +41,24 @@ use crate::state::{ap, Position};
 use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
 
 pub const END_TURN: usize = 0;
+/// Bit 0: `end_player_action`. Bits 8 to 14: `gaze_victim_id`, slot + 1 (0 = none).
 pub const END_PLAYER_ACTION: usize = 1;
+const F_END_PLAYER_ACTION: i16 = 1;
+const GAZE_SHIFT: u8 = 8;
+const GAZE_MASK: i16 = 0x7f << GAZE_SHIFT;
+
+/// `gaze_victim_id`, `NO_SLOT` for none.
+fn gaze_victim_of(e: &Entry) -> Slot {
+    match (e.p[END_PLAYER_ACTION] & GAZE_MASK) >> GAZE_SHIFT {
+        0 => NO_SLOT,
+        w => (w - 1) as Slot,
+    }
+}
+
+fn set_gaze_victim(e: &mut Entry, victim: Slot) {
+    let w = if victim == NO_SLOT { 0 } else { victim as i16 + 1 };
+    e.p[END_PLAYER_ACTION] = e.p[END_PLAYER_ACTION] & !GAZE_MASK | w << GAZE_SHIFT;
+}
 /// Bits 0 to 6: `dispatch_player_action`, 0 = none, else the `PlayerAction` discriminant + 1,
 /// so that an entry a sequence builds (all words 0) holds none. Bits 7 to 10: `nr_of_dice`
 /// (two's complement; stored and never read, as in the engine). Bits 11 to 15: the five block
@@ -165,7 +183,8 @@ pub const DISPATCH_NAMES: &[&str] = &[
 
 pub const FIELDS: &[Field] = &[
     Field::flag("endTurn", END_TURN),
-    Field::flag("endPlayerAction", END_PLAYER_ACTION),
+    Field::bit("endPlayerAction", END_PLAYER_ACTION, 0),
+    Field::new("gazeVictimId", END_PLAYER_ACTION, FieldKind::Player, 0).plus_one().packed(GAZE_SHIFT, 7),
     Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(DISPATCH_NAMES), 0).packed(0, 7),
     Field::new("nrOfDice", DISPATCH, FieldKind::Int, 0).packed(DICE_SHIFT, 4),
     Field::bit("usingStab", DISPATCH, KINDS_SHIFT),
@@ -180,7 +199,6 @@ pub const FIELDS: &[Field] = &[
     Field::new("foulDefenderId", CHECK_FORGO, FieldKind::Player, 0).plus_one().packed(FOULED_SHIFT, 7),
 ];
 pub const UNSET: &[&str] = &[
-    "gazeVictimId",
     "blockDefenderId",
     "hailMaryPass",
     "kickedPlayerId",
@@ -256,14 +274,14 @@ fn end_params(e: &Entry) -> seqs::EndPlayerActionParams {
     }
 }
 
-/// The Move parameters: with `with_param` the path (its length; the squares are `path`) and
-/// its start, else none. The gaze victim, the ball and chain re-roll setting and the Blood
-/// Lust action are never held: none.
+/// The Move parameters: with `with_param` the path (its length; the squares are `path`), the
+/// gaze victim and the path's start, else none. The ball and chain re-roll setting and the
+/// Blood Lust action are never held: none.
 fn move_params(e: &Entry, path: &crate::geom::Path, with_param: bool) -> seqs::MoveParams {
     let has_stack = with_param && e.p[MOVE] & HAS_MOVE_STACK != 0;
     seqs::MoveParams {
         move_stack_len: if has_stack { path.len() } else { 0 },
-        gaze_victim: NO_SLOT,
+        gaze_victim: if with_param { gaze_victim_of(e) } else { NO_SLOT },
         move_start: if with_param { move_start_of(e) } else { Coord::NONE },
         bloodlust_action: None,
     }
@@ -271,7 +289,7 @@ fn move_params(e: &Entry, path: &crate::geom::Path, with_param: bool) -> seqs::M
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    if e.p[END_TURN] != 0 || e.p[END_PLAYER_ACTION] != 0 {
+    if e.p[END_TURN] != 0 || e.p[END_PLAYER_ACTION] & F_END_PLAYER_ACTION != 0 {
         if !clear_multi_block_targets(&ctx.pos) {
             return Flow::Unported;
         }
@@ -286,8 +304,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             // The engine changes the player action first; the BlitzBlock generator is not there.
             // (A dispatched block under Blood Lust was not read from the engine: unported.)
             Some(PlayerAction::Blitz) | Some(PlayerAction::Block) => Flow::Unported,
-            // GAZE: the gaze victim is forgotten; it is never held.
-            Some(dpa) => dispatch_player_action(ctx, e, fx, dpa, true),
+            // GAZE: the gaze victim is forgotten.
+            Some(dpa) => {
+                if dpa == PlayerAction::Gaze {
+                    set_gaze_victim(e, NO_SLOT);
+                }
+                dispatch_player_action(ctx, e, fx, dpa, true)
+            }
             None => {
                 let pos = &mut ctx.pos;
                 let slot = pos.acting.slot;
@@ -351,12 +374,11 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::select_blitz_target(fx);
             Flow::Next
         }
-        // The gaze victim is never held: none.
         PlayerAction::BlitzMove | PlayerAction::KickEmBlitz => {
             let m = move_params(e, &ctx.path, with_param);
             seqs::blitz_move(
                 fx,
-                &seqs::BlitzMoveParams { move_stack_len: m.move_stack_len, gaze_victim: NO_SLOT, move_start: m.move_start },
+                &seqs::BlitzMoveParams { move_stack_len: m.move_stack_len, gaze_victim: m.gaze_victim, move_start: m.move_start },
             );
             Flow::Next
         }
@@ -417,7 +439,19 @@ fn unheld(unchanged: bool) -> Recv {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::EndTurn => e.p[END_TURN] = (p.v != 0) as i16,
-        ParamKey::EndPlayerAction => e.p[END_PLAYER_ACTION] = (p.v != 0) as i16,
+        ParamKey::EndPlayerAction => {
+            e.p[END_PLAYER_ACTION] = e.p[END_PLAYER_ACTION] & !F_END_PLAYER_ACTION | (p.v != 0) as i16
+        }
+        // `gaze_victim_id`, slot + 1 above the end of the action.
+        ParamKey::GazeVictimId => {
+            if p.v == NO_PLAYER as i32 {
+                set_gaze_victim(e, NO_SLOT);
+            } else if p.v >= 0 && p.v < SLOTS as i32 {
+                set_gaze_victim(e, p.v as Slot);
+            } else {
+                return Recv::Unknown;
+            }
+        }
         ParamKey::CheckForgo => e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !F_CHECK_FORGO | (p.v != 0) as i16,
         ParamKey::ThrownPlayerId => {
             let w = if p.v == NO_PLAYER as i32 {
@@ -482,7 +516,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
             e.p[TARGET] = c.pack() + 1;
         }
-        ParamKey::GazeVictimId | ParamKey::KickedPlayerId | ParamKey::TargetPlayerId => {
+        ParamKey::KickedPlayerId | ParamKey::TargetPlayerId => {
             return unheld(p.v == NO_PLAYER as i32)
         }
         // USING_STAB false makes the engine's unset field `false`, which dispatches the same.
@@ -1051,7 +1085,6 @@ mod tests {
         let changed = [
             (ParamKey::BlockDefenderId, none_player),
             (ParamKey::FoulDefenderId, none_player),
-            (ParamKey::GazeVictimId, 40),
             (ParamKey::KickedPlayerId, 4),
             (ParamKey::TargetPlayerId, 40),
             (ParamKey::HailMaryPassFlag, 1),
@@ -1081,6 +1114,15 @@ mod tests {
             assert_eq!(give(&mut e, key, 0), Recv::Consumed, "{key:?}");
             assert_eq!(e, step());
         }
+        // The gaze victim is held above the end of the action, and the empty id clears it.
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::GazeVictimId, 40), Recv::Consumed);
+        assert_eq!(gaze_victim_of(&e), 40);
+        assert_eq!(give(&mut e, ParamKey::EndPlayerAction, 1), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::EndPlayerAction, 0), Recv::Consumed);
+        assert_eq!(gaze_victim_of(&e), 40);
+        assert_eq!(give(&mut e, ParamKey::GazeVictimId, none_player), Recv::Consumed);
+        assert_eq!(e, step());
     }
 
     /// The engine's `dispatch_player_action` BLOCK arm (`Block::with_param(.., using_stab, ..)`):
