@@ -252,6 +252,7 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         Some("useApothecary") => (true, status::USE_APOTHECARY),
         Some("doNotUseApothecary") => (true, status::DO_NOT_USE_APOTHECARY),
         Some("resultChoice") => (true, status::RESULT_CHOICE),
+        Some("waitForGettingEven") => (true, status::WAIT_FOR_GETTING_EVEN),
         _ => return Err(bad("apothecaryStatus")),
     };
     let injury = Injury {
@@ -568,6 +569,7 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 FieldKind::PlayerAction => {
                     ffb_model::enums::PlayerAction::for_name_loaded(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16
                 }
+                FieldKind::Keyword => map.keyword(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16,
                 FieldKind::Names(names) => {
                     let name = v.as_str().ok_or_else(bad)?;
                     names.iter().position(|n| *n == name).ok_or_else(bad)? as i16
@@ -810,6 +812,11 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 Some(ApothecaryType::Plague) => apo::PLAGUE,
             };
             Some(Action::new(act::USE_APOTHECARY, map.slot(player_id)? as i16, *use_apothecary as i16 | named << 1))
+        }
+        // One official keyword (the dialog asks for exactly one). The engine pushes a step for
+        // each keyword of the command; none, several or a custom one are handed back.
+        EngineAction::KeywordSelection { player_id, keywords } if keywords.len() == 1 => {
+            Some(Action::new(act::KEYWORD_SELECTION, map.slot(player_id)? as i16, map.keyword(&keywords[0])? as i16))
         }
         _ => None,
     }
@@ -1781,7 +1788,9 @@ mod tests {
         // Refused: another injury type, a status of a prompt that is not ported, a state with
         // flag bits.
         assert!(apothecary(result("doRequest", KNOCKED_OUT, "ttmLanding"), Value::Null).is_err());
-        assert!(apothecary(result("waitForGettingEven", KNOCKED_OUT, "block"), Value::Null).is_err());
+        assert!(apothecary(result("noSuchStatus", KNOCKED_OUT, "block"), Value::Null).is_err());
+        let e = apothecary(result("waitForGettingEven", KNOCKED_OUT, "block"), Value::Null).unwrap();
+        assert_eq!(e.p[s::STATE] & s::ST_STATUS, s::status::WAIT_FOR_GETTING_EVEN);
         assert!(apothecary(result("doRequest", KNOCKED_OUT | 0x100, "block"), Value::Null).is_err());
 
         let steady = |context: Value| {

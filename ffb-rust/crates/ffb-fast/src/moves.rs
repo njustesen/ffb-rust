@@ -93,7 +93,7 @@ pub fn has_move_left(pos: &Position, jumping: bool) -> bool {
                     extra_move -= 1;
                 }
             }
-            a.current_move < p.stats[stat::MA] as i16 + extra_move
+            a.current_move < pos.ma(a.slot) as i16 + extra_move
         }
     }
 }
@@ -113,7 +113,7 @@ pub fn is_next_move_going_for_it(pos: &Position) -> bool {
         return false;
     }
     let p = &pos.players[a.slot as usize];
-    let ma = p.stats[stat::MA] as i16;
+    let ma = pos.ma(a.slot) as i16;
     if a.flag(ap::STANDING_UP) && !acted(pos) && !p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
         3 >= ma
     } else if a.flag(ap::JUMPING) {
@@ -140,7 +140,7 @@ pub fn trim_unsafe_move_stack(pos: &Position, from: Coord, path: &crate::geom::P
         return Ok(crate::geom::Path::EMPTY);
     }
     let p = &pos.players[slot as usize];
-    let ma = p.stats[stat::MA] as i16;
+    let ma = pos.ma(slot) as i16;
     let mut previous = squares[0];
     let mut simulated_current_move = pos.acting.current_move + 1;
     for (i, &c) in squares.iter().enumerate().skip(1) {

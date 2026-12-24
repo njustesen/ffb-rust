@@ -13,7 +13,9 @@ use crate::geom::{Coord, FIELD_WIDTH};
 use crate::moves::{adjacent_with_tacklezones, is_moving, is_next_move_going_for_it, update_move_squares};
 use crate::props::prop;
 use crate::pstate::MOVING;
-use crate::state::{ap, opt, stat, Position};
+#[cfg(test)]
+use crate::state::stat;
+use crate::state::{ap, opt, Position};
 
 /// `StepInitSelecting::apply_moving_activation_updates(game, player, action)`: a standing-up
 /// player that stands for free or has MA 3 or more is shown MOVING at once; a stand-up that is
@@ -26,7 +28,7 @@ pub fn apply_moving_activation_updates(pos: &mut Position, slot: Slot, action: P
     if standing_up {
         let p = &pos.players[slot as usize];
         let has_free = p.has_prop(prop::CAN_STAND_UP_FOR_FREE);
-        let ma = p.stats[stat::MA] as i16;
+        let ma = pos.ma(slot) as i16;
         if has_free || ma >= 3 {
             if let Some(ps) = pos.board.state(slot) {
                 pos.board.set_state(slot, ps.change_base(MOVING));
@@ -133,7 +135,7 @@ fn open_path_to_endzone(pos: &Position, slot: Slot, trap_doors: bool) -> bool {
     if adjacent_with_tacklezones(pos, !home, start) > 0 {
         return false;
     }
-    let max_distance = pos.players[slot as usize].stats[stat::MA] as i32;
+    let max_distance = pos.ma(slot) as i32;
     let occ = pos.board.occupied_squares();
     // Next to an opposing tackle zone (such a player's own square is occupied anyway).
     let marked = dilate(pos.board.tacklezone_squares(!home));
@@ -192,7 +194,7 @@ fn open_path_to_endzone_bfs(pos: &Position, slot: Slot, trap_doors: bool) -> boo
     if adjacent_with_tacklezones(pos, !home, start) > 0 {
         return false;
     }
-    let max_distance = pos.players[slot as usize].stats[stat::MA] as i32;
+    let max_distance = pos.ma(slot) as i32;
     let mut distance = [-1i16; SQUARES];
     let mut queue = [0u16; SQUARES];
     let (mut head, mut tail) = (0, 1);

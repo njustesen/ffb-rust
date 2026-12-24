@@ -38,7 +38,9 @@ use crate::select::{
     apply_moving_activation_updates, change_player_action, change_player_action_before_moving_updates, check_for_staller,
 };
 use crate::stack::Entry;
-use crate::state::{ap, stat, Acting, Position};
+#[cfg(test)]
+use crate::state::stat;
+use crate::state::{ap, Acting, Position};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_END: usize = 0;
@@ -495,7 +497,7 @@ fn no_step(pos: &Position, slot: Slot) -> Result<bool, Unported> {
     if start.is_none() {
         return Ok(true);
     }
-    let ma = pos.players[slot as usize].stats[stat::MA] as i16;
+    let ma = pos.ma(slot) as i16;
     if pos.acting.current_move >= ma + 2 {
         return Ok(true);
     }

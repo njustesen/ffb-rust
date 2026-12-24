@@ -74,6 +74,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::PickUp, &[K::GotoLabelOnFailure, K::ThrownPlayerId, K::FollowupChoice, K::PlayerOnBallId, K::AttemptPickUp, K::PickUpOptional, K::Skip]),
     (StepId::CatchScatterThrowIn, &[K::CatchScatterThrowInMode, K::CatchScatterThrowInModeCleared, K::UsingModifyingSkill, K::ThrowInCoordinate, K::KickoffBounds]),
     (StepId::Apothecary, &[K::AttackerPoisoned, K::DefenderPoisoned, K::InjuryResult, K::ApothecaryMode, K::UsingPilingOn, K::InjuryResultShared]),
+    (StepId::GettingEven, &[K::PlayerId, K::Keyword]),
     (StepId::EndTurn, &[]),
     (StepId::EndGame, &[]),
     (StepId::Mvp, &[]),

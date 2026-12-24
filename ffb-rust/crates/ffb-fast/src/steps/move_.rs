@@ -24,7 +24,7 @@ use crate::moves::{is_next_move_going_for_it, update_move_squares};
 use crate::props::{prop, skill_props, SKILLS_USAGE_REGULAR};
 use crate::rules::Ctx;
 use crate::stack::Entry;
-use crate::state::{ap, stat, SkillSet};
+use crate::state::{ap, SkillSet};
 use crate::steps::{Field, FieldKind};
 
 pub const COORDINATE_FROM: usize = 0;
@@ -75,7 +75,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if let Some(skill) = once_skill {
         let possible_free_rushes = 2 + p.has_prop(prop::CAN_MAKE_AN_EXTRA_GFI) as i16;
-        if pos.acting.current_move > p.stats[stat::MA] as i16 + possible_free_rushes {
+        if pos.acting.current_move > pos.ma(slot) as i16 + possible_free_rushes {
             if once_skills > 1 {
                 // The engine marks the first one in the player's own skill order, which is
                 // not held.

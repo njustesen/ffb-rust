@@ -409,6 +409,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if drive_end {
         recover_knockouts_and_fainting(ctx);
         let pos = &mut ctx.pos;
+        // The Dodgy Snack lasts to the end of the drive.
+        if pos.g.overlay.any() {
+            pos.g.overlay.remove_kind(crate::state::ov::SNACK);
+        }
         remove_rerolls_lasting_for_drive(pos, true, new_half);
         remove_rerolls_lasting_for_drive(pos, false, new_half);
         prepare_for_setup(pos, true);
@@ -459,7 +463,7 @@ fn reset_used(pos: &mut Position, skills: &[SkillId]) {
 }
 
 /// Whether the end of this drive is made of state `Position` holds. Not held, and so unported:
-/// a zapped player, a Dodgy Snack enhancement, a used secret weapon (its ban roll, the argue
+/// a zapped player, a used secret weapon (its ban roll, the argue
 /// and bribe prompts, the send-off); the end of the second half or of overtime (the end of the
 /// game, or the overtime kick-off with its coin toss); a touchdown in overtime (golden goal);
 /// at a new half the uses of a CONDITIONAL_REROLL inducement, a used skill whose usage type

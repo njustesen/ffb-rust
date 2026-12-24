@@ -74,50 +74,142 @@ pub mod bombardier {
 pub mod animosity {
     use super::{put_slot, slot_of};
     use crate::board::NO_SLOT;
-    use crate::dice::Dice;
-    use crate::enums::{Label, ParamKey};
+    use crate::dice::{Dice, RollKind};
+    use crate::enums::{Label, ParamKey, SkillId};
     use crate::injury::is_bomb_turn;
     use crate::machine::{Flow, Fx, Param, Recv};
     use crate::props::prop;
-    use crate::rules::Ctx;
+    use crate::reroll::{self, action, has_unused_skill_with, source, team_offer_any, Offer};
+    use crate::rules::{Action, Ctx};
     use crate::stack::Entry;
-    use crate::state::ap;
+    use crate::state::{ap, ind, keyword, Position};
     use crate::steps::{Field, FieldKind};
 
     pub const GOTO_ON_FAILURE: usize = 0;
     /// `catcher_id`: slot + 1, 0 = none.
     pub const CATCHER: usize = 1;
+    /// The re-roll state (`reroll` payload convention, shift 0).
+    pub const RR: usize = 2;
 
-    /// The re-roll state is written only by the animosity roll, which is not played here: a
-    /// step that holds one is not loaded (no name is known).
     pub const FIELDS: &[Field] = &[
         Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
         Field::new("catcherId", CATCHER, FieldKind::Player, 0).plus_one(),
-        Field::new("reRolledAction", 2, FieldKind::Names(&[]), 0),
-        Field::new("reRollSource", 3, FieldKind::Names(&[]), 0),
+        reroll::action_field(RR, 0),
+        reroll::source_field(RR, 0),
     ];
     pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
-    /// A bomb turn goes on. With a thrower who has to roll to pass the ball on and a catcher,
-    /// the keywords decide whether the roll is made: unported. Else the acting player's
-    /// animosity flag decides.
+    /// `minimum_roll_animosity`.
+    const MINIMUM_ROLL: i32 = 2;
+
+    /// bb2025 `SkillMechanic::animosity_exists` of the thrower and the step's catcher: one of
+    /// the values of the thrower's skill is "all" or a keyword of the catcher. `None`: keywords
+    /// that are not held on both sides.
+    pub fn animosity_exists(pos: &Position, catcher: i16) -> Option<bool> {
+        let (thrower, catcher) = (pos.g.thrower, slot_of(catcher));
+        if thrower == NO_SLOT || catcher == NO_SLOT {
+            return Some(false);
+        }
+        let (t, c) = (&pos.players[thrower as usize], &pos.players[catcher as usize]);
+        if t.animosity_all {
+            return Some(true);
+        }
+        if t.animosity & c.keywords & !keyword::UNHELD != 0 {
+            return Some(true);
+        }
+        if t.animosity & c.keywords & keyword::UNHELD != 0 {
+            return None;
+        }
+        Some(false)
+    }
+
+    /// `StepAnimosity::execute_step` with the bb2025 `AnimosityBehaviour`.
+    ///
+    /// A bomb turn goes on. The first run rolls when `animosity_exists`; after an answered
+    /// offer the roll is made again when the team re-roll works (`reroll::use_team`, with its
+    /// Loner roll), else the acting player suffers animosity. The roll: one **D6**, the skill
+    /// marked used for the acting player, 2 or more (a 1 never) clears the flag. A failed first
+    /// roll: the offer of `ask_for_reroll_if_available_for` for the thrower; a team re-roll:
+    /// the step records the action and the source "TRR" and waits; no offer, or a failed second
+    /// roll: the flag. At the end the flag decides: the failure label, or the next step.
+    ///
+    /// Unported: keywords that are not held (before any die); after the die of a failed first
+    /// roll a thrower with an unused skill that re-rolls a single die, with Pro, of a team with
+    /// the Team Mascot and an offer, or a turn mode `reroll` does not decide; a recorded source
+    /// that is not the team re-roll, a use `reroll::use_team` does not decide.
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-        let pos = &ctx.pos;
+        let pos = &mut ctx.pos;
         if is_bomb_turn(pos.g.turn_mode) {
             return Flow::Next;
         }
         let thrower = pos.g.thrower;
-        if thrower != NO_SLOT
-            && slot_of(e.p[CATCHER]) != NO_SLOT
-            && pos.players[thrower as usize].has_prop(prop::HAS_TO_ROLL_TO_PASS_BALL_ON)
-        {
-            return Flow::Unported;
+        let re_rolled = reroll::action_of(e.p[RR], 0) == action::ANIMOSITY;
+        let mut do_roll = false;
+        if re_rolled {
+            match reroll::source_of(e.p[RR], 0) {
+                source::NONE => pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true),
+                // (`use_reroll` for a thrower that is none uses nothing: not met, the offer
+                // is made for a thrower.)
+                source::TEAM if thrower != NO_SLOT => match reroll::use_team(pos, &mut ctx.dice, thrower) {
+                    Some(true) => do_roll = true,
+                    Some(false) => pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true),
+                    None => return Flow::Unported,
+                },
+                _ => return Flow::Unported,
+            }
+        } else {
+            match animosity_exists(pos, e.p[CATCHER]) {
+                Some(v) => do_roll = v,
+                None => return Flow::Unported,
+            }
+        }
+        if do_roll {
+            let roll = ctx.dice.d6(RollKind::Other);
+            let acting = pos.acting.slot;
+            if acting != NO_SLOT {
+                reroll::mark_skill_used(pos, acting, SkillId::Animosity);
+            }
+            if roll == 6 || (roll != 1 && roll >= MINIMUM_ROLL) {
+                pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, false);
+            } else if !re_rolled {
+                // The offer for the thrower: his unused single-die skill and Pro, then the team
+                // re-roll and the Team Mascot.
+                if thrower == NO_SLOT
+                    || has_unused_skill_with(pos, thrower, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                    || pos.players[thrower as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+                {
+                    return Flow::Unported;
+                }
+                match team_offer_any(pos, thrower) {
+                    Offer::None => pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true),
+                    Offer::Unknown => return Flow::Unported,
+                    Offer::Asked => {
+                        if pos.turn[!pos.g.home_playing as usize].inducements & ind::MASCOT != 0 {
+                            return Flow::Unported;
+                        }
+                        reroll::set_action(&mut e.p[RR], 0, action::ANIMOSITY);
+                        reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                        return Flow::Continue;
+                    }
+                }
+            } else {
+                pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true);
+            }
         }
         if pos.acting.flag(ap::SUFFERING_ANIMOSITY) {
             Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
         } else {
             Flow::Next
         }
+    }
+
+    /// `handle_command`: `UseReRoll { false }` clears the source; the step runs again. Only
+    /// the step that waits for the answer to its own offer is held.
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        if reroll::action_of(e.p[RR], 0) != action::ANIMOSITY || !reroll::answer(&mut e.p[RR], 0, a.kind) {
+            return Flow::Unported;
+        }
+        start(ctx, e, fx)
     }
 
     /// `set_parameter`; nothing is consumed.
@@ -1059,12 +1151,99 @@ mod tests {
         c.pos.g.turn_mode = TurnMode::BombHome;
         assert_eq!(animosity::start(&mut c, &mut e, &mut fx), Flow::Next);
 
-        let mut c = game(PlayerAction::Pass);
-        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::Animosity]));
-        assert_eq!(animosity::start(&mut c, &mut e, &mut fx), Flow::Unported);
         // Without a catcher no roll is made.
+        let mut c = game(PlayerAction::Pass);
+        c.pos.players[THROWER as usize].animosity_all = true;
         assert_eq!(animosity::start(&mut c, &mut Entry::new(StepId::Animosity), &mut fx), Flow::Next);
         assert_eq!(c.dice.calls, 0);
+    }
+
+    /// skill_mechanic.rs (bb2025) `animosity_exists_*`: "all", a keyword of the catcher, no
+    /// keyword of his; keywords that are not held on both sides are not decided.
+    #[test]
+    fn animosity_exists_for_all_or_a_keyword_of_the_catcher() {
+        use crate::state::keyword::UNHELD;
+        let mut pos = position(PlayerAction::Pass);
+        let catcher = MATE as i16 + 1;
+        assert_eq!(animosity::animosity_exists(&pos, catcher), Some(false));
+        pos.players[MATE as usize].keywords = 1 << 15 | 1 << 18;
+        pos.players[THROWER as usize].animosity = 1 << 20;
+        assert_eq!(animosity::animosity_exists(&pos, catcher), Some(false));
+        pos.players[THROWER as usize].animosity = 1 << 15;
+        assert_eq!(animosity::animosity_exists(&pos, catcher), Some(true));
+        assert_eq!(animosity::animosity_exists(&pos, 0), Some(false));
+        pos.players[THROWER as usize].animosity = UNHELD;
+        assert_eq!(animosity::animosity_exists(&pos, catcher), Some(false));
+        pos.players[MATE as usize].keywords |= UNHELD;
+        assert_eq!(animosity::animosity_exists(&pos, catcher), None);
+        pos.players[THROWER as usize].animosity_all = true;
+        assert_eq!(animosity::animosity_exists(&pos, catcher), Some(true));
+        pos.g.thrower = crate::board::NO_SLOT;
+        assert_eq!(animosity::animosity_exists(&pos, catcher), Some(false));
+    }
+
+    fn animosity_entry() -> Entry {
+        Entry::new(StepId::Animosity).with(animosity::GOTO_ON_FAILURE, Label::END_PASSING as i16).with(animosity::CATCHER, MATE as i16 + 1)
+    }
+
+    /// animosity_behaviour.rs `execute`: a 2 or more goes on and the skill is marked used; a 1
+    /// without a re-roll is the failure label with the flag.
+    #[test]
+    fn the_animosity_roll_passes_on_two_and_fails_on_one() {
+        let mut fx = Box::new(Fx::new());
+        let mut c = fixed(PlayerAction::Pass, &[2]);
+        c.pos.players[THROWER as usize].animosity_all = true;
+        c.pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true);
+        let mut e = animosity_entry();
+        assert_eq!(animosity::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(!c.pos.acting.flag(ap::SUFFERING_ANIMOSITY));
+        assert!(c.pos.acting.used_skills.has(SkillId::Animosity));
+        assert_eq!(e, animosity_entry());
+
+        let mut c = fixed(PlayerAction::Pass, &[1]);
+        c.pos.players[THROWER as usize].animosity_all = true;
+        let mut e = animosity_entry();
+        assert_eq!(animosity::start(&mut c, &mut e, &mut fx), Flow::Goto(Label::END_PASSING));
+        assert!(c.pos.acting.flag(ap::SUFFERING_ANIMOSITY));
+        assert_eq!(c.dice.1, 1);
+    }
+
+    /// The offer after a failed first roll, and its three answers: declined, used and passed,
+    /// used and failed again.
+    #[test]
+    fn the_failed_animosity_roll_offers_the_team_re_roll() {
+        let offered = |dice: &'static [i32]| {
+            let mut c = fixed(PlayerAction::Pass, dice);
+            c.pos.g.home_playing = true;
+            c.pos.g.turn_mode = TurnMode::Regular;
+            c.pos.turn[0].rerolls = 1;
+            c.pos.players[THROWER as usize].animosity_all = true;
+            let mut e = animosity_entry();
+            assert_eq!(animosity::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            assert_eq!(reroll::action_of(e.p[animosity::RR], 0), action::ANIMOSITY);
+            assert_eq!(reroll::source_of(e.p[animosity::RR], 0), source::TEAM);
+            assert!(!c.pos.acting.flag(ap::SUFFERING_ANIMOSITY));
+            (c, e)
+        };
+        let answer = |kind: u8| Action::new(kind, 0, 0);
+        let mut fx = Box::new(Fx::new());
+        let (mut c, mut e) = offered(&[1]);
+        assert_eq!(animosity::command(&mut c, &mut e, &answer(act::DECLINE_RE_ROLL), &mut fx), Flow::Goto(Label::END_PASSING));
+        assert!(c.pos.acting.flag(ap::SUFFERING_ANIMOSITY));
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (1, 1));
+
+        let (mut c, mut e) = offered(&[1, 3]);
+        assert_eq!(animosity::command(&mut c, &mut e, &answer(act::USE_RE_ROLL), &mut fx), Flow::Next);
+        assert!(!c.pos.acting.flag(ap::SUFFERING_ANIMOSITY));
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
+
+        let (mut c, mut e) = offered(&[1, 1]);
+        assert_eq!(animosity::command(&mut c, &mut e, &answer(act::USE_RE_ROLL), &mut fx), Flow::Goto(Label::END_PASSING));
+        assert!(c.pos.acting.flag(ap::SUFFERING_ANIMOSITY));
+        assert_eq!(c.dice.1, 2);
+        // Another command, or a step that made no offer, is not held.
+        assert_eq!(animosity::command(&mut c, &mut e, &answer(act::END_TURN), &mut fx), Flow::Unported);
+        assert_eq!(animosity::command(&mut c, &mut animosity_entry(), &answer(act::USE_RE_ROLL), &mut fx), Flow::Unported);
     }
 
     /// step_pass_block.rs `no_thrower_returns_next`, `bomb_turn_mode_skips_pass_block`, the

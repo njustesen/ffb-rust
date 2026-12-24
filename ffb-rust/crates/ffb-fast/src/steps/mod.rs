@@ -72,6 +72,7 @@ pub mod unchannelled_fury;
 // Group C: falls, injuries and the loose ball.
 pub mod apothecary;
 pub mod catch_scatter_throw_in;
+pub mod getting_even;
 pub mod handle_drop_player_context;
 pub mod place_ball;
 pub mod steady_footing;
@@ -227,6 +228,10 @@ pub enum FieldKind {
     /// ("dropGfi", "InjuryTypeDropDodge#noArmBar", "InjuryTypeDropDodgeForSpp#<player id>");
     /// `null` or absent → 0. Any other name refuses the step.
     FallType,
+    /// A keyword's name → the keyword as the fast core holds it (`state::keyword`: an official
+    /// keyword its place in `keyword::NAMES`, a custom keyword of the match's players
+    /// `keyword::OFFICIAL` + its place among them). Any other name refuses the step.
+    Keyword,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
@@ -393,6 +398,7 @@ wired! {
     HandleDropPlayerContext => handle_drop_player_context,
     PlaceBall => place_ball,
     Apothecary => apothecary,
+    GettingEven => getting_even,
     CatchScatterThrowIn => catch_scatter_throw_in,
     TrapDoor => trap_door,
     GoForIt => go_for_it,
@@ -511,6 +517,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if matches!(a.kind, crate::rules::act::ARGUE_THE_CALL | crate::rules::act::USE_BRIBE) && e.step != StepId::Bribes {
         return Flow::Unported;
     }
+    // The keyword to get even with: only StepApothecary reads it.
+    if a.kind == crate::rules::act::KEYWORD_SELECTION && e.step != StepId::Apothecary {
+        return Flow::Unported;
+    }
     // The answer to the action-change dialog: only StepBloodLust reads it.
     if a.kind == crate::rules::act::BLOODLUST_ACTION && e.step != StepId::BloodLust {
         return Flow::Unported;
@@ -577,6 +587,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::FoulAppearance => foul_appearance::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
+        StepId::GettingEven => getting_even::command(ctx, e, a, fx),
+        StepId::Animosity => animosity::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),
         StepId::GoForIt => go_for_it::command(ctx, e, a, fx),
         StepId::JumpUp => jump_up::command(ctx, e, a, fx),

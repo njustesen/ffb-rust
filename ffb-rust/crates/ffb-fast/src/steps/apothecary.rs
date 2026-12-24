@@ -14,8 +14,12 @@
 //!     RESERVE; a SERIOUS INJURY or RIP rolls the casualty again (**D16, D6**): BADLY HURT is a
 //!     RESERVE, anything else is put to the coach next to the first result (the second prompt),
 //!     and his answer picks one of the two;
-//!   - `InjuryResult::apply_to` (`injury::apply`) and the tail of the step: no Getting Even, no
-//!     raised player and no Pump Up the Crowd re-roll for the players that cannot have them.
+//!   - `InjuryResult::apply_to` (`injury::apply`) and the tail of the step: Getting Even (a
+//!     SERIOUS INJURY by an attacker whose position has keywords the defender can get even
+//!     with and does not hate yet: one keyword pushes its GETTING_EVEN step, several are put
+//!     to the defender's coach (WAIT_FOR_GETTING_EVEN) and `Action::KeywordSelection` with one
+//!     keyword pushes the step); no raised player and no Pump Up the Crowd re-roll for the
+//!     players that cannot have them.
 //!
 //! Unported (`Flow::Unported` at that branch):
 //!
@@ -28,8 +32,8 @@
 //! - a Plague Doctor as the apothecary used (the inducement's uses are not held);
 //! - a result `injury::apply` does not hold (a Leader or partner property in play when a
 //!   player goes to a box, a stun of the other team in a bomb turn);
-//! - the tail: a SERIOUS INJURY by an attacker whose position has a keyword the defender can
-//!   get even with (the Getting Even step and its keyword prompt); a RIP when the other team has
+//! - the tail: Getting Even with an attacker whose position has a keyword that is not held
+//!   (`keyword::UNHELD`), and a keyword answer with several keywords; a RIP when the other team has
 //!   Masters of Undeath or the attacker can raise linemen (the raised player); a casualty of a
 //!   block by an attacker with Pump Up the Crowd;
 //! - any other command than `Action::UseApothecary` for the injured player while the step waits
@@ -59,7 +63,7 @@ use crate::pstate::{BADLY_HURT, KNOCKED_OUT, RESERVE, RIP, SERIOUS_INJURY, STUNN
 use crate::reroll::{has_unused_skill_with, team_offer_any, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{ind, opt, Position};
+use crate::state::{ind, keyword, opt, Position};
 use crate::steps::steady_footing::APOTHECARY_MODE_NAMES;
 use crate::steps::{Field, FieldKind};
 
@@ -91,6 +95,8 @@ pub mod status {
     pub const USE_APOTHECARY: i16 = 2;
     pub const DO_NOT_USE_APOTHECARY: i16 = 3;
     pub const RESULT_CHOICE: i16 = 4;
+    /// The coach of the injured player chooses the keyword to get even with.
+    pub const WAIT_FOR_GETTING_EVEN: i16 = 5;
 }
 
 /// `ApothecaryType` + 1.
@@ -204,6 +210,24 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// casualty results (`use` picks the second).
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     let Some(mut injury) = result(e) else { return Flow::Unported };
+    if a.kind == act::KEYWORD_SELECTION {
+        // CLIENT_KEYWORD_SELECTION while WAIT_FOR_GETTING_EVEN: one GETTING_EVEN step for the
+        // chosen keyword, and the next step. (The engine takes the player and any keywords
+        // from the command unchecked; held here: the injured player and one keyword.)
+        if e.p[STATE] & ST_STATUS != status::WAIT_FOR_GETTING_EVEN
+            || a.a != injury.defender as i16
+            || a.b < 0
+            || a.b as usize >= keyword::COUNT
+        {
+            return Flow::Unported;
+        }
+        fx.push(&[super::getting_even::entry(injury.defender, a.b as u8)]);
+        share(e, fx);
+        e.p[RESULT] = 0;
+        e.p[RESULT + 1] = 0;
+        e.p[STATE] = 0;
+        return Flow::Next;
+    }
     if a.kind != act::USE_APOTHECARY || a.a != injury.defender as i16 {
         return Flow::Unported;
     }
@@ -321,8 +345,21 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if apply(&mut ctx.pos, injury).is_err() {
         return Flow::Unported;
     }
-    if !tail_held(&ctx.pos, injury) {
-        return Flow::Unported;
+    match tail(&ctx.pos, injury) {
+        Tail::Unheld => return Flow::Unported,
+        Tail::Nothing => {}
+        // One keyword: its GETTING_EVEN step. Several: the coach of the injured player chooses.
+        Tail::GetEven(keywords) if keywords.count_ones() == 1 => {
+            fx.push(&[super::getting_even::entry(defender, keywords.trailing_zeros() as u8)]);
+        }
+        Tail::GetEven(_) => {
+            // A result whose status the step changed is held with the request bit set.
+            injury.request = true;
+            set_result(e, injury);
+            set_status(e, status::WAIT_FOR_GETTING_EVEN);
+            share(e, fx);
+            return Flow::Continue;
+        }
     }
     // The engine step keeps its result when it goes on; the other holders see it as it is now.
     share(e, fx);
@@ -347,29 +384,30 @@ fn failed_regeneration_passes(pos: &Position, defender: Slot) -> bool {
         && team_offer_any(pos, defender) == Offer::None
 }
 
-/// `finish_tail` does nothing the fast core would have to do: no Getting Even, no raised
-/// player, no Pump Up the Crowd re-roll.
-fn tail_held(pos: &Position, injury: Injury) -> bool {
+/// What `finish_tail` does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tail {
+    /// Something the fast core does not hold: a raised player, a Pump Up the Crowd re-roll, a
+    /// keyword to get even with beyond the custom keywords a match holds.
+    Unheld,
+    Nothing,
+    /// Getting Even: the keywords to get even with (bits of `keyword::NAMES`, not empty).
+    GetEven(u64),
+}
+
+/// `finish_tail`: Getting Even (`getting_even_keywords`), the raised player, Pump Up the Crowd.
+fn tail(pos: &Position, injury: Injury) -> Tail {
     let attacker = injury.attacker;
     let state = pos.board.state(injury.defender);
     let is_si = state.is_some_and(|s| s.base() == SERIOUS_INJURY);
-    // Getting Even: the keywords of the attacker's position the defender can get even with
-    // (what the defender already hates only takes keywords away).
-    if is_si
-        && attacker != NO_SLOT
-        && pos.g.options & opt::ENABLE_GETTING_EVEN != 0
-        && pos.players[attacker as usize].get_even_with
-    {
-        return false;
-    }
     // The dead player raised by the other team (`can_raise_dead`) or by the attacker
     // (`can_raise_infected_players`).
     if injury.base == RIP {
         if pos.g.masters_of_undeath[is_home_slot(injury.defender) as usize] {
-            return false;
+            return Tail::Unheld;
         }
         if attacker != NO_SLOT && pos.players[attacker as usize].has_prop(prop::ALLOWS_RAISING_LINEMAN) {
-            return false;
+            return Tail::Unheld;
         }
     }
     // `handle_pump_up`: a casualty of a block by a player with the skill.
@@ -378,9 +416,21 @@ fn tail_held(pos: &Position, injury: Injury) -> bool {
         && injury.kind == kind::BLOCK
         && pos.players[attacker as usize].has_prop(prop::GRANTS_TEAM_RE_ROLL_WHEN_CAUSING_BLOCK_CAS)
     {
-        return false;
+        return Tail::Unheld;
     }
-    true
+    // Getting Even: the keywords of the attacker's position the defender can get even with,
+    // less the ones he hates already (his Hatred values, and what he gained in this game).
+    if is_si && attacker != NO_SLOT && pos.g.options & opt::ENABLE_GETTING_EVEN != 0 {
+        let offered = pos.players[attacker as usize].get_even;
+        if offered & keyword::UNHELD != 0 {
+            return Tail::Unheld;
+        }
+        let left = offered & !pos.players[injury.defender as usize].hates & !pos.g.overlay.hated(injury.defender);
+        if left != 0 {
+            return Tail::GetEven(left);
+        }
+    }
+    Tail::Nothing
 }
 
 /// `set_parameter`; the step consumes nothing.
@@ -704,21 +754,11 @@ mod tests {
         let mut c = regenerating(&[]);
         c.pos.turn[0].apothecaries = 0;
         assert_eq!(started(&mut c, result_of(KNOCKED_OUT)).1, Flow::Next);
-        // Getting Even: only with the option, an attacker and his keyword.
+        // Getting Even with a keyword that is not held.
         let mut c = fallen(&[]);
         c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
-        assert_eq!(started(&mut c, block(SERIOUS_INJURY)).1, Flow::Next);
-        let mut c = fallen(&[]);
-        c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
-        c.pos.players[A as usize].get_even_with = true;
-        assert_eq!(started(&mut c, block(BADLY_HURT)).1, Flow::Next);
-        let mut c = fallen(&[]);
-        c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
-        c.pos.players[A as usize].get_even_with = true;
+        c.pos.players[A as usize].get_even = keyword::UNHELD | 1 << 17;
         assert_eq!(started(&mut c, block(SERIOUS_INJURY)).1, Flow::Unported);
-        let mut c = fallen(&[]);
-        c.pos.players[A as usize].get_even_with = true;
-        assert_eq!(started(&mut c, block(SERIOUS_INJURY)).1, Flow::Next);
         // A dead player and Masters of Undeath on the other team.
         let mut c = fallen(&[]);
         c.pos.g.masters_of_undeath = [true, false];
@@ -729,6 +769,72 @@ mod tests {
         let mut c = fallen(&[]);
         c.pos.g.masters_of_undeath = [false, true];
         assert_eq!(started(&mut c, block(RIP)).1, Flow::Unported);
+    }
+
+    /// `finish_tail`, Getting Even (the engine's `getting_even_keywords` tests and
+    /// `a_serious_injury_pushes_getting_even` / `several_keywords_ask_the_coach`): only with the
+    /// option, an attacker, a SERIOUS INJURY and a keyword the defender does not hate yet.
+    #[test]
+    fn getting_even_pushes_its_step_or_asks_for_the_keyword() {
+        const HUMAN: u8 = 17;
+        const ORC: u8 = 22;
+        let block = |base| Injury { attacker: A, kind: kind::BLOCK, mode: ApothecaryMode::Defender, ..result_of(base) };
+        let game = |keywords: u64, option: bool| {
+            let mut c = fallen(&[]);
+            if option {
+                c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
+            }
+            c.pos.players[A as usize].get_even = keywords;
+            c
+        };
+        let run = |c: &mut Ctx<Fixed>, injury: Injury| {
+            let mut e = with_mode(injury.mode);
+            give(&mut e, ParamKey::InjuryResult, injury.pack());
+            let mut fx = Box::new(Fx::new());
+            let flow = start(c, &mut e, &mut fx);
+            (e, flow, fx)
+        };
+        // No keyword, no SERIOUS INJURY, no option, no attacker: nothing.
+        let (_, flow, fx) = run(&mut game(0, true), block(SERIOUS_INJURY));
+        assert!(flow == Flow::Next && fx.pushed().is_empty());
+        let (_, flow, fx) = run(&mut game(1 << HUMAN, true), block(BADLY_HURT));
+        assert!(flow == Flow::Next && fx.pushed().is_empty());
+        let (_, flow, fx) = run(&mut game(1 << HUMAN, false), block(SERIOUS_INJURY));
+        assert!(flow == Flow::Next && fx.pushed().is_empty());
+        let (_, flow, fx) = run(&mut game(1 << HUMAN, true), result_of(SERIOUS_INJURY));
+        assert!(flow == Flow::Next && fx.pushed().is_empty());
+        // One keyword: its step, and the next step.
+        let mut c = game(1 << HUMAN, true);
+        let (e, flow, fx) = run(&mut c, block(SERIOUS_INJURY));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(fx.pushed(), &[super::super::getting_even::entry(P, HUMAN)]);
+        assert_eq!(e, with_mode(ApothecaryMode::Defender));
+        assert_eq!(c.pos.board.state(P), Some(PState(SERIOUS_INJURY)));
+        // A keyword the defender hates (his skill's value, or gained in this game) is left out.
+        let mut c = game(1 << HUMAN | 1 << ORC, true);
+        c.pos.players[P as usize].hates = 1 << HUMAN;
+        let (_, flow, fx) = run(&mut c, block(SERIOUS_INJURY));
+        assert_eq!((flow, fx.pushed()), (Flow::Next, &[super::super::getting_even::entry(P, ORC)][..]));
+        let mut c = game(1 << HUMAN, true);
+        assert!(c.pos.g.overlay.add(P, crate::state::ov::HATRED, HUMAN));
+        let (_, flow, fx) = run(&mut c, block(SERIOUS_INJURY));
+        assert!(flow == Flow::Next && fx.pushed().is_empty());
+        // Several: the coach chooses; his answer pushes the step of the chosen keyword.
+        let mut c = game(1 << HUMAN | 1 << ORC, true);
+        let (mut e, flow, fx) = run(&mut c, block(SERIOUS_INJURY));
+        assert_eq!(flow, Flow::Continue);
+        assert!(fx.pushed().is_empty());
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_GETTING_EVEN);
+        assert_eq!(c.pos.board.state(P), Some(PState(SERIOUS_INJURY)));
+        // The apothecary answer and another player's keyword are not this prompt's.
+        assert_eq!(answer(&mut c, &mut e.clone(), false), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e.clone(), &Action::new(act::KEYWORD_SELECTION, 4, ORC as i16), &mut fx), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::KEYWORD_SELECTION, P as i16, ORC as i16), &mut fx), Flow::Next);
+        assert_eq!(fx.pushed(), &[super::super::getting_even::entry(P, ORC)]);
+        assert_eq!(e, with_mode(ApothecaryMode::Defender));
+        assert_eq!(c.dice.main_calls(), 0);
     }
 
     /// `sync_injury_result_updates_holders_of_the_same_result_only` (driver.rs): what the
