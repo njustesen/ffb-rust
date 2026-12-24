@@ -187,9 +187,11 @@ pub const MICRO_NAMES: [&str; MICRO_ROWS] = [
     "move squares: is_next_move_possible",
     "move squares: find_tacklezones",
     "move squares: is_next_move_going_for_it",
+    "fork: the whole position into a kept node",
+    "fork: the machine (Machine::copy_from) into a kept node",
 ];
 
-const MICRO_ROWS: usize = 23;
+const MICRO_ROWS: usize = 25;
 
 /// Sums of nanoseconds per call and the number of decisions they were taken at, per
 /// [`MICRO_NAMES`] row.
@@ -256,6 +258,15 @@ fn micro_end(ctx0: &Ctx<SeededDice>, m0: &Machine<Action>, reps: u32, out: &mut 
     add(18, micro_loop(reps, || {
         pos = black_box(ctx0).pos;
         black_box(&mut pos);
+    }));
+    let mut node = Box::new((*m0, ctx0.pos));
+    add(23, micro_loop(reps, || {
+        node.1 = black_box(ctx0).pos;
+        black_box(&mut node);
+    }));
+    add(24,micro_loop(reps, || {
+        node.0.copy_from(black_box(m0));
+        black_box(&mut node);
     }));
     add(15, micro_loop(reps, || {
         pos = black_box(ctx0).pos;
@@ -742,8 +753,7 @@ impl Speed {
             for (key, (n, hit)) in &v.kinds {
                 println!("FASTPATH {:>7} {:>7} {:>6.1}%  {key}", n, hit, 100.0 * *hit as f64 / (*n).max(1) as f64);
             }
-            println!("FASTPATH decisions entered with a marked stack (each held to its constant): {}", v.marked);
-            let mut misses: Vec<_> = v.misses.iter().collect();
+            println!("FASTPATH decisions entered with a marked stack (each held to its constant): {}", v.marked);            let mut misses: Vec<_> = v.misses.iter().collect();
             misses.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             for ((key, why), n) in misses {
                 println!("MISS {:>7} {:>5.2}%  {why:<20} {key}", n, 100.0 * *n as f64 / v.checked.max(1) as f64);

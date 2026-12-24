@@ -286,6 +286,119 @@ pub fn minimum_roll_dodge_preview(pos: &Position, from: Coord, to: Coord) -> u8 
     (p.stats[stat::AG] as i16 + sum).max(2) as u8
 }
 
+/// [`minimum_roll_dodge_preview`] for many squares `to` next to one pitch square `from`: what
+/// does not depend on `to` is read once (`tests::the_dodge_preview_from_a_square_is_the_preview`
+/// holds the two to each other).
+#[derive(Clone, Copy)]
+pub struct DodgeFrom {
+    /// The dodger's agility with every modifier but the tackle zones on `to` and Diving Tackle.
+    base: i16,
+    /// The tackle zones on `to` count (the dodger does not ignore them when dodging).
+    zones: bool,
+    opp_home: bool,
+    /// Bit `k`: on the `k`-th square of `from.neighbours()` stands a Diving Tackle player who
+    /// is eligible but for the test on `to` (`divingTackleLeavingTzOnly`).
+    tacklers: u8,
+    leaving_only: bool,
+    from: Coord,
+}
+
+impl DodgeFrom {
+    /// For the acting player (there is one) on the pitch square `from`.
+    pub fn of(pos: &Position, from: Coord) -> DodgeFrom {
+        let slot = pos.acting.slot;
+        let p = &pos.players[slot as usize];
+        let opp_home = !is_home_slot(slot);
+        let mut base = p.stats[stat::AG] as i16;
+        if adjacent_with_tacklezones_and(pos, opp_home, from, prop::MAKES_DODGING_HARDER, true) > 0 {
+            base += 1;
+        }
+        for s in [SkillId::TwoHeads, SkillId::Titchy] {
+            if p.has_skill(s) && every_turn(s) {
+                base -= 1;
+            }
+        }
+        let bt = SkillId::BreakTackle;
+        if p.has_skill(bt) && every_turn(bt) && !pos.acting.used_skills.has(bt) && !pos.used[slot as usize].has(bt) {
+            base -= match p.stats[stat::ST] {
+                5.. => 3,
+                4 => 2,
+                _ => 1,
+            };
+        }
+        // `has_eligible_diving_tackler` without its test on `to`.
+        let mut tacklers = 0u8;
+        if crate::board::Board::next_to(pos.board.tacklezone_squares(opp_home), from) != [0; 3] {
+            for (k, c) in from.neighbours().into_iter().enumerate() {
+                if !c.is_on_pitch() {
+                    continue;
+                }
+                let s = pos.board.player_at(c);
+                if s == NO_SLOT || is_home_slot(s) != opp_home {
+                    continue;
+                }
+                let Some(st) = pos.board.state(s) else { continue };
+                if !st.has_tacklezones() || !pos.players[s as usize].has_prop(prop::CAN_ATTEMPT_TO_TACKLE_DODGING_PLAYER) {
+                    continue;
+                }
+                if s == pos.g.thrower || (pos.g.turn_mode == TurnMode::DumpOff && s == pos.g.defender) {
+                    continue;
+                }
+                if st.is_pinned() {
+                    continue;
+                }
+                tacklers |= 1 << k;
+            }
+        }
+        DodgeFrom {
+            base,
+            zones: !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_DODGING),
+            opp_home,
+            tacklers,
+            leaving_only: pos.g.options & opt::DIVING_TACKLE_LEAVING_TZ_ONLY != 0,
+            from,
+        }
+    }
+
+    /// `minimum_roll_dodge_preview(pos, from, to)` for a pitch square `to`.
+    #[inline]
+    pub fn minimum(&self, pos: &Position, to: Coord) -> u8 {
+        let mut sum = self.base;
+        if self.zones {
+            // The opponents with tackle zones next to `to`, off the board's set (a square is
+            // in it exactly when its `player_at` is such a player), less those without a
+            // tackle zone for dodging.
+            let near = crate::board::Board::next_to(pos.board.tacklezone_squares(self.opp_home), to);
+            let mut i = 0;
+            while i < 3 {
+                let mut rows = near[i];
+                while rows != 0 {
+                    let y = rows.trailing_zeros() as i8;
+                    rows &= rows - 1;
+                    let s = pos.board.player_at(Coord::new(to.x - 1 + i as i8, y));
+                    if s != NO_SLOT && !pos.players[s as usize].has_prop(prop::HAS_NO_TACKLEZONE_FOR_DODGING) {
+                        sum += 1;
+                    }
+                }
+                i += 1;
+            }
+        }
+        if self.tacklers != 0 {
+            let mut dives = !self.leaving_only;
+            let mut left = self.tacklers;
+            while !dives && left != 0 {
+                let k = left.trailing_zeros() as usize;
+                left &= left - 1;
+                dives = !self.from.add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]).is_adjacent(to);
+            }
+            if dives {
+                sum += 2;
+            }
+        }
+        sum.max(2) as u8
+    }
+}
+
 /// The rush minimum of the acting player: `max(2, 2 + modifiers)` with Blizzard, Moles under
 /// the Pitch (the other team is listed) and Drunkard, 1 each. BB2025 has no cards.
 pub fn minimum_roll_gfi(pos: &Position) -> u8 {
@@ -433,6 +546,51 @@ pub fn update_move_squares(pos: &mut Position, jumping: bool) -> Result<(), Unpo
     r
 }
 
+/// What `update_move_squares(pos, false)` does for an acting player on the pitch square `from`
+/// when its plan is the free neighbouring squares outside a kick-off return: a moving action,
+/// a next move possible, a player that does not move randomly, no pass block turn mode, no
+/// kick-off return. For a caller that knows all of that (`fastpath.rs`, which a build with
+/// debug assertions holds to `update_move_squares`); everyone else calls `update_move_squares`.
+#[inline]
+pub fn neighbour_squares(pos: &mut Position, from: Coord) {
+    // The free squares next to `from` (on the pitch: `plan`), off the occupancy set
+    // (`Board::occupied_squares`: a pitch square is in it exactly when `player_at`
+    // answers a player), in the order of `Coord::neighbours`. The loop below is the
+    // reference (`tests::the_free_neighbours_are_the_walks`).
+    let mut free = free_neighbours(pos.board.occupied_squares(), from);
+    debug_assert_eq!(free, free_neighbours_walk(pos, from));
+    if free == 0 {
+        pos.move_squares.clear();
+        return;
+    }
+    // What every square of this call shares (`add_move_square` asks it at the first square;
+    // it reads no move square). Without a dodge a square is its coordinate and the rush
+    // roll; with one it also holds its dodge roll, and what that roll shares between the
+    // squares is read once ([`DodgeFrom`]). The list is written in one piece.
+    let r = step_rolls(pos);
+    let mut squares = [MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 }; 8];
+    let mut n = 0;
+    if r.dodging {
+        let dodge = DodgeFrom::of(pos, from);
+        while free != 0 {
+            let k = free.trailing_zeros() as usize;
+            free &= free - 1;
+            let to = from.add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]);
+            debug_assert_eq!(dodge.minimum(pos, to), minimum_roll_dodge_preview(pos, from, to));
+            squares[n] = MoveSq { c: to, dodge: dodge.minimum(pos, to), gfi: r.gfi };
+            n += 1;
+        }
+    } else {
+        while free != 0 {
+            let k = free.trailing_zeros() as usize;
+            free &= free - 1;
+            squares[n] = MoveSq { c: from.add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]), dodge: 0, gfi: r.gfi };
+            n += 1;
+        }
+    }
+    pos.move_squares.replace(&squares[..n]);
+}
+
 fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
     let slot = pos.acting.slot;
     if slot == NO_SLOT {
@@ -463,41 +621,7 @@ fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported
                 }
             }
         }
-        Plan::Neighbours(from) if pos.g.turn_mode != TurnMode::KickoffReturn => {
-            // The free squares next to `from` (on the pitch: `plan`), off the occupancy set
-            // (`Board::occupied_squares`: a pitch square is in it exactly when `player_at`
-            // answers a player), in the order of `Coord::neighbours`. The loop below is the
-            // reference (`tests::the_free_neighbours_are_the_walks`).
-            let mut free = free_neighbours(pos.board.occupied_squares(), from);
-            debug_assert_eq!(free, free_neighbours_walk(pos, from));
-            if free == 0 {
-                pos.move_squares.clear();
-            } else {
-                // What every square of this call shares (`add_move_square` asks it at the
-                // first square; it reads no move square). Without a dodge a square is its
-                // coordinate and the rush roll: the list is written in one piece.
-                let r = step_rolls(pos);
-                if r.dodging {
-                    pos.move_squares.clear();
-                    rolls = Some(r);
-                    while free != 0 {
-                        let k = free.trailing_zeros() as usize;
-                        free &= free - 1;
-                        add_move_square(pos, &mut rolls, from, from.add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]));
-                    }
-                } else {
-                    let mut squares = [MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 }; 8];
-                    let mut n = 0;
-                    while free != 0 {
-                        let k = free.trailing_zeros() as usize;
-                        free &= free - 1;
-                        squares[n] = MoveSq { c: from.add(NEIGHBOUR_DX[k], NEIGHBOUR_DY[k]), dodge: 0, gfi: r.gfi };
-                        n += 1;
-                    }
-                    pos.move_squares.replace(&squares[..n]);
-                }
-            }
-        }
+        Plan::Neighbours(from) if pos.g.turn_mode != TurnMode::KickoffReturn => neighbour_squares(pos, from),
         Plan::Neighbours(from) => {
             // Eight different squares into the cleared list.
             for to in from.neighbours() {
@@ -727,5 +851,37 @@ pub(crate) mod tests {
         }
         // The sample reaches every branch.
         assert!(filled > 700 && dodges > 500 && rushes > 400 && unported > 30 && random > 20, "{filled} {dodges} {rushes} {unported} {random}");
+    }
+
+    /// `DodgeFrom` gives `minimum_roll_dodge_preview` for every pitch square next to the acting
+    /// player's, free or not: with and without tackle zones on either square, Diving Tackle
+    /// players (under both settings of the leaving-only option), Prehensile Tails, the
+    /// dodger's own skills.
+    #[test]
+    fn the_dodge_preview_from_a_square_is_the_preview() {
+        let mut r = Rng(0xD0D6_E000_F00D_1234);
+        let (mut squares, mut above_two, mut dives, mut leaving) = (0u32, 0u32, 0u32, 0u32);
+        for i in 0..30_000 {
+            let pos = random_position(&mut r);
+            let slot = pos.acting.slot;
+            if slot == NO_SLOT || !pos.board.coord(slot).is_on_pitch() {
+                continue;
+            }
+            let from = pos.board.coord(slot);
+            let d = DodgeFrom::of(&pos, from);
+            for to in from.neighbours() {
+                if !to.is_on_pitch() {
+                    continue;
+                }
+                let want = minimum_roll_dodge_preview(&pos, from, to);
+                assert_eq!(d.minimum(&pos, to), want, "position {i} {from:?} -> {to:?}");
+                squares += 1;
+                above_two += (want > 2) as u32;
+                let dive = has_eligible_diving_tackler(&pos, from, to);
+                dives += dive as u32;
+                leaving += (d.tacklers != 0 && d.leaving_only && !dive) as u32;
+            }
+        }
+        assert!(squares > 100_000 && above_two > 50_000 && dives > 3_000 && leaving > 800, "{squares} {above_two} {dives} {leaving}");
     }
 }

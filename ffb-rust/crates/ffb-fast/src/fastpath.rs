@@ -39,7 +39,7 @@ use crate::state::stat;
 use crate::steps::stand_up::MINIMUM_MOVE_TO_STAND_UP;
 use crate::geom::{Coord, FIELD_WIDTH, SQUARES};
 use crate::machine::{Fx, Halt, Machine};
-use crate::moves::{find_tacklezones, is_next_move_going_for_it, is_next_move_possible, update_move_squares};
+use crate::moves::{find_tacklezones, is_next_move_going_for_it, is_next_move_possible};
 use crate::props::prop;
 use crate::pstate::PRONE;
 use crate::rules::{act, Action, Ctx};
@@ -214,10 +214,66 @@ pub enum Miss {
     BlockTargets,
     /// The end of a turn of a team whose ball carrier stalls (or cannot be judged).
     Staller,
+    /// A dodge the fast paths do not make: a mover who ignores tackle zones or may change the
+    /// roll afterwards, an opponent next to the square left who can act on the dodge
+    /// (Tentacles, Shadowing, Diving Tackle, Prehensile Tail), a shared square.
+    DodgeNeighbour,
+    /// The dodge roll of a plain square failed (the dice were put back).
+    DodgeFailed,
 }
 
 impl Miss {
-    pub const COUNT: usize = Miss::Staller as usize + 1;
+    pub const COUNT: usize = Miss::DodgeFailed as usize + 1;
+}
+
+/// The dodge of a plain square, when the fast path makes it: what the roll needs (`StepMoveDodge`
+/// `dodge_1121` without Diving Tackle: `max(2, AG + modifiers)`). The machine runs, besides
+/// the steps of a square without a dodge: Tentacles (nobody next to the square left has it),
+/// MoveDodge (the roll; a success publishes parameters that only steps of this Move sequence
+/// take), DivingTackle (no eligible tackler: it publishes "not used" and goes on), Shadowing
+/// (no candidate). Left to the machine:
+///
+/// - a mover who ignores tackle zones when moving (no dodge at all), has Break Tackle or may
+///   ignore the dodge modifiers after the roll;
+/// - a second player on the square left (DivingTackle reads who stands there after the move);
+/// - any opponent next to the square left, whatever his state, with Tentacles, Shadowing, a
+///   property to tackle a dodging player (Diving Tackle) or one that makes dodging harder
+///   (Prehensile Tail);
+/// - a roll that fails (the re-roll, the fall): [`plain_step`] puts the dice back.
+///
+/// The modifiers are read off the position before the move, which gives what the step reads
+/// after it: the two differ in the mover's own square only, and the sum counts opponents.
+#[inline]
+fn plain_dodge(pos: &Position, slot: Slot, from: Coord, to: Coord) -> Result<i32, Miss> {
+    let p = &pos.players[slot as usize];
+    if p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING)
+        || p.has_prop(prop::CAN_CHOOSE_TO_IGNORE_DODGE_MODIFIER_AFTER_ROLL)
+        || p.has_skill(SkillId::BreakTackle)
+    {
+        return Err(Miss::DodgeNeighbour);
+    }
+    if pos.board.count_at(from) != 1 {
+        return Err(Miss::DodgeNeighbour);
+    }
+    let home = crate::board::is_home_slot(slot);
+    for c in from.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s == NO_SLOT || crate::board::is_home_slot(s) == home {
+            continue;
+        }
+        let o = &pos.players[s as usize];
+        if o.has_skill(SkillId::Tentacles)
+            || o.has_skill(SkillId::Shadowing)
+            || o.has_prop(prop::CAN_ATTEMPT_TO_TACKLE_DODGING_PLAYER)
+            || o.has_prop(prop::MAKES_DODGING_HARDER)
+        {
+            return Err(Miss::DodgeNeighbour);
+        }
+    }
+    Ok((p.stats[stat::AG] as i32 + crate::steps::move_dodge::modifier_sum(pos, from, to)).max(2))
 }
 
 /// The acting-player flags a plain mover may have. Every other flag (standing up, jumping, held
@@ -424,9 +480,9 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     if is_next_move_going_for_it(pos) {
         return Err(Miss::Rush);
     }
-    if find_tacklezones(pos, slot) != 0 {
-        return Err(Miss::Dodge);
-    }
+    // A step out of an opposing tackle zone is a dodge: the fast path makes the plain one (see
+    // [`plain_dodge`]; 0 = no dodge).
+    let dodge = if find_tacklezones(pos, slot) != 0 { plain_dodge(pos, slot, from, to)? } else { 0 };
     // `StepMove`: a ball that is not moving on the mover's square goes along.
     let rides = !pos.g.ball_moving && from == pos.g.ball;
     if pos.g.ball_in_play {
@@ -445,30 +501,43 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     // The one roll of a plain square, last of the tests: the negatrait the activation block
     // rolls for (Bone Head, Really Stupid, Take Root or Unchannelled Fury). Only with dice that can be taken back: a failed
     // roll puts them back and leaves the command, roll and all, to the machine.
-    if let Some(skill) = roll {
-        // What the roll needs, on the position the step meets: the steps of the Select
-        // sequence before it change the mover's own state at most (the stand-up).
-        let minimum = negatrait_minimum(pos, slot, skill);
-        let Some(before) = ctx.dice.snapshot() else { return Err(Miss::Negatrait) };
-        let rolled = ctx.dice.d6(RollKind::Other);
-        if !skill_roll_successful(rolled, minimum) {
-            ctx.dice = before;
-            return Err(Miss::NegatraitFailed);
+    // After it the dodge roll (MoveDodge, later in the Move sequence), on the same terms: a
+    // failed roll puts the dice back as they were before both.
+    if roll.is_some() || dodge != 0 {
+        let Some(before) = ctx.dice.snapshot() else { return Err(if roll.is_some() { Miss::Negatrait } else { Miss::Dodge }) };
+        if let Some(skill) = roll {
+            // What the roll needs, on the position the step meets: the steps of the Select
+            // sequence before it change the mover's own state at most (the stand-up).
+            let minimum = negatrait_minimum(pos, slot, skill);
+            let rolled = ctx.dice.d6(RollKind::Other);
+            if !skill_roll_successful(rolled, minimum) {
+                ctx.dice = before;
+                return Err(Miss::NegatraitFailed);
+            }
+        }
+        if dodge != 0 {
+            let rolled = ctx.dice.d6(RollKind::Dodge);
+            if !skill_roll_successful(rolled, dodge) {
+                ctx.dice = before;
+                return Err(Miss::DodgeFailed);
+            }
         }
         // Really Stupid marks through `mark_skill_used` (the player's own set as well when
         // the skill's use is kept outside the activation); the other three mark the
         // activation's set, which is what that function does for them too.
-        if skill == SkillId::ReallyStupid {
-            crate::steps::really_stupid::mark_skill_used(&mut ctx.pos, skill);
-        } else {
-            ctx.pos.acting.used_skills.insert(skill);
+        if let Some(skill) = roll {
+            if skill == SkillId::ReallyStupid {
+                crate::steps::really_stupid::mark_skill_used(&mut ctx.pos, skill);
+            } else {
+                ctx.pos.acting.used_skills.insert(skill);
+            }
         }
     }
 
     // From here on nothing is left to the machine.
     let pos = &mut ctx.pos;
-    // InitMoving: the square is a move square without a dodge or a rush.
-    pos.acting.set_flag(ap::DODGING, false);
+    // InitMoving: the square is a move square without a rush, with a dodge or without.
+    pos.acting.set_flag(ap::DODGING, dodge != 0);
     pos.acting.set_flag(ap::HAS_MOVED, true);
     pos.acting.set_flag(ap::TOOK_SQUARE, true);
     pos.active_turn().set_flag(td::TURN_STARTED, true);
@@ -489,9 +558,21 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     // EndMoving. (The defender is none already.) A next move is possible, see above: the next
     // Move sequence. The move squares of InitMoving are overwritten by Move's, and EndMoving's
     // are Move's again: one update, on the state all three end with.
+    // The update's plan is known: a MOVE, a next move possible, a mover on the pitch square
+    // `to` that does not move randomly, a REGULAR turn. So its squares are the free
+    // neighbours (`moves::neighbour_squares`, held to the whole update where assertions run).
     debug_assert!(is_next_move_possible(pos, false));
-    let updated = update_move_squares(pos, false);
-    debug_assert!(updated.is_ok());
+    #[cfg(debug_assertions)]
+    let want = {
+        let mut whole = *pos;
+        let updated = crate::moves::update_move_squares(&mut whole, false);
+        assert!(updated.is_ok());
+        whole.move_squares
+    };
+    crate::counters::add(crate::counters::MOVE_SQUARES, 1);
+    crate::moves::neighbour_squares(pos, to);
+    #[cfg(debug_assertions)]
+    assert!(pos.move_squares.as_slice() == want.as_slice(), "the neighbour squares are not the update's");
     set_constant(&mut m.stack, &w.move_rest);
     m.wait_at(w.move_cur);
     Ok(Halt::Decision)
@@ -966,6 +1047,13 @@ mod tests {
                     pos.players[slot as usize].set_skills(skills);
                 }
             }
+            // For the dodge: a skill that acts on one, as a neighbour's or as the mover's.
+            if r.below(60) == 0 {
+                let skill = [SkillId::Tentacles, SkillId::Shadowing, SkillId::DivingTackle, SkillId::PrehensileTail, SkillId::BreakTackle][r.below(5) as usize];
+                let mut skills = *pos.players[slot as usize].skills();
+                skills.insert(skill);
+                pos.players[slot as usize].set_skills(skills);
+            }
         }
         if nobody {
             // The ball: often held by a player (the stalling check of the declaration).
@@ -1105,6 +1193,8 @@ mod tests {
         // First squares of a mover that stands up on the way (InitSelecting).
         let mut stands = 0u32;
         let mut turn_ends = 0u32;
+        // Squares with a dodge roll: all, with a negatrait roll before it, at InitSelecting.
+        let mut dodges = [0u32; 3];
         for i in 0..120_000u32 {
             let pos = position(&mut r);
             let a = command(&mut r, &pos);
@@ -1164,11 +1254,23 @@ mod tests {
                     assert!(c.path == gc.path && c.dice == gc.dice, "case {i}: path or dice");
                     // The dice moved only for the one negatrait roll of a square: a mover
                     // with Bone Head or Take Root still open, who has it marked afterwards.
-                    if c.dice != ctx0.dice {
+                    // Or for the dodge roll of a square left in an opposing tackle zone (the
+                    // mover is then marked as dodging), or for both.
+                    let dodged = a.kind == act::MOVE && c.pos.acting.flag(ap::DODGING);
+                    if a.kind == act::MOVE {
+                        assert_eq!(dodged, find_tacklezones(&ctx0.pos, ctx0.pos.acting.slot) != 0, "case {i}: a dodge without a tackle zone, or none in one");
+                    }
+                    dodges[0] += dodged as u32;
+                    assert!(c.dice != ctx0.dice || !dodged, "case {i}: a dodge without a roll");
+                    let (before, after) = (&ctx0.pos.acting.used_skills, &c.pos.acting.used_skills);
+                    let marks = ROLLED.map(|s| !before.has(s) && after.has(s));
+                    let marked = marks.iter().filter(|m| **m).count();
+                    assert_eq!(c.dice.main_calls() - ctx0.dice.main_calls(), marked as u64 + dodged as u64, "case {i}: the draws");
+                    dodges[1] += (dodged && marked == 1) as u32;
+                    dodges[2] += (dodged && at_select) as u32;
+                    if c.dice != ctx0.dice && marked != 0 {
                         assert!(a.kind == act::MOVE, "case {i}: a roll off the squares");
-                        let (before, after) = (&ctx0.pos.acting.used_skills, &c.pos.acting.used_skills);
-                        let marks = ROLLED.map(|s| !before.has(s) && after.has(s));
-                        assert!(marks.iter().filter(|m| **m).count() == 1, "case {i}: a roll without its one mark");
+                        assert!(marked == 1, "case {i}: a roll without its one mark");
                         let which = marks.iter().position(|m| *m).unwrap();
                         rolled[at_select as usize][which] += 1;
                         if ROLLED[which] == SkillId::ReallyStupid {
@@ -1241,6 +1343,14 @@ mod tests {
         // the Wisdom enhancement). The reasons of the end of a turn have their own test.
         assert!(misses[..=Miss::UnportedProperty as usize].iter().filter(|m| **m == 0).count() <= 4, "{misses:?}");
         println!("FASTPATH random ends of a turn among these positions: {turn_ends}");
+        println!(
+            "FASTPATH random squares with a dodge roll [all, after a negatrait roll, at InitSelecting]: {dodges:?}; failed dodges left to the machine: {}; \
+             dodges left to the machine for the mover or a neighbour: {}",
+            misses[Miss::DodgeFailed as usize],
+            misses[Miss::DodgeNeighbour as usize]
+        );
+        assert!(dodges[0] > 60 && dodges[1] > 3 && dodges[2] > 25, "{dodges:?}");
+        assert!(misses[Miss::DodgeFailed as usize] > 50 && misses[Miss::DodgeNeighbour as usize] > 20, "{misses:?}");
     }
 
     /// A random position as a turn ends: players of both teams all over the pitch and in the
@@ -1546,6 +1656,7 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         let (mut commands, mut fast_n, mut marked_n, mut generic_between) = (0u32, 0u32, 0u32, 0u32);
         let mut turn_ends = 0u32;
+        let mut chain_dodges = 0u32;
         for game in 0..300u32 {
             let mut pos = Position::blank();
             pos.g.home_playing = r.below(2) == 0;
@@ -1606,8 +1717,11 @@ mod tests {
                     let at = c.pos.board.coord(acting);
                     let to = Coord::new(at.x.saturating_add(r.below(3) as i8 - 1), at.y.saturating_add(r.below(3) as i8 - 1));
                     // (The mover's own square is no command an agent gives.)
+                    // (A dodge stays in half the time: a success is a fast path, a failure is
+                    // the machine's fall, and the chain goes on where that leaves a decision.)
+                    let in_zone = find_tacklezones(&c.pos, acting) != 0;
                     let rolls = to == at
-                        || find_tacklezones(&c.pos, acting) != 0
+                        || (in_zone && r.below(2) == 0)
                         || is_next_move_going_for_it(&c.pos)
                         || !is_next_move_possible(&c.pos, false)
                         || (c.pos.g.ball == at && (to.x <= 0 || to.x >= FIELD_WIDTH - 1));
@@ -1624,6 +1738,7 @@ mod tests {
                         fast_n += 1;
                         marked_n += marked as u32;
                         turn_ends += (a.kind == act::END_TURN) as u32;
+                        chain_dodges += (a.kind == act::MOVE && c.pos.acting.flag(ap::DODGING)) as u32;
                         h
                     }
                     None => {
@@ -1649,5 +1764,7 @@ mod tests {
         );
         assert!(commands > 8_000 && fast_n > 5_000 && marked_n > 3_000 && generic_between > 300, "{commands} {fast_n} {marked_n} {generic_between}");
         assert!(turn_ends > 300, "{turn_ends}");
+        println!("FASTPATH chains dodges by a fast path: {chain_dodges}");
+        assert!(chain_dodges > 50, "{chain_dodges}");
     }
 }

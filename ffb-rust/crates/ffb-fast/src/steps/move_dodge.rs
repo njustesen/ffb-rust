@@ -117,7 +117,7 @@ fn coord_word(v: i32) -> Option<i16> {
 /// tackle zone for dodging; none for a dodger who ignores tackle zones when dodging), 1 when
 /// an opponent with tackle zones on or next to `from` makes dodging harder, -1 each for Two
 /// Heads and Titchy.
-fn modifier_sum(pos: &Position, from: Coord, to: Coord) -> i32 {
+pub fn modifier_sum(pos: &Position, from: Coord, to: Coord) -> i32 {
     let slot = pos.acting.slot;
     let opp_home = !is_home_slot(slot);
     let marks = |c: Coord, p, want: bool| {
