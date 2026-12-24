@@ -547,6 +547,23 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             let rule = ffb_model::model::SpecialRule::MASTERS_OF_UNDEATH.get_rule_name();
             [game.team_home.special_rules.iter().any(|r| r == rule), game.team_away.special_rules.iter().any(|r| r == rule)]
         },
+        // The fast core holds the trap doors as one flag: none, or the two squares of the
+        // Treacherous Trapdoor prayer. Any other set cannot be said, and is refused.
+        trap_doors: {
+            let squares = ffb_fast::steps::trap_door::TRAP_DOOR_SQUARES;
+            let mut held = [false; 2];
+            for c in &fm.trap_doors {
+                let c = coord(*c)?;
+                match squares.iter().position(|s| *s == c) {
+                    Some(i) if !held[i] => held[i] = true,
+                    _ => return Err(format!("a trap door on ({}, {})", c.x, c.y)),
+                }
+            }
+            if held[0] != held[1] {
+                return Err("one trap door of the two".into());
+            }
+            held[0]
+        },
     };
     let mut move_squares = MoveSquares::EMPTY;
     if fm.move_squares.len() > MoveSquares::CAP {
@@ -828,6 +845,14 @@ mod tests {
                 t.committed = !t.committed;
                 t.select();
                 x.field_model.target_selection_state = Some(t);
+            })),
+            ("trap doors", Box::new(|x| {
+                if x.field_model.trap_doors.is_empty() {
+                    x.field_model.add_trap_door(FieldCoordinate::new(19, 13));
+                    x.field_model.add_trap_door(FieldCoordinate::new(6, 1));
+                } else {
+                    x.field_model.clear_trap_doors();
+                }
             })),
             ("folded blitz target", Box::new(|x| {
                 x.folded_blitz_target = match x.folded_blitz_target {

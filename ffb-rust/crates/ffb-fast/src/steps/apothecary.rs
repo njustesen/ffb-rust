@@ -169,14 +169,38 @@ fn first_type(pos: &Position, home: bool) -> i16 {
     }
 }
 
+/// The value of `ParamKey::InjuryResultShared`: the result (`Injury::pack`, 25 bits) and above
+/// it the status and regeneration bits of the state word.
+const SHARED_STATE_SHIFT: u8 = 25;
+
+/// The engine's holders of one published result hold one object: after each execution of the
+/// running step the driver writes its result into every stack step that holds the same one
+/// (`DriverStepStack::sync_injury_result`, by `uid`). Here: the step publishes its result as
+/// it stands (the injury, the apothecary status, the regeneration mark), and the Apothecary
+/// entries of the same mode that hold a result take it ([`set_param`]).
+///
+/// Why "same mode and holds a result, down to the first EndBlocking" is "same `uid`": a step
+/// takes every INJURY_RESULT of its mode that reaches it, the newest over the older, and
+/// nothing but `StepEndBlocking` consumes that parameter. The running step was on the stack
+/// when its result was published, so every Apothecary entry of its mode that was on the stack
+/// then, with no EndBlocking between, took the same result, and any later result of the mode
+/// that reached such an entry reached the running step too. An entry pushed later holds none.
+/// An entry below an EndBlocking that lies under the running step never saw the result.
+fn share(e: &Entry, fx: &mut Fx) {
+    if let Some(injury) = result(e) {
+        let bits = (e.p[STATE] & (ST_STATUS | ST_PASSED)) as i32;
+        fx.publish(ParamKey::InjuryResultShared, injury.pack() | bits << SHARED_STATE_SHIFT);
+    }
+}
+
 /// `start` (`execute_step`).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-    execute(ctx, e)
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    execute(ctx, e, fx)
 }
 
 /// `handle_command`: the answer to the apothecary prompt, or to the choice between the two
 /// casualty results (`use` picks the second).
-pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     let Some(mut injury) = result(e) else { return Flow::Unported };
     if a.kind != act::USE_APOTHECARY || a.a != injury.defender as i16 {
         return Flow::Unported;
@@ -204,10 +228,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
         e.p[STATE] = e.p[STATE] & !ST_TYPE | ty << ST_TYPE_SHIFT;
         set_status(e, if use_it { status::USE_APOTHECARY } else { status::DO_NOT_USE_APOTHECARY });
     }
-    execute(ctx, e)
+    execute(ctx, e, fx)
 }
 
-fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> Flow {
+fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let Some(mut injury) = result(e) else { return Flow::Next };
     // The poisoned flags belong to steps that are not ported.
     if e.phase & (PH_DEFENDER_POISONED | PH_ATTACKER_POISONED) != 0 {
@@ -235,6 +259,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> Flow {
             set_status(e, status::DO_NOT_USE_APOTHECARY);
         } else {
             set_status(e, status::WAIT_FOR_APOTHECARY_USE);
+            share(e, fx);
             return Flow::Continue;
         }
     } else if held == status::WAIT_FOR_APOTHECARY_USE {
@@ -267,6 +292,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> Flow {
                 let second = if total >= 15 { RIP } else { SERIOUS_INJURY };
                 e.p[STATE] = e.p[STATE] & !ST_NEW | new_code(second) << ST_NEW_SHIFT;
                 set_status(e, status::WAIT_FOR_APOTHECARY_USE);
+                share(e, fx);
                 return Flow::Continue;
             }
         }
@@ -284,6 +310,8 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> Flow {
     if !tail_held(&ctx.pos, injury) {
         return Flow::Unported;
     }
+    // The engine step keeps its result when it goes on; the other holders see it as it is now.
+    share(e, fx);
     e.p[RESULT] = 0;
     e.p[RESULT + 1] = 0;
     e.p[STATE] = 0;
@@ -337,6 +365,16 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             if mode_is(e, injury.mode) {
                 set_result(e, injury);
                 e.p[STATE] = 0;
+            }
+        }
+        // The running Apothecary step's result as it stands (`share`): this entry holds the
+        // same one when it is of the result's mode and holds a result at all.
+        ParamKey::InjuryResultShared => {
+            let Some(injury) = Injury::unpack(p.v & ((1 << SHARED_STATE_SHIFT) - 1)) else { return Recv::Unknown };
+            if mode_is(e, injury.mode) && result(e).is_some() {
+                set_result(e, injury);
+                let bits = (p.v >> SHARED_STATE_SHIFT) as i16 & (ST_STATUS | ST_PASSED);
+                e.p[STATE] = e.p[STATE] & !(ST_STATUS | ST_PASSED) | bits;
             }
         }
         ParamKey::UsingPilingOn => {
@@ -624,6 +662,56 @@ mod tests {
         let mut c = fallen(&[]);
         c.pos.g.masters_of_undeath = [false, true];
         assert_eq!(started(&mut c, block(RIP)).1, Flow::Unported);
+    }
+
+    /// `sync_injury_result_updates_holders_of_the_same_result_only` (driver.rs): what the
+    /// running step did to its result shows in the other holders of the mode; a step of
+    /// another mode and a step without a result are left alone, and EndBlocking ends the walk.
+    #[test]
+    fn the_running_steps_result_is_shared_with_the_other_holders() {
+        let injury = Injury { request: true, ..result_of(KNOCKED_OUT) };
+        let holder = || {
+            let mut h = with_mode(injury.mode);
+            give(&mut h, ParamKey::InjuryResult, injury.pack());
+            h
+        };
+        // The step goes on (no apothecary left: declined): the result as it was applied.
+        let mut c = fallen(&[]);
+        let mut e = holder();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        let p = fx.published(0).unwrap();
+        assert_eq!(p.key, ParamKey::InjuryResultShared);
+        assert_eq!(fx.published(1), None);
+        let mut h = holder();
+        assert_eq!(set_param(&mut h, &p), Recv::Pass);
+        assert_eq!(result(&h), Some(injury));
+        assert_eq!(h.p[STATE], status::DO_NOT_USE_APOTHECARY | ST_PASSED);
+        // Not a holder: another mode, or no result.
+        let mut other = with_mode(ApothecaryMode::Defender);
+        give(&mut other, ParamKey::InjuryResult, Injury { mode: ApothecaryMode::Defender, ..injury }.pack());
+        let before = other;
+        assert_eq!(set_param(&mut other, &p), Recv::Pass);
+        assert_eq!(other, before);
+        let mut empty = with_mode(injury.mode);
+        let before = empty;
+        assert_eq!(set_param(&mut empty, &p), Recv::Pass);
+        assert_eq!(empty, before);
+        assert_eq!(crate::steps::end_blocking::set_param(&mut Entry::new(StepId::EndBlocking), &p), Recv::Consumed);
+        // The step waits: the holders wait with it; healed: they hold the healed result.
+        let mut c = fallen(&[]);
+        c.pos.turn[0].apothecaries = 1;
+        let mut e = holder();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let mut h = holder();
+        set_param(&mut h, &fx.published(0).unwrap());
+        assert_eq!(h.p[STATE], status::WAIT_FOR_APOTHECARY_USE | ST_PASSED);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_APOTHECARY, P as i16, 1), &mut fx), Flow::Next);
+        set_param(&mut h, &fx.published(0).unwrap());
+        assert_eq!(result(&h), Some(Injury { base: STUNNED, ..injury }));
+        assert_eq!(h.p[STATE], status::RESULT_CHOICE | ST_PASSED);
     }
 
     /// USING_PILING_ON: `if (DEFENDER && !pilingOn) fShowReport = false`.

@@ -4,15 +4,16 @@
 //! (`execute_step_optional_dodge_modifiers`, then `finish`).
 //!
 //! Ported: the decision when nobody can dive (the defender is cleared, "not used" is
-//! published), and the tail for a decision already made: not used goes on, used goes to the
-//! success label.
+//! published); with an eligible diving tackler after a dodge roll the player choice (the step
+//! waits) and its answer (`command`); and the tail for a decision made: not used goes on, used
+//! goes to the success label.
 //!
-//! Unported: an eligible diving tackler after a dodge roll (the player choice), and an entry
-//! loaded from JSON whose `usingDivingTackle` reads false (absent and false load alike).
+//! Unported: a command other than the agents' answer.
 //!
 //! Payload: the success label, from, to (`Coord::pack`, 0 = none), the dodge roll, using
 //! diving tackle (1 = `Some(true)`). `Entry::phase`: [`BUILT`] when a sequence gave the success
-//! label, [`DECIDED`] when `using_diving_tackle` is `Some(..)`. Not held: break tackle, the
+//! label (nothing reads it), [`DECIDED`] when `using_diving_tackle` is `Some(..)` (the engine
+//! writes the JSON key only then, so it loads from JSON too). Not held: break tackle, the
 //! modifying skill and the selected modifier skills (this flow reads none of them).
 
 use crate::board::NO_SLOT;
@@ -21,7 +22,7 @@ use crate::enums::{Label, ParamKey};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::has_eligible_diving_tackler;
-use crate::rules::Ctx;
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::steps::{Field, FieldKind};
 
@@ -39,7 +40,8 @@ pub const FIELDS: &[Field] = &[
     Field::new("coordinateFrom", FROM, FieldKind::Coord, 0),
     Field::new("coordinateTo", TO, FieldKind::Coord, 0),
     Field::new("dodgeRoll", ROLL, FieldKind::Int, 0),
-    Field::flag("usingDivingTackle", USING),
+    // The engine writes the key only while it holds a value: `DECIDED` loads with it.
+    Field::flag("usingDivingTackle", USING).written(DECIDED),
 ];
 pub const UNSET: &[&str] = &["usingBreakTackle", "usingModifyingSkill", "selectedDodgeModifierSkills"];
 
@@ -61,9 +63,6 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let mut using = e.p[USING] != 0;
     if !using && e.phase & DECIDED == 0 {
-        if e.phase & BUILT == 0 {
-            return Flow::Unported;
-        }
         // `execute_step_optional_dodge_modifiers`
         pos.g.defender = NO_SLOT;
         if e.p[FROM] != 0 {
@@ -71,7 +70,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if pos.board.player_at(from) == NO_SLOT {
                 let to = if e.p[TO] == 0 { from } else { Coord::unpack(e.p[TO]) };
                 if has_eligible_diving_tackler(pos, from, to) && e.p[ROLL] > 0 {
-                    return Flow::Unported;
+                    // The player choice: the step waits, still undecided.
+                    return Flow::Continue;
                 }
             }
         }
@@ -85,6 +85,30 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     } else {
         Flow::Next
     }
+}
+
+/// `handle_command`: the answer to the player choice. The step waits only while
+/// `using_diving_tackle` is `None` (also an entry loaded from JSON: a waiting step is at its
+/// question). The agents answer with `SelectPlayer`: a player dives and becomes the defender,
+/// or nobody does (the empty id) and the defender is cleared; then `finish`. Any other command
+/// (the engine would ask again) is unported.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if e.p[USING] != 0 || e.phase & DECIDED != 0 {
+        return Flow::Unported;
+    }
+    match a.kind {
+        act::SELECT_PLAYER => {
+            if a.a < 0 || a.a >= crate::board::SLOTS as i16 {
+                return Flow::Unported;
+            }
+            e.p[USING] = 1;
+            ctx.pos.g.defender = a.a as crate::board::Slot;
+        }
+        act::SELECT_NONE => ctx.pos.g.defender = NO_SLOT,
+        _ => return Flow::Unported,
+    }
+    e.phase |= DECIDED;
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -163,15 +187,66 @@ mod tests {
     }
 
     #[test]
-    fn an_eligible_tackler_after_a_roll_is_unported() {
+    fn an_eligible_tackler_after_a_roll_is_asked_for() {
         let mut c = ctx();
-        assert_eq!(run(&mut c, &mut entry(4)), Flow::Unported);
+        c.pos.g.defender = 41;
+        let mut e = entry(4);
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        // The defender is cleared before the question; the step stays undecided.
+        assert_eq!((c.pos.g.defender, e.p[USING], e.phase), (NO_SLOT, 0, BUILT));
         // not eligible under the leaving-tackle-zone-only option when next to the target square
         let mut c = ctx();
         c.pos.board.set_coord(40, Coord::new(6, 4));
-        assert_eq!(run(&mut c, &mut entry(4)), Flow::Unported);
+        assert_eq!(run(&mut c, &mut entry(4)), Flow::Continue);
         c.pos.g.options |= opt::DIVING_TACKLE_LEAVING_TZ_ONLY;
         assert_eq!(run(&mut c, &mut entry(4)), Flow::Next);
+    }
+
+    fn answer(c: &mut Ctx<SeededDice>, e: &mut Entry, kind: u8, slot: i16) -> (Flow, Box<Fx>) {
+        let mut fx = Box::new(Fx::new());
+        let flow = command(c, e, &Action::new(kind, slot, 0), &mut fx);
+        (flow, fx)
+    }
+
+    /// `handle_command`: a player dives (he is the defender, USING_DIVING_TACKLE true once, the
+    /// success label), or nobody does (no defender, "not used", the next step). Also for an
+    /// entry loaded from JSON, which waits at its question. No die is rolled.
+    #[test]
+    fn the_answer_names_the_diving_tackler_or_nobody() {
+        for loaded in [false, true] {
+            let waiting = |c: &mut Ctx<SeededDice>| {
+                let mut e = entry(4);
+                if loaded {
+                    e.phase = 0;
+                } else {
+                    assert_eq!(run(c, &mut e), Flow::Continue);
+                }
+                e
+            };
+            let mut c = ctx();
+            let mut e = waiting(&mut c);
+            let (flow, fx) = answer(&mut c, &mut e, act::SELECT_PLAYER, 40);
+            assert_eq!(flow, Flow::Goto(Label::RETRY_DODGE));
+            assert_eq!((c.pos.g.defender, e.p[USING]), (40, 1));
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::UsingDivingTackle, v: 1 }));
+            assert_eq!(fx.published(1), None);
+            let mut c = ctx();
+            c.pos.g.defender = 41;
+            let mut e = waiting(&mut c);
+            let (flow, fx) = answer(&mut c, &mut e, act::SELECT_NONE, 0);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!((c.pos.g.defender, e.p[USING]), (NO_SLOT, 0));
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::UsingDivingTackle, v: 0 }));
+            assert_eq!(fx.published(1), None);
+            assert_eq!(c.dice.calls, 0);
+            // Another command, and an answer to a step that has decided: unported.
+            let mut c = ctx();
+            let mut e = waiting(&mut c);
+            assert_eq!(answer(&mut c, &mut e, act::END_TURN, 0).0, Flow::Unported);
+            let mut e = entry(4);
+            set_param(&mut e, &Param { key: ParamKey::UsingDivingTackle, v: 0 });
+            assert_eq!(answer(&mut c, &mut e, act::SELECT_NONE, 0).0, Flow::Unported);
+        }
     }
 
     #[test]
@@ -196,10 +271,14 @@ mod tests {
     }
 
     #[test]
-    fn a_loaded_undecided_entry_is_unported() {
+    fn a_loaded_undecided_entry_decides_like_a_built_one() {
+        // No coordinates, no roll: nobody dives.
         let mut c = ctx();
         let mut e = Entry::new(StepId::DivingTackle);
         e.p[GOTO_ON_SUCCESS] = Label::RETRY_DODGE as i16;
-        assert_eq!(run(&mut c, &mut e), Flow::Unported);
+        assert_eq!(run(&mut c, &mut e), Flow::Next);
+        assert_eq!(e.phase, DECIDED);
+        // The field says that the key in the JSON decides.
+        assert!(FIELDS.iter().any(|f| f.json == "usingDivingTackle" && f.phase == DECIDED));
     }
 }

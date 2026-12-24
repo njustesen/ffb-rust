@@ -607,6 +607,10 @@ pub struct Scalars {
     /// The home / the away team has the special rule Masters of Undeath (`can_raise_dead`).
     /// Fixed for a game.
     pub masters_of_undeath: [bool; 2],
+    /// `FieldModel.trap_doors`: the two trap doors of the Treacherous Trapdoor prayer are on
+    /// the field, on `steps::trap_door::TRAP_DOOR_SQUARES` (the only trap doors the engine
+    /// makes; a position with any other set is not entered).
+    pub trap_doors: bool,
 }
 
 /// `TargetSelectionState.Status`, in the order of the model enum.
@@ -756,6 +760,7 @@ impl Position {
                 argue_unheld: false,
                 secret_weapon_used: [0; 2],
                 masters_of_undeath: [false; 2],
+                trap_doors: false,
             },
             target: None,
             folded_blitz_target: NO_SLOT,
