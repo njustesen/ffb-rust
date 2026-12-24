@@ -693,6 +693,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Pushback => pushback::command(ctx, e, a, fx),
         StepId::Followup => followup::command(ctx, e, a, fx),
         StepId::EndBlocking => end_blocking::command(ctx, e, a, fx),
+        StepId::InitBlocking => init_blocking::command(ctx, e, a, fx),
         StepId::HitAndRun => hit_and_run::command(ctx, e, a, fx),
         StepId::Trickster => trickster::command(ctx, e, a, fx),
         StepId::SelectBlitzTarget => select_blitz_target::command(ctx, e, a, fx),

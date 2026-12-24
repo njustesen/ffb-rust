@@ -256,6 +256,10 @@ impl<D: Dice> Steps for Bb25<D> {
             steps::set_param(e, p);
             return Recv::Consumed;
         }
+        // `StepEndSelecting::set_parameter_in_game`.
+        if e.step == StepId::EndSelecting {
+            steps::end_selecting::in_game(&mut ctx.pos, e, p);
+        }
         steps::set_param(e, p)
     }
 

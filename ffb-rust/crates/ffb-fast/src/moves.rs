@@ -523,13 +523,20 @@ fn plan(pos: &Position, slot: Slot, jumping: bool) -> Result<Plan, Unported> {
         }
         return Ok(Plan::Random(from));
     }
-    if is_pass_block(pos.g.turn_mode) {
-        return Err(Unported("pass block move squares"));
-    }
+    // (The pass block turn modes keep a square only when `valid_pass_block_move`: the mixed On
+    // the Ball mechanic's `distance + current_move <= 3`, see `pass_block_move`.)
     if jumping {
         return Ok(Plan::Jump(from));
     }
     Ok(Plan::Neighbours(from))
+}
+
+/// The pass block filter of `update_move_squares` (`TurnMode::is_pass_block`): the mixed
+/// `OnTheBallMechanic::valid_pass_block_move`, `distance + current_move <= 3`. (Outside the pass
+/// block modes every square passes.)
+#[inline]
+fn pass_block_move(pos: &Position, from: Coord, to: Coord) -> bool {
+    !is_pass_block(pos.g.turn_mode) || from.distance_in_steps(to) + pos.acting.current_move as i32 <= 3
 }
 
 /// Whether `update_move_squares(pos, jumping)` would report itself unported, without doing
@@ -544,8 +551,8 @@ pub fn move_squares_unported(pos: &Position, jumping: bool) -> Result<(), Unport
     plan(pos, slot, jumping).map(|_| ())
 }
 
-/// `UtilServerPlayerMove::update_move_squares(game, jumping)`. Unported: the pass block turn
-/// modes.
+/// `UtilServerPlayerMove::update_move_squares(game, jumping)`. (`Result` is kept for the
+/// callers: nothing is unported.)
 #[inline]
 pub fn update_move_squares(pos: &mut Position, jumping: bool) -> Result<(), Unported> {
     crate::counters::add(crate::counters::MOVE_SQUARES, 1);
@@ -632,7 +639,7 @@ fn jump_squares(pos: &mut Position, from: Coord) {
                     continue;
                 }
             }
-            if !is_valid_jump(pos, slot, from, to) {
+            if !pass_block_move(pos, from, to) || !is_valid_jump(pos, slot, from, to) {
                 continue;
             }
             let dodge = if without_modifiers { ag.max(2) as u8 } else { minimum_roll_jump_preview(pos, from, to) };
@@ -784,7 +791,8 @@ fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported
         }
     };
     // The plain case writes the whole list itself (`MoveSquares::replace` clears what is left).
-    if !matches!(plan, Plan::Neighbours(_)) || pos.g.turn_mode == TurnMode::KickoffReturn {
+    let plain = pos.g.turn_mode != TurnMode::KickoffReturn && !is_pass_block(pos.g.turn_mode);
+    if !matches!(plan, Plan::Neighbours(_)) || !plain {
         pos.move_squares.clear();
     }
     let mut rolls = None;
@@ -800,11 +808,11 @@ fn move_squares_update(pos: &mut Position, jumping: bool) -> Result<(), Unported
             }
         }
         Plan::Jump(from) => jump_squares(pos, from),
-        Plan::Neighbours(from) if pos.g.turn_mode != TurnMode::KickoffReturn => neighbour_squares(pos, from),
+        Plan::Neighbours(from) if plain => neighbour_squares(pos, from),
         Plan::Neighbours(from) => {
             // Eight different squares into the cleared list.
             for to in from.neighbours() {
-                if !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
+                if !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT || !pass_block_move(pos, from, to) {
                     continue;
                 }
                 if pos.g.turn_mode == TurnMode::KickoffReturn {
@@ -859,9 +867,6 @@ pub(crate) mod tests {
             }
             return Ok(());
         }
-        if is_pass_block(pos.g.turn_mode) {
-            return Err(Unported("pass block move squares"));
-        }
         if jumping {
             for dx in -2i8..=2 {
                 for dy in -2i8..=2 {
@@ -870,6 +875,10 @@ pub(crate) mod tests {
                         continue;
                     }
                     if pos.g.turn_mode == TurnMode::KickoffReturn && (to.x <= 12) != pos.g.home_playing {
+                        continue;
+                    }
+                    // `valid_pass_block_move`.
+                    if is_pass_block(pos.g.turn_mode) && from.distance_in_steps(to) + pos.acting.current_move as i32 > 3 {
                         continue;
                     }
                     if !is_valid_jump(pos, slot, from, to) {
@@ -902,6 +911,9 @@ pub(crate) mod tests {
                 if !in_own_half {
                     continue;
                 }
+            }
+            if is_pass_block(pos.g.turn_mode) && 1 + pos.acting.current_move as i32 > 3 {
+                continue;
             }
             add(pos, from, to);
         }
@@ -1035,7 +1047,7 @@ pub(crate) mod tests {
     #[test]
     fn update_move_squares_equals_its_first_form() {
         let mut r = Rng(0x2545_F491_4F6C_DD1D);
-        let (mut filled, mut dodges, mut rushes, mut unported, mut random, mut jumps) = (0, 0, 0, 0, 0, 0);
+        let (mut filled, mut dodges, mut rushes, mut unported, mut random, mut jumps, mut pass_block) = (0, 0, 0, 0, 0, 0, 0);
         for i in 0..30_000 {
             let pos = random_position(&mut r);
             let jumping = i % 7 == 0;
@@ -1053,11 +1065,12 @@ pub(crate) mod tests {
             unported += rb.is_err() as u32;
             random += (rb.is_ok() && !sq.is_empty() && pos.acting.slot != NO_SLOT && pos.players[pos.acting.slot as usize].has_prop(prop::MOVES_RANDOMLY)) as u32;
             jumps += (rb.is_ok() && jumping && !sq.is_empty()) as u32;
+            pass_block += (rb.is_ok() && is_pass_block(pos.g.turn_mode) && !sq.is_empty()) as u32;
         }
-        // The sample reaches every branch (only the pass block turn modes are unported).
+        // The sample reaches every branch (the pass block turn modes too); nothing is unported.
         assert!(
-            filled > 700 && dodges > 500 && rushes > 400 && unported > 10 && random > 20 && jumps > 10,
-            "{filled} {dodges} {rushes} {unported} {random} {jumps}"
+            filled > 700 && dodges > 500 && rushes > 400 && unported == 0 && random > 20 && jumps > 10 && pass_block > 10,
+            "{filled} {dodges} {rushes} {unported} {random} {jumps} {pass_block}"
         );
     }
 

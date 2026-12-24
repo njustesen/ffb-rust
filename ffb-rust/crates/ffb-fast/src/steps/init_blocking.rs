@@ -1,18 +1,18 @@
 //! bb2025 `StepInitBlocking`: `ffb-engine/src/step/bb2025/block/step_init_blocking.rs`, the
 //! first step of the Block sequence.
 //!
-//! Ported: the end of the turn or of the action; a failed Blood Lust on a move; a plain BLOCK
-//! without a defender and without anyone to block (the action ends); a blitz without a defender
-//! (the turn ends); and the block itself: the
-//! defender becomes the game's defender and is shown BLOCKED, the acting player's strength is
-//! set, a BLITZ_MOVE becomes a BLITZ, and the old defender state, the defender's square and the
-//! five block kinds are published.
+//! Ported: the whole step. The return from the block-kind choice (turn mode SELECT_BLOCK_KIND
+//! restores the last mode); the end of the turn or of the action; a failed Blood Lust on a move;
+//! a block without a defender (a blitz ends the turn, any other action ends when nobody can be
+//! blocked, else the step waits for the block command); the block-kind question (the turn mode
+//! SELECT_BLOCK_KIND, the step waits); Kick 'em and Putrid Regurgitation mark their skill used;
+//! and the block itself: the defender becomes the game's defender and is shown BLOCKED, the
+//! acting player's strength is set, a BLITZ_MOVE becomes a BLITZ, and the old defender state,
+//! the defender's square and the five block kinds are published. The commands: the block, the
+//! end of the turn, the deselect, and any other command (`execute_step` again).
 //!
-//! Unported, each at its branch: the return from the block-kind choice (turn mode
-//! SELECT_BLOCK_KIND) and the question itself (`ask_for_block_kind`); a block without a
-//! defender that has to wait for one (the commands of this step are not ported); every action
-//! but BLOCK, BLITZ, BLITZ_MOVE, STAB, PROJECTILE_VOMIT and BREATHE_FIRE with a defender (Kick 'em and Putrid Regurgitation
-//! mark a skill used; the others were not looked into).
+//! Unported: a skill property held by several skills or through a temporary property
+//! (`unused_skill_with`).
 //!
 //! Payload: the label, the defender (slot + 1, 0 = none) and one word of flags. The multiple
 //! block defender has no word; MULTI_BLOCK_DEFENDER_ID with a player is `Recv::Unknown`.
@@ -22,11 +22,15 @@ use crate::dice::Dice;
 use crate::enums::{Label, ParamKey, PlayerAction, TurnMode};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
+use crate::props::prop;
 use crate::pstate::{PState, BLOCKED, STANDING};
-use crate::rules::Ctx;
+use crate::reroll::mark_skill_used;
+use crate::rules::{act, Action, Ctx};
 use crate::select::change_player_action;
 use crate::stack::Entry;
 use crate::state::{ap, stat, Position};
+use crate::steps::block_chainsaw::unused_skill_with;
+use crate::steps::end_turn::set_turn_mode;
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_END: usize = 0;
@@ -94,13 +98,49 @@ pub fn has_block_target(pos: &Position, slot: Slot) -> bool {
     false
 }
 
-/// `start` (`execute_step`).
+/// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    execute_step(&mut ctx.pos, e, fx)
+}
+
+/// `handle_command`: a block names the defender (the five block kinds cleared), the end of the
+/// turn or of the action is noted; every other command runs `execute_step` again as it is.
+/// (`Action::BlockKind`, `Action::Stab` and `Action::ChangePlayerAction` have no fast action.)
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
+    match a.kind {
+        act::BLOCK => {
+            // `BlockCommandValidator::refuses`: a block that names the acting player.
+            if pos.acting.slot != NO_SLOT && a.a == pos.acting.slot as i16 {
+                return Flow::Continue;
+            }
+            if a.a < 0 || a.a >= SLOTS as i16 {
+                return Flow::Unported;
+            }
+            // (MULTI_BLOCK_DEFENDER_ID is never held: the payload refuses one.)
+            e.p[DEFENDER] = a.a + 1;
+            for bit in [F_USING_STAB, F_USING_CHAINSAW, F_USING_VOMIT, F_USING_BREATHE_FIRE, F_USING_CHOMP] {
+                set_flag(e, bit, false);
+            }
+        }
+        act::END_TURN => set_flag(e, F_END_TURN, true),
+        act::END_PLAYER_ACTION => set_flag(e, F_END_PLAYER_ACTION, true),
+        _ => {}
+    }
+    execute_step(pos, e, fx)
+}
+
+/// `execute_step`.
+fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     let label = Label::from_u8(e.p[GOTO_ON_END] as u8);
-    // The return from the block-kind choice restores the turn mode.
+    // The return from the block-kind choice restores the turn mode; the setter records
+    // SELECT_BLOCK_KIND as the last mode.
     if pos.g.turn_mode == TurnMode::SelectBlockKind {
-        return Flow::Unported;
+        let restored = pos.g.last_turn_mode.unwrap_or(TurnMode::Regular);
+        if restored != TurnMode::SelectBlockKind {
+            set_turn_mode(pos, restored);
+            pos.g.last_turn_mode = Some(TurnMode::SelectBlockKind);
+        }
     }
     if flag(e, F_END_TURN) {
         fx.publish(ParamKey::EndTurn, 1);
@@ -129,36 +169,44 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             fx.publish(ParamKey::CheckForgo, 1);
             return Flow::Goto(label);
         }
-        // Every re-block waits.
-        if action != Some(PlayerAction::Block) || flag(e, F_PUBLISH_DEFENDER) {
-            return Flow::Unported;
-        }
         let slot = pos.acting.slot;
-        if slot != NO_SLOT && has_block_target(pos, slot) {
-            // The step waits for the block command.
-            return Flow::Unported;
+        if slot == NO_SLOT || !has_block_target(pos, slot) {
+            fx.publish(ParamKey::EndPlayerAction, 1);
+            return Flow::Goto(label);
         }
-        fx.publish(ParamKey::EndPlayerAction, 1);
-        return Flow::Goto(label);
+        // A target exists but none is named: the step waits for the block command (a re-block
+        // with the ReBlockTarget prompt, which is no state).
+        return Flow::Continue;
     }
     let defender = (e.p[DEFENDER] - 1) as Slot;
     if flag(e, F_ASK_FOR_BLOCK_KIND) {
-        return Flow::Unported;
+        // The question: the turn mode SELECT_BLOCK_KIND (the setter records the mode it
+        // replaces), the flag is spent, the step waits for CLIENT_BLOCK.
+        if pos.g.turn_mode != TurnMode::SelectBlockKind {
+            pos.g.last_turn_mode = Some(pos.g.turn_mode);
+        }
+        set_turn_mode(pos, TurnMode::SelectBlockKind);
+        set_flag(e, F_ASK_FOR_BLOCK_KIND, false);
+        return Flow::Continue;
     }
-    // Kick 'em and Putrid Regurgitation mark their skill used here (STAB marks nothing).
+    // Kick 'em marks its chainsaw skill used, Putrid Regurgitation its vomit skill (the first
+    // unused skill with the property; nothing when there is none).
     let slot = pos.acting.slot;
-    if slot != NO_SLOT
-        && !matches!(
-            action,
-            None | Some(PlayerAction::Block)
-                | Some(PlayerAction::Blitz)
-                | Some(PlayerAction::BlitzMove)
-                | Some(PlayerAction::Stab)
-                | Some(PlayerAction::ProjectileVomit)
-                | Some(PlayerAction::BreatheFire)
-        )
-    {
-        return Flow::Unported;
+    if slot != NO_SLOT {
+        let mark = match action {
+            Some(PlayerAction::KickEmBlitz) | Some(PlayerAction::KickEmBlock) => Some(prop::CAN_USE_CHAINSAW_ON_DOWNED_OPPONENTS),
+            Some(PlayerAction::PutridRegurgitationBlitz)
+            | Some(PlayerAction::PutridRegurgitationBlock)
+            | Some(PlayerAction::PutridRegurgitationMove) => Some(prop::CAN_USE_VOMIT_AFTER_BLOCK),
+            _ => None,
+        };
+        if let Some(property) = mark {
+            match unused_skill_with(pos, slot, property) {
+                Ok(Some(skill)) => mark_skill_used(pos, slot, skill),
+                Ok(None) => {}
+                Err(()) => return Flow::Unported,
+            }
+        }
     }
     pos.g.defender = defender;
     if slot != NO_SLOT {
@@ -346,11 +394,11 @@ mod tests {
     }
 
     /// `no_defender_id_without_target_deselects` and `no_defender_id_with_adjacent_target_
-    /// stays_cont` (the wait is unported).
+    /// stays_cont`.
     #[test]
     fn a_block_without_a_defender_ends_the_action_when_nobody_can_be_blocked() {
         let mut c = game();
-        assert_eq!(run(&mut c, &mut step()).0, Flow::Unported);
+        assert_eq!(run(&mut c, &mut step()), (Flow::Continue, vec![]));
         for state in [PState(PRONE), PState(BLOCKED)] {
             let mut c = game();
             c.pos.board.set_state(DEF, state);
@@ -386,19 +434,80 @@ mod tests {
         assert_eq!(c.pos.acting.action, Some(PlayerAction::Blitz));
     }
 
+    /// The block-kind question: SELECT_BLOCK_KIND with the replaced mode as the last one, the
+    /// flag spent, the wait; the next command restores the mode and blocks.
+    /// engine: StepInitBlocking `ask_for_block_kind` and the SELECT_BLOCK_KIND restore of
+    /// `execute_step` (Java :173-182, :270-288); `ask_for_block_kind_sets_turn_mode_and_cont`,
+    /// `ask_for_block_kind_prompts_and_a_plain_block_restores_the_turn_mode`,
+    /// `select_block_kind_turn_mode_restored_before_execution`.
     #[test]
-    fn the_unported_branches() {
+    fn the_block_kind_question_waits_and_the_answer_restores_the_turn_mode() {
         let mut c = game();
         let mut e = with_defender();
         set_param(&mut e, &Param { key: ParamKey::AskForBlockKind, v: 1 });
-        assert_eq!(run(&mut c, &mut e).0, Flow::Unported);
-        let mut c = game();
-        c.pos.g.turn_mode = TurnMode::SelectBlockKind;
-        assert_eq!(run(&mut c, &mut with_defender()).0, Flow::Unported);
-        let mut c = game();
-        c.pos.acting.action = Some(PlayerAction::KickEmBlock);
-        assert_eq!(run(&mut c, &mut with_defender()).0, Flow::Unported);
+        assert_eq!(run(&mut c, &mut e), (Flow::Continue, vec![]));
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.last_turn_mode), (TurnMode::SelectBlockKind, Some(TurnMode::Regular)));
+        assert!(!flag(&e, F_ASK_FOR_BLOCK_KIND));
         assert_eq!(c.pos.g.defender, NO_SLOT);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK, DEF as i16, 0), &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.last_turn_mode), (TurnMode::Regular, Some(TurnMode::SelectBlockKind)));
+        assert_eq!(c.pos.g.defender, DEF);
+    }
+
+    /// `a_putrid_re_block_waits_and_the_deselect_ends_the_action`,
+    /// `a_deselect_ends_the_player_action`, `block_command_validator_refuses_a_self_block` (the
+    /// newest revision); the block command names the
+    /// defender and clears the block kinds; a self-block is refused.
+    #[test]
+    fn the_wait_takes_the_block_the_deselect_and_the_end_of_the_turn() {
+        for action in [PlayerAction::PutridRegurgitationBlock, PlayerAction::Stab, PlayerAction::ProjectileVomit] {
+            let mut c = game();
+            c.pos.acting.action = Some(action);
+            let mut e = step();
+            assert_eq!(run(&mut c, &mut e), (Flow::Continue, vec![]));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::END_PLAYER_ACTION, 0, 0), &mut fx), Flow::Goto(Label::END_BLOCKING));
+            assert_eq!(fx.published(0).map(|p| (p.key, p.v)), Some((ParamKey::EndPlayerAction, 1)));
+            assert_eq!(fx.published(1), None);
+        }
+        let mut c = game();
+        let mut e = step();
+        set_param(&mut e, &Param { key: ParamKey::UsingVomit, v: 1 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK, ATT as i16, 0), &mut fx), Flow::Continue);
+        assert_eq!(e.p[DEFENDER], 0);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK, DEF as i16, 0), &mut fx), Flow::Next);
+        assert_eq!(e.p[DEFENDER], DEF as i16 + 1);
+        assert!(!flag(&e, F_USING_VOMIT));
+        let mut c = game();
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Goto(Label::END_BLOCKING));
+        assert_eq!(fx.published(0).map(|p| (p.key, p.v)), Some((ParamKey::EndTurn, 1)));
+    }
+
+    /// Kick 'em marks its chainsaw skill used, Putrid Regurgitation its vomit skill; a
+    /// CHAINSAW block marks nothing.
+    /// engine: step_init_blocking.rs `execute_step` (Java :290-314),
+    /// `vomit_skill_marked_used_for_putrid_block_action`
+    #[test]
+    fn kick_em_and_putrid_regurgitation_mark_their_skill_used() {
+        use crate::enums::SkillId;
+        for (action, skill) in [
+            (PlayerAction::KickEmBlock, SkillId::KickEmWhileTheyReDown),
+            (PlayerAction::PutridRegurgitationBlock, SkillId::PutridRegurgitation),
+            (PlayerAction::Chainsaw, SkillId::Chainsaw),
+        ] {
+            let mut c = game();
+            let mut skills = *c.pos.players[ATT as usize].skills();
+            skills.insert(skill);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.acting.action = Some(action);
+            assert_eq!(run(&mut c, &mut with_defender()).0, Flow::Next);
+            assert_eq!(c.pos.acting.used_skills.has(skill), action != PlayerAction::Chainsaw);
+            assert_eq!(c.pos.g.defender, DEF);
+        }
     }
 
     /// `set_parameter`: every key is stored, none consumed; a fresh entry is the engine's

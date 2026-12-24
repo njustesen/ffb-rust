@@ -313,12 +313,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // `bloodlust_action` is never held: the step dispatches its own action with the
         // parameters, or the acting player's without.
         return match dispatch {
-            // The engine changes the player action first; the BlitzBlock generator is not there.
-            // (A dispatched block under Blood Lust was not read from the engine: unported.)
-            Some(PlayerAction::Blitz) | Some(PlayerAction::Block) => Flow::Unported,
-            // GAZE: the gaze victim is forgotten.
+            // BLITZ: the player action changes to it first. GAZE: the gaze victim is forgotten.
             Some(dpa) => {
-                if dpa == PlayerAction::Gaze {
+                if dpa == PlayerAction::Blitz {
+                    let pos = &mut ctx.pos;
+                    let slot = pos.acting.slot;
+                    if slot != NO_SLOT {
+                        let jumping = pos.acting.flag(ap::JUMPING);
+                        if change_player_action(pos, slot, PlayerAction::Blitz, jumping).is_err() {
+                            return Flow::Unported;
+                        }
+                    }
+                } else if dpa == PlayerAction::Gaze {
                     set_gaze_victim(e, NO_SLOT);
                 }
                 dispatch_player_action(ctx, e, fx, dpa, true)
@@ -449,6 +455,15 @@ fn unheld(unchanged: bool) -> Recv {
     }
 }
 
+/// `set_parameter_in_game`, before `set_param` sees the parameter: a MOVE_STACK that empties the
+/// path the step holds (a failed Blood Lust's `MOVE_STACK null`) settles the discard the game
+/// records as owed (`blood_lust_discards_move_stack`).
+pub fn in_game(pos: &mut Position, e: &Entry, p: &Param) {
+    if p.key == ParamKey::MoveStack && p.v <= 0 && e.p[MOVE] & HAS_MOVE_STACK != 0 {
+        pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, false);
+    }
+}
+
 /// `set_parameter` with `consumes_parameter`: every key the engine step accepts is consumed.
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
@@ -487,12 +502,8 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
         }
         ParamKey::MoveStack => {
+            // (An emptied stack also settles the Blood Lust discard in the game: `in_game`.)
             let has = p.v > 0;
-            // An emptied stack settles the Blood Lust discard in the game
-            // (`set_parameter_in_game`), which a parameter cannot reach here.
-            if !has && e.p[MOVE] & HAS_MOVE_STACK != 0 {
-                return Recv::Unknown;
-            }
             e.p[MOVE] = (e.p[MOVE] & !HAS_MOVE_STACK) | has as i16;
         }
         ParamKey::MoveStart => {
@@ -1001,11 +1012,17 @@ mod tests {
         assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
         assert!(c.pos.acting.flag(ap::SUFFERING_BLOOD_LUST));
         assert!(!c.pos.move_squares.as_slice().is_empty());
-        // A dispatched blitz or block is unported.
+        // A dispatched blitz or block: the dispatch as without Blood Lust; a blitz changes the
+        // player action to BLITZ first.
         for a in [PlayerAction::Blitz, PlayerAction::Block] {
-            let mut c = acting(a);
+            let mut plain = acting(PlayerAction::Move);
+            let want = run(&mut plain, &mut dispatching(a));
+            assert_eq!(want.0, Flow::Next);
+            let mut c = acting(PlayerAction::Move);
             c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
-            assert_eq!(run(&mut c, &mut dispatching(a)).0, Flow::Unported);
+            assert_eq!(run(&mut c, &mut dispatching(a)), want);
+            let changed = if a == PlayerAction::Blitz { Some(PlayerAction::Blitz) } else { Some(PlayerAction::Move) };
+            assert_eq!(c.pos.acting.action, changed);
         }
     }
 
@@ -1059,17 +1076,24 @@ mod tests {
         assert_eq!(give(&mut step(), ParamKey::MoveStart, Coord::new(-1, 3).pack() as i32), Recv::Unknown);
     }
 
-    /// `a_failed_blood_lust_discarding_a_delivered_stack_settles_the_debt`: the discard writes
-    /// the game, which a parameter cannot do here; `a_failed_blood_lust_with_no_delivered_stack_
-    /// keeps_the_debt`: nothing delivered, nothing to settle.
+    /// `a_failed_blood_lust_discarding_a_delivered_stack_settles_the_debt`: the discard
+    /// (`in_game`) clears the debt the game records; `a_failed_blood_lust_with_no_delivered_
+    /// stack_keeps_the_debt`: nothing delivered, nothing to settle.
     #[test]
-    fn an_emptied_move_stack_is_unknown() {
-        let mut e = step();
-        give(&mut e, ParamKey::MoveStack, 1);
-        let before = e;
-        assert_eq!(give(&mut e, ParamKey::MoveStack, 0), Recv::Unknown);
-        assert_eq!(e, before);
-        assert_eq!(give(&mut step(), ParamKey::MoveStack, 0), Recv::Consumed);
+    fn an_emptied_move_stack_settles_the_blood_lust_debt() {
+        for delivered in [true, false] {
+            let mut c = acting(PlayerAction::Move);
+            c.pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, true);
+            let mut e = step();
+            if delivered {
+                give(&mut e, ParamKey::MoveStack, 1);
+            }
+            let p = Param { key: ParamKey::MoveStack, v: 0 };
+            in_game(&mut c.pos, &e, &p);
+            assert_eq!(give(&mut e, ParamKey::MoveStack, 0), Recv::Consumed);
+            assert_eq!(e.p[MOVE] & HAS_MOVE_STACK, 0);
+            assert_eq!(c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK), !delivered);
+        }
     }
 
     /// `set_parameter_block_defender_id`, `set_parameter_using_stab`,

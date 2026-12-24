@@ -1,21 +1,25 @@
 //! bb2025 `StepEndMoving`: `ffb-engine/src/step/bb2025/move_/step_end_moving.rs`.
 //!
-//! Ported: `execute_step` for a moving action without a dispatch: the defender reset, the
-//! touchdown and Secure the Ball checks, the end of the action or the turn (branch 1), the rest
-//! of the path as the next Move sequence (branch 4), the next Move sequence while a move is
-//! possible (branch 5) and the end of the action (branch 6).
+//! Ported: `execute_step` (the defender reset, the touchdown and Secure the Ball checks, the
+//! end of the action or the turn (branch 1), a non-moving action's own sequence (branch 3), the
+//! rest of the path as the next Move sequence (branch 4), the next Move sequence while a move
+//! is possible, with every action's own test (branch 5), the end of the action (branch 6)) and
+//! the dispatched player action (`do_dispatch_player_action`).
 //!
-//! A BLITZ_MOVE gets the BlitzMove sequence in branch 4 and 5, where it also goes on while the
-//! chosen target is adjacent.
+//! The block defender (branch 2: the Ball and Chain player's move into a player) gets the
+//! Block sequence.
 //!
-//! Unported: a dispatched player action, a block defender (branch 2), a non-moving player
-//! action (branch 3), KICK_EM_BLITZ and PUTRID_REGURGITATION_MOVE, and in branch 5 the actions whose own test needs
-//! state that is not carried (hand over, foul, gaze, throw and kick team-mate).
+//! Unported: in branch 2 a block alternative against a defender neither prone nor stunned
+//! (`ask_for_block_kind` reads the option `allowSpecialBlocksWithBallAndChain`, not carried),
+//! the Punt sequence, the throw team-mate test of a prone thrower (the option
+//! `allowSpecialActionsFromProne`, not carried).
 //!
-//! Payload: end turn, end player action, feeding allowed (the value + 1; 0 = `None`), whether
-//! a move stack is held (the squares are `Ctx::path`), check forgo. `move_start` has no JSON key: it lives in `Entry::phase` ([`start_word`]).
-//! Not held: the blood lust action, the block defender, the thrown player, the chainsaw and
-//! block kind flags, the dispatched action; a parameter that sets one answers `Recv::Unknown`.
+//! Payload: end turn (bit 0) and the blood lust action (bits 8 to 14), end player action (bit
+//! 0) and the block defender (bits 8 to 14), feeding allowed (the value + 1; 0 = `None`),
+//! whether a move stack is held (the squares are `Ctx::path`), check forgo, the dispatched
+//! action. `move_start` has no JSON key: it lives in `Entry::phase` ([`start_word`]). Not held:
+//! the thrown player, the chainsaw and block kind flags; a parameter that sets one answers
+//! `Recv::Unknown`.
 
 use crate::acting::Unported;
 use crate::board::{is_home_slot, NO_SLOT};
@@ -23,7 +27,9 @@ use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::moves::{is_moving, is_next_move_possible, update_move_squares};
+use crate::board::Slot;
+use crate::moves::{adjacent_with_tacklezones, find_tacklezones, is_moving, is_next_move_possible, update_move_squares};
+use crate::props::prop;
 use crate::rules::Ctx;
 use crate::select::has_ball;
 use crate::seqs::{self, BlitzMoveParams, EndPlayerActionParams, MoveParams};
@@ -31,8 +37,17 @@ use crate::stack::Entry;
 use crate::state::{ap, Position};
 use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
 
+/// Bit 0: `end_turn`. Bits 8 to 14: `bloodlust_action` (JSON `playerAction`), 0 = none, else the
+/// `PlayerAction` discriminant + 1.
 pub const END_TURN: usize = 0;
+const F_END_TURN: i16 = 1;
+const BLOODLUST_SHIFT: u8 = 8;
+const BLOODLUST_MASK: i16 = 0x7f << BLOODLUST_SHIFT;
+/// Bit 0: `end_player_action`. Bits 8 to 14: `block_defender_id`, 0 = none, else the slot + 1.
 pub const END_PLAYER_ACTION: usize = 1;
+const F_END_PLAYER_ACTION: i16 = 1;
+const DEFENDER_SHIFT: u8 = 8;
+const DEFENDER_MASK: i16 = 0x7f << DEFENDER_SHIFT;
 /// 0 = `None` (the engine then takes true), 1 = `Some(false)`, 2 = `Some(true)`.
 pub const FEEDING_ALLOWED: usize = 2;
 /// 1 when the step holds a move stack with squares.
@@ -43,33 +58,66 @@ pub const CHECK_FORGO: usize = 4;
 pub const START_UNHELD: u16 = 511;
 
 pub const FIELDS: &[Field] = &[
-    Field::flag("endTurn", END_TURN),
-    Field::flag("endPlayerAction", END_PLAYER_ACTION),
+    Field::bit("endTurn", END_TURN, 0),
+    Field::new("playerAction", END_TURN, FieldKind::Names(crate::steps::end_selecting::DISPATCH_NAMES), 0)
+        .packed(BLOODLUST_SHIFT, 7),
+    Field::bit("endPlayerAction", END_PLAYER_ACTION, 0),
+    Field::new("blockDefenderId", END_PLAYER_ACTION, FieldKind::Player, 0).plus_one().packed(DEFENDER_SHIFT, 7),
     Field::flag("feedingAllowed", FEEDING_ALLOWED).plus_one(),
     Field::new("moveStack", MOVE_STACK, FieldKind::NonEmpty, 0),
     Field::flag("checkForgo", CHECK_FORGO),
     Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(crate::steps::end_selecting::DISPATCH_NAMES), 0),
 ];
-pub const UNSET: &[&str] = &["blockDefenderId", "usingChainsaw", "thrownPlayerId", "playerAction"];
+pub const UNSET: &[&str] = &["usingChainsaw", "thrownPlayerId"];
 
-/// `dispatch_player_action`: 0 = none, else the `PlayerAction` discriminant + 1. A parameter
-/// sets PASS or HAND_OVER only (any other action answers `Recv::Unknown`); an entry loaded from
-/// the engine may hold any action, and `start` is unported for the others.
+/// `dispatch_player_action`: 0 = none, else the `PlayerAction` discriminant + 1.
 pub const DISPATCH: usize = 5;
 
-/// `do_dispatch_player_action` for PASS and HAND_OVER (StepInitMoving's answer to the throw of
-/// a player that declared the MOVE form): the acting player's action becomes the dispatched
-/// one, and the Pass sequence is pushed without a target square (the thrower and the pass
-/// coordinate are in the game already).
-fn dispatch<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx) -> Flow {
-    let w = e.p[DISPATCH];
-    let action = if w == PlayerAction::Pass as i16 + 1 {
-        PlayerAction::Pass
-    } else if w == PlayerAction::HandOver as i16 + 1 {
-        PlayerAction::HandOver
+fn end_turn(e: &Entry) -> bool {
+    e.p[END_TURN] & F_END_TURN != 0
+}
+
+fn end_player_action(e: &Entry) -> bool {
+    e.p[END_PLAYER_ACTION] & F_END_PLAYER_ACTION != 0
+}
+
+/// `block_defender_id`.
+fn block_defender_of(e: &Entry) -> Slot {
+    match (e.p[END_PLAYER_ACTION] & DEFENDER_MASK) >> DEFENDER_SHIFT {
+        0 => NO_SLOT,
+        w => (w - 1) as Slot,
+    }
+}
+
+fn set_end_turn(e: &mut Entry, on: bool) {
+    e.p[END_TURN] = e.p[END_TURN] & !F_END_TURN | on as i16;
+}
+
+/// `bloodlust_action`.
+pub fn bloodlust_of(e: &Entry) -> Option<PlayerAction> {
+    let w = (e.p[END_TURN] & BLOODLUST_MASK) >> BLOODLUST_SHIFT;
+    if w >= 1 && w as usize <= PlayerAction::COUNT {
+        Some(PlayerAction::from_u8((w - 1) as u8))
     } else {
-        return Flow::Unported;
-    };
+        None
+    }
+}
+
+/// The action a word of [`DISPATCH`] names.
+fn action_of_word(w: i16) -> Option<PlayerAction> {
+    if w >= 1 && w as usize <= PlayerAction::COUNT {
+        Some(PlayerAction::from_u8((w - 1) as u8))
+    } else {
+        None
+    }
+}
+
+/// `do_dispatch_player_action` (StepInitMoving's answer to a command that dispatches, e.g. the
+/// throw of a player that declared the MOVE form): the acting player's action becomes the
+/// dispatched one and its sequence is pushed (the defender: the game's, as the block defender
+/// is never held); without a sequence of its own `execute_step` runs.
+fn dispatch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let Some(action) = action_of_word(e.p[DISPATCH]) else { return Flow::Unported };
     let pos = &mut ctx.pos;
     let slot = pos.acting.slot;
     if slot != NO_SLOT {
@@ -78,8 +126,115 @@ fn dispatch<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx) -> Flow {
             return Flow::Unported;
         }
     }
-    seqs::pass(fx, &seqs::PassParams { target_coordinate: Coord::NONE });
-    Flow::Next
+    // The block defender the step holds, else the game's.
+    let held = block_defender_of(e);
+    let defender = if held != NO_SLOT { held } else { ctx.pos.g.defender };
+    match push_for_action(e, fx, action, defender) {
+        Some(flow) => flow,
+        None => execute_step(ctx, e, fx),
+    }
+}
+
+/// `push_sequence_for_player_action(action, .., block_defender_id)`: `Some` when the action
+/// has a sequence of its own (pushed; `Flow::Unported` for the Punt sequence, which is not
+/// there), `None` when it has none. The step's chainsaw flag, block kinds and thrown player are
+/// never held (a parameter that sets one answers `Recv::Unknown`): false / none.
+fn push_for_action(e: &Entry, fx: &mut Fx, action: PlayerAction, defender: Slot) -> Option<Flow> {
+    match action {
+        PlayerAction::ViciousVines | PlayerAction::Block => {
+            seqs::block(fx, &seqs::BlockParams { block_defender: NO_SLOT });
+        }
+        PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::PutridRegurgitationMove | PlayerAction::KickEmBlitz => {
+            seqs::blitz_block_with_kinds(fx, &seqs::BlitzBlockParams { block_defender: defender, publish_defender: false }, 0);
+        }
+        PlayerAction::Foul | PlayerAction::FoulMove => {
+            seqs::foul(fx, &seqs::FoulParams { defender, using_chainsaw: false });
+        }
+        PlayerAction::HandOver
+        | PlayerAction::HandOverMove
+        | PlayerAction::Pass
+        | PlayerAction::PassMove
+        | PlayerAction::HailMaryPass => {
+            seqs::pass(fx, &seqs::PassParams { target_coordinate: Coord::NONE });
+        }
+        PlayerAction::ThrowTeamMate | PlayerAction::ThrowTeamMateMove => {
+            seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player: NO_SLOT, is_kicked: false });
+        }
+        PlayerAction::KickTeamMate | PlayerAction::KickTeamMateMove => {
+            seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player: NO_SLOT, is_kicked: true });
+        }
+        PlayerAction::Gaze => {
+            seqs::move_(
+                fx,
+                &MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: bloodlust_of(e) },
+            );
+        }
+        // The Punt sequence is not there.
+        PlayerAction::Punt => return Some(Flow::Unported),
+        _ => return None,
+    }
+    Some(Flow::Next)
+}
+
+/// `UtilPlayer::can_hand_over`: the player stands on the ball (the ball not moving; in play
+/// or not) and a team-mate with tackle zones stands next to him.
+fn can_hand_over(pos: &Position, slot: Slot) -> bool {
+    let at = pos.board.coord(slot);
+    !at.is_none() && pos.g.ball == at && !pos.g.ball_moving && adjacent_with_tacklezones(pos, is_home_slot(slot), at) > 0
+}
+
+/// `UtilPlayer::can_foul`: a prone or stunned opponent stands next to the player.
+fn can_foul(pos: &Position, slot: Slot) -> bool {
+    let at = pos.board.coord(slot);
+    !at.is_none()
+        && at.neighbours().iter().any(|&c| {
+            c.is_on_pitch() && {
+                let s = pos.board.player_at(c);
+                s != NO_SLOT
+                    && is_home_slot(s) != is_home_slot(slot)
+                    && pos.board.state(s).is_some_and(|st| st.is_prone_or_stunned())
+            }
+        })
+}
+
+/// `can_kick_team_mate(game, kicker, false)` / `can_throw_team_mate(game, thrower, false)` of
+/// StepEndMoving (bb2025 `TtmMechanic`): the kicker can kick team-mates (the thrower: is not
+/// prone and can throw team-mates; no strength test, TTM_NO_STRENGTH_REQUIREMENT being on), and
+/// a player of the active team on a square next to him (`neighbours`, off the pitch too) can be
+/// thrown and is not pinned. `Err`: a thrower that is prone (the option for special actions
+/// from prone is not carried).
+fn can_ttm(pos: &Position, slot: Slot, kick: bool) -> Result<bool, Unported> {
+    let p = &pos.players[slot as usize];
+    if kick {
+        if !p.has_prop(prop::CAN_KICK_TEAM_MATES) {
+            return Ok(false);
+        }
+    } else {
+        if !p.has_prop(prop::CAN_THROW_TEAM_MATES) {
+            return Ok(false);
+        }
+        if pos.board.state(slot).is_some_and(|st| st.is_prone()) {
+            return Err(Unported("throw team-mate from prone"));
+        }
+    }
+    let at = pos.board.coord(slot);
+    if at.is_none() {
+        return Ok(false);
+    }
+    let mut found = false;
+    for c in at.neighbours() {
+        let s = pos.board.player_at(c);
+        if s == NO_SLOT {
+            continue;
+        }
+        let m = &pos.players[s as usize];
+        let throwable = m.has_prop(prop::CAN_BE_THROWN)
+            || (m.has_prop(prop::CAN_BE_THROWN_IF_STRENGTH_IS3OR_LESS) && m.stats[crate::state::stat::ST] <= 3);
+        if throwable && !pos.board.state(s).is_some_and(|st| st.is_pinned()) && pos.is_active_team(s) {
+            found = true;
+        }
+    }
+    Ok(found)
 }
 
 /// `move_start` as nine bits: 0 = none, the square index + 1 (1..=390), [`START_UNHELD`] for
@@ -134,68 +289,85 @@ fn end_action(e: &Entry, fx: &mut Fx) -> Flow {
             // `feeding_allowed.unwrap_or(true)`
             feeding_allowed: e.p[FEEDING_ALLOWED] != 1,
             end_player_action: true,
-            end_turn: e.p[END_TURN] != 0,
+            end_turn: end_turn(e),
             check_forgo: e.p[CHECK_FORGO] != 0,
         },
     );
     Flow::Next
 }
 
-/// `start`: no dispatched action is held, so `execute_step`.
+/// `start`: the held dispatch, else `execute_step`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[DISPATCH] != 0 {
         return dispatch(ctx, e, fx);
     }
+    execute_step(ctx, e, fx)
+}
+
+/// `execute_step`.
+fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     // END_MOVING_CLEARS_DEFENDER
     pos.g.defender = NO_SLOT;
     let slot = pos.acting.slot;
     let action = pos.acting.action;
-    // No blood lust action is held, so `tries_to_secure_ball` is the action alone.
-    let tries_to_secure_ball = action == Some(PlayerAction::SecureTheBall);
+    let bloodlust = bloodlust_of(e);
+    let tries_to_secure_ball = action == Some(PlayerAction::SecureTheBall)
+        && !(pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && bloodlust == Some(PlayerAction::Move));
     let carries = slot != NO_SLOT && has_ball(pos, slot);
-    let secure_the_ball_failed = e.p[END_PLAYER_ACTION] != 0 && tries_to_secure_ball && !carries;
+    let secure_the_ball_failed = end_player_action(e) && tries_to_secure_ball && !carries;
     if check_touchdown(pos) || secure_the_ball_failed {
-        e.p[END_TURN] = 1;
+        set_end_turn(e, true);
     }
     // Branch 1.
-    if e.p[END_TURN] != 0 || e.p[END_PLAYER_ACTION] != 0 {
+    if end_turn(e) || end_player_action(e) {
         return end_action(e, fx);
     }
-    // Branch 2 needs a block defender, which is not held.
-    // Branch 3: a non-moving action pushes its own sequence.
+    // Branch 2: a block defender (the Ball and Chain player's move into a player) is blocked.
+    let defender = block_defender_of(e);
+    if defender != NO_SLOT {
+        // `ask_for_block_kind` needs the option `allowSpecialBlocksWithBallAndChain`, which is
+        // not carried: unported where it would matter (a block alternative against a defender
+        // that is neither prone nor stunned).
+        let alternative = slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::PROVIDES_BLOCK_ALTERNATIVE);
+        if alternative && pos.board.state(defender).is_some_and(|st| !st.is_prone_or_stunned()) {
+            return Flow::Unported;
+        }
+        seqs::block(fx, &seqs::BlockParams { block_defender: defender });
+        return Flow::Next;
+    }
+    // Branch 3: a non-moving action pushes its own sequence (with the game's defender, which
+    // was just cleared: none), if it has one.
     if slot != NO_SLOT {
         if let Some(a) = action {
             let pass_without_ball = (a == PlayerAction::Pass || a == PlayerAction::HandOver) && !carries;
             if !is_moving(a) && !pass_without_ball {
-                return Flow::Unported;
+                if let Some(flow) = push_for_action(e, fx, a, NO_SLOT) {
+                    return flow;
+                }
             }
         }
     }
-    // `is_blitz_move`: BLITZ_MOVE alone is ported.
-    let blitz_move = action == Some(PlayerAction::BlitzMove);
-    let blitz_kind = matches!(action, Some(PlayerAction::KickEmBlitz) | Some(PlayerAction::PutridRegurgitationMove));
-    // Branch 4: the rest of the path.
+    let pos = &mut ctx.pos;
+    // Branch 4: the rest of the path; the BlitzMove sequence for BLITZ_MOVE alone.
     if e.p[MOVE_STACK] != 0 {
         let held = held_start(e);
-        if blitz_kind || ctx.path.is_empty() || held == START_UNHELD {
+        if ctx.path.is_empty() || held == START_UNHELD {
             return Flow::Unported;
         }
         let move_start = if held == 0 { Coord::NONE } else { Coord::from_index(held as usize - 1) };
-        if blitz_move {
+        if action == Some(PlayerAction::BlitzMove) {
             seqs::blitz_move(fx, &BlitzMoveParams { move_stack_len: ctx.path.len(), gaze_victim: NO_SLOT, move_start });
             return Flow::Next;
         }
-        seqs::move_(
-            fx,
-            &MoveParams { move_stack_len: ctx.path.len(), gaze_victim: NO_SLOT, move_start, bloodlust_action: None },
-        );
+        seqs::move_(fx, &MoveParams { move_stack_len: ctx.path.len(), gaze_victim: NO_SLOT, move_start, bloodlust_action: bloodlust });
         return Flow::Next;
     }
-    // Branch 5.
-    if blitz_kind {
-        return Flow::Unported;
-    }
+    // Branch 5. `is_blitz_move`: BLITZ_MOVE, PUTRID_REGURGITATION_MOVE, KICK_EM_BLITZ.
+    let blitz_move = matches!(
+        action,
+        Some(PlayerAction::BlitzMove) | Some(PlayerAction::PutridRegurgitationMove) | Some(PlayerAction::KickEmBlitz)
+    );
     // `adjacent_target`: the selected player of the target selection stands next to the
     // acting player.
     let adjacent_target = slot != NO_SLOT
@@ -205,18 +377,29 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 at.is_some() && own.is_some() && at.is_adjacent(own)
             }
         });
-    let can_make_next_move = if is_next_move_possible(pos, false) || (blitz_move && adjacent_target) {
+    let can_make_next_move = if is_next_move_possible(pos, false) {
         true
+    } else if slot == NO_SLOT {
+        // (Every test of a player answers false for none.)
+        matches!(action, Some(PlayerAction::PassMove) | Some(PlayerAction::PuntMove)) && carries
     } else {
-        match action {
-            Some(PlayerAction::PassMove) | Some(PlayerAction::PuntMove) => carries,
-            Some(PlayerAction::HandOverMove)
-            | Some(PlayerAction::FoulMove)
-            | Some(PlayerAction::GazeMove)
-            | Some(PlayerAction::KickTeamMateMove)
-            | Some(PlayerAction::ThrowTeamMateMove) => return Flow::Unported,
+        let ttm = match action {
+            Some(PlayerAction::KickTeamMateMove) => Some(true),
+            Some(PlayerAction::ThrowTeamMateMove) => Some(false),
+            _ => None,
+        };
+        let own_test = match (action, ttm) {
+            (_, Some(kick)) => match can_ttm(pos, slot, kick) {
+                Ok(v) => v,
+                Err(Unported(_)) => return Flow::Unported,
+            },
+            (Some(PlayerAction::HandOverMove), _) => can_hand_over(pos, slot),
+            (Some(PlayerAction::PassMove), _) | (Some(PlayerAction::PuntMove), _) => carries,
+            (Some(PlayerAction::FoulMove), _) => can_foul(pos, slot),
+            (Some(PlayerAction::GazeMove), _) => find_tacklezones(pos, slot) > 0,
             _ => false,
-        }
+        };
+        own_test || (blitz_move && adjacent_target)
     };
     if can_make_next_move {
         let jumping = pos.acting.flag(ap::JUMPING);
@@ -228,10 +411,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             seqs::blitz_move(fx, &BlitzMoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE });
             return Flow::Next;
         }
-        seqs::move_(
-            fx,
-            &MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None },
-        );
+        seqs::move_(fx, &MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: bloodlust });
         return Flow::Next;
     }
     // Branch 6.
@@ -242,21 +422,28 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     let v = p.v as i16;
     match p.key {
-        ParamKey::EndTurn => e.p[END_TURN] = (v != 0) as i16,
-        ParamKey::EndPlayerAction => e.p[END_PLAYER_ACTION] = (v != 0) as i16,
+        ParamKey::EndTurn => set_end_turn(e, v != 0),
+        ParamKey::EndPlayerAction => {
+            e.p[END_PLAYER_ACTION] = e.p[END_PLAYER_ACTION] & !F_END_PLAYER_ACTION | (v != 0) as i16
+        }
         ParamKey::CheckForgo => e.p[CHECK_FORGO] = (v != 0) as i16,
         ParamKey::FeedingAllowed => e.p[FEEDING_ALLOWED] = 1 + (v != 0) as i16,
         ParamKey::MoveStack => e.p[MOVE_STACK] = (v > 0) as i16,
         ParamKey::MoveStart => hold_start(e, start_word(Coord::unpack(v))),
         ParamKey::BloodLustAction => {
-            if v != NONE {
+            let w = if v == NONE {
+                0
+            } else if v >= 0 && (v as usize) < PlayerAction::COUNT {
+                v + 1
+            } else {
                 return Recv::Unknown;
-            }
+            };
+            e.p[END_TURN] = e.p[END_TURN] & !BLOODLUST_MASK | w << BLOODLUST_SHIFT;
         }
         ParamKey::DispatchPlayerAction => {
             if v == NONE {
                 e.p[DISPATCH] = 0;
-            } else if v == PlayerAction::Pass as i16 || v == PlayerAction::HandOver as i16 {
+            } else if v >= 0 && (v as usize) < PlayerAction::COUNT {
                 e.p[DISPATCH] = v + 1;
             } else {
                 return Recv::Unknown;
@@ -267,8 +454,13 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 return Recv::Unknown;
             }
         }
-        // The engine stores `Some(id)` whatever the id.
-        ParamKey::BlockDefenderId => return Recv::Unknown,
+        // The engine stores `Some(id)` whatever the id; a value that is no slot is not held.
+        ParamKey::BlockDefenderId => {
+            if v < 0 || v as usize >= crate::board::SLOTS {
+                return Recv::Unknown;
+            }
+            e.p[END_PLAYER_ACTION] = e.p[END_PLAYER_ACTION] & !DEFENDER_MASK | (v + 1) << DEFENDER_SHIFT;
+        }
         ParamKey::UsingChainsaw => {
             if v != 0 {
                 return Recv::Unknown;
@@ -287,7 +479,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 mod tests {
     use super::*;
     use crate::dice::SeededDice;
-    use crate::enums::{Label, StepId};
+    use crate::enums::{Label, SkillId, StepId};
     use crate::geom::Path;
     use crate::pstate::{PState, BIT_ACTIVE, PRONE, STANDING};
     use crate::state::stat;
@@ -455,14 +647,29 @@ mod tests {
         assert_eq!(e.p[END_TURN], 1);
     }
 
+    /// `is_blitz_move`: KICK_EM_BLITZ and PUTRID_REGURGITATION_MOVE go on with the BlitzMove
+    /// sequence in branch 5, and with the Move sequence in branch 4 (BLITZ_MOVE alone there).
     #[test]
-    fn a_non_moving_action_and_the_other_blitz_kinds_are_unported() {
-        let mut c = ctx();
-        mover(&mut c, Coord::new(5, 5), 6, 1);
-        c.pos.acting.action = Some(PlayerAction::Block);
-        assert_eq!(run(&mut c, &mut Entry::new(StepId::EndMoving)).0, Flow::Unported);
-        c.pos.acting.action = Some(PlayerAction::KickEmBlitz);
-        assert_eq!(run(&mut c, &mut Entry::new(StepId::EndMoving)).0, Flow::Unported);
+    fn the_other_blitz_kinds_go_on_as_the_engine_does() {
+        for action in [PlayerAction::KickEmBlitz, PlayerAction::PutridRegurgitationMove] {
+            let mut c = ctx();
+            mover(&mut c, Coord::new(5, 5), 6, 1);
+            c.pos.acting.action = Some(action);
+            let (flow, pushed) = run(&mut c, &mut Entry::new(StepId::EndMoving));
+            assert_eq!(flow, Flow::Next);
+            let mut want = Box::new(Fx::new());
+            seqs::blitz_move(&mut want, &seqs::BlitzMoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE });
+            assert_eq!(pushed, want.pushed().to_vec());
+            c.path = Path::from_slice(&[Coord::new(6, 5)]).unwrap();
+            let mut e = Entry::new(StepId::EndMoving);
+            set_param(&mut e, &Param { key: ParamKey::MoveStack, v: 1 });
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            let mut want = Box::new(Fx::new());
+            let m = MoveParams { move_stack_len: 1, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None };
+            seqs::move_(&mut want, &m);
+            assert_eq!(pushed, want.pushed().to_vec());
+        }
     }
 
     /// A BLITZ_MOVE with a move left goes on with the BlitzMove sequence.
@@ -504,9 +711,9 @@ mod tests {
     /// `handle_command_pass_dispatches_player_action` / `..hand_off..` (here through `start`,
     /// as StepInitMoving's dispatch arrives): the acting player's action becomes the dispatched
     /// one and the Pass sequence is pushed without a target; no touchdown or end-of-action test
-    /// runs. Another held dispatch is not played.
-    /// engine: step_end_moving.rs::set_parameter_dispatch_player_action_accepted (stored for the
-    /// ported Pass / Hand Over values; the engine's BLOCK value is an unported dispatch, Unknown)
+    /// runs. The other dispatches push their own sequence, or run `execute_step`.
+    /// engine: step_end_moving.rs::set_parameter_dispatch_player_action_accepted (every action
+    /// is stored, BLOCK included)
     #[test]
     fn a_dispatched_pass_or_hand_over_pushes_the_pass_sequence() {
         for (declared, dispatched) in
@@ -528,13 +735,242 @@ mod tests {
             assert_eq!(pushed, want.pushed().to_vec());
             assert_eq!(c.dice.calls, 0);
         }
+        // A dispatched blitz: the BlitzBlock sequence against the game's defender.
+        let mut c = ctx();
+        mover(&mut c, Coord::new(5, 5), 6, 1);
+        c.pos.acting.action = Some(PlayerAction::BlitzMove);
+        c.pos.g.defender = 40;
+        let mut e = Entry::new(StepId::EndMoving);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::DispatchPlayerAction, v: PlayerAction::Blitz as i32 }), Recv::Consumed);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Blitz));
+        let mut want = Box::new(Fx::new());
+        seqs::blitz_block_with_kinds(&mut want, &seqs::BlitzBlockParams { block_defender: 40, publish_defender: false }, 0);
+        assert_eq!(pushed, want.pushed().to_vec());
+        // `the_blitz_block_takes_the_command_defender_over_a_stale_game_defender`: the held
+        // block defender wins over the game's.
+        let mut c = ctx();
+        mover(&mut c, Coord::new(5, 5), 6, 1);
+        c.pos.acting.action = Some(PlayerAction::BlitzMove);
+        c.pos.g.defender = 40;
+        let mut e = Entry::new(StepId::EndMoving);
+        set_param(&mut e, &Param { key: ParamKey::DispatchPlayerAction, v: PlayerAction::Blitz as i32 });
+        set_param(&mut e, &Param { key: ParamKey::BlockDefenderId, v: 41 });
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::blitz_block_with_kinds(&mut want, &seqs::BlitzBlockParams { block_defender: 41, publish_defender: false }, 0);
+        assert_eq!(pushed, want.pushed().to_vec());
+        // `handle_command_block_dispatches_player_action`,
+        // `handle_command_foul_dispatches_player_action`,
+        // `foul_command_passes_its_target_to_init_fouling`: the Block sequence (without a
+        // defender, as the engine builds it) and the Foul sequence with the held target.
+        for (dispatched, build) in [
+            (PlayerAction::Block, (|fx| seqs::block(fx, &seqs::BlockParams { block_defender: NO_SLOT })) as fn(&mut Fx)),
+            (PlayerAction::Foul, |fx| seqs::foul(fx, &seqs::FoulParams { defender: 41, using_chainsaw: false })),
+        ] {
+            let mut c = ctx();
+            mover(&mut c, Coord::new(5, 5), 6, 1);
+            let mut e = Entry::new(StepId::EndMoving);
+            set_param(&mut e, &Param { key: ParamKey::DispatchPlayerAction, v: dispatched as i32 });
+            set_param(&mut e, &Param { key: ParamKey::BlockDefenderId, v: 41 });
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!((flow, c.pos.acting.action), (Flow::Next, Some(dispatched)));
+            let mut want = Box::new(Fx::new());
+            build(&mut want);
+            assert_eq!(pushed, want.pushed().to_vec());
+        }
+        // A dispatched action without a sequence of its own: `execute_step`.
+        let mut c = ctx();
+        mover(&mut c, Coord::new(5, 5), 6, 6);
+        let mut e = Entry::new(StepId::EndMoving);
+        e.p[DISPATCH] = PlayerAction::Move as i16 + 1;
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!((flow, pushed[0].step), (Flow::Next, StepId::PlaceCarriedPlayer));
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::DispatchPlayerAction, v: NONE as i32 }), Recv::Consumed);
+        assert_eq!(e.p[DISPATCH], 0);
+    }
+
+    /// `block_action_when_not_moving_pushes_block_sequence`,
+    /// `foul_action_when_not_moving_pushes_foul_sequence`,
+    /// `pass_action_when_not_moving_pushes_pass_sequence` and the GAZE arm of
+    /// `push_sequence_for_player_action`: a non-moving action pushes its own sequence (the
+    /// defender: none, the game's was just cleared); GAZE the Move sequence with the Blood Lust
+    /// action. (`punt_action_when_not_moving_pushes_punt_sequence`: the Punt sequence is not
+    /// there.)
+    #[test]
+    fn a_non_moving_action_pushes_its_own_sequence() {
+        let cases: [(PlayerAction, fn(&mut Fx)); 5] = [
+            (PlayerAction::Block, |fx| seqs::block(fx, &seqs::BlockParams { block_defender: NO_SLOT })),
+            (PlayerAction::Pass, |fx| seqs::pass(fx, &seqs::PassParams { target_coordinate: Coord::NONE })),
+            (PlayerAction::Foul, |fx| seqs::foul(fx, &seqs::FoulParams { defender: NO_SLOT, using_chainsaw: false })),
+            (PlayerAction::ThrowTeamMate, |fx| {
+                seqs::throw_team_mate(fx, &seqs::ThrowTeamMateParams { thrown_player: NO_SLOT, is_kicked: false })
+            }),
+            (PlayerAction::Gaze, |fx| {
+                seqs::move_(
+                    fx,
+                    &MoveParams {
+                        move_stack_len: 0,
+                        gaze_victim: NO_SLOT,
+                        move_start: Coord::NONE,
+                        bloodlust_action: Some(PlayerAction::Move),
+                    },
+                )
+            }),
+        ];
+        for (action, build) in cases {
+            let mut c = ctx();
+            mover(&mut c, Coord::new(5, 5), 6, 1);
+            c.pos.acting.action = Some(action);
+            c.pos.g.defender = 40;
+            // The passer holds the ball (a PASS without it is a moving one).
+            c.pos.g.ball = Coord::new(5, 5);
+            c.pos.g.ball_in_play = true;
+            let mut e = Entry::new(StepId::EndMoving);
+            set_param(&mut e, &Param { key: ParamKey::BloodLustAction, v: PlayerAction::Move as i32 });
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next, "{action:?}");
+            let mut want = Box::new(Fx::new());
+            build(&mut want);
+            assert_eq!(pushed, want.pushed().to_vec(), "{action:?}");
+        }
+        // The Punt sequence is not there.
+        let mut c = ctx();
+        mover(&mut c, Coord::new(5, 5), 6, 1);
+        c.pos.acting.action = Some(PlayerAction::Punt);
+        assert_eq!(run(&mut c, &mut Entry::new(StepId::EndMoving)).0, Flow::Unported);
+    }
+
+    /// `block_defender_id_pushes_block_sequence`, `set_parameter_block_defender_id_accepted`,
+    /// `block_defender_without_option_does_not_set_defender_id`,
+    /// `block_defender_with_option_enabled_but_player_lacks_alt_skill_does_not_set_defender_id`:
+    /// a held block defender gets the Block sequence against him (no block kind asked, the
+    /// game's defender left alone). A block alternative against a standing defender depends on
+    /// the option, which is not carried.
+    #[test]
+    fn a_block_defender_is_blocked() {
+        let mut c = ctx();
+        mover(&mut c, Coord::new(5, 5), 6, 1);
+        c.pos.board.set_coord(40, Coord::new(6, 5));
+        c.pos.board.set_state(40, PState(STANDING));
+        let mut e = Entry::new(StepId::EndMoving);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::BlockDefenderId, v: 40 }), Recv::Consumed);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.pos.g.defender, NO_SLOT);
+        let mut want = Box::new(Fx::new());
+        seqs::block(&mut want, &seqs::BlockParams { block_defender: 40 });
+        assert_eq!(pushed, want.pushed().to_vec());
+        // With a block alternative (Stab): unported against a standing defender.
+        let mut skills = *c.pos.players[3].skills();
+        skills.insert(SkillId::Stab);
+        c.pos.players[3].set_skills(skills);
+        assert_eq!(run(&mut c, &mut e).0, Flow::Unported);
+        c.pos.board.set_state(40, PState(PRONE));
+        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
+        // The end of the action comes first.
+        set_param(&mut e, &Param { key: ParamKey::EndPlayerAction, v: 1 });
+        assert_eq!(block_defender_of(&e), 40);
+        assert_eq!(run(&mut c, &mut e).1[0].step, StepId::PlaceCarriedPlayer);
+    }
+
+    /// The Blood Lust action rides on the next Move sequence, and a MOVE one under Blood Lust
+    /// is no try to secure the ball (`tries_to_secure_ball`).
+    #[test]
+    fn the_blood_lust_action_goes_into_the_next_move_sequence() {
         let mut c = ctx();
         mover(&mut c, Coord::new(5, 5), 6, 1);
         let mut e = Entry::new(StepId::EndMoving);
-        e.p[DISPATCH] = PlayerAction::Blitz as i16 + 1;
-        assert_eq!(run(&mut c, &mut e).0, Flow::Unported);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::DispatchPlayerAction, v: NONE as i32 }), Recv::Consumed);
-        assert_eq!(e.p[DISPATCH], 0);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::BloodLustAction, v: PlayerAction::Move as i32 }), Recv::Consumed);
+        assert_eq!(bloodlust_of(&e), Some(PlayerAction::Move));
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 0 }), Recv::Consumed);
+        assert_eq!(bloodlust_of(&e), Some(PlayerAction::Move));
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        let m = MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: Some(PlayerAction::Move) };
+        seqs::move_(&mut want, &m);
+        assert_eq!(pushed, want.pushed().to_vec());
+        // Secure the Ball without the ball: a turnover, unless the Blood Lust action is MOVE.
+        for (suffering, turnover) in [(false, true), (true, false)] {
+            let mut c = ctx();
+            mover(&mut c, Coord::new(5, 5), 6, 1);
+            c.pos.acting.action = Some(PlayerAction::SecureTheBall);
+            c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, suffering);
+            let mut e = Entry::new(StepId::EndMoving);
+            set_param(&mut e, &Param { key: ParamKey::BloodLustAction, v: PlayerAction::Move as i32 });
+            set_param(&mut e, &Param { key: ParamKey::EndPlayerAction, v: 1 });
+            run(&mut c, &mut e);
+            assert_eq!(end_turn(&e), turnover);
+        }
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::BloodLustAction, v: NONE as i32 }), Recv::Consumed);
+        assert_eq!(bloodlust_of(&e), None);
+    }
+
+    /// `hand_over_move_with_can_hand_over_pushes_move_sequence`,
+    /// `hand_over_move_without_can_hand_over_falls_through_to_end_player_action`,
+    /// `kick_team_mate_move_ignores_blitz_used_flag`, and the foul, gaze and throw tests of
+    /// branch 5: with no move left, the action's own test decides whether the next Move
+    /// sequence comes.
+    #[test]
+    fn with_no_move_left_the_action_s_own_test_decides() {
+        let at = Coord::new(5, 5);
+        let next_to = Coord::new(6, 5);
+        let go_on = |action: PlayerAction, setup: &dyn Fn(&mut Ctx<SeededDice>)| {
+            let mut c = ctx();
+            mover(&mut c, at, 6, 6);
+            c.pos.g.home_playing = true;
+            c.pos.acting.action = Some(action);
+            setup(&mut c);
+            let (flow, pushed) = run(&mut c, &mut Entry::new(StepId::EndMoving));
+            assert_eq!(flow, Flow::Next);
+            pushed[0].step == StepId::InitMoving
+        };
+        // Hand over: on the ball, a team-mate with tackle zones next to him.
+        let mate = |c: &mut Ctx<SeededDice>| {
+            c.pos.board.set_coord(4, next_to);
+            c.pos.board.set_state(4, PState(STANDING | BIT_ACTIVE));
+        };
+        assert!(!go_on(PlayerAction::HandOverMove, &mate));
+        assert!(go_on(PlayerAction::HandOverMove, &|c| {
+            mate(c);
+            c.pos.g.ball = at;
+            c.pos.g.ball_in_play = true;
+        }));
+        // Foul: a prone opponent next to him.
+        let opponent = |c: &mut Ctx<SeededDice>, st: u32| {
+            c.pos.board.set_coord(40, next_to);
+            c.pos.board.set_state(40, PState(st));
+        };
+        assert!(!go_on(PlayerAction::FoulMove, &|c| opponent(c, STANDING)));
+        assert!(go_on(PlayerAction::FoulMove, &|c| opponent(c, PRONE)));
+        // Gaze: an opponent with tackle zones next to him.
+        assert!(!go_on(PlayerAction::GazeMove, &|c| opponent(c, PRONE)));
+        assert!(go_on(PlayerAction::GazeMove, &|c| opponent(c, STANDING | BIT_ACTIVE)));
+        // Kick team-mate: the kicker kicks, a throwable team-mate of the active team next to him.
+        let give_skill = |c: &mut Ctx<SeededDice>, slot: usize, s: SkillId| {
+            let mut skills = *c.pos.players[slot].skills();
+            skills.insert(s);
+            c.pos.players[slot].set_skills(skills);
+        };
+        let kickable = |c: &mut Ctx<SeededDice>| {
+            mate(c);
+            c.pos.set_blitz_used(true);
+            give_skill(c, 3, SkillId::KickTeamMate);
+            give_skill(c, 4, SkillId::RightStuff);
+        };
+        assert!(!go_on(PlayerAction::KickTeamMateMove, &mate));
+        assert!(go_on(PlayerAction::KickTeamMateMove, &kickable));
+        assert!(!go_on(PlayerAction::ThrowTeamMateMove, &kickable));
+        // A prone thrower depends on an option that is not carried.
+        let mut c = ctx();
+        mover(&mut c, at, 6, 6);
+        c.pos.board.set_state(3, PState(PRONE | BIT_ACTIVE));
+        c.pos.acting.action = Some(PlayerAction::ThrowTeamMateMove);
+        give_skill(&mut c, 3, SkillId::ThrowTeamMate);
+        assert_eq!(run(&mut c, &mut Entry::new(StepId::EndMoving)).0, Flow::Unported);
     }
 
     #[test]
@@ -549,10 +985,14 @@ mod tests {
         assert_eq!(give(ParamKey::UsingChainsaw, 0), Recv::Consumed);
         assert_eq!(give(ParamKey::UsingStab, 0), Recv::Pass);
         assert_eq!(give(ParamKey::UsingStab, 1), Recv::Unknown);
-        assert_eq!(give(ParamKey::BlockDefenderId, 4), Recv::Unknown);
+        assert_eq!(give(ParamKey::BlockDefenderId, NO_PLAYER as i32), Recv::Unknown);
+        assert_eq!(give(ParamKey::BlockDefenderId, 4), Recv::Consumed);
         assert_eq!(give(ParamKey::BloodLustAction, NONE as i32), Recv::Consumed);
-        assert_eq!(give(ParamKey::DispatchPlayerAction, PlayerAction::Blitz as i32), Recv::Unknown);
+        assert_eq!(give(ParamKey::BloodLustAction, PlayerAction::COUNT as i32), Recv::Unknown);
+        assert_eq!(give(ParamKey::DispatchPlayerAction, PlayerAction::Blitz as i32), Recv::Consumed);
+        assert_eq!(give(ParamKey::DispatchPlayerAction, PlayerAction::COUNT as i32), Recv::Unknown);
         assert_eq!(give(ParamKey::CoordinateFrom, 0), Recv::Pass);
-        assert_eq!(e.p, [1, 1, 1, 0, 1, 0]);
+        assert_eq!(e.p, [1, 1 | 5 << DEFENDER_SHIFT, 1, 0, 1, PlayerAction::Blitz as i16 + 1]);
+        assert_eq!(block_defender_of(&e), 4);
     }
 }
