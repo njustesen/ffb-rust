@@ -48,7 +48,7 @@ use crate::pstate::PRONE;
 use crate::rules::{act, Action, Ctx};
 use crate::seqs;
 use crate::stack::{Entry, Stack};
-use crate::state::{ap, opt, td, Position};
+use crate::state::{ap, opt, stat, td, Position};
 use crate::steps::end_feeding::{change_player_action_to_none, check_touchdown};
 use std::sync::OnceLock;
 
@@ -1441,7 +1441,7 @@ fn plain_blitz_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Act
         return Err(Miss::BlockSkill);
     }
     // GoForIt counts the block as a square, and rolls for it beyond the movement.
-    if pos.acting.current_move + 1 > p.stats[stat::MA] as i16 {
+    if pos.acting.current_move + 1 > pos.ma(slot) as i16 {
         return Err(Miss::Rush);
     }
     if ctx.dice.snapshot().is_none() {
@@ -1469,7 +1469,7 @@ fn plain_blitz_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Act
     pos.acting.current_move += 1;
     let rush = is_next_move_going_for_it(pos);
     pos.acting.set_flag(ap::GOES_FOR_IT, rush);
-    debug_assert!(pos.acting.current_move <= pos.players[slot as usize].stats[stat::MA] as i16);
+    debug_assert!(pos.acting.current_move <= pos.ma(slot) as i16);
     // Horns (`steps::horns`).
     if pos.players[slot as usize].has_skill(SkillId::Horns) {
         let skill = SkillId::Horns;
