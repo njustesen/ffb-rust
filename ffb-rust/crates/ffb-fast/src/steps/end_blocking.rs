@@ -262,6 +262,9 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
             set_flag(e, F_KNOCKED_DOWN, true);
         }
+        // The fast core's own key (`apothecary::share`): no step below this one holds the
+        // result of an Apothecary step above it, because this step consumed its INJURY_RESULT.
+        ParamKey::InjuryResultShared => {}
         ParamKey::TargetPlayerId => {
             if p.v != NO_PLAYER as i32 {
                 return Recv::Unknown;

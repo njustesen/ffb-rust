@@ -35,6 +35,9 @@ pub struct Ledger {
     pub out: BTreeMap<String, u64>,
     /// The first difference of each game that had one.
     pub differences: Vec<String>,
+    /// Games that ended otherwise than by finishing or by a difference, by reason: the engine
+    /// refused an action, the engine stood still, the decision limit.
+    pub stops: BTreeMap<String, u64>,
 }
 
 /// An engine `InjuryResult` (its JSON object) as the fast core holds one: `Injury::words` and
@@ -168,9 +171,17 @@ fn steady_footing_context(v: &Value, map: &SlotMap) -> Result<i32, String> {
         return Err(bad("injuryResult"));
     }
     let Some(d) = o.get("dropPlayerContext").filter(|d| !d.is_null()) else {
+        // The two contexts the fast core makes, as the engine's JSON writes them
+        // (`step_json::injury_type`): `StepGoForIt::fail_gfi` names "InjuryTypeDropGFI", which
+        // the name table writes as "dropGfi"; `StepMoveDodge::fail_dodge` names
+        // "InjuryTypeDropDodge#noArmBar" (the constructor argument travels in the name), which
+        // has no entry in the table and is written as it is. Every other name is a context the
+        // fast core does not make: a dodge with an arm bar or a diving tackler, a jump, and
+        // "dropDodge" (the engine's "InjuryTypeDropDodge", the fall with the arm bar modifiers,
+        // which no BB2025 step gives a context).
         let t = match o.get("injuryType").and_then(Value::as_str) {
             Some("dropGfi") if !deferred => fall::GFI,
-            Some("dropDodge") if !deferred => fall::DODGE,
+            Some("InjuryTypeDropDodge#noArmBar") if !deferred => fall::DODGE,
             _ => return Err(bad("injuryType")),
         };
         return Ok(Sfc::Type(t).pack());
@@ -408,7 +419,13 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Move, block_defender_id: None } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Move as i16))
         }
-        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, block_defender_id: None } => {
+        // A blitz declared with a folded defender is the same command as one without: the
+        // engine step's blitz arm (no target selection: BLITZ_MOVE, dispatch BLITZ_SELECT)
+        // returns before the fold is read, and the target is asked for by SelectBlitzTarget.
+        // With a target selection the engine takes its general arm, which does read the
+        // fold: there the fast step (`init_selecting::activate`) is unported, so the dropped
+        // defender is never acted on.
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, block_defender_id: _ } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Blitz as i16))
         }
         // A gaze declared without its victim: the declaration and the deselect.
@@ -466,11 +483,20 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ThrowTeamMate { player_id, coord } => {
             Some(Action::new(act::THROW_TEAM_MATE, map.slot(player_id)? as i16, crate::convert::coord(*coord).ok()?.pack()))
         }
-        // An id no player has (the agents' empty answer): nobody.
-        EngineAction::SelectPlayer { player_id } => Some(match map.slot(player_id) {
-            Some(s) => Action::new(act::SELECT_PLAYER, s as i16, 0),
-            None => Action::new(act::SELECT_NONE, 0, 0),
-        }),
+        // The empty id (the agents' empty answer): nobody. Another id no player has is not
+        // mapped: `StepDivingTackle::handle_command` takes any id that is not empty as a
+        // diving tackler.
+        EngineAction::SelectPlayer { player_id } => match map.slot(player_id) {
+            Some(s) => Some(Action::new(act::SELECT_PLAYER, s as i16, 0)),
+            None if player_id.is_empty() => Some(Action::new(act::SELECT_NONE, 0, 0)),
+            None => None,
+        },
+        // `StepDivingTackle::handle_command` reads the DIVING_TACKLE choice as it reads
+        // `SelectPlayer`: a player dives, or nobody does.
+        EngineAction::PlayerChoice { player_id, mode, .. } if mode == "DIVING_TACKLE" => match player_id {
+            Some(id) => Some(Action::new(act::SELECT_PLAYER, map.slot(id)? as i16, 0)),
+            None => Some(Action::new(act::SELECT_NONE, 0, 0)),
+        },
         // `StepBribes::handle_command` asks only whether the list holds the acting player: a
         // list of at most one player says it with that player.
         EngineAction::ArgueTheCall { player_ids } if player_ids.len() <= 1 => {
@@ -652,7 +678,53 @@ fn loaded(os: &OracleStack, map: &SlotMap, game: &ffb_model::model::game::Game) 
             return Err("stack overflow".into());
         }
     }
-    Ok((stack, os.current.as_ref().map(|s| load_payload(s, map)).transpose()?))
+    let mut current = os.current.as_ref().map(|s| load_payload(s, map)).transpose()?;
+    // `StepGoForIt::ball_and_chain_gfi` has no JSON key: the steps that follow say which of the
+    // generators' GoForIt steps an entry is.
+    let n = stack.len();
+    for i in 0..n {
+        if stack.entries()[i].step == StepId::GoForIt {
+            let es = stack.entries();
+            let which = go_for_it_kind(i.checked_sub(1).map(|j| &es[j]), i.checked_sub(2).map(|j| &es[j]));
+            stack.entries_mut()[i].phase |= which;
+        }
+    }
+    if let Some(c) = current.as_mut() {
+        if c.step == StepId::GoForIt && !os.self_on_stack {
+            let es = stack.entries();
+            c.phase |= go_for_it_kind(n.checked_sub(1).map(|j| &es[j]), n.checked_sub(2).map(|j| &es[j]));
+        }
+    }
+    Ok((stack, current))
+}
+
+/// The `Entry::phase` bits of a GoForIt entry loaded from JSON (`go_for_it::BUILT`, with
+/// `BALL_AND_CHAIN` for the step given BALL_AND_CHAIN_GFI), from the two steps that run after
+/// it; 0 when they do not say. A sequence's steps lie together on the stack in their order
+/// (later pushes go on top), and the BB2025 generators that add a GoForIt are four
+/// (`ffb-engine/src/step/generator/bb2025/`):
+///
+/// - `move_.rs` and `blitz_move.rs`: GO_FOR_IT, GO_FOR_IT (ball and chain),
+///   STEADY_FOOTING [label STEADY_FOOTING], TENTACLES;
+/// - `blitz_block.rs`: GO_FOR_IT, STEADY_FOOTING [STEADY_FOOTING], FOUL_APPEARANCE;
+/// - `block.rs`: GO_FOR_IT (ball and chain), STEADY_FOOTING [STEADY_FOOTING],
+///   BLOCK_BALL_AND_CHAIN.
+fn go_for_it_kind(next: Option<&Entry>, after: Option<&Entry>) -> u8 {
+    use ffb_fast::enums::Label;
+    use ffb_fast::steps::go_for_it::{BALL_AND_CHAIN, BUILT};
+    let (Some(next), Some(after)) = (next, after) else { return 0 };
+    if next.step == StepId::GoForIt {
+        // The first of the two of a move sequence, if the second is one.
+        return if after.step == StepId::SteadyFooting && after.label == Label::STEADY_FOOTING { BUILT } else { 0 };
+    }
+    if next.step != StepId::SteadyFooting || next.label != Label::STEADY_FOOTING {
+        return 0;
+    }
+    match after.step {
+        StepId::Tentacles | StepId::BlockBallAndChain => BUILT | BALL_AND_CHAIN,
+        StepId::FoulAppearance => BUILT,
+        _ => 0,
+    }
 }
 
 pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, String> {
@@ -775,8 +847,15 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
         }
         p
     };
+    // The `Entry::phase` bits the JSON does carry: whether `usingDivingTackle` holds a value
+    // (the engine writes the key only then).
+    let decided = |e: &Entry| match e.step {
+        StepId::DivingTackle => e.phase & ffb_fast::steps::diving_tackle::DECIDED,
+        StepId::MoveDodge => e.phase & ffb_fast::steps::move_dodge::DT_SET,
+        _ => 0,
+    };
     let same = |a: &Entry, b: &Entry| {
-        a.step == b.step && a.label == b.label && (!rules::ported(a.step) || seen(a) == seen(b))
+        a.step == b.step && a.label == b.label && (!rules::ported(a.step) || (seen(a) == seen(b) && decided(a) == decided(b)))
     };
     match (current.as_ref(), f.m.current()) {
         (Some(a), Some(b)) if same(a, b) => {}
@@ -797,6 +876,59 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// The most decisions a game is played for.
+pub const DECISION_LIMIT: usize = 100_000;
+/// A game is stopped after this many decisions in a row on one engine state.
+pub const NO_PROGRESS: u32 = 1_000;
+/// Decisions in a row without a die before the engine state is looked at (the look is not
+/// free; ordinary play rolls long before).
+const QUIET: u32 = 64;
+
+/// The variant name of the engine's prompt.
+fn prompt_name(g: &GameState) -> String {
+    // A skill-use question is told apart by its skill.
+    if let Some(ffb_model::prompts::AgentPrompt::SkillUse { skill_name, .. }) = g.current_prompt() {
+        return format!("SkillUse {skill_name}");
+    }
+    let d = format!("{:?}", g.current_prompt());
+    let d = d.strip_prefix("Some(").unwrap_or(&d);
+    d.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string()
+}
+
+/// The watch for a game that does not advance: the engine answers every action with the same
+/// prompt on the same state (state hash, step stack, prompt, dice count).
+#[derive(Default)]
+struct Still {
+    calls: u64,
+    quiet: u32,
+    key: Option<(String, String, String)>,
+    same: u32,
+}
+
+impl Still {
+    /// At a decision, before the agent answers: whether the engine has now stood on one state
+    /// for [`NO_PROGRESS`] decisions.
+    fn stuck(&mut self, g: &GameState) -> bool {
+        let calls = g.rng_call_count();
+        if calls != self.calls {
+            *self = Still { calls, ..Still::default() };
+            return false;
+        }
+        self.quiet += 1;
+        if self.quiet < QUIET {
+            return false;
+        }
+        let key = (g.state_hash(), g.step_stack_digest(), format!("{:?}", g.current_prompt()));
+        if self.key.as_ref() == Some(&key) {
+            self.same += 1;
+        } else {
+            self.key = Some(key);
+            self.same = 0;
+        }
+        self.same >= NO_PROGRESS
+    }
 }
 
 pub fn diff_game(seed: u64, home: &str, away: &str, agent: AgentKind, ledger: &mut Ledger) {
@@ -820,9 +952,50 @@ pub fn diff_game_with(
     let mut map: Option<SlotMap> = None;
     ledger.games += 1;
     let mut out = |ledger: &mut Ledger, why: String| *ledger.out.entry(why).or_default() += 1;
-    for d in 0..100_000usize {
+    let stop = |ledger: &mut Ledger, why: String| *ledger.stops.entry(why).or_default() += 1;
+    // `FFB_FAST_TRACE=A-B`: one line per decision A..=B on stderr (for looking at one game).
+    let trace: Option<(usize, usize)> = std::env::var("FFB_FAST_TRACE").ok().and_then(|v| {
+        let (a, b) = v.split_once('-')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    });
+    let detail = std::env::var_os("FFB_FAST_OUT_DETAIL").is_some();
+    let mut still = Still::default();
+    let mut last_action = String::new();
+    for d in 0..=DECISION_LIMIT {
         if g.is_finished() || g.current_prompt().is_none() {
+            // The engine waits for nothing and the game is not over: its stack ran empty.
+            if !g.is_finished() {
+                stop(ledger, "the engine has no prompt and the game is not finished".into());
+            }
             break;
+        }
+        if d == DECISION_LIMIT {
+            stop(ledger, format!("decision limit {DECISION_LIMIT}"));
+            break;
+        }
+        if still.stuck(&g) {
+            stop(ledger, format!("no progress: {NO_PROGRESS} decisions on one state, prompt {} action {last_action}", prompt_name(&g)));
+            break;
+        }
+        if trace.is_some_and(|(a, b)| (a..=b).contains(&d)) {
+            eprintln!(
+                "TRACE {d} dice={} fast={} prompt={:?}\n  STACK {}",
+                g.rng_call_count(),
+                fast.is_some(),
+                g.current_prompt(),
+                g.step_stack_digest()
+            );
+            if let Ok(os) = oracle_stack(&g) {
+                for s in os.current.iter().chain(os.steps.iter()) {
+                    eprintln!("  STEP {}", s.json);
+                }
+            }
+            if let Some(f) = &fast {
+                eprintln!("  FAST current {:?}", f.m.current());
+                for e in f.m.stack.entries().iter().rev() {
+                    eprintln!("  FAST {e:?}");
+                }
+            }
         }
         ledger.decisions += 1;
         if map.is_none() {
@@ -851,6 +1024,10 @@ pub fn diff_game_with(
         }
         let side = g.active_side();
         let action = tweak(d, p.act(&g));
+        last_action = action_name(&action);
+        if trace.is_some_and(|(a, b)| (a..=b).contains(&d)) {
+            eprintln!("  ACTION {action:?}");
+        }
         // The fast core played this action to the end of its stack: the game is over, and the
         // engine's game must be too, on the same position.
         let mut ended: Option<Fast> = None;
@@ -868,7 +1045,22 @@ pub fn diff_game_with(
             match halt {
                 Halt::Decision => {}
                 Halt::Unported(step) => {
-                    out(ledger, format!("{step:?}"));
+                    // `FFB_FAST_OUT_DETAIL`: the reason also says what the fast core was
+                    // answering (for finding the unported branch; the reasons no longer group).
+                    if detail {
+                        let phase = f.m.current().map(|e| (e.step, e.phase));
+                        let a = &f.ctx.pos.acting;
+                        out(
+                            ledger,
+                            format!(
+                                "{step:?} on {last_action}, waiting {phase:?}, acting {:?} jumping {}",
+                                a.action,
+                                a.flag(ffb_fast::state::ap::JUMPING)
+                            ),
+                        );
+                    } else {
+                        out(ledger, format!("{step:?}"));
+                    }
                     fast = None;
                 }
                 Halt::Overflow => {
@@ -883,7 +1075,11 @@ pub fn diff_game_with(
                 }
             }
         }
-        if g.apply(side, action).is_err() {
+        if let Err(e) = g.apply(side, action) {
+            // The engine refused the agent's action: the game ends here, as its own category
+            // (the numbers of the message are dropped so the reasons group).
+            let e: String = e.chars().filter(|c| !c.is_ascii_digit()).take(120).collect();
+            stop(ledger, format!("engine apply error at {} action {last_action}: {e}", prompt_name(&g)));
             break;
         }
         if let Some(f) = &ended {
@@ -943,6 +1139,27 @@ mod tests {
         assert!(l.decisions > 100);
         let outs: u64 = l.out.values().sum();
         assert!(l.native + outs >= l.decisions, "native {} out {} decisions {}", l.native, outs, l.decisions);
+    }
+
+    /// A game the engine does not advance is stopped with its reason, not played to the
+    /// decision limit: the random agent answers the Juggernaut question with the placeholder
+    /// skill `Block`, `StepJuggernaut::handle_command` hands the answer to the behaviour of the
+    /// skill sent, so the step asks again, for ever. A game that ends has no stop reason.
+    #[test]
+    fn a_game_that_stands_still_is_stopped_with_its_reason() {
+        let mut l = Ledger::default();
+        diff_game(20095, "lizardman", "lizardman", AgentKind::Random, &mut l);
+        assert!(l.differences.is_empty(), "{:?}", l.differences);
+        let stops: Vec<_> = l.stops.iter().collect();
+        assert_eq!(stops.len(), 1, "{stops:?}");
+        assert_eq!(
+            stops[0],
+            (&format!("no progress: {NO_PROGRESS} decisions on one state, prompt SkillUse Juggernaut action UseSkill Block true"), &1)
+        );
+        assert!(l.decisions < 3_000, "decisions {}", l.decisions);
+        let mut l = Ledger::default();
+        diff_game(5, "lineman", "lineman", AgentKind::Random, &mut l);
+        assert!(l.stops.is_empty(), "{:?}", l.stops);
     }
 
     /// The first native decisions: a plain MOVE declaration answered by the fast core reaches
@@ -1019,6 +1236,92 @@ mod tests {
 
     fn a_map() -> SlotMap {
         SlotMap::of(new_oracle_game(1, "lineman", "lineman").game()).unwrap()
+    }
+
+    /// A blitz declared with a folded defender maps to the plain blitz declaration (the engine
+    /// step's blitz arm never reads the fold), also when the id names no player; a block keeps
+    /// its defender.
+    #[test]
+    fn a_blitz_declared_with_a_defender_is_the_plain_blitz_declaration() {
+        let g = new_oracle_game(1, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let ids: Vec<String> = g.game().team_home.players.iter().map(|p| p.id.clone()).collect();
+        let away: Vec<String> = g.game().team_away.players.iter().map(|p| p.id.clone()).collect();
+        let blitz = |d: Option<String>| {
+            action_of(
+                &EngineAction::ActivatePlayer { player_id: ids[0].clone(), player_action: PlayerActionChoice::Blitz, block_defender_id: d },
+                &map,
+            )
+        };
+        let plain = blitz(None).expect("mapped");
+        assert_eq!((plain.kind, plain.b), (act::ACTIVATE, ffb_fast::enums::PlayerAction::Blitz as i16));
+        for d in [Some(away[0].clone()), Some("nobody".to_string())] {
+            let with = blitz(d).expect("mapped");
+            assert_eq!((with.kind, with.a, with.b), (plain.kind, plain.a, plain.b));
+        }
+        let block = action_of(
+            &EngineAction::ActivatePlayer {
+                player_id: ids[0].clone(),
+                player_action: PlayerActionChoice::Block,
+                block_defender_id: Some(away[0].clone()),
+            },
+            &map,
+        )
+        .expect("mapped");
+        assert_eq!((block.kind, block.b), (act::ACTIVATE_BLOCK, map.slot(&away[0]).unwrap() as i16));
+    }
+
+    /// Which GoForIt a loaded entry is, from the steps after it: checked on the sequences the
+    /// fast core builds (their GoForIt entries carry the answer in `phase`), at every depth a
+    /// stack can have them (two steps must follow), and unknown for any other neighbours.
+    #[test]
+    fn a_loaded_go_for_it_is_told_apart_by_the_steps_after_it() {
+        use ffb_fast::enums::Label;
+        use ffb_fast::steps::go_for_it::{BALL_AND_CHAIN, BUILT};
+        let mut seen = [0u32; 2];
+        let mut check = |seq: &[Entry]| {
+            for (i, e) in seq.iter().enumerate() {
+                if e.step == StepId::GoForIt {
+                    assert_eq!(go_for_it_kind(seq.get(i + 1), seq.get(i + 2)), e.phase & (BUILT | BALL_AND_CHAIN), "step {i}");
+                    seen[(e.phase & BALL_AND_CHAIN != 0) as usize] += 1;
+                }
+            }
+        };
+        use ffb_fast::geom::Coord;
+        use ffb_fast::seqs;
+        let builders: [&dyn Fn(&mut Fx); 6] = [
+            &|fx| {
+                seqs::move_(fx, &seqs::MoveParams { move_stack_len: 1, gaze_victim: ffb_fast::board::NO_SLOT, move_start: Coord::new(5, 5), bloodlust_action: None })
+            },
+            &|fx| seqs::blitz_move(fx, &seqs::BlitzMoveParams { move_stack_len: 1, gaze_victim: ffb_fast::board::NO_SLOT, move_start: Coord::new(5, 5) }),
+            &|fx| seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: 40, publish_defender: false }),
+            &|fx| seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: ffb_fast::board::NO_SLOT, publish_defender: true }),
+            &|fx| seqs::block(fx, &seqs::BlockParams { block_defender: 40 }),
+            &|fx| seqs::block(fx, &seqs::BlockParams { block_defender: ffb_fast::board::NO_SLOT }),
+        ];
+        for build in builders {
+            let mut fx = Box::new(Fx::new());
+            build(&mut fx);
+            check(fx.pushed());
+        }
+        // Move and blitz move have both steps, a blitz block the plain one, a block the ball
+        // and chain's (the last two built twice here).
+        assert_eq!(seen, [4, 4]);
+        let step = |id, label| {
+            let mut e = Entry::new(id);
+            e.label = label;
+            e
+        };
+        let gfi = step(StepId::GoForIt, Label::None);
+        let steady = step(StepId::SteadyFooting, Label::STEADY_FOOTING);
+        let tentacles = step(StepId::Tentacles, Label::None);
+        assert_eq!(go_for_it_kind(Some(&steady), Some(&tentacles)), BUILT | BALL_AND_CHAIN);
+        assert_eq!(go_for_it_kind(Some(&gfi), Some(&steady)), BUILT);
+        assert_eq!(go_for_it_kind(Some(&gfi), Some(&tentacles)), 0);
+        assert_eq!(go_for_it_kind(Some(&step(StepId::SteadyFooting, Label::None)), Some(&tentacles)), 0);
+        assert_eq!(go_for_it_kind(Some(&steady), Some(&step(StepId::DumpOff, Label::None))), 0);
+        assert_eq!(go_for_it_kind(Some(&steady), None), 0);
+        assert_eq!(go_for_it_kind(None, None), 0);
     }
 
     fn load(s: &OracleStep) -> Result<Entry, String> {
@@ -1215,8 +1518,20 @@ mod tests {
         assert_eq!(held(&e), (Sfc::DropDeferred(context).pack(), 1));
         let e = steady(serde_json::json!({"deferredCommands": [], "dropPlayerContext": drop(Value::Null)})).unwrap();
         assert_eq!(held(&e), (Sfc::Drop(context).pack(), 1));
-        let e = steady(serde_json::json!({"deferredCommands": [], "injuryType": "dropDodge"})).unwrap();
+        // A fall by its injury type: the engine's own JSON of the two contexts the fast core
+        // makes (`StepMoveDodge::fail_dodge`, `StepGoForIt::fail_gfi`); another name is refused.
+        let typed = |name: &str| {
+            let c = ffb_engine::drop_player_context::SteadyFootingContext::from_injury_type_name(name.into());
+            steady(c.to_json_value(ffb_model::enums::Rules::Bb2025))
+        };
+        let e = typed("InjuryTypeDropDodge#noArmBar").unwrap();
         assert_eq!(held(&e), (Sfc::Type(ffb_fast::injury::fall::DODGE).pack(), 1));
+        let e = typed("InjuryTypeDropGFI").unwrap();
+        assert_eq!(held(&e), (Sfc::Type(ffb_fast::injury::fall::GFI).pack(), 1));
+        assert!(typed("InjuryTypeDropDodge").is_err());
+        assert!(steady(serde_json::json!({"deferredCommands": [], "injuryType": "dropDodge"})).is_err());
+        assert!(typed("InjuryTypeDropDodgeForSpp#home_01").is_err());
+        assert!(typed("InjuryTypeDropJump").is_err());
         assert_eq!(held(&steady(Value::Null).unwrap()), (0, 1));
         // Refused: another deferred command, a label, a bare injury result.
         assert!(steady(serde_json::json!({"deferredCommands": ["STAND_UP"], "dropPlayerContext": drop(Value::Null)})).is_err());

@@ -33,6 +33,9 @@ struct DiffPart {
     panics: u64,
     /// The fewest decisions a game had, with that game.
     shortest: Option<(u64, String)>,
+    /// (agent, the game was stopped before its end) → games, decisions, entered, native,
+    /// games with a difference.
+    split: BTreeMap<(&'static str, bool), [u64; 5]>,
 }
 
 thread_local! {
@@ -128,7 +131,7 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
     std::fs::create_dir_all(out_dir).expect("create --out");
     let games_path = format!("{out_dir}/games.tsv");
     let mut file = std::io::BufWriter::new(std::fs::File::create(&games_path).expect("create games.tsv"));
-    writeln!(file, "job\thome\taway\tagent\tseed\tdecisions\tentered\tnative\tout\tdifferences\tpanic\tms\tfirst_diff").unwrap();
+    writeln!(file, "job\thome\taway\tagent\tseed\tdecisions\tentered\tnative\tout\tdifferences\tpanic\tms\tfirst_diff\tstop").unwrap();
     let file = Mutex::new(file);
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
@@ -167,11 +170,21 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
             }
             let first = l.differences.first().map(|d| d.replace(['\t', '\n', '\r'], " ")).unwrap_or_default();
             let outs: u64 = l.out.values().sum();
+            // Why the game was stopped before its end (not a difference): at most one reason.
+            let stopped = l.stops.keys().next().map(|s| s.replace(['\t', '\n', '\r'], " ")).unwrap_or_default();
+            {
+                let s = part.split.entry((job.agent, !stopped.is_empty())).or_default();
+                s[0] += 1;
+                s[1] += l.decisions;
+                s[2] += l.entered;
+                s[3] += l.native;
+                s[4] += !l.differences.is_empty() as u64;
+            }
             {
                 let mut f = file.lock().unwrap();
                 writeln!(
                     f,
-                    "{idx}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{outs}\t{}\t{}\t{ms}\t{first}",
+                    "{idx}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{outs}\t{}\t{}\t{ms}\t{first}\t{stopped}",
                     job.home,
                     job.away,
                     job.agent,
@@ -194,6 +207,9 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
             part.ledger.native += l.native;
             for (why, n) in l.out {
                 *part.ledger.out.entry(why).or_default() += n;
+            }
+            for (why, n) in l.stops {
+                *part.ledger.stops.entry(why).or_default() += n;
             }
             for d in l.differences {
                 part.differences.push((idx, format!("{} v {} agent={} {d}", job.home, job.away, job.agent)));
@@ -227,6 +243,15 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
         for (why, n) in p.ledger.out {
             *total.ledger.out.entry(why).or_default() += n;
         }
+        for (why, n) in p.ledger.stops {
+            *total.ledger.stops.entry(why).or_default() += n;
+        }
+        for (key, s) in p.split {
+            let t = total.split.entry(key).or_default();
+            for i in 0..5 {
+                t[i] += s[i];
+            }
+        }
         total.differences.extend(p.differences);
         total.panics += p.panics;
         if let Some(s) = p.shortest {
@@ -257,6 +282,27 @@ fn diff_run(matchups: &str, seeds: (u64, u64), agent: &str, scale: f32, threads:
     .unwrap();
     if let Some((n, game)) = &total.shortest {
         writeln!(text, "SHORTEST decisions={n} {game}").unwrap();
+    }
+    // The games by agent and by whether they were stopped before their end (`STOP` says why).
+    for ((agent, stopped), s) in &total.split {
+        writeln!(
+            text,
+            "SPLIT agent={agent} stopped={} games={} decisions={} entered={} native={} native_pct={:.2} differences={}",
+            if *stopped { "yes" } else { "no" },
+            s[0],
+            s[1],
+            s[2],
+            s[3],
+            100.0 * s[3] as f64 / s[1].max(1) as f64,
+            s[4]
+        )
+        .unwrap();
+    }
+    let mut stops: Vec<_> = l.stops.iter().collect();
+    stops.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    writeln!(text, "STOPS games={} reasons={}", l.stops.values().sum::<u64>(), stops.len()).unwrap();
+    for (why, n) in stops {
+        writeln!(text, "STOP {n:>8} {why}").unwrap();
     }
     let mut out: Vec<_> = l.out.iter().collect();
     out.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));

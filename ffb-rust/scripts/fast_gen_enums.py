@@ -40,6 +40,15 @@ FAST_ONLY_PARAM_KEYS = [
         "double, bit 1: the injury dice are), and `StepReferee`, the only step that takes the",
         "key, consumes it.",
     ]),
+    ("InjuryResultShared", [
+        "Not an engine parameter (`FAST_ONLY_PARAM_KEYS` of `scripts/fast_gen_enums.py`). The",
+        "engine's steps that took one published `InjuryResult` hold one object",
+        "(`DriverStepStack::sync_injury_result`): what the running `StepApothecary` does to it",
+        "shows in every other holder. The fast `StepApothecary` publishes its result here after",
+        "each execution (`apothecary::share`); the Apothecary entries of the same mode that hold",
+        "a result take it, and `StepEndBlocking`, the one step that consumes INJURY_RESULT (no",
+        "step below it holds the same result), consumes it.",
+    ]),
 ]
 
 

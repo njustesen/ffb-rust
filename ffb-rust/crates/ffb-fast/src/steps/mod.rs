@@ -483,7 +483,7 @@ pub const fn ported(step: StepId) -> bool {
 /// `Step::handle_command`. Only the kinds that wait for an action on a ported path.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     // The empty player choice: only where the step's `command` was written for it.
-    if a.kind == crate::rules::act::SELECT_NONE && !matches!(e.step, StepId::ApplyKickoffResult | StepId::InitFeeding) {
+    if a.kind == crate::rules::act::SELECT_NONE && !matches!(e.step, StepId::ApplyKickoffResult | StepId::InitFeeding | StepId::DivingTackle) {
         return Flow::Unported;
     }
     // The answers to the argue and bribe questions: only StepBribes reads them.
@@ -541,6 +541,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::SteadyFooting => steady_footing::command(ctx, e, a, fx),
         StepId::Wrestle => wrestle::command(ctx, e, a, fx),
         StepId::BlockDodge => block_dodge::command(ctx, e, a, fx),
+        StepId::Juggernaut => juggernaut::command(ctx, e, a, fx),
+        StepId::DivingTackle => diving_tackle::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }

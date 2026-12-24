@@ -32,14 +32,14 @@
 //! `standFirmNoDropOnFailedDodge` on or with an opposing arm bar player next to the square
 //! left, a possible stalling roll at step 2 (the route search), a dialog or a bare accept that
 //! `reroll::choice` does not decide (Pro, a single-die skill), a command other than the two
-//! answers, a success that Diving Tackle could flip (the rescue offer), no acting
-//! player, and an entry loaded from JSON whose `usingDivingTackle` reads false (absent and
-//! false load alike) when it is run from its start.
+//! answers, a success that Diving Tackle could flip (the rescue offer), and no acting
+//! player.
 //!
 //! Payload: the failure label, from, to (`Coord::pack`, 0 = none), the dodge roll, using
 //! diving tackle (1 = `Some(true)`), re-roll used (bit 0 of its word, the re-roll state above
-//! it, [`RR_SHIFT`]). `Entry::phase`: [`BUILT`] when a sequence gave the failure label,
-//! [`DT_SET`] when USING_DIVING_TACKLE arrived (`Some(..)`).
+//! it, [`RR_SHIFT`]). `Entry::phase`: [`BUILT`] when a sequence gave the failure label
+//! (nothing reads it), [`DT_SET`] when `using_diving_tackle` is `Some(..)` (USING_DIVING_TACKLE
+//! arrived; the engine writes the JSON key only then, so it loads from JSON too).
 //! Not held: break tackle, the modifying and modifier-ignoring skills, the selected modifier
 //! skills, the offered modifier choice, the arm bar.
 
@@ -75,7 +75,8 @@ pub const FIELDS: &[Field] = &[
     Field::new("coordinateFrom", FROM, FieldKind::Coord, 0),
     Field::new("coordinateTo", TO, FieldKind::Coord, 0),
     Field::new("dodgeRoll", ROLL, FieldKind::Int, 0),
-    Field::flag("usingDivingTackle", USING_DIVING_TACKLE),
+    // The engine writes the key only while it holds a value: `DT_SET` loads with it.
+    Field::flag("usingDivingTackle", USING_DIVING_TACKLE).written(DT_SET),
     Field::bit("reRollUsed", RE_ROLL_USED, 0),
     reroll::action_field(RE_ROLL_USED, RR_SHIFT),
     reroll::source_field(RE_ROLL_USED, RR_SHIFT),
@@ -160,9 +161,6 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let slot = ctx.pos.acting.slot;
     if slot == NO_SLOT {
-        return Flow::Unported;
-    }
-    if e.phase & BUILT == 0 && e.p[USING_DIVING_TACKLE] == 0 {
         return Flow::Unported;
     }
     // A step is run again only as a fresh one (the kept die arrives as DODGE_ROLL): an entry
@@ -770,12 +768,19 @@ mod tests {
     }
 
     #[test]
-    fn a_loaded_entry_without_a_decision_is_unported() {
-        let mut c = ctx(&[]);
-        let mut e = Entry::new(StepId::MoveDodge);
-        e.p[FROM] = FROM_SQ.pack();
-        assert_eq!(run(&mut c, &mut e), Flow::Unported);
-        assert_eq!(c.dice.main_calls(), 0);
+    fn a_loaded_entry_without_a_decision_rolls_like_a_built_one() {
+        // The engine writes `usingDivingTackle` only when it holds a value, so an entry loaded
+        // without it is undecided, as a built one is.
+        assert!(FIELDS.iter().any(|f| f.json == "usingDivingTackle" && f.phase == DT_SET));
+        let mut built = entry();
+        let mut loaded = built;
+        loaded.phase = 0;
+        let mut c = ctx(&[6]);
+        let flow = run(&mut c, &mut built);
+        let mut d = ctx(&[6]);
+        assert_eq!(run(&mut d, &mut loaded), flow);
+        assert_eq!((c.dice.main_calls(), d.dice.main_calls()), (1, 1));
+        assert_eq!(built.p, loaded.p);
     }
 
     #[test]

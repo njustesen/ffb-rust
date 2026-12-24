@@ -1,17 +1,18 @@
 //! `StepTrapDoor`: `ffb-engine/src/step/mixed/move_/step_trap_door.rs`.
 //!
 //! The engine step takes the last player published as PLAYER_ENTERING_SQUARE who stands on a
-//! trap door; without one it goes on. `Position` holds no trap doors. The only code of the
-//! engine that makes them is the Treacherous Trapdoor prayer
-//! (`inducements/mixed/prayers/treacherous_trapdoor_handler.rs`), always on the same two
-//! squares, (6,1) and (19,13).
+//! trap door; without one it goes on. The only code of the engine that makes trap doors is the
+//! Treacherous Trapdoor prayer (`inducements/mixed/prayers/treacherous_trapdoor_handler.rs`),
+//! always on the same two squares, (6,1) and (19,13): `Position` holds them as one flag
+//! (`g.trap_doors`).
 //!
-//! Ported: nobody stands on either of the two squares. Then no player the step could hold
-//! stands on a trap door, and the step goes on and changes nothing.
+//! Ported: no trap doors on the field, or nobody stands on either of the two squares. Then no
+//! player the step could hold stands on a trap door, and the step goes on and changes nothing.
 //!
-//! Unported: a player stands on one of the two squares. Whether a trap door is there is not
-//! held, nor is the list of entering players (the engine's JSON does not write it either), so
-//! this is unported even when the player there never entered the square in this sequence.
+//! Unported: the trap doors are on the field and a player stands on one of the two squares.
+//! The list of entering players is not held (the engine's JSON does not write it either), so
+//! this is unported even when the player there never entered the square in this sequence; the
+//! roll, its re-roll and the fall are not ported.
 //!
 //! Payload (a fresh entry is all zeros, which is the engine step's `new()`): `playerWasPushed`
 //! and `thrownPlayerHasBall` (the value + 1, 0 = not given). `playerId` is not held: `start`
@@ -44,9 +45,13 @@ pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUs
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+    // No trap door on the field: no player the step holds stands on one.
+    if !ctx.pos.g.trap_doors {
+        return Flow::Next;
+    }
     let board = &ctx.pos.board;
     if TRAP_DOOR_SQUARES.iter().any(|c| board.count_at(*c) != 0) {
-        // `has_trap_door`: not held.
+        // Whether this player entered the square in this sequence is not held.
         return Flow::Unported;
     }
     Flow::Next
@@ -108,17 +113,26 @@ mod tests {
         assert_eq!(run(&mut c, &mut e), Flow::Next);
     }
 
-    /// A player on either square: the trap doors are not held.
+    /// A player on either square: unported with the trap doors on the field (the entering
+    /// players are not held); without trap doors the step goes on.
     #[test]
-    fn a_player_on_one_of_the_two_squares_is_unported() {
+    fn a_player_on_one_of_the_two_squares_is_unported_with_trap_doors_only() {
         for sq in TRAP_DOOR_SQUARES {
             for state in [STANDING | BIT_ACTIVE, PRONE] {
                 let mut c = game();
                 c.pos.board.set_coord(P1, sq);
                 c.pos.board.set_state(P1, PState(state));
+                assert_eq!(run(&mut c, &mut Entry::new(StepId::TrapDoor)), Flow::Next);
+                c.pos.g.trap_doors = true;
                 assert_eq!(run(&mut c, &mut Entry::new(StepId::TrapDoor)), Flow::Unported);
             }
         }
+        // The trap doors with nobody on them.
+        let mut c = game();
+        c.pos.g.trap_doors = true;
+        c.pos.board.set_coord(P1, Coord::new(6, 2));
+        c.pos.board.set_state(P1, PState(STANDING | BIT_ACTIVE));
+        assert_eq!(run(&mut c, &mut Entry::new(StepId::TrapDoor)), Flow::Next);
     }
 
     /// PLAYER_ENTERING_SQUARE and PLAYER_WAS_PUSHED are consumed, THROWN_PLAYER_HAS_BALL is not.

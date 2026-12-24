@@ -79,13 +79,7 @@ pub fn is_considered_stalling(pos: &Position, slot: Slot) -> Result<bool, Unport
     if pos.g.turn_mode == TurnMode::KickoffReturn {
         return Err(Unported("stalling route search in a kick-off return"));
     }
-    // `Position` holds no trap doors; the engine makes them on two squares only. The search is
-    // decided when it ends alike with and without them.
-    let open = open_path_to_endzone(pos, slot, false);
-    if open != open_path_to_endzone(pos, slot, true) {
-        return Err(Unported("stalling route search past a trap door square"));
-    }
-    Ok(open)
+    Ok(open_path_to_endzone(pos, slot, pos.g.trap_doors))
 }
 
 /// Guard 4, `hasOpenPathToEndzone`: `PathFinderWithPassBlockSupport::get_shortest_path_for_player
@@ -249,16 +243,21 @@ mod tests {
         assert_eq!(stalling(&pos, 3), Some(false));
     }
 
-    /// A route that is only short enough over a trap door square is not decided.
+    /// A route that is only short enough over a trap door square is open without the trap
+    /// doors and closed with them (the search does not enter a trap door).
     #[test]
-    fn a_route_over_a_trap_door_square_is_not_decided() {
+    fn a_route_over_a_trap_door_square_is_closed_by_the_trap_doors() {
         let mut pos = carrier(3, 18, 14, 7);
         assert_eq!(stalling(&pos, 3), Some(true));
         place(&mut pos, 40, 19, 14, PRONE);
-        assert_eq!(stalling(&pos, 3), None);
+        assert_eq!(stalling(&pos, 3), Some(true));
+        pos.g.trap_doors = true;
+        assert_eq!(stalling(&pos, 3), Some(false));
         pos.players[3].stats[stat::MA] = 8;
         assert_eq!(stalling(&pos, 3), Some(true));
         pos.players[3].stats[stat::MA] = 6;
+        assert_eq!(stalling(&pos, 3), Some(false));
+        pos.g.trap_doors = false;
         assert_eq!(stalling(&pos, 3), Some(false));
     }
 }
