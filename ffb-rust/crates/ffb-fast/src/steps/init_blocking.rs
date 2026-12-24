@@ -300,6 +300,19 @@ mod tests {
         assert_eq!(keys(&out)[7], (ParamKey::BlockDefenderId, DEF as i32));
     }
 
+    /// A plain BLOCK by a Putrid Regurgitation player does not mark the skill used.
+    /// engine: step_init_blocking.rs::vomit_skill_not_marked_used_for_plain_block_action
+    #[test]
+    fn a_plain_block_does_not_mark_putrid_regurgitation_used() {
+        let mut c = game();
+        let mut skills = *c.pos.players[ATT as usize].skills();
+        skills.insert(crate::enums::SkillId::PutridRegurgitation);
+        c.pos.players[ATT as usize].set_skills(skills);
+        assert_eq!(run(&mut c, &mut with_defender()).0, Flow::Next);
+        assert!(!c.pos.acting.used_skills.has(crate::enums::SkillId::PutridRegurgitation));
+        assert!(!c.pos.used[ATT as usize].has(crate::enums::SkillId::PutridRegurgitation));
+    }
+
     /// `end_turn_goes_to_label`, `end_player_action_goes_to_label`.
     #[test]
     fn the_end_of_the_turn_or_the_action_goes_to_the_label() {

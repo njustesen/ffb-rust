@@ -1469,6 +1469,41 @@ mod tests {
         assert_eq!(dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
     }
 
+    /// engine: step_init_kickoff.rs::start_returns_next_step_and_pushes_two_inducement_sequences
+    /// engine: step_init_kickoff.rs::non_start_game_mode_unchanged
+    /// engine: step_init_kickoff.rs::start_game_mode_does_not_recompute_single_use_rerolls
+    #[test]
+    fn init_kickoff_pushes_two_inducement_sequences() {
+        let inducement_windows = |fx: &Fx| fx.pushed().iter().filter(|e| e.step == StepId::InitInducement).count();
+        // KICKOFF mode: the mode stays, the two windows are pushed.
+        let mut c = ctx();
+        c.pos.g.turn_mode = TurnMode::Kickoff;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(init_kickoff::start(&mut c, &mut Entry::new(StepId::InitKickoff), &mut fx), Flow::Next);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::Kickoff);
+        assert_eq!(inducement_windows(&fx), 2);
+        // START_GAME mode: the first half starts (SETUP mode), the single-use re-rolls stay.
+        let mut c = ctx();
+        c.pos.g.turn_mode = TurnMode::StartGame;
+        c.pos.turn[0].single_use_rerolls = 99;
+        c.pos.turn[1].single_use_rerolls = 99;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(init_kickoff::start(&mut c, &mut Entry::new(StepId::InitKickoff), &mut fx), Flow::Next);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::Setup);
+        assert_eq!((c.pos.turn[0].single_use_rerolls, c.pos.turn[1].single_use_rerolls), (99, 99));
+        assert_eq!(inducement_windows(&fx), 2);
+    }
+
+    /// engine: step_swarming.rs::handle_receiving_team_parameter_accepted
+    /// engine: step_swarming.rs::handle_receiving_team_false_by_default
+    #[test]
+    fn swarming_takes_the_receiving_team_flag() {
+        let mut e = Entry::new(StepId::Swarming);
+        assert_eq!(e.p[swarming::HANDLE_RECEIVING_TEAM], 0);
+        assert_eq!(swarming::set_param(&mut e, &Param { key: ParamKey::HandleReceivingTeam, v: 1 }), crate::machine::Recv::Pass);
+        assert_eq!(e.p[swarming::HANDLE_RECEIVING_TEAM], 1);
+    }
+
     /// step_swarming.rs `no_swarming_players_advances_immediately`, the kicking team's reset of
     /// the swarmer count, and a swarming team with a lineman in the reserves (the roll).
     #[test]

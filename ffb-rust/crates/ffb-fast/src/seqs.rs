@@ -1309,6 +1309,122 @@ mod tests {
         assert_eq!((s.len(), s[0].p[init_blocking::DEFENDER]), (53, 0));
     }
 
+    /// generator/bb2025/throw_team_mate.rs tests at the newest revision: INIT_THROW_TEAM_MATE,
+    /// the activation block (SET_DEFENDER only with a thrown player), the labels of
+    /// DISPATCH_SCATTER_PLAYER, EAT_TEAM_MATE, the thrown-player APOTHECARY and
+    /// CATCH_SCATTER_THROW_IN, HANDLE_DROP_PLAYER_CONTEXT after the RIGHT_STUFF STEADY_FOOTING,
+    /// no PICK_UP, END_THROW_TEAM_MATE last. The engine's 25 steps (base revision) are 26 here:
+    /// DWARFEN_GRIT adds HANDLE_DROP_PLAYER_CONTEXT.
+    /// engine: throw_team_mate.rs::the_landing_context_is_handled_from_the_switch_on
+    /// engine: throw_team_mate.rs::throw_team_mate_has_25_steps_with_activation
+    /// engine: throw_team_mate.rs::throw_team_mate_sets_eventual_defender_when_thrown_player_id_present
+    /// engine: throw_team_mate.rs::throw_team_mate_ends_with_end_throw_team_mate
+    /// engine: throw_team_mate.rs::throw_team_mate_eat_team_mate_is_labelled
+    /// engine: throw_team_mate.rs::throw_team_mate_apothecary_thrown_player_is_labelled
+    /// engine: throw_team_mate.rs::throw_team_mate_resolve_pass_is_labelled
+    #[test]
+    fn the_throw_team_mate_sequence_has_the_engines_shape() {
+        use StepId::*;
+        let s = pushed(|fx| throw_team_mate(fx, &ThrowTeamMateParams { thrown_player: crate::board::NO_SLOT, is_kicked: false }));
+        let activation = whole(|seq| Activation::new(Label::END_THROW_TEAM_MATE).add_to(seq));
+        assert_eq!(s.len(), 26);
+        assert_eq!(s[0].step, InitThrowTeamMate);
+        assert_eq!(s[1..=13], activation[..]);
+        assert_eq!(s[1].step, InitActivation);
+        assert_eq!(
+            ids(&s[14..]),
+            [
+                AlwaysHungry, ThrowTeamMate, DispatchScatterPlayer, RightStuff, SteadyFooting, HandleDropPlayerContext,
+                GotoLabel, EatTeamMate, Apothecary, CatchScatterThrowIn, ResetToMove, EndThrowTeamMate
+            ]
+        );
+        let t = &s[14..];
+        assert_eq!(
+            (t[2].label, t[3].label, t[7].label, t[8].label, t[9].label, t[10].label),
+            (
+                Label::RESOLVE_PASS,
+                Label::RIGHT_STUFF,
+                Label::EAT_TEAM_MATE,
+                Label::APOTHECARY_THROWN_PLAYER,
+                Label::END_SCATTER_PLAYER,
+                Label::END_THROW_TEAM_MATE
+            )
+        );
+        assert!(!ids(&s).contains(&PickUp));
+        assert!(!ids(&s).contains(&SetDefender));
+        // With a thrown player the activation block has its SET_DEFENDER: one step more.
+        let s = pushed(|fx| throw_team_mate(fx, &ThrowTeamMateParams { thrown_player: 9, is_kicked: false }));
+        assert_eq!(s.len(), 27);
+        let sd = s.iter().find(|e| e.step == SetDefender).unwrap();
+        assert_ne!(sd.p[crate::steps::set_defender::DEFENDER], 0);
+        assert_ne!(s[0].p[crate::steps::init_throw_team_mate::THROWN], 0);
+        assert_eq!(s.last().unwrap().step, EndThrowTeamMate);
+    }
+
+    /// generator/bb2025/foul.rs tests: INIT_FOULING first, END_FOULING last, the APOTHECARY
+    /// labelled APOTHECARY_ATTACKER, CATCH_SCATTER_THROW_IN labelled END_FOULING; the steps
+    /// between, as the engine builds them.
+    /// engine: foul.rs::foul_sequence_starts_with_init_fouling
+    /// engine: foul.rs::foul_sequence_ends_with_end_fouling
+    /// engine: foul.rs::foul_catch_scatter_is_labelled_end_fouling
+    /// engine: foul.rs::foul_apothecary_attacker_is_labelled
+    #[test]
+    fn the_foul_sequence_has_the_engines_shape() {
+        use StepId::*;
+        let s = pushed(|fx| foul(fx, &FoulParams { defender: crate::board::NO_SLOT, using_chainsaw: false }));
+        let activation = whole(|seq| Activation::new(Label::END_FOULING).add_to(seq));
+        assert_eq!(s[0].step, InitFouling);
+        assert_eq!(s[1..=13], activation[..]);
+        assert_eq!(
+            ids(&s[14..]),
+            [
+                FoulChainsaw, HandleDropPlayerContext, Foul, HandleDropPlayerContext, Apothecary, Referee, Bribes, EjectPlayer,
+                GotoLabel, Apothecary, CatchScatterThrowIn, EndFouling
+            ]
+        );
+        let t = &s[14..];
+        assert_eq!((t[9].label, t[10].label), (Label::APOTHECARY_ATTACKER, Label::END_FOULING));
+        assert_eq!(s.iter().filter(|e| e.label == Label::APOTHECARY_ATTACKER).count(), 1);
+        // With a defender: the activation block's SET_DEFENDER.
+        let s = pushed(|fx| foul(fx, &FoulParams { defender: 40, using_chainsaw: true }));
+        assert_eq!(s.len(), 27);
+        assert!(ids(&s).contains(&SetDefender));
+        assert_eq!(s.last().unwrap().step, EndFouling);
+    }
+
+    /// generator/bb2025/scatter_player.rs tests without Swoop at the newest revision: the
+    /// engine's 8 steps (base revision) are 9, DWARFEN_GRIT adds HANDLE_DROP_PLAYER_CONTEXT after
+    /// STEADY_FOOTING; END_SCATTER_PLAYER labelled END last, the APOTHECARY labelled
+    /// APOTHECARY_HIT_PLAYER.
+    /// engine: scatter_player.rs::the_hit_player_context_is_handled_from_the_switch_on
+    /// engine: scatter_player.rs::scatter_player_without_swoop_has_8_steps
+    /// engine: scatter_player.rs::scatter_player_ends_with_end_scatter_player_labelled_end
+    /// engine: scatter_player.rs::scatter_player_apothecary_hit_player_is_labelled
+    #[test]
+    fn the_scatter_player_sequence_has_the_engines_shape() {
+        use StepId::*;
+        let s = pushed(|fx| {
+            scatter_player(
+                fx,
+                &ScatterPlayerParams {
+                    thrown_player: 9,
+                    thrown_player_state: None,
+                    thrown_player_has_ball: false,
+                    thrown_player_coordinate: Coord::NONE,
+                    throw_scatter: false,
+                },
+            )
+        });
+        assert_eq!(
+            ids(&s),
+            [InitScatterPlayer, TrapDoor, Apothecary, SteadyFooting, HandleDropPlayerContext, PlaceBall, Apothecary, CatchScatterThrowIn, EndScatterPlayer]
+        );
+        assert_eq!(s[1].label, Label::SCATTER_BALL);
+        assert_eq!(s[6].label, Label::APOTHECARY_HIT_PLAYER);
+        assert_eq!((s[8].step, s[8].label), (EndScatterPlayer, Label::END));
+        assert_eq!(s.iter().filter(|e| e.label == Label::APOTHECARY_HIT_PLAYER).count(), 1);
+    }
+
     /// generator/bb2025/end_player_action.rs and end_turn.rs tests.
     #[test]
     fn the_end_sequences_have_the_engines_shape() {

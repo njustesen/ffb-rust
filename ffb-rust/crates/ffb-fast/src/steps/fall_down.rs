@@ -182,6 +182,31 @@ mod tests {
         assert_ne!(base, PRONE);
     }
 
+    /// engine: step_fall_down.rs::falling_carrier_is_eligible_for_safe_pair_of_hands: the
+    /// acting ball carrier's fall is published eligible for Safe Pair of Hands (the engine's
+    /// `dropPlayer(.., true)`; fast carries the flag in the drop-player context, which
+    /// HandleDropPlayerContext turns into DROPPED_BALL_CARRIER).
+    #[test]
+    fn a_falling_carrier_is_eligible_for_safe_pair_of_hands() {
+        use crate::pstate::{PState, BIT_ACTIVE, MOVING};
+        let mut c = Box::new(Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: Path::EMPTY });
+        c.pos.acting.slot = 3;
+        c.pos.board.set_coord(3, Coord::new(5, 5));
+        c.pos.board.set_state(3, PState(MOVING | BIT_ACTIVE));
+        c.pos.players[3].stats[crate::state::stat::AV] = 12;
+        c.pos.g.ball = Coord::new(5, 5);
+        c.pos.g.ball_in_play = true;
+        c.pos.g.ball_moving = false;
+        let mut fx = Box::new(Fx::new());
+        let mut e = Entry::new(StepId::FallDown);
+        set_param(&mut e, &Param { key: ParamKey::InjuryTypeName, v: fall::GFI });
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        let Some(Param { key: ParamKey::DropPlayerContext, v }) = fx.published(0) else { panic!("no context") };
+        let d = DropCtx::unpack(v).unwrap();
+        assert!(d.eligible_for_safe_pair_of_hands);
+        assert_eq!(d.injury.defender, 3);
+    }
+
     #[test]
     fn set_parameter_coordinate_from_accepted() {
         let mut e = Entry::new(StepId::FallDown);

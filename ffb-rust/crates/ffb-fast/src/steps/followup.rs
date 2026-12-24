@@ -512,6 +512,26 @@ mod tests {
         assert_eq!((e.p[USING_FEND], e.p[USING_TAUNT]), (1, 1));
     }
 
+    /// engine: step_followup.rs::a_distracted_defender_gets_no_taunt_dialog_from_the_switch_on
+    /// (the newest revision): a falling Confused Taunt defender is not asked, a falling one
+    /// that is not distracted still is.
+    #[test]
+    fn a_falling_distracted_defender_gets_no_taunt_question() {
+        use crate::pstate::FALLING;
+        for confused in [true, false] {
+            let mut c = skilled(DEF, SkillId::Taunt);
+            c.pos.acting.action = Some(PlayerAction::Blitz);
+            c.pos.board.set_state(ATT, PState(STANDING | BIT_ACTIVE));
+            c.pos.board.set_state(DEF, PState(FALLING).change_confused(confused));
+            let mut e = Entry::new(StepId::Followup);
+            give(&mut e, ParamKey::DefenderPosition, OLD_SQUARE.pack() as i32);
+            give(&mut e, ParamKey::OldDefenderState, PState(STANDING).change_confused(confused).0 as i32);
+            assert_eq!(run(&mut c, &mut e), (Flow::Continue, vec![]));
+            // Asked: USING_TAUNT stays unset; not asked: answered "no" and the follow-up dialog.
+            assert_eq!(e.p[USING_TAUNT], if confused { 1 } else { 0 }, "confused {confused}");
+        }
+    }
+
     /// A rooted or chomped attacker stays: FOLLOWUP_CHOICE false, no COORDINATE_FROM, the
     /// defender's square; nobody is asked, not even a Fend or Taunt defender, and a choice
     /// given by a parameter does not count.

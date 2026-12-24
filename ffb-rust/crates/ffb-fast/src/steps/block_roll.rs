@@ -458,6 +458,21 @@ mod tests {
         assert_eq!(command(&mut c, &mut Entry::new(StepId::BlockRoll), &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
     }
 
+    /// engine: step_block_roll.rs::declining_keeps_the_same_dice_and_asks_for_the_die
+    #[test]
+    fn a_decline_with_a_team_re_roll_keeps_the_dice_and_the_bank() {
+        let mut c = game();
+        place(&mut c, MATE, 7, 5);
+        c.pos.turn[0].rerolls = 2;
+        let mut e = Entry::new(StepId::BlockRoll);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let (rolled, calls) = (e.p[BLOCK_ROLL], c.dice.calls);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!((e.p[BLOCK_ROLL], c.dice.calls, c.pos.turn[0].rerolls), (rolled, calls, 2));
+        assert!(published(&fx).is_empty(), "the die is still to be chosen");
+    }
+
     fn state(e: &Entry) -> (i16, i16) {
         (reroll::action_of(e.p[STATE], RR_SHIFT), reroll::source_of(e.p[STATE], RR_SHIFT))
     }

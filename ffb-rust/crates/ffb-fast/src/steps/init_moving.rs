@@ -503,6 +503,7 @@ mod tests {
 
     /// step_init_moving.rs tests: a rooted player that has not moved ends its action on the
     /// first path and uses no turn action; one that has moved is not stopped here.
+    /// engine: step_init_moving.rs::a_pinned_players_first_move_ends_the_activation
     #[test]
     fn a_rooted_mover_ends_its_action_on_the_first_path() {
         let mut ctx = mover(PlayerAction::HandOverMove);
@@ -513,6 +514,49 @@ mod tests {
         assert_eq!((got.label, got.p[4]), (Label::END_MOVING, 2));
         assert!(!ctx.pos.turn[0].flag(td::HAND_OVER_USED));
         assert!(!ctx.pos.acting.flag(ap::HAS_MOVED));
+    }
+
+    /// engine: step_init_moving.rs::a_pinned_players_first_move_ends_the_activation (above) and
+    /// step_init_moving.rs::a_pinned_player_that_has_already_moved_is_not_guarded: a rooted
+    /// player that has moved is not guarded: the action is not ended (no END_PLAYER_ACTION),
+    /// the path is processed as any other. The engine test pins the base revision, where the
+    /// square is taken; from MOVE_NEEDS_SERVER_MOVE_SQUARE on (the fast core) a rooted player
+    /// has no move square, so the move ends with an empty MOVE_STACK.
+    #[test]
+    fn a_rooted_mover_that_has_moved_is_not_guarded() {
+        let mut ctx = mover(PlayerAction::HandOverMove);
+        ctx.pos.board.set_state(P, PState(MOVING | BIT_ACTIVE | BIT_ROOTED));
+        ctx.pos.acting.set_flag(ap::HAS_MOVED, true);
+        let (mut m, mut fx) = waiting(&mut ctx, entry());
+        m.apply::<T>(&mut ctx, path(&[(6, 5)]), &mut fx);
+        let got = m.current().unwrap();
+        assert_eq!((got.label, got.p[0], got.p[4]), (Label::END_MOVING, 0, 0));
+        assert_eq!(Coord::unpack(got.p[3]), Coord::new(5, 5), "MOVE_START: the command was processed");
+    }
+
+    /// engine: step_init_moving.rs::blood_lust_blitzer_is_offered_its_move_not_auto_dispatched,
+    /// step_init_moving.rs::blood_lust_blitzer_is_offered_its_move_after_the_block,
+    /// step_init_moving.rs::blood_lust_move_already_under_way_is_offered_the_rest_of_its_move:
+    /// a player suffering Blood Lust with an empty move stack is asked for his move: the step
+    /// waits, nothing is dispatched and the action does not end.
+    #[test]
+    fn a_blood_lust_player_is_offered_its_move() {
+        for (action, extra) in [
+            (PlayerAction::BlitzMove, 0),
+            (PlayerAction::BlitzMove, ap::HAS_BLOCKED),
+            (PlayerAction::Move, ap::HAS_MOVED),
+        ] {
+            let mut ctx = mover(action);
+            ctx.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+            if extra != 0 {
+                ctx.pos.acting.set_flag(extra, true);
+            }
+            ctx.pos.g.defender = 40;
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut ctx, &mut entry(), &mut fx), Flow::Continue, "{action:?} {extra}");
+            assert!(published(&fx).is_empty());
+            assert_eq!(ctx.pos.acting.action, Some(action));
+        }
     }
 
     /// The per-action turn flags of the first square.

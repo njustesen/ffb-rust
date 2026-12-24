@@ -124,6 +124,9 @@ mod tests {
 
     /// `the_fouled_defender_is_cleared_from_the_switch_on`; the EndPlayerAction sequence is
     /// pushed with the step's flags.
+    /// engine: step_end_fouling.rs::set_parameter_end_turn
+    /// engine: step_end_fouling.rs::set_parameter_check_forgo
+    /// engine: step_end_fouling.rs::set_parameter_end_player_action
     #[test]
     fn the_defender_is_cleared_and_the_action_ends() {
         let mut c = ctx();
