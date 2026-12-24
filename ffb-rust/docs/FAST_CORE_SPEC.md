@@ -2045,3 +2045,30 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     only the fast engine (being built); subagents run on Opus.
   - **Robustness item:** `setup::execute` loops forever on a team with no players (only in
     artificial positions); the machine has no step bound.
+- **2026-12-24 (evening): the differential cache in `fast-core`; porting to 99.95 %.**
+  - **Cache** (`ffb-fast-bridge` `cache.rs`, `codec.rs`, `view.rs`): the slow engine's side of
+    every game is recorded once per key (source hashes of the engine, the data, the bridge's
+    conversion and the fast state modules) and replayed; a full matrix takes 36-50 s instead
+    of 13-20 min, verdicts identical (proved live vs cached on every re-record). Positions are
+    written field by field (no raw memory, no padding reads); every recording is decoded and
+    compared at record time. About 460 MB per key on D:.
+  - **Native share** (full matrix, 13,612 games, differences=0 at every push): 99.68 -> 99.81
+    (bombs complete) -> 99.85 (Hypnotic Gaze, Breathe Fire, Hit and Run) -> 99.89 (Trickster,
+    Pass Block with `Position::pass_block`, Ball and Chain) -> 99.91 (Brawler / Pro block
+    re-rolls, Catch re-roll, Pitch Invasion, Followup) -> 99.92 (Jump / Leap) -> 99.93 (Kick
+    Team-Mate, Eat Team-Mate, Swoop question) -> 99.94 (Swoop flight, Ballista offer, thrown
+    player into the crowd) -> 99.95 (Diving Catch, PickUp, Foul with chainsaw holders and Iron
+    Hard Skin, Bribes waiting state derived on entry). Hand-backs 32,896 -> 4,989.
+  - **Speed** (lineman, seeds 1-20, fork + apply, ns per decision, release `--verify-fastpath`
+    0 mismatches every round): 173-217 depending on machine load, 369-418x the engine; quiet
+    readings 173-181. No regression from the ports on the common path.
+  - **Differences found and fixed in the rounds:** a waiting Jump held the team re-roll source
+    before the answer (72 decisions); a thrown player pushed into the crowd packed as a landing
+    (4 decisions; the apothecary result differs).
+  - **Entry refusals added** (comparison only, not fast-alone play): five bomb options off
+    default, `allowBrawlerOnBothBlocks`, `swoopDistance`; a PassBlock window running at entry
+    (932 OUTs; the thrower's old state has no JSON key); an EndBomb with no ResolveBomb above.
+    Hidden-field exclusions: EndBomb exploded, the PassBlock acting/defender/target saves
+    (compared once restored). Each is on the F14 list.
+  - **Unit tests:** 989 in `ffb-fast`, 61 + 51 in the bridge; ledger 1,142 of 1,828 applicable
+    engine tests ported.
