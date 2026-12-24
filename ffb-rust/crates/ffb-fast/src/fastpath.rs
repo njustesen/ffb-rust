@@ -1512,13 +1512,13 @@ fn assists(pos: &Position, attacker: Slot, defender: Slot) -> i32 {
 
 /// `block_roll::total_block_dice(pos, false, false)` for an attacker and a defender of two
 /// teams on pitch squares: the same sums with the assists of [`assists`] where both stand
-/// from column 2 on, else the step's own function. (Held to it where assertions run, and by
+/// from column 2 on, else (and for two players of one team) the step's own function. (Held to it where assertions run, and by
 /// the number of dice in the waiting step wherever a check compares the machines.)
 #[inline]
 fn block_dice(pos: &Position) -> i32 {
     let (attacker, defender) = (pos.acting.slot, pos.g.defender);
     let (at, to) = (pos.board.coord(attacker), pos.board.coord(defender));
-    if at.x < 2 || to.x < 2 || !at.is_on_pitch() || !to.is_on_pitch() {
+    if at.x < 2 || to.x < 2 || !at.is_on_pitch() || !to.is_on_pitch() || crate::board::is_home_slot(attacker) == crate::board::is_home_slot(defender) {
         return block_roll::total_block_dice(pos, false, false);
     }
     let a = &pos.players[attacker as usize];

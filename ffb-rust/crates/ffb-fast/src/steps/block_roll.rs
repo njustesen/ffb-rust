@@ -24,8 +24,11 @@
 //! worked, Pro (`canRerollOncePerTurn`) is marked used and one block die replaces the die at
 //! the index. Either way the step waits for the die choice with the source kept.
 //!
-//! Unported: a block on a player of the attacker's own team (before any die is drawn: the
-//! number of dice depends on assist rules that are not ported); the other skill re-rolls
+//! A block on a player of the attacker's own team is held when either has `ignoreBlockAssists`
+//! (Ball & Chain): no assists on either side.
+//!
+//! Unported: any other block on a player of the attacker's own team (before any die is drawn:
+//! the number of dice depends on assist rules that are not ported); the other skill re-rolls
 //! (Hatred, the single-die and multi-dice skills: their commands have no action kind, and a
 //! step loaded with such a source is not entered); a named Pro composition
 //! (`UseNamedProReRollForBlock`, no action kind); a decline while a source is held.
@@ -136,6 +139,11 @@ fn marks(pos: &Position, s: Slot) -> bool {
     c.is_some() && pos.board.player_at(c) == s && pos.board.state(s).is_some_and(|ps| ps.has_tacklezones())
 }
 
+/// `find_block_strength_core`'s same-team clause: either player has `ignoreBlockAssists`.
+fn ignores_block_assists(pos: &Position, a: Slot, b: Slot) -> bool {
+    pos.players[a as usize].has_prop(prop::IGNORE_BLOCK_ASSISTS) || pos.players[b as usize].has_prop(prop::IGNORE_BLOCK_ASSISTS)
+}
+
 /// `ServerUtilPlayer::find_block_strength_of(game, attacker, strength, defender, false)`: the
 /// strength with the assists of the attacker's team-mates next to the defender.
 pub fn block_strength(pos: &Position, attacker: Slot, strength: i32, defender: Slot) -> i32 {
@@ -143,10 +151,13 @@ pub fn block_strength(pos: &Position, attacker: Slot, strength: i32, defender: S
     if defender_coord.is_none() {
         return strength;
     }
-    // Two players of one team (a block on a team-mate) follow other rules; `start` does not
-    // come here with them.
     let attacker_home = is_home_slot(attacker);
     let defender_home = is_home_slot(defender);
+    // A block on a team-mate (a Ball & Chain player's): no assists when either has
+    // `ignoreBlockAssists`; `start` does not come here with any other such pair.
+    if attacker_home == defender_home && ignores_block_assists(pos, attacker, defender) {
+        return strength;
+    }
     // `allows_cancelling_guard(turn_mode) && acting team has the attacker`
     let guard_can_be_cancelled = pos.g.turn_mode != TurnMode::Blitz && pos.is_active_team(attacker);
     let mut total = strength;
@@ -315,10 +326,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     }
     if e.p[NR_OF_DICE] == 0 {
-        // A block on a team-mate: the assist rules of that case are not ported, so the number
-        // of dice is not known.
+        // A block on a team-mate: held when either ignores block assists (Ball & Chain); the
+        // other assist rules of that case are not ported.
         let (a, d) = (pos.acting.slot, pos.g.defender);
-        if a != NO_SLOT && d != NO_SLOT && is_home_slot(a) == is_home_slot(d) {
+        if a != NO_SLOT && d != NO_SLOT && is_home_slot(a) == is_home_slot(d) && !ignores_block_assists(pos, a, d) {
             return Flow::Unported;
         }
         // A skill of the target selection adds a block die: not ported.
@@ -742,7 +753,9 @@ mod tests {
         assert!(packed_die(e.p[BLOCK_ROLL], 2) != 0 && packed_die(e.p[BLOCK_ROLL], 3) == 0);
     }
 
-    /// A block on a team-mate is unported and draws nothing.
+    /// A block on a team-mate is unported and draws nothing, unless one of the two ignores
+    /// block assists (server_util_player.rs `find_block_strength_core`'s same-team clause, the
+    /// goblin bb2025 Fanatic case): then neither side counts assists.
     #[test]
     fn a_block_on_a_team_mate_is_unported() {
         let mut c = game();
@@ -751,6 +764,15 @@ mod tests {
         let mut e = Entry::new(StepId::BlockRoll);
         assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
         assert_eq!((c.dice.calls, e), (0, Entry::new(StepId::BlockRoll)));
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::BallAndChain);
+        c.pos.players[ATT as usize].set_skills(skills);
+        assert!(c.pos.players[ATT as usize].has_prop(prop::IGNORE_BLOCK_ASSISTS));
+        let st = c.pos.players[ATT as usize].stats[stat::ST] as i32;
+        assert_eq!(block_strength(&c.pos, ATT, st, MATE), st);
+        assert_eq!(block_strength(&c.pos, MATE, 3, ATT), 3);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert!(e.p[NR_OF_DICE] != 0);
     }
 
     /// `set_parameter_successful_dauntless`, `set_parameter_double_target_strength`: stored and

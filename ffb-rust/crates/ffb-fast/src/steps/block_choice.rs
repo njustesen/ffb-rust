@@ -11,13 +11,13 @@
 //! (`init_pushback`) publishes the starting square: the defender's square with the direction
 //! from the attacker.
 //!
-//! Unported:
-//! - no result (the engine step would wait without a question);
-//! - Defender Stumbles against a defender without Dodge and with an unused Watch Out
-//!   (`ignoresDefenderStumblesResultForFirstBlock`), or with Dodge and Right Stuff against an
-//!   attacker whose Tackle applies (the option `rightStuffCancelsTackle` is not held);
-//! - a pushback by an attacker with Strip Ball (`forceOpponentToDropBallOnPushback`) of a
-//!   defender on the ball's square.
+//! Against an opponent, a defender without Dodge and with an unused Watch Out!
+//! (`ignoresDefenderStumblesResultForFirstBlock`) is treated as with Dodge, its own cancelling
+//! property standing in for Tackle's. With the option `rightStuffCancelsTackle` a defender who
+//! ignores Tackle when blocked dodges all the same. The pushback comes after the defender's
+//! new state; with Strip Ball it knocks the ball loose (see `init_pushback`).
+//!
+//! Unported: no result (the engine step would wait without a question).
 //!
 //! Not carried: the pushback squares of the field model, which `init_pushback` clears (see
 //! `steps/pushback.rs`), and the report.
@@ -35,7 +35,7 @@ use crate::props::prop;
 use crate::pstate::{PState, FALLING};
 use crate::rules::Ctx;
 use crate::stack::Entry;
-use crate::state::Position;
+use crate::state::{opt, Position};
 use crate::steps::block_ball_and_chain::{state_word, word_state};
 use crate::steps::block_roll::{result, RESULT_NAMES};
 use crate::steps::pushback::square_word;
@@ -79,28 +79,45 @@ fn pack(e: &mut Entry, v: i32, shift: u32, bits: u32, signed: bool) -> bool {
     true
 }
 
-/// `UtilBlockSequence::init_pushback`: `false` for the unported Strip Ball case.
-pub(crate) fn init_pushback(pos: &Position, fx: &mut Fx) -> bool {
+/// The player has a skill (not a temporary grant) with the property
+/// (`player.all_skill_ids().find(..)`).
+fn skill_with(p: &crate::state::PlayerData, pr: crate::props::Prop) -> bool {
+    p.has_prop(pr) && crate::enums::SkillId::ALL.iter().any(|s| p.has_skill(*s) && crate::props::skill_props(*s).has(pr))
+}
+
+/// `UtilBlockSequence::init_pushback`: the starting square, then Strip Ball: an attacker with
+/// a skill that forces the ball loose on a pushback, against a defender of the other team on
+/// the ball's square, knocks it loose (SCATTER_BALL, BALL_KNOCKED_LOOSE) unless the defender
+/// has a skill that cancels it and has tackle zones (in the state he has now).
+pub(crate) fn init_pushback(pos: &Position, fx: &mut Fx) {
     let attacker = pos.acting.slot;
     let defender = pos.g.defender;
     if attacker == NO_SLOT || defender == NO_SLOT {
-        return true;
+        return;
     }
     let from = pos.board.coord(attacker);
     let to = pos.board.coord(defender);
-    if from.is_none() || to.is_none() {
-        return true;
+    if from.is_some() && to.is_some() {
+        // `find_starting_square`: none for two players on one square.
+        let word = match from.direction_to(to) {
+            Some(dir) => square_word(to, dir, pos.g.home_playing, false, false),
+            None => 0,
+        };
+        fx.publish(ParamKey::StartingPushbackSquare, word as i32);
     }
-    if pos.players[attacker as usize].has_prop(prop::FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK) && to == pos.g.ball {
-        return false;
+    let carrier = to.is_some() && to == pos.g.ball;
+    if carrier
+        && is_home_slot(attacker) != is_home_slot(defender)
+        && skill_with(&pos.players[attacker as usize], prop::FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK)
+    {
+        let cancel = skill_with(&pos.players[defender as usize], prop::CANCELS_FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK);
+        let can_prevent = pos.board.state(defender).is_some_and(|s| s.has_tacklezones());
+        if !(cancel && can_prevent) {
+            // The parameter value is the mode's discriminant; the payload value is one more.
+            fx.publish(ParamKey::CatchScatterThrowInMode, crate::steps::catch_scatter_throw_in::mode::SCATTER_BALL as i32 - 1);
+            fx.publish(ParamKey::BallKnockedLoose, 1);
+        }
     }
-    // `find_starting_square`: none for two players on one square.
-    let word = match from.direction_to(to) {
-        Some(dir) => square_word(to, dir, pos.g.home_playing, false, false),
-        None => 0,
-    };
-    fx.publish(ParamKey::StartingPushbackSquare, word as i32);
-    true
 }
 
 /// `start` (`execute_step`).
@@ -134,45 +151,47 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         result::POW_PUSHBACK => {
             if defender != NO_SLOT {
                 let d = &pos.players[defender as usize];
-                if d.has_prop(prop::IGNORE_DEFENDER_STUMBLES_RESULT) {
-                    // Dodge: an attacker who cancels it (Tackle; not one who may block a
-                    // team-mate, against a team-mate) knocks the defender down all the same.
+                // Dodge (`ignoreDefenderStumblesResult`); without it, against an opponent, an
+                // unused Watch Out! (`ignoresDefenderStumblesResultForFirstBlock`) stands in.
+                let blocked_by_opponent = attacker == NO_SLOT || is_home_slot(attacker) != is_home_slot(defender);
+                let dodge = d.has_prop(prop::IGNORE_DEFENDER_STUMBLES_RESULT);
+                let watch_out = !dodge
+                    && blocked_by_opponent
+                    && d.has_unused_prop(&pos.used[defender as usize], prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK);
+                if dodge || watch_out {
+                    // An attacker who cancels it (Tackle; not one who may block a team-mate,
+                    // against a team-mate) knocks the defender down all the same.
+                    let cancel = if watch_out {
+                        prop::CANCELS_IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK
+                    } else {
+                        prop::CANCELS_IGNORE_DEFENDER_STUMBLES_RESULT
+                    };
                     let tackle = attacker != NO_SLOT && {
                         let a = &pos.players[attacker as usize];
-                        a.has_prop(prop::CANCELS_IGNORE_DEFENDER_STUMBLES_RESULT)
+                        a.has_prop(cancel)
                             && !(a.has_prop(prop::CAN_BLOCK_SAME_TEAM_PLAYER) && is_home_slot(attacker) == is_home_slot(defender))
                     };
-                    if !tackle {
+                    // `rightStuffCancelsTackle` with a defender who ignores Tackle when blocked.
+                    let right_stuff = pos.g.options & opt::RIGHT_STUFF_CANCELS_TACKLE != 0 && d.has_prop(prop::IGNORE_TACKLE_WHEN_BLOCKED);
+                    if !tackle || right_stuff {
                         return Flow::Goto(Label::from_u8(e.p[GOTO_ON_DODGE] as u8));
                     }
-                    // The option `rightStuffCancelsTackle` is not held.
-                    if d.has_prop(prop::IGNORE_TACKLE_WHEN_BLOCKED) {
-                        return Flow::Unported;
-                    }
-                } else if d.has_unused_prop(&pos.used[defender as usize], prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
-                    return Flow::Unported;
                 }
             }
-            if !init_pushback(pos, fx) {
-                return Flow::Unported;
-            }
             fall(pos);
+            init_pushback(pos, fx);
             Flow::Goto(pushback)
         }
         result::POW => {
-            if !init_pushback(pos, fx) {
-                return Flow::Unported;
-            }
             fall(pos);
+            init_pushback(pos, fx);
             Flow::Goto(pushback)
         }
         result::PUSHBACK => {
-            if !init_pushback(pos, fx) {
-                return Flow::Unported;
-            }
             if defender != NO_SLOT {
                 pos.board.set_state(defender, old_state);
             }
+            init_pushback(pos, fx);
             Flow::Goto(pushback)
         }
         _ => Flow::Unported,
@@ -345,34 +364,65 @@ mod tests {
         skill(&mut c, ATT, &[SkillId::Tackle]);
         assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Goto(Label::PUSHBACK), vec![square()]));
         assert_eq!(c.pos.board.state(DEF), Some(PState(FALLING | BIT_ACTIVE)));
-        // Right Stuff against Tackle hangs on an option that is not held; without Tackle it
-        // does not matter.
+        // Right Stuff against Tackle: Tackle applies unless `rightStuffCancelsTackle` is on;
+        // without Tackle it does not matter.
         let mut c = game();
         skill(&mut c, DEF, &[SkillId::Dodge, SkillId::RightStuff]);
         assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)).0, Flow::Goto(Label::DODGE_BLOCK));
         skill(&mut c, ATT, &[SkillId::Tackle]);
-        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Unported, vec![]));
-        assert_eq!(c.pos.board.state(DEF), Some(PState(BLOCKED | BIT_ACTIVE)));
-        // An unused Watch Out: unported.
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Goto(Label::PUSHBACK), vec![square()]));
+        assert_eq!(c.pos.board.state(DEF), Some(PState(FALLING | BIT_ACTIVE)));
         let mut c = game();
-        skill(&mut c, DEF, &[SkillId::WatchOut]);
-        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Unported, vec![]));
+        skill(&mut c, DEF, &[SkillId::Dodge, SkillId::RightStuff]);
+        skill(&mut c, ATT, &[SkillId::Tackle]);
+        c.pos.g.options |= opt::RIGHT_STUFF_CANCELS_TACKLE;
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Goto(Label::DODGE_BLOCK), vec![]));
+        assert_eq!(c.pos.board.state(DEF), Some(PState(BLOCKED | BIT_ACTIVE)));
     }
 
-    /// Strip Ball on the carrier and a step without a result are unported.
+    /// The Watch Out tests of `execute_step` (`uses_watch_out`): an unused Watch Out! of a
+    /// defender without Dodge dodges a stumble of an opponent (the skill is not marked here);
+    /// used, or against a team-mate, he falls.
+    #[test]
+    fn an_unused_watch_out_dodges_a_stumble() {
+        let mut c = game();
+        skill(&mut c, DEF, &[SkillId::WatchOut]);
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)), (Flow::Goto(Label::DODGE_BLOCK), vec![]));
+        assert!(!c.pos.used[DEF as usize].has(SkillId::WatchOut));
+        c.pos.used[DEF as usize].insert(SkillId::WatchOut);
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)).0, Flow::Goto(Label::PUSHBACK));
+        let mut c = game();
+        skill(&mut c, 2, &[SkillId::WatchOut]);
+        c.pos.board.set_coord(2, Coord::new(6, 6));
+        c.pos.board.set_state(2, PState(BLOCKED | BIT_ACTIVE));
+        c.pos.board.remove_coord(DEF);
+        c.pos.g.defender = 2;
+        assert_eq!(run(&mut c, &mut step(result::POW_PUSHBACK)).0, Flow::Goto(Label::PUSHBACK));
+    }
+
+    /// `init_pushback` Strip Ball (`util_block_sequence.rs`): a carrier of the other team is
+    /// stripped (SCATTER_BALL, BALL_KNOCKED_LOOSE) after his new state; Sure Hands with tackle
+    /// zones cancels it, a fallen Sure Hands carrier is stripped all the same.
+    #[test]
+    fn strip_ball_knocks_the_ball_loose() {
+        let loose = [
+            square(),
+            (ParamKey::CatchScatterThrowInMode, crate::steps::catch_scatter_throw_in::mode::SCATTER_BALL as i32 - 1),
+            (ParamKey::BallKnockedLoose, 1),
+        ];
+        let mut c = game();
+        skill(&mut c, ATT, &[SkillId::StripBall]);
+        assert_eq!(run(&mut c, &mut step(result::PUSHBACK)), (Flow::Goto(Label::PUSHBACK), vec![square()]));
+        c.pos.g.ball = Coord::new(6, 6);
+        assert_eq!(run(&mut c, &mut step(result::PUSHBACK)), (Flow::Goto(Label::PUSHBACK), loose.to_vec()));
+        skill(&mut c, DEF, &[SkillId::SureHands]);
+        assert_eq!(run(&mut c, &mut step(result::PUSHBACK)), (Flow::Goto(Label::PUSHBACK), vec![square()]));
+        assert_eq!(run(&mut c, &mut step(result::POW)), (Flow::Goto(Label::PUSHBACK), loose.to_vec()));
+    }
+
+    /// A step without a result is unported.
     #[test]
     fn the_unported_branches_change_nothing() {
-        let skilled = |slot: Slot, id: SkillId| {
-            let mut c = game();
-            skill(&mut c, slot, &[id]);
-            c
-        };
-        let mut c = skilled(ATT, SkillId::StripBall);
-        assert_eq!(run(&mut c, &mut step(result::PUSHBACK)).0, Flow::Goto(Label::PUSHBACK));
-        let mut c = skilled(ATT, SkillId::StripBall);
-        c.pos.g.ball = Coord::new(6, 6);
-        assert_eq!(run(&mut c, &mut step(result::PUSHBACK)), (Flow::Unported, vec![]));
-        assert_eq!(c.pos.board.state(DEF), Some(PState(BLOCKED | BIT_ACTIVE)));
         let mut c = game();
         let mut e = step(result::POW);
         assert_eq!(give(&mut e, ParamKey::BlockResult, -1), Recv::Pass);

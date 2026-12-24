@@ -977,15 +977,26 @@ pub fn handle_ttm_crowd<D: Dice>(ctx: &mut Ctx<D>, thrown: Slot) -> Option<Injur
 /// none; Claws alone (armour above 8 breaks on 8); Mighty Blow alone (an attacker who is not
 /// distracted adds its value to the armour roll the dice did not break, else to the injury
 /// roll); Claws with Mighty Blow (Claws alone first, then Mighty Blow with them, or in their
-/// place under `clawDoesNotStack`). `None`: an outcome or a pair that is not held: a chainsaw,
-/// an injury modification skill of the attacker, a defender that is not plain.
+/// place under `clawDoesNotStack`). A Ball & Chain defender (`placedProneCausesInjuryRoll`) has
+/// his armour broken without a roll, Mighty Blow on the injury roll; `convertStunToKO` makes a
+/// STUNNED a KNOCKED_OUT, and such a knocked-out Ball & Chain player gets no apothecary.
+/// `None`: an outcome or a pair that is not held: a chainsaw, an injury modification skill of
+/// the attacker, a defender with Dwarfen Grit or a property that ignores the first armour
+/// break or prevents armour or injury modifications.
 pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
     if attacker as usize >= SLOTS || defender as usize >= SLOTS {
         return None;
     }
     let a = &ctx.pos.players[attacker as usize];
     let d = &ctx.pos.players[defender as usize];
-    if !plain_but_chainsaw(d) || has_modification_skill(a) {
+    // Ball & Chain (`placedProneCausesInjuryRoll`, `convertStunToKO`): held here (below).
+    let ball_and_chain = d.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
+    let convert_stun = d.has_prop(prop::CONVERT_STUN_TO_K_O);
+    let held = !(d.has_skill(SkillId::DwarfenGrit)
+        || d.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
+        || d.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
+        || d.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS));
+    if !held || has_modification_skill(a) {
         return None;
     }
     let av = ctx.pos.av(defender) as i32;
@@ -1002,12 +1013,14 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
     let mighty_blow = if opponents && a.has_skill(SkillId::MightyBlow) && !distracted { Some(a.mighty_blow as i32) } else { None };
     let no_stack = ctx.pos.g.options & crate::state::opt::CLAW_DOES_NOT_STACK != 0;
     let mb_stacks = ctx.pos.g.options & crate::state::opt::MB_STACKS_AGAINST_CHAINSAW != 0;
-    let d1 = ctx.dice.d6(RollKind::Armour);
-    let d2 = ctx.dice.d6(RollKind::Armour);
+    // `handle_injury`: the type places a failed armour prone, so a Ball & Chain defender's
+    // armour is broken before the type runs; `armour_roll` then draws nothing and no armour
+    // modifier is used, so Mighty Blow goes on the injury roll.
+    let (d1, d2) = if ball_and_chain { (0, 0) } else { (ctx.dice.d6(RollKind::Armour), ctx.dice.d6(RollKind::Armour)) };
     let sum = d1 + d2;
     // Mighty Blow goes on the armour roll whenever the dice alone did not break it, and then
     // not on the injury roll.
-    let (broken, injury_modifier) = if sum >= av {
+    let (broken, injury_modifier) = if ball_and_chain || sum >= av {
         (true, mighty_blow.unwrap_or(0))
     } else if ignores {
         (false, 0)
@@ -1046,7 +1059,21 @@ pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
         return Some(fallen);
     }
     let base = injury_roll(ctx, defender, injury_modifier)?;
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..fallen }, convert_stun, ball_and_chain)
+}
+
+/// `evaluate_injury_context` with the defender's own properties: `convertStunToKO` makes a
+/// STUNNED a KNOCKED_OUT first; a knocked-out Ball & Chain player (`placedProneCausesInjuryRoll`)
+/// gets no apothecary.
+fn evaluated_converting(pos: &Position, mut injury: Injury, convert_stun: bool, ball_and_chain: bool) -> Option<Injury> {
+    if convert_stun && injury.base == STUNNED {
+        injury.base = KNOCKED_OUT;
+    }
+    let mut injury = evaluated(pos, injury)?;
+    if ball_and_chain && injury.base == KNOCKED_OUT {
+        injury.request = false;
+    }
+    Some(injury)
 }
 
 /// `handle_injury` for `InjuryTypeStab` / `InjuryTypeStabForSpp` with injury modifiers
@@ -2291,6 +2318,31 @@ mod tests {
         let mut c = ctx(&[3, 3], 9);
         c.pos.players[P as usize].set_skills(skills);
         assert_eq!(handle_block(&mut c, A, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
+    }
+
+    /// A Ball & Chain player knocked down in a block (`handle_injury` with `InjuryTypeBlock`,
+    /// which places a failed armour prone: `placedProneCausesInjuryRoll` breaks the armour
+    /// before the type runs; `evaluate_injury_context`: `convertStunToKO`, and no apothecary
+    /// for the knocked-out chain player; no engine test covers the block case, the cases are
+    /// read off that code): no armour dice, the injury roll alone, a stun is a knock-out.
+    #[test]
+    fn a_ball_and_chain_player_is_injured_without_an_armour_roll() {
+        const A: Slot = 40;
+        let mut c = ctx(&[3, 4], 9);
+        with_skill(&mut c, SkillId::BallAndChain);
+        let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
+        assert_eq!(r.map(|i| (i.base, i.armor_broken, i.request)), Some((KNOCKED_OUT, true, false)));
+        assert_eq!(c.dice.main_calls(), 2);
+        // A Mighty Blow attacker's value is on the injury roll; still a knock-out.
+        let mut c = ctx(&[2, 2], 9);
+        with_skill(&mut c, SkillId::BallAndChain);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::MightyBlow);
+        c.pos.players[A as usize].set_skills(skills);
+        c.pos.players[A as usize].mighty_blow = 1;
+        let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
+        assert_eq!(r.map(|i| (i.base, i.armor_broken)), Some((KNOCKED_OUT, true)));
+        assert_eq!(c.dice.main_calls(), 2);
     }
 
     /// `ArmorModifierFactory::find_armor_modifiers` for a defender with

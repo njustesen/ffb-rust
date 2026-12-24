@@ -42,14 +42,14 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,168 | 51 % |
+| Ported (P) | 1,172 | 52 % |
 | PARTIAL | 0 | |
 | b: the step is ported, the test is missing | 1 | 0 % |
-| a: the path is not ported yet | 657 | 29 % |
+| a: the path is not ported yet | 653 | 29 % |
 | c: not applicable to the fast design | 444 | 20 % |
 | d: differential runner only | 0 | |
 
-Of the 1,826 core tests that apply (all but c), 1,168 are ported (64 %). The 657 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. Raising a dead player (12-24 evening) moved 2 rows of step_apothecary.rs from a to P. StepInitBlocking's wait and commands, the block-kind question and the Kick 'em / Putrid Regurgitation marks, and StepEndMoving's block defender, non-moving actions, dispatches and branch-5 tests (12-24) moved 20 rows from a to P: 6 in block, 14 in move. The chainsaw (12-24: StepBlockChainsaw's attack and kickback, StepFoulChainsaw, the chainsaw foul, the activation with and without a defender) moved 4 rows of step_block_chainsaw.rs from a to P. The DIVING_CATCH_CHOICE catcher choice (12-24) moved 3 rows of step_catch_scatter_throw_in.rs from a: 1 to P, 2 to c (they test the 3.2.0 DECLARE_DIVING_CATCH flow). The PickUp failures without a roll (no tackle zones, preventHoldBall / preventPickup) and the Drive Bonus accept on PickUp got fast tests with no engine counterpart. The foul of a victim with Iron Hard Skin and of a fouler or victim with a chainsaw (12-24) got fast tests from injury_type_foul.rs (outside the core: `iron_hard_skin_ignores_foul_assist_modifiers`, `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`, `non_chainsaw_foul_no_chainsaw_modifier`); the load of a waiting Bribes step (`bribes::load_waiting`) is a bridge path with fast tests only. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,826 core tests that apply (all but c), 1,172 are ported (64 %). The 653 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The block family (12-24 night: Strip Ball, Watch Out!, `rightStuffCancelsTackle`, Grab in the dodge choice, the second chainsaw attack, the Ball & Chain move, block and injury) moved 4 rows of block from a to P: 3 in step_block_choice.rs, 1 in step_end_blocking.rs. Raising a dead player (12-24 evening) moved 2 rows of step_apothecary.rs from a to P. StepInitBlocking's wait and commands, the block-kind question and the Kick 'em / Putrid Regurgitation marks, and StepEndMoving's block defender, non-moving actions, dispatches and branch-5 tests (12-24) moved 20 rows from a to P: 6 in block, 14 in move. The chainsaw (12-24: StepBlockChainsaw's attack and kickback, StepFoulChainsaw, the chainsaw foul, the activation with and without a defender) moved 4 rows of step_block_chainsaw.rs from a to P. The DIVING_CATCH_CHOICE catcher choice (12-24) moved 3 rows of step_catch_scatter_throw_in.rs from a: 1 to P, 2 to c (they test the 3.2.0 DECLARE_DIVING_CATCH flow). The PickUp failures without a roll (no tackle zones, preventHoldBall / preventPickup) and the Drive Bonus accept on PickUp got fast tests with no engine counterpart. The foul of a victim with Iron Hard Skin and of a fouler or victim with a chainsaw (12-24) got fast tests from injury_type_foul.rs (outside the core: `iron_hard_skin_ignores_foul_assist_modifiers`, `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`, `non_chainsaw_foul_no_chainsaw_modifier`); the load of a waiting Bribes step (`bribes::load_waiting`) is a bridge path with fast tests only. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
@@ -62,7 +62,7 @@ Per area (core, step/bb2025 by directory):
 
 | Area | Tests | P | PARTIAL | b | a | c | d |
 |---|---|---|---|---|---|---|---|
-| block | 233 | 140 | 0 | 0 | 49 | 44 | 0 |
+| block | 233 | 144 | 0 | 0 | 45 | 44 | 0 |
 | move | 272 | 191 | 0 | 0 | 43 | 38 | 0 |
 | pass | 164 | 87 | 0 | 0 | 46 | 31 | 0 |
 | ttm | 169 | 122 | 0 | 0 | 17 | 30 | 0 |
@@ -77,10 +77,10 @@ Per area (core, step/bb2025 by directory):
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **1,001** | **0** | **1** | **544** | **345** | **0** |
+| **step/bb2025** | **1,891** | **1,005** | **0** | **1** | **540** | **345** | **0** |
 | generators | 213 | 108 | 0 | 0 | 87 | 18 | 0 |
 | skill behaviours | 166 | 59 | 0 | 0 | 26 | 81 | 0 |
-| **Core total** | **2,270** | **1,168** | **0** | **1** | **657** | **444** | **0** |
+| **Core total** | **2,270** | **1,172** | **0** | **1** | **653** | **444** | **0** |
 
 Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 13, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (22), and the unported branches of ported steps (the rest).
 
@@ -88,16 +88,17 @@ Confidence of the matching: see the end of Part 4.
 
 ## Part 1: core scope, per engine file
 
-### step/bb2025/block (233 tests: P 117, a 72, c 44)
+### step/bb2025/block (233 tests: P 144, a 45, c 44)
 
 **step_block_chainsaw.rs** (9: P 7, a 1, c 1). Fast: `block_chainsaw.rs`.
 - P: not_using_chainsaw_returns_next_step, using_chainsaw_but_player_has_no_skill_returns_next_step, set_parameter_using_chainsaw_accepted (`a_block_that_is_no_chainsaw_attack_goes_on`); successful_hit_publishes_drop_player_context, successful_hit_clears_defender_selected_blitz_target (`a_successful_chainsaw_hits_the_defender`); failed_hit_publishes_steady_footing_context, the_kickback_needs_an_armour_break_only_before_the_switch (the switch on; `a_failed_chainsaw_kicks_back`).
 - a (the "for SPP" type is not made; checked by `the_attacks_not_held_are_unported`): successful_hit_with_grants_spp_skill_uses_spp_injury_type.
 - c: json_round_trip.
 
-**step_block_choice.rs** (16: P 9, a 4, c 3). Fast: `block_choice.rs`.
+**step_block_choice.rs** (16: P 12, a 1, c 3). Fast: `block_choice.rs`.
+- P (12-24, Strip Ball in `init_pushback`): strip_ball_pushing_carrier_knocks_ball_loose, strip_ball_cancelled_by_sure_hands_with_tacklezones, strip_ball_not_cancelled_when_carrier_has_no_tacklezones (`strip_ball_knocks_the_ball_loose`). Watch Out! and `rightStuffCancelsTackle` (no engine test): `an_unused_watch_out_dodges_a_stumble`, `defender_stumbles_against_dodge`.
 - P: skull_result_sets_attacker_falling_and_next_step (`attacker_down_drops_the_attacker`); both_down_gotos_juggernaut_label (`both_down_goes_to_the_juggernaut_label`); pow_gotos_pushback_label, pushback_gotos_pushback_label (`the_three_pushing_results_start_the_pushback`); pow_pushback_defender_no_dodge_falls_and_goto_pushback, pow_pushback_defender_has_dodge_no_attacker_tackle_goes_to_dodge_label, pow_pushback_defender_has_dodge_attacker_has_tackle_goes_to_pushback (`defender_stumbles_against_dodge`); set_parameter_block_result_accepted, set_parameter_old_defender_state_accepted (`the_parameters_are_stored`).
-- a (Strip Ball, and a step without a result, are unported; checked by `the_unported_branches_change_nothing`): no_block_result_stays_cont, strip_ball_pushing_carrier_knocks_ball_loose, strip_ball_cancelled_by_sure_hands_with_tacklezones, strip_ball_not_cancelled_when_carrier_has_no_tacklezones.
+- a (a step without a result is unported; checked by `the_unported_branches_change_nothing`): no_block_result_stays_cont.
 - c (reports and events): pow_result_emits_report_block_choice, skull_result_emits_report_block_choice, tackle_cancels_dodge_emits_cancel_dodge_skill_use.
 
 **step_block_roll.rs** (51: P 34, a 9, c 8). Fast: `block_roll.rs`.
@@ -117,11 +118,12 @@ Confidence of the matching: see the end of Part 4.
 - a: a_stood_up_blitzer_chomps_from_the_switch_on, set_parameter_goto_label_on_end_accepted, chomp_roll_success_minimum_roll_is_3, chomp_roll_re_rolled_flag_set_when_re_rolled_action_is_chomp, decline_reroll_clears_re_roll_source.
 - c: json_round_trip.
 
-**step_end_blocking.rs** (33: P 20, a 8, c 5). Fast: `end_blocking.rs`.
+**step_end_blocking.rs** (33: P 21, a 7, c 5). Fast: `end_blocking.rs`.
+- P (12-24, the second chainsaw attack): maximum_carnage_needs_the_skill_unused (`maximum_carnage_attacks_again`). The Ball & Chain move and the Watch Out! mark (no engine test): `a_ball_and_chain_move_goes_on`, `a_regular_block_spends_watch_out`.
 - P (12-24): use_skill_hit_and_run_flag_set_then_overridden_by_execute (`hit_and_run_is_asked_and_declined`: the used answer pushes the HitAndRun step over this one).
 - P: default_state_pushes_end_player_action_sequence, normal_path_no_special_skills_pushes_end_player_action, no_putrid_regurgitation_skill_auto_declines_and_proceeds, pile_driver_disabled_when_no_knocked_down_players (`a_plain_block_ends_the_action`); end_turn_clears_defender_and_pushes_end_player_action, end_turn_sequence_carries_end_turn_flag, end_player_action_clears_defender_and_pushes_sequence, an_ended_block_leaves_the_defender_blocked_until_deselection (`the_early_end_keeps_the_block_states`); remove_player_block_states_resets_blocked_to_standing, remove_player_block_states_defender_prone_restored, remove_player_block_states_non_blocked_player_unchanged (`the_block_states_are_taken_back`); no_hit_and_run_skill_auto_declines_and_proceeds (`hit_and_run_is_asked_and_declined`); set_parameter_all_bool_flags_accepted, set_parameter_old_defender_state_accepted, set_parameter_unrecognised_returns_false, set_parameter_injury_result_adds_defender_to_knocked_down, set_parameter_injury_result_no_defender_id_accepted, check_forgo_propagates_to_end_feeding (`the_parameters_are_consumed_as_in_the_engine`).
 - P (closed 12-24): check_touchdown_sets_end_turn (`a_plain_block_ends_the_action`).
-- a: a_vomit_blitz_moves_on_only_before_the_switch, set_parameter_target_player_id_adds_to_multi_block_list (`Recv::Unknown`), select_player_non_empty_sets_target_and_triggers_pile_driver_check, select_player_empty_id_disables_pile_driver, maximum_carnage_needs_the_skill_unused, putrid_regurgitation_used_pushes_the_block_and_starts_it, a_blitzer_with_a_spent_putrid_regurgitation_moves_on_as_blitz_move, pile_driver_true_pushes_pile_driver_sequence_and_returns_early.
+- a: a_vomit_blitz_moves_on_only_before_the_switch, set_parameter_target_player_id_adds_to_multi_block_list (`Recv::Unknown`), select_player_non_empty_sets_target_and_triggers_pile_driver_check, select_player_empty_id_disables_pile_driver, putrid_regurgitation_used_pushes_the_block_and_starts_it, a_blitzer_with_a_spent_putrid_regurgitation_moves_on_as_blitz_move, pile_driver_true_pushes_pile_driver_sequence_and_returns_early.
 - c: use_skill_without_matching_property_adds_no_report, use_skill_without_matching_property_report_count_is_zero, use_skill_add_block_die_without_target_selection_state_adds_no_report, a_frenzy_blitz_with_an_unused_add_block_die_skill_decorates_the_second_block, a_blitzer_moving_on_decorates_without_the_old_target_selection (dice decorations).
 
 **step_followup.rs** (12: P 7, a 2, c 3). Fast: `followup.rs`.

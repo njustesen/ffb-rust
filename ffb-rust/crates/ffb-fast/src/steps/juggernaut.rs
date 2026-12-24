@@ -17,8 +17,7 @@
 //! - used: the defender gets his old state back, BLOCK_RESULT Push Back is published, then
 //!   the pushback (`block_choice::init_pushback`), and the step goes to its success label.
 //!
-//! Unported: the pushback by an attacker with Strip Ball of a defender on the ball's square
-//! (`init_pushback`).
+//! The pushback strips the ball as `init_pushback` says (Strip Ball).
 //!
 //! Not carried: the skill-use reports, the dialog, the pushback squares of the field model
 //! (see `steps/pushback.rs`).
@@ -78,9 +77,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 pos.board.set_state(defender, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
             }
             fx.publish(ParamKey::BlockResult, result::PUSHBACK);
-            if !init_pushback(pos, fx) {
-                return Flow::Unported;
-            }
+            init_pushback(pos, fx);
             Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8))
         }
     }

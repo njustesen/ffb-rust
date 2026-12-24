@@ -49,9 +49,9 @@
 //!      is used without a question) and `BlockDodge` holds the old state `BlockChoice` holds.
 //!
 //!    Kept apart: the Strip Ball pushback of a defender on the ball's square (`init_pushback`
-//!    is unported there, and the halted entry holds the result), Right Stuff against Tackle and
-//!    an unused Watch Out without Dodge (unported), Grab against Dodge (unported), the Dodge
-//!    question, and a stack whose top is not `BlockChoice`.
+//!    knocks the ball loose), Right Stuff against Tackle and an unused Watch Out without Dodge,
+//!    Grab against Dodge (not read here), the Dodge question, and a stack whose top is not
+//!    `BlockChoice`.
 //! 3. **Both Down (2) with Attacker Down (1)** (`both_down_is_skull`) when the Both Down
 //!    branch does exactly what the Attacker Down arm does (the defender gets his old state
 //!    back, the attacker is FALLING, the stack is cut to the label of the jump under
@@ -629,15 +629,16 @@ fn stumble_class(pos: &Position, entries: &[Entry]) -> u8 {
     if pos.board.state(defender).is_none() {
         return face::STUMBLE;
     }
-    // `block_choice::init_pushback` answers false (unported) for the Strip Ball pushback: every
-    // pushing face halts there with its result held.
+    // The Strip Ball pushback of a defender on the ball's square (`block_choice::init_pushback`
+    // knocks the ball loose): kept apart, not read here.
     let from = pos.board.coord(attacker);
     let to = pos.board.coord(defender);
     if from.is_some() && to.is_some() && a.has_prop(prop::FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK) && to == pos.g.ball {
         return face::STUMBLE;
     }
     if !d.has_prop(prop::IGNORE_DEFENDER_STUMBLES_RESULT) {
-        // No Dodge: the fall and the pushback, as POW; an unused Watch Out halts unported.
+        // No Dodge: the fall and the pushback, as POW; an unused Watch Out (which dodges an
+        // opponent's stumble) is kept apart.
         if d.has_unused_prop(&pos.used[defender as usize], prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
             return face::STUMBLE;
         }
@@ -646,7 +647,8 @@ fn stumble_class(pos: &Position, entries: &[Entry]) -> u8 {
     let tackle = a.has_prop(prop::CANCELS_IGNORE_DEFENDER_STUMBLES_RESULT)
         && !(a.has_prop(prop::CAN_BLOCK_SAME_TEAM_PLAYER) && is_home_slot(attacker) == is_home_slot(defender));
     if tackle {
-        // Tackle: the fall and the pushback, as POW; against Right Stuff it halts unported.
+        // Tackle: the fall and the pushback, as POW; against Right Stuff (which dodges under
+        // `rightStuffCancelsTackle`) kept apart.
         return if d.has_prop(prop::IGNORE_TACKLE_WHEN_BLOCKED) { face::STUMBLE } else { face::POW };
     }
     // The jump to the dodge label: `BlockDodge` runs at once and its Next lands on the entry the
@@ -660,7 +662,8 @@ fn stumble_class(pos: &Position, entries: &[Entry]) -> u8 {
     if dodge.step != StepId::BlockDodge || k + 1 != j || dodge.p[block_dodge::USING_DODGE] != 0 || dodge.p[block_dodge::ASK_FOR_SKILL] != 0 {
         return face::STUMBLE;
     }
-    // `block_dodge::start`: Grab halts unported.
+    // Grab (`block_dodge::find_dodge_choice` reads the grab squares on a block action): kept
+    // apart.
     if a.has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE) || a.has_skill(SkillId::Grab) {
         return face::STUMBLE;
     }

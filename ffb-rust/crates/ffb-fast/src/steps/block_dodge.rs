@@ -2,7 +2,7 @@
 //! hook of `skill_behaviour/mixed/abstract_dodging_behaviour.rs` (Dodge, then Watch Out) and
 //! `UtilBlockSequence::init_pushback`.
 //!
-//! Ported: the whole step for an attacker without Grab. The first run decides whether the
+//! Ported: the whole step. The first run decides whether the
 //! defender's coach is asked (`ask_for_dodge` of the newest revision with the coach setting
 //! `setting.dodgeBlock` unset, which is `find_dodge_choice`): a chain push, a pushback square
 //! on the edge of the pitch, or one in the attacker's half in his first turn after the
@@ -11,11 +11,12 @@
 //! the defender gets his old state back; else he is FALLING. Then the pushback
 //! (`block_choice::init_pushback`).
 //!
+//! Grab (`canPushBackToAnySquare`) on a block action against a defender without Side Step:
+//! the risk of the question is read from the grab squares (every free square next to the
+//! defender; the multiple-block target squares they skip are empty in every entered game).
+//!
 //! Unported:
-//! - an attacker with Grab (`canPushBackToAnySquare`): its squares read the multiple-block
-//!   target squares, which the position does not hold;
 //! - a defender with Dodge or an unused Watch Out and no old defender state;
-//! - the Strip Ball case of the pushback (see `block_choice`);
 //! - any command but the skill-use answer.
 //!
 //! Not carried: the coach setting `setting.dodgeBlock` (the bridge refuses a game that has
@@ -76,28 +77,38 @@ pub(crate) fn find_dodge_choice(pos: &Position) -> bool {
     let free = |c: &crate::geom::Coord| c.is_on_pitch() && pos.board.player_at(*c) == NO_SLOT;
     if squares.iter().any(free) {
         let first_turn = pos.turn[!is_home_slot(attacker) as usize].flag(td::FIRST_TURN_AFTER_KICKOFF);
-        squares.iter().filter(|c| free(c)).any(|c| {
+        let risky = |c: &crate::geom::Coord| {
             let edge = c.y == 0 || c.y == 14 || c.x == 0 || c.x == 25;
             let attacker_half = if is_home_slot(attacker) { c.x <= 12 } else { c.x >= 13 };
             edge || (attacker_half && first_turn)
-        })
+        };
+        // Grab on a block action against a defender without Side Step: the risk is read from
+        // the grab squares (`find_pushback_squares_grab`: every free square next to the
+        // defender on the pitch; the multiple-block target squares are empty).
+        let grab = pos.acting.action.is_some_and(is_block_action)
+            && pos.players[attacker as usize].has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE)
+            && !pos.players[defender as usize].has_prop(prop::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE);
+        if grab {
+            to.neighbours().iter().filter(|c| free(c)).any(risky)
+        } else {
+            squares.iter().filter(|c| free(c)).any(risky)
+        }
     } else {
         // All occupied: a chain push when all three are on the pitch, else no square at all.
         on_pitch == 3
     }
 }
 
+/// `PlayerAction::is_block_action`.
+fn is_block_action(a: crate::enums::PlayerAction) -> bool {
+    use crate::enums::PlayerAction as A;
+    matches!(a, A::Block | A::ViciousVines | A::BreatheFire | A::Chainsaw | A::Stab | A::ProjectileVomit | A::Chomp)
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
-    let attacker = pos.acting.slot;
     let defender = pos.g.defender;
-    if attacker != NO_SLOT {
-        let a = &pos.players[attacker as usize];
-        if a.has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE) || a.has_skill(SkillId::Grab) {
-            return Flow::Unported;
-        }
-    }
     let ask = match e.p[ASK_FOR_SKILL] {
         0 => find_dodge_choice(pos),
         w => w == 2,
@@ -120,9 +131,6 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         using = old.has_tacklezones() as i16 + 1;
     }
-    if !init_pushback(pos, fx) {
-        return Flow::Unported;
-    }
     e.p[ASK_FOR_SKILL] = ask as i16 + 1;
     e.p[USING_DODGE] = using;
     if defender != NO_SLOT {
@@ -134,6 +142,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             pos.board.set_state(defender, state.change_base(FALLING));
         }
     }
+    // After the defender's state: Strip Ball reads it.
+    init_pushback(pos, fx);
     Flow::Next
 }
 
@@ -288,16 +298,36 @@ mod tests {
         assert_eq!(e.p[ASK_FOR_SKILL], 2);
     }
 
-    /// Grab and another command are not held.
+    /// engine: step_block_dodge.rs `is_critical_push` with `use_grab`: Grab on a block action
+    /// against a defender without Side Step reads the risk from the free squares next to the
+    /// defender (here one in the attacker's half in his first turn after the kick-off), not
+    /// from the three behind him; not on a blitz, not against Side Step.
+    #[test]
+    fn grab_reads_the_risk_from_the_grab_squares() {
+        for (action, sidestep, grab, want) in [
+            (PlayerAction::Block, false, false, Flow::Next),
+            (PlayerAction::Block, false, true, Flow::Continue),
+            (PlayerAction::Blitz, false, true, Flow::Next),
+            (PlayerAction::Block, true, true, Flow::Next),
+        ] {
+            let (mut c, mut e) = game(if sidestep { &[SkillId::Dodge, SkillId::Sidestep] } else { &[SkillId::Dodge] });
+            assert_eq!(c.pos.players[DEF as usize].has_prop(prop::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE), sidestep);
+            c.pos.acting.action = Some(action);
+            c.pos.board.set_coord(ATT, Coord::new(11, 7));
+            c.pos.board.set_coord(DEF, Coord::new(12, 7));
+            c.pos.turn[0].set_flag(td::FIRST_TURN_AFTER_KICKOFF, true);
+            if grab {
+                let mut set = SkillSet::EMPTY;
+                set.insert(SkillId::Grab);
+                c.pos.players[ATT as usize].set_skills(set);
+            }
+            assert_eq!(run(&mut c, &mut e).0, want, "{action:?} {sidestep} {grab}");
+        }
+    }
+
+    /// Another command is not held.
     #[test]
     fn the_unported_branches_change_nothing() {
-        let (mut c, mut e) = game(&[SkillId::Dodge]);
-        let mut set = SkillSet::EMPTY;
-        set.insert(SkillId::Grab);
-        c.pos.players[ATT as usize].set_skills(set);
-        let before = e;
-        assert_eq!(run(&mut c, &mut e), (Flow::Unported, vec![]));
-        assert_eq!(e, before);
         let (mut c, mut e) = game(&[SkillId::Dodge]);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
         assert_eq!(c.pos.board.state(DEF), Some(PState(BLOCKED | BIT_ACTIVE)));

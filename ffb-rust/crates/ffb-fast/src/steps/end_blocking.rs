@@ -11,15 +11,21 @@
 //! target selection goes, the action is BLITZ_MOVE and the Move sequence is pushed (the last
 //! defender stays).
 //!
+//! A regular block marks the defender's unused skill that ignores the first Defender Stumbles
+//! (Watch Out!) used, on his own set. A MOVE (the block of a Ball & Chain move) goes on with
+//! the Move sequence when a next move is possible. After a chainsaw attack an unused skill
+//! with `canPerformSecondChainsawAttack` (Maximum Carnage), with another blockable opponent
+//! next to the attacker, makes the action MAXIMUM_CARNAGE and pushes a chainsaw Block (in a
+//! blitz a BlitzBlock) publishing the defender.
+//!
 //! Unported:
-//! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT and BREATHE_FIRE (Kick 'em,
-//!   Vicious Vines, The Flashing Blade, a Ball and Chain move, Multiple Block);
-//! - a block kind but the stab, the vomit and the fire (chainsaw, chomp) on the normal end, and
-//!   ALLOW_SECOND_BLOCK_ACTION. (A stab, a vomit or a fire: no blitz moves on after it; a Frenzy
-//!   block after a stab is a stab again, after a vomit or a fire a plain block; Hit and Run is
-//!   not asked after a vomit or a fire.)
-//! - a defender with an unused skill that ignores the first Defender Stumbles (it is marked
-//!   used here; which skill is not resolved);
+//! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW and
+//!   MOVE (Kick 'em, Vicious Vines, The Flashing Blade, Multiple Block);
+//! - the chomp on the normal end, and ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit
+//!   or a fire: no blitz moves on after it; a Frenzy block after a stab is a stab again, after
+//!   a vomit or a fire a plain block; Hit and Run is not asked after a vomit or a fire.)
+//! - a second chainsaw attack granted as a temporary property (the engine reads the player's
+//!   own skills), and a Watch Out! skill that is not the one skill with its property;
 //! - a Blood Lust follow-up move;
 //! - an attacker whose Horns / Dauntless strength would be taken back, or with a skill that
 //!   fouls after the block (Pile Driver) or vomits after it (Putrid Regurgitation): each is a
@@ -141,10 +147,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let attacker = pos.acting.slot;
     let is_blitz = pos.acting.action == Some(PlayerAction::Blitz);
+    // (A MOVE: the block of a Ball & Chain move; CHAINSAW: the chainsaw action.)
     if !(is_blitz
         || matches!(
             pos.acting.action,
-            Some(PlayerAction::Block) | Some(PlayerAction::Stab) | Some(PlayerAction::ProjectileVomit) | Some(PlayerAction::BreatheFire)
+            Some(PlayerAction::Block)
+                | Some(PlayerAction::Stab)
+                | Some(PlayerAction::ProjectileVomit)
+                | Some(PlayerAction::BreatheFire)
+                | Some(PlayerAction::Chainsaw)
+                | Some(PlayerAction::Move)
         ))
         || attacker == NO_SLOT
     {
@@ -152,12 +164,48 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let regular_block = e.p[FLAGS] & KINDS == 0;
     let using_stab = flag(e, F_USING_STAB);
+    let using_chainsaw = flag(e, F_USING_CHAINSAW);
     // PV_BLITZ_ENDS_ACTIVATION is on: a vomit ends a blitz too.
     let using_vomit = flag(e, F_USING_VOMIT);
     let defender = pos.g.defender;
+    // A regular block: the defender's unused skill that ignores the first Defender Stumbles
+    // (Watch Out!) is marked used, on his own set.
+    let mut stumbles_skill = None;
     if regular_block && defender != NO_SLOT && pos.has_unused_prop(defender, prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
-        return Flow::Unported;
+        match crate::reroll::only_skill_with(pos, defender, prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
+            Some(Some(s)) if !pos.used[defender as usize].has(s) => stumbles_skill = Some(s),
+            _ => return Flow::Unported,
+        }
     }
+    // Every refusal of `rest` comes before it changes anything; this mark is made where the
+    // engine makes it, before them, so it is taken back on a refusal.
+    if let Some(s) = stumbles_skill {
+        pos.used[defender as usize].insert(s);
+    }
+    let flow = rest(ctx, e, fx, is_blitz, regular_block, using_stab, using_chainsaw, using_vomit);
+    if flow == Flow::Unported {
+        if let Some(s) = stumbles_skill {
+            ctx.pos.used[defender as usize].remove(s);
+        }
+    }
+    flow
+}
+
+/// `execute_step` from the touchdown check on.
+#[allow(clippy::too_many_arguments)]
+fn rest<D: Dice>(
+    ctx: &mut Ctx<D>,
+    e: &mut Entry,
+    fx: &mut Fx,
+    is_blitz: bool,
+    regular_block: bool,
+    using_stab: bool,
+    using_chainsaw: bool,
+    using_vomit: bool,
+) -> Flow {
+    let pos = &mut ctx.pos;
+    let attacker = pos.acting.slot;
+    let defender = pos.g.defender;
     let end_turn = e.p[END_TURN] != 0 || check_touchdown(pos);
     if end_turn || e.p[END_PLAYER_ACTION] != 0 {
         e.p[END_TURN] = end_turn as i16;
@@ -171,10 +219,23 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
         return Flow::Unported;
     }
-    // Of the block kinds the stab, the vomit and the fire are held.
-    if e.p[FLAGS] & KINDS & !(F_USING_STAB | F_USING_VOMIT | F_USING_BREATHE_FIRE) != 0 || flag(e, F_ALLOW_SECOND_BLOCK_ACTION) {
+    // Of the block kinds the stab, the chainsaw, the vomit and the fire are held.
+    if e.p[FLAGS] & KINDS & !(F_USING_STAB | F_USING_CHAINSAW | F_USING_VOMIT | F_USING_BREATHE_FIRE) != 0
+        || flag(e, F_ALLOW_SECOND_BLOCK_ACTION)
+    {
         return Flow::Unported;
     }
+    // The second chainsaw attack (`canPerformSecondChainsawAttack`) is read from the player's
+    // own set, without temporary grants (`UtilCards::has_unused_skill_with_property`).
+    let second_chainsaw = if using_chainsaw {
+        let p = &pos.players[attacker as usize];
+        if p.temp_props().has(prop::CAN_PERFORM_SECOND_CHAINSAW_ATTACK) {
+            return Flow::Unported;
+        }
+        pos.has_unused_prop(attacker, prop::CAN_PERFORM_SECOND_CHAINSAW_ATTACK)
+    } else {
+        false
+    };
     let p = &pos.players[attacker as usize];
     let lifts_strength = p.has_prop(prop::ADD_STRENGTH_ON_BLITZ) || p.has_prop(prop::CAN_ROLL_TO_MATCH_OPPONENTS_STRENGTH);
     if lifts_strength && pos.acting.strength != p.stats[stat::ST] as i16 {
@@ -260,7 +321,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // A blitzer who can still move moves on (not after a stab or a vomit, `can_move_on`): the
     // selection goes, the action is BLITZ_MOVE and the Move sequence follows. The last defender
     // stays.
-    if is_blitz && !using_stab && !using_vomit && !flag(e, F_USING_BREATHE_FIRE) && attacker_tacklezones && is_next_move_possible(pos, false) {
+    let next_move_possible = is_next_move_possible(pos, false);
+    if is_blitz && !using_stab && !using_chainsaw && !using_vomit && !flag(e, F_USING_BREATHE_FIRE) && attacker_tacklezones && next_move_possible {
         pos.g.defender = NO_SLOT;
         pos.target = None;
         let jumping = pos.acting.flag(ap::JUMPING);
@@ -273,10 +335,62 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         );
         return Flow::Next;
     }
+    // A Ball & Chain move goes on after its block (the move squares are redone first).
+    if pos.acting.action == Some(PlayerAction::Move) && next_move_possible {
+        let jumping = pos.acting.flag(ap::JUMPING);
+        let _ = crate::moves::update_move_squares(pos, jumping);
+        seqs::move_(
+            fx,
+            &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
+        );
+        return Flow::Next;
+    }
+    // The second chainsaw attack: another blockable opponent next to the attacker, who has
+    // tackle zones, in a blitz with a move left, a chainsaw action, or a rooted blitz.
+    let blitz_with_move_left = is_blitz && next_move_possible;
+    let rooted = pos.board.state(attacker).is_some_and(|s| s.is_rooted());
+    if second_chainsaw
+        && attacker_tacklezones
+        && (blitz_with_move_left || pos.acting.action == Some(PlayerAction::Chainsaw) || (is_blitz && rooted))
+        && other_blockable_opponent(pos, attacker, defender)
+    {
+        let last = pos.g.last_defender;
+        pos.g.defender = NO_SLOT;
+        pos.g.last_defender = defender;
+        if change_player_action(pos, attacker, PlayerAction::MaximumCarnage, false).is_err() {
+            (pos.g.defender, pos.g.last_defender) = (defender, last);
+            return Flow::Unported;
+        }
+        if is_blitz {
+            seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: NO_SLOT, publish_defender: true });
+        } else {
+            seqs::block_publishing_defender(fx, seqs::kinds::CHAINSAW);
+        }
+        return Flow::Next;
+    }
     pos.g.defender = NO_SLOT;
     pos.g.last_defender = NO_SLOT;
     seqs::end_player_action(fx, &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn: false, check_forgo: false });
     Flow::Next
+}
+
+/// `find_adjacent_blockable_players` of the other team next to the attacker holds a player
+/// other than `defender` (`has_valid_other_opponent`).
+fn other_blockable_opponent(pos: &Position, attacker: Slot, defender: Slot) -> bool {
+    let opponents_home = !pos.g.home_playing;
+    for c in pos.board.coord(attacker).neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s == NO_SLOT || s == defender || is_home_slot(s) != opponents_home {
+            continue;
+        }
+        if pos.board.state(s).is_some_and(|st| st.can_be_blocked()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// `can_move_after_block` for an attacker with the property, on a regular block or a stab (the
@@ -769,6 +883,94 @@ mod tests {
         }
     }
 
+    /// `maximum_carnage_needs_the_skill_unused`: after a chainsaw attack an unused Maximum
+    /// Carnage with another blockable opponent next to the attacker becomes the
+    /// MAXIMUM_CARNAGE action and a chainsaw Block publishing the defender (BlitzBlock in a
+    /// blitz); the defender is the last defender. Used, or no other opponent: the action ends.
+    #[test]
+    fn maximum_carnage_attacks_again() {
+        let carnage = |action: PlayerAction| {
+            let mut c = game();
+            c.pos.acting.action = Some(action);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::MaximumCarnage);
+            skills.insert(SkillId::Chainsaw);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.board.set_coord(41, Coord::new(4, 5));
+            c.pos.board.set_state(41, PState(STANDING));
+            let mut e = step();
+            assert_eq!(give(&mut e, ParamKey::UsingChainsaw, 1), Recv::Consumed);
+            (c, e)
+        };
+        let (mut c, mut e) = carnage(PlayerAction::Chainsaw);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::block_publishing_defender(&mut want, seqs::kinds::CHAINSAW);
+        assert_eq!(pushed, want.pushed().to_vec());
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::MaximumCarnage));
+        assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, DEF));
+        // A rooted blitzer: the BlitzBlock sequence.
+        let (mut c, mut e) = carnage(PlayerAction::Blitz);
+        c.pos.board.set_state(ATT, PState(MOVING | BIT_ACTIVE | crate::pstate::BIT_ROOTED));
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::blitz_block(&mut want, &seqs::BlitzBlockParams { block_defender: NO_SLOT, publish_defender: true });
+        assert_eq!(pushed, want.pushed().to_vec());
+        for case in 0..3 {
+            let (mut c, mut e) = carnage(PlayerAction::Chainsaw);
+            match case {
+                0 => c.pos.used[ATT as usize].insert(SkillId::MaximumCarnage),
+                1 => c.pos.board.remove_coord(41),
+                _ => c.pos.acting.action = Some(PlayerAction::Block),
+            }
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next, "case {case}");
+            assert_eq!(pushed, end_seq(false, false), "case {case}");
+            assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT), "case {case}");
+        }
+    }
+
+    /// `execute_step` "MOVE && isNextMovePossible": the block of a Ball & Chain move goes on with
+    /// the Move sequence; the defender stays. Without a move left the action ends.
+    #[test]
+    fn a_ball_and_chain_move_goes_on() {
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::Move);
+        c.pos.acting.current_move = 2;
+        let (flow, pushed) = run(&mut c, &mut step());
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[0].step, StepId::InitMoving);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        assert_eq!(c.pos.g.defender, DEF);
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::Move);
+        c.pos.acting.current_move = 8;
+        let (flow, pushed) = run(&mut c, &mut step());
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, end_seq(false, false));
+    }
+
+    /// `execute_step` "ignoresDefenderStumblesResultForFirstBlock": after a regular block the
+    /// defender's unused Watch Out! is marked used on his own set; not after a stab.
+    #[test]
+    fn a_regular_block_spends_watch_out() {
+        let mut c = game();
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::WatchOut);
+        c.pos.players[DEF as usize].set_skills(skills);
+        assert_eq!(run(&mut c, &mut step()).0, Flow::Next);
+        assert!(c.pos.used[DEF as usize].has(SkillId::WatchOut));
+        let mut c = game();
+        c.pos.players[DEF as usize].set_skills(skills);
+        c.pos.acting.action = Some(PlayerAction::Stab);
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::UsingStab, 1), Recv::Consumed);
+        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
+        assert!(!c.pos.used[DEF as usize].has(SkillId::WatchOut));
+    }
+
     #[test]
     fn the_unported_branches_change_nothing() {
         let skilled = |id: SkillId, slot: Slot| {
@@ -795,11 +997,20 @@ mod tests {
         let mut e = step();
         assert_eq!(give(&mut e, ParamKey::BloodLustAction, PlayerAction::Move as i32), Recv::Consumed);
         cases.push((c, e));
-        for key in [ParamKey::UsingChainsaw, ParamKey::UsingChomp] {
-            let mut e = step();
-            assert_eq!(give(&mut e, key, 1), Recv::Consumed);
-            cases.push((game(), e));
-        }
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::UsingChomp, 1), Recv::Consumed);
+        cases.push((game(), e));
+        // A temporary grant of the second chainsaw attack.
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::Chainsaw);
+        let mut temp = crate::props::PropSet::EMPTY;
+        temp.add(crate::props::skill_props(SkillId::MaximumCarnage));
+        c.pos.players[ATT as usize].set_temp_props(temp);
+        c.pos.board.set_coord(41, Coord::new(4, 5));
+        c.pos.board.set_state(41, PState(STANDING));
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::UsingChainsaw, 1), Recv::Consumed);
+        cases.push((c, e));
         let mut e = step();
         assert_eq!(give(&mut e, ParamKey::AllowSecondBlockAction, 1), Recv::Pass);
         cases.push((game(), e));

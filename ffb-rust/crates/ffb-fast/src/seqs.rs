@@ -233,7 +233,20 @@ pub mod kinds {
 
 /// [`block`] with the block kinds `k` ([`kinds`]).
 pub fn block_with_kinds(fx: &mut Fx, params: &BlockParams, k: u8) {
-    emit(fx, &templates!(2)[block_shape(params)], |seq| block_build(seq, params, k));
+    emit(fx, &templates!(2)[block_shape(params)], |seq| block_build(seq, params, k, false, false));
+}
+
+/// `Block::build_sequence` with `publish_defender` and no defender (the second chainsaw attack
+/// of `StepEndBlocking`), with the block kinds `k`.
+pub fn block_publishing_defender(fx: &mut Fx, k: u8) {
+    let params = BlockParams { block_defender: crate::board::NO_SLOT };
+    emit(fx, &templates!(1)[0], |seq| block_build(seq, &params, k, true, false));
+}
+
+/// [`block`] with `ask_for_block_kind` (the Ball & Chain block of `StepEndMoving` under
+/// `allowSpecialBlocksWithBallAndChain`).
+pub fn block_asking_kind(fx: &mut Fx, params: &BlockParams) {
+    emit(fx, &templates!(2)[block_shape(params)], |seq| block_build(seq, params, 0, false, true));
 }
 
 /// The INIT_BLOCKING parameters of the five block kinds.
@@ -252,7 +265,7 @@ fn block_shape(params: &BlockParams) -> usize {
     (params.block_defender != crate::board::NO_SLOT) as usize
 }
 
-fn block_build(seq: &mut Builder, params: &BlockParams, k: u8) {
+fn block_build(seq: &mut Builder, params: &BlockParams, k: u8, publish_defender: bool, ask_for_block_kind: bool) {
     let fl = Label::END_BLOCKING as i32;
     let defender_dropped = Label::DEFENDER_DROPPED as i32;
     let attacker_dropped = Label::ATTACKER_DROPPED as i32;
@@ -264,8 +277,8 @@ fn block_build(seq: &mut Builder, params: &BlockParams, k: u8) {
         using[2],
         using[3],
         using[4],
-        (K::AskForBlockKind, 0),
-        (K::PublishDefender, 0),
+        (K::AskForBlockKind, ask_for_block_kind as i32),
+        (K::PublishDefender, publish_defender as i32),
         (K::BlockDefenderId, params.block_defender as i32),
     ];
     let has_defender = params.block_defender != crate::board::NO_SLOT;
@@ -1140,7 +1153,8 @@ mod tests {
                 sets.push((BlockParams { block_defender }, k));
             }
         }
-        check("block", &sets, |p| block_shape(&p.0), |seq, p| block_build(seq, &p.0, p.1));
+        check("block", &sets, |p| block_shape(&p.0), |seq, p| block_build(seq, &p.0, p.1, false, false));
+        check("block_asking_kind", &[(BlockParams { block_defender: 3 }, 0), (BlockParams { block_defender: 40 }, 0)], |p| block_shape(&p.0), |seq, p| block_build(seq, &p.0, p.1, false, true));
 
         check("select_blitz_target", &[(), ()], |_| 0, |seq, _| select_blitz_target_build(seq));
         check("end_moving_ending_the_action", &[(), ()], |_| 0, |seq, _| end_moving_ending_the_action_build(seq));
@@ -1292,9 +1306,12 @@ mod tests {
             let p = FoulParams { defender: if i & 1 != 0 { 40 } else { crate::board::NO_SLOT }, using_chainsaw: i & 2 != 0 };
             assert_eq!(pushed(|fx| foul(fx, &p)), whole(|seq| foul_build(seq, &p)));
             let p = BlockParams { block_defender: if i & 1 != 0 { 40 } else { crate::board::NO_SLOT } };
-            assert_eq!(pushed(|fx| block(fx, &p)), whole(|seq| block_build(seq, &p, 0)));
+            assert_eq!(pushed(|fx| block(fx, &p)), whole(|seq| block_build(seq, &p, 0, false, false)));
+            assert_eq!(pushed(|fx| block_asking_kind(fx, &p)), whole(|seq| block_build(seq, &p, 0, false, true)));
             let k = if i & 2 != 0 { kinds::STAB } else { 0 };
-            assert_eq!(pushed(|fx| block_with_kinds(fx, &p, k)), whole(|seq| block_build(seq, &p, k)));
+            assert_eq!(pushed(|fx| block_with_kinds(fx, &p, k)), whole(|seq| block_build(seq, &p, k, false, false)));
+            let none = BlockParams { block_defender: crate::board::NO_SLOT };
+            assert_eq!(pushed(|fx| block_publishing_defender(fx, k)), whole(|seq| block_build(seq, &none, k, true, false)));
         }
     }
 

@@ -488,12 +488,13 @@ pub mod opt {
     pub const CLAW_DOES_NOT_STACK: u32 = 1 << 14;
     /// `mbStacksAgainstChainsaw` (`InjuryTypeBlock::armour_roll`).
     pub const MB_STACKS_AGAINST_CHAINSAW: u32 = 1 << 15;
-    /// `allowSpecialBlocksWithBallAndChain` (`StepEndMoving::ask_for_block_kind`). Carried,
-    /// not read yet.
+    /// `allowSpecialBlocksWithBallAndChain` (`StepEndMoving::ask_for_block_kind`).
     pub const ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN: u32 = 1 << 16;
     /// `allowSpecialActionsFromProne` (the throw team-mate test of a prone thrower in
-    /// `StepEndMoving`). Carried, not read yet.
+    /// `StepEndMoving`).
     pub const ALLOW_SPECIAL_ACTIONS_FROM_PRONE: u32 = 1 << 17;
+    /// `rightStuffCancelsTackle` is "true" (`StepBlockChoice`: `options.get(..) == Some("true")`).
+    pub const RIGHT_STUFF_CANCELS_TACKLE: u32 = 1 << 18;
 }
 
 /// `Scalars::chainsaw_turnover`: the value of the option CHAINSAW_TURNOVER as

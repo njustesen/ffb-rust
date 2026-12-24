@@ -7,12 +7,12 @@
 //! the dispatched player action (`do_dispatch_player_action`).
 //!
 //! The block defender (branch 2: the Ball and Chain player's move into a player) gets the
-//! Block sequence.
+//! Block sequence; under `allowSpecialBlocksWithBallAndChain` a player with a block
+//! alternative against a defender neither prone nor stunned gets it with `ask_for_block_kind`,
+//! and the defender is set. A prone thrower passes the throw team-mate test only under
+//! `allowSpecialActionsFromProne`.
 //!
-//! Unported: in branch 2 a block alternative against a defender neither prone nor stunned
-//! (`ask_for_block_kind` reads the option `allowSpecialBlocksWithBallAndChain`, not carried),
-//! the Punt sequence, the throw team-mate test of a prone thrower (the option
-//! `allowSpecialActionsFromProne`, not carried).
+//! Unported: the Punt sequence.
 //!
 //! Payload: end turn (bit 0) and the blood lust action (bits 8 to 14), end player action (bit
 //! 0) and the block defender (bits 8 to 14), feeding allowed (the value + 1; 0 = `None`),
@@ -34,7 +34,7 @@ use crate::rules::Ctx;
 use crate::select::has_ball;
 use crate::seqs::{self, BlitzMoveParams, EndPlayerActionParams, MoveParams};
 use crate::stack::Entry;
-use crate::state::{ap, Position};
+use crate::state::{ap, opt, Position};
 use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
 
 /// Bit 0: `end_turn`. Bits 8 to 14: `bloodlust_action` (JSON `playerAction`), 0 = none, else the
@@ -201,25 +201,26 @@ fn can_foul(pos: &Position, slot: Slot) -> bool {
 /// StepEndMoving (bb2025 `TtmMechanic`): the kicker can kick team-mates (the thrower: is not
 /// prone and can throw team-mates; no strength test, TTM_NO_STRENGTH_REQUIREMENT being on), and
 /// a player of the active team on a square next to him (`neighbours`, off the pitch too) can be
-/// thrown and is not pinned. `Err`: a thrower that is prone (the option for special actions
-/// from prone is not carried).
-fn can_ttm(pos: &Position, slot: Slot, kick: bool) -> Result<bool, Unported> {
+/// thrown and is not pinned. A prone thrower can throw only under
+/// `allowSpecialActionsFromProne` (`TtmMechanic::can_throw`).
+fn can_ttm(pos: &Position, slot: Slot, kick: bool) -> bool {
     let p = &pos.players[slot as usize];
     if kick {
         if !p.has_prop(prop::CAN_KICK_TEAM_MATES) {
-            return Ok(false);
+            return false;
         }
     } else {
-        if !p.has_prop(prop::CAN_THROW_TEAM_MATES) {
-            return Ok(false);
+        let from_prone = pos.g.options & opt::ALLOW_SPECIAL_ACTIONS_FROM_PRONE != 0;
+        if pos.board.state(slot).is_some_and(|st| st.is_prone()) && !from_prone {
+            return false;
         }
-        if pos.board.state(slot).is_some_and(|st| st.is_prone()) {
-            return Err(Unported("throw team-mate from prone"));
+        if !p.has_prop(prop::CAN_THROW_TEAM_MATES) {
+            return false;
         }
     }
     let at = pos.board.coord(slot);
     if at.is_none() {
-        return Ok(false);
+        return false;
     }
     let mut found = false;
     for c in at.neighbours() {
@@ -234,7 +235,7 @@ fn can_ttm(pos: &Position, slot: Slot, kick: bool) -> Result<bool, Unported> {
             found = true;
         }
     }
-    Ok(found)
+    found
 }
 
 /// `move_start` as nine bits: 0 = none, the square index + 1 (1..=390), [`START_UNHELD`] for
@@ -326,14 +327,17 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // Branch 2: a block defender (the Ball and Chain player's move into a player) is blocked.
     let defender = block_defender_of(e);
     if defender != NO_SLOT {
-        // `ask_for_block_kind` needs the option `allowSpecialBlocksWithBallAndChain`, which is
-        // not carried: unported where it would matter (a block alternative against a defender
-        // that is neither prone nor stunned).
+        // `ask_for_block_kind`: under `allowSpecialBlocksWithBallAndChain`, a player with a block
+        // alternative against a defender neither prone nor stunned; the defender is set then.
+        let special = pos.g.options & opt::ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN != 0;
         let alternative = slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::PROVIDES_BLOCK_ALTERNATIVE);
-        if alternative && pos.board.state(defender).is_some_and(|st| !st.is_prone_or_stunned()) {
-            return Flow::Unported;
+        let params = seqs::BlockParams { block_defender: defender };
+        if special && alternative && pos.board.state(defender).is_some_and(|st| !st.is_prone_or_stunned()) {
+            pos.g.defender = defender;
+            seqs::block_asking_kind(fx, &params);
+        } else {
+            seqs::block(fx, &params);
         }
-        seqs::block(fx, &seqs::BlockParams { block_defender: defender });
         return Flow::Next;
     }
     // Branch 3: a non-moving action pushes its own sequence (with the game's defender, which
@@ -389,10 +393,7 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             _ => None,
         };
         let own_test = match (action, ttm) {
-            (_, Some(kick)) => match can_ttm(pos, slot, kick) {
-                Ok(v) => v,
-                Err(Unported(_)) => return Flow::Unported,
-            },
+            (_, Some(kick)) => can_ttm(pos, slot, kick),
             (Some(PlayerAction::HandOverMove), _) => can_hand_over(pos, slot),
             (Some(PlayerAction::PassMove), _) | (Some(PlayerAction::PuntMove), _) => carries,
             (Some(PlayerAction::FoulMove), _) => can_foul(pos, slot),
@@ -847,8 +848,9 @@ mod tests {
     /// `block_defender_without_option_does_not_set_defender_id`,
     /// `block_defender_with_option_enabled_but_player_lacks_alt_skill_does_not_set_defender_id`:
     /// a held block defender gets the Block sequence against him (no block kind asked, the
-    /// game's defender left alone). A block alternative against a standing defender depends on
-    /// the option, which is not carried.
+    /// game's defender left alone). With `allowSpecialBlocksWithBallAndChain` a block
+    /// alternative against a defender neither prone nor stunned asks for the block kind and
+    /// sets the defender (read off `execute_step` branch 2; no engine test has the skill).
     #[test]
     fn a_block_defender_is_blocked() {
         let mut c = ctx();
@@ -863,13 +865,20 @@ mod tests {
         let mut want = Box::new(Fx::new());
         seqs::block(&mut want, &seqs::BlockParams { block_defender: 40 });
         assert_eq!(pushed, want.pushed().to_vec());
-        // With a block alternative (Stab): unported against a standing defender.
+        // With a block alternative (Stab): the plain block without the option.
         let mut skills = *c.pos.players[3].skills();
         skills.insert(SkillId::Stab);
         c.pos.players[3].set_skills(skills);
-        assert_eq!(run(&mut c, &mut e).0, Flow::Unported);
+        assert_eq!(run(&mut c, &mut e), (Flow::Next, pushed.clone()));
+        assert_eq!(c.pos.g.defender, NO_SLOT);
+        c.pos.g.options |= opt::ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN;
+        let mut want = Box::new(Fx::new());
+        seqs::block_asking_kind(&mut want, &seqs::BlockParams { block_defender: 40 });
+        assert_eq!(run(&mut c, &mut e), (Flow::Next, want.pushed().to_vec()));
+        assert_eq!(c.pos.g.defender, 40);
         c.pos.board.set_state(40, PState(PRONE));
-        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
+        assert_eq!(run(&mut c, &mut e), (Flow::Next, pushed.clone()));
+        assert_eq!(c.pos.g.defender, NO_SLOT);
         // The end of the action comes first.
         set_param(&mut e, &Param { key: ParamKey::EndPlayerAction, v: 1 });
         assert_eq!(block_defender_of(&e), 40);
@@ -964,13 +973,22 @@ mod tests {
         assert!(!go_on(PlayerAction::KickTeamMateMove, &mate));
         assert!(go_on(PlayerAction::KickTeamMateMove, &kickable));
         assert!(!go_on(PlayerAction::ThrowTeamMateMove, &kickable));
-        // A prone thrower depends on an option that is not carried.
-        let mut c = ctx();
-        mover(&mut c, at, 6, 6);
-        c.pos.board.set_state(3, PState(PRONE | BIT_ACTIVE));
-        c.pos.acting.action = Some(PlayerAction::ThrowTeamMateMove);
-        give_skill(&mut c, 3, SkillId::ThrowTeamMate);
-        assert_eq!(run(&mut c, &mut Entry::new(StepId::EndMoving)).0, Flow::Unported);
+        // Throw team-mate (bb2025 `TtmMechanic::can_throw`): a prone thrower only under
+        // `allowSpecialActionsFromProne`.
+        let throwable = |c: &mut Ctx<SeededDice>, prone: bool, option: bool| {
+            mate(c);
+            give_skill(c, 3, SkillId::ThrowTeamMate);
+            give_skill(c, 4, SkillId::RightStuff);
+            if prone {
+                c.pos.board.set_state(3, PState(PRONE | BIT_ACTIVE));
+            }
+            if option {
+                c.pos.g.options |= opt::ALLOW_SPECIAL_ACTIONS_FROM_PRONE;
+            }
+        };
+        assert!(go_on(PlayerAction::ThrowTeamMateMove, &|c| throwable(c, false, false)));
+        assert!(!go_on(PlayerAction::ThrowTeamMateMove, &|c| throwable(c, true, false)));
+        assert!(go_on(PlayerAction::ThrowTeamMateMove, &|c| throwable(c, true, true)));
     }
 
     #[test]

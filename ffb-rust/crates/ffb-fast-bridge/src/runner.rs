@@ -80,6 +80,22 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
         format!("[{}{plain}]", held.join(" "))
     };
     match step {
+        StepId::BlockChoice | StepId::BlockDodge | StepId::BlockRoll => {
+            use ffb_fast::props::prop;
+            let (d, a) = (pos.g.defender, pos.acting.slot);
+            let has = |s: u8, pr| s != NO_SLOT && pos.players[s as usize].has_prop(pr);
+            format!(
+                ", payload {:?}, attacker {} pushAny {} same team {}, defender {} unused watch out {} on ball {}, target skills {}",
+                f.m.current().map(|e| e.p),
+                skills(a, &[SkillId::Tackle, SkillId::StripBall, SkillId::Grab, SkillId::BallAndChain, SkillId::Juggernaut]),
+                has(a, prop::CAN_PUSH_BACK_TO_ANY_SQUARE),
+                a != NO_SLOT && d != NO_SLOT && ffb_fast::board::is_home_slot(a) == ffb_fast::board::is_home_slot(d),
+                skills(d, &[SkillId::Dodge, SkillId::WatchOut, SkillId::RightStuff, SkillId::BallAndChain]),
+                d != NO_SLOT && pos.has_unused_prop(d, prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK),
+                d != NO_SLOT && pos.board.coord(d) == pos.g.ball,
+                pos.target.is_some_and(|t| !t.used_skills.is_empty()),
+            )
+        }
         StepId::Pushback => {
             let word = f.m.current().map_or(0, |e| e.p[ffb_fast::steps::pushback::STARTING_SQUARE]);
             let (d, a) = (pos.g.defender, pos.acting.slot);

@@ -551,6 +551,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             if game.options.is_enabled(id::ALLOW_SPECIAL_ACTIONS_FROM_PRONE) {
                 bits |= opt::ALLOW_SPECIAL_ACTIONS_FROM_PRONE;
             }
+            // `StepBlockChoice`: `game.options.get("rightStuffCancelsTackle") == Some("true")`.
+            if game.options.get("rightStuffCancelsTackle") == Some("true") {
+                bits |= opt::RIGHT_STUFF_CANCELS_TACKLE;
+            }
             // `StepCatchScatterThrowIn::handle_failed_catch`.
             if game.options.is_enabled(id::SPIKED_BALL)
                 || game.is_active(ffb_model::model::property::named_properties::NamedProperties::DROPPED_BALL_CAUSES_ARMOUR_ROLL)
