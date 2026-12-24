@@ -1975,3 +1975,40 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     `nondeterminism.md` lists 23 hash-order sites that may reach dice or prompts, among them
     `skill_behaviour/registry.rs:67` (equal-priority hooks run in hash order),
     `step_pick_me_up.rs:103`, the Swoop target list, `inducement_set.rs` first-with-usage.
+- **2026-12-24: the 13,612-game matrix; tuning passes one to four; F6.8 decided.**
+  - **F6.8 gate:** decided by the developer (the user's rule of 12-23: technical gates are
+    the developer's call; the requirement is "as fast as possible"). Passed; 30x is a floor.
+  - **Matrix** (`fast-bench --diff --matchups D:/ffb_fast/runs/matchups/full.txt --agent both`,
+    41 rosters, random and heuristic agents, 13,612 games, 10,310,090 decisions). First run:
+    2,525 games with a difference. Causes: (a) a fast-core bug: the engine shares one injury
+    result between all steps holding it, the fast Apothecary did not (fixed: fast-only key
+    `InjuryResultShared`); (b) a loader bug in the bridge (steady-footing context names).
+    After the fixes: differences=0. Native share by commit: 97.73 % -> 98.56 % (raised
+    players enter: the slot map is refreshed; pass and hand-over thrown from a move;
+    EndMoving holds any start square) -> 98.83 % (Pass dialogs and skill re-rolls, Intercept
+    question and failed roll, arm-bar dodge fall, used Diving Tackle, Dauntless, rooted /
+    chomped pushback, one-player chain). 120,183 decisions handed back; largest:
+    BuyInducements 19,616 (needs Prayers first), Apothecary 7,216, bombs about 12,000,
+    Pushback 5,598 (crowd push), EndTurn 3,638 + newHalf 2,757, Shadowing, StandUp,
+    FoulAppearance.
+  - **Merging tuning and porting:** the interest table must list every key a `set_param`
+    handles; its three tests caught `InjuryResultShared` missing after the merge.
+  - **Speed** (lineman v lineman, seeds 1-20, reps 300, ns per decision, fork + apply;
+    engine 59-65 us): pass one 855 (apply 815, fork 40); pass two 761; pass three 637
+    (block-copy template push, bitmask reset of moving / blocked marks; rdtsc counters and
+    micro loops showed no single hot spot left in the machine); pass four 290 = 223x
+    (whole-command fast paths in `fastpath.rs` for a plain one-square Move, 226 ns, and a
+    plain EndPlayerAction, 153 ns; the machine is fallback and reference; hit rate 95 % /
+    89 % / 72 % of moves on lineman / skaven v dwarf / ogre v wood elf). Skaven v dwarf
+    296 (222x), ogre v wood elf 405 (167x). Passes three and four are on branch
+    `fast-core-runs` until merged; the full matrix on the fast-path build is owed.
+  - **Equality of the fast paths:** debug builds run the machine on a copy at every
+    application and assert identical position, dice, stack; a randomized test (60,000
+    positions); release `--verify-fastpath` (22,375 decisions, 0 mismatches).
+  - **Engine observations to report** (engine not edited): `RandomAgent` answers the
+    Juggernaut and Safe Pass skill prompts with a placeholder skill, so 123 of 6,806 random
+    games never finish (the runner stops them after 1,000 identical decisions); step JSON
+    writes the dodge-fall injury type as `InjuryTypeDropDodge#noArmBar`.
+  - **Parity debts added:** EndMoving `move_start` has no JSON key and no entry refusal;
+    interception modifiers checked by diff runs only; successful interception, crowd push,
+    raising a player natively are Unported.
