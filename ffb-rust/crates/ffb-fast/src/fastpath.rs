@@ -774,6 +774,10 @@ fn plain_end_turn<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits)
     if (pos.turn[0].inducements | pos.turn[1].inducements) & (ind::SPELL_OR_ROCK | ind::WEATHER) != 0 {
         return Err(Miss::Inducement);
     }
+    // Shadowing rolls of this turn: the machine's EndTurn clears their count.
+    if pos.g.shadow_counts != [0; 4] {
+        return Err(Miss::TurnEndPlayer);
+    }
     turn_end_players(pos)?;
     no_forgone_staller(pos)?;
 

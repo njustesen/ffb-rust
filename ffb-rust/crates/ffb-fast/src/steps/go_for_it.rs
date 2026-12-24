@@ -422,6 +422,39 @@ mod tests {
         assert_eq!(c.dice.main_calls(), 1);
     }
 
+    /// The accept that names "Drive Bonus ReRoll" (`steps::command`, `reroll::named`): the
+    /// drive bonus re-roll is spent, not the Leader's; without one nothing is spent and the
+    /// rush fails; a step that is not taught the named accept hands back.
+    #[test]
+    fn the_named_drive_bonus_accept_spends_the_drive_bonus_re_roll() {
+        use crate::enums::LeaderState;
+        let named = Action::new(act::USE_RE_ROLL, reroll::named::DRIVE_BONUS as i16, 0);
+        let mut c = rushing(&[1, 3], 2);
+        c.pos.turn[0].leader_state = LeaderState::Available;
+        c.pos.turn[0].rerolls_pump_up_the_crowd_one_drive = 1;
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(crate::steps::command(&mut c, &mut e, &named, &mut fx), Flow::Next);
+        let t = &c.pos.turn[0];
+        assert_eq!((t.rerolls, t.rerolls_pump_up_the_crowd_one_drive, t.leader_state), (1, 0, LeaderState::Available));
+        assert_eq!((c.dice.main_calls(), c.pos.g.named_re_roll), (2, reroll::named::NONE));
+        // No drive bonus re-roll: the named source spends nothing, the rush fails.
+        let mut c = rushing(&[1], 2);
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(crate::steps::command(&mut c, &mut e, &named, &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.main_calls(), c.pos.g.named_re_roll), (2, 1, reroll::named::NONE));
+        // Another step, another name: handed back, nothing left set.
+        let mut c = rushing(&[1], 2);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(crate::steps::command(&mut c, &mut Entry::new(StepId::BoneHead), &named, &mut fx), Flow::Unported);
+        let other = Action::new(act::USE_RE_ROLL, 2, 0);
+        assert_eq!(crate::steps::command(&mut c, &mut first(), &other, &mut fx), Flow::Unported);
+        assert_eq!(c.pos.g.named_re_roll, reroll::named::NONE);
+    }
+
     /// `failed_gfi_with_trr_issues_prompt`, `handle_command_reroll_accept_triggers_fresh_roll`,
     /// `handle_command_reroll_decline_fails`.
     #[test]

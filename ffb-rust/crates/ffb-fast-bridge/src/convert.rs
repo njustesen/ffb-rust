@@ -342,6 +342,17 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     }
     board.load_done(u32::try_from(fm.arrival_counter).map_err(|_| "arrival counter out of range".to_string())?);
 
+    // `Game.active_shadowers`: one entry a Shadowing roll; held as a count per player, the
+    // players in the order of their first roll.
+    let mut shadowers = ([NO_SLOT; 4], [0u8; 4]);
+    for id in &game.active_shadowers {
+        let s = map.slot(id).ok_or_else(|| format!("shadower {id} has no slot"))?;
+        let at = (0..4)
+            .find(|i| shadowers.0[*i] == s || shadowers.0[*i] == NO_SLOT)
+            .ok_or("more than four players rolled Shadowing this turn")?;
+        shadowers.0[at] = s;
+        shadowers.1[at] = shadowers.1[at].checked_add(1).ok_or("Shadowing rolls of one player")?;
+    }
     let g = Scalars {
         status: fe::GameStatus::from_u8(game.status as u8),
         turn_mode: fe::TurnMode::from_u8(game.turn_mode as u8),
@@ -608,6 +619,15 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         interceptor: map.opt(&game.pass_interceptor_id, "interceptor")?,
         interceptor_chosen: game.interceptor_chosen,
         pass_old_turn_mode: game.pass_old_turn_mode.map(|m| fe::TurnMode::from_u8(m as u8)),
+        shadowers: shadowers.0,
+        shadow_counts: shadowers.1,
+        // Set only while a command runs; any source left at a decision is a difference (the
+        // fast core holds 0 there).
+        named_re_roll: match game.command_re_roll_source.as_ref().map(|s| s.name.as_str()) {
+            None => ffb_fast::reroll::named::NONE,
+            Some("Drive Bonus ReRoll") => ffb_fast::reroll::named::DRIVE_BONUS,
+            Some(_) => ffb_fast::reroll::named::NOT_DECIDED,
+        },
     };
     let mut move_squares = MoveSquares::EMPTY;
     if fm.move_squares.len() > MoveSquares::CAP {

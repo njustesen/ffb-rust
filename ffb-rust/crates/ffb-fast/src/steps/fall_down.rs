@@ -10,8 +10,8 @@
 //! (drawn first): a casualty, or a knock-out or casualty of a team with an apothecary, while a
 //! zapped player may be in the game; a defender who is not plain.
 //!
-//! Payload: the square left (`Coord::pack`, 0 = none). The injury type (`injury::fall`) rests
-//! in a word the engine's JSON has no field for, from INJURY_TYPE to `start` in the same run;
+//! Payload: the square left (`Coord::pack`, 0 = none) and the injury type (`injury::fall`,
+//! 0 = none), which rests from INJURY_TYPE to `start` (a Shadowing question may lie between);
 //! any other injury type answers `Recv::Unknown`.
 
 use crate::board::NO_SLOT;
@@ -29,8 +29,9 @@ pub const FROM: usize = 0;
 /// The injury type taken (`injury::fall`, 0 = none); 0 at every decision the fast core plays.
 pub const TYPE: usize = 1;
 
-pub const FIELDS: &[Field] = &[Field::new("coordinateFrom", FROM, FieldKind::Coord, 0)];
-pub const UNSET: &[&str] = &["injuryType"];
+pub const FIELDS: &[Field] =
+    &[Field::new("coordinateFrom", FROM, FieldKind::Coord, 0), Field::new("injuryType", TYPE, FieldKind::FallType, 0)];
+pub const UNSET: &[&str] = &[];
 
 /// `start` / `execute_step`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {

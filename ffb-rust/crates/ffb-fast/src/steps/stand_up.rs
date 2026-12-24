@@ -9,7 +9,9 @@
 //! 1. after an answered re-roll offer: declined, or the re-roll did not work (`crate::reroll`,
 //!    with its Loner roll): the failure, before any stand-up die;
 //! 2. the target selection is committed;
-//! 3. one d6: success on 4 or more;
+//! 3. one d6: success on 4 or more; a player whose skill counts stand-up assists
+//!    (`allowStandUpAssists`) adds one for each team-mate with tackle zones next to him that no
+//!    opponent with tackle zones stands next to, and a 1 always fails;
 //! 4. success: has moved, no longer standing up, shown MOVING; a pinned player goes to the
 //!    failure label (nothing published), else the next step;
 //! 5. a failed first roll: the re-roll offer (`reroll::ask`); with a prompt the step waits;
@@ -17,8 +19,7 @@
 //!    the turn data (a blitz also fails the target selection), END_PLAYER_ACTION, the failure
 //!    label.
 //!
-//! Unported: no acting player (the engine rolls), a roller whose skill counts stand-up assists
-//! (`allowStandUpAssists`), an offer `crate::reroll` does not decide, a command that is not a
+//! Unported: no acting player (the engine rolls), an offer `crate::reroll` does not decide, a command that is not a
 //! re-roll answer.
 //!
 //! Payload: the label to go to on failure and the re-roll state. The engine step's kept roll
@@ -81,6 +82,30 @@ fn fail(pos: &mut Position, e: &Entry, fx: &mut Fx) -> Flow {
     Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
 }
 
+/// `UtilPlayer::find_stand_up_assists`: the team-mates with tackle zones next to the player
+/// that have no opponent with tackle zones next to them. A player without a square has none.
+pub(crate) fn stand_up_assists(pos: &Position, slot: crate::board::Slot) -> i32 {
+    let at = pos.board.coord(slot);
+    if at.is_none() {
+        return 0;
+    }
+    let home = crate::board::is_home_slot(slot);
+    let mut assists = 0;
+    for c in at.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s == NO_SLOT || crate::board::is_home_slot(s) != home {
+            continue;
+        }
+        if pos.board.state(s).is_some_and(|st| st.has_tacklezones()) && crate::moves::adjacent_with_tacklezones(pos, !home, c) == 0 {
+            assists += 1;
+        }
+    }
+    assists
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
@@ -103,10 +128,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         pos.acting.set_flag(ap::HAS_MOVED, true);
         return Flow::Next;
     }
-    // `find_stand_up_assists` is not ported.
-    if p.has_prop(prop::ALLOW_STAND_UP_ASSISTS) {
-        return Flow::Unported;
-    }
+    let assisted = p.has_prop(prop::ALLOW_STAND_UP_ASSISTS);
     match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::STAND_UP) {
         Answered::Unknown => return Flow::Unported,
         Answered::Failed => return fail(pos, e, fx),
@@ -114,8 +136,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     pos.commit_target();
     let roll = ctx.dice.d6(RollKind::Other);
-    // `DiceInterpreter::is_stand_up_successful` without a modifier.
-    if roll > 3 {
+    // `DiceInterpreter::is_stand_up_successful` with the assists of a player whose skill counts
+    // them (read after the roll, as the engine does; the roll changes nothing they read).
+    let modifier = if assisted { stand_up_assists(pos, slot) } else { 0 };
+    if roll > 1 && roll + modifier > 3 {
         pos.acting.set_flag(ap::HAS_MOVED, true);
         pos.acting.set_flag(ap::STANDING_UP, false);
         let mut pinned = false;
@@ -245,19 +269,68 @@ mod tests {
         assert!(c.pos.acting.flag(ap::HAS_MOVED));
     }
 
-    /// No acting player (the engine rolls) and a roller with stand-up assists: no die here.
+    /// No acting player (the engine rolls): no die here.
     #[test]
-    fn a_roll_without_a_player_or_with_assists_is_unported() {
+    fn a_roll_without_a_player_is_unported() {
         let mut c = ctx();
         c.pos.acting.set_flag(ap::STANDING_UP, true);
         assert_eq!(run(&mut c), Flow::Unported);
-        let assists = SkillId::ALL.iter().copied().find(|s| crate::props::skill_props(*s).has(prop::ALLOW_STAND_UP_ASSISTS));
-        let mut c = standing_up(2);
-        let mut skills = SkillSet::EMPTY;
-        skills.insert(assists.expect("a skill with allowStandUpAssists"));
-        c.pos.players[P1 as usize].set_skills(skills);
-        assert_eq!(run(&mut c), Flow::Unported);
         assert_eq!(c.dice.calls, 0);
+    }
+
+    /// util_player.rs `find_stand_up_assists` and `is_stand_up_successful(roll, modifier)`: a
+    /// team-mate with tackle zones next to the player assists unless an opponent with tackle
+    /// zones stands next to that team-mate; a 1 fails whatever the assists.
+    #[test]
+    fn stand_up_assists_count_for_a_player_whose_skill_allows_them() {
+        use crate::pstate::STANDING;
+        let assists = SkillId::ALL.iter().copied().find(|s| crate::props::skill_props(*s).has(prop::ALLOW_STAND_UP_ASSISTS));
+        let assists = assists.expect("a skill with allowStandUpAssists");
+        // (roll, free team-mates, marked team-mates, with the skill) → stands up.
+        for (roll, free, marked, skilled, up) in [
+            (&[3][..], 1, 0, true, true),
+            (&[3][..], 1, 0, false, false),
+            (&[2][..], 1, 0, true, false),
+            (&[2][..], 2, 0, true, true),
+            (&[2][..], 1, 1, true, false),
+            (&[1][..], 3, 0, true, false),
+            (&[4][..], 0, 0, true, true),
+        ] {
+            let rolls: &'static [i32] = match roll[0] {
+                1 => &[1],
+                2 => &[2],
+                3 => &[3],
+                _ => &[4],
+            };
+            let mut c = roller(rolls, PlayerAction::Move, 0);
+            if skilled {
+                let mut skills = SkillSet::EMPTY;
+                skills.insert(assists);
+                c.pos.players[P1 as usize].set_skills(skills);
+            }
+            // P1 is at (5, 5). Free helpers above, a marked one below with its marker; a prone
+            // team-mate and an opponent next to P1 count for nothing.
+            let mut n = 10;
+            for i in 0..free {
+                c.pos.board.set_coord(n, Coord::new(4 + i as i8, 4));
+                c.pos.board.set_state(n, PState(STANDING));
+                n += 1;
+            }
+            for _ in 0..marked {
+                c.pos.board.set_coord(n, Coord::new(5, 6));
+                c.pos.board.set_state(n, PState(STANDING));
+                c.pos.board.set_coord(40, Coord::new(5, 7));
+                c.pos.board.set_state(40, PState(STANDING));
+                n += 1;
+            }
+            c.pos.board.set_coord(20, Coord::new(6, 5));
+            c.pos.board.set_state(20, PState(PRONE));
+            assert_eq!(stand_up_assists(&c.pos, P1), free);
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut entry(), &mut fx);
+            assert_eq!(flow, if up { Flow::Next } else { FAILED }, "{roll:?} {free} {marked} {skilled}");
+            assert_eq!(c.dice.main_calls(), 1);
+        }
     }
 
     struct Fixed(&'static [i32], usize);

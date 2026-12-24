@@ -223,6 +223,10 @@ pub enum FieldKind {
     /// A `FieldCoordinateBounds` object → `kickoff::BOUNDS_HALF_HOME` / `BOUNDS_HALF_AWAY`;
     /// `null` or absent → 0. Other bounds refuse the step.
     Bounds,
+    /// The injury type name of a fall as `step_json::injury_type` writes it → `injury::fall`
+    /// ("dropGfi", "InjuryTypeDropDodge#noArmBar", "InjuryTypeDropDodgeForSpp#<player id>");
+    /// `null` or absent → 0. Any other name refuses the step.
+    FallType,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
@@ -484,8 +488,19 @@ pub const fn ported(step: StepId) -> bool {
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     // The empty player choice: only where the step's `command` was written for it.
     if a.kind == crate::rules::act::SELECT_NONE
-        && !matches!(e.step, StepId::ApplyKickoffResult | StepId::InitFeeding | StepId::DivingTackle | StepId::Intercept)
+        && !matches!(
+            e.step,
+            StepId::ApplyKickoffResult | StepId::InitFeeding | StepId::DivingTackle | StepId::Intercept | StepId::PickMeUp
+        )
     {
+        return Flow::Unported;
+    }
+    // The answer to the pick-me-up choice: only StepPickMeUp reads it.
+    if a.kind == crate::rules::act::PICK_ME_UP && e.step != StepId::PickMeUp {
+        return Flow::Unported;
+    }
+    // The answer to the Shadowing or Tentacles question: only its step reads it.
+    if a.kind == crate::rules::act::SHADOW_CHOICE && !matches!(e.step, StepId::Shadowing | StepId::Tentacles) {
         return Flow::Unported;
     }
     // The bare answer to the interception question: only StepIntercept reads it.
@@ -505,9 +520,30 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if matches!(a.kind, crate::rules::act::PASS | crate::rules::act::HAND_OFF) && e.step != StepId::InitMoving {
         return Flow::Unported;
     }
+    // An accept that names its source (`reroll::named`): only at the steps whose engine step
+    // leaves the use to `use_reroll` and does not wait again with the source it records. The
+    // first team re-roll use of the command spends the named source; a command that did not
+    // spend it there is handed back.
+    if a.kind == crate::rules::act::USE_RE_ROLL && a.a != 0 {
+        if a.a != crate::reroll::named::DRIVE_BONUS as i16 || !matches!(e.step, StepId::GoForIt | StepId::MoveDodge) {
+            return Flow::Unported;
+        }
+        ctx.pos.g.named_re_roll = crate::reroll::named::DRIVE_BONUS;
+        let flow = match e.step {
+            StepId::GoForIt => go_for_it::command(ctx, e, a, fx),
+            _ => move_dodge::command(ctx, e, a, fx),
+        };
+        if std::mem::replace(&mut ctx.pos.g.named_re_roll, crate::reroll::named::NONE) != crate::reroll::named::NONE {
+            return Flow::Unported;
+        }
+        return flow;
+    }
     match e.step {
         StepId::BloodLust => blood_lust::command(ctx, e, a, fx),
         StepId::Bribes => bribes::command(ctx, e, a, fx),
+        StepId::PickMeUp => pick_me_up::command(ctx, e, a, fx),
+        StepId::Shadowing => shadowing::command(ctx, e, a, fx),
+        StepId::Tentacles => tentacles::command(ctx, e, a, fx),
         // step_goto_label.rs `handle_command` = `start`.
         StepId::GotoLabel => goto_label::flow(e),
         StepId::InitSelecting => crate::init_selecting::command(ctx, e, a, fx),
@@ -539,6 +575,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         StepId::Pass => pass::command(ctx, e, a, fx),
         StepId::Intercept => intercept::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
+        StepId::FoulAppearance => foul_appearance::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),
         StepId::GoForIt => go_for_it::command(ctx, e, a, fx),

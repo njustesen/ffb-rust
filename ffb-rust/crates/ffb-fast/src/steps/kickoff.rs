@@ -617,14 +617,21 @@ pub mod scatter_roll {
 
 /// `StepKickoffReturn`: `ffb-engine/src/step/phase/kickoff/step_kickoff_return.rs`.
 ///
-/// Ported: nobody of the receiving team on the pitch may move during the kick-off
-/// (`canMoveDuringKickOffScatter` with no opposing tackle zone next to him), or a touchback: the
-/// next step. Unported: the Kick-Off Return window (such a player and no touchback), and a step
-/// met in KICKOFF_RETURN mode. The engine step consumes END_TURN and END_PLAYER_ACTION only
-/// while its window is open, which is KICKOFF_RETURN mode: `Bb25::set_param` answers
-/// `Recv::Unknown` for them in that mode, before this module is asked.
+/// Ported whole, but for a player `change_player_action_to_none` or
+/// `refresh_players_for_turn_start` cannot handle (unported there). Nobody of the receiving team
+/// on the pitch may move during the kick-off (`canMoveDuringKickOffScatter` with no opposing
+/// tackle zone next to him; the newest revision, which does not exclude the line of scrimmage),
+/// or a touchback: the next step. Else the window opens: every other player of the team on the
+/// pitch goes inactive, the receiving team takes the play, KICKOFF_RETURN mode, and a Select
+/// sequence is pushed over this step. Met again in that mode: a player let go before he acted
+/// (END_PLAYER_ACTION, not acted, no END_TURN) is deselected and a new Select sequence pushed;
+/// with END_PLAYER_ACTION or END_TURN the acting player is cleared, the play goes back, KICKOFF
+/// mode, the players are refreshed; then the next step. (The dialog and the track numbers are
+/// not held.) The engine step consumes END_TURN and END_PLAYER_ACTION only while its window is
+/// open, which is KICKOFF_RETURN mode: `Bb25::set_param` stores and consumes them in that mode.
 pub mod kickoff_return {
     use super::team_slots;
+    use crate::acting::acted;
     use crate::board::Slot;
     use crate::dice::Dice;
     use crate::enums::{ParamKey, TurnMode};
@@ -632,7 +639,11 @@ pub mod kickoff_return {
     use crate::moves::adjacent_with_tacklezones;
     use crate::props::prop;
     use crate::rules::Ctx;
+    use crate::seqs;
     use crate::stack::Entry;
+    use crate::state::Position;
+    use crate::steps::end_feeding::change_player_action_to_none;
+    use crate::steps::end_turn::{refresh_players_for_turn_start, set_turn_mode};
     use crate::steps::Field;
 
     pub const TOUCHBACK: usize = 0;
@@ -646,23 +657,62 @@ pub mod kickoff_return {
     ];
     pub const UNSET: &[&str] = &[];
 
-    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-        let pos = &ctx.pos;
+    /// The window's Select sequence (`window_select_sequence`) over this step (`push_self`).
+    fn push_select(fx: &mut Fx) -> Flow {
+        fx.push_self();
+        seqs::select(fx, &seqs::SelectParams { update_persistence: false, is_blitz_move: false });
+        Flow::Continue
+    }
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        let pos = &mut ctx.pos;
         if pos.g.turn_mode == TurnMode::KickoffReturn {
-            return Flow::Unported;
+            let (end_action, end_turn) = (e.p[END_PLAYER_ACTION] != 0, e.p[END_TURN] != 0);
+            if end_action && !acted(pos) && !end_turn {
+                // A player let go before he acted: the window stays open.
+                if change_player_action_to_none(pos).is_err() {
+                    return Flow::Unported;
+                }
+                return push_select(fx);
+            }
+            if end_action || end_turn {
+                if change_player_action_to_none(pos).is_err() {
+                    return Flow::Unported;
+                }
+                pos.g.home_playing = !pos.g.home_playing;
+                set_turn_mode(pos, TurnMode::Kickoff);
+                if refresh_players_for_turn_start(pos).is_err() {
+                    return Flow::Unported;
+                }
+            }
+            return Flow::Next;
         }
         let kicking_home = pos.g.home_playing;
-        let candidate = team_slots(!kicking_home).any(|s| {
+        // `canMoveDuringKickOffScatter` with no opposing tackle zone next to him.
+        let free = |pos: &Position, s: usize| {
+            pos.players[s].has_prop(prop::CAN_MOVE_DURING_KICK_OFF_SCATTER)
+                && adjacent_with_tacklezones(pos, kicking_home, pos.board.coord(s as Slot)) == 0
+        };
+        let on_pitch = |pos: &Position, s: usize| {
             let c = pos.board.coord(s as Slot);
-            c.is_some()
-                && !c.is_box()
-                && pos.players[s].has_prop(prop::CAN_MOVE_DURING_KICK_OFF_SCATTER)
-                && adjacent_with_tacklezones(pos, kicking_home, c) == 0
-        });
-        if candidate && e.p[TOUCHBACK] == 0 {
-            return Flow::Unported;
+            c.is_some() && !c.is_box()
+        };
+        let candidate = team_slots(!kicking_home).any(|s| on_pitch(pos, s) && free(pos, s));
+        if !candidate || e.p[TOUCHBACK] != 0 {
+            return Flow::Next;
         }
-        Flow::Next
+        // The passive players (every other player of the team on the pitch) go inactive. The
+        // tackle zones read are the kicking team's, which this loop does not change.
+        for s in team_slots(!kicking_home) {
+            if on_pitch(pos, s) && !free(pos, s) {
+                if let Some(st) = pos.board.state(s as Slot) {
+                    pos.board.set_state(s as Slot, st.change_active(false));
+                }
+            }
+        }
+        pos.g.home_playing = !pos.g.home_playing;
+        set_turn_mode(pos, TurnMode::KickoffReturn);
+        push_select(fx)
     }
 
     /// `set_parameter`: TOUCHBACK, END_PLAYER_ACTION, END_TURN stored. (Consumption: see the
@@ -1560,14 +1610,54 @@ mod tests {
         stand(&mut c, 40, Coord::new(20, 7));
         assert_eq!(kickoff_return::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         c.pos.players[40] = with_prop(prop::CAN_MOVE_DURING_KICK_OFF_SCATTER);
-        assert_eq!(kickoff_return::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
         stand(&mut c, 2, Coord::new(19, 7));
         assert_eq!(kickoff_return::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         c.pos.board.set_coord(2, Coord::new(5, 7));
         kickoff_return::set_param(&mut e, &Param { key: ParamKey::Touchback, v: 1 });
         assert_eq!(kickoff_return::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
-        c.pos.g.turn_mode = TurnMode::KickoffReturn;
-        assert_eq!(kickoff_return::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.home_playing), (TurnMode::Regular, true));
+    }
+
+    /// step_kickoff_return.rs `execute_step`: the window opens for a free Kick-Off Return
+    /// player (the others of his team on the pitch go inactive, the receiving team plays in
+    /// KICKOFF_RETURN mode, a Select sequence over the step), stays open while a player is let
+    /// go before he acted, and closes on END_TURN.
+    #[test]
+    fn the_kickoff_return_window_opens_and_closes() {
+        let pushed = |fx: &Fx| (fx.pushed().len(), fx.pushed().first().map(|e| e.step));
+        let mut c = ctx();
+        c.pos.g.turn_mode = TurnMode::Kickoff;
+        let mut e = Entry::new(StepId::KickoffReturn);
+        stand(&mut c, 40, Coord::new(20, 7));
+        stand(&mut c, 41, Coord::new(20, 9));
+        stand(&mut c, 42, Coord::new(14, 3));
+        stand(&mut c, 2, Coord::new(13, 3));
+        stand(&mut c, 3, Coord::new(5, 5));
+        c.pos.players[40] = with_prop(prop::CAN_MOVE_DURING_KICK_OFF_SCATTER);
+        // A second one next to an opposing tackle zone is passive.
+        c.pos.players[42] = with_prop(prop::CAN_MOVE_DURING_KICK_OFF_SCATTER);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(kickoff_return::start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(pushed(&fx), (19, Some(StepId::InitSelecting)));
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.home_playing), (TurnMode::KickoffReturn, false));
+        let active = |c: &Ctx<SeededDice>, s: Slot| c.pos.board.state(s).unwrap().is_active();
+        assert!(active(&c, 40) && !active(&c, 41) && !active(&c, 42) && active(&c, 2) && active(&c, 3));
+        // The step met again with nothing published: the next step, the window as it is.
+        assert_eq!(kickoff_return::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::KickoffReturn);
+        // END_PLAYER_ACTION of a player who has not acted: a new Select sequence.
+        kickoff_return::set_param(&mut e, &Param { key: ParamKey::EndPlayerAction, v: 1 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(kickoff_return::start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(pushed(&fx), (19, Some(StepId::InitSelecting)));
+        assert_eq!(c.pos.g.turn_mode, TurnMode::KickoffReturn);
+        // END_TURN closes the window: the play goes back, the players are refreshed.
+        kickoff_return::set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(kickoff_return::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.pushed().len(), 0);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.home_playing), (TurnMode::Kickoff, true));
+        assert!(active(&c, 40) && active(&c, 41) && active(&c, 42));
     }
 
     /// step_kickoff_result_roll.rs `rolls_two_dice_and_publishes_the_result`,

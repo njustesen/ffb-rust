@@ -136,6 +136,60 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 injury.map_or(String::new(), |i| skills(i.attacker, &[SkillId::PumpUpTheCrowd])),
             )
         }
+        StepId::EndTurn => {
+            use ffb_fast::props::prop;
+            let g = &pos.g;
+            let td = ffb_fast::steps::end_turn::check_touchdown(pos, false);
+            let scorer = if td { pos.board.player_at(g.ball) } else { NO_SLOT };
+            format!(
+                ", mode {:?} half {} turns {}/{} td {} star {} weapons {} drive-unheld {} end-unheld {} overtime {} tie {} conditional {} wisdom {} miss-turn {} partner {}",
+                g.turn_mode,
+                g.half,
+                pos.turn[0].turn_nr,
+                pos.turn[1].turn_nr,
+                td,
+                td && pos.has_unused_prop(scorer, prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN),
+                g.secret_weapon_used != [0; 2],
+                g.drive_end_unheld,
+                g.end_unheld,
+                g.options & ffb_fast::state::opt::OVERTIME != 0,
+                g.score[0] == g.score[1],
+                (pos.turn[0].inducements | pos.turn[1].inducements) & ffb_fast::state::ind::CONDITIONAL_REROLL != 0,
+                pos.players.iter().any(|p| p.wisdom_granted),
+                pos.players.iter().any(|p| p.has_prop(prop::HAS_TO_MISS_TURN)),
+                pos.players.iter().any(|p| p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT)),
+            )
+        }
+        StepId::StandUp
+        | StepId::Shadowing
+        | StepId::Tentacles
+        | StepId::FoulAppearance
+        | StepId::MoveDodge
+        | StepId::KickoffReturn
+        | StepId::ApplyKickoffResult
+        | StepId::Animosity
+        | StepId::PassBlock
+        | StepId::Intercept => {
+            let a = pos.acting.slot;
+            format!(
+                ", payload {:?}, mode {:?}, acting {}",
+                f.m.current().map(|e| e.p),
+                pos.g.turn_mode,
+                skills(
+                    a,
+                    &[
+                        SkillId::Timmmber,
+                        SkillId::Dodge,
+                        SkillId::Stunty,
+                        SkillId::BreakTackle,
+                        SkillId::Titchy,
+                        SkillId::Pro,
+                        SkillId::Animosity,
+                        SkillId::FoulAppearance,
+                    ]
+                ),
+            )
+        }
         _ => String::new(),
     }
 }
@@ -477,6 +531,18 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                         _ => return Err(bad()),
                     }
                 }
+                FieldKind::FallType => {
+                    use ffb_fast::injury::fall;
+                    let t = match v.as_str().ok_or_else(bad)? {
+                        "dropGfi" => fall::GFI,
+                        "InjuryTypeDropDodge#noArmBar" => fall::DODGE,
+                        name if name.starts_with("InjuryTypeDropDodgeForSpp#") => {
+                            fall::dodge_for_spp(map.slot(&name["InjuryTypeDropDodgeForSpp#".len()..]).ok_or_else(bad)?)
+                        }
+                        _ => return Err(bad()),
+                    };
+                    t as i16
+                }
                 FieldKind::Bool => v.as_bool().ok_or_else(bad)? as i16,
                 FieldKind::Int => i16::try_from(v.as_i64().ok_or_else(bad)?).map_err(|_| bad())?,
                 FieldKind::Label => match v.as_str().ok_or_else(bad)? {
@@ -679,6 +745,10 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // The bare accept: the source the step recorded. `UseNamedReRoll` / `UseSkillReRoll`
         // (a source the command names) stay unmapped.
         EngineAction::UseReRoll { use_reroll: true } => Some(Action::new(act::USE_RE_ROLL, 0, 0)),
+        // The one named source the fast core spends (`reroll::named`).
+        EngineAction::UseNamedReRoll { source } if source == "Drive Bonus ReRoll" => {
+            Some(Action::new(act::USE_RE_ROLL, ffb_fast::reroll::named::DRIVE_BONUS as i16, 0))
+        }
         EngineAction::UseSkill { skill_id, use_skill } => Some(Action::new(act::USE_SKILL, *use_skill as i16, *skill_id as i16)),
         EngineAction::PushTo { coord } => Some(Action::new(act::PUSH_TO, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::FollowUp { follow_up } => Some(Action::new(act::FOLLOWUP, *follow_up as i16, 0)),
@@ -709,6 +779,20 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 w[i / 2] |= (map.slot(id)? as i16 + 1) << (7 * (i % 2));
             }
             Some(Action::new(act::MVP_NOMINATION, w[0], w[1]))
+        }
+        // `StepPickMeUp::handle_command` reads only the list, in its order.
+        EngineAction::PlayerChoice { player_ids, mode, .. } if mode == "PICK_ME_UP" => {
+            let slots: Vec<u8> = player_ids.iter().map(|id| map.slot(id)).collect::<Option<_>>()?;
+            Some(Action { path: ffb_fast::steps::pick_me_up::selection(&slots)?, ..Action::new(act::PICK_ME_UP, 0, 0) })
+        }
+        // `StepShadowing::handle_command` and `StepTentacles::handle_command` read only
+        // `player_id`.
+        EngineAction::PlayerChoice { player_id, mode, .. } if mode == "SHADOWING" || mode == "TENTACLES" => {
+            let a = match player_id {
+                Some(id) => map.slot(id)? as i16,
+                None => ffb_fast::steps::NO_PLAYER,
+            };
+            Some(Action::new(act::SHADOW_CHOICE, a, (mode == "TENTACLES") as i16))
         }
         // `StepAnimalSavagery::handle_command` reads only `player_id`.
         EngineAction::PlayerChoice { player_id: Some(id), mode, .. } if mode == "ANIMAL_SAVAGERY" => {
@@ -1197,6 +1281,28 @@ pub fn diff_game_with(
                                 at.map(|i| all[..i].iter().map(|s| id(s)).collect::<Vec<_>>()),
                             )
                         }
+                        // Where the refused step lies and which of its fields are set.
+                        Ok(os) if detail && why.contains(" is set") => {
+                            let kind = why.split('.').next().unwrap_or("").to_string();
+                            let all: Vec<&OracleStep> = os.current.iter().chain(os.steps.iter()).collect();
+                            let at = all.iter().position(|s| format!("{:?}", s.entry.step) == kind);
+                            let set: Vec<String> = at
+                                .and_then(|i| all[i].json.as_object())
+                                .map(|o| {
+                                    o.iter()
+                                        .filter(|(k, v)| {
+                                            *k != "stepId"
+                                                && !(v.is_null()
+                                                    || *v == &Value::Bool(false)
+                                                    || v.as_array().is_some_and(|a| a.is_empty())
+                                                    || v.as_str().is_some_and(|t| t.is_empty()))
+                                        })
+                                        .map(|(k, v)| if v.is_boolean() || v.is_number() { format!("{k}={v}") } else { k.clone() })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            format!(", prompt {}, at {:?} of {}, set {:?}", prompt_name(&g), at, all.len(), set)
+                        }
                         _ => String::new(),
                     };
                     out(ledger, why + &more)
@@ -1219,7 +1325,11 @@ pub fn diff_game_with(
                 Some(a) => f.m.apply::<Rules>(&mut f.ctx, a, &mut fx),
                 None => {
                     let at = f.m.current().map(|e| e.step);
-                    out(ledger, format!("action kind: {} at {at:?}", action_name(&action)));
+                    let named = match &action {
+                        EngineAction::UseNamedReRoll { source } => format!(" {source:?}"),
+                        _ => String::new(),
+                    };
+                    out(ledger, format!("action kind: {}{named} at {at:?}", action_name(&action)));
                     Halt::Empty
                 }
             };
