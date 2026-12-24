@@ -14,8 +14,9 @@
 //! - the fast-core modules those files name (`ffb_fast::m`), with every module those name
 //!   (`crate::m`), to the closure: the types of a converted position. Two constant paths are
 //!   left out because `cache.rs` hashes their values at run time (`RUNTIME_CONSTANTS`);
-//! - the compiler, the target, the profile and the features (a recording keeps positions as the
-//!   bytes of this build's layout).
+//! - the compiler, the target, the profile and the features (they build the engine whose
+//!   answers a recording keeps). Positions are written field by field (`src/codec.rs`), not as
+//!   the memory of this build's layout.
 //!
 //! What is not covered, on purpose: the runner (`load_payload`, the masks, `rules::ported`),
 //! the fast core's rules and steps, the fast paths. A recording keeps the engine's step JSON,
@@ -41,7 +42,7 @@ const VIEW_FILES: &[&str] = &["convert.rs", "view.rs", "stack_convert.rs", "enum
 /// Bridge files hashed as text only, without the test module at their end (their references
 /// are the replay's, not the recording's). `cache_run.rs`, how a run uses the recordings, is
 /// not hashed.
-const FORMAT_FILES: &[&str] = &["cache.rs"];
+const FORMAT_FILES: &[&str] = &["cache.rs", "codec.rs"];
 /// References of the view files that are not followed: values `cache.rs` hashes at run time,
 /// and the stack conversion, which runs at replay with the build's own code.
 const RUNTIME_CONSTANTS: &[&str] =

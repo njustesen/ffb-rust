@@ -5,7 +5,8 @@
 //! (`oracle_stack`), 75 µs of `position_of` and 15 µs of loading and comparing; the fast core
 //! takes under 1 µs (`profile_live_diff_decisions` below). The conversion of the engine's game
 //! is most of it, so a recording keeps the converted position as well as the engine's own
-//! answers.
+//! answers. Positions and players' tables are written field by field (`codec.rs`): the same
+//! bytes in every run, no padding read, no `unsafe`.
 //!
 //! What a recording keeps, per engine state (the state advances with every applied action),
 //! is exactly what the runner asked the engine there ([`EngineSide`]): whether the game is over,
@@ -23,6 +24,7 @@
 //! recorded again. A replay that ends with a difference is played live once more (unless
 //! `only`) and the live verdict is kept; a disagreement is counted (`mismatches`).
 
+use crate::codec::{position_bytes, position_of_bytes, table_bytes};
 use crate::convert::{diff, SlotMap};
 use crate::runner::stack_view;
 use crate::stack_convert::oracle_stack_of;
@@ -30,12 +32,12 @@ use crate::view::{facts, EngineSide, Live, Miss, StackView, View};
 use ffb_engine::action::Action as EngineAction;
 use ffb_engine::legal_actions::TeamSide;
 use ffb_engine::step::GameState;
-use ffb_fast::players::{Players, Table};
+use ffb_fast::board::SLOTS;
+use ffb_fast::players::Table;
 use ffb_fast::state::Position;
 use serde_json::Value;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::mem::{offset_of, size_of, MaybeUninit};
 use std::rc::Rc;
 use std::sync::Mutex;
 
@@ -43,8 +45,8 @@ use std::sync::Mutex;
 pub use crate::cache_run::{Cache, CacheStats};
 
 /// The key of every recording this build makes and reads: the sources (`build.rs`), the
-/// engine's environment variables, the constants the conversion takes from the fast core, and
-/// the layout of a position.
+/// engine's environment variables, and the constants the conversion takes from the fast core.
+/// (The layout of a position is not in it: `codec.rs` writes the fields, not the memory.)
 pub fn cache_key() -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
@@ -63,17 +65,6 @@ pub fn cache_key() -> String {
         h.update(format!("\ntrap doors {:?}", ffb_fast::steps::trap_door::TRAP_DOOR_SQUARES).as_bytes());
         h.update(format!("\nnamed {} {} {}", named::NONE, named::DRIVE_BONUS, named::NOT_DECIDED).as_bytes());
     }
-    h.update(
-        format!(
-            "\nlayout {} {} {} {} {}",
-            size_of::<Position>(),
-            std::mem::align_of::<Position>(),
-            offset_of!(Position, players),
-            size_of::<Players>(),
-            size_of::<Table>()
-        )
-        .as_bytes(),
-    );
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -87,7 +78,8 @@ struct ViewRec {
     map: u32,
     calls: u64,
     collections: Result<u64, u32>,
-    /// The table (index into `GameRec::tables`) and the bytes of the position, or the error.
+    /// The table (index into `GameRec::tables`) and the bytes of the position
+    /// (`codec::position_bytes`), or the error.
     pos: Result<(u32, Vec<u8>), u32>,
     /// Index into `GameRec::stacks`.
     stack: u32,
@@ -127,7 +119,7 @@ pub(crate) struct GameRec {
     /// The key and the game (`Cache::identity`).
     pub(crate) identity: String,
     strings: Vec<String>,
-    /// The players' tables of the positions, as bytes.
+    /// The players' tables of the positions, as bytes (`codec::table_bytes`).
     tables: Vec<Vec<u8>>,
     maps: Vec<SlotMap>,
     stacks: Vec<StackRec>,
@@ -433,60 +425,33 @@ pub(crate) fn decode(b: &[u8]) -> Result<GameRec, String> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Positions as bytes.
-
-/// The bytes of a type whose values are plain data (no pointers, no drop): `Table`.
-fn plain_bytes<T: Copy>(v: &T) -> Vec<u8> {
-    // SAFETY: `T` is `Copy` plain data; the bytes are read, padding included, as they lie.
-    unsafe { std::slice::from_raw_parts(v as *const T as *const u8, size_of::<T>()) }.to_vec()
-}
-
-/// The bytes of a position with its players' reference zeroed (the table is kept apart).
-fn position_bytes(p: &Position) -> Vec<u8> {
-    let mut copy = *p;
-    copy.players = Players::blank();
-    let mut b = plain_bytes(&copy);
-    let at = offset_of!(Position, players);
-    b[at..at + size_of::<Players>()].fill(0);
-    b
-}
-
-/// A position from [`position_bytes`] of the same layout (the cache key holds the layout and
-/// the sources of the types), with `table` as its players.
-fn position_of_bytes(b: &[u8], table: &'static Table) -> Result<Position, String> {
-    if b.len() != size_of::<Position>() {
-        return Err("position bytes of another layout".into());
-    }
-    let mut m = MaybeUninit::<Position>::uninit();
-    // SAFETY: the bytes are a valid `Position` of this layout except the players' reference,
-    // which is written before the value is used.
-    unsafe {
-        std::ptr::copy_nonoverlapping(b.as_ptr(), m.as_mut_ptr() as *mut u8, b.len());
-        std::ptr::addr_of_mut!((*m.as_mut_ptr()).players).write(Players::shared(table));
-        Ok(m.assume_init())
-    }
-}
+// Positions as bytes (`codec.rs`).
 
 /// The tables of the replayed positions, one per content for the life of the process (as
 /// `convert::position_of` keeps its own).
-fn table_of_bytes(b: &[u8]) -> Result<&'static Table, String> {
-    if b.len() != size_of::<Table>() {
-        return Err("player table bytes of another layout".into());
-    }
+fn shared_table_of_bytes(b: &[u8]) -> Result<&'static Table, String> {
     static TABLES: Mutex<Option<HashMap<Vec<u8>, &'static Table>>> = Mutex::new(None);
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
     let tables = tables.get_or_insert_with(HashMap::new);
     if let Some(t) = tables.get(b) {
         return Ok(t);
     }
-    let mut m = Box::new(MaybeUninit::<Table>::uninit());
-    // SAFETY: the bytes are a valid `Table` of this layout (plain data).
-    let t: &'static Table = unsafe {
-        std::ptr::copy_nonoverlapping(b.as_ptr(), m.as_mut_ptr() as *mut u8, b.len());
-        Box::leak(Box::from_raw(Box::into_raw(m) as *mut Table))
-    };
+    let t: &'static Table = Box::leak(Box::new(crate::codec::table_of_bytes(b)?));
     tables.insert(b.to_vec(), t);
     Ok(t)
+}
+
+/// Whether a position decoded from its bytes is the position, with its move squares in
+/// coordinate order (as `codec.rs` writes them): every field (`fastpath::same_position`), the
+/// board's own check, the comparison, and the decoded position's bytes.
+fn comes_back(p: &Position, back: &Position, bytes: &[u8], map: &SlotMap) -> bool {
+    let mut want = *p;
+    let n = p.move_squares.as_slice().len();
+    want.move_squares.replace(&p.move_squares.sorted()[..n]);
+    ffb_fast::fastpath::same_position(&want, back)
+        && back.board.check().is_ok()
+        && diff(p, back, map) == diff(p, p, map)
+        && position_bytes(back) == bytes
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -554,7 +519,7 @@ impl<'t> Recorder<'t> {
     }
 
     fn table(&mut self, t: &Table) -> u32 {
-        let b = plain_bytes(t);
+        let b = table_bytes(t);
         if let Some(i) = self.tables.get(&b) {
             return *i;
         }
@@ -624,10 +589,11 @@ impl EngineSide for Recorder<'_> {
         let pos = match &f.pos {
             Ok(p) => {
                 let bytes = position_bytes(p);
-                // The bytes must give the position back (as the comparison sees it).
-                let back = table_of_bytes(&plain_bytes(&*p.players)).and_then(|t| position_of_bytes(&bytes, t));
+                // The bytes must give the position back.
+                let back =
+                    shared_table_of_bytes(&table_bytes(&p.players)).and_then(|t| position_of_bytes(&bytes, &map.id_rank(), t));
                 match back {
-                    Ok(b) if diff(p, &b, map) == diff(p, p, map) && *b.players == *p.players => {}
+                    Ok(b) if comes_back(p, &b, &bytes, map) => {}
                     _ => {
                         self.broken.get_or_insert_with(|| "a position does not come back from its bytes".into());
                     }
@@ -693,13 +659,16 @@ pub(crate) struct Replay {
 
 impl Replay {
     pub(crate) fn new(rec: GameRec) -> Result<Replay, String> {
-        let tables: Vec<&'static Table> = rec.tables.iter().map(|t| table_of_bytes(t)).collect::<Result<_, _>>()?;
+        let tables: Vec<&'static Table> = rec.tables.iter().map(|t| shared_table_of_bytes(t)).collect::<Result<_, _>>()?;
+        let ranks: Vec<[u8; SLOTS]> = rec.maps.iter().map(SlotMap::id_rank).collect();
         let mut positions = Vec::with_capacity(rec.states.len());
         for s in &rec.states {
-            positions.push(match s.view.as_ref().map(|v| &v.pos) {
-                Some(Ok((t, bytes))) => {
-                    Some(position_of_bytes(bytes, tables.get(*t as usize).ok_or("bad table index")?)?)
-                }
+            positions.push(match &s.view {
+                Some(ViewRec { pos: Ok((t, bytes)), map, .. }) => Some(position_of_bytes(
+                    bytes,
+                    ranks.get(*map as usize).ok_or("bad map index")?,
+                    tables.get(*t as usize).ok_or("bad table index")?,
+                )?),
                 _ => None,
             });
         }
@@ -896,6 +865,195 @@ mod tests {
         }
     }
 
+    /// A string with every JSON list sorted (text that is not JSON: its characters sorted).
+    fn unordered(s: &str) -> String {
+        fn sort(v: &mut Value) {
+            match v {
+                Value::Array(a) => {
+                    a.iter_mut().for_each(sort);
+                    a.sort_by_key(|x| x.to_string());
+                }
+                Value::Object(m) => m.values_mut().for_each(sort),
+                _ => {}
+            }
+        }
+        match serde_json::from_str::<Value>(s) {
+            Ok(mut v) => {
+                sort(&mut v);
+                v.to_string()
+            }
+            Err(_) => {
+                let mut c: Vec<char> = s.chars().collect();
+                c.sort();
+                c.into_iter().collect()
+            }
+        }
+    }
+
+    /// A recording with every string replaced by [`unordered`] of it, the strings and the stacks
+    /// numbered again in the order the stacks and then the states first name them.
+    fn canonical(g: &GameRec) -> GameRec {
+        struct C<'g> {
+            g: &'g GameRec,
+            out: GameRec,
+            strings: HashMap<String, u32>,
+            stacks: HashMap<StackRec, u32>,
+        }
+        impl C<'_> {
+            fn s(&mut self, i: u32) -> u32 {
+                let text = unordered(&self.g.strings[i as usize]);
+                if let Some(k) = self.strings.get(&text) {
+                    return *k;
+                }
+                let k = self.out.strings.len() as u32;
+                self.out.strings.push(text.clone());
+                self.strings.insert(text, k);
+                k
+            }
+            fn e(&mut self, r: Result<(), u32>) -> Result<(), u32> {
+                r.map_err(|e| self.s(e))
+            }
+            fn stack(&mut self, i: u32) -> u32 {
+                let st = self.g.stacks[i as usize].clone();
+                let st = StackRec {
+                    current: st.current.map(|c| self.s(c)),
+                    steps: st.steps.iter().map(|x| self.s(*x)).collect(),
+                    self_on_stack: st.self_on_stack,
+                };
+                if let Some(k) = self.stacks.get(&st) {
+                    return *k;
+                }
+                let k = self.out.stacks.len() as u32;
+                self.out.stacks.push(st.clone());
+                self.stacks.insert(st, k);
+                k
+            }
+        }
+        let mut c = C {
+            g,
+            out: GameRec { identity: g.identity.clone(), tables: g.tables.clone(), maps: g.maps.clone(), ..GameRec::default() },
+            strings: HashMap::new(),
+            stacks: HashMap::new(),
+        };
+        for i in 0..g.stacks.len() {
+            c.stack(i as u32);
+        }
+        for st in &g.states {
+            let mut st = st.clone();
+            st.still = st.still.map(|k| [c.s(k[0]), c.s(k[1]), c.s(k[2])]);
+            st.prompt = st.prompt.map(|p| c.s(p));
+            st.act = st.act.map(|(h, a)| (h, c.s(a)));
+            st.apply = st.apply.map(|r| r.map_err(|(e, p)| (c.s(e), c.s(p))));
+            if let Some(v) = st.view.as_mut() {
+                v.collections = v.collections.map_err(|e| c.s(e));
+                v.pos = v.pos.clone().map_err(|e| c.s(e));
+                v.kickoff = c.e(v.kickoff);
+                v.stack = c.stack(v.stack);
+            }
+            c.out.states.push(st);
+        }
+        c.out
+    }
+
+    /// Two recordings of one game are the same but for the order of the lists in some strings
+    /// (the engine's hash-map order): the positions, the tables, the slot maps and every answer
+    /// are equal, the strings up to the order of their lists. The number of strings of `ra`
+    /// that `rb` does not hold.
+    fn same_but_list_order(ra: &GameRec, rb: &GameRec, what: &str) -> usize {
+        let (ca, cb) = (canonical(ra), canonical(rb));
+        assert_eq!(ca.identity, cb.identity, "{what}");
+        assert_eq!(ca.tables, cb.tables, "{what}");
+        assert_eq!(ca.maps, cb.maps, "{what}");
+        if let Some(i) = (0..ca.states.len().min(cb.states.len())).find(|i| ca.states[*i] != cb.states[*i]) {
+            let (x, y) = (ca.states[i].clone(), cb.states[i].clone());
+            if let (Some(Ok((_, bx))), Some(Ok((_, by)))) = (x.view.map(|v| v.pos), y.view.map(|v| v.pos)) {
+                let at: Vec<usize> = (0..bx.len().min(by.len())).filter(|k| bx[*k] != by[*k]).collect();
+                assert!(!at.is_empty(), "{what}: state {i}: {:?} vs {:?}", ca.states[i], cb.states[i]);
+                panic!("{what}: state {i}: position bytes differ at {at:?}");
+            }
+            panic!("{what}: state {i}: {:?} vs {:?}", ca.states[i], cb.states[i]);
+        }
+        assert_eq!(ca.states.len(), cb.states.len(), "{what}");
+        assert_eq!(ca.strings, cb.strings, "{what}");
+        assert_eq!(ca.stacks, cb.stacks, "{what}");
+        assert!(encode(&ca) == encode(&cb), "{what}");
+        let held: std::collections::HashSet<&String> = rb.strings.iter().collect();
+        ra.strings.iter().filter(|s| !held.contains(s)).count()
+    }
+
+    /// Two cache directories recorded from the same games (`FFB_FAST_TWIN_A`, `FFB_FAST_TWIN_B`,
+    /// run by hand; B may hold more games): every recording of A is in B, the same bytes, or
+    /// (the engine's hash-map order) the same but for the order of the lists in some strings.
+    #[test]
+    #[ignore]
+    fn two_cache_dirs_hold_the_same_recordings() {
+        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    files(&p, out);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        let a = std::path::PathBuf::from(std::env::var("FFB_FAST_TWIN_A").expect("FFB_FAST_TWIN_A"));
+        let b = std::path::PathBuf::from(std::env::var("FFB_FAST_TWIN_B").expect("FFB_FAST_TWIN_B"));
+        let mut fa = Vec::new();
+        files(&a, &mut fa);
+        fa.sort();
+        assert!(!fa.is_empty());
+        let (mut same, mut reordered_games, mut reordered_strings) = (0, 0, 0);
+        for pa in &fa {
+            let pb = b.join(pa.strip_prefix(&a).unwrap());
+            let (xa, xb) = (std::fs::read(pa).unwrap(), std::fs::read(&pb).unwrap());
+            if xa == xb {
+                same += 1;
+                continue;
+            }
+            let ra = decode(&zstd::stream::decode_all(&xa[..]).unwrap()).unwrap();
+            let rb = decode(&zstd::stream::decode_all(&xb[..]).unwrap()).unwrap();
+            let n = same_but_list_order(&ra, &rb, &pa.display().to_string());
+            assert!(n > 0, "{}: other bytes, the same recording", pa.display());
+            reordered_games += 1;
+            reordered_strings += n;
+        }
+        println!(
+            "TWINS files={} same_bytes={same} list_order_only={reordered_games} (strings in another order: {reordered_strings})",
+            fa.len()
+        );
+    }
+
+    /// Two recordings of the same game are the same bytes, before and after compression (the
+    /// positions are written field by field, no padding byte goes in, the move squares in
+    /// coordinate order). The one exception is the engine's own: a list the engine builds from
+    /// a hash map comes in another order in every run, in an action's JSON (the `player_ids`
+    /// of a `playerChoice`) or a prompt's text; such a string is the same up to the order of
+    /// its lists, and everything else of the recording is equal ([`same_but_list_order`]).
+    #[test]
+    fn two_recordings_of_a_game_are_the_same_bytes() {
+        for (seed, home, away, agent, same_strings) in [
+            (5, "lineman", "lineman", AgentKind::Random, true),
+            (7, "skaven", "dwarf", AgentKind::Heuristic { temp_scale: 1.0 }, false),
+        ] {
+            let ra = record(seed, home, away, agent).0;
+            // Another thread, another heap: nothing of the first recording's memory is reused.
+            let rb = std::thread::spawn(move || record(seed, home, away, agent).0).join().unwrap();
+            let what = format!("{home} v {away} seed {seed}");
+            let reordered = same_but_list_order(&ra, &rb, &what);
+            println!("SAMEBYTES {what}: strings {} of which in another list order {reordered}", ra.strings.len());
+            let a = encode(&ra);
+            if same_strings {
+                assert_eq!(reordered, 0);
+                let b = encode(&rb);
+                assert!(a == b);
+                let pa = zstd::stream::encode_all(&a[..], 3).unwrap();
+                let pb = zstd::stream::encode_all(&b[..], 3).unwrap();
+                assert!(pa == pb);
+            }
+        }
+    }
+
     /// A recording that lacks what the runner asks for is a miss, not an answer: a cut
     /// recording, a missing view, another slot map.
     #[test]
@@ -964,7 +1122,7 @@ mod tests {
         println!("KEY compiler: {compiler}");
         // How a run uses the recordings is not in the key; how they are made and read is.
         let bridge = env!("FFB_CACHE_KEY_BRIDGE");
-        for f in ["cache.rs", "convert.rs", "view.rs", "stack_convert.rs", "harness.rs"] {
+        for f in ["cache.rs", "codec.rs", "convert.rs", "view.rs", "stack_convert.rs", "harness.rs"] {
             assert!(bridge.split(' ').any(|p| p.ends_with(&format!("/src/{f}"))), "{f} not in the key: {bridge}");
         }
         for f in ["cache_run.rs", "runner.rs", "speed.rs", "bin/fast_bench.rs"] {
