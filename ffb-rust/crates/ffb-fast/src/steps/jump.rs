@@ -5,7 +5,7 @@
 //!
 //! Unported: every jump (whether it may still jump, the roll, Diving Tackle, the fall).
 //!
-//! Payload: the failure label, the move start (`Coord::pack`, 0 = none), the roll (never set
+//! Payload: the failure label, the move start (`steps::sq_word`, 0 = none), the roll (never set
 //! here). Not held: using diving tackle and the flags of a jump under way.
 
 use crate::dice::Dice;
@@ -23,7 +23,7 @@ pub const ROLL: usize = 2;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
-    Field::new("moveStart", MOVE_START, FieldKind::Coord, 0),
+    Field::square("moveStart", MOVE_START),
     Field::new("roll", ROLL, FieldKind::Int, 0),
 ];
 /// The keys of both JSON forms of the engine step (before and after its first run).
@@ -56,17 +56,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
-        ParamKey::MoveStart => {
-            let c = Coord::unpack(p.v as i16);
-            if c.is_none() {
-                e.p[MOVE_START] = 0;
-            } else if c.pack() == 0 {
-                // Square (0, 0) packs to the word for "none".
-                return Recv::Unknown;
-            } else {
-                e.p[MOVE_START] = c.pack();
-            }
-        }
+        ParamKey::MoveStart => e.p[MOVE_START] = crate::steps::sq_word(Coord::unpack(p.v as i16)),
         // `Some(v)`: the payload has no word for it.
         ParamKey::UsingDivingTackle => {
             if p.v != 0 {
@@ -105,6 +95,11 @@ mod tests {
         assert_eq!(give(ParamKey::MoveStart, Coord::new(5, 5).pack() as i32), Recv::Pass);
         assert_eq!(give(ParamKey::UsingDivingTackle, 0), Recv::Pass);
         assert_eq!(give(ParamKey::UsingDivingTackle, 1), Recv::Unknown);
-        assert_eq!(e.p[..3], [Label::STEADY_FOOTING as i16, Coord::new(5, 5).pack(), 0]);
+        assert_eq!(e.p[..3], [Label::STEADY_FOOTING as i16, Coord::new(5, 5).pack() + 1, 0]);
+        // Square (0, 0) is held too; none is 0.
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::MoveStart, v: 0 }), Recv::Pass);
+        assert_eq!(e.p[MOVE_START], 1);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::MoveStart, v: Coord::NONE.pack() as i32 }), Recv::Pass);
+        assert_eq!(e.p[MOVE_START], 0);
     }
 }

@@ -50,7 +50,7 @@ use crate::steps::{Field, FieldKind};
 
 pub const GOTO_ON_FAILURE: usize = 0;
 pub const SECOND_GO_FOR_IT: usize = 1;
-/// `Coord::pack`, 0 = none.
+/// The move start as `steps::sq_word` (0 = none).
 pub const MOVE_START: usize = 2;
 pub const ROLL: usize = 3;
 /// The re-roll state (`reroll` payload convention, shift 0).
@@ -64,7 +64,7 @@ pub const BALL_AND_CHAIN: u8 = 2;
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
     Field::flag("secondGoForIt", SECOND_GO_FOR_IT),
-    Field::new("moveStart", MOVE_START, FieldKind::Coord, 0),
+    Field::square("moveStart", MOVE_START),
     Field::new("roll", ROLL, FieldKind::Int, 0),
     reroll::action_field(RR, 0),
     reroll::source_field(RR, 0),
@@ -210,17 +210,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 e.phase &= !BALL_AND_CHAIN;
             }
         }
-        ParamKey::MoveStart => {
-            let c = Coord::unpack(p.v as i16);
-            if c.is_none() {
-                e.p[MOVE_START] = 0;
-            } else if c.pack() == 0 {
-                // Square (0, 0) packs to the word for "none".
-                return Recv::Unknown;
-            } else {
-                e.p[MOVE_START] = c.pack();
-            }
-        }
+        ParamKey::MoveStart => e.p[MOVE_START] = crate::steps::sq_word(Coord::unpack(p.v as i16)),
         _ => {}
     }
     Recv::Pass
@@ -572,14 +562,17 @@ mod tests {
         assert_eq!(c.pos.acting.current_move, 0);
     }
 
+    /// `set_parameter(MOVE_START)`: every square is held, square (0, 0) too (`sq_word`), and
+    /// none is 0.
     #[test]
     fn the_move_start_is_stored_with_zero_for_none() {
         let mut e = first();
         let give = |e: &mut Entry, c: Coord| set_param(e, &Param { key: ParamKey::MoveStart, v: c.pack() as i32 });
         assert_eq!(give(&mut e, Coord::new(4, 5)), Recv::Pass);
-        assert_eq!(e.p[MOVE_START], Coord::new(4, 5).pack());
+        assert_eq!(e.p[MOVE_START], Coord::new(4, 5).pack() + 1);
         assert_eq!(give(&mut e, Coord::NONE), Recv::Pass);
         assert_eq!(e.p[MOVE_START], 0);
-        assert_eq!(give(&mut e, Coord::new(0, 0)), Recv::Unknown);
+        assert_eq!(give(&mut e, Coord::new(0, 0)), Recv::Pass);
+        assert_eq!(crate::steps::word_sq(e.p[MOVE_START]), Coord::new(0, 0));
     }
 }

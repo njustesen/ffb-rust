@@ -311,6 +311,67 @@ fn acting(a: &ActingPlayer, map: &SlotMap) -> Result<Acting, String> {
     })
 }
 
+/// What the pre-game steps read, each read as they read it: `StepBuyInducements`
+/// (`get_available_gold`, `show_dialog`, `leave_step`, `grant_special_rule_inducements`),
+/// `StepPrayers::execute_step`, `StepRiotousRookies::hire_riotous_rookies_for_team`.
+fn pregame(game: &Game) -> ffb_fast::state::Pregame {
+    use ffb_engine::step::game::start::util_minimum_inducement_cost::minimum_inducement_cost;
+    use ffb_fast::state::pg;
+    use ffb_model::inducement::usage::Usage;
+    use ffb_model::option::game_option_id as id;
+    use ffb_model::option::util_game_option::{get_int_option, is_option_enabled};
+    let mut flags = 0;
+    if is_option_enabled(game, id::INDUCEMENTS_ALWAYS_USE_TREASURY) {
+        flags |= pg::ALWAYS_USE_TREASURY;
+    }
+    if is_option_enabled(game, id::INDUCEMENTS_ALLOW_UNDERDOG_SPENDING) {
+        flags |= pg::ALLOW_UNDERDOG_SPENDING;
+    }
+    let bnc = ffb_model::model::special_rule::SpecialRule::BRIBERY_AND_CORRUPTION.get_rule_name();
+    if game.team_home.special_rules.iter().any(|r| r == bnc) {
+        flags |= pg::BRIBERY_AND_CORRUPTION_HOME;
+    }
+    if game.team_away.special_rules.iter().any(|r| r == bnc) {
+        flags |= pg::BRIBERY_AND_CORRUPTION_AWAY;
+    }
+    if game
+        .options
+        .get(id::INDUCEMENT_PRAYERS_AVAILABLE_FOR_UNDERDOG)
+        .map(|v| !matches!(v, "false" | "0" | "no"))
+        .unwrap_or(true)
+    {
+        flags |= pg::PRAYERS_FOR_UNDERDOG;
+    }
+    if game.turn_data_home.inducement_set.for_usage(Usage::ADD_LINEMEN).is_some() {
+        flags |= pg::ADD_LINEMEN_HOME;
+    }
+    if game.turn_data_away.inducement_set.for_usage(Usage::ADD_LINEMEN).is_some() {
+        flags |= pg::ADD_LINEMEN_AWAY;
+    }
+    // `StepPrayers`: the option, the default for a value not above 0, and none at all for a
+    // value set to 0 or less from PRAYER_COST_ZERO_SKIPS on.
+    let set_cost = game.options.get_int(id::INDUCEMENT_PRAYERS_COST);
+    let prayers_cost = if game.server_revision.is_on(ffb_model::model::server_revision::sw::PRAYER_COST_ZERO_SKIPS)
+        && set_cost.is_some_and(|c| c <= 0)
+    {
+        0
+    } else {
+        match set_cost.unwrap_or(50_000) {
+            c if c > 0 => c,
+            _ => 50_000,
+        }
+    };
+    ffb_fast::state::Pregame {
+        team_value: [game.team_home.team_value, game.team_away.team_value],
+        treasury: [game.team_home.treasury, game.team_away.treasury],
+        petty_cash_from_tv_diff: [game.game_result.home.petty_cash_from_tv_diff, game.game_result.away.petty_cash_from_tv_diff],
+        min_inducement_cost: [minimum_inducement_cost(game, &game.team_home), minimum_inducement_cost(game, &game.team_away)],
+        free_cash: get_int_option(game, id::FREE_INDUCEMENT_CASH),
+        prayers_cost,
+        flags,
+    }
+}
+
 /// The engine's game as a fast-core position.
 pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     let fm = &game.field_model;
@@ -659,6 +720,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         },
         // Filled with the players below (`player_split`).
         overlay: ffb_fast::state::Overlay::EMPTY,
+        pregame: pregame(game),
     };
     let mut move_squares = MoveSquares::EMPTY;
     if fm.move_squares.len() > MoveSquares::CAP {
