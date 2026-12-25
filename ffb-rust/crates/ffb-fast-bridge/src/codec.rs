@@ -258,7 +258,7 @@ impl Fill for TurnData {
     const FILL: Self = TurnData::BLANK;
 }
 
-fields!(Acting { slot, action, current_move, strength, old_state, flags, used_skills });
+fields!(Acting { slot, action, current_move, strength, old_state, flags, used_skills, wisdom_target });
 impl Fill for Acting {
     const FILL: Self = Acting::NONE;
 }
@@ -542,7 +542,7 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
         acting: Code::get(&mut i)?,
         turn: Code::get(&mut i)?,
         board: get_board(&mut i, rank)?,
-        players: Players::shared(table),
+        players: crate::convert::players_of(table),
         used: Code::get(&mut i)?,
         move_squares: Code::get(&mut i)?,
         pass_block: Code::get(&mut i)?,
@@ -560,31 +560,40 @@ pub(crate) fn table_bytes(p: &Players) -> Vec<u8> {
     p.raise().put(&mut o);
     // The tracked skill enhancement: 0 none; 1, the slot, the skill and the player without it;
     // 2 one whose base is not known (a table a raise led to: not read back).
-    match (p.grant(), p.base_player()) {
-        (None, _) => o.push(0),
-        (Some(g), Some(b)) => {
+    // 3: a Wisdom of the White Dwarf grant, the slot, the skill and the player without it.
+    match (p.grant(), p.base_player(), p.wisdom(), p.wisdom_base_player()) {
+        (Some(g), Some(b), _, _) => {
             o.push(1);
             o.push(g.slot);
             o.push(g.skill as u8);
             b.put(&mut o);
         }
-        (Some(_), None) => o.push(2),
+        (Some(_), None, _, _) => o.push(2),
+        (None, _, Some(g), Some(b)) => {
+            o.push(3);
+            o.push(g.slot);
+            o.push(g.skill as u8);
+            b.put(&mut o);
+        }
+        _ => o.push(0),
     }
     o
 }
 
-/// A tracked skill enhancement of a table: the grant and the player of its slot without it.
-pub(crate) type TableGrant = Option<(ffb_fast::players::Grant, PlayerData)>;
+/// A tracked skill enhancement (or a Wisdom grant) of a table: the grant and the player of its
+/// slot without it.
+pub(crate) type TableGrant = crate::convert::TableGrant;
 
-/// A players' table, its raise candidates and its tracked skill enhancement from
-/// [`table_bytes`].
-pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise, TableGrant), String> {
+/// A players' table, its raise candidates, its tracked skill enhancement and its Wisdom grant
+/// from [`table_bytes`].
+pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise, TableGrant, TableGrant), String> {
     let mut i = In::new(b);
     let t = Table::get(&mut i)?;
     let r = Raise::get(&mut i)?;
-    let g = match i.take::<1>()?[0] {
+    let tag = i.take::<1>()?[0];
+    let g = match tag {
         0 => None,
-        1 => {
+        1 | 3 => {
             let [slot, skill] = i.take::<2>()?;
             if slot as usize >= SLOTS || skill as usize >= ffb_fast::enums::SkillId::COUNT {
                 return Err("a tracked skill enhancement out of range".into());
@@ -598,7 +607,7 @@ pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise, TableGrant), Str
     if !r.valid() {
         return Err("raise candidates out of range".into());
     }
-    Ok((t, r, g))
+    Ok(if tag == 3 { (t, r, None, g) } else { (t, r, g, None) })
 }
 
 #[cfg(test)]
@@ -755,7 +764,7 @@ mod tests {
             assert_eq!(position_bytes(&back), b);
             // The table, its raise candidates and its tracked skill enhancement.
             let tb = table_bytes(&p.players);
-            assert_eq!(table_of_bytes(&tb).unwrap(), (*p.players, *p.players.raise(), grant_of(&p.players)));
+            assert_eq!(table_of_bytes(&tb).unwrap(), (*p.players, *p.players.raise(), grant_of(&p.players), None));
             if k % 7 != 0 {
                 continue;
             }
@@ -776,6 +785,7 @@ mod tests {
             q.acting.used_skills = r.skills();
             q.acting.current_move = r.next() as i16;
             q.acting.strength = r.next() as i16;
+            q.acting.wisdom_target = r.byte();
             for t in q.turn.iter_mut() {
                 t.turn_nr = r.next() as i16;
                 t.leader_state = LeaderState::ALL[r.below(LeaderState::COUNT as u64) as usize];
@@ -846,6 +856,7 @@ mod tests {
                 old_state: r.bit().then(|| PState(r.next() as u32)),
                 flags: r.next() as u32,
                 used_skills: r.skills(),
+                wisdom_target: r.byte(),
             });
             q.pass_block.old_defender = r.byte();
             q.pass_block.old_target = r.bit().then(|| TargetSel {
@@ -880,16 +891,28 @@ mod tests {
                 };
                 (g, random_player(&mut r))
             });
-            let table = leak(t, raise, grant);
+            // Or a random Wisdom grant instead (never both).
+            let wisdom = (grant.is_none() && r.bit()).then(|| {
+                let g = ffb_fast::players::Grant {
+                    slot: r.below(SLOTS as u64) as Slot,
+                    skill: ffb_fast::players::WISDOM_SKILLS[r.below(4) as usize],
+                };
+                (g, random_player(&mut r))
+            });
+            let table = match wisdom {
+                Some(w) => crate::convert::keep_wisdom_table(&t, &raise, w).unwrap(),
+                None => leak(t, raise, grant),
+            };
             q.players = Players::shared(table);
             assert_eq!(grant_of(&q.players), grant);
+            assert_eq!(q.players.wisdom().zip(q.players.wisdom_base_player().copied()), wisdom);
             let b = position_bytes(&q);
             assert_eq!(b.len(), len);
             let back = position_of_bytes(&b, &rank, table).unwrap();
             assert_same(&q, &back, map);
             assert_eq!(position_bytes(&back), b);
             let tb = table_bytes(&q.players);
-            assert_eq!(table_of_bytes(&tb).unwrap(), (t, table.raise, grant));
+            assert_eq!(table_of_bytes(&tb).unwrap(), (t, table.raise, grant, wisdom));
         }
         println!("CODEC positions={} bytes per position={len}", positions.len());
     }

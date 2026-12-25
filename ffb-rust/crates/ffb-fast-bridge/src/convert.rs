@@ -288,9 +288,6 @@ fn inducement_bits(set: &ffb_model::model::inducement_set::InducementSet) -> u8 
 }
 
 fn acting(a: &ActingPlayer, map: &SlotMap) -> Result<Acting, String> {
-    if !a.skills_granted_by.is_empty() {
-        return Err("acting player has skills granted by others".into());
-    }
     if !a.initial_adjacent_partner_ids.is_empty() {
         return Err("acting player has carry partners".into());
     }
@@ -330,15 +327,37 @@ fn acting(a: &ActingPlayer, map: &SlotMap) -> Result<Acting, String> {
     for s in &a.used_skills {
         used_skills.insert(fe::SkillId::from_u8(*s as u8));
     }
+    let slot = map.opt(&a.player_id, "acting player")?;
     Ok(Acting {
-        slot: map.opt(&a.player_id, "acting player")?,
+        slot,
         action: a.player_action.map(|x| fe::PlayerAction::from_u8(x as u8)),
         current_move: small(a.current_move, "current_move")?,
         strength: small(a.strength, "acting strength")?,
         old_state: a.old_player_state.map(|p| PState(p.id())),
         flags,
         used_skills,
+        wisdom_target: wisdom_target(a, slot, map)?,
     })
+}
+
+/// `skills_granted_by` as the fast core holds it ([`Acting::wisdom_target`]): empty, or
+/// `{Wisdom of the White Dwarf: [acting player, target]}` with a target that is not the acting
+/// player; any other ledger is refused.
+fn wisdom_target(a: &ActingPlayer, slot: Slot, map: &SlotMap) -> Result<Slot, String> {
+    use ffb_model::enums::SkillId;
+    if a.skills_granted_by.is_empty() {
+        return Ok(NO_SLOT);
+    }
+    let refused = || Err(format!("acting player has skills granted by others ({:?})", a.skills_granted_by));
+    let (Some(ids), 1) = (a.skills_granted_by.get(&SkillId::WisdomOfTheWhiteDwarf), a.skills_granted_by.len()) else {
+        return refused();
+    };
+    let [granter, target] = ids.as_slice() else { return refused() };
+    let (Some(g), Some(t)) = (map.slot(granter), map.slot(target)) else { return refused() };
+    if g != slot || t == slot || slot == NO_SLOT {
+        return refused();
+    }
+    Ok(t)
 }
 
 /// What the pre-game steps read, each read as they read it: `StepBuyInducements`
@@ -834,6 +853,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     let mut players = [PlayerData::EMPTY; SLOTS];
     let mut used = [SkillSet::EMPTY; SLOTS];
     let mut grant: Option<(ffb_fast::players::Grant, PlayerData)> = None;
+    let mut wisdom: Option<(ffb_fast::players::Grant, PlayerData)> = None;
     for s in 0..SLOTS {
         let Some(id) = map.id(s as Slot) else { continue };
         let p = game.player(id).ok_or_else(|| format!("player {id} not found"))?;
@@ -843,6 +863,12 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 return Err("tracked skill enhancements of two players".into());
             }
             grant = Some((ffb_fast::players::Grant { slot: s as Slot, skill }, base));
+        }
+        if let Some((skill, base)) = wisdom_split(p, map)? {
+            if wisdom.is_some() {
+                return Err("Wisdom of the White Dwarf grants of two players".into());
+            }
+            wisdom = Some((ffb_fast::players::Grant { slot: s as Slot, skill }, base));
         }
         players[s] = data;
         for (kind, value) in over {
@@ -860,7 +886,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         acting: acting(&game.acting_player, map)?,
         turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
         board,
-        players: Players::shared(shared_table(players, raise, grant)?),
+        players: players_of(shared_table(players, raise, grant, wisdom)?),
         used,
         move_squares,
         // `StepPassBlock`'s saved states are on the step, not in the game: the runner fills them
@@ -934,20 +960,26 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
 fn shared_table(
     players: Table,
     raise: ffb_fast::players::Raise,
-    grant: Option<(ffb_fast::players::Grant, PlayerData)>,
+    grant: TableGrant,
+    wisdom: TableGrant,
 ) -> Result<&'static TableX, String> {
     static TABLES: std::sync::Mutex<Vec<&'static TableX>> = std::sync::Mutex::new(Vec::new());
+    if grant.is_some() && wisdom.is_some() {
+        return Err("a tracked skill enhancement and a Wisdom of the White Dwarf grant".into());
+    }
     let base = |g: &ffb_fast::players::Grant, d: &PlayerData| {
         let mut t = players;
         t[g.slot as usize] = *d;
         t
     };
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+    let either = grant.or(wisdom);
     let same = |t: &&'static TableX| {
         t.t == players
             && t.raise == raise
             && t.grant == grant.map(|(g, _)| g)
-            && match (grant, t.base()) {
+            && t.wisdom == wisdom.map(|(g, _)| g)
+            && match (either, t.base()) {
                 (None, None) => true,
                 (Some((g, d)), Some(b)) => b.t == base(&g, &d),
                 _ => false,
@@ -956,17 +988,24 @@ fn shared_table(
     if let Some(t) = tables.iter().rev().find(|t| same(t)) {
         return Ok(t);
     }
-    let t = keep_table(&players, &raise, grant)?;
+    let t = match wisdom {
+        Some(w) => keep_wisdom_table(&players, &raise, w)?,
+        None => keep_table(&players, &raise, grant)?,
+    };
     tables.push(t);
     Ok(t)
 }
+
+/// A tracked skill enhancement or a Wisdom grant of a table: the grant and the player of its
+/// slot without it.
+pub(crate) type TableGrant = Option<(ffb_fast::players::Grant, PlayerData)>;
 
 /// `TableX::build` (or `build_granted` over the table without the enhancement) with every table
 /// leaked (kept for the life of the process).
 pub(crate) fn keep_table(
     players: &Table,
     raise: &ffb_fast::players::Raise,
-    grant: Option<(ffb_fast::players::Grant, PlayerData)>,
+    grant: TableGrant,
 ) -> Result<&'static TableX, String> {
     let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
     match grant {
@@ -980,6 +1019,64 @@ pub(crate) fn keep_table(
             TableX::build_granted(players, &base.raise, g, base, keep).ok_or_else(|| "a tracked skill enhancement out of range".to_string())
         }
     }
+}
+
+/// `TableX::build_wisdom` over the table without the Wisdom grant, every table leaked.
+pub(crate) fn keep_wisdom_table(
+    players: &Table,
+    raise: &ffb_fast::players::Raise,
+    (w, d): (ffb_fast::players::Grant, PlayerData),
+) -> Result<&'static TableX, String> {
+    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+    let mut t = *players;
+    t[w.slot as usize] = d;
+    let base = keep_table(&t, raise, None)?;
+    TableX::build_wisdom(players, w, base, keep).ok_or_else(|| "a Wisdom of the White Dwarf grant out of range".to_string())
+}
+
+/// The players of a table with the grants of its root (the table, or the table without its
+/// grant: `ffb_fast::players::build_grants`), made once per root for the life of the process.
+pub(crate) fn players_of(t: &'static TableX) -> Players {
+    use std::collections::HashMap;
+    static GRANTS: std::sync::Mutex<Option<HashMap<usize, Option<&'static ffb_fast::players::Grants>>>> = std::sync::Mutex::new(None);
+    let root = if t.grant.is_some() || t.wisdom.is_some() { t.base() } else { Some(t) };
+    let Some(root) = root else { return Players::shared(t) };
+    let mut all = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
+    let all = all.get_or_insert_with(HashMap::new);
+    let g = *all.entry(root as *const TableX as usize).or_insert_with(|| {
+        let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+        ffb_fast::players::build_grants(root, keep).map(|g| &*Box::leak(Box::new(g)))
+    });
+    Players::with_grants(t, g)
+}
+
+/// The Wisdom of the White Dwarf grant a player holds (the enhancement `WISDOM_SOURCE`): the
+/// granted skill and the player without it (`remove_enhancements(WISDOM_SOURCE)`, his overlay
+/// entries split off as for the player). Refused: a grant of another skill, of several, of a
+/// skill the player has of his own, or one next to a tracked skill enhancement.
+fn wisdom_split(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<Option<(fe::SkillId, PlayerData)>, String> {
+    use ffb_fast::players::{WISDOM_SKILLS, WISDOM_SOURCE};
+    if !p.has_active_enhancement(WISDOM_SOURCE) {
+        return Ok(None);
+    }
+    let skills: Vec<ffb_model::enums::SkillId> =
+        p.temporary_skill_sources.iter().filter(|(s, _)| s == WISDOM_SOURCE).map(|(_, id)| *id).collect();
+    let refused = || Err(format!("a Wisdom of the White Dwarf grant the fast core does not hold ({skills:?})"));
+    let [s] = skills.as_slice() else { return refused() };
+    let skill = fe::SkillId::from_u8(*s as u8);
+    if !WISDOM_SKILLS.contains(&skill) {
+        return refused();
+    }
+    let mut base = p.clone();
+    base.remove_enhancements(WISDOM_SOURCE);
+    if base.has_skill(*s) || base.has_active_enhancement(WISDOM_SOURCE) {
+        return refused();
+    }
+    let (d, _, g) = player_split(&base, map)?;
+    if g.is_some() {
+        return refused();
+    }
+    Ok(Some((skill, d)))
 }
 
 /// `Player.used_skills`.
@@ -1273,6 +1370,15 @@ pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
             engine.players.base_player(),
             fast.players.grant(),
             fast.players.base_player()
+        ));
+    }
+    if engine.players.wisdom() != fast.players.wisdom() || engine.players.wisdom_base_player() != fast.players.wisdom_base_player() {
+        out.push(format!(
+            "Wisdom of the White Dwarf grant: engine {:?} {:?} | fast {:?} {:?}",
+            engine.players.wisdom(),
+            engine.players.wisdom_base_player(),
+            fast.players.wisdom(),
+            fast.players.wisdom_base_player()
         ));
     }
     if engine.move_squares.sorted() != fast.move_squares.sorted() {

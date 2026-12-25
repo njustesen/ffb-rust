@@ -209,8 +209,8 @@ pub mod ap {
     pub const ACTED: u32 = HAS_MOVED | HAS_FOULED | HAS_BLOCKED | HAS_PASSED | HAS_TRIGGERED_EFFECT | FORGONE;
 }
 
-/// `ffb-model` `ActingPlayer`. Not yet carried (a position with them set is not entered):
-/// `skills_granted_by`, `initial_adjacent_partner_ids`.
+/// `ffb-model` `ActingPlayer`. Not yet carried (a position with it set is not entered):
+/// `initial_adjacent_partner_ids`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Acting {
     pub slot: Slot,
@@ -221,6 +221,10 @@ pub struct Acting {
     /// The `ap::*` bits.
     pub flags: u32,
     pub used_skills: SkillSet,
+    /// `skills_granted_by`: the one form it takes in BB2025, `{Wisdom of the White Dwarf:
+    /// [acting player, target]}` (`StepWisdomOfTheWhiteDwarf` adds both), held as the target's
+    /// slot; `NO_SLOT` for an empty ledger.
+    pub wisdom_target: Slot,
 }
 
 impl Acting {
@@ -233,6 +237,7 @@ impl Acting {
         old_state: None,
         flags: 0,
         used_skills: SkillSet::EMPTY,
+        wisdom_target: NO_SLOT,
     };
 
     #[inline]

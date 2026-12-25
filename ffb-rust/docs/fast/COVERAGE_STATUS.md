@@ -6,6 +6,69 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 sixth re-run: Wisdom of the White Dwarf, Raiding Party, the blitz target's skill grant
+
+Every set re-run with `--threads 12 --cache D:/ffb_fast/cache` (runs `cov9_*`; the state and
+bridge changes moved the keys, so each set recorded live once), the ledger runs
+`cov9_*_ledger` live, the merge `cov9_merge.txt`. What changed:
+
+- Skills granted by others (the convert.rs refusal "acting player has skills granted by
+  others"): BB2025's one form, `{Wisdom of the White Dwarf: [acting, target]}`, is held as
+  `Acting::wisdom_target` (new state field, codec.rs and its randomized test). The granted skill
+  is a prebuilt table per (player, gain-able skill) (`players::Grants::wisdom`,
+  `Players::grant_wisdom` / `unwisdom` / `wisdom` / `wisdom_base_player`); codec.rs writes it
+  with the table (tag 3), cache.rs loads it, the diff compares it.
+  `acting::cleanup_granted_skills_on_deselect` (util_server_steps.rs) runs in
+  `change_acting_player`: a player who did not act loses his own Wisdom enhancement and gives
+  back his ledger. StepEndFeeding and StepEndTurn remove the grant where they handed back. The
+  fast paths `plain_end` / `action_tail` reach the clean-up through
+  `change_player_action_to_none`; `same_position` compares the grant tables.
+- StepWisdomOfTheWhiteDwarf (new `wisdom_of_the_white_dwarf.rs`; payload: player + 1, skill +
+  1) and StepRaidingParty (new `raiding_party.rs`; payload: end-turn / end-action flags, failure
+  and success labels, player + 1, square + 1, saved turn mode + 1; the PICK_UP sequence after the
+  move), the Raiding Party generator (seqs.rs `raiding_party`), NextStepAndRepeat, the two
+  declarations in StepInitSelecting and their dispatch in StepEndSelecting. New commands
+  `act::SELECT_SKILL` (50), `act::RAIDING_PARTY_TARGET` (51); runner.rs maps SelectSkill and
+  RaidingPartyTarget and the two ActivatePlayer declarations.
+- StepSelectBlitzTarget: CLIENT_USE_SKILL of a skill that is no special keeps the used skill
+  (JSON `skill`, no longer an unset field; payload word change: `confirmed` is bit 0 of word 4,
+  the skill + 1 bits 1-8); the selection adds it to the target selection and grants Frenzied
+  Rush's Frenzy / Slashing Nails' Claws through the tracked-enhancement table.
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.80 | 684 → 684 | Solid Defence playersAtCoordinates 348; Charge / Solid Defence PlayerChoice 158; BlitzTurn 88 |
+| skill | 862 | 99.99 → 99.99 | 33 → 33 | SpecialEffect 12; PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.87 | 980 → 980 | Foul 279; MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.93 → 99.95 | 3,417 → 2,312 | EndBlocking 236; InitScatterPlayer coordinateFrom 213; AutoGazeZoat 106; InitScatterPlayer 105; BlockRoll 100; ThrowKeg 90; EndTurn 56 (was 160) |
+| inducement | 200 | 97.14 → 97.14 | 4,252 → 4,248 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.49 → 95.49 | 640 → 640 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full matrix | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Gone from star: skills granted by others 250, WisdomOfTheWhiteDwarf 216, RaidingParty 172,
+SelectBlitzTarget.skill 66. The ledger zeros after the merge: step 178 / 136 native / 9 never /
+33 handed back (was 133 / 36); skill 176 / 131 / 30 / 15; option 103 / 48 / 55 / 0; star 63 /
+63; inducement 17 / 0 / 16 / 1; prayer 16 / 0 / 0 / 16; kick-off result 11 / 11; prompts never
+native 18 of 84 (was 20); reports never native 24 of 123 (was 25). The full-matrix ledger run:
+13,612 games, 100.00 % native, 0 hand-backs, 0 differences. Speed (lineman v lineman, seeds
+1-20, 100 reps, two runs): fast apply 140.1 / 156.8 ns per decision (copy + apply 197.1 /
+213.8), ratio 502.6 / 490.1 to the engine alone (engine mean 70,438 / 76,822 ns, up as much as
+the fast core against the last page's 65,251: a busier machine); fast-path verify 0 mismatches
+(87.5 % on a fast path).
+
+New entry refusals: "acting player has skills granted by others (...)" for any ledger other than
+`{Wisdom: [acting, target]}`; "Wisdom of the White Dwarf grants of two players"; "a Wisdom of the
+White Dwarf grant the fast core does not hold (...)"; "a Wisdom of the White Dwarf grant out of
+range"; "a tracked skill enhancement and a Wisdom of the White Dwarf grant". At run time unported: another CAN_GRANT_SKILLS_TO_TEAM_MATES skill, a second
+Wisdom grant, a grant the table does not hold; Raiding Party with a success label, more than 24
+squares; a special's skill and an enhancement other than Frenzied Rush / Slashing Nails at
+SelectBlitzTarget. No hidden-field exclusion added. Not ported: InitSelecting's Shot to Nothing /
+Incorporeal declarations (IncorporealMove 28 OUTs), Bullseye's InitScatterPlayer coordinateFrom,
+EndBlocking's modification, Baleful Hex at EndTurn, the bias set's Solid Defence / Charge and
+BlitzTurn.
+
 ## 12-25 fifth re-run: tracked skill enhancements, the star players' secret weapons, the blitz block question
 
 Every set re-run with `--threads 12 --cache D:/ffb_fast/cache` (runs `cov8_*`; the bridge

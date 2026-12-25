@@ -1210,6 +1210,25 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::SecureTheBall, block_defender_id: _ } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::SecureTheBall as i16))
         }
+        // Wisdom of the White Dwarf and Raiding Party: the MOVE declaration and the skill's
+        // dispatch. The engine's arms return before a folded target is read.
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action: choice @ (PlayerActionChoice::WisdomOfTheWhiteDwarf | PlayerActionChoice::RaidingParty),
+            block_defender_id: _,
+        } => {
+            let declared = match choice {
+                PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
+                _ => ffb_fast::enums::PlayerAction::RaidingParty,
+            };
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
+        }
+        // The skill Wisdom of the White Dwarf grants (the SkillIds of the two crates agree).
+        EngineAction::SelectSkill { skill_id } => Some(Action::new(act::SELECT_SKILL, *skill_id as i16, 0)),
+        // The Raiding Party square (real board coordinates).
+        EngineAction::RaidingPartyTarget { coord } => {
+            Some(Action::new(act::RAIDING_PARTY_TARGET, crate::convert::coord(*coord).ok()?.pack(), 0))
+        }
         // The punt square, as the command carries it (`StepInitPunt` transforms it for the away
         // team), and the punt-to-crowd answer.
         EngineAction::Punt { coord } => Some(Action::new(act::PUNT, crate::convert::coord(*coord).ok()?.pack(), 0)),

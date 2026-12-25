@@ -117,15 +117,26 @@ fn any_skill(set: &SkillSet, f: impl Fn(SkillId) -> bool) -> bool {
     SkillId::ALL.iter().any(|s| set.has(*s) && f(*s))
 }
 
-/// `cleanup_granted_skills_on_deselect`: the old acting player leaves without having acted.
-/// The granted-skill ledger is not carried (a position with one is not entered), so only the
-/// Wisdom enhancement of the old player himself can be met.
-fn cleanup_granted_skills_on_deselect(pos: &Position) -> Result<(), Unported> {
-    if acted(pos) || pos.acting.slot == NO_SLOT {
+/// `cleanup_granted_skills_on_deselect`: the old acting player leaves without having acted. His
+/// own Wisdom enhancement goes (`enhancements_to_remove_at_end_of_turn`, bb2025: the Wisdom
+/// source), then the ledger (`skills_granted_by`, held as `Acting::wisdom_target`) is undone:
+/// the granter, the acting player himself, gets his Wisdom of the White Dwarf unmarked, the
+/// target loses the enhancement. The one Wisdom grant a position holds is its table's
+/// (`Players::wisdom`). `Err`: the table does not know the player without it.
+pub(crate) fn cleanup_granted_skills_on_deselect(pos: &mut Position) -> Result<(), Unported> {
+    let old = pos.acting.slot;
+    if acted(pos) || old == NO_SLOT {
         return Ok(());
     }
-    if pos.players[pos.acting.slot as usize].wisdom_granted {
+    if pos.players.wisdom().is_some_and(|w| w.slot == old) && !pos.players.unwisdom() {
         return Err(Unported("wisdom enhancement removal"));
+    }
+    let target = pos.acting.wisdom_target;
+    if target != NO_SLOT {
+        pos.used[old as usize].remove(SkillId::WisdomOfTheWhiteDwarf);
+        if pos.players.wisdom().is_some_and(|w| w.slot == target) && !pos.players.unwisdom() {
+            return Err(Unported("wisdom enhancement removal"));
+        }
     }
     Ok(())
 }

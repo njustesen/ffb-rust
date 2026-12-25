@@ -746,6 +746,23 @@ fn punt_build(seq: &mut Builder) {
     seq.add_labelled(StepId::EndPunt, end, &[]);
 }
 
+/// `generator/bb2025/raiding_party.rs` `RaidingParty::build_sequence` as StepEndSelecting
+/// pushes it: the activation (failure END), RAIDING_PARTY (END) with the failure label
+/// END_SELECTING and no success label.
+pub fn raiding_party(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], raiding_party_build);
+}
+
+fn raiding_party_build(seq: &mut Builder) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    seq.add_labelled(
+        StepId::RaidingParty,
+        end,
+        &[(K::GotoLabelOnFailure, Label::END_SELECTING as i32), (K::GotoLabelOnSuccess, Label::None as i32)],
+    );
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
 /// id.
 pub struct ScatterPlayerParams {
@@ -1177,6 +1194,9 @@ mod tests {
         check("end_moving_ending_the_action", &[(), ()], |_| 0, |seq, _| end_moving_ending_the_action_build(seq));
         check("end_game", &[(), ()], |_| 0, |seq, _| end_game_build(seq));
         check("punt", &[(), ()], |_| 0, |seq, _| punt_build(seq));
+        check("raiding_party", &[(), ()], |_| 0, |seq, _| raiding_party_build(seq));
+        let pick_ups: Vec<(Slot, Label)> = slots.iter().filter(|s| **s != none).flat_map(|s| [(*s, Label::END_SELECTING), (*s, Label::END)]).collect();
+        check("raiding_party::pick_up", &pick_ups, |_| 0, |seq, p| crate::steps::raiding_party::pick_up_build(seq, p.0, p.1));
 
         let mut sets = Vec::new();
         for move_stack_len in [0, 1, 2, 9] {
@@ -1402,6 +1422,23 @@ mod tests {
         assert_eq!((id[14], id[15]), (StepId::JumpUp, StepId::StandUp));
         assert_eq!((id[16], s[16].label), (StepId::SelectBlitzTargetEnd, Label::END_BLITZING));
         assert_eq!(s[0].p[crate::steps::select_blitz_target::GOTO_ON_END], Label::END_BLITZING as i16);
+    }
+
+    /// engine: raiding_party.rs::raiding_party_last_step_labelled_end
+    /// engine: raiding_party.rs::activation_sub_sequence_precedes_raiding_party
+    /// engine: raiding_party.rs::failure_label_wired
+    /// 14 steps, the activation block first, RAIDING_PARTY last labelled END with the failure
+    /// label (StepEndSelecting's END_SELECTING); StepEndSelecting gives no success label.
+    #[test]
+    fn the_raiding_party_sequence_has_the_engines_shape() {
+        use crate::steps::raiding_party::{FAILURE, SUCCESS};
+        let s = pushed(raiding_party);
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        assert_eq!(s.len(), 14);
+        assert_eq!(s[0].step, StepId::InitActivation);
+        assert_eq!(s[..13], activation[..]);
+        assert_eq!((s[13].step, s[13].label), (StepId::RaidingParty, Label::END));
+        assert_eq!((s[13].p[FAILURE], s[13].p[SUCCESS]), (Label::END_SELECTING as i16, Label::None as i16));
     }
 
     /// generator/bb2025/blitz_move.rs tests: INIT_MOVING first, END_MOVING last with its label,

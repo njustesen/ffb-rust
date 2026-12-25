@@ -100,6 +100,144 @@ pub struct Grant {
     pub skill: crate::enums::SkillId,
 }
 
+/// The skills Wisdom of the White Dwarf may grant (`Constant::grant_able_skills`), in its order
+/// (the order of their names). Mighty Blow is granted with the value 1, which is what a player
+/// without the skill reads (`PlayerData::mighty_blow`).
+pub const WISDOM_SKILLS: [crate::enums::SkillId; 4] = [
+    crate::enums::SkillId::BreakTackle,
+    crate::enums::SkillId::Dauntless,
+    crate::enums::SkillId::MightyBlow,
+    crate::enums::SkillId::SureFeet,
+];
+
+/// The source of the Wisdom grant (bb2025 `WisdomOfTheWhiteDwarf::enhancement_source_name`).
+pub const WISDOM_SOURCE: &str = "Granted by Wisdom of the White Dwarf";
+
+/// The skills whose enhancement is a tracked skill enhancement the fast core grants (the skill,
+/// what it grants): Frenzied Rush Frenzy, Slashing Nails Claws, Shot to Nothing Hail Mary Pass
+/// (`SkillId::enhancement_skills`), Incorporeal the property `ignoreTacklezonesWhenMoving`
+/// (`apply_avoid_dodging`).
+pub fn tracked_enhancement(p: &PlayerData, skill: crate::enums::SkillId) -> Option<PlayerData> {
+    use crate::enums::SkillId;
+    let mut d = *p;
+    match skill {
+        SkillId::FrenziedRush | SkillId::SlashingNails | SkillId::ShotToNothing => {
+            let gained = match skill {
+                SkillId::FrenziedRush => SkillId::Frenzy,
+                SkillId::SlashingNails => SkillId::Claw,
+                _ => SkillId::HailMaryPass,
+            };
+            let mut s = *p.skills();
+            s.insert(gained);
+            d.set_skills(s);
+        }
+        SkillId::Incorporeal => {
+            let mut t = *p.temp_props();
+            let q = crate::props::prop::IGNORE_TACKLEZONES_WHEN_MOVING;
+            t.0[(q.0 >> 6) as usize] |= 1u64 << (q.0 & 63);
+            d.set_temp_props(t);
+        }
+        _ => return None,
+    }
+    Some(d)
+}
+
+/// The tracked skills of [`tracked_enhancement`], in the order a player's is looked for.
+pub const TRACKED: [crate::enums::SkillId; 4] = [
+    crate::enums::SkillId::FrenziedRush,
+    crate::enums::SkillId::SlashingNails,
+    crate::enums::SkillId::ShotToNothing,
+    crate::enums::SkillId::Incorporeal,
+];
+
+/// The player `p` with the Wisdom grant of `skill` (`add_prayer_skill(WISDOM_SOURCE, skill,
+/// value)`): the skill, and the enhancement under the Wisdom source.
+pub fn wisdom_enhancement(p: &PlayerData, skill: crate::enums::SkillId) -> PlayerData {
+    let mut d = *p;
+    let mut s = *p.skills();
+    s.insert(skill);
+    d.set_skills(s);
+    d.wisdom_granted = true;
+    d
+}
+
+/// The tables the grants of a table lead to (each with its grant, its `base` the root): per
+/// slot the tracked skill enhancement of the player's tracked skill, per slot and Wisdom skill
+/// the Wisdom grant (only for the players of a team with a player who can grant). Made from the
+/// table alone ([`build_grants`]), so a table read back from bytes gets the same.
+pub struct Grants {
+    pub root: &'static TableX,
+    pub tracked: [Option<&'static TableX>; SLOTS],
+    pub wisdom: [[Option<&'static TableX>; 4]; SLOTS],
+}
+
+/// The [`Grants`] of a table with no grant, no Wisdom grant and no raised candidate; `None`
+/// when it is not such a table or no grant can be made in it. Each table is stored by `keep`.
+pub fn build_grants(root: &'static TableX, keep: &mut dyn FnMut(TableX) -> &'static TableX) -> Option<Grants> {
+    use crate::props::prop;
+    if root.grant.is_some() || root.wisdom.is_some() || root.cell != [0; 2] {
+        return None;
+    }
+    let mut g = Grants { root, tracked: [None; SLOTS], wisdom: [[None; 4]; SLOTS] };
+    let mut any = false;
+    let mut grantor = [false; 2];
+    let mut s = 0;
+    while s < SLOTS {
+        if root.t[s].has_prop(prop::CAN_GRANT_SKILLS_TO_TEAM_MATES) {
+            grantor[s / TEAM_SLOTS] = true;
+        }
+        s += 1;
+    }
+    let granted = |slot: usize, d: PlayerData, gr: Grant, wisdom: bool, keep: &mut dyn FnMut(TableX) -> &'static TableX| {
+        let mut x = TableX::plain(root.t);
+        x.t[slot] = d;
+        x.raise = root.raise;
+        if wisdom {
+            x.wisdom = Some(gr);
+        } else {
+            x.grant = Some(gr);
+        }
+        x.base = Some(root);
+        keep(x)
+    };
+    s = 0;
+    while s < SLOTS {
+        let p = &root.t[s];
+        let mut held = None;
+        let mut n = 0;
+        for k in TRACKED {
+            if p.has_skill(k) {
+                held = Some(k);
+                n += 1;
+            }
+        }
+        if let (Some(k), 1) = (held, n) {
+            if let Some(d) = tracked_enhancement(p, k) {
+                g.tracked[s] = Some(granted(s, d, Grant { slot: s as Slot, skill: k }, false, keep));
+                any = true;
+            }
+        }
+        if grantor[s / TEAM_SLOTS] && *p != PlayerData::EMPTY {
+            let mut k = 0;
+            while k < 4 {
+                let skill = WISDOM_SKILLS[k];
+                if !p.has_skill(skill) {
+                    let d = wisdom_enhancement(p, skill);
+                    g.wisdom[s][k] = Some(granted(s, d, Grant { slot: s as Slot, skill }, true, keep));
+                    any = true;
+                }
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    if any {
+        Some(g)
+    } else {
+        None
+    }
+}
+
 /// A players' table with the raise candidates of its match and the tables a raise leads to.
 /// The table is the first field (`repr(C)`): a reference to a `TableX` reads its players with
 /// no offset.
@@ -115,7 +253,10 @@ pub struct TableX {
     next: [[Option<&'static TableX>; RAISE_CANDIDATES]; 2],
     /// The tracked skill enhancement a player of this table holds (at most one).
     pub grant: Option<Grant>,
-    /// With `grant`: the table without the enhancement (`None` in a table a raise led to: the
+    /// The Wisdom of the White Dwarf grant a player of this table holds: his slot and the
+    /// granted skill (at most one; never with `grant`).
+    pub wisdom: Option<Grant>,
+    /// With `grant` or `wisdom`: the table without it (`None` in a table a raise led to: the
     /// removal is then unported).
     base: Option<&'static TableX>,
 }
@@ -123,7 +264,35 @@ pub struct TableX {
 impl TableX {
     /// A table whose match raises nobody.
     pub const fn plain(t: Table) -> TableX {
-        TableX { t, raise: Raise::NONE, cell: [0; 2], next: [[None; RAISE_CANDIDATES]; 2], grant: None, base: None }
+        TableX { t, raise: Raise::NONE, cell: [0; 2], next: [[None; RAISE_CANDIDATES]; 2], grant: None, wisdom: None, base: None }
+    }
+
+    /// As [`TableX::build_granted`] for a table in which a player holds the Wisdom grant
+    /// `wisdom`, as [`build_grants`] makes it: the raise candidates of `base`, and no table a
+    /// raise leads to (a raise is then unported). `None`: a `base` that is not `t` with another
+    /// player in the grant's slot, or that holds a grant or a raised candidate.
+    pub fn build_wisdom(
+        t: &Table,
+        wisdom: Grant,
+        base: &'static TableX,
+        keep: &mut dyn FnMut(TableX) -> &'static TableX,
+    ) -> Option<&'static TableX> {
+        let s = wisdom.slot as usize;
+        if s >= SLOTS || base.cell != [0; 2] || base.grant.is_some() || base.wisdom.is_some() {
+            return None;
+        }
+        let mut i = 0;
+        while i < SLOTS {
+            if i != s && base.t[i] != t[i] {
+                return None;
+            }
+            i += 1;
+        }
+        let mut x = TableX::plain(*t);
+        x.raise = base.raise;
+        x.wisdom = Some(wisdom);
+        x.base = Some(base);
+        Some(keep(x))
     }
 
     /// The table without the tracked skill enhancement, when it is known.
@@ -234,14 +403,85 @@ pub static BLANK: TableX = TableX::plain([PlayerData::EMPTY; SLOTS]);
 
 #[cfg(not(test))]
 #[derive(Clone, Copy)]
-pub struct Players(&'static TableX);
+pub struct Players(&'static TableX, Option<&'static Grants>);
 
 #[cfg(not(test))]
 impl Players {
     /// The players of a table that lives as long as the process.
     #[inline]
     pub const fn shared(table: &'static TableX) -> Players {
-        Players(table)
+        Players(table, None)
+    }
+
+    /// The players of a table with the grants of its root ([`build_grants`] of the table, or
+    /// of the table without its grant).
+    #[inline]
+    pub const fn with_grants(table: &'static TableX, grants: Option<&'static Grants>) -> Players {
+        Players(table, grants)
+    }
+
+    /// The grants the position can make ([`Players::with_grants`]).
+    #[inline]
+    pub fn grants(&self) -> Option<&'static Grants> {
+        self.1
+    }
+
+    /// The table of the slot's tracked skill enhancement is taken (`add_skill_enhancement`).
+    /// `false`: the table is not the grants' root, or the slot has no such table (nothing
+    /// changed).
+    pub fn grant_tracked(&mut self, slot: Slot) -> bool {
+        match self.1 {
+            Some(g) if core::ptr::eq(self.0, g.root) && (slot as usize) < SLOTS => match g.tracked[slot as usize] {
+                Some(t) => {
+                    self.0 = t;
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The table of the Wisdom grant of `WISDOM_SKILLS[k]` to the slot's player is taken.
+    /// `false` as for [`Players::grant_tracked`].
+    pub fn grant_wisdom(&mut self, slot: Slot, k: usize) -> bool {
+        match self.1 {
+            Some(g) if core::ptr::eq(self.0, g.root) && (slot as usize) < SLOTS && k < 4 => match g.wisdom[slot as usize][k] {
+                Some(t) => {
+                    self.0 = t;
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The Wisdom grant a player holds.
+    #[inline]
+    pub fn wisdom(&self) -> Option<Grant> {
+        self.0.wisdom
+    }
+
+    /// The Wisdom grant is taken away (`remove_enhancements(WISDOM_SOURCE)`): the table without
+    /// it. `false`: there is none, or the table does not know the player without it.
+    pub fn unwisdom(&mut self) -> bool {
+        match (self.0.wisdom, self.0.base) {
+            (Some(_), Some(b)) => {
+                self.0 = b;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The player of the Wisdom grant's slot without it, when the table knows him.
+    #[inline]
+    pub fn wisdom_base_player(&self) -> Option<&PlayerData> {
+        match (self.0.wisdom, self.0.base) {
+            (Some(g), Some(b)) => Some(&b.t[g.slot as usize]),
+            _ => None,
+        }
     }
 
     /// The raise candidates of the match.
@@ -322,19 +562,93 @@ pub struct Players {
     raise: Raise,
     cell: [u8; 2],
     grant: Option<Grant>,
-    /// With `grant`: the player of its slot without the enhancement.
+    wisdom: Option<Grant>,
+    /// With `grant` or `wisdom`: the player of its slot without it.
     base: Option<PlayerData>,
+    grants: Option<&'static Grants>,
 }
 
 #[cfg(test)]
 impl Players {
     #[inline]
     pub const fn shared(table: &'static TableX) -> Players {
-        let base = match (table.grant, table.base) {
-            (Some(g), Some(b)) => Some(b.t[g.slot as usize]),
+        Players::with_grants(table, None)
+    }
+
+    #[inline]
+    pub const fn with_grants(table: &'static TableX, grants: Option<&'static Grants>) -> Players {
+        let base = match (table.grant, table.wisdom, table.base) {
+            (Some(g), _, Some(b)) | (None, Some(g), Some(b)) => Some(b.t[g.slot as usize]),
             _ => None,
         };
-        Players { t: table.t, raise: table.raise, cell: table.cell, grant: table.grant, base }
+        Players { t: table.t, raise: table.raise, cell: table.cell, grant: table.grant, wisdom: table.wisdom, base, grants }
+    }
+
+    /// A test position's players as the shared table of their own: its grants made
+    /// ([`build_grants`]) and kept for the test.
+    pub fn with_own_grants(&self) -> Players {
+        let keep = &mut |x: TableX| -> &'static TableX { std::boxed::Box::leak(std::boxed::Box::new(x)) };
+        let mut x = TableX::plain(self.t);
+        x.raise = self.raise;
+        let root = keep(x);
+        let g = build_grants(root, keep).map(|g| &*std::boxed::Box::leak(std::boxed::Box::new(g)));
+        Players::with_grants(root, g)
+    }
+
+    pub fn grants(&self) -> Option<&'static Grants> {
+        self.grants
+    }
+
+    /// As the shared table's: the granted table's content is taken (the test build has no
+    /// pointer to compare, so it asks that no grant is held and no candidate raised).
+    fn take(&mut self, t: Option<&'static TableX>) -> bool {
+        match t {
+            Some(t) if self.grant.is_none() && self.wisdom.is_none() && self.cell == [0; 2] => {
+                let g = t.grant.or(t.wisdom).expect("a granted table");
+                self.base = Some(self.t[g.slot as usize]);
+                self.t = t.t;
+                self.grant = t.grant;
+                self.wisdom = t.wisdom;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn grant_tracked(&mut self, slot: Slot) -> bool {
+        let t = self.grants.and_then(|g| g.tracked.get(slot as usize).copied().flatten());
+        self.take(t)
+    }
+
+    pub fn grant_wisdom(&mut self, slot: Slot, k: usize) -> bool {
+        let t = self.grants.and_then(|g| g.wisdom.get(slot as usize).and_then(|w| w.get(k)).copied().flatten());
+        self.take(t)
+    }
+
+    #[inline]
+    pub fn wisdom(&self) -> Option<Grant> {
+        self.wisdom
+    }
+
+    pub fn unwisdom(&mut self) -> bool {
+        match (self.wisdom, self.base) {
+            (Some(g), Some(b)) => {
+                self.t[g.slot as usize] = b;
+                self.wisdom = None;
+                self.base = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[inline]
+    pub fn wisdom_base_player(&self) -> Option<&PlayerData> {
+        if self.wisdom.is_some() {
+            self.base.as_ref()
+        } else {
+            None
+        }
     }
 
     /// A test's tracked skill enhancement: the slot's player as he is now holds it, `base` is

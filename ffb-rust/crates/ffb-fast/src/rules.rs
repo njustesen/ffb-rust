@@ -188,6 +188,12 @@ pub mod act {
     /// `Action::PlaceBallSquare { coord }`: `a` its `Coord::pack`. Only `StepPlaceBall` takes
     /// it (the Safe Pair of Hands square).
     pub const PLACE_BALL_SQUARE: u8 = 49;
+    /// `Action::SelectSkill { skill_id }`: `a` the skill's `SkillId`. Only
+    /// `StepWisdomOfTheWhiteDwarf` takes it.
+    pub const SELECT_SKILL: u8 = 50;
+    /// `Action::RaidingPartyTarget { coord }`: `a` its `Coord::pack`. Only `StepRaidingParty`
+    /// takes it.
+    pub const RAIDING_PARTY_TARGET: u8 = 51;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

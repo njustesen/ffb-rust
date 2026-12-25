@@ -57,6 +57,8 @@ use crate::stack::Entry;
 
 // Group A: the tail of the Select sequence.
 pub mod end_selecting;
+pub mod wisdom_of_the_white_dwarf;
+pub mod raiding_party;
 pub mod jump_up;
 pub mod reset_fumblerooskie;
 pub mod stand_up;
@@ -409,6 +411,7 @@ macro_rules! wired {
             Some(match step {
                 StepId::GotoLabel => StepDef { fields: goto_label::FIELDS, unset: &[] },
                 StepId::InitSelecting => StepDef { fields: crate::init_selecting::FIELDS, unset: crate::init_selecting::UNSET },
+                StepId::NextStepAndRepeat => StepDef { fields: &[], unset: &[] },
                 $(StepId::$id => StepDef { fields: $m::FIELDS, unset: $m::UNSET },)*
                 _ => return None,
             })
@@ -419,6 +422,9 @@ macro_rules! wired {
             match e.step {
                 StepId::GotoLabel => goto_label::flow(e),
                 StepId::InitSelecting => crate::init_selecting::start(ctx, e, fx),
+                // step_next_step_and_repeat.rs: NEXT_STEP_AND_REPEAT (from `start` the machine
+                // has no command to hand on: the next step).
+                StepId::NextStepAndRepeat => Flow::NextAndRepeat,
                 $(StepId::$id => $m::start(ctx, e, fx),)*
                 _ => Flow::Unported,
             }
@@ -428,6 +434,8 @@ macro_rules! wired {
             Some(match e.step {
                 StepId::GotoLabel => goto_label::set_param(e, p),
                 StepId::InitSelecting => crate::init_selecting::set_param(e, p),
+                // `set_parameter` is `false`.
+                StepId::NextStepAndRepeat => Recv::Pass,
                 $(StepId::$id => $m::set_param(e, p),)*
                 _ => return None,
             })
@@ -573,6 +581,8 @@ wired! {
     BuyInducements => buy_inducements,
     RiotousRookies => riotous_rookies,
     Prayers => prayers,
+    WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf,
+    RaidingParty => raiding_party,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -592,8 +602,13 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::PickMeUp
                 | StepId::MoveDodge
                 | StepId::CatchScatterThrowIn
+                | StepId::RaidingParty
         )
     {
+        return Flow::Unported;
+    }
+    // The Raiding Party square: only StepRaidingParty reads it.
+    if a.kind == crate::rules::act::RAIDING_PARTY_TARGET && e.step != StepId::RaidingParty {
         return Flow::Unported;
     }
     // The answer to the pick-me-up choice: only StepPickMeUp reads it.
@@ -647,6 +662,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The jump declaration: only StepInitSelecting and StepInitMoving read it.
     if a.kind == crate::rules::act::DECLARE_JUMP && !matches!(e.step, StepId::InitSelecting | StepId::InitMoving) {
+        return Flow::Unported;
+    }
+    // The skill choice: only StepWisdomOfTheWhiteDwarf reads it.
+    if a.kind == crate::rules::act::SELECT_SKILL && e.step != StepId::WisdomOfTheWhiteDwarf {
         return Flow::Unported;
     }
     // The empty purchase: only StepBuyInducements reads it.
@@ -797,6 +816,10 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::PuntDirection => punt_direction::command(ctx, e, a, fx),
         StepId::PuntDistance => punt_distance::command(ctx, e, a, fx),
         StepId::EndPunt => end_punt::command(ctx, e, a, fx),
+        StepId::WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf::command(ctx, e, a, fx),
+        StepId::RaidingParty => raiding_party::command(ctx, e, a, fx),
+        // step_next_step_and_repeat.rs `handle_command` = `start`.
+        StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,
     }
 }

@@ -1898,6 +1898,10 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
         || board.tacklezone_squares(true) != b.board.tacklezone_squares(true)
         || board.tacklezone_squares(false) != b.board.tacklezone_squares(false)
         || board.chomps() != b.board.chomps()
+        || players.grant() != b.players.grant()
+        || players.wisdom() != b.players.wisdom()
+        || players.base_player() != b.players.base_player()
+        || players.wisdom_base_player() != b.players.wisdom_base_player()
     {
         return false;
     }

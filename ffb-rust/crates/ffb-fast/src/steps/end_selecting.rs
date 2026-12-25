@@ -9,7 +9,9 @@
 //! STAND_UP, FORGO, STAND_UP_BLITZ (the blitz is used up); the blitz: BLITZ_SELECT (the
 //! SelectBlitzTarget sequence), BLITZ_MOVE and KICK_EM_BLITZ (the BlitzMove sequence with the
 //! path and its start) and BLITZ (the BlitzBlock sequence with the defender); the Blood Lust
-//! arm for the moving actions.
+//! arm for the moving actions; WISDOM_OF_THE_WHITE_DWARF (the Select sequence with the
+//! persistence update, the Wisdom step over it); RAIDING_PARTY (the same Select sequence, the
+//! RaidingParty sequence over it).
 //!
 //! Unported, each at its branch: every other action (their generators are not there); a
 //! dispatched BLITZ or BLOCK under Blood Lust; clearing the multi-block targets while a player is marked as one (the lists are not
@@ -446,6 +448,18 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::punt(fx);
             Flow::Next
         }
+        // The Select sequence, then the Wisdom of the White Dwarf step over it.
+        PlayerAction::WisdomOfTheWhiteDwarf => {
+            seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+            fx.push(&[Entry::new(crate::enums::StepId::WisdomOfTheWhiteDwarf)]);
+            Flow::Next
+        }
+        // The Select sequence, then the RaidingParty sequence over it.
+        PlayerAction::RaidingParty => {
+            seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+            seqs::raiding_party(fx);
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -823,6 +837,25 @@ mod tests {
         assert_eq!(pushed[0].step, StepId::InitPunt);
     }
 
+    /// The engine's WISDOM_OF_THE_WHITE_DWARF and RAIDING_PARTY arms
+    /// (`StepEndSelecting` :635-661): the Select sequence with the persistence update, then
+    /// the skill's sequence over it.
+    #[test]
+    fn wisdom_and_raiding_party_push_their_sequences_over_the_select_sequence() {
+        let select = pushed_by(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
+        let mut c = acting(PlayerAction::Move);
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::WisdomOfTheWhiteDwarf));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..select.len()], select[..]);
+        assert_eq!(pushed[select.len()..], [Entry::new(StepId::WisdomOfTheWhiteDwarf)]);
+        let mut c = acting(PlayerAction::Move);
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::RaidingParty));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..select.len()], select[..]);
+        assert_eq!(pushed[select.len()..], pushed_by(seqs::raiding_party)[..]);
+        assert_eq!(pushed.last().map(|e| e.step), Some(StepId::RaidingParty));
+    }
+
     /// `dispatch_player_action_block_pushes_block_sequence` and its siblings (treacherous,
     /// throw keg, furious outburst): the generators are not there. Every action outside the ported arms is unported and changes
     /// nothing.
@@ -856,6 +889,8 @@ mod tests {
             PlayerAction::ThrowBomb,
             PlayerAction::HailMaryPass,
             PlayerAction::Punt,
+            PlayerAction::WisdomOfTheWhiteDwarf,
+            PlayerAction::RaidingParty,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {

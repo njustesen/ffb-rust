@@ -6,19 +6,21 @@
 //! turn mode becomes SELECT_BLITZ_TARGET and the step waits); the acting player selected (the
 //! selection is cancelled, or the step waits for the confirmation of a player who has acted);
 //! an opponent selected (he is marked, the target selection is made, committed when the acting
-//! player has acted, and the folded blitz target is set).
+//! player has acted, and the folded blitz target is set; a used skill goes into the target
+//! selection, and Frenzied Rush and Slashing Nails grant their tracked enhancement).
 //!
-//! Unported: the commands other than the selection and the end of the turn (a skill, the team
-//! mate's wisdom, the confirmation, a changed declaration); a Squig Rage player wherever the
+//! Unported: the commands other than the selection, the end of the turn and a used skill that
+//! is no special (a special's skill, the team mate's wisdom, the confirmation, a changed
+//! declaration); a used skill with another enhancement; a Squig Rage player wherever the
 //! engine asks the service; a player who can carry a partner cancelling the selection.
 //!
 //! Payload: the label, the selected player (slot + 1, 0 = none), end player action, end turn,
-//! confirmed, check forgo. The used skill has no word.
+//! confirmed with the used skill (`SkillId` + 1 above bit 0), check forgo.
 
 use crate::acting::acted;
 use crate::board::{Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
-use crate::enums::{Label, ParamKey, TurnMode};
+use crate::enums::{Label, ParamKey, SkillId, TurnMode};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::rules::{act, Action, Ctx};
@@ -33,7 +35,10 @@ pub const GOTO_ON_END: usize = 0;
 pub const SELECTED: usize = 1;
 pub const END_PLAYER_ACTION: usize = 2;
 pub const END_TURN: usize = 3;
+/// Bit 0: `confirmed`. Bits 1 to 8: `used_skill`, `SkillId` + 1 (0 = none).
 pub const CONFIRMED: usize = 4;
+const F_CONFIRMED: i16 = 1;
+const SKILL_SHIFT: u8 = 1;
 pub const CHECK_FORGO: usize = 5;
 
 pub const FIELDS: &[Field] = &[
@@ -41,10 +46,41 @@ pub const FIELDS: &[Field] = &[
     Field::new("playerId", SELECTED, FieldKind::Player, 0).plus_one(),
     Field::flag("endPlayerAction", END_PLAYER_ACTION),
     Field::flag("endTurn", END_TURN),
-    Field::flag("confirmed", CONFIRMED),
+    Field::bit("confirmed", CONFIRMED, 0),
+    Field::new("skill", CONFIRMED, FieldKind::Skill, 0).plus_one().packed(SKILL_SHIFT, 8),
     Field::flag("checkForgo", CHECK_FORGO),
 ];
-pub const UNSET: &[&str] = &["skill"];
+pub const UNSET: &[&str] = &[];
+
+/// The used skill (`used_skill`), if any.
+fn used_skill(e: &Entry) -> Option<SkillId> {
+    match (e.p[CONFIRMED] >> SKILL_SHIFT) & 0xff {
+        0 => None,
+        n => Some(SkillId::from_u8(n as u8 - 1)),
+    }
+}
+
+/// The specials whose CLIENT_USE_SKILL pushes this step back under their sequence
+/// (`special_sequence`, the newest revision: I'll Carry You is on).
+fn special(skill: SkillId) -> bool {
+    let p = crate::props::skill_props(skill);
+    p.has(prop::CAN_STAB_TEAM_MATE_FOR_BALL)
+        || p.has(prop::CAN_MOVE_OPEN_TEAM_MATE)
+        || p.has(prop::CAN_MAKE_OPPONENT_MISS_TURN)
+        || p.has(prop::CAN_STEAL_BALL_FROM_OPPONENT)
+        || p.has(prop::CAN_GAZE_AUTOMATICALLY)
+        || p.has(prop::CAN_BLAST_REMOTE_PLAYER)
+        || p.has(prop::CAN_GET_BALL_ON_GROUND)
+        || p.has(prop::CAN_CARRY_PARTNER)
+}
+
+/// `SkillId::enhancement_skills` is not empty.
+fn has_enhancements(skill: SkillId) -> bool {
+    matches!(
+        skill,
+        SkillId::FrenziedRush | SkillId::SlashingNails | SkillId::ShotToNothing | SkillId::ExcuseMeAreYouAZoat | SkillId::IllCarryYou
+    )
+}
 
 /// `has_standing_opponents`: any player of the team that is not playing, on the pitch, whose
 /// state can be blocked.
@@ -121,7 +157,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if selected == acting {
         // The withdrawal after a Squig Rage roll, and `has_acted_apart_from_roll`.
         let Some(has_acted) = has_acted_apart_from_roll(pos) else { return Flow::Unported };
-        if has_acted && e.p[CONFIRMED] == 0 {
+        if has_acted && e.p[CONFIRMED] & F_CONFIRMED == 0 {
             // The confirmation dialog.
             return Flow::Continue;
         }
@@ -138,12 +174,27 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Continue;
     }
     let Some(has_acted) = has_acted_apart_from_roll(pos) else { return Flow::Unported };
+    let mut target = TargetSel { status: ts::SELECTED, selected, committed: has_acted, ..TargetSel::NEW };
+    let mut players = pos.players;
+    if let Some(skill) = used_skill(e) {
+        target.used_skills.insert(skill);
+        // `add_skill_enhancement`: the tracked enhancements of Frenzied Rush and Slashing Nails
+        // (the table of the grant). Any other enhancement is not held.
+        if has_enhancements(skill) {
+            if !matches!(skill, SkillId::FrenziedRush | SkillId::SlashingNails)
+                || !players.grant_tracked(acting)
+                || players.grant() != Some(crate::players::Grant { slot: acting, skill })
+            {
+                return Flow::Unported;
+            }
+        }
+    }
+    pos.players = players;
     restore_turn_mode(pos);
     if let Some(state) = pos.board.state(selected) {
         pos.board.set_state(selected, state.change_selected_blitz_target(true));
     }
-    // No used skill is held (`UNSET`).
-    pos.target = Some(TargetSel { status: ts::SELECTED, selected, committed: has_acted, ..TargetSel::NEW });
+    pos.target = Some(target);
     pos.folded_blitz_target = selected;
     Flow::Next
 }
@@ -160,6 +211,26 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         act::END_TURN => {
             e.p[END_TURN] = 1;
             e.p[CHECK_FORGO] = 1;
+        }
+        // CLIENT_USE_SKILL: a special's skill pushes this step back under its sequence (not
+        // ported); any other used skill is kept; a declined one reruns the step.
+        act::USE_SKILL => {
+            if a.a != 0 {
+                if a.b < 0 || a.b as usize >= SkillId::COUNT {
+                    return Flow::Unported;
+                }
+                let skill = SkillId::from_u8(a.b as u8);
+                if special(skill) {
+                    return Flow::Unported;
+                }
+                let before = *e;
+                e.p[CONFIRMED] = (e.p[CONFIRMED] & F_CONFIRMED) | (skill as i16 + 1) << SKILL_SHIFT;
+                let flow = start(ctx, e, fx);
+                if flow == Flow::Unported {
+                    *e = before;
+                }
+                return flow;
+            }
         }
         _ => return Flow::Unported,
     }
@@ -266,6 +337,35 @@ mod tests {
         c.pos.acting.set_flag(ap::HAS_MOVED, true);
         assert_eq!(select(&mut c, &mut step(), DEF), Flow::Next);
         assert!(c.pos.target.unwrap().committed);
+    }
+
+    /// The engine's CLIENT_USE_SKILL arm (`used_skill`) and the opponent branch's
+    /// `add_used_skill` / `add_skill_enhancement`: Frenzied Rush is kept while the step waits;
+    /// at the selection it goes into the target selection and its Frenzy is granted (the
+    /// table of the grant). A declined skill keeps nothing; a special's skill is not ported.
+    #[test]
+    fn a_used_skill_is_kept_and_granted_at_the_selection() {
+        use crate::state::{PlayerData, SkillSet};
+        let mut c = game();
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::FrenziedRush);
+        c.pos.players[ATT as usize] = PlayerData::new([6, 3, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
+        c.pos.players = c.pos.players.with_own_grants();
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 0, SkillId::FrenziedRush as i16), &mut fx), Flow::Continue);
+        assert_eq!(used_skill(&e), None);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::FrenziedRush as i16), &mut fx), Flow::Continue);
+        assert_eq!(used_skill(&e), Some(SkillId::FrenziedRush));
+        assert_eq!(c.pos.players.grant(), None);
+        assert_eq!(select(&mut c, &mut e, DEF), Flow::Next);
+        assert!(c.pos.target.unwrap().used_skills.has(SkillId::FrenziedRush));
+        assert_eq!(c.pos.players.grant(), Some(crate::players::Grant { slot: ATT, skill: SkillId::FrenziedRush }));
+        assert!(c.pos.players[ATT as usize].has_skill(SkillId::Frenzy));
+        // A special's skill (Raiding Party) pushes this step back under its sequence.
+        let mut c = game();
+        let a = Action::new(act::USE_SKILL, 1, SkillId::RaidingParty as i16);
+        assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Unported);
     }
 
     /// `selecting_a_team_mate_waits`: nothing changes.

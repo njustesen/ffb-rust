@@ -145,11 +145,8 @@ pub fn change_player_action_to_none(pos: &mut Position) -> Result<(), Unported> 
             pos.board.set_state(old, state.change_active(false));
         }
     }
-    // `cleanup_granted_skills_on_deselect`: the granted-skill ledger is not carried (a
-    // position with one is not entered), which leaves the player's own Wisdom enhancement.
-    if !has_acted && pos.players[old as usize].wisdom_granted {
-        return Err(Unported("wisdom enhancement removal"));
-    }
+    // `cleanup_granted_skills_on_deselect` (`has_acted` is unchanged by the retirement).
+    crate::acting::cleanup_granted_skills_on_deselect(pos)?;
     // `clear_activation_markers`: of the four, only the move squares are stored.
     pos.move_squares.clear();
     reset_blocked_and_moving_players(pos);
@@ -693,18 +690,57 @@ mod tests {
         assert_eq!(run(&mut with(tracked, H2), &mut step(false, false, false)).0, Flow::Next);
     }
 
-    /// `cleanup_granted_skills_on_deselect`: the Wisdom enhancement of a player that did not
-    /// act would be removed (not ported); a player that acted keeps it.
+    /// H2 can grant Wisdom of the White Dwarf; H1 holds its Dauntless (the position's grants
+    /// made from its own table).
+    fn wise(c: &mut Ctx<SeededDice>) {
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::WisdomOfTheWhiteDwarf);
+        c.pos.players[H2 as usize] = PlayerData::new([6, 3, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
+        c.pos.players[H1 as usize] = PlayerData::new([6, 3, 3, 4, 9], SkillSet::EMPTY, crate::props::PropSet::EMPTY);
+        c.pos.players = c.pos.players.with_own_grants();
+        assert!(c.pos.players.grant_wisdom(H1, 1));
+        assert!(c.pos.players[H1 as usize].has_skill(SkillId::Dauntless) && c.pos.players[H1 as usize].wisdom_granted);
+    }
+
+    /// util_server_steps.rs `cleanup_granted_skills_on_deselect` (the probe of
+    /// `cleanup_granted_skills_on_deselect`'s note): a player that did not act loses his own
+    /// Wisdom enhancement; one that acted keeps it.
     #[test]
-    fn the_wisdom_enhancement_of_a_player_that_did_not_act_is_unported() {
+    fn the_wisdom_enhancement_of_a_player_that_did_not_act_goes() {
         let mut c = game();
         acting(&mut c);
-        c.pos.players[H1 as usize].wisdom_granted = true;
-        assert_eq!(run(&mut c, &mut step(true, false, false)).0, Flow::Unported);
+        wise(&mut c);
+        assert_eq!(run(&mut c, &mut step(true, false, false)).0, Flow::Next);
+        assert_eq!(c.pos.players.wisdom(), None);
+        assert!(!c.pos.players[H1 as usize].has_skill(SkillId::Dauntless) && !c.pos.players[H1 as usize].wisdom_granted);
         let mut c = game();
         acting(&mut c);
-        c.pos.players[H1 as usize].wisdom_granted = true;
+        wise(&mut c);
         c.pos.acting.set_flag(ap::HAS_MOVED, true);
         assert_eq!(run(&mut c, &mut step(true, false, false)).0, Flow::Next);
+        assert!(c.pos.players.wisdom().is_some() && c.pos.players[H1 as usize].has_skill(SkillId::Dauntless));
+    }
+
+    /// `cleanup_granted_skills_on_deselect` with the ledger: the granter that did not act gets
+    /// his Wisdom of the White Dwarf unmarked, the target loses the grant; after an action both
+    /// stay.
+    #[test]
+    fn the_wisdom_ledger_of_a_granter_that_did_not_act_is_undone() {
+        for moved in [false, true] {
+            let mut c = game();
+            acting(&mut c);
+            wise(&mut c);
+            c.pos.acting.slot = H2;
+            place(&mut c, H2, Coord::new(6, 5), MOVING | BIT_ACTIVE);
+            place(&mut c, H1, Coord::new(5, 5), STANDING | BIT_ACTIVE);
+            c.pos.acting.wisdom_target = H1;
+            c.pos.used[H2 as usize].insert(SkillId::WisdomOfTheWhiteDwarf);
+            c.pos.acting.set_flag(ap::HAS_MOVED, moved);
+            assert_eq!(run(&mut c, &mut step(true, false, false)).0, Flow::Next);
+            assert_eq!(c.pos.used[H2 as usize].has(SkillId::WisdomOfTheWhiteDwarf), moved);
+            assert_eq!(c.pos.players.wisdom().is_some(), moved);
+            assert_eq!(c.pos.players[H1 as usize].has_skill(SkillId::Dauntless), moved);
+            assert_eq!(c.pos.acting, Acting::NONE);
+        }
     }
 }

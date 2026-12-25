@@ -468,6 +468,21 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     if !selectable || !limits::allows(pos, slot, Some(declared)) {
         return Flow::Continue;
     }
+    // WISDOM_OF_THE_WHITE_DWARF and RAIDING_PARTY (the client's MOVE declaration and its skill
+    // command): the bombardier reset, the action MOVE, the skill's action dispatched at once
+    // (`forceGotoOnDispatch`), the stalling check.
+    if matches!(declared, PlayerAction::WisdomOfTheWhiteDwarf | PlayerAction::RaidingParty) {
+        pos.g.original_bombardier = NO_SLOT;
+        if change_player_action(pos, slot, PlayerAction::Move, false).is_err() {
+            return Flow::Unported;
+        }
+        e.p[DISPATCH] = dispatch_word(declared);
+        e.p[FORCE_GOTO] = 1;
+        if check_for_staller(pos).is_err() {
+            return Flow::Unported;
+        }
+        return execute_step(pos, e, fx, NO_PLAYER, false);
+    }
     if declared == PlayerAction::Blitz {
         // With a target selection the declaration takes the engine's other arms.
         if pos.target.is_some() {
@@ -832,7 +847,16 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         // the Move sequence, where the player moves or throws).
         // And the punt: the dispatch alone (EndSelecting pushes the Punt sequence). And Secure
         // the Ball: the dispatch alone (EndSelecting pushes the Move sequence).
-        for a in [PlayerAction::PassMove, PlayerAction::HandOverMove, PlayerAction::Punt, PlayerAction::SecureTheBall] {
+        // And Wisdom of the White Dwarf and Raiding Party: the dispatch alone (EndSelecting
+        // pushes their sequences over the Select sequence).
+        for a in [
+            PlayerAction::PassMove,
+            PlayerAction::HandOverMove,
+            PlayerAction::Punt,
+            PlayerAction::SecureTheBall,
+            PlayerAction::WisdomOfTheWhiteDwarf,
+            PlayerAction::RaidingParty,
+        ] {
             if e.p[DISPATCH] == dispatch_word(a) {
                 fx.publish(ParamKey::DispatchPlayerAction, a as i32);
                 return if standing_up { Flow::Next } else { Flow::Goto(label) };
@@ -1058,6 +1082,33 @@ mod tests {
             out.push((p.key, p.v));
         }
         out
+    }
+
+    /// `team_mates_wisdom_dispatches_from_a_parked_declaration` (and the RAIDING_PARTY arm,
+    /// :982-992): the action is MOVE, the skill's action is dispatched with
+    /// `forceGotoOnDispatch`, the step jumps to its label; a prone player stands up first (the
+    /// Select sequence runs on).
+    #[test]
+    fn wisdom_and_raiding_party_dispatch_at_once() {
+        for declared in [PlayerAction::WisdomOfTheWhiteDwarf, PlayerAction::RaidingParty] {
+            for prone in [false, true] {
+                let mut c = game();
+                c.pos.g.original_bombardier = ATT;
+                if prone {
+                    c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
+                }
+                let mut e = step();
+                let mut fx = Box::new(Fx::new());
+                let a = Action::new(act::ACTIVATE, ATT as i16, declared as i16);
+                let want = if prone { Flow::Next } else { Flow::Goto(Label::END_SELECTING) };
+                assert_eq!(command(&mut c, &mut e, &a, &mut fx), want, "{declared:?}");
+                assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::Move)));
+                assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, declared as i32)]);
+                assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(declared)));
+                assert_eq!(c.pos.g.original_bombardier, NO_SLOT);
+                assert_eq!(c.dice.calls, 0);
+            }
+        }
     }
 
     /// The second pass of a blitz: ATT is acting with BLITZ_MOVE, DEF is the chosen target.

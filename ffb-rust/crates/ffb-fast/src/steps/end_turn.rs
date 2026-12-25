@@ -426,16 +426,17 @@ pub(crate) fn mark_played_and_secret_weapons(pos: &mut Position) {
 /// the White Dwarf for everybody, Baleful Hex for a player that is not set active).
 pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), Unported> {
     let home_playing = pos.g.home_playing;
+    // The Wisdom enhancement goes from every player: the one a position holds is its table's
+    // (`Players::wisdom`; nothing below reads the skill it granted).
+    if pos.players.wisdom().is_some() && !pos.players.unwisdom() {
+        return Err(Unported("wisdom of the white dwarf removal"));
+    }
     let mut s = 0;
     while s < SLOTS {
         let mut w = 0;
         while w < 4 {
             pos.used[s].0[w] &= !PER_TURN_SKILLS.0[w];
             w += 1;
-        }
-        // Enhancement sources are not held: the grant cannot be taken back here.
-        if pos.players[s].wisdom_granted {
-            return Err(Unported("wisdom of the white dwarf removal"));
         }
         s += 1;
     }
@@ -1868,10 +1869,19 @@ mod tests {
         assert_eq!(c.pos.board.state(46).unwrap().base(), BANNED);
         assert_eq!(c.pos.board.coord(46), Coord::new(crate::geom::BAN_AWAY_X, 0));
         assert_eq!(c.dice.calls, 0);
-        // A Wisdom of the White Dwarf grant.
+        // A Wisdom of the White Dwarf grant goes (`refresh_players_for_turn_start` with
+        // `enhancements_to_remove_at_end_of_turn`).
         let mut c = ctx();
-        c.pos.players[6].wisdom_granted = true;
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        let mut wise = SkillSet::EMPTY;
+        wise.insert(crate::enums::SkillId::WisdomOfTheWhiteDwarf);
+        c.pos.players[5] = PlayerData::new([6, 3, 3, 4, 9], wise, PropSet::EMPTY);
+        c.pos.players[6] = PlayerData::new([6, 3, 3, 4, 9], SkillSet::EMPTY, PropSet::EMPTY);
+        c.pos.players = c.pos.players.with_own_grants();
+        assert!(c.pos.players.grant_wisdom(6, 3));
+        assert!(c.pos.players[6].has_skill(crate::enums::SkillId::SureFeet));
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!(c.pos.players.wisdom(), None);
+        assert!(!c.pos.players[6].has_skill(crate::enums::SkillId::SureFeet) && !c.pos.players[6].wisdom_granted);
         // A player that has to miss the turn (Baleful Hex): home while away starts.
         let mut hexed = PropSet::EMPTY;
         hexed.0[(prop::HAS_TO_MISS_TURN.0 >> 6) as usize] |= 1 << (prop::HAS_TO_MISS_TURN.0 & 63);
