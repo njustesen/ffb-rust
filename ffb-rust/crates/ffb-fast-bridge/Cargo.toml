@@ -6,6 +6,9 @@ description = "Bridge between the existing engine and ffb-fast: conversion, cano
 
 [dependencies]
 ffb-fast = { path = "../ffb-fast" }
+# The standalone start (F12.27) and its team-file loader, held equal to the engine here.
+ffb-fast-start = { path = "../ffb-fast-start" }
+ffb-fast-io = { path = "../ffb-fast-io" }
 ffb-model = { path = "../ffb-model" }
 ffb-mechanics = { path = "../ffb-mechanics" }
 ffb-engine = { path = "../ffb-engine" }

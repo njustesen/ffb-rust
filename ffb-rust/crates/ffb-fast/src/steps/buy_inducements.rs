@@ -19,8 +19,23 @@
 //! two gold fields are both set) and only with empty inducement sets, so each team's set holds
 //! nothing but its own purchase and what the leave grants.
 //!
+//! `start` = `execute_step` in INIT (`init`, F12.27, `docs/fast/STANDALONE_START.md`), whole
+//! when nothing has been bought yet (the only way the step starts):
+//! - INDUCEMENTS off, or USE_PREDEFINED_INDUCEMENTS on: DONE, the leave (no gold is set);
+//! - the team without petty cash (the overdog) is asked first: the away team when the home team
+//!   has petty cash, the home team when the away team has; with equal team values and
+//!   INDUCEMENTS_ALLOW_SPENDING_TREASURY_ON_EQUAL_CTV on or free inducement cash above 0, the
+//!   home team first, in parallel mode; otherwise DONE with both golds 0, the leave;
+//! - `show_dialog` for that team (unlimited treasury; spending allowed when
+//!   INDUCEMENTS_ALLOW_OVERDOG_SPENDING is on or the values are equal): its gold, and its
+//!   dialog (the step waits) when it can afford the cheapest inducement, else `swap_team`.
+//!
+//! The options `init` reads that the position does not hold come with the entry: the
+//! `INIT_*` bits of `Entry::phase`, set by the start sequence (`init_start_game::sequence`,
+//! from [`init_bits`]) and cleared by `start` (no decision shows them).
+//!
 //! Unported: a hire (the bridge maps no command with a star, mercenary or staff position);
-//! `start` (`init`: the step is built by the start of the game, before the first decision); a
+//! a `start` with a gold already set or a phase other than INIT; a
 //! phase other than HOME or AWAY at a command; gold that is no whole thousand or does not fit
 //! the payload word; a purchase of a count of 0 (the type joins the set without a use), of a
 //! type whose cost is not held, of more than one Team Mascot or Weather Mage (the bridge
@@ -90,9 +105,99 @@ pub const FIELDS: &[Field] = &[
 /// the list).
 pub const UNSET: &[&str] = &["inducementCommands"];
 
-/// `start`: `execute_step` in INIT (`init`), which runs before the first decision of a game.
-pub fn start<D: Dice>(_ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
-    Flow::Unported
+/// `Entry::phase` bits of an INIT entry: INDUCEMENTS is off or USE_PREDEFINED_INDUCEMENTS on.
+pub const INIT_NO_INDUCEMENTS: u8 = 1 << 4;
+/// INDUCEMENTS_ALLOW_SPENDING_TREASURY_ON_EQUAL_CTV is on.
+pub const INIT_EVEN_CTV: u8 = 1 << 5;
+/// INDUCEMENTS_ALLOW_OVERDOG_SPENDING is on.
+pub const INIT_OVERDOG_SPENDING: u8 = 1 << 6;
+pub const INIT_MASK: u8 = INIT_NO_INDUCEMENTS | INIT_EVEN_CTV | INIT_OVERDOG_SPENDING;
+
+/// The `INIT_*` bits of the three options as `is_option_enabled` reads them.
+pub const fn init_bits(inducements: bool, predefined: bool, even_ctv: bool, overdog_spending: bool) -> u8 {
+    let mut b = 0;
+    if !inducements || predefined {
+        b |= INIT_NO_INDUCEMENTS;
+    }
+    if even_ctv {
+        b |= INIT_EVEN_CTV;
+    }
+    if overdog_spending {
+        b |= INIT_OVERDOG_SPENDING;
+    }
+    b
+}
+
+/// `start` = `execute_step` in INIT (`init`), which runs before the first decision of a game.
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if e.p[PHASE] != INIT || e.phase & (PH_GOLD_HOME | PH_GOLD_AWAY) != 0 {
+        return Flow::Unported;
+    }
+    // Every check before the first change.
+    let mut next = *e;
+    let bits = next.phase & INIT_MASK;
+    next.phase &= !INIT_MASK;
+    let pos = &ctx.pos;
+    if bits & INIT_NO_INDUCEMENTS != 0 {
+        next.p[PHASE] = DONE;
+        *e = next;
+        return leave_step(&mut ctx.pos, e, fx);
+    }
+    let free_cash = pos.g.pregame.free_cash;
+    let even = bits & INIT_EVEN_CTV != 0 || free_cash > 0;
+    let petty = pos.g.pregame.petty_cash_from_tv_diff;
+    let mut same_tv = false;
+    let overdog_home = if petty[0] > 0 {
+        next.p[PHASE] = AWAY;
+        false
+    } else if petty[1] > 0 {
+        next.p[PHASE] = HOME;
+        true
+    } else if even {
+        next.p[PHASE] = HOME;
+        next.p[PARALLEL] |= 1;
+        same_tv = true;
+        true
+    } else {
+        next.p[PHASE] = DONE;
+        next.p[GOLD_HOME] = 0;
+        next.p[GOLD_AWAY] = 0;
+        next.phase |= PH_GOLD_HOME | PH_GOLD_AWAY;
+        *e = next;
+        return leave_step(&mut ctx.pos, e, fx);
+    };
+    let allow_spending = bits & INIT_OVERDOG_SPENDING != 0 || same_tv;
+    // `show_dialog(overdog, free_cash, true, allow_spending)`: `get_available_gold` with the
+    // unlimited treasury.
+    let t = !overdog_home as usize;
+    let available = if allow_spending { free_cash + pos.g.pregame.treasury[t] } else { 0 };
+    if !set_gold(&mut next, overdog_home, available) {
+        return Flow::Unported;
+    }
+    if pos.g.pregame.min_inducement_cost[t] > available && !swap_team(pos, &mut next) {
+        return Flow::Unported;
+    }
+    *e = next;
+    if e.p[PHASE] == DONE {
+        return leave_step(&mut ctx.pos, e, fx);
+    }
+    // The dialog of the team whose phase it is.
+    Flow::Continue
+}
+
+/// The team's available gold in the payload. `false`: no whole thousand, or too large.
+fn set_gold(e: &mut Entry, home: bool, available: i32) -> bool {
+    if available % 1000 != 0 || available / 1000 > i16::MAX as i32 || available / 1000 < i16::MIN as i32 {
+        return false;
+    }
+    if home {
+        e.p[GOLD_HOME] = (available / 1000) as i16;
+        e.phase |= PH_GOLD_HOME;
+    } else {
+        e.p[GOLD_AWAY] = (available / 1000) as i16;
+        e.phase |= PH_GOLD_AWAY;
+    }
+    true
 }
 
 /// `handle_command`: CLIENT_BUY_INDUCEMENTS (`apply_purchase` for the command's team; nothing
@@ -665,7 +770,13 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
         let mut e = waiting(INIT, None, None);
         assert_eq!(command(&mut c, &mut e, &nothing(), &mut Fx::new()), Flow::Unported);
-        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        // `start` with a gold already set, or past INIT, is not played; nothing changes.
+        for mut e in [waiting(INIT, Some(0), None), waiting(HOME, None, None)] {
+            e.phase |= INIT_OVERDOG_SPENDING;
+            let before = e;
+            assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+            assert_eq!(e, before);
+        }
         c.pos.g.pregame.treasury = [0, 12_345];
         c.pos.g.pregame.flags |= pg::ALWAYS_USE_TREASURY;
         let mut e = waiting(HOME, Some(0), None);
@@ -673,5 +784,117 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &nothing(), &mut Fx::new()), Flow::Unported);
         assert_eq!(e, before);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::TvHome, v: 1 }), Recv::Pass);
+    }
+
+    // `start` (`init`), F12.27: the standalone start's entry.
+
+    fn start_ctx(petty: [i32; 2], treasury: [i32; 2]) -> Ctx<SeededDice> {
+        let mut c = ctx();
+        c.pos.g.pregame.petty_cash_from_tv_diff = petty;
+        c.pos.g.pregame.treasury = treasury;
+        c
+    }
+
+    fn init_entry(bits: u8) -> Entry {
+        let mut e = Entry::new(StepId::BuyInducements);
+        e.phase = bits;
+        e
+    }
+
+    const DEFAULT: u8 = init_bits(true, false, false, true);
+
+    /// `inducements_disabled_skips_to_next_step`: DONE and the leave, no gold set.
+    #[test]
+    fn inducements_off_leaves_at_once() {
+        let mut c = start_ctx([100_000, 0], [0, 0]);
+        let mut e = init_entry(init_bits(false, false, false, true));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(e.p[PHASE], DONE);
+        assert_eq!(e.phase, 0);
+        assert_eq!(fx.published(0).map(|p| p.key), Some(ParamKey::TvHome));
+        assert_eq!(c.dice.calls, 0);
+    }
+
+    /// `equal_tv_no_treasury_spending_skips_to_next_step`: both golds 0, the leave.
+    #[test]
+    fn equal_values_leave_with_both_golds_zero() {
+        let mut c = start_ctx([0, 0], [10_000, 20_000]);
+        let mut e = init_entry(DEFAULT);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((e.p[PHASE], e.p[GOLD_HOME], e.p[GOLD_AWAY]), (DONE, 0, 0));
+        assert_eq!(e.phase, PH_GOLD_HOME | PH_GOLD_AWAY);
+        // The opening kick-off with the coin toss is on the push list.
+        assert!(fx.pushed().iter().any(|x| x.step == StepId::CoinChoice));
+    }
+
+    /// `overdog_is_asked_first_from_its_treasury`, `overdog_with_no_gold_is_still_shown_its_dialog`:
+    /// the team without petty cash waits at its dialog with its treasury.
+    #[test]
+    fn the_overdog_is_asked_first() {
+        for (petty, treasury, phase, gold) in [
+            ([100_000, 0], [0, 30_000], AWAY, (GOLD_AWAY, 30)),
+            ([5_000, 0], [0, 0], AWAY, (GOLD_AWAY, 0)),
+            ([0, 70_000], [40_000, 0], HOME, (GOLD_HOME, 40)),
+        ] {
+            let mut c = start_ctx(petty, treasury);
+            let mut e = init_entry(DEFAULT);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+            assert_eq!(e.p[PHASE], phase);
+            assert_eq!(e.p[gold.0], gold.1);
+            assert_eq!(e.p[PARALLEL], 0);
+            assert!(fx.pushed().is_empty());
+        }
+    }
+
+    /// Without overdog spending the overdog has 0 gold; with equal values and free cash the home
+    /// team goes first in parallel mode with free cash and treasury.
+    #[test]
+    fn spending_rules_of_the_first_dialog() {
+        let mut c = start_ctx([100_000, 0], [0, 30_000]);
+        let mut e = init_entry(init_bits(true, false, false, false));
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[GOLD_AWAY], 0);
+        let mut c = start_ctx([0, 0], [20_000, 0]);
+        c.pos.g.pregame.free_cash = 50_000;
+        let mut e = init_entry(init_bits(true, false, false, false));
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((e.p[PHASE], e.p[PARALLEL], e.p[GOLD_HOME]), (HOME, 1, 70));
+    }
+
+    /// The first team cannot afford the cheapest inducement: `swap_team` to the other team, and
+    /// DONE when that one cannot either.
+    #[test]
+    fn an_unaffordable_dialog_swaps_the_team() {
+        let mut c = start_ctx([100_000, 0], [0, 0]);
+        c.pos.g.pregame.min_inducement_cost = [20_000, 20_000];
+        let mut e = init_entry(DEFAULT);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((e.p[PHASE], e.p[GOLD_HOME]), (HOME, 100));
+        c.pos.g.pregame.min_inducement_cost = [200_000, 200_000];
+        let mut e = init_entry(DEFAULT);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(e.p[PHASE], DONE);
+    }
+
+    /// The one step end to end: `start` asks the overdog, its purchase is charged and raises
+    /// the underdog's gold, the underdog's answer leaves with the used gold published.
+    #[test]
+    fn the_start_and_a_purchase_are_one_step() {
+        let mut c = priced();
+        c.pos.g.pregame.petty_cash_from_tv_diff = [100_000, 0];
+        c.pos.g.pregame.treasury = [0, 400_000];
+        c.pos.g.pregame.team_value = [1_000_000, 1_100_000];
+        let mut e = init_entry(DEFAULT);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((e.p[PHASE], e.p[GOLD_AWAY]), (AWAY, 400));
+        assert_eq!(command(&mut c, &mut e, &buy(false, &[(ity::WIZARD, 1)]), &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((e.p[PHASE], e.p[GOLD_HOME]), (HOME, 100 + 150));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &nothing(), &mut fx), Flow::Next);
+        assert_eq!(fx.published(1).map(|p| (p.key, p.v)), Some((ParamKey::TvAway, 1_250_000)));
     }
 }

@@ -198,6 +198,11 @@ pub mod buy_inducements;
 pub mod prayer;
 pub mod prayers;
 pub mod riotous_rookies;
+// The standalone start of a game (F12.27; StepBuyInducements' `start` is in buy_inducements).
+pub mod init_start_game;
+pub mod petty_cash;
+pub mod spectators;
+pub mod weather;
 
 /// How a JSON field of an engine step maps to a payload word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -619,6 +624,10 @@ wired! {
     ConsumeParameter => consume_parameter,
     SpecialEffect => special_effect,
     BuyInducements => buy_inducements,
+    InitStartGame => init_start_game,
+    Spectators => spectators,
+    Weather => weather,
+    PettyCash => petty_cash,
     RiotousRookies => riotous_rookies,
     Prayers => prayers,
     Prayer => prayer,

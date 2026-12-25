@@ -1,0 +1,9 @@
+[package]
+name = "ffb-fast-io"
+version = "0.1.0"
+edition = "2021"
+description = "Team files for the standalone fast-core start (docs/fast/STANDALONE_START.md): reads data/teams/bb2025/team_*.json into ffb-fast-start team specs. No engine crate."
+
+[dependencies]
+ffb-fast-start = { path = "../ffb-fast-start" }
+serde_json = { workspace = true }

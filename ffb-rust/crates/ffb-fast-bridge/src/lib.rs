@@ -20,6 +20,8 @@ pub mod runner;
 pub mod search_api;
 pub mod speed;
 pub mod stack_convert;
+pub mod start_gen;
+pub mod start_run;
 pub mod view;
 
 #[cfg(test)]

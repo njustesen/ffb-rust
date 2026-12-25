@@ -8,8 +8,18 @@ For a search (MCTS / AlphaGo-style, `docs/ALPHA_BACKLOG.md`) on the fast core. T
 - `ffb_fast::state_hash`: `state_hash(pos, machine, path) -> u64` (also `Game::hash`), the
   transposition hash. It ignores the dice.
 
-`crates/ffb-fast-bridge/src/search_api.rs` gives you a mid-game `Game` from a game of the
-existing engine (`game_at`). Its tests also check the API against the differential runner.
+The one entry for a search:
+
+1. **Start a game**: `ffb_fast_start::start_game(home, away, options, seed) -> Result<(Game, Slots), String>`
+   (crate `crates/ffb-fast-start`, `STANDALONE_START.md`). Two team specs, the options and a
+   seed become a `Game` at its first decision (the coin toss when no team can buy an
+   inducement), with no existing engine involved. `Slots` maps the fast slots to player ids.
+2. **Fork / apply / hash** that `Game` (this document): `clone` / `copy_from`, `apply_seeded`,
+   `hash`, `status`.
+3. **Mid-game entry** (positions the stand-alone start cannot build, or a game from the
+   existing engine): `crates/ffb-fast-bridge/src/search_api.rs` `game_at` enters a running
+   game of the existing engine at a decision. Its tests also check the API against the
+   differential runner.
 
 Nothing here allocates. Nothing panics on a game state (an unported rule is a status). No
 dependency was added.
@@ -82,8 +92,14 @@ the game held before. Unit test: `game::tests::applies_are_deterministic_by_seed
 
 ```rust
 let mut fx = Box::new(Fx::new());
-let (root, _) = ffb_fast_bridge::search_api::game_at(7, "lineman", "lineman",
-    AgentKind::Heuristic { temp_scale: 1.0 }, 100)?;
+// A new game, no existing engine (crate ffb-fast-start):
+let home = ffb_fast_start::TeamSpec::lineman("home", "lineman");
+let away = ffb_fast_start::TeamSpec::lineman("away", "lineman");
+let (root, _slots) = ffb_fast_start::start_game(&home, &away,
+    ffb_fast_start::data25::BASELINE_OPTIONS, 7)?;
+// Or a mid-game position from the existing engine (crate ffb-fast-bridge):
+// let (root, _) = ffb_fast_bridge::search_api::game_at(7, "lineman", "lineman",
+//     AgentKind::Heuristic { temp_scale: 1.0 }, 100)?;
 let mut node = root.clone();
 let mut table = HashMap::<u64, Stats>::new();
 for k in 0..64 {
@@ -97,11 +113,30 @@ for k in 0..64 {
 }
 ```
 
-## Getting a mid-game `Game` today
+## Getting a `Game`
 
-Until the stand-alone start is done, a game starts in the existing engine. The engine plays the
-pregame and the turns before, and the fast core enters at a decision as the differential runner
-does:
+### A new game: the stand-alone start
+
+`ffb_fast_start::start_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64)`
+builds the match as the existing engine's `GameState::new_full_pregame` does and runs the
+BB2025 start sequence (InitStartGame, Spectators, Weather, PettyCash, BuyInducements) on the
+fast core's own steps to the first decision. `options` are all the options in order (the
+parity harness gives `data25::BASELINE_OPTIONS`, then a job's own). The dice are
+`SeededDice::new(seed)`, the same two streams as the engine's game of that seed: the
+differential check of `STANDALONE_START.md` plays such games whole against the engine with 0
+differences. `start` (the same, returning the machine and context apart) and
+`Started::into_game` are the lower-level forms. Unit test:
+`ffb-fast-start` `game_start::tests::the_started_game_is_a_search_game`.
+
+What it does not build yet (it returns `Err`): players with advancement skills; see
+`STANDALONE_START.md` for the teams and options it holds. A purchase of inducements at the
+BuyInducements decision is played by the fast core when it hires nobody; a hire of a star or
+mercenary is `Status::Unported`.
+
+### A mid-game position from the existing engine
+
+The engine plays the pregame and the turns before, and the fast core enters at a decision as
+the differential runner does:
 
 - `ffb_fast_bridge::search_api::game_at(seed, home, away, agent, decision) -> Result<(Game, usize), String>`:
   plays the matchup with the agent for both coaches. It enters at the first decision from
@@ -124,8 +159,9 @@ reason for each skip, is the module doc of `crates/ffb-fast/src/state_hash.rs`. 
 | `Ctx` | `path` | `dice` (a: xoshiro state, `calls`, Java stream, `java_calls`) |
 | `Machine` | `current`, waiting, `forwarded`, stack length and every live `Entry` (step, label, flags, phase, p[0..6]) | `bad_gotos` (c), stack slots above the length (b), stack `seg`/`nseg`/`mark` (b) |
 | `Position` | `target`, `folded_blitz_target`, `acting` (8 fields), `used` of every slot that holds a player, `move_squares` (in order: trickster reads the first), `pass_block` (6 fields), players' table identity (raise cells, tracked grant, Wisdom grant) | the root table and its candidates and grants (d); `used` of a slot with neither square nor state (c) |
-| `Scalars` | all of them (about 110 fields, `overlay` entries and `pregame` included) | none |
-| `TurnData` | 24 of 26 fields (`flags` without `TURN_STARTED`) | `blitzing` (c), the `TURN_STARTED` bit (c) |
+| `Scalars` | all of them (about 115 fields: `overlay` entries, `fouling_frenzy`, `under_scrutiny`, `trap_doors`, and `pregame` with its `flags` (`pg::PRAYER_ROLL_8` included) and the inducement costs `costs`) | none |
+| `TurnData` | 27 of 29 fields (`flags` without `TURN_STARTED`; `wizards`, `rocks`, `biased_refs` included) | `blitzing` (c), the `TURN_STARTED` bit (c) |
+| `PlayerData` (the match's tables) | the table's identity only (see `Position`) | every field, `star` included (d: fixed per match) |
 | `Board` | per slot: coordinate, state and whether there is one; the order of arrival on a square two players share; `chomps` | arrival stamps as numbers and `arrival_counter` (b), `id_rank` (d), `top`/`count`/`tz`/`occ`/`busy` (b) |
 
 Totals: 1 class-(a) field, 4 class-(b) groups, 4 class-(c) fields and 2 class-(d) groups are
@@ -154,8 +190,10 @@ Tests:
 
 - `state_hash::tests`, unit tests:
   - equal games hash equal;
-  - the flip test: 160 hashed flips each change the hash, and all of them give distinct
-    hashes; 9 skipped flips leave the hash unchanged;
+  - the flip test: 169 hashed flips each change the hash, and all of them give distinct
+    hashes; 9 skipped flips leave the hash unchanged (12-25, after the merge of the inducement
+    and start branches: the wizard and rock uses, the Biased Referees, Fouling Frenzy, Under
+    Scrutiny and the inducement costs were added to the hash, with their flips);
   - shared-square order counts and the size of a stamp does not;
   - unused stack, move-square and path slots do not count, and a fork into a used buffer
     hashes the same;
@@ -172,6 +210,9 @@ Tests:
   - cache, 40 recordings from `D:/ffb_fast/cache_v2` (any matchup; set `FFB_SEARCH_API_CACHE`
     and `FFB_SEARCH_API_GAMES` to change): 29,450 decisions stepped; 135,558 equal pairs hash
     equal; 11,682 different pairs hash apart; 0 merges.
+  - 12-26, after the merges (the default directory is now `D:/ffb_fast/cache2`, whose
+    recordings carry the build's key): 40 games, 30,428 decisions stepped; 139,431 equal pairs
+    (all with different dice) hash equal; 12,759 different pairs hash apart; 0 merges.
 
 ## Sizes and costs
 
@@ -217,9 +258,8 @@ search finds the hash on its profile.
 - **Legal actions**: not here. `legal(pos, machine, out)` is built on branch `fast-core-legal`
   (`LEGAL_ACTIONS_DESIGN.md`). Until it merges, a search can only replay agent actions or
   build `Action`s by hand.
-- **Stand-alone start**: on branch `fast-core-start` (`PREGAME_DESIGN.md`). It will return a
-  `Game` through `Game::new` / `Game::start`. Until then use `game_at`, which needs the
-  existing engine (the bridge crate).
+- **Stand-alone start**: merged (`ffb_fast_start::start_game`, above). Not yet: players with
+  advancement skills, hires of stars and mercenaries at BuyInducements (`STANDALONE_START.md`).
 - **Unported rules** hand back `Status::Unported(step)`. The game cannot go on natively; drop
   that node (or, in the bridge, finish it in the engine). The share of native decisions per
   matchup is in `COVERAGE_STATUS.md`.

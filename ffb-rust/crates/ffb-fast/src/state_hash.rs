@@ -23,7 +23,7 @@
 //! | `Position::target` (status, selected, committed, old state, used skills) | hash | |
 //! | `Position::folded_blitz_target` | hash | |
 //! | `Position::acting` (slot, action, current move, strength, old state, flags, used skills, Wisdom target) | hash | |
-//! | `TurnData` (turn number, the five re-roll counts, the three apothecary counts, leader state, acted set, inducement bits, chefs, bribes, bribes used, argue bonus, bribery left, added cheerleaders and coaches, cheering fans assist, KO recovery bonus) | hash | |
+//! | `TurnData` (turn number, the five re-roll counts, the three apothecary counts, leader state, acted set, inducement bits, chefs, bribes, bribes used, argue bonus, bribery left, added cheerleaders and coaches, cheering fans assist, KO recovery bonus, wizard uses, rock uses, Biased Referees) | hash | |
 //! | `TurnData::flags` but `TURN_STARTED` | hash | |
 //! | `TurnData::flags` bit `TURN_STARTED` | skip (c) | only written (`set_flag(TURN_STARTED, ..)`), never read; the engine's state string prints it |
 //! | `TurnData::blitzing` | skip (c) | "no rule reads it; carried so the two engines can be compared" (`state.rs`); only written |
@@ -34,12 +34,12 @@
 //! | `Board::top`, `count`, `tz`, `occ`, `busy` | skip (b) | derived from coordinates, states and stamps by the setters (`Board::check`) |
 //! | `Board::chomps` (the pairs in order, so the count) | hash | |
 //! | `Position::players`: which table of the match's family (raise cells, tracked grant, Wisdom grant) | hash | a raise or a grant moves the position to another table |
-//! | `Position::players`: the match's root table, its raise candidates and grants | skip (d) | fixed for the match (`players.rs`: nothing writes a table) |
+//! | `Position::players`: the match's root table (every `PlayerData` field, `star` included), its raise candidates and grants | skip (d) | fixed for the match (`players.rs`: nothing writes a table) |
 //! | `Position::used` of a slot that holds a player (a square or a state) | hash (the slots with a skill used) | |
 //! | `Position::used` of a slot with neither square nor state | skip (c) | no rule reaches such a slot: rules find players by square, by state, or by a slot another field names, and those slots hold players |
 //! | `Position::move_squares` (the squares in order, with dodge and rush minima) | hash | read by `StepInitMoving`, `StepMove` and `StepTrickster` (the first square) |
 //! | `Position::pass_block` (states, team, old acting state, old acting player, old defender, old target) | hash | restored when the pass-block window ends |
-//! | `Scalars`, every field (status, turn modes, half, sides, defender, thrower, pass square, last defender, timeout / concession flags, stalling, assists, score, weather, ball, options, moles, player limits, swoop distance, team sizes, raised, kicking swarmers, swarming teams, leaders, fan factor, cheerleaders, coaches, team re-rolls and apothecaries, extra re-rolls / apothecaries / plague doctors, the unheld marks, MVP fields, chainsaw turnover, friends with the ref, fan interaction, zapped, secret weapons, Masters of Undeath, trap doors, the pass state, the bomb state, shadowers and their counts, the named re-roll, the modified injury contexts, the overlay, the pregame fields) | hash | fixed-for-the-game fields are hashed too (cheap, and some are rewritten by the pregame steps) |
+//! | `Scalars`, every field (status, turn modes, half, sides, defender, thrower, pass square, last defender, timeout / concession flags, stalling, assists, score, weather, ball, options, moles, player limits, swoop distance, team sizes, raised, kicking swarmers, swarming teams, leaders, fan factor, cheerleaders, coaches, team re-rolls and apothecaries, extra re-rolls / apothecaries / plague doctors, the unheld marks, MVP fields, chainsaw turnover, friends with the ref, fan interaction, Fouling Frenzy, Under Scrutiny, zapped, secret weapons, Masters of Undeath, trap doors, the pass state, the bomb state, shadowers and their counts, the named re-roll, the modified injury contexts, the overlay, the pregame fields with their flags (`pg::PRAYER_ROLL_8`, the Riotous Rookies marks) and the inducement costs `Pregame::costs`) | hash | fixed-for-the-game fields are hashed too (cheap, and some are rewritten by the pregame steps) |
 //!
 //! Counts: 1 class-(a) field (the dice), 4 class-(b) groups, 4 class-(c) fields, 2 class-(d)
 //! groups skipped; every other field hashed (see `SEARCH_API.md` for the counts by struct).
@@ -207,7 +207,12 @@ fn turn(h: &mut H, t: &TurnData) {
         | b(t.chefs) << 48
         | b(t.bribes) << 56);
     h.w(t.acted as u64 | b(t.bribes_used) << 32 | b(t.argue_bonus) << 40 | b(t.bribery_left) << 48 | b(t.add_cheerleaders) << 56);
-    h.w(b(t.add_coaches) | b(t.cheering_fans_block_assist) << 8 | b(t.ko_recovery_bonus) << 16);
+    h.w(b(t.add_coaches)
+        | b(t.cheering_fans_block_assist) << 8
+        | b(t.ko_recovery_bonus) << 16
+        | b(t.wizards) << 24
+        | b(t.rocks) << 32
+        | b(t.biased_refs) << 40);
 }
 
 #[inline(always)]
@@ -267,6 +272,10 @@ fn scalars(h: &mut H, pos: &Position) {
         g.throw_two_bombs == Some(true),
         g.allow_move_after_bomb,
         g.bomb_moving,
+        g.fouling_frenzy[0],
+        g.fouling_frenzy[1],
+        g.under_scrutiny[0],
+        g.under_scrutiny[1],
     ];
     let mut bits = 0u64;
     let mut i = 0;
@@ -342,6 +351,20 @@ fn scalars(h: &mut H, pos: &Position) {
     h.w(ipair(p.min_inducement_cost));
     h.w(ipair([p.free_cash, p.prayers_cost]));
     h.w(p.flags as u64);
+    // The costs of the inducement types, four to a word.
+    for team in &p.costs {
+        let mut i = 0;
+        while i < team.len() {
+            let mut word = 0u64;
+            let mut k = 0;
+            while k < 4 && i + k < team.len() {
+                word |= (team[i + k] as u64) << (16 * k);
+                k += 1;
+            }
+            h.w(word);
+            i += 4;
+        }
+    }
 }
 
 /// The box column of an off-pitch square and its row, when it is one a row bit can stand for.
@@ -679,6 +702,9 @@ mod tests {
             ("added coaches", |g| g.pos.turn[0].add_coaches = 1),
             ("cheering fans assist", |g| g.pos.turn[0].cheering_fans_block_assist = 1),
             ("KO recovery bonus", |g| g.pos.turn[1].ko_recovery_bonus = 1),
+            ("wizard uses", |g| g.pos.turn[0].wizards = 1),
+            ("rock uses", |g| g.pos.turn[1].rocks = 1),
+            ("Biased Referees", |g| g.pos.turn[0].biased_refs = 1),
             ("player square", |g| g.pos.board.set_coord(3, Coord::new(12, 7))),
             ("player state", |g| g.pos.board.set_state(40, PState(PRONE | BIT_ACTIVE))),
             ("player state removed", |g| g.pos.board.remove(5)),
@@ -782,6 +808,8 @@ mod tests {
             ("chainsaw turnover", |g| g.pos.g.chainsaw_turnover = crate::state::chainsaw_turnover::NEVER),
             ("friends with the ref", |g| g.pos.g.friends_with_ref[1] = true),
             ("fan interaction", |g| g.pos.g.fan_interaction[0] = true),
+            ("Fouling Frenzy", |g| g.pos.g.fouling_frenzy[1] = true),
+            ("Under Scrutiny", |g| g.pos.g.under_scrutiny[0] = true),
             ("zapped", |g| g.pos.g.zapped[1] = 2),
             ("argue unheld", |g| g.pos.g.argue_unheld = true),
             ("secret weapon used", |g| g.pos.g.secret_weapon_used[0] = 8),
@@ -814,6 +842,14 @@ mod tests {
             ("free cash", |g| g.pos.g.pregame.free_cash = 1),
             ("prayers cost", |g| g.pos.g.pregame.prayers_cost = 1),
             ("pregame flags", |g| g.pos.g.pregame.flags ^= crate::state::pg::ALWAYS_USE_TREASURY),
+            ("pregame flag prayer roll 8", |g| g.pos.g.pregame.flags ^= crate::state::pg::PRAYER_ROLL_8),
+            ("inducement cost", |g| g.pos.g.pregame.costs[1][crate::state::ity::N - 1] = 5),
+            ("inducement cost of the home team", |g| g.pos.g.pregame.costs[0][0] = 7),
+            ("current phase high bit (the INIT_* bits of BuyInducements)", |g| {
+                let mut e = Entry::new(StepId::InitSelecting).with(0, 2);
+                e.phase = 1 << 7;
+                g.m = Machine::at_decision(g.m.stack, e)
+            }),
         ];
         let base = full();
         let h0 = base.hash();

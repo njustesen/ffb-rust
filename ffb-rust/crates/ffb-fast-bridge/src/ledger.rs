@@ -151,51 +151,13 @@ fn new_reports(g: &GameState, seen: &mut usize) -> Vec<(&'static str, String)> {
     out
 }
 
-/// Both teams' inducement sets: (team, type, value, uses), and the stars on the rosters.
-pub(crate) type SetCounts = (Vec<(usize, String, i32, i32)>, usize);
-
-pub(crate) fn set_counts(g: &ffb_model::model::game::Game) -> SetCounts {
-    let mut v = Vec::new();
-    for (t, td) in [&g.turn_data_home, &g.turn_data_away].into_iter().enumerate() {
-        for i in td.inducement_set.get_inducements() {
-            v.push((t, i.type_id.clone(), i.value, i.uses));
-        }
-    }
-    let stars = [&g.turn_data_home, &g.turn_data_away].iter().map(|td| td.inducement_set.get_star_player_position_ids().len()).sum();
-    (v, stars)
-}
-
-/// The itemised inducement rows of one interval: each type whose count went up (bought) or
-/// whose uses went up (used), once per unit, under the id of the denominator
-/// (`data/inducements/bb2025_inducements.json`, [`ledger_id`]). A hired star is the set's
-/// `starPlayers` count (one row a star, as `starPlayer`); the stars on the rosters are not
-/// counted again. (A recording keeps these rows with its reports, `cache.rs`
-/// `INDUCEMENT_ROW`.) The rows are sorted: the engine's inducement set iterates in an order
-/// that changes from process to process, and a recording must equal the live game's rows
-/// (`--cache-confirm`); the ledger only counts them.
-pub(crate) fn inducement_rows(before: &SetCounts, after: &SetCounts) -> Vec<(&'static str, String)> {
-    let mut out = Vec::new();
-    for (t, id, value, uses) in &after.0 {
-        let (v0, u0) = before.0.iter().find(|(t0, id0, _, _)| t0 == t && id0 == id).map(|b| (b.2, b.3)).unwrap_or((0, 0));
-        for _ in 0..(value - v0).max(0) + (uses - u0).max(0) {
-            out.push(("inducement", ledger_id(id).to_string()));
-        }
-    }
-    out.sort();
-    out
-}
-
-/// The denominator's id of an inducement type: the set's type ids `biasedRef`,
-/// `bloodweiserBabes` and `starPlayers` are `biasedReferee`, `bloodweiserKegs` and `starPlayer`
-/// there; every other id is the same.
-pub fn ledger_id(type_id: &str) -> &str {
-    match type_id {
-        "biasedRef" => "biasedReferee",
-        "bloodweiserBabes" => "bloodweiserKegs",
-        "starPlayers" => "starPlayer",
-        other => other,
-    }
-}
+// The inducement rows (`set_counts`, `inducement_rows`, `ledger_id`) live in `cache.rs`: a
+// recording keeps them (`INDUCEMENT_ROW`), so they belong to the cache's slow key, and this file
+// does not (an edit of the ledger re-records nothing).
+pub use crate::cache::ledger_id;
+pub(crate) use crate::cache::{inducement_rows, set_counts};
+#[cfg(test)]
+use crate::cache::SetCounts;
 
 /// Starts noting the native decisions of a ledger game on this thread ([`note_native`]).
 pub(crate) fn natives_begin() {

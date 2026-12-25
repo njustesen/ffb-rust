@@ -583,6 +583,19 @@ fn main() {
         println!("fast-bench: wrote {path}");
         return;
     }
+    if args.get(1).map(String::as_str) == Some("--gen-data25") {
+        // F12.27 (P1): the tables of the standalone start from the engine's own loader.
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../ffb-fast-start/src/data25.rs");
+        std::fs::write(path, ffb_fast_bridge::start_gen::generate()).expect("write data25.rs");
+        println!("fast-bench: wrote {path}");
+        return;
+    }
+    if args.get(1).map(String::as_str) == Some("--standalone") {
+        // F12.27: games played from the standalone start alone, by the fast core's own random
+        // policy (no engine): games per second.
+        ffb_fast_bridge::start_run::standalone_bench(&args[2..]);
+        return;
+    }
     let mut home = "lineman".to_string();
     let mut away = "lineman".to_string();
     let (mut first, mut last) = (1u64, 10u64);

@@ -20,10 +20,9 @@
 //! (porting is not finished). An unported game is left as the machine stopped it (what the step
 //! changed before is not undone): drop it. Nothing here panics on a game state.
 //!
-//! Where a `Game` comes from: today the bridge, which enters a running game of the existing
-//! engine at a decision (`ffb-fast-bridge` `search_api.rs`); later the stand-alone start
-//! (`docs/fast/PREGAME_DESIGN.md` §6, which returns this type through [`Game::new`] or
-//! [`Game::start`]).
+//! Where a `Game` comes from: the stand-alone start (`ffb-fast-start` `start_game`, two teams,
+//! the options and a seed, no existing engine), or the bridge, which enters a running game of
+//! the existing engine at a decision (`ffb-fast-bridge` `search_api.rs`).
 
 use crate::dice::{Dice, SeededDice};
 use crate::enums::{GameStatus, StepId, TurnMode};

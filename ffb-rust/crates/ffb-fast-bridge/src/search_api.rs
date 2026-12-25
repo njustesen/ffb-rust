@@ -264,12 +264,13 @@ mod tests {
         assert!(seen.same_pairs_other_dice > 100 && seen.other_pairs > 100, "{seen:?}");
     }
 
-    /// Games from the differential cache (`FFB_SEARCH_API_CACHE`, default `D:/ffb_fast/cache_v2`;
-    /// the recordings of any key, any matchup, the first `FFB_SEARCH_API_GAMES` (default 40)).
-    /// Skipped, with a line on stderr, when there is no such directory.
+    /// Games from the differential cache (`FFB_SEARCH_API_CACHE`, default `D:/ffb_fast/cache2`,
+    /// the fast-core branch's cache; the recordings of the build's key, any matchup, the first
+    /// `FFB_SEARCH_API_GAMES` (default 40)). Skipped, with a line on stderr, when there is no
+    /// such directory.
     #[test]
     fn cached_games_step_as_the_runner_and_their_forks_hash_by_their_state() {
-        let dir = std::env::var("FFB_SEARCH_API_CACHE").unwrap_or_else(|_| "D:/ffb_fast/cache_v2".into());
+        let dir = std::env::var("FFB_SEARCH_API_CACHE").unwrap_or_else(|_| "D:/ffb_fast/cache2".into());
         let want: usize = std::env::var("FFB_SEARCH_API_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
         let mut files = Vec::new();
         let mut stack = vec![std::path::PathBuf::from(&dir)];
