@@ -169,6 +169,12 @@ impl Fx {
         self.push_self = true;
     }
 
+    /// Whether the step re-pushes itself (for the unit tests).
+    #[cfg(test)]
+    pub fn pushes_self(&self) -> bool {
+        self.push_self
+    }
+
     /// `StepOutcome::push_seq`: the sequence in its own order (first step runs first). The
     /// copy is returned so the caller can fill in parameters.
     pub fn push(&mut self, seq: &[Entry]) -> &mut [Entry] {

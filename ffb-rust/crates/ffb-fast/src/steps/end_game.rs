@@ -138,10 +138,15 @@ pub mod mvp {
         (w >> (7 * i)) & 0x7f
     }
 
-    /// The players an `act::MVP_NOMINATION` names, in their order: up to four, slot + 1 in
-    /// seven bits each, two in `a` and two in `b`.
+    /// The players an `act::MVP_NOMINATION` names, in their order, as `Action::path` carries
+    /// them (`pick_me_up::selection`: the slot in `x`, any number up to `Path::CAP`; the
+    /// headless game nominates up to six): slot + 1, 0 past the end.
     fn nominee(a: &Action, i: usize) -> i16 {
-        pair_at(if i < 2 { a.a } else { a.b }, i % 2)
+        if i < a.path.len() {
+            a.path.as_slice()[i].x as i16 + 1
+        } else {
+            0
+        }
     }
 
     /// `find_eligible_player_ids`: the team's players that are not a star, a mercenary or
@@ -197,10 +202,7 @@ pub mod mvp {
             e.p[AWAY_MVPS] = n;
         }
         if let Some(a) = nominated {
-            let mut len = 0;
-            while len < 4 && nominee(a, len) != 0 {
-                len += 1;
-            }
+            let len = a.path.len();
             let pick = nominee(a, (ctx.dice.die(len as u32, RollKind::Other) - 1) as usize);
             let (list, choices) = if for_home { (HOME_MVP, HOME_CHOICES) } else { (AWAY_MVP, AWAY_CHOICES) };
             if !push(&mut e.p[list], pick) {
@@ -373,15 +375,38 @@ mod tests {
         assert_eq!((e.p[mvp::HOME_MVPS], e.p[mvp::AWAY_MVPS]), (1, 1));
         assert_eq!(c.dice.1, 0);
         // Home nominates slots 4, 7, 9: the die shows 2, slot 7.
-        let a = Action::new(act::MVP_NOMINATION, 5 | (8 << 7), 10);
+        let a = nomination(&[4, 7, 9]);
         assert_eq!(mvp::command(&mut c, &mut e, &a, &mut fx), Flow::Continue);
         assert_eq!((c.dice.1, c.dice.2), (1, 3));
         assert_eq!((e.p[mvp::HOME_MVP], e.p[mvp::HOME_CHOICES], e.p[mvp::AWAY_CHOICES]), (8, 1, 0));
         // Away nominates slots 33 and 40: slot 40.
-        let a = Action::new(act::MVP_NOMINATION, 34 | (41 << 7), 0);
+        let a = nomination(&[33, 40]);
         assert_eq!(mvp::command(&mut c, &mut e, &a, &mut fx), Flow::Next);
         assert_eq!((c.dice.1, c.dice.2), (2, 2));
         assert_eq!((e.p[mvp::AWAY_MVP], e.p[mvp::AWAY_CHOICES]), (41, 1));
+    }
+
+    fn nomination(slots: &[Slot]) -> Action {
+        Action { path: crate::steps::pick_me_up::selection(slots).expect("fits"), ..Action::new(act::MVP_NOMINATION, 0, 0) }
+    }
+
+    /// step_mvp.rs `handle_command` takes the WHOLE list ("the dialog asks for min = max =
+    /// min(MVP_NOMINATIONS, eligible)"; the headless game sets MVP_NOMINATIONS = 6): six
+    /// nominees, one die with six sides, the sixth nominee on a 6.
+    #[test]
+    fn mvp_rolls_among_six_nominees() {
+        let mut c = ctx(6);
+        c.pos.g.mvp_nominations = 6;
+        let mut e = Entry::new(StepId::Mvp);
+        let mut fx = Fx::new();
+        assert_eq!(mvp::start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let a = nomination(&[0, 1, 2, 3, 4, 10]);
+        assert_eq!(mvp::command(&mut c, &mut e, &a, &mut fx), Flow::Continue);
+        assert_eq!((c.dice.1, c.dice.2), (1, 6));
+        assert_eq!((e.p[mvp::HOME_MVP], e.p[mvp::HOME_CHOICES]), (11, 1));
+        // An empty nomination is no nomination.
+        let a = nomination(&[]);
+        assert_eq!(mvp::command(&mut c, &mut e, &a, &mut fx), Flow::Unported);
     }
 
     #[test]

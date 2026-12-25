@@ -275,6 +275,12 @@ pub mod kind {
     /// ATTACKER; it packs with both the third and the fourth kind bit (bits 25 and 26) and the
     /// code 0. Its contexts go out as DROP_PLAYER_CONTEXT, never in a steady-footing context.
     pub const SABOTEUR: u8 = 26;
+    /// `InjuryTypeKegHit` ("kegHit", the keg of `StepThrowKeg::hit_player`): never an attacker,
+    /// only with the apothecary mode DEFENDER; every flag of the base type (an apothecary may
+    /// be used, a knock-out healed into a stun, no SPP). Armour that held places the player
+    /// PRONE. It packs as the fourth code of the fourth kind bit without an attacker (that code
+    /// with an attacker is [`SABOTAGED`]).
+    pub const KEG_HIT: u8 = 27;
 
     /// The kinds from this one on set the fourth kind bit (bit 26 of a packed result); the two
     /// low kind bits are the kind less this.
@@ -374,6 +380,9 @@ impl Injury {
             12
         } else if self.kind == kind::SABOTAGED && matches!(self.mode, ApothecaryMode::Attacker) {
             kind::DODGE as i32
+        } else if self.kind == kind::KEG_HIT {
+            // SABOTAGED's code, without an attacker.
+            (kind::SABOTAGED - kind::EXT) as i32 | 8
         } else if self.kind >= kind::EXT {
             (self.kind - kind::EXT) as i32 | 8
         } else if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
@@ -448,14 +457,15 @@ impl Injury {
             kind::SABOTEUR
         } else if v >> 26 & 1 == 1 {
             // The fourth kind bit: the kinds from EXT on, only with their mode DEFENDER;
-            // SABOTAGED (the fourth code) only with an attacker.
-            if (v >> 23 & 3) as u8 > kind::SABOTAGED - kind::EXT
-                || !matches!(mode, ApothecaryMode::Defender)
-                || ((v >> 23 & 3) as u8 + kind::EXT == kind::SABOTAGED && attacker == 0)
-            {
+            // the fourth code is SABOTAGED with an attacker, KEG_HIT without one.
+            if (v >> 23 & 3) as u8 > kind::SABOTAGED - kind::EXT || !matches!(mode, ApothecaryMode::Defender) {
                 return None;
             }
-            (v >> 23 & 3) as u8 + kind::EXT
+            if (v >> 23 & 3) as u8 + kind::EXT == kind::SABOTAGED && attacker == 0 {
+                kind::KEG_HIT
+            } else {
+                (v >> 23 & 3) as u8 + kind::EXT
+            }
         } else if v >> 25 & 1 == 1 {
             if (v >> 23 & 3) as u8 >= kind::HIGH_KINDS {
                 return None;
@@ -2477,6 +2487,60 @@ mod tests {
                 let other = Injury { attacker: 7, mode: ApothecaryMode::CrowdPush, ..i };
                 assert_ne!(Injury::unpack(other.pack()).map(|i| i.kind), Some(k));
             }
+        }
+    }
+
+    /// injury_type_keg_hit.rs (`InjuryTypeKegHit::new`: the mode DEFENDER; `StepThrowKeg::
+    /// hit_player` passes no attacker; armour that held is PRONE): KEG_HIT packs without an
+    /// attacker in the mode DEFENDER, in results, drop-player contexts and a plain
+    /// steady-footing context, and does not come back with an attacker (SABOTAGED) or in
+    /// another mode.
+    #[test]
+    fn the_keg_hit_kind_packs() {
+        for base in [PRONE, STUNNED, KNOCKED_OUT, BADLY_HURT, SERIOUS_INJURY, RIP, RESERVE] {
+            for defender in [0, 40, 63] {
+                for request in [false, true] {
+                    let i = Injury {
+                        defender,
+                        mode: ApothecaryMode::Defender,
+                        base,
+                        armor_broken: base != PRONE,
+                        attacker: NO_SLOT,
+                        request,
+                        kind: kind::KEG_HIT,
+                    };
+                    assert_eq!(Injury::unpack(i.pack()), Some(i), "{i:?}");
+                    let [lo, hi] = i.words();
+                    assert_eq!(Injury::of_words(lo, hi), Some(i));
+                    for flags in 0..32u8 {
+                        let d = DropCtx {
+                            injury: i,
+                            end_turn: flags & 1 != 0,
+                            eligible_for_safe_pair_of_hands: flags & 2 != 0,
+                            requires_armour_break: flags & 4 != 0,
+                            already_dropped: flags & 8 != 0,
+                            end_turn_without_knockdown: flags & 16 != 0,
+                        };
+                        assert_eq!(DropCtx::unpack(d.pack()), Some(d));
+                    }
+                    let plain = DropCtx {
+                        injury: i,
+                        end_turn: false,
+                        eligible_for_safe_pair_of_hands: true,
+                        requires_armour_break: false,
+                        already_dropped: false,
+                        end_turn_without_knockdown: false,
+                    };
+                    assert_eq!(Sfc::unpack(Sfc::Drop(plain).pack()), Some(Sfc::Drop(plain)));
+                    // With an attacker the code is SABOTAGED's.
+                    let hit = Injury { attacker: 7, ..i };
+                    assert_eq!(Injury::unpack(hit.pack()).map(|i| i.kind), Some(kind::SABOTAGED));
+                }
+            }
+        }
+        for mode in [ApothecaryMode::Attacker, ApothecaryMode::ThrownPlayer, ApothecaryMode::HitPlayer] {
+            let i = Injury { defender: 3, mode, base: PRONE, armor_broken: false, attacker: NO_SLOT, request: false, kind: kind::KEG_HIT };
+            assert_ne!(Injury::unpack(i.pack()).map(|i| i.kind), Some(kind::KEG_HIT));
         }
     }
 

@@ -453,6 +453,9 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // with the other player of the block as the attacker (the round trip refuses another).
         Some("saboteur") => kind::SABOTEUR,
         Some("sabotaged") => kind::SABOTAGED,
+        // The keg (`StepThrowKeg::hit_player`), without an attacker, mode DEFENDER (the round
+        // trip refuses another).
+        Some("kegHit") if o.get("attackerId").is_none_or(Value::is_null) => kind::KEG_HIT,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -1097,6 +1100,11 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Punt, block_defender_id: _ } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Punt as i16))
         }
+        // Secure the Ball: the general arm, the declaration dispatches itself; a folded target
+        // is read by nothing (`execute_step` publishes no target for SECURE_THE_BALL).
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::SecureTheBall, block_defender_id: _ } => {
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::SecureTheBall as i16))
+        }
         // The punt square, as the command carries it (`StepInitPunt` transforms it for the away
         // team), and the punt-to-crowd answer.
         EngineAction::Punt { coord } => Some(Action::new(act::PUNT, crate::convert::coord(*coord).ok()?.pack(), 0)),
@@ -1254,17 +1262,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ConfirmSetup => Some(Action::new(act::CONFIRM_SETUP, 0, 0)),
         EngineAction::CoinChoice { heads } => Some(Action::new(act::COIN_CHOICE, *heads as i16, 0)),
         EngineAction::ReceiveChoice { receive } => Some(Action::new(act::RECEIVE_CHOICE, *receive as i16, 0)),
-        // `StepMvp::handle_command`: the whole list, else the single player. Up to four fit.
+        // `StepMvp::handle_command`: the whole list, else the single player, in the path.
         EngineAction::PlayerChoice { player_id, player_ids, mode } if mode == "MVP" => {
             let ids: Vec<&String> = if player_ids.is_empty() { player_id.iter().collect() } else { player_ids.iter().collect() };
-            if ids.is_empty() || ids.len() > 4 {
+            if ids.is_empty() {
                 return None;
             }
-            let mut w = [0i16; 2];
-            for (i, id) in ids.iter().enumerate() {
-                w[i / 2] |= (map.slot(id)? as i16 + 1) << (7 * (i % 2));
-            }
-            Some(Action::new(act::MVP_NOMINATION, w[0], w[1]))
+            let slots: Vec<u8> = ids.iter().map(|id| map.slot(id)).collect::<Option<_>>()?;
+            Some(Action { path: ffb_fast::steps::pick_me_up::selection(&slots)?, ..Action::new(act::MVP_NOMINATION, 0, 0) })
         }
         // `StepPickMeUp::handle_command` reads only the list, in its order.
         EngineAction::PlayerChoice { player_ids, mode, .. } if mode == "PICK_ME_UP" => {
@@ -2575,6 +2580,16 @@ mod tests {
         let e = apothecary(result("waitForGettingEven", KNOCKED_OUT, "block"), Value::Null).unwrap();
         assert_eq!(e.p[s::STATE] & s::ST_STATUS, s::status::WAIT_FOR_GETTING_EVEN);
         assert!(apothecary(result("doRequest", KNOCKED_OUT | 0x100, "block"), Value::Null).is_err());
+        // The keg (`StepThrowKeg::hit_player`): no attacker, mode DEFENDER; with an attacker it
+        // is refused.
+        let mut keg = result("doRequest", KNOCKED_OUT, "kegHit");
+        assert!(apothecary(keg.clone(), Value::Null).is_err());
+        keg["attackerId"] = Value::Null;
+        let e = apothecary(keg, Value::Null).unwrap();
+        assert_eq!(
+            Injury::of_words(e.p[s::RESULT], e.p[s::RESULT + 1]),
+            Some(Injury { attacker: ffb_fast::board::NO_SLOT, kind: kind::KEG_HIT, ..want(KNOCKED_OUT, true) })
+        );
 
         let steady = |context: Value| {
             let json = serde_json::json!({"apothecaryMode": "defender", "skip": true, "steadyFootingContext": context});

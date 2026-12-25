@@ -947,7 +947,7 @@ pub mod apply_kickoff_result {
     }
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-        execute(ctx, e, fx, false)
+        execute(ctx, e, fx, false, None)
     }
 
     /// `handle_command`. The engine step's `choice_made` has no JSON key; it is false whenever
@@ -957,7 +957,10 @@ pub mod apply_kickoff_result {
     ///
     /// Ported: END_TURN and CONFIRM_SETUP (the placements are declined or done), the empty
     /// player choice (`act::SELECT_NONE`) and a SELECT_PLAYER of a player who is not eligible
-    /// (both: nobody chosen). Unported: a chosen player, a placement (PLACE_PLAYER).
+    /// (both: nobody chosen); a placement (PLACE_PLAYER) outside QUICK_SNAP mode (the player is
+    /// set up, the step is not executed: the High Kick move) and in a Quick Snap (`moved_player`
+    /// and `to_coordinate`, which live for the one execution of this command). Unported: a
+    /// chosen player.
     pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
         if pos.g.turn_mode == TurnMode::SolidDefence {
@@ -965,8 +968,24 @@ pub mod apply_kickoff_result {
         }
         let result = (e.p[RESULT] & 0xff) as i32;
         let mut choice_made = false;
+        let mut placed = None;
         match a.kind {
-            act::PLACE_PLAYER => return Flow::Unported,
+            act::PLACE_PLAYER => {
+                if a.a < 0 || a.a as usize >= crate::board::SLOTS {
+                    return Flow::Unported;
+                }
+                let to = crate::geom::Coord::unpack(a.b);
+                if pos.g.turn_mode != TurnMode::QuickSnap {
+                    // CLIENT_SETUP_PLAYER outside a Quick Snap: SKIP_STEP after the placement.
+                    crate::steps::setup::setup_player(pos, a.a as Slot, to);
+                    return Flow::Continue;
+                }
+                // Only a Quick Snap reads the moved player; another result would keep it.
+                if result != result::QUICK_SNAP {
+                    return Flow::Unported;
+                }
+                placed = Some((a.a as Slot, to));
+            }
             act::END_TURN => {
                 e.p[STATE] |= S_END_KICKOFF;
                 if result == result::CHARGE {
@@ -998,10 +1017,27 @@ pub mod apply_kickoff_result {
             }
             _ => {}
         }
-        execute(ctx, e, fx, choice_made)
+        execute(ctx, e, fx, choice_made, placed)
     }
 
-    fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, choice_made: bool) -> Flow {
+    /// `count_active_players_on_field`: the playing team's active players on the pitch.
+    fn active_on_field(pos: &Position) -> i32 {
+        let mut n = 0;
+        for s in team_slots(pos.g.home_playing) {
+            if pos.board.coord(s as Slot).is_on_pitch() && pos.board.state(s as Slot).is_some_and(|st| st.is_active()) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    fn moved(e: &Entry) -> i32 {
+        (e.p[STATE] >> MOVED_SHIFT & 15) as i32
+    }
+
+    /// `execute_step`. `placed`: the Quick Snap placement of this command (`moved_player`,
+    /// `to_coordinate`; the command's square, the away team's still to be mirrored).
+    fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, choice_made: bool, placed: Option<(Slot, crate::geom::Coord)>) -> Flow {
         let touchback = e.p[STATE] & S_TOUCHBACK != 0;
         let end_kickoff = e.p[STATE] & S_END_KICKOFF != 0;
         let bounds = (e.p[RESULT] >> 8) as i32;
@@ -1176,8 +1212,42 @@ pub mod apply_kickoff_result {
                 }
                 let pos = &mut ctx.pos;
                 if pos.g.turn_mode == TurnMode::QuickSnap {
-                    // No player to move is named (a placement is not ported: `command`).
-                    return Flow::Continue;
+                    // `handleQuickSnap` :582-645.
+                    let Some((slot, to)) = placed else {
+                        return Flow::Continue;
+                    };
+                    let mut moved_one = false;
+                    if moved(e) < allowed(e) {
+                        let normalized = if crate::board::is_home_slot(slot) { to } else { to.transform() };
+                        // The same square again, or an occupied one: the engine waits with the
+                        // moved player kept in its JSON, which the payload does not hold.
+                        if pos.board.coord(slot) == normalized || pos.board.player_at(normalized) != crate::board::NO_SLOT {
+                            return Flow::Unported;
+                        }
+                        let n = moved(e) + 1;
+                        e.p[STATE] = (e.p[STATE] & !(15 << MOVED_SHIFT)) | ((n as i16 & 15) << MOVED_SHIFT);
+                        crate::steps::setup::setup_player(pos, slot, to);
+                        if n == allowed(e) || active_on_field(pos) == 0 {
+                            e.p[STATE] |= S_END_KICKOFF;
+                        }
+                        // This step goes back on the stack under TRAP_DOOR and
+                        // APOTHECARY(TRAP_DOOR), PLAYER_ENTERING_SQUARE = the moved player.
+                        use crate::enums::{ApothecaryMode, StepId};
+                        use crate::steps::apothecary;
+                        fx.push_self();
+                        fx.push(&[
+                            Entry::new(StepId::TrapDoor),
+                            Entry::new(StepId::Apothecary).with(apothecary::APOTHECARY_MODE, ApothecaryMode::TrapDoor as i16 + 1),
+                        ]);
+                        fx.publish(ParamKey::PlayerEnteringSquare, slot as i32);
+                        moved_one = true;
+                    }
+                    if e.p[STATE] & S_END_KICKOFF != 0 {
+                        pos.g.home_playing = !pos.g.home_playing;
+                        set_turn_mode(pos, TurnMode::Kickoff);
+                        return Flow::Next;
+                    }
+                    return if moved_one { Flow::Next } else { Flow::Continue };
                 }
                 pos.g.home_playing = !home;
                 set_turn_mode(pos, TurnMode::QuickSnap);
@@ -2019,7 +2089,13 @@ mod tests {
         let (f, mut e) = apply(&mut c, result::HIGH_KICK, &mut Fx::new());
         assert_eq!((f, c.pos.g.home_playing, c.pos.g.turn_mode), (Flow::Continue, false, TurnMode::HighKick));
         assert!(c.pos.board.state(41).unwrap().is_active() && !c.pos.board.state(42).unwrap().is_active());
-        assert_eq!(akr::command(&mut c, &mut e, &Action::new(act::PLACE_PLAYER, 41, 0), &mut Fx::new()), Flow::Unported);
+        // the move under the ball (CLIENT_SETUP_PLAYER, the away square mirrored): placed, the
+        // step is not executed and waits on
+        let under_ball = Action::new(act::PLACE_PLAYER, 41, Coord::new(5, 7).pack());
+        assert_eq!(akr::command(&mut c, &mut e, &under_ball, &mut Fx::new()), Flow::Continue);
+        assert_eq!(c.pos.board.coord(41), Coord::new(20, 7));
+        assert!(c.pos.board.state(41).unwrap().is_active());
+        assert_eq!(c.pos.g.turn_mode, TurnMode::HighKick);
         assert_eq!(akr::command(&mut c, &mut e, &end_turn, &mut Fx::new()), Flow::Next);
         assert_eq!((c.pos.g.home_playing, c.pos.g.turn_mode), (true, TurnMode::Kickoff));
         // a player under the ball: nothing
@@ -2064,9 +2140,61 @@ mod tests {
         stand(&mut c, 40, Coord::new(20, 7));
         let (f, mut e) = apply(&mut c, result::QUICK_SNAP, &mut Fx::new());
         assert_eq!((f, c.pos.g.home_playing, c.pos.g.turn_mode), (Flow::Continue, false, TurnMode::QuickSnap));
-        assert_eq!(akr::command(&mut c, &mut e, &Action::new(act::PLACE_PLAYER, 40, 0), &mut Fx::new()), Flow::Unported);
         assert_eq!(akr::command(&mut c, &mut e, &end_turn, &mut Fx::new()), Flow::Next);
         assert_eq!((c.pos.g.home_playing, c.pos.g.turn_mode), (true, TurnMode::Kickoff));
+    }
+
+    /// step_apply_kickoff_result.rs `quick_snap_move_pushes_trap_door_and_re_enters` and
+    /// `quick_snap_ends_when_active_players_exhausted_before_cap`: a move to the player's own
+    /// square waits (with the moved player kept in the engine's JSON: unported here); a real
+    /// move re-pushes the step under TRAP_DOOR + APOTHECARY(TRAP_DOOR) and publishes
+    /// PLAYER_ENTERING_SQUARE, the moved player is no longer active; with no active player left
+    /// the Quick Snap ends before the cap.
+    #[test]
+    fn a_quick_snap_move_pushes_the_trap_door_and_comes_back() {
+        use apply_kickoff_result as akr;
+        use crate::enums::ApothecaryMode;
+        let mut c = ctx();
+        for (s, x) in [(40, 20), (41, 18), (42, 16)] {
+            stand(&mut c, s, Coord::new(x, 5));
+        }
+        let (f, mut e) = apply(&mut c, result::QUICK_SNAP, &mut Fx::new());
+        assert_eq!((f, c.pos.g.home_playing, c.pos.g.turn_mode), (Flow::Continue, false, TurnMode::QuickSnap));
+        // the own square (the command's square is the home side: 25 - 20 = 5)
+        let mut same = e;
+        let own = Action::new(act::PLACE_PLAYER, 40, Coord::new(5, 5).pack());
+        assert_eq!(akr::command(&mut c, &mut same, &own, &mut Fx::new()), Flow::Unported);
+        // a real move
+        let mut fx = Box::new(Fx::new());
+        let step = Action::new(act::PLACE_PLAYER, 40, Coord::new(5, 6).pack());
+        assert_eq!(akr::command(&mut c, &mut e, &step, &mut fx), Flow::Next);
+        assert!(fx.pushes_self());
+        let pushed = fx.pushed();
+        assert_eq!((pushed[0].step, pushed[1].step), (StepId::TrapDoor, StepId::Apothecary));
+        assert_eq!(pushed[1].p[crate::steps::apothecary::APOTHECARY_MODE], ApothecaryMode::TrapDoor as i16 + 1);
+        assert_eq!(published(&fx), [(ParamKey::PlayerEnteringSquare, 40)]);
+        assert_eq!(e.p[akr::STATE] >> akr::MOVED_SHIFT & 15, 1);
+        assert_eq!(c.pos.board.coord(40), Coord::new(20, 6));
+        assert!(!c.pos.board.state(40).unwrap().is_active());
+        assert_eq!(c.pos.g.turn_mode, TurnMode::QuickSnap, "41 and 42 are still active, 1 < cap");
+        // back from the trap door: the step waits again
+        assert_eq!(akr::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        // the other two move: nobody active is left, the Quick Snap ends
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(akr::command(&mut c, &mut e, &Action::new(act::PLACE_PLAYER, 41, Coord::new(7, 6).pack()), &mut fx), Flow::Next);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(akr::command(&mut c, &mut e, &Action::new(act::PLACE_PLAYER, 42, Coord::new(9, 6).pack()), &mut fx), Flow::Next);
+        assert!(fx.pushes_self());
+        assert!(e.p[akr::STATE] & akr::S_END_KICKOFF != 0);
+        assert_eq!((c.pos.g.home_playing, c.pos.g.turn_mode), (true, TurnMode::Kickoff));
+        // back from the trap door: the step is done
+        assert_eq!(akr::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        // a placement in a Quick Snap of another result is not played
+        let mut c = ctx();
+        c.pos.g.turn_mode = TurnMode::QuickSnap;
+        let mut e = Entry::new(StepId::ApplyKickoffResult);
+        e.p[akr::RESULT] = result::HIGH_KICK as i16;
+        assert_eq!(akr::command(&mut c, &mut e, &step, &mut Fx::new()), Flow::Unported);
     }
 
     /// step_apply_kickoff_result.rs `solid_defence_empty_choice_leaves`, and the first half of

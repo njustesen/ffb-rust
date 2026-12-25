@@ -6,6 +6,41 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 second re-run: Secure the Ball, MVP, kick-off placements, keg ported
+
+Every set re-run with `--threads 12` on the code with: the SECURE_THE_BALL declaration
+(the general ActivatePlayer arm: it dispatches itself, no target); the MVP nominations of up to
+`MVP_NOMINATIONS` = 6 players (the nominees travel in the MVP action's path); ApplyKickoffResult's
+PLACE_PLAYER in the High Kick mode (`setup_player`) and in the Quick Snap mode (the transformed
+square, the moved count, the Trap Door + Apothecary push, the end at the cap or with no active
+player left); the KEG_HIT injury kind (`InjuryTypeKegHit`, DEFENDER, no attacker; packed as
+SABOTAGED's code without an attacker). The cached runs are `cov5_*`, the ledger runs
+`cov5_*_ledger` (live), the merge `cov5_merge.txt`. All have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 97.96 → 99.80 | 6,940 → 684 | Solid Defence playersAtCoordinates 348; Charge / Solid Defence PlayerChoice 158; BlitzTurn 88 |
+| skill | 862 | 99.99 → 99.99 | 46 → 46 | InitSelecting 17; SpecialEffect 12; PlaceBall 9 |
+| options | 1,000 | 99.87 → 99.87 | 986 → 986 | Foul 279; MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.87 → 99.88 | 6,556 → 5,856 | DropFallingPlayers 656; Apothecary 627; tracked skill enhancement 554 (kegHit 707 → 0) |
+| inducement | 200 | 95.58 → 97.05 | 6,571 → 4,378 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 93.64 → 95.49 | 902 → 640 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full matrix | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+The ledger zeros after the merge are unchanged but for the reports: step 178 / 133 native / 9
+never / 36 handed back; skill 176 / 131 / 30 / 15; option 103 / 48 / 55 / 0; star 63 / 63;
+inducement 17 / 0 / 16 / 1; prayer 16 / 0 / 0 / 16; kick-off result 11 / 11. Prompts never
+native: 27 of 84; reports never native: 25 of 123 (was 27).
+
+What is left of the groups (split with `FFB_FAST_OUT_DETAIL=1`, runs `cov5_bias_detail3` and
+`cov5_star_detail1`): the kick-off hand-backs are Solid Defence and Charge after the coach chose
+players (`playersAtCoordinates` / `playerIdsSelected` do not fit the six payload words) and the
+Charge's BlitzTurn; star `DropFallingPlayers` is a block whose attacker has an injury
+modification skill (Crushing Blow, Brutal Block, Old Pro, ...: `modification_aware_handle_injury`
+is not ported); star `Apothecary` is a knock-out or casualty with a Leader on a team
+(`apply`: "leader or partner at a knock-out or casualty", the state-dependent Leader re-roll is
+not held).
+
 ## 12-25 re-run: Saboteur and Chomp ported
 
 Every set re-run on the code with the Saboteur hook of `DropFallingPlayers` and the whole

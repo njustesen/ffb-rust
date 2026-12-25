@@ -441,7 +441,10 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     // engine's `execute_step` gives a target to the dispatches PASS and HAND_OVER only).
     // PUNT takes the same general tail too: it dispatches itself, and a folded target is read
     // by nothing.
-    if targetless_throw(declared) || matches!(declared, PlayerAction::PassMove | PlayerAction::HandOverMove | PlayerAction::Punt) {
+    // SECURE_THE_BALL too (the general arm: it is its own dispatch, no target is published).
+    if targetless_throw(declared)
+        || matches!(declared, PlayerAction::PassMove | PlayerAction::HandOverMove | PlayerAction::Punt | PlayerAction::SecureTheBall)
+    {
         // A target selection left by another activation: not looked into here.
         if pos.target.is_some() {
             return Flow::Unported;
@@ -785,8 +788,9 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         }
         // The MOVE forms of the pass and the hand-over: the dispatch alone (EndSelecting opens
         // the Move sequence, where the player moves or throws).
-        // And the punt: the dispatch alone (EndSelecting pushes the Punt sequence).
-        for a in [PlayerAction::PassMove, PlayerAction::HandOverMove, PlayerAction::Punt] {
+        // And the punt: the dispatch alone (EndSelecting pushes the Punt sequence). And Secure
+        // the Ball: the dispatch alone (EndSelecting pushes the Move sequence).
+        for a in [PlayerAction::PassMove, PlayerAction::HandOverMove, PlayerAction::Punt, PlayerAction::SecureTheBall] {
             if e.p[DISPATCH] == dispatch_word(a) {
                 fx.publish(ParamKey::DispatchPlayerAction, a as i32);
                 return if standing_up { Flow::Next } else { Flow::Goto(label) };
@@ -1322,11 +1326,18 @@ mod tests {
     /// `pa.delegate().unwrap_or(pa)` as the dispatch): the player is acting with PASS_MOVE or
     /// HAND_OVER_MOVE, the action is dispatched alone to the label (a prone player stands up in
     /// the Select sequence first), the stalling mark stays. PUNT the same way
-    /// (`a_force_dispatch_declaration_dispatches_at_once`).
+    /// (`a_force_dispatch_declaration_dispatches_at_once`). SECURE_THE_BALL the same way (the
+    /// general tail; `execute_step` gives it no target parameter; once a turn by
+    /// `TurnActionLimitService`).
     #[test]
     fn a_pass_move_is_dispatched_without_a_target() {
         use crate::state::td;
-        for (declared, used) in [(PlayerAction::PassMove, td::PASS_USED), (PlayerAction::HandOverMove, td::HAND_OVER_USED), (PlayerAction::Punt, td::PUNT_USED)] {
+        for (declared, used) in [
+            (PlayerAction::PassMove, td::PASS_USED),
+            (PlayerAction::HandOverMove, td::HAND_OVER_USED),
+            (PlayerAction::Punt, td::PUNT_USED),
+            (PlayerAction::SecureTheBall, td::SECURE_THE_BALL_USED),
+        ] {
             for prone in [false, true] {
                 let mut c = game();
                 c.pos.g.stalling = true;
