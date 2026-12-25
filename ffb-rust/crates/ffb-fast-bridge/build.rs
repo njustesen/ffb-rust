@@ -1,26 +1,37 @@
-//! The build key of the differential cache (`src/cache.rs`): a hash of every source that
-//! determines what a recording keeps, computed at build time, so a recording made by another
-//! build of those sources is never used. No version number to bump by hand.
+//! The build keys of the differential cache (`src/cache.rs`): hashes of the sources that
+//! determine what a recording keeps, computed at build time, so a recording made by another
+//! build of those sources is never used as it is. No version number to bump by hand.
 //!
-//! What a recording keeps (`src/cache.rs`): the engine's answers (game over, dice count, the
-//! agent's action, the result of applying it, the step stack as the engine's JSON) and the
-//! conversions `src/view.rs` makes of the engine's game (`convert::position_of`, the slot map,
-//! the collections stream, the kick-off check). So the key covers:
+//! A recording keeps two kinds of things, under two keys:
 //!
-//! - the engine group: the crates the engine, the agents and the harness are built from, the
-//!   data they read or include, the lock file;
-//! - the bridge files that produce what a recording keeps (`VIEW_FILES`), and every bridge
-//!   module they name with `crate::`;
-//! - the fast-core modules those files name (`ffb_fast::m`), with every module those name
-//!   (`crate::m`), to the closure: the types of a converted position. Two constant paths are
-//!   left out because `cache.rs` hashes their values at run time (`RUNTIME_CONSTANTS`);
-//! - the compiler, the target, the profile and the features (they build the engine whose
-//!   answers a recording keeps). Positions are written field by field (`src/codec.rs`), not as
-//!   the memory of this build's layout.
+//! - the engine's side (`FFB_CACHE_BUILD_KEY`, the "slow" key, in the recording's place and
+//!   identity): what the engine and the agents answer (game over, dice count, the agent's
+//!   action, the result of applying it, the step stack as the engine's JSON, the collections
+//!   stream, the pushback lock, the coaches' settings, each interval's step counts, skill
+//!   touches, prompt and reports). It covers the engine group (the crates the engine, the agents
+//!   and the harness are built from, the data they read or include, the lock file), the bridge
+//!   files that build the games and read the engine (`SLOW_FILES`, as text without their test
+//!   module), this crate's manifest and this file, and the compiler, the target, the profile
+//!   and the features. Nothing of `crates/ffb-fast` and nothing of the conversion is in it.
+//! - the conversion (`FFB_CACHE_CONV_KEY`, stored in the recording): what `convert.rs` makes of
+//!   the engine's game (the slot maps, the converted positions with their players' tables as
+//!   `codec.rs` writes them, the kick-off check). It covers `CONV_FILES`, every bridge module
+//!   they name with `crate::`, and the fast-core modules they name (`ffb_fast::m`) with every
+//!   module those name (`crate::m`), to the closure: the types of a converted position. Two
+//!   constant paths are left out because `cache.rs` hashes their values at run time
+//!   (`RUNTIME_CONSTANTS`).
 //!
-//! What is not covered, on purpose: the runner (`load_payload`, the masks, `rules::ported`),
-//! the fast core's rules and steps, the fast paths. A recording keeps the engine's step JSON,
-//! and the runner converts it with the build's own code when the view is made.
+//! A recording whose conversion key is not the build's is not thrown away: `cache_run.rs`
+//! plays its engine again with the recorded actions (no agent) and converts with the build's
+//! own code (`Recorder` with a script), checking the dice count and every apply against the
+//! recording, and keeps the new conversion.
+//!
+//! What is in neither key, on purpose: the runner (`load_payload`, the masks, `rules::ported`),
+//! the fast core's rules and steps, the fast paths, how a run uses the recordings
+//! (`cache_run.rs`). A recording keeps the engine's step JSON, and the runner converts it with
+//! the build's own code when the view is made.
+//!
+//! Text is hashed with CRLF read as LF, so two checkouts with other line endings agree.
 
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,16 +48,50 @@ const ENGINE_CRATES: &[&str] = &[
 ];
 /// Files and directories of the engine group besides the crates.
 const ENGINE_OTHER: &[&str] = &["data", "Cargo.lock", "Cargo.toml"];
-/// The bridge files whose output a recording keeps (relative to this crate's `src`).
-const VIEW_FILES: &[&str] = &["convert.rs", "view.rs", "stack_convert.rs", "enum_maps.rs", "harness.rs"];
-/// Bridge files hashed as text only, without the test module at their end (their references
-/// are the replay's, not the recording's). `cache_run.rs`, how a run uses the recordings, is
-/// not hashed.
-const FORMAT_FILES: &[&str] = &["cache.rs", "codec.rs"];
-/// References of the view files that are not followed: values `cache.rs` hashes at run time,
-/// and the stack conversion, which runs at replay with the build's own code.
+/// The bridge files that build the games and read the engine's side (relative to this crate's
+/// `src`), hashed as text without their test module. Their references to the conversion
+/// (`convert`, `codec`, `runner::stack_view`, the fast core) are not followed: the conversion
+/// is the other key's.
+const SLOW_FILES: &[&str] = &["harness.rs", "jobs.rs", "view.rs", "stack_convert.rs", "cache.rs"];
+/// The bridge files of the conversion (relative to this crate's `src`).
+const CONV_FILES: &[&str] = &["convert.rs", "codec.rs", "enum_maps.rs"];
+/// References of the conversion files that are not followed: values `cache.rs` hashes at run
+/// time, and the stack conversion, which runs at replay with the build's own code.
 const RUNTIME_CONSTANTS: &[&str] =
     &["ffb_fast::steps::trap_door::TRAP_DOOR_SQUARES", "ffb_fast::reroll::named::", "crate::runner::stack_view"];
+
+/// A file's bytes as hashed: text with CRLF as LF.
+fn hashed_bytes(path: &Path) -> Vec<u8> {
+    let bytes = std::fs::read(path).unwrap();
+    match String::from_utf8(bytes) {
+        Ok(text) => text.replace("\r\n", "\n").into_bytes(),
+        Err(e) => e.into_bytes(),
+    }
+}
+
+fn read_text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
+/// The hash of named files and named texts.
+fn digest(files: &BTreeMap<String, PathBuf>, texts: &[(String, String)], extra: &[u8]) -> String {
+    let mut h = Sha256::new();
+    for (name, path) in files {
+        let bytes = hashed_bytes(path);
+        h.update(name.as_bytes());
+        h.update([0]);
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(&bytes);
+    }
+    for (name, text) in texts {
+        h.update(name.as_bytes());
+        h.update([1]);
+        h.update((text.len() as u64).to_le_bytes());
+        h.update(text.as_bytes());
+    }
+    h.update(extra);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
 
 fn main() {
     // Every path under the canonical root, so the hashed names are relative to it (the key is
@@ -55,11 +100,12 @@ fn main() {
     let manifest = root.join("crates/ffb-fast-bridge");
     let fast_src = root.join("crates/ffb-fast/src");
     let bridge_src = manifest.join("src");
+    let rel = |p: &Path| p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/");
 
-    // Every hashed file: relative name → path.
-    let mut files: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut watch: BTreeSet<PathBuf> = BTreeSet::new();
 
+    // The slow key's files: the engine group, this crate's manifest and build script.
+    let mut files: BTreeMap<String, PathBuf> = BTreeMap::new();
     for c in ENGINE_CRATES {
         for part in ["src", "Cargo.toml", "build.rs"] {
             add(&root, &root.join(c).join(part), &mut files, &mut watch);
@@ -70,13 +116,22 @@ fn main() {
     }
     add(&root, &manifest.join("Cargo.toml"), &mut files, &mut watch);
     add(&root, &manifest.join("build.rs"), &mut files, &mut watch);
-    add(&root, &root.join("crates/ffb-fast/Cargo.toml"), &mut files, &mut watch);
-    add(&root, &fast_src.join("lib.rs"), &mut files, &mut watch);
+    // The slow bridge files as text, without their test module at the end.
+    let mut texts: Vec<(String, String)> = Vec::new();
+    for f in SLOW_FILES {
+        let path = bridge_src.join(f);
+        watch.insert(path.clone());
+        texts.push((rel(&path), without_test_module(&read_text(&path))));
+    }
 
-    // The bridge closure: the view files and the bridge modules they name.
+    // The conversion key's files: the conversion closure in the bridge, then in the fast core.
+    let mut conv_files: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut conv_texts: Vec<(String, String)> = Vec::new();
+    add(&root, &root.join("crates/ffb-fast/Cargo.toml"), &mut conv_files, &mut watch);
+    add(&root, &fast_src.join("lib.rs"), &mut conv_files, &mut watch);
     let mut fast_mods: BTreeSet<String> = BTreeSet::new();
     let mut bridge_done: BTreeSet<String> = BTreeSet::new();
-    let mut bridge_queue: Vec<String> = VIEW_FILES.iter().map(|f| f.trim_end_matches(".rs").to_string()).collect();
+    let mut bridge_queue: Vec<String> = CONV_FILES.iter().map(|f| f.trim_end_matches(".rs").to_string()).collect();
     while let Some(m) = bridge_queue.pop() {
         if !bridge_done.insert(m.clone()) {
             continue;
@@ -85,23 +140,15 @@ fn main() {
         if !path.is_file() {
             continue;
         }
-        add(&root, &path, &mut files, &mut watch);
-        let text = without_test_module(&std::fs::read_to_string(&path).unwrap());
+        watch.insert(path.clone());
+        let text = without_test_module(&read_text(&path));
         fast_mods.extend(first_segments(&text, "ffb_fast::"));
         for b in first_segments(&text, "crate::") {
             bridge_queue.push(b);
         }
+        conv_texts.push((rel(&path), text));
     }
-    // The format files as text, without their test module at the end.
-    let mut texts: Vec<(String, String)> = Vec::new();
-    for f in FORMAT_FILES {
-        let path = bridge_src.join(f);
-        watch.insert(path.clone());
-        let name = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-        texts.push((name, without_test_module(&std::fs::read_to_string(&path).unwrap())));
-    }
-
-    // The fast-core closure.
+    conv_texts.sort();
     let mut done: BTreeSet<String> = BTreeSet::new();
     let mut queue: Vec<String> = fast_mods.into_iter().collect();
     while let Some(m) = queue.pop() {
@@ -118,25 +165,10 @@ fn main() {
             walk(&dir, &mut mod_files);
         }
         for f in mod_files {
-            add(&root, &f, &mut files, &mut watch);
-            let text = std::fs::read_to_string(&f).unwrap();
+            add(&root, &f, &mut conv_files, &mut watch);
+            let text = read_text(&f);
             queue.extend(first_segments(&text, "crate::"));
         }
-    }
-
-    let mut h = Sha256::new();
-    for (name, path) in &files {
-        let bytes = std::fs::read(path).unwrap();
-        h.update(name.as_bytes());
-        h.update([0]);
-        h.update((bytes.len() as u64).to_le_bytes());
-        h.update(&bytes);
-    }
-    for (name, text) in &texts {
-        h.update(name.as_bytes());
-        h.update([1]);
-        h.update((text.len() as u64).to_le_bytes());
-        h.update(text.as_bytes());
     }
     // The compiler, the target, the profile, the features. The compiler is named by files, not
     // asked (no fast crate starts a process): the toolchain's channel manifest, which holds its
@@ -171,27 +203,28 @@ fn main() {
         })
         .collect();
     env.sort();
-    h.update(version.as_bytes());
+    let mut extra = version.clone().into_bytes();
     for (k, v) in &env {
-        h.update(k.as_bytes());
-        h.update([b'=']);
-        h.update(v.as_bytes());
-        h.update([0]);
+        extra.extend_from_slice(k.as_bytes());
+        extra.push(b'=');
+        extra.extend_from_slice(v.as_bytes());
+        extra.push(0);
     }
-    let key: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    let fast_files: Vec<&str> = files.keys().filter(|k| k.starts_with("crates/ffb-fast/")).map(|k| k.as_str()).collect();
+    let key = digest(&files, &texts, &extra);
+    let conv = digest(&conv_files, &conv_texts, &[]);
     println!("cargo:rustc-env=FFB_CACHE_BUILD_KEY={key}");
+    println!("cargo:rustc-env=FFB_CACHE_CONV_KEY={conv}");
     println!("cargo:rustc-env=FFB_CACHE_KEY_FILES={}", files.len());
     println!("cargo:rustc-env=FFB_CACHE_KEY_COMPILER={}", version.replace('\n', " | "));
     println!("cargo:rerun-if-env-changed=RUSTUP_TOOLCHAIN");
-    println!("cargo:rustc-env=FFB_CACHE_KEY_FAST={}", fast_files.join(" "));
-    let bridge_files: Vec<&str> = files
-        .keys()
-        .map(|k| k.as_str())
-        .chain(texts.iter().map(|(n, _)| n.as_str()))
-        .filter(|k| k.starts_with("crates/ffb-fast-bridge/"))
-        .collect();
+    let slow_files: Vec<&str> = files.keys().map(|k| k.as_str()).chain(texts.iter().map(|(n, _)| n.as_str())).collect();
+    let bridge_files: Vec<&str> = slow_files.iter().copied().filter(|k| k.starts_with("crates/ffb-fast-bridge/")).collect();
     println!("cargo:rustc-env=FFB_CACHE_KEY_BRIDGE={}", bridge_files.join(" "));
+    // The slow key holds nothing of the fast core (a test checks it).
+    let fast_in_slow: Vec<&str> = slow_files.iter().copied().filter(|k| k.starts_with("crates/ffb-fast/")).collect();
+    println!("cargo:rustc-env=FFB_CACHE_KEY_SLOW_FAST={}", fast_in_slow.join(" "));
+    let conv_names: Vec<&str> = conv_files.keys().map(|k| k.as_str()).chain(conv_texts.iter().map(|(n, _)| n.as_str())).collect();
+    println!("cargo:rustc-env=FFB_CACHE_KEY_CONV={}", conv_names.join(" "));
     for w in &watch {
         println!("cargo:rerun-if-changed={}", w.display());
     }

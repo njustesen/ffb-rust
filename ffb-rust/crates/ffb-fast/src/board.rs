@@ -601,6 +601,42 @@ impl Board {
         }
     }
 
+    /// `Team::players.retain` + `FieldModel::remove_player` of the player of slot `s` of a team
+    /// whose players fill the slots up to `end` (exclusive): he leaves, and the team's later
+    /// players move down one slot each (coordinate, state, stamp and rank: the slots of a team
+    /// are the places of its list); the freed slot `end - 1` takes the removed player's rank.
+    /// `false`: `s` not below `end`, `end` beyond the slots or past the team's slots, or a chomp
+    /// held (nothing changed).
+    pub fn remove_and_close(&mut self, s: Slot, end: Slot) -> bool {
+        let (s, end) = (s as usize, end as usize);
+        if s >= end || end > SLOTS || (s < TEAM_SLOTS) != (end - 1 < TEAM_SLOTS) || self.n_chomps != 0 {
+            return false;
+        }
+        let old = *self;
+        let mut rank = old.id_rank;
+        let mut k = s;
+        while k + 1 < end {
+            rank[k] = old.id_rank[k + 1];
+            k += 1;
+        }
+        rank[end - 1] = old.id_rank[s];
+        let mut b = Board::new(rank);
+        let mut k = 0;
+        while k < SLOTS {
+            let from = if k >= s && k + 1 < end { k + 1 } else { k };
+            if k == end - 1 {
+                b.load(k as Slot, Coord::NONE, None, 0);
+            } else {
+                let st = if old.has_state & (1 << from) != 0 { Some(old.state[from]) } else { None };
+                b.load(k as Slot, old.coord[from], st, old.arrival[from]);
+            }
+            k += 1;
+        }
+        b.load_done(old.arrival_counter);
+        *self = b;
+        true
+    }
+
     /// Bridge entry: the engine's counter, then the square table from the slots.
     pub fn load_done(&mut self, arrival_counter: u32) {
         self.arrival_counter = arrival_counter;

@@ -158,6 +158,12 @@ pub struct TurnData {
     /// `inducement_set.value(Usage::SPOT_FOUL)`: the team's Biased Referees, whose dice the
     /// referee of an opponent's foul rolls (`sneaky_git_behaviour::referee`).
     pub biased_refs: i8,
+    /// The uses left of the team's "mortuaryAssistant" and of its "plagueDoctor", the types
+    /// with usage REGENERATION (0 without one): what `StepApothecary` offers after a failed
+    /// Regeneration roll (WAIT_FOR_IGOR_USE, the Mortuary Assistant first) and spends. With
+    /// them `ind::REGENERATION` is "either above 0".
+    pub mortuary_left: i8,
+    pub plague_regen_left: i8,
 }
 
 impl TurnData {
@@ -351,7 +357,17 @@ pub struct PlayerData {
     /// player's secret weapon (`StepEndTurn::report_secret_weapons_used` rolls 2d6 against it
     /// when it is above 0), 0 without a value (and without the skill).
     pub weapon_penalty: i8,
+    /// `Player.player_type == STAR`: the bb2025 prayer `PlayerSelector` passes over him.
+    /// [`PlayerData::new`] sets it to false.
+    pub star: bool,
 }
+
+/// The Intensive Training count of a player (`players::Hires::trainable_slots`: how many skills
+/// Intensive Training would offer him without his temporary skills) from which it surely offers
+/// a skill after the prayers of a pre-game: each gives a player at most one skill, which takes
+/// at most itself and the skills it conflicts with off the list. The fast core reads only
+/// whether the count is 0 (a gain gives none back) or at least this.
+pub const TRAINABLE_SURE: u8 = 8;
 
 impl PlayerData {
     pub const EMPTY: PlayerData = PlayerData {
@@ -375,6 +391,7 @@ impl PlayerData {
         wisdom_granted: false,
         mighty_blow: 1,
         blood_lust: 2,
+        star: false,
     };
 
     pub fn new(stats: [i8; 5], skills: SkillSet, temp_props: PropSet) -> PlayerData {
@@ -399,6 +416,7 @@ impl PlayerData {
             can_pass: stats[stat::PA] != 0,
             thrall: false,
             weapon_penalty: 0,
+            star: false,
         };
         p.refresh();
         p
@@ -554,22 +572,30 @@ pub mod chainsaw_turnover {
 /// `Pregame::flags` bits.
 pub mod pg {
     /// The option `inducementsAlwaysUseTreasury`.
-    pub const ALWAYS_USE_TREASURY: u8 = 1 << 0;
+    pub const ALWAYS_USE_TREASURY: u16 = 1 << 0;
     /// The option `inducementsAllowUnderdogSpending` (on by default).
-    pub const ALLOW_UNDERDOG_SPENDING: u8 = 1 << 1;
+    pub const ALLOW_UNDERDOG_SPENDING: u16 = 1 << 1;
     /// The home / the away team has the special rule Bribery and Corruption (`<< 1` for away).
-    pub const BRIBERY_AND_CORRUPTION_HOME: u8 = 1 << 2;
-    pub const BRIBERY_AND_CORRUPTION_AWAY: u8 = 1 << 3;
+    pub const BRIBERY_AND_CORRUPTION_HOME: u16 = 1 << 2;
+    pub const BRIBERY_AND_CORRUPTION_AWAY: u16 = 1 << 3;
     /// The option `inducementPrayersAvailableForUnderdog` (on by default).
-    pub const PRAYERS_FOR_UNDERDOG: u8 = 1 << 4;
+    pub const PRAYERS_FOR_UNDERDOG: u16 = 1 << 4;
     /// The home / the away team's inducement set holds an inducement with usage ADD_LINEMEN
     /// (`StepRiotousRookies`). Not fixed: it is what the sets hold (a purchase of
     /// `riotousRookies` adds one, `steps::buy_inducements`).
-    pub const ADD_LINEMEN_HOME: u8 = 1 << 5;
-    pub const ADD_LINEMEN_AWAY: u8 = 1 << 6;
+    pub const ADD_LINEMEN_HOME: u16 = 1 << 5;
+    pub const ADD_LINEMEN_AWAY: u16 = 1 << 6;
     /// `StepPrayers` draws roll 8 for every prayer (the server revision has
     /// PRAYER_BLESSING_OF_NUFFLE and not PRAYER_ROLL_NOT_HARD_CODED).
-    pub const PRAYER_ROLL_8: u8 = 1 << 7;
+    pub const PRAYER_ROLL_8: u16 = 1 << 7;
+    /// Roll 8 of the prayer table is Blessing of Nuffle (one random player gains Pro), not the
+    /// Blessed Statue of Nuffle (a player dialog): the server revision has
+    /// PRAYER_BLESSING_OF_NUFFLE (`Prayers::new_at`).
+    pub const BLESSING_OF_NUFFLE: u16 = 1 << 8;
+    /// With `ADD_LINEMEN_*`: the inducement's value is not 1 (`StepRiotousRookies` hires a
+    /// batch per value; unported).
+    pub const ADD_LINEMEN_MORE_HOME: u16 = 1 << 9;
+    pub const ADD_LINEMEN_MORE_AWAY: u16 = 1 << 10;
 }
 
 /// What the pre-game steps read that no other step does (`StepBuyInducements`,
@@ -591,7 +617,7 @@ pub struct Pregame {
     /// less, `PRAYER_COST_ZERO_SKIPS`).
     pub prayers_cost: i32,
     /// The `pg::*` bits.
-    pub flags: u8,
+    pub flags: u16,
     /// Per team (home, away) and inducement type (`ity::NAMES`) what `StepBuyInducements`
     /// charges for one (`inducementCosts`: the option of `getActualCostId(team)`, 0 for a type
     /// without one) in thousands; [`ity::UNHELD`] for a cost that is no whole thousand, does not
@@ -1246,6 +1272,8 @@ impl TurnData {
         wizards: -1,
         rocks: 0,
         biased_refs: 0,
+        mortuary_left: 0,
+        plague_regen_left: 0,
     };
 }
 

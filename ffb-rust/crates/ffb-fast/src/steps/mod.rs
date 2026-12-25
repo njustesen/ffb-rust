@@ -715,8 +715,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::DECLARE_JUMP && !matches!(e.step, StepId::InitSelecting | StepId::InitMoving) {
         return Flow::Unported;
     }
-    // The skill choice: only StepWisdomOfTheWhiteDwarf reads it.
-    if a.kind == crate::rules::act::SELECT_SKILL && e.step != StepId::WisdomOfTheWhiteDwarf {
+    // The skill choice: only StepWisdomOfTheWhiteDwarf and StepPrayer (Intensive Training) read
+    // it; the prayer player choice only StepPrayer.
+    if a.kind == crate::rules::act::SELECT_SKILL && !matches!(e.step, StepId::WisdomOfTheWhiteDwarf | StepId::Prayer)
+        || a.kind == crate::rules::act::PRAYER_CHOICE && e.step != StepId::Prayer
+    {
         return Flow::Unported;
     }
     // The empty purchase: only StepBuyInducements reads it.
@@ -725,9 +728,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The inducement answers (12-25 inducement round): each only where its step was written
     // for it.
-    if a.kind == crate::rules::act::USE_INDUCEMENT && e.step != StepId::InitInducement
+    if a.kind == crate::rules::act::USE_INDUCEMENT && !matches!(e.step, StepId::InitInducement | StepId::Apothecary)
         || a.kind == crate::rules::act::ACKNOWLEDGE
-            && !matches!(e.step, StepId::InitInducement | StepId::WeatherMage | StepId::Wizard)
+            && !matches!(e.step, StepId::InitInducement | StepId::WeatherMage | StepId::Wizard | StepId::Apothecary)
         || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
         || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard
     {
@@ -828,6 +831,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::ReceiveChoice => receive_choice::command(ctx, e, a, fx),
         StepId::Mvp => mvp::command(ctx, e, a, fx),
         StepId::BuyInducements => buy_inducements::command(ctx, e, a, fx),
+        StepId::Prayer => prayer::command(ctx, e, a, fx),
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
         StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
         StepId::RightStuff => right_stuff::command(ctx, e, a, fx),

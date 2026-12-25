@@ -11,8 +11,9 @@
 //! the base list and the stars it hires, each with the game's native and handed-back intervals.
 //! The pregame (before the first decision) goes to the engine total only.
 //!
-//! `ledger.tsv`: `kind  id  native  handed_back  engine_total`. Ledger runs are live: a recording
-//! keeps no step counts.
+//! `ledger.tsv`: `kind  id  native  handed_back  engine_total`. With `--cache` a ledger game
+//! replays the engine's side: a recording keeps each interval's step counts, skill touches,
+//! prompt and reports (`cache.rs`), and [`account`] counts them as it counts a live game's.
 
 use crate::convert::SlotMap;
 use crate::harness::AgentKind;
@@ -101,60 +102,68 @@ impl CoverageLedger {
     }
 }
 
-/// What the engine did in one interval.
+/// What the engine did in one interval (live: [`Counting`]; from a recording: `cache.rs`).
 #[derive(Default)]
-struct Interval {
-    d: usize,
-    steps: HashMap<String, u32>,
-    skills: Vec<(ffb_model::enums::SkillId, u64)>,
-    prompt: String,
-    reports: Vec<(&'static str, String)>,
+pub(crate) struct Interval {
+    pub d: usize,
+    pub steps: HashMap<String, u32>,
+    /// Skill touches by the skill's name (`{SkillId:?}`).
+    pub skills: Vec<(String, u64)>,
+    pub prompt: String,
+    pub reports: Vec<(&'static str, String)>,
 }
 
-/// The reports added since `seen`, as (kind, id) rows: every report by its id; kick-off results,
-/// prayer rolls and inducement uses also by name.
-fn new_reports(g: &GameState, seen: &mut usize) -> Vec<(&'static str, String)> {
-    let reports = g.game.report_list.get_reports();
-    let mut out = Vec::new();
-    for r in &reports[(*seen).min(reports.len())..] {
-        let id = r.get_id().get_name().to_string();
-        if let Some(v) = r.to_json() {
-            let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
-            match id.as_str() {
-                "kickoffResult" => {
-                    if let Some(k) = s("kickoffResult") {
-                        out.push(("kickoff", k));
-                    }
+/// One report as (kind, id) rows: the report by its id; kick-off results, prayer rolls and
+/// inducement uses also by name.
+pub(crate) fn report_rows(id: &str, json: Option<&serde_json::Value>, out: &mut Vec<(&'static str, String)>) {
+    if let Some(v) = json {
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        match id {
+            "kickoffResult" => {
+                if let Some(k) = s("kickoffResult") {
+                    out.push(("kickoff", k));
                 }
-                "prayerRoll" => {
-                    if let Some(n) = v.get("roll").and_then(|x| x.as_i64()) {
-                        out.push(("prayer", n.to_string()));
-                    }
-                }
-                "inducement" => {
-                    if let Some(k) = s("inducementType") {
-                        out.push(("inducement", k));
-                    }
-                }
-                _ => {}
             }
+            "prayerRoll" => {
+                if let Some(n) = v.get("roll").and_then(|x| x.as_i64()) {
+                    out.push(("prayer", n.to_string()));
+                }
+            }
+            "inducement" => {
+                if let Some(k) = s("inducementType") {
+                    out.push(("inducement", k));
+                }
+            }
+            // Not a report: an itemised inducement row ([`inducement_rows`]) as a recording
+            // keeps it, the JSON a string (the row's id).
+            INDUCEMENT_ROW => {
+                if let Some(k) = v.as_str() {
+                    out.push(("inducement", k.to_string()));
+                }
+                return;
+            }
+            _ => {}
         }
-        out.push(("report", id));
     }
-    *seen = reports.len();
-    out
+    out.push(("report", id.to_string()));
 }
 
-/// Both teams' inducement sets: (team, type, value, uses), and the stars on the rosters.
-type SetCounts = (Vec<(usize, String, i32, i32)>, usize);
+/// The id under which a recording keeps an itemised inducement row among the reports.
+pub(crate) const INDUCEMENT_ROW: &str = "~inducementRow";
 
-fn set_counts(g: &GameState) -> SetCounts {
+/// Both teams' inducement sets: (team, type, value, uses) sorted, and the stars on the rosters.
+pub(crate) type SetCounts = (Vec<(usize, String, i32, i32)>, usize);
+
+pub(crate) fn set_counts(g: &GameState) -> SetCounts {
     let mut v = Vec::new();
     for (t, td) in [&g.game.turn_data_home, &g.game.turn_data_away].into_iter().enumerate() {
         for i in td.inducement_set.get_inducements() {
             v.push((t, i.type_id.clone(), i.value, i.uses));
         }
     }
+    // The set's order is its map's: sorted, a recording's rows are the same in every run
+    // (`--cache-confirm` compares them in order).
+    v.sort();
     let stars = [&g.game.turn_data_home, &g.game.turn_data_away].iter().map(|td| td.inducement_set.get_star_player_position_ids().len()).sum();
     (v, stars)
 }
@@ -164,7 +173,7 @@ fn set_counts(g: &GameState) -> SetCounts {
 /// (`data/inducements/bb2025_inducements.json`, [`ledger_id`]). A hired star is the set's
 /// `starPlayers` count (one row a star, as `starPlayer`); the stars on the rosters are not
 /// counted again.
-fn inducement_rows(before: &SetCounts, after: &SetCounts) -> Vec<(&'static str, String)> {
+pub(crate) fn inducement_rows(before: &SetCounts, after: &SetCounts) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     for (t, id, value, uses) in &after.0 {
         let (v0, u0) = before.0.iter().find(|(t0, id0, _, _)| t0 == t && id0 == id).map(|b| (b.2, b.3)).unwrap_or((0, 0));
@@ -184,6 +193,68 @@ pub fn ledger_id(type_id: &str) -> &str {
         "bloodweiserBabes" => "bloodweiserKegs",
         "starPlayers" => "starPlayer",
         other => other,
+    }
+}
+
+/// The reports added since `seen`, as (kind, id) rows ([`report_rows`]).
+fn new_reports(g: &GameState, seen: &mut usize) -> Vec<(&'static str, String)> {
+    let reports = g.game.report_list.get_reports();
+    let mut out = Vec::new();
+    for r in &reports[(*seen).min(reports.len())..] {
+        report_rows(r.get_id().get_name(), r.to_json().as_ref(), &mut out);
+    }
+    *seen = reports.len();
+    out
+}
+
+/// Starts noting the native decisions of a ledger game on this thread ([`note_native`]).
+pub(crate) fn natives_begin() {
+    NATIVE.with(|n| *n.borrow_mut() = Some(BTreeSet::new()));
+}
+
+/// The native decisions noted since [`natives_begin`]; stops noting.
+pub(crate) fn natives_end() -> BTreeSet<usize> {
+    NATIVE.with(|n| n.borrow_mut().take()).unwrap_or_default()
+}
+
+/// The coverage of one game: the pregame to the engine total, each interval native or handed
+/// back by `natives`, the job's options and stars with the game's intervals.
+pub(crate) fn account(pre: &Interval, intervals: &[Interval], natives: &BTreeSet<usize>, spec: &GameSpec, cov: &mut CoverageLedger) {
+    for (k, n) in &pre.steps {
+        cov.add_total("step", k, *n as u64);
+    }
+    for (id, n) in &pre.skills {
+        cov.add_total("skill", id, *n);
+    }
+    for (k, id) in &pre.reports {
+        cov.add_total(k, id, 1);
+    }
+    let (mut native_n, mut handed_n) = (0u64, 0u64);
+    for iv in intervals {
+        let native = natives.contains(&(iv.d + 1));
+        if native {
+            native_n += 1;
+        } else {
+            handed_n += 1;
+        }
+        cov.add("decision", "all", native, 1);
+        cov.add("prompt", &iv.prompt, native, 1);
+        for (k, n) in &iv.steps {
+            cov.add("step", k, native, *n as u64);
+        }
+        for (id, n) in &iv.skills {
+            cov.add("skill", id, native, *n);
+        }
+        for (k, id) in &iv.reports {
+            cov.add(k, id, native, 1);
+        }
+    }
+    // Per game: the options off the base list and the stars, with the game's intervals.
+    for (k, v) in spec.options() {
+        cov.add_split("option", &format!("{k}={v}"), native_n, handed_n);
+    }
+    for s in [&spec.home.star, &spec.away.star].into_iter().flatten() {
+        cov.add_split("star", s, native_n, handed_n);
     }
 }
 
@@ -242,7 +313,7 @@ impl EngineSide for Counting<'_> {
         self.intervals.push(Interval {
             d: self.d,
             steps: ffb_engine::step::take_step_counts(),
-            skills: ffb_model::skill_touch::take(),
+            skills: ffb_model::skill_touch::take().into_iter().map(|(id, n)| (format!("{id:?}"), n)).collect(),
             prompt,
             reports,
         });
@@ -266,46 +337,16 @@ pub fn diff_game_ledger(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &m
     let mut reports_seen = 0;
     let pre_reports = new_reports(&live.g, &mut reports_seen);
     let mut side = Counting { live, intervals: Vec::new(), d: 0, reports_seen };
-    NATIVE.with(|n| *n.borrow_mut() = Some(BTreeSet::new()));
+    natives_begin();
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| diff_game_on(seed, &mut side, ledger)));
-    let natives = NATIVE.with(|n| n.borrow_mut().take()).unwrap_or_default();
-    // The pregame.
-    for (k, n) in &pre_steps {
-        cov.add_total("step", k, *n as u64);
-    }
-    for (id, n) in &pre_skills {
-        cov.add_total("skill", &format!("{id:?}"), *n);
-    }
-    for (k, id) in &pre_reports {
-        cov.add_total(k, id, 1);
-    }
-    let (mut native_n, mut handed_n) = (0u64, 0u64);
-    for iv in &side.intervals {
-        let native = natives.contains(&(iv.d + 1));
-        if native {
-            native_n += 1;
-        } else {
-            handed_n += 1;
-        }
-        cov.add("decision", "all", native, 1);
-        cov.add("prompt", &iv.prompt, native, 1);
-        for (k, n) in &iv.steps {
-            cov.add("step", k, native, *n as u64);
-        }
-        for (id, n) in &iv.skills {
-            cov.add("skill", &format!("{id:?}"), native, *n);
-        }
-        for (k, id) in &iv.reports {
-            cov.add(k, id, native, 1);
-        }
-    }
-    // Per game: the options off the base list and the stars, with the game's intervals.
-    for (k, v) in spec.options() {
-        cov.add_split("option", &format!("{k}={v}"), native_n, handed_n);
-    }
-    for s in [&spec.home.star, &spec.away.star].into_iter().flatten() {
-        cov.add_split("star", s, native_n, handed_n);
-    }
+    let natives = natives_end();
+    let pre = Interval {
+        steps: pre_steps,
+        skills: pre_skills.into_iter().map(|(id, n)| (format!("{id:?}"), n)).collect(),
+        reports: pre_reports,
+        ..Interval::default()
+    };
+    account(&pre, &side.intervals, &natives, spec, cov);
     match ran {
         Ok(Ok(())) => {}
         Ok(Err(m)) => unreachable!("the live engine answers every question: {m:?}"),
@@ -322,7 +363,8 @@ mod tests {
     /// type none, the other team's set apart; a star hired is `starPlayer` once (the set's
     /// `starPlayers`, not again from the roster), and the set ids the denominator names otherwise
     /// take its ids (12-25: `biasedRef`, `bloodweiserBabes`, `starPlayers` had counted as EXTRA
-    /// rows beside the denominator's never-reached ids).
+    /// rows beside the denominator's never-reached ids). A recording keeps a row as the report
+    /// [`INDUCEMENT_ROW`], which [`report_rows`] gives back as the row alone.
     #[test]
     fn inducements_bought_and_used_are_itemised() {
         let before: SetCounts = (vec![(0, "bribes".into(), 1, 0), (1, "bribes".into(), 1, 0)], 0);
@@ -344,6 +386,9 @@ mod tests {
         }).collect();
         assert_eq!(ids, ["bribes", "teamMascot", "teamMascot", "starPlayer", "biasedReferee", "bloodweiserKegs"]);
         assert!(inducement_rows(&after, &after).is_empty());
+        let mut out = Vec::new();
+        report_rows(INDUCEMENT_ROW, Some(&serde_json::Value::String("starPlayer".into())), &mut out);
+        assert_eq!(out, [("inducement", "starPlayer".to_string())]);
         // Every id of the denominator is a type id of the collection under `ledger_id`, or a
         // type the newest collection has.
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/inducements/bb2025_inducements.json")).unwrap();

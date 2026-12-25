@@ -512,6 +512,7 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         Some("doNotUseApothecary") => (true, status::DO_NOT_USE_APOTHECARY),
         Some("resultChoice") => (true, status::RESULT_CHOICE),
         Some("waitForGettingEven") => (true, status::WAIT_FOR_GETTING_EVEN),
+        Some("waitForIgorUse") => (true, status::WAIT_FOR_IGOR_USE),
         _ => return Err(bad("apothecaryStatus")),
     };
     let injury = Injury {
@@ -1493,6 +1494,23 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::PlayerChoice { player_id: Some(id), mode, .. } if mode == "ANIMAL_SAVAGERY" => {
             Some(Action::new(act::SAVAGERY_TARGET, map.slot(id)? as i16, 0))
         }
+        // `StepPrayer::handle_command` reads only `player_id` (the mode rides along for the
+        // step to check it is its dialog's).
+        EngineAction::PlayerChoice { player_id, mode, .. }
+            if mode == "IRON_MAN" || mode == "KNUCKLE_DUSTERS" || mode == "BLESSED_STATUE_OF_NUFFLE" =>
+        {
+            use ffb_fast::steps::prayer::mode as m;
+            let a = match player_id {
+                Some(id) => map.slot(id)? as i16,
+                None => ffb_fast::steps::NO_PLAYER,
+            };
+            let b = match mode.as_str() {
+                "IRON_MAN" => m::IRON_MAN,
+                "KNUCKLE_DUSTERS" => m::KNUCKLE_DUSTERS,
+                _ => m::BLESSED_STATUE_OF_NUFFLE,
+            };
+            Some(Action::new(act::PRAYER_CHOICE, a, b))
+        }
         // A purchase of nothing: every list empty (a purchase of a count of 0 still adds the
         // inducement to the set, and is not mapped). `home` is not read: with nothing bought
         // `apply_purchase` changes nothing for either team.
@@ -1511,11 +1529,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         {
             Some(Action::new(act::BUY_NOTHING, 0, 0))
         }
-        // A purchase that hires nobody: the purchases in order, each as (type, count). A name that
-        // is no type of the BB2025 collection (`ity::NAMES`, the newest revision's; an older
-        // revision's collection is a part of it) is skipped, as `apply_purchase` skips it; a type
-        // the game's collection lacks has an unheld cost, which the fast step does not play. A
-        // count out of range or more purchases than a path holds are not mapped.
+        // A purchase: the purchases in order, each as (type, count). A name that is no type of the
+        // BB2025 collection (`ity::NAMES`, the newest revision's; an older revision's collection
+        // is a part of it) is skipped, as `apply_purchase` skips it; a type the game's collection
+        // lacks has an unheld cost, which the fast step does not play. Then the hires
+        // (`buy_inducements::HIRE_X`): the stars, the staff, and the mercenaries when both of
+        // their lists are given (`add_mercenaries` hires nobody otherwise), each mercenary with
+        // the skill of his place in the skill list. A count out of range or more squares than a
+        // path holds are not mapped.
         EngineAction::BuyInducements {
             home,
             purchases,
@@ -1523,17 +1544,34 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             mercenary_position_ids,
             mercenary_skills,
             staff_position_ids,
-        } if star_player_position_ids.is_empty()
-            && mercenary_position_ids.is_empty()
-            && mercenary_skills.is_empty()
-            && staff_position_ids.is_empty() =>
-        {
+        } => {
+            use ffb_fast::geom::Coord;
             use ffb_fast::state::ity;
+            use ffb_fast::steps::buy_inducements::{hcode, HIRE_X};
             let mut squares = Vec::new();
             for p in purchases {
                 let Some(k) = ity::of_name(&p.id) else { continue };
                 let n = i8::try_from(p.count).ok()?;
-                squares.push(ffb_fast::geom::Coord::new(k as i8, n));
+                squares.push(Coord::new(k as i8, n));
+            }
+            let mut hire = |code: i8, skill: i8, id: &str| {
+                let key = ffb_fast::players::hire_key(id.as_bytes());
+                squares.push(Coord::new(HIRE_X + code, skill));
+                squares.push(Coord::new(key as u8 as i8, (key >> 8) as u8 as i8));
+            };
+            for id in star_player_position_ids {
+                hire(hcode::STAR, 0, id);
+            }
+            for id in staff_position_ids {
+                hire(hcode::STAFF, 0, id);
+            }
+            if !mercenary_skills.is_empty() {
+                for (i, id) in mercenary_position_ids.iter().enumerate() {
+                    match mercenary_skills.get(i).copied().flatten() {
+                        Some(s) => hire(hcode::MERCENARY_SKILL, s as u8 as i8, id),
+                        None => hire(hcode::MERCENARY, 0, id),
+                    }
+                }
             }
             let path = ffb_fast::geom::Path::from_slice(&squares)?;
             Some(Action { kind: act::BUY_INDUCEMENTS, a: 0, b: *home as i16, path })

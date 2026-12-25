@@ -27,7 +27,7 @@
 use ffb_fast::board::{Board, Slot, NO_SLOT, SLOTS};
 use ffb_fast::enums::{GameStatus, LeaderState, PlayerAction, TurnMode, Weather};
 use ffb_fast::geom::Coord;
-use ffb_fast::players::{Players, Raise, Table, TableX};
+use ffb_fast::players::{Hires, Players, Raise, Table, TableX};
 use ffb_fast::props::PropSet;
 use ffb_fast::pstate::PState;
 use ffb_fast::state::{
@@ -256,6 +256,8 @@ fields!(TurnData {
     wizards,
     rocks,
     biased_refs,
+    mortuary_left,
+    plague_regen_left,
 });
 impl Fill for TurnData {
     const FILL: Self = TurnData::BLANK;
@@ -273,7 +275,9 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
-fields!(Raise { held, n, missing, slot, cands });
+fields!(Raise { held, n, missing, slot, cands, hires });
+
+fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable });
 
 fields!(Pregame { team_value, treasury, petty_cash_from_tv_diff, min_inducement_cost, free_cash, prayers_cost, flags, costs });
 
@@ -432,6 +436,7 @@ impl Code for PlayerData {
             can_pass,
             thrall,
             weapon_penalty,
+            star,
             ..
         } = self;
         stats.put(o);
@@ -453,6 +458,7 @@ impl Code for PlayerData {
         can_pass.put(o);
         thrall.put(o);
         weapon_penalty.put(o);
+        star.put(o);
     }
     fn get(i: &mut In<'_>) -> Result<Self, String> {
         let stats = Code::get(i)?;
@@ -475,6 +481,7 @@ impl Code for PlayerData {
         p.can_pass = Code::get(i)?;
         p.thrall = Code::get(i)?;
         p.weapon_penalty = Code::get(i)?;
+        p.star = Code::get(i)?;
         Ok(p)
     }
 }
@@ -667,6 +674,7 @@ mod tests {
         p.can_pass = r.bit();
         p.thrall = r.bit();
         p.weapon_penalty = r.byte() as i8;
+        p.star = r.bit();
         p
     }
 
@@ -803,6 +811,8 @@ mod tests {
                 t.wizards = r.byte() as i8;
                 t.rocks = r.byte() as i8;
                 t.biased_refs = r.byte() as i8;
+                t.mortuary_left = r.byte() as i8;
+                t.plague_regen_left = r.byte() as i8;
             }
             q.g.status = GameStatus::ALL[r.below(GameStatus::COUNT as u64) as usize];
             q.g.turn_mode = TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize];
@@ -833,7 +843,7 @@ mod tests {
             q.g.under_scrutiny = [r.bit(), r.bit()];
             q.g.pregame.team_value = [r.next() as i32, r.next() as i32];
             q.g.pregame.free_cash = r.next() as i32;
-            q.g.pregame.flags = r.byte();
+            q.g.pregame.flags = r.next() as u16;
             for t in q.g.pregame.costs.iter_mut() {
                 for c in t.iter_mut() {
                     *c = r.next() as u16;
@@ -898,6 +908,32 @@ mod tests {
                 for c in raise.cands[k].iter_mut() {
                     *c = random_player(&mut r);
                 }
+                // Random hire candidates.
+                let h = &mut raise.hires;
+                h.held[k] = r.bit();
+                h.n[k] = r.below(ffb_fast::players::HIRE_CANDIDATES as u64 + 1) as u8;
+                for c in 0..ffb_fast::players::HIRE_CANDIDATES {
+                    h.kind[k][c] = r.byte();
+                    h.key[k][c] = r.next() as u16;
+                    h.name[k][c] = r.next() as u32;
+                    h.cost[k][c] = r.next() as u16;
+                    h.trainable[k][c] = r.byte();
+                    h.data[k][c] = random_player(&mut r);
+                    h.hireable[k][c] = r.bit();
+                }
+                h.both[k] = r.bit();
+                h.rookies_held[k] = r.bit();
+                h.rookie_n[k] = r.below(ffb_fast::players::ROOKIE_CANDIDATES as u64 + 1) as u8;
+                for c in 0..ffb_fast::players::ROOKIE_CANDIDATES {
+                    h.rookie[k][c] = random_player(&mut r);
+                    h.rookie_trainable[k][c] = r.byte();
+                }
+            }
+            raise.hires.merc_skill_cost = r.next() as u16;
+            for s in 0..SLOTS {
+                raise.hires.trainable_slots[s] = r.byte();
+                raise.hires.kind_slots[s] = r.byte();
+                raise.hires.name_slots[s] = r.next() as u32;
             }
             // A random tracked skill enhancement: a slot, a skill and the player without it.
             let grant = r.bit().then(|| {

@@ -6,6 +6,107 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 inducement round 3: the hires, the player prayers, Igor, the Plague Doctor, Riotous Rookies
+
+Branch `fast-core-ind`, on cache v2 (see "Cache v2" below; build.rs, cache.rs, cache_run.rs and
+bin/fast_bench.rs taken from the cache worktree, ledger.rs merged by hand; this branch's cache
+is `D:/ffb_fast/cache_ind2`). All runs `--threads 6`, final runs `r3f_*` (the six sets with
+`--ledger --cache D:/ffb_fast/cache_ind2`). Another agent's fast-bench ran on the machine during
+the full matrix and the star set, so those wall times are not speed figures. What changed:
+
+- StepBuyInducements hires (`add_star_players`, `add_staff`, `add_mercenaries`): the bridge
+  maps each hire into the command's path after the purchases (a square (`HIRE_X` 100 + code,
+  skill) and a square with the 16-bit position key; codes `hcode::STAR` 1, `STAFF` 2,
+  `MERCENARY` 3, `MERCENARY_SKILL` 4). The candidates are built by the conversion at the start
+  of the game from the team's roster with the engine's own `Player::from_position` (a mercenary
+  with the type MERCENARY, Loner and the extra cost; his extra skill added by `merc_skill` as
+  `Player::add_skill` does) and held in the table side (`players::Hires` inside `Raise`, never
+  copied with the position, not compared: derived). A hire takes the team's next slot as a
+  RESERVE in his box, the table is remade (`Players::remade`), a star / infamous staff member
+  gets his `mvp_ineligible` bit. A double hire without `allowStarOnBothTeams` /
+  `allowStaffOnBothTeams` removes the other team's player of that type and name (charged all
+  the same); the later slots of that team close up (`board::remove_and_close`, new, additive),
+  the per-slot masks (`mvp_ineligible`, leaders, zapped, acted) shift with them. The second
+  dialog's entry refusal ("the gold the first team spent is not in the stack JSON") no longer
+  happens: the fast core now plays the first dialog with hires itself.
+- The seven player prayers and the prayer dialog's second run (`prayer.rs`): Stiletto, Iron Man,
+  Knuckle Dusters, Bad Habits, Greasy Cleats, Blessed Statue / Blessing of Nuffle
+  (`pg::BLESSING_OF_NUFFLE`, a `Pregame::flags` bit 8, now a u16), Intensive Training (the
+  player's Intensive Training count per slot, `Hires::trainable_slots`; unknown after a
+  mercenary's extra skill → handed back). The player choice is the new action code
+  `act::PRAYER_CHOICE` 69. The table is remade for the granted skills (`players::set_remake`).
+- Igor: the Mortuary Assistant / Plague Doctor offer after a failed Regeneration
+  (WAIT_FOR_IGOR_USE, `apothecary.rs` `igor_answer`), their uses as new `TurnData` fields
+  `mortuary_left`, `plague_regen_left` (i8 each, codec + randomized test). The Plague Doctor as
+  the apothecary used (`use_apo` with PLAGUE: a plague doctor and a use of the inducement
+  spent) is ported too.
+- StepRiotousRookies (`riotous_rookies.rs` rewritten): per team with the ADD_LINEMEN
+  inducement, d3 + d3 + 1 rookies of the rookie position (`collections_shuffle` of the
+  positions of quantity 12 or 16, the first; a d4 gender per rookie), each the engine's
+  `from_position` + RiotousRookie + Loner + JOURNEYMAN, a RESERVE in his box (candidates in
+  `Hires::rookie`). A value other than 1 (new `pg::ADD_LINEMEN_MORE_HOME` / `_AWAY`, bits 9,
+  10) hands back.
+- `PlayerData::trainable` is gone (moved to `Hires::trainable_slots`, table side).
+
+All runs have 0 differences and 0 panics.
+
+| Set | before (r2_*) | final (r3f_*) | final wall (cold / warm) |
+|---|---|---|---|
+| full matrix | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs | 2,538.8 s (cold, shared machine) |
+| bias | 99.99 %, 20 | 99.99 %, 20 | 106.2 s / 3.5 s |
+| skill | 100.00 %, 17 | 100.00 %, 17 | 173.9 s / 6.0 s |
+| options | 99.96 %, 293 | 99.97 %, 251 | 133.4 s (engine side recorded, reconverted) / 6.7 s |
+| star | 99.98 %, 1,001 | 99.98 %, 1,001 | 1,309.4 s (cold, shared machine) / 47.4 s |
+| inducement | 99.61 %, 562 | 99.93 %, 84 | 31.2 s / 1.3 s |
+| inducement_same | 99.62 %, 54 | 99.97 %, 4 | 3.6 s / 0.2 s |
+
+The full matrix warm, with `--ledger` (`r3w_full_ledger`): 91.9 s, 100.00 %, 0 OUTs.
+`--cache-confirm` on inducement_same (`r3c_same`): 20 confirmed, 0 mismatches. A first
+confirm run found 20 mismatches, all in the order of the itemised inducement rows (the set's
+map order, which `ledger::set_counts` now sorts); the two inducement sets were re-recorded
+after the fix (their key directories removed). The other recordings of `cache_ind2` keep the
+map order of their purchase intervals, and `ledger.rs` is in neither cache key, so a confirm
+run of those sets can report the same harmless mismatches until they are recorded again (the
+ledger counts are the same either way).
+
+Gone from the inducement sets: the BuyInducements hand-backs and the second dialog's entry
+refusal (the games that hire a star, a mercenary or staff), the prayer hand-backs (inducement
+26 + 36 + 18, same 8 + 2 in r2), the Apothecary hand-backs (the Plague Doctor used as the
+apothecary, 12 + 2 "choice between two results" in the round's mid run). Left in the inducement set (84): fast-core's and other areas' steps
+(BloodLust 15, ThenIStartedBlastin 14 + 12, InitFeeding 9 + 4, Bribes' argue state 4, Foul,
+EndBlocking, MissedPass, BlockRollMultiple, Tentacles, GettingEven, RightStuff 2) and of this
+branch's TrapDoor 5 (the re-roll offers of single-die skills, the mascot, an undecided Pro, and
+a Move into the door's wait) and SpecialEffect 2 (a wizard spell's hit on a Stunty with
+"proneInjurystunToKo"). inducement_same: RightStuff 2, TrapDoor 2.
+
+Ledger (`r3_led_merge.txt` over `r3w_full_ledger` and the six `r3f_*` runs; before =
+`r2_led_merge.txt`): inducements 11 → 15 of 17 (mortuaryAssistant, plagueDoctor,
+infamousStaff, starPlayer now native; the two zeros never reached: bugmansXXXXXX and prayers,
+as before); prayers 5 → 16 of 16; steps 146 → 146 native of 178 (never reached 9, handed back
+23: Prayer 10 → 540 native of 540, Prayers and RiotousRookies handed back 238 → 0, CoinChoice
+266 → 28, Apothecary 5,241 → 3,995; no step newly at zero or out of zero); skills 132 → 135 of 176; options 48 of 103; stars 63 of 63;
+kick-off results 11 of 11; prompts never native 12 of 84; reports never native 13 → 9 of 123.
+
+Speed (lineman v lineman, seeds 1-20, reps 100, `--verify-fastpath` 0 mismatches, FASTPATH
+87.5 %, `position` 4504 → 4512 bytes): at the start 196.3 / 194.2 ns apply mean, ratio
+475.2 / 475.5; at the end 196.3 / 193.3 ns, ratio 464.3 / 467.2 (other agents' builds and a
+fast-bench were running at the end).
+
+New state: `TurnData::mortuary_left`, `plague_regen_left` (i8 each, 2 bytes per team);
+`Pregame::flags` u8 → u16 with `pg::BLESSING_OF_NUFFLE` (bit 8), `pg::ADD_LINEMEN_MORE_HOME`
+(9), `pg::ADD_LINEMEN_MORE_AWAY` (10); `PlayerData::star`; the table side `Raise::hires`
+(`players::Hires`: the hire candidates, their keys, names, costs, Intensive Training counts,
+`hireable`, the mercenary skill cost, the both-teams options, the per-slot Intensive Training
+count, kind and name of every player, the rookie candidates) — not in `Position`. All in
+codec.rs and its randomized test. New action code `act::PRAYER_CHOICE` 69 (68 BUY_INDUCEMENTS
+gets the hire squares); no new option bit, injury kind or overlay kind. New entry refusal: an
+inducement of the usage REGENERATION by another name than mortuaryAssistant / plagueDoctor.
+New hidden-field exclusions: none (`Raise` is not compared, as before). Payload changes:
+StepApothecary (status WAIT_FOR_IGOR_USE 6), StepPrayer (the second run, the player choice),
+StepRiotousRookies (rewritten). Not ported: a Riotous Rookies value other than 1, a hire of a
+position with a custom keyword the match lacks or into a full team, a hire that raises infected
+players into a match where none did, the zap's effect, lightning, the Bretonnian Pastries.
+
 ## 12-25 inducement round 2: fast-core's ninth run merged; the purchase, TrapDoor, the prayers
 
 Branch `fast-core-ind` with `fast-core` (ninth run: Baleful Hex, the bombardier's SPP, the
@@ -858,6 +959,83 @@ and `mortuaryAssistant` 25 in these runs; the other inducements report through t
 reports (`wizardUse`, `weatherMageRoll`, `biasedRef`, `throwAtPlayer`, `prayerRoll`, ...) and
 steps, listed above, and purchases are not itemised by any report. So the inducement zeros say
 "no report of this type", not "never bought". Itemising purchases is open.
+
+## Cache v2 (branch `fast-core-cache`)
+
+A recording now survives changes to the fast core. Two keys (`build.rs`, `cache.rs`):
+
+- **The slow key** (in the recording's path `KEY16/...` and identity) covers only the engine's
+  side: the engine group (ffb-model, ffb-mechanics, ffb-engine, ffb-protocol, ffb-parity,
+  ffb-client: sources, manifests, build scripts), `data/`, `Cargo.lock`, the root manifest,
+  the bridge's manifest and `build.rs`, the bridge files that build the games and read the
+  engine (`harness.rs`, `jobs.rs`, `view.rs`, `stack_convert.rs`, `cache.rs`, as text without
+  their test module), the compiler, target, profile and features, and the engine's `FFB_*` /
+  `PARITY_*` environment (`FFB_FAST_*` left out; paths inside the checkout written relative to
+  it). Nothing of `crates/ffb-fast`, nothing of `convert.rs` / `codec.rs` / `runner.rs`. Text is
+  hashed with CRLF read as LF, so checkouts with other line endings agree.
+- **The conversion key** (stored inside the recording) covers what `convert.rs` makes of the
+  engine's game and the recording stores: `convert.rs`, `codec.rs`, `enum_maps.rs` and the
+  fast-core types they name, to the closure (`state.rs`, `board.rs`, `players.rs`, `props.rs`,
+  `enums.rs`, `geom.rs`, `pstate.rs`, `lib.rs`, the crate manifest), and the trap-door / named
+  re-roll constants.
+
+What a recording holds, in engine terms: game over, dice counts, the agent's action, the apply
+result, the step stack as the engine's JSON, the collections stream, the pushback lock, the
+coaches' settings, and per interval the engine's step runs, skill touches, prompt and reports
+(raw report JSON) plus the pregame's. In fast-core terms (the conversion key's): slot maps,
+converted positions and their tables (`codec.rs`), the kick-off check. The step JSON is still
+turned into fast-core entries at replay by the build's own code.
+
+How a run uses it (`cache_run.rs`):
+
+- same slow key, same conversion key: **hit**, only the fast core plays;
+- same slow key, other conversion key (a change of `convert.rs`, `codec.rs` or a position
+  type): **reconverted**: the engine plays the recorded actions again (no agent; the step JSON,
+  collections and settings come from the recording), the build converts its game, and every
+  dice count, game-over answer, side and apply result is checked against the recording (any
+  difference is a miss, played live and recorded again). The new conversion is stored when the
+  game ran without a difference, so the next run is a hit;
+- otherwise a miss: played live and recorded.
+
+`--ledger` now goes through the cache: the coverage ledger counts the recorded engine work of
+each interval with the replay's native decisions (`ledger::account`, shared with the live
+ledger game).
+
+Confirming: `--cache-confirm` plays every game answered from a recording live as well and
+compares the ledger and the engine's answers state by state (dice counts, actions, apply
+results, step JSON, collections, settings, the interval's work; hash-ordered JSON lists sorted).
+Any disagreement is counted in `CACHE ... mismatches=` (the live verdict is kept) and printed on
+stderr. Without it a replay that ends with a difference is still confirmed live. The `CACHE`
+line now also shows `conv=`, `reconverted=` and `engine_side_pct=` (hits + reconverted).
+
+Checked on this branch (`--threads 2`, cache `D:/ffb_fast/cache_v2`, runs under
+`D:/ffb_fast/runs_cache/`):
+
+| run | what | games | hits / reconverted / recorded | OUTs | differences | wall s |
+|---|---|---|---|---|---|---|
+| skill_record | live, recorded | 862 | 0 / 0 / 862 | 17 | 0 | 259.9 |
+| ind_record | inducement_same, recorded | 20 | 0 / 0 / 20 | 611 | 0 | 7.5 |
+| skill_rules_change | harmless change to `ffb-fast/src/rules.rs` | 862 | 862 / 0 / 0 | 17 | 0 | 7.1 |
+| ind_rules_change | same | 20 | 20 / 0 / 0 | 611 | 0 | 0.2 |
+| skill_confirm | `--cache-confirm` | 862 | 862 hits, confirmed 862, mismatches 0 | 17 | 0 | 250.4 |
+| ind_ledger_cache | `--ledger --cache` (ledger.tsv identical to the live `--ledger` run) | 20 | 20 / 0 / 0 | 611 | 0 | 0.3 (live 3.9) |
+| skill_ledger_cache | `--ledger --cache` (ledger.tsv identical to `cov12_skill_final`) | 862 | 862 / 0 / 0 | 17 | 0 | 9.7 |
+| skill_state_change | harmless change to `ffb-fast/src/state.rs` (conversion key moves) | 862 | 0 / 862 / 0 | 17 | 0 | 125.1 |
+| skill_state_change2 | the run after it | 862 | 862 / 0 / 0 | 17 | 0 | 7.4 |
+| ind_state_change | same change | 20 | 0 / 20 / 0 | 611 | 0 | 3.5 |
+
+The full matrix cold (record) and warm (hit) wall times are still to be measured. A hit costs
+about 1/35 of a live game on the skill set (7.1 s vs 259.9 s), a reconvert about 1/2 (125 s).
+
+Unit tests: `a_recording_of_another_conversion_is_converted_again` (a re-run that leaves the
+recording is a miss), `a_ledger_game_from_a_recording_counts_as_the_live_one`,
+`confirm_finds_a_recording_that_is_not_the_engine` (a changed interval step count passes a plain
+replay and is a mismatch under confirm), `the_keys_cover_the_engine_side_and_the_conversion_apart`.
+
+On fast-core-ind (adopted 12-25): `cache.rs` keeps the ledger's itemised inducement rows
+(`ledger::inducement_rows`, purchases and uses by set count) among an interval's reports as the
+pseudo-report `~inducementRow` (JSON: the row's id), which `ledger::report_rows` gives back as
+the `inducement` row alone, so a `--ledger --cache` run counts them as the live ledger game does.
 
 ## Cache
 
