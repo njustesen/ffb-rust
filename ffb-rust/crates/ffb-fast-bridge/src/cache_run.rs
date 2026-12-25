@@ -7,8 +7,10 @@
 
 use crate::cache::{cache_key, decode, encode, GameRec, Recorder, Replay, IN_REPLAY};
 use crate::harness::AgentKind;
-use crate::runner::{diff_game, diff_game_on, Ledger};
-use crate::view::Live;
+use crate::jobs::{diff_game_spec, live_for, GameSpec};
+#[cfg(test)]
+use crate::runner::diff_game;
+use crate::runner::{diff_game_on, Ledger};
 use ffb_engine::action::Action as EngineAction;
 use ffb_engine::step::GameState;
 use std::collections::BTreeMap;
@@ -138,9 +140,29 @@ impl Cache {
         format!("{}|{home}|{away}|{}|{seed}", self.key, agent_tag(agent))
     }
 
+    /// The identity of a job: a plain job's is [`Cache::identity`]'s; another adds its spec
+    /// (`GameSpec::extra`).
+    fn spec_identity(&self, seed: u64, spec: &GameSpec, agent: AgentKind) -> String {
+        let base = self.identity(seed, &spec.home.name, &spec.away.name, agent);
+        if spec.is_plain() {
+            base
+        } else {
+            format!("{base}|{}", spec.extra())
+        }
+    }
+
     /// `DIR/KEY16/HOME-AWAY/AGENT-SEED.rec`.
     pub fn path(&self, seed: u64, home: &str, away: &str, agent: AgentKind) -> PathBuf {
         self.dir.join(&self.key[..16]).join(format!("{home}-{away}")).join(format!("{}-{seed}.rec", agent_tag(agent)))
+    }
+
+    /// A plain job's [`Cache::path`]; another lies in `HOME-AWAY~TAG` (`GameSpec::tag`).
+    pub fn spec_path(&self, seed: u64, spec: &GameSpec, agent: AgentKind) -> PathBuf {
+        let (h, a) = (&spec.home.name, &spec.away.name);
+        if spec.is_plain() {
+            return self.path(seed, h, a, agent);
+        }
+        self.dir.join(&self.key[..16]).join(format!("{h}-{a}~{}", spec.tag())).join(format!("{}-{seed}.rec", agent_tag(agent)))
     }
 
     fn load(&self, path: &Path, identity: &str, stats: &mut CacheStats) -> Result<GameRec, String> {
@@ -173,11 +195,12 @@ impl Cache {
 
     /// Plays the game live and records it. A panic of the game is passed on after the
     /// recording (of the states before it) is stored.
-    fn record(&self, seed: u64, home: &str, away: &str, agent: AgentKind, ledger: &mut Ledger, stats: &mut CacheStats) {
+    fn record(&self, seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledger, stats: &mut CacheStats) {
         let tweak = |_: &GameState, _: usize, a: EngineAction| a;
-        let path = self.path(seed, home, away, agent);
-        let identity = self.identity(seed, home, away, agent);
-        let mut rec = Recorder::new(Live::new(seed, home, away, agent, &tweak), identity);
+        let path = self.spec_path(seed, spec, agent);
+        let identity = self.spec_identity(seed, spec, agent);
+        // Every team is built under the lock of `jobs.rs` (a plain job's game is the old one).
+        let mut rec = Recorder::new(live_for(seed, spec, agent, &tweak), identity);
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| diff_game_on(seed, &mut rec, ledger)));
         match rec.broken {
             None => {
@@ -196,13 +219,19 @@ impl Cache {
     /// [`diff_game`] through the cache: from the recording when it answers every question,
     /// else live (and recorded).
     pub fn diff_game(&self, seed: u64, home: &str, away: &str, agent: AgentKind, ledger: &mut Ledger, stats: &mut CacheStats) {
+        self.diff_game_spec(seed, &GameSpec::plain(home, away), agent, ledger, stats)
+    }
+
+    /// [`Cache::diff_game`] for a job (`jobs.rs`).
+    pub fn diff_game_spec(&self, seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledger, stats: &mut CacheStats) {
+        let (home, away) = (spec.home.name.as_str(), spec.away.name.as_str());
         stats.games += 1;
         if std::env::var_os("FFB_FAST_TRACE").is_some() || std::env::var_os("FFB_FAST_OUT_DETAIL").is_some() {
             stats.bypass += 1;
-            return diff_game(seed, home, away, agent, ledger);
+            return diff_game_spec(seed, spec, agent, ledger);
         }
-        let path = self.path(seed, home, away, agent);
-        let identity = self.identity(seed, home, away, agent);
+        let path = self.spec_path(seed, spec, agent);
+        let identity = self.spec_identity(seed, spec, agent);
         let saved = ledger.clone();
         let miss = match self.load(&path, &identity, stats).and_then(Replay::new) {
             Err(why) => why,
@@ -219,7 +248,7 @@ impl Cache {
                         // not recorded: it stops at its first difference, and the recording
                         // that goes on beyond it stays for a build that gets past it.
                         let cached = std::mem::replace(ledger, saved);
-                        diff_game(seed, home, away, agent, ledger);
+                        diff_game_spec(seed, spec, agent, ledger);
                         if *ledger == cached {
                             stats.hits += 1;
                             stats.confirmed += 1;
@@ -255,7 +284,7 @@ impl Cache {
             ledger.differences.push(format!("seed {seed} decision 0: cache miss: {miss}"));
             return;
         }
-        self.record(seed, home, away, agent, ledger, stats);
+        self.record(seed, spec, agent, ledger, stats);
     }
 }
 
@@ -275,6 +304,24 @@ mod tests {
             cache.identity(12, "orc", "human", AgentKind::Heuristic { temp_scale: 1.0 })
         );
         assert_eq!(without_numbers("state 50: no view 7"), "state #: no view #");
+    }
+
+    /// A plain job keeps the place and identity of the matrix's recordings; a job with a star,
+    /// a directory or options lies apart and names its spec.
+    #[test]
+    fn a_plain_job_keeps_its_recording_and_a_spec_job_lies_apart() {
+        let cache = Cache { dir: PathBuf::from("D:/x"), only: false, key: cache_key() };
+        let agent = AgentKind::Random;
+        let plain = GameSpec::plain("orc", "human");
+        assert_eq!(cache.spec_path(12, &plain, agent), cache.path(12, "orc", "human", agent));
+        assert_eq!(cache.spec_identity(12, &plain, agent), cache.identity(12, "orc", "human", agent));
+        let star = GameSpec { home: crate::jobs::Side::parse("orc+star.morg_n_thorg").unwrap(), ..plain.clone() };
+        let opts = GameSpec { opts: vec![("foulBonus".into(), "true".into())], ..plain.clone() };
+        for s in [&star, &opts] {
+            assert_ne!(cache.spec_path(12, s, agent), cache.path(12, "orc", "human", agent));
+            assert!(cache.spec_identity(12, s, agent).ends_with(&s.extra()));
+        }
+        assert_ne!(cache.spec_path(12, &star, agent), cache.spec_path(12, &opts, agent));
     }
 
     /// A miss is recorded, then answered; `only` fails a game without a recording.

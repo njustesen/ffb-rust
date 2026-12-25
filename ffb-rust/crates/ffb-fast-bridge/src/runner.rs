@@ -1805,7 +1805,10 @@ pub(crate) fn diff_game_on(seed: u64, s: &mut impl EngineSide, ledger: &mut Ledg
         let view = s.view(mp)?;
         if let Some(f) = &fast {
             match compare_view(&view, f, mp) {
-                Ok(()) => ledger.native += 1,
+                Ok(()) => {
+                    ledger.native += 1;
+                    crate::ledger::note_native(d);
+                }
                 Err(e) => {
                     ledger.differences.push(format!("seed {seed} decision {d}: {e}"));
                     return Ok(());
@@ -1937,7 +1940,10 @@ pub(crate) fn diff_game_on(seed: u64, s: &mut impl EngineSide, ledger: &mut Ledg
                 return Ok(());
             }
             match compare_view(&s.view(mp)?, f, mp) {
-                Ok(()) => ledger.native += 1,
+                Ok(()) => {
+                    ledger.native += 1;
+                    crate::ledger::note_native(d + 1);
+                }
                 Err(e) => {
                     ledger.differences.push(format!("seed {seed} decision {d}: at the end of the game: {e}"));
                     return Ok(());
