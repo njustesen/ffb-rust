@@ -9,12 +9,20 @@
 //! `           [--scale F] [--threads N] [--max-seconds S]` (the parallel differential run, see `diff_run`)
 //! `           [--cache DIR [--cache-only]] [--no-cache]` (the engine's side from recordings under DIR,
 //! made on a miss, used on a hit; `--cache-only` fails a game without a recording; see `cache.rs`)
+//! `           [--coverage-bias F] [--inducement-cash N] [--hire-same-star]` (the agents' bias, the
+//! purchase gate with option freeInducementCash, the double star hire; set before any thread)
+//! `           [--ledger]` (live, writes `ledger.tsv`, the coverage ledger: see `ledger.rs`)
+//! A matchup line is `HOME[+star.X][@dir] AWAY[+star.Y][@dir] [A-B] [opts=k=v,..]` (`jobs.rs`).
+//! `fast-bench --ledger-merge DIR,DIR.. --out FILE` (the runs' ledgers merged, zeros against the
+//! denominators)
 //!
 //! Prints one line of totals: games, decisions, engine ms per game, engine µs per decision,
 //! agent ms per game, setup ms per game, dice per game.
 
 use ffb_fast_bridge::harness::{bench_game, new_oracle_game, AgentKind, BenchTotals, Player};
-use ffb_fast_bridge::runner::{diff_game, Ledger};
+use ffb_fast_bridge::jobs::{diff_game_spec, GameSpec, Side};
+use ffb_fast_bridge::ledger::{diff_game_ledger, CoverageLedger};
+use ffb_fast_bridge::runner::Ledger;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,8 +30,10 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 struct DiffJob {
+    /// The sides as the line writes them (the names alone for a plain job).
     home: String,
     away: String,
+    spec: GameSpec,
     seed: u64,
     agent: &'static str,
     kind: AgentKind,
@@ -43,6 +53,8 @@ struct DiffPart {
     split: BTreeMap<(&'static str, bool), [u64; 5]>,
     /// What the cache did (`--cache`).
     cache: ffb_fast_bridge::cache::CacheStats,
+    /// The coverage ledger (`--ledger`).
+    cov: CoverageLedger,
 }
 
 thread_local! {
@@ -68,36 +80,61 @@ fn without_numbers(text: &str) -> String {
     out
 }
 
-/// The jobs of `--matchups`: a file with one `HOME AWAY [A-B]` per line (`#` starts a comment;
-/// a line without its own seeds plays `seeds`), or a list `HOME:AWAY,HOME:AWAY`.
+/// One line of a `--matchups` file (`#` starts a comment):
+/// `HOME[+star.X][@dir] AWAY[+star.Y][@dir] [A-B] [opts=k=v,k=v..]` (see `jobs.rs`). A line
+/// without its own seeds plays `seeds`. `None` for an empty line.
+fn matchup_line(line: &str, seeds: (u64, u64)) -> Result<Option<(GameSpec, u64, u64)>, String> {
+    let line = line.split('#').next().unwrap_or("");
+    let mut w: Vec<&str> = line.split_whitespace().collect();
+    if w.is_empty() {
+        return Ok(None);
+    }
+    let mut opts = Vec::new();
+    if let Some(o) = w.last().and_then(|x| x.strip_prefix("opts=")) {
+        opts = GameSpec::parse_opts(o)?;
+        w.pop();
+    }
+    let (h, a, (x, y)) = match w.as_slice() {
+        [h, a] => (*h, *a, seeds),
+        [h, a, s] => {
+            let (x, y) = s.split_once('-').unwrap_or((s, s));
+            let n = |t: &str| t.parse::<u64>().map_err(|_| format!("seeds A-B: {line}"));
+            (*h, *a, (n(x)?, n(y)?))
+        }
+        _ => return Err(format!("--matchups line: {line}")),
+    };
+    Ok(Some((GameSpec { home: Side::parse(h)?, away: Side::parse(a)?, opts }, x, y)))
+}
+
+/// The jobs of `--matchups`: a file of [`matchup_line`]s, or a list `HOME:AWAY,HOME:AWAY`.
 fn diff_jobs(matchups: &str, seeds: (u64, u64), agents: &[(&'static str, AgentKind)]) -> Vec<DiffJob> {
-    let mut cells: Vec<(String, String, u64, u64)> = Vec::new();
+    let mut cells: Vec<(GameSpec, u64, u64)> = Vec::new();
     if std::path::Path::new(matchups).is_file() {
         let text = std::fs::read_to_string(matchups).expect("read --matchups");
         for line in text.lines() {
-            let line = line.split('#').next().unwrap_or("");
-            let w: Vec<&str> = line.split_whitespace().collect();
-            match w.as_slice() {
-                [] => {}
-                [h, a] => cells.push((h.to_string(), a.to_string(), seeds.0, seeds.1)),
-                [h, a, s] => {
-                    let (x, y) = s.split_once('-').unwrap_or((s, s));
-                    cells.push((h.to_string(), a.to_string(), x.parse().expect("seeds A-B"), y.parse().expect("seeds A-B")));
-                }
-                _ => panic!("--matchups line: {line}"),
+            if let Some(c) = matchup_line(line, seeds).unwrap_or_else(|e| panic!("{e}")) {
+                cells.push(c);
             }
         }
     } else {
         for m in matchups.split(',').filter(|m| !m.is_empty()) {
             let (h, a) = m.split_once(':').expect("--matchups HOME:AWAY,..");
-            cells.push((h.to_string(), a.to_string(), seeds.0, seeds.1));
+            let spec = GameSpec { home: Side::parse(h).unwrap(), away: Side::parse(a).unwrap(), opts: Vec::new() };
+            cells.push((spec, seeds.0, seeds.1));
         }
     }
     let mut jobs = Vec::new();
-    for (home, away, a, b) in cells {
+    for (spec, a, b) in cells {
+        // A plain job writes the names alone (as before); another the sides and options.
+        let (home, away) = if spec.opts.is_empty() {
+            (spec.home.text(), spec.away.text())
+        } else {
+            let opts: Vec<String> = spec.opts.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            (spec.home.text(), format!("{} opts={}", spec.away.text(), opts.join(",")))
+        };
         for seed in a..=b {
             for (agent, kind) in agents {
-                jobs.push(DiffJob { home: home.clone(), away: away.clone(), seed, agent, kind: *kind });
+                jobs.push(DiffJob { home: home.clone(), away: away.clone(), spec: spec.clone(), seed, agent, kind: *kind });
             }
         }
     }
@@ -117,17 +154,16 @@ fn diff_run(
     out_dir: &str,
     max_seconds: u64,
     cache: Option<(&str, bool)>,
+    ledger_mode: bool,
 ) {
     assert!(!matchups.is_empty() && !out_dir.is_empty(), "--diff needs --matchups and --out");
+    // `--ledger` plays live (a recording keeps no step counts).
+    let cache = if ledger_mode { None } else { cache };
     // The team files of this checkout, whatever the working directory (the harness would
     // otherwise look relative to it and then in the main checkout).
     if std::env::var_os("FFB_TEAMS_DIR").is_none() {
         std::env::set_var("FFB_TEAMS_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/teams"));
     }
-    // `--cache DIR`: recordings of the engine's side (made on a miss, used on a hit); its key
-    // reads the environment, so it is made after the team directory is set.
-    let cache = cache.map(|(dir, only)| ffb_fast_bridge::cache::Cache::new(dir, only));
-    let cache = cache.as_ref();
     let agents: Vec<(&'static str, AgentKind)> = match agent {
         "random" => vec![("random", AgentKind::Random)],
         "heuristic" => vec![("heuristic", AgentKind::Heuristic { temp_scale: scale })],
@@ -136,18 +172,35 @@ fn diff_run(
     };
     let jobs = diff_jobs(matchups, seeds, &agents);
     assert!(!jobs.is_empty(), "no games");
-    // Every name is a roster the harness knows: an unknown one becomes a lineman team, which
+    // The star catalogue of this checkout when a job hires a star or the hire gate is on
+    // (cash and bias: the rosters offer the squad's stars); never for the plain matrix, whose
+    // cache key reads the environment.
+    let hire_gate = ffb_fast_bridge::jobs::inducement_cash().is_some()
+        && std::env::var("FFB_COVERAGE_BIAS").ok().and_then(|s| s.trim().parse::<f32>().ok()).is_some_and(|b| b > 0.0);
+    if std::env::var_os("FFB_STARS_DIR").is_none()
+        && (hire_gate || jobs.iter().any(|j| j.spec.home.star.is_some() || j.spec.away.star.is_some()))
+    {
+        std::env::set_var("FFB_STARS_DIR", ffb_fast_bridge::jobs::root().join("data/star_players"));
+    }
+    // `--cache DIR`: recordings of the engine's side (made on a miss, used on a hit); its key
+    // reads the environment, so it is made after the team directory is set.
+    let cache = cache.map(|(dir, only)| ffb_fast_bridge::cache::Cache::new(dir, only));
+    let cache = cache.as_ref();
+    // Every side is a roster the harness knows: an unknown one becomes a lineman team, which
     // has one position.
-    let mut names: Vec<&str> = jobs.iter().flat_map(|j| [j.home.as_str(), j.away.as_str()]).collect();
+    let mut sides: Vec<&Side> = jobs.iter().flat_map(|j| [&j.spec.home, &j.spec.away]).collect();
+    sides.sort();
+    sides.dedup();
+    let mut names: Vec<&str> = sides.iter().map(|s| s.name.as_str()).collect();
     names.sort();
     names.dedup();
-    for name in &names {
-        if *name == "lineman" {
+    for side in &sides {
+        if side.name == "lineman" {
             continue;
         }
-        let team = ffb_parity::harness_api::make_team(name, "home", "bb2025");
+        let team = ffb_fast_bridge::jobs::side_team(side, "home");
         let positions: std::collections::BTreeSet<&str> = team.players.iter().map(|p| p.position_id.as_str()).collect();
-        assert!(positions.len() > 1, "{name} is not a roster the harness knows: positions {positions:?}");
+        assert!(positions.len() > 1, "{} is not a roster the harness knows: positions {positions:?}", side.text());
     }
     std::fs::create_dir_all(out_dir).expect("create --out");
     let games_path = format!("{out_dir}/games.tsv");
@@ -179,8 +232,9 @@ fn diff_run(
             let t0 = Instant::now();
             let before = (part.cache.hits, part.cache.recorded, part.cache.failed);
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match cache {
-                Some(c) => c.diff_game(job.seed, &job.home, &job.away, job.kind, &mut l, &mut part.cache),
-                None => diff_game(job.seed, &job.home, &job.away, job.kind, &mut l),
+                _ if ledger_mode => diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov),
+                Some(c) => c.diff_game_spec(job.seed, &job.spec, job.kind, &mut l, &mut part.cache),
+                None => diff_game_spec(job.seed, &job.spec, job.kind, &mut l),
             }));
             let ms = t0.elapsed().as_millis();
             // The cache's part in the game: a hit, played live (and recorded), failed, or none.
@@ -290,6 +344,7 @@ fn diff_run(
         total.differences.extend(p.differences);
         total.panics += p.panics;
         total.cache.add(&p.cache);
+        total.cov.merge(&p.cov);
         if let Some(s) = p.shortest {
             if total.shortest.as_ref().map_or(true, |t| s.0 < t.0) {
                 total.shortest = Some(s);
@@ -370,11 +425,144 @@ fn diff_run(
         writeln!(text, "DIFF {d}").unwrap();
     }
     std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+    if ledger_mode {
+        std::fs::write(format!("{out_dir}/ledger.tsv"), total.cov.tsv()).expect("write ledger.tsv");
+        println!("fast-bench --diff: wrote {out_dir}/ledger.tsv ({} rows)", total.cov.rows.len());
+    }
     // The list of every difference is in the file; the screen gets the rest.
     for line in text.lines().filter(|l| !l.starts_with("DIFF ")) {
         println!("{line}");
     }
     println!("fast-bench --diff: wrote {games_path} and {out_dir}/summary.txt");
+}
+
+/// Lower-case letters and digits only (step ids `ALL_YOU_CAN_EAT` / `AllYouCanEat`, kick-off
+/// names `Time-out` / `TIME_OUT` meet).
+fn norm(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
+}
+
+/// The denominators of the ledger (COVERAGE_PLAN §4): kind → ids, from this checkout's sources.
+fn ledger_denominators() -> Vec<(&'static str, Vec<String>)> {
+    let root = ffb_fast_bridge::jobs::root();
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
+    let json = |p: &str| -> serde_json::Value { serde_json::from_str(&read(p)).unwrap_or_else(|e| panic!("{p}: {e}")) };
+    let mut out: Vec<(&'static str, Vec<String>)> = Vec::new();
+    // Step kinds Java dispatches for bb2025.
+    let mut steps: Vec<String> = read("crates/ffb-engine/src/step/java_step_dispatch.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.len() >= 3 && f[2] == "bb2025").then(|| f[0].to_string())
+        })
+        .collect();
+    steps.sort();
+    steps.dedup();
+    out.push(("step", steps));
+    let mut skills: Vec<String> = ffb_model::factory::ruleset_skill_names::RULESET_SKILL_NAMES
+        .iter()
+        .filter(|(r, _, _)| *r == ffb_model::enums::Rules::Bb2025)
+        .map(|(_, _, id)| format!("{id:?}"))
+        .collect();
+    skills.sort();
+    skills.dedup();
+    out.push(("skill", skills));
+    // Options read on a live BB2025 path (docs/fast/options.md, status "read live").
+    let options: Vec<String> = read("docs/fast/options.md")
+        .lines()
+        .filter(|l| l.starts_with("| ") && l.trim_end().ends_with("| read live |"))
+        .filter_map(|l| l.split('|').nth(3).map(|c| c.trim().trim_matches('`').to_string()))
+        .collect();
+    out.push(("option", options));
+    let stars = json("data/star_players/bb2025.json");
+    let stars: Vec<String> = stars["stars"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|s| s["id"].as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    out.push(("star", stars));
+    let ind = json("data/inducements/bb2025_inducements.json");
+    let ind: Vec<String> = ind["inducements"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|s| s["id"].as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    out.push(("inducement", ind));
+    out.push(("prayer", (1..=16).map(|r| r.to_string()).collect()));
+    let kick: Vec<String> =
+        (2..=12).filter_map(ffb_model::kickoff::kickoff_event_bb2025).map(|k| k.name().to_string()).collect();
+    out.push(("kickoff", kick));
+    out
+}
+
+/// `--ledger-merge DIR,DIR.. --out FILE`: the `ledger.tsv` of every run merged (written beside
+/// FILE as `FILE.tsv`), and FILE: per kind of the denominators, the ids without a native count
+/// (with what the engine did: never reached, or reached and handed back), and the ledger's ids
+/// the denominator does not name.
+fn ledger_merge(dirs: &str, out: &str) {
+    let mut all = CoverageLedger::default();
+    let mut runs = Vec::new();
+    for d in dirs.split(',').filter(|d| !d.is_empty()) {
+        let p = format!("{d}/ledger.tsv");
+        let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"));
+        all.merge(&CoverageLedger::read_tsv(&text).unwrap_or_else(|e| panic!("{p}: {e}")));
+        runs.push(d.to_string());
+    }
+    std::fs::write(format!("{out}.tsv"), all.tsv()).expect("write merged ledger");
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    writeln!(text, "LEDGER runs={}", runs.join(",")).unwrap();
+    for (kind, ids) in ledger_denominators() {
+        // The ledger's rows of this kind by normalized id (an option row is `name=value`).
+        let mut have: BTreeMap<String, [u64; 3]> = BTreeMap::new();
+        let mut named: BTreeMap<String, String> = BTreeMap::new();
+        for ((k, id), v) in &all.rows {
+            if k != kind {
+                continue;
+            }
+            let key = norm(if kind == "option" { id.split('=').next().unwrap_or(id) } else { id });
+            let r = have.entry(key.clone()).or_default();
+            for i in 0..3 {
+                r[i] += v[i];
+            }
+            named.insert(key, id.clone());
+        }
+        let wanted: std::collections::BTreeSet<String> = ids.iter().map(|i| norm(i)).collect();
+        let zero: Vec<(&String, [u64; 3])> =
+            ids.iter().map(|i| (i, have.get(&norm(i)).copied().unwrap_or_default())).filter(|(_, v)| v[0] == 0).collect();
+        let never = zero.iter().filter(|(_, v)| v[2] == 0).count();
+        writeln!(
+            text,
+            "KIND {kind} denominator={} native={} zero={} (never reached {never}, reached and handed back {})",
+            ids.len(),
+            ids.len() - zero.len(),
+            zero.len(),
+            zero.len() - never
+        )
+        .unwrap();
+        for (id, v) in &zero {
+            let what = if v[2] == 0 { "never reached".to_string() } else { format!("handed back {} engine total {}", v[1], v[2]) };
+            writeln!(text, "ZERO {kind} {id}: {what}").unwrap();
+        }
+        for (key, v) in &have {
+            if !wanted.contains(key) {
+                writeln!(text, "EXTRA {kind} {} native={} handed_back={} engine_total={}", named[key], v[0], v[1], v[2]).unwrap();
+            }
+        }
+    }
+    // The kinds without a denominator: what handed back most.
+    for kind in ["prompt", "report"] {
+        let mut rows: Vec<(&String, &[u64; 3])> = all.rows.iter().filter(|((k, _), _)| k == kind).map(|((_, id), v)| (id, v)).collect();
+        rows.sort_by(|a, b| b.1[1].cmp(&a.1[1]).then(a.0.cmp(b.0)));
+        writeln!(text, "KIND {kind} ids={} zero_native={}", rows.len(), rows.iter().filter(|r| r.1[0] == 0).count()).unwrap();
+        for (id, v) in rows.iter().filter(|r| r.1[0] == 0 || r.1[1] > 0).take(40) {
+            writeln!(text, "HANDBACK {kind} {id}: native={} handed_back={} engine_total={}", v[0], v[1], v[2]).unwrap();
+        }
+    }
+    std::fs::write(out, &text).expect("write --out");
+    for line in text.lines().filter(|l| l.starts_with("KIND") || l.starts_with("LEDGER")) {
+        println!("{line}");
+    }
+    println!("fast-bench --ledger-merge: wrote {out} and {out}.tsv");
 }
 
 fn main() {
@@ -407,6 +595,8 @@ fn main() {
     let mut cache_dir: Option<String> = None;
     let mut cache_only = false;
     let mut no_cache = false;
+    let mut ledger_mode = false;
+    let mut ledger_merge_dirs: Option<String> = None;
     let mut i = 1;
     while i < args.len() {
         let value = args.get(i + 1).cloned().unwrap_or_default();
@@ -464,6 +654,28 @@ fn main() {
                 i += 1;
                 continue;
             }
+            // The agents' coverage bias and the inducement cash (both engines' purchase gate):
+            // environment variables the agents and the parity crate read, set before any thread.
+            "--coverage-bias" => {
+                value.parse::<f32>().expect("--coverage-bias F");
+                std::env::set_var("FFB_COVERAGE_BIAS", &value);
+            }
+            "--inducement-cash" => {
+                value.parse::<u64>().expect("--inducement-cash N");
+                std::env::set_var("FFB_INDUCEMENT_CASH", &value);
+            }
+            // Both teams read the star / staff list in the home team's order (the double hire).
+            "--hire-same-star" => {
+                std::env::set_var("FFB_HIRE_SAME_STAR", "1");
+                i += 1;
+                continue;
+            }
+            "--ledger" => {
+                ledger_mode = true;
+                i += 1;
+                continue;
+            }
+            "--ledger-merge" => ledger_merge_dirs = Some(value),
             "--matchups" => matchups = value,
             "--threads" => threads = value.parse().expect("--threads N"),
             "--out" => out_dir = value,
@@ -481,12 +693,19 @@ fn main() {
         }
         i += 2;
     }
-    if diff {
-        assert!(!(cache_only && cache_dir.is_none()), "--cache-only needs --cache DIR");
-        let cache = if no_cache { None } else { cache_dir.as_deref().map(|d| (d, cache_only)) };
-        diff_run(&matchups, (first, last), &agent, scale, threads, &out_dir, max_seconds, cache);
+    if let Some(dirs) = ledger_merge_dirs {
+        assert!(!out_dir.is_empty(), "--ledger-merge needs --out FILE");
+        ledger_merge(&dirs, &out_dir);
         return;
     }
+    if diff {
+        assert!(!(cache_only && cache_dir.is_none()), "--cache-only needs --cache DIR");
+        assert!(!(ledger_mode && cache_only), "--ledger plays live; --cache-only cannot");
+        let cache = if no_cache { None } else { cache_dir.as_deref().map(|d| (d, cache_only)) };
+        diff_run(&matchups, (first, last), &agent, scale, threads, &out_dir, max_seconds, cache, ledger_mode);
+        return;
+    }
+    assert!(!ledger_mode, "--ledger is an option of --diff");
     assert!(cache_dir.is_none() && !cache_only, "--cache is an option of --diff (--speed and the bench measure the engine)");
     let kind = match agent.as_str() {
         "random" => AgentKind::Random,

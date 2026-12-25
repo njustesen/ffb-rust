@@ -1,0 +1,166 @@
+# Fast core: coverage status (2026-12-25)
+
+The first run of the coverage sets of [COVERAGE_PLAN.md](COVERAGE_PLAN.md) on the fast core of
+branch `fast-core-runs` (= `fast-core` at f91789c5c plus the harness of this page). Each set was
+played once, live, in ledger mode (`--ledger`: no cache, both engines play every game), with
+`--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
+times are not speed figures.
+
+## How to reproduce
+
+```
+python -I docs/fast/tools/gen_coverage_matchups.py D:/ffb_fast/runs/matchups
+fast-bench --diff --matchups D:/ffb_fast/runs/matchups/bias.txt --agent both --threads 4 --coverage-bias 1 --ledger --out D:/ffb_fast/runs/cov_bias
+fast-bench --diff --matchups D:/ffb_fast/runs/matchups/skill.txt --agent both --threads 4 --ledger --out D:/ffb_fast/runs/cov_skill
+fast-bench --diff --matchups D:/ffb_fast/runs/matchups/options.txt --agent both --threads 4 --ledger --out D:/ffb_fast/runs/cov_options
+fast-bench --diff --matchups D:/ffb_fast/runs/matchups/star.txt --agent both --threads 4 --ledger --out D:/ffb_fast/runs/cov_star
+fast-bench --diff --matchups D:/ffb_fast/runs/matchups/inducement.txt --agent both --threads 4 --coverage-bias 1 --inducement-cash 2000000 --ledger --out D:/ffb_fast/runs/cov_inducement
+fast-bench --diff --matchups D:/ffb_fast/runs/matchups/inducement_same.txt --agent both --threads 4 --coverage-bias 1 --inducement-cash 2000000 --hire-same-star --ledger --out D:/ffb_fast/runs/cov_inducement_same
+fast-bench --diff --matchups D:/ffb_fast/runs/matchups/full.txt --agent both --threads 4 --ledger --out D:/ffb_fast/runs/cov_full_ledger
+fast-bench --ledger-merge D:/ffb_fast/runs/cov_bias,... --out D:/ffb_fast/runs/cov_merge.txt
+```
+
+Matchup syntax: `HOME[+star.X][@dir] AWAY[+star.Y][@dir] A-B [opts=k=v,..]`. A name ending in
+`_sk` loads from `data/teams_skills/bb2025`, `_st` from `data/teams_stats/bb2025`, `@dir` from
+a directory under the repository root; `opts=` sets game options on top of the harness baseline.
+Plain lines are the old jobs: same game, same cache path and identity.
+
+## Results per set
+
+| set | cells | games | decisions | native % | differences | panics | stopped | top hand-backs |
+|---|---|---|---|---|---|---|---|---|
+| bias (`--coverage-bias 1`, 123 mirrors) | 123 | 492 | 339,903 | 97.95 | 0 | 0 | 8 | SecureTheBall activation 4,580; Mvp PlayerChoice 968; ApplyKickoffResult 708 (+348 players at coordinates, 158 PlayerChoice) |
+| skill (`_sk`/`_st` mirrors + star hire) | 44 | 862 | 641,730 | 99.94 | 0 | 0 | 5 | chomped players on the field 275; DropFallingPlayers 17; InitSelecting 17 |
+| options (one option off its default per cell) | 50 | 1,000 | 762,126 | 85.56 | 0 | 0 | 8 | bomb game option off its default 72,182; allowBrawlerOnBothBlocks 15,068; swoopDistance 14,088; DropFallingPlayers 7,585 |
+| star (all bb2025 cells of starjobs w1-3) | 1,640 | 6,560 | 4,994,937 | 99.82 | 0 | 0 | 68 | chomped players 2,333; DropFallingPlayers 727; kegHit injury 707; Apothecary 626; tracked skill enhancement 554 |
+| inducement (bias 1, 2,000,000 cash) | 10 | 200 | 115,757 | 87.04 | **78** | 0 | 10 | DropFallingPlayers 8,611; SecureTheBall 1,347; UseInducement 805; Foul 457; WeatherMage 397; Wizard 378 |
+| inducement_same (+ `--hire-same-star`) | 1 | 20 | 14,177 | 93.22 | 0 | 0 | 0 | SecureTheBall 207; foulForSpp injury 181; UseInducement 80 |
+| full matrix (`full.txt`, ledger) | 3,403 | 13,612 | 10,310,090 | 100.00 (213 hand-backs) | 0 | 0 | 123 | Pushback 48; HailMaryPass activation 26; Intercept 19; HailMaryPass 16 |
+
+The full matrix gives the verdicts of f91789c5c unchanged: 13,612 games, 10,310,090 decisions,
+213 hand-backs, 0 differences.
+
+"stopped" games are the random agent's no-progress stops (1000 decisions on one state, mostly
+the Juggernaut / Saboteur / Kaboom / Safe Pass `UseSkill` loop); 4 star games ended with "the
+engine has no prompt and the game is not finished". Neither is a difference.
+
+## The one difference: the Team Mascot use after half time (78 games)
+
+All 78 games of the inducement set (no other set) differ in one way: at the first decision of
+the second half the fast core's `TurnData.inducements` lacks bit `ind::MASCOT` (value 8,
+104 vs 96) for every team that bought a mascot. The old engine gives the conditional re-roll
+inducements back at the start of each half (`mechanic/bb2025/state_mechanic.rs`, `start_half`:
+"resets inducements (conditional re-rolls) at half <= 2"); the fast core does not refresh the
+bit. Not fixed here (rules belong to the port branch).
+
+First difference, `human_sk v human_sk agent=heuristic seed 40601 decision 259`
+(re-run: `FFB_FAST_TRACE=257-259 FFB_COVERAGE_BIAS=1 FFB_INDUCEMENT_CASH=2000000 fast-bench
+--diff --matchups human_sk:human_sk --seeds 40601-40601 --agent heuristic --threads 1`):
+decision 258 is `UseInducement bribes` at `endTurn` with `newHalf: true`; at 259 (`TeamSetup`)
+
+```
+turn data home: engine TurnData { ..., flags: 2, inducements: 104, ... chefs: 1, bribes: 1, bribes_used: 1, ... }
+              | fast   TurnData { ..., flags: 2, inducements: 96,  ... }
+turn data away: engine inducements: 104 | fast inducements: 96
+```
+
+Seeds (agent h = heuristic, r = random), first differing decision in `cov_inducement/summary.txt`:
+human_sk mirror h 40601 40602 40603 40605 40606 40608 40610; snotling_sk mirror h 40621-40629,
+r 40622 40623 40625 40626 40627 40629; human_sk v orc_sk h 40631 40635
+40639 40640; halfling_sk v snotling_sk h 40641-40646 40649, r 40641 40643 40644 40648 40649
+40650; dwarf_sk v elf_sk h 40651-40658 40660, r 40651-40660; goblin_sk v chaos_dwarf_sk h and r
+40691-40700. The ogre_sk, necromantic_sk, khemri_sk and vampire_sk cells have no difference.
+
+## Ledger zeros (all runs merged)
+
+`fast-bench --ledger-merge` over the seven runs above (`D:/ffb_fast/runs/cov_merge.txt` and
+`.tsv`). A row is native when the decision interval it was counted in was played by the fast
+core, handed back when the interval went back to the old engine; "zero" = never native.
+Denominators: bb2025 rows of `java_step_dispatch.tsv`, `RULESET_SKILL_NAMES` (bb2025), the
+"read live" options of `options.md`, `data/star_players/bb2025.json`,
+`data/inducements/bb2025_inducements.json`, prayers 1-16, kick-off results 2-12.
+
+| kind | denominator | native | never reached | reached, all handed back |
+|---|---|---|---|---|
+| step | 178 | 132 | 9 | 37 |
+| skill | 176 | 131 | 30 | 15 |
+| option (off its default) | 103 | 41 | 55 | 7 |
+| star | 63 | 63 | 0 | 0 |
+| inducement | 17 | 0 | 16 | 1 (see the note) |
+| prayer | 16 | 0 | 0 | 16 |
+| kick-off result | 11 | 11 | 0 | 0 |
+
+Steps never reached (9): the Kick Team-Mate chain (`INIT_KICK_TEAM_MATE`, `KICK_TEAM_MATE`,
+`KICK_TM_DOUBLE_ROLLED`, `END_KICK_TEAM_MATE`), `INIT_LOOK_INTO_MY_EYES`, `LOOK_INTO_MY_EYES`,
+`MULTI_BLOCK_FORK`, `QUICK_BITE`, `TREACHEROUS`.
+
+Steps reached but always handed back (37): the pregame steps `INIT_START_GAME`, `WEATHER`,
+`PETTY_CASH`, `SPECTATORS`, `BUY_INDUCEMENTS` (played before the first decision: engine total
+only); the inducement steps `WIZARD` 434, `WEATHER_MAGE` 437, `THROW_A_ROCK` 30, `PRAYER` 540;
+the star / special actions `AUTO_GAZE_ZOAT` 123, `WISDOM_OF_THE_WHITE_DWARF` 131,
+`RAIDING_PARTY` 100, `NEXT_STEP_AND_REPEAT` 100, `THROW_KEG`/`END_THROW_KEG` 73,
+`BALEFUL_HEX` 61, `THEN_I_STARTED_BLASTIN`/`END_...` 53, the Furious Outburst chain 25 each,
+`BLACK_INK` 24, `ALL_YOU_CAN_EAT` 20, `CATCH_OF_THE_DAY` 8; `BLITZ_TURN` 268, `HAIL_MARY_PASS`
+55, `KICKOFF_SCATTER_ROLL_ASK_AFTER` 44; and the small ones `APOTHECARY_MULTIPLE` 6, `PRO` 5,
+`BLOCK_ROLL_MULTIPLE`, `DAUNTLESS_MULTIPLE`, `FOUL_APPEARANCE_MULTIPLE`, `DISPATCH_DUMP_OFF`,
+`DOUBLE_STRENGTH` 3 each, `PILE_DRIVER`, `DROP_ACTING_PLAYER` 2 each.
+
+Skills never touched (30): Accurate, the five stat increases, BreakTackle, BugmansXXXXXX,
+Cannoneer, Claw, DirtyPlayer, Drunkard, ExtraArms, FrenziedRush, Fumblerooski, IllBeBack,
+Incorporeal, Insignificant, Kick, Leader, QuickBite, ShotToNothing, SlashingNails,
+SteadyFooting, StripBall, StrongArm, SwiftAsTheBreeze, Taunt, TwoHeads, WhirlingDervish (a
+skill touch counts only where the engine asks for the skill, so passive skills such as the stat
+increases, and skills read outside the touch hooks, stay at zero even when fielded).
+Touched but only in handed-back intervals (15): ExcuseMeAreYouAZoat 246, MightyBlow 148,
+GoredByTheBull 111, TastyMorsel 56, ASneakyPair 33, ViciousVines 28, PileDriver 17,
+MasterAssassin 13, LethalFlight 11, StarOfTheShow 8, KickEmWhileTheyReDown 6,
+StrongPassingGame 6, EyeGouge 4, TheFlashingBlade 2, BoundingLeap 1.
+
+Options: never off their default (55): the 47 `inducement*Cost`/`*Max` numbers, `rulesVersion`,
+`turntime`, `maxPlayersOnField`, `maxPlayersInWideZone`, `minPlayersOnLos`, `mvpNominations`,
+`overtimeKickOffResults`, `inducementDummy` (the options set flips the booleans and a few
+values only). Off their default but always handed back (7): `allowBrawlerOnBothBlocks`,
+`swoopDistance` and the five bomb options (`bomberPlacedProneIgnoresTurnover`,
+`bombTeamMateKnockDownCausesTurnover`, `bombUsesMb`, `catchWorksForBombs`,
+`bombBouncesOnEmptySquares`): the fast core refuses them.
+
+Prayers: all 16 results rolled (20-42 each), all handed back (the `Prayer` step is not ported).
+
+Prompts never native (29 of 84 kinds), largest: `SkillUse Saboteur` 16,018 (mostly the random
+agent's no-progress loop), `UseInducement` 977, `WizardSpell` 434, `InformationOkay` 267,
+`SelectWeather` 220, `SkillUse Bullseye` 213, `SelectSkill` 154, `BlitzBlockSkill` 137,
+`RaidingParty` 100, `BlastinTarget` 63, `SkillUse KrumpAndSmash` 53, `FuriousOutburstSquare`
+50, `SkillUse CrushingBlow` 44, `SkillUse SavageMauling` 36, `SkillUse LoneFouler` 20, and
+`SkillUse` BlastIt, DwarvenScourge, FuryOfTheBloodGod, MasterAssassin, OldPro,
+PutridRegurgitation, Ram, Slayer, StarOfTheShow, StrongPassingGame, `PickUpChoice`,
+`MultiBlockTargets`, `BlockRollsForTargets`, `ReRollForTargets` (1-11 each).
+
+Reports never native (32 of 123 ids), largest: `prayerRoll` 540, `weatherMageRoll`/`Result`
+437, `wizardUse` 434, `biasedRef` 394, `inducement` 1,247, `kickoffSequenceActivations*` 941,
+`penaltyShootout` 160, `riotousRookies` 100, `raidingParty` 100, `thrownKeg` 77,
+`balefulHex` 62, `chompRoll`/`chompRemoved` 99, `thenIStartedBlastin` 53, `saboteurRoll` 52;
+`fanFactor` and `freePettyCash` appear in the pregame only.
+
+Note on the inducement row: it counts the `inducement` report's `inducementType` (an
+inducement being used), which names only `extraTeamTraining` 862, `wanderingApothecaries` 360
+and `mortuaryAssistant` 25 in these runs; the other inducements report through their own
+reports (`wizardUse`, `weatherMageRoll`, `biasedRef`, `throwAtPlayer`, `prayerRoll`, ...) and
+steps, listed above, and purchases are not itemised by any report. So the inducement zeros say
+"no report of this type", not "never bought". Itemising purchases is open.
+
+## Cache
+
+Plain matchup lines keep their cache path (`KEY16/HOME-AWAY/AGENT-SEED.rec`) and identity
+(`key|home|away|agent|seed`); a line with a star, a directory or options gets
+`HOME-AWAY~TAG` (FNV-1a of the spec) and the spec appended to the identity (unit test
+`a_plain_job_keeps_its_recording_and_a_spec_job_lies_apart`). Checked on the full matrix with
+this branch's binary: a recording run into a fresh directory (`--cache D:/ffb_fast/cache_runs`,
+`cov_full_record`: 13,612 recorded, verdicts as above) and then `--cache-only`
+(`cov_full_hit`): hits 13,612, hit_pct 100.00, the same verdicts, 90.6 s.
+
+The recordings under key `c7c71e05af2d7d78` in `D:/ffb_fast/cache` (made by the `fast-core`
+worktree's binary) are not hit from the `ffb-fast-runs-wt` worktree, before or after this
+change: the build key hashes the raw bytes of the keyed source files, and the two worktrees
+check those out with different line endings (CRLF here, LF there; git sees no change), and the
+runtime key holds `FFB_TEAMS_DIR`, a path inside the worktree. The same binary of the
+`fast-core` worktree still hits them (`one.txt`: 2 of 2).
