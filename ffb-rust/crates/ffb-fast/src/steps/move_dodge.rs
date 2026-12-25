@@ -48,8 +48,7 @@
 //!
 //! Unported: the answer that chooses modifier skills (`ReRollModifierChoice`, no action for
 //! it) and with it the selected skills, a bare accept of a dialog that lists no re-roll, a
-//! fall with the option
-//! `standFirmNoDropOnFailedDodge` on, a stalling roll at step 2 the route search does not
+//! stalling roll at step 2 the route search does not
 //! decide, a dialog or a bare accept that
 //! `reroll::choice` does not decide (Pro, a single-die skill), a command other than the two
 //! answers, and no acting player.
@@ -272,6 +271,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if slot == NO_SLOT || !ctx.pos.acting.flag(ap::DODGING) {
         return Flow::Unported;
     }
+    // A move command is none of the step's (`handle_command_1121`'s last arm): it changes
+    // nothing and the step waits on.
+    if a.kind == act::MOVE {
+        return Flow::Continue;
+    }
     // The answer to the arm bar choice (the engine step takes it whatever it waits for): the
     // player named, or nobody, and the choice is made; then `execute_step_1121`. With DODGE as
     // the re-rolled action the dodger falls, unless the modifier choice was offered and no
@@ -468,7 +472,7 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
     }
     // `offer_rescue`.
     if offered || arm_bar_choice {
-        return if due_to_diving_tackle { succeed(e, fx) } else { fail_dodge(ctx, e, fx) };
+        return if due_to_diving_tackle { succeed(e, fx) } else { failure(ctx, e, fx) };
     }
     // An opponent who has not been asked yet declares Diving Tackle right after the dodge was
     // rescued, so its modifier is part of the roll the offered modifiers have to beat.
@@ -527,8 +531,18 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
     if due_to_diving_tackle {
         succeed(e, fx)
     } else {
-        fail_dodge(ctx, e, fx)
+        failure(ctx, e, fx)
     }
+}
+
+/// `handle_status` for a failure: with the option `standFirmNoDropOnFailedDodge` the dodger
+/// stays up and END_PLAYER_ACTION true is published (the next step); else the fall.
+fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if ctx.pos.g.options & opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE != 0 {
+        fx.publish(ParamKey::EndPlayerAction, 1);
+        return Flow::Next;
+    }
+    fail_dodge(ctx, e, fx)
 }
 
 /// `handle_status` for a success.
@@ -539,15 +553,10 @@ fn succeed(e: &Entry, fx: &mut Fx) -> Flow {
     Flow::Next
 }
 
-/// `fail_dodge`, reached through `handle_status` or straight from a declined or unusable
-/// re-roll.
+/// `fail_dodge`, reached through `handle_status` ([`failure`]) or straight from a declined or
+/// unusable re-roll (which falls whatever the option says).
 fn fail_dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &ctx.pos;
-    // `handle_status`: with the option the dodger stays up; a declined or unusable re-roll
-    // falls all the same. The two are not told apart here.
-    if pos.g.options & opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE != 0 {
-        return Flow::Unported;
-    }
     // `find_adjacent_opposing_players_with_property(game, acting, from, ARM_BAR, true)` less
     // the thrower: the opponents next to the square left who have tackle zones, are able to
     // move and add to the armour or injury roll. The player chosen comes first, then the one
@@ -762,10 +771,39 @@ mod tests {
         assert_eq!(c.dice.main_calls(), 1);
         // A second answer is not the engine's path.
         assert_eq!(answer(&mut c, &mut e, act::SELECT_NONE).0, Flow::Unported);
+    }
+
+    /// engine: step_move_dodge.rs::stand_firm_no_drop_option_returns_next_step_on_failure
+    /// engine: step_move_dodge.rs::stand_firm_no_drop_option_disabled_still_goes_to_failure_label
+    /// (`handle_status` of a failure: with the option the dodger stays up and the action ends; a
+    /// declined re-roll falls whatever the option says.)
+    #[test]
+    fn the_stand_firm_option_keeps_a_failed_dodger_up() {
+        let used = |c: &mut Ctx<Fixed>| {
+            c.pos.g.home_playing = true;
+            c.pos.active_turn().set_flag(crate::state::td::REROLL_USED, true);
+        };
         let mut c = ctx(&[2]);
         used(&mut c);
         c.pos.g.options |= opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE;
-        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Next);
+        let mut published = Vec::new();
+        let mut i = 0;
+        while let Some(p) = fx.published(i) {
+            published.push(p.key);
+            i += 1;
+        }
+        assert_eq!(published.last(), Some(&ParamKey::EndPlayerAction));
+        assert!(!published.contains(&ParamKey::SteadyFootingContext));
+        let mut c = ctx(&[2]);
+        used(&mut c);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Goto(Label::STEADY_FOOTING));
+        let mut c = dodger_with(&[2], None, 2);
+        c.pos.g.options |= opt::STAND_FIRM_NO_DROP_ON_FAILED_DODGE;
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL).0, Flow::Goto(Label::STEADY_FOOTING));
     }
 
     /// `execute_step_1121` after the arm bar answer when DODGE is not the re-rolled action (a
@@ -934,6 +972,15 @@ mod tests {
         assert_eq!(run(&mut c, &mut e), Flow::Continue);
         assert_eq!(answer(&mut c, &mut e, act::END_TURN).0, Flow::Unported);
         assert_eq!(answer(&mut c, &mut entry(), act::USE_RE_ROLL).0, Flow::Unported);
+        // A move command (the last arm of `handle_command_1121`): nothing changes, the step
+        // waits on, and the dialog's answer still works.
+        let mut c = dodger_with(&[2, 5], None, 2);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        let waiting = e;
+        assert_eq!(answer(&mut c, &mut e, act::MOVE).0, Flow::Continue);
+        assert_eq!((e.p, e.phase, c.dice.main_calls()), (waiting.p, waiting.phase, 1));
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Next);
     }
 
     /// `would_end_of_turn_trigger_stalling_roll`: a team-mate with the ball who is still active

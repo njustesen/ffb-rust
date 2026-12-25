@@ -6,6 +6,77 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 ninth re-run: Baleful Hex, the bombardier's SPP, the dodge option
+
+Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,
+8 threads, runs `cov12_*_final`, the full matrix `cov12_full_ledger`), the merge
+`cov12_merge.txt`. What changed:
+
+- StepBalefulHex (new `baleful_hex.rs`; payload: end-turn / end-action flags, failure label,
+  chosen player + 1, roll, the re-roll state with the step's own action list ["Baleful Hex"]),
+  its generator (seqs.rs `baleful_hex`), the BALEFUL_HEX declaration in StepInitSelecting (the
+  Wisdom / Raiding Party / Zoat arm) and its dispatch in StepEndSelecting; runner.rs maps the
+  ActivatePlayer BalefulHex declaration. The hex's enhancement (`hasToMissTurn`) is the new
+  overlay kind `ov::HEX` (`Position::has_to_miss_turn` reads it beside the table property);
+  StepEndTurn's refresh removes it when the player is set active (the table property itself
+  still hands back), fastpath.rs `turn_end_players` holds a turn end with a hexed player for
+  the machine. The bridge loads a "Baleful Hex" enhancement into the overlay.
+- StepSpecialEffect: the bomb that gives its bombardier SPP (`InjuryTypeBombWithModifierForSpp`,
+  was a hand-back): the new injury kind `injury::kind::BOMB_FOR_SPP` (28; it packs as the plain
+  bomb's code with the bombardier as the attacker), `injury::handle_bomb` takes the bombardier
+  and adds his Mighty Blow to the injury roll when he is not distracted; the bridge loads
+  "bombForSpp" results with an attacker.
+- StepMoveDodge: `standFirmNoDropOnFailedDodge` (a failure in `handle_status` publishes
+  END_PLAYER_ACTION and goes on; a declined re-roll still falls; was a hand-back), and a move
+  command at the re-roll dialog changes nothing (`handle_command_1121`'s last arm; was a
+  hand-back).
+
+All runs have 0 differences and 0 panics. Full matrix (`cov12_full_matrix`, cached, and
+`cov12_full_ledger`): 13,612 games, 0 OUTs, 0 differences.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.99 → 99.99 | 20 → 20 | BloodLust 12; Foul at InitMoving 4; InitFeeding.endPlayerAction 2 |
+| skill | 862 | 99.99 → 100.00 | 33 → 17 | PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.90 | 980 → 725 | Foul 279; EndTurn 59; InitInducement 51 |
+| star | 6,560 | 99.98 → 99.98 | 1,176 → 1,001 | Foul 71; ThenIStartedBlastin 65; UseSingleBlockDieReRoll 55 |
+| inducement | 200 | 97.43 → 97.43 | 3,820 → 3,816 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.69 → 95.69 | 611 → 611 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Gone: BalefulHex 62 and its declaration 61 (star; EndTurn 56 → 4), SpecialEffect
+(skill 12, options 97) and "bombForSpp" results (skill 3, options 28), MoveDodge 122 (options;
+the star set's 31 are other branches and stay).
+
+Ledger (`cov12_merge.txt`, before = cov11): steps 141 → 142 native of 178 (never reached 9 → 9,
+handed back 28 → 27: BalefulHex is native); skills 132 → 132 of 176 (never reached 30, handed back
+14); options 48 → 48 of 103; stars 63 of 63; inducements 0 of 17; prayers 0 of 16; kick-off
+results 11 of 11; prompts never native 16 → 16 of 84; reports never native 22 → 21 of 123.
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, reps 100): an A/B against
+the build of 48deada5b at the start of this run, interleaved old / new three times: apply_mean
+old 115.6 / 114.3 / 112.3 ns, new 116.3 / 116.9 / 114.7 ns (+1.7 %, inside the noise; the
+earlier 153-158 ns readings were machine load). On the final code, with another agent's run on
+the machine: new 151.4 / 151.0 ns against the old build's 158.0 ns in the same minutes. FASTPATH
+87.5 %, 0 mismatches in every run.
+
+The no-progress guard (123 random full-matrix games; here also Kaboom and Saboteur): the random
+agent answers every SkillUse prompt with the placeholder `UseSkill { skill_id: Block, use: true
+}` (random_agent.rs, AGENT_CONTRACT §7); the engine dispatches a skill command by its skill id
+(`skill_behaviour::dispatch::handle_skill_command`), and Block has no modifier for the steps
+that ask for Juggernaut, Safe Pass, Kaboom or Saboteur, so the command is unhandled and the same
+prompt comes back. The engine's own state stops moving (the guard compares the engine
+side), the fast core is not involved; SafePairOfHands was the same case once and got its own
+answer in the random agent. A fix belongs in the agent (answer with the prompt's skill), not in
+either engine.
+
+New entry refusal: a "Baleful Hex" enhancement that is not `hasToMissTurn` alone (convert.rs
+`split_overlay`). New run-time refusals: StepEndTurn's refresh of a player who has the table
+property `hasToMissTurn` (not the overlay); StepBalefulHex's offer or source `reroll` does not
+decide, move squares not held, a full overlay, no failure label. No new hidden-field exclusion,
+no new action code, no new Scalars field; the overlay has one more kind (in the codec's
+randomized test).
+
 ## 12-25 eighth re-run: Solid Defence, Charge, the blitz turn, the keg, All You Can Eat
 
 Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,

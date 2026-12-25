@@ -248,7 +248,7 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 g.score[0] == g.score[1],
                 (pos.turn[0].inducements | pos.turn[1].inducements) & ffb_fast::state::ind::CONDITIONAL_REROLL != 0,
                 pos.players.iter().any(|p| p.wisdom_granted),
-                pos.players.iter().any(|p| p.has_prop(prop::HAS_TO_MISS_TURN)),
+                (0..ffb_fast::board::SLOTS as u8).any(|s| pos.has_to_miss_turn(s)),
                 pos.players.iter().any(|p| p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT)),
             )
         }
@@ -444,6 +444,9 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // The bomb without SPP (no attacker), mode SPECIAL_EFFECT (the round trip refuses
         // another).
         Some("bomb") if o.get("attackerId").is_none_or(Value::is_null) => kind::BOMB,
+        // The bomb that gives its bombardier SPP, with the bombardier as the attacker, mode
+        // SPECIAL_EFFECT (the round trip refuses another).
+        Some("bombForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::BOMB_FOR_SPP,
         // The jumper's fall, mode ATTACKER, without an attacker (the round trip refuses
         // another).
         Some("dropLeap") if o.get("attackerId").is_none_or(Value::is_null) => kind::DROP_JUMP,
@@ -1271,12 +1274,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             player_action:
                 choice @ (PlayerActionChoice::WisdomOfTheWhiteDwarf
                 | PlayerActionChoice::RaidingParty
-                | PlayerActionChoice::AutoGazeZoat),
+                | PlayerActionChoice::AutoGazeZoat
+                | PlayerActionChoice::BalefulHex),
             block_defender_id: _,
         } => {
             let declared = match choice {
                 PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
                 PlayerActionChoice::RaidingParty => ffb_fast::enums::PlayerAction::RaidingParty,
+                PlayerActionChoice::BalefulHex => ffb_fast::enums::PlayerAction::BalefulHex,
                 _ => ffb_fast::enums::PlayerAction::AutoGazeZoat,
             };
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
@@ -2802,7 +2807,7 @@ mod tests {
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
         // An unported kind is taken as it is.
-        let unported = OracleStep { entry: Entry::new(StepId::BalefulHex), json: serde_json::json!({"other": 3}) };
+        let unported = OracleStep { entry: Entry::new(StepId::Treacherous), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
     }
 
@@ -2870,6 +2875,17 @@ mod tests {
             Injury::of_words(e.p[s::RESULT], e.p[s::RESULT + 1]),
             Some(Injury { attacker: ffb_fast::board::NO_SLOT, kind: kind::KEG_HIT, ..want(KNOCKED_OUT, true) })
         );
+        // The bomb that gives its bombardier SPP: the bombardier the attacker, mode
+        // SPECIAL_EFFECT; without an attacker it is refused (the plain bomb has none).
+        let mut bomb = result("doRequest", KNOCKED_OUT, "bombForSpp");
+        bomb["apothecaryMode"] = "specialEffect".into();
+        let e = apothecary(bomb.clone(), Value::Null).unwrap();
+        assert_eq!(
+            Injury::of_words(e.p[s::RESULT], e.p[s::RESULT + 1]),
+            Some(Injury { mode: ApothecaryMode::SpecialEffect, kind: kind::BOMB_FOR_SPP, ..want(KNOCKED_OUT, true) })
+        );
+        bomb["attackerId"] = Value::Null;
+        assert!(apothecary(bomb, Value::Null).is_err());
 
         let steady = |context: Value| {
             let json = serde_json::json!({"apothecaryMode": "defender", "skip": true, "steadyFootingContext": context});

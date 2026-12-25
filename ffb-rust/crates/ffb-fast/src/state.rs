@@ -878,6 +878,10 @@ pub mod ov {
     /// The player ate a Dodgy Snack (the engine's enhancement "Dodgy Snack": MA - 1 and
     /// AV - 1 within the limits of the stats, to the end of the drive). `value` = 0.
     pub const SNACK: u8 = 2;
+    /// The player is under the Baleful Hex (the engine's enhancement "Baleful Hex", which grants
+    /// the property `hasToMissTurn` and nothing else; `StepBalefulHex` gives it, the turn start
+    /// that does not set him active takes it away). `value` = 0.
+    pub const HEX: u8 = 3;
 }
 
 /// One thing a player gained or lost in this game on top of the player table.
@@ -953,6 +957,27 @@ impl Overlay {
         let mut i = 0;
         while i < n {
             if self.e[i].kind != kind {
+                self.e[kept] = self.e[i];
+                kept += 1;
+            }
+            i += 1;
+        }
+        let mut i = kept;
+        while i < n {
+            self.e[i] = Overlay::UNUSED;
+            i += 1;
+        }
+        self.n = kept as u8;
+        kept != n
+    }
+
+    /// Removes the entries of `slot` and `kind`; whether there was one.
+    pub fn remove(&mut self, slot: Slot, kind: u8) -> bool {
+        let n = self.n as usize;
+        let mut kept = 0;
+        let mut i = 0;
+        while i < n {
+            if self.e[i].slot != slot || self.e[i].kind != kind {
                 self.e[kept] = self.e[i];
                 kept += 1;
             }
@@ -1229,6 +1254,14 @@ impl Position {
         } else {
             v
         }
+    }
+
+    /// `Player::has_skill_property(HAS_TO_MISS_TURN)`: the Baleful Hex (`ov::HEX`), or the
+    /// property in the table.
+    #[inline]
+    pub fn has_to_miss_turn(&self, slot: Slot) -> bool {
+        (self.g.overlay.any() && self.g.overlay.has(slot, ov::HEX))
+            || self.players[slot as usize].has_prop(crate::props::prop::HAS_TO_MISS_TURN)
     }
 
     /// `Player::armour_with_modifiers`: the table's AV, less the Dodgy Snack.

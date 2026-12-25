@@ -1154,9 +1154,9 @@ fn plain_activation<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Acti
 ///
 /// - a player with the Wisdom enhancement (`refresh_players_for_turn_start` cannot take the
 ///   grant back: unported);
-/// - a player with a state that has to miss the turn (the Baleful Hex removal: unported; the
-///   step tests it only for the players it does not set active, the wider test hands more
-///   positions back);
+/// - a player with a state that has to miss the turn by the table, or any player under the
+///   Baleful Hex (`ov::HEX`: the step removes it from the players it does not set active; the
+///   wider test hands more positions back);
 /// - a player with a state that stands team-mates up (PickMeUp asks a coach when one of them
 ///   has a prone team-mate near; without such a player the step finds nobody);
 /// - a player marked as a stab or block target (EndSelecting's `clear_multi_block_targets`).
@@ -1171,6 +1171,8 @@ fn turn_end_players(pos: &Position) -> Result<(), Miss> {
         held |= p.wisdom_granted | (on & (p.has_prop(prop::HAS_TO_MISS_TURN) | p.has_prop(prop::CAN_STAND_UP_TEAM_MATES)));
         s += 1;
     }
+    // The Baleful Hex as the overlay holds it (`ov::HEX`), for any player.
+    held |= pos.g.overlay.any() && pos.g.overlay.entries().iter().any(|x| x.kind == crate::state::ov::HEX);
     if held {
         return Err(Miss::TurnEndPlayer);
     }

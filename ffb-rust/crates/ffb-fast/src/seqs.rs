@@ -799,6 +799,18 @@ fn auto_gaze_zoat_build(seq: &mut Builder, old_player_state: Option<i32>) {
     }
 }
 
+/// `generator/bb2025/baleful_hex.rs` `BalefulHex::build_sequence` as StepEndSelecting pushes it:
+/// the activation (failure END), BALEFUL_HEX (END) with the failure label END_SELECTING.
+pub fn baleful_hex(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], baleful_hex_build);
+}
+
+fn baleful_hex_build(seq: &mut Builder) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    seq.add_labelled(StepId::BalefulHex, end, &[(K::GotoLabelOnFailure, Label::END_SELECTING as i32)]);
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
 /// id.
 pub struct ScatterPlayerParams {
@@ -1232,6 +1244,7 @@ mod tests {
         check("punt", &[(), ()], |_| 0, |seq, _| punt_build(seq));
         check("raiding_party", &[(), ()], |_| 0, |seq, _| raiding_party_build(seq));
         check("throw_keg", &slots, |t| (*t != none) as usize, |seq, t| throw_keg_build(seq, *t));
+        check("baleful_hex", &[(), ()], |_| 0, |seq, _| baleful_hex_build(seq));
         let pick_ups: Vec<(Slot, Label)> = slots.iter().filter(|s| **s != none).flat_map(|s| [(*s, Label::END_SELECTING), (*s, Label::END)]).collect();
         check("raiding_party::pick_up", &pick_ups, |_| 0, |seq, p| crate::steps::raiding_party::pick_up_build(seq, p.0, p.1));
 
@@ -1501,6 +1514,21 @@ mod tests {
             assert_eq!(s[16].step, StepId::Apothecary);
             assert_eq!((s[18].step, s[18].label), (StepId::EndThrowKeg, Label::END));
         }
+    }
+
+    /// engine: baleful_hex.rs::baleful_hex_last_step_labelled_end
+    /// engine: baleful_hex.rs::failure_label_in_params
+    /// engine: baleful_hex.rs::baleful_hex_step_count_is_fourteen_with_activation
+    #[test]
+    fn the_baleful_hex_sequence_has_the_engines_shape() {
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        let mut fx = Box::new(Fx::new());
+        baleful_hex(&mut fx);
+        let s = fx.pushed().to_vec();
+        assert_eq!(s.len(), 14);
+        assert_eq!(s[..13], activation[..]);
+        assert_eq!((s[13].step, s[13].label), (StepId::BalefulHex, Label::END));
+        assert_eq!(s[13].p[crate::steps::baleful_hex::FAILURE], Label::END_SELECTING as i16);
     }
 
     /// engine: auto_gaze_zoat.rs::auto_gaze_zoat_last_step_labelled_end

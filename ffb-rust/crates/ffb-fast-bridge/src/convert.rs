@@ -1092,6 +1092,10 @@ pub fn player_used(p: &ffb_model::model::player::Player) -> SkillSet {
 const GETTING_EVEN: &str = "Getting Even ";
 /// The enhancement of the kick-off result (`handle_dodgy_snack`).
 const DODGY_SNACK: &str = "Dodgy Snack";
+/// The enhancement `StepBalefulHex` gives its target (the property `hasToMissTurn`).
+const BALEFUL_HEX: &str = "Baleful Hex";
+/// The index of `hasToMissTurn` in a `PropSet`.
+const HAS_TO_MISS_TURN_INDEX: usize = ffb_fast::props::prop::HAS_TO_MISS_TURN.0 as usize;
 
 /// `Keyword::for_name` of the newest server revision.
 fn newest_keyword(name: &str) -> ffb_model::enums::Keyword {
@@ -1134,11 +1138,27 @@ fn split_overlay(
         }
     }
     let snack = p.has_active_enhancement(DODGY_SNACK);
-    if even.is_empty() && !snack {
+    let hex = p.has_active_enhancement(BALEFUL_HEX);
+    if even.is_empty() && !snack && !hex {
         return Ok((data(p)?, Vec::new(), p.clone()));
     }
     let mut over = Vec::new();
     let mut base = p.clone();
+    if hex {
+        // The enhancement grants the property hasToMissTurn and nothing else; no other source
+        // grants it.
+        base.remove_enhancements(BALEFUL_HEX);
+        let (with, without) = (data(p)?, data(&base)?);
+        let mut expect = with;
+        let mut temp = *with.temp_props();
+        let i = HAS_TO_MISS_TURN_INDEX;
+        temp.0[i >> 6] &= !(1u64 << (i & 63));
+        expect.set_temp_props(temp);
+        if expect != without || without.has_prop(ffb_fast::props::prop::HAS_TO_MISS_TURN) {
+            return Err("a Baleful Hex enhancement that is not hasToMissTurn alone".into());
+        }
+        over.push((ov::HEX, 0));
+    }
     if !even.is_empty() {
         // Each of these enhancements is the skill Hatred with the keyword as its value, and
         // nothing else; `remove_enhancements` takes one temporary Hatred away for each, which
@@ -1770,6 +1790,30 @@ mod tests {
         assert_eq!((pos.ma(hater), pos.av(hater)), (base.ma(hater), base.av(hater)));
         // Another set of modifiers under the name is not the fast core's snack.
         game.team_away.players[1].add_temporary_stat_mod("Dodgy Snack", ffb_model::model::player::STAT_MA, -1);
+        assert!(position_of(&game, &map).is_err());
+    }
+
+    /// The Baleful Hex as `StepBalefulHex` gives it (`begin_enhancement` and the property
+    /// hasToMissTurn under its name) is the overlay entry `ov::HEX`, not the table's property.
+    #[test]
+    fn the_overlay_holds_the_baleful_hex_apart_from_the_table() {
+        use ffb_fast::state::{ov, OvEntry};
+        let g = new_oracle_game(3, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let base = position_of(g.game(), &map).unwrap();
+        let mut game = g.game().clone();
+        let p = &mut game.team_away.players[2];
+        p.begin_enhancement(BALEFUL_HEX);
+        p.add_temporary_properties(BALEFUL_HEX, &[ffb_model::model::property::NamedProperties::HAS_TO_MISS_TURN]);
+        let hexed = map.slot(&game.team_away.players[2].id).unwrap();
+        let pos = position_of(&game, &map).unwrap();
+        assert_eq!(pos.g.overlay.entries(), &[OvEntry { slot: hexed, kind: ov::HEX, value: 0 }]);
+        assert!(pos.has_to_miss_turn(hexed) && !base.has_to_miss_turn(hexed));
+        for s in 0..SLOTS {
+            assert_eq!(pos.players[s], base.players[s], "slot {s}");
+        }
+        // Another property under the name is not the fast core's hex.
+        game.team_away.players[2].add_temporary_properties(BALEFUL_HEX, &["canBlastRemotePlayer"]);
         assert!(position_of(&game, &map).is_err());
     }
 

@@ -826,7 +826,8 @@ mod tests {
             q.g.pregame.flags = r.byte();
             q.g.overlay = Overlay::EMPTY;
             for _ in 0..r.below(Overlay::CAP as u64 + 1) {
-                q.g.overlay.add(r.below(64) as u8, 1 + r.below(2) as u8, r.byte());
+                // The kinds HATRED, SNACK and HEX.
+                q.g.overlay.add(r.below(64) as u8, 1 + r.below(3) as u8, r.byte());
             }
             for u in q.used.iter_mut() {
                 *u = r.skills();

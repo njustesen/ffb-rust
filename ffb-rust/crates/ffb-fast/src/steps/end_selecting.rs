@@ -487,6 +487,12 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::auto_gaze_zoat(fx, old);
             Flow::Next
         }
+        // The Select sequence, then the BalefulHex sequence over it.
+        PlayerAction::BalefulHex => {
+            seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+            seqs::baleful_hex(fx);
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -924,6 +930,19 @@ mod tests {
         assert_eq!(last.p[crate::steps::auto_gaze_zoat::FAILURE], crate::enums::Label::END_SELECTING as i16);
     }
 
+    /// The engine's BALEFUL_HEX arm (`StepEndSelecting` :686-697): the Select sequence, then the
+    /// BalefulHex sequence with the failure label END_SELECTING.
+    #[test]
+    fn the_hex_pushes_its_sequence_over_the_select_sequence() {
+        let select = pushed_by(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
+        let mut c = acting(PlayerAction::Move);
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::BalefulHex));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..select.len()], select[..]);
+        assert_eq!(pushed[select.len()..], pushed_by(seqs::baleful_hex)[..]);
+        assert_eq!(pushed.last().map(|e| e.step), Some(StepId::BalefulHex));
+    }
+
     /// `dispatch_player_action_block_pushes_block_sequence` and its siblings (treacherous,
     /// throw keg, furious outburst): the generators are not there. Every action outside the ported arms is unported and changes
     /// nothing.
@@ -961,6 +980,7 @@ mod tests {
             PlayerAction::RaidingParty,
             PlayerAction::AutoGazeZoat,
             PlayerAction::ThrowKeg,
+            PlayerAction::BalefulHex,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {

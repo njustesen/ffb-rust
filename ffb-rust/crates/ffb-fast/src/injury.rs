@@ -281,6 +281,11 @@ pub mod kind {
     /// PRONE. It packs as the fourth code of the fourth kind bit without an attacker (that code
     /// with an attacker is [`SABOTAGED`]).
     pub const KEG_HIT: u8 = 27;
+    /// `InjuryTypeBombWithModifierForSpp` ("bombForSpp", the bomb of a bombardier with
+    /// `grantsSppFromSpecialActionsCas` on a player of the other team): the bombardier is the
+    /// result's attacker (never none); only with the apothecary mode SPECIAL_EFFECT, in which it
+    /// packs as the fourth code with an attacker (the plain [`BOMB`] has none).
+    pub const BOMB_FOR_SPP: u8 = 28;
 
     /// The kinds from this one on set the fourth kind bit (bit 26 of a packed result); the two
     /// low kind bits are the kind less this.
@@ -383,6 +388,9 @@ impl Injury {
         } else if self.kind == kind::KEG_HIT {
             // SABOTAGED's code, without an attacker.
             (kind::SABOTAGED - kind::EXT) as i32 | 8
+        } else if self.kind == kind::BOMB_FOR_SPP {
+            // BOMB's code, with an attacker.
+            kind::SPECIAL_CODE
         } else if self.kind >= kind::EXT {
             (self.kind - kind::EXT) as i32 | 8
         } else if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
@@ -484,6 +492,7 @@ impl Injury {
         } else if v >> 23 & 3 == kind::SPECIAL_CODE {
             match kind::special_of(mode) {
                 Some(kind::DODGE_FOR_SPP) if attacker == 0 => kind::DROP_JUMP,
+                Some(kind::BOMB) if attacker != 0 => kind::BOMB_FOR_SPP,
                 Some(k) => k,
                 None => return None,
             }
@@ -743,7 +752,7 @@ impl Sfc {
                 }
                 Some(d)
                     if matches!(d.injury.mode, ApothecaryMode::SpecialEffect)
-                        && d.injury.kind == kind::BOMB
+                        && matches!(d.injury.kind, kind::BOMB | kind::BOMB_FOR_SPP)
                         && d.already_dropped
                         && !d.requires_armour_break
                         && !d.end_turn_without_knockdown =>
@@ -2126,10 +2135,24 @@ pub fn handle_chainsaw<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
 /// `None`, no die drawn: a defender who is not plain but for a chainsaw and those two
 /// properties (the bomb adds no armour modifier); and as [`handle_fall`] for the outcome. (A
 /// niggling injury: as [`handle_crowd_push`].)
-pub fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
-    if defender as usize >= SLOTS {
+///
+/// With a `bombardier` (not `NO_SLOT`): `InjuryTypeBombWithModifierForSpp`, the bombardier the
+/// result's attacker ([`kind::BOMB_FOR_SPP`]). It is caused by the opponent, so the injury roll
+/// has the attacker's injury modifiers (BOMB_INJURY_ATTACKER_BY_CAUSE): his Mighty Blow when he
+/// is not distracted (bb2025 `find_injury_modifiers` with no stab, foul or vomit; no other
+/// attacker skill applies to it). The type is no modification's, so only Dwarfen Grit counts.
+pub fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, bombardier: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS || (bombardier != NO_SLOT && bombardier as usize >= SLOTS) {
         return None;
     }
+    let mighty_blow = if bombardier == NO_SLOT {
+        0
+    } else {
+        let a = &ctx.pos.players[bombardier as usize];
+        let distracted = ctx.pos.board.state(bombardier).is_some_and(|s| s.is_distracted());
+        if a.has_skill(SkillId::MightyBlow) && !distracted { a.mighty_blow as i32 } else { 0 }
+    };
+    let k = if bombardier == NO_SLOT { kind::BOMB } else { kind::BOMB_FOR_SPP };
     let d = &ctx.pos.players[defender as usize];
     let ball_and_chain = d.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
     let convert_stun = d.has_prop(prop::CONVERT_STUN_TO_K_O);
@@ -2139,14 +2162,14 @@ pub fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> 
     if !held {
         return None;
     }
-    let hit = Injury { defender, mode: ApothecaryMode::SpecialEffect, kind: kind::BOMB, ..Injury::FALL };
+    let hit = Injury { defender, mode: ApothecaryMode::SpecialEffect, attacker: bombardier, kind: k, ..Injury::FALL };
     if !ball_and_chain && !armour_roll(ctx, defender, 0) {
         return evaluated(&ctx.pos, hit);
     }
     if !ball_and_chain && grit_blocks(&ctx.pos, defender) {
         return None;
     }
-    let base = injury_roll(ctx, defender, 0)?;
+    let base = injury_roll(ctx, defender, mighty_blow)?;
     evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 
@@ -3283,6 +3306,38 @@ mod tests {
         for mode in [ApothecaryMode::Attacker, ApothecaryMode::ThrownPlayer, ApothecaryMode::HitPlayer] {
             let i = Injury { defender: 3, mode, base: PRONE, armor_broken: false, attacker: NO_SLOT, request: false, kind: kind::KEG_HIT };
             assert_ne!(Injury::unpack(i.pack()).map(|i| i.kind), Some(kind::KEG_HIT));
+        }
+    }
+
+    /// injury_type_bomb_with_modifier_for_spp.rs (`is_worth_spps_and_caused_by_opponent`: the
+    /// bombardier is the attacker; `StepSpecialEffect` passes the mode SPECIAL_EFFECT):
+    /// BOMB_FOR_SPP packs with its attacker in the mode SPECIAL_EFFECT, in results and in the
+    /// bomb's steady-footing context; without an attacker the code is the plain BOMB's.
+    #[test]
+    fn the_bomb_for_spp_kind_packs() {
+        for base in [PRONE, STUNNED, KNOCKED_OUT, BADLY_HURT, SERIOUS_INJURY, RIP, RESERVE] {
+            for (defender, attacker) in [(40, 1), (3, 63), (63, 0)] {
+                for request in [false, true] {
+                    let i = Injury {
+                        defender,
+                        mode: ApothecaryMode::SpecialEffect,
+                        base,
+                        armor_broken: base != PRONE,
+                        attacker,
+                        request,
+                        kind: kind::BOMB_FOR_SPP,
+                    };
+                    assert_eq!(Injury::unpack(i.pack()), Some(i), "{i:?}");
+                    let [lo, hi] = i.words();
+                    assert_eq!(Injury::of_words(lo, hi), Some(i));
+                    for (was_active, causes_turnover) in [(false, false), (true, false), (false, true), (true, true)] {
+                        let s = Sfc::DropFromBomb { injury: i, was_active, causes_turnover };
+                        assert_eq!(Sfc::unpack(s.pack()), Some(s));
+                    }
+                    let plain = Injury { attacker: NO_SLOT, ..i };
+                    assert_eq!(Injury::unpack(plain.pack()).map(|i| i.kind), Some(kind::BOMB));
+                }
+            }
         }
     }
 

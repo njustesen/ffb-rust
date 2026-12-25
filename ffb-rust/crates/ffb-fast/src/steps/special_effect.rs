@@ -12,10 +12,12 @@
 //! (`injury::Sfc::DropFromBomb`: the active flag from before and whether the drop causes the
 //! turnover, `causes_turnover`); the bomb's END_TURN waits for that drop.
 //!
+//! A bomb that gives its bombardier SPP (`InjuryTypeBombWithModifierForSpp`: a bombardier with
+//! `grantsSppFromSpecialActionsCas` hits a player of the other team) has the bombardier as the
+//! injury's attacker (`injury::kind::BOMB_FOR_SPP`).
+//!
 //! Unported, each at its branch: the effects other than the bomb (lightning, fireball, zap);
-//! a bomb that gives its bombardier SPP (`InjuryTypeBombWithModifierForSpp`: a bombardier with
-//! `grantsSppFromSpecialActionsCas` hits a player of the other team); an injury
-//! `injury::handle_bomb` does not hold.
+//! an injury `injury::handle_bomb` does not hold.
 //!
 //! Payload: the failure label, the player (slot + 1), `rollForEffect`, the effect (its index in
 //! [`seqs::special_effect_key::NAMES`] + 1, 0 = none).
@@ -75,13 +77,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let pos = &ctx.pos;
     let bomber = pos.g.original_bombardier;
-    if bomber != NO_SLOT
+    // `bombardier_gets_spp`: the bomb of the other team's bombardier with the property is
+    // `InjuryTypeBombWithModifierForSpp`, the bombardier its attacker.
+    let for_spp = bomber != NO_SLOT
+        && (bomber as usize) < SLOTS
         && is_home_slot(bomber) != is_home_slot(slot)
-        && pos.players[bomber as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
-    {
-        return Flow::Unported;
-    }
-    let Some(injury) = handle_bomb(ctx, slot) else { return Flow::Unported };
+        && pos.players[bomber as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS);
+    let Some(injury) = handle_bomb(ctx, slot, if for_spp { bomber } else { NO_SLOT }) else { return Flow::Unported };
     let causes_turnover = causes_turnover(&ctx.pos, slot, is_standing);
     fx.publish(ParamKey::SteadyFootingContext, Sfc::DropFromBomb { injury, was_active, causes_turnover }.pack());
     Flow::Next
@@ -318,7 +320,69 @@ mod tests {
         assert_eq!(kinds, [true, true]);
     }
 
-    /// The other effects and the bombardier who gets SPP are not played; the parameters
+    /// The bombardier who gets SPP (`bombardierGetsSpp`: the other team's player hit, the
+    /// bombardier with `grantsSppFromSpecialActionsCas`): `InjuryTypeBombWithModifierForSpp`,
+    /// the bombardier its attacker; his Mighty Blow adds to the injury roll
+    /// (injury_type_bomb_with_modifier_for_spp.rs
+    /// `attacker_mighty_blow_applies_because_bomb_for_spp_is_caused_by_opponent`,
+    /// `armor_save_results_in_prone`, `armor_break_results_in_injury_roll`); a team-mate hit
+    /// is the plain bomb.
+    #[test]
+    fn the_bombardier_who_gets_spp_is_the_attacker() {
+        let violent = |c: &mut Ctx<SeededDice>, mighty_blow: bool| {
+            let mut set = SkillSet::EMPTY;
+            set.insert(SkillId::ViolentInnovator);
+            if mighty_blow {
+                set.insert(SkillId::MightyBlow);
+            }
+            c.pos.players[BOMBER as usize].set_skills(set);
+            c.pos.players[BOMBER as usize].mighty_blow = 1i8;
+            assert!(c.pos.players[BOMBER as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS));
+        };
+        let mut seen = [false; 3];
+        for seed in 0..80 {
+            let mut c = game(seed);
+            violent(&mut c, false);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut step(OPP, false), &mut fx), Flow::Next);
+            let Some(Sfc::DropFromBomb { injury, .. }) = context(&fx) else { panic!() };
+            assert_eq!((injury.defender, injury.attacker, injury.kind), (OPP, BOMBER, kind::BOMB_FOR_SPP));
+            assert_eq!(crate::injury::Injury::unpack(injury.pack()), Some(injury));
+            // The same dice with Mighty Blow: the injury total one higher.
+            let mut m = game(seed);
+            violent(&mut m, true);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut m, &mut step(OPP, false), &mut fx), Flow::Next);
+            let Some(Sfc::DropFromBomb { injury: with, .. }) = context(&fx) else { panic!() };
+            assert_eq!(with.armor_broken, injury.armor_broken);
+            if !injury.armor_broken {
+                assert_eq!((injury.base, with.base), (PRONE, PRONE));
+                seen[0] = true;
+            } else if with.base != injury.base {
+                seen[1] = true;
+            } else {
+                seen[2] = true;
+            }
+            // A distracted bombardier's Mighty Blow adds nothing.
+            let mut d = game(seed);
+            violent(&mut d, true);
+            d.pos.board.set_state(BOMBER, PState(STANDING | BIT_ACTIVE | crate::pstate::BIT_CONFUSED));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut d, &mut step(OPP, false), &mut fx), Flow::Next);
+            let Some(Sfc::DropFromBomb { injury: distracted, .. }) = context(&fx) else { panic!() };
+            assert_eq!(distracted.base, injury.base);
+        }
+        assert!(seen[0] && seen[1], "{seen:?}");
+        // A team-mate hit: the plain bomb.
+        let mut c = game(1);
+        violent(&mut c, true);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(MATE, false), &mut fx), Flow::Next);
+        let Some(Sfc::DropFromBomb { injury, .. }) = context(&fx) else { panic!() };
+        assert_eq!((injury.attacker, injury.kind), (NO_SLOT, kind::BOMB));
+    }
+
+    /// The other effects are not played; the parameters
     /// (`set_parameter_player_id`, `set_parameter_roll_for_effect`, `set_parameter_goto_label`,
     /// `set_parameter_special_effect_key`).
     #[test]
@@ -327,12 +391,6 @@ mod tests {
         let mut e = step(MATE, false);
         e.p[EFFECT] = 2;
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
-        let mut c = game(1);
-        let mut set = SkillSet::EMPTY;
-        set.insert(SkillId::ViolentInnovator);
-        c.pos.players[BOMBER as usize].set_skills(set);
-        assert!(c.pos.players[BOMBER as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS));
-        assert_eq!(start(&mut c, &mut step(OPP, false), &mut Fx::new()), Flow::Unported);
         assert_eq!(start(&mut game(1), &mut step(MATE, false), &mut Box::new(Fx::new())), Flow::Next);
         let e = step(OPP, true);
         assert_eq!(e.p[..4], [Label::END_SPECIAL_EFFECT as i16, OPP as i16 + 1, 1, special_effect_key::BOMB as i16 + 1]);
