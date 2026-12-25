@@ -371,11 +371,20 @@ pub fn unused_pass_skill(pos: &Position) -> bool {
 /// [`offer`] with the answer to its first term given: `action_skill`, whether the acting
 /// player has an unused skill that re-rolls the action.
 pub fn offer_with(pos: &Position, action_skill: bool) -> Offer {
+    offer_core(pos, action_skill, true)
+}
+
+/// [`offer`] for a passive re-roll action (`is_passive_re_roll_action`: SWOOP_DISTANCE,
+/// SWOOP_DIRECTION), for which `pro_offer` lists no Pro.
+pub fn offer_passive(pos: &Position) -> Offer {
+    offer_core(pos, unused_action_skill(pos, action::NONE).is_some(), false)
+}
+
+fn offer_core(pos: &Position, action_skill: bool, pro: bool) -> Offer {
     let slot = pos.acting.slot;
     if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) || !pos.is_active_team(slot) {
         return Offer::Unknown;
     }
-    let p = &pos.players[slot as usize];
     if action_skill {
         return Offer::Asked;
     }
@@ -389,10 +398,48 @@ pub fn offer_with(pos: &Position, action_skill: bool) -> Offer {
     if turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, slot, turn, 1) {
         return Offer::Asked;
     }
-    if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) && !pos.board.state(slot).is_some_and(|s| s.has_used_pro()) {
-        return Offer::Unknown;
+    if !pro {
+        return Offer::None;
     }
-    Offer::None
+    // `pro_offer`: Pro alone raises the offer (recorded as the team re-roll).
+    match pro_available(pos, slot) {
+        Some(true) => Offer::Asked,
+        Some(false) => Offer::None,
+        None => Offer::Unknown,
+    }
+}
+
+/// `RollMechanic::is_pro_re_roll_available` (bb2025) for `slot`: Pro (the property), unused
+/// this turn, not during DUMP_OFF_PASS_BLOCK, and `eligible_for_pro`: the acting player, not
+/// prone or stunned, in REGULAR, BLITZ, BOMB_HOME or BOMB_AWAY (in a bomb turn only the original
+/// bombardier), and either not standing up or acted (`has_acted_ignoring_negative_traits` with
+/// FORGONE_COUNTS_AS_ACTED: moved, fouled, blocked, passed, forgone, or a used skill that is no
+/// negative trait). `None`, not decided: a player who stood up, did none of these and used a
+/// skill this activation (the negative-trait table is not held).
+pub fn pro_available(pos: &Position, slot: Slot) -> Option<bool> {
+    if slot == NO_SLOT || !pos.players[slot as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN) {
+        return Some(false);
+    }
+    let Some(state) = pos.board.state(slot) else { return None };
+    let mode = pos.g.turn_mode;
+    if state.has_used_pro()
+        || mode == TurnMode::DumpOffPassBlock
+        || pos.acting.slot != slot
+        || state.is_prone_or_stunned()
+        || !matches!(mode, TurnMode::Regular | TurnMode::Blitz | TurnMode::BombHome | TurnMode::BombAway)
+        || (crate::injury::is_bomb_turn(mode) && pos.g.original_bombardier != slot)
+    {
+        return Some(false);
+    }
+    use crate::state::ap;
+    const ACTED: u32 = ap::HAS_MOVED | ap::HAS_FOULED | ap::HAS_BLOCKED | ap::HAS_PASSED | ap::FORGONE;
+    if !pos.acting.flag(ap::STANDING_UP) || pos.acting.flags & ACTED != 0 {
+        return Some(true);
+    }
+    if pos.acting.used_skills == crate::state::SkillSet::EMPTY {
+        return Some(false);
+    }
+    None
 }
 
 /// The team half of `ask_for_re_roll_modifier_choice_for` (`find_team_re_roll_properties`) for
@@ -485,10 +532,12 @@ pub fn choice(pos: &Position, a: i16, canceled: bool) -> Choice {
     {
         return Choice::Asked(Bare::Team);
     }
-    if pro {
-        return Choice::Unknown;
+    // `pro_offer` (recorded as the team re-roll, which a bare accept uses).
+    match pro_available(pos, slot) {
+        Some(true) => Choice::Asked(Bare::Team),
+        Some(false) => Choice::None,
+        None => Choice::Unknown,
     }
-    Choice::None
 }
 
 /// `is_special_re_roll_source_available` for the first drive bonus source with re-rolls left
@@ -1005,12 +1054,30 @@ mod tests {
         assert_eq!(offer(&p, action::BONE_HEAD, false), Offer::None);
     }
 
-    /// What is not decided: Pro alone, the pass-block modes, a player of the other team.
+    /// `pro_offer` with `is_pro_re_roll_available` and skill_mechanic.rs
+    /// `eligible_for_pro_counts_a_used_non_negative_skill_of_a_stood_up_player`: Pro alone raises
+    /// the offer; a player who stood up and did nothing is not eligible; one who stood up and
+    /// used a skill is not decided here (the negative-trait table); outside the four turn modes
+    /// no Pro. What is not decided either: the pass-block modes, a player of the other team.
     #[test]
     fn pro_alone_and_the_special_turn_modes_are_unknown() {
         let mut p = pos(&[]);
         p.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
+        assert_eq!(offer(&p, action::RUSH, false), Offer::Asked);
+        assert_eq!(choice(&p, action::RUSH, false), Choice::Asked(Bare::Team));
+        p.acting.set_flag(crate::state::ap::STANDING_UP, true);
+        assert_eq!(offer(&p, action::RUSH, false), Offer::None);
+        p.acting.used_skills.insert(SkillId::Dodge);
         assert_eq!(offer(&p, action::RUSH, false), Offer::Unknown);
+        p.acting.set_flag(crate::state::ap::HAS_MOVED, true);
+        assert_eq!(offer(&p, action::RUSH, false), Offer::Asked);
+        p.g.turn_mode = TurnMode::Kickoff;
+        assert_eq!(offer(&p, action::RUSH, false), Offer::None);
+        p.g.turn_mode = TurnMode::Regular;
+        // A passive action lists no Pro.
+        assert_eq!(offer_passive(&p), Offer::None);
+        p.acting.flags = 0;
+        p.acting.used_skills = crate::state::SkillSet::EMPTY;
         // Pro used this activation: no offer.
         p.board.set_state(P, PState(STANDING | BIT_ACTIVE | BIT_USED_PRO));
         assert_eq!(offer(&p, action::RUSH, false), Offer::None);
@@ -1278,7 +1345,8 @@ mod tests {
         let mut p = pos(&[SkillId::Dodge]);
         p.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
         assert_eq!(choice(&p, action::DODGE, false), Choice::Asked(Bare::Unknown));
-        assert_eq!(choice(&p, action::DODGE, true), Choice::Unknown);
+        // Pro alone (`pro_offer`, recorded as the team re-roll).
+        assert_eq!(choice(&p, action::DODGE, true), Choice::Asked(Bare::Team));
         p.turn[0].rerolls = 1;
         assert_eq!(choice(&p, action::DODGE, true), Choice::Asked(Bare::Team));
         p.g.home_playing = false;

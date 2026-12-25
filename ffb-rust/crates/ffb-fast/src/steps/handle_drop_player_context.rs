@@ -9,8 +9,12 @@
 //! name, `injury::kind::context_label`: DEFENDER_DROPPED for a stab and a vomit on the
 //! defender, ATTACKER_DROPPED for a vomit on the vomiter), else on.
 //!
+//! A Ball and Chain player is not placed prone: `drop_player` publishes his own injury
+//! (`injury::handle_ball_and_chain`) ahead of everything else.
+//!
 //! Unported: a context of another kind (`Recv::Unknown`: a label of its own, a victim state
-//! key), a Ball and Chain player placed prone, and the Pro answer.
+//! key), a Ball and Chain player whose injury `handle_ball_and_chain` does not hold, and the
+//! Pro answer.
 //!
 //! The context is taken (consumed) and rests in two words the engine's JSON has no field for,
 //! from DROP_PLAYER_CONTEXT to `start` in the same run. SUCCESSFUL_PRO is consumed as in the
@@ -48,9 +52,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let Some(c) = context(e) else { return Flow::Next };
     e.p[CONTEXT_LOW] = 0;
     e.p[CONTEXT_HIGH] = 0;
-    let pos = &mut ctx.pos;
     if !c.already_dropped && (!c.requires_armour_break || c.injury.armor_broken) {
-        if drop_player(pos, fx, c.injury.defender, c.eligible_for_safe_pair_of_hands, c.injury.mode).is_err() {
+        if drop_player(ctx, fx, c.injury.defender, c.eligible_for_safe_pair_of_hands, c.injury.mode).is_err() {
             return Flow::Unported;
         }
         if c.end_turn {
@@ -60,6 +63,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         fx.publish(ParamKey::EndTurn, 1);
     }
     fx.publish(ParamKey::InjuryResult, c.injury.pack());
+    let pos = &mut ctx.pos;
     let jumping = pos.acting.flag(ap::JUMPING);
     if update_move_squares(pos, jumping).is_err() {
         return Flow::Unported;

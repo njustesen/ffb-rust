@@ -26,7 +26,8 @@
 //! Unported: labels other than DEFENDER_DROPPED on success and ATTACKER_DROPPED on failure; a
 //! fire without a defender; the property without the skill; an offer `reroll::offer` or a
 //! source `reroll::use_source` does not decide; a fire `injury::handle_breathe_fire` does not
-//! hold (the "for SPP" type among them); a Ball and Chain defender placed prone.
+//! hold (the "for SPP" type among them); a Ball and Chain defender whose own injury
+//! `injury::handle_ball_and_chain` does not hold.
 //!
 //! Payload: the three labels, `using_breathe_fire`, the re-roll state ([`RR`], `reroll`
 //! convention, shift 0) and the result `status` above it.
@@ -154,11 +155,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             Flow::Goto(Label::from_u8(e.p[GOTO_ON_END] as u8))
         }
         _ => {
-            if ctx.pos.players[defender as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) {
-                return Flow::Unported;
-            }
             remove_selected_blitz_target(ctx, defender);
-            if drop_player(&mut ctx.pos, fx, defender, true, ApothecaryMode::Defender).is_err() {
+            // A Ball and Chain defender takes his own injury instead (`drop_player`).
+            if drop_player(ctx, fx, defender, true, ApothecaryMode::Defender).is_err() {
                 return Flow::Unported;
             }
             Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8))
@@ -399,7 +398,8 @@ mod tests {
         assert_eq!(c.pos.turn[0].rerolls, 1);
     }
 
-    /// The refusals: other labels, no defender, a Ball and Chain defender placed prone.
+    /// The refusals: other labels, no defender, a Ball and Chain defender whose injury is not
+    /// held.
     #[test]
     fn the_fires_not_held_are_unported() {
         let mut c = ctx(true);
@@ -413,6 +413,9 @@ mod tests {
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::BallAndChain);
         c.pos.players[DEF as usize].set_skills(skills);
+        // (A Ball and Chain defender's own injury is held, `injury::handle_ball_and_chain`, but
+        // not with a niggling injury.)
+        c.pos.players[DEF as usize].niggling = 1;
         assert_eq!(start(&mut c, &mut step(true), &mut Box::new(Fx::new())), Flow::Unported);
     }
 

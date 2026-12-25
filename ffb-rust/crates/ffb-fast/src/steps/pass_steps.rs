@@ -629,8 +629,14 @@ pub mod dispatch_passing {
 /// a skill-use answer acts by the skill it names (`command`), a declined or unusable re-roll
 /// lets the first result stand.
 ///
+/// The dump-off: the blocked defender throws (not the acting player, not on the playing team);
+/// a failed dump-off is offered nothing when he has neither Pass nor an unused single-die skill
+/// (the team re-roll, the mascot and Pro are not his).
+///
 /// Unported, each at its branch: no thrower or thrower action (the step waits); a thrower who
-/// is not the acting player or does not PASS (bombs, the dump-off); a thrower who passes to a
+/// neither PASSes or bombs as the acting player nor dumps off; a failed dump-off of a thrower
+/// with Pass or an unused single-die skill (the question would be spent on him), a dump-off
+/// step loaded with a re-roll state; a thrower who passes to a
 /// partner without modifiers; a failed pass of a thrower who can add his strength to the pass
 /// (the result is asked about), and an answer that names that skill; an offer
 /// `reroll::offer_with` does not decide; USING_MODIFYING_SKILL.
@@ -704,11 +710,21 @@ pub mod pass {
         let Some(thrower_action) = pos.g.thrower_action else {
             return Flow::Unported;
         };
-        if thrower == NO_SLOT || thrower != pos.acting.slot || !matches!(thrower_action, PlayerAction::Pass | PlayerAction::ThrowBomb) {
+        // The acting player's PASS or bomb, or the dump-off of the blocked defender (who is not
+        // on the playing team).
+        let dump_off = thrower_action == PlayerAction::DumpOff;
+        if thrower == NO_SLOT
+            || !(dump_off || matches!(thrower_action, PlayerAction::Pass | PlayerAction::ThrowBomb) && thrower == pos.acting.slot)
+            || dump_off && (thrower == pos.acting.slot || pos.is_active_team(thrower))
+        {
             return Flow::Unported;
         }
         let bomb = thrower_action == PlayerAction::ThrowBomb;
         if pos.players[thrower as usize].has_prop(prop::CAN_PASS_TO_PARTNER_WITH_NO_MODIFIERS) {
+            return Flow::Unported;
+        }
+        // A dump-off is never offered a re-roll here (see below): a recorded one is not held.
+        if dump_off && reroll::action_of(e.p[RR], 0) != action::NONE {
             return Flow::Unported;
         }
         // The answer to the re-roll offer.
@@ -793,13 +809,25 @@ pub mod pass {
             }
             PassOutcome::SavedFumble | PassOutcome::Fumble | PassOutcome::Inaccurate => {
                 // The modifying skill (its report, its ride on the re-roll dialog, its own
-                // dialog) is not played.
-                if p.has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) {
+                // dialog) is not played. It is only the acting thrower's (`modifying_skill`).
+                if !dump_off && p.has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) {
                     return Flow::Unported;
                 }
                 // `failed_pass_offers`: not after a declined or unusable re-roll, not twice,
                 // not for a thrower without a passing ability.
-                if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 {
+                if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 && dump_off {
+                    // The thrower is not the acting player and not on the playing team: his Pass
+                    // skill (`pass_skill_offer`, and the re-roll skill `resolve_re_roll_skill`
+                    // finds for him whether used or not) or an unused single-die skill raises a
+                    // question whose answer would be spent on him, which is not held; the team
+                    // re-roll, the mascot and Pro are not his (`re_roll_offer`), and DUMP_OFF
+                    // prohibits the team re-roll anyway.
+                    if p.has_skill(SkillId::Pass)
+                        || reroll::has_unused_skill_with(pos, thrower, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                    {
+                        return Flow::Unported;
+                    }
+                } else if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 {
                     // `pass_skill_offer`: the thrower's skill of regular usage that re-rolls
                     // a pass (Pass alone), once a pass. The re-rolled action is not set yet.
                     if !pos.g.pass_skill_used && p.has_skill(SkillId::Pass) {
@@ -1006,11 +1034,15 @@ pub mod missed_pass {
 /// and the fact that the question was answered live in the pass state (`Scalars::interceptor`,
 /// `Scalars::interceptor_chosen`), as in the engine.
 ///
-/// Unported, each at its branch: a candidate who intercepts easily (the dialog's skill, a flat
-/// 2+; before the question); a failed roll of an interceptor with Consummate Professional
+/// The dump-off (the thrower is the blocked defender, the interceptors the blocker's team), a
+/// thrower whose passes are not intercepted (only players with a skill that cancels it may
+/// try), and a candidate who intercepts easily (his skill rides on the question; only the
+/// answer that names it, which the bridge does not make, rolls the flat 2+) are ported.
+///
+/// Unported, each at its branch: a failed roll of an interceptor with Consummate Professional
 /// (the optional modifier), Pro or an unused skill that re-rolls a single die, or to whom a team
-/// re-roll is offered (after the die); a thrower who does not PASS (bombs, the dump-off) or
-/// whose passes are not intercepted; a pass state without a result; a step that holds anything
+/// re-roll is offered (after the die); a thrower who neither PASSes or bombs as the acting
+/// player nor dumps off; a pass state without a result; a step that holds anything
 /// but its label (a skill, the kept die, a re-roll state: not loaded or turned away); a named
 /// player who cannot intercept; any other command.
 pub mod intercept {
@@ -1044,8 +1076,9 @@ pub mod intercept {
     ];
     pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "selectedAgilityModifierSkills"];
 
-    /// `find_interceptors` without the thrower's "passes are not intercepted": `s` is a player
-    /// of the thrower's opponents on a square, with tackle zones, who may catch, under the ruler.
+    /// `find_interceptors`: `s` is a player of the thrower's opponents (on a dump-off the
+    /// blocker's team) with a skill that cancels the thrower's "passes are not intercepted" if
+    /// he has it, on a square, with tackle zones, who may catch, under the ruler.
     fn can_try(pos: &Position, thrower: Slot, s: Slot) -> bool {
         let from = pos.board.coord(thrower);
         let to = pos.g.pass_coordinate;
@@ -1053,6 +1086,8 @@ pub mod intercept {
         from.is_some()
             && to.is_some()
             && is_home_slot(s) != is_home_slot(thrower)
+            && (!pos.players[thrower as usize].has_prop(prop::PASSES_ARE_NOT_INTERCEPTED)
+                || pos.players[s as usize].has_prop(prop::CANCELS_PASSES_ARE_NOT_INTERCEPTED))
             && c.is_some()
             && pos.board.state(s).is_some_and(|st| st.has_tacklezones())
             && !pos.players[s as usize].has_prop(prop::PREVENT_CATCH)
@@ -1127,26 +1162,18 @@ pub mod intercept {
             fx.publish(ParamKey::InterceptorId, NO_PLAYER as i32);
             return label;
         }
-        // The players who cancel "passes are not intercepted" are not told apart; a pass that
-        // is not the acting player's PASS has its own terms (the bomb modifier, the re-roll
-        // team of a dump-off); the modifiers read the pass state's result.
-        if pos.players[thrower as usize].has_prop(prop::PASSES_ARE_NOT_INTERCEPTED)
-            || !matches!(pos.g.thrower_action, Some(PlayerAction::Pass) | Some(PlayerAction::ThrowBomb))
-            || thrower != pos.acting.slot
+        // A pass that is neither the acting player's PASS or bomb nor a dump-off is not held;
+        // the modifiers read the pass state's result.
+        let dump_off = pos.g.thrower_action == Some(PlayerAction::DumpOff);
+        if !(dump_off || matches!(pos.g.thrower_action, Some(PlayerAction::Pass) | Some(PlayerAction::ThrowBomb)) && thrower == pos.acting.slot)
             || pos.g.pass_result == pass_result::NONE
         {
             return Flow::Unported;
         }
         if !pos.g.interceptor_chosen {
-            // A candidate who intercepts easily goes on the dialog and makes the roll a flat 2+
-            // (`interception_skill`); not played here.
-            let mut s = 0;
-            while s < SLOTS {
-                if can_try(pos, thrower, s as Slot) && pos.players[s].has_prop(prop::CAN_INTERCEPT_EASILY) {
-                    return Flow::Unported;
-                }
-                s += 1;
-            }
+            // A candidate who intercepts easily only puts his skill on the dialog: the roll is a
+            // flat 2+ only for the answer that names it, which is not held (the bridge has no
+            // action for it), so every answer here leaves `interception_skill` empty.
             // The interception question (`enter_interception_mode`).
             pos.g.pass_old_turn_mode = Some(pos.g.turn_mode);
             set_turn_mode(pos, TurnMode::Interception);
@@ -1221,7 +1248,8 @@ pub mod intercept {
 /// The engine step has no JSON field; what it receives (PASS_ACCURATE, CATCHER_ID) is kept in
 /// `Entry::phase`: bit 7 the accurate pass, the bits below the catcher as slot + 1.
 ///
-/// Unported: a bomb; a pass that left the pitch (the throw-in).
+/// An inaccurate pass that left the pitch: the throw-in (THROW_IN from the pass coordinate,
+/// the ball moving). Nothing is unported.
 pub mod resolve_pass {
     use crate::board::{Slot, NO_SLOT, SLOTS};
     use crate::dice::Dice;
@@ -1297,7 +1325,15 @@ pub mod resolve_pass {
             }
         } else {
             if pos.g.out_of_bounds {
-                return Flow::Unported;
+                // The throw-in from the pass coordinate (the ball stays where the scatter left
+                // it).
+                pos.g.ball_moving = true;
+                fx.publish(ParamKey::CatchScatterThrowInMode, (mode::THROW_IN - 1) as i32);
+                if target.is_some() {
+                    fx.publish(ParamKey::ThrowInCoordinate, target.pack() as i32);
+                }
+                fx.publish(ParamKey::PassAccurate, 0);
+                return Flow::Next;
             }
             if target.is_some() {
                 pos.g.ball = target;
@@ -2344,13 +2380,16 @@ mod tests {
         assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut fx), Flow::Next);
         assert_eq!(published(&fx), vec![(ParamKey::InterceptorId, OPP as i32), (ParamKey::InterceptionSuccessful, 1)]);
         assert_eq!((c.pos.g.turn_mode, c.pos.g.interceptor, c.pos.g.ball_moving, c.dice.1), (TurnMode::Regular, OPP, false, 1));
-        // A candidate who intercepts easily is not asked here.
-        let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
+        // `yoink_is_offered_used_once_and_marked_used`, the half without the skill named: a
+        // candidate who intercepts easily is asked as anyone; a bare accept rolls as usual (the 4
+        // fails, no flat 2+) and leaves his skill unused.
+        let (mut c, mut e) = intercept_rig(&[4], pass_result::INACCURATE);
         c.pos.players[OPP as usize].set_skills(skills(&[SkillId::Yoink]));
-        if c.pos.players[OPP as usize].has_prop(prop::CAN_INTERCEPT_EASILY) {
-            assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
-            assert_eq!(c.pos.g.turn_mode, TurnMode::Regular);
-        }
+        assert!(c.pos.players[OPP as usize].has_prop(prop::CAN_INTERCEPT_EASILY));
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::Interception);
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new()), Flow::Goto(Label::RESOLVE_PASS));
+        assert!(!c.pos.used[OPP as usize].has(SkillId::Yoink));
         // The accurate pass is +3: the 5 fails. A fumbled one has no modifier: a 2 fails.
         for (result, die) in [(pass_result::ACCURATE, &[5][..]), (pass_result::FUMBLE, &[2][..])] {
             let die: &'static [i32] = if die[0] == 5 { &[5] } else { &[2] };
@@ -2391,6 +2430,34 @@ mod tests {
         c.pos.board.set_state(OPP + 1, PState(STANDING));
         assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
         assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, OPP as i16, 0), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_intercept.rs `a_bb2025_cloud_burster_thrower_has_no_interceptors_but_a_bb2020_one_does`
+    /// (the bb2025 half): nobody may intercept a Cloud Burster's pass but a player with a skill
+    /// that cancels it (Very Long Legs); `dump_off_interceptors_are_the_throwers_opponents`:
+    /// the blocked defender's dump-off is intercepted by the blocker's team.
+    #[test]
+    fn who_may_intercept_cloud_burster_and_a_dump_off() {
+        use crate::state::pass_result;
+        let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
+        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::CloudBurster]));
+        assert!(c.pos.players[THROWER as usize].has_prop(prop::PASSES_ARE_NOT_INTERCEPTED));
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Goto(Label::RESOLVE_PASS));
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::VeryLongLegs]));
+        assert!(c.pos.players[OPP as usize].has_prop(prop::CANCELS_PASSES_ARE_NOT_INTERCEPTED));
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        // The dump-off: the thrower (away) is not the acting player (home).
+        let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
+        c.pos.board.set_coord(THROWER, Coord::new(3, 3));
+        c.pos.board.set_coord(OPP, Coord::new(10, 7));
+        c.pos.board.set_coord(MATE, Coord::new(13, 7));
+        c.pos.g.thrower = OPP;
+        c.pos.g.thrower_action = Some(PlayerAction::DumpOff);
+        c.pos.g.turn_mode = TurnMode::DumpOff;
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.pass_old_turn_mode), (TurnMode::Interception, Some(TurnMode::DumpOff)));
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 0, 0), &mut Fx::new()), Flow::Goto(Label::RESOLVE_PASS));
+        assert_eq!(c.pos.g.turn_mode, TurnMode::DumpOff);
     }
 
     /// `InterceptionModifierFactory` (bb2025 collection, skill modifiers).
@@ -2494,9 +2561,18 @@ mod tests {
         assert_eq!(resolve(&mut c, false, NO_SLOT), (Flow::Next, vec![missed, (ParamKey::PassAccurate, 0)]));
         assert_eq!((c.pos.g.ball, c.pos.g.ball_moving), (Coord::new(12, 9), true));
 
+        // `missed_pass_out_of_bounds_publishes_throw_in_not_catch_missed_pass`: the throw-in
+        // from the pass coordinate; the ball stays where it is, moving.
         let mut c = game(PlayerAction::Pass);
         c.pos.g.out_of_bounds = true;
-        assert_eq!(resolve(&mut c, false, NO_SLOT).0, Flow::Unported);
+        c.pos.g.pass_coordinate = Coord::new(12, 0);
+        let ball = c.pos.g.ball;
+        let throw_in = (ParamKey::CatchScatterThrowInMode, (mode::THROW_IN - 1) as i32);
+        assert_eq!(
+            resolve(&mut c, false, NO_SLOT),
+            (Flow::Next, vec![throw_in, (ParamKey::ThrowInCoordinate, Coord::new(12, 0).pack() as i32), (ParamKey::PassAccurate, 0)])
+        );
+        assert_eq!((c.pos.g.ball, c.pos.g.ball_moving), (ball, true));
 
         // `accurate_bomb_with_catcher_publishes_catch_accurate_bomb` (no PASS_ACCURATE),
         // `an_inaccurate_bomb_lands_as_a_missed_bomb_from_the_switch_on`,
@@ -2543,5 +2619,36 @@ mod tests {
         assert_eq!(resolve_pass::start(&mut c, &mut e, &mut fx), Flow::Next);
         assert_ne!(c.pos.g.ball, c.pos.board.coord(OPP));
         assert_eq!(resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: 999 }), Recv::Unknown);
+    }
+
+    /// step_pass.rs `a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head`: the
+    /// blocked defender's failed dump-off asks nothing (the blocker's Pass is not his, the team
+    /// re-roll is not his and DUMP_OFF prohibits it); his own Pass would raise a question that
+    /// is not held.
+    #[test]
+    fn a_failed_dump_off_is_offered_nothing() {
+        for own_pass in [false, true] {
+            let mut c = fixed(PlayerAction::Block, &[2]);
+            c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::Pass]));
+            c.pos.board.set_coord(OPP, Coord::new(14, 7));
+            c.pos.board.set_state(OPP, PState(STANDING));
+            c.pos.players[OPP as usize].stats[stat::PA] = 3;
+            if own_pass {
+                c.pos.players[OPP as usize].set_skills(skills(&[SkillId::Pass]));
+            }
+            c.pos.g.home_playing = true;
+            c.pos.g.thrower = OPP;
+            c.pos.g.thrower_action = Some(PlayerAction::DumpOff);
+            c.pos.g.turn_mode = TurnMode::DumpOff;
+            c.pos.g.pass_coordinate = Coord::new(16, 7);
+            let flow = pass::start(&mut c, &mut pass_step(), &mut Fx::new());
+            assert_eq!(c.dice.1, 1);
+            if own_pass {
+                assert_eq!(flow, Flow::Unported);
+            } else {
+                assert!(matches!(flow, Flow::Next | Flow::Goto(Label::MISSED_PASS)), "{flow:?}");
+                assert_ne!(c.pos.g.pass_result, crate::state::pass_result::ACCURATE);
+            }
+        }
     }
 }

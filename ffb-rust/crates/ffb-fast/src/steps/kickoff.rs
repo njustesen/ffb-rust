@@ -916,11 +916,12 @@ pub mod apply_kickoff_result {
     /// random standing players of the team, each drawn from those left (`range`); for each the
     /// APOTHECARY step of the team's mode with a CONSUME_PARAMETER (INJURY_RESULT) below it is
     /// pushed, then the player is stunned (`injury::stun_player`; the parameters the engine
-    /// returns are discarded). A Ball & Chain player (his injury roll) is not held.
+    /// returns are discarded but a Ball & Chain player's injury, which reaches that step).
     fn stun_players<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, home: bool, count: i32) -> Result<(), crate::acting::Unported> {
         use crate::enums::{ApothecaryMode, StepId};
         use crate::steps::{apothecary, consume_parameter};
-        let mode = if home { ApothecaryMode::Home } else { ApothecaryMode::Away } as i16;
+        let apothecary_mode = if home { ApothecaryMode::Home } else { ApothecaryMode::Away };
+        let mode = apothecary_mode as i16;
         let mut standing = [0 as Slot; TEAM_SLOTS];
         let mut n = 0;
         for s in team_slots(home) {
@@ -940,7 +941,7 @@ pub mod apply_kickoff_result {
             let apo = Entry::new(StepId::Apothecary).with(apothecary::APOTHECARY_MODE, mode + 1);
             // The engine's ordered effects (`out.ordered`).
             fx.then_push(&[apo, consume_parameter::injury_result_consumer()]);
-            crate::injury::stun_player(&mut ctx.pos, slot)?;
+            crate::injury::stun_player(ctx, fx, slot, apothecary_mode)?;
         }
         Ok(())
     }
@@ -1955,14 +1956,28 @@ mod tests {
             stunned_total += want.len();
         }
         assert!(stunned_total > 40, "{stunned_total}");
-        // A Ball & Chain player picked: unported.
-        let mut c = ctx();
-        stand(&mut c, 1, Coord::new(5, 5));
-        stand(&mut c, 33, Coord::new(6, 5));
-        for s in [1, 33] {
-            c.pos.players[s] = with_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
+        // A Ball & Chain player picked is not stunned: his own injury reaches the Apothecary
+        // step pushed for him (`injury::stun_player`); with a niggling injury it is not held.
+        for niggling in [0, 1] {
+            let mut c = ctx();
+            stand(&mut c, 1, Coord::new(5, 5));
+            stand(&mut c, 33, Coord::new(6, 5));
+            for s in [1, 33] {
+                c.pos.players[s] = with_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
+                c.pos.players[s].niggling = niggling;
+            }
+            let mut fx = Box::new(Fx::new());
+            let flow = apply(&mut c, result::PITCH_INVASION, &mut fx).0;
+            if niggling == 1 {
+                assert_eq!(flow, Flow::Unported);
+                continue;
+            }
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(fx.pushed().len(), 2 * (0..4).filter_map(|i| fx.published(i)).filter(|p| p.key == ParamKey::InjuryResult).count());
+            for s in [1, 33] {
+                assert_eq!(c.pos.board.state(s as crate::board::Slot).unwrap().base(), crate::pstate::STANDING);
+            }
         }
-        assert_eq!(apply(&mut c, result::PITCH_INVASION, &mut Fx::new()).0, Flow::Unported);
     }
 
     /// step_apply_kickoff_result.rs `weather_change_sets_weather_field`, and the gust: in nice

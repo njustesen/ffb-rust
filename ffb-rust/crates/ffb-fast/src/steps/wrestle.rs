@@ -7,8 +7,11 @@
 //! it, REVERT_END_TURN goes out for an attacker with the ball and both players are placed
 //! prone (`injury::drop_player`), the defender first.
 //!
-//! Unported: a Ball and Chain player placed prone (his injury roll), any command but the
-//! skill-use answer.
+//! A Ball and Chain attacker takes his own injury instead of going prone (`drop_player`).
+//!
+//! Unported: a Ball and Chain defender (`drop_both` adds a second Ball and Chain injury with
+//! the attacker as its attacker, which no injury kind holds), a Ball and Chain attacker whose
+//! injury `injury::handle_ball_and_chain` does not hold, any command but the skill-use answer.
 //!
 //! Payload: the old defender state (`PlayerState` id) and the two answers (value + 1, 0 = not
 //! asked). Nothing is consumed.
@@ -75,13 +78,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // `performWrestle`: REVERT_END_TURN for an attacker with the ball, then both players are
     // placed prone, the defender first (`drop_both`; a Ball and Chain player is not held).
+    // A Ball and Chain defender gets a second injury of his type with the attacker as its
+    // attacker (`drop_both`), which no kind holds.
+    if defender != NO_SLOT && pos.players[defender as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) {
+        return Flow::Unported;
+    }
     if has_ball(pos, attacker) {
         fx.publish(ParamKey::RevertEndTurn, 1);
     }
-    if defender != NO_SLOT && drop_player(pos, fx, defender, true, ApothecaryMode::Defender).is_err() {
+    if defender != NO_SLOT && drop_player(ctx, fx, defender, true, ApothecaryMode::Defender).is_err() {
         return Flow::Unported;
     }
-    if drop_player(pos, fx, attacker, true, ApothecaryMode::Attacker).is_err() {
+    if drop_player(ctx, fx, attacker, true, ApothecaryMode::Attacker).is_err() {
         return Flow::Unported;
     }
     Flow::Next

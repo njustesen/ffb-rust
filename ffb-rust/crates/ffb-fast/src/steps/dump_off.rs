@@ -2,42 +2,49 @@
 //! `ffb-engine/src/step/action/block/step_dump_off.rs`,
 //! `ffb-engine/src/skill_behaviour/bb2025/dump_off_behaviour.rs` (`execute`).
 //!
-//! Ported: the pass block of a dump-off (nothing happens), and the check whether Dump-Off can
-//! be offered (the defender has the skill, holds the ball on his square, is not distracted).
-//! Unported: the offer itself, the dump-off pass, and the return from it (turn mode DUMP_OFF).
+//! Ported: the pass block of a dump-off (nothing happens); the check whether Dump-Off can be
+//! offered (the defender has the skill, holds the ball on his square, is not distracted); the
+//! offer (the step waits for the defender's coach) and its answer (`act::USE_SKILL`); a declined
+//! offer (the target selection is committed); an accepted one: the turn mode is saved and
+//! becomes DUMP_OFF, the selected player (else the defender) throws a DUMP_OFF, the step goes
+//! back on the stack under the Pass sequence; and its return when the pass is done (the turn
+//! mode restored, no thrower).
 //!
-//! Payload: DEFENDER_POSITION. `phase` bits 0-1: `using_dump_off` (0 not asked, 1 no, 2 yes);
-//! bit 2: DEFENDER_POSITION was written by a parameter. A new entry's payload is all zero and
-//! zero is "no position" (the engine step's default); square (0, 0), whose packed word is zero
-//! too, is told apart by the bit. A stack loaded through `FIELDS` has no bit: there a position
-//! of square (0, 0) reads as "none".
-//!
-//! A declined offer commits the target selection. Formerly read as absent; the bridge entered no
-//! position that has one.
+//! Payload: DEFENDER_POSITION; USING (`using_dump_off`: 0 not asked, 1 no, 2 yes); OLD_TURN_MODE
+//! (discriminant + 1, 0 none). `phase` bit 2: DEFENDER_POSITION was written by a parameter. A
+//! new entry's payload is all zero and zero is "no position" (the engine step's default);
+//! square (0, 0), whose packed word is zero too, is told apart by the bit. A stack loaded
+//! through `FIELDS` has no bit: there a position of square (0, 0) reads as "none".
 
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
-use crate::enums::{ParamKey, SkillId, TurnMode};
+use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::rules::Ctx;
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::Position;
+use crate::steps::end_turn::set_turn_mode;
+use crate::steps::hit_and_run::TURN_MODE_NAMES;
 use crate::steps::{Field, FieldKind};
 
 pub const DEFENDER_POSITION: usize = 0;
-/// `Entry::phase` bits 0-1: `using_dump_off`.
-pub const PH_USING_MASK: u8 = 0b11;
-pub const PH_NOT_ASKED: u8 = 0;
-pub const PH_NOT_USING: u8 = 1;
-pub const PH_USING: u8 = 2;
+/// `using_dump_off`: [`NOT_ASKED`], [`NOT_USING`], [`USING`] (the JSON boolean + 1).
+pub const USING: usize = 1;
+pub const NOT_ASKED: i16 = 0;
+pub const NOT_USING: i16 = 1;
+pub const USING_IT: i16 = 2;
+/// `old_turn_mode`: discriminant + 1, 0 = none.
+pub const OLD_TURN_MODE: usize = 2;
 /// `Entry::phase` bit: DEFENDER_POSITION arrived as a parameter.
 pub const PH_POSITION_WRITTEN: u8 = 1 << 2;
 
-pub const FIELDS: &[Field] = &[Field::new("defenderPosition", DEFENDER_POSITION, FieldKind::Coord, 0).written(PH_POSITION_WRITTEN)];
-/// `usingDumpOff: false` loads as "not asked": the engine step never stays on the stack with
-/// it (it is set on the way to the next step).
-pub const UNSET: &[&str] = &["usingDumpOff", "oldTurnMode"];
+pub const FIELDS: &[Field] = &[
+    Field::new("defenderPosition", DEFENDER_POSITION, FieldKind::Coord, 0).written(PH_POSITION_WRITTEN),
+    Field::flag("usingDumpOff", USING).plus_one(),
+    Field::new("oldTurnMode", OLD_TURN_MODE, FieldKind::Names(TURN_MODE_NAMES), 0).plus_one(),
+];
+pub const UNSET: &[&str] = &[];
 
 /// `can_use_dump_off` for bb2025.
 fn can_use_dump_off(pos: &Position, e: &Entry) -> bool {
@@ -62,32 +69,62 @@ fn can_use_dump_off(pos: &Position, e: &Entry) -> bool {
 }
 
 /// `start` (`execute_step` → `dump_off_behaviour::execute`).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-    let pos = &ctx.pos;
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
     // Pass blockers moving during a dump-off trigger no second one.
     if pos.g.turn_mode == TurnMode::DumpOffPassBlock {
         return Flow::Next;
     }
-    // The pass is done: the turn mode before it is not held.
+    // The pass is done: the turn mode before it comes back, nobody throws.
     if pos.g.turn_mode == TurnMode::DumpOff {
-        return Flow::Unported;
+        if e.p[OLD_TURN_MODE] != 0 {
+            set_turn_mode(pos, TurnMode::from_u8(e.p[OLD_TURN_MODE] as u8 - 1));
+        }
+        pos.g.thrower = NO_SLOT;
+        return Flow::Next;
     }
-    match e.phase & PH_USING_MASK {
-        PH_NOT_ASKED => {
+    match e.p[USING] {
+        NOT_ASKED => {
             if can_use_dump_off(pos, e) {
                 // The offer to the defender's coach.
-                return Flow::Unported;
+                return Flow::Continue;
             }
-            e.phase = (e.phase & !PH_USING_MASK) | PH_NOT_USING;
+            e.p[USING] = NOT_USING;
             Flow::Next
         }
-        // Declined: a report only.
-        PH_NOT_USING => {
-            ctx.pos.commit_target();
+        // Declined: the target selection is committed (and a report).
+        NOT_USING => {
+            pos.commit_target();
             Flow::Next
         }
-        _ => Flow::Unported,
+        _ => {
+            // Accepted: the selected player, else the defender, throws during DUMP_OFF; this
+            // step comes back under the Pass sequence.
+            pos.commit_target();
+            let thrower = match pos.target {
+                Some(t) => t.selected,
+                None => pos.g.defender,
+            };
+            e.p[OLD_TURN_MODE] = pos.g.turn_mode as i16 + 1;
+            set_turn_mode(pos, TurnMode::DumpOff);
+            pos.g.thrower = thrower;
+            pos.g.thrower_action = Some(PlayerAction::DumpOff);
+            pos.g.defender_action = Some(PlayerAction::DumpOff);
+            fx.push_self();
+            crate::seqs::pass(fx, &crate::seqs::PassParams { target_coordinate: Coord::NONE });
+            Flow::Next
+        }
     }
+}
+
+/// `handle_command`: the answer to the offer (`record_answer`, whatever skill it names), then
+/// `execute_step`. Unported: any other command.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if a.kind != act::USE_SKILL {
+        return Flow::Unported;
+    }
+    e.p[USING] = if a.a != 0 { USING_IT } else { NOT_USING };
+    start(ctx, e, fx)
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -145,7 +182,7 @@ mod tests {
         let mut ctx = game(&[]);
         let mut e = Entry::new(StepId::DumpOff);
         assert_eq!(run(&mut ctx, &mut e), Flow::Next);
-        assert_eq!(e.phase & PH_USING_MASK, PH_NOT_USING);
+        assert_eq!(e.p[USING], NOT_USING);
         ctx.pos.g.defender = NO_SLOT;
         assert_eq!(run(&mut ctx, &mut Entry::new(StepId::DumpOff)), Flow::Next);
     }
@@ -159,7 +196,7 @@ mod tests {
         let p = Param { key: ParamKey::DefenderPosition, v: Coord::new(6, 5).pack() as i32 };
         assert_eq!(set_param(&mut e, &p), Recv::Pass);
         assert_eq!(run(&mut ctx, &mut e), Flow::Next);
-        assert_eq!(e.phase & PH_USING_MASK, PH_NOT_USING);
+        assert_eq!(e.p[USING], NOT_USING);
         // A moving ball on his square, or a distracted defender: not asked either.
         ctx.pos.g.ball = Coord::new(6, 5);
         ctx.pos.g.ball_moving = true;
@@ -171,24 +208,71 @@ mod tests {
         }
     }
 
-    /// step_dump_off.rs `ball_at_defender_with_skill_prompts_skill_use`: the offer is unported,
-    /// with the held position and with the defender's own square.
+    /// step_dump_off.rs `ball_at_defender_with_skill_prompts_skill_use`: the offer waits, with
+    /// the held position and with the defender's own square.
     #[test]
-    fn the_offer_is_unported() {
+    fn the_offer_waits() {
         let mut ctx = game(&[SkillId::DumpOff]);
         ctx.pos.g.ball = Coord::new(6, 5);
         let mut e = entry();
-        assert_eq!(run(&mut ctx, &mut e), Flow::Unported);
-        assert_eq!(e.phase & PH_USING_MASK, PH_NOT_ASKED);
+        assert_eq!(run(&mut ctx, &mut e), Flow::Continue);
+        assert_eq!(e.p[USING], NOT_ASKED);
         let mut e = Entry::new(StepId::DumpOff);
         set_param(&mut e, &Param { key: ParamKey::DefenderPosition, v: Coord::new(6, 5).pack() as i32 });
-        assert_eq!(run(&mut ctx, &mut e), Flow::Unported);
+        assert_eq!(run(&mut ctx, &mut e), Flow::Continue);
         // The held position wins over the defender's square.
         let mut e = Entry::new(StepId::DumpOff);
         set_param(&mut e, &Param { key: ParamKey::DefenderPosition, v: Coord::new(7, 5).pack() as i32 });
         assert_eq!(run(&mut ctx, &mut e), Flow::Next);
         // A new entry holds no position: the defender's square.
-        assert_eq!(run(&mut ctx, &mut Entry::new(StepId::DumpOff)), Flow::Unported);
+        assert_eq!(run(&mut ctx, &mut Entry::new(StepId::DumpOff)), Flow::Continue);
+    }
+
+    /// step_dump_off.rs `using_dump_off_true_sets_turn_mode_and_thrower`,
+    /// `using_dump_off_true_sets_thrower_action_not_acting_player_action`,
+    /// `using_dump_off_pushes_itself_and_the_real_pass_sequence`,
+    /// `defender_has_skill_but_declines_adds_skill_use_report`: a yes saves the turn mode,
+    /// makes the defender the DUMP_OFF thrower and pushes the step under the Pass sequence; a no
+    /// commits the target selection and goes on; any other command is not held.
+    #[test]
+    fn the_answer_to_the_offer() {
+        use crate::state::TargetSel;
+        let mut ctx = game(&[SkillId::DumpOff]);
+        ctx.pos.g.ball = Coord::new(6, 5);
+        ctx.pos.g.turn_mode = TurnMode::Blitz;
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut ctx, &mut e, &mut fx), Flow::Continue);
+        let yes = Action::new(act::USE_SKILL, 1, SkillId::DumpOff as i16);
+        assert_eq!(command(&mut ctx, &mut e, &yes, &mut fx), Flow::Next);
+        assert_eq!(e.p[USING], USING_IT);
+        assert_eq!(e.p[OLD_TURN_MODE], TurnMode::Blitz as i16 + 1);
+        assert_eq!(ctx.pos.g.turn_mode, TurnMode::DumpOff);
+        assert_eq!((ctx.pos.g.thrower, ctx.pos.g.thrower_action, ctx.pos.g.defender_action), (DEF, Some(PlayerAction::DumpOff), Some(PlayerAction::DumpOff)));
+        let mut want = Box::new(Fx::new());
+        crate::seqs::pass(&mut want, &crate::seqs::PassParams { target_coordinate: Coord::NONE });
+        assert_eq!(fx.pushed(), want.pushed());
+        assert_eq!(fx.pushed()[0].step, StepId::InitPassing);
+        // A target selection names the thrower and is committed.
+        let mut ctx = game(&[SkillId::DumpOff]);
+        ctx.pos.g.ball = Coord::new(6, 5);
+        let mut t = TargetSel::NEW;
+        t.selected = ATT;
+        ctx.pos.target = Some(t);
+        let mut e = entry();
+        assert_eq!(command(&mut ctx, &mut e, &yes, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(ctx.pos.g.thrower, ATT);
+        assert!(ctx.pos.target.is_some_and(|t| t.committed));
+        // No.
+        let mut ctx = game(&[SkillId::DumpOff]);
+        ctx.pos.g.ball = Coord::new(6, 5);
+        ctx.pos.target = Some(TargetSel::NEW);
+        let mut e = entry();
+        let no = Action::new(act::USE_SKILL, 0, SkillId::DumpOff as i16);
+        assert_eq!(command(&mut ctx, &mut e, &no, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((e.p[USING], ctx.pos.g.turn_mode, ctx.pos.g.thrower), (NOT_USING, TurnMode::Regular, NO_SLOT));
+        assert!(ctx.pos.target.is_some_and(|t| t.committed));
+        assert_eq!(command(&mut ctx, &mut entry(), &Action::new(act::END_TURN, 0, 0), &mut Box::new(Fx::new())), Flow::Unported);
     }
 
     /// dump_off_behaviour.rs `a_dump_off_pass_block_offers_no_dump_off`: turn mode and thrower
@@ -203,19 +287,20 @@ mod tests {
         assert_eq!(run(&mut ctx, &mut e), Flow::Next);
         assert_eq!(ctx.pos.g.turn_mode, TurnMode::DumpOffPassBlock);
         assert_eq!(ctx.pos.g.thrower, DEF);
-        assert_eq!(e.phase & PH_USING_MASK, PH_NOT_ASKED);
+        assert_eq!(e.p[USING], NOT_ASKED);
     }
 
+    /// step_dump_off.rs `dump_off_turn_mode_restores_old_mode`: when the pass is done the
+    /// saved turn mode comes back and nobody throws.
     #[test]
-    fn the_end_of_the_dump_off_pass_and_a_used_dump_off_are_unported() {
+    fn the_end_of_the_dump_off_pass_restores_the_turn_mode() {
         let mut ctx = game(&[]);
         ctx.pos.g.turn_mode = TurnMode::DumpOff;
-        assert_eq!(run(&mut ctx, &mut entry()), Flow::Unported);
-        let mut ctx = game(&[]);
+        ctx.pos.g.thrower = DEF;
         let mut e = entry();
-        e.phase = PH_USING;
-        assert_eq!(run(&mut ctx, &mut e), Flow::Unported);
-        e.phase = PH_NOT_USING;
+        e.p[USING] = USING_IT;
+        e.p[OLD_TURN_MODE] = TurnMode::Blitz as i16 + 1;
         assert_eq!(run(&mut ctx, &mut e), Flow::Next);
+        assert_eq!((ctx.pos.g.turn_mode, ctx.pos.g.thrower), (TurnMode::Blitz, NO_SLOT));
     }
 }

@@ -387,6 +387,10 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // The jumper's fall, mode ATTACKER, without an attacker (the round trip refuses
         // another).
         Some("dropLeap") if o.get("attackerId").is_none_or(Value::is_null) => kind::DROP_JUMP,
+        // The Ball and Chain player's own injury (`drop_player_rng`), without an attacker (the
+        // round trip refuses the mode THROWN_PLAYER). The one with an attacker (`drop_both`) is
+        // not held.
+        Some("ballAndChain") if o.get("attackerId").is_none_or(Value::is_null) => kind::BALL_AND_CHAIN,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;

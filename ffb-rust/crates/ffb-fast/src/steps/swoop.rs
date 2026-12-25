@@ -255,7 +255,8 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         pos.move_squares.add(MoveSq { c: indicator, dodge: 0, gfi: 0 });
     }
     if e.p[FLAGS] & F_RE_ROLLED == 0 {
-        match reroll::offer(pos, reroll::action::NONE, false) {
+        // SWOOP_DIRECTION is a passive re-roll action: no Pro.
+        match reroll::offer_passive(pos) {
             Offer::Unknown => return Flow::Unported,
             Offer::Asked => {
                 e.p[FLAGS] |= F_SOURCE_TEAM;

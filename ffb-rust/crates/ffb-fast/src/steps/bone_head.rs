@@ -532,12 +532,14 @@ mod tests {
         assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 3));
     }
 
-    /// An offer that is not decided here (Pro alone, a player of the other team) is unported,
-    /// after the die; any other command at the offer too.
+    /// An offer that is not decided here (Pro of a player who stood up and used a skill, a
+    /// player of the other team) is unported, after the die; any other command at the offer too.
     #[test]
     fn an_undecided_offer_is_unported() {
         let mut c = ctx(&[1], PlayerAction::Move);
         c.pos.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
+        c.pos.acting.set_flag(crate::state::ap::STANDING_UP, true);
+        c.pos.acting.used_skills.insert(SkillId::Dodge);
         let (halt, _, c) = drive(c);
         assert_eq!(halt, Halt::Unported(STEP));
         assert_eq!(c.c.dice.n, 1);

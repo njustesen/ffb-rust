@@ -221,7 +221,8 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
         }
         e.p[SCATTER_COUNT] = e.p[SCATTER_COUNT] & COUNT_MASK | SR_HELD | if in_bounds { 0 } else { SR_OUT };
         if e.p[FLAGS] & F_RE_ROLLED == 0 {
-            match reroll::offer(pos, reroll::action::NONE, false) {
+            // SWOOP_DISTANCE is a passive re-roll action: no Pro.
+            match reroll::offer_passive(pos) {
                 Offer::Unknown => return None,
                 Offer::Asked => {
                     e.p[FLAGS] |= F_RE_ROLLED | F_SOURCE_TEAM;

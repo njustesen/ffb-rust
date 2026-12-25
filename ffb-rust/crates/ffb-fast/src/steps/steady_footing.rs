@@ -251,7 +251,7 @@ fn fail<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: Sfc) -> Flow {
     set_context(e, 0);
     match c {
         Sfc::DropDeferred(d) => {
-            if drop_player(&mut ctx.pos, fx, d.injury.defender, true, d.injury.mode).is_err() {
+            if drop_player(ctx, fx, d.injury.defender, true, d.injury.mode).is_err() {
                 return Flow::Unported;
             }
             fx.publish(ParamKey::DropPlayerContext, d.pack());
@@ -268,7 +268,7 @@ fn fail<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: Sfc) -> Flow {
         Sfc::DropFromBomb { injury, was_active, causes_turnover } => {
             let slot = injury.defender;
             let before = fx.ops_len();
-            if drop_player(&mut ctx.pos, fx, slot, true, injury.mode).is_err() {
+            if drop_player(ctx, fx, slot, true, injury.mode).is_err() {
                 return Flow::Unported;
             }
             // `drop_player` publishes END_TURN last when the ball carrier of the bomb's side

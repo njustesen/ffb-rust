@@ -747,6 +747,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::InitBomb => init_bomb::command(ctx, e, a, fx),
         StepId::InitPassing => init_passing::command(ctx, e, a, fx),
         StepId::RecheckExplodeSkill => recheck_explode_skill::command(ctx, e, a, fx),
+        StepId::DumpOff => dump_off::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }

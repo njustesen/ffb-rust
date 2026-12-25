@@ -42,14 +42,14 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,172 | 52 % |
+| Ported (P) | 1,177 | 52 % |
 | PARTIAL | 0 | |
 | b: the step is ported, the test is missing | 1 | 0 % |
-| a: the path is not ported yet | 653 | 29 % |
+| a: the path is not ported yet | 648 | 29 % |
 | c: not applicable to the fast design | 444 | 20 % |
 | d: differential runner only | 0 | |
 
-Of the 1,826 core tests that apply (all but c), 1,172 are ported (64 %). The 653 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The block family (12-24 night: Strip Ball, Watch Out!, `rightStuffCancelsTackle`, Grab in the dodge choice, the second chainsaw attack, the Ball & Chain move, block and injury) moved 4 rows of block from a to P: 3 in step_block_choice.rs, 1 in step_end_blocking.rs. Raising a dead player (12-24 evening) moved 2 rows of step_apothecary.rs from a to P. StepInitBlocking's wait and commands, the block-kind question and the Kick 'em / Putrid Regurgitation marks, and StepEndMoving's block defender, non-moving actions, dispatches and branch-5 tests (12-24) moved 20 rows from a to P: 6 in block, 14 in move. The chainsaw (12-24: StepBlockChainsaw's attack and kickback, StepFoulChainsaw, the chainsaw foul, the activation with and without a defender) moved 4 rows of step_block_chainsaw.rs from a to P. The DIVING_CATCH_CHOICE catcher choice (12-24) moved 3 rows of step_catch_scatter_throw_in.rs from a: 1 to P, 2 to c (they test the 3.2.0 DECLARE_DIVING_CATCH flow). The PickUp failures without a roll (no tackle zones, preventHoldBall / preventPickup) and the Drive Bonus accept on PickUp got fast tests with no engine counterpart. The foul of a victim with Iron Hard Skin and of a fouler or victim with a chainsaw (12-24) got fast tests from injury_type_foul.rs (outside the core: `iron_hard_skin_ignores_foul_assist_modifiers`, `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`, `non_chainsaw_foul_no_chainsaw_modifier`); the load of a waiting Bribes step (`bribes::load_waiting`) is a bridge path with fast tests only. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,826 core tests that apply (all but c), 1,177 are ported (64 %). The 648 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The Ball and Chain player placed prone and the pass's throw-in (12-25) moved 2 rows from a to P: 1 in block (step_breathe_fire.rs), 1 in pass (step_resolve_pass.rs). The dump-off and the interception terms (12-25: the offer, the DUMP_OFF pass, its interception and return; Cloud Burster against Very Long Legs; the Yoink candidate asked) moved 3 rows of pass from a to P (step_pass.rs 1, step_intercept.rs 2); outside the core, step/action/block/step_dump_off.rs got `the_answer_to_the_offer` and `the_end_of_the_dump_off_pass_restores_the_turn_mode` (6 engine names cited). The block family (12-24 night: Strip Ball, Watch Out!, `rightStuffCancelsTackle`, Grab in the dodge choice, the second chainsaw attack, the Ball & Chain move, block and injury) moved 4 rows of block from a to P: 3 in step_block_choice.rs, 1 in step_end_blocking.rs. Raising a dead player (12-24 evening) moved 2 rows of step_apothecary.rs from a to P. StepInitBlocking's wait and commands, the block-kind question and the Kick 'em / Putrid Regurgitation marks, and StepEndMoving's block defender, non-moving actions, dispatches and branch-5 tests (12-24) moved 20 rows from a to P: 6 in block, 14 in move. The chainsaw (12-24: StepBlockChainsaw's attack and kickback, StepFoulChainsaw, the chainsaw foul, the activation with and without a defender) moved 4 rows of step_block_chainsaw.rs from a to P. The DIVING_CATCH_CHOICE catcher choice (12-24) moved 3 rows of step_catch_scatter_throw_in.rs from a: 1 to P, 2 to c (they test the 3.2.0 DECLARE_DIVING_CATCH flow). The PickUp failures without a roll (no tackle zones, preventHoldBall / preventPickup) and the Drive Bonus accept on PickUp got fast tests with no engine counterpart. The foul of a victim with Iron Hard Skin and of a fouler or victim with a chainsaw (12-24) got fast tests from injury_type_foul.rs (outside the core: `iron_hard_skin_ignores_foul_assist_modifiers`, `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`, `non_chainsaw_foul_no_chainsaw_modifier`); the load of a waiting Bribes step (`bribes::load_waiting`) is a bridge path with fast tests only. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
@@ -62,9 +62,9 @@ Per area (core, step/bb2025 by directory):
 
 | Area | Tests | P | PARTIAL | b | a | c | d |
 |---|---|---|---|---|---|---|---|
-| block | 233 | 144 | 0 | 0 | 45 | 44 | 0 |
+| block | 233 | 145 | 0 | 0 | 44 | 44 | 0 |
 | move | 272 | 191 | 0 | 0 | 43 | 38 | 0 |
-| pass | 164 | 87 | 0 | 0 | 46 | 31 | 0 |
+| pass | 164 | 91 | 0 | 0 | 42 | 31 | 0 |
 | ttm | 169 | 122 | 0 | 0 | 17 | 30 | 0 |
 | kickoff | 113 | 59 | 0 | 0 | 28 | 26 | 0 |
 | shared | 379 | 243 | 0 | 1 | 78 | 57 | 0 |
@@ -77,10 +77,10 @@ Per area (core, step/bb2025 by directory):
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **1,005** | **0** | **1** | **540** | **345** | **0** |
+| **step/bb2025** | **1,891** | **1,010** | **0** | **1** | **535** | **345** | **0** |
 | generators | 213 | 108 | 0 | 0 | 87 | 18 | 0 |
 | skill behaviours | 166 | 59 | 0 | 0 | 26 | 81 | 0 |
-| **Core total** | **2,270** | **1,172** | **0** | **1** | **653** | **444** | **0** |
+| **Core total** | **2,270** | **1,177** | **0** | **1** | **648** | **444** | **0** |
 
 Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 13, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (22), and the unported branches of ported steps (the rest).
 
@@ -88,7 +88,7 @@ Confidence of the matching: see the end of Part 4.
 
 ## Part 1: core scope, per engine file
 
-### step/bb2025/block (233 tests: P 144, a 45, c 44)
+### step/bb2025/block (233 tests: P 145, a 44, c 44)
 
 **step_block_chainsaw.rs** (9: P 7, a 1, c 1). Fast: `block_chainsaw.rs`.
 - P: not_using_chainsaw_returns_next_step, using_chainsaw_but_player_has_no_skill_returns_next_step, set_parameter_using_chainsaw_accepted (`a_block_that_is_no_chainsaw_attack_goes_on`); successful_hit_publishes_drop_player_context, successful_hit_clears_defender_selected_blitz_target (`a_successful_chainsaw_hits_the_defender`); failed_hit_publishes_steady_footing_context, the_kickback_needs_an_armour_break_only_before_the_switch (the switch on; `a_failed_chainsaw_kicks_back`).
@@ -108,9 +108,10 @@ Confidence of the matching: see the end of Part 4.
 - a (the other skill re-rolls are unported): hatred_finds_skull_die_and_rerolls_it, hatred_no_skull_leaves_roll_unchanged, thinking_mans_troll_rerolls_one_block_die, savage_blow_rerolls_selected_dice_positions, savage_blow_empty_dice_indexes_does_fresh_roll, a_named_pro_composition_is_the_block_re_roll_source_from_the_switch_on, skill_half_answer_uses_explicit_die_skills, block_skill_reroll_rule.
 - c: the_block_roll_clears_the_dice_decorations, block_dice_read_the_block_test_rolls (test-roll plumbing), roll_emits_report_block, roll_emits_report_block_roll, a_rerolled_block_reports_rerolled_in_its_coverage_event, the_block_dialog_lists_team_re_roll_properties_explicitly_from_the_switch_on, explicit_die_options_follow_the_java_dialog, bb2025_skill_half_lists_brawler_on_a_both_down_and_pro_always (dialog contents).
 
-**step_breathe_fire.rs** (13: P 7, a 2, c 4). Fast: `breathe_fire.rs` (ported 12-24).
+**step_breathe_fire.rs** (13: P 8, a 1, c 4). Fast: `breathe_fire.rs` (ported 12-24).
 - P: not_using_breathe_fire_returns_next_step, set_parameter_goto_on_end_accepted (`a_block_that_breathes_no_fire_goes_on`); evaluate_roll_6_is_knock_down, evaluate_roll_1_is_failure, evaluate_effective_roll_below_4_is_no_effect, evaluate_effective_roll_4_or_more_is_prone (`the_roll_is_evaluated`, also `a_knock_down_hits_the_defender`, `a_failure_hits_the_breather`); no_effect_result_gotos_goto_on_end (`no_effect_and_prone`). The re-roll offer: `the_re_roll_offer_is_answered`; the injury: injury.rs `the_breathe_fire_injury`.
-- a: prone_result_on_ball_and_chain_defender_rolls_injury (a Ball and Chain defender placed prone is `Flow::Unported`, `the_fires_not_held_are_unported`); grants_spp_property_resolved_via_util_cards (the "for SPP" injury type is not made: `handle_breathe_fire` refuses it).
+- P (Ball and Chain, 12-25): prone_result_on_ball_and_chain_defender_rolls_injury (injury.rs `a_dropped_ball_and_chain_player_takes_his_own_injury`; only a niggling one stays `Flow::Unported`, `the_fires_not_held_are_unported`).
+- a: grants_spp_property_resolved_via_util_cards (the "for SPP" injury type is not made: `handle_breathe_fire` refuses it).
 - c: json_round_trip, report_breathe_fire_successful_is_only_knock_down, report_breathe_fire_minimum_roll_strong_vs_normal, the_re_roll_dialog_carries_the_breathe_fire_messages.
 
 **step_chomp.rs** (9: P 3, a 5, c 1). Fast: `chomp.rs`.
@@ -216,15 +217,15 @@ Confidence of the matching: see the end of Part 4.
 - a (the Punt sequence is not there; a chainsaw flag and a thrown player are not held; no command reaches the step): punt_action_when_not_moving_pushes_punt_sequence, a_chainsaw_foul_passes_the_flag_to_init_fouling, handle_command_throw_team_mate_dispatches_player_action, handle_command_kick_team_mate_dispatches_player_action, handle_command_use_skill_non_block_die_falls_through_to_execute_step.
 - c: unrecognised_parameter_returns_false, secure_the_ball_failed_adds_player_event_report, no_player_event_report_when_secure_the_ball_succeeds, bb2020_block_sequences_have_no_pick_up_before_the_block_dice, a_bb2020_pass_move_sequence_contains_the_cloud_burster_hook (BB2020).
 
-### step/bb2025/pass (164 tests: P 74, a 59, c 31)
+### step/bb2025/pass (164 tests: P 91, a 42, c 31)
 
 Fast: `pass_steps.rs` (modules pass, missed_pass, intercept, resolve_pass, hand_over) and `end_passing.rs`. The pass state travels as PASS_ACCURATE / CATCHER_ID. Reports, events, statistics and the range ruler are not held.
 
-**step_resolve_pass.rs** (14: P 10, a 1, c 3).
+**step_resolve_pass.rs** (14: P 11, c 3).
 - P: accurate_pass_to_a_catcher_without_tackle_zones_is_a_missed_pass, accurate_pass_with_catcher_publishes_catch_accurate_pass, accurate_pass_falls_back_to_player_at_pass_coordinate_when_catcher_id_missing, missed_pass_publishes_catch_missed_pass_mode, accurate_pass_no_catcher_publishes_empty_square_mode (`the_pass_is_resolved_into_a_catch_mode`); intercepted_pass_moves_ball_to_interceptor (end_passing.rs `an_intercepted_pass_ends_the_turn_with_the_ball_on_the_interceptor`).
 - P (closed 12-24): a_stale_interceptor_id_without_a_success_flag_does_not_move_the_ball (`the_pass_is_resolved_into_a_catch_mode`).
 - P (bombs, 12-24): an_inaccurate_bomb_lands_as_a_missed_bomb_from_the_switch_on, accurate_bomb_with_catcher_publishes_catch_accurate_bomb, missed_bomb_out_of_bounds_clears_bomb_coordinate_and_publishes_bomb_out_of_bounds (pass_steps.rs resolve_pass bomb test).
-- a (a pass that left the pitch is unported): missed_pass_out_of_bounds_publishes_throw_in_not_catch_missed_pass.
+- P (the throw-in, 12-25): missed_pass_out_of_bounds_publishes_throw_in_not_catch_missed_pass (`the_pass_is_resolved_into_a_catch_mode`).
 - c: a_bb2020_deflection_publishes_the_deflected_mode_and_bb2025_does_not, a_bb2020_easy_intercept_is_a_catch_not_a_deflection (BB2020), the_pass_animation_carries_type_squares_and_interceptor.
 
 **step_hail_mary_pass.rs** (29: a 25, c 4). StepHailMaryPass is not wired (`rules.rs the_ported_kinds_are_listed` asserts it).
@@ -249,17 +250,19 @@ Fast: `pass_steps.rs` (modules pass, missed_pass, intercept, resolve_pass, hand_
 - P (closed 12-24): publishes_end_player_action_when_no_move_skill (`a_hand_over_puts_the_ball_on_the_adjacent_catcher`).
 - c: adjacent_catcher_adds_hand_over_report, non_adjacent_catcher_does_not_add_hand_over_report.
 
-**step_pass.rs** (36: P 27, a 3, c 6).
+**step_pass.rs** (36: P 28, a 2, c 6).
+- P (the dump-off, 12-25): a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head (`a_failed_dump_off_is_offered_nothing`).
 - P: a_saved_fumble_always_jumps_to_the_saved_fumble_label, saved_fumble_asks_the_thrower_about_safe_pass, declining_safe_pass_is_a_real_fumble, using_safe_pass_saves_the_fumble_and_marks_the_acting_players_skill (`a_saved_fumble_asks_about_safe_pass`); a_used_pass_reroll_is_spent_and_a_later_reentry_does_not_roll_again (`a_used_pass_re_roll_is_spent`); fumble_offers_the_pass_skill_rather_than_spending_it, accepting_the_pass_skill_spends_it_and_declining_does_not, the_pass_skill_is_offered_only_once_per_step (`a_failed_pass_offers_the_pass_skill_once`); the_failed_pass_re_roll_is_asked_for_the_thrower_at_every_revision, inaccurate_with_trr_offers_reroll_prompt, decline_pass_reroll_goes_to_missed_label (`a_failed_pass_is_offered_the_team_re_roll_once`, `a_failed_pass_without_a_re_roll_stands`); roll_4_accurate_goes_to_end_label, accurate_pass_places_ball_at_pass_coordinate, pass_result_param_published_on_accurate (`an_accurate_pass_goes_to_the_interception`); fumble_pa_zero_publishes_pass_fumble_true, roll_1_publishes_pass_fumble_true, fumble_places_ball_at_thrower_coordinate, fumbled_pass_still_publishes_scatter_ball, pass_result_param_published_on_fumble (`the_pass_without_a_roll_and_the_unported_throwers`, `the_pass_step_keeps_its_result_in_the_pass_state`); pa_3_quick_pass_roll_3_is_accurate, pa_3_quick_pass_roll_2_is_inaccurate (passing.rs evaluate); set_parameter_catcher_id_accepted, set_parameter_goto_label_on_missed_pass_accepted, set_parameter_goto_label_on_saved_fumble_accepted (labels given by the generator).
-- a: no_thrower_stays_put_matching_java_implicit_continue_default (the waiting step), a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head, strong_passing_game_is_offered_and_adds_strength_to_the_same_roll.
+- a: no_thrower_stays_put_matching_java_implicit_continue_default (the waiting step), strong_passing_game_is_offered_and_adds_strength_to_the_same_roll.
 - P (bombs, 12-24): bomb_action_sets_bomb_moving, original_bombardier_is_recorded_except_in_bb2016, fumbled_bomb_does_not_publish_scatter_ball (`a_bomb_moves_the_bomb`).
 - c: bb2016_out_of_range_pass_keeps_ball_and_does_not_scatter (BB2016), forced_fumble_roll_goes_to_next_step, forced_accurate_roll_goes_to_end_label, forced_inaccurate_roll_goes_to_missed_label (forced test rolls), accurate_pass_emits_report_pass_roll, fumble_emits_report_pass_roll.
 
-**step_intercept.rs** (28: P 14, a 8, c 6).
+**step_intercept.rs** (28: P 16, a 6, c 6).
+- P (12-25): a_bb2025_cloud_burster_thrower_has_no_interceptors_but_a_bb2020_one_does (the bb2025 half), dump_off_interceptors_are_the_throwers_opponents (`who_may_intercept_cloud_burster_and_a_dump_off`). The Yoink candidate is now asked (`the_interception_question_its_answers_and_a_failed_roll`); yoink_is_offered_used_once_and_marked_used stays a: the answer that names the skill has no bridge action.
 - P: no_possible_interceptors_goes_to_failure (`a_pass_nobody_can_intercept_goes_to_the_failure_label`); select_player_marks_interceptor_chosen, decline_interception_goes_to_failure, interception_dialog_switches_to_interception_mode, find_interceptors_finds_corridor_player, successful_interception_publishes_interceptor_id, intercept_method_returns_true_for_high_roll, a_successful_bb2020_interception_deflects_while_bb2025_catches (BB2025 half) (`the_interception_question_its_answers_and_a_failed_roll`); intercept_roll_minimum_is_agility_based (`the_interception_modifiers`); set_parameter_goto_label_accepted, set_parameter_pass_result_accepted.
 - P (closed 12-24): a_new_pass_clears_the_interceptor_chosen_flag (`the_pass_step_keeps_its_result_in_the_pass_state`); interceptor_chosen_but_not_in_game_goes_to_failure (`the_interception_question_its_answers_and_a_failed_roll`); a_player_who_cannot_catch_is_not_an_interceptor (`a_player_who_cannot_catch_is_not_an_interceptor`).
 - c (closed 12-24): a_natural_six_intercepts_even_when_the_target_is_unreachable (a BB2016 rule).
-- a: no_thrower_goes_to_failure, hail_mary_pass_skips_interception, hail_mary_bomb_skips_interception, a_bb2025_cloud_burster_thrower_has_no_interceptors_but_a_bb2020_one_does, yoink_is_offered_used_once_and_marked_used, failed_interception_offers_the_interceptors_single_die_reroll, dump_off_interceptors_are_the_throwers_opponents, consummate_professional_rescues_the_kept_interception_die.
+- a: no_thrower_goes_to_failure, hail_mary_pass_skips_interception, hail_mary_bomb_skips_interception, yoink_is_offered_used_once_and_marked_used, failed_interception_offers_the_interceptors_single_die_reroll, consummate_professional_rescues_the_kept_interception_die.
 - c: a_re_pushed_step_re_asks_for_the_interceptor_only_in_bb2016, a_failed_interception_clears_deflection_successful_in_bb2020_only, intercept_attempt_emits_interception_roll_report, intercept_failure_emits_interception_roll_report, the_rescue_state_round_trips_in_json.
 
 ### step/bb2025/ttm (169 tests: P 122, a 17, c 30)
@@ -736,7 +739,7 @@ Note C (2,873): step/mixed, step/action, step/phase and step/game 1,016; step ro
 - move_ball_and_chain (`mixed/move_/step_move_ball_and_chain.rs`, 18 tests: P 8, a 8, c 2): P interpret_throw_in_direction_matches_java_d6_table, scatter_one_square_directions (`the_scatter_follows_the_throw_in_table`), no_coords_returns_next, ordinary_mover_without_ball_and_chain_is_skipped (`a_ball_and_chain_player_scatters_only_with_both_coordinates`), in_bounds_scatter_produces_coordinate_to_param, the_scatter_square_becomes_a_move_square (`an_empty_square_publishes_the_coordinate`), set_parameter_coordinate_to_sets_both (`the_parameters_are_stored`), whirling_dervish_reroll_needs_a_setting_from_the_switch_on (no setting is held, so no re-roll is asked: the step never waits); a off_pitch_scatter_keeps_its_scatter_event (`a_scatter_off_the_pitch_is_unported`), a_ball_and_chain_player_into_the_crowd_ends_the_turn_from_the_switch_on (the crowd push fall is unported), accepting_reroll_offer_consumes_trr_and_rerolls, the_team_re_roll_dialog_carries_the_ball_and_chain_menu_property, declining_reroll_offer_clears_source_and_does_not_consume_trr, trr_reroll_not_offered_when_option_disabled, whirling_dervish_reroll_offered_even_with_option_disabled (a re-roll setting answers `Recv::Unknown`), is_in_bounds_edge_cases (`Coord::is_on_pitch`); c scatter_player_report_added_on_roll, no_scatter_player_report_when_no_coords (reports).
 - The engine files behind them hold about **611** tests. The fast modules hold about **197** tests, which cite the engine names in the same way as in Part 1.
 - The other **~405** tests in step/mixed, action, phase and game have no fast step at all, so they are class a or c. Examples: multi-block mixed steps 63, Kick Team-Mate 37, Wizard / Weather Mage / Play Card 50, Throw Keg 16, Furious Outburst 25, Quick Bite 16, Pro 9, End Bomb 16, Swoop 10, Pile Driver 6, All You Can Eat 9, start-of-game steps 51.
-- The other **1,857** tests of group C are not in step files. They cover the step root code, injury, util, the shared mechanics, generators, behaviours and inducements, the model and the factory. Fast re-expresses that code in `injury.rs` (17 tests), `reroll.rs` (11), `moves.rs` (3), `passing.rs` (1) and `rules.rs` (3), and the differential runner checks it end to end. These 1,857 tests were not mapped one by one. Most are class d, or class c (JSON, report, server plumbing).
+- The other **1,857** tests of group C are not in step files. They cover the step root code, injury, util, the shared mechanics, generators, behaviours and inducements, the model and the factory. Fast re-expresses that code in `injury.rs` (25 tests), `reroll.rs` (11; since 12-25 `pro_alone_and_the_special_turn_modes_are_unknown` follows `pro_offer` and cites ffb-mechanics bb2025 skill_mechanic.rs `eligible_for_pro_counts_a_used_non_negative_skill_of_a_stood_up_player`), `moves.rs` (3), `passing.rs` (1) and `rules.rs` (3), and the differential runner checks it end to end. These 1,857 tests were not mapped one by one. Most are class d, or class c (JSON, report, server plumbing).
 
 Note D (840): modifier factories and collections, the injury, block, agility, pass, path-probability and SPP mechanics. The roll modifiers the fast steps use are compared with the engine factories in the step tests (e.g. `the_catch_modifiers_follow_the_factory`), so most of these are d. SPP and statistics are c.
 

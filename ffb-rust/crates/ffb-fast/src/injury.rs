@@ -238,6 +238,12 @@ pub mod kind {
     /// code of [`STAB_FOR_SPP`]. No injury when the armour held; its context goes to
     /// APOTHECARY_ATTACKER.
     pub const CHAINSAW_FOUL_KICKBACK: u8 = 19;
+    /// `InjuryTypeBallAndChain` ("ballAndChain", `drop_player_rng` of a player with
+    /// `placedProneCausesInjuryRoll`): never an attacker, the armour broken; in the apothecary
+    /// mode of the drop, any but THROWN_PLAYER. It packs as the code of [`BLOCK`] without an
+    /// attacker (every block injury has its other player as the attacker; in THROWN_PLAYER that
+    /// code is [`KTM_FUMBLE`], whose kicker may be none, so the mode is not made).
+    pub const BALL_AND_CHAIN: u8 = 20;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
@@ -329,7 +335,7 @@ impl Injury {
     pub const fn pack(self) -> i32 {
         let kind_code = if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
             kind::SPECIAL_CODE
-        } else if self.kind == kind::KTM_FUMBLE {
+        } else if self.kind == kind::KTM_FUMBLE || self.kind == kind::BALL_AND_CHAIN {
             kind::BLOCK as i32
         } else if self.kind == kind::EAT_PLAYER {
             kind::DODGE as i32
@@ -412,6 +418,8 @@ impl Injury {
             }
         } else if v >> 23 & 3 == kind::BLOCK as i32 && matches!(mode, ApothecaryMode::ThrownPlayer) {
             kind::KTM_FUMBLE
+        } else if v >> 23 & 3 == kind::BLOCK as i32 && attacker == 0 {
+            kind::BALL_AND_CHAIN
         } else if v >> 23 & 3 == kind::DODGE as i32 && matches!(mode, ApothecaryMode::ThrownPlayer) {
             kind::EAT_PLAYER
         } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::ThrownPlayer) {
@@ -1426,17 +1434,44 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, us
     Some((injury, doubles))
 }
 
+/// `handle_injury` for `InjuryTypeBallAndChain` (no attacker; `drop_player_rng` of a player with
+/// `placedProneCausesInjuryRoll`, in the apothecary mode of the drop). The armour is broken
+/// without a roll (no Lucky Charm then: it needs an armour roll); BALL_AND_CHAIN_PITCH_INVASION
+/// (on in every game the fast core plays) fixes the injury roll at 5 + 5 without dice, and the
+/// defender's injury modifiers (Stunty's is worth 0) leave the 10 a casualty under every
+/// interpretation (Stunty, Thick Skull): the casualty roll, **D16, D6**. The type is no
+/// modification-aware one, so no Dwarfen Grit; it can use the apothecary (`evaluated`; the
+/// knock-out that bars a Ball and Chain player from it does not happen).
+///
+/// `None`, no die drawn: a defender with a niggling injury (its injury modifier is not held),
+/// and the mode THROWN_PLAYER (its kind code is the fumbled kick's).
+pub fn handle_ball_and_chain<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
+    if defender as usize >= SLOTS || matches!(mode, ApothecaryMode::ThrownPlayer) || ctx.pos.players[defender as usize].niggling > 0 {
+        return None;
+    }
+    let base = casualty_roll(ctx, defender)?;
+    evaluated(
+        &ctx.pos,
+        Injury { defender, mode, base, armor_broken: true, attacker: NO_SLOT, request: false, kind: kind::BALL_AND_CHAIN },
+    )
+}
+
 /// `drop_player_rng`: the player goes PRONE and the ball he stands on comes loose. The
-/// parameters go out through `fx` in the engine's order.
-pub fn drop_player(pos: &mut Position, fx: &mut Fx, slot: Slot, eligible_for_safe_pair_of_hands: bool, mode: ApothecaryMode) -> Result<(), Unported> {
-    let coord = pos.board.coord(slot);
-    let Some(state) = pos.board.state(slot) else { return Ok(()) };
+/// parameters go out through `fx` in the engine's order. A Ball and Chain player
+/// (`placedProneCausesInjuryRoll`) is not placed prone: his injury ([`handle_ball_and_chain`])
+/// goes out first as INJURY_RESULT, and the ball is handled as for any player.
+pub fn drop_player<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, eligible_for_safe_pair_of_hands: bool, mode: ApothecaryMode) -> Result<(), Unported> {
+    let coord = ctx.pos.board.coord(slot);
+    let Some(state) = ctx.pos.board.state(slot) else { return Ok(()) };
     if coord == Coord::NONE {
         return Ok(());
     }
-    if pos.players[slot as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) {
-        return Err(Unported("ball and chain placed prone"));
+    if ctx.pos.players[slot as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) {
+        let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { return Err(Unported("ball and chain placed prone")) };
+        fx.publish(ParamKey::InjuryResult, injury.pack());
+        return drop_ball(&mut ctx.pos, fx, slot, coord, eligible_for_safe_pair_of_hands);
     }
+    let pos = &mut ctx.pos;
     let base = state.base();
     if base != PRONE && base != STUNNED {
         let mut s = state;
@@ -1449,6 +1484,12 @@ pub fn drop_player(pos: &mut Position, fx: &mut Fx, slot: Slot, eligible_for_saf
         }
         pos.board.set_state(slot, s);
     }
+    drop_ball(pos, fx, slot, coord, eligible_for_safe_pair_of_hands)
+}
+
+/// The part of `drop_player_rng` after the state change (or the Ball and Chain injury): the
+/// ball the player carried or stands on, the move squares.
+fn drop_ball(pos: &mut Position, fx: &mut Fx, slot: Slot, coord: Coord, eligible_for_safe_pair_of_hands: bool) -> Result<(), Unported> {
     let carried = has_ball(pos, slot);
     if eligible_for_safe_pair_of_hands && carried {
         fx.publish(ParamKey::DroppedBallCarrier, slot as i32);
@@ -1472,21 +1513,25 @@ pub fn drop_player(pos: &mut Position, fx: &mut Fx, slot: Slot, eligible_for_saf
     update_move_squares(pos, false)
 }
 
-/// `stun_player_rng` where the engine discards the parameters it returns (the Pitch Invasion
-/// on the newest revision publishes only a Ball & Chain injury, which is not held): the player
-/// goes STUNNED and inactive, the ball he stands on comes loose (no parameter), the move squares
-/// are redone.
-pub fn stun_player(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
-    let coord = pos.board.coord(slot);
-    let Some(state) = pos.board.state(slot) else { return Ok(()) };
+/// `stun_player_rng` where the engine discards the parameters it returns but the Ball & Chain
+/// injury (the Pitch Invasion on the newest revision): the player goes STUNNED and inactive,
+/// the ball he stands on comes loose (no parameter), the move squares are redone. A Ball and
+/// Chain player is not stunned: his injury ([`handle_ball_and_chain`] in `mode`) goes out as
+/// an ordered INJURY_RESULT (after the pushes made before), the ball as for any player.
+pub fn stun_player<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, mode: ApothecaryMode) -> Result<(), Unported> {
+    let coord = ctx.pos.board.coord(slot);
+    let Some(state) = ctx.pos.board.state(slot) else { return Ok(()) };
     if coord == Coord::NONE {
         return Ok(());
     }
-    if pos.players[slot as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) {
-        return Err(Unported("ball and chain stunned"));
+    let ball_and_chain = ctx.pos.players[slot as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
+    if ball_and_chain {
+        let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { return Err(Unported("ball and chain stunned")) };
+        fx.then_publish(ParamKey::InjuryResult, injury.pack());
     }
+    let pos = &mut ctx.pos;
     let base = state.base();
-    if base != PRONE && base != STUNNED {
+    if !ball_and_chain && base != PRONE && base != STUNNED {
         let mut s = state;
         if base != HIT_ON_GROUND {
             s = s.change_rooted(false);
@@ -1690,9 +1735,11 @@ mod tests {
         for base in [PRONE, STUNNED, KNOCKED_OUT, BADLY_HURT, SERIOUS_INJURY, RIP, RESERVE] {
             for (defender, mode) in [(0, ApothecaryMode::Attacker), (63, ApothecaryMode::SquigRage), (40, ApothecaryMode::Defender)] {
                 for armor_broken in [false, true] {
-                    let attacker = if armor_broken { 63 - defender } else { NO_SLOT };
                     // (No dodge fall has the mode DEFENDER: its code is FOUL_CHAINSAW's there.)
                     let k = if base == RIP || mode == ApothecaryMode::Defender { kind::BLOCK } else { kind::DODGE };
+                    // (A block injury always has an attacker: without one its code is the Ball
+                    // and Chain's.)
+                    let attacker = if armor_broken || k == kind::BLOCK { 63 - defender } else { NO_SLOT };
                     let i = Injury { defender, mode, base, armor_broken, attacker, request: armor_broken, kind: k };
                     assert_eq!(Injury::unpack(i.pack()), Some(i));
                     let w = i.words();
@@ -2436,21 +2483,21 @@ mod tests {
         let mut c = ctx(&[], 8);
         c.pos.board.set_state(P, PState(MOVING | BIT_ACTIVE | BIT_ROOTED));
         let mut fx = Box::new(Fx::new());
-        drop_player(&mut c.pos, &mut fx, P, true, ApothecaryMode::Attacker).unwrap();
+        drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::Attacker).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(PRONE)));
         assert!(fx.published(0).is_none());
         // Another player than the acting one stays active; a thrown acting player too.
         let mut c = ctx(&[], 8);
         c.pos.acting.slot = 4;
-        drop_player(&mut c.pos, &mut fx, P, true, ApothecaryMode::Defender).unwrap();
+        drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::Defender).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(PRONE | BIT_ACTIVE)));
         let mut c = ctx(&[], 8);
-        drop_player(&mut c.pos, &mut fx, P, true, ApothecaryMode::ThrownPlayer).unwrap();
+        drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::ThrownPlayer).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(PRONE | BIT_ACTIVE)));
         // A stunned player keeps his state.
         let mut c = ctx(&[], 8);
         c.pos.board.set_state(P, PState(STUNNED));
-        drop_player(&mut c.pos, &mut fx, P, true, ApothecaryMode::Attacker).unwrap();
+        drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::Attacker).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(STUNNED)));
         assert!(fx.published(0).is_none());
     }
@@ -2462,7 +2509,7 @@ mod tests {
         c.pos.g.ball = Coord::new(5, 5);
         c.pos.g.ball_in_play = true;
         let mut fx = Box::new(Fx::new());
-        drop_player(&mut c.pos, &mut fx, P, true, ApothecaryMode::Attacker).unwrap();
+        drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::Attacker).unwrap();
         assert!(c.pos.g.ball_moving);
         assert_eq!(fx.published(0), Some(crate::machine::Param { key: ParamKey::DroppedBallCarrier, v: P as i32 }));
         assert_eq!(fx.published(1), Some(crate::machine::Param { key: ParamKey::CatchScatterThrowInMode, v: 17 }));
@@ -2473,7 +2520,7 @@ mod tests {
         c.pos.g.ball_in_play = true;
         c.pos.g.home_playing = false;
         let mut fx = Box::new(Fx::new());
-        drop_player(&mut c.pos, &mut fx, P, false, ApothecaryMode::Defender).unwrap();
+        drop_player(&mut *c, &mut fx, P, false, ApothecaryMode::Defender).unwrap();
         assert_eq!(fx.published(0), Some(crate::machine::Param { key: ParamKey::CatchScatterThrowInMode, v: 17 }));
         assert!(fx.published(1).is_none());
         // A loose ball under the player bounces without a turnover.
@@ -2482,9 +2529,103 @@ mod tests {
         c.pos.g.ball_in_play = true;
         c.pos.g.ball_moving = true;
         let mut fx = Box::new(Fx::new());
-        drop_player(&mut c.pos, &mut fx, P, true, ApothecaryMode::Attacker).unwrap();
+        drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::Attacker).unwrap();
         assert_eq!(fx.published(0), Some(crate::machine::Param { key: ParamKey::CatchScatterThrowInMode, v: 17 }));
         assert!(fx.published(1).is_none());
+    }
+
+    /// util_server_injury.rs `drop_player_rng_rolls_the_chain_injury_for_a_ball_and_chain_player`,
+    /// `ball_and_chain_drop_on_the_ball_square_still_scatters_the_ball`; injury_type_ball_and_chain.rs
+    /// `armor_always_broken`, `the_injury_roll_is_a_fixed_five_five_from_the_switch_on`: a Ball
+    /// and Chain player is not placed prone; his injury (no armour roll, the fixed 10: the
+    /// casualty dice alone) goes out first, then the ball as for any player.
+    #[test]
+    fn a_dropped_ball_and_chain_player_takes_his_own_injury() {
+        let chained = |rolls: &'static [i32]| {
+            let mut c = ctx(rolls, 8);
+            with_skill(&mut c, SkillId::BallAndChain);
+            c
+        };
+        let mut c = chained(&[3, 4]);
+        c.pos.g.ball = Coord::new(5, 5);
+        c.pos.g.ball_in_play = true;
+        c.pos.g.ball_moving = true;
+        let mut fx = Box::new(Fx::new());
+        drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::Defender).unwrap();
+        let want = Injury {
+            defender: P,
+            mode: ApothecaryMode::Defender,
+            base: BADLY_HURT,
+            armor_broken: true,
+            attacker: NO_SLOT,
+            request: false,
+            kind: kind::BALL_AND_CHAIN,
+        };
+        assert_eq!(fx.published(0), Some(crate::machine::Param { key: ParamKey::InjuryResult, v: want.pack() }));
+        assert_eq!(fx.published(1), Some(crate::machine::Param { key: ParamKey::CatchScatterThrowInMode, v: 17 }));
+        assert!(fx.published(2).is_none());
+        assert_eq!(c.pos.board.state(P), Some(PState(MOVING | BIT_ACTIVE)));
+        assert_eq!(c.dice.main_calls(), 2);
+        // A 15 on the D16 is a RIP; with an apothecary the result asks for it.
+        let mut c = chained(&[15, 1]);
+        c.pos.turn[0].apothecaries = 1;
+        let mut fx = Box::new(Fx::new());
+        drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::Attacker).unwrap();
+        let rip = Injury { mode: ApothecaryMode::Attacker, base: RIP, request: true, ..want };
+        assert_eq!(fx.published(0), Some(crate::machine::Param { key: ParamKey::InjuryResult, v: rip.pack() }));
+        assert!(fx.published(1).is_none());
+        // Not held, no die: a niggling injury, the mode THROWN_PLAYER.
+        let mut c = chained(&[]);
+        c.pos.players[P as usize].niggling = 1;
+        assert!(drop_player(&mut *c, &mut Box::new(Fx::new()), P, true, ApothecaryMode::Defender).is_err());
+        let mut c = chained(&[]);
+        assert!(drop_player(&mut *c, &mut Box::new(Fx::new()), P, true, ApothecaryMode::ThrownPlayer).is_err());
+        assert_eq!(c.dice.main_calls(), 0);
+        // The kind packs in every mode but THROWN_PLAYER; a block injury keeps its attacker.
+        for m in 0..ApothecaryMode::COUNT as u8 {
+            let mode = ApothecaryMode::from_u8(m);
+            for base in [BADLY_HURT, SERIOUS_INJURY, RIP, RESERVE] {
+                let i = Injury { mode, base, ..want };
+                let back = if matches!(mode, ApothecaryMode::ThrownPlayer) { kind::KTM_FUMBLE } else { kind::BALL_AND_CHAIN };
+                assert_eq!(Injury::unpack(i.pack()), Some(Injury { kind: back, ..i }));
+                let d = DropCtx { injury: i, end_turn: false, eligible_for_safe_pair_of_hands: true, requires_armour_break: false, already_dropped: false, end_turn_without_knockdown: false };
+                if back == kind::BALL_AND_CHAIN {
+                    assert_eq!(DropCtx::unpack(d.pack()), Some(d));
+                }
+            }
+            let block = Injury { mode, kind: kind::BLOCK, attacker: 7, ..want };
+            if !matches!(mode, ApothecaryMode::ThrownPlayer) {
+                assert_eq!(Injury::unpack(block.pack()), Some(block));
+            }
+        }
+    }
+
+    /// step_apply_kickoff_result.rs (the Pitch Invasion from BALL_AND_CHAIN_PITCH_INVASION on):
+    /// a Ball and Chain player is not stunned; his injury goes out as an ordered INJURY_RESULT
+    /// in the team's mode.
+    #[test]
+    fn a_stunned_ball_and_chain_player_takes_his_own_injury() {
+        let mut c = ctx(&[3, 4], 8);
+        with_skill(&mut c, SkillId::BallAndChain);
+        let mut fx = Box::new(Fx::new());
+        stun_player(&mut *c, &mut fx, P, ApothecaryMode::Home).unwrap();
+        let want = Injury {
+            defender: P,
+            mode: ApothecaryMode::Home,
+            base: BADLY_HURT,
+            armor_broken: true,
+            attacker: NO_SLOT,
+            request: false,
+            kind: kind::BALL_AND_CHAIN,
+        };
+        assert_eq!(fx.published(0), Some(crate::machine::Param { key: ParamKey::InjuryResult, v: want.pack() }));
+        assert_eq!(c.pos.board.state(P), Some(PState(MOVING | BIT_ACTIVE)));
+        // Any other player is stunned, nothing published.
+        let mut c = ctx(&[], 8);
+        let mut fx = Box::new(Fx::new());
+        stun_player(&mut *c, &mut fx, P, ApothecaryMode::Home).unwrap();
+        assert_eq!(c.pos.board.state(P), Some(PState(STUNNED)));
+        assert!(fx.published(0).is_none());
     }
 
     /// `InjuryResult::apply_to`: the precedence list, the stunned player inactive on his own

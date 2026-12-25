@@ -48,16 +48,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             pos.board.set_coord(defender, to);
             fx.publish(ParamKey::PlayerEnteringSquare, defender as i32);
         }
-        if drop_player(pos, fx, defender, false, ApothecaryMode::Defender).is_err() {
+        if drop_player(ctx, fx, defender, false, ApothecaryMode::Defender).is_err() {
             return Flow::Unported;
         }
-        if update_move_squares(pos, pos.acting.flag(ap::JUMPING)).is_err() {
+        let pos = &mut ctx.pos;
+        let jumping = pos.acting.flag(ap::JUMPING);
+        if update_move_squares(pos, jumping).is_err() {
             return Flow::Unported;
         }
     }
     // The engine publishes the id, or the empty id for no defender.
     fx.publish(ParamKey::PlayerId, if defender == NO_SLOT { NO_PLAYER as i32 } else { defender as i32 });
-    pos.g.defender = NO_SLOT;
+    ctx.pos.g.defender = NO_SLOT;
     Flow::Next
 }
 
