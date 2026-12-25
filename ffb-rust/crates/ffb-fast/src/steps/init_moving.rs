@@ -125,7 +125,25 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             }
             execute_step(ctx, e, fx, None)
         }
+        // CLIENT_USE_FUMBLEROOSKIE: a moving action of a player who holds the ball drops it
+        // (the ball moves, the mark is pending); then `execute_step` again.
+        act::USE_SKILL if a.a != 0 && a.b == crate::enums::SkillId::Fumblerooskie as i16 => {
+            fumblerooskie(&mut ctx.pos);
+            execute_step(ctx, e, fx, None)
+        }
         _ => Flow::Unported,
+    }
+}
+
+/// `UseSkill { Fumblerooskie, true }` (InitMoving and InitSelecting): with an action that
+/// `allows_fumblerooskie` (a moving one) and the ball held, the ball moves and the mark is
+/// pending; otherwise nothing changes.
+pub fn fumblerooskie(pos: &mut crate::state::Position) {
+    let slot = pos.acting.slot;
+    let allows = pos.acting.action.is_some_and(crate::moves::is_moving);
+    if allows && slot != NO_SLOT && crate::select::has_ball(pos, slot) {
+        pos.g.ball_moving = true;
+        pos.acting.set_flag(ap::FUMBLEROOSKIE_PENDING, true);
     }
 }
 
@@ -677,6 +695,27 @@ mod tests {
         let mut e = entry().with(END_TURN, 1).with(END_PLAYER_ACTION, 1).with(GAZE_VICTIM, 40);
         assert_eq!(start(&mut ctx, &mut e, &mut fx), Flow::Goto(Label::END_MOVING));
         assert_eq!(ctx.pos.acting.action, Some(PlayerAction::Move));
+    }
+
+    /// `use_fumblerooskie_adds_report_and_sets_pending_when_moving_and_carrying_ball`,
+    /// `use_fumblerooskie_is_noop_without_ball`: the held ball of a moving player starts to
+    /// move and the mark is pending; the step waits again for the path.
+    #[test]
+    fn the_fumblerooskie_drops_the_held_ball() {
+        let use_it = Action::new(act::USE_SKILL, 1, crate::enums::SkillId::Fumblerooskie as i16);
+        for (action, held, dropped) in [
+            (PlayerAction::PassMove, true, true),
+            (PlayerAction::Move, false, false),
+            (PlayerAction::Pass, true, false),
+        ] {
+            let mut ctx = mover(action);
+            ctx.pos.g.ball_in_play = true;
+            ctx.pos.g.ball_moving = false;
+            ctx.pos.g.ball = if held { ctx.pos.board.coord(P) } else { Coord::new(1, 1) };
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut ctx, &mut entry(), &use_it, &mut fx), Flow::Continue, "{action:?}");
+            assert_eq!((ctx.pos.g.ball_moving, ctx.pos.acting.flag(ap::FUMBLEROOSKIE_PENDING)), (dropped, dropped), "{action:?}");
+        }
     }
 
     #[test]

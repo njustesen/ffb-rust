@@ -235,6 +235,13 @@ pub enum FieldKind {
     /// A boolean whose engine default is `true` → the field's `phase` bits are set when the
     /// JSON holds `false`; no payload word is written.
     PhaseWhenFalse,
+    /// A list of up to `2 n` player ids → slot + 1 in seven bits each, two a word at bits 1 to
+    /// 14 of the `n` words from this one (the first lowest; bit 0 of each word is another
+    /// field's); `null` or `[]` → 0. A longer list refuses the step.
+    PlayerRun(u8),
+    /// A list of squares inside one 3 × 3 box → `place_ball::square_words` in this word and the
+    /// next; `null` or `[]` → 0. Squares wider apart or off the pitch refuse the step.
+    SquareSet,
     /// A list of player ids of one team → a bit a player (slot % TEAM_SLOTS), the low 16 bits
     /// in this word and the high 16 in the next; `null` or `[]` → 0.
     PlayerSet,
@@ -612,6 +619,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if matches!(a.kind, crate::rules::act::PUNT | crate::rules::act::PUNT_TO_CROWD) && e.step != StepId::InitPunt {
         return Flow::Unported;
     }
+    // The Safe Pair of Hands square: only StepPlaceBall reads it.
+    if a.kind == crate::rules::act::PLACE_BALL_SQUARE && e.step != StepId::PlaceBall {
+        return Flow::Unported;
+    }
     // The swoop square: only StepSwoop reads it.
     if a.kind == crate::rules::act::SWOOP && e.step != StepId::Swoop {
         return Flow::Unported;
@@ -655,7 +666,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         }
         // Steps whose engine step records the command's source as its own
         // (`setReRollSource(command source)`): when they wait again, the step holds the named
-        // source, which no payload does. StepBlockRoll and StepApothecary read the name itself.
+        // source, which no payload does. StepBlockRoll reads the name itself. (StepApothecary
+        // spends any source the command names, REGENERATION_RE_ROLL_SOURCES: its bare accept.)
         let records = matches!(
             e.step,
             StepId::MoveDodge
@@ -666,7 +678,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::JumpUp
                 | StepId::Intercept
         );
-        if matches!(e.step, StepId::BlockRoll | StepId::Apothecary) {
+        if e.step == StepId::BlockRoll {
             return Flow::Unported;
         }
         ctx.pos.g.named_re_roll = n;
@@ -733,6 +745,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::BreatheFire => breathe_fire::command(ctx, e, a, fx),
         StepId::HypnoticGaze => hypnotic_gaze::command(ctx, e, a, fx),
         StepId::Apothecary => apothecary::command(ctx, e, a, fx),
+        StepId::PlaceBall => place_ball::command(ctx, e, a, fx),
         StepId::GettingEven => getting_even::command(ctx, e, a, fx),
         StepId::Animosity => animosity::command(ctx, e, a, fx),
         StepId::AnimalSavagery => animal_savagery::command(ctx, e, a, fx),

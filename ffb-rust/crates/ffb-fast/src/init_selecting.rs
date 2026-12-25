@@ -287,6 +287,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             }
             deselect(&mut ctx.pos, e, fx)
         }
+        // CLIENT_USE_FUMBLEROOSKIE: the ball of a moving player starts to move; the command is
+        // not handled, the step keeps waiting for the path.
+        act::USE_SKILL if a.a != 0 && a.b == crate::enums::SkillId::Fumblerooskie as i16 => {
+            crate::steps::init_moving::fumblerooskie(&mut ctx.pos);
+            Flow::Continue
+        }
         _ => Flow::Unported,
     }
 }
@@ -833,6 +839,23 @@ mod tests {
 
     fn step() -> Entry {
         Entry::new(StepId::InitSelecting).with(GOTO_ON_END, Label::END_SELECTING as i16)
+    }
+
+    /// The engine's CLIENT_USE_FUMBLEROOSKIE arm (:337-346, no test of its own): the held ball
+    /// of a MOVE player starts to move, the mark is pending, the step waits on.
+    #[test]
+    fn the_fumblerooskie_drops_the_held_ball() {
+        let mut c = game();
+        c.pos.acting.slot = ATT;
+        c.pos.acting.action = Some(PlayerAction::Move);
+        c.pos.g.ball_in_play = true;
+        c.pos.g.ball = Coord::new(5, 5);
+        let mut e = step();
+        let before = e;
+        let a = Action::new(act::USE_SKILL, 1, crate::enums::SkillId::Fumblerooskie as i16);
+        assert_eq!(command(&mut c, &mut e, &a, &mut Box::new(Fx::new())), Flow::Continue);
+        assert!(c.pos.g.ball_moving && c.pos.acting.flag(crate::state::ap::FUMBLEROOSKIE_PENDING));
+        assert_eq!(e, before);
     }
 
     fn declare(c: &mut Ctx<SeededDice>, e: &mut Entry, defender: i16) -> (Flow, Vec<(ParamKey, i32)>) {

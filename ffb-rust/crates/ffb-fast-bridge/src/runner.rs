@@ -712,6 +712,36 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             }
             continue;
         }
+        if let FieldKind::PlayerRun(words) = f.kind {
+            if !v.is_null() {
+                let ids = v.as_array().filter(|a| a.len() <= 2 * words as usize).ok_or_else(bad)?;
+                for (i, id) in ids.iter().enumerate() {
+                    let s = map.slot(id.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16;
+                    if s + 1 > 0x7f {
+                        return Err(bad());
+                    }
+                    e.p[f.at + i / 2] |= (s + 1) << (1 + 7 * (i % 2));
+                }
+            }
+            continue;
+        }
+        if f.kind == FieldKind::SquareSet {
+            if !v.is_null() {
+                let mut squares = Vec::new();
+                for xy in v.as_array().ok_or_else(bad)? {
+                    let xy = xy.as_array().filter(|a| a.len() == 2).ok_or_else(bad)?;
+                    let (x, y) = (xy[0].as_i64().ok_or_else(bad)?, xy[1].as_i64().ok_or_else(bad)?);
+                    if !(0..=25).contains(&x) || !(0..=14).contains(&y) {
+                        return Err(bad());
+                    }
+                    squares.push(ffb_fast::geom::Coord::new(x as i8, y as i8));
+                }
+                let (corner, mask) = ffb_fast::steps::place_ball::square_words(&squares).ok_or_else(bad)?;
+                e.p[f.at] = corner;
+                e.p[f.at + 1] = mask;
+            }
+            continue;
+        }
         if f.kind == FieldKind::SteadyFooting {
             if !v.is_null() {
                 ffb_fast::steps::steady_footing::set_context(&mut e, steady_footing_context(v, map)?);
@@ -767,6 +797,8 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 | FieldKind::PushbackSquare
                 | FieldKind::Injury
                 | FieldKind::FoulFacts
+                | FieldKind::SquareSet
+                | FieldKind::PlayerRun(_)
                 | FieldKind::PlayerSet
                 | FieldKind::TeamSet(_)
                 | FieldKind::SteadyFooting => 0,
@@ -1019,6 +1051,8 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // team), and the punt-to-crowd answer.
         EngineAction::Punt { coord } => Some(Action::new(act::PUNT, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::PuntToCrowd { punt_to_crowd } => Some(Action::new(act::PUNT_TO_CROWD, *punt_to_crowd as i16, 0)),
+        // The Safe Pair of Hands square (real board coordinates).
+        EngineAction::PlaceBallSquare { coord } => Some(Action::new(act::PLACE_BALL_SQUARE, crate::convert::coord(*coord).ok()?.pack(), 0)),
         // The Hit and Run square. (Without one the engine step waits again; not mapped.)
         EngineAction::HitAndRun { coord: Some(c) } => Some(Action::new(act::HIT_AND_RUN, crate::convert::coord(*c).ok()?.pack(), 0)),
         // The Trickster square and the pick-up answer of a defender put on the moving ball.

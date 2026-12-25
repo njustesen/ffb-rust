@@ -67,7 +67,7 @@ Per area (core, step/bb2025 by directory):
 | pass | 164 | 91 | 0 | 0 | 42 | 31 | 0 |
 | ttm | 169 | 122 | 0 | 0 | 17 | 30 | 0 |
 | kickoff | 113 | 59 | 0 | 0 | 28 | 26 | 0 |
-| shared | 379 | 244 | 0 | 1 | 77 | 57 | 0 |
+| shared | 379 | 247 | 0 | 1 | 74 | 57 | 0 |
 | special (bombs) | 53 | 37 | 0 | 0 | 8 | 8 | 0 |
 | start | 51 | 25 | 0 | 0 | 17 | 9 | 0 |
 | end | 44 | 6 | 0 | 0 | 26 | 12 | 0 |
@@ -77,10 +77,10 @@ Per area (core, step/bb2025 by directory):
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **1,043** | **0** | **1** | **502** | **345** | **0** |
+| **step/bb2025** | **1,891** | **1,046** | **0** | **1** | **499** | **345** | **0** |
 | generators | 213 | 113 | 0 | 0 | 82 | 18 | 0 |
 | skill behaviours | 166 | 59 | 0 | 0 | 26 | 81 | 0 |
-| **Core total** | **2,270** | **1,215** | **0** | **1** | **610** | **444** | **0** |
+| **Core total** | **2,270** | **1,218** | **0** | **1** | **607** | **444** | **0** |
 
 Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, Hail Mary 25, jump 13, Hit and Run 9), the absent generators (81), Saboteur, Swoop and The Ballista behaviours (22), and the unported branches of ported steps (the rest).
 
@@ -124,6 +124,7 @@ Confidence of the matching: see the end of Part 4.
 - P (12-24): use_skill_hit_and_run_flag_set_then_overridden_by_execute (`hit_and_run_is_asked_and_declined`: the used answer pushes the HitAndRun step over this one).
 - P: default_state_pushes_end_player_action_sequence, normal_path_no_special_skills_pushes_end_player_action, no_putrid_regurgitation_skill_auto_declines_and_proceeds, pile_driver_disabled_when_no_knocked_down_players (`a_plain_block_ends_the_action`); end_turn_clears_defender_and_pushes_end_player_action, end_turn_sequence_carries_end_turn_flag, end_player_action_clears_defender_and_pushes_sequence, an_ended_block_leaves_the_defender_blocked_until_deselection (`the_early_end_keeps_the_block_states`); remove_player_block_states_resets_blocked_to_standing, remove_player_block_states_defender_prone_restored, remove_player_block_states_non_blocked_player_unchanged (`the_block_states_are_taken_back`); no_hit_and_run_skill_auto_declines_and_proceeds (`hit_and_run_is_asked_and_declined`); set_parameter_all_bool_flags_accepted, set_parameter_old_defender_state_accepted, set_parameter_unrecognised_returns_false, set_parameter_injury_result_adds_defender_to_knocked_down, set_parameter_injury_result_no_defender_id_accepted, check_forgo_propagates_to_end_feeding (`the_parameters_are_consumed_as_in_the_engine`).
 - P (closed 12-24): check_touchdown_sets_end_turn (`a_plain_block_ends_the_action`).
+- 12-25 (Hit and Run's knocked-down list, no engine test of its own): up to six players held in the first three words, filtered after the block states are taken back (`hit_and_run_is_asked_and_declined`, `the_parameters_are_consumed_as_in_the_engine`).
 - a: a_vomit_blitz_moves_on_only_before_the_switch, set_parameter_target_player_id_adds_to_multi_block_list (`Recv::Unknown`), select_player_non_empty_sets_target_and_triggers_pile_driver_check, select_player_empty_id_disables_pile_driver, putrid_regurgitation_used_pushes_the_block_and_starts_it, a_blitzer_with_a_spent_putrid_regurgitation_moves_on_as_blitz_move, pile_driver_true_pushes_pile_driver_sequence_and_returns_early.
 - c: use_skill_without_matching_property_adds_no_report, use_skill_without_matching_property_report_count_is_zero, use_skill_add_block_die_without_target_selection_state_adds_no_report, a_frenzy_blitz_with_an_unused_add_block_die_skill_decorates_the_second_block, a_blitzer_moving_on_decorates_without_the_old_target_selection (dice decorations).
 
@@ -371,7 +372,7 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - P (closed 12-24): handle_receiving_team_parameter_accepted, handle_receiving_team_false_by_default (`swarming_takes_the_receiving_team_flag`).
 - c: unknown_parameter_returns_false, swarming_roll_adds_report.
 
-### step/bb2025/shared (379 tests: P 238, a 86, c 55)
+### step/bb2025/shared (379 tests: P 241, a 83, c 55)
 
 **declared_action_change.rs** (4: P 1, a 3). A helper.
 - P: acted_apart_from_roll_follows_the_switch (`has_acted_apart_from_roll` is cited in select_blitz_target.rs).
@@ -392,6 +393,7 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - b (the path is ported 12-24, no fast test yet): failed_bomb_catch_by_a_catch_skill_player_offers_no_team_reroll.
 - P: start_without_mode_returns_next, mode_parameter_accepted, throw_in_coordinate_parameter_accepted (`without_a_mode_the_step_goes_on`, `the_parameters_are_stored_and_consumed_as_in_the_engine`); scatter_ball_no_ball_returns_next, scatter_ball_in_play_loops_until_terminal, a_bounce_out_of_the_field_publishes_ball_out_of_bounds_from_the_switch_on, throw_in_no_coordinate_becomes_scatter_ball, catch_ball_no_catcher_returns_next, terminal_publishes_catcher_id (`a_bounce_onto_an_empty_square_ends_the_step`, `a_bounce_off_the_pitch_is_a_throw_in`, `a_thrown_in_ball_is_a_loose_ball`, `the_end_names_the_player_under_the_ball`); catch_ball_with_standing_player_emits_catch_roll, failed_catch_transitions_to_scatter_ball, a_missed_pass_is_caught_in_its_own_mode_from_the_switch_on (`a_catch_rests_the_ball_on_the_catcher`, `a_failed_catch_bounces`, `the_catch_modifiers_follow_the_factory`); accepting_a_catch_reroll_does_not_itself_spend_from_the_bank, consumed_catch_reroll_rolls_a_fresh_die_not_the_stale_failed_roll, a_loose_ball_catch_re_roll_is_asked_from_the_switch_on (`a_failed_catch_offers_the_team_re_roll`); failed_deflection_conversion_transitions_to_three_square_scatter (`a_three_square_scatter_is_three_rolls_and_a_bounce`).
 - P (closed 12-24): spiked_ball_option_disabled_no_push (`a_failed_catch_bounces`).
+- 12-25 (no engine test of its own): Pro on a catcher without Catch (`re_roll_offer` → `pro_offer`) is offered, and a named Pro accept is spent (`a_failed_catch_offers_the_team_re_roll`).
 - P (bombs, 12-24): a_missed_bomb_is_caught_without_the_scatter_modifier (`a_bomb_is_caught_or_left_where_it_lies`).
 - a (Blast It, Consummate Professional and the other modes are unported): spiked_ball_option_enabled_with_player_pushes_sequences, blast_it_makes_the_scatter_catch_one_easier, consummate_professional_rescues_the_kept_catch_die.
 - c: scatter_ball_emits_scatter_ball_event, throw_in_with_coordinate_emits_throw_in_event, catch_ball_adds_catch_roll_report, bounce_ball_adds_scatter_ball_report, the_step_carries_javas_next_action_across_runs (JSON), the_rescue_state_round_trips_in_json.
@@ -400,12 +402,13 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - P: default_pushes_select_sequence, end_turn_regular_pushes_inducement_and_pick_me_up, end_turn_regular_forwards_check_forgo_to_opponent_inducement_sequence, end_turn_outside_pass_block_clears_the_acting_player, end_turn_pass_block_pushes_end_turn_sequence, kickoff_return_with_end_player_action_publishes_end_player_action, set_parameter_end_turn_accepted, set_parameter_check_forgo_accepted, set_parameter_end_player_action_accepted, clears_defender_id_on_execute.
 - c: json_round_trip_matches_java_keys.
 
-**step_apothecary.rs** (53: P 29, a 16, c 8). Fast: `apothecary.rs`.
+**step_apothecary.rs** (53: P 30, a 15, c 8). Fast: `apothecary.rs`.
+- P (12-25, the accepted regeneration re-roll): accepted_regen_reroll_spends_trr_and_rolls_fresh (`regeneration_getting_even_raising_and_pump_up_are_not_held`: the team re-roll, or the source the command named, then a fresh regeneration roll).
 - P (closed 12-24, raising a dead player): a_bb2025_rip_raises_a_lineman_onto_the_other_team_but_bb2020_does_not (`a_rip_raises_a_lineman_onto_the_other_team`; the bb2020 half is c-like, the fast core is BB2025 only), a_bb2025_raise_with_two_positions_asks_once_and_raises_once (`a_raise_with_two_positions_asks_once_and_raises_once`); the gates of `InjuryMechanic::can_raise_dead` / `can_raise_infected_players_in` got `the_raise_gates`.
 - P: start_without_injury_result_returns_next, no_apothecary_status_returns_next, do_not_use_apothecary_status_returns_next (`without_an_injury_result_the_step_goes_on`, `without_an_apothecary_the_player_goes_to_his_box`); apothecary_mode_parameter_accepted, injury_result_accepted_when_modes_match, injury_result_rejected_when_modes_differ (`a_result_is_taken_by_the_step_of_its_mode`); defender_poisoned_parameter_accepted_in_defender_mode, attacker_poisoned_parameter_accepted_in_attacker_mode (`the_poisoned_flags_are_stored`); new_sets_show_report_true, using_piling_on_false_clears_show_report_in_defender_mode, using_piling_on_true_does_not_clear_show_report (`no_piling_on_hides_the_defender_report`); do_request_status_shows_prompt_and_continues, use_apothecary_command_false_sets_do_not_use, a_request_without_apothecaries_is_declined_from_the_switch_on (`a_request_waits_and_a_refusal_applies_the_result`, `a_request_without_an_apothecary_left_counts_as_declined`); use_apothecary_command_true_triggers_roll, roll_apothecary_ko_sets_stunned, roll_apothecary_badly_hurt_sets_reserve, roll_apothecary_decrements_defender_team_apothecaries, handle_apothecary_choice_badly_hurt_sets_reserve, apothecary_choice_action_badly_hurt_cures_to_reserve (`a_used_apothecary_heals_a_knock_out_and_a_badly_hurt`); handle_apothecary_choice_serious_injury_preserved (`a_used_apothecary_rolls_a_serious_injury_again`); use_apothecary_command_keeps_the_coachs_apothecary_type (`the_apothecary_type_of_the_answer`); declined_regen_reroll_spends_nothing (`regeneration_getting_even_raising_and_pump_up_are_not_held`); a_defender_who_already_hates_the_attackers_keyword_gets_no_getting_even, serious_injury_with_hated_attacker_pushes_getting_even, several_getting_even_keywords_ask_the_defenders_coach (`getting_even_pushes_its_step_or_asks_for_the_keyword`).
 - P (closed 12-24): a_disabled_getting_even_option_pushes_nothing_from_the_switch_on (`getting_even_pushes_its_step_or_asks_for_the_keyword`, the no-option case).
 - a (closed 12-24): eaten_player_can_use_apo_false_skips_regeneration_roll (regeneration and an eaten player are not held); use_apothecary_command_wrong_player_ignored, apothecary_choice_for_another_player_is_ignored, apothecary_choice_action_no_injury_result_noop (an answer for another player, or without a result, is `Flow::Unported`).
-- a (using a regeneration re-roll, the pastries, unheld keywords and several-keyword answers are unported): accepted_regen_reroll_spends_trr_and_rolls_fresh, a_failed_regeneration_offers_the_regeneration_inducement, a_mascot_answer_does_not_re_roll_regeneration, a_mascot_answer_re_rolls_regeneration_from_the_switch_on, thinking_mans_troll_re_rolls_regeneration_from_the_switch_on, a_knock_out_without_apothecary_is_offered_the_pastries_from_the_switch_on, used_pastries_on_a_two_put_the_player_in_reserves, a_failed_pastries_roll_offers_them_again_while_any_are_left, declining_the_pastries_alone_applies_the_knock_out, a_request_without_apothecaries_offers_the_pastries_alone, a_hatred_value_naming_several_keywords_removes_each, getting_even_keeps_custom_keywords_from_the_switch_on.
+- a (the other regeneration re-roll sources, the pastries, unheld keywords and several-keyword answers are unported): a_failed_regeneration_offers_the_regeneration_inducement, a_mascot_answer_does_not_re_roll_regeneration, a_mascot_answer_re_rolls_regeneration_from_the_switch_on, thinking_mans_troll_re_rolls_regeneration_from_the_switch_on, a_knock_out_without_apothecary_is_offered_the_pastries_from_the_switch_on, used_pastries_on_a_two_put_the_player_in_reserves, a_failed_pastries_roll_offers_them_again_while_any_are_left, declining_the_pastries_alone_applies_the_knock_out, a_request_without_apothecaries_offers_the_pastries_alone, a_hatred_value_naming_several_keywords_removes_each, getting_even_keeps_custom_keywords_from_the_switch_on.
 - c: the_apothecary_dialog_carries_the_pastries_for_a_knock_out_from_the_switch_on, do_request_after_the_pre_regeneration_report_carries_both_injury_events, apothecary_choice_action_serious_injury_name_parsed, apothecary_choice_takes_the_java_serious_injury_name (name strings), roll_apothecary_serious_injury_emits_apothecary_roll_event, roll_apothecary_ko_emits_apothecary_choice_event, do_not_use_apothecary_adds_apothecary_roll_report, roll_apothecary_serious_injury_adds_apothecary_roll_report.
 
 **step_forgone_stalling.rs** (10: P 7, c 3). Fast: `forgone_stalling.rs` (5 cited).
@@ -451,9 +454,9 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - a: stalling_detected_with_ball_applies_penalty (`a_staller_with_the_ball_is_unported`).
 - c: got_rid_adds_player_event_report, a_scorer_who_was_not_stalling_gets_no_report_from_the_switch_on, no_stalling_no_got_rid_does_not_add_player_event_report.
 
-**step_place_ball.rs** (10: P 5, a 2, c 3). Fast: `place_ball.rs`.
+**step_place_ball.rs** (10: P 7, c 3). Fast: `place_ball.rs`.
 - P: start_returns_next, publishes_dropped_ball_carrier, set_parameter_dropped_ball_carrier_sets_player_id, opponent_carrier_dialog_flips_home_playing_and_decline_restores, set_parameter_catch_scatter_mode_accepted.
-- a (`the_phases_after_the_offer_are_unported`): accepted_safe_pair_of_hands_places_the_ball_on_the_chosen_square, safe_pair_of_hands_restores_the_mode_it_replaced_even_with_no_last_mode.
+- P (12-25, the square selection): accepted_safe_pair_of_hands_places_the_ball_on_the_chosen_square, safe_pair_of_hands_restores_the_mode_it_replaced_even_with_no_last_mode (`the_skill_used_places_the_ball`; the squares: `square_words_pack_one_box`). A step loaded past the offer is `Flow::Unported` (the hidden team-turn flag lives in `Entry::phase`).
 - c: an_upstream_catch_mode_is_unknown_to_an_older_loading_revision, handle_command_use_skill_adds_skill_use_report, handle_command_no_skill_no_report.
 
 **step_init_selecting.rs** (70: P 38, a 28, c 4). Fast: `init_selecting.rs` (src root), `select.rs`, rules.rs `init_selecting_stores_its_parameters`.
@@ -713,7 +716,7 @@ Counts are `rg -c "#\[test\]"` per directory. Groups B to E are classified at gr
 
 | Group | Tests | Scope | Status against ffb-fast |
 |---|---|---|---|
-| **A. Core** (Part 1): step/bb2025, step/generator/bb2025, skill_behaviour/bb2025 | 2,270 | in | per test: P 1,127, b 1, a 700, c 442 |
+| **A. Core** (Part 1): step/bb2025, step/generator/bb2025, skill_behaviour/bb2025 | 2,270 | in | per test: P 1,130, b 1, a 697, c 442 |
 | **B. Other bb2025 directories** | 629 | in | not mapped per test (note B) |
 | **C. Edition-shared engine code** the BB2025 steps run through | 2,873 | in | not mapped per test (note C) |
 | **D. Edition-shared ffb-mechanics** | 840 | in | not mapped per test (note D) |

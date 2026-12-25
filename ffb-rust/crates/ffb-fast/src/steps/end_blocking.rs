@@ -44,11 +44,11 @@
 //! field model (both cleared here).
 //!
 //! Payload: three flags, the old defender state (`PlayerState` id, 0 = none), the Blood Lust
-//! action (discriminant + 1) and one packed word. Of the three player lists only "the
-//! knocked-down players are not empty" is held (bit 14 of the flags word, set by an
-//! INJURY_RESULT the fast core made, which is consumed; the list is read for Pile Driver
-//! only, which is unported). A TARGET_PLAYER_ID with a player and an INJURY_RESULT of another
-//! kind are `Recv::Unknown`.
+//! action (discriminant + 1) and one packed word. Of the three player lists the knocked-down
+//! players are held, up to two, next to `defender_pushed` (the defender of each INJURY_RESULT
+//! the fast core made, which is consumed; filtered on the normal path as the engine does; a
+//! third one is `Recv::Unknown`). A TARGET_PLAYER_ID with a player and an INJURY_RESULT of
+//! another kind are `Recv::Unknown`.
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
@@ -69,9 +69,16 @@ use crate::steps::block_ball_and_chain::state_word;
 use crate::steps::end_feeding::check_touchdown;
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
+/// Bit 0 of each of the first three words: `end_turn`, `end_player_action`, `defender_pushed`.
+/// Bits 1 to 14 of the three: `knocked_down_players` (up to six, slot + 1 in seven bits each,
+/// two a word, the first lowest; `FieldKind::PlayerRun`).
 pub const END_TURN: usize = 0;
 pub const END_PLAYER_ACTION: usize = 1;
 pub const DEFENDER_PUSHED: usize = 2;
+/// The bit-0 flag of the three words.
+pub const F_SET: i16 = 1;
+/// The most knocked-down players held.
+pub const KNOCKED_MAX: usize = 6;
 pub const OLD_DEFENDER_STATE: usize = 3;
 /// `bloodlust_action`: discriminant + 1, 0 = none.
 pub const BLOODLUST_ACTION: usize = 4;
@@ -88,9 +95,11 @@ pub const F_CHECK_FORGO: i16 = 1 << 7;
 const KINDS: i16 = F_USING_STAB | F_USING_CHAINSAW | F_USING_VOMIT | F_USING_BREATHE_FIRE | F_USING_CHOMP;
 
 pub const FIELDS: &[Field] = &[
-    Field::flag("endTurn", END_TURN),
-    Field::flag("endPlayerAction", END_PLAYER_ACTION),
-    Field::flag("defenderPushed", DEFENDER_PUSHED),
+    Field::bit("endTurn", END_TURN, 0),
+    Field::bit("endPlayerAction", END_PLAYER_ACTION, 0),
+    Field::bit("defenderPushed", DEFENDER_PUSHED, 0),
+    // `knocked_down_players`: up to six players (a seventh refuses the step).
+    Field::new("playerIds", END_TURN, FieldKind::PlayerRun(3), 0),
     Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::new("playerAction", BLOODLUST_ACTION, FieldKind::PlayerAction, 0).plus_one(),
     Field::bit("usingStab", FLAGS, 0),
@@ -105,13 +114,37 @@ pub const FIELDS: &[Field] = &[
     Field::flag("usingPileDriver", FLAGS).plus_one().packed(8, 2),
     Field::flag("usingHitAndRun", FLAGS).plus_one().packed(10, 2),
     Field::flag("usingPutridRegurgitation", FLAGS).plus_one().packed(12, 2),
-    // `knocked_down_players`: whether there is one. Who they are is read only for Pile Driver,
-    // which is unported.
-    Field::new("playerIds", FLAGS, FieldKind::NonEmpty, 0).packed(14, 1),
 ];
 pub const UNSET: &[&str] = &["playerId", "playerIdsHit"];
-/// `knocked_down_players` is not empty.
-pub const F_KNOCKED_DOWN: i16 = 1 << 14;
+
+/// The knocked-down players (slot + 1 each, 0 = no player), in the list's order.
+fn knocked(e: &Entry) -> [u8; KNOCKED_MAX] {
+    let mut list = [0u8; KNOCKED_MAX];
+    let mut i = 0;
+    while i < KNOCKED_MAX {
+        list[i] = ((e.p[i / 2] as u16) >> (1 + 7 * (i % 2)) & 0x7f) as u8;
+        i += 1;
+    }
+    list
+}
+
+fn set_knocked(e: &mut Entry, list: [u8; KNOCKED_MAX]) {
+    let mut w = 0;
+    while w < KNOCKED_MAX / 2 {
+        let bits = (list[2 * w] as u16) << 1 | (list[2 * w + 1] as u16) << 8;
+        e.p[w] = (e.p[w] as u16 & F_SET as u16 | bits) as i16;
+        w += 1;
+    }
+}
+
+/// A flag of bit 0 of a list word.
+fn bit0(e: &Entry, at: usize) -> bool {
+    e.p[at] & F_SET != 0
+}
+
+fn set_bit0(e: &mut Entry, at: usize, v: bool) {
+    e.p[at] = e.p[at] & !F_SET | v as i16;
+}
 
 fn flag(e: &Entry, bit: i16) -> bool {
     e.p[FLAGS] & bit != 0
@@ -206,9 +239,9 @@ fn rest<D: Dice>(
     let pos = &mut ctx.pos;
     let attacker = pos.acting.slot;
     let defender = pos.g.defender;
-    let end_turn = e.p[END_TURN] != 0 || check_touchdown(pos);
-    if end_turn || e.p[END_PLAYER_ACTION] != 0 {
-        e.p[END_TURN] = end_turn as i16;
+    let end_turn = bit0(e, END_TURN) || check_touchdown(pos);
+    if end_turn || bit0(e, END_PLAYER_ACTION) {
+        set_bit0(e, END_TURN, end_turn);
         pos.g.defender = NO_SLOT;
         seqs::end_player_action(
             fx,
@@ -244,23 +277,18 @@ fn rest<D: Dice>(
     if p.has_prop(prop::CAN_FOUL_AFTER_BLOCK) || p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK) {
         return Flow::Unported;
     }
-    // Hit and Run, worked out before anything changes (nothing below changes what it reads,
-    // but for the BLOCKED states, which `knocked_down_after` allows for): `None` when the
-    // skill is not asked about, else the knocked-down bit as the engine's filter leaves it.
-    let mut hit_and_run_asks: Option<bool> = None;
-    // Used: `Some` the knocked-down bit as the engine's filter leaves it.
-    let mut hit_and_run_moves: Option<bool> = None;
+    // Hit and Run, worked out before anything changes (nothing below changes what it reads):
+    // asked, or used.
+    let mut hit_and_run_asks = false;
+    let mut hit_and_run_moves = false;
     if p.has_prop(prop::CAN_MOVE_AFTER_BLOCK) {
         match e.p[FLAGS] >> 10 & 3 {
             // Declined, or the step is back after the move.
             1 => {}
             // Asked (and used) on a regular block or a stab only.
             0 | 2 if !(regular_block || using_stab) || !can_move_after_block(pos, attacker) => {}
-            v => match knocked_down_after(pos, e, attacker) {
-                Some(left) if v == 0 => hit_and_run_asks = Some(left),
-                Some(left) => hit_and_run_moves = Some(left),
-                None => return Flow::Unported,
-            },
+            0 => hit_and_run_asks = true,
+            _ => hit_and_run_moves = true,
         }
     }
     // The engine finds the skill that forces a second block by the property lists of all
@@ -281,7 +309,7 @@ fn rest<D: Dice>(
             && pos.board.coord(defender).is_some()
             && pos.board.coord(attacker).is_adjacent(pos.board.coord(defender))
             && attacker_tacklezones
-            && e.p[DEFENDER_PUSHED] != 0
+            && bit0(e, DEFENDER_PUSHED)
             && has_move_left(pos, false);
         if again {
             // (The dice decorations of an added block die are not carried.)
@@ -302,16 +330,15 @@ fn rest<D: Dice>(
     }
     let rush = is_next_move_going_for_it(pos);
     pos.acting.set_flag(ap::GOES_FOR_IT, rush);
+    filter_knocked(pos, e, attacker);
     // Pile Driver and Putrid Regurgitation: no skill, the answers are "no".
-    e.p[FLAGS] = (e.p[FLAGS] & (0xff | F_KNOCKED_DOWN)) | (1 << 8) | (1 << 12);
-    if let Some(left) = hit_and_run_asks {
-        // The Hit and Run question; the knocked-down players are filtered by now.
-        set_flag(e, F_KNOCKED_DOWN, left);
+    e.p[FLAGS] = (e.p[FLAGS] & 0xff) | (1 << 8) | (1 << 12);
+    if hit_and_run_asks {
+        // The Hit and Run question.
         return Flow::Continue;
     }
-    if let Some(left) = hit_and_run_moves {
+    if hit_and_run_moves {
         // Used: the answer becomes "no", and this step waits under the HitAndRun step.
-        set_flag(e, F_KNOCKED_DOWN, left);
         e.p[FLAGS] |= 1 << 10;
         fx.push(&[Entry::new(StepId::HitAndRun)]);
         fx.push_self();
@@ -426,40 +453,36 @@ fn can_move_after_block(pos: &Position, attacker: Slot) -> bool {
     false
 }
 
-/// Whether a knocked-down player is left once the engine has filtered the list at the Hit and
-/// Run question: a player of the other team next to the attacker, prone or stunned (after the
-/// BLOCKED states are taken back), with an old defender state held. The step holds only
-/// whether the list has a player, so: an empty list stays empty; with no such player on the
-/// pitch (or no old defender state) nobody is left; the defender is left when he stood before
-/// the block and lies now, since his fall in this block came with an injury result. `None`:
-/// any other prone or stunned opponent next to the attacker (in the list or not is not held).
-fn knocked_down_after(pos: &Position, e: &Entry, attacker: Slot) -> Option<bool> {
-    if !flag(e, F_KNOCKED_DOWN) || e.p[OLD_DEFENDER_STATE] == 0 {
-        return Some(false);
+/// The filter of the knocked-down players on the normal path (after the BLOCKED states are
+/// taken back): a player stays when he is of the other team, prone or stunned and next to the
+/// attacker, and an old defender state is held (the multi-block targets are not held: a
+/// TARGET_PLAYER_ID with a player is `Recv::Unknown`). The order is kept.
+fn filter_knocked(pos: &Position, e: &mut Entry, attacker: Slot) {
+    let list = knocked(e);
+    if list[0] == 0 {
+        return;
     }
-    let old = crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]);
-    let defender = pos.g.defender;
-    let opponents_home = !pos.g.home_playing;
-    let mut left = false;
-    for c in pos.board.coord(attacker).neighbours() {
-        if !c.is_on_pitch() {
+    let at = pos.board.coord(attacker);
+    let held = e.p[OLD_DEFENDER_STATE] != 0;
+    let mut kept = [0u8; KNOCKED_MAX];
+    let mut n = 0;
+    for v in list {
+        if v == 0 {
             continue;
         }
-        let s = pos.board.player_at(c);
-        if s == NO_SLOT || is_home_slot(s) != opponents_home {
-            continue;
-        }
-        let Some(state) = pos.board.state(s) else { continue };
-        if state.is_prone_or_stunned() {
-            if s != defender || old.is_prone_or_stunned() {
-                return None;
-            }
-            left = true;
-        } else if state.base() == BLOCKED && s == defender && old.is_prone_or_stunned() {
-            return None;
+        let s = v - 1;
+        let stays = held
+            && at.is_some()
+            && is_home_slot(s) != pos.g.home_playing
+            && pos.board.state(s).is_some_and(|st| st.is_prone_or_stunned())
+            && pos.board.coord(s).is_some()
+            && pos.board.coord(s).is_adjacent(at);
+        if stays {
+            kept[n] = v;
+            n += 1;
         }
     }
-    Some(left)
+    set_knocked(e, kept);
 }
 
 /// `handle_command`: CLIENT_USE_SKILL for the Hit and Run question, declined or used. (The
@@ -489,10 +512,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     let on = p.v != 0;
     match p.key {
-        ParamKey::EndTurn => e.p[END_TURN] = on as i16,
+        ParamKey::EndTurn => set_bit0(e, END_TURN, on),
         ParamKey::CheckForgo => set_flag(e, F_CHECK_FORGO, on),
-        ParamKey::EndPlayerAction => e.p[END_PLAYER_ACTION] = on as i16,
-        ParamKey::DefenderPushed => e.p[DEFENDER_PUSHED] = on as i16,
+        ParamKey::EndPlayerAction => set_bit0(e, END_PLAYER_ACTION, on),
+        ParamKey::DefenderPushed => set_bit0(e, DEFENDER_PUSHED, on),
         ParamKey::BloodLustAction => {
             if p.v < -1 || p.v >= i16::MAX as i32 {
                 return Recv::Unknown;
@@ -516,10 +539,15 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         // The defender of the result joins the knocked-down players. Only a result the fast
         // core made is held.
         ParamKey::InjuryResult => {
-            if crate::injury::Injury::unpack(p.v).is_none() {
-                return Recv::Unknown;
+            let Some(injury) = crate::injury::Injury::unpack(p.v) else { return Recv::Unknown };
+            if injury.defender == NO_SLOT {
+                return Recv::Consumed;
             }
-            set_flag(e, F_KNOCKED_DOWN, true);
+            let mut list = knocked(e);
+            // A seventh player is not held.
+            let Some(free) = list.iter().position(|v| *v == 0) else { return Recv::Unknown };
+            list[free] = injury.defender + 1;
+            set_knocked(e, list);
         }
         // The fast core's own key (`apothecary::share`): no step below this one holds the
         // result of an Apothecary step above it, because this step consumed its INJURY_RESULT.
@@ -854,14 +882,25 @@ mod tests {
         c.pos.board.set_coord(DEF, Coord::new(6, 5));
         c.pos.board.set_state(DEF, PState(PRONE));
         let mut e = step();
-        e.p[FLAGS] |= F_KNOCKED_DOWN;
+        set_knocked(&mut e, [DEF + 1, 0, 0, 0, 0, 0]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
-        assert!(flag(&e, F_KNOCKED_DOWN));
+        assert_eq!(knocked(&e), [DEF + 1, 0, 0, 0, 0, 0]);
         let mut c = hit_and_run();
         let mut e = step();
-        e.p[FLAGS] |= F_KNOCKED_DOWN;
+        set_knocked(&mut e, [DEF + 1, 0, 0, 0, 0, 0]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
-        assert!(!flag(&e, F_KNOCKED_DOWN));
+        assert_eq!(knocked(&e), [0; KNOCKED_MAX]);
+        // An opponent lying next to the attacker who is not in the list stays out of it; the
+        // attacker's own entry goes, the defender's moves up.
+        let mut c = hit_and_run();
+        c.pos.board.set_coord(DEF, Coord::new(6, 5));
+        c.pos.board.set_state(DEF, PState(PRONE));
+        c.pos.board.set_coord(41, Coord::new(5, 6));
+        c.pos.board.set_state(41, PState(PRONE));
+        let mut e = step();
+        set_knocked(&mut e, [ATT + 1, DEF + 1, ATT + 1, DEF + 1, 0, 0]);
+        assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
+        assert_eq!(knocked(&e), [DEF + 1, DEF + 1, 0, 0, 0, 0]);
 
         // Not asked: every free square has an opponent next to it; a pinned attacker; an
         // attacker who is not MOVING.
@@ -981,14 +1020,6 @@ mod tests {
             c
         };
         let mut cases: Vec<(Ctx<SeededDice>, Entry)> = vec![(skilled(SkillId::PileDriver, ATT), step())];
-        // An opponent lying next to the attacker who is not the defender while the list has a
-        // player.
-        let mut c = skilled(SkillId::HitAndRun, ATT);
-        c.pos.board.set_coord(41, Coord::new(5, 6));
-        c.pos.board.set_state(41, PState(PRONE));
-        let mut e = step();
-        e.p[FLAGS] |= F_KNOCKED_DOWN;
-        cases.push((c, e));
         let mut c = game();
         c.pos.acting.action = Some(PlayerAction::BlitzMove);
         cases.push((c, step()));
@@ -1045,6 +1076,19 @@ mod tests {
             ..crate::injury::Injury::FALL
         };
         assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Consumed);
-        assert_eq!(e.p, [0, 0, 1, 0, 0, F_KNOCKED_DOWN]);
+        assert_eq!(e.p, [(DEF as i16 + 1) << 1, 0, 1, 0, 0, 0]);
+        // More players join, the same one again too; a seventh is not held.
+        let other = crate::injury::Injury { defender: ATT, ..injury };
+        for _ in 0..5 {
+            assert_eq!(give(&mut e, ParamKey::InjuryResult, other.pack()), Recv::Consumed);
+        }
+        assert_eq!(knocked(&e), [DEF + 1, ATT + 1, ATT + 1, ATT + 1, ATT + 1, ATT + 1]);
+        // The flags of bit 0 stay apart from the list.
+        assert_eq!(give(&mut e, ParamKey::EndTurn, 1), Recv::Consumed);
+        assert!(bit0(&e, END_TURN) && !bit0(&e, END_PLAYER_ACTION) && bit0(&e, DEFENDER_PUSHED));
+        assert_eq!(knocked(&e)[0], DEF + 1);
+        let before = e;
+        assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Unknown);
+        assert_eq!(e, before);
     }
 }

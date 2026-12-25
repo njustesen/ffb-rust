@@ -6,10 +6,11 @@
 //! the thrower), the catcher taken from the pass coordinate when none was handed in, the end
 //! of the turn or of the action, the Blood Lust exit, the hand-over, the pass in range, and
 //! the turn that ends when nothing fits (a pass out of range). With no thrower or no thrower
-//! action the step waits for the throw (`command`).
+//! action the step waits for the throw (`command`). The dump-off: the defender (on a command,
+//! the target selection's player, else the defender) throws with the defender action; in
+//! range the step goes on, and in DUMP_OFF it waits for the defending coach's target.
 //!
-//! Unported, each at its branch: a target while the defender dumps off; the throws that are
-//! not PASS, HAND_OVER or a bomb (Hail Mary pass, dump-off); the commands `command` names.
+//! Unported, each at its branch: the Hail Mary pass; the commands `command` names.
 //!
 //! Payload: the label to go to at the end, the catcher (slot + 1), the two flags, and the
 //! target square of the sequence (`Coord::pack` + 1; the engine step does not save it, and the
@@ -63,20 +64,25 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// nothing and the step waits again. CLIENT_END_TURN and the deselect set their flags. Then
 /// `execute_step`.
 ///
-/// Unported: a throw while the defender dumps off (the defender throws), every other command.
+/// Unported: every other command.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     match a.kind {
         act::PASS => {
             let pos = &mut ctx.pos;
-            if pos.g.defender != NO_SLOT && pos.g.defender_action == Some(PlayerAction::DumpOff) {
-                return Flow::Unported;
-            }
             let target = Coord::unpack(a.a);
             if !target.is_on_pitch() {
                 return Flow::Unported;
             }
-            let thrower = pos.acting.slot;
-            let action = pos.acting.action;
+            // The target selection's player (else the defender) throws when he dumps off.
+            let defender = match pos.target {
+                Some(t) => t.selected,
+                None => pos.g.defender,
+            };
+            let (thrower, action) = if defender != NO_SLOT && pos.g.defender_action == Some(PlayerAction::DumpOff) {
+                (defender, pos.g.defender_action)
+            } else {
+                (pos.acting.slot, pos.acting.action)
+            };
             let in_range = if matches!(action, Some(PlayerAction::HailMaryPass) | Some(PlayerAction::HailMaryBomb)) {
                 true
             } else {
@@ -107,12 +113,14 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         pos.g.pass_coordinate = target;
         let catcher = pos.board.player_at(target);
         e.p[CATCHER] = if catcher == NO_SLOT { 0 } else { catcher as i16 + 1 };
-        // The dump-off makes the defender the thrower; that throw is not ported.
+        // The dump-off makes the defender the thrower.
         if pos.g.defender != NO_SLOT && pos.g.defender_action == Some(PlayerAction::DumpOff) {
-            return Flow::Unported;
+            pos.g.thrower = pos.g.defender;
+            pos.g.thrower_action = pos.g.defender_action;
+        } else {
+            pos.g.thrower = pos.acting.slot;
+            pos.g.thrower_action = pos.acting.action;
         }
-        pos.g.thrower = pos.acting.slot;
-        pos.g.thrower_action = pos.acting.action;
     }
     let thrower = pos.g.thrower;
     if e.p[CATCHER] == 0 && matches!(pos.g.thrower_action, Some(PlayerAction::HandOver) | Some(PlayerAction::Pass)) {
@@ -131,7 +139,10 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if thrower == NO_SLOT {
         return Flow::Continue;
     }
-    if !matches!(action, PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb) {
+    if !matches!(
+        action,
+        PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb | PlayerAction::DumpOff
+    ) {
         return Flow::Unported;
     }
     let label = Label::from_u8(e.p[GOTO_ON_END] as u8);
@@ -178,10 +189,16 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         t.set_flag(td::PASS_USED, true);
         return Flow::Next;
     }
-    // A bomb in range of a thrower who is not the acting player (the dump-off was turned away
-    // above): nothing else changes.
-    if in_range && action == PlayerAction::ThrowBomb {
+    // A bomb or a dump-off in range, the thrower not the acting player as a rule.
+    if in_range && matches!(action, PlayerAction::ThrowBomb | PlayerAction::DumpOff) {
+        if thrower_is_acting {
+            pos.acting.set_flag(ap::HAS_PASSED, true);
+        }
         return Flow::Next;
+    }
+    // The dump-off waits for the defending coach's target (`DumpOffTarget`).
+    if pos.g.turn_mode == crate::enums::TurnMode::DumpOff && action == PlayerAction::DumpOff {
+        return Flow::Continue;
     }
     // Nothing fits (the throw is out of range): the turn ends, the ball stays.
     fx.publish(ParamKey::EndTurn, 1);
@@ -306,12 +323,49 @@ mod tests {
         c.pos.g.thrower = THROWER;
         c.pos.g.thrower_action = Some(PlayerAction::ThrowBomb);
         assert_eq!(answer(&mut c, &mut e, Action::new(act::END_PLAYER_ACTION, 0, 0)), (Flow::Goto(Label::END_PASSING), vec![(ParamKey::EndTurn, 1)]));
-        // A dump-off throw and other commands are not played.
-        let mut c = game(PlayerAction::Pass);
-        c.pos.g.defender = MATE;
-        c.pos.g.defender_action = Some(PlayerAction::DumpOff);
-        assert_eq!(answer(&mut c, &mut step(Coord::NONE), Action::new(act::PASS, Coord::new(11, 7).pack(), 0)).0, Flow::Unported);
+        // Other commands are not played.
         assert_eq!(answer(&mut game(PlayerAction::Pass), &mut step(Coord::NONE), Action::new(act::MOVE, 0, 0)).0, Flow::Unported);
+    }
+
+    /// The engine's CLIENT_PASS while the defender dumps off (`handle_command`: the target
+    /// selection's player, else the defender, throws with the defender action) and
+    /// `blood_lust_check_ignored_when_thrower_is_not_acting_player`: the dump-off in range goes
+    /// on without touching the acting player; in DUMP_OFF the step waits for the target first.
+    #[test]
+    fn the_defender_dumps_off() {
+        let dumping = || {
+            let mut c = game(PlayerAction::Block);
+            c.pos.g.defender = MATE;
+            c.pos.g.defender_action = Some(PlayerAction::DumpOff);
+            c.pos.g.thrower = MATE;
+            c.pos.g.thrower_action = Some(PlayerAction::DumpOff);
+            c.pos.g.turn_mode = crate::enums::TurnMode::DumpOff;
+            c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+            c
+        };
+        let mut c = dumping();
+        let mut e = step(Coord::NONE);
+        assert_eq!(run(&mut c, &mut e), (Flow::Continue, vec![]));
+        // Out of range from the defender: ignored, still waiting.
+        assert_eq!(answer(&mut c, &mut e, Action::new(act::PASS, Coord::new(25, 0).pack(), 0)), (Flow::Continue, vec![]));
+        assert_eq!(c.pos.g.pass_coordinate, Coord::NONE);
+        let (flow, out) = answer(&mut c, &mut e, Action::new(act::PASS, Coord::new(10, 7).pack(), 0));
+        assert_eq!((flow, out), (Flow::Next, vec![(ParamKey::CatcherId, THROWER as i32)]));
+        assert_eq!((c.pos.g.thrower, c.pos.g.thrower_action), (MATE, Some(PlayerAction::DumpOff)));
+        assert_eq!(c.pos.g.pass_coordinate, Coord::new(10, 7));
+        assert!(!c.pos.acting.flag(ap::HAS_PASSED) && c.pos.g.concession_possible);
+        assert_eq!(c.pos.turn[0].flags, 0);
+        // The target selection's player throws.
+        let mut c = dumping();
+        c.pos.target = Some(crate::state::TargetSel { selected: 3, ..crate::state::TargetSel::NEW });
+        c.pos.board.set_coord(3, Coord::new(12, 7));
+        c.pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+        assert_eq!(answer(&mut c, &mut step(Coord::NONE), Action::new(act::PASS, Coord::new(13, 7).pack(), 0)).0, Flow::Next);
+        assert_eq!(c.pos.g.thrower, 3);
+        // The target the sequence was built with.
+        let mut c = dumping();
+        assert_eq!(run(&mut c, &mut step(Coord::new(12, 9))), (Flow::Next, vec![]));
+        assert_eq!((c.pos.g.thrower, c.pos.g.pass_coordinate), (MATE, Coord::new(12, 9)));
     }
 
     /// `end_turn_set_goes_to_label`, `a_deselect_ends_the_player_action`.
@@ -427,16 +481,10 @@ mod tests {
         assert_eq!(c.pos.turn[0].flags, td::TURN_STARTED);
     }
 
-    /// The throws of the other kinds, and a target while the defender dumps off.
+    /// The Hail Mary pass.
     #[test]
     fn the_other_throws_are_unported() {
-        for a in [PlayerAction::HailMaryPass, PlayerAction::DumpOff] {
-            let mut c = game(a);
-            assert_eq!(run(&mut c, &mut step(Coord::new(11, 7))).0, Flow::Unported, "{a:?}");
-        }
-        let mut c = game(PlayerAction::Pass);
-        c.pos.g.defender = MATE;
-        c.pos.g.defender_action = Some(PlayerAction::DumpOff);
+        let mut c = game(PlayerAction::HailMaryPass);
         assert_eq!(run(&mut c, &mut step(Coord::new(11, 7))).0, Flow::Unported);
     }
 

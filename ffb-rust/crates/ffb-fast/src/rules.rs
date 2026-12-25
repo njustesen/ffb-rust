@@ -185,6 +185,9 @@ pub mod act {
     /// `Action::PuntToCrowd { punt_to_crowd }`: `a` = 1 to punt into the crowd. Only
     /// `StepInitPunt` takes it.
     pub const PUNT_TO_CROWD: u8 = 48;
+    /// `Action::PlaceBallSquare { coord }`: `a` its `Coord::pack`. Only `StepPlaceBall` takes
+    /// it (the Safe Pair of Hands square).
+    pub const PLACE_BALL_SQUARE: u8 = 49;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

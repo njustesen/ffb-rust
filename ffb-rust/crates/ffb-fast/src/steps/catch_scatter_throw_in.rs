@@ -44,7 +44,9 @@
 //!   then the catch as above. JD-013: in CATCH_THROW_IN (always a re-run after
 //!   `pushCurrentStepOnStack()`) a choice to ask ends the step instead, nothing caught, the
 //!   ball still moving where it landed. In PROCESS a failed catch leaves the ball as it is;
-//! - a re-roll accept that names the Drive Bonus source (`steps::command`).
+//! - a re-roll accept that names the Drive Bonus source or Pro (`steps::command`); a catcher
+//!   without Catch is offered the team re-roll, the mascot or Pro (`re_roll_offer`, then
+//!   `pro_offer`; `reroll::pro_available`).
 //!
 //! Unported: the deflection modes, a throw-in from a square that is not
 //! on the edge (the engine step rolls and waits without a question); a ball in play
@@ -52,7 +54,8 @@
 //! catcher held from elsewhere); a diving catcher named who is not on the pitch;
 //! a failed catch roll of a catcher with Monstrous Mouth or Consummate Professional (another
 //! catch re-roll source, the modifier options), and, on the first attempt, of a catcher with
-//! Pro or an unused single-die re-roll skill, or in a turn mode `crate::reroll` does not
+//! Catch and Pro, of one with an unused single-die re-roll skill, of one whose Pro re-roll
+//! `reroll::pro_available` does not decide, or in a turn mode `crate::reroll` does not
 //! decide; a re-roll command other than the bare accept and the decline; a ball dropped onto
 //! a player with the spiked ball; and the Quick Bite at the end of the step (below).
 //!
@@ -521,18 +524,23 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             return Caught::Wait;
         }
         if !rerolled && e.p[STATE] & USED == 0 {
-            if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) || reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-            {
+            if reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
                 return Caught::Unported;
             }
-            match reroll::team_offer_any(pos, catcher) {
+            // `re_roll_offer`: the team re-roll and the mascot (a catcher of the other team has
+            // neither, and no Pro either), then Pro alone (`pro_offer`).
+            let asked = match reroll::team_offer_any(pos, catcher) {
                 Offer::Unknown => return Caught::Unported,
-                Offer::Asked => {
-                    e.p[STATE] |= AWAITING;
-                    reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::CATCH);
-                    return Caught::Wait;
-                }
-                Offer::None => {}
+                Offer::Asked => true,
+                Offer::None => match reroll::pro_available(pos, catcher) {
+                    None => return Caught::Unported,
+                    Some(pro) => pro,
+                },
+            };
+            if asked {
+                e.p[STATE] |= AWAITING;
+                reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::CATCH);
+                return Caught::Wait;
             }
         }
     }
@@ -886,10 +894,14 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 }
                 src::CATCH
             } else {
-                if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
-                    || reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-                    || reroll::team_offer_any(pos, catcher) != Offer::Asked
-                {
+                // The offer of the team re-roll, the mascot or Pro: the accept is "TRR", or the
+                // source the command named (Pro among them), which `use_team` takes.
+                let asked = match reroll::team_offer_any(pos, catcher) {
+                    Offer::Asked => true,
+                    Offer::None => reroll::pro_available(pos, catcher) == Some(true),
+                    Offer::Unknown => false,
+                };
+                if reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) || !asked {
                     return Flow::Unported;
                 }
                 src::TEAM
@@ -1287,6 +1299,28 @@ pub(crate) mod tests {
         let mut r = catch_rig(seed, AWAY);
         r.c.pos.turn[0].rerolls = 1;
         r.c.pos.turn[1].rerolls = 1;
+        let mut e = step(mode::CATCH_SCATTER);
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[STATE]), (mode::FAILED_CATCH, 0));
+
+        // Pro without a team re-roll (`re_roll_offer` → `pro_offer`): the acting player who
+        // moved is asked, and a bare accept ("TRR") finds no team re-roll; a catcher who is
+        // not acting has no Pro re-roll and fails at once.
+        let pro_rig = |acting: bool| {
+            let mut r = catch_rig(seed, HOME);
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(SkillId::Pro);
+            r.c.pos.players[HOME as usize].set_skills(skills);
+            r.c.pos.g.turn_mode = TurnMode::Regular;
+            r.c.pos.acting.slot = if acting { HOME } else { NO_SLOT };
+            r.c.pos.acting.set_flag(crate::state::ap::HAS_MOVED, true);
+            r
+        };
+        let mut r = pro_rig(true);
+        let mut e = waiting(&mut r);
+        assert_eq!(command(&mut r.c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], r.c.dice.calls), (mode::FAILED_CATCH, 1));
+        let mut r = pro_rig(false);
         let mut e = step(mode::CATCH_SCATTER);
         assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
         assert_eq!((e.p[MODE], e.p[STATE]), (mode::FAILED_CATCH, 0));

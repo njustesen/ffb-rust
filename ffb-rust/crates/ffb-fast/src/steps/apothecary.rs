@@ -32,8 +32,8 @@
 //!   casualty a RESERVE in his box and no apothecary is asked) when the team has a
 //!   Regeneration inducement left, or a re-roll could be offered by a skill or Pro, or the
 //!   offer is not decided here. (The offer of the team re-roll alone is ported: the step waits
-//!   before the regeneration mark, `failed_regeneration_asks`; declined, it goes on. Using the
-//!   re-roll is unported.)
+//!   before the regeneration mark, `failed_regeneration_asks`; declined, it goes on; used, the
+//!   source is spent and a fresh die rolled.)
 //! - a knock-out the Bretonnian Pastries could be offered for on their own (no apothecary left,
 //!   or none at all);
 //! - a Plague Doctor as the apothecary used (the inducement's uses are not held);
@@ -261,6 +261,41 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         e.p[RESULT + 1] = 0;
         e.p[STATE] = 0;
         return Flow::Next;
+    }
+    if a.kind == act::USE_RE_ROLL {
+        // The re-roll of a failed Regeneration, accepted (CLIENT_USE_RE_ROLL with
+        // `regen_reroll_pending`; REGENERATION_RE_ROLL_SOURCES: any source the command names
+        // is spent, else the team re-roll, `use_reroll`): a fresh Regeneration die, 4 or more
+        // saves the player as the first roll does. Either way the mark is set and the step
+        // runs on.
+        if e.p[STATE] & (ST_PASSED | ST_STATUS) != status::FRESH
+            || !injury.is_casualty()
+            || !ctx.pos.players[injury.defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
+        {
+            return Flow::Unported;
+        }
+        let before = *e;
+        match crate::reroll::use_team(&mut ctx.pos, &mut ctx.dice, injury.defender) {
+            None => return Flow::Unported,
+            Some(false) => {}
+            Some(true) => {
+                if ctx.dice.d6(RollKind::Other) >= 4 {
+                    if regenerate(&mut ctx.pos, injury.defender).is_err() {
+                        return Flow::Unported;
+                    }
+                    injury.base = RESERVE;
+                    injury.request = true;
+                    set_result(e, injury);
+                    set_status(e, status::RESULT_CHOICE);
+                }
+            }
+        }
+        e.p[STATE] |= ST_PASSED;
+        let flow = execute(ctx, e, fx);
+        if flow == Flow::Unported {
+            *e = before;
+        }
+        return flow;
     }
     if a.kind == act::DECLINE_RE_ROLL {
         // The re-roll of a failed Regeneration, declined (`regen_reroll_pending`): the step
@@ -894,17 +929,29 @@ mod tests {
         // A failure of the playing team with a team re-roll: the re-roll is offered and the
         // step waits before the regeneration mark (`execute_step`, the pre-regeneration block,
         // and `handle_command` UseReRoll); declined, the mark is set and the casualty is
-        // applied. Using it is not ported.
+        // applied.
         let mut c = regenerating(&[3]);
         c.pos.g.home_playing = true;
         let (mut e, flow) = started(&mut c, result_of(BADLY_HURT));
         assert_eq!((flow, c.dice.main_calls()), (Flow::Continue, 1));
         assert_eq!(e.p[STATE], status::FRESH);
         let mut fx = Box::new(Fx::new());
-        assert_eq!(command(&mut c, &mut e.clone(), &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
         assert_eq!(c.dice.main_calls(), 1);
         assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(BADLY_HURT));
+        // Used (the engine's `accepted_regen_reroll_spends_trr_and_rolls_fresh`):
+        // the team re-roll is spent and a fresh die of 4 or more saves the player; a failed
+        // one leaves the casualty.
+        for (rolls, base) in [(&[3, 4], RESERVE), (&[3, 2], BADLY_HURT)] {
+            let mut c = regenerating(rolls);
+            c.pos.g.home_playing = true;
+            let (mut e, flow) = started(&mut c, result_of(BADLY_HURT));
+            assert_eq!(flow, Flow::Continue);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+            assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+            assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(base));
+        }
         // With a Regeneration inducement: the offer is not ported (after the die).
         let mut c = regenerating(&[3]);
         c.pos.turn[0].inducements = crate::state::ind::REGENERATION;
