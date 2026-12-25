@@ -6,6 +6,75 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 eighth re-run: Solid Defence, Charge, the blitz turn, the keg, All You Can Eat
+
+Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,
+8 threads, runs `cov11_*_final`), the merge `cov11_merge.txt`. What changed:
+
+- StepApplyKickoffResult: the Solid Defence and Charge choices. The new action
+  `act::KICKOFF_CHOICE` (52) carries the PlayerChoice of mode SOLID_DEFENCE (`b` = 0) or
+  CHARGE (`b` = 1) with the chosen players in the path; SELECT_PLAYER / SELECT_NONE still
+  choose one or none. Payload word 5 is now SELECTED (bit i = the i-th eligible player in slot
+  order; the bridge loads `playerIdsSelected` into it, so it is no longer an unset key). Solid
+  Defence: the chosen players go to the reserves box and are set up again (PLACE_PLAYER), the
+  others lose their activation, END_TURN / CONFIRM_SETUP check the setup (an illegal one keeps
+  the mode). Charge: the team's unchosen players on the pitch lose their activation and the step
+  goes to GOTO_LABEL_ON_BLITZ. The bridge's entry check of `playersAtCoordinates` skips the
+  chosen players in the Solid Defence mode.
+- StepBlitzTurn (kickoff.rs `blitz_turn`): the first entry pins the active players in an
+  opponent's tackle zone or with `movesRandomly`, sets the BLITZ turn mode, starts the turn and
+  pushes itself under a Select sequence; the second restores KICKOFF.
+- The keg: StepThrowKeg and StepEndThrowKeg (new `throw_keg_steps.rs`; ThrowKeg payload: target
+  + 1, the re-roll state with the step's own action list ["Throw Keg"], the roll; EndThrowKeg:
+  end turn), the ThrowKeg generator (seqs.rs `throw_keg`), the KEG_HIT injury through
+  `injury::handle_fall`, the THROW_KEG declaration in StepInitSelecting (without a target: the
+  pass state reset and the deselect; with one: the general tail, dispatch THROW_KEG with
+  TARGET_PLAYER_ID) and its dispatch in StepEndSelecting. Payload word change: EndSelecting's
+  END_TURN word holds `endTurn` in bit 0 and `targetPlayerId` + 1 in bits 1-7 (`targetPlayerId`
+  is no longer an unset key). runner.rs maps the ActivatePlayer ThrowKeg declaration with and
+  without a target.
+- All You Can Eat: the declaration with a target (the general tail; the delegate THROW_BOMB is
+  dispatched with the target square), StepEndBomb's sent-off roll after the second bomb (was a
+  hand-back: the two-bomb flag cleared, StepAllYouCanEat pushed over the step itself) and
+  StepAllYouCanEat (bomb_steps.rs `all_you_can_eat`: the 4+ roll, the team re-roll offer,
+  BRIBES and EJECT_PLAYER to END_BOMB on a failure).
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.99 | 684 → 20 | BloodLust 12; Foul at InitMoving 4; InitFeeding.endPlayerAction 2 |
+| skill | 862 | 99.99 → 99.99 | 33 → 33 | SpecialEffect 12; PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.87 | 980 → 980 | Foul 279; MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.97 → 99.98 | 1,475 → 1,176 | Foul 71; ThenIStartedBlastin 65; BalefulHex 62 |
+| inducement | 200 | 97.17 → 97.43 | 4,206 → 3,820 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.49 → 95.69 | 640 → 611 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full | 13,612 | 100.00 → 100.00 | 0 → 0 | none (123 random games stopped by the no-progress guard: Juggernaut 115, SafePass 8) |
+
+Ledger (`cov11_merge.txt`, before = cov10): steps 137 → 141 native of 178 (never reached 9 → 9,
+handed back 32 → 28); skills 132 → 132 of 176; options 48 → 48 of 103; stars 63 of 63;
+inducements 0 of 17; prayers 0 of 16; kick-off results 11 of 11; prompts never native 16 → 16 of
+84; reports never native 24 → 22 of 123.
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, reps 100): before apply_mean
+139.3 / 132.1 ns, ratio 503.3 / 502.2; after 158.4 / 158.4 / 152.9 ns, ratio 475.9 / 451.4 /
+459.9; FASTPATH 87.5 %, 0 mismatches in every run. Another agent's fast-bench was running during
+every measurement after the change. The only common-path code changes are one compare in
+`activate` and `acting::delegate` in `declare_targetless`. The rise also shows on InitSelecting <-
+Move and InitMoving <- EndPlayerAction, which run neither, so it is probably layout or load. Not
+proven: there was no A/B against the old build.
+
+New entry refusals: "ApplyKickoffResult: more players chosen for the Solid Defence than allowed";
+`ApplyKickoffResult.playerIdsSelected` with a player who is not eligible (or the 17th eligible
+player or later). New hidden-field exclusion: StepAllYouCanEat writes no JSON, so its re-roll
+word is left out of the comparison and a waiting one is loaded with the state of its only wait
+(`all_you_can_eat::waiting`). New run-time refusals: a placement of an eligible player who was
+not chosen for the Solid Defence (before the choice or in the mode), more players chosen than
+allowed, a KICKOFF_CHOICE of the other mode or result or before the step ran; a keg thrower
+with several `canThrowKeg` skills or a temporary grant, a keg offer or source `reroll` does not
+decide, a keg hit `handle_fall` does not hold, a keg with a target selection left; All You Can
+Eat's player who is not the acting player, its undecided offer or source. No new state fields.
+
 ## 12-25 seventh re-run: the Zoat's gaze, Bullseye, Putrid Regurgitation, the added block die
 
 Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,

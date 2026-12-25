@@ -444,8 +444,14 @@ pub mod end_bomb {
                     pos.used[bomber as usize].insert(SkillId::AllYouCanEat);
                 }
                 if pos.g.throw_two_bombs == Some(false) {
-                    // The sent-off roll of the second bomb (StepAllYouCanEat): not ported.
-                    return Flow::Unported;
+                    // The second bomb is thrown: the sent-off roll (StepAllYouCanEat) over the
+                    // step itself, which runs again after it; the pass square is kept.
+                    pos.g.throw_two_bombs = None;
+                    pos.g.thrower = NO_SLOT;
+                    pos.g.thrower_action = None;
+                    fx.push_self();
+                    fx.push(&[crate::stack::Entry::new(crate::enums::StepId::AllYouCanEat)]);
+                    return Flow::Next;
                 }
             } else if !end_turn && pos.g.allow_move_after_bomb {
                 // The bombardier who may move after a quick bomb moves on.
@@ -503,6 +509,192 @@ pub mod end_bomb {
             _ => return Recv::Pass,
         }
         Recv::Consumed
+    }
+}
+
+/// `StepAllYouCanEat` (`step/mixed/pass/step_all_you_can_eat.rs`): the sent-off roll after the
+/// second bomb, in full.
+///
+/// The player is the original bombardier (the thrower is cleared before the step runs; none:
+/// the next step). A re-roll answer first (`reRolledAction` ALL_YOU_CAN_EAT): declined, or a
+/// source that does not work, is a failed roll without a die. The roll: one d6, 4 or more
+/// passes. A failed first roll: the re-roll offer for the player (no skill re-rolls it; the
+/// step waits with the team re-roll as source). Failed for good: BRIBES and EJECT_PLAYER, both
+/// with GOTO_LABEL_ON_END END_BOMB, are pushed. Then the next step.
+///
+/// Unported: a player who is not the acting player (the offer is the acting player's here),
+/// an offer `reroll::offer_with` or a source `reroll::use_source` does not decide, a command
+/// other than the two re-roll answers.
+///
+/// Payload: the re-roll state ([`RR`], `reroll` convention, the step's own action list). The
+/// engine step writes no JSON (`original_bombardier` and the re-roll state are held outside
+/// it): the bridge loads a waiting step with the state of its only wait, and leaves the word
+/// out of the comparison.
+pub mod all_you_can_eat {
+    use crate::board::NO_SLOT;
+    use crate::dice::{Dice, RollKind};
+    use crate::enums::{Label, ParamKey, StepId};
+    use crate::machine::{Flow, Fx, Param, Recv};
+    use crate::reroll::{self, Answered, Offer};
+    use crate::rules::{Action, Ctx};
+    use crate::stack::Entry;
+    use crate::steps::Field;
+
+    /// The re-roll state (`reroll` convention, shift 0; action 1 = ALL_YOU_CAN_EAT).
+    pub const RR: usize = 0;
+    pub const ALL_YOU_CAN_EAT: i16 = 1;
+
+    pub const FIELDS: &[Field] = &[];
+    pub const UNSET: &[&str] = &[];
+
+    /// `MINIMUM_ROLL`.
+    const MINIMUM_ROLL: i32 = 4;
+
+    /// The re-roll state of the step's only wait (the offer after a failed first roll).
+    pub fn waiting(e: &mut Entry) {
+        reroll::set_action(&mut e.p[RR], 0, ALL_YOU_CAN_EAT);
+        reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
+    }
+
+    /// `start` (`execute_step`).
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        let player = ctx.pos.g.original_bombardier;
+        if player == NO_SLOT {
+            return Flow::Next;
+        }
+        if player != ctx.pos.acting.slot {
+            return Flow::Unported;
+        }
+        let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, ALL_YOU_CAN_EAT) {
+            Answered::Unknown => return Flow::Unported,
+            Answered::Failed => return sent_off(fx),
+            Answered::ReRoll => true,
+            Answered::First => false,
+        };
+        let roll = ctx.dice.d6(RollKind::Other);
+        if roll >= MINIMUM_ROLL {
+            return Flow::Next;
+        }
+        if !re_rolled {
+            match reroll::offer_with(&ctx.pos, false) {
+                Offer::Unknown => return Flow::Unported,
+                Offer::Asked => {
+                    waiting(e);
+                    return Flow::Continue;
+                }
+                Offer::None => {}
+            }
+        }
+        sent_off(fx)
+    }
+
+    /// The Bribes and EjectPlayer steps, both ending at END_BOMB.
+    fn sent_off(fx: &mut Fx) -> Flow {
+        let mut bribes = Entry::new(StepId::Bribes);
+        let mut eject = Entry::new(StepId::EjectPlayer);
+        let p = Param { key: ParamKey::GotoLabelOnEnd, v: Label::END_BOMB as i32 };
+        crate::steps::init_param(&mut bribes, &p);
+        crate::steps::init_param(&mut eject, &p);
+        fx.push(&[bribes, eject]);
+        Flow::Next
+    }
+
+    /// `handle_command`: a declined offer clears the source; the step runs again.
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        if !reroll::answer(&mut e.p[RR], 0, a.kind) {
+            return Flow::Unported;
+        }
+        start(ctx, e, fx)
+    }
+
+    /// `set_parameter` is `false`.
+    pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
+        Recv::Pass
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::geom::Path;
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        use crate::rules::act;
+        use crate::state::Position;
+
+        const BOMBER: u8 = 2;
+
+        struct Fixed(&'static [i32], usize);
+        impl Dice for Fixed {
+            fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
+                self.1 += 1;
+                self.0[self.1 - 1]
+            }
+            fn collections_next_int(&mut self, _bound: i32) -> i32 {
+                0
+            }
+            fn main_calls(&self) -> u64 {
+                self.1 as u64
+            }
+        }
+
+        fn ctx(rolls: &'static [i32], rerolls: i8) -> Ctx<Fixed> {
+            let mut pos = Position::blank();
+            pos.g.home_playing = true;
+            pos.acting.slot = BOMBER;
+            pos.g.original_bombardier = BOMBER;
+            pos.board.set_coord(BOMBER, crate::geom::Coord::new(12, 5));
+            pos.board.set_state(BOMBER, PState(STANDING | BIT_ACTIVE));
+            pos.turn[0].rerolls = rerolls;
+            Ctx { pos, dice: Fixed(rolls, 0), path: Path::EMPTY }
+        }
+
+        fn sent_off_steps(fx: &Fx) -> bool {
+            let s = fx.pushed();
+            s.len() == 2 && s[0].step == StepId::Bribes && s[1].step == StepId::EjectPlayer
+        }
+
+        /// engine: step_all_you_can_eat.rs::no_thrower_returns_next
+        /// engine: step_all_you_can_eat.rs::high_roll_succeeds_without_reroll_offer
+        /// engine: step_all_you_can_eat.rs::low_roll_pushes_bribes_and_eject_player_sequences
+        #[test]
+        fn the_roll_sends_the_bombardier_off_on_a_failure() {
+            let mut c = ctx(&[], 0);
+            c.pos.g.original_bombardier = NO_SLOT;
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut Entry::new(StepId::AllYouCanEat), &mut fx), Flow::Next);
+            assert!(fx.pushed().is_empty());
+            let mut c = ctx(&[4], 0);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut Entry::new(StepId::AllYouCanEat), &mut fx), Flow::Next);
+            assert!(fx.pushed().is_empty());
+            let mut c = ctx(&[3], 0);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut Entry::new(StepId::AllYouCanEat), &mut fx), Flow::Next);
+            assert!(sent_off_steps(&fx));
+        }
+
+        /// engine: step_all_you_can_eat.rs::an_accepted_re_roll_rolls_again_and_a_declined_one_ejects
+        /// engine: step_all_you_can_eat.rs::reroll_offer_returns_continue_action_with_prompt
+        #[test]
+        fn a_failed_roll_offers_the_team_re_roll() {
+            let mut c = ctx(&[2, 5], 1);
+            let mut e = Entry::new(StepId::AllYouCanEat);
+            assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+            let mut want = Entry::new(StepId::AllYouCanEat);
+            waiting(&mut want);
+            assert_eq!(e, want);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+            assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (0, 2));
+            assert!(fx.pushed().is_empty());
+
+            let mut c = ctx(&[2], 1);
+            let mut e = Entry::new(StepId::AllYouCanEat);
+            assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+            assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, 1));
+            assert!(sent_off_steps(&fx));
+        }
     }
 }
 
@@ -868,7 +1060,7 @@ mod tests {
     }
 
     /// `all_you_can_eat_two_bomb_chain`: the first bomb gives the second throw (the skill used,
-    /// the action to be completed); after the second the sent-off roll is not ported.
+    /// the action to be completed); after the second the sent-off roll over the step itself.
     #[test]
     fn all_you_can_eat_throws_a_second_bomb() {
         let mut c = game();
@@ -880,7 +1072,19 @@ mod tests {
         assert!(c.pos.acting.flag(ap::MUST_COMPLETE_ACTION));
         assert!(c.pos.used[BOMBER as usize].has(SkillId::AllYouCanEat));
         assert_eq!(fx.pushed(), rethrown().pushed());
-        assert_eq!(end_bomb::start(&mut c, &mut end(&[(ParamKey::BombExploded, 1)]), &mut Box::new(Fx::new())), Flow::Unported);
+        // After the second: the two-bomb flag cleared, the sent-off roll over the step itself
+        // (which runs again), the pass square kept.
+        c.pos.g.pass_coordinate = Coord::new(15, 7);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(end_bomb::start(&mut c, &mut end(&[(ParamKey::BombExploded, 1)]), &mut fx), Flow::Next);
+        assert_eq!(fx.pushed(), &[Entry::new(StepId::AllYouCanEat)]);
+        assert!(fx.pushes_self());
+        assert_eq!((c.pos.g.throw_two_bombs, c.pos.g.thrower, c.pos.g.pass_coordinate), (None, NO_SLOT, Coord::new(15, 7)));
+        // The resumed run ends the action.
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(end_bomb::start(&mut c, &mut end(&[(ParamKey::BombExploded, 1)]), &mut fx), Flow::Next);
+        assert!(!fx.pushes_self());
+        assert!(fx.pushed().iter().any(|e| e.step == StepId::RemoveTargetSelectionState));
         // A bomber down: the action ends (the skill is used up).
         let mut c = game();
         give_skill(&mut c, BOMBER, SkillId::AllYouCanEat);

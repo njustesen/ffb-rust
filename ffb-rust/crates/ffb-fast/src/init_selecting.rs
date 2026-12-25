@@ -526,6 +526,16 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
         e.p[END_PLAYER_ACTION] = 1;
         return execute_step(pos, e, fx, NO_PLAYER, false);
     }
+    // THROW_KEG without a target: the pass state reset, then the action ends before any
+    // declaration (no action change, no stalling check).
+    if declared == PlayerAction::ThrowKeg {
+        if pos.target.is_some() {
+            return Flow::Unported;
+        }
+        declare_pass_state(pos, slot, declared);
+        e.p[END_PLAYER_ACTION] = 1;
+        return execute_step(pos, e, fx, NO_PLAYER, false);
+    }
     // A block alternative declared without a defender: the special block's arm with none.
     if is_special_block(declared) {
         return activate_special_block(pos, e, fx, slot, declared, NO_PLAYER);
@@ -598,6 +608,8 @@ fn activate_with_target(
             | PlayerAction::HandOver
             | PlayerAction::ThrowBomb
             | PlayerAction::HailMaryPass
+            | PlayerAction::ThrowKeg
+            | PlayerAction::AllYouCanEat
     ) {
         return Flow::Unported;
     }
@@ -655,7 +667,8 @@ fn declare_targetless(pos: &mut Position, e: &mut Entry, slot: Slot, declared: P
     declare_pass_state(pos, slot, declared);
     change_player_action(pos, slot, declared, false)?;
     e.p[FORCE_GOTO] = 0;
-    e.p[DISPATCH] = dispatch_word(declared);
+    // ALL_YOU_CAN_EAT dispatches its delegate, THROW_BOMB.
+    e.p[DISPATCH] = dispatch_word(crate::acting::delegate(declared));
     if matches!(declared, PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate) {
         pos.acting.set_flag(ap::STANDING_UP, false);
     }
@@ -862,6 +875,16 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
                 fx.publish(ParamKey::DispatchPlayerAction, a as i32);
                 return if standing_up { Flow::Next } else { Flow::Goto(label) };
             }
+        }
+        // A keg with its target (CLIENT_THROW_KEG's TARGET_PLAYER_ID), for EndSelecting. (A
+        // keg declared without one is given up at the declaration.)
+        if e.p[DISPATCH] == dispatch_word(PlayerAction::ThrowKeg) {
+            if target == NO_PLAYER {
+                return Flow::Unported;
+            }
+            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::ThrowKeg as i32);
+            fx.publish(ParamKey::TargetPlayerId, target as i32);
+            return if standing_up { Flow::Next } else { Flow::Goto(label) };
         }
         // A gaze with its victim (CLIENT_GAZE's GAZE_VICTIM_ID), for EndSelecting. (A gaze
         // declared without one is given up at the declaration.)
@@ -1197,6 +1220,36 @@ mod tests {
         assert_eq!(c.dice.calls, 0);
     }
 
+    /// `throw_keg_activation_without_target_deselects`: a keg without a target is never
+    /// declared, the action ends; with one (the folded declaration) the action is THROW_KEG,
+    /// the dispatch THROW_KEG (not forced) with TARGET_PLAYER_ID.
+    #[test]
+    fn the_keg_is_dispatched_with_its_target_or_given_up() {
+        let mut c = game();
+        c.pos.g.original_bombardier = ATT;
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::ThrowKeg as i16);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(c.pos.acting.action, None);
+        assert_eq!(published(&fx), vec![(ParamKey::EndPlayerAction, 1)]);
+        assert_eq!(c.pos.g.original_bombardier, NO_SLOT);
+        assert!(fx.pushed().is_empty());
+
+        let mut c = game();
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::ThrowKeg as i16 | (DEF as i16) << 8);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::ThrowKeg)));
+        assert_eq!(
+            published(&fx),
+            vec![(ParamKey::DispatchPlayerAction, PlayerAction::ThrowKeg as i32), (ParamKey::TargetPlayerId, DEF as i32)]
+        );
+        assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(PlayerAction::ThrowKeg)));
+        assert_eq!(c.dice.calls, 0);
+    }
+
     /// `blitz_move_with_target_waits`, `client_block_with_target_selection_dispatches_blitz`:
     /// the second pass waits; the block dispatches BLITZ with the folded target (taken), then
     /// the command's defender, the five block kinds and the alternate label.
@@ -1456,6 +1509,28 @@ mod tests {
             assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(declared)));
             assert_eq!(c.dice.calls, 0);
         }
+    }
+
+    /// ALL_YOU_CAN_EAT with the player whose square the first bomb flies to (the general tail:
+    /// `is_bomb` sets the bombardier and commits to two bombs, the action is stored as its
+    /// delegate, the delegate THROW_BOMB is dispatched with the square).
+    #[test]
+    fn all_you_can_eat_dispatches_the_first_bomb() {
+        const MATE: i16 = 41;
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::AllYouCanEat as i16 | MATE << 8);
+        let mut c = game();
+        c.pos.board.set_coord(MATE as Slot, Coord::new(9, 2));
+        c.pos.board.set_state(MATE as Slot, PState(STANDING | BIT_ACTIVE));
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(
+            published(&fx),
+            vec![(ParamKey::DispatchPlayerAction, PlayerAction::ThrowBomb as i32), (ParamKey::TargetCoordinate, Coord::new(9, 2).pack() as i32)]
+        );
+        assert_eq!((c.pos.g.original_bombardier, c.pos.g.throw_two_bombs), (ATT, Some(true)));
+        assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(PlayerAction::ThrowBomb)));
+        assert_eq!(c.dice.calls, 0);
     }
 
     /// The MOVE forms (step_init_selecting.rs, the general tail of the ActivatePlayer arm with

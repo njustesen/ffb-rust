@@ -176,9 +176,11 @@ pub mod init_passing;
 pub mod pass_steps;
 use pass_steps::{animosity, bombardier, dispatch_passing, hail_mary_pass, hand_over, intercept, missed_pass, pass, pass_block, resolve_pass};
 pub mod bomb_steps;
-use bomb_steps::{end_bomb, init_bomb, recheck_explode_skill, resolve_bomb};
+use bomb_steps::{all_you_can_eat, end_bomb, init_bomb, recheck_explode_skill, resolve_bomb};
 pub mod punt_steps;
 use punt_steps::{end_punt, init_punt, punt_direction, punt_distance};
+pub mod throw_keg_steps;
+use throw_keg_steps::{end_throw_keg, throw_keg};
 pub mod next_step;
 pub mod special_effect;
 // The kick-off.
@@ -613,6 +615,9 @@ wired! {
     WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf,
     RaidingParty => raiding_party,
     AutoGazeZoat => auto_gaze_zoat,
+    ThrowKeg => throw_keg,
+    EndThrowKeg => end_throw_keg,
+    AllYouCanEat => all_you_can_eat,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -640,6 +645,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The Raiding Party square: only StepRaidingParty reads it.
     if a.kind == crate::rules::act::RAIDING_PARTY_TARGET && e.step != StepId::RaidingParty {
+        return Flow::Unported;
+    }
+    // The Solid Defence / Charge player choice: only StepApplyKickoffResult reads it.
+    if a.kind == crate::rules::act::KICKOFF_CHOICE && e.step != StepId::ApplyKickoffResult {
         return Flow::Unported;
     }
     // The answer to the pick-me-up choice: only StepPickMeUp reads it.
@@ -850,6 +859,9 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf::command(ctx, e, a, fx),
         StepId::RaidingParty => raiding_party::command(ctx, e, a, fx),
         StepId::AutoGazeZoat => auto_gaze_zoat::command(ctx, e, a, fx),
+        StepId::ThrowKeg => throw_keg::command(ctx, e, a, fx),
+        StepId::EndThrowKeg => end_throw_keg::command(ctx, e, a, fx),
+        StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,

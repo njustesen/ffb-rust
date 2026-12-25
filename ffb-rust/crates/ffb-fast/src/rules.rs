@@ -194,6 +194,10 @@ pub mod act {
     /// `Action::RaidingPartyTarget { coord }`: `a` its `Coord::pack`. Only `StepRaidingParty`
     /// takes it.
     pub const RAIDING_PARTY_TARGET: u8 = 51;
+    /// `Action::PlayerChoice` of mode SOLID_DEFENCE (`b` = 0) or CHARGE (`b` = 1): the listed
+    /// players (`player_ids`, in order) as `pick_me_up::selection` puts them in `Action::path`.
+    /// Only `StepApplyKickoffResult` takes it.
+    pub const KICKOFF_CHOICE: u8 = 52;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /
