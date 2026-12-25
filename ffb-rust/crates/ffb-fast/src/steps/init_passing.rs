@@ -10,7 +10,9 @@
 //! the target selection's player, else the defender) throws with the defender action; in
 //! range the step goes on, and in DUMP_OFF it waits for the defending coach's target.
 //!
-//! Unported, each at its branch: the Hail Mary pass; the commands `command` names.
+//! The Hail Mary pass goes on wherever it is thrown (HAS_PASSED, PASS_USED).
+//!
+//! Unported: the commands `command` names.
 //!
 //! Payload: the label to go to at the end, the catcher (slot + 1), the two flags, and the
 //! target square of the sequence (`Coord::pack` + 1; the engine step does not save it, and the
@@ -141,7 +143,12 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if !matches!(
         action,
-        PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb | PlayerAction::DumpOff
+        PlayerAction::Pass
+            | PlayerAction::HandOver
+            | PlayerAction::ThrowBomb
+            | PlayerAction::HailMaryBomb
+            | PlayerAction::DumpOff
+            | PlayerAction::HailMaryPass
     ) {
         return Flow::Unported;
     }
@@ -181,7 +188,8 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         pos.g.concession_possible = false;
         return Flow::Next;
     }
-    if in_range && thrower_is_acting && action == PlayerAction::Pass {
+    // A PASS of the acting player in range, a Hail Mary pass anywhere.
+    if (in_range && thrower_is_acting && action == PlayerAction::Pass) || action == PlayerAction::HailMaryPass {
         pos.acting.set_flag(ap::HAS_PASSED, true);
         pos.g.concession_possible = false;
         let t = pos.active_turn();
@@ -481,11 +489,19 @@ mod tests {
         assert_eq!(c.pos.turn[0].flags, td::TURN_STARTED);
     }
 
-    /// The Hail Mary pass.
+    /// The engine's PASS / HAIL_MARY_PASS branch: a Hail Mary pass goes on wherever it is thrown,
+    /// with HAS_PASSED and PASS_USED; `handle_command_pass` (step_init_passing.rs): "a Hail Mary
+    /// is in range anywhere".
     #[test]
-    fn the_other_throws_are_unported() {
+    fn a_hail_mary_pass_goes_on_out_of_range() {
         let mut c = game(PlayerAction::HailMaryPass);
-        assert_eq!(run(&mut c, &mut step(Coord::new(11, 7))).0, Flow::Unported);
+        let (flow, out) = run(&mut c, &mut step(Coord::new(25, 0)));
+        assert_eq!((flow, out), (Flow::Next, vec![]));
+        assert_eq!((c.pos.g.thrower, c.pos.g.thrower_action), (THROWER, Some(PlayerAction::HailMaryPass)));
+        assert!(c.pos.acting.flag(ap::HAS_PASSED) && !c.pos.g.concession_possible);
+        assert_eq!(c.pos.turn[0].flags, td::TURN_STARTED | td::PASS_USED);
+        let mut c = game(PlayerAction::HailMaryPass);
+        assert_eq!(run(&mut c, &mut step(Coord::new(11, 7))), (Flow::Next, vec![(ParamKey::CatcherId, MATE as i32)]));
     }
 
     #[test]

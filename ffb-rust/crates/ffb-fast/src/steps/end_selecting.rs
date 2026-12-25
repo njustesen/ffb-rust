@@ -435,9 +435,9 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::foul(fx, &seqs::FoulParams { defender, using_chainsaw });
             Flow::Next
         }
-        // The Pass sequence with the target square the step holds. (HAIL_MARY_PASS and the
-        // HAIL_MARY_BOMB open it too; their steps are not ported.)
-        PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb => {
+        // The Pass sequence with the target square the step holds. (The HAIL_MARY_BOMB opens it
+        // too; its steps are not ported.)
+        PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb | PlayerAction::HailMaryPass => {
             let target_coordinate = if with_param && e.p[TARGET] != 0 { Coord::unpack(e.p[TARGET] - 1) } else { Coord::NONE };
             seqs::pass(fx, &seqs::PassParams { target_coordinate });
             Flow::Next
@@ -854,6 +854,7 @@ mod tests {
             PlayerAction::Pass,
             PlayerAction::HandOver,
             PlayerAction::ThrowBomb,
+            PlayerAction::HailMaryPass,
             PlayerAction::Punt,
         ];
         let mut n = 0;
@@ -870,14 +871,15 @@ mod tests {
             assert_eq!((c.pos.acting, c.pos.turn, c.pos.board.state(P1)), position);
         }
         assert_eq!(n, PlayerAction::COUNT - ported.len());
-        assert!(!ported.contains(&PlayerAction::HailMaryPass));
+        assert!(!ported.contains(&PlayerAction::HailMaryBomb));
     }
 
-    /// `dispatch_player_action_pass_pushes_pass_sequence`: PASS, HAND_OVER and THROW_BOMB open
-    /// the Pass sequence, with the target square the step holds when it dispatches its own action.
+    /// `dispatch_player_action_pass_pushes_pass_sequence`: PASS, HAND_OVER, THROW_BOMB and
+    /// HAIL_MARY_PASS open the Pass sequence, with the target square the step holds when it
+    /// dispatches its own action.
     #[test]
     fn a_pass_or_hand_over_opens_the_pass_sequence() {
-        for a in [PlayerAction::Pass, PlayerAction::HandOver, PlayerAction::ThrowBomb] {
+        for a in [PlayerAction::Pass, PlayerAction::HandOver, PlayerAction::ThrowBomb, PlayerAction::HailMaryPass] {
             let target = Coord::new(5, 5);
             let mut c = acting(a);
             let mut e = dispatching(a).with(TARGET, target.pack() + 1);

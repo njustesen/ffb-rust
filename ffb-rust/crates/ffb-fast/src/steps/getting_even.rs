@@ -15,7 +15,8 @@
 //! Unported (`Flow::Unported` at that branch, after the die):
 //!
 //! - a failed first roll of a player with an unused skill that re-rolls a single die, with
-//!   Pro, of a team with the Team Mascot, or in a turn mode `reroll` does not decide;
+//!   Pro when it would be listed (the acting player of the playing team), of a team with the
+//!   Team Mascot, or in a turn mode `reroll` does not decide;
 //! - a recorded source that is not the team re-roll, a use `reroll::use_team` does not decide;
 //! - a success with the overlay full (`Overlay::CAP`);
 //! - a step without a player or a keyword (the engine rolls, and its `add_hatred` fails);
@@ -96,8 +97,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     // The re-roll offer for the step's player: his unused single-die skill, then (for a player
     // of the playing team) the team re-roll, the Team Mascot and Pro.
-    let p = &pos.players[slot as usize];
-    if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) {
+    // `re_roll_offer`: a single-die skill always raises the bb2025 dialog; Pro (`pro_offer`) is
+    // reached only for a player of the playing team and listed only for the acting player
+    // (`is_pro_re_roll_available`), which a seriously injured player is not.
+    if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+        || (pos.is_active_team(slot) && pos.acting.slot == slot && reroll::pro_available(pos, slot) != Some(false))
+    {
         return Flow::Unported;
     }
     match team_offer_any(pos, slot) {
@@ -115,11 +120,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
 }
 
-/// `handle_command`: `UseReRoll { false }` clears the source; the step runs again.
+/// `handle_command`: `UseReRoll { false }` clears the source; any other command (the accept,
+/// or a command the step does not read, which leaves the recorded source as it is) runs the
+/// step again.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     // Only the step that waits for the answer to its own offer is held.
-    if reroll::action_of(e.p[RR], 0) != action::GETTING_EVEN || !reroll::answer(&mut e.p[RR], 0, a.kind) {
+    if reroll::action_of(e.p[RR], 0) != action::GETTING_EVEN {
         return Flow::Unported;
+    }
+    if a.kind == crate::rules::act::DECLINE_RE_ROLL {
+        reroll::set_source(&mut e.p[RR], 0, source::NONE);
     }
     start(ctx, e, fx)
 }
@@ -237,9 +247,11 @@ mod tests {
         assert_eq!(answer(&mut c, &mut e, crate::rules::act::USE_RE_ROLL), Flow::Next);
         assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 0));
         assert!(!c.pos.g.overlay.any());
-        // Another command, or an answer to a step that did not ask, is not held.
-        let (mut c, mut e) = offered(&[2]);
-        assert_eq!(answer(&mut c, &mut e, crate::rules::act::USE_APOTHECARY), Flow::Unported);
+        // `handle_command_returns_next`: another command leaves the source; the step runs
+        // again and spends it. An answer to a step that did not ask is not held.
+        let (mut c, mut e) = offered(&[2, 5]);
+        assert_eq!(answer(&mut c, &mut e, crate::rules::act::USE_APOTHECARY), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 0));
         assert_eq!(answer(&mut c, &mut entry(3, HUMAN), crate::rules::act::USE_RE_ROLL), Flow::Unported);
         // With the Team Mascot the offer is not held.
         let mut c = ctx(&[1]);
@@ -250,15 +262,20 @@ mod tests {
         let mut c = ctx(&[1]);
         let mut e = entry(3, HUMAN);
         assert_eq!(run(&mut c, &mut e), Flow::Next);
-        // A skill that re-rolls a single die is offered to either team's player.
-        let mut c = ctx(&[1]);
-        c.pos.players[P as usize] = crate::state::PlayerData::new([6, 3, 3, 4, 9], {
-            let mut s = crate::state::SkillSet::EMPTY;
-            s.insert(SkillId::Pro);
-            s
-        }, crate::props::PropSet::EMPTY);
-        let mut e = entry(P, HUMAN);
-        assert_eq!(run(&mut c, &mut e), Flow::Unported);
+        // A skill that re-rolls a single die is offered to either team's player (not held);
+        // Pro is listed only for the acting player (util_server_re_roll.rs `re_roll_offer`,
+        // `pro_offer`), which the injured player is not: no offer, the next step.
+        for (skill, want) in [(SkillId::ThinkingMansTroll, Flow::Unported), (SkillId::Pro, Flow::Next)] {
+            for p in [3, P] {
+                let mut c = ctx(&[1]);
+                c.pos.players[p as usize] = crate::state::PlayerData::new([6, 3, 3, 4, 9], {
+                    let mut s = crate::state::SkillSet::EMPTY;
+                    s.insert(skill);
+                    s
+                }, crate::props::PropSet::EMPTY);
+                assert_eq!(run(&mut c, &mut entry(p, HUMAN)), want, "{skill:?} {p}");
+            }
+        }
     }
 
     /// `a_star_player_does_not_roll` (GETTING_EVEN_NOT_FOR_STARS).

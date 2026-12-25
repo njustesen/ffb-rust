@@ -145,6 +145,9 @@ pub mod action {
     /// The engine's "PUNT_DISTANCE": the distance roll of the punter (`StepPuntDistance`).
     /// Kick registers a source for it ([`skill_for`](super::skill_for)).
     pub const PUNT_DISTANCE: i16 = 29;
+    /// The engine's "INTERCEPTION": the interception roll (`StepIntercept`), whose player is
+    /// never the acting player. No skill registers a source for it.
+    pub const INTERCEPTION: i16 = 30;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -178,6 +181,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "Chainsaw",
     "Punt Direction",
     "Punt Distance",
+    "Interception",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -1373,7 +1377,12 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::PUNT_DISTANCE);
+        assert_eq!(ACTION_NAMES.len() as i16, action::INTERCEPTION);
+        assert_eq!(ACTION_NAMES[action::INTERCEPTION as usize - 1], "Interception");
+        // The last action code still fits the five action bits.
+        set_action(&mut w, 1, action::INTERCEPTION);
+        assert_eq!((action_of(w, 1), source_of(w, 1), w & 0x201), (action::INTERCEPTION, source::NONE, 0x201));
+        set_action(&mut w, 1, action::NONE);
         assert_eq!(ACTION_NAMES[action::CHAINSAW as usize - 1], "Chainsaw");
         assert_eq!(ACTION_NAMES[action::PUNT_DIRECTION as usize - 1], "Punt Direction");
         assert_eq!(ACTION_NAMES[action::PUNT_DISTANCE as usize - 1], "Punt Distance");

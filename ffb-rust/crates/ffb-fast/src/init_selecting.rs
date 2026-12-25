@@ -523,7 +523,12 @@ fn activate_with_target(
     }
     if !matches!(
         declared,
-        PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate | PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowBomb
+        PlayerAction::ThrowTeamMate
+            | PlayerAction::KickTeamMate
+            | PlayerAction::Pass
+            | PlayerAction::HandOver
+            | PlayerAction::ThrowBomb
+            | PlayerAction::HailMaryPass
     ) {
         return Flow::Unported;
     }
@@ -564,7 +569,12 @@ fn declare_gaze(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unp
 fn targetless_throw(a: PlayerAction) -> bool {
     matches!(
         a,
-        PlayerAction::Pass | PlayerAction::HandOver | PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate | PlayerAction::ThrowBomb
+        PlayerAction::Pass
+            | PlayerAction::HandOver
+            | PlayerAction::ThrowTeamMate
+            | PlayerAction::KickTeamMate
+            | PlayerAction::ThrowBomb
+            | PlayerAction::HailMaryPass
     )
 }
 
@@ -666,8 +676,15 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         // A ball or team-mate throw without a target is given up: the deselect, which also
         // resets the stalling mark. (`thrown_by_command` belongs to a command that is not
         // mapped.) With a target the action's sequence is not ported.
-        if [PlayerAction::HandOver, PlayerAction::Pass, PlayerAction::ThrowTeamMate, PlayerAction::KickTeamMate, PlayerAction::ThrowBomb]
-            .iter()
+        if [
+            PlayerAction::HandOver,
+            PlayerAction::Pass,
+            PlayerAction::ThrowTeamMate,
+            PlayerAction::KickTeamMate,
+            PlayerAction::ThrowBomb,
+            PlayerAction::HailMaryPass,
+        ]
+        .iter()
             .any(|a| e.p[DISPATCH] == dispatch_word(*a))
         {
             if target == NO_PLAYER {
@@ -678,7 +695,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             // With the team-mate to throw: the dispatch and the thrown player, for
             // EndSelecting (a kick also IS_KICKED_PLAYER). With the receiver of a pass or a
             // hand-over, or the player a bomb is thrown at: the dispatch and his square.
-            for a in [PlayerAction::Pass, PlayerAction::HandOver, PlayerAction::ThrowBomb] {
+            for a in [PlayerAction::Pass, PlayerAction::HandOver, PlayerAction::ThrowBomb, PlayerAction::HailMaryPass] {
                 if e.p[DISPATCH] == dispatch_word(a) {
                     let at = if (target as usize) < crate::board::SLOTS { pos.board.coord(target as Slot) } else { Coord::NONE };
                     if !at.is_on_pitch() {

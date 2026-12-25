@@ -171,7 +171,7 @@ pub mod right_stuff;
 pub mod end_passing;
 pub mod init_passing;
 pub mod pass_steps;
-use pass_steps::{animosity, bombardier, dispatch_passing, hand_over, intercept, missed_pass, pass, pass_block, resolve_pass};
+use pass_steps::{animosity, bombardier, dispatch_passing, hail_mary_pass, hand_over, intercept, missed_pass, pass, pass_block, resolve_pass};
 pub mod bomb_steps;
 use bomb_steps::{end_bomb, init_bomb, recheck_explode_skill, resolve_bomb};
 pub mod punt_steps;
@@ -543,6 +543,7 @@ wired! {
     PassBlock => pass_block,
     DispatchPassing => dispatch_passing,
     Pass => pass,
+    HailMaryPass => hail_mary_pass,
     MissedPass => missed_pass,
     Intercept => intercept,
     ResolvePass => resolve_pass,
@@ -611,8 +612,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::HIT_AND_RUN && e.step != StepId::HitAndRun {
         return Flow::Unported;
     }
-    // The Trickster square and the pick-up answer: only StepTrickster reads them.
-    if matches!(a.kind, crate::rules::act::TRICKSTER_MOVE | crate::rules::act::PICK_UP_CHOICE) && e.step != StepId::Trickster {
+    // The Trickster square: only StepTrickster reads it; the pick-up answer StepTrickster and
+    // StepPickUp.
+    if a.kind == crate::rules::act::TRICKSTER_MOVE && e.step != StepId::Trickster
+        || a.kind == crate::rules::act::PICK_UP_CHOICE && !matches!(e.step, StepId::Trickster | StepId::PickUp)
+    {
         return Flow::Unported;
     }
     // The punt square and the punt-to-crowd answer: only StepInitPunt reads them.
@@ -639,8 +643,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::BUY_NOTHING && e.step != StepId::BuyInducements {
         return Flow::Unported;
     }
-    // The keyword to get even with: only StepApothecary reads it.
-    if matches!(a.kind, crate::rules::act::KEYWORD_SELECTION | crate::rules::act::POSITION_SELECTION) && e.step != StepId::Apothecary {
+    // The keyword to get even with: only StepApothecary reads it (StepGettingEven runs again on
+    // any command).
+    if matches!(a.kind, crate::rules::act::KEYWORD_SELECTION | crate::rules::act::POSITION_SELECTION)
+        && !matches!(e.step, StepId::Apothecary | StepId::GettingEven)
+    {
         return Flow::Unported;
     }
     // The answer to the action-change dialog: only StepBloodLust reads it.
@@ -736,6 +743,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::AlwaysHungry => always_hungry::command(ctx, e, a, fx),
         StepId::CatchScatterThrowIn => catch_scatter_throw_in::command(ctx, e, a, fx),
         StepId::Pass => pass::command(ctx, e, a, fx),
+        StepId::HailMaryPass => hail_mary_pass::command(ctx, e, a, fx),
         StepId::Intercept => intercept::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::FoulAppearance => foul_appearance::command(ctx, e, a, fx),

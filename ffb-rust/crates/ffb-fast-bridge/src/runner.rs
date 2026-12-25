@@ -172,6 +172,23 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 ffb_fast::reroll::offer(pos, ffb_fast::reroll::action::NONE, false),
             )
         }
+        StepId::GettingEven => {
+            use ffb_fast::props::prop;
+            let Some(e) = f.m.current() else { return String::new() };
+            let player = if e.p[0] <= 0 { NO_SLOT } else { (e.p[0] - 1) as u8 };
+            let has = |pr| player != NO_SLOT && pos.players[player as usize].has_prop(pr);
+            format!(
+                ", payload {:?}, mode {:?}, player {} active team {} pro {} single-die {} mascot {} hated {}",
+                e.p,
+                pos.g.turn_mode,
+                skills(player, &[SkillId::Pro, SkillId::Loner]),
+                player != NO_SLOT && pos.is_active_team(player),
+                has(prop::CAN_REROLL_ONCE_PER_TURN),
+                player != NO_SLOT && ffb_fast::reroll::has_unused_skill_with(pos, player, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD),
+                pos.turn[!pos.g.home_playing as usize].inducements & ffb_fast::state::ind::MASCOT != 0,
+                if player == NO_SLOT { 0 } else { pos.g.overlay.hated(player) },
+            )
+        }
         StepId::AnimalSavagery => {
             let (d, a) = (pos.g.defender, pos.acting.slot);
             format!(
@@ -969,6 +986,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             player_id,
             player_action:
                 choice @ (PlayerActionChoice::Pass
+                | PlayerActionChoice::HailMaryPass
                 | PlayerActionChoice::HandOff
                 | PlayerActionChoice::ThrowTeamMate
                 | PlayerActionChoice::KickTeamMate),
@@ -976,6 +994,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         } => {
             let declared = match choice {
                 PlayerActionChoice::Pass => ffb_fast::enums::PlayerAction::Pass,
+                PlayerActionChoice::HailMaryPass => ffb_fast::enums::PlayerAction::HailMaryPass,
                 PlayerActionChoice::HandOff => ffb_fast::enums::PlayerAction::HandOver,
                 PlayerActionChoice::ThrowTeamMate => ffb_fast::enums::PlayerAction::ThrowTeamMate,
                 _ => ffb_fast::enums::PlayerAction::KickTeamMate,
@@ -1006,14 +1025,16 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             };
             Some(Action::new(act::ACTIVATE_WITH_TARGET, map.slot(player_id)? as i16, declared as i16 | (map.slot(target)? as i16) << 8))
         }
-        // A pass or a hand-over declared with the receiver.
+        // A pass, a Hail Mary pass or a hand-over declared with the receiver (the general arm:
+        // the declaration, then the dispatch with the receiver's square).
         EngineAction::ActivatePlayer {
             player_id,
-            player_action: choice @ (PlayerActionChoice::Pass | PlayerActionChoice::HandOff),
+            player_action: choice @ (PlayerActionChoice::Pass | PlayerActionChoice::HailMaryPass | PlayerActionChoice::HandOff),
             block_defender_id: Some(target),
         } => {
             let declared = match choice {
                 PlayerActionChoice::Pass => ffb_fast::enums::PlayerAction::Pass,
+                PlayerActionChoice::HailMaryPass => ffb_fast::enums::PlayerAction::HailMaryPass,
                 _ => ffb_fast::enums::PlayerAction::HandOver,
             };
             Some(Action::new(act::ACTIVATE_WITH_TARGET, map.slot(player_id)? as i16, declared as i16 | (map.slot(target)? as i16) << 8))
@@ -2422,7 +2443,7 @@ mod tests {
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
         // An unported kind is taken as it is.
-        let unported = OracleStep { entry: Entry::new(StepId::HailMaryPass), json: serde_json::json!({"other": 3}) };
+        let unported = OracleStep { entry: Entry::new(StepId::BalefulHex), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
     }
 

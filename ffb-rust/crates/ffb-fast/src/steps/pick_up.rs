@@ -35,12 +35,14 @@
 //! Unported: a failed roll of a picker with Consummate Professional (the modifier options of
 //! the dialog); an offer `crate::reroll` does not decide; an accepted re-roll that is not the
 //! team re-roll (a single-die skill, Pro, the mascot); every command but the two re-roll
-//! answers (the pick-up choice of an optional pick-up).
+//! answers and the pick-up choice; a failed roll of a picker who is not the acting player.
 //!
-//! Payload: the failure label, ignore, secure the ball, optional, attempt, and one word for
-//! the roll (3 bits), re-roll used, awaiting rescue and the re-roll state. Not held: the thrown
-//! player and the player on the ball (the picker is the acting player) and the selected
-//! modifier skills.
+//! The picker is the player on the ball (PLAYER_ON_BALL_ID, which Trickster publishes), else
+//! the acting player.
+//!
+//! Payload: the failure label, ignore with the player on the ball, secure the ball, optional,
+//! attempt, and one word for the roll (3 bits), re-roll used, awaiting rescue and the re-roll
+//! state. Not held: the thrown player and the selected modifier skills.
 
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
@@ -55,7 +57,10 @@ use crate::state::Position;
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_FAILURE: usize = 0;
+/// Bit 0 `ignore`; bits 1-7 `playerOnBallId` (slot + 1, 0 = none) from [`ON_BALL_SHIFT`].
 pub const IGNORE: usize = 1;
+pub const ON_BALL_SHIFT: u8 = 1;
+const IGNORE_BIT: i16 = 1;
 pub const SECURE_THE_BALL: usize = 2;
 pub const OPTIONAL: usize = 3;
 pub const ATTEMPT: usize = 4;
@@ -72,7 +77,8 @@ pub const FAILED_PICK_UP: i32 = 15;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
-    Field::flag("ignore", IGNORE),
+    Field::bit("ignore", IGNORE, 0),
+    Field::new("playerOnBallId", IGNORE, FieldKind::Player, 0).plus_one().packed(ON_BALL_SHIFT, 7),
     Field::flag("secureTheBallUsed", SECURE_THE_BALL),
     Field::flag("pickUpOptional", OPTIONAL),
     Field::flag("attemptPickup", ATTEMPT),
@@ -82,7 +88,28 @@ pub const FIELDS: &[Field] = &[
     reroll::action_field(STATE, RR_SHIFT),
     reroll::source_field(STATE, RR_SHIFT),
 ];
-pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "thrownPlayerId", "playerOnBallId", "selectedAgilityModifierSkills"];
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "thrownPlayerId", "selectedAgilityModifierSkills"];
+
+/// The player of `playerOnBallId`, `NO_SLOT` for none.
+fn on_ball(e: &Entry) -> u8 {
+    let w = (e.p[IGNORE] >> ON_BALL_SHIFT) & 0x7f;
+    if w == 0 {
+        NO_SLOT
+    } else {
+        (w - 1) as u8
+    }
+}
+
+/// `pickup_player_id`: the player on the ball, else the acting player (a thrown player is not
+/// held).
+fn picker(pos: &Position, e: &Entry) -> u8 {
+    let s = on_ball(e);
+    if s == NO_SLOT {
+        pos.acting.slot
+    } else {
+        s
+    }
+}
 
 /// `pickup_modifier_selection_service::find_modifiers` summed, no skill selected: pouring rain
 /// 1 (unless the player ignores the weather), one per opposing tackle zone (unless the player
@@ -116,12 +143,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[OPTIONAL] != 0 && e.p[ATTEMPT] == 0 {
         return Flow::Next;
     }
-    let slot = pos.acting.slot;
+    let slot = picker(pos, e);
     if slot == NO_SLOT {
         return Flow::Next;
     }
     let coord = pos.board.coord(slot);
-    let is_pick_up = e.p[IGNORE] == 0 && pos.g.ball_in_play && pos.g.ball_moving && coord.is_some() && coord == pos.g.ball;
+    let is_pick_up = e.p[IGNORE] & IGNORE_BIT == 0 && pos.g.ball_in_play && pos.g.ball_moving && coord.is_some() && coord == pos.g.ball;
     if !is_pick_up {
         return Flow::Next;
     }
@@ -135,6 +162,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
     }
     if e.p[STATE] & AWAITING != 0 {
+        // The re-roll of a picker who is not the acting player is not held.
+        if slot != pos.acting.slot {
+            return Flow::Unported;
+        }
         e.p[STATE] &= !AWAITING;
         let src = reroll::source_of(e.p[STATE], RR_SHIFT);
         let used = e.p[STATE] & USED == 0
@@ -174,7 +205,11 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
             }
             return Flow::Next;
         }
-        // `offer_rescue`
+        // `offer_rescue`. For a picker who is not the acting player (the player on the ball
+        // after Trickster) the re-roll skill and the dialog are his: not held.
+        if slot != ctx.pos.acting.slot {
+            return Flow::Unported;
+        }
         reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::PICK_UP);
         let used = e.p[STATE] & USED != 0;
         let pos = &mut ctx.pos;
@@ -239,6 +274,11 @@ fn fail_pick_up(e: &Entry, fx: &mut Fx, prevent_pickup: bool) -> Flow {
 
 /// `handle_command_1121`: the answer to the re-roll prompt.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    // CLIENT_PICK_UP_CHOICE sets `attemptPickUp`; the step runs again (a recorded source stays).
+    if a.kind == act::PICK_UP_CHOICE {
+        e.p[ATTEMPT] = (a.a != 0) as i16;
+        return start(ctx, e, fx);
+    }
     if e.p[STATE] & AWAITING == 0 || reroll::action_of(e.p[STATE], RR_SHIFT) != action::PICK_UP {
         return Flow::Unported;
     }
@@ -274,18 +314,23 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     let on = (p.v != 0) as i16;
     match p.key {
         ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
-        ParamKey::Skip => e.p[IGNORE] = on,
-        ParamKey::FollowupChoice => e.p[IGNORE] = 1 - on,
+        ParamKey::Skip => e.p[IGNORE] = e.p[IGNORE] & !IGNORE_BIT | on,
+        ParamKey::FollowupChoice => e.p[IGNORE] = e.p[IGNORE] & !IGNORE_BIT | (1 - on),
         ParamKey::PickUpOptional => {
             e.p[OPTIONAL] = on;
-            e.p[IGNORE] = 0;
+            e.p[IGNORE] &= !IGNORE_BIT;
         }
         ParamKey::AttemptPickUp => {
             e.p[ATTEMPT] = on;
-            e.p[IGNORE] = 0;
+            e.p[IGNORE] &= !IGNORE_BIT;
         }
-        // The engine stores `Some(id)` whatever the id.
-        ParamKey::PlayerOnBallId => return Recv::Unknown,
+        // The engine stores `Some(id)` whatever the id; an id that is no player is not held.
+        ParamKey::PlayerOnBallId => {
+            if p.v < 0 || p.v >= crate::board::SLOTS as i32 {
+                return Recv::Unknown;
+            }
+            e.p[IGNORE] = e.p[IGNORE] & IGNORE_BIT | ((p.v as i16 + 1) << ON_BALL_SHIFT);
+        }
         ParamKey::ThrownPlayerId => {
             if p.v as i16 != NO_PLAYER {
                 return Recv::Unknown;
@@ -658,7 +703,7 @@ mod tests {
         let mut e = entry();
         let mut give = |key, v| set_param(&mut e, &Param { key, v });
         assert_eq!(give(ParamKey::FollowupChoice, 0), Recv::Pass);
-        assert_eq!(give(ParamKey::PlayerOnBallId, 3), Recv::Unknown);
+        assert_eq!(give(ParamKey::PlayerOnBallId, NO_PLAYER as i32), Recv::Unknown);
         assert_eq!(give(ParamKey::ThrownPlayerId, NO_PLAYER as i32), Recv::Pass);
         assert_eq!(give(ParamKey::ThrownPlayerId, 3), Recv::Unknown);
         assert_eq!(e.p[IGNORE], 1);
@@ -667,5 +712,44 @@ mod tests {
         set_param(&mut e, &Param { key: ParamKey::Skip, v: 1 });
         set_param(&mut e, &Param { key: ParamKey::AttemptPickUp, v: 1 });
         assert_eq!((e.p[IGNORE], e.p[ATTEMPT]), (0, 1));
+        // PLAYER_ON_BALL_ID shares the word with `ignore` and leaves it.
+        set_param(&mut e, &Param { key: ParamKey::Skip, v: 1 });
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::PlayerOnBallId, v: 63 }), Recv::Pass);
+        assert_eq!((e.p[IGNORE] & IGNORE_BIT, on_ball(&e)), (1, 63));
+        set_param(&mut e, &Param { key: ParamKey::FollowupChoice, v: 1 });
+        assert_eq!((e.p[IGNORE] & IGNORE_BIT, on_ball(&e)), (0, 63));
+    }
+
+    /// step_pick_up.rs `pickup_player_id` (the override first) and the Trickster's optional
+    /// pick-up: the player on the ball picks up; CLIENT_PICK_UP_CHOICE sets `attemptPickUp`.
+    /// His failed roll is not held.
+    #[test]
+    fn the_player_on_the_ball_picks_up() {
+        let on_ball_entry = || {
+            let mut e = entry();
+            set_param(&mut e, &Param { key: ParamKey::PlayerOnBallId, v: 40 });
+            set_param(&mut e, &Param { key: ParamKey::PickUpOptional, v: 1 });
+            e
+        };
+        let rig = |rolls| {
+            let mut c = ctx(rolls, PlayerAction::Move);
+            c.pos.board.set_coord(3, Coord::new(9, 9));
+            c.pos.board.set_coord(40, Coord::new(5, 5));
+            c.pos.board.set_state(40, PState(STANDING | BIT_ACTIVE));
+            c.pos.players[40].base_agility = 3;
+            c
+        };
+        // Not attempted: the next step without a die.
+        let mut c = rig(&[]);
+        assert_eq!(run(&mut c, &mut on_ball_entry()), Flow::Next);
+        // Attempted, a 3: picked up.
+        let mut c = rig(&[3]);
+        let mut e = on_ball_entry();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving), (1, false));
+        // A 2: his rescue is not held.
+        let mut c = rig(&[2]);
+        let mut e = on_ball_entry();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Unported);
     }
 }

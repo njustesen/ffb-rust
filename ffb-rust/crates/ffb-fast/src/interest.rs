@@ -69,6 +69,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::Intercept, &[K::GotoLabelOnFailure, K::InterceptorId]),
     (StepId::ResolvePass, &[K::PassAccurate, K::CatcherId, K::InterceptorId, K::InterceptionSuccessful]),
     (StepId::HandOver, &[K::CatcherId]),
+    (StepId::HailMaryPass, &[K::GotoLabelOnFailure, K::PassResultParam, K::UsingModifyingSkill]),
     (StepId::MissedPass, &[]),
     (StepId::EndPassing, &[K::EndTurn, K::EndPlayerAction, K::DontDropFumble, K::RevertEndTurn, K::PassAccurate, K::PassFumble, K::PassingDistance, K::CatcherId, K::InterceptorId, K::BombOutOfBounds, K::BloodLustAction, K::PlayerId, K::InterceptionSuccessful]),
     (StepId::InitBomb, &[K::GotoLabelOnEnd, K::CatcherId, K::PassFumble, K::DontDropFumble, K::BombOutOfBounds]),
