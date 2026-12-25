@@ -12,6 +12,11 @@
 //! the Steady Footing step makes (`Sfc::DropDeferred`). The players' states do not change
 //! here.
 //!
+//! The block injury with the attacker's modification (`injury::handle_block_modified`): its
+//! alternate result (`InjuryContext::modified_injury_context`) is held in
+//! `Scalars::modified` (index 0 for the defender's context, 1 for the attacker's), which
+//! `StepHandleDropPlayerContext` reads and offers; one still held there is unported.
+//!
 //! A defender HIT_ON_GROUND falls as a FALLING one does (the field keeps the state); one who
 //! was prone or stunned before the block has the BlockProne / BlockStunned injury
 //! (`injury::handle_block_prone`) and no turnover for a team-mate.
@@ -49,7 +54,7 @@ use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, ParamKey, PlayerAction, SkillId};
 use crate::geom::Coord;
-use crate::injury::{handle_block, handle_block_prone, handle_sabotaged, saboteur, DropCtx, Sfc};
+use crate::injury::{handle_block_modified, handle_block_prone, handle_sabotaged, saboteur, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::{FALLING, HIT_ON_GROUND};
@@ -249,7 +254,17 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
             handle_block_prone(ctx, attacker, defender, old.is_stunned())
         } else {
-            handle_block(ctx, attacker, defender, ApothecaryMode::Defender)
+            // With the attacker's modification the alternate result rides along with the
+            // context (`InjuryContext::modified_injury_context`) to the step that offers it.
+            match handle_block_modified(ctx, attacker, defender, ApothecaryMode::Defender) {
+                Some((injury, alternate)) => {
+                    if !keep_alternate(ctx, 0, alternate) {
+                        return Flow::Unported;
+                    }
+                    Some(injury)
+                }
+                None => None,
+            }
         };
         let Some(injury) = injury else { return Flow::Unported };
         let context = DropCtx {
@@ -285,7 +300,15 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         } else if triggered_defender {
             handle_sabotaged(ctx, defender, attacker, ApothecaryMode::Attacker)
         } else {
-            handle_block(ctx, defender, attacker, ApothecaryMode::Attacker)
+            match handle_block_modified(ctx, defender, attacker, ApothecaryMode::Attacker) {
+                Some((injury, alternate)) => {
+                    if !keep_alternate(ctx, 1, alternate) {
+                        return Flow::Unported;
+                    }
+                    Some(injury)
+                }
+                None => None,
+            }
         };
         let Some(injury) = injury else { return Flow::Unported };
         if triggered_attacker {
@@ -313,6 +336,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         fx.publish(ParamKey::SteadyFootingContext, Sfc::DropDeferred(context).pack());
     }
     Flow::Next
+}
+
+/// Holds the alternate result of the context of mode DEFENDER (`index` 0) or ATTACKER (1) in
+/// `Scalars::modified` until `StepHandleDropPlayerContext` takes it. False: an alternate of an
+/// earlier context of that mode is still held (not a state the fast core plays).
+fn keep_alternate<D: Dice>(ctx: &mut Ctx<D>, index: usize, alternate: Option<crate::injury::Injury>) -> bool {
+    if let Some(alt) = alternate {
+        if ctx.pos.g.modified[index] != 0 {
+            return false;
+        }
+        ctx.pos.g.modified[index] = alt.pack();
+    }
+    true
 }
 
 /// `set_parameter`; nothing is consumed.
@@ -412,6 +448,30 @@ mod tests {
             already_dropped: mode == ApothecaryMode::Attacker,
             end_turn_without_knockdown: false,
         }
+    }
+
+    /// The attacker's injury modification that fires (`modification_aware_handle_injury`, Ram's
+    /// +1 breaks 4 + 4 against 9; the alternate's injury roll 3 + 3): the context goes out with
+    /// the original result and the alternate waits in `Scalars::modified` (index 0, the
+    /// defender's context) for StepHandleDropPlayerContext; one already there is unported.
+    /// (No engine test of the step covers it: read off `handle_injury`, which keeps the
+    /// modified context on the result.)
+    #[test]
+    fn the_alternate_result_of_a_modification_is_held() {
+        let mut c = Ctx { pos: game(MOVING, FALLING).pos, dice: Fixed(&[4, 4, 3, 3], 0), path: Path::EMPTY };
+        c.pos.players[DEF as usize].stats[crate::state::stat::AV] = 9;
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::Ram);
+        c.pos.players[ATT as usize].set_skills(skills);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut Entry::new(StepId::DropFallingPlayers), &mut fx), Flow::Next);
+        let d = drop_ctx(DEF, ApothecaryMode::Defender, PRONE, false);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Drop(d).pack() }));
+        let alt = crate::injury::Injury { base: crate::pstate::STUNNED, armor_broken: true, ..d.injury };
+        assert_eq!(c.pos.g.modified, [alt.pack(), 0]);
+        assert_eq!(c.dice.main_calls(), 4);
+        let mut c = Ctx { pos: c.pos, dice: Fixed(&[4, 4, 3, 3], 0), path: Path::EMPTY };
+        assert_eq!(start(&mut c, &mut Entry::new(StepId::DropFallingPlayers), &mut Box::new(Fx::new())), Flow::Unported);
     }
 
     /// `defender_falling_rolls_injury`: the block injury of the defender in a steady-footing

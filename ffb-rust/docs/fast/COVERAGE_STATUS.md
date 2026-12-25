@@ -6,6 +6,67 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 fourth re-run: the block's injury modification and its question
+
+Every set re-run with `--threads 12 --cache D:/ffb_fast/cache` (runs `cov7_*`; the state and
+bridge changes moved the keys, so each set recorded live once), the ledger runs `cov7_*_ledger`
+live, the merge `cov7_merge.txt`. What changed:
+
+- injury.rs `handle_block_modified` / `block_with_modification`: the whole
+  `modification_aware_handle_injury` for `InjuryTypeBlock` with the attacker's modification
+  (Old Pro, Crushing Blow, Ram, both Scourges, Slayer, Krump and Smash, Brutal Block, Savage
+  Mauling): `block_armour` (the literal `armour_roll` with the modifier set: Claws, Mighty Blow,
+  the defender's chainsaw, the skill's own modifier), `modify_armour` with each modification's
+  gates and its own dice, the alternate's armour and injury roll, the original's injury roll,
+  `modify_injury` (the +1 that changes the injury, Savage Mauling's new dice) and the alternate's
+  casualty dice, in the engine's order. The Claws, the Scourge's keyword and the injury-side
+  conditions are no longer refused for the block. `handle_block` (every other caller) still
+  refuses an alternate.
+- `Scalars::modified` (new state field, codec and its randomized test): the alternate result of
+  the defender's (index 0) and the attacker's (1) context, from StepDropFallingPlayers to
+  StepHandleDropPlayerContext; StepSteadyFooting's `succeed` drops it with its context.
+- StepHandleDropPlayerContext: the SkillUse question to the result's attacker
+  (INJURY_DIALOG_TO_ATTACKER), the answer (used: the skill marked used, the alternate played,
+  `end_turn` false; declined: the original); the use of Old Pro (StepPro) is still unported.
+- Bridge: `modified_context` reads `modifiedInjuryContext` (a block alternate with the result's
+  players and mode, else refused); the StepSteadyFooting contexts fill `Scalars::modified`
+  (`StackView::modified`); the waiting StepHandleDropPlayerContext loads `dropPlayerContext`
+  (new `FieldKind::DropPlayerContext`), `playerId` and `skill` (new `FieldKind::Skill`).
+  Hidden-field exclusion: StepApothecary's loader passes over
+  `injuryResult.modifiedInjuryContext` (the engine reads it there for the reports only).
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.80 | 684 → 684 | Solid Defence playersAtCoordinates 348; Charge / Solid Defence PlayerChoice 158; BlitzTurn 88 |
+| skill | 862 | 99.99 → 99.99 | 46 → 46 | InitSelecting 17; SpecialEffect 12; PlaceBall 9 |
+| options | 1,000 | 99.87 → 99.87 | 980 → 980 | Foul 279; MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.90 → 99.91 | 4,718 → 4,407 | tracked skill enhancement 554; EndTurn 389; InitSelecting 329 (DropFallingPlayers 170 → 0, `HandleDropPlayerContext.dropPlayerContext is set` 163 → 0, `Apothecary.injuryResult.modifiedInjuryContext` 16 → 0) |
+| inducement | 200 | 97.10 → 97.13 | 4,312 → 4,269 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.49 → 95.49 | 640 → 640 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full matrix | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+The ledger zeros after the merge: step 178 / 133 native / 9 never / 36 handed back; skill 176 /
+131 / 30 / 15; option 103 / 48 / 55 / 0; star 63 / 63; inducement 17 / 0 / 16 / 1; prayer 16 /
+0 / 0 / 16; kick-off result 11 / 11; prompts never native 21 of 84 (was 27: `SkillUse`
+KrumpAndSmash, CrushingBlow, SavageMauling, DwarvenScourge, Ram and Slayer are now native; OldPro
+1 of 11 native, the declined ones); reports never native 25 of 123. Speed (lineman v lineman,
+seeds 1-20, 100 reps): fast apply 129.7-154.5 ns per decision over two runs, ratio 508-513 to
+the engine (the machine was noisier than for the 549 of the third re-run: the engine's own mean
+moved from 78.6 to 66.6 µs between the two runs); fast-path verify 0 mismatches.
+
+What is left of the injury modifications in star: about 37 hand-backs where a StepSteadyFooting
+context carries a modified context of a type that is still refused (the foul: Lone Fouler, Dirty
+Player armour modifiers, the chainsaw; `injuryResult.modifiedInjuryContext: ...`), 3
+StepHandleDropPlayerContext contexts of mode ATTACKER refused by the loader
+(`dropPlayerContext.dropPlayerContext`, a context the fast core does not make), the use of Old
+Pro (StepPro, 1 `Pro`). Still refused at the injury: BlockProne / BlockStunned with a
+modification that may fire (JD-007: the alternate's injury dice, the original's
+interpretation), stab, foul, vomit, chainsaw, savagery with a modification valid for the type,
+Dwarfen Grit, two candidate modifications, a Ball & Chain defender with a modification that may
+fire.
+
 ## 12-25 third re-run: injury modifications gated, Leader re-roll at a knock-out
 
 Every set re-run with `--threads 12 --cache D:/ffb_fast/cache` (runs `cov6_*`), the ledger runs

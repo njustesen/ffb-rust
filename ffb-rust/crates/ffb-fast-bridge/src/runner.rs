@@ -383,12 +383,23 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
 /// `seriousInjury` / `seriousInjuryOld` (the lasting injury of the casualty table),
 /// `defenderPosition`, `sendToBox*`, `sound`, `alreadyReported`.
 fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
+    injury_words_with(v, map, false)
+}
+
+/// [`injury_words`]; with `modified_hidden` the result's `modifiedInjuryContext` (the
+/// alternate of an injury modification the coach declined) is not read: the steps that take
+/// the result past `StepHandleDropPlayerContext` (StepApothecary) read it only for the
+/// reports (`StateMechanic::report_injury`), which the fast core does not make.
+fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<[i16; 3], String> {
     use ffb_fast::injury::{kind, Injury};
     use ffb_fast::steps::apothecary::{status, ST_PASSED};
     let o = v.as_object().ok_or("injuryResult is not an object")?;
     let bad = |key: &str| format!("Apothecary.injuryResult.{key}: {}", o.get(key).unwrap_or(&Value::Null));
     let text = |key: &str| o.get(key).and_then(Value::as_str);
     for key in ["modifiedInjuryContext", "injuryDecay", "seriousInjuryDecay"] {
+        if modified_hidden && key == "modifiedInjuryContext" {
+            continue;
+        }
         if o.get(key).is_some_and(|v| !v.is_null()) {
             return Err(bad(key));
         }
@@ -586,7 +597,7 @@ fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
 /// a label, a victim state key, `modifiedInjuryEndsTurn`, a player or mode that is not its
 /// result's, or a result the apothecary step has already worked on.
 fn steady_footing_context(v: &Value, map: &SlotMap) -> Result<i32, String> {
-    use ffb_fast::injury::{fall, DropCtx, Injury, Sfc};
+    use ffb_fast::injury::{fall, Sfc};
     let o = v.as_object().ok_or("steadyFootingContext is not an object")?;
     let bad = |what: &str| format!("SteadyFooting.steadyFootingContext.{what}: {v}");
     let commands = o.get("deferredCommands").and_then(Value::as_array).ok_or_else(|| bad("deferredCommands"))?;
@@ -627,12 +638,29 @@ fn steady_footing_context(v: &Value, map: &SlotMap) -> Result<i32, String> {
         return Ok(Sfc::Type(t).pack());
     };
     let d = d.as_object().ok_or_else(|| bad("dropPlayerContext"))?;
+    // The alternate result goes to `Scalars::modified` (`modified_alternates`).
+    let (context, _alternate) = drop_player_context(d, map, &bad)?;
+    Ok(if deferred { Sfc::DropDeferred(context) } else { Sfc::Drop(context) }.pack())
+}
+
+/// An engine `DropPlayerContext` (its JSON object) as `DropCtx`, with the alternate result of
+/// its result's modified injury context (`modified_context`). Refused: a context with a label
+/// other than its result's, a victim state key, `modifiedInjuryEndsTurn`, a player or mode that
+/// is not its result's, or a result the apothecary step has already worked on.
+fn drop_player_context(
+    d: &serde_json::Map<String, Value>,
+    map: &SlotMap,
+    bad: &dyn Fn(&str) -> String,
+) -> Result<(ffb_fast::injury::DropCtx, Option<ffb_fast::injury::Injury>), String> {
+    use ffb_fast::injury::{DropCtx, Injury};
     let flag = |key: &str| d.get(key).and_then(Value::as_bool).ok_or_else(|| bad(key));
     let set = |key: &str| d.get(key).is_some_and(|x| !x.is_null() && x.as_str() != Some("") && x.as_array().map_or(true, |a| !a.is_empty()));
     if set("stepParameterKey") || set("stepParameterKeys") || flag("modifiedInjuryEndsTurn")? {
         return Err(bad("dropPlayerContext"));
     }
-    let w = injury_words(d.get("injuryResult").ok_or_else(|| bad("injuryResult"))?, map)?;
+    let result = d.get("injuryResult").ok_or_else(|| bad("injuryResult"))?;
+    let alternate = modified_context(result, map)?;
+    let w = injury_words_with(result, map, true)?;
     let injury = Injury::of_words(w[0], w[1]).ok_or_else(|| bad("injuryResult"))?;
     // The label: none, or the one the result's kind and mode name (`kind::context_label`).
     let label = match d.get("label").and_then(Value::as_str) {
@@ -661,7 +689,62 @@ fn steady_footing_context(v: &Value, map: &SlotMap) -> Result<i32, String> {
         already_dropped: flag("alreadyDropped")?,
         end_turn_without_knockdown: flag("endTurnWithoutKnockdown")?,
     };
-    Ok(if deferred { Sfc::DropDeferred(context) } else { Sfc::Drop(context) }.pack())
+    Ok((context, alternate))
+}
+
+/// The alternate result of an engine `InjuryResult`'s `modifiedInjuryContext` (an
+/// `InjuryContext` object, as [`injury_words`] reads one), as `Injury` holds it: the block
+/// injury the fast core makes with an alternate (`injury::handle_block_modified`), whose
+/// alternate has the result's defender, mode, attacker and kind and the status `handle_injury`
+/// left (`None` without one). Anything else is refused.
+fn modified_context(result: &Value, map: &SlotMap) -> Result<Option<ffb_fast::injury::Injury>, String> {
+    use ffb_fast::injury::{kind, Injury};
+    let Some(m) = result.get("modifiedInjuryContext").filter(|m| !m.is_null()) else { return Ok(None) };
+    let bad = || format!("injuryResult.modifiedInjuryContext: {m}");
+    let w = injury_words_with(result, map, true)?;
+    let original = Injury::of_words(w[0], w[1]).ok_or_else(bad)?;
+    // (A context in the alternate is refused by `injury_words`.)
+    let a = injury_words(m, map).map_err(|e| format!("injuryResult.modifiedInjuryContext: {e}"))?;
+    let alternate = Injury::of_words(a[0], a[1]).ok_or_else(bad)?;
+    if a[2] != 0
+        || original.kind != kind::BLOCK
+        || alternate.kind != original.kind
+        || alternate.defender != original.defender
+        || alternate.mode != original.mode
+        || alternate.attacker != original.attacker
+        || ffb_fast::injury::modified_index(alternate.mode).is_none()
+    {
+        return Err(bad());
+    }
+    Ok(Some(alternate))
+}
+
+/// `Scalars::modified` from the stack: the alternate results of the contexts the StepSteadyFooting
+/// steps on it hold (`steadyFootingContext.dropPlayerContext.injuryResult.modifiedInjuryContext`),
+/// by the index of their mode. Two of one mode are refused.
+fn modified_alternates(os: &OracleStack, map: &SlotMap) -> Result<[i32; 2], String> {
+    let mut out = [0i32; 2];
+    for s in os.current.iter().chain(os.steps.iter()) {
+        if s.entry.step != StepId::SteadyFooting {
+            continue;
+        }
+        let Some(result) = s
+            .json
+            .get("steadyFootingContext")
+            .and_then(|c| c.get("dropPlayerContext"))
+            .and_then(|d| d.get("injuryResult"))
+            .filter(|r| !r.is_null())
+        else {
+            continue;
+        };
+        let Some(alt) = modified_context(result, map)? else { continue };
+        let i = ffb_fast::injury::modified_index(alt.mode).ok_or("a modified injury context of another mode")?;
+        if out[i] != 0 {
+            return Err("two modified injury contexts of one mode".into());
+        }
+        out[i] = alt.pack();
+    }
+    Ok(out)
 }
 
 /// The payload of a ported kind from the engine step's JSON. An unported kind keeps an empty
@@ -715,7 +798,8 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         }
         if f.kind == FieldKind::Injury {
             if !v.is_null() {
-                let w = injury_words(v, map)?;
+                // (Only StepApothecary has a field of this kind.)
+                let w = injury_words_with(v, map, true)?;
                 e.p[f.at] = w[0];
                 e.p[f.at + 1] = w[1];
                 e.p[f.at + 2] |= w[2];
@@ -799,6 +883,23 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             }
             continue;
         }
+        if f.kind == FieldKind::DropPlayerContext {
+            if !v.is_null() {
+                use ffb_fast::steps::handle_drop_player_context::{ALT_HIGH, ALT_LOW};
+                let o = v.as_object().ok_or_else(bad)?;
+                let b = |what: &str| format!("{:?}.{}.{what}: {v}", e.step, f.json);
+                let (context, alternate) = drop_player_context(o, map, &b)?;
+                // The step holds a context only while it asks (a modified injury context).
+                let alternate = alternate.ok_or_else(|| b("modifiedInjuryContext"))?;
+                let c = context.pack();
+                let a = alternate.pack();
+                e.p[f.at] = c as u16 as i16;
+                e.p[f.at + 1] = (c >> 16) as i16;
+                e.p[ALT_LOW] = a as u16 as i16;
+                e.p[ALT_HIGH] = (a >> 16) as i16;
+            }
+            continue;
+        }
         let word = if f.kind == FieldKind::PlayerAnswer {
             match v {
                 Value::Null => 0,
@@ -850,7 +951,14 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 | FieldKind::PlayerRun(_)
                 | FieldKind::PlayerSet
                 | FieldKind::TeamSet(_)
-                | FieldKind::SteadyFooting => 0,
+                | FieldKind::SteadyFooting
+                | FieldKind::DropPlayerContext => 0,
+                FieldKind::Skill => {
+                    let name = v.as_str().ok_or_else(bad)?;
+                    let s = ffb_model::factory::skill_factory::SkillFactory::for_name_in(ffb_model::enums::Rules::Bb2025, name)
+                        .ok_or_else(bad)?;
+                    ffb_fast::enums::SkillId::from_u8(s as u8) as i16
+                }
                 FieldKind::Bounds => {
                     let corner = |key: &str| -> Option<(i64, i64)> {
                         let xy = v.get(key)?.as_array().filter(|a| a.len() == 2)?;
@@ -1399,7 +1507,13 @@ pub(crate) fn stack_view(
         Err(e) => Err(e.clone()),
         Ok(()) => loaded(&os, map, pushback_locked),
     };
-    Ok(StackView { self_on_stack: os.self_on_stack, path: stack_path(&os), loaded, pass_block: pass_block_states(&os) })
+    Ok(StackView {
+        self_on_stack: os.self_on_stack,
+        path: stack_path(&os),
+        loaded,
+        pass_block: pass_block_states(&os),
+        modified: modified_alternates(&os, map),
+    })
 }
 
 /// The saved states of the StepPassBlock on the stack whose window runs (`oldPlayerStates`:
@@ -1599,7 +1713,9 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     if view.dodge_block {
         return Err("a coach has the setting dodgeBlock".into());
     }
-    let pos = view.pos.clone()?;
+    let mut pos = view.pos.clone()?;
+    // The alternate results the StepSteadyFooting contexts carry (`Scalars::modified`).
+    pos.g.modified = sv.modified.clone()?;
     // `StepPushback::pushback_stack` (no JSON key) while a pushback square is locked: the one
     // stack of pushes the position admits (`pushback::loaded_chains`), else the step is not
     // entered.
@@ -1676,6 +1792,7 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
             want.pass_block.states = states;
             want.pass_block.home = want.g.thrower != ffb_fast::board::NO_SLOT && !ffb_fast::board::is_home_slot(want.g.thrower);
         }
+        want.g.modified = sv.modified.clone()?;
     }
     let d = diff(&want, &f.ctx.pos, map);
     if !d.is_empty() {
@@ -2317,6 +2434,50 @@ mod tests {
 
     fn a_map() -> SlotMap {
         SlotMap::of(new_oracle_game(1, "lineman", "lineman").game()).unwrap()
+    }
+
+    /// The engine's `modifiedInjuryContext` (`InjuryContext::write_json`, nested in the result's
+    /// object): read as the alternate of a block result with the result's players and mode
+    /// (`modified_context`); an alternate of another defender, or of a result that is no
+    /// block, refuses. StepApothecary's loader passes over it (its reports alone read it);
+    /// every other reader of a result refuses it (`injury_words`).
+    #[test]
+    fn a_modified_injury_context_is_read_as_the_alternate() {
+        use ffb_fast::injury::{kind, Injury};
+        use serde_json::json;
+        let g = new_oracle_game(1, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let h = g.game().team_home.players[0].id.clone();
+        let a = g.game().team_away.players[0].id.clone();
+        let b = g.game().team_away.players[1].id.clone();
+        let ctx = |t: &str, injury: u32, broken: bool, defender: &str| {
+            json!({
+                "injuryType": t, "defenderId": defender, "attackerId": h, "armorBroken": broken,
+                "injury": injury as i64, "apothecaryStatus": "noApothecary", "apothecaryMode": "defender",
+                "injuryDecay": null, "seriousInjuryDecay": null
+            })
+        };
+        let with = |t: &str, defender: &str| {
+            let mut r = ctx(t, ffb_fast::pstate::PRONE, false, &a);
+            r["modifiedInjuryContext"] = ctx(t, ffb_fast::pstate::STUNNED, true, defender);
+            r
+        };
+        let r = with("block", &a);
+        let want = Injury {
+            defender: map.slot(&a).unwrap(),
+            mode: ffb_fast::enums::ApothecaryMode::Defender,
+            base: ffb_fast::pstate::STUNNED,
+            armor_broken: true,
+            attacker: map.slot(&h).unwrap(),
+            request: false,
+            kind: kind::BLOCK,
+        };
+        assert_eq!(modified_context(&r, &map), Ok(Some(want)));
+        assert!(injury_words(&r, &map).is_err());
+        assert!(injury_words_with(&r, &map, true).is_ok());
+        assert!(modified_context(&with("block", &b), &map).is_err());
+        assert!(modified_context(&with("foul", &a), &map).is_err());
+        assert_eq!(modified_context(&ctx("block", ffb_fast::pstate::PRONE, false, &a), &map), Ok(None));
     }
 
     /// A blitz declared with a folded defender maps to the plain blitz declaration (the engine

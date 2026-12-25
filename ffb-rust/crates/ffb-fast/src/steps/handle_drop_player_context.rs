@@ -12,44 +12,140 @@
 //! A Ball and Chain player is not placed prone: `drop_player` publishes his own injury
 //! (`injury::handle_ball_and_chain`) ahead of everything else.
 //!
-//! Unported: a context of another kind (`Recv::Unknown`: a label of its own, a victim state
-//! key), a Ball and Chain player whose injury `handle_ball_and_chain` does not hold, and the
-//! Pro answer.
+//! The modified injury context (`InjuryContext::modified_injury_context`, the alternate result
+//! of the attacker's injury modification, which `injury::handle_block_modified` makes and
+//! `StepDropFallingPlayers` leaves in `Scalars::modified`): a context whose alternate is held
+//! there (the index of its mode, the same defender and kind) takes it, and the step asks the
+//! modification's attacker (INJURY_DIALOG_TO_ATTACKER: `injuryContext.attackerId`) whether to
+//! use the skill (`unused_modification` of that player for the block, the skill the engine's
+//! modification names) and waits (`Flow::Continue`; the engine reports the original result and
+//! shows the SkillUse dialog). The answer (`handle_command`): a `UseSkill` that uses it marks
+//! the skill used for that player and plays the alternate result (`successful_skill_use`:
+//! `swap_to_alternate_context`, `end_turn = modifiedInjuryEndsTurn`, false for the block's
+//! contexts); one that declines plays the original (whose INJURY_RESULT still carries the
+//! alternate in the engine, which only its reports read). The step then goes on as above.
 //!
-//! The context is taken (consumed) and rests in two words the engine's JSON has no field for,
-//! from DROP_PLAYER_CONTEXT to `start` in the same run. SUCCESSFUL_PRO is consumed as in the
-//! engine; the value it carries is not used here.
+//! Unported: a context of another kind (`Recv::Unknown`: a label of its own, a victim state
+//! key), a Ball and Chain player whose injury `handle_ball_and_chain` does not hold, the use of
+//! Old Pro (`requiresConditionalReRollSkill`: a PRO sequence, StepPro is not ported) and the
+//! Pro answer, a command other than `UseSkill` at the question.
+//!
+//! The context is taken (consumed) and rests in two words the engine's JSON has no field for
+//! from DROP_PLAYER_CONTEXT to `start` in the same run; while the step asks, it stays there
+//! with the alternate, the asked player and the skill (the engine's `dropPlayerContext`,
+//! `playerId`, `skill`; `PH_ASKED`). SUCCESSFUL_PRO is consumed as in the engine; the value it
+//! carries is not used here.
 
+use crate::board::{Slot, NO_SLOT};
 use crate::dice::Dice;
-use crate::enums::ParamKey;
+use crate::enums::{ParamKey, SkillId};
 use crate::injury::kind::context_label;
-use crate::injury::{drop_player, DropCtx};
+use crate::injury::{drop_player, itype, modified_index, unused_modification, DropCtx, Injury};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
-use crate::rules::Ctx;
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::ap;
-use crate::steps::Field;
+use crate::steps::{Field, FieldKind};
 
-pub const FIELDS: &[Field] = &[];
-/// `AbstractStepWithReRoll`'s keys, the context, and the Pro player and skill.
-pub const UNSET: &[&str] =
-    &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll", "dropPlayerContext", "playerId", "skill"];
+/// The step asks whether to use the modification (the engine's `dropPlayerContext` with a
+/// modified injury context, reported).
+pub const PH_ASKED: u8 = 1;
+
+pub const FIELDS: &[Field] = &[
+    Field::new("dropPlayerContext", CONTEXT_LOW, FieldKind::DropPlayerContext, 0).written(PH_ASKED),
+    Field::new("playerId", PLAYER, FieldKind::Player, 0).plus_one(),
+    Field::new("skill", SKILL, FieldKind::Skill, 0).plus_one(),
+];
+/// `AbstractStepWithReRoll`'s keys.
+pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
 
 /// The context taken (`DropCtx::pack`, 31 bits): the low 16 bits and the rest. Both 0 at
-/// every decision the fast core plays (see `crate::injury`).
+/// every decision the fast core plays but the question (see `crate::injury`).
 pub const CONTEXT_LOW: usize = 0;
 pub const CONTEXT_HIGH: usize = 1;
+/// While the step asks: the alternate result (`Injury::pack`, 27 bits), its low 16 bits and
+/// the rest; the asked player (slot + 1) and the skill (`SkillId` + 1).
+pub const ALT_LOW: usize = 2;
+pub const ALT_HIGH: usize = 3;
+pub const PLAYER: usize = 4;
+pub const SKILL: usize = 5;
 
 fn context(e: &Entry) -> Option<DropCtx> {
     DropCtx::unpack(e.p[CONTEXT_LOW] as u16 as i32 | (e.p[CONTEXT_HIGH] as i32) << 16)
 }
 
-/// `start` (`execute_step`): no context, the next step. With one (it never has a modified
-/// injury context, a label or a victim state key): the player is dropped, END_TURN and
-/// INJURY_RESULT go out.
+fn alternate(e: &Entry) -> Option<Injury> {
+    Injury::unpack(e.p[ALT_LOW] as u16 as i32 | (e.p[ALT_HIGH] as i32) << 16)
+}
+
+/// `start` (`execute_step`): no context, the next step. With one whose alternate result is
+/// held (`Scalars::modified`): the question. Else (it never has a label or a victim state
+/// key): the player is dropped, END_TURN and INJURY_RESULT go out.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let Some(c) = context(e) else { return Flow::Next };
+    if e.phase & PH_ASKED != 0 {
+        return Flow::Unported;
+    }
+    if let Some(i) = modified_index(c.injury.mode) {
+        let word = ctx.pos.g.modified[i];
+        if word != 0 {
+            let Some(alt) = Injury::unpack(word) else { return Flow::Unported };
+            if alt.defender == c.injury.defender && alt.kind == c.injury.kind {
+                ctx.pos.g.modified[i] = 0;
+                let asked: Slot = alt.attacker;
+                if asked == NO_SLOT {
+                    return Flow::Unported;
+                }
+                let Some(Some(skill)) = unused_modification(&ctx.pos, asked, itype::BLOCK) else { return Flow::Unported };
+                let w = alt.pack();
+                e.p[ALT_LOW] = w as u16 as i16;
+                e.p[ALT_HIGH] = (w >> 16) as i16;
+                e.p[PLAYER] = asked as i16 + 1;
+                e.p[SKILL] = skill as i16 + 1;
+                e.phase |= PH_ASKED;
+                return Flow::Continue;
+            }
+        }
+    }
+    play(ctx, e, fx, c)
+}
+
+/// `handle_command` at the question: `UseSkill` (the skill is the one the step holds, as the
+/// engine's `skill`), used or declined; then `execute_step`, which plays the context.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if a.kind != act::USE_SKILL || e.phase & PH_ASKED == 0 {
+        return Flow::Unported;
+    }
+    let (Some(mut c), Some(alt)) = (context(e), alternate(e)) else { return Flow::Unported };
+    if e.p[PLAYER] <= 0 || e.p[SKILL] <= 0 {
+        return Flow::Unported;
+    }
+    let asked = (e.p[PLAYER] - 1) as Slot;
+    let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
+    if a.a != 0 {
+        // `requiresConditionalReRollSkill`: the PRO sequence.
+        if skill == SkillId::OldPro {
+            return Flow::Unported;
+        }
+        if asked as usize >= ctx.pos.used.len() {
+            return Flow::Unported;
+        }
+        ctx.pos.used[asked as usize].insert(skill);
+        c.injury = alt;
+        // `modifiedInjuryEndsTurn` of the block's contexts.
+        c.end_turn = false;
+    }
+    e.p[ALT_LOW] = 0;
+    e.p[ALT_HIGH] = 0;
+    e.p[PLAYER] = 0;
+    e.p[SKILL] = 0;
+    e.phase &= !PH_ASKED;
+    play(ctx, e, fx, c)
+}
+
+/// The rest of `execute_step` with the context `c`: the drop, END_TURN, INJURY_RESULT, the label.
+fn play<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: DropCtx) -> Flow {
     e.p[CONTEXT_LOW] = 0;
     e.p[CONTEXT_HIGH] = 0;
     if !c.already_dropped && (!c.requires_armour_break || c.injury.armor_broken) {
@@ -198,6 +294,86 @@ mod tests {
         let (_, fx) = handle(&mut c, d);
         assert_eq!(fx.published(0).map(|p| p.key), Some(ParamKey::InjuryResult));
         assert_eq!(c.pos.board.state(3), Some(PState(MOVING | BIT_ACTIVE)));
+    }
+
+    /// A context whose alternate result is held, the attacker (slot 40) with Ram.
+    fn modified(c: &mut Ctx<SeededDice>) -> (DropCtx, Injury) {
+        use crate::enums::{ApothecaryMode, SkillId};
+        use crate::state::SkillSet;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Ram);
+        c.pos.players[40].set_skills(skills);
+        let mut d = fallen(PRONE, false);
+        d.injury.attacker = 40;
+        d.injury.mode = ApothecaryMode::Defender;
+        d.injury.kind = crate::injury::kind::BLOCK;
+        d.end_turn = true;
+        let alt = Injury { base: STUNNED, armor_broken: true, ..d.injury };
+        c.pos.g.modified[0] = alt.pack();
+        (d, alt)
+    }
+
+    /// `modified_injury_context_offers_skill_use_then_pushes_pro_and_swaps` (the skill-use
+    /// question; here with a skill that does not need Pro: `successful_skill_use` marks it used
+    /// and plays the alternate, with `end_turn = modifiedInjuryEndsTurn`) and
+    /// `an_attacker_side_modification_asks_the_attacker_from_the_switch_on` (the asked player is
+    /// the result's attacker).
+    #[test]
+    fn a_modified_injury_context_asks_and_the_used_skill_plays_the_alternate() {
+        use crate::enums::SkillId;
+        use crate::rules::{act, Action};
+        let mut c = on_the_pitch();
+        let (d, alt) = modified(&mut c);
+        let mut e = Entry::new(StepId::HandleDropPlayerContext);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::DropPlayerContext, v: d.pack() }), Recv::Consumed);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert!(fx.published(0).is_none());
+        assert_eq!(c.pos.g.modified, [0, 0]);
+        assert_eq!((e.phase, e.p[PLAYER], e.p[SKILL]), (PH_ASKED, 41, SkillId::Ram as i16 + 1));
+        assert_eq!((context(&e), alternate(&e)), (Some(d), Some(alt)));
+        let mut fx = Box::new(Fx::new());
+        let flow = command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::Block as i16), &mut fx);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(e, Entry::new(StepId::HandleDropPlayerContext));
+        assert!(c.pos.used[40].has(SkillId::Ram));
+        // The alternate result, and no END_TURN (`modifiedInjuryEndsTurn` false).
+        assert_eq!(c.pos.board.state(3), Some(PState(PRONE)));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::InjuryResult, v: alt.pack() }));
+        assert!(fx.published(1).is_none());
+        assert_eq!(c.dice.calls, 0);
+    }
+
+    /// The declined question (`handle_command` with `use_skill` false, then `execute_step`,
+    /// which finds the result reported and plays the original), the use of Old Pro (a PRO
+    /// sequence: unported) and another command (unported).
+    #[test]
+    fn a_declined_modification_plays_the_original_result() {
+        use crate::enums::SkillId;
+        use crate::rules::{act, Action};
+        let mut c = on_the_pitch();
+        let (d, _) = modified(&mut c);
+        let mut e = Entry::new(StepId::HandleDropPlayerContext);
+        set_param(&mut e, &Param { key: ParamKey::DropPlayerContext, v: d.pack() });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let asked = e;
+        let flow = command(&mut c, &mut e, &Action::new(act::USE_SKILL, 0, SkillId::Block as i16), &mut fx);
+        assert_eq!(flow, Flow::Next);
+        assert!(!c.pos.used[40].has(SkillId::Ram));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::InjuryResult, v: d.injury.pack() }));
+        let mut e = asked;
+        e.p[SKILL] = SkillId::OldPro as i16 + 1;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Unported);
+        let mut e = asked;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
+        // An alternate of another defender is not this context's.
+        let mut c = on_the_pitch();
+        let (d, alt) = modified(&mut c);
+        c.pos.g.modified[0] = Injury { defender: 4, ..alt }.pack();
+        let (flow, _) = handle(&mut c, d);
+        assert_eq!(flow, Flow::Next);
     }
 
     #[test]

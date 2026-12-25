@@ -813,6 +813,9 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             None => ffb_fast::reroll::named::NONE,
             Some(_) => ffb_fast::reroll::named::NO_SOURCE,
         },
+        // The alternates of the contexts a waiting StepSteadyFooting holds are filled from the
+        // stack (`view::StackView::modified`).
+        modified: [0; 2],
         // Filled with the players below (`player_split`).
         overlay: ffb_fast::state::Overlay::EMPTY,
         pregame: pregame(game),

@@ -819,6 +819,15 @@ pub struct Scalars {
     /// (`reroll::named`), set only while that command runs (`steps::command`); 0 at every
     /// decision.
     pub named_re_roll: u16,
+    /// The modified injury contexts (`InjuryContext::modified_injury_context`, the alternate
+    /// result of an attacker's injury modification, `injury::modified`) of the drop-player
+    /// contexts on their way to `StepHandleDropPlayerContext`: the alternate `Injury::pack` of
+    /// the context of mode DEFENDER (index 0) and of mode ATTACKER (index 1); 0 = none. Filled
+    /// by `injury::handle_block_modified` (`StepDropFallingPlayers`), taken by
+    /// `StepHandleDropPlayerContext` (into its payload while it asks). At a decision it holds
+    /// the alternates of the contexts a waiting `StepSteadyFooting` holds (the bridge loads
+    /// them from `steadyFootingContext`).
+    pub modified: [i32; 2],
     /// What a player gained or lost in this game on top of the player table ([`Overlay`]).
     pub overlay: Overlay,
     /// What the pre-game steps read ([`Pregame`]).
@@ -850,6 +859,8 @@ pub mod keyword {
     /// "Big Guy" (`Keyword::BIG_GUY`): a dead player of the position is not raised by
     /// `allowsRaisingLineman` (`can_raise_infected_players`).
     pub const BIG_GUY: u8 = 4;
+    /// "Dwarf" (`Keyword::DWARF`): Dwarven / Dwarfen Scourge add 2 against such a defender.
+    pub const DWARF: u8 = 10;
 }
 
 /// [`OvEntry::kind`] values.
@@ -1188,6 +1199,7 @@ impl Position {
                 shadowers: [NO_SLOT; 4],
                 shadow_counts: [0; 4],
                 named_re_roll: 0,
+                modified: [0; 2],
                 overlay: Overlay::EMPTY,
                 pregame: Pregame::BLANK,
             },

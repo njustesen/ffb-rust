@@ -267,6 +267,15 @@ pub enum FieldKind {
     /// `thrownPlayerCoordinate` → 1, and 2 for `outOfBounds`; `null` or absent → 0. Another
     /// square refuses the step.
     ScatterResult,
+    /// The `DropPlayerContext` object of a StepHandleDropPlayerContext that asks whether to use
+    /// an injury modification (its result carries a modified injury context) → `DropCtx::pack`
+    /// in this word and the next, the alternate's `Injury::pack` in the two after
+    /// (`handle_drop_player_context::ALT_LOW`); `null` or absent → 0. A context without a
+    /// modified injury context, or one the fast core does not make, refuses the step.
+    DropPlayerContext,
+    /// A skill's name (`SkillFactory::for_name_in`, BB2025) → its `SkillId`. Any other name
+    /// refuses the step.
+    Skill,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
@@ -777,6 +786,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::BlockDodge => block_dodge::command(ctx, e, a, fx),
         StepId::Juggernaut => juggernaut::command(ctx, e, a, fx),
         StepId::DropFallingPlayers => drop_falling_players::command(ctx, e, a, fx),
+        StepId::HandleDropPlayerContext => handle_drop_player_context::command(ctx, e, a, fx),
         StepId::DivingTackle => diving_tackle::command(ctx, e, a, fx),
         StepId::InitBomb => init_bomb::command(ctx, e, a, fx),
         StepId::InitPassing => init_passing::command(ctx, e, a, fx),

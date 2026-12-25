@@ -346,6 +346,7 @@ fields!(Scalars {
     shadowers,
     shadow_counts,
     named_re_roll,
+    modified,
     overlay,
     pregame,
 });
@@ -768,6 +769,7 @@ mod tests {
             q.g.score = [r.next() as i16, r.next() as i16];
             q.g.leaders = [r.next() as u32, r.next() as u32];
             q.g.zapped = [r.next() as u32, r.next() as u32];
+            q.g.modified = [r.next() as i32, r.next() as i32];
             q.g.shadowers = [r.byte(), r.byte(), r.byte(), r.byte()];
             q.g.shadow_counts = [r.byte(), r.byte(), r.byte(), r.byte()];
             q.g.moles = [r.bit(), r.bit()];

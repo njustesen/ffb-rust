@@ -219,6 +219,11 @@ fn roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Op
 
 /// `succeed`: the player keeps his feet.
 fn succeed(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Flow {
+    // The context, and the alternate result of an injury modification with it
+    // (`Scalars::modified`), is dropped.
+    if let Some(i) = context(e).and_then(|c| c.drop_context()).and_then(|d| crate::injury::modified_index(d.injury.mode)) {
+        pos.g.modified[i] = 0;
+    }
     let success = Label::from_u8((e.p[GOTO_ON_SUCCESS] & LABEL_MASK) as u8);
     // `revertEndTurn` is not in the engine's JSON. Only the Special Effect sequence builds
     // the step with `false` (and the success label END_SPECIAL_EFFECT): such a step that does
@@ -716,6 +721,28 @@ mod tests {
         let (mut c, mut e) = steady(&[6]);
         give(&mut e, ParamKey::GotoLabelOnSuccess, Label::END_SPECIAL_EFFECT as i32);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// `succeed` drops the context, and with it the alternate result of an injury modification
+    /// it carries (`Scalars::modified` of its mode); a fall passes the context on and leaves
+    /// the alternate to StepHandleDropPlayerContext. (No engine test; read off `succeed`, which
+    /// publishes no drop-player context.)
+    #[test]
+    fn a_kept_footing_drops_the_modified_injury_context() {
+        let six: &'static [i32] = &[6];
+        let five: &'static [i32] = &[5];
+        for (roll, kept) in [(six, true), (five, false)] {
+            let (mut c, _) = steady(roll);
+            let d = DropCtx { injury: Injury { defender: 3, ..drop_ctx(ApothecaryMode::Defender).injury }, ..drop_ctx(ApothecaryMode::Defender) };
+            let mut e = Entry::new(StepId::SteadyFooting);
+            give(&mut e, ParamKey::SteadyFootingContext, Sfc::Drop(d).pack());
+            c.pos.g.modified = [Injury { base: crate::pstate::STUNNED, ..d.injury }.pack(), 7];
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+            command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx);
+            assert_eq!(c.pos.g.modified[0] == 0, kept, "roll {roll:?}");
+            assert_eq!(c.pos.g.modified[1], 7);
+        }
     }
 
     /// `the_stalling_rock_bypasses_steady_footing_from_the_switch_on`: the stalling rock on the
