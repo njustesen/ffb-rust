@@ -783,13 +783,13 @@ pub mod result_roll {
 /// |---|---|---|---|
 /// | Get the Ref | - | a bribe each | - |
 /// | Time-out | - | both turn counters +1, or -1 from the kicking team's turn 6 on | - |
-/// | Solid Defence | d3 | the kicking team's reserves go PRONE; nobody eligible: on; else the player choice, and nobody chosen: SOLID_DEFENCE mode, the reserves back, KICKOFF mode, on | a chosen player, a step met in SOLID_DEFENCE mode |
+/// | Solid Defence | d3 | the kicking team's reserves go PRONE; nobody eligible: on; else the player choice, and nobody chosen: SOLID_DEFENCE mode, the reserves back, KICKOFF mode, on; chosen players (no more than allowed): SOLID_DEFENCE mode, the chosen to the reserves box, the others inactive; the placements; END_TURN / CONFIRM_SETUP: a legal setup leaves (the reserves back, KICKOFF mode), else the step waits again | a placement of an eligible player who was not chosen, more players chosen than allowed |
 /// | High Kick | - | a touchback or a player under the ball: on; else the receiving team plays in HIGH_KICK mode, its marked players pinned, until END_TURN (nobody free: on at once) | a placement |
 /// | Cheering Fans | d6 home (a 1 again with a mascot), d6 away (likewise) | the higher total (roll + cheerleaders), both on a tie, gets an additional assist, mirrored into the turn data | - |
 /// | Brilliant Coaching | d6, d6 | the higher total (roll + coaches), both on a tie, gets a re-roll for the drive | - |
 /// | Weather Change | d6, d6; nice weather without a touchback: up to three d8 | the weather; exhausted players to RESERVE in sweltering heat; the gust moves the ball, leaving the bounds is a touchback; TOUCHBACK published | - |
 /// | Quick Snap | d3 | the receiving team plays in QUICK_SNAP mode, its marked players inactive, until END_TURN (nobody active: on at once) | a placement |
-/// | Charge | d3 | no kicking player free of tackle zones: KICKOFF mode, on; else the player choice, and nobody chosen: KICKOFF mode, on | a chosen player (the blitz turn) |
+/// | Charge | d3 | no kicking player free of tackle zones: KICKOFF mode, on; else the player choice, and nobody chosen: KICKOFF mode, on; chosen players: the team's other players on the pitch inactive, GOTO_LABEL_ON_BLITZ (the blitz turn, [`blitz_turn`]) | - |
 /// | Dodgy Snack | d6, d6; a random player of the lower team (both on a tie); a d6 each | a 1: the player to the reserves; else the snack (`ov::SNACK`: MA - 1 and AV - 1 to the end of the drive); the state-dependent properties | a full overlay, the partner enhancement |
 /// | Pitch Invasion | d6, d6, d3; a pick (`range`) a stunned player | the lower total (roll + fan factor), both on a tie, has up to d3 random standing players STUNNED, each with an APOTHECARY (the team's mode) and a CONSUME_PARAMETER pushed | a Ball & Chain player picked (his injury roll) |
 ///
@@ -797,7 +797,8 @@ pub mod result_roll {
 ///
 /// Payload: the two labels in one word; the touchback, `end_kickoff` and the two counters in
 /// one; the result (low byte) and the bounds (`BOUNDS_*`, from bit 8) in one; the eligible
-/// players as a bit set in two.
+/// players as a bit set in two; the chosen players (`selected_players`) in one, a bit per
+/// eligible player in slot order.
 pub mod apply_kickoff_result {
     use super::{result, team_slots, within, BOUNDS_HALF_AWAY, BOUNDS_HALF_HOME};
     use crate::board::{Slot, TEAM_SLOTS};
@@ -827,6 +828,9 @@ pub mod apply_kickoff_result {
     /// `eligible_players`: a bit a slot of the kicking team (slot % TEAM_SLOTS), the low 16
     /// here and the high 16 in the next word.
     pub const ELIGIBLE: usize = 3;
+    /// `selected_players` (JSON `playerIdsSelected`, loaded by the bridge, which knows the
+    /// eligible players): bit i = the i-th eligible player in slot order ([`selected_word`]).
+    pub const SELECTED: usize = 5;
 
     /// `KickoffResult::name` by [`result`] value.
     pub const RESULT_NAMES: &[&str] = &[
@@ -857,8 +861,73 @@ pub mod apply_kickoff_result {
         Field::new("eligiblePlayerIds", ELIGIBLE, FieldKind::PlayerSet, 0),
     ];
     /// `playersAtCoordinates` is not held: while a ported path waits it is the eligible players
-    /// on their squares (the bridge checks that; see `kickoff_coordinates` there).
-    pub const UNSET: &[&str] = &["playersAtCoordinates", "playerId", "coordinateTo", "playerIdsSelected"];
+    /// on their squares, a chosen player of a Solid Defence anywhere (the bridge checks that;
+    /// see `kickoff_coordinates` there). `playerIdsSelected` is [`SELECTED`], which the bridge
+    /// loads apart (its word depends on `eligiblePlayerIds`).
+    pub const UNSET: &[&str] = &["playersAtCoordinates", "playerId", "coordinateTo"];
+
+    /// The chosen players as eligible bits (slot % TEAM_SLOTS).
+    pub fn selected(e: &Entry) -> u32 {
+        expand(eligible(e), e.p[SELECTED] as u16)
+    }
+
+    /// The players of `eligible` (a bit a slot % TEAM_SLOTS) whose rank in slot order is set
+    /// in `ranks`.
+    pub fn expand(eligible: u32, ranks: u16) -> u32 {
+        let mut out = 0u32;
+        let mut rest = eligible;
+        let mut i = 0;
+        while rest != 0 && i < 16 {
+            let low = rest & rest.wrapping_neg();
+            if ranks >> i & 1 == 1 {
+                out |= low;
+            }
+            rest &= rest - 1;
+            i += 1;
+        }
+        out
+    }
+
+    /// The [`SELECTED`] word of `chosen` (eligible bits). `None`: a chosen player is not
+    /// eligible or ranks 16th or later among the eligible players.
+    pub fn selected_word(eligible: u32, chosen: u32) -> Option<i16> {
+        if chosen & !eligible != 0 {
+            return None;
+        }
+        let mut w = 0u16;
+        let mut rest = eligible;
+        let mut i = 0;
+        while rest != 0 {
+            let low = rest & rest.wrapping_neg();
+            if chosen & low != 0 {
+                if i >= 16 {
+                    return None;
+                }
+                w |= 1 << i;
+            }
+            rest &= rest - 1;
+            i += 1;
+        }
+        Some(w as i16)
+    }
+
+    /// The eligible bit of `s` for the playing team, 0 for another slot.
+    fn team_bit(pos: &Position, s: i16) -> u32 {
+        if s < 0 || s as usize >= crate::board::SLOTS || crate::board::is_home_slot(s as Slot) != pos.g.home_playing {
+            return 0;
+        }
+        1 << (s as usize % TEAM_SLOTS)
+    }
+
+    /// The eligible bits of the players a KICKOFF_CHOICE names (`selected_players.extend` keeps
+    /// the eligible ones only).
+    fn chosen_bits(pos: &Position, a: &Action, eligible: u32) -> u32 {
+        let mut bits = 0u32;
+        for c in a.path.as_slice() {
+            bits |= team_bit(pos, c.x as i16);
+        }
+        bits & eligible
+    }
 
     pub fn goto_on_end(e: &Entry) -> Label {
         Label::from_u8(e.p[LABELS] as u8)
@@ -959,14 +1028,47 @@ pub mod apply_kickoff_result {
     /// player choice (`act::SELECT_NONE`) and a SELECT_PLAYER of a player who is not eligible
     /// (both: nobody chosen); a placement (PLACE_PLAYER) outside QUICK_SNAP mode (the player is
     /// set up, the step is not executed: the High Kick move) and in a Quick Snap (`moved_player`
-    /// and `to_coordinate`, which live for the one execution of this command). Unported: a
-    /// chosen player.
+    /// and `to_coordinate`, which live for the one execution of this command); the chosen
+    /// players (SELECT_PLAYER of an eligible player, `act::KICKOFF_CHOICE` of the result's
+    /// mode). In SOLID_DEFENCE mode `choice_made` is true (the mode is set with it): every
+    /// command but a placement executes the step.
+    ///
+    /// Unported, as `playersAtCoordinates` is not held: a placement of a Solid Defence's
+    /// eligible player who is not chosen (with only chosen players moved and no more chosen
+    /// than allowed, `validSolidDefence` holds), a Solid Defence choice of more players than
+    /// allowed. Also a KICKOFF_CHOICE of the other mode, of another result or before the step
+    /// ran, and a choice of a player ranked 16th or later among the eligible players.
     pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
-        if pos.g.turn_mode == TurnMode::SolidDefence {
-            return Flow::Unported;
-        }
         let result = (e.p[RESULT] & 0xff) as i32;
+        if pos.g.turn_mode == TurnMode::SolidDefence {
+            if result != result::SOLID_DEFENCE {
+                return Flow::Unported;
+            }
+            match a.kind {
+                act::PLACE_PLAYER => {
+                    if a.a < 0 || a.a as usize >= crate::board::SLOTS {
+                        return Flow::Unported;
+                    }
+                    if team_bit(pos, a.a) & eligible(e) & !selected(e) != 0 {
+                        return Flow::Unported;
+                    }
+                    crate::steps::setup::setup_player(pos, a.a as Slot, crate::geom::Coord::unpack(a.b));
+                    return Flow::Continue;
+                }
+                act::END_TURN | act::CONFIRM_SETUP => e.p[STATE] |= S_END_KICKOFF,
+                act::KICKOFF_CHOICE => {
+                    let chosen = selected(e) | chosen_bits(pos, a, eligible(e));
+                    if chosen.count_ones() as i32 > allowed(e) {
+                        return Flow::Unported;
+                    }
+                    let Some(w) = selected_word(eligible(e), chosen) else { return Flow::Unported };
+                    e.p[SELECTED] = w;
+                }
+                _ => {}
+            }
+            return execute(ctx, e, fx, true, None);
+        }
         let mut choice_made = false;
         let mut placed = None;
         match a.kind {
@@ -976,6 +1078,10 @@ pub mod apply_kickoff_result {
                 }
                 let to = crate::geom::Coord::unpack(a.b);
                 if pos.g.turn_mode != TurnMode::QuickSnap {
+                    // A Solid Defence's eligible player moves before the choice.
+                    if result == result::SOLID_DEFENCE && team_bit(pos, a.a) & eligible(e) != 0 {
+                        return Flow::Unported;
+                    }
                     // CLIENT_SETUP_PLAYER outside a Quick Snap: SKIP_STEP after the placement.
                     crate::steps::setup::setup_player(pos, a.a as Slot, to);
                     return Flow::Continue;
@@ -1000,16 +1106,25 @@ pub mod apply_kickoff_result {
             act::SELECT_PLAYER | act::SELECT_NONE
                 if eligible(e) != 0 && (result == result::CHARGE || result == result::SOLID_DEFENCE) =>
             {
-                if a.kind == act::SELECT_PLAYER {
-                    let s = a.a as usize;
-                    if s < crate::board::SLOTS
-                        && crate::board::is_home_slot(s as Slot) == pos.g.home_playing
-                        && eligible(e) >> (s % TEAM_SLOTS) & 1 == 1
-                    {
-                        // A chosen player.
-                        return Flow::Unported;
-                    }
+                let chosen = if a.kind == act::SELECT_PLAYER { team_bit(pos, a.a) & eligible(e) } else { 0 };
+                let Some(w) = selected_word(eligible(e), chosen) else { return Flow::Unported };
+                e.p[SELECTED] = w;
+                choice_made = true;
+                if result == result::SOLID_DEFENCE {
+                    set_turn_mode(pos, TurnMode::SolidDefence);
                 }
+            }
+            act::KICKOFF_CHOICE => {
+                let mode_result = if a.b == 0 { result::SOLID_DEFENCE } else { result::CHARGE };
+                if eligible(e) == 0 || result != mode_result {
+                    return Flow::Unported;
+                }
+                let chosen = chosen_bits(pos, a, eligible(e));
+                if result == result::SOLID_DEFENCE && chosen.count_ones() as i32 > allowed(e) {
+                    return Flow::Unported;
+                }
+                let Some(w) = selected_word(eligible(e), chosen) else { return Flow::Unported };
+                e.p[SELECTED] = w;
                 choice_made = true;
                 if result == result::SOLID_DEFENCE {
                     set_turn_mode(pos, TurnMode::SolidDefence);
@@ -1059,12 +1174,36 @@ pub mod apply_kickoff_result {
             result::SOLID_DEFENCE => {
                 let pos = &mut ctx.pos;
                 if pos.g.turn_mode == TurnMode::SolidDefence {
-                    // Nobody chosen: the Solid Defence is over. (With END_KICKOFF the engine
-                    // checks the setup first; a chosen player goes to the reserves.)
-                    if !choice_made || end_kickoff {
-                        return Flow::Unported;
+                    if end_kickoff {
+                        // `validSolidDefence` holds (see `command`): the setup decides.
+                        if crate::steps::setup::check_setup(pos, home, pos.g.kicking_swarmers as i32) {
+                            return leave_solid_defence(pos);
+                        }
+                        e.p[STATE] &= !S_END_KICKOFF;
+                        return Flow::Continue;
                     }
-                    return leave_solid_defence(pos);
+                    if !choice_made {
+                        return Flow::Continue;
+                    }
+                    let chosen = selected(e);
+                    if chosen == 0 {
+                        return leave_solid_defence(pos);
+                    }
+                    // The chosen players on the pitch to the reserves box, the others there
+                    // inactive.
+                    for s in team_slots(home) {
+                        if !pos.board.coord(s as Slot).is_on_pitch() {
+                            continue;
+                        }
+                        let Some(st) = pos.board.state(s as Slot) else { continue };
+                        if chosen >> (s % TEAM_SLOTS) & 1 == 1 {
+                            pos.board.set_state(s as Slot, st.change_base(RESERVE));
+                            crate::steps::end_turn::put_player_into_box(pos, s as Slot);
+                        } else {
+                            pos.board.set_state(s as Slot, st.change_active(false));
+                        }
+                    }
+                    return Flow::Continue;
                 }
                 if eligible(e) != 0 {
                     return Flow::Continue;
@@ -1290,9 +1429,23 @@ pub mod apply_kickoff_result {
                 if !choice_made {
                     return Flow::Continue;
                 }
-                // Nobody chosen: no blitz turn.
-                set_turn_mode(&mut ctx.pos, TurnMode::Kickoff);
-                Flow::Next
+                let chosen = selected(e);
+                let pos = &mut ctx.pos;
+                if chosen == 0 {
+                    // Nobody chosen: no blitz turn.
+                    set_turn_mode(pos, TurnMode::Kickoff);
+                    return Flow::Next;
+                }
+                // The team's players on the pitch who were not chosen lose their activation.
+                for s in team_slots(home) {
+                    if !pos.board.coord(s as Slot).is_on_pitch() || chosen >> (s % TEAM_SLOTS) & 1 == 1 {
+                        continue;
+                    }
+                    if let Some(st) = pos.board.state(s as Slot) {
+                        pos.board.set_state(s as Slot, st.change_active(false));
+                    }
+                }
+                Flow::Goto(goto_on_blitz(e))
             }
             result::DODGY_SNACK => {
                 let roll_home = ctx.dice.d6(RollKind::Kickoff);
@@ -1377,20 +1530,59 @@ pub mod apply_kickoff_result {
 }
 
 /// bb2025 `StepBlitzTurn` (`ffb-engine/src/step/bb2025/kickoff/step_blitz_turn.rs`): the Charge
-/// turn. Unported; the kick-off sequence jumps over it unless a Charge is played. It takes no
-/// parameter (`set_parameter` is `false`).
+/// turn; the kick-off sequence jumps over it unless a Charge is played. Ported whole: in BLITZ
+/// mode (the turn is over) KICKOFF mode and on; else the kicking team's active players next to
+/// an opposing tackle zone, or with MOVES_RANDOMLY, lose their activation
+/// (`pin_players_in_tacklezones_chain` with the Ball & Chain on), BLITZ mode, `start_turn`, and
+/// the step goes back under a Select sequence (UPDATE_PERSISTENCE). (The turn timer is not
+/// state.) It takes no parameter (`set_parameter` is `false`) and has no payload.
 pub mod blitz_turn {
+    use super::team_slots;
+    use crate::board::Slot;
     use crate::dice::Dice;
+    use crate::enums::TurnMode;
     use crate::machine::{Flow, Fx, Param, Recv};
+    use crate::moves::adjacent_with_tacklezones;
+    use crate::props::prop;
     use crate::rules::Ctx;
     use crate::stack::Entry;
+    use crate::steps::end_turn::{set_turn_mode, start_turn};
     use crate::steps::Field;
 
     pub const FIELDS: &[Field] = &[];
     pub const UNSET: &[&str] = &[];
 
-    pub fn start<D: Dice>(_ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
-        Flow::Unported
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
+        let pos = &mut ctx.pos;
+        if pos.g.turn_mode == TurnMode::Blitz {
+            set_turn_mode(pos, TurnMode::Kickoff);
+            return Flow::Next;
+        }
+        let home = pos.g.home_playing;
+        // Every player to pin is found first, then each loses his activation.
+        let mut pin = 0u64;
+        for s in team_slots(home) {
+            let Some(st) = pos.board.state(s as Slot) else { continue };
+            let c = pos.board.coord(s as Slot);
+            if !st.is_active() || c.is_none() {
+                continue;
+            }
+            if adjacent_with_tacklezones(pos, !home, c) != 0 || pos.players[s].has_prop(prop::MOVES_RANDOMLY) {
+                pin |= 1 << s;
+            }
+        }
+        for s in team_slots(home) {
+            if pin >> s & 1 == 1 {
+                if let Some(st) = pos.board.state(s as Slot) {
+                    pos.board.set_state(s as Slot, st.change_active(false));
+                }
+            }
+        }
+        set_turn_mode(pos, TurnMode::Blitz);
+        start_turn(pos);
+        fx.push_self();
+        crate::seqs::select(fx, &crate::seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+        Flow::Next
     }
 
     pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
@@ -2116,7 +2308,11 @@ mod tests {
         let (f, mut e) = apply(&mut c, result::CHARGE, &mut Fx::new());
         assert_eq!((f, akr::allowed(&e), akr::eligible(&e), c.pos.g.turn_mode), (Flow::Continue, 1, 1 << 2, TurnMode::Setup));
         let mut chosen = e;
-        assert_eq!(akr::command(&mut c, &mut chosen, &Action::new(act::SELECT_PLAYER, 2, 0), &mut Fx::new()), Flow::Unported);
+        chosen.p[akr::LABELS] = (crate::enums::Label::BLITZ_TURN as i16) << 8;
+        assert_eq!(
+            akr::command(&mut c, &mut chosen, &Action::new(act::SELECT_PLAYER, 2, 0), &mut Fx::new()),
+            Flow::Goto(crate::enums::Label::BLITZ_TURN)
+        );
         let mut other = e;
         assert_eq!(akr::command(&mut c, &mut other, &Action::new(act::SELECT_PLAYER, 3, 0), &mut Fx::new()), Flow::Next);
         c.pos.g.turn_mode = TurnMode::Setup;
@@ -2215,17 +2411,137 @@ mod tests {
         assert_eq!((f, akr::allowed(&e), akr::eligible(&e), c.dice.calls), (Flow::Continue, 1, 1 << 2, 1));
         assert_eq!(c.pos.board.state(4).unwrap().base(), crate::pstate::PRONE);
         assert_eq!(c.pos.g.turn_mode, TurnMode::Kickoff);
-        // any other command waits on; a chosen player is not ported
+        // any other command waits on; the eligible player cannot be moved before the choice
         let mut waiting = e;
         assert_eq!(akr::command(&mut c, &mut waiting, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Continue);
-        let mut chosen = e;
-        assert_eq!(akr::command(&mut c, &mut chosen, &Action::new(act::SELECT_PLAYER, 2, 0), &mut Fx::new()), Flow::Unported);
+        let mut moved = e;
+        assert_eq!(akr::command(&mut c, &mut moved, &Action::new(act::PLACE_PLAYER, 2, Coord::new(5, 6).pack()), &mut Fx::new()), Flow::Unported);
         assert_eq!(akr::command(&mut c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut Fx::new()), Flow::Next);
         assert_eq!((c.pos.g.turn_mode, c.pos.g.last_turn_mode), (TurnMode::Kickoff, Some(TurnMode::SolidDefence)));
         assert_eq!((c.pos.board.state(4).unwrap().base(), c.pos.g.kicking_swarmers, c.dice.calls), (RESERVE, 0, 1));
-        // a step met in SOLID_DEFENCE mode is not played
-        c.pos.g.turn_mode = TurnMode::SolidDefence;
-        assert_eq!(akr::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_apply_kickoff_result.rs `solid_defence_stays_active_when_setup_invalid` (the
+    /// chosen player to the reserves box in SOLID_DEFENCE mode, the setup checked at END_TURN:
+    /// an illegal one keeps the mode and the step waiting, a legal one leaves) and
+    /// `handleSolidDefense`'s placements: a chosen player is set up again; an eligible player
+    /// who was not chosen moving, or more players chosen than allowed, is not ported.
+    #[test]
+    fn solid_defence_chosen_players_set_up_again() {
+        use apply_kickoff_result as akr;
+        let mut c = ctx();
+        c.pos.g.turn_mode = TurnMode::Kickoff;
+        // Three free home players and one in an away tackle zone.
+        for (s, x) in [(1, 3), (2, 5), (3, 7), (5, 12)] {
+            stand(&mut c, s, Coord::new(x, 7));
+        }
+        stand(&mut c, 40, Coord::new(13, 7));
+        let (f, e) = apply(&mut c, result::SOLID_DEFENCE, &mut Fx::new());
+        assert_eq!((f, akr::eligible(&e)), (Flow::Continue, 0b1110));
+        assert!(akr::allowed(&e) == 3);
+        // a choice of the Charge mode is not ported; two chosen, one of them twice, and one
+        // player who is not eligible (left out)
+        let pick = |slots: &[Slot]| Action {
+            path: crate::steps::pick_me_up::selection(slots).unwrap(),
+            ..Action::new(act::KICKOFF_CHOICE, 0, 0)
+        };
+        let mut charge = e;
+        let charge_mode = Action { b: 1, ..pick(&[1]) };
+        assert_eq!(akr::command(&mut c, &mut charge, &charge_mode, &mut Fx::new()), Flow::Unported);
+        let mut few = e;
+        few.p[akr::STATE] = (few.p[akr::STATE] & !(15 << akr::ALLOWED_SHIFT)) | (1 << akr::ALLOWED_SHIFT);
+        assert_eq!(akr::command(&mut c, &mut few, &pick(&[1, 2]), &mut Fx::new()), Flow::Unported);
+        let mut e = e;
+        let before = c.pos.clone();
+        assert_eq!(akr::command(&mut c, &mut e, &pick(&[3, 1, 3, 5]), &mut Fx::new()), Flow::Continue);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::SolidDefence);
+        assert_eq!((akr::selected(&e), e.p[akr::SELECTED]), (0b1010, 0b101));
+        for s in [1, 3] {
+            assert_eq!(c.pos.board.state(s).unwrap().base(), RESERVE);
+            assert!(c.pos.board.coord(s).is_box());
+        }
+        for s in [2, 5] {
+            assert!(!c.pos.board.state(s).unwrap().is_active());
+            assert_eq!(c.pos.board.coord(s), before.board.coord(s));
+        }
+        // the not chosen eligible player does not move; a chosen one and a tackle-zone one do
+        let mut other = e;
+        assert_eq!(akr::command(&mut c, &mut other, &Action::new(act::PLACE_PLAYER, 2, Coord::new(5, 8).pack()), &mut Fx::new()), Flow::Unported);
+        assert_eq!(akr::command(&mut c, &mut e, &Action::new(act::PLACE_PLAYER, 1, Coord::new(3, 7).pack()), &mut Fx::new()), Flow::Continue);
+        assert_eq!((c.pos.board.coord(1), c.pos.board.state(1).unwrap().base()), (Coord::new(3, 7), STANDING));
+        // END_TURN: three players on the pitch (1, 2, 5) is an illegal setup: the step waits
+        assert_eq!(akr::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[akr::STATE] & akr::S_END_KICKOFF, 0);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::SolidDefence);
+        // any other command executes the step again: the chosen ones on the pitch to the box
+        assert_eq!(akr::command(&mut c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut Fx::new()), Flow::Continue);
+        assert!(c.pos.board.coord(1).is_box());
+        // a legal setup leaves
+        let mut legal = e;
+        let mut cl = Ctx { pos: c.pos.clone(), dice: SeededDice::new(0), path: Path::EMPTY };
+        let legal_now = crate::steps::setup::check_setup(&cl.pos, true, 0);
+        let f = akr::command(&mut cl, &mut legal, &Action::new(act::CONFIRM_SETUP, 0, 0), &mut Fx::new());
+        assert_eq!(f, if legal_now { Flow::Next } else { Flow::Continue });
+        if legal_now {
+            assert_eq!(cl.pos.g.turn_mode, TurnMode::Kickoff);
+        }
+    }
+
+    /// step_apply_kickoff_result.rs `charge_asks_the_coach_and_deactivates_the_unchosen`: the
+    /// chosen players keep their activation, the team's other players on the pitch lose it, and
+    /// the step goes to GOTO_LABEL_ON_BLITZ.
+    #[test]
+    fn charge_deactivates_the_unchosen() {
+        use apply_kickoff_result as akr;
+        let mut c = ctx();
+        c.pos.g.turn_mode = TurnMode::Kickoff;
+        for (s, x) in [(1, 3), (2, 5), (5, 12)] {
+            stand(&mut c, s, Coord::new(x, 7));
+        }
+        stand(&mut c, 40, Coord::new(13, 7));
+        let (f, mut e) = apply(&mut c, result::CHARGE, &mut Fx::new());
+        assert_eq!((f, akr::eligible(&e)), (Flow::Continue, 0b110));
+        e.p[akr::LABELS] = (crate::enums::Label::BLITZ_TURN as i16) << 8;
+        let mut sd_mode = e;
+        let wrong = Action { path: crate::steps::pick_me_up::selection(&[2]).unwrap(), ..Action::new(act::KICKOFF_CHOICE, 0, 0) };
+        assert_eq!(akr::command(&mut c, &mut sd_mode, &wrong, &mut Fx::new()), Flow::Unported);
+        let choice = Action { b: 1, ..wrong };
+        assert_eq!(akr::command(&mut c, &mut e, &choice, &mut Fx::new()), Flow::Goto(crate::enums::Label::BLITZ_TURN));
+        assert!(c.pos.board.state(2).unwrap().is_active());
+        assert!(!c.pos.board.state(1).unwrap().is_active() && !c.pos.board.state(5).unwrap().is_active());
+        assert_eq!(c.pos.g.turn_mode, TurnMode::Kickoff);
+    }
+
+    /// step_blitz_turn.rs `first_entry_sets_blitz_mode`, `second_entry_restores_kickoff_mode`,
+    /// `bb2025_blitz_turn_rolls_nothing`, `first_entry_pushes_itself_back_under_the_select_sequence`,
+    /// `start_returns_next_step`, and `pin_players_in_tacklezones_chain` with the Ball & Chain: the marked and the randomly
+    /// moving players lose their activation, the turn starts, no dice.
+    #[test]
+    fn the_blitz_turn_pins_starts_and_comes_back() {
+        let mut c = ctx();
+        c.pos.g.turn_mode = TurnMode::Kickoff;
+        stand(&mut c, 1, Coord::new(12, 7));
+        stand(&mut c, 2, Coord::new(5, 5));
+        stand(&mut c, 3, Coord::new(5, 9));
+        c.pos.players[3] = with_prop(crate::props::prop::MOVES_RANDOMLY);
+        stand(&mut c, 40, Coord::new(13, 7));
+        c.pos.acting.slot = 2;
+        c.pos.turn[0].flags |= crate::state::td::BLITZ_USED;
+        let mut e = Entry::labelled(StepId::BlitzTurn, crate::enums::Label::BLITZ_TURN);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(blitz_turn::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(fx.pushes_self());
+        assert_eq!(fx.pushed()[0].step, StepId::InitSelecting);
+        assert_eq!((c.pos.g.turn_mode, c.pos.g.last_turn_mode), (TurnMode::Blitz, Some(TurnMode::Kickoff)));
+        assert!(!c.pos.board.state(1).unwrap().is_active());
+        assert!(c.pos.board.state(2).unwrap().is_active());
+        assert!(!c.pos.board.state(3).unwrap().is_active());
+        assert!(c.pos.board.state(40).unwrap().is_active());
+        assert_eq!((c.pos.acting.slot, c.pos.turn[0].flags & crate::state::td::BLITZ_USED), (crate::board::NO_SLOT, 0));
+        assert_eq!(c.dice.calls, 0);
+        // back after the turn
+        assert_eq!(blitz_turn::start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::Kickoff);
     }
 
     /// step_kickoff_animation.rs `start_sets_ball_in_play`, `publishes_catch_kickoff_without_

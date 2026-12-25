@@ -772,6 +772,42 @@ fn raiding_party_build(seq: &mut Builder) {
     );
 }
 
+/// `generator/bb2025/throw_keg.rs` `ThrowKeg::build_sequence`: the activation (failure END),
+/// THROW_KEG with TARGET_PLAYER_ID when there is a target, STEADY_FOOTING (success END),
+/// HANDLE_DROP_PLAYER_CONTEXT, APOTHECARY (DEFENDER), CATCH_SCATTER_THROW_IN, END_THROW_KEG (END).
+pub fn throw_keg(fx: &mut Fx, target: crate::board::Slot) {
+    emit(fx, &templates!(2)[(target != crate::board::NO_SLOT) as usize], |seq| throw_keg_build(seq, target));
+}
+
+fn throw_keg_build(seq: &mut Builder, target: crate::board::Slot) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    let p = [(K::TargetPlayerId, target as i32)];
+    seq.var(StepId::ThrowKeg, &p[..(target != crate::board::NO_SLOT) as usize]);
+    seq.add(StepId::SteadyFooting, &[(K::GotoLabelOnSuccess, end as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::EndThrowKeg, end, &[]);
+}
+
+/// `generator/bb2025/auto_gaze_zoat.rs` `AutoGazeZoat::build_sequence` as StepEndSelecting
+/// pushes it: the activation (failure END), AUTO_GAZE_ZOAT (END) with the failure label
+/// END_SELECTING and OLD_PLAYER_STATE (the `PlayerState` id) when there is one.
+pub fn auto_gaze_zoat(fx: &mut Fx, old_player_state: Option<i32>) {
+    emit(fx, &templates!(2)[old_player_state.is_some() as usize], |seq| auto_gaze_zoat_build(seq, old_player_state));
+}
+
+fn auto_gaze_zoat_build(seq: &mut Builder, old_player_state: Option<i32>) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    let failure = (K::GotoLabelOnFailure, Label::END_SELECTING as i32);
+    match old_player_state {
+        Some(s) => seq.var_labelled(StepId::AutoGazeZoat, end, &[failure, (K::OldPlayerState, s)]),
+        None => seq.add_labelled(StepId::AutoGazeZoat, end, &[failure]),
+    }
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
 /// id.
 pub struct ScatterPlayerParams {
@@ -1204,6 +1240,7 @@ mod tests {
         check("end_game", &[(), ()], |_| 0, |seq, _| end_game_build(seq));
         check("punt", &[(), ()], |_| 0, |seq, _| punt_build(seq));
         check("raiding_party", &[(), ()], |_| 0, |seq, _| raiding_party_build(seq));
+        check("throw_keg", &slots, |t| (*t != none) as usize, |seq, t| throw_keg_build(seq, *t));
         let pick_ups: Vec<(Slot, Label)> = slots.iter().filter(|s| **s != none).flat_map(|s| [(*s, Label::END_SELECTING), (*s, Label::END)]).collect();
         check("raiding_party::pick_up", &pick_ups, |_| 0, |seq, p| crate::steps::raiding_party::pick_up_build(seq, p.0, p.1));
 
@@ -1450,6 +1487,57 @@ mod tests {
         assert_eq!(s[..13], activation[..]);
         assert_eq!((s[13].step, s[13].label), (StepId::RaidingParty, Label::END));
         assert_eq!((s[13].p[FAILURE], s[13].p[SUCCESS]), (Label::END_SELECTING as i16, Label::None as i16));
+    }
+
+    /// engine: throw_keg.rs::throw_keg_has_19_steps_with_activation
+    /// engine: throw_keg.rs::throw_keg_ends_with_end_throw_keg_labelled_end
+    /// engine: throw_keg.rs::throw_keg_step_follows_activation_sub_sequence
+    /// engine: throw_keg.rs::player_id_param_wired_when_provided
+    /// engine: throw_keg.rs::no_player_id_produces_empty_throw_keg_params
+    /// engine: throw_keg.rs::contains_apothecary_step
+    #[test]
+    fn the_throw_keg_sequence_has_the_engines_shape() {
+        use crate::steps::throw_keg_steps::throw_keg::{target, TARGET};
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        for t in [crate::board::NO_SLOT, 40] {
+            let mut fx = Box::new(Fx::new());
+            throw_keg(&mut fx, t);
+            let s = fx.pushed().to_vec();
+            assert_eq!(s.len(), 19);
+            assert_eq!(s[..13], activation[..]);
+            assert_eq!(s[13].step, StepId::ThrowKeg);
+            assert_eq!(target(&s[13]), t);
+            assert_eq!(s[13].p[TARGET] != 0, t != crate::board::NO_SLOT);
+            assert_eq!(s[14].step, StepId::SteadyFooting);
+            assert_eq!(s[16].step, StepId::Apothecary);
+            assert_eq!((s[18].step, s[18].label), (StepId::EndThrowKeg, Label::END));
+        }
+    }
+
+    /// engine: auto_gaze_zoat.rs::auto_gaze_zoat_last_step_labelled_end
+    /// engine: auto_gaze_zoat.rs::activation_sub_sequence_precedes_auto_gaze_zoat
+    /// engine: auto_gaze_zoat.rs::failure_label_passed_as_goto_label_on_failure
+    /// engine: auto_gaze_zoat.rs::old_player_state_added_when_some
+    /// engine: auto_gaze_zoat.rs::old_player_state_absent_when_none
+    /// engine: auto_gaze_zoat.rs::build_sequence_is_nonempty
+    /// 14 steps, the activation block first, AUTO_GAZE_ZOAT last labelled END with the failure
+    /// label END_SELECTING and the old player state only when there is one.
+    #[test]
+    fn the_auto_gaze_zoat_sequence_has_the_engines_shape() {
+        use crate::steps::auto_gaze_zoat::{FAILURE, OLD, PH_OLD};
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        let prone = crate::pstate::PRONE as i32;
+        for old in [None, Some(prone)] {
+            let mut fx = Box::new(Fx::new());
+            auto_gaze_zoat(&mut fx, old);
+            let s = fx.pushed().to_vec();
+            assert_eq!(s.len(), 14);
+            assert_eq!(s[..13], activation[..]);
+            assert_eq!((s[13].step, s[13].label), (StepId::AutoGazeZoat, Label::END));
+            assert_eq!(s[13].p[FAILURE], Label::END_SELECTING as i16);
+            assert_eq!(s[13].phase & PH_OLD != 0, old.is_some());
+            assert_eq!(s[13].p[OLD], old.map_or(0, |v| crate::pstate::PState::to_word(v).unwrap()));
+        }
     }
 
     /// generator/bb2025/blitz_move.rs tests: INIT_MOVING first, END_MOVING last with its label,

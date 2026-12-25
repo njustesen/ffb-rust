@@ -194,7 +194,11 @@ pub mod act {
     /// `Action::RaidingPartyTarget { coord }`: `a` its `Coord::pack`. Only `StepRaidingParty`
     /// takes it.
     pub const RAIDING_PARTY_TARGET: u8 = 51;
-    // (52-63: the star-player round.)
+    /// `Action::PlayerChoice` of mode SOLID_DEFENCE (`b` = 0) or CHARGE (`b` = 1): the listed
+    /// players (`player_ids`, in order) as `pick_me_up::selection` puts them in `Action::path`.
+    /// Only `StepApplyKickoffResult` takes it.
+    pub const KICKOFF_CHOICE: u8 = 52;
+    // (53-63: the star-player round.)
     /// `Action::UseInducement` without a card and with no players, naming no type or a type
     /// that is not "bribes": `a` = the type, one of `steps::init_inducement::ty` (0 for none).
     /// Only `StepInitInducement` takes it.

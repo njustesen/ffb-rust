@@ -11,10 +11,9 @@
 //! A window that offers something waits for the use-inducement answer (12-25 inducement round):
 //! no type (any command but a use of a type) ends the phase as above; the wizard (usage SPELL)
 //! pushes the Wizard sequence ([`crate::steps::wizard::wizard`]), the Weather Mage (usage
-//! CHANGE_WEATHER) the step WeatherMage, both leaving with END_INDUCEMENT_PHASE(false); a type
-//! of none of the three usages ends the phase.
-//! Unported: the Throw a Rock answer (THROW_ROCK, `ThrowARock::build_sequence`: the step shuffles
-//! with the shared `Collections` random).
+//! CHANGE_WEATHER) the step WeatherMage, the rock (usage THROW_ROCK) the Throw a Rock sequence
+//! ([`crate::steps::throw_a_rock::throw_a_rock`]), all leaving with END_INDUCEMENT_PHASE(false);
+//! a type of none of these usages ends the phase.
 //!
 //! Payload: the phase as discriminant + 1 (0 = none, the engine step's default), the home team.
 //! The chosen type (JSON `inducementType`) is never held: the step leaves in the execution that
@@ -185,6 +184,11 @@ pub fn command<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
             crate::steps::weather_mage::weather_mage(fx);
             leave_step(e, fx, false)
         }
+        ty::THROW_A_ROCK => {
+            // `ThrowARock.pushSequence(new SequenceParams(gameState, homeTeam)); leaveStep(false)`
+            crate::steps::throw_a_rock::throw_a_rock(fx, e.p[HOME_TEAM] != 0);
+            leave_step(e, fx, false)
+        }
         _ => Flow::Unported,
     }
 }
@@ -348,8 +352,8 @@ mod tests {
     /// step_init_inducement.rs `handle_command_sets_end_inducement_phase` (a command without a
     /// type ends the phase), `a_weather_mage_is_offered_at_the_start_of_the_turn_and_routes_to_
     /// the_mage_step` (the mage: its step pushed, END_INDUCEMENT_PHASE false), the wizard (its
-    /// sequence pushed), a type of no usage the step routes (the phase ends), the rock (not
-    /// ported).
+    /// sequence pushed), a type of no usage the step routes (the phase ends), the rock (its
+    /// sequence pushed).
     #[test]
     fn the_answer_routes_the_chosen_type() {
         let answer = |a: Action| {
@@ -381,7 +385,11 @@ mod tests {
             answer(Action::new(act::USE_INDUCEMENT, ty::WIZARD, 0)),
             (Flow::Next, end(0), vec![StepId::Wizard, StepId::CatchScatterThrowIn])
         );
-        assert_eq!(answer(Action::new(act::USE_INDUCEMENT, ty::THROW_A_ROCK, 0)).0, Flow::Unported);
+        // `throw_a_rock_type_pushes_throw_a_rock_sequence`: the rock's sequence.
+        assert_eq!(
+            answer(Action::new(act::USE_INDUCEMENT, ty::THROW_A_ROCK, 0)),
+            (Flow::Next, end(0), vec![StepId::ThrowARock, StepId::HandleDropPlayerContext, StepId::PlaceBall])
+        );
         assert_eq!((ty::of_name("wizard"), ty::of_name("weatherMage"), ty::of_name("throwARock"), ty::of_name("bribes")), (1, 2, 3, 4));
     }
 

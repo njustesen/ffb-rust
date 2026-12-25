@@ -140,11 +140,31 @@ pub(crate) fn kickoff_coordinates(s: &OracleStep, game: &ffb_model::model::game:
     if at.len() != eligible.len() {
         return Err(bad());
     }
+    // In SOLID_DEFENCE mode a chosen player may stand anywhere: with every other eligible player
+    // on his square and no more chosen than allowed, `validSolidDefence` holds whatever the
+    // chosen ones did, which is what the fast step takes.
+    let solid_defence = game.turn_mode == ffb_model::enums::TurnMode::SolidDefence;
+    let selected = s.json.get("playerIdsSelected").and_then(Value::as_array).unwrap_or(&none);
+    if solid_defence {
+        let mut distinct: Vec<&str> = selected.iter().filter_map(Value::as_str).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        let allowed = s.json.get("nrOfPlayersAllowed").and_then(Value::as_i64).unwrap_or(0);
+        if distinct.len() as i64 > allowed {
+            return Err("ApplyKickoffResult: more players chosen for the Solid Defence than allowed".to_string());
+        }
+    }
     for id in eligible {
         let id = id.as_str().ok_or_else(bad)?;
         let xy = at.get(id).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or_else(bad)?;
+        if !game.active_team().has_player(id) {
+            return Err(bad());
+        }
+        if solid_defence && selected.iter().any(|v| v.as_str() == Some(id)) {
+            continue;
+        }
         let c = game.field_model.player_coordinate(id).ok_or_else(bad)?;
-        if xy[0].as_i64() != Some(c.x as i64) || xy[1].as_i64() != Some(c.y as i64) || !game.active_team().has_player(id) {
+        if xy[0].as_i64() != Some(c.x as i64) || xy[1].as_i64() != Some(c.y as i64) {
             return Err(bad());
         }
     }

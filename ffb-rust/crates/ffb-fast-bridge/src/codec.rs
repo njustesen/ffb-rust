@@ -328,6 +328,8 @@ fields!(Scalars {
     mvp_ineligible,
     drive_end_unheld,
     foul_unheld,
+    fouling_frenzy,
+    under_scrutiny,
     chainsaw_turnover,
     friends_with_ref,
     fan_interaction,
@@ -827,6 +829,8 @@ mod tests {
             q.g.chainsaw_turnover = r.below(4) as u8;
             q.g.swoop_distance = r.byte() as i8;
             q.g.trap_doors = r.bit();
+            q.g.fouling_frenzy = [r.bit(), r.bit()];
+            q.g.under_scrutiny = [r.bit(), r.bit()];
             q.g.pregame.team_value = [r.next() as i32, r.next() as i32];
             q.g.pregame.free_cash = r.next() as i32;
             q.g.pregame.flags = r.byte();

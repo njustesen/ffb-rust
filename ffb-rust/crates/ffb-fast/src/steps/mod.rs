@@ -59,6 +59,7 @@ use crate::stack::Entry;
 pub mod end_selecting;
 pub mod wisdom_of_the_white_dwarf;
 pub mod raiding_party;
+pub mod auto_gaze_zoat;
 pub mod jump_up;
 pub mod reset_fumblerooskie;
 pub mod stand_up;
@@ -136,6 +137,7 @@ pub mod forgone_stalling;
 pub mod init_inducement;
 pub mod weather_mage;
 pub mod wizard;
+pub mod throw_a_rock;
 pub mod kickoff;
 use kickoff::{
     animation, apply_kickoff_result, blitz_turn, dwarfen_wisdom, end_kickoff, init_kickoff, kick, kickoff_return, master_chef,
@@ -177,9 +179,11 @@ pub mod init_passing;
 pub mod pass_steps;
 use pass_steps::{animosity, bombardier, dispatch_passing, hail_mary_pass, hand_over, intercept, missed_pass, pass, pass_block, resolve_pass};
 pub mod bomb_steps;
-use bomb_steps::{end_bomb, init_bomb, recheck_explode_skill, resolve_bomb};
+use bomb_steps::{all_you_can_eat, end_bomb, init_bomb, recheck_explode_skill, resolve_bomb};
 pub mod punt_steps;
 use punt_steps::{end_punt, init_punt, punt_direction, punt_distance};
+pub mod throw_keg_steps;
+use throw_keg_steps::{end_throw_keg, throw_keg};
 pub mod next_step;
 pub mod special_effect;
 // The kick-off.
@@ -205,6 +209,9 @@ pub enum FieldKind {
     Player,
     /// `[x, y]` → `Coord::pack`.
     Coord,
+    /// `[x, y]` → [`sq9_word`] (nine bits; `null` → 0). A square further than one step off the
+    /// pitch refuses the step.
+    Square9,
     /// A `PlayerAction` name → its discriminant.
     PlayerAction,
     /// One of these JSON strings → its index in the list.
@@ -389,6 +396,31 @@ pub const fn word_sq(w: i16) -> crate::geom::Coord {
         crate::geom::Coord::NONE
     } else {
         crate::geom::Coord::unpack(w - 1)
+    }
+}
+
+/// An optional square on the pitch or one step off it as nine bits: 0 for none, else
+/// `1 + (x + 1) + 28 (y + 1)` (x from -1 to 26, y from -1 to 15; at most 476). `None`: a square
+/// further off the pitch.
+#[inline]
+pub const fn sq9_word(c: crate::geom::Coord) -> Option<i16> {
+    if c.is_none() {
+        return Some(0);
+    }
+    if c.x < -1 || c.x > crate::geom::FIELD_WIDTH || c.y < -1 || c.y > crate::geom::FIELD_HEIGHT {
+        return None;
+    }
+    Some(1 + (c.x as i16 + 1) + 28 * (c.y as i16 + 1))
+}
+
+/// The square of a [`sq9_word`]; `Coord::NONE` for 0.
+#[inline]
+pub const fn word_sq9(w: i16) -> crate::geom::Coord {
+    if w <= 0 {
+        crate::geom::Coord::NONE
+    } else {
+        let v = w - 1;
+        crate::geom::Coord::new((v % 28 - 1) as i8, (v / 28 - 1) as i8)
     }
 }
 
@@ -587,6 +619,11 @@ wired! {
     RaidingParty => raiding_party,
     WeatherMage => weather_mage,
     Wizard => wizard,
+    ThrowARock => throw_a_rock,
+    AutoGazeZoat => auto_gaze_zoat,
+    ThrowKeg => throw_keg,
+    EndThrowKeg => end_throw_keg,
+    AllYouCanEat => all_you_can_eat,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -607,12 +644,17 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::MoveDodge
                 | StepId::CatchScatterThrowIn
                 | StepId::RaidingParty
+                | StepId::AutoGazeZoat
         )
     {
         return Flow::Unported;
     }
     // The Raiding Party square: only StepRaidingParty reads it.
     if a.kind == crate::rules::act::RAIDING_PARTY_TARGET && e.step != StepId::RaidingParty {
+        return Flow::Unported;
+    }
+    // The Solid Defence / Charge player choice: only StepApplyKickoffResult reads it.
+    if a.kind == crate::rules::act::KICKOFF_CHOICE && e.step != StepId::ApplyKickoffResult {
         return Flow::Unported;
     }
     // The answer to the pick-me-up choice: only StepPickMeUp reads it.
@@ -835,6 +877,10 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::InitInducement => init_inducement::command(ctx, e, a, fx),
         StepId::WeatherMage => weather_mage::command(ctx, e, a, fx),
         StepId::Wizard => wizard::command(ctx, e, a, fx),
+        StepId::AutoGazeZoat => auto_gaze_zoat::command(ctx, e, a, fx),
+        StepId::ThrowKeg => throw_keg::command(ctx, e, a, fx),
+        StepId::EndThrowKeg => end_throw_keg::command(ctx, e, a, fx),
+        StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,

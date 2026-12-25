@@ -468,10 +468,10 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     if !selectable || !limits::allows(pos, slot, Some(declared)) {
         return Flow::Continue;
     }
-    // WISDOM_OF_THE_WHITE_DWARF and RAIDING_PARTY (the client's MOVE declaration and its skill
-    // command): the bombardier reset, the action MOVE, the skill's action dispatched at once
-    // (`forceGotoOnDispatch`), the stalling check.
-    if matches!(declared, PlayerAction::WisdomOfTheWhiteDwarf | PlayerAction::RaidingParty) {
+    // WISDOM_OF_THE_WHITE_DWARF, RAIDING_PARTY and AUTO_GAZE_ZOAT (the client's MOVE declaration
+    // and its skill command): the bombardier reset, the action MOVE, the skill's action
+    // dispatched at once (`forceGotoOnDispatch`), the stalling check.
+    if matches!(declared, PlayerAction::WisdomOfTheWhiteDwarf | PlayerAction::RaidingParty | PlayerAction::AutoGazeZoat) {
         pos.g.original_bombardier = NO_SLOT;
         if change_player_action(pos, slot, PlayerAction::Move, false).is_err() {
             return Flow::Unported;
@@ -523,6 +523,16 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             return Flow::Unported;
         }
         pos.g.stalling = false;
+        e.p[END_PLAYER_ACTION] = 1;
+        return execute_step(pos, e, fx, NO_PLAYER, false);
+    }
+    // THROW_KEG without a target: the pass state reset, then the action ends before any
+    // declaration (no action change, no stalling check).
+    if declared == PlayerAction::ThrowKeg {
+        if pos.target.is_some() {
+            return Flow::Unported;
+        }
+        declare_pass_state(pos, slot, declared);
         e.p[END_PLAYER_ACTION] = 1;
         return execute_step(pos, e, fx, NO_PLAYER, false);
     }
@@ -598,6 +608,8 @@ fn activate_with_target(
             | PlayerAction::HandOver
             | PlayerAction::ThrowBomb
             | PlayerAction::HailMaryPass
+            | PlayerAction::ThrowKeg
+            | PlayerAction::AllYouCanEat
     ) {
         return Flow::Unported;
     }
@@ -655,7 +667,8 @@ fn declare_targetless(pos: &mut Position, e: &mut Entry, slot: Slot, declared: P
     declare_pass_state(pos, slot, declared);
     change_player_action(pos, slot, declared, false)?;
     e.p[FORCE_GOTO] = 0;
-    e.p[DISPATCH] = dispatch_word(declared);
+    // ALL_YOU_CAN_EAT dispatches its delegate, THROW_BOMB.
+    e.p[DISPATCH] = dispatch_word(crate::acting::delegate(declared));
     if matches!(declared, PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate) {
         pos.acting.set_flag(ap::STANDING_UP, false);
     }
@@ -847,8 +860,8 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         // the Move sequence, where the player moves or throws).
         // And the punt: the dispatch alone (EndSelecting pushes the Punt sequence). And Secure
         // the Ball: the dispatch alone (EndSelecting pushes the Move sequence).
-        // And Wisdom of the White Dwarf and Raiding Party: the dispatch alone (EndSelecting
-        // pushes their sequences over the Select sequence).
+        // And Wisdom of the White Dwarf, Raiding Party and the Zoat's gaze: the dispatch alone
+        // (EndSelecting pushes their sequences over the Select sequence).
         for a in [
             PlayerAction::PassMove,
             PlayerAction::HandOverMove,
@@ -856,11 +869,22 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             PlayerAction::SecureTheBall,
             PlayerAction::WisdomOfTheWhiteDwarf,
             PlayerAction::RaidingParty,
+            PlayerAction::AutoGazeZoat,
         ] {
             if e.p[DISPATCH] == dispatch_word(a) {
                 fx.publish(ParamKey::DispatchPlayerAction, a as i32);
                 return if standing_up { Flow::Next } else { Flow::Goto(label) };
             }
+        }
+        // A keg with its target (CLIENT_THROW_KEG's TARGET_PLAYER_ID), for EndSelecting. (A
+        // keg declared without one is given up at the declaration.)
+        if e.p[DISPATCH] == dispatch_word(PlayerAction::ThrowKeg) {
+            if target == NO_PLAYER {
+                return Flow::Unported;
+            }
+            fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::ThrowKeg as i32);
+            fx.publish(ParamKey::TargetPlayerId, target as i32);
+            return if standing_up { Flow::Next } else { Flow::Goto(label) };
         }
         // A gaze with its victim (CLIENT_GAZE's GAZE_VICTIM_ID), for EndSelecting. (A gaze
         // declared without one is given up at the declaration.)
@@ -1084,13 +1108,13 @@ mod tests {
         out
     }
 
-    /// `team_mates_wisdom_dispatches_from_a_parked_declaration` (and the RAIDING_PARTY arm,
-    /// :982-992): the action is MOVE, the skill's action is dispatched with
-    /// `forceGotoOnDispatch`, the step jumps to its label; a prone player stands up first (the
-    /// Select sequence runs on).
+    /// `team_mates_wisdom_dispatches_from_a_parked_declaration` (and the RAIDING_PARTY and
+    /// AUTO_GAZE_ZOAT arms, :926-933, :982-992): the action is MOVE, the skill's action is
+    /// dispatched with `forceGotoOnDispatch`, the step jumps to its label; a prone player stands
+    /// up first (the Select sequence runs on).
     #[test]
     fn wisdom_and_raiding_party_dispatch_at_once() {
-        for declared in [PlayerAction::WisdomOfTheWhiteDwarf, PlayerAction::RaidingParty] {
+        for declared in [PlayerAction::WisdomOfTheWhiteDwarf, PlayerAction::RaidingParty, PlayerAction::AutoGazeZoat] {
             for prone in [false, true] {
                 let mut c = game();
                 c.pos.g.original_bombardier = ATT;
@@ -1193,6 +1217,36 @@ mod tests {
         assert_eq!(published(&fx), vec![(ParamKey::EndPlayerAction, 1)]);
         assert_eq!(e.p[END_PLAYER_ACTION], 1);
         assert!(!c.pos.g.stalling);
+        assert_eq!(c.dice.calls, 0);
+    }
+
+    /// `throw_keg_activation_without_target_deselects`: a keg without a target is never
+    /// declared, the action ends; with one (the folded declaration) the action is THROW_KEG,
+    /// the dispatch THROW_KEG (not forced) with TARGET_PLAYER_ID.
+    #[test]
+    fn the_keg_is_dispatched_with_its_target_or_given_up() {
+        let mut c = game();
+        c.pos.g.original_bombardier = ATT;
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::ThrowKeg as i16);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(c.pos.acting.action, None);
+        assert_eq!(published(&fx), vec![(ParamKey::EndPlayerAction, 1)]);
+        assert_eq!(c.pos.g.original_bombardier, NO_SLOT);
+        assert!(fx.pushed().is_empty());
+
+        let mut c = game();
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::ThrowKeg as i16 | (DEF as i16) << 8);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::ThrowKeg)));
+        assert_eq!(
+            published(&fx),
+            vec![(ParamKey::DispatchPlayerAction, PlayerAction::ThrowKeg as i32), (ParamKey::TargetPlayerId, DEF as i32)]
+        );
+        assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(PlayerAction::ThrowKeg)));
         assert_eq!(c.dice.calls, 0);
     }
 
@@ -1455,6 +1509,28 @@ mod tests {
             assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(declared)));
             assert_eq!(c.dice.calls, 0);
         }
+    }
+
+    /// ALL_YOU_CAN_EAT with the player whose square the first bomb flies to (the general tail:
+    /// `is_bomb` sets the bombardier and commits to two bombs, the action is stored as its
+    /// delegate, the delegate THROW_BOMB is dispatched with the square).
+    #[test]
+    fn all_you_can_eat_dispatches_the_first_bomb() {
+        const MATE: i16 = 41;
+        let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::AllYouCanEat as i16 | MATE << 8);
+        let mut c = game();
+        c.pos.board.set_coord(MATE as Slot, Coord::new(9, 2));
+        c.pos.board.set_state(MATE as Slot, PState(STANDING | BIT_ACTIVE));
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(
+            published(&fx),
+            vec![(ParamKey::DispatchPlayerAction, PlayerAction::ThrowBomb as i32), (ParamKey::TargetCoordinate, Coord::new(9, 2).pack() as i32)]
+        );
+        assert_eq!((c.pos.g.original_bombardier, c.pos.g.throw_two_bombs), (ATT, Some(true)));
+        assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, dispatch_word(PlayerAction::ThrowBomb)));
+        assert_eq!(c.dice.calls, 0);
     }
 
     /// The MOVE forms (step_init_selecting.rs, the general tail of the ActivatePlayer arm with

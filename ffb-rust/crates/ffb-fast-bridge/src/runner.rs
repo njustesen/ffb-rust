@@ -349,7 +349,7 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
         StepId::InitScatterPlayer => {
             use ffb_fast::props::prop;
             let Some(e) = f.m.current() else { return String::new() };
-            let t = e.p[ffb_fast::steps::init_scatter_player::THROWN];
+            let t = e.p[ffb_fast::steps::init_scatter_player::THROWN] & ffb_fast::steps::init_scatter_player::THROWN_MASK;
             let thrown = if t == 0 { NO_SLOT } else { (t - 1) as u8 };
             let thrower = pos.acting.slot;
             let has = |s: u8, pr| s != NO_SLOT && pos.players[s as usize].has_prop(pr);
@@ -419,6 +419,9 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         Some("foul") => kind::FOUL,
         // The chainsaw foul, mode DEFENDER (the round trip refuses another).
         Some("foulWithChainsaw") => kind::FOUL_CHAINSAW,
+        // The foul under Fouling Frenzy (with or without the chainsaw), mode DEFENDER, with the
+        // fouler as the attacker (the round trip refuses another).
+        Some("foulForSpp") => kind::FOUL_FOR_SPP,
         // The chainsaw (the "for SPP" type is not made): on the defender (mode DEFENDER), on the
         // blocker himself (mode ATTACKER, his own attacker) or on the fouler (mode ATTACKER, no
         // attacker); checked below.
@@ -565,7 +568,7 @@ fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
     let bad = |what: &str| format!("Referee.injuryResultDefender.{what}: {v}");
     let w = injury_words(v, map)?;
     let injury = Injury::of_words(w[0], w[1]).ok_or_else(|| bad("injury"))?;
-    if (injury.kind != kind::FOUL && injury.kind != kind::FOUL_CHAINSAW) || injury.mode != ffb_fast::enums::ApothecaryMode::Defender {
+    if !matches!(injury.kind, kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP) || injury.mode != ffb_fast::enums::ApothecaryMode::Defender {
         return Err(bad("injuryType"));
     }
     let pair = |key: &str| -> Result<Option<bool>, String> {
@@ -778,6 +781,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         }
         // Checked against the eligible players and the position (`kickoff_coordinates`).
         if e.step == StepId::ApplyKickoffResult && key == "playersAtCoordinates" {
+            continue;
+        }
+        // Loaded after the fields (`kickoff_selected`).
+        if e.step == StepId::ApplyKickoffResult && key == "playerIdsSelected" {
             continue;
         }
         // A field the payload does not hold (listed in the step's `UNSET` or not known at all).
@@ -1012,6 +1019,14 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                     let (x, y) = (xy[0].as_i64().ok_or_else(bad)?, xy[1].as_i64().ok_or_else(bad)?);
                     ffb_fast::geom::Coord::new(x as i8, y as i8).pack()
                 }
+                FieldKind::Square9 => {
+                    let xy = v.as_array().filter(|a| a.len() == 2).ok_or_else(bad)?;
+                    let (x, y) = (xy[0].as_i64().ok_or_else(bad)?, xy[1].as_i64().ok_or_else(bad)?);
+                    if !(-1..=26).contains(&x) || !(-1..=15).contains(&y) {
+                        return Err(bad());
+                    }
+                    ffb_fast::steps::sq9_word(ffb_fast::geom::Coord::new(x as i8, y as i8)).ok_or_else(bad)?
+                }
                 FieldKind::PlayerAction => {
                     ffb_model::enums::PlayerAction::for_name_loaded(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16
                 }
@@ -1050,7 +1065,28 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             e.p[f.at] |= (cut << f.shift) as i16;
         }
     }
+    if e.step == StepId::ApplyKickoffResult {
+        e.p[ffb_fast::steps::kickoff::apply_kickoff_result::SELECTED] = kickoff_selected(obj, &e, map)?;
+    }
     Ok(e)
+}
+
+/// `StepApplyKickoffResult.playerIdsSelected` as the fast step holds it (a bit per eligible
+/// player); a player who is not eligible, or ranks 16th or later among them, refuses the step.
+fn kickoff_selected(obj: &serde_json::Map<String, Value>, e: &Entry, map: &SlotMap) -> Result<i16, String> {
+    use ffb_fast::steps::kickoff::apply_kickoff_result as k;
+    let bad = || format!("ApplyKickoffResult.playerIdsSelected: {:?}", obj.get("playerIdsSelected"));
+    let mut chosen = 0u32;
+    let none = Vec::new();
+    let ids = match obj.get("playerIdsSelected") {
+        None | Some(Value::Null) => &none,
+        Some(v) => v.as_array().ok_or_else(bad)?,
+    };
+    for id in ids {
+        let s = map.slot(id.as_str().ok_or_else(bad)?).ok_or_else(bad)?;
+        chosen |= 1 << (s as usize % ffb_fast::board::TEAM_SLOTS);
+    }
+    k::selected_word(k::eligible(e), chosen).ok_or_else(bad)
 }
 
 /// The `reroll::named` value of a re-roll source a command names (`UseNamedReRoll`,
@@ -1102,6 +1138,18 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Blitz as i16))
         }
         // A gaze declared without its victim: the declaration and the deselect.
+        // The keg: declared with its target (the declaration and CLIENT_THROW_KEG), or without
+        // one (no declaration, the deselect).
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::ThrowKeg, block_defender_id: None } => {
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::ThrowKeg as i16))
+        }
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::ThrowKeg, block_defender_id: Some(target) } => {
+            Some(Action::new(
+                act::ACTIVATE_WITH_TARGET,
+                map.slot(player_id)? as i16,
+                ffb_fast::enums::PlayerAction::ThrowKeg as i16 | (map.slot(target)? as i16) << 8,
+            ))
+        }
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::HypnoticGaze, block_defender_id: None } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Gaze as i16))
         }
@@ -1140,6 +1188,15 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 act::ACTIVATE_WITH_TARGET,
                 map.slot(player_id)? as i16,
                 ffb_fast::enums::PlayerAction::ThrowBomb as i16 | (map.slot(target)? as i16) << 8,
+            ))
+        }
+        // All You Can Eat declared with the player whose square the first bomb is thrown at (it
+        // dispatches its delegate, THROW_BOMB).
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::AllYouCanEat, block_defender_id: Some(target) } => {
+            Some(Action::new(
+                act::ACTIVATE_WITH_TARGET,
+                map.slot(player_id)? as i16,
+                ffb_fast::enums::PlayerAction::AllYouCanEat as i16 | (map.slot(target)? as i16) << 8,
             ))
         }
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::ThrowBomb, block_defender_id: None } => {
@@ -1213,16 +1270,20 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::SecureTheBall, block_defender_id: _ } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::SecureTheBall as i16))
         }
-        // Wisdom of the White Dwarf and Raiding Party: the MOVE declaration and the skill's
-        // dispatch. The engine's arms return before a folded target is read.
+        // Wisdom of the White Dwarf, Raiding Party and the Zoat's gaze: the MOVE declaration and
+        // the skill's dispatch. The engine's arms return before a folded target is read.
         EngineAction::ActivatePlayer {
             player_id,
-            player_action: choice @ (PlayerActionChoice::WisdomOfTheWhiteDwarf | PlayerActionChoice::RaidingParty),
+            player_action:
+                choice @ (PlayerActionChoice::WisdomOfTheWhiteDwarf
+                | PlayerActionChoice::RaidingParty
+                | PlayerActionChoice::AutoGazeZoat),
             block_defender_id: _,
         } => {
             let declared = match choice {
                 PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
-                _ => ffb_fast::enums::PlayerAction::RaidingParty,
+                PlayerActionChoice::RaidingParty => ffb_fast::enums::PlayerAction::RaidingParty,
+                _ => ffb_fast::enums::PlayerAction::AutoGazeZoat,
             };
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
         }
@@ -1402,6 +1463,13 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::PlayerChoice { player_ids, mode, .. } if mode == "PICK_ME_UP" => {
             let slots: Vec<u8> = player_ids.iter().map(|id| map.slot(id)).collect::<Option<_>>()?;
             Some(Action { path: ffb_fast::steps::pick_me_up::selection(&slots)?, ..Action::new(act::PICK_ME_UP, 0, 0) })
+        }
+        // `StepApplyKickoffResult::handle_command` reads only the list (the Solid Defence /
+        // Charge choice).
+        EngineAction::PlayerChoice { player_ids, mode, .. } if mode == "SOLID_DEFENCE" || mode == "CHARGE" => {
+            let slots: Vec<u8> = player_ids.iter().map(|id| map.slot(id)).collect::<Option<_>>()?;
+            let path = ffb_fast::steps::pick_me_up::selection(&slots)?;
+            Some(Action { path, ..Action::new(act::KICKOFF_CHOICE, 0, (mode == "CHARGE") as i16) })
         }
         // `StepShadowing::handle_command` and `StepTentacles::handle_command` read only
         // `player_id`.
@@ -1796,6 +1864,11 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     if current.step == StepId::Bribes && !ffb_fast::steps::bribes::load_waiting(&pos, &mut current) {
         return Err("Bribes: the argue state is not in the stack JSON".into());
     }
+    // `StepAllYouCanEat` writes no JSON: a waiting one waits for the answer to its only offer,
+    // with the team re-roll as source (`all_you_can_eat::waiting`).
+    if current.step == StepId::AllYouCanEat {
+        ffb_fast::steps::bomb_steps::all_you_can_eat::waiting(&mut current);
+    }
     // `StepInitPunt::punt_to_crowd` has no JSON key. It is decided without a question for a
     // punter off the boundary; on it, a waiting step may wait for the answer or hold it (`false`,
     // at the square). A waiting InitPunt whose punter stands on the boundary is not entered.
@@ -1892,6 +1965,10 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         // `StepEndBomb::bomb_exploded` (published by the ResolveBomb above it) has no JSON key.
         if e.step == StepId::EndBomb {
             p[ffb_fast::steps::bomb_steps::end_bomb::FLAGS] &= !ffb_fast::steps::bomb_steps::end_bomb::F_EXPLODED;
+        }
+        // `StepAllYouCanEat` writes no JSON (its re-roll state included).
+        if e.step == StepId::AllYouCanEat {
+            p[ffb_fast::steps::bomb_steps::all_you_can_eat::RR] = 0;
         }
         p
     };
@@ -2609,6 +2686,26 @@ mod tests {
         load_payload(s, &a_map())
     }
 
+    /// StepApplyKickoffResult's `playerIdsSelected` loads as a bit per eligible player (slot
+    /// order); a chosen player who is not eligible refuses the step. The Solid Defence / Charge
+    /// choice maps to `act::KICKOFF_CHOICE` with the listed players.
+    #[test]
+    fn the_kickoff_choice_loads_and_maps() {
+        use ffb_fast::steps::kickoff::apply_kickoff_result as k;
+        use serde_json::json;
+        let map = a_map();
+        let id = |s: u8| map.id(s).unwrap().to_string();
+        let ld = |json| load_payload(&OracleStep { entry: Entry::new(StepId::ApplyKickoffResult), json }, &map);
+        let e = ld(json!({"eligiblePlayerIds": [id(1), id(4), id(6)], "playerIdsSelected": [id(6), id(1), id(6)]})).unwrap();
+        assert_eq!((k::eligible(&e), e.p[k::SELECTED], k::selected(&e)), (1 << 1 | 1 << 4 | 1 << 6, 0b101, 1 << 1 | 1 << 6));
+        let e = ld(json!({"eligiblePlayerIds": [id(1)], "playerIdsSelected": []})).unwrap();
+        assert_eq!(e.p[k::SELECTED], 0);
+        assert!(ld(json!({"eligiblePlayerIds": [id(1)], "playerIdsSelected": [id(4)]})).is_err());
+        let a = EngineAction::PlayerChoice { player_id: None, player_ids: vec![id(4), id(1)], mode: "CHARGE".into() };
+        let m = action_of(&a, &map).unwrap();
+        assert_eq!((m.kind, m.b, m.path.as_slice().iter().map(|c| c.x).collect::<Vec<_>>()), (act::KICKOFF_CHOICE, 1, vec![4, 1]));
+    }
+
     /// The throw team-mate steps: the thrown player, the states, the coordinates (with their
     /// phase bits), the re-roll state and the pass result load into their words.
     #[test]
@@ -2686,12 +2783,21 @@ mod tests {
         assert_eq!(e.phase, is::PH_COORDINATE | is::PH_STATE | is::PH_OLD);
         let e = ld(StepId::InitScatterPlayer, json!({"usingBullseye": false, "passResult": "FUMBLE"}));
         assert_eq!(e.p[is::FLAGS], 1 << 5 | 3 << 7);
-        // The swoop's direction is held (bits 9-12, the direction + 1); a set field of the
-        // unset list is refused.
+        // The swoop's direction is held (bits 9-12, the direction + 1). The scatter squares of
+        // an open Bullseye choice are held in nine bits each (one step off the pitch at most);
+        // a square further off is refused.
         let e = ld(StepId::InitScatterPlayer, json!({"scatterDirection": "North"}));
         assert_ne!(e.p[is::FLAGS] >> 9 & 15, 0);
-        let swoop = OracleStep { entry: Entry::new(StepId::InitScatterPlayer), json: json!({"coordinateFrom": [1, 1]}) };
-        assert!(load_payload(&swoop, &map).is_err());
+        let e = ld(
+            StepId::InitScatterPlayer,
+            json!({"thrownPlayerId": id, "coordinateFrom": [1, 1], "coordinateTo": [26, -1], "reRolling": true, "scatterCount": 2}),
+        );
+        assert_eq!(e.p[is::THROWN] & 0x7f, 3);
+        assert_eq!(ffb_fast::steps::word_sq9(e.p[is::THROWN] >> 7 & 0x1ff), Coord::new(1, 1));
+        assert_eq!(e.p[is::SCATTER_COUNT] & 7, 2 | 4);
+        assert_eq!(ffb_fast::steps::word_sq9(e.p[is::SCATTER_COUNT] >> 3 & 0x1ff), Coord::new(26, -1));
+        let far = OracleStep { entry: Entry::new(StepId::InitScatterPlayer), json: json!({"coordinateFrom": [28, 1]}) };
+        assert!(load_payload(&far, &map).is_err());
         let e = ld(
             StepId::EndScatterPlayer,
             json!({"thrownPlayerId": id, "thrownPlayerState": 21, "thrownPlayerHasBall": true, "thrownPlayerCoordinate": [9, 2],

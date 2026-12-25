@@ -606,6 +606,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             if game.options.is_enabled(id::FOUL_BONUS_OUTSIDE_TACKLEZONE) {
                 bits |= opt::FOUL_BONUS_OUTSIDE_TACKLEZONE;
             }
+            // `SneakyGitBehaviour` (both hooks): `game.options.is_enabled("sneakyGitBanToKo")`.
+            if game.options.is_enabled("sneakyGitBanToKo") {
+                bits |= opt::SNEAKY_GIT_BAN_TO_KO;
+            }
             // `StepEndMoving::ask_for_block_kind`, the throw team-mate test of a prone thrower:
             // `game.options.is_enabled(..)`.
             if game.options.is_enabled(id::ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN) {
@@ -751,18 +755,18 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         // read outside the players and the board, each asked as they ask it.
         foul_unheld: {
             use ffb_model::model::property::named_properties::NamedProperties;
-            use ffb_model::option::{game_option_id as id, game_option_string as text};
-            game.options.is_enabled("sneakyGitBanToKo")
-                || game
-                    .options
-                    .get(id::CHAINSAW_TURNOVER)
-                    .unwrap_or(text::CHAINSAW_TURNOVER_KICKBACK)
-                    .eq_ignore_ascii_case(text::CHAINSAW_TURNOVER_ALL_AV_BREAKS)
-                || game.is_active(NamedProperties::FOUL_BREAKS_ARMOUR_WITHOUT_ROLL)
-                || [&game.team_home.id, &game.team_away.id]
-                    .into_iter()
-                    .any(|t| game.prayer_state.has_fouling_frenzy(t) || game.prayer_state.is_under_scrutiny(t))
+            game.is_active(NamedProperties::FOUL_BREAKS_ARMOUR_WITHOUT_ROLL)
         },
+        // `StepFoul`: `has_fouling_frenzy(acting team)`; the referee: `is_under_scrutiny(the
+        // fouler's team)`.
+        fouling_frenzy: [
+            game.prayer_state.has_fouling_frenzy(&game.team_home.id),
+            game.prayer_state.has_fouling_frenzy(&game.team_away.id),
+        ],
+        under_scrutiny: [
+            game.prayer_state.is_under_scrutiny(&game.team_home.id),
+            game.prayer_state.is_under_scrutiny(&game.team_away.id),
+        ],
         // CHAINSAW_TURNOVER as `StepBlockChainsaw` and `StepFoulChainsaw` compare it.
         chainsaw_turnover: {
             use ffb_fast::state::chainsaw_turnover as ct;

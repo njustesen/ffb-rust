@@ -145,6 +145,36 @@ fn new_reports(g: &GameState, seen: &mut usize) -> Vec<(&'static str, String)> {
     out
 }
 
+/// Both teams' inducement sets: (team, type, value, uses), and the stars on the rosters.
+type SetCounts = (Vec<(usize, String, i32, i32)>, usize);
+
+fn set_counts(g: &GameState) -> SetCounts {
+    let mut v = Vec::new();
+    for (t, td) in [&g.game.turn_data_home, &g.game.turn_data_away].into_iter().enumerate() {
+        for i in td.inducement_set.get_inducements() {
+            v.push((t, i.type_id.clone(), i.value, i.uses));
+        }
+    }
+    let stars = [&g.game.turn_data_home, &g.game.turn_data_away].iter().map(|td| td.inducement_set.get_star_player_position_ids().len()).sum();
+    (v, stars)
+}
+
+/// The itemised inducement rows of one interval: each type whose count went up (bought) or
+/// whose uses went up (used), once per unit, and the stars hired as `starPlayer`.
+fn inducement_rows(before: &SetCounts, after: &SetCounts) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for (t, id, value, uses) in &after.0 {
+        let (v0, u0) = before.0.iter().find(|(t0, id0, _, _)| t0 == t && id0 == id).map(|b| (b.2, b.3)).unwrap_or((0, 0));
+        for _ in 0..(value - v0).max(0) + (uses - u0).max(0) {
+            out.push(("inducement", id.clone()));
+        }
+    }
+    for _ in before.1..after.1 {
+        out.push(("inducement", "starPlayer".to_string()));
+    }
+    out
+}
+
 /// The live engine with the engine's work of each interval written down.
 struct Counting<'t> {
     live: Live<'t>,
@@ -193,8 +223,10 @@ impl EngineSide for Counting<'_> {
         let prompt = prompt_name(&self.live.g);
         let _ = ffb_engine::step::take_step_counts();
         let _ = ffb_model::skill_touch::take();
+        let before = set_counts(&self.live.g);
         let r = self.live.apply(side, action)?;
-        let reports = new_reports(&self.live.g, &mut self.reports_seen);
+        let mut reports = new_reports(&self.live.g, &mut self.reports_seen);
+        reports.extend(inducement_rows(&before, &set_counts(&self.live.g)));
         self.intervals.push(Interval {
             d: self.d,
             steps: ffb_engine::step::take_step_counts(),
@@ -273,6 +305,22 @@ pub fn diff_game_ledger(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &m
 mod tests {
     use super::*;
     use crate::runner::diff_game;
+
+    /// The itemised inducement rows: a type bought twice is two rows, a use one, an unchanged
+    /// type none, the other team's set apart; a star hired is `starPlayer`.
+    #[test]
+    fn inducements_bought_and_used_are_itemised() {
+        let before: SetCounts = (vec![(0, "bribes".into(), 1, 0), (1, "bribes".into(), 1, 0)], 0);
+        let after: SetCounts =
+            (vec![(0, "bribes".into(), 1, 1), (1, "bribes".into(), 1, 0), (1, "teamMascot".into(), 2, 0)], 1);
+        let rows = inducement_rows(&before, &after);
+        let ids: Vec<&str> = rows.iter().map(|(k, id)| {
+            assert_eq!(*k, "inducement");
+            id.as_str()
+        }).collect();
+        assert_eq!(ids, ["bribes", "teamMascot", "teamMascot", "starPlayer"]);
+        assert!(inducement_rows(&after, &after).is_empty());
+    }
 
     /// The ledger game gives the runner's own ledger, and its intervals add up: every decision
     /// is one interval, the native ones are the runner's native count.

@@ -51,7 +51,20 @@ use crate::stack::Entry;
 use crate::state::{ap, Position};
 use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
 
+/// Bit 0: `end_turn`. Bits 1 to 7: `target_player_id` (the keg's target, TARGET_PLAYER_ID),
+/// slot + 1 (0 = none).
 pub const END_TURN: usize = 0;
+const F_END_TURN: i16 = 1;
+const KEG_TARGET_SHIFT: u8 = 1;
+const KEG_TARGET_MASK: i16 = 0x7f << KEG_TARGET_SHIFT;
+
+/// `target_player_id`, `NO_SLOT` for none.
+fn keg_target_of(e: &Entry) -> Slot {
+    match (e.p[END_TURN] & KEG_TARGET_MASK) >> KEG_TARGET_SHIFT {
+        0 => NO_SLOT,
+        w => (w - 1) as Slot,
+    }
+}
 /// Bit 0: `end_player_action`. Bit 1: `kicked` (IS_KICKED_PLAYER; the engine step's JSON has
 /// no key for it, so a loaded entry holds false). Bits 8 to 14: `gaze_victim_id`, slot + 1
 /// (0 = none).
@@ -196,7 +209,8 @@ pub const DISPATCH_NAMES: &[&str] = &[
 ];
 
 pub const FIELDS: &[Field] = &[
-    Field::flag("endTurn", END_TURN),
+    Field::bit("endTurn", END_TURN, 0),
+    Field::new("targetPlayerId", END_TURN, FieldKind::Player, 0).plus_one().packed(KEG_TARGET_SHIFT, 7),
     Field::bit("endPlayerAction", END_PLAYER_ACTION, 0),
     Field::new("gazeVictimId", END_PLAYER_ACTION, FieldKind::Player, 0).plus_one().packed(GAZE_SHIFT, 7),
     Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(DISPATCH_NAMES), 0).packed(0, 7),
@@ -217,7 +231,6 @@ pub const UNSET: &[&str] = &[
     "hailMaryPass",
     "kickedPlayerId",
     "selectedBlockTargets",
-    "targetPlayerId",
     "playerAction",
 ];
 
@@ -283,7 +296,7 @@ fn end_params(e: &Entry) -> seqs::EndPlayerActionParams {
     seqs::EndPlayerActionParams {
         feeding_allowed: true,
         end_player_action: true,
-        end_turn: e.p[END_TURN] != 0,
+        end_turn: e.p[END_TURN] & F_END_TURN != 0,
         check_forgo: e.p[CHECK_FORGO] & F_CHECK_FORGO != 0,
     }
 }
@@ -303,7 +316,7 @@ fn move_params(e: &Entry, path: &crate::geom::Path, with_param: bool) -> seqs::M
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    if e.p[END_TURN] != 0 || e.p[END_PLAYER_ACTION] & F_END_PLAYER_ACTION != 0 {
+    if e.p[END_TURN] & F_END_TURN != 0 || e.p[END_PLAYER_ACTION] & F_END_PLAYER_ACTION != 0 {
         if !clear_multi_block_targets(&ctx.pos) {
             return Flow::Unported;
         }
@@ -448,6 +461,11 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::punt(fx);
             Flow::Next
         }
+        // The ThrowKeg sequence with the target the step holds.
+        PlayerAction::ThrowKeg => {
+            seqs::throw_keg(fx, keg_target_of(e));
+            Flow::Next
+        }
         // The Select sequence, then the Wisdom of the White Dwarf step over it.
         PlayerAction::WisdomOfTheWhiteDwarf => {
             seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
@@ -458,6 +476,15 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
         PlayerAction::RaidingParty => {
             seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
             seqs::raiding_party(fx);
+            Flow::Next
+        }
+        // The Select sequence, then the AutoGazeZoat sequence over it, with the acting player's
+        // state as its old state.
+        PlayerAction::AutoGazeZoat => {
+            let acting = pos.acting.slot;
+            let old = if acting == NO_SLOT { None } else { pos.board.state(acting).map(|s| s.0 as i32) };
+            seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+            seqs::auto_gaze_zoat(fx, old);
             Flow::Next
         }
         _ => Flow::Unported,
@@ -485,7 +512,7 @@ pub fn in_game(pos: &mut Position, e: &Entry, p: &Param) {
 /// `set_parameter` with `consumes_parameter`: every key the engine step accepts is consumed.
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
-        ParamKey::EndTurn => e.p[END_TURN] = (p.v != 0) as i16,
+        ParamKey::EndTurn => e.p[END_TURN] = e.p[END_TURN] & !F_END_TURN | (p.v != 0) as i16,
         ParamKey::EndPlayerAction => {
             e.p[END_PLAYER_ACTION] = e.p[END_PLAYER_ACTION] & !F_END_PLAYER_ACTION | (p.v != 0) as i16
         }
@@ -559,9 +586,17 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
             e.p[TARGET] = c.pack() + 1;
         }
-        ParamKey::KickedPlayerId | ParamKey::TargetPlayerId => {
-            return unheld(p.v == NO_PLAYER as i32)
+        ParamKey::TargetPlayerId => {
+            let w = if p.v == NO_PLAYER as i32 {
+                0
+            } else if p.v >= 0 && p.v < SLOTS as i32 {
+                p.v as i16 + 1
+            } else {
+                return Recv::Unknown;
+            };
+            e.p[END_TURN] = e.p[END_TURN] & !KEG_TARGET_MASK | w << KEG_TARGET_SHIFT;
         }
+        ParamKey::KickedPlayerId => return unheld(p.v == NO_PLAYER as i32),
         // USING_STAB false makes the engine's unset field `false`, which dispatches the same.
         ParamKey::UsingStab => set_kind(e, seqs::kinds::STAB, p.v != 0),
         ParamKey::UsingChainsaw => set_kind(e, seqs::kinds::CHAINSAW, p.v != 0),
@@ -856,6 +891,39 @@ mod tests {
         assert_eq!(pushed.last().map(|e| e.step), Some(StepId::RaidingParty));
     }
 
+    /// The engine's THROW_KEG arm (`ThrowKeg::build_sequence` with `target_player_id`): the
+    /// ThrowKeg sequence with the held target, or none.
+    #[test]
+    fn the_keg_pushes_its_sequence_with_the_target() {
+        for t in [NO_SLOT, 40] {
+            let mut c = acting(PlayerAction::ThrowKeg);
+            let mut e = dispatching(PlayerAction::ThrowKeg);
+            if t != NO_SLOT {
+                assert_eq!(give(&mut e, ParamKey::TargetPlayerId, t as i32), Recv::Consumed);
+            }
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(pushed, pushed_by(|fx| seqs::throw_keg(fx, t)));
+        }
+    }
+
+    /// The engine's AUTO_GAZE_ZOAT arm (`StepEndSelecting` :746-759): the Select sequence, then
+    /// the AutoGazeZoat sequence with the acting player's state as OLD_PLAYER_STATE.
+    #[test]
+    fn the_zoat_gaze_pushes_its_sequence_over_the_select_sequence() {
+        let select = pushed_by(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
+        let mut c = acting(PlayerAction::Move);
+        let state = c.pos.board.state(P1).unwrap();
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::AutoGazeZoat));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..select.len()], select[..]);
+        assert_eq!(pushed[select.len()..], pushed_by(|fx| seqs::auto_gaze_zoat(fx, Some(state.0 as i32)))[..]);
+        let last = pushed.last().unwrap();
+        assert_eq!((last.step, last.label), (StepId::AutoGazeZoat, crate::enums::Label::END));
+        assert_eq!(last.phase, crate::steps::auto_gaze_zoat::PH_OLD);
+        assert_eq!(last.p[crate::steps::auto_gaze_zoat::FAILURE], crate::enums::Label::END_SELECTING as i16);
+    }
+
     /// `dispatch_player_action_block_pushes_block_sequence` and its siblings (treacherous,
     /// throw keg, furious outburst): the generators are not there. Every action outside the ported arms is unported and changes
     /// nothing.
@@ -891,6 +959,8 @@ mod tests {
             PlayerAction::Punt,
             PlayerAction::WisdomOfTheWhiteDwarf,
             PlayerAction::RaidingParty,
+            PlayerAction::AutoGazeZoat,
+            PlayerAction::ThrowKeg,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {
@@ -1177,7 +1247,6 @@ mod tests {
             (ParamKey::BlockDefenderId, none_player),
             (ParamKey::FoulDefenderId, none_player),
             (ParamKey::KickedPlayerId, 4),
-            (ParamKey::TargetPlayerId, 40),
             (ParamKey::HailMaryPassFlag, 1),
             (ParamKey::BlockTargets, 2),
             (ParamKey::BloodLustAction, PlayerAction::Move as i32),
@@ -1204,6 +1273,20 @@ mod tests {
             assert_eq!(give(&mut e, key, 0), Recv::Consumed, "{key:?}");
             assert_eq!(e, step());
         }
+        // The keg's target is held above the end of the turn, which leaves it alone, and the
+        // empty id clears it.
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 40), Recv::Consumed);
+        assert_eq!(keg_target_of(&e), 40);
+        assert_eq!(give(&mut e, ParamKey::EndTurn, 1), Recv::Consumed);
+        assert_eq!((keg_target_of(&e), e.p[END_TURN] & F_END_TURN), (40, 1));
+        assert_eq!(give(&mut e, ParamKey::EndTurn, 0), Recv::Consumed);
+        assert_eq!(keg_target_of(&e), 40);
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 63), Recv::Consumed);
+        assert_eq!(keg_target_of(&e), 63);
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, none_player), Recv::Consumed);
+        assert_eq!(e, step());
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 64), Recv::Unknown);
         // The gaze victim is held above the end of the action, and the empty id clears it.
         let mut e = step();
         assert_eq!(give(&mut e, ParamKey::GazeVictimId, 40), Recv::Consumed);

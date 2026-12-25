@@ -6,6 +6,67 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 merge round: fast-core merged into fast-core-ind; Throw a Rock, the prayer fouls
+
+Branch `fast-core-ind` with `fast-core` (eighth re-run) merged in. The merged code was run
+first (runs `D:/ffb_fast/runs_ind/merge_*`, the full matrix and the six sets, all 0
+differences, full matrix 0 OUTs), then the round's ports (runs `t2_*`, the final code). All
+runs `--threads 6 --cache D:/ffb_fast/cache_ind`, recorded live (the state changed the keys).
+The merge needed no fix: the two sides touch different option bits, injury kinds, codec
+fields, interest rows and payload words. What changed after it:
+
+- StepThrowARock (new `throw_a_rock.rs`, payload: the home team) with the ThrowARock generator
+  (STEADY_FOOTING_OWN_ACTIVATION and THROW_A_ROCK_SINGLE_INJURY on: THROW_A_ROCK,
+  HANDLE_DROP_PLAYER_CONTEXT, PLACE_BALL); StepInitInducement routes the Throw a Rock answer.
+  The other team's standing players on the pitch, one rock use, the Collections shuffle, a d6
+  (hit 4+) and the d26 of the animation; a hit publishes DROP_PLAYER_CONTEXT of the
+  `InjuryTypeThrowARockStalling` result in the mode DEFENDER (`injury::handle_rock`), eligible
+  for Safe Pair of Hands. THROW_A_ROCK in the mode DEFENDER packs as code 2 of the both-bits
+  injury codes and is never in a steady-footing context.
+- The foul of a Fouling Frenzy team (`Scalars::fouling_frenzy`): `InjuryTypeFoulForSpp` (and
+  FOUL_FOR_SPP_WITH_CHAINSAW), new injury kind `kind::FOUL_FOR_SPP` 29 (both-bits code 1);
+  the bridge maps `foulForSpp`.
+- Under Scrutiny (`Scalars::under_scrutiny`): StepReferee spots a broken armour of a fouler of
+  that team.
+- `sneakyGitBanToKo` (`opt::SNEAKY_GIT_BAN_TO_KO` bit 29): the referee looks at a Sneaky Git's
+  armour dice; StepEjectPlayer knocks him out instead of the ban.
+- CHAINSAW_TURNOVER allAvBreaks: a foul that breaks armour publishes END_TURN.
+- `Scalars::foul_unheld` is now only the FOUL_BREAKS_ARMOUR_WITHOUT_ROLL card: the four entry
+  refusals above are gone.
+- The coverage ledger counts each inducement bought or used as an `inducement` row (the change
+  of the teams' inducement sets in each interval, a star hired as `starPlayer`).
+- New state: `Scalars::fouling_frenzy`, `under_scrutiny` ([bool; 2]), in codec.rs and its
+  randomized test.
+- `kind::FIREBALL` renumbered 28 → 30 (fast-core took 28 for BOMB_FOR_SPP); its packed code,
+  the GFI code in the mode SPECIAL_EFFECT, is unchanged.
+
+All runs have 0 differences and 0 panics.
+
+| Set | before (fin_*) | merged (merge_*) | final (t2_*) |
+|---|---|---|---|
+| full matrix | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs |
+| bias | 99.80 %, 684 | 99.99 %, 20 | 99.99 %, 20 |
+| skill | 99.99 %, 33 | 99.99 %, 33 | 99.99 %, 33 |
+| options | 99.90 %, 732 | 99.90 %, 732 | 99.93 %, 550 |
+| star | 99.95 %, 2,312 | 99.98 %, 1,176 | 99.98 %, 1,176 |
+| inducement | 98.97 %, 1,520 | 99.27 %, 1,062 | 99.51 %, 718 |
+| inducement_same | 97.48 %, 357 | 97.69 %, 327 | 99.21 %, 112 |
+
+The inducement ledger (`t3_led_inducement`, `t3_led_inducement_same`, merged in
+`t3_led_merge.txt`, the two inducement sets only): 4 of the 17 types native (bribes,
+teamMascot, throwARock, weatherMage; before 0), 8 reached and handed back, 5 never reached.
+Every purchase is still handed back (BuyInducements). The set's type ids differ from the
+denominator's ids of bb2025_inducements.json for some types (biasedRef / biasedReferee,
+starPlayers / starPlayer, bloodweiserBabes / bloodweiserKegs): those count as EXTRA rows.
+Speed (lineman v lineman, seeds 1-20, reps 100, `--verify-fastpath` 0 mismatches): merged
+code 163.9 / 178.4 ns apply mean, ratio 493.2 / 491.8 (machine under load); final code
+115.9 / 119.1 ns, ratio 495.6 / 492.8.
+
+Left in the inducement sets: the purchase (BuyInducements 400 + 40: the gold spent and the
+purchase are not held), TrapDoor (113 + 58 + 5: the entering players, the roll and the fall),
+the prayers (64), Igor (25), StepSpecialEffect's zap; options: MoveDodge, the bombardier's
+SPP and other steps of the fast-core agent's set.
+
 ## 12-25 inducement round: the inducement window, Wizard, Weather Mage, Biased Referee, foul bonus
 
 Branch `fast-core-ind`. Every set re-run on the final code with `--threads 6 --cache
@@ -71,6 +132,135 @@ saved turn mode; a weather or spell key out of range. No hidden-field exclusion 
 ported: Throw a Rock's step, the zap's effect, Fouling Frenzy (foulForSpp) and Under Scrutiny,
 the prayers, Riotous Rookies, mascot, Plague Doctor, Mortuary Assistant, Pastries,
 BuyInducements.
+
+## 12-25 eighth re-run: Solid Defence, Charge, the blitz turn, the keg, All You Can Eat
+
+Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,
+8 threads, runs `cov11_*_final`), the merge `cov11_merge.txt`. What changed:
+
+- StepApplyKickoffResult: the Solid Defence and Charge choices. The new action
+  `act::KICKOFF_CHOICE` (52) carries the PlayerChoice of mode SOLID_DEFENCE (`b` = 0) or
+  CHARGE (`b` = 1) with the chosen players in the path; SELECT_PLAYER / SELECT_NONE still
+  choose one or none. Payload word 5 is now SELECTED (bit i = the i-th eligible player in slot
+  order; the bridge loads `playerIdsSelected` into it, so it is no longer an unset key). Solid
+  Defence: the chosen players go to the reserves box and are set up again (PLACE_PLAYER), the
+  others lose their activation, END_TURN / CONFIRM_SETUP check the setup (an illegal one keeps
+  the mode). Charge: the team's unchosen players on the pitch lose their activation and the step
+  goes to GOTO_LABEL_ON_BLITZ. The bridge's entry check of `playersAtCoordinates` skips the
+  chosen players in the Solid Defence mode.
+- StepBlitzTurn (kickoff.rs `blitz_turn`): the first entry pins the active players in an
+  opponent's tackle zone or with `movesRandomly`, sets the BLITZ turn mode, starts the turn and
+  pushes itself under a Select sequence; the second restores KICKOFF.
+- The keg: StepThrowKeg and StepEndThrowKeg (new `throw_keg_steps.rs`; ThrowKeg payload: target
+  + 1, the re-roll state with the step's own action list ["Throw Keg"], the roll; EndThrowKeg:
+  end turn), the ThrowKeg generator (seqs.rs `throw_keg`), the KEG_HIT injury through
+  `injury::handle_fall`, the THROW_KEG declaration in StepInitSelecting (without a target: the
+  pass state reset and the deselect; with one: the general tail, dispatch THROW_KEG with
+  TARGET_PLAYER_ID) and its dispatch in StepEndSelecting. Payload word change: EndSelecting's
+  END_TURN word holds `endTurn` in bit 0 and `targetPlayerId` + 1 in bits 1-7 (`targetPlayerId`
+  is no longer an unset key). runner.rs maps the ActivatePlayer ThrowKeg declaration with and
+  without a target.
+- All You Can Eat: the declaration with a target (the general tail; the delegate THROW_BOMB is
+  dispatched with the target square), StepEndBomb's sent-off roll after the second bomb (was a
+  hand-back: the two-bomb flag cleared, StepAllYouCanEat pushed over the step itself) and
+  StepAllYouCanEat (bomb_steps.rs `all_you_can_eat`: the 4+ roll, the team re-roll offer,
+  BRIBES and EJECT_PLAYER to END_BOMB on a failure).
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.99 | 684 → 20 | BloodLust 12; Foul at InitMoving 4; InitFeeding.endPlayerAction 2 |
+| skill | 862 | 99.99 → 99.99 | 33 → 33 | SpecialEffect 12; PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.87 | 980 → 980 | Foul 279; MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.97 → 99.98 | 1,475 → 1,176 | Foul 71; ThenIStartedBlastin 65; BalefulHex 62 |
+| inducement | 200 | 97.17 → 97.43 | 4,206 → 3,820 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.49 → 95.69 | 640 → 611 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full | 13,612 | 100.00 → 100.00 | 0 → 0 | none (123 random games stopped by the no-progress guard: Juggernaut 115, SafePass 8) |
+
+Ledger (`cov11_merge.txt`, before = cov10): steps 137 → 141 native of 178 (never reached 9 → 9,
+handed back 32 → 28); skills 132 → 132 of 176; options 48 → 48 of 103; stars 63 of 63;
+inducements 0 of 17; prayers 0 of 16; kick-off results 11 of 11; prompts never native 16 → 16 of
+84; reports never native 24 → 22 of 123.
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, reps 100): before apply_mean
+139.3 / 132.1 ns, ratio 503.3 / 502.2; after 158.4 / 158.4 / 152.9 ns, ratio 475.9 / 451.4 /
+459.9; FASTPATH 87.5 %, 0 mismatches in every run. Another agent's fast-bench was running during
+every measurement after the change. The only common-path code changes are one compare in
+`activate` and `acting::delegate` in `declare_targetless`. The rise also shows on InitSelecting <-
+Move and InitMoving <- EndPlayerAction, which run neither, so it is probably layout or load. Not
+proven: there was no A/B against the old build.
+
+New entry refusals: "ApplyKickoffResult: more players chosen for the Solid Defence than allowed";
+`ApplyKickoffResult.playerIdsSelected` with a player who is not eligible (or the 17th eligible
+player or later). New hidden-field exclusion: StepAllYouCanEat writes no JSON, so its re-roll
+word is left out of the comparison and a waiting one is loaded with the state of its only wait
+(`all_you_can_eat::waiting`). New run-time refusals: a placement of an eligible player who was
+not chosen for the Solid Defence (before the choice or in the mode), more players chosen than
+allowed, a KICKOFF_CHOICE of the other mode or result or before the step ran; a keg thrower
+with several `canThrowKeg` skills or a temporary grant, a keg offer or source `reroll` does not
+decide, a keg hit `handle_fall` does not hold, a keg with a target selection left; All You Can
+Eat's player who is not the acting player, its undecided offer or source. No new state fields.
+
+## 12-25 seventh re-run: the Zoat's gaze, Bullseye, Putrid Regurgitation, the added block die
+
+Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,
+runs `cov10_*_final`; bias, skill and star at 12 threads, the rest at 8), the merge
+`cov10_merge.txt`. The loader change (new `FieldKind::Square9`) moved the cache keys. What
+changed:
+
+- StepAutoGazeZoat (new `auto_gaze_zoat.rs`; payload: end-turn / end-action / trickster-handled
+  flags, failure label, chosen player + 1, the old player state with `PH_OLD`), its generator
+  (seqs.rs `auto_gaze_zoat`), the AUTO_GAZE_ZOAT declaration in StepInitSelecting (the Wisdom /
+  Raiding Party arm) and its dispatch in StepEndSelecting (Select sequence, then the gaze
+  sequence with the acting player's state); runner.rs maps the ActivatePlayer AutoGazeZoat
+  declaration. A Trickster target pushes TRICKSTER (STAR_PLAYER_RULE, a target) over the step,
+  which `trickster.rs` still hands back (a step built with TARGET_PLAYER_ID).
+- StepInitScatterPlayer: Bullseye on a throw scatter (the reduction question on an accurate
+  throw, a re-roll question per roll while Bullseye is unused, the answers by USE_SKILL).
+  Payload word change: THROWN holds the thrown slot + 1 in bits 0-6 and `coordinateFrom` in bits
+  7-15; SCATTER_COUNT holds the count in bits 0-1, `reRolling` bit 2, `coordinateTo` bits 3-11,
+  the Swoop result bits 12-13. Squares are nine-bit words (`steps::sq9_word` / `word_sq9`, the
+  pitch and one step off it), loaded by the new `FieldKind::Square9`; `coordinateFrom`,
+  `coordinateTo` and `reRolling` are no longer unset fields.
+- StepEndBlocking: Putrid Regurgitation (the question after a regular block of a BLOCK-kind
+  action with a blockable opponent next to the attacker; used: PUTRID_REGURGITATION_BLOCK, the
+  selection cleared, a Block sequence publishing its defender; a blitzer with it unused moves on
+  as PUTRID_REGURGITATION_MOVE); MAXIMUM_CARNAGE and the three Putrid actions pass the gate.
+- StepBlockRoll: the target selection's `canAddBlockDie` skill adds a die to a block of one or
+  two dice and is marked used then (was a hand-back).
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.80 | 684 → 684 | Solid Defence playersAtCoordinates 348; Charge / Solid Defence PlayerChoice 158; BlitzTurn 88 |
+| skill | 862 | 99.99 → 99.99 | 33 → 33 | SpecialEffect 12; PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.87 | 980 → 980 | Foul 279; MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.95 → 99.97 | 2,312 → 1,475 | ThrowKeg declaration 90 (+64 with a defender); AllYouCanEat 80; Foul 71; ThenIStartedBlastin 65; BalefulHex 62 |
+| inducement | 200 | 97.14 → 97.17 | 4,248 → 4,206 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.49 → 95.49 | 640 → 640 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full matrix | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Gone from star: AutoGazeZoat 106 (+106 action kind), InitScatterPlayer coordinateFrom 213,
+InitScatterPlayer 105 → 10, EndBlocking 236 → 19, BlockRoll 100 → 0. The ledger zeros after the
+merge: step 178 / 137 native / 9 never / 32 handed back (was 136 / 33); skill 176 / 132 / 30 /
+14 (was 131 / 15); option 103 / 48 / 55 / 0; star 63 / 63; inducement 17 / 0 / 16 / 1; prayer
+16 / 0 / 0 / 16; kick-off result 11 / 11; prompts never native 16 of 84 (was 18); reports never
+native 24 of 123. Speed (lineman v lineman, seeds 1-20, 100 reps, two runs at the end): fast
+apply 114.1 / 120.8 ns per decision (copy + apply 165.4 / 173.0), ratio 535.1 / 532.1 to the
+engine alone (engine mean 61,041 / 64,277 ns); at the start 127.9 / 163.6 ns (engine 64,713 /
+79,160: a loaded machine); fast-path verify 0 mismatches (87.5 % on a fast path).
+
+New run-time refusals: AutoGazeZoat with the property on several skills or a temporary grant, a
+failure label of none; Bullseye with the property on several skills, a throw scatter starting
+off the pitch, a Bullseye answer for another skill / a used Bullseye / nothing open; Putrid
+Regurgitation's property on another skill or as a temporary grant; two used `canAddBlockDie`
+skills in the target selection. New entry refusal: a `coordinateFrom` / `coordinateTo` further
+than one step off the pitch. No hidden-field exclusion added. Not ported: Shot to Nothing /
+Incorporeal declarations (IncorporealMove 28), Baleful Hex at EndTurn, the bias set's Solid
+Defence / Charge and BlitzTurn, the block re-roll skills (Lord of Chaos, Savage Blow,
+Unstoppable Momentum, Woodland Fury, single / multi die re-roll commands).
 
 ## 12-25 sixth re-run: Wisdom of the White Dwarf, Raiding Party, the blitz target's skill grant
 

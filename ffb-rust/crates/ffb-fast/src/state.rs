@@ -527,6 +527,9 @@ pub mod opt {
     pub const BOMBER_PLACED_PRONE_IGNORES_TURNOVER: u32 = 1 << 22;
     /// `allowBrawlerOnBothBlocks` (`is_option_enabled`, default off: `StepBlockRoll`).
     pub const ALLOW_BRAWLER_ON_BOTH_BLOCKS: u32 = 1 << 23;
+    /// `sneakyGitBanToKo` (`game.options.is_enabled`: the referee looks at a Sneaky Git's armour
+    /// dice, `StepEjectPlayer` knocks him out instead of the ban).
+    pub const SNEAKY_GIT_BAN_TO_KO: u32 = 1 << 29;
     /// `foulBonus` (`game.options.is_enabled`: `foul_armour_roll`'s Foul +1).
     pub const FOUL_BONUS: u32 = 1 << 30;
     /// `foulBonusOutsideTacklezone` (`game.options.is_enabled`: the Foul +1 of a fouler in no
@@ -771,12 +774,19 @@ pub struct Scalars {
     /// State the end of a drive changes that `Position` does not hold: a zapped player.
     /// `StepEndTurn` is unported at a drive end while it is set.
     pub drive_end_unheld: bool,
-    /// State a foul reads that `Position` does not hold: the options SNEAKY_GIT_BAN_TO_KO,
-    /// CHAINSAW_TURNOVER "allAvBreaks", an active card that breaks armour without a roll, the
-    /// prayers Fouling Frenzy and Under Scrutiny. `StepFoul` and `StepReferee` are unported
-    /// while it is set. (A Biased Referee is held: `TurnData::biased_refs`; the options
-    /// FOUL_BONUS / FOUL_BONUS_OUTSIDE_TACKLEZONE: `opt::FOUL_BONUS*`.)
+    /// State a foul reads that `Position` does not hold: an active card that breaks armour
+    /// without a roll. `StepFoul` and `StepReferee` are unported while it is set. (Held: a
+    /// Biased Referee, `TurnData::biased_refs`; the options FOUL_BONUS /
+    /// FOUL_BONUS_OUTSIDE_TACKLEZONE, `opt::FOUL_BONUS*`, and SNEAKY_GIT_BAN_TO_KO,
+    /// `opt::SNEAKY_GIT_BAN_TO_KO`; CHAINSAW_TURNOVER, `chainsaw_turnover`; the prayers
+    /// Fouling Frenzy and Under Scrutiny, `fouling_frenzy` / `under_scrutiny`.)
     pub foul_unheld: bool,
+    /// `PrayerState::has_fouling_frenzy` of the home / the away team: the team's fouls are
+    /// `InjuryTypeFoulForSpp` (kind `injury::kind::FOUL_FOR_SPP`).
+    pub fouling_frenzy: [bool; 2],
+    /// `PrayerState::is_under_scrutiny` of the home / the away team: the referee spots a foul of
+    /// the team that broke the armour.
+    pub under_scrutiny: [bool; 2],
     /// The option CHAINSAW_TURNOVER (default "kickback") as the chainsaw steps compare it, one
     /// of [`chainsaw_turnover`]. Fixed for a game.
     pub chainsaw_turnover: u8,
@@ -1204,6 +1214,8 @@ impl Position {
                 mvp_ineligible: [0; 2],
                 drive_end_unheld: false,
                 foul_unheld: false,
+                fouling_frenzy: [false; 2],
+                under_scrutiny: [false; 2],
                 chainsaw_turnover: chainsaw_turnover::KICKBACK,
                 friends_with_ref: [false; 2],
                 fan_interaction: [false; 2],

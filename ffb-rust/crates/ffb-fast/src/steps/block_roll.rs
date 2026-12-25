@@ -33,7 +33,9 @@
 //! step loaded with such a source is not entered); a named Pro composition
 //! (`UseNamedProReRollForBlock`, no action kind); a decline while a source is held.
 //!
-//! Unported too: a target selection that used a skill (its `canAddBlockDie` skill adds a die).
+//! The target selection's `canAddBlockDie` skill (Gored by the Bull and the like, recorded in
+//! its used skills): one more die on a block of one or two dice, and the skill marked used
+//! then. Unported: more than one used skill with the property.
 //!
 //! Payload: the number of dice (negative: the defender's coach chooses), the dice
 //! ([`pack_dice`]), the chosen index, the result (discriminant + 1, 0 = none), the index of a
@@ -253,6 +255,25 @@ fn implicit_re_roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, face: i32) {
     }
 }
 
+/// The skill with `canAddBlockDie` among the target selection's used skills: `Some(None)` for
+/// none, `Some(Some(skill))` for one. `None`, not decided: several (the engine takes the first
+/// in its set's order).
+fn add_block_die_skill(used: &crate::state::SkillSet) -> Option<Option<SkillId>> {
+    let mut found = None;
+    let mut i = 0;
+    while i < SkillId::COUNT {
+        let s = SkillId::ALL[i];
+        i += 1;
+        if used.has(s) && crate::props::skill_props(s).has(prop::CAN_ADD_BLOCK_DIE) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(s);
+        }
+    }
+    Some(found)
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
@@ -336,12 +357,26 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if a != NO_SLOT && d != NO_SLOT && is_home_slot(a) == is_home_slot(d) && !ignores_block_assists(pos, a, d) {
             return Flow::Unported;
         }
-        // A skill of the target selection adds a block die: not ported.
-        if pos.target.is_some_and(|t| !t.used_skills.is_empty()) {
-            return Flow::Unported;
-        }
+        // The target selection's `canAddBlockDie` skill (`selection_state_add_block_die_skill`).
+        let add_die = match pos.target {
+            None => None,
+            Some(t) => match add_block_die_skill(&t.used_skills) {
+                Some(s) => s,
+                None => return Flow::Unported,
+            },
+        };
         let dauntless = e.p[STATE] & SUCCESSFUL_DAUNTLESS != 0;
         e.p[NR_OF_DICE] = total_block_dice(pos, dauntless, e.phase & PH_DOUBLE_TARGET_STRENGTH != 0) as i16;
+        // One more die on a block of one or two dice, and only then the skill is marked used.
+        if let Some(s) = add_die {
+            if e.p[NR_OF_DICE] == 1 || e.p[NR_OF_DICE] == 2 {
+                e.p[NR_OF_DICE] += 1;
+                let slot = pos.acting.slot;
+                if slot != NO_SLOT {
+                    reroll::mark_skill_used(pos, slot, s);
+                }
+            }
+        }
     }
     let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
     let mut dice = [0i32; 5];
@@ -760,6 +795,40 @@ mod tests {
         assert_eq!(crate::steps::command(&mut c, &mut e, &Action::new(act::USE_BRAWLER, 0, 0), &mut Box::new(Fx::new())), Flow::Unported);
         assert_eq!(SOURCE_NAMES[src::PRO as usize - 1], "Pro");
         assert_eq!(SOURCE_NAMES[src::TEAM as usize - 1], reroll::SOURCE_NAMES[0]);
+    }
+
+    /// `handle_initial_roll_and_reroll_with_explicit_selection` with the selection state's
+    /// `canAddBlockDie` skill (no engine test of its own; the engine's comment at :884-895):
+    /// one more die on a block of one or two dice, the skill then marked used; none on three
+    /// dice or dice against; two such skills are not decided.
+    #[test]
+    fn the_target_selections_skill_adds_a_block_die() {
+        use crate::state::{ts, TargetSel};
+        let gored = || {
+            let mut used = SkillSet::EMPTY;
+            used.insert(SkillId::GoredByTheBull);
+            TargetSel { status: ts::SELECTED, selected: DEF, used_skills: used, ..TargetSel::NEW }
+        };
+        assert!(crate::props::skill_props(SkillId::GoredByTheBull).has(prop::CAN_ADD_BLOCK_DIE));
+        for (st, want, marked) in [(3, 2i16, true), (4, 3, true), (7, 3, false), (2, -2, false)] {
+            let mut c = game();
+            c.pos.acting.action = Some(PlayerAction::Blitz);
+            c.pos.players[ATT as usize].stats[stat::ST] = st;
+            c.pos.target = Some(gored());
+            let mut e = Entry::new(StepId::BlockRoll);
+            assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue, "ST {st}");
+            assert_eq!((e.p[NR_OF_DICE], c.dice.calls), (want, want.unsigned_abs() as u64), "ST {st}");
+            assert_eq!(c.pos.acting.used_skills.has(SkillId::GoredByTheBull), marked, "ST {st}");
+        }
+        // A used skill without the property adds nothing.
+        let mut c = game();
+        let mut used = SkillSet::EMPTY;
+        used.insert(SkillId::Block);
+        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, used_skills: used, ..TargetSel::NEW });
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(e.p[NR_OF_DICE], 1);
+        assert_eq!(add_block_die_skill(&used), Some(None));
     }
 
     /// Dice against the attacker: three dice for half the strength, the count negative.
