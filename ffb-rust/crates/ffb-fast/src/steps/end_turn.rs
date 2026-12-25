@@ -91,8 +91,7 @@
 //!
 //! Unported, where it is met (see `start`, `command` and `drive_end_is_held`): the Star of the
 //! Show prompt and its answer; a zapped player at a drive end; the end of overtime, the
-//! overtime kick-off and a touchdown in overtime; a new half with a CONDITIONAL_REROLL
-//! inducement; a secret weapon or a player named in an answer beyond the first [`SET_SLOTS`]
+//! overtime kick-off and a touchdown in overtime; a secret weapon or a player named in an answer beyond the first [`SET_SLOTS`]
 //! players of his team, or of the other team; the argue roll while `Scalars::argue_unheld`;
 //! the bribe question while `TurnData::bribes_used` is -1; a command that is not the answer to
 //! the open gate; a captured turn number above 63.
@@ -990,7 +989,7 @@ fn reset_used(pos: &mut Position, skills: &[SkillId]) {
 /// Whether the end of this drive is made of state `Position` holds. Not held, and so unported:
 /// a zapped player; the end of the second half drawn with overtime (the overtime kick-off with
 /// its coin toss) and the end of overtime; a touchdown in overtime (golden goal);
-/// at a new half the uses of a CONDITIONAL_REROLL inducement, a used skill whose usage type
+/// at a new half a used skill whose usage type
 /// the generated table may not list, and the partner enhancement
 /// (`reducesLonerRollIfPartnerIsHurt`); a half that ends outside REGULAR mode without a
 /// touchdown.
@@ -1008,9 +1007,6 @@ fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
             return false;
         }
         if !touchdown && pos.g.turn_mode != TurnMode::Regular {
-            return false;
-        }
-        if (pos.turn[0].inducements | pos.turn[1].inducements) & ind::CONDITIONAL_REROLL != 0 {
             return false;
         }
         let mut s = 0;
@@ -1206,8 +1202,9 @@ pub fn prepare_for_setup(pos: &mut Position, home: bool) {
 /// bb2025 `StateMechanic::start_half` for half 2 and later (the apothecaries are set only for
 /// half 1): the half, the turn counters, who plays, the ball off the pitch; up to half 2 the
 /// re-rolls from the team sheet and the REROLL inducement, the leaders forgotten, the
-/// ONCE_PER_HALF skills unused; the ONCE_PER_DRIVE skills unused. (The CONDITIONAL_REROLL uses
-/// are not held: `drive_end_is_held`.)
+/// ONCE_PER_HALF skills unused, and `reset_inducements`: the CONDITIONAL_REROLL inducement (the
+/// Team Mascot) gets its use back (`set_uses(0)`; the bridge admits a mascot of one use only, so
+/// "a use left" is `ind::MASCOT`); the ONCE_PER_DRIVE skills unused.
 fn start_half(pos: &mut Position, half: i8) {
     pos.g.half = half;
     pos.turn[0].turn_nr = 0;
@@ -1219,6 +1216,9 @@ fn start_half(pos: &mut Position, half: i8) {
         for t in 0..2 {
             pos.turn[t].rerolls = pos.g.team_rerolls[t] + pos.g.extra_rerolls[t];
             pos.turn[t].leader_state = crate::enums::LeaderState::None;
+            if pos.turn[t].inducements & ind::CONDITIONAL_REROLL != 0 {
+                pos.turn[t].inducements |= ind::MASCOT;
+            }
         }
         pos.g.leaders = [0; 2];
         reset_used(pos, &ONCE_PER_HALF_SKILLS);
@@ -1229,13 +1229,10 @@ fn start_half(pos: &mut Position, half: i8) {
 /// The START_GAME branch of bb2025 `StepInitKickoff`: `StateMechanic::start_half(1)` (with
 /// `add_apothecaries` of the first half), no chef rolls (`roll_for_chef_at_start_of_half` is
 /// false for BB2025), SETUP mode, `Game::start_turn`, `prepare_for_setup` for both teams.
-/// False, with nothing changed, when the start of a half reaches state that is not held: the
-/// uses of a CONDITIONAL_REROLL inducement, a used skill whose usage type the generated table
-/// may not list, the partner enhancement (as `drive_end_is_held` at a new half).
+/// False, with nothing changed, when the start of a half reaches state that is not held: a used
+/// skill whose usage type the generated table may not list, the partner enhancement (as
+/// `drive_end_is_held` at a new half).
 pub fn start_game(pos: &mut Position) -> bool {
-    if (pos.turn[0].inducements | pos.turn[1].inducements) & ind::CONDITIONAL_REROLL != 0 {
-        return false;
-    }
     let mut s = 0;
     while s < SLOTS {
         let p = &pos.players[s];
@@ -1360,11 +1357,13 @@ mod tests {
         assert_eq!((pos.turn[0].rerolls, pos.turn[1].rerolls), (2, 1));
         assert_eq!((pos.turn[0].apothecaries, pos.turn[0].wandering_apothecaries), (2, 1));
         assert_eq!((pos.turn[1].apothecaries, pos.turn[1].plague_doctors), (0, 2));
-        // Not held: the uses of a conditional re-roll.
+        // state_mechanic.rs `reset_inducements_resets_conditional_reroll_uses`: the mascot's
+        // use comes back at the start of the half.
         let mut pos = Position::blank();
         pos.turn[1].inducements |= ind::CONDITIONAL_REROLL;
-        assert!(!start_game(&mut pos));
-        assert_eq!(pos.g.half, Position::blank().g.half);
+        assert!(start_game(&mut pos));
+        assert_eq!(pos.turn[1].inducements & ind::MASCOT, ind::MASCOT);
+        assert_eq!(pos.turn[0].inducements & ind::MASCOT, 0);
     }
 
     fn ctx() -> Ctx<SeededDice> {
@@ -1793,12 +1792,15 @@ mod tests {
         c.pos.g.score = [1, 0];
         assert_eq!(run(&mut c).0, Flow::Next);
         assert_eq!((c.pos.g.half, c.pos.turn[0].turn_nr, c.pos.g.turn_mode), (2, 8, TurnMode::Setup));
-        // The end of the first half with a mascot (its uses are not held).
+        // state_mechanic.rs `reset_inducements_resets_away_team_too`: the end of the first half
+        // gives a used mascot its use back.
         let mut c = ctx();
         c.pos.turn[0].turn_nr = 8;
         c.pos.turn[1].turn_nr = 8;
         c.pos.turn[1].inducements = ind::CONDITIONAL_REROLL;
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!(c.pos.g.half, 2);
+        assert_eq!(c.pos.turn[1].inducements, ind::CONDITIONAL_REROLL | ind::MASCOT);
         // A turn mode that goes on to the Kickoff sequence.
         let mut c = ctx();
         c.pos.g.turn_mode = TurnMode::Setup;

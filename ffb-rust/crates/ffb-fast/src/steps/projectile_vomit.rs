@@ -314,7 +314,25 @@ mod tests {
         assert_eq!(context(&fx).injury.defender, ATT);
     }
 
-    /// The refusals: other labels, no defender, a defender with a niggling injury (no die).
+    /// util_server_injury.rs `handle_injury` (Java :115-133) with injury_type_projectile_vomit.rs
+    /// (`failed_armour_places_prone` false): a Ball & Chain defender rolls his armour (6 + 6);
+    /// his stun (1 + 1) is a knock-out, with no apothecary.
+    #[test]
+    fn a_ball_and_chain_defender_is_vomited_on() {
+        let mut c = fixed(&[4, 6, 6, 1, 1], 0);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::BallAndChain);
+        c.pos.players[DEF as usize].set_skills(skills);
+        c.pos.turn[1].apothecaries = 1;
+        c.pos.turn[0].apothecaries = 1;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let i = context(&fx).injury;
+        assert_eq!((i.defender, i.base, i.armor_broken, i.request), (DEF, KNOCKED_OUT, true, false));
+    }
+
+    /// The refusals: other labels, no defender, a vomiter with an injury modification skill (no
+    /// die after the vomit roll).
     #[test]
     fn the_vomits_not_held_are_unported() {
         let mut c = ctx(true);
@@ -325,7 +343,10 @@ mod tests {
         c.pos.g.defender = NO_SLOT;
         assert_eq!(run(&mut c, &mut step(true)), Flow::Unported);
         let mut c = fixed(&[4], 0);
-        c.pos.players[DEF as usize].niggling = 1;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::ProjectileVomit);
+        skills.insert(SkillId::OldPro);
+        c.pos.players[ATT as usize].set_skills(skills);
         assert_eq!(start(&mut c, &mut step(true), &mut Box::new(Fx::new())), Flow::Unported);
     }
 }

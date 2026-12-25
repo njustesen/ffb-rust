@@ -233,12 +233,16 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
 }
 
 /// The entry refusal of a team with more than one mascot use left: `reroll::named` spends a
-/// use by clearing `ind::MASCOT`, which holds only "a use left".
+/// use by clearing `ind::MASCOT`, which holds only "a use left"; and of a mascot bought more
+/// than once, whose uses `start_half` gives back as more than one use left.
 fn mascot_uses_ok(set: &ffb_model::model::inducement_set::InducementSet) -> Result<(), String> {
     use ffb_model::inducement::usage::Usage;
     for i in set.get_inducements() {
         if i.has_usage(Usage::CONDITIONAL_REROLL) && i.get_uses_left() > 1 {
             return Err(format!("{} mascot uses left", i.get_uses_left()));
+        }
+        if i.has_usage(Usage::CONDITIONAL_REROLL) && i.get_value() > 1 {
+            return Err(format!("{} mascots bought", i.get_value()));
         }
     }
     Ok(())

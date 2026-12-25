@@ -1957,7 +1957,8 @@ mod tests {
         }
         assert!(stunned_total > 40, "{stunned_total}");
         // A Ball & Chain player picked is not stunned: his own injury reaches the Apothecary
-        // step pushed for him (`injury::stun_player`); with a niggling injury it is not held.
+        // step pushed for him (`injury::stun_player`), with a niggling injury too (bb2025
+        // injury_modifiers.rs `no_niggling_modifiers`).
         for niggling in [0, 1] {
             let mut c = ctx();
             stand(&mut c, 1, Coord::new(5, 5));
@@ -1968,10 +1969,6 @@ mod tests {
             }
             let mut fx = Box::new(Fx::new());
             let flow = apply(&mut c, result::PITCH_INVASION, &mut fx).0;
-            if niggling == 1 {
-                assert_eq!(flow, Flow::Unported);
-                continue;
-            }
             assert_eq!(flow, Flow::Next);
             assert_eq!(fx.pushed().len(), 2 * (0..4).filter_map(|i| fx.published(i)).filter(|p| p.key == ParamKey::InjuryResult).count());
             for s in [1, 33] {

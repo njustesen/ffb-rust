@@ -344,12 +344,21 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
             let thrown = if t == 0 { NO_SLOT } else { (t - 1) as u8 };
             let thrower = pos.acting.slot;
             let has = |s: u8, pr| s != NO_SLOT && pos.players[s as usize].has_prop(pr);
+            // The players an injury of the landing could fall on whose injury is not plain.
+            let odd: Vec<String> = (0..ffb_fast::board::SLOTS as u8)
+                .filter(|s| pos.board.coord(*s).is_on_pitch())
+                .filter(|s| !ffb_fast::injury::plain_defender(&pos.players[*s as usize]) || pos.players[*s as usize].niggling > 0)
+                .map(|s| format!("{s}{}n{}", skills(s, &[SkillId::DwarfenGrit, SkillId::IronHardSkin]), pos.players[s as usize].niggling))
+                .collect();
             format!(
-                ", payload {:?}, bullseye {} lethal {} violent {}",
+                ", payload {:?}, bullseye {} lethal {} violent {}, thrown {} niggling {}, odd on pitch {:?}",
                 e.p,
                 has(thrower, prop::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW),
                 has(thrown, prop::GRANTS_SPP_WHEN_HITTING_OPPONENT_ON_TTM),
                 has(thrower, prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS),
+                skills(thrown, &[SkillId::Stunty, SkillId::DwarfenGrit]),
+                if thrown == NO_SLOT { 0 } else { pos.players[thrown as usize].niggling },
+                odd,
             )
         }
         _ => String::new(),
@@ -777,14 +786,12 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             match v {
                 Value::Null => 0,
                 _ => {
-                    let m = v.as_object().filter(|m| m.len() <= 1).ok_or_else(bad)?;
-                    match m.iter().next() {
-                        None => 0,
-                        Some((id, answer)) => ffb_fast::steps::pushback::answer_word(
-                            map.slot(id).ok_or_else(bad)?,
-                            answer.as_bool().ok_or_else(bad)?,
-                        ),
+                    let m = v.as_object().filter(|m| m.len() <= 2).ok_or_else(bad)?;
+                    let mut entries = [(0u8, false); 2];
+                    for (i, (id, answer)) in m.iter().enumerate() {
+                        entries[i] = (map.slot(id).ok_or_else(bad)?, answer.as_bool().ok_or_else(bad)?);
                     }
+                    ffb_fast::steps::pushback::answer_map(&entries[..m.len()]).ok_or_else(bad)?
                 }
             }
         } else if f.kind == FieldKind::NonEmpty {
@@ -1417,12 +1424,20 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
         }
     }
     if let Some(c) = current.as_mut() {
-        // `StepPushback::pushback_stack` has no JSON key. A waiting step without a starting
-        // square (after a side step or a Grab) has an empty one when no pushback square on
-        // the field is locked: a push onto an occupied square, the only push that stays on
-        // the stack, locks the square it chose until all pushes are made.
-        if c.step == StepId::Pushback && c.p[ffb_fast::steps::pushback::STARTING_SQUARE] == 0 && !pushback_locked {
-            c.phase |= ffb_fast::steps::pushback::PH_OPEN;
+        // `StepPushback::pushback_stack` has no JSON key. It is empty when no pushback square on
+        // the field is locked: a push onto an occupied square, the only push that stays on the
+        // stack, locks the square it chose until all pushes are made. With a locked square
+        // `PH_LOCKED` says so, and the stack is found from the position (`enter_view`,
+        // `compare_view`: `pushback::chains`). A waiting step without a starting square (after
+        // a side step or a Grab) waits for the pushed player's square (`PH_OPEN`).
+        if c.step == StepId::Pushback {
+            use ffb_fast::steps::pushback::{PH_LOCKED, PH_OPEN, STARTING_SQUARE};
+            if c.p[STARTING_SQUARE] == 0 {
+                c.phase |= PH_OPEN;
+            }
+            if pushback_locked {
+                c.phase |= PH_LOCKED;
+            }
         }
         if c.step == StepId::GoForIt && !os.self_on_stack {
             let es = stack.entries();
@@ -1562,6 +1577,20 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         return Err("a coach has the setting dodgeBlock".into());
     }
     let pos = view.pos.clone()?;
+    // `StepPushback::pushback_stack` (no JSON key) while a pushback square is locked: the one
+    // stack of pushes the position admits (`pushback::loaded_chains`), else the step is not
+    // entered.
+    {
+        use ffb_fast::steps::pushback::{loaded_chains, CHAIN, PH_LOCKED};
+        if current.step == StepId::Pushback && current.phase & PH_LOCKED != 0 {
+            let mut found = [0; 4];
+            if loaded_chains(&pos, &current, &mut found) != 1 {
+                return Err("Pushback: the stack of pushes is not in the stack JSON (no single chain fits the position)".into());
+            }
+            current.p[CHAIN] = found[0];
+            current.phase &= !PH_LOCKED;
+        }
+    }
     // The RAISE_DEAD position prompt (`handle_rip_raise` with several raise positions): the
     // engine keeps no field for it, and the step's JSON shows its result as it was applied. An
     // Apothecary step waits with a RIP result past the regeneration mark, with none of the
@@ -1636,12 +1665,33 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         return Err("collections stream differs".into());
     }
     let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
+    // `StepPushback::pushback_stack` (no JSON key): with a locked pushback square the engine's
+    // stack is one the position admits (`pushback::loaded_chains`); the fast step's must be
+    // among them (it is the only one when one fits). Without a locked square it is empty, and
+    // the fast step's must be too (the loaded word is 0).
+    let engine_current = {
+        use ffb_fast::steps::pushback::{loaded_chains, CHAIN, PH_LOCKED};
+        let (_, current) = sv.loaded.as_ref().map_err(Clone::clone)?;
+        current.as_ref().map(|a| {
+            let mut a = *a;
+            if a.step == StepId::Pushback && a.phase & PH_LOCKED != 0 {
+                if let Some(b) = f.m.current().filter(|b| b.step == StepId::Pushback) {
+                    let mut found = [0; 4];
+                    let n = loaded_chains(&want, &a, &mut found).min(found.len());
+                    if b.p[CHAIN] != 0 && found[..n].contains(&b.p[CHAIN]) {
+                        a.p[CHAIN] = b.p[CHAIN];
+                    }
+                }
+            }
+            a
+        })
+    };
     // The squares matter only while a step holds a path (the payloads say which do).
     let want = sv.path.clone()?;
     if !want.is_empty() && want != f.ctx.path {
         return Err(format!("move stack: engine {:?} fast {:?}", want.as_slice(), f.ctx.path.as_slice()));
     }
-    let (stack, current) = sv.loaded.as_ref().map_err(Clone::clone)?;
+    let (stack, _) = sv.loaded.as_ref().map_err(Clone::clone)?;
     // What the engine's step JSON does not carry cannot be compared: `StepEndSelecting` holds
     // `move_start` with no JSON key (the fast step keeps it above bit 0 of its MOVE word). It
     // shows once a step between InitSelecting and EndSelecting waits (a re-roll offer of a
@@ -1678,7 +1728,7 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     let same = |a: &Entry, b: &Entry| {
         a.step == b.step && a.label == b.label && (!rules::ported(a.step) || (seen(a) == seen(b) && decided(a) == decided(b)))
     };
-    match (current.as_ref(), f.m.current()) {
+    match (engine_current.as_ref(), f.m.current()) {
         (Some(a), Some(b)) if same(a, b) => {}
         // The end of the game: no step waits on either side.
         (None, None) => {}

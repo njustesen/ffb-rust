@@ -409,14 +409,8 @@ mod tests {
         let mut c = ctx(true);
         c.pos.g.defender = NO_SLOT;
         assert_eq!(run(&mut c, &mut step(true)), Flow::Unported);
-        let mut c = fixed(&[4], 0);
-        let mut skills = SkillSet::EMPTY;
-        skills.insert(SkillId::BallAndChain);
-        c.pos.players[DEF as usize].set_skills(skills);
-        // (A Ball and Chain defender's own injury is held, `injury::handle_ball_and_chain`, but
-        // not with a niggling injury.)
-        c.pos.players[DEF as usize].niggling = 1;
-        assert_eq!(start(&mut c, &mut step(true), &mut Box::new(Fx::new())), Flow::Unported);
+        // (A Ball and Chain defender's own injury is held, `injury::handle_ball_and_chain`, a
+        // niggling injury too.)
     }
 
     /// `json_round_trip`: the status takes three bits above the re-roll state.

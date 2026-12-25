@@ -278,12 +278,13 @@ mod tests {
         assert_eq!(c.dice.1, vec![6, 26, 6, 6, 6, 6]);
     }
 
-    /// A defender whose injury is not held (Dwarfen Grit) hands back after the d6 and the x.
+    /// A defender whose injury is not held (Ball and Chain; Dwarfen Grit only on a broken armour,
+    /// `injury::grit_blocks`) hands back after the d6 and the x.
     #[test]
     fn a_rock_on_a_player_with_dwarfen_grit_is_unported() {
         let mut c = staller(1, &[1, 13]);
         let mut skills = crate::state::SkillSet::EMPTY;
-        skills.insert(crate::enums::SkillId::DwarfenGrit);
+        skills.insert(crate::enums::SkillId::BallAndChain);
         c.pos.players[H1 as usize].set_skills(skills);
         assert_eq!(run_fixed(&mut c).0, Flow::Unported);
         assert_eq!(c.dice.1, vec![6, 26]);

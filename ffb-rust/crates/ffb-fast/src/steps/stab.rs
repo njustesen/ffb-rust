@@ -203,7 +203,7 @@ mod tests {
     /// attacker, a defender who is not plain, another label.
     #[test]
     fn the_stabs_not_held_are_unported() {
-        let (flow, _, rolls) = stab(&[], 8, &[SkillId::IronHardSkin, SkillId::DwarfenGrit]);
+        let (flow, _, rolls) = stab(&[], 8, &[SkillId::IronHardSkin, SkillId::BallAndChain]);
         assert_eq!((flow, rolls), (Flow::Unported, 0));
         for k in [SkillId::ASneakyPair, SkillId::MasterAssassin] {
             let c = ctx(true);
