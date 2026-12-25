@@ -739,6 +739,78 @@ reports (`wizardUse`, `weatherMageRoll`, `biasedRef`, `throwAtPlayer`, `prayerRo
 steps, listed above, and purchases are not itemised by any report. So the inducement zeros say
 "no report of this type", not "never bought". Itemising purchases is open.
 
+## Cache v2 (branch `fast-core-cache`)
+
+A recording now survives changes to the fast core. Two keys (`build.rs`, `cache.rs`):
+
+- **The slow key** (in the recording's path `KEY16/...` and identity) covers only the engine's
+  side: the engine group (ffb-model, ffb-mechanics, ffb-engine, ffb-protocol, ffb-parity,
+  ffb-client: sources, manifests, build scripts), `data/`, `Cargo.lock`, the root manifest,
+  the bridge's manifest and `build.rs`, the bridge files that build the games and read the
+  engine (`harness.rs`, `jobs.rs`, `view.rs`, `stack_convert.rs`, `cache.rs`, as text without
+  their test module), the compiler, target, profile and features, and the engine's `FFB_*` /
+  `PARITY_*` environment (`FFB_FAST_*` left out; paths inside the checkout written relative to
+  it). Nothing of `crates/ffb-fast`, nothing of `convert.rs` / `codec.rs` / `runner.rs`. Text is
+  hashed with CRLF read as LF, so checkouts with other line endings agree.
+- **The conversion key** (stored inside the recording) covers what `convert.rs` makes of the
+  engine's game and the recording stores: `convert.rs`, `codec.rs`, `enum_maps.rs` and the
+  fast-core types they name, to the closure (`state.rs`, `board.rs`, `players.rs`, `props.rs`,
+  `enums.rs`, `geom.rs`, `pstate.rs`, `lib.rs`, the crate manifest), and the trap-door / named
+  re-roll constants.
+
+What a recording holds, in engine terms: game over, dice counts, the agent's action, the apply
+result, the step stack as the engine's JSON, the collections stream, the pushback lock, the
+coaches' settings, and per interval the engine's step runs, skill touches, prompt and reports
+(raw report JSON) plus the pregame's. In fast-core terms (the conversion key's): slot maps,
+converted positions and their tables (`codec.rs`), the kick-off check. The step JSON is still
+turned into fast-core entries at replay by the build's own code.
+
+How a run uses it (`cache_run.rs`):
+
+- same slow key, same conversion key: **hit**, only the fast core plays;
+- same slow key, other conversion key (a change of `convert.rs`, `codec.rs` or a position
+  type): **reconverted**: the engine plays the recorded actions again (no agent; the step JSON,
+  collections and settings come from the recording), the build converts its game, and every
+  dice count, game-over answer, side and apply result is checked against the recording (any
+  difference is a miss, played live and recorded again). The new conversion is stored when the
+  game ran without a difference, so the next run is a hit;
+- otherwise a miss: played live and recorded.
+
+`--ledger` now goes through the cache: the coverage ledger counts the recorded engine work of
+each interval with the replay's native decisions (`ledger::account`, shared with the live
+ledger game).
+
+Confirming: `--cache-confirm` plays every game answered from a recording live as well and
+compares the ledger and the engine's answers state by state (dice counts, actions, apply
+results, step JSON, collections, settings, the interval's work; hash-ordered JSON lists sorted).
+Any disagreement is counted in `CACHE ... mismatches=` (the live verdict is kept) and printed on
+stderr. Without it a replay that ends with a difference is still confirmed live. The `CACHE`
+line now also shows `conv=`, `reconverted=` and `engine_side_pct=` (hits + reconverted).
+
+Checked on this branch (`--threads 2`, cache `D:/ffb_fast/cache_v2`, runs under
+`D:/ffb_fast/runs_cache/`):
+
+| run | what | games | hits / reconverted / recorded | OUTs | differences | wall s |
+|---|---|---|---|---|---|---|
+| skill_record | live, recorded | 862 | 0 / 0 / 862 | 17 | 0 | 259.9 |
+| ind_record | inducement_same, recorded | 20 | 0 / 0 / 20 | 611 | 0 | 7.5 |
+| skill_rules_change | harmless change to `ffb-fast/src/rules.rs` | 862 | 862 / 0 / 0 | 17 | 0 | 7.1 |
+| ind_rules_change | same | 20 | 20 / 0 / 0 | 611 | 0 | 0.2 |
+| skill_confirm | `--cache-confirm` | 862 | 862 hits, confirmed 862, mismatches 0 | 17 | 0 | 250.4 |
+| ind_ledger_cache | `--ledger --cache` (ledger.tsv identical to the live `--ledger` run) | 20 | 20 / 0 / 0 | 611 | 0 | 0.3 (live 3.9) |
+| skill_ledger_cache | `--ledger --cache` (ledger.tsv identical to `cov12_skill_final`) | 862 | 862 / 0 / 0 | 17 | 0 | 9.7 |
+| skill_state_change | harmless change to `ffb-fast/src/state.rs` (conversion key moves) | 862 | 0 / 862 / 0 | 17 | 0 | 125.1 |
+| skill_state_change2 | the run after it | 862 | 862 / 0 / 0 | 17 | 0 | 7.4 |
+| ind_state_change | same change | 20 | 0 / 20 / 0 | 611 | 0 | 3.5 |
+
+The full matrix cold (record) and warm (hit) wall times are still to be measured. A hit costs
+about 1/35 of a live game on the skill set (7.1 s vs 259.9 s), a reconvert about 1/2 (125 s).
+
+Unit tests: `a_recording_of_another_conversion_is_converted_again` (a re-run that leaves the
+recording is a miss), `a_ledger_game_from_a_recording_counts_as_the_live_one`,
+`confirm_finds_a_recording_that_is_not_the_engine` (a changed interval step count passes a plain
+replay and is a mismatch under confirm), `the_keys_cover_the_engine_side_and_the_conversion_apart`.
+
 ## Cache
 
 Plain matchup lines keep their cache path (`KEY16/HOME-AWAY/AGENT-SEED.rec`) and identity
