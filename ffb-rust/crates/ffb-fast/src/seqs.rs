@@ -729,6 +729,23 @@ fn foul_build(seq: &mut Builder, params: &FoulParams) {
     seq.add(StepId::EndFouling, &[]);
 }
 
+/// `generator/bb2025/punt.rs` `Punt::build_sequence`: INIT_PUNT, the activation (failure END),
+/// PUNT_DIRECTION (end SCATTER_BALL), PUNT_DISTANCE, CATCH_SCATTER_THROW_IN (SCATTER_BALL),
+/// END_PUNT (END).
+pub fn punt(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], punt_build);
+}
+
+fn punt_build(seq: &mut Builder) {
+    let end = Label::END;
+    seq.add(StepId::InitPunt, &[(K::GotoLabelOnEnd, end as i32)]);
+    Activation::new(end).add_to(seq);
+    seq.add(StepId::PuntDirection, &[(K::GotoLabelOnEnd, Label::SCATTER_BALL as i32)]);
+    seq.add(StepId::PuntDistance, &[]);
+    seq.add_labelled(StepId::CatchScatterThrowIn, Label::SCATTER_BALL, &[]);
+    seq.add_labelled(StepId::EndPunt, end, &[]);
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
 /// id.
 pub struct ScatterPlayerParams {
@@ -1159,6 +1176,7 @@ mod tests {
         check("select_blitz_target", &[(), ()], |_| 0, |seq, _| select_blitz_target_build(seq));
         check("end_moving_ending_the_action", &[(), ()], |_| 0, |seq, _| end_moving_ending_the_action_build(seq));
         check("end_game", &[(), ()], |_| 0, |seq, _| end_game_build(seq));
+        check("punt", &[(), ()], |_| 0, |seq, _| punt_build(seq));
 
         let mut sets = Vec::new();
         for move_stack_len in [0, 1, 2, 9] {

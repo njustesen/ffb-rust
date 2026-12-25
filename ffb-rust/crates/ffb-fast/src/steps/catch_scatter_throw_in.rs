@@ -5,11 +5,12 @@
 //! `catch_ball_1121`, `handle_failed_catch`):
 //! - no mode: the next step, nothing changes;
 //! - the catches CATCH_ACCURATE_PASS, CATCH_HAND_OFF, CATCH_KICKOFF, CATCH_SCATTER,
-//!   CATCH_MISSED_PASS and CATCH_ACCURATE_PASS_EMPTY_SQUARE: nobody to catch, the ball bounces;
+//!   CATCH_PUNT, CATCH_MISSED_PASS and CATCH_ACCURATE_PASS_EMPTY_SQUARE: nobody to catch, the
+//!   ball bounces;
 //!   a catcher under a ball that is not in play or not moving, the ball bounces; a catcher
 //!   without tackle zones, FAILED_CATCH; else the catch roll (one D6 against the agility plus
 //!   the modifiers of [`catch_modifiers`]). A catch: the ball rests on the catcher, and END_TURN
-//!   for a hand-off or an accurate pass caught by the other team. A failed roll: the team
+//!   for a hand-off, an accurate pass or a punt caught by the other team. A failed roll: the team
 //!   re-roll offer for the catcher (`reroll::team_offer_any`); the step waits with the action
 //!   "Catch" and awaiting set, and the answer re-rolls (the team re-roll with its Loner roll)
 //!   or fails; a failure leaves the ball moving on the catcher's square in FAILED_CATCH;
@@ -45,7 +46,7 @@
 //!   ball still moving where it landed. In PROCESS a failed catch leaves the ball as it is;
 //! - a re-roll accept that names the Drive Bonus source (`steps::command`).
 //!
-//! Unported: the deflection modes, CATCH_PUNT, a throw-in from a square that is not
+//! Unported: the deflection modes, a throw-in from a square that is not
 //! on the edge (the engine step rolls and waits without a question); a ball in play
 //! without a coordinate; a catcher who is not under the ball after the catch choice (a
 //! catcher held from elsewhere); a diving catcher named who is not on the pitch;
@@ -151,6 +152,7 @@ pub mod mode {
     pub const CATCH_KICKOFF: i16 = 7;
     pub const CATCH_MISSED_BOMB: i16 = 8;
     pub const CATCH_MISSED_PASS: i16 = 9;
+    pub const CATCH_PUNT: i16 = 10;
     pub const CATCH_SCATTER: i16 = 11;
     pub const CATCH_THROW_IN: i16 = 12;
     pub const FAILED_CATCH: i16 = 15;
@@ -476,7 +478,7 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
                 pos.g.ball_moving = false;
             }
             reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::NONE);
-            if (m == mode::CATCH_HAND_OFF || m == mode::CATCH_ACCURATE_PASS)
+            if (m == mode::CATCH_HAND_OFF || m == mode::CATCH_ACCURATE_PASS || m == mode::CATCH_PUNT)
                 && pos.g.turn_mode != TurnMode::DumpOff
                 && is_home_slot(catcher) != pos.g.home_playing
             {
@@ -764,6 +766,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         | mode::CATCH_HAND_OFF
         | mode::CATCH_KICKOFF
         | mode::CATCH_SCATTER
+        | mode::CATCH_PUNT
         | mode::CATCH_MISSED_PASS
         | mode::CATCH_ACCURATE_PASS_EMPTY_SQUARE => match regular_catch(ctx, e, fx) {
             Caught::Mode(next) => next,
@@ -1151,8 +1154,8 @@ pub(crate) mod tests {
     }
 
     /// `catch_ball_with_standing_player_emits_catch_roll`: one D6 against the agility; a catch
-    /// leaves the ball at rest on the catcher. A hand-off caught by the other team ends the
-    /// turn.
+    /// leaves the ball at rest on the catcher. A hand-off, an accurate pass or a punt caught by
+    /// the other team ends the turn.
     #[test]
     fn a_catch_rests_the_ball_on_the_catcher() {
         // 5+: enough for a catch with the -1 of a scattered or missed ball.
@@ -1160,6 +1163,8 @@ pub(crate) mod tests {
         for (catcher, m, end_turn) in [
             (HOME, mode::CATCH_HAND_OFF, false),
             (AWAY, mode::CATCH_HAND_OFF, true),
+            (HOME, mode::CATCH_PUNT, false),
+            (AWAY, mode::CATCH_PUNT, true),
             (AWAY, mode::CATCH_ACCURATE_PASS, true),
             (AWAY, mode::CATCH_SCATTER, false),
             (HOME, mode::CATCH_MISSED_PASS, false),
@@ -1840,6 +1845,7 @@ pub(crate) mod tests {
                     | mode::CATCH_ACCURATE_PASS_EMPTY_SQUARE
                     | mode::CATCH_HAND_OFF
                     | mode::CATCH_MISSED_PASS
+                    | mode::CATCH_PUNT
                     | mode::CATCH_SCATTER
                     | mode::CATCH_THROW_IN
                     | mode::FAILED_CATCH

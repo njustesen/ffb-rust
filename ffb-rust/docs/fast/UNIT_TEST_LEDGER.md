@@ -42,14 +42,14 @@ How the matching was done:
 
 | Status | Tests | Share |
 |---|---|---|
-| Ported (P) | 1,177 | 52 % |
+| Ported (P) | 1,215 | 54 % |
 | PARTIAL | 0 | |
 | b: the step is ported, the test is missing | 1 | 0 % |
-| a: the path is not ported yet | 648 | 29 % |
+| a: the path is not ported yet | 610 | 27 % |
 | c: not applicable to the fast design | 444 | 20 % |
 | d: differential runner only | 0 | |
 
-Of the 1,826 core tests that apply (all but c), 1,177 are ported (64 %). The 648 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The Ball and Chain player placed prone and the pass's throw-in (12-25) moved 2 rows from a to P: 1 in block (step_breathe_fire.rs), 1 in pass (step_resolve_pass.rs). The dump-off and the interception terms (12-25: the offer, the DUMP_OFF pass, its interception and return; Cloud Burster against Very Long Legs; the Yoink candidate asked) moved 3 rows of pass from a to P (step_pass.rs 1, step_intercept.rs 2); outside the core, step/action/block/step_dump_off.rs got `the_answer_to_the_offer` and `the_end_of_the_dump_off_pass_restores_the_turn_mode` (6 engine names cited). The block family (12-24 night: Strip Ball, Watch Out!, `rightStuffCancelsTackle`, Grab in the dodge choice, the second chainsaw attack, the Ball & Chain move, block and injury) moved 4 rows of block from a to P: 3 in step_block_choice.rs, 1 in step_end_blocking.rs. Raising a dead player (12-24 evening) moved 2 rows of step_apothecary.rs from a to P. StepInitBlocking's wait and commands, the block-kind question and the Kick 'em / Putrid Regurgitation marks, and StepEndMoving's block defender, non-moving actions, dispatches and branch-5 tests (12-24) moved 20 rows from a to P: 6 in block, 14 in move. The chainsaw (12-24: StepBlockChainsaw's attack and kickback, StepFoulChainsaw, the chainsaw foul, the activation with and without a defender) moved 4 rows of step_block_chainsaw.rs from a to P. The DIVING_CATCH_CHOICE catcher choice (12-24) moved 3 rows of step_catch_scatter_throw_in.rs from a: 1 to P, 2 to c (they test the 3.2.0 DECLARE_DIVING_CATCH flow). The PickUp failures without a roll (no tackle zones, preventHoldBall / preventPickup) and the Drive Bonus accept on PickUp got fast tests with no engine counterpart. The foul of a victim with Iron Hard Skin and of a fouler or victim with a chainsaw (12-24) got fast tests from injury_type_foul.rs (outside the core: `iron_hard_skin_ignores_foul_assist_modifiers`, `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`, `non_chainsaw_foul_no_chainsaw_modifier`); the load of a waiting Bribes step (`bribes::load_waiting`) is a bridge path with fast tests only. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
+Of the 1,826 core tests that apply (all but c), 1,215 are ported (67 %). The 610 a rows wait for their path to be ported; the one b row is the bomb case of the Catch skill re-roll. The punt (12-25: the four punt steps, the Punt generator, CATCH_PUNT, the PUNT declaration and dispatches) moved 38 rows from a to P: 30 in punt, 2 in move (step_stand_up.rs, step_end_moving.rs), 1 in shared (step_end_selecting.rs), 5 in generators. The bomb on a Ball & Chain player (12-25, `injury::handle_bomb`) got `a_ball_and_chain_player_hit_skips_the_armour_roll` from injury_type_bomb_with_modifier.rs `ball_and_chain_skips_the_armour_roll_from_the_switch_on` (outside the core). The Ball and Chain player placed prone and the pass's throw-in (12-25) moved 2 rows from a to P: 1 in block (step_breathe_fire.rs), 1 in pass (step_resolve_pass.rs). The dump-off and the interception terms (12-25: the offer, the DUMP_OFF pass, its interception and return; Cloud Burster against Very Long Legs; the Yoink candidate asked) moved 3 rows of pass from a to P (step_pass.rs 1, step_intercept.rs 2); outside the core, step/action/block/step_dump_off.rs got `the_answer_to_the_offer` and `the_end_of_the_dump_off_pass_restores_the_turn_mode` (6 engine names cited). The block family (12-24 night: Strip Ball, Watch Out!, `rightStuffCancelsTackle`, Grab in the dodge choice, the second chainsaw attack, the Ball & Chain move, block and injury) moved 4 rows of block from a to P: 3 in step_block_choice.rs, 1 in step_end_blocking.rs. Raising a dead player (12-24 evening) moved 2 rows of step_apothecary.rs from a to P. StepInitBlocking's wait and commands, the block-kind question and the Kick 'em / Putrid Regurgitation marks, and StepEndMoving's block defender, non-moving actions, dispatches and branch-5 tests (12-24) moved 20 rows from a to P: 6 in block, 14 in move. The chainsaw (12-24: StepBlockChainsaw's attack and kickback, StepFoulChainsaw, the chainsaw foul, the activation with and without a defender) moved 4 rows of step_block_chainsaw.rs from a to P. The DIVING_CATCH_CHOICE catcher choice (12-24) moved 3 rows of step_catch_scatter_throw_in.rs from a: 1 to P, 2 to c (they test the 3.2.0 DECLARE_DIVING_CATCH flow). The PickUp failures without a roll (no tackle zones, preventHoldBall / preventPickup) and the Drive Bonus accept on PickUp got fast tests with no engine counterpart. The foul of a victim with Iron Hard Skin and of a fouler or victim with a chainsaw (12-24) got fast tests from injury_type_foul.rs (outside the core: `iron_hard_skin_ignores_foul_assist_modifiers`, `dirty_player_adds_armor_modifier` / `dirty_player_adds_injury_modifier`, `non_chainsaw_foul_no_chainsaw_modifier`); the load of a waiting Bribes step (`bribes::load_waiting`) is a bridge path with fast tests only. The Swoop flight, the thrown player in the crowd, The Ballista's offer and the swooping player's Right Stuff re-roll (12-24) moved 14 rows from a to P: 10 in ttm, 4 in skill behaviours. Throw and Kick Team-Mate (12-24: the kick, Swoop's question and answer, the eaten team-mate) moved 10 rows from a to P: 9 in ttm, 1 in generators. The jump (12-24: the roll, the team re-roll, the fall) moved 14 rows of step_jump.rs from a to P. Brawler and Pro in the block roll, the Catch skill re-roll and the Pitch Invasion (12-24) moved 11 rows from a: 10 to P, 1 to b (recounted 12-24 from the area rows; the step/bb2025 and core subtotal rows had missed the earlier 20-row move). Hypnotic Gaze, Breathe Fire and Hit and Run (12-24) moved 20 rows from a to P: 16 in block, 4 in move. The bombs (12-24) moved 51 rows from a to P: 37 in special, 13 in pass, 1 in shared. The 82 b, 2 PARTIAL and 15 d rows were closed on 2026-12-24 (Part 4): 70 got a fast test and became P, 21 turned out to be on unported branches (a), 8 are pinned to an older server revision or another edition (c).
 
 The core is the code the F14.3 item names: step/bb2025, step/generator/bb2025, skill_behaviour/bb2025.
 
@@ -63,26 +63,26 @@ Per area (core, step/bb2025 by directory):
 | Area | Tests | P | PARTIAL | b | a | c | d |
 |---|---|---|---|---|---|---|---|
 | block | 233 | 145 | 0 | 0 | 44 | 44 | 0 |
-| move | 272 | 191 | 0 | 0 | 43 | 38 | 0 |
+| move | 272 | 193 | 0 | 0 | 41 | 38 | 0 |
 | pass | 164 | 91 | 0 | 0 | 42 | 31 | 0 |
 | ttm | 169 | 122 | 0 | 0 | 17 | 30 | 0 |
 | kickoff | 113 | 59 | 0 | 0 | 28 | 26 | 0 |
-| shared | 379 | 243 | 0 | 1 | 78 | 57 | 0 |
+| shared | 379 | 244 | 0 | 1 | 77 | 57 | 0 |
 | special (bombs) | 53 | 37 | 0 | 0 | 8 | 8 | 0 |
 | start | 51 | 25 | 0 | 0 | 17 | 9 | 0 |
 | end | 44 | 6 | 0 | 0 | 26 | 12 | 0 |
 | foul | 33 | 23 | 0 | 0 | 2 | 8 | 0 |
 | inducements | 31 | 18 | 0 | 0 | 9 | 4 | 0 |
-| punt | 39 | 0 | 0 | 0 | 30 | 9 | 0 |
+| punt | 39 | 30 | 0 | 0 | 0 | 9 | 0 |
 | multiblock | 61 | 0 | 0 | 0 | 51 | 10 | 0 |
 | command | 30 | 12 | 0 | 0 | 5 | 13 | 0 |
 | root steps | 219 | 38 | 0 | 0 | 135 | 46 | 0 |
-| **step/bb2025** | **1,891** | **1,010** | **0** | **1** | **535** | **345** | **0** |
-| generators | 213 | 108 | 0 | 0 | 87 | 18 | 0 |
+| **step/bb2025** | **1,891** | **1,043** | **0** | **1** | **502** | **345** | **0** |
+| generators | 213 | 113 | 0 | 0 | 82 | 18 | 0 |
 | skill behaviours | 166 | 59 | 0 | 0 | 26 | 81 | 0 |
-| **Core total** | **2,270** | **1,177** | **0** | **1** | **648** | **444** | **0** |
+| **Core total** | **2,270** | **1,215** | **0** | **1** | **610** | **444** | **0** |
 
-Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, punt 30, Hail Mary 25, jump 13, Hit and Run 9), the absent generators (86), Saboteur, Swoop and The Ballista behaviours (22), and the unported branches of ported steps (the rest).
+Where the a rows sit: the unwired steps (root special-skill steps 135, multiblock 51, Hail Mary 25, jump 13, Hit and Run 9), the absent generators (81), Saboteur, Swoop and The Ballista behaviours (22), and the unported branches of ported steps (the rest).
 
 Confidence of the matching: see the end of Part 4.
 
@@ -156,10 +156,10 @@ Confidence of the matching: see the end of Part 4.
 
 ### step/bb2025/move_ (272 tests: P 173, a 61, c 38)
 
-**step_stand_up.rs** (20: P 17, a 1, c 2). Fast: `stand_up.rs`.
+**step_stand_up.rs** (20: P 18, c 2). Fast: `stand_up.rs`.
 - P: not_standing_up_returns_next_step_immediately, already_moved_returns_next_step_immediately, rolled_success_clears_standing_up_but_free_stand_up_does_not, a_stood_up_player_stays_moving_for_the_rest_of_the_activation (all cited); failure_goes_to_failure_label_with_end_player_action, failure_preserves_other_player_state_flags, failed_stand_up_blitz_sets_blitz_used, failed_stand_up_pass_sets_pass_used, failed_stand_up_throw_team_mate_sets_ttm_used (`a_failed_stand_up_without_a_re_roll_ends_the_action`, citing `handle_failed_stand_up`); failure_with_trr_offers_reroll_prompt, accept_reroll_then_success_returns_next_step, decline_reroll_goes_to_failure_label, declined_stand_up_reroll_does_not_consume_the_action (`the_team_re_roll_is_offered_and_answered`); set_parameter_goto_label_on_failure_accepted (`the_failure_label_is_stored`).
 - P (closed 12-24): a_rolled_stand_up_commits_the_target_selection (`a_rolled_stand_up_commits_the_target_selection`); pinned_and_successful_goes_to_label_without_end_player_action (`a_rolled_stand_up_succeeds_on_four`); pinned_and_failed_roll_still_offers_reroll (`a_pinned_player_whose_roll_fails_is_offered_the_re_roll`).
-- a: failed_stand_up_punt_sets_punt_used (punt is not ported).
+- P (12-25): failed_stand_up_punt_sets_punt_used (`a_failed_stand_up_without_a_re_roll_ends_the_action`).
 - c: roll_emits_stand_up_roll_report, failed_roll_still_emits_stand_up_roll_report.
 
 **step_shadowing.rs** (17: P 13, a 1, c 3). Fast: `shadowing.rs`.
@@ -211,10 +211,11 @@ Confidence of the matching: see the end of Part 4.
 - a (closed 12-24): seed27_ball_and_chain_crowd_push_no_turnover_and_rolls_bc_injury (a Ball & Chain player is unported).
 - c: unrecognised_parameter_returns_false.
 
-**step_end_moving.rs** (41: P 31, a 5, c 5). Fast: `end_moving.rs`.
+**step_end_moving.rs** (41: P 32, a 4, c 5). Fast: `end_moving.rs`.
 - P (12-24, branch 2, branch 3, every dispatch, the tests of branch 5): block_defender_id_pushes_block_sequence, set_parameter_block_defender_id_accepted, block_defender_without_option_does_not_set_defender_id, block_defender_with_option_enabled_but_player_lacks_alt_skill_does_not_set_defender_id (`a_block_defender_is_blocked`); block_action_when_not_moving_pushes_block_sequence, foul_action_when_not_moving_pushes_foul_sequence, pass_action_when_not_moving_pushes_pass_sequence (`a_non_moving_action_pushes_its_own_sequence`); handle_command_block_dispatches_player_action, handle_command_foul_dispatches_player_action, foul_command_passes_its_target_to_init_fouling, the_blitz_block_takes_the_command_defender_over_a_stale_game_defender (`a_dispatched_pass_or_hand_over_pushes_the_pass_sequence`, through the published dispatch and defender); hand_over_move_with_can_hand_over_pushes_move_sequence, hand_over_move_without_can_hand_over_falls_through_to_end_player_action, kick_team_mate_move_ignores_blitz_used_flag (`with_no_move_left_the_action_s_own_test_decides`).
 - P: start_returns_next_step, a_stale_defender_is_cleared_from_the_switch_on, end_turn_pushes_end_player_action_sequence, end_player_action_pushes_end_player_action_sequence (`end_player_action_pushes_the_end_sequence_and_clears_the_defender`); move_stack_pushes_move_sequence (`a_held_path_pushes_the_next_move_sequence`); blitz_move_action_with_stack_pushes_blitz_move_sequence, adjacent_target_blitz_move_pushes_blitz_move_sequence (`a_blitz_move_goes_on_with_the_blitz_move_sequence`); set_parameter_end_turn_accepted, set_parameter_feeding_allowed_accepted, set_parameter_move_stack_accepted, set_parameter_dispatch_player_action_accepted, feeding_allowed_defaults_to_true_when_not_set (`parameters_are_consumed_as_the_engine_does`, `feeding_allowed_goes_into_the_end_of_the_action`); handle_command_pass_dispatches_player_action, handle_command_hand_off_dispatches_player_action (`a_dispatched_pass_or_hand_over_pushes_the_pass_sequence`); handle_command_no_dispatch_action_falls_through (`no_move_left_ends_the_action`); secure_the_ball_failed_triggers_end_turn, secure_the_ball_succeeded_does_not_trigger_end_turn (`a_failed_secure_the_ball_ends_the_turn`).
-- a (the Punt sequence is not there; a chainsaw flag and a thrown player are not held; no command reaches the step): punt_action_when_not_moving_pushes_punt_sequence, a_chainsaw_foul_passes_the_flag_to_init_fouling, handle_command_throw_team_mate_dispatches_player_action, handle_command_kick_team_mate_dispatches_player_action, handle_command_use_skill_non_block_die_falls_through_to_execute_step.
+- P (12-25): punt_action_when_not_moving_pushes_punt_sequence (`a_non_moving_action_pushes_its_own_sequence`).
+- a (a chainsaw flag and a thrown player are not held; no command reaches the step): a_chainsaw_foul_passes_the_flag_to_init_fouling, handle_command_throw_team_mate_dispatches_player_action, handle_command_kick_team_mate_dispatches_player_action, handle_command_use_skill_non_block_die_falls_through_to_execute_step.
 - c: unrecognised_parameter_returns_false, secure_the_ball_failed_adds_player_event_report, no_player_event_report_when_secure_the_ball_succeeds, bb2020_block_sequences_have_no_pick_up_before_the_block_dice, a_bb2020_pass_move_sequence_contains_the_cloud_burster_hook (BB2020).
 
 ### step/bb2025/pass (164 tests: P 91, a 42, c 31)
@@ -433,10 +434,11 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - P: stars_mercenaries_and_staff_do_not_roll_from_the_switch_on (`a_star_does_not_roll`), start_returns_next, set_parameter_player_id_accepted (`the_parameters_fill_the_payload`), failed_roll_with_trr_available_offers_reroll_instead_of_next_step, declining_reroll_after_offer_finishes_step, accepting_reroll_consumes_trr_and_completes, failed_roll_without_trr_returns_next_step, getting_even_reroll_follows_the_acting_team (`a_failed_roll_offers_the_team_re_roll`, `a_failed_roll_without_an_offer_goes_on`).
 - c: json_round_trip, handle_command_returns_next (plumbing), start_adds_getting_even_roll_report, keyword_is_included_in_report, re_roll_dialog_names_getting_even.
 
-**step_end_selecting.rs** (28: P 23, a 5). Fast: `end_selecting.rs` (most cited).
+**step_end_selecting.rs** (28: P 24, a 4). Fast: `end_selecting.rs` (most cited).
 - P: start_returns_next, end_turn_true_pushes_end_player_action_sequence, end_player_action_true_pushes_sequence, ending_the_action_clears_the_multi_block_targets, check_forgo_propagated_to_end_player_action_sequence, dispatch_player_action_block_pushes_block_sequence, dispatch_player_action_pass_pushes_pass_sequence, dispatch_player_action_move_pushes_move_sequence, dispatch_player_action_foul_pushes_foul_sequence, dispatch_player_action_blitz_pushes_the_blitz_block_sequence_only, dispatch_player_action_stand_up_pushes_end_player_action, dispatch_player_action_stand_up_blitz_sets_blitz_used, dispatch_player_action_remove_confusion_sets_has_moved, dispatch_player_action_blitz_select_pushes_select_blitz_target, dispatch_player_action_blitz_move_pushes_blitz_move_sequence, set_parameter_block_defender_id, a_failed_blood_lust_discarding_a_delivered_stack_settles_the_debt, set_parameter_move_stack, set_parameter_check_forgo, set_parameter_dispatch_player_action, set_parameter_using_stab, set_parameter_block_targets.
 - P (closed 12-24): a_failed_blood_lust_with_no_delivered_stack_keeps_the_debt (`an_emptied_move_stack_settles_the_blood_lust_debt`, which cites it with a_failed_blood_lust_discarding_a_delivered_stack_settles_the_debt; the discard is `in_game`, 12-24).
-- a (`every_other_dispatch_is_unported`): dispatch_treacherous_pushes_select_first_special_last, dispatch_player_action_treacherous_pushes_two_sequences, dispatch_player_action_punt_pushes_punt_sequence, dispatch_player_action_furious_outburst_pushes_sequence, dispatch_player_action_throw_keg_pushes_throw_keg_sequence.
+- P (12-25): dispatch_player_action_punt_pushes_punt_sequence (`a_dispatched_punt_pushes_the_punt_sequence`).
+- a (`every_other_dispatch_is_unported`): dispatch_treacherous_pushes_select_first_special_last, dispatch_player_action_treacherous_pushes_two_sequences, dispatch_player_action_furious_outburst_pushes_sequence, dispatch_player_action_throw_keg_pushes_throw_keg_sequence.
 
 **step_take_root.rs** (19: P 13, c 6). Fast: `take_root.rs`.
 - P: prone_take_root_rolls_in_bb2016_but_not_bb2025 (BB2025 half), take_root_rolls_once_per_activation, no_acting_player_returns_next, kickoff_return_skips_roll, set_parameter_old_player_state_accepted, player_with_take_root_rolls_and_returns_next, already_rooted_skips_roll, did_not_start_standing_skips_roll, cancel_action_roots_player, cancel_action_blitz_move_to_blitz, cancel_action_pass_move_to_pass, always_returns_next_step_action.
@@ -568,13 +570,13 @@ Fast: `end_game.rs`. The end-game steps are ported for their flow and dice; the 
 - P (closed 12-24): a_used_up_wizard_is_not_offered (`a_window_that_offers_nothing_runs_to_the_end`, which cites it).
 - a (`a_window_that_offers_something_is_unported`): a_weather_mage_is_offered_at_the_start_of_the_turn_and_routes_to_the_mage_step, handle_command_sets_end_inducement_phase.
 
-### step/bb2025/punt (39 tests: a 30, c 9)
+### step/bb2025/punt (39 tests: P 30, c 9)
 
-The punt steps are not wired (the punt generator is absent).
-- step_init_punt.rs (10): a 8; c json_round_trip_matches_java_keys, seed16_punt_wait_emits_punt_target_prompt_with_orthogonal_squares (a prompt).
-- step_punt_direction.rs (12): a 9; c out_of_bounds_flag_adds_punt_direction_report, on_pitch_roll_adds_punt_direction_report, json_round_trip_matches_java_keys.
-- step_punt_distance.rs (10): a 7; c report_punt_distance_added_on_valid_step, no_punt_distance_report_without_direction, json_round_trip_matches_java_keys.
-- step_end_punt.rs (7): a 6; c json_round_trip_matches_java_keys.
+Fast: `steps/punt_steps.rs` (12-25), one module per step.
+- step_init_punt.rs (10: P 8, c 2). P: end_turn_goto_label, a_deselect_ends_the_player_action (`the_end_of_the_turn_and_the_deselect_go_to_the_label`); wrong_player_action_goto_end, punt_action_without_punt_skill_goes_to_label (`no_punt_goes_to_the_label`); punt_action_interior_waits_for_coord, with_coord_publishes_coordinate_to_and_from (`the_punter_waits_for_the_square_and_takes_it`); boundary_punter_is_asked_to_punt_to_the_crowd, punt_to_crowd_publishes_touchback (`a_boundary_punter_is_asked_and_may_punt_into_the_crowd`). c: json_round_trip_matches_java_keys, seed16_punt_wait_emits_punt_target_prompt_with_orthogonal_squares (a prompt; its squares are checked by `the_punter_waits_for_the_square_and_takes_it`).
+- step_punt_direction.rs (12: P 9, c 3). P: direction_rolled_and_published_on_pitch, an_in_bounds_direction_clears_out_of_bounds_from_the_switch_on, execute_step_marks_punt_used_on_turn_data, execute_step_marks_punt_skill_used, set_parameter_stores_coordinates (`the_direction_is_rolled_and_published`); out_of_bounds_flag_goto_label, set_parameter_touchback_sets_out_of_bounds, missing_coord_from_returns_next (`the_crowd_throws_in_and_no_square_is_the_next_step`); a_kick_answer_re_rolls_the_direction_with_kick_not_the_team_re_roll (`a_kick_answer_re_rolls_with_kick`). c: out_of_bounds_flag_adds_punt_direction_report, on_pitch_roll_adds_punt_direction_report, json_round_trip_matches_java_keys.
+- step_punt_distance.rs (10: P 7, c 3). P: a_kick_answer_re_rolls_the_distance_with_kick_not_the_team_re_roll (`a_kick_answer_re_rolls_with_kick`); on_pitch_publishes_catch_punt, an_on_pitch_landing_clears_out_of_bounds_from_the_switch_on, set_parameter_stores_fields, find_last_on_pitch_stops_at_boundary, missing_direction_returns_next, missing_coord_from_returns_next (`the_distance_lands_the_ball_or_throws_it_in`). c: report_punt_distance_added_on_valid_step, no_punt_distance_report_without_direction, json_round_trip_matches_java_keys.
+- step_end_punt.rs (7: P 6, c 1). P: default_start_pushes_end_player_action_sequence, set_parameter_catcher_id, set_parameter_end_turn, ball_out_of_bounds_ends_the_turn, set_parameter_player_id, handle_command_returns_next_step (`the_end_of_the_punt_pushes_end_player_action`). c: json_round_trip_matches_java_keys.
 
 ### step/bb2025/mutliblock (61 tests: a 51, c 10)
 
@@ -635,7 +637,7 @@ Only EndTurn, PlaceCarriedPlayer and SelectBlitzTarget are wired. The other 14 r
 - a: a_confirm_leaves_the_bribery_and_corruption_question_open (a command that does not answer the open gate), star_of_the_show_is_granted_after_the_new_half_starts, star_of_the_show_is_offered_on_a_touchdown_and_grants_a_drive_reroll, a_zapped_player_gets_his_original_player_back_at_the_half_end, a_sudden_death_touchdown_clears_the_ball_and_ends_the_game (overtime).
 - c: each_expiring_one_drive_re_roll_is_reported_in_java_s_order, the_turn_end_report_writes_the_whole_unzapped_player, a_touchdown_sends_the_touchdown_sound_apart_from_the_steps_sound, a_regular_turn_end_asks_for_the_fumbbl_gamestate_update, removing_dodgy_snack_updates_the_markings_from_the_switch_on (UI markings), bb2016_recovers_knockouts_before_the_secret_weapon_argue, casualty_secret_weapon_is_argued_and_banned_only_in_bb2016, set_parameter_returns_false.
 
-### step/generator/bb2025 (213 tests: P 107, a 88, c 18)
+### step/generator/bb2025 (213 tests: P 113, a 82, c 18)
 
 Fast builds sequences in `seqs.rs`. Its shape tests compare each sequence with the engine's, step by step: `the_kickoff_sequence_has_the_engines_shape`, `the_pass_sequence_has_the_engines_shape`, `the_block_sequence_has_the_engines_shape`, `the_select_sequence_has_the_engines_shape`, `the_activation_block_has_the_engines_shape`, `the_move_sequence_has_the_engines_shape`, `the_select_blitz_target_sequence_has_the_engines_shape`, `the_blitz_move_sequence_has_the_engines_shape`, `the_blitz_block_sequence_has_the_engines_shape`, `the_end_sequences_have_the_engines_shape`, and since 12-24 `the_throw_team_mate_sequence_has_the_engines_shape`, `the_foul_sequence_has_the_engines_shape`, `the_scatter_player_sequence_has_the_engines_shape`. An engine generator test about the steps, labels, order, count or parameters of one of those sequences is P.
 
@@ -656,7 +658,8 @@ Fast builds sequences in `seqs.rs`. Its shape tests compare each sequence with t
 | throw_team_mate.rs | 8 | 7 | 0 | 1 | 0 | P (closed 12-24): `the_throw_team_mate_sequence_has_the_engines_shape`; the engine's 25 steps (base revision) are 26 at 1121, DWARFEN_GRIT adds HANDLE_DROP_PLAYER_CONTEXT |
 | foul.rs | 5 | 4 | 0 | 1 | 0 | P (closed 12-24): `the_foul_sequence_has_the_engines_shape` |
 | scatter_player.rs | 6 | 5 | 1 | 0 | 0 | P (closed 12-24): `the_scatter_player_sequence_has_the_engines_shape` (the engine's 8 steps are 9 at 1121); scatter_player_with_swoop_has_9_steps (`the_scatter_player_sequence_with_swoop_starts_with_swoop`, 10 at 1121) |
-| auto_gaze_zoat, baleful_hex, black_ink, bomb, carried_player_scatter, catch_of_the_day, furious_outburst, ill_carry_you, look_into_my_eyes, multi_block, punt, raiding_party, special_effect, squig_rage, start_game, then_i_started_blastin, throw_a_rock, throw_keg, treacherous (19 files) | 86 | 0 | 86 | 0 | 0 | the generator is absent from fast |
+| punt.rs | 5 | 5 | 0 | 0 | 0 | P (12-25): punt_has_18_steps_with_activation, punt_ends_with_end_punt_labelled_end, punt_catch_scatter_is_labelled_scatter_ball, punt_starts_with_init_punt, punt_has_punt_direction_and_punt_distance (`the_punt_sequence_has_its_shape`; seqs.rs `every_generator_patches_to_what_it_builds_whole` checks the template) |
+| auto_gaze_zoat, baleful_hex, black_ink, bomb, carried_player_scatter, catch_of_the_day, furious_outburst, ill_carry_you, look_into_my_eyes, multi_block, raiding_party, special_effect, squig_rage, start_game, then_i_started_blastin, throw_a_rock, throw_keg, treacherous (18 files) | 81 | 0 | 81 | 0 | 0 | the generator is absent from fast |
 
 The 15 former d rows are P since 12-24 (the three shape tests above).
 

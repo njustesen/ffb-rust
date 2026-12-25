@@ -139,6 +139,12 @@ pub mod action {
     /// The engine's "CHAINSAW": the chainsaw roll of the acting player (`StepBlockChainsaw`,
     /// `StepFoulChainsaw`). No skill registers a source for it.
     pub const CHAINSAW: i16 = 27;
+    /// The engine's "PUNT_DIRECTION": the direction roll of the punter (`StepPuntDirection`).
+    /// Kick registers a source for it ([`skill_for`](super::skill_for)).
+    pub const PUNT_DIRECTION: i16 = 28;
+    /// The engine's "PUNT_DISTANCE": the distance roll of the punter (`StepPuntDistance`).
+    /// Kick registers a source for it ([`skill_for`](super::skill_for)).
+    pub const PUNT_DISTANCE: i16 = 29;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -170,6 +176,8 @@ pub const ACTION_NAMES: &[&str] = &[
     "Jump",
     "Kick Team-Mate",
     "Chainsaw",
+    "Punt Direction",
+    "Punt Distance",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -242,6 +250,8 @@ pub const fn skill_for(a: i16) -> Option<SkillId> {
         // (The bb2020 Mesmerizing Dance registers HYPNOTIC_GAZE too; the gaze step turns a
         // player with it away.)
         action::HYPNOTIC_GAZE => Some(SkillId::MesmerisingDance),
+        // Kick (skill_id.rs: `PUNT_DIRECTION`, `PUNT_DISTANCE`).
+        action::PUNT_DIRECTION | action::PUNT_DISTANCE => Some(SkillId::Kick),
         _ => None,
     }
 }
@@ -1363,8 +1373,10 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::CHAINSAW);
+        assert_eq!(ACTION_NAMES.len() as i16, action::PUNT_DISTANCE);
         assert_eq!(ACTION_NAMES[action::CHAINSAW as usize - 1], "Chainsaw");
+        assert_eq!(ACTION_NAMES[action::PUNT_DIRECTION as usize - 1], "Punt Direction");
+        assert_eq!(ACTION_NAMES[action::PUNT_DISTANCE as usize - 1], "Punt Distance");
         assert_eq!(ACTION_NAMES[action::JUMP as usize - 1], "Jump");
         assert_eq!(ACTION_NAMES[action::KICK_TEAM_MATE as usize - 1], "Kick Team-Mate");
         assert_eq!(ACTION_NAMES[action::PROJECTILE_VOMIT as usize - 1], "Projectile Vomit");

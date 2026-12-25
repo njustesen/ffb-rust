@@ -422,7 +422,8 @@ mod tests {
     }
 
     /// The failure without an offer: PRONE and inactive with the other bits kept, the action's
-    /// flag, END_PLAYER_ACTION, the failure label.
+    /// flag, END_PLAYER_ACTION, the failure label (`failed_stand_up_punt_sets_punt_used`: PUNT
+    /// marks PUNT_USED).
     #[test]
     fn a_failed_stand_up_without_a_re_roll_ends_the_action() {
         for (action, flag) in [

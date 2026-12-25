@@ -442,6 +442,10 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::pass(fx, &seqs::PassParams { target_coordinate });
             Flow::Next
         }
+        PlayerAction::Punt => {
+            seqs::punt(fx);
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -809,9 +813,18 @@ mod tests {
         }
     }
 
-    /// `dispatch_player_action_block_pushes_block_sequence` and its siblings (pass, foul,
-    /// blitz, blitz select, blitz move, punt, treacherous, throw keg, furious outburst): the
-    /// generators are not there. Every action outside the ported arms is unported and changes
+    /// `dispatch_player_action_punt_pushes_punt_sequence`: PUNT pushes the Punt sequence.
+    #[test]
+    fn a_dispatched_punt_pushes_the_punt_sequence() {
+        let mut c = acting(PlayerAction::Punt);
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::Punt));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, pushed_by(seqs::punt));
+        assert_eq!(pushed[0].step, StepId::InitPunt);
+    }
+
+    /// `dispatch_player_action_block_pushes_block_sequence` and its siblings (treacherous,
+    /// throw keg, furious outburst): the generators are not there. Every action outside the ported arms is unported and changes
     /// nothing.
     #[test]
     fn every_other_dispatch_is_unported() {
@@ -841,6 +854,7 @@ mod tests {
             PlayerAction::Pass,
             PlayerAction::HandOver,
             PlayerAction::ThrowBomb,
+            PlayerAction::Punt,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {

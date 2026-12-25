@@ -75,6 +75,10 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::RecheckExplodeSkill, &[K::CatcherId, K::Skip]),
     (StepId::ResolveBomb, &[K::CatcherId]),
     (StepId::EndBomb, &[K::EndTurn, K::CatcherId, K::BombExploded]),
+    (StepId::InitPunt, &[K::GotoLabelOnEnd]),
+    (StepId::PuntDirection, &[K::GotoLabelOnEnd, K::CoordinateTo, K::CoordinateFrom, K::Touchback]),
+    (StepId::PuntDistance, &[K::Direction, K::CoordinateFrom]),
+    (StepId::EndPunt, &[K::CatcherId, K::PlayerId, K::EndTurn, K::BallOutOfBounds]),
     (StepId::NextStep, &[]),
     (StepId::ConsumeParameter, &[K::InjuryResult]),
     (StepId::SpecialEffect, &[K::PlayerId, K::RollForEffect, K::GotoLabelOnFailure, K::SpecialEffectKey]),
@@ -399,7 +403,7 @@ mod tests {
         pairs.push(("InitSelecting".into(), "init_selecting".into()));
         pairs.push(("GotoLabel".into(), "goto_label".into()));
         assert!(pairs.len() > 100);
-        let files = ["steps/kickoff.rs", "steps/end_game.rs", "steps/pass_steps.rs", "steps/bomb_steps.rs", "rules.rs"];
+        let files = ["steps/kickoff.rs", "steps/end_game.rs", "steps/pass_steps.rs", "steps/bomb_steps.rs", "steps/punt_steps.rs", "rules.rs"];
         let mut checked = 0;
         let mut missing: Vec<String> = Vec::new();
         for (kind, module) in pairs {

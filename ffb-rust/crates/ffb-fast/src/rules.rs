@@ -179,6 +179,12 @@ pub mod act {
     /// order), `b` = 1 for the home team, 0 for the away team. Only `StepApothecary` takes it
     /// (the RAISE_DEAD prompt).
     pub const POSITION_SELECTION: u8 = 46;
+    /// `Action::Punt { coord }`: `a` its `Coord::pack` (as the command carries it, before the
+    /// step's transform). Only `StepInitPunt` takes it.
+    pub const PUNT: u8 = 47;
+    /// `Action::PuntToCrowd { punt_to_crowd }`: `a` = 1 to punt into the crowd. Only
+    /// `StepInitPunt` takes it.
+    pub const PUNT_TO_CROWD: u8 = 48;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /
@@ -326,6 +332,7 @@ mod tests {
         assert!(<R as Steps>::ported(StepId::GotoLabel));
         assert!(<R as Steps>::ported(StepId::InitSelecting));
         assert!(<R as Steps>::ported(StepId::Pass));
+        assert!(<R as Steps>::ported(StepId::InitPunt));
         assert!(!<R as Steps>::ported(StepId::HailMaryPass));
     }
 

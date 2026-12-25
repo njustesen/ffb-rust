@@ -80,6 +80,20 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
         format!("[{}{plain}]", held.join(" "))
     };
     match step {
+        StepId::SpecialEffect => {
+            use ffb_fast::props::prop;
+            let e = f.m.current().map(|e| e.p);
+            let hit = e.map_or(NO_SLOT, |p| if p[1] == 0 { NO_SLOT } else { (p[1] - 1) as u8 });
+            let bomber = pos.g.original_bombardier;
+            format!(
+                ", payload {:?}, hit {} niggling {}, bombardier spp {} other team {}",
+                e,
+                skills(hit, &[SkillId::ThickSkull, SkillId::Stunty]),
+                if hit == NO_SLOT { 0 } else { pos.players[hit as usize].niggling },
+                bomber != NO_SLOT && pos.players[bomber as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS),
+                bomber != NO_SLOT && hit != NO_SLOT && ffb_fast::board::is_home_slot(bomber) != ffb_fast::board::is_home_slot(hit),
+            )
+        }
         StepId::BlockChoice | StepId::BlockDodge | StepId::BlockRoll => {
             use ffb_fast::props::prop;
             let (d, a) = (pos.g.defender, pos.acting.slot);
@@ -996,6 +1010,15 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 declared as i16 | (map.slot(target)? as i16) << 8 | act::FIRED,
             ))
         }
+        // A punt: the declaration dispatches itself. A folded target is read by nothing
+        // (`StepInitSelecting::execute_step` hands one on only for the dispatches it lists).
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Punt, block_defender_id: _ } => {
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Punt as i16))
+        }
+        // The punt square, as the command carries it (`StepInitPunt` transforms it for the away
+        // team), and the punt-to-crowd answer.
+        EngineAction::Punt { coord } => Some(Action::new(act::PUNT, crate::convert::coord(*coord).ok()?.pack(), 0)),
+        EngineAction::PuntToCrowd { punt_to_crowd } => Some(Action::new(act::PUNT_TO_CROWD, *punt_to_crowd as i16, 0)),
         // The Hit and Run square. (Without one the engine step waits again; not mapped.)
         EngineAction::HitAndRun { coord: Some(c) } => Some(Action::new(act::HIT_AND_RUN, crate::convert::coord(*c).ok()?.pack(), 0)),
         // The Trickster square and the pick-up answer of a defender put on the moving ball.
@@ -1502,6 +1525,16 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     // them (`bribes::load_waiting`). (Below a waiting step it has not run yet and holds none.)
     if current.step == StepId::Bribes && !ffb_fast::steps::bribes::load_waiting(&pos, &mut current) {
         return Err("Bribes: the argue state is not in the stack JSON".into());
+    }
+    // `StepInitPunt::punt_to_crowd` has no JSON key. It is decided without a question for a
+    // punter off the boundary; on it, a waiting step may wait for the answer or hold it (`false`,
+    // at the square). A waiting InitPunt whose punter stands on the boundary is not entered.
+    if current.step == StepId::InitPunt {
+        let slot = pos.acting.slot;
+        let at = if slot == ffb_fast::board::NO_SLOT { ffb_fast::geom::Coord::NONE } else { pos.board.coord(slot) };
+        if at.is_some() && (at.y == 0 || at.y == 14 || at.x == 0 || at.x == 25) {
+            return Err("InitPunt: the punt-to-crowd answer is not in the stack JSON".into());
+        }
     }
     let resets =stack.entries().iter().filter(|e| e.step == StepId::ResetToMove).count();
     if resets > (current.step == StepId::InitThrowTeamMate) as usize

@@ -6,7 +6,8 @@
 //! No player: the next step. Else whether the player stands (not prone or stunned) and is
 //! active is read first; with `rollForEffect` one d6, the effect works on 4 or more, else the
 //! failure label. The bomb: the injury (`injury::handle_bomb`, the mode SPECIAL_EFFECT, no
-//! attacker) goes out in a steady-footing context with the deferred drop
+//! attacker; a Ball & Chain player's armour broken without dice) goes out in a steady-footing
+//! context with the deferred drop
 //! (`injury::Sfc::DropFromBomb`: the active flag from before and whether the drop causes the
 //! turnover, `causes_turnover`); the bomb's END_TURN waits for that drop.
 //!
@@ -235,6 +236,40 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut step(OPP, false), &mut fx), Flow::Next);
         assert!(matches!(context(&fx), Some(Sfc::DropFromBomb { was_active: false, causes_turnover: false, .. })));
+    }
+
+    /// injury_type_bomb_with_modifier.rs `ball_and_chain_skips_the_armour_roll_from_the_switch_on`:
+    /// a Ball & Chain player hit by the bomb has his armour broken without dice; the injury roll
+    /// (2 dice, more for a casualty); his STUNNED is a KNOCKED_OUT without the apothecary.
+    #[test]
+    fn a_ball_and_chain_player_hit_skips_the_armour_roll() {
+        let mut kinds = [false; 2];
+        for seed in 0..60 {
+            let mut c = game(seed);
+            let mut set = SkillSet::EMPTY;
+            set.insert(SkillId::BallAndChain);
+            c.pos.players[MATE as usize].set_skills(set);
+            c.pos.turn[0].apothecaries = 1;
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut step(MATE, false), &mut fx), Flow::Next);
+            let Some(Sfc::DropFromBomb { injury, .. }) = context(&fx) else { panic!() };
+            assert!(injury.armor_broken);
+            assert_ne!(injury.base, crate::pstate::STUNNED);
+            let mut d = SeededDice::new(seed);
+            let total = d.d6(RollKind::Injury) + d.d6(RollKind::Injury);
+            if total <= 9 {
+                // No armour dice: the injury dice are the first two; 7 or less is STUNNED, made
+                // a KNOCKED_OUT.
+                assert_eq!(c.dice.calls, 2, "{seed}");
+                assert_eq!(injury.base, crate::pstate::KNOCKED_OUT);
+                assert!(!injury.request);
+                kinds[0] = true;
+            } else {
+                assert!(injury.is_casualty() && injury.request);
+                kinds[1] = true;
+            }
+        }
+        assert_eq!(kinds, [true, true]);
     }
 
     /// The other effects and the bombardier who gets SPP are not played; the parameters

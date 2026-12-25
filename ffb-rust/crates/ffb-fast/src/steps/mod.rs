@@ -174,6 +174,8 @@ pub mod pass_steps;
 use pass_steps::{animosity, bombardier, dispatch_passing, hand_over, intercept, missed_pass, pass, pass_block, resolve_pass};
 pub mod bomb_steps;
 use bomb_steps::{end_bomb, init_bomb, recheck_explode_skill, resolve_bomb};
+pub mod punt_steps;
+use punt_steps::{end_punt, init_punt, punt_direction, punt_distance};
 pub mod next_step;
 pub mod special_effect;
 // The kick-off.
@@ -543,6 +545,10 @@ wired! {
     RecheckExplodeSkill => recheck_explode_skill,
     ResolveBomb => resolve_bomb,
     EndBomb => end_bomb,
+    InitPunt => init_punt,
+    PuntDirection => punt_direction,
+    PuntDistance => punt_distance,
+    EndPunt => end_punt,
     NextStep => next_step,
     ConsumeParameter => consume_parameter,
     SpecialEffect => special_effect,
@@ -600,6 +606,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The Trickster square and the pick-up answer: only StepTrickster reads them.
     if matches!(a.kind, crate::rules::act::TRICKSTER_MOVE | crate::rules::act::PICK_UP_CHOICE) && e.step != StepId::Trickster {
+        return Flow::Unported;
+    }
+    // The punt square and the punt-to-crowd answer: only StepInitPunt reads them.
+    if matches!(a.kind, crate::rules::act::PUNT | crate::rules::act::PUNT_TO_CROWD) && e.step != StepId::InitPunt {
         return Flow::Unported;
     }
     // The swoop square: only StepSwoop reads it.
@@ -748,6 +758,10 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::InitPassing => init_passing::command(ctx, e, a, fx),
         StepId::RecheckExplodeSkill => recheck_explode_skill::command(ctx, e, a, fx),
         StepId::DumpOff => dump_off::command(ctx, e, a, fx),
+        StepId::InitPunt => init_punt::command(ctx, e, a, fx),
+        StepId::PuntDirection => punt_direction::command(ctx, e, a, fx),
+        StepId::PuntDistance => punt_distance::command(ctx, e, a, fx),
+        StepId::EndPunt => end_punt::command(ctx, e, a, fx),
         _ => Flow::Unported,
     }
 }

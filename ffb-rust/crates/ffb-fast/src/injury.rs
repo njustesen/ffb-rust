@@ -1232,25 +1232,34 @@ pub fn handle_chainsaw<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
 /// `injury_type_bomb_with_modifier.rs`): the armour roll (**D6, D6**, `do_armor_roll`); BB2025
 /// has no BOMB armour or injury modifier (Iron Hard Skin's marker is worth 0), so armour the
 /// dice did not break places the player PRONE; broken, the injury roll with the defender's
-/// injury modifiers (Stunty and Thick Skull as [`injury_roll`] applies them).
+/// injury modifiers (Stunty and Thick Skull as [`injury_roll`] applies them). A Ball & Chain
+/// defender (`placedProneCausesInjuryRoll`, BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL) has his armour
+/// broken without dice; `convertStunToKO` makes a STUNNED a KNOCKED_OUT, and such a knocked-out
+/// Ball & Chain player gets no apothecary (`evaluate_injury_context`, as [`handle_block`]).
 ///
-/// `None`, no die drawn: a defender who is not plain but for a chainsaw (the bomb adds no
-/// armour modifier) or who has a niggling injury (its injury modifier is not held); and as
-/// [`handle_fall`] for the outcome.
+/// `None`, no die drawn: a defender who is not plain but for a chainsaw and those two
+/// properties (the bomb adds no armour modifier) or who has a niggling injury (its injury
+/// modifier is not held); and as [`handle_fall`] for the outcome.
 pub fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
     if defender as usize >= SLOTS {
         return None;
     }
     let d = &ctx.pos.players[defender as usize];
-    if !plain_but_chainsaw(d) || d.niggling > 0 {
+    let ball_and_chain = d.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
+    let convert_stun = d.has_prop(prop::CONVERT_STUN_TO_K_O);
+    let held = !(d.has_skill(SkillId::DwarfenGrit)
+        || d.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
+        || d.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
+        || d.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS));
+    if !held || d.niggling > 0 {
         return None;
     }
     let hit = Injury { defender, mode: ApothecaryMode::SpecialEffect, kind: kind::BOMB, ..Injury::FALL };
-    if !armour_roll(ctx, defender, 0) {
+    if !ball_and_chain && !armour_roll(ctx, defender, 0) {
         return evaluated(&ctx.pos, hit);
     }
     let base = injury_roll(ctx, defender, 0)?;
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 
 /// `handle_injury` for `InjuryTypeBlock` in the mode USE_ARMOUR_MODIFIERS_ONLY_AGAINST_TEAM_MATES

@@ -12,8 +12,6 @@
 //! and the defender is set. A prone thrower passes the throw team-mate test only under
 //! `allowSpecialActionsFromProne`.
 //!
-//! Unported: the Punt sequence.
-//!
 //! Payload: end turn (bit 0) and the blood lust action (bits 8 to 14), end player action (bit
 //! 0) and the block defender (bits 8 to 14), feeding allowed (the value + 1; 0 = `None`),
 //! whether a move stack is held (the squares are `Ctx::path`), check forgo, the dispatched
@@ -136,8 +134,7 @@ fn dispatch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 }
 
 /// `push_sequence_for_player_action(action, .., block_defender_id)`: `Some` when the action
-/// has a sequence of its own (pushed; `Flow::Unported` for the Punt sequence, which is not
-/// there), `None` when it has none. The step's chainsaw flag, block kinds and thrown player are
+/// has a sequence of its own (pushed), `None` when it has none. The step's chainsaw flag, block kinds and thrown player are
 /// never held (a parameter that sets one answers `Recv::Unknown`): false / none.
 fn push_for_action(e: &Entry, fx: &mut Fx, action: PlayerAction, defender: Slot) -> Option<Flow> {
     match action {
@@ -169,8 +166,7 @@ fn push_for_action(e: &Entry, fx: &mut Fx, action: PlayerAction, defender: Slot)
                 &MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: bloodlust_of(e) },
             );
         }
-        // The Punt sequence is not there.
-        PlayerAction::Punt => return Some(Flow::Unported),
+        PlayerAction::Punt => seqs::punt(fx),
         _ => return None,
     }
     Some(Flow::Next)
@@ -798,11 +794,11 @@ mod tests {
     /// `pass_action_when_not_moving_pushes_pass_sequence` and the GAZE arm of
     /// `push_sequence_for_player_action`: a non-moving action pushes its own sequence (the
     /// defender: none, the game's was just cleared); GAZE the Move sequence with the Blood Lust
-    /// action. (`punt_action_when_not_moving_pushes_punt_sequence`: the Punt sequence is not
-    /// there.)
+    /// action; `punt_action_when_not_moving_pushes_punt_sequence`: PUNT the Punt sequence.
     #[test]
     fn a_non_moving_action_pushes_its_own_sequence() {
-        let cases: [(PlayerAction, fn(&mut Fx)); 5] = [
+        let cases: [(PlayerAction, fn(&mut Fx)); 6] = [
+            (PlayerAction::Punt, seqs::punt),
             (PlayerAction::Block, |fx| seqs::block(fx, &seqs::BlockParams { block_defender: NO_SLOT })),
             (PlayerAction::Pass, |fx| seqs::pass(fx, &seqs::PassParams { target_coordinate: Coord::NONE })),
             (PlayerAction::Foul, |fx| seqs::foul(fx, &seqs::FoulParams { defender: NO_SLOT, using_chainsaw: false })),
@@ -837,11 +833,6 @@ mod tests {
             build(&mut want);
             assert_eq!(pushed, want.pushed().to_vec(), "{action:?}");
         }
-        // The Punt sequence is not there.
-        let mut c = ctx();
-        mover(&mut c, Coord::new(5, 5), 6, 1);
-        c.pos.acting.action = Some(PlayerAction::Punt);
-        assert_eq!(run(&mut c, &mut Entry::new(StepId::EndMoving)).0, Flow::Unported);
     }
 
     /// `block_defender_id_pushes_block_sequence`, `set_parameter_block_defender_id_accepted`,
