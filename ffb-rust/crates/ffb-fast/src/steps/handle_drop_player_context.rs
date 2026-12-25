@@ -158,7 +158,14 @@ fn play<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: DropCtx) -> Fl
     } else if !c.already_dropped && c.end_turn_without_knockdown && c.end_turn {
         fx.publish(ParamKey::EndTurn, 1);
     }
-    fx.publish(ParamKey::InjuryResult, c.injury.pack());
+    // The Treacherous stab's result is the engine's plain stab from here on (its kind only says
+    // that its context has no label).
+    let result = if c.injury.kind == crate::injury::kind::TREACHEROUS {
+        Injury { kind: crate::injury::kind::STAB, ..c.injury }
+    } else {
+        c.injury
+    };
+    fx.publish(ParamKey::InjuryResult, result.pack());
     let pos = &mut ctx.pos;
     let jumping = pos.acting.flag(ap::JUMPING);
     if update_move_squares(pos, jumping).is_err() {

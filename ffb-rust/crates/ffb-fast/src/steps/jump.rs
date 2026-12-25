@@ -218,7 +218,8 @@ fn handle_failure(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
 }
 
 /// `handle_command_1121`: the answer to the re-roll offer (an accept keeps the team source, a
-/// decline clears it); the step runs again.
+/// decline clears it); the step runs again. Another command (a move, a follow-up, ...) changes
+/// nothing and the step waits on (`_ => StepOutcome::cont()`).
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     if reroll::action_of(e.p[RR], 0) != action::JUMP {
         return Flow::Unported;
@@ -227,7 +228,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // A bare accept is the offered team re-roll.
         act::USE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::TEAM),
         act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::NONE),
-        _ => return Flow::Unported,
+        // The skill answer (a pending free modifier skill) and the player choice (Diving
+        // Tackle) are not held.
+        act::USE_SKILL | act::SELECT_PLAYER | act::SELECT_NONE => return Flow::Unported,
+        // Any other command: the engine's last arm waits on, nothing changes.
+        _ => return Flow::Continue,
     }
     start(ctx, e, fx)
 }
@@ -405,6 +410,10 @@ mod tests {
         assert_eq!((reroll::action_of(e.p[RR], 0), reroll::source_of(e.p[RR], 0)), (action::JUMP, source::NONE));
         assert_eq!(e.p[RR] >> STATUS_SHIFT & 7, WAITING_FOR_RE_ROLL);
         assert!(published(&fx).is_empty());
+        // Another command (a move) at the offer: the engine's last arm waits on, nothing changes.
+        let mut m = e;
+        assert_eq!(command(&mut c, &mut m, &Action::new(act::MOVE, 0, 0), &mut fx), Flow::Continue);
+        assert!(m == e && published(&fx).is_empty());
         // Declined: the fall, no die, the re-roll kept.
         let mut d = e;
         assert_eq!(command(&mut c, &mut d, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Goto(Label::STEADY_FOOTING));

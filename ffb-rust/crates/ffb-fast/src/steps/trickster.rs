@@ -1,7 +1,7 @@
-//! bb2025 `StepTrickster`: `ffb-engine/src/step/bb2025/block/step_trickster.rs`, in full
-//! except a step built with a TARGET_PLAYER_ID (unported).
+//! bb2025 `StepTrickster`: `ffb-engine/src/step/bb2025/block/step_trickster.rs`, in full.
 //!
-//! The offer: the targeted player is the game's defender. Without one, or with one without
+//! The offer: the targeted player is the TARGET_PLAYER_ID the step was built with (the gaze
+//! sequences), else the game's defender. Without one, or with one without
 //! tackle zones, the skill is not used. Not asked yet: a defender with the skill, the trigger
 //! met (a gaze attempt for HYPNOTIC_GAZE; for BLOCK a block kind that replaces the block, or an
 //! attacker without the cancelling skill) gets the eligible squares worked out (below); none:
@@ -39,13 +39,12 @@
 //! square (taken when it is eligible) and CLIENT_END_TURN (the leave and the next step, at
 //! once). Every other command reruns the step.
 //!
-//! Payload: the action status (0 = waiting for the skill use) and the trigger (0 = BLOCK, as
-//! `seqs::trickster_trigger`); word 2 the OLD_DEFENDER_STATE (`PState::to_word`, 0 = none);
+//! Payload: the action status (0 = waiting for the skill use) and the trigger (bits 0-1, 0 =
+//! BLOCK, as `seqs::trickster_trigger`; bits 2-8 the TARGET_PLAYER_ID, slot + 1); word 2 the OLD_DEFENDER_STATE (`PState::to_word`, 0 = none);
 //! word 3 ([`KINDS`]) bits 0-4: using stab, chainsaw, vomit, breathe fire, chomp; word 4
 //! ([`FLAGS`]): `using_trickster` (bits 0-1: 0 not asked, 1 no, 2 yes), `attempt_pick_up`
 //! (bits 2-3, likewise), `with_ball` (bit 4), the squares (bit 5), the last turn mode (bits
-//! 8-13, discriminant + 1, 0 = none); word 5 the chosen square ([`sq_word`]). `phase` bit 7: a
-//! TARGET_PLAYER_ID was given.
+//! 8-13, discriminant + 1, 0 = none); word 5 the chosen square ([`sq_word`]).
 
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::Dice;
@@ -62,7 +61,7 @@ use crate::steps::block_ball_and_chain::{state_word, word_state};
 use crate::steps::catch_scatter_throw_in::mode as catch_mode;
 use crate::steps::end_turn::set_turn_mode;
 use crate::steps::hit_and_run::TURN_MODE_NAMES;
-use crate::steps::{sq_word, word_sq, Field, FieldKind, NO_PLAYER};
+use crate::steps::{sq_word, word_sq, Field, FieldKind};
 
 pub const STATUS: usize = 0;
 pub const TRIGGER: usize = 1;
@@ -95,12 +94,28 @@ pub const F_SQUARES: i16 = 1 << 5;
 pub const LAST_SHIFT: u8 = 8;
 pub const LAST_MASK: i16 = 0x3f << 8;
 
-/// A TARGET_PLAYER_ID was given at build time (the player himself is not held).
-pub const PH_TARGET_GIVEN: u8 = 1 << 7;
+/// The TARGET_PLAYER_ID given at build time: slot + 1 in bits 2-8 of [`TRIGGER`] (0 = none).
+pub const TARGET_SHIFT: u8 = 2;
+const TRIGGER_MASK: i16 = 3;
+
+/// The trigger (`seqs::trickster_trigger`).
+fn trigger(e: &Entry) -> i32 {
+    (e.p[TRIGGER] & TRIGGER_MASK) as i32
+}
+
+/// The targeted player (`execute_step`: the TARGET_PLAYER_ID when one is given, else the game's
+/// defender).
+fn target(pos: &Position, e: &Entry) -> crate::board::Slot {
+    match (e.p[TRIGGER] >> TARGET_SHIFT) & 0x7f {
+        0 => pos.g.defender,
+        t => (t - 1) as crate::board::Slot,
+    }
+}
 
 pub const FIELDS: &[Field] = &[
     Field::new("status", STATUS, FieldKind::Names(&["WAITING_FOR_SKILL_USE", "SKILL_CHOICE_YES"]), 0),
-    Field::new("tricksterTrigger", TRIGGER, FieldKind::Names(&["BLOCK", "HYPNOTIC_GAZE", "STAR_PLAYER_RULE"]), 0),
+    Field::new("tricksterTrigger", TRIGGER, FieldKind::Names(&["BLOCK", "HYPNOTIC_GAZE", "STAR_PLAYER_RULE"]), 0).packed(0, 2),
+    Field::new("targetPlayerId", TRIGGER, FieldKind::Player, 0).plus_one().packed(TARGET_SHIFT, 7),
     Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::bit("usingStab", KINDS, 0),
     Field::bit("usingChainsaw", KINDS, 1),
@@ -114,7 +129,7 @@ pub const FIELDS: &[Field] = &[
     Field::new("lastTurnMode", FLAGS, FieldKind::Names(TURN_MODE_NAMES), 0).plus_one().packed(LAST_SHIFT, 6),
     Field::square("coordinateTo", TO),
 ];
-pub const UNSET: &[&str] = &["targetPlayerId"];
+pub const UNSET: &[&str] = &[];
 
 fn tri(e: &Entry, shift: u8) -> i16 {
     (e.p[FLAGS] >> shift) & 3
@@ -178,10 +193,7 @@ const NO_SQ: MoveSq = MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 };
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    if e.phase & PH_TARGET_GIVEN != 0 {
-        return Flow::Unported;
-    }
-    let defender = ctx.pos.g.defender;
+    let defender = target(&ctx.pos, e);
     let defender_state = if defender == NO_SLOT { PState(0) } else { ctx.pos.board.state(defender).unwrap_or(PState(0)) };
     if defender == NO_SLOT || !defender_state.has_tacklezones() {
         set_tri(e, USING_SHIFT, NO);
@@ -195,13 +207,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
 /// The skill not asked yet: the conditions, the squares, the wait for the answer.
 fn offer(pos: &Position, e: &mut Entry) -> Flow {
-    let defender = pos.g.defender;
+    let defender = target(pos, e);
     let defender_has_trickster = pos.players[defender as usize].has_prop(prop::CAN_MOVE_BEFORE_BEING_BLOCKED);
     let attacker = pos.acting.slot;
     let attacker_cancels =
         attacker != NO_SLOT && has_skill_with_prop(&pos.players[attacker as usize], prop::CANCELS_CAN_MOVE_BEFORE_BEING_BLOCKED);
     let replaces_block = e.p[KINDS] != 0;
-    let trigger = e.p[TRIGGER] as i32;
+    let trigger = trigger(e);
     if !(defender_has_trickster
         && (trigger != trickster_trigger::HYPNOTIC_GAZE || is_gaze_attempted(pos))
         && (trigger != trickster_trigger::BLOCK || replaces_block || !attacker_cancels))
@@ -240,7 +252,7 @@ fn used<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         pos.move_squares.replace(&squares[..n]);
         return Flow::Continue;
     }
-    let def = ctx.pos.g.defender;
+    let def = target(&ctx.pos, e);
     let (mut pos, mut entry) = (ctx.pos, *e);
     let to = word_sq(e.p[TO]);
     if entry.p[STATUS] != SKILL_CHOICE_YES {
@@ -278,7 +290,7 @@ fn used<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if let Some(s) = released {
         fx.publish(ParamKey::OldDefenderState, s.0 as i32);
     }
-    let block = e.p[TRIGGER] as i32 == trickster_trigger::BLOCK;
+    let block = trigger(e) == trickster_trigger::BLOCK;
     if block {
         fx.publish(ParamKey::DefenderPosition, to.pack() as i32);
     }
@@ -308,7 +320,7 @@ fn leave(pos: &mut Position, e: &Entry) -> bool {
     if let Some(m) = last_turn_mode(e) {
         set_turn_mode(pos, m);
     }
-    if e.p[TRIGGER] as i32 == trickster_trigger::STAR_PLAYER_RULE {
+    if trigger(e) == trickster_trigger::STAR_PLAYER_RULE {
         let jumping = pos.acting.flag(ap::JUMPING);
         return crate::moves::update_move_squares(pos, jumping).is_ok();
     }
@@ -353,14 +365,6 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     flow
 }
 
-fn set_bit(e: &mut Entry, bit: u8, v: i32) {
-    if v != 0 {
-        e.phase |= bit;
-    } else {
-        e.phase &= !bit;
-    }
-}
-
 fn set_kind(e: &mut Entry, bit: i16, v: i32) {
     if v != 0 {
         e.p[KINDS] |= bit;
@@ -389,8 +393,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 /// `init_parameter`: TRICKSTER_TRIGGER and TARGET_PLAYER_ID only, and only at build time.
 pub fn init_param(e: &mut Entry, p: &Param) {
     match p.key {
-        ParamKey::TricksterTrigger => e.p[TRIGGER] = p.v as i16,
-        ParamKey::TargetPlayerId => set_bit(e, PH_TARGET_GIVEN, (p.v != NO_PLAYER as i32) as i32),
+        ParamKey::TricksterTrigger => e.p[TRIGGER] = (e.p[TRIGGER] & !TRIGGER_MASK) | (p.v as i16 & TRIGGER_MASK),
+        ParamKey::TargetPlayerId => {
+            let t = if (0..crate::board::SLOTS as i32).contains(&p.v) { p.v as i16 + 1 } else { 0 };
+            e.p[TRIGGER] = (e.p[TRIGGER] & !(0x7f << TARGET_SHIFT)) | (t << TARGET_SHIFT);
+        }
         _ => {}
     }
 }
@@ -403,6 +410,7 @@ mod tests {
     use crate::props::PropSet;
     use crate::pstate::{BIT_ACTIVE, BIT_CHOMPED, BIT_CONFUSED, PRONE, STANDING};
     use crate::state::SkillSet;
+    use crate::steps::NO_PLAYER;
 
     const ATT: u8 = 1;
     const DEF: u8 = 40;
@@ -531,19 +539,37 @@ mod tests {
         assert_eq!(run(&mut ctx, &mut e), Flow::Continue);
     }
 
-    /// `using_trickster_false_returns_next_step`; a step built for a target player is unported.
+    /// `using_trickster_false_returns_next_step`.
     #[test]
     fn the_stored_answers_decide() {
         let mut ctx = trickster();
         let mut e = entry(trickster_trigger::BLOCK);
         set_tri(&mut e, USING_SHIFT, NO);
         assert_eq!(run(&mut ctx, &mut e), Flow::Next);
-        let mut ctx = game(PlayerAction::Block, &[], &[]);
-        let mut e = entry(trickster_trigger::BLOCK);
+    }
+
+    /// `trigger_and_target_are_init_parameters` and
+    /// `star_player_rule_moves_the_target_and_restores_move_squares`: a step built
+    /// with a TARGET_PLAYER_ID offers to that player, not to the game's defender, and moves him;
+    /// the trigger keeps its bits; NO_PLAYER is no target.
+    #[test]
+    fn a_target_player_is_the_targeted_player() {
+        let mut ctx = game(PlayerAction::Block, &[], &[SkillId::Trickster]);
+        ctx.pos.g.defender = NO_SLOT;
+        let mut e = entry(trickster_trigger::STAR_PLAYER_RULE);
         init_param(&mut e, &Param { key: ParamKey::TargetPlayerId, v: NO_PLAYER as i32 });
-        assert_eq!(run(&mut ctx, &mut e), Flow::Next);
+        assert_eq!(run(&mut ctx, &mut e.clone()), Flow::Next);
         init_param(&mut e, &Param { key: ParamKey::TargetPlayerId, v: DEF as i32 });
-        assert_eq!(run(&mut ctx, &mut e), Flow::Unported);
+        assert_eq!((trigger(&e), target(&ctx.pos, &e)), (trickster_trigger::STAR_PLAYER_RULE, DEF));
+        assert_eq!(run(&mut ctx, &mut e), Flow::Continue);
+        assert_eq!(use_skill(&mut ctx, &mut e), Flow::Continue);
+        let to = ctx.pos.move_squares.as_slice()[0].c;
+        let (flow, _) = cmd(&mut ctx, &mut e, Action::new(act::TRICKSTER_MOVE, to.pack(), 0));
+        assert_ne!(flow, Flow::Unported);
+        assert_eq!(ctx.pos.board.coord(DEF), to);
+        // A trigger given after the target keeps it.
+        init_param(&mut e, &Param { key: ParamKey::TricksterTrigger, v: trickster_trigger::HYPNOTIC_GAZE });
+        assert_eq!((trigger(&e), target(&ctx.pos, &e)), (trickster_trigger::HYPNOTIC_GAZE, DEF));
     }
 
     /// `trickster_move_choice_emits_trickster_move_prompt`: used, the step waits for the square:

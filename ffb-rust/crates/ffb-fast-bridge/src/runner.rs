@@ -80,6 +80,13 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
         format!("[{}{plain}]", held.join(" "))
     };
     match step {
+        StepId::PlaceBall | StepId::Jump => format!(
+            ", payload {:?}, home playing {}, acting slot {}, stack {:?}",
+            f.m.current().map(|e| e.p),
+            pos.g.home_playing,
+            pos.acting.slot,
+            f.m.current().map(|e| e.step)
+        ),
         StepId::SpecialEffect => {
             use ffb_fast::props::prop;
             let e = f.m.current().map(|e| e.p);
@@ -470,6 +477,9 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // The keg (`StepThrowKeg::hit_player`), without an attacker, mode DEFENDER (the round
         // trip refuses another).
         Some("kegHit") if o.get("attackerId").is_none_or(Value::is_null) => kind::KEG_HIT,
+        // The blast (`StepThenIStartedBlastin::hit_player`), without an attacker, mode DEFENDER
+        // (the round trip refuses another).
+        Some("startedBlastin") if o.get("attackerId").is_none_or(Value::is_null) => kind::BLASTIN,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -1000,6 +1010,9 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                     "" => f.absent,
                     l => label_of_java(l)? as i16,
                 },
+                // "" for a player field whose being set is held in `Entry::phase` (`written`):
+                // set, to nobody (EndPassing's ball snatcher after StepDropDivingTackler).
+                FieldKind::Player if f.phase != 0 && v.as_str() == Some("") => -f.bias,
                 FieldKind::Player => map.slot(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16,
                 FieldKind::HomeTeam => map.home_team(v.as_str().ok_or_else(bad)?).ok_or_else(bad)?,
                 FieldKind::Count => i16::try_from(v.as_array().ok_or_else(bad)?.len()).map_err(|_| bad())?,
@@ -1229,6 +1242,24 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // declaration is dropped: `StepInitSelecting` hands a folded target on only for the
         // dispatches its `execute_step` lists (PASS and HAND_OVER among them, not the MOVE
         // forms), and reads it nowhere else for these two declarations.
+        // The declarations with their skill command. A folded defender is read by nothing for
+        // IncorporealMove (the plain MOVE parks) and ShotToNothing (PASS_MOVE: `execute_step`
+        // gives a target to PASS and HAND_OVER only); the fired form carries its receiver.
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::IncorporealMove, block_defender_id: _ } => {
+            Some(Action::new(act::ACTIVATE_SKILL_MOVE, map.slot(player_id)? as i16, act::SKILL_MOVE_INCORPOREAL))
+        }
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::ShotToNothing, block_defender_id: _ } => {
+            Some(Action::new(act::ACTIVATE_SKILL_MOVE, map.slot(player_id)? as i16, act::SKILL_MOVE_SHOT_TO_NOTHING))
+        }
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action: PlayerActionChoice::ShotToNothingFired,
+            block_defender_id: Some(target),
+        } => Some(Action::new(
+            act::ACTIVATE_SKILL_MOVE,
+            map.slot(player_id)? as i16,
+            act::SKILL_MOVE_SHOT_TO_NOTHING_FIRED | (map.slot(target)? as i16) << 8,
+        )),
         EngineAction::ActivatePlayer {
             player_id,
             player_action: choice @ (PlayerActionChoice::PassMove | PlayerActionChoice::HandOffMove),
@@ -1275,13 +1306,17 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 choice @ (PlayerActionChoice::WisdomOfTheWhiteDwarf
                 | PlayerActionChoice::RaidingParty
                 | PlayerActionChoice::AutoGazeZoat
-                | PlayerActionChoice::BalefulHex),
+                | PlayerActionChoice::BalefulHex
+                | PlayerActionChoice::ThenIStartedBlastin
+                | PlayerActionChoice::Treacherous),
             block_defender_id: _,
         } => {
             let declared = match choice {
+                PlayerActionChoice::Treacherous => ffb_fast::enums::PlayerAction::Treacherous,
                 PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
                 PlayerActionChoice::RaidingParty => ffb_fast::enums::PlayerAction::RaidingParty,
                 PlayerActionChoice::BalefulHex => ffb_fast::enums::PlayerAction::BalefulHex,
+                PlayerActionChoice::ThenIStartedBlastin => ffb_fast::enums::PlayerAction::ThenIStartedBlastin,
                 _ => ffb_fast::enums::PlayerAction::AutoGazeZoat,
             };
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
@@ -1429,6 +1464,20 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::UseBrawler { .. } => Some(Action::new(act::USE_BRAWLER, 0, 0)),
         EngineAction::UseProReRollForBlock { die_index } => {
             Some(Action::new(act::USE_PRO_BLOCK, i16::try_from(*die_index).ok()?, 0))
+        }
+        // The single-die skill re-roll by one of the four source names the step holds (another
+        // name is not mapped), and the multi-dice re-roll with up to five indexes below eight.
+        EngineAction::UseSingleBlockDieReRoll { re_roll_source, die_index } => {
+            use ffb_fast::steps::block_roll::{src, SOURCE_NAMES};
+            let s = SOURCE_NAMES.iter().position(|n| n == re_roll_source)? as i16 + 1;
+            if !(src::LORD_OF_CHAOS..=src::WORKING_IN_TANDEM).contains(&s) {
+                return None;
+            }
+            Some(Action::new(act::USE_SINGLE_BLOCK_DIE, i16::try_from(*die_index).ok()?, s))
+        }
+        EngineAction::UseMultiBlockDiceReRoll { dice_indexes } => {
+            let (n, packed) = ffb_fast::steps::block_roll::pack_indexes(dice_indexes)?;
+            Some(Action::new(act::USE_MULTI_BLOCK_DICE, n, packed))
         }
         EngineAction::DeclareJump => Some(Action::new(act::DECLARE_JUMP, 0, 0)),
         EngineAction::PushTo { coord } => Some(Action::new(act::PUSH_TO, crate::convert::coord(*coord).ok()?.pack(), 0)),
@@ -2797,6 +2846,23 @@ mod tests {
         assert_eq!(e.p[rs::FLAGS], 2);
         let e = ld(StepId::TrapDoor, json!({"thrownPlayerHasBall": false}));
         assert_eq!(e.p[td::THROWN_PLAYER_HAS_BALL], 1);
+        // StepTreacherous `json_round_trip_matches_java_keys`: endTurn, endPlayerAction,
+        // gotoLabelOnFailure.
+        let e = ld(StepId::Treacherous, json!({"endTurn": true, "endPlayerAction": true, "gotoLabelOnFailure": "endSelecting"}));
+        assert_eq!(e.p[..2], [3, Label::END_SELECTING as i16]);
+        // EndPassing's ball snatcher set to nobody (DropDivingTackler's PLAYER_ID ""): no
+        // player, the set bit; null leaves both clear.
+        use ffb_fast::steps::end_passing as ep;
+        let e = ld(StepId::EndPassing, json!({"playerId": ""}));
+        assert_eq!((e.p[ep::SNATCHER], e.phase & ep::PH_SNATCHER_SET), (0, ep::PH_SNATCHER_SET));
+        let e = ld(StepId::EndPassing, json!({"playerId": null}));
+        assert_eq!((e.p[ep::SNATCHER], e.phase & ep::PH_SNATCHER_SET), (0, 0));
+        // PlaceBall's carrier is slot + 1 (0 = none).
+        let mid = map.id(0).unwrap().to_string();
+        let e = ld(StepId::PlaceBall, json!({"playerId": mid}));
+        assert_eq!(e.p[ffb_fast::steps::place_ball::PLAYER], 1);
+        let e = ld(StepId::PlaceBall, json!({"playerId": null}));
+        assert_eq!(e.p[ffb_fast::steps::place_ball::PLAYER], 0);
     }
 
     /// A field the step's table does not name stops the entry when it is set, and only then.
@@ -2807,7 +2873,7 @@ mod tests {
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
         // An unported kind is taken as it is.
-        let unported = OracleStep { entry: Entry::new(StepId::Treacherous), json: serde_json::json!({"other": 3}) };
+        let unported = OracleStep { entry: Entry::new(StepId::QuickBite), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
     }
 
@@ -2874,6 +2940,16 @@ mod tests {
         assert_eq!(
             Injury::of_words(e.p[s::RESULT], e.p[s::RESULT + 1]),
             Some(Injury { attacker: ffb_fast::board::NO_SLOT, kind: kind::KEG_HIT, ..want(KNOCKED_OUT, true) })
+        );
+        // The blast (`StepThenIStartedBlastin::hit_player`): no attacker, mode DEFENDER; with an
+        // attacker it is refused.
+        let mut blast = result("doRequest", KNOCKED_OUT, "startedBlastin");
+        assert!(apothecary(blast.clone(), Value::Null).is_err());
+        blast["attackerId"] = Value::Null;
+        let e = apothecary(blast, Value::Null).unwrap();
+        assert_eq!(
+            Injury::of_words(e.p[s::RESULT], e.p[s::RESULT + 1]),
+            Some(Injury { attacker: ffb_fast::board::NO_SLOT, kind: kind::BLASTIN, ..want(KNOCKED_OUT, true) })
         );
         // The bomb that gives its bombardier SPP: the bombardier the attacker, mode
         // SPECIAL_EFFECT; without an attacker it is refused (the plain bomb has none).

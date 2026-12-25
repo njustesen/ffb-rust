@@ -16,12 +16,13 @@
 //! published, and the step goes to its failure label (the next step without one). The answer
 //! "keep the action" to the dialog: a stand-up publishes its action for dispatch, any other
 //! action MOVE_STACK empty with the discard owed; BLOOD_LUST_ACTION is published; a passing
-//! action (or a held blood-lust action) goes to the failure label, else the next step.
+//! action (or a held blood-lust action) goes to the failure label, else the next step. The
+//! answer "change the action": the declared action's alternate (`get_alternate_action`) becomes
+//! the blood-lust action, then the same, without the discard.
 //!
 //! Unported, each at its branch: an offer `reroll::offer` does not decide (a pass-block or
 //! bomb turn mode never gets here; an unused Pro), a re-roll source other than the team
-//! re-roll, the answer "change the action" (the alternate action and what follows it), every
-//! other command.
+//! re-roll, every other command.
 //!
 //! Payload: the failure label (none = the engine's `None`, which goes to the next step), the
 //! BLOOD_LUST_ACTION as discriminant + 1 (0 = none), the re-roll state with the status.
@@ -77,6 +78,20 @@ fn shows_action_dialog(a: PlayerAction) -> bool {
         ViciousVines | Block | Pass | HandOver | ThrowBomb | ThrowTeamMate | KickTeamMate | Foul | StandUp | StandUpBlitz
             | MultipleBlock | SecureTheBall | Punt
     )
+}
+
+/// `get_alternate_action`: the action the dialog's "change" turns the declared one into.
+fn alternate_action(a: PlayerAction) -> PlayerAction {
+    use PlayerAction::*;
+    match a {
+        Pass => PassMove,
+        HandOver => HandOverMove,
+        Foul => FoulMove,
+        StandUpBlitz => BlitzSelect,
+        ThrowTeamMate => ThrowTeamMateMove,
+        KickTeamMate => KickTeamMateMove,
+        _ => Move,
+    }
 }
 
 /// `PlayerAction::is_passing`.
@@ -229,13 +244,20 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     fail(pos, e, fx)
 }
 
-/// `handle_command`: a declined re-roll clears the source; the kept action answers the
-/// action-change dialog; the step runs again. A changed action is not ported.
+/// `handle_command`: a declined re-roll clears the source; the answer to the action-change
+/// dialog (a change stores the alternate action); the step runs again.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     match (status(e), a.kind) {
         (WAITING_FOR_RE_ROLL, act::DECLINE_RE_ROLL) => reroll::set_source(&mut e.p[RR], 0, source::NONE),
         (WAITING_FOR_RE_ROLL, act::USE_RE_ROLL) => {}
-        (WAIT_FOR_ACTION_CHANGE, act::BLOODLUST_ACTION) if a.a == 0 => {}
+        (WAIT_FOR_ACTION_CHANGE, act::BLOODLUST_ACTION) => {
+            // `change`: the alternate action of the declared one becomes the blood-lust action.
+            if a.a != 0 {
+                if let Some(current) = ctx.pos.acting.action {
+                    e.p[ACTION] = alternate_action(current) as i16 + 1;
+                }
+            }
+        }
         _ => return Flow::Unported,
     }
     start(ctx, e, fx)
@@ -486,8 +508,7 @@ mod tests {
     }
 
     /// The action-change dialog (WAIT_FOR_ACTION_CHANGE) and its answer "keep": a block goes
-    /// on, a pass goes to the failure label, a stand-up dispatches its action again; a
-    /// changed action is not ported.
+    /// on, a pass goes to the failure label, a stand-up dispatches its action again.
     #[test]
     fn the_action_change_dialog_is_answered_with_the_kept_action() {
         let keep = Action::new(act::BLOODLUST_ACTION, 0, 0);
@@ -501,12 +522,37 @@ mod tests {
             assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue, "{action:?}");
             assert_eq!(status(&e), WAIT_FOR_ACTION_CHANGE);
             assert!(c.pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && published(&fx).is_empty());
-            assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOODLUST_ACTION, 1, 0), &mut fx), Flow::Unported);
             assert_eq!(command(&mut c, &mut e, &keep, &mut fx), flow, "{action:?}");
             assert_eq!(published(&fx), vec![first, (ParamKey::BloodLustAction, NONE as i32)], "{action:?}");
             assert_eq!(c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK), action != PlayerAction::StandUp, "{action:?}");
             assert_eq!(c.dice.1, 1);
         }
+    }
+
+    /// `bloodlust_dialog_yes_publishes_alternate_action` and the `get_alternate_action_*` tests:
+    /// the answer "change" makes the declared action's alternate the blood-lust action, which is
+    /// published, the step goes to its failure label, and no discard is owed (the label's step
+    /// pushes a fresh move); a stand-up still dispatches its own action.
+    #[test]
+    fn the_changed_action_goes_to_the_failure_label() {
+        let change = Action::new(act::BLOODLUST_ACTION, 1, 0);
+        for (action, alternate) in [
+            (PlayerAction::Block, PlayerAction::Move),
+            (PlayerAction::Pass, PlayerAction::PassMove),
+            (PlayerAction::Foul, PlayerAction::FoulMove),
+            (PlayerAction::HandOver, PlayerAction::HandOverMove),
+            (PlayerAction::ThrowTeamMate, PlayerAction::ThrowTeamMateMove),
+            (PlayerAction::SecureTheBall, PlayerAction::Move),
+        ] {
+            let (mut c, mut e) = failing(action, 1, 0);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue, "{action:?}");
+            assert_eq!(command(&mut c, &mut e, &change, &mut fx), Flow::Goto(Label::END_SELECTING), "{action:?}");
+            assert_eq!(published(&fx), vec![(ParamKey::MoveStack, 0), (ParamKey::BloodLustAction, alternate as i32)], "{action:?}");
+            assert!(!c.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK), "{action:?}");
+        }
+        assert_eq!(alternate_action(PlayerAction::StandUpBlitz), PlayerAction::BlitzSelect);
+        assert_eq!(alternate_action(PlayerAction::KickTeamMate), PlayerAction::KickTeamMateMove);
     }
 
     /// `set_parameter`: the label and the action; a new entry holds none of either.

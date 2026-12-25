@@ -65,8 +65,13 @@ pub const FIELDS: &[Field] = &[
     Field::bit("dontDropFumble", FLAGS, 4),
     Field::new("passingDistance", DISTANCE, FieldKind::Names(DISTANCE_NAMES), 0).plus_one(),
     Field::new("playerAction", BLOODLUST_ACTION, FieldKind::PlayerAction, 0).plus_one(),
-    Field::new("playerId", SNATCHER, FieldKind::Player, 0).plus_one(),
+    Field::new("playerId", SNATCHER, FieldKind::Player, 0).plus_one().written(PH_SNATCHER_SET),
 ];
+
+/// `Entry::phase`: the engine's `ballSnatcherId` is set, to a player or to "" (StepDropDivingTackler
+/// publishes PLAYER_ID "" when there is no defender). The engine tells `Some("")` from `None`:
+/// a successful interception puts the ball on the interceptor only when it is `None`.
+pub const PH_SNATCHER_SET: u8 = 1 << 0;
 pub const UNSET: &[&str] = &[];
 
 fn flag(e: &Entry, f: i16) -> bool {
@@ -150,10 +155,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         return end(e, fx);
     }
-    // The interception (the statistic is not held): the ball with the interceptor, stopped.
+    // The interception (the statistic is not held): the ball with the interceptor unless a
+    // ball snatcher is set (also to "", see [`PH_SNATCHER_SET`]), stopped.
     if e.p[INTERCEPTOR] != 0 && action != Some(PlayerAction::ThrowBomb) && flag(e, F_INTERCEPTED) {
         let c = pos.board.coord((e.p[INTERCEPTOR] - 1) as Slot);
-        if c.is_some() {
+        if c.is_some() && e.phase & PH_SNATCHER_SET == 0 {
             pos.g.ball = c;
         }
         pos.g.ball_moving = false;
@@ -210,7 +216,10 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::BombOutOfBounds => set_flag(e, F_BOMB_OUT, on),
         ParamKey::InterceptorId => return put_slot(e, INTERCEPTOR, p.v),
         ParamKey::CatcherId => return put_slot(e, CATCHER, p.v),
-        ParamKey::PlayerId => return put_slot(e, SNATCHER, p.v),
+        ParamKey::PlayerId => {
+            e.phase |= PH_SNATCHER_SET;
+            return put_slot(e, SNATCHER, p.v);
+        }
         ParamKey::PassAccurate => set_flag(e, F_PASS_ACCURATE, on),
         ParamKey::PassFumble => set_flag(e, F_PASS_FUMBLE, on),
         ParamKey::EndTurn => set_flag(e, F_END_TURN, on),
@@ -382,6 +391,25 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         assert_eq!((c.pos.g.ball, c.pos.g.ball_moving), (Coord::new(15, 3), true));
+        assert!(same_pushes(&fx, &ended(true, true)));
+    }
+
+    /// step_end_passing.rs :430 (`if self.ball_snatcher_id.is_none()`): StepDropDivingTackler
+    /// publishes PLAYER_ID "" without a defender, which sets the snatcher to nobody; a
+    /// successful interception then stops the ball where it lies and does not put it on the
+    /// interceptor. The mark is the field's `written` phase bit.
+    #[test]
+    fn a_snatcher_set_to_nobody_keeps_the_intercepted_ball_where_it_lies() {
+        let mut c = game(PlayerAction::Pass);
+        c.pos.g.ball = Coord::new(15, 3);
+        c.pos.g.ball_moving = true;
+        let mut e = step(&[(ParamKey::InterceptorId, OPP as i32), (ParamKey::PlayerId, NO_PLAYER as i32)]);
+        assert_eq!((e.p[SNATCHER], e.phase), (0, PH_SNATCHER_SET));
+        assert_eq!(FIELDS[9].phase, PH_SNATCHER_SET);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InterceptionSuccessful, v: 1 }), Recv::Pass);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((c.pos.g.ball, c.pos.g.ball_moving), (Coord::new(15, 3), false));
         assert!(same_pushes(&fx, &ended(true, true)));
     }
 

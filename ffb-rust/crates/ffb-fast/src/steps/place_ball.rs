@@ -17,18 +17,22 @@
 //!   `act::PLACE_BALL_SQUARE`): PLACE (the ball moving on it, the turn mode before the dialog,
 //!   CATCH_SCATTER_THROW_IN_MODE cleared, END_TURN false when `prevent`, then `leave`).
 //!
-//! Unported: an answer that names a skill without the property (the engine runs the offer
-//! again), a square that is not one of the free ones (the engine waits again), and an entry
-//! loaded from the engine past `setup` (whether `homePlaying` was turned,
-//! `ballCarrierTeamTurn`, has no JSON key; the step holds it only for an offer it made,
-//! [`PH_TURNED`] / [`PH_OWN`]). (The engine's `waitingForOpponent` mark of PLACE is not held:
-//! no rule reads it.)
+//! - any other command (an answer that names a skill without the property among them): the
+//!   step runs again in its phase; in ASK that is `setup` again, which works
+//!   `ballCarrierTeamTurn` out anew (true once the offer turned `homePlaying`); a square that is
+//!   not one of the free ones changes nothing; a free square is PLACE in any phase.
+//!
+//! Unported: an entry loaded from the engine past `setup` (whether `homePlaying` was turned,
+//! `ballCarrierTeamTurn`, has no JSON key; the step holds it only for an offer it made or set up
+//! again, [`PH_TURNED`] / [`PH_OWN`]), except for a command that runs `setup` again, and except
+//! with an acting player while the carrier's side plays: then `ballCarrierTeamTurn` is whether
+//! the carrier is of the acting player's team (`adopt`). (The
+//! engine's `waitingForOpponent` mark of PLACE is not held: no rule reads it.)
 //!
 //! Payload (a fresh entry is all zeros, which is the engine step's `new()`): the carrier's
-//! slot, the mode (discriminant + 1, 0 = none), the phase, `prevent` (the engine's
+//! slot + 1 (0 = none; 12-25 tenth run, was the bare slot, which could not tell slot 0 from
+//! none), the mode (discriminant + 1, 0 = none), the phase, `prevent` (the engine's
 //! `revertEndTurn`), and the free squares next to the ball in two words ([`square_words`]).
-//! The carrier word cannot tell "none" from slot 0. That is exact wherever both give the same
-//! result (slot 0 cannot place the ball), and unported where they differ.
 
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::Dice;
@@ -41,7 +45,7 @@ use crate::stack::Entry;
 use crate::steps::catch_scatter_throw_in::{mode, MODE_NAMES};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
-/// The carrier's slot; 0 is also "none".
+/// The carrier's slot + 1; 0 = none.
 pub const PLAYER: usize = 0;
 /// `CatchScatterThrowInMode as i16 + 1`; 0 = none.
 pub const MODE: usize = 1;
@@ -63,7 +67,7 @@ pub const PH_OWN: u8 = 1 << 0;
 pub const PH_TURNED: u8 = 1 << 1;
 
 pub const FIELDS: &[Field] = &[
-    Field::new("playerId", PLAYER, FieldKind::Player, 0),
+    Field::new("playerId", PLAYER, FieldKind::Player, 0).plus_one(),
     Field::new("catchScatterThrowInMode", MODE, FieldKind::Names(MODE_NAMES), 0),
     Field::new("stepPhase", PHASE, FieldKind::Names(PHASE_NAMES), 0),
     Field::flag("prevent", PREVENT),
@@ -164,19 +168,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         };
     }
     let pos = &mut ctx.pos;
-    // The carrier, or slot 0 for "none".
-    let slot = e.p[PLAYER] as u8;
-    let can_use = pos.players[slot as usize].has_prop(prop::CAN_PLACE_BALL_WHEN_KNOCKED_DOWN_OR_PLACED_PRONE)
-        && pos.board.state(slot).is_some_and(|s| !s.is_hypnotized() && !s.is_confused());
+    // The carrier (slot + 1, 0 = none).
+    let can_use = e.p[PLAYER] != 0 && {
+        let slot = (e.p[PLAYER] - 1) as u8;
+        pos.players[slot as usize].has_prop(prop::CAN_PLACE_BALL_WHEN_KNOCKED_DOWN_OR_PLACED_PRONE)
+            && pos.board.state(slot).is_some_and(|s| !s.is_hypnotized() && !s.is_confused())
+    };
     if !can_use {
         // What the step does without a carrier, too.
         fx.publish(ParamKey::DroppedBallCarrier, NO_PLAYER as i32);
         return Flow::Next;
     }
-    if slot == 0 {
-        // Slot 0 could place the ball, and the word does not say whether it is the carrier.
-        return Flow::Unported;
-    }
+    let slot = (e.p[PLAYER] - 1) as u8;
     let (corner, mask) = free_squares(pos);
     e.p[SQUARES] = corner;
     e.p[SQUARES + 1] = mask;
@@ -203,18 +206,50 @@ fn leave<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     Flow::Next
 }
 
+/// An entry loaded from the engine at or past the offer: `ballCarrierTeamTurn` is whether the carrier
+/// is of the acting player's team (the acting player's team is the one whose turn it was before
+/// the dialog turned `homePlaying`). Without an acting player it stays unknown.
+fn adopt<D: Dice>(ctx: &Ctx<D>, e: &mut Entry) {
+    let acting = ctx.pos.acting.slot;
+    if e.phase & PH_OWN != 0 || e.p[PLAYER] == 0 || acting == NO_SLOT {
+        return;
+    }
+    // Past the offer the carrier's side plays (the dialog turned `homePlaying` if it had to).
+    let carrier = (e.p[PLAYER] - 1) as u8;
+    if ctx.pos.g.home_playing != is_home_slot(carrier) {
+        return;
+    }
+    let team_turn = is_home_slot(acting) == is_home_slot(carrier);
+    e.phase = e.phase & !PH_TURNED | PH_OWN | if team_turn { 0 } else { PH_TURNED };
+}
+
 /// `handle_command`: CLIENT_USE_SKILL for the Safe Pair of Hands question (used: SELECT,
 /// declined: DONE, and the step runs again), and CLIENT_FIELD_COORDINATE for one of the free
 /// squares (PLACE). Held only for an offer this machine made.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    adopt(ctx, e);
+    let skill_ok = a.b >= 0
+        && (a.b as usize) < SkillId::COUNT
+        && crate::props::skill_props(SkillId::from_u8(a.b as u8)).has(prop::CAN_PLACE_BALL_WHEN_KNOCKED_DOWN_OR_PLACED_PRONE);
+    if a.kind != act::PLACE_BALL_SQUARE && !(a.kind == act::USE_SKILL && skill_ok) {
+        // The engine's last arm: `execute_step` in the phase the step is in. In ASK that is
+        // `setup` again, which works `ballCarrierTeamTurn` out anew from `homePlaying` (true
+        // once the offer turned it), so an entry loaded from the engine is held from here on.
+        let before = *e;
+        let flow = if e.p[PHASE] == ASK { e.phase &= !(PH_OWN | PH_TURNED); start(ctx, e, fx) } else if e.phase & PH_OWN == 0 { Flow::Unported } else { start(ctx, e, fx) };
+        if flow == Flow::Unported {
+            *e = before;
+        }
+        return flow;
+    }
     if e.phase & PH_OWN == 0 || e.p[PLAYER] == 0 || e.p[MODE] != mode::SCATTER_BALL {
         return Flow::Unported;
     }
     if a.kind == act::PLACE_BALL_SQUARE {
         let c = Coord::unpack(a.a);
-        // Another square: the engine waits again (not held).
-        if e.p[PHASE] != SELECT || !holds(e.p[SQUARES], e.p[SQUARES + 1], c) {
-            return Flow::Unported;
+        // Another square: the engine waits again, nothing changes.
+        if !holds(e.p[SQUARES], e.p[SQUARES + 1], c) {
+            return Flow::Continue;
         }
         e.p[PHASE] = PLACE;
         // The ball on the chosen square, moving; the turn mode before the dialog.
@@ -230,12 +265,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         }
         return leave(ctx, e, fx);
     }
-    let skill_ok = a.b >= 0
-        && (a.b as usize) < SkillId::COUNT
-        && crate::props::skill_props(SkillId::from_u8(a.b as u8)).has(prop::CAN_PLACE_BALL_WHEN_KNOCKED_DOWN_OR_PLACED_PRONE);
-    if a.kind != act::USE_SKILL || !skill_ok || e.p[PHASE] != ASK {
-        return Flow::Unported;
-    }
+    // The answer to the question (in any phase, as the engine's arm).
     e.p[PHASE] = if a.a != 0 { SELECT } else { DONE };
     start(ctx, e, fx)
 }
@@ -243,7 +273,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// `set_parameter`; the step consumes nothing.
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
-        ParamKey::DroppedBallCarrier => e.p[PLAYER] = if p.v == NO_PLAYER as i32 { 0 } else { p.v as i16 },
+        ParamKey::DroppedBallCarrier => e.p[PLAYER] = if p.v == NO_PLAYER as i32 { 0 } else { p.v as i16 + 1 },
         ParamKey::CatchScatterThrowInMode => e.p[MODE] = p.v as i16 + 1,
         ParamKey::RevertEndTurn => e.p[PREVENT] = (p.v != 0) as i16,
         _ => {}
@@ -275,7 +305,7 @@ mod tests {
         let mut e = Entry::new(StepId::PlaceBall);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::DroppedBallCarrier, v: slot as i32 }), Recv::Pass);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::CatchScatterThrowInMode, v: 17 }), Recv::Pass);
-        assert_eq!((e.p[PLAYER], e.p[MODE]), (slot as i16, mode::SCATTER_BALL));
+        assert_eq!((e.p[PLAYER], e.p[MODE]), (slot as i16 + 1, mode::SCATTER_BALL));
         (Rig { c, seen: [None; 4], n: 0, start: start::<SeededDice>, set: set_param }, e)
     }
 
@@ -341,13 +371,6 @@ mod tests {
             // P1 (slot 3) is of the home team.
             assert!(r.c.pos.g.home_playing);
             assert_eq!(e.phase & PH_TURNED != 0, !home_playing);
-            // Another skill's answer, or a square before the skill is used: unported, nothing
-            // changes.
-            let before = (e, r.c.pos.g);
-            for a in [Action::new(act::USE_SKILL, 0, SkillId::Block as i16), Action::new(act::PLACE_BALL_SQUARE, Coord::new(6, 6).pack(), 0)] {
-                assert_eq!(command(&mut r.c, &mut e, &a, &mut fx), Flow::Unported);
-                assert!((e, r.c.pos.g) == before);
-            }
             let declined = Action::new(act::USE_SKILL, 0, SkillId::SafePairOfHands as i16);
             let mut fx = Box::new(Fx::new());
             assert_eq!(command(&mut r.c, &mut e, &declined, &mut fx), Flow::Next);
@@ -362,6 +385,25 @@ mod tests {
         e.p[SQUARES + 1] = 1;
         let declined = Action::new(act::USE_SKILL, 0, SkillId::SafePairOfHands as i16);
         assert_eq!(command(&mut r.c, &mut e, &declined, &mut Box::new(Fx::new())), Flow::Unported);
+        // Another command at the question (the engine's last arm, `execute_step`): `setup`
+        // again, which finds the carrier's side playing (the offer turned it) and so does not
+        // turn it back at the end; the loaded entry is held from there.
+        for own in [true, false] {
+            let (mut r, mut e) = rig(P1);
+            grant(&mut r.c.pos, P1, PLACE_BALL);
+            r.c.pos.g.home_playing = false;
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Continue);
+            assert!(r.c.pos.g.home_playing && e.phase & PH_TURNED != 0);
+            if !own {
+                e.phase = 0;
+            }
+            let other = Action::new(act::USE_SKILL, 0, SkillId::Block as i16);
+            assert_eq!(command(&mut r.c, &mut e, &other, &mut fx), Flow::Continue);
+            assert_eq!(e.phase, PH_OWN);
+            assert_eq!(command(&mut r.c, &mut e, &declined, &mut Box::new(Fx::new())), Flow::Next);
+            assert!(r.c.pos.g.home_playing);
+        }
 
         let (mut r, e) = rig(P1);
         grant(&mut r.c.pos, P1, PLACE_BALL);
@@ -411,7 +453,7 @@ mod tests {
             assert!(r.c.pos.move_squares.get(Coord::new(6, 6)).is_some());
             let taken = Action::new(act::PLACE_BALL_SQUARE, Coord::new(4, 4).pack(), 0);
             let before = (e, r.c.pos.g);
-            assert_eq!(command(&mut r.c, &mut e, &taken, &mut fx), Flow::Unported);
+            assert_eq!(command(&mut r.c, &mut e, &taken, &mut fx), Flow::Continue);
             assert!((e, r.c.pos.g) == before);
             let mut fx = Box::new(Fx::new());
             let square = Action::new(act::PLACE_BALL_SQUARE, Coord::new(6, 6).pack(), 0);
@@ -451,19 +493,60 @@ mod tests {
         }
     }
 
-    /// Slot 0 shares its word with "no carrier": exact while it cannot place the ball,
-    /// unported when it could.
+    /// An entry loaded in SELECT with an acting player while the carrier's side plays: the
+    /// acting player's team is the one whose turn it was, so a carrier of the other team had his
+    /// side turned for the dialog, and `leave` turns it back. Another command runs SELECT again
+    /// (the engine's last arm); the square is placed. Without an acting player, or with the
+    /// other side playing, it stays unported.
     #[test]
-    fn slot_zero_is_exact_or_unported() {
-        let (mut r, e) = rig(0);
-        assert_eq!(e.p[PLAYER], 0);
-        goes_on(&mut r, e, true);
-        for carrier in [true, false] {
-            let (mut r, e) = rig(0);
-            grant(&mut r.c.pos, 0, PLACE_BALL);
-            let e = if carrier { e } else { Entry::new(StepId::PlaceBall).with(MODE, mode::SCATTER_BALL) };
-            assert_eq!(drive(&mut r, e).0, Halt::Unported(StepId::PlaceBall));
+    fn a_loaded_selection_takes_the_turn_from_the_acting_player() {
+        for (acting, turned_back) in [(4u8, false), (40u8, true)] {
+            let (mut r, mut e) = rig(P1);
+            grant(&mut r.c.pos, P1, PLACE_BALL);
+            r.c.pos.g.home_playing = true;
+            r.c.pos.acting.slot = acting;
+            r.c.pos.g.turn_mode = TurnMode::SafePairOfHands;
+            r.c.pos.g.last_turn_mode = Some(TurnMode::Regular);
+            e.p[PHASE] = SELECT;
+            e.p[SQUARES] = Coord::new(4, 4).index() as i16 + 1;
+            e.p[SQUARES + 1] = 1 << 8;
+            let mut fx = Box::new(Fx::new());
+            let other = Action::new(act::FOLLOWUP, 0, 0);
+            assert_eq!(command(&mut r.c, &mut e, &other, &mut fx), Flow::Continue);
+            assert_eq!(e.phase, PH_OWN | if turned_back { PH_TURNED } else { 0 });
+            assert!(r.c.pos.move_squares.get(Coord::new(6, 6)).is_some());
+            let square = Action::new(act::PLACE_BALL_SQUARE, Coord::new(6, 6).pack(), 0);
+            assert_eq!(command(&mut r.c, &mut e, &square, &mut Box::new(Fx::new())), Flow::Next);
+            assert_eq!(r.c.pos.g.ball, Coord::new(6, 6));
+            assert_eq!(r.c.pos.g.home_playing, !turned_back);
         }
+        for (acting, home_playing) in [(NO_SLOT, true), (4, false)] {
+            let (mut r, mut e) = rig(P1);
+            grant(&mut r.c.pos, P1, PLACE_BALL);
+            r.c.pos.g.home_playing = home_playing;
+            r.c.pos.acting.slot = acting;
+            e.p[PHASE] = SELECT;
+            let other = Action::new(act::FOLLOWUP, 0, 0);
+            assert_eq!(command(&mut r.c, &mut e, &other, &mut Box::new(Fx::new())), Flow::Unported);
+            assert_eq!(e.phase, 0);
+        }
+    }
+
+    /// Slot 0 is a carrier of its own (the word is slot + 1): with the skill he is offered the
+    /// placement; without a carrier slot 0's skill does not count.
+    #[test]
+    fn slot_zero_is_a_carrier_like_any_other() {
+        let (mut r, e) = rig(0);
+        assert_eq!(e.p[PLAYER], 1);
+        goes_on(&mut r, e, true);
+        let (mut r, mut e) = rig(0);
+        grant(&mut r.c.pos, 0, PLACE_BALL);
+        r.c.pos.g.home_playing = true;
+        assert_eq!(start(&mut r.c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(e.phase, PH_OWN);
+        let (mut r, _) = rig(0);
+        grant(&mut r.c.pos, 0, PLACE_BALL);
+        goes_on(&mut r, Entry::new(StepId::PlaceBall).with(MODE, mode::SCATTER_BALL), true);
     }
 
     /// `set_parameter`: the carrier (or none), the mode, REVERT_END_TURN; nothing is consumed.
@@ -474,7 +557,7 @@ mod tests {
         assert_eq!(give(&mut e, ParamKey::DroppedBallCarrier, P1 as i32), Recv::Pass);
         assert_eq!(give(&mut e, ParamKey::CatchScatterThrowInMode, 17), Recv::Pass);
         assert_eq!(give(&mut e, ParamKey::RevertEndTurn, 1), Recv::Pass);
-        assert_eq!(e.p, Entry::new(StepId::PlaceBall).with(PLAYER, 3).with(MODE, 18).with(PREVENT, 1).p);
+        assert_eq!(e.p, Entry::new(StepId::PlaceBall).with(PLAYER, 4).with(MODE, 18).with(PREVENT, 1).p);
         assert_eq!(give(&mut e, ParamKey::DroppedBallCarrier, NO_PLAYER as i32), Recv::Pass);
         assert_eq!(give(&mut e, ParamKey::RevertEndTurn, 0), Recv::Pass);
         assert_eq!(e.p, Entry::new(StepId::PlaceBall).with(MODE, 18).p);

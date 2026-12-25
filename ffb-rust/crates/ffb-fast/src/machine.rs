@@ -169,6 +169,12 @@ impl Fx {
         self.push_self = true;
     }
 
+    /// Whether the step clears the stack (for the unit tests).
+    #[cfg(test)]
+    pub fn clears_stack(&self) -> bool {
+        self.clear_stack
+    }
+
     /// Whether the step re-pushes itself (for the unit tests).
     #[cfg(test)]
     pub fn pushes_self(&self) -> bool {

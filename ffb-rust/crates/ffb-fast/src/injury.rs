@@ -286,6 +286,20 @@ pub mod kind {
     /// result's attacker (never none); only with the apothecary mode SPECIAL_EFFECT, in which it
     /// packs as the fourth code with an attacker (the plain [`BOMB`] has none).
     pub const BOMB_FOR_SPP: u8 = 28;
+    // (29 and 30 belong to the inducement branch.)
+    /// `InjuryTypeThenIStartedBlastin` ("startedBlastin", `StepThenIStartedBlastin::hit_player`):
+    /// never an attacker, only with the apothecary mode DEFENDER. A result whose armour held has
+    /// no injury (`pstate::UNKNOWN`). It packs as the third-bit code of [`STAB`] without an
+    /// attacker (every stab has its attacker).
+    pub const BLASTIN: u8 = 31;
+    /// `InjuryTypeStab(true, true)` of `StepTreacherous` (the stab of a team-mate with the
+    /// ball): the engine's injury type is the plain stab ("stab", the acting player the
+    /// attacker, the mode DEFENDER), but its drop-player context has no label (and does not ask
+    /// for an armour break). The kind lives only in that context, which StepHandleDropPlayerContext
+    /// takes in the same run: it publishes the result as a [`STAB`]. It packs with both the third
+    /// and the fourth kind bit and the code 1 (code 0 is [`SABOTEUR`]); never in a
+    /// steady-footing context.
+    pub const TREACHEROUS: u8 = 32;
 
     /// The kinds from this one on set the fourth kind bit (bit 26 of a packed result); the two
     /// low kind bits are the kind less this.
@@ -319,7 +333,7 @@ pub mod kind {
 
     /// A result of this kind can have no injury (`saved_by_armour` leaves none).
     pub const fn may_have_no_injury(k: u8) -> bool {
-        matches!(k, STAB | STAB_FOR_SPP | PROJECTILE_VOMIT | CHAINSAW | CHAINSAW_KICKBACK | CHAINSAW_FOUL_KICKBACK)
+        matches!(k, STAB | STAB_FOR_SPP | PROJECTILE_VOMIT | CHAINSAW | CHAINSAW_KICKBACK | CHAINSAW_FOUL_KICKBACK | BLASTIN | TREACHEROUS)
     }
 
     /// The kind the fourth code stands for with this mode.
@@ -383,11 +397,17 @@ impl Injury {
         let kind_code = if self.kind == kind::SABOTEUR {
             // Bits 25 and 26 together, code 0.
             12
+        } else if self.kind == kind::TREACHEROUS {
+            // Bits 25 and 26 together, code 1.
+            13
         } else if self.kind == kind::SABOTAGED && matches!(self.mode, ApothecaryMode::Attacker) {
             kind::DODGE as i32
         } else if self.kind == kind::KEG_HIT {
             // SABOTAGED's code, without an attacker.
             (kind::SABOTAGED - kind::EXT) as i32 | 8
+        } else if self.kind == kind::BLASTIN {
+            // STAB's code, without an attacker.
+            (kind::STAB - kind::HIGH) as i32 | 4
         } else if self.kind == kind::BOMB_FOR_SPP {
             // BOMB's code, with an attacker.
             kind::SPECIAL_CODE
@@ -458,11 +478,15 @@ impl Injury {
         }
         let mode = ApothecaryMode::from_u8((v >> 5 & 15) as u8);
         let kind = if v >> 26 & 1 == 1 && v >> 25 & 1 == 1 {
-            // Both: SABOTEUR (code 0), with an attacker, in the mode ATTACKER or DEFENDER.
-            if v >> 23 & 3 != 0 || attacker == 0 || !matches!(mode, ApothecaryMode::Attacker | ApothecaryMode::Defender) {
+            // Both: SABOTEUR (code 0), with an attacker, in the mode ATTACKER or DEFENDER;
+            // TREACHEROUS (code 1), with an attacker, in the mode DEFENDER.
+            if v >> 23 & 3 == 1 && attacker != 0 && matches!(mode, ApothecaryMode::Defender) {
+                kind::TREACHEROUS
+            } else if v >> 23 & 3 != 0 || attacker == 0 || !matches!(mode, ApothecaryMode::Attacker | ApothecaryMode::Defender) {
                 return None;
+            } else {
+                kind::SABOTEUR
             }
-            kind::SABOTEUR
         } else if v >> 26 & 1 == 1 {
             // The fourth kind bit: the kinds from EXT on, only with their mode DEFENDER;
             // the fourth code is SABOTAGED with an attacker, KEG_HIT without one.
@@ -481,6 +505,7 @@ impl Injury {
             match ((v >> 23 & 3) as u8 + kind::HIGH, mode) {
                 (kind::STAB, ApothecaryMode::Attacker) => kind::CHAINSAW_KICKBACK,
                 (kind::STAB_FOR_SPP, ApothecaryMode::Attacker) => kind::CHAINSAW_FOUL_KICKBACK,
+                (kind::STAB, ApothecaryMode::Defender) if attacker == 0 => kind::BLASTIN,
                 (k, _) => k,
             }
         } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::Defender) {
@@ -660,10 +685,11 @@ impl Sfc {
         match self {
             // A SABOTEUR result is never in a steady-footing context: -1, which `unpack` refuses.
             // (A SABOTAGED one of the mode ATTACKER packs as a plain code, the arms below.)
-            _ if matches!(self.drop_context(), Some(d) if d.injury.kind == kind::SABOTEUR) => -1,
+            _ if matches!(self.drop_context(), Some(d) if d.injury.kind == kind::SABOTEUR || d.injury.kind == kind::TREACHEROUS) => -1,
             Sfc::Drop(d)
                 if d.injury.kind >= kind::EXT
                     && d.injury.kind != kind::SABOTEUR
+                    && d.injury.kind != kind::BLASTIN
                     && !(d.injury.kind == kind::SABOTAGED && matches!(d.injury.mode, ApothecaryMode::Attacker)) =>
             {
                 let other = d.end_turn || d.requires_armour_break || d.already_dropped || d.end_turn_without_knockdown;
@@ -2007,6 +2033,52 @@ pub fn handle_stab<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) ->
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..stabbed })
 }
 
+/// `handle_injury` for `StepTreacherous`'s `InjuryTypeStab(true, true)`: the plain stab of
+/// [`handle_stab`] (always `InjuryTypeStab`, never the "for SPP" type) as the kind
+/// [`kind::TREACHEROUS`]. `add_defender_chainsaw` adds the defender's Chainsaw (+3) to the armour
+/// roll.
+///
+/// `None`, no die drawn: a defender with `blocksLikeChainsaw` (the +3 is not held), an attacker
+/// with `grantsSppFromSpecialActionsCas` (`handle_stab` would make the "for SPP" kind), and as
+/// [`handle_stab`].
+pub fn handle_treacherous_stab<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
+    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
+        return None;
+    }
+    if ctx.pos.players[defender as usize].has_prop(prop::BLOCKS_LIKE_CHAINSAW)
+        || ctx.pos.players[attacker as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
+    {
+        return None;
+    }
+    let i = handle_stab(ctx, attacker, defender)?;
+    Some(Injury { kind: kind::TREACHEROUS, ..i })
+}
+
+/// `handle_injury` for `InjuryTypeThenIStartedBlastin` (`StepThenIStartedBlastin::hit_player`:
+/// no attacker, apothecary mode DEFENDER, `injury_type_then_i_started_blastin.rs`). The armour
+/// roll (**D6, D6**, `do_armor_roll`) takes no modifier; armour the dice did not break is a
+/// result without an injury (`saved_by_armour`: `pstate::UNKNOWN`), no prone placement
+/// (`failed_armour_places_prone` is false). Broken: the injury roll with the defender's injury
+/// modifiers alone (no attacker: Stunty and Thick Skull as [`injury_roll`] applies them). No
+/// attacker and not a chainsaw or vomit: no injury modification but the defender's Dwarfen Grit.
+///
+/// `None`, no die drawn: a defender who is not plain but for a chainsaw; and as
+/// [`handle_fall`] for the outcome. (A niggling injury: as [`handle_crowd_push`].)
+pub fn handle_blastin<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS || !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
+        return None;
+    }
+    let hit = Injury { defender, mode: ApothecaryMode::Defender, kind: kind::BLASTIN, ..Injury::FALL };
+    if !armour_roll(ctx, defender, 0) {
+        return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit });
+    }
+    if grit_blocks(&ctx.pos, defender) {
+        return None;
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+}
+
 /// `handle_injury` for `InjuryTypeProjectileVomit` (`StepProjectileVomit`): the vomit of
 /// `attacker` on `defender` in the mode DEFENDER, or on himself in the mode ATTACKER
 /// (`defender == attacker`; SELF_INJURY_HAS_ATTACKER: the vomiter is his own attacker). The
@@ -2915,6 +2987,48 @@ mod tests {
         // The bomb keeps its fourth code with its mode.
         let bomb = Injury { mode: ApothecaryMode::SpecialEffect, kind: kind::BOMB, ..Injury::FALL };
         assert_eq!(Injury::unpack(bomb.pack()), Some(bomb));
+    }
+
+    /// injury_type_then_i_started_blastin.rs (`armor_save_leaves_no_injury`,
+    /// `armor_break_results_in_injury_roll`, `failed_armour_places_prone_is_false`;
+    /// `no_mighty_blow_no_injury_modifier`: the type has no attacker): armour that holds leaves
+    /// no injury, broken armour rolls the injury; never an attacker, the mode DEFENDER; it packs
+    /// as STAB's third-bit code without an attacker, alone and in a steady-footing context with
+    /// the armour break required. Not held: a Ball and Chain defender (no die), an unused Dwarfen
+    /// Grit on the broken armour (after the armour dice).
+    #[test]
+    fn the_blastin_injury() {
+        let mut c = ctx(&[3, 4], 8);
+        let i = handle_blastin(&mut c, P).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.attacker, i.kind, i.mode), (UNKNOWN, false, NO_SLOT, kind::BLASTIN, ApothecaryMode::Defender));
+        assert_eq!(Injury::unpack(i.pack()), Some(i));
+        assert!(kind::may_have_no_injury(kind::BLASTIN));
+        let mut c = ctx(&[4, 4, 4, 4], 8);
+        let i = handle_blastin(&mut c, P).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.attacker, i.kind), (KNOCKED_OUT, true, NO_SLOT, kind::BLASTIN));
+        assert_eq!(c.dice.main_calls(), 4);
+        assert_eq!(Injury::unpack(i.pack()), Some(i));
+        // With an attacker the code is the stab's.
+        let stab = Injury { attacker: 7, kind: kind::STAB, ..i };
+        assert_eq!(Injury::unpack(Injury { attacker: 7, ..i }.pack()), Some(stab));
+        let d = DropCtx {
+            injury: i,
+            end_turn: true,
+            eligible_for_safe_pair_of_hands: true,
+            requires_armour_break: true,
+            already_dropped: false,
+            end_turn_without_knockdown: false,
+        };
+        assert_eq!(DropCtx::unpack(d.pack()), Some(d));
+        let v = Sfc::Drop(d).pack();
+        assert!(v > 0);
+        assert_eq!(Sfc::unpack(v), Some(Sfc::Drop(d)));
+        for (skill, dice) in [(SkillId::BallAndChain, 0), (SkillId::DwarfenGrit, 2)] {
+            let mut c = ctx(&[4, 4, 4, 4], 8);
+            with_skill(&mut c, skill);
+            assert_eq!(handle_blastin(&mut c, P), None);
+            assert_eq!(c.dice.main_calls(), dice);
+        }
     }
 
     /// `InjuryTypeBreatheFire` (`armor_save_results_in_prone`, `armor_break_results_in_injury_roll`,

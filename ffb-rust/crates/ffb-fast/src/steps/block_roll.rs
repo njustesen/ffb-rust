@@ -27,11 +27,23 @@
 //! A block on a player of the attacker's own team is held when either has `ignoreBlockAssists`
 //! (Ball & Chain): no assists on either side.
 //!
+//! The single-die skill re-rolls (`UseSingleBlockDieReRoll`, `act::USE_SINGLE_BLOCK_DIE`: Lord
+//! of Chaos, Unstoppable Momentum, Woodland Fury, Working in Tandem by their source names): the
+//! source and the die index; the step runs again: `use_reroll` (the skill branch,
+//! `reroll::use_skill`); when it worked one block die replaces the die at the index and the
+//! skill is marked used. The multi-dice re-roll (`UseMultiBlockDiceReRoll`,
+//! `act::USE_MULTI_BLOCK_DICE`, Savage Blow): the source is the acting player's
+//! `canReRollAnyNumberOfBlockDice` skill; when the re-roll worked the skill is marked used and
+//! one die is drawn for each index, in order, and put there (no index: all the dice afresh).
+//! The indexes are not in the engine's JSON: a later pass with the Savage Blow source is decided
+//! only when the re-roll cannot work.
+//!
 //! Unported: any other block on a player of the attacker's own team (before any die is drawn:
-//! the number of dice depends on assist rules that are not ported); the other skill re-rolls
-//! (Hatred, the single-die and multi-dice skills: their commands have no action kind, and a
-//! step loaded with such a source is not entered); a named Pro composition
-//! (`UseNamedProReRollForBlock`, no action kind); a decline while a source is held.
+//! the number of dice depends on assist rules that are not ported); Hatred, Consummate
+//! Professional (their commands have no action kind, and a step loaded with such a source is
+//! not entered); a named Pro composition (`UseNamedProReRollForBlock`, no action kind); a
+//! decline while a source is held; a multi-dice re-roll by a player without exactly one
+//! `canReRollAnyNumberOfBlockDice` skill (Savage Blow).
 //!
 //! The target selection's `canAddBlockDie` skill (Gored by the Bull and the like, recorded in
 //! its used skills): one more die on a block of one or two dice, and the skill marked used
@@ -88,12 +100,25 @@ pub const FIELDS: &[Field] = &[
     Field::new("blockDieIndex", DIE_INDEX, FieldKind::Int, 0).plus_one(),
     Field::bit("successfulDauntless", STATE, 0),
     reroll::action_field(STATE, RR_SHIFT),
-    reroll::source_field_named(STATE, RR_SHIFT, SOURCE_NAMES),
+    // Four bits (the step names eight sources): bits 6 to 9 of STATE.
+    Field::new("reRollSource", STATE, FieldKind::Names(SOURCE_NAMES), 0).plus_one().packed(SOURCE_SHIFT, 4),
 ];
 
-/// The re-roll sources of this step, by index + 1 ([`src`]): its own list
-/// (`reroll::source_field_named`).
-pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Brawler", "Pro"];
+/// The re-roll sources of this step, by index + 1 ([`src`]): its own list, in four bits
+/// ([`source`], [`set_source`]; `reroll::source_of` reads only three).
+pub const SOURCE_NAMES: &[&str] = &[
+    "Team ReRoll",
+    "Brawler",
+    "Pro",
+    "Lord of Chaos",
+    "Unstoppable Momentum",
+    "Woodland Fury",
+    "Working in Tandem",
+    "Savage Blow",
+];
+/// The shift of the four source bits in STATE (above the five action bits).
+pub const SOURCE_SHIFT: u8 = RR_SHIFT + 5;
+const SOURCE_MASK: i16 = 0xf;
 
 /// `reRollSource` values of this step.
 pub mod src {
@@ -102,6 +127,58 @@ pub mod src {
     pub const TEAM: i16 = crate::reroll::source::TEAM;
     pub const BRAWLER: i16 = 2;
     pub const PRO: i16 = 3;
+    /// The single-die skills of `CLIENT_USE_SINGLE_BLOCK_DIE_RE_ROLL`, by their `ReRollSource`
+    /// names (what the agents answer with and the JSON shows).
+    pub const LORD_OF_CHAOS: i16 = 4;
+    pub const UNSTOPPABLE_MOMENTUM: i16 = 5;
+    pub const WOODLAND_FURY: i16 = 6;
+    pub const WORKING_IN_TANDEM: i16 = 7;
+    /// `CLIENT_USE_MULTI_BLOCK_DICE_RE_ROLL`'s skill.
+    pub const SAVAGE_BLOW: i16 = 8;
+}
+
+/// The re-roll source of the STATE word ([`src`]).
+#[inline]
+pub const fn source(w: i16) -> i16 {
+    (w >> SOURCE_SHIFT) & SOURCE_MASK
+}
+
+/// Sets the re-roll source of the STATE word.
+#[inline]
+pub fn set_source(w: &mut i16, v: i16) {
+    *w = (*w & !(SOURCE_MASK << SOURCE_SHIFT)) | ((v & SOURCE_MASK) << SOURCE_SHIFT);
+}
+
+/// The skill of a single-die source ([`src::LORD_OF_CHAOS`] to [`src::WORKING_IN_TANDEM`]) and
+/// of [`src::SAVAGE_BLOW`]: the skill whose class name the engine's `canon_source` gives.
+pub const fn skill_of_source(s: i16) -> Option<SkillId> {
+    match s {
+        src::LORD_OF_CHAOS => Some(SkillId::LordOfChaos),
+        src::UNSTOPPABLE_MOMENTUM => Some(SkillId::UnstoppableMomentum),
+        src::WOODLAND_FURY => Some(SkillId::WoodlandFury),
+        src::WORKING_IN_TANDEM => Some(SkillId::WorkingInTandem),
+        src::SAVAGE_BLOW => Some(SkillId::SavageBlow),
+        _ => None,
+    }
+}
+
+/// The dice indexes of `CLIENT_USE_MULTI_BLOCK_DICE_RE_ROLL` as `act::USE_MULTI_BLOCK_DICE`
+/// carries them: `a` = their number (at most five), `b` = the indexes in their order, three bits
+/// each, the first lowest. `None`: more than five, or an index of eight or more.
+pub fn pack_indexes(indexes: &[usize]) -> Option<(i16, i16)> {
+    if indexes.len() > 5 {
+        return None;
+    }
+    let mut b = 0i16;
+    let mut i = 0;
+    while i < indexes.len() {
+        if indexes[i] >= 8 {
+            return None;
+        }
+        b |= (indexes[i] as i16) << (3 * i);
+        i += 1;
+    }
+    Some((indexes.len() as i16, b))
 }
 /// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
 pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
@@ -276,6 +353,14 @@ fn add_block_die_skill(used: &crate::state::SkillSet) -> Option<Option<SkillId>>
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    run(ctx, e, fx, None)
+}
+
+/// `execute_step`. `multi`: the dice indexes of the `CLIENT_USE_MULTI_BLOCK_DICE_RE_ROLL` this
+/// pass answers ([`pack_indexes`]); the engine keeps them in `dice_indexes`, which its JSON does
+/// not show, so a later pass with the Savage Blow source and without them is not decided here
+/// unless the re-roll cannot work.
+fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16, i16)>) -> Flow {
     let pos = &mut ctx.pos;
     if e.p[BLOCK_RESULT] != 0 {
         if pos.g.home_playing {
@@ -295,8 +380,88 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // `use_reroll` with the held source; when it does not work the dice stay and the dialog
         // is shown again.
         let slot = pos.acting.slot;
-        let consumed = match reroll::source_of(e.p[STATE], RR_SHIFT) {
+        let consumed = match source(e.p[STATE]) {
             src::NONE => false,
+            // `use_reroll` (the skill branch), then `handle_initial_roll_and_reroll_with_
+            // explicit_selection`'s single-die arm: one die in place of the die at the index,
+            // the skill marked used.
+            s @ (src::LORD_OF_CHAOS | src::UNSTOPPABLE_MOMENTUM | src::WOODLAND_FURY | src::WORKING_IN_TANDEM) => {
+                let Some(skill) = skill_of_source(s) else { return Flow::Unported };
+                // (The dice count is computed first when it is not set; never so here.)
+                if slot == NO_SLOT || e.p[NR_OF_DICE] == 0 {
+                    return Flow::Unported;
+                }
+                match reroll::use_skill(pos, &mut ctx.dice, slot, skill) {
+                    None => return Flow::Unported,
+                    Some(false) => return Flow::Continue,
+                    Some(true) => {}
+                }
+                if e.p[DIE_INDEX] > 0 {
+                    let die = ctx.dice.block_die();
+                    // The skill by its class name among the player's skills.
+                    if ctx.pos.players[slot as usize].has_skill(skill) {
+                        reroll::mark_skill_used(&mut ctx.pos, slot, skill);
+                    }
+                    replace_die(e, (e.p[DIE_INDEX] - 1) as usize, die);
+                }
+                return Flow::Continue;
+            }
+            // The multi-dice arm: Savage Blow (`canReRollAnyNumberOfBlockDice`) marked used and
+            // one die for each index, in order; no index: a fresh roll of all the dice.
+            src::SAVAGE_BLOW => {
+                if slot == NO_SLOT || e.p[NR_OF_DICE] == 0 {
+                    return Flow::Unported;
+                }
+                let Some((count, indexes)) = multi else {
+                    // The indexes are not held: decided only when the re-roll cannot work (a
+                    // tracked Savage Blow already used: `use_reroll` fails, the dice stay).
+                    let skill = SkillId::SavageBlow;
+                    if !(reroll::tracked(skill) && pos.players[slot as usize].has_skill(skill) && pos.used[slot as usize].has(skill)) {
+                        return Flow::Unported;
+                    }
+                    return match reroll::use_skill(pos, &mut ctx.dice, slot, skill) {
+                        Some(false) => Flow::Continue,
+                        _ => Flow::Unported,
+                    };
+                };
+                // The skill the arm marks, looked up before anything changes.
+                let Some(marked) = reroll::only_skill_with(pos, slot, prop::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE) else {
+                    return Flow::Unported;
+                };
+                match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::SavageBlow) {
+                    None => return Flow::Unported,
+                    Some(false) => return Flow::Continue,
+                    Some(true) => {}
+                }
+                if count == 0 {
+                    // `rollBlockDice(fNrOfDice)`.
+                    let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
+                    let n = if n > 5 { 5 } else { n };
+                    let mut dice = [0i32; 5];
+                    let mut i = 0;
+                    while i < n {
+                        dice[i] = ctx.dice.block_die();
+                        i += 1;
+                    }
+                    e.p[BLOCK_ROLL] = pack_dice(&dice[..n]);
+                    return Flow::Continue;
+                }
+                if let Some(s) = marked {
+                    reroll::mark_skill_used(&mut ctx.pos, slot, s);
+                }
+                let mut dice = [0i32; 5];
+                let mut i = 0;
+                while i < count as usize && i < 5 {
+                    dice[i] = ctx.dice.block_die();
+                    i += 1;
+                }
+                let mut i = 0;
+                while i < count as usize && i < 5 {
+                    replace_die(e, ((indexes >> (3 * i)) & 7) as usize, dice[i]);
+                    i += 1;
+                }
+                return Flow::Continue;
+            }
             src::TEAM => match reroll::use_team(pos, &mut ctx.dice, slot) {
                 Some(consumed) => consumed,
                 None => return Flow::Unported,
@@ -409,7 +574,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // was asked, which is not held: with a source the decline is not decided here (the
         // engine raises no offer then).
         act::DECLINE_RE_ROLL => {
-            if reroll::source_of(e.p[STATE], RR_SHIFT) != src::NONE {
+            if source(e.p[STATE]) != src::NONE {
                 return Flow::Unported;
             }
             Flow::Continue
@@ -417,13 +582,13 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // A bare accept: the re-rolled action BLOCK with the team re-roll as its source.
         act::USE_RE_ROLL => {
             reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
-            reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::TEAM);
+            set_source(&mut e.p[STATE], src::TEAM);
             start(ctx, e, fx)
         }
         // CLIENT_USE_BRAWLER: the source "Brawler", the re-rolled action BLOCK.
         act::USE_BRAWLER => {
             reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
-            reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::BRAWLER);
+            set_source(&mut e.p[STATE], src::BRAWLER);
             start(ctx, e, fx)
         }
         // CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK with no named source: "Pro", the die index.
@@ -432,9 +597,35 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 return Flow::Unported;
             }
             reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
-            reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::PRO);
+            set_source(&mut e.p[STATE], src::PRO);
             e.p[DIE_INDEX] = a.a + 1;
             start(ctx, e, fx)
+        }
+        // CLIENT_USE_SINGLE_BLOCK_DIE_RE_ROLL: the source the command names (one of the four
+        // single-die skills), the die index, the re-rolled action BLOCK.
+        act::USE_SINGLE_BLOCK_DIE => {
+            if a.a < 0 || a.a >= i16::MAX || !(src::LORD_OF_CHAOS..=src::WORKING_IN_TANDEM).contains(&a.b) {
+                return Flow::Unported;
+            }
+            reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
+            set_source(&mut e.p[STATE], a.b);
+            e.p[DIE_INDEX] = a.a + 1;
+            start(ctx, e, fx)
+        }
+        // CLIENT_USE_MULTI_BLOCK_DICE_RE_ROLL: the source is the name of the acting player's
+        // `canReRollAnyNumberOfBlockDice` skill; without one the engine changes nothing and runs
+        // again (not decided here).
+        act::USE_MULTI_BLOCK_DICE => {
+            let slot = ctx.pos.acting.slot;
+            if slot == NO_SLOT
+                || !(0..=5).contains(&a.a)
+                || reroll::only_skill_with(&ctx.pos, slot, prop::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE) != Some(Some(SkillId::SavageBlow))
+            {
+                return Flow::Unported;
+            }
+            reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
+            set_source(&mut e.p[STATE], src::SAVAGE_BLOW);
+            run(ctx, e, fx, Some((a.a, a.b)))
         }
         _ => Flow::Unported,
     }
@@ -632,7 +823,7 @@ mod tests {
     }
 
     fn state(e: &Entry) -> (i16, i16) {
-        (reroll::action_of(e.p[STATE], RR_SHIFT), reroll::source_of(e.p[STATE], RR_SHIFT))
+        (reroll::action_of(e.p[STATE], RR_SHIFT), source(e.p[STATE]))
     }
 
     /// The accepted team re-roll: the bank loses one and the same number of dice is rolled
@@ -692,7 +883,7 @@ mod tests {
         let mut c = game();
         let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, 3);
         reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
-        reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::PRO + 1);
+        set_source(&mut e.p[STATE], src::SAVAGE_BLOW + 1);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
         assert_eq!(c.dice.calls, 0);
     }
@@ -795,6 +986,116 @@ mod tests {
         assert_eq!(crate::steps::command(&mut c, &mut e, &Action::new(act::USE_BRAWLER, 0, 0), &mut Box::new(Fx::new())), Flow::Unported);
         assert_eq!(SOURCE_NAMES[src::PRO as usize - 1], "Pro");
         assert_eq!(SOURCE_NAMES[src::TEAM as usize - 1], reroll::SOURCE_NAMES[0]);
+    }
+
+    /// engine: step_block_roll.rs::pro_rerolls_single_die_at_die_index (the same arm for the
+    /// single-die skills: `UnstoppableMomentum | LordOfChaos | WorkingInTandem | WoodlandFury`):
+    /// `CLIENT_USE_SINGLE_BLOCK_DIE_RE_ROLL` keeps the named source and the die index; the skill
+    /// re-roll works for a player with the skill (a tracked one unused), one die replaces the die
+    /// at the index and the skill is marked used; without the skill, or with a tracked one used,
+    /// nothing is drawn and the dice stay.
+    #[test]
+    fn a_single_die_skill_re_rolls_the_die_at_the_index() {
+        for s in [src::LORD_OF_CHAOS, src::UNSTOPPABLE_MOMENTUM, src::WOODLAND_FURY, src::WORKING_IN_TANDEM] {
+            let sk = skill_of_source(s).unwrap();
+            let mut c = game();
+            skill(&mut c, ATT, sk);
+            let skill = sk;
+            let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 3).with(BLOCK_ROLL, pack_dice(&[1, 2, 3]));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SINGLE_BLOCK_DIE, 1, s), &mut fx), Flow::Continue);
+            let new = SeededDice::new(7).block_die();
+            assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (1, pack_dice(&[1, new, 3])), "{skill:?}");
+            assert_eq!((e.p[DIE_INDEX], state(&e)), (2, (action::BLOCK, s)));
+            assert!(c.pos.acting.used_skills.has(skill));
+            assert_eq!(c.pos.used[ATT as usize].has(skill), reroll::tracked(skill));
+            assert_eq!(SOURCE_NAMES[s as usize - 1].replace(' ', "").to_lowercase(), format!("{skill:?}").to_lowercase());
+            // The die choice then publishes the new dice.
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 1, 0), &mut fx), Flow::Next);
+            assert_eq!(published(&fx)[1], (ParamKey::BlockRoll, pack_dice(&[1, new, 3]) as i32));
+            // Used up (tracked): the next re-roll draws nothing.
+            if reroll::tracked(skill) {
+                let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 2).with(BLOCK_ROLL, pack_dice(&[1, 1]));
+                assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SINGLE_BLOCK_DIE, 0, s), &mut fx), Flow::Continue);
+                assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (1, pack_dice(&[1, 1])));
+            }
+            // Without the skill: the source is kept, nothing drawn.
+            let mut c = game();
+            let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 2).with(BLOCK_ROLL, pack_dice(&[1, 2]));
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SINGLE_BLOCK_DIE, 0, s), &mut fx), Flow::Continue);
+            assert_eq!((c.dice.calls, e.p[BLOCK_ROLL], state(&e)), (0, pack_dice(&[1, 2]), (action::BLOCK, s)));
+        }
+        // A source that is no single-die skill, and a negative index, are not this command's.
+        let mut c = game();
+        for (a, b) in [(0, src::PRO), (0, src::SAVAGE_BLOW), (-1, src::LORD_OF_CHAOS)] {
+            let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, pack_dice(&[1]));
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SINGLE_BLOCK_DIE, a, b), &mut Box::new(Fx::new())), Flow::Unported);
+        }
+    }
+
+    /// engine: step_block_roll.rs::savage_blow_rerolls_selected_dice_positions,
+    /// `savage_blow_empty_dice_indexes_does_fresh_roll`: one die for each index, in order, put
+    /// at the index (the others kept), Savage Blow marked used; no index: all the dice afresh.
+    /// Without the skill the command is not decided; a later pass with the source and without
+    /// the indexes only when the tracked skill is used up.
+    #[test]
+    fn savage_blow_re_rolls_the_chosen_dice() {
+        let (n, b) = pack_indexes(&[0, 2]).unwrap();
+        assert_eq!((n, b), (2, 2 << 3));
+        assert_eq!(pack_indexes(&[0, 8]), None);
+        assert_eq!(pack_indexes(&[0, 1, 2, 3, 4, 5]), None);
+        assert_eq!(pack_indexes(&[]), Some((0, 0)));
+        let mut c = game();
+        skill(&mut c, ATT, SkillId::SavageBlow);
+        let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 3).with(BLOCK_ROLL, pack_dice(&[1, 2, 3]));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_MULTI_BLOCK_DICE, n, b), &mut fx), Flow::Continue);
+        let mut twin = SeededDice::new(7);
+        let new = [twin.block_die(), twin.block_die()];
+        assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (2, pack_dice(&[new[0], 2, new[1]])));
+        assert_eq!(state(&e), (action::BLOCK, src::SAVAGE_BLOW));
+        assert!(c.pos.acting.used_skills.has(SkillId::SavageBlow));
+        assert_eq!(SOURCE_NAMES[src::SAVAGE_BLOW as usize - 1], "Savage Blow");
+        // A later pass with the source: decided only when the tracked skill is used up.
+        let mut again = e;
+        let flow = start(&mut c, &mut again, &mut fx);
+        if reroll::tracked(SkillId::SavageBlow) {
+            assert_eq!((flow, again.p[BLOCK_ROLL], c.dice.calls), (Flow::Continue, e.p[BLOCK_ROLL], 2));
+        } else {
+            assert_eq!(flow, Flow::Unported);
+        }
+        // No index: all the dice afresh.
+        let mut c = game();
+        skill(&mut c, ATT, SkillId::SavageBlow);
+        let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, -2).with(BLOCK_ROLL, pack_dice(&[1, 1]));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_MULTI_BLOCK_DICE, 0, 0), &mut fx), Flow::Continue);
+        let mut twin = SeededDice::new(7);
+        assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (2, pack_dice(&[twin.block_die(), twin.block_die()])));
+        // Without Savage Blow: not decided, nothing changed.
+        let mut c = game();
+        let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, pack_dice(&[1]));
+        let before = e;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_MULTI_BLOCK_DICE, 1, 0), &mut fx), Flow::Unported);
+        assert_eq!((e, c.dice.calls), (before, 0));
+        // Only StepBlockRoll reads the two commands.
+        let mut e = Entry::new(StepId::BlockChoice);
+        for kind in [act::USE_SINGLE_BLOCK_DIE, act::USE_MULTI_BLOCK_DICE] {
+            assert_eq!(crate::steps::command(&mut c, &mut e, &Action::new(kind, 0, src::LORD_OF_CHAOS), &mut fx), Flow::Unported);
+        }
+    }
+
+    /// The four source bits (6 to 9 of STATE) hold every source and leave the other fields of
+    /// the word alone; the loader's field is the same four bits.
+    #[test]
+    fn the_source_takes_four_bits() {
+        for s in 0..=src::SAVAGE_BLOW {
+            let mut w = SUCCESSFUL_DAUNTLESS | (action::BLOCK << RR_SHIFT) | (1 << 10);
+            set_source(&mut w, s);
+            assert_eq!((source(w), reroll::action_of(w, RR_SHIFT), w & 1, w >> 10), (s, action::BLOCK, 1, 1));
+        }
+        let f = FIELDS.iter().find(|f| f.json == "reRollSource").unwrap();
+        assert_eq!((f.shift, f.bits, f.bias), (SOURCE_SHIFT, 4, 1));
+        assert_eq!(SOURCE_NAMES.len(), src::SAVAGE_BLOW as usize);
     }
 
     /// `handle_initial_roll_and_reroll_with_explicit_selection` with the selection state's

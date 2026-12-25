@@ -198,6 +198,23 @@ pub mod act {
     /// players (`player_ids`, in order) as `pick_me_up::selection` puts them in `Action::path`.
     /// Only `StepApplyKickoffResult` takes it.
     pub const KICKOFF_CHOICE: u8 = 52;
+    /// `Action::UseSingleBlockDieReRoll { re_roll_source, die_index }`: `a` = the die index,
+    /// `b` = the source as `steps::block_roll::src` numbers it (one of the four single-die
+    /// skills). Only `StepBlockRoll` takes it.
+    pub const USE_SINGLE_BLOCK_DIE: u8 = 53;
+    /// `Action::UseMultiBlockDiceReRoll { dice_indexes }`: `a` = the number of indexes, `b` =
+    /// the indexes (`steps::block_roll::pack_indexes`). Only `StepBlockRoll` takes it.
+    pub const USE_MULTI_BLOCK_DICE: u8 = 54;
+    /// A declaration with its skill command (`PlayerActionChoice::IncorporealMove`,
+    /// `ShotToNothing`, `ShotToNothingFired`): `a` = the player, `b` = [`SKILL_MOVE_INCORPOREAL`]
+    /// (MOVE, then the `canAvoidDodging` skill), [`SKILL_MOVE_SHOT_TO_NOTHING`] (PASS_MOVE, then
+    /// the `canGainHailMary` skill) or [`SKILL_MOVE_SHOT_TO_NOTHING_FIRED`] with the receiver
+    /// << 8 (PASS_MOVE and PASS with the receiver, then the skill). Only StepInitSelecting takes
+    /// it.
+    pub const ACTIVATE_SKILL_MOVE: u8 = 55;
+    pub const SKILL_MOVE_INCORPOREAL: i16 = 0;
+    pub const SKILL_MOVE_SHOT_TO_NOTHING: i16 = 1;
+    pub const SKILL_MOVE_SHOT_TO_NOTHING_FIRED: i16 = 2;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /
@@ -348,7 +365,8 @@ mod tests {
         assert!(<R as Steps>::ported(StepId::InitPunt));
         assert!(<R as Steps>::ported(StepId::HailMaryPass));
         assert!(<R as Steps>::ported(StepId::BalefulHex));
-        assert!(!<R as Steps>::ported(StepId::Treacherous));
+        assert!(<R as Steps>::ported(StepId::Treacherous));
+        assert!(!<R as Steps>::ported(StepId::LookIntoMyEyes));
     }
 
     /// step_init_selecting.rs `set_parameter`: the label, END_TURN and END_PLAYER_ACTION are

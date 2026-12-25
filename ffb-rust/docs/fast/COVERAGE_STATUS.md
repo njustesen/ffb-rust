@@ -6,6 +6,103 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 tenth re-run: block re-roll skills, Blastin, Treacherous, Blood Lust, the forced set
+
+Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,
+8 threads, runs `cov13_*_final`, the full matrix `cov13_full_ledger`), the merge
+`cov13_merge.txt`. What changed:
+
+- StepBlockRoll: Savage Blow (USE_MULTI_BLOCK_DICE, action code 54: one die for each chosen
+  index, the others kept, the skill marked used; no index: all the dice afresh) and the
+  single-die skill re-rolls (USE_SINGLE_BLOCK_DIE, 53: Lord of Chaos, Unstoppable Momentum,
+  Woodland Fury, Working in Tandem, as the Pro arm).
+- StepThenIStartedBlastin and StepEndThenIStartedBlastin with their generator, the
+  THEN_I_STARTED_BLASTIN declaration and dispatch; the injury kind `injury::kind::BLASTIN` (31,
+  `handle_blastin`).
+- The Incorporeal and Shot to Nothing declarations (ACTIVATE_SKILL_MOVE, 55: the declared move
+  with the skill command, the fired Shot to Nothing with its PASS); Trickster with a target
+  (the target slot in bits 2-8 of TRIGGER).
+- StepTreacherous (new `treacherous.rs`; payload: the end-turn / end-action flags, the failure
+  label) with its generator (`seqs::treacherous`), the TREACHEROUS declaration (the action
+  PASS_MOVE) and its dispatch; runner.rs maps the ActivatePlayer Treacherous declaration. The
+  stab is the new injury kind `injury::kind::TREACHEROUS` (32: the plain stab's type, packed as
+  the code 1 of the two high bits with an attacker and the mode DEFENDER; it never sits in a
+  steady-footing context); StepHandleDropPlayerContext publishes it as the plain stab.
+- StepEndBlocking and StepEndFouling: the Blood Lust continuation (the defender back in his
+  old state, the action changed to the Blood Lust action, the Move sequence; EndFouling clears
+  `hasFouled`), was a hand-back.
+- StepPlaceBall: the carrier word is slot + 1 (was the bare slot, which could not tell slot 0
+  from none: the skill squads' Safe Pair of Hands carriers in slot 0 handed back); an entry
+  loaded at or past the offer takes `ballCarrierTeamTurn` from the acting player's team while
+  the carrier's side plays; any other command runs the step again in every phase.
+- StepJump: a command other than the two answers at the re-roll offer waits on (the engine's
+  last arm).
+- StepEndPassing: DropDivingTackler publishes PLAYER_ID "" when nobody snatched the ball; the
+  engine's EndPassing (`ball_snatcher_id.is_none()`, :430) then leaves the intercepted ball
+  where it lies. The fast payload holds the set-but-empty snatcher as the phase bit
+  `PH_SNATCHER_SET` (`.written`), and the bridge loads a set Player field of "" as no player.
+  Java tests `!ballWasSnatched` there, so this is possibly a Rust-engine deviation from Java;
+  the fast core mirrors the Rust engine.
+- StepInitSelecting: Bounding Leap sets `jumping` with `jumpsWithoutModifiers` (as
+  `set_jumps_without_modifiers` does), which fixed the skill-set difference gnome_sk seed 30878
+  decision 386 (acting flags engine 24 vs fast 16).
+
+New: the forced set (`docs/fast/tools/gen_forced_matchups.py`, `forced.txt`): nine cells of
+stars and squads whose rules no other set reached (Treacherous, Look Into My Eyes, Multiple
+Block, Kick Team-Mate, Quick Bite, Incorporeal, Shot to Nothing, Slashing Nails, Frenzied Rush,
+Whirling Dervish, Leader, Strip Ball, Taunt, Pile Driver), 40 seeds a cell from one Rust-only
+hunt, fixed at 45001-45360 (the unused upper part of the seed map's `options` block). Run with
+`--coverage-bias 1`. The hunt (`cov13_forced_hunt`, the code before the Treacherous and
+EndPassing fixes) is its "before".
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.99 → 100.00 | 20 → 8 | Foul at InitMoving 4; InitFeeding.endPlayerAction 2; BlockChainsaw 1; PickUp 1 |
+| skill | 862 | 100.00 → 100.00 | 17 → 7 | InitSelecting (Gored by the Bull) 3; AnimalSavagery 1; EndBlocking 1; Jump (Bounding Leap) 1; TheFlashingBlade 1 |
+| options | 1,000 | 99.90 → 99.90 | 725 → 725 | Foul 279; EndTurn 59; InitInducement 51 |
+| star | 6,560 | 99.98 → 99.98 | 1,001 → 698 | Foul 71; InitFeeding 46; Stab 43; InitSelecting 35 |
+| inducement | 200 | 97.43 → 97.46 | 3,816 → 3,775 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.69 → 95.69 | 611 → 611 | foulForSpp 181; UseInducement 80; Foul 67 |
+| forced (new) | 720 | 99.61 → 99.62 | 1,913 (1 difference) → 1,902 | BuyInducements 400; UseInducement 324; InitInducement 322; WeatherMage 320; foulForSpp 299 |
+| full | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Gone: ThenIStartedBlastin 65 and the single-die / multi-dice block re-roll commands (star),
+BloodLust 12 and the EndBlocking / EndFouling Blood Lust continuations 8 (bias), PlaceBall 9
+(skill), Treacherous 4 and EndPassing "" 6 plus its difference (forced). The forced set's
+other hand-backs are the inducement branch's (star TV gaps buy inducements) and Look Into My
+Eyes 2, Multiple Block 2 (not ported: Look Into My Eyes waits on an information dialog whose
+state has no JSON key; Multiple Block is the multiblock family).
+
+Ledger (`cov13_merge.txt`, eight runs with the forced set; before = cov12): steps 142 → 145
+native of 178 (never reached 9 → 6, handed back 27 → 27: ThenIStartedBlastin,
+EndThenIStartedBlastin and Treacherous are native; INIT_LOOK_INTO_MY_EYES, LOOK_INTO_MY_EYES
+and MultipleBlockFork are now reached and handed back; still never reached: the four Kick
+Team-Mate steps, MULTI_BLOCK_FORK, QUICK_BITE); skills 132 → 132 of 176 (never reached
+30 → 29, handed back 14 → 15); options 48 → 48 of 103; stars 63 of 63; inducements 0 of 17;
+prayers 0 of 16; kick-off results 11 of 11; prompts never native 16 → 14 of 84; reports never
+native 21 of 124.
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, reps 100; another agent's
+runs on the machine): at the start of this run apply_mean 127.5 / 160.0 ns (copy+apply 184.0 /
+218.7), on the final code 130.9 / 134.6 ns (copy+apply 180.0 / 188.6). The final readings lie
+inside the start's range, so no A/B was run. FASTPATH 87.5 %, 0 mismatches in every run.
+
+New entry refusals: none. New run-time refusals: StepTreacherous with a skill used this
+activation that is not one of the acting flags (the negative-trait table is not held), with
+a chainsaw defender or an attacker whose casualties give SPP (`handle_treacherous_stab`), or
+without a failure label at the end; the Blood Lust continuations when `change_player_action`
+does not hold the change (EndFouling also without an acting player); StepJump's skill answer
+and player choice at the offer; StepPlaceBall loaded past the offer without an acting player
+or with the other side playing; Savage Blow re-entered without its indexes while the skill is
+unused, USE_MULTI_BLOCK_DICE without Savage Blow; ACTIVATE_SKILL_MOVE outside StepInitSelecting
+or for a player without the skill; ThenIStartedBlastin's refusals (`then_i_started_blastin.rs`
+module doc). No new hidden-field exclusion. New action codes 53, 54, 55; new injury kinds 31
+(BLASTIN), 32 (TREACHEROUS); no new overlay kind, option bit or Scalars field. Payload changes:
+PlaceBall's carrier (slot + 1), EndPassing's `PH_SNATCHER_SET`, Trickster's target in TRIGGER,
+the new Treacherous and Blastin payloads.
+
 ## 12-25 ninth re-run: Baleful Hex, the bombardier's SPP, the dodge option
 
 Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,

@@ -3,10 +3,12 @@
 //!
 //! Ported: the game's defender is cleared (FOUL_CLEARS_DEFENDER is on); a fouler that can move
 //! after the foul (Quick Foul) and has a move left goes on with a Select sequence as a MOVE
-//! action; else the EndPlayerAction sequence.
+//! action; else the EndPlayerAction sequence. A fouler suffering Blood Lust with a Blood Lust
+//! action changes to it and goes on with the Move sequence, `hasFouled` cleared (12-25 tenth
+//! run).
 //!
-//! Unported: a fouler suffering Blood Lust with a Blood Lust action (the Move sequence of the
-//! bite).
+//! Unported: the Blood Lust continuation without an acting player, or with an action change
+//! `change_player_action` does not hold.
 //!
 //! Payload: the flags and the Blood Lust action (discriminant + 1, 0 = none).
 
@@ -45,8 +47,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = pos.acting.slot;
     let on_pitch = slot != NO_SLOT && pos.board.coord(slot).is_some();
     pos.g.defender = NO_SLOT;
+    // Blood Lust: the action the player changed to, the Move sequence, `hasFouled` cleared.
     if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
-        return Flow::Unported;
+        let action = PlayerAction::from_u8((e.p[BLOODLUST_ACTION] - 1) as u8);
+        if slot == NO_SLOT || change_player_action(pos, slot, action, false).is_err() {
+            return Flow::Unported;
+        }
+        seqs::move_(
+            fx,
+            &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
+        );
+        pos.acting.set_flag(ap::HAS_FOULED, false);
+        return Flow::Next;
     }
     let end_turn = e.p[FLAGS] & F_END_TURN != 0;
     if !end_turn && on_pitch && pos.players[slot as usize].has_prop(prop::CAN_MOVE_AFTER_FOUL) && is_next_move_possible(pos, false) {
@@ -170,14 +182,25 @@ mod tests {
         assert_eq!(pushed(&mut c, &mut e).1, StepId::PlaceCarriedPlayer);
     }
 
-    /// The Blood Lust continuation is not ported.
+    /// engine: step_end_fouling.rs::set_parameter_bloodlust_action; the Blood Lust continuation
+    /// (StepEndFouling :101-113): the action changed to the Blood Lust action, the Move sequence,
+    /// `hasFouled` cleared. A cleared action is the plain end.
     #[test]
-    fn a_blood_lust_action_is_unported() {
+    fn a_blood_lust_action_moves_on() {
         let mut c = ctx();
         c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
         let mut e = Entry::new(StepId::EndFouling);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::BloodLustAction, v: PlayerAction::Move as i32 }), Recv::Consumed);
-        assert_eq!(pushed(&mut c, &mut e).0, Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::move_(&mut want, &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None });
+        assert_eq!(fx.pushed(), want.pushed());
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        assert!(!c.pos.acting.flag(ap::HAS_FOULED));
+        assert_eq!(c.pos.g.defender, NO_SLOT);
+        let mut c = ctx();
+        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::BloodLustAction, v: NONE as i32 }), Recv::Consumed);
         assert_eq!(e.p[BLOODLUST_ACTION], 0);
         assert_eq!(pushed(&mut c, &mut e).0, Flow::Next);

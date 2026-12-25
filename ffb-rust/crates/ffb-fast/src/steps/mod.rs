@@ -181,7 +181,10 @@ pub mod punt_steps;
 use punt_steps::{end_punt, init_punt, punt_direction, punt_distance};
 pub mod throw_keg_steps;
 use throw_keg_steps::{end_throw_keg, throw_keg};
+pub mod then_i_started_blastin;
+use then_i_started_blastin::{blastin, end_blastin};
 pub mod baleful_hex;
+pub mod treacherous;
 pub mod next_step;
 pub mod special_effect;
 // The kick-off.
@@ -618,8 +621,11 @@ wired! {
     AutoGazeZoat => auto_gaze_zoat,
     ThrowKeg => throw_keg,
     EndThrowKeg => end_throw_keg,
+    ThenIStartedBlastin => blastin,
+    EndThenIStartedBlastin => end_blastin,
     AllYouCanEat => all_you_can_eat,
     BalefulHex => baleful_hex,
+    Treacherous => treacherous,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -700,7 +706,18 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     // The block-die skill re-rolls: only StepBlockRoll reads them.
-    if matches!(a.kind, crate::rules::act::USE_BRAWLER | crate::rules::act::USE_PRO_BLOCK) && e.step != StepId::BlockRoll {
+    if matches!(
+        a.kind,
+        crate::rules::act::USE_BRAWLER
+            | crate::rules::act::USE_PRO_BLOCK
+            | crate::rules::act::USE_SINGLE_BLOCK_DIE
+            | crate::rules::act::USE_MULTI_BLOCK_DICE
+    ) && e.step != StepId::BlockRoll
+    {
+        return Flow::Unported;
+    }
+    // The declarations with their skill command: only StepInitSelecting reads them.
+    if a.kind == crate::rules::act::ACTIVATE_SKILL_MOVE && e.step != StepId::InitSelecting {
         return Flow::Unported;
     }
     // The jump declaration: only StepInitSelecting and StepInitMoving read it.
@@ -864,8 +881,11 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::AutoGazeZoat => auto_gaze_zoat::command(ctx, e, a, fx),
         StepId::ThrowKeg => throw_keg::command(ctx, e, a, fx),
         StepId::EndThrowKeg => end_throw_keg::command(ctx, e, a, fx),
+        StepId::ThenIStartedBlastin => blastin::command(ctx, e, a, fx),
+        StepId::EndThenIStartedBlastin => end_blastin::command(ctx, e, a, fx),
         StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         StepId::BalefulHex => baleful_hex::command(ctx, e, a, fx),
+        StepId::Treacherous => treacherous::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,

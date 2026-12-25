@@ -30,7 +30,8 @@
 use crate::acting::Unported;
 use crate::board::{Slot, NO_SLOT};
 use crate::dice::Dice;
-use crate::enums::{Label, ParamKey, PlayerAction};
+use crate::enums::{Label, ParamKey, PlayerAction, SkillId};
+use crate::reroll;
 use crate::geom::Coord;
 use crate::limits;
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -242,6 +243,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         act::SELECT_PLAYER | act::SELECT_NONE if blitz_wait(&ctx.pos) => execute_step(&mut ctx.pos, e, fx, NO_PLAYER, false),
         act::ACTIVATE => activate(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
         act::ACTIVATE_BLOCK => activate_block(&mut ctx.pos, e, fx, a.a as Slot, a.b),
+        act::ACTIVATE_SKILL_MOVE => {
+            if a.a < 0 || a.a >= crate::board::SLOTS as i16 {
+                return Flow::Unported;
+            }
+            activate_skill_move(&mut ctx.pos, e, fx, a.a as Slot, a.b)
+        }
         act::ACTIVATE_WITH_TARGET => {
             let fired = a.b & act::FIRED != 0;
             let target = (a.b & !act::FIRED) >> 8;
@@ -335,6 +342,24 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             crate::steps::init_moving::fumblerooskie(&mut ctx.pos);
             Flow::Continue
         }
+        // CLIENT_USE_SKILL with `canIgnoreJumpModifiers` (Bounding Leap; no skill of the special
+        // dispatch chain before it has the property): the acting player jumps without
+        // modifiers, the jump squares are worked out, EXECUTE_STEP.
+        act::USE_SKILL
+            if a.a != 0
+                && (0..crate::enums::SkillId::COUNT as i16).contains(&a.b)
+                && crate::props::skill_props(SkillId::from_u8(a.b as u8)).has(prop::CAN_IGNORE_JUMP_MODIFIERS) =>
+        {
+            // `setJumpsWithoutModifiers(true)` also sets `jumping` when the flag changes.
+            if !ctx.pos.acting.flag(ap::JUMPS_WITHOUT_MODIFIERS) {
+                ctx.pos.acting.set_flag(ap::JUMPS_WITHOUT_MODIFIERS, true);
+                ctx.pos.acting.set_flag(ap::JUMPING, true);
+            }
+            if crate::moves::update_move_squares(&mut ctx.pos, true).is_err() {
+                return Flow::Unported;
+            }
+            execute_step(&mut ctx.pos, e, fx, NO_PLAYER, false)
+        }
         _ => Flow::Unported,
     }
 }
@@ -342,8 +367,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// `deselect`: the acting player's action is given up. A blitz whose target is chosen but which
 /// has neither blocked nor moved is handed back (the blitz is unused again, the player gets the
 /// state from before the activation and has not moved), unless the selection is committed: then
-/// the coach is asked to confirm and the step waits. The Incorporeal enhancement, a carried
-/// partner and a gaze with a target selection are unported.
+/// the coach is asked to confirm and the step waits. An unmoved player loses the Incorporeal
+/// enhancement. A carried partner and a gaze with a target selection are unported.
 fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = pos.acting.slot;
     // `skip_inactive_selection`
@@ -351,9 +376,18 @@ fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Continue;
     }
     let p = &pos.players[slot as usize];
-    if p.has_prop(prop::CAN_AVOID_DODGING) || p.has_prop(prop::CAN_CARRY_PARTNER) {
+    if p.has_prop(prop::CAN_CARRY_PARTNER) {
         return Flow::Unported;
     }
+    // `has_active_enhancement(canAvoidDodging)`: the one such enhancement the fast core holds is
+    // Incorporeal's tracked grant (another active one: refused).
+    let avoid_dodge = pos.players.grant() == Some(crate::players::Grant { slot, skill: SkillId::Incorporeal });
+    if !avoid_dodge && p.has_prop(prop::CAN_AVOID_DODGING) && reroll::only_skill_with(pos, slot, prop::CAN_AVOID_DODGING) != Some(Some(SkillId::Incorporeal)) {
+        return Flow::Unported;
+    }
+    // `has_only_standing_up_move`
+    let only_standing_up = pos.acting.flag(ap::STANDING_UP) && pos.acting.current_move == 3;
+    let unmoved = pos.acting.current_move == 0 || only_standing_up;
     if let Some(t) = pos.target {
         let action = pos.acting.action;
         // `unused_gaze` needs the gaze skill's use.
@@ -361,9 +395,6 @@ fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
             return Flow::Unported;
         }
         let unused_blitz = action.is_some_and(is_blitzing) && !pos.acting.flag(ap::HAS_BLOCKED);
-        // `has_only_standing_up_move`
-        let only_standing_up = pos.acting.flag(ap::STANDING_UP) && pos.acting.current_move == 3;
-        let unmoved = pos.acting.current_move == 0 || only_standing_up;
         if unused_blitz && unmoved {
             if t.committed {
                 // The confirmation dialog.
@@ -377,6 +408,17 @@ fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
             pos.acting.set_flag(ap::HAS_MOVED, false);
             pos.acting.current_move = 0;
             pos.acting.set_flag(ap::STANDING_UP, false);
+        }
+    }
+    // `remove_avoid_dodging` of an unmoved player (both branches): the enhancement goes and
+    // Incorporeal is unused again.
+    if avoid_dodge && unmoved {
+        if !pos.players.ungrant() {
+            return Flow::Unported;
+        }
+        pos.acting.used_skills.remove(SkillId::Incorporeal);
+        if reroll::tracked(SkillId::Incorporeal) {
+            pos.used[slot as usize].remove(SkillId::Incorporeal);
         }
     }
     pos.g.stalling = false;
@@ -473,10 +515,27 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     // action dispatched at once (`forceGotoOnDispatch`), the stalling check.
     if matches!(
         declared,
-        PlayerAction::WisdomOfTheWhiteDwarf | PlayerAction::RaidingParty | PlayerAction::AutoGazeZoat | PlayerAction::BalefulHex
+        PlayerAction::WisdomOfTheWhiteDwarf
+            | PlayerAction::RaidingParty
+            | PlayerAction::AutoGazeZoat
+            | PlayerAction::BalefulHex
+            | PlayerAction::ThenIStartedBlastin
     ) {
         pos.g.original_bombardier = NO_SLOT;
         if change_player_action(pos, slot, PlayerAction::Move, false).is_err() {
+            return Flow::Unported;
+        }
+        e.p[DISPATCH] = dispatch_word(declared);
+        e.p[FORCE_GOTO] = 1;
+        if check_for_staller(pos).is_err() {
+            return Flow::Unported;
+        }
+        return execute_step(pos, e, fx, NO_PLAYER, false);
+    }
+    // TREACHEROUS: the same with the action PASS_MOVE (the client's CLIENT_ACTING_PLAYER(PASS_MOVE)).
+    if declared == PlayerAction::Treacherous {
+        pos.g.original_bombardier = NO_SLOT;
+        if change_player_action(pos, slot, PlayerAction::PassMove, false).is_err() {
             return Flow::Unported;
         }
         e.p[DISPATCH] = dispatch_word(declared);
@@ -620,6 +679,114 @@ fn activate_with_target(
         Ok(()) => execute_step(pos, e, fx, target, false),
         Err(Unported(_)) => Flow::Unported,
     }
+}
+
+/// The `Action::ActivatePlayer` arm for the declarations the engine follows with a skill command
+/// (`act::ACTIVATE_SKILL_MOVE`): Incorporeal (the MOVE declaration, then the `canAvoidDodging`
+/// arm of CLIENT_USE_SKILL; the move parks), Shot to Nothing (the PASS_MOVE declaration, its
+/// stalling check, then the `canGainHailMary` arm) and the fired Shot to Nothing (PASS_MOVE and
+/// PASS with the receiver, then the skill). A target selection is not looked into here.
+fn activate_skill_move(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, b: i16) -> Flow {
+    let kind = b & 0xff;
+    let declared = match kind {
+        act::SKILL_MOVE_INCORPOREAL => PlayerAction::Move,
+        act::SKILL_MOVE_SHOT_TO_NOTHING => PlayerAction::PassMove,
+        act::SKILL_MOVE_SHOT_TO_NOTHING_FIRED => PlayerAction::Pass,
+        _ => return Flow::Unported,
+    };
+    let selectable = pos.is_active_team(slot)
+        && pos.board.state(slot).is_some_and(|ps| ps.is_active())
+        && !interrupted_by_dump_off(pos, slot);
+    if !selectable || !limits::allows(pos, slot, Some(declared)) {
+        return Flow::Continue;
+    }
+    if pos.target.is_some() {
+        return Flow::Unported;
+    }
+    match kind {
+        act::SKILL_MOVE_INCORPOREAL => {
+            declare_pass_state(pos, slot, PlayerAction::Move);
+            // The move squares of this change and of the skill are written again by the moving
+            // updates below; the stalling check in between reads no move square.
+            if change_player_action_before_moving_updates(pos, slot, PlayerAction::Move, false).is_err() {
+                return Flow::Unported;
+            }
+            e.p[FORCE_GOTO] = 0;
+            e.p[DISPATCH] = NO_ACTION;
+            if avoid_dodging(pos, slot).is_err()
+                || check_for_staller(pos).is_err()
+                || apply_moving_activation_updates(pos, slot, PlayerAction::Move).is_err()
+            {
+                return Flow::Unported;
+            }
+            Flow::Continue
+        }
+        act::SKILL_MOVE_SHOT_TO_NOTHING => {
+            if declare_targetless(pos, e, slot, PlayerAction::PassMove).is_err() || gain_hail_mary(pos, slot).is_err() {
+                return Flow::Unported;
+            }
+            execute_step(pos, e, fx, NO_PLAYER, false)
+        }
+        _ => {
+            let target = b >> 8;
+            if !(0..crate::board::SLOTS as i16).contains(&target) {
+                return Flow::Unported;
+            }
+            if change_player_action(pos, slot, PlayerAction::PassMove, false).is_err()
+                || declare_targetless(pos, e, slot, PlayerAction::Pass).is_err()
+                || gain_hail_mary(pos, slot).is_err()
+            {
+                return Flow::Unported;
+            }
+            execute_step(pos, e, fx, target, false)
+        }
+    }
+}
+
+/// The tracked skill enhancement of `skill` for the slot's player (`add_skill_enhancement`),
+/// when he does not hold it yet. `Err`: the position cannot hold it (another grant, or a table
+/// without it).
+fn grant_enhancement(pos: &mut Position, slot: Slot, skill: SkillId) -> Result<(), Unported> {
+    let g = crate::players::Grant { slot, skill };
+    if pos.players.grant() == Some(g) {
+        return Ok(());
+    }
+    let mut players = pos.players;
+    if !players.grant_tracked(slot) || players.grant() != Some(g) {
+        return Err(Unported("a tracked skill enhancement the table does not hold"));
+    }
+    pos.players = players;
+    Ok(())
+}
+
+/// StepInitSelecting's CLIENT_USE_SKILL `canAvoidDodging` arm (`apply_avoid_dodging`): the
+/// player's unused skill with the property (Incorporeal) gives its enhancement
+/// (`ignoreTacklezonesWhenMoving`) unless he holds it, and is marked used. Without such a skill,
+/// nothing. `Err`: another skill of the property, or an enhancement the position cannot hold.
+fn avoid_dodging(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
+    if !reroll::has_unused_skill_with(pos, slot, prop::CAN_AVOID_DODGING) {
+        return Ok(());
+    }
+    if reroll::only_skill_with(pos, slot, prop::CAN_AVOID_DODGING) != Some(Some(SkillId::Incorporeal)) {
+        return Err(Unported("a canAvoidDodging skill other than Incorporeal"));
+    }
+    grant_enhancement(pos, slot, SkillId::Incorporeal)?;
+    reroll::mark_skill_used(pos, slot, SkillId::Incorporeal);
+    Ok(())
+}
+
+/// StepInitSelecting's CLIENT_USE_SKILL `canGainHailMary` arm (`use_gain_hail_mary_skill`): the
+/// acting player's unused skill with the property (Shot to Nothing) gives its enhancement (Hail
+/// Mary Pass); it is not marked used. Without such a skill, nothing. `Err`: another skill of the
+/// property, or an enhancement the position cannot hold.
+fn gain_hail_mary(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
+    if !reroll::has_unused_skill_with(pos, slot, prop::CAN_GAIN_HAIL_MARY) {
+        return Ok(());
+    }
+    if reroll::only_skill_with(pos, slot, prop::CAN_GAIN_HAIL_MARY) != Some(Some(SkillId::ShotToNothing)) {
+        return Err(Unported("a canGainHailMary skill other than Shot to Nothing"));
+    }
+    grant_enhancement(pos, slot, SkillId::ShotToNothing)
 }
 
 /// A FOUL declared with the player to foul: the engine replays the client's two commands, the
@@ -874,6 +1041,8 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             PlayerAction::RaidingParty,
             PlayerAction::AutoGazeZoat,
             PlayerAction::BalefulHex,
+            PlayerAction::ThenIStartedBlastin,
+            PlayerAction::Treacherous,
         ] {
             if e.p[DISPATCH] == dispatch_word(a) {
                 fx.publish(ParamKey::DispatchPlayerAction, a as i32);
@@ -1113,12 +1282,19 @@ mod tests {
     }
 
     /// `team_mates_wisdom_dispatches_from_a_parked_declaration` (and the RAIDING_PARTY and
-    /// AUTO_GAZE_ZOAT and BALEFUL_HEX arms, :926-933, :962-971, :982-992): the action is MOVE, the
-    /// skill's action is dispatched with `forceGotoOnDispatch`, the step jumps to its label; a
-    /// prone player stands up first (the Select sequence runs on).
+    /// AUTO_GAZE_ZOAT, BALEFUL_HEX and THEN_I_STARTED_BLASTIN arms, :926-951, :962-971,
+    /// :982-992): the action is MOVE, the skill's action is dispatched with
+    /// `forceGotoOnDispatch`, the step jumps to its label; a prone player stands up first (the
+    /// Select sequence runs on).
     #[test]
     fn wisdom_and_raiding_party_dispatch_at_once() {
-        for declared in [PlayerAction::WisdomOfTheWhiteDwarf, PlayerAction::RaidingParty, PlayerAction::AutoGazeZoat, PlayerAction::BalefulHex] {
+        for declared in [
+            PlayerAction::WisdomOfTheWhiteDwarf,
+            PlayerAction::RaidingParty,
+            PlayerAction::AutoGazeZoat,
+            PlayerAction::BalefulHex,
+            PlayerAction::ThenIStartedBlastin,
+        ] {
             for prone in [false, true] {
                 let mut c = game();
                 c.pos.g.original_bombardier = ATT;
@@ -1136,6 +1312,30 @@ mod tests {
                 assert_eq!(c.pos.g.original_bombardier, NO_SLOT);
                 assert_eq!(c.dice.calls, 0);
             }
+        }
+    }
+
+    /// step_init_selecting.rs `use_skill_with_stab_property_dispatches_treacherous` (its
+    /// ActivatePlayer half; the UseSkill half at a parked declaration is not ported), the
+    /// TREACHEROUS arm :993-999: the action is PASS_MOVE, TREACHEROUS is dispatched with
+    /// `forceGotoOnDispatch`, the bombardier is reset; a prone player stands up first.
+    #[test]
+    fn a_treacherous_declaration_dispatches_at_once() {
+        for prone in [false, true] {
+            let mut c = game();
+            c.pos.g.original_bombardier = ATT;
+            if prone {
+                c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
+            }
+            let mut e = step();
+            let mut fx = Box::new(Fx::new());
+            let a = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Treacherous as i16);
+            let want = if prone { Flow::Next } else { Flow::Goto(Label::END_SELECTING) };
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), want);
+            assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::PassMove)));
+            assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::Treacherous as i32)]);
+            assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(PlayerAction::Treacherous)));
+            assert_eq!(c.pos.g.original_bombardier, NO_SLOT);
         }
     }
 
@@ -1606,6 +1806,121 @@ mod tests {
         // Only a pass or a hand-over has a fired form.
         let a = Action::new(act::ACTIVATE_WITH_TARGET, ATT as i16, PlayerAction::ThrowTeamMate as i16 | MATE << 8 | act::FIRED);
         assert_eq!(command(&mut game(), &mut step(), &a, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_init_selecting.rs CLIENT_USE_SKILL `canIgnoreJumpModifiers` arm (:1397-1404, Java
+    /// bb2025 :403): the acting player jumps without modifiers and the jump squares are the move
+    /// squares; the step waits on (`setJumpsWithoutModifiers(true)` sets `jumping` as well when
+    /// the flag changes). Another skill without an arm of its own: unported.
+    #[test]
+    fn bounding_leap_jumps_without_modifiers() {
+        let mut c = game();
+        c.pos.acting.slot = ATT;
+        c.pos.acting.action = Some(PlayerAction::Move);
+        let mut e = step();
+        let a = Action::new(act::USE_SKILL, 1, SkillId::BoundingLeap as i16);
+        assert_eq!(command(&mut c, &mut e, &a, &mut Box::new(Fx::new())), Flow::Continue);
+        assert!(c.pos.acting.flag(ap::JUMPS_WITHOUT_MODIFIERS));
+        assert!(c.pos.acting.flag(ap::JUMPING));
+        let mut want = game();
+        want.pos.acting = c.pos.acting;
+        crate::moves::update_move_squares(&mut want.pos, true).unwrap();
+        assert_eq!(c.pos.move_squares.as_slice(), want.pos.move_squares.as_slice());
+        let other = Action::new(act::USE_SKILL, 1, SkillId::Block as i16);
+        assert_eq!(command(&mut c, &mut step(), &other, &mut Box::new(Fx::new())), Flow::Unported);
+    }
+
+    fn with_skill(skill: SkillId) -> Ctx<SeededDice> {
+        let mut c = game();
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(skill);
+        c.pos.players[ATT as usize].set_skills(skills);
+        c.pos.players = c.pos.players.with_own_grants();
+        c
+    }
+
+    /// step_init_selecting.rs `apply_avoid_dodging` (the IncorporealMove pair; the engine's
+    /// CLIENT_USE_SKILL `canAvoidDodging` arm, :1509-1531): the MOVE parks as a plain one, the
+    /// player holds the enhancement (`ignoreTacklezonesWhenMoving`) and Incorporeal is used.
+    /// Without an unused Incorporeal the declaration is the plain MOVE.
+    #[test]
+    fn an_incorporeal_move_parks_with_the_enhancement() {
+        let a = Action::new(act::ACTIVATE_SKILL_MOVE, ATT as i16, act::SKILL_MOVE_INCORPOREAL);
+        let mut c = with_skill(SkillId::Incorporeal);
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Continue);
+        assert!(published(&fx).is_empty());
+        assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::Move)));
+        assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (0, NO_ACTION));
+        assert_eq!(c.pos.players.grant(), Some(crate::players::Grant { slot: ATT, skill: SkillId::Incorporeal }));
+        assert!(c.pos.players[ATT as usize].has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING));
+        assert!(c.pos.acting.used_skills.has(SkillId::Incorporeal));
+        // The deselect of the unmoved player (`remove_avoid_dodging`): the enhancement goes and
+        // the skill is unused again; a moved player keeps both.
+        let mut moved = Box::new(Ctx { pos: c.pos, dice: SeededDice::new(1), path: Path::EMPTY });
+        let end = Action::new(act::END_PLAYER_ACTION, 0, 0);
+        assert_eq!(command(&mut c, &mut e, &end, &mut Fx::new()), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(c.pos.players.grant(), None);
+        assert!(!c.pos.players[ATT as usize].has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING));
+        assert!(!c.pos.used[ATT as usize].has(SkillId::Incorporeal));
+        moved.pos.acting.current_move = 1;
+        assert_eq!(command(&mut moved, &mut step(), &end, &mut Fx::new()), Flow::Goto(Label::END_SELECTING));
+        assert!(moved.pos.players.grant().is_some());
+        // The plain MOVE: the same acting player, no grant.
+        let mut plain = game();
+        let mut c = game();
+        assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Continue);
+        let m = Action::new(act::ACTIVATE, ATT as i16, PlayerAction::Move as i16);
+        assert_eq!(command(&mut plain, &mut step(), &m, &mut Fx::new()), Flow::Continue);
+        assert!(c.pos.acting == plain.pos.acting && c.pos.g == plain.pos.g);
+        assert_eq!(c.pos.players.grant(), None);
+        // Used already: the plain MOVE.
+        let mut c = with_skill(SkillId::Incorporeal);
+        c.pos.used[ATT as usize].insert(SkillId::Incorporeal);
+        assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Continue);
+        assert_eq!(c.pos.players.grant(), None);
+        // A table without the grant: refused.
+        let mut c = game();
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::Incorporeal);
+        c.pos.players[ATT as usize].set_skills(skills);
+        assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_init_selecting.rs `shot_to_nothing_declaration_is_pass_move_plus_use_skill` and
+    /// `use_skill_hail_mary_adds_report` (`use_gain_hail_mary_skill`, :1533-1544): PASS_MOVE is declared and dispatched as a
+    /// plain one, then the player holds Hail Mary Pass from Shot to Nothing, which is not marked
+    /// used. The fired form declares PASS_MOVE and the PASS with its receiver.
+    #[test]
+    fn shot_to_nothing_declares_the_pass_move_with_hail_mary() {
+        let g = Some(crate::players::Grant { slot: ATT, skill: SkillId::ShotToNothing });
+        let a = Action::new(act::ACTIVATE_SKILL_MOVE, ATT as i16, act::SKILL_MOVE_SHOT_TO_NOTHING);
+        let mut c = with_skill(SkillId::ShotToNothing);
+        let mut e = step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::PassMove as i32)]);
+        assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(PlayerAction::PassMove)));
+        assert_eq!(c.pos.players.grant(), g);
+        assert!(c.pos.players[ATT as usize].has_skill(SkillId::HailMaryPass));
+        assert!(!c.pos.acting.used_skills.has(SkillId::ShotToNothing) && !c.pos.used[ATT as usize].has(SkillId::ShotToNothing));
+        // The fired form.
+        const MATE: i16 = 2;
+        let mut c = with_skill(SkillId::ShotToNothing);
+        c.pos.board.set_coord(MATE as Slot, Coord::new(2, 2));
+        c.pos.board.set_state(MATE as Slot, PState(STANDING | BIT_ACTIVE));
+        let f = Action::new(act::ACTIVATE_SKILL_MOVE, ATT as i16, act::SKILL_MOVE_SHOT_TO_NOTHING_FIRED | MATE << 8);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut step(), &f, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(
+            published(&fx),
+            vec![(ParamKey::DispatchPlayerAction, PlayerAction::Pass as i32), (ParamKey::TargetCoordinate, Coord::new(2, 2).pack() as i32)]
+        );
+        assert_eq!((c.pos.acting.action, c.pos.players.grant()), (Some(PlayerAction::Pass), g));
+        // An unknown kind, or another step: refused.
+        let bad = Action::new(act::ACTIVATE_SKILL_MOVE, ATT as i16, 3);
+        assert_eq!(command(&mut game(), &mut step(), &bad, &mut Fx::new()), Flow::Unported);
     }
 
     /// `skip_inactive_selection`: a player who is not active, or of the other team, changes

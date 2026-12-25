@@ -493,6 +493,18 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::baleful_hex(fx);
             Flow::Next
         }
+        // The Select sequence, then the ThenIStartedBlastin sequence over it.
+        PlayerAction::ThenIStartedBlastin => {
+            seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+            seqs::then_i_started_blastin(fx);
+            Flow::Next
+        }
+        // The Select sequence, then the Treacherous sequence over it.
+        PlayerAction::Treacherous => {
+            seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+            seqs::treacherous(fx);
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -943,6 +955,33 @@ mod tests {
         assert_eq!(pushed.last().map(|e| e.step), Some(StepId::BalefulHex));
     }
 
+    /// The engine's THEN_I_STARTED_BLASTIN arm (`StepEndSelecting` :728-737): the Select
+    /// sequence, then the ThenIStartedBlastin sequence.
+    #[test]
+    fn the_blast_pushes_its_sequence_over_the_select_sequence() {
+        let select = pushed_by(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
+        let mut c = acting(PlayerAction::Move);
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::ThenIStartedBlastin));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..select.len()], select[..]);
+        assert_eq!(pushed[select.len()..], pushed_by(seqs::then_i_started_blastin)[..]);
+    }
+
+    /// `dispatch_treacherous_pushes_select_first_special_last`,
+    /// `dispatch_player_action_treacherous_pushes_two_sequences` (the TREACHEROUS arm): the
+    /// Select sequence, then the Treacherous sequence over it, so the TREACHEROUS step comes
+    /// before the select re-prompt.
+    #[test]
+    fn the_treacherous_stab_pushes_its_sequence_over_the_select_sequence() {
+        let select = pushed_by(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
+        let mut c = acting(PlayerAction::PassMove);
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::Treacherous));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..select.len()], select[..]);
+        assert_eq!(pushed[select.len()..], pushed_by(seqs::treacherous)[..]);
+        assert!(pushed[select.len()..].iter().any(|e| e.step == StepId::Treacherous));
+    }
+
     /// `dispatch_player_action_block_pushes_block_sequence` and its siblings (treacherous,
     /// throw keg, furious outburst): the generators are not there. Every action outside the ported arms is unported and changes
     /// nothing.
@@ -981,6 +1020,8 @@ mod tests {
             PlayerAction::AutoGazeZoat,
             PlayerAction::ThrowKeg,
             PlayerAction::BalefulHex,
+            PlayerAction::ThenIStartedBlastin,
+            PlayerAction::Treacherous,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {

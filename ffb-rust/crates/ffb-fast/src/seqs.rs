@@ -811,6 +811,42 @@ fn baleful_hex_build(seq: &mut Builder) {
     seq.add_labelled(StepId::BalefulHex, end, &[(K::GotoLabelOnFailure, Label::END_SELECTING as i32)]);
 }
 
+/// `generator/bb2025/then_i_started_blastin.rs` `ThenIStartedBlastin::build_sequence`: the
+/// activation (failure END), THEN_I_STARTED_BLASTIN (end END), STEADY_FOOTING (success END),
+/// HANDLE_DROP_PLAYER_CONTEXT, APOTHECARY (DEFENDER), CATCH_SCATTER_THROW_IN,
+/// END_THEN_I_STARTED_BLASTIN (END).
+pub fn then_i_started_blastin(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], then_i_started_blastin_build);
+}
+
+fn then_i_started_blastin_build(seq: &mut Builder) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    seq.add(StepId::ThenIStartedBlastin, &[(K::GotoLabelOnEnd, end as i32)]);
+    seq.add(StepId::SteadyFooting, &[(K::GotoLabelOnSuccess, end as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::EndThenIStartedBlastin, end, &[]);
+}
+
+/// `generator/bb2025/treacherous.rs` `Treacherous::build_sequence` as StepEndSelecting pushes it:
+/// the activation (failure END), JUMP_UP and STAND_UP (failure END), TREACHEROUS (END) with the
+/// failure label END_SELECTING, HANDLE_DROP_PLAYER_CONTEXT, APOTHECARY (DEFENDER).
+pub fn treacherous(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], treacherous_build);
+}
+
+fn treacherous_build(seq: &mut Builder) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    seq.add(StepId::JumpUp, &[(K::GotoLabelOnFailure, end as i32)]);
+    seq.add(StepId::StandUp, &[(K::GotoLabelOnFailure, end as i32)]);
+    seq.add_labelled(StepId::Treacherous, end, &[(K::GotoLabelOnFailure, Label::END_SELECTING as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
 /// id.
 pub struct ScatterPlayerParams {
@@ -1245,6 +1281,7 @@ mod tests {
         check("raiding_party", &[(), ()], |_| 0, |seq, _| raiding_party_build(seq));
         check("throw_keg", &slots, |t| (*t != none) as usize, |seq, t| throw_keg_build(seq, *t));
         check("baleful_hex", &[(), ()], |_| 0, |seq, _| baleful_hex_build(seq));
+        check("then_i_started_blastin", &[(), ()], |_| 0, |seq, _| then_i_started_blastin_build(seq));
         let pick_ups: Vec<(Slot, Label)> = slots.iter().filter(|s| **s != none).flat_map(|s| [(*s, Label::END_SELECTING), (*s, Label::END)]).collect();
         check("raiding_party::pick_up", &pick_ups, |_| 0, |seq, p| crate::steps::raiding_party::pick_up_build(seq, p.0, p.1));
 
@@ -1514,6 +1551,53 @@ mod tests {
             assert_eq!(s[16].step, StepId::Apothecary);
             assert_eq!((s[18].step, s[18].label), (StepId::EndThrowKeg, Label::END));
         }
+    }
+
+    /// engine: bb2025/then_i_started_blastin.rs::then_i_started_blastin_has_19_steps_with_activation
+    /// engine: bb2025/then_i_started_blastin.rs::then_i_started_blastin_ends_with_end_labelled
+    /// engine: bb2025/then_i_started_blastin.rs::then_i_started_blastin_step_follows_activation_sub_sequence
+    /// engine: bb2025/then_i_started_blastin.rs::then_i_started_blastin_step_has_goto_label_on_end
+    /// engine: bb2025/then_i_started_blastin.rs::contains_apothecary_step
+    #[test]
+    fn the_then_i_started_blastin_sequence_has_the_engines_shape() {
+        use crate::steps::then_i_started_blastin::blastin::GOTO_ON_END;
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        let mut fx = Box::new(Fx::new());
+        then_i_started_blastin(&mut fx);
+        let s = fx.pushed().to_vec();
+        assert_eq!(s.len(), 19);
+        assert_eq!(s[..13], activation[..]);
+        assert_eq!(s[13].step, StepId::ThenIStartedBlastin);
+        assert_eq!(s[13].p[GOTO_ON_END], Label::END as i16);
+        assert_eq!(s[14].step, StepId::SteadyFooting);
+        assert_eq!(s[15].step, StepId::HandleDropPlayerContext);
+        assert_eq!(s[16].step, StepId::Apothecary);
+        assert_eq!(s[17].step, StepId::CatchScatterThrowIn);
+        assert_eq!((s[18].step, s[18].label), (StepId::EndThenIStartedBlastin, Label::END));
+    }
+
+    /// engine: bb2025/treacherous.rs::treacherous_has_18_steps_with_activation
+    /// engine: bb2025/treacherous.rs::treacherous_is_labelled_end
+    /// engine: bb2025/treacherous.rs::failure_label_wired_to_treacherous_step
+    /// engine: bb2025/treacherous.rs::jump_up_follows_activation_sub_sequence
+    /// engine: bb2025/treacherous.rs::contains_apothecary_step_with_defender_mode
+    #[test]
+    fn the_treacherous_sequence_has_the_engines_shape() {
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        let mut fx = Box::new(Fx::new());
+        treacherous(&mut fx);
+        let s = fx.pushed().to_vec();
+        assert_eq!(s.len(), 18);
+        assert_eq!(s[..13], activation[..]);
+        assert_eq!((s[13].step, s[14].step), (StepId::JumpUp, StepId::StandUp));
+        assert_eq!((s[15].step, s[15].label), (StepId::Treacherous, Label::END));
+        assert_eq!(s[15].p[crate::steps::treacherous::FAILURE], Label::END_SELECTING as i16);
+        assert_eq!(s[16].step, StepId::HandleDropPlayerContext);
+        // The APOTHECARY (DEFENDER) of the Blastin sequence.
+        let mut blastin = Box::new(Fx::new());
+        then_i_started_blastin(&mut blastin);
+        assert_eq!(blastin.pushed()[16].step, StepId::Apothecary);
+        assert_eq!(s[17], blastin.pushed()[16]);
     }
 
     /// engine: baleful_hex.rs::baleful_hex_last_step_labelled_end

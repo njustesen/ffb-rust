@@ -16,7 +16,9 @@
 //! the Move sequence when a next move is possible. After a chainsaw attack an unused skill
 //! with `canPerformSecondChainsawAttack` (Maximum Carnage), with another blockable opponent
 //! next to the attacker, makes the action MAXIMUM_CARNAGE and pushes a chainsaw Block (in a
-//! blitz a BlitzBlock) publishing the defender.
+//! blitz a BlitzBlock) publishing the defender. A Blood Lust follow-up move (12-25 tenth run):
+//! the defender back in his old state, no defender, the action changed to the Blood Lust
+//! action and the Move sequence (the dice decorations are not held).
 //!
 //! Unported:
 //! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP,
@@ -28,7 +30,6 @@
 //!   block, so no Watch Out! is marked, and a blitz moves on after it.)
 //! - a second chainsaw attack granted as a temporary property (the engine reads the player's
 //!   own skills), and a Watch Out! skill that is not the one skill with its property;
-//! - a Blood Lust follow-up move;
 //! - an attacker whose Horns / Dauntless strength would be taken back, or with a skill that
 //!   fouls after the block (Pile Driver): a dialog, a new sequence and a mark on a skill;
 //! - `canUseVomitAfterBlock` on a skill other than Putrid Regurgitation or as a temporary
@@ -263,8 +264,28 @@ fn rest<D: Dice>(
         );
         return Flow::Next;
     }
+    // Blood Lust: the defender back in his old state, no defender, the action the player
+    // changed to and the Move sequence (without the Blood Lust action). The dice decorations
+    // are not held.
     if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
-        return Flow::Unported;
+        let action = PlayerAction::from_u8((e.p[BLOODLUST_ACTION] - 1) as u8);
+        let before = (pos.board.state(defender), pos.g.defender);
+        if e.p[OLD_DEFENDER_STATE] != 0 && defender != NO_SLOT {
+            pos.board.set_state(defender, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
+        }
+        pos.g.defender = NO_SLOT;
+        if change_player_action(pos, attacker, action, false).is_err() {
+            if let Some(s) = before.0 {
+                pos.board.set_state(defender, s);
+            }
+            pos.g.defender = before.1;
+            return Flow::Unported;
+        }
+        seqs::move_(
+            fx,
+            &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
+        );
+        return Flow::Next;
     }
     // Every block kind is held (a chomp is only "not a regular block" here).
     if flag(e, F_ALLOW_SECOND_BLOCK_ACTION) {
@@ -1170,6 +1191,25 @@ mod tests {
         }
     }
 
+    /// The Blood Lust continuation (StepEndBlocking :338-363; no engine test of its own): the
+    /// defender back in his old state, no defender, the action changed to the Blood Lust
+    /// action and the Move sequence without it.
+    #[test]
+    fn a_blood_lust_action_moves_on() {
+        let mut c = game();
+        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::BloodLustAction, PlayerAction::Move as i32), Recv::Consumed);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::move_(&mut want, &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None });
+        assert_eq!(pushed, want.pushed().to_vec());
+        assert_eq!(c.pos.board.state(DEF), Some(PState(OLD)));
+        assert_eq!(c.pos.g.defender, NO_SLOT);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+    }
+
     #[test]
     fn the_unported_branches_change_nothing() {
         let skilled = |id: SkillId, slot: Slot| {
@@ -1183,11 +1223,6 @@ mod tests {
         let mut c = game();
         c.pos.acting.action = Some(PlayerAction::BlitzMove);
         cases.push((c, step()));
-        let mut c = game();
-        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
-        let mut e = step();
-        assert_eq!(give(&mut e, ParamKey::BloodLustAction, PlayerAction::Move as i32), Recv::Consumed);
-        cases.push((c, e));
         // A temporary grant of the second chainsaw attack.
         let mut c = game();
         c.pos.acting.action = Some(PlayerAction::Chainsaw);
