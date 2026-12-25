@@ -2,13 +2,15 @@
 //! `skill_behaviour/bb2025/sneaky_git_behaviour.rs` `referee` (`RefereeRules::BB2025`).
 //!
 //! Ported: no result or no acting player, the next step; else the referee spots a double of
-//! the armour dice (not looked at for a Sneaky Git whose foul did not break the armour) or,
-//! with the armour broken, of the injury dice. Spotted: the next step; else the end label.
+//! the armour dice (not looked at for a Sneaky Git whose foul did not break the armour, unless
+//! the option SNEAKY_GIT_BAN_TO_KO) or, with the armour broken, of the injury dice, or a
+//! broken armour of a team Under Scrutiny; not spotted, one d6 for each Biased Referee of the
+//! team that does not play until one shows 5 or more (12-25 inducement round). Spotted: the
+//! next step; else the end label.
 //!
-//! Not carried: the referee report, the whistle.
+//! Not carried: the referee and Biased Referee reports and events, the whistle.
 //!
-//! Unported while `Scalars::foul_unheld`: the Biased Referee's dice, Under Scrutiny, the option
-//! SNEAKY_GIT_BAN_TO_KO, an armour broken without a roll.
+//! Unported while `Scalars::foul_unheld`: an armour broken without a roll.
 //!
 //! Payload: the end label and what the referee reads of the defender's injury result
 //! (`F_*`). The engine step holds the whole result; of a result of a foul the fast core made,
@@ -16,7 +18,7 @@
 //! (consumed here), the rest with INJURY_RESULT.
 
 use crate::board::NO_SLOT;
-use crate::dice::Dice;
+use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, Label, ParamKey, SkillId};
 use crate::injury::{kind, Injury, FOUL_ARMOUR_DOUBLE, FOUL_INJURY_DOUBLE};
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -55,9 +57,22 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     let broken = facts & F_ARMOUR_BROKEN != 0;
     let sneaky_git = pos.players[fouler as usize].has_skill(SkillId::SneakyGit);
-    let mut spotted = (!sneaky_git || broken) && facts & F_ARMOUR_DOUBLE != 0;
+    let ban_to_ko = pos.g.options & crate::state::opt::SNEAKY_GIT_BAN_TO_KO != 0;
+    let mut spotted = (!sneaky_git || broken || ban_to_ko) && facts & F_ARMOUR_DOUBLE != 0;
     if !spotted && broken {
         spotted = facts & F_INJURY_DOUBLE != 0;
+    }
+    // Under Scrutiny (bb2025: with the armour broken) of the fouler's team.
+    spotted |= pos.g.under_scrutiny[!crate::board::is_home_slot(fouler) as usize] && broken;
+    // The Biased Referees (SPOT_FOUL) of the team that does not play: one d6 each until a 5+.
+    if !spotted {
+        let count = ctx.pos.turn[ctx.pos.g.home_playing as usize].biased_refs;
+        for _ in 0..count {
+            spotted = ctx.dice.d6(RollKind::Other) > 4;
+            if spotted {
+                break;
+            }
+        }
     }
     if spotted {
         Flow::Next
@@ -84,7 +99,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::InjuryResult => {
             let Some(injury) = Injury::unpack(p.v) else { return Recv::Unknown };
             if injury.mode == ApothecaryMode::Defender {
-                if injury.kind != kind::FOUL && injury.kind != kind::FOUL_CHAINSAW {
+                if !matches!(injury.kind, kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP) {
                     return Recv::Unknown;
                 }
                 e.p[FACTS] = e.p[FACTS] & !F_ARMOUR_BROKEN | F_HELD | if injury.armor_broken { F_ARMOUR_BROKEN } else { 0 };
@@ -176,6 +191,36 @@ mod tests {
         assert_eq!(run(&mut ctx(true), &mut entry(true, FOUL_INJURY_DOUBLE)), Flow::Next);
     }
 
+    /// sneaky_git_behaviour.rs `armour_dice_checked` ("SNEAKY_GIT_BAN_TO_KO looks at it after
+    /// all") and step_referee.rs `armor_double_with_sneaky_git_but_ban_to_ko_is_spotted` style:
+    /// with the option the Sneaky Git's armour double of an unbroken armour is spotted.
+    #[test]
+    fn ban_to_ko_looks_at_the_sneaky_gits_armour_dice() {
+        let mut c = ctx(true);
+        c.pos.g.options |= crate::state::opt::SNEAKY_GIT_BAN_TO_KO;
+        assert_eq!(run(&mut c, &mut entry(false, FOUL_ARMOUR_DOUBLE)), Flow::Next);
+        assert_eq!(run(&mut c, &mut entry(false, 0)), END);
+    }
+
+    /// step_referee.rs `bb2025_under_scrutiny_spots_a_foul_only_when_the_armour_broke`,
+    /// `without_under_scrutiny_a_no_doubles_foul_is_not_spotted`: the fouler's team Under
+    /// Scrutiny is spotted on a broken armour without doubles, not on a held one; the other
+    /// team's prayer does nothing. A FOUL_FOR_SPP result is held as a foul's.
+    #[test]
+    fn under_scrutiny_spots_a_broken_armour() {
+        // FOULER (slot 2) is a home player.
+        let mut c = ctx(false);
+        c.pos.g.under_scrutiny = [true, false];
+        assert_eq!(run(&mut c, &mut entry(true, 0)), Flow::Next);
+        assert_eq!(run(&mut c, &mut entry(false, 0)), END);
+        c.pos.g.under_scrutiny = [false, true];
+        assert_eq!(run(&mut c, &mut entry(true, 0)), END);
+        let mut e = Entry::new(StepId::Referee);
+        let frenzy = Injury { defender: 40, mode: ApothecaryMode::Defender, attacker: FOULER, kind: kind::FOUL_FOR_SPP, ..Injury::FALL };
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: frenzy.pack() }), Recv::Pass);
+        assert_eq!(e.p[FACTS], F_HELD);
+    }
+
     /// `set_parameter`: a result of another mode is not stored; one that is no foul's is not
     /// held; what `foul_unheld` covers is not played.
     #[test]
@@ -189,5 +234,33 @@ mod tests {
         let mut c = ctx(false);
         c.pos.g.foul_unheld = true;
         assert_eq!(run(&mut c, &mut entry(true, 0)), Flow::Unported);
+    }
+
+    /// step_referee.rs `opponent_biased_referee_rolls_for_an_unspotted_foul`: a foul the referee
+    /// did not spot rolls one d6 for each Biased Referee of the team that does not play, until
+    /// one shows 5 or more; a spotted foul rolls nothing, and the playing team's referees none.
+    #[test]
+    fn the_biased_referees_of_the_opponent_roll() {
+        let mut seen = [false; 2];
+        for seed in 0..40 {
+            let mut c = ctx(false);
+            c.dice = SeededDice::new(seed);
+            c.pos.g.home_playing = true;
+            c.pos.turn[0].biased_refs = 3;
+            c.pos.turn[1].biased_refs = 2;
+            let mut d = SeededDice::new(seed);
+            let (r1, r2) = (d.d6(RollKind::Other), d.d6(RollKind::Other));
+            let spotted = r1 > 4 || r2 > 4;
+            let flow = start(&mut c, &mut entry(true, 0), &mut Fx::new());
+            assert_eq!(flow, if spotted { Flow::Next } else { END }, "{seed}");
+            assert_eq!(c.dice.calls, if r1 > 4 { 1 } else { 2 });
+            seen[spotted as usize] = true;
+        }
+        assert_eq!(seen, [true, true]);
+        let mut c = ctx(false);
+        c.pos.turn[1].biased_refs = 2;
+        c.pos.g.home_playing = true;
+        assert_eq!(start(&mut c, &mut entry(true, FOUL_INJURY_DOUBLE), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.calls, 0);
     }
 }

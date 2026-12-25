@@ -7,11 +7,14 @@
 //! loops over single functions at every `InitSelecting <- Move` decision: MICRO)
 //! `fast-bench --diff --matchups FILE|H:A,H:A.. --out DIR [--seeds A-B] [--agent random|heuristic|both]`
 //! `           [--scale F] [--threads N] [--max-seconds S]` (the parallel differential run, see `diff_run`)
-//! `           [--cache DIR [--cache-only]] [--no-cache]` (the engine's side from recordings under DIR,
-//! made on a miss, used on a hit; `--cache-only` fails a game without a recording; see `cache.rs`)
+//! `           [--cache DIR [--cache-only] [--cache-confirm]] [--no-cache]` (the engine's side from
+//! recordings under DIR, made on a miss, used on a hit, converted again after a change of the
+//! conversion; `--cache-only` fails a game without a recording; `--cache-confirm` plays every
+//! game from a recording live too and counts the disagreements as mismatches; see `cache.rs`)
 //! `           [--coverage-bias F] [--inducement-cash N] [--hire-same-star]` (the agents' bias, the
 //! purchase gate with option freeInducementCash, the double star hire; set before any thread)
-//! `           [--ledger]` (live, writes `ledger.tsv`, the coverage ledger: see `ledger.rs`)
+//! `           [--ledger]` (writes `ledger.tsv`, the coverage ledger, from the cache when given: see
+//! `ledger.rs`)
 //! A matchup line is `HOME[+star.X][@dir] AWAY[+star.Y][@dir] [A-B] [opts=k=v,..]` (`jobs.rs`).
 //! `fast-bench --ledger-merge DIR,DIR.. --out FILE` (the runs' ledgers merged, zeros against the
 //! denominators)
@@ -153,12 +156,10 @@ fn diff_run(
     threads: usize,
     out_dir: &str,
     max_seconds: u64,
-    cache: Option<(&str, bool)>,
+    cache: Option<(&str, bool, bool)>,
     ledger_mode: bool,
 ) {
     assert!(!matchups.is_empty() && !out_dir.is_empty(), "--diff needs --matchups and --out");
-    // `--ledger` plays live (a recording keeps no step counts).
-    let cache = if ledger_mode { None } else { cache };
     // The team files of this checkout, whatever the working directory (the harness would
     // otherwise look relative to it and then in the main checkout).
     if std::env::var_os("FFB_TEAMS_DIR").is_none() {
@@ -184,7 +185,11 @@ fn diff_run(
     }
     // `--cache DIR`: recordings of the engine's side (made on a miss, used on a hit); its key
     // reads the environment, so it is made after the team directory is set.
-    let cache = cache.map(|(dir, only)| ffb_fast_bridge::cache::Cache::new(dir, only));
+    let cache = cache.map(|(dir, only, confirm)| {
+        let mut c = ffb_fast_bridge::cache::Cache::new(dir, only);
+        c.confirm = confirm;
+        c
+    });
     let cache = cache.as_ref();
     // Every side is a roster the harness knows: an unknown one becomes a lineman team, which
     // has one position.
@@ -230,18 +235,22 @@ fn diff_run(
             let Some(job) = jobs.get(idx) else { break };
             let mut l = Ledger::default();
             let t0 = Instant::now();
-            let before = (part.cache.hits, part.cache.recorded, part.cache.failed);
+            let before = (part.cache.hits, part.cache.recorded, part.cache.failed, part.cache.reconverted);
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match cache {
-                _ if ledger_mode => diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov),
+                Some(c) if ledger_mode => c.diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov, &mut part.cache),
+                None if ledger_mode => diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov),
                 Some(c) => c.diff_game_spec(job.seed, &job.spec, job.kind, &mut l, &mut part.cache),
                 None => diff_game_spec(job.seed, &job.spec, job.kind, &mut l),
             }));
             let ms = t0.elapsed().as_millis();
-            // The cache's part in the game: a hit, played live (and recorded), failed, or none.
+            // The cache's part in the game: a hit, converted again, played live (and recorded),
+            // failed, or none.
             let cached = if cache.is_none() {
                 "-"
             } else if part.cache.hits > before.0 {
                 "hit"
+            } else if part.cache.reconverted > before.3 {
+                "reconverted"
             } else if part.cache.failed > before.2 {
                 "failed"
             } else if part.cache.recorded > before.1 {
@@ -594,6 +603,7 @@ fn main() {
     let mut max_seconds = 0u64;
     let mut cache_dir: Option<String> = None;
     let mut cache_only = false;
+    let mut cache_confirm = false;
     let mut no_cache = false;
     let mut ledger_mode = false;
     let mut ledger_merge_dirs: Option<String> = None;
@@ -649,6 +659,11 @@ fn main() {
                 i += 1;
                 continue;
             }
+            "--cache-confirm" => {
+                cache_confirm = true;
+                i += 1;
+                continue;
+            }
             "--no-cache" => {
                 no_cache = true;
                 i += 1;
@@ -700,13 +715,14 @@ fn main() {
     }
     if diff {
         assert!(!(cache_only && cache_dir.is_none()), "--cache-only needs --cache DIR");
-        assert!(!(ledger_mode && cache_only), "--ledger plays live; --cache-only cannot");
-        let cache = if no_cache { None } else { cache_dir.as_deref().map(|d| (d, cache_only)) };
+        assert!(!(cache_confirm && cache_dir.is_none()), "--cache-confirm needs --cache DIR");
+        assert!(!(cache_only && cache_confirm), "--cache-confirm plays live; --cache-only cannot");
+        let cache = if no_cache { None } else { cache_dir.as_deref().map(|d| (d, cache_only, cache_confirm)) };
         diff_run(&matchups, (first, last), &agent, scale, threads, &out_dir, max_seconds, cache, ledger_mode);
         return;
     }
     assert!(!ledger_mode, "--ledger is an option of --diff");
-    assert!(cache_dir.is_none() && !cache_only, "--cache is an option of --diff (--speed and the bench measure the engine)");
+    assert!(cache_dir.is_none() && !cache_only && !cache_confirm, "--cache is an option of --diff (--speed and the bench measure the engine)");
     let kind = match agent.as_str() {
         "random" => AgentKind::Random,
         "heuristic" => AgentKind::Heuristic { temp_scale: scale },

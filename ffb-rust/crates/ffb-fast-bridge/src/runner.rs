@@ -426,6 +426,9 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         Some("foul") => kind::FOUL,
         // The chainsaw foul, mode DEFENDER (the round trip refuses another).
         Some("foulWithChainsaw") => kind::FOUL_CHAINSAW,
+        // The foul under Fouling Frenzy (with or without the chainsaw), mode DEFENDER, with the
+        // fouler as the attacker (the round trip refuses another).
+        Some("foulForSpp") => kind::FOUL_FOR_SPP,
         // The chainsaw (the "for SPP" type is not made): on the defender (mode DEFENDER), on the
         // blocker himself (mode ATTACKER, his own attacker) or on the fouler (mode ATTACKER, no
         // attacker); checked below.
@@ -441,6 +444,10 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // "for SPP" type has one (the fast core tells the two apart by that alone).
         Some("crowdpush") if o.get("attackerId").is_none_or(Value::is_null) => kind::CROWD_PUSH,
         Some("crowdpushForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::CROWD_PUSH,
+        // The fall through a trap door, mode TRAP_DOOR (the round trip refuses another), told
+        // apart as the crowd push is: the plain type has no attacker, the "for SPP" one has one.
+        Some("trapdoorFall") if o.get("attackerId").is_none_or(Value::is_null) => kind::TRAP_DOOR_FALL,
+        Some("trapdoorFallForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::TRAP_DOOR_FALL,
         // The stab, mode DEFENDER (the round trip below refuses another).
         Some("stab") => kind::STAB,
         Some("stabForSpp") => kind::STAB_FOR_SPP,
@@ -480,6 +487,9 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // The blast (`StepThenIStartedBlastin::hit_player`), without an attacker, mode DEFENDER
         // (the round trip refuses another).
         Some("startedBlastin") if o.get("attackerId").is_none_or(Value::is_null) => kind::BLASTIN,
+        // The wizard's fireball, without an attacker, mode SPECIAL_EFFECT (the round trip
+        // refuses another).
+        Some("fireball") if o.get("attackerId").is_none_or(Value::is_null) => kind::FIREBALL,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -575,7 +585,7 @@ fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
     let bad = |what: &str| format!("Referee.injuryResultDefender.{what}: {v}");
     let w = injury_words(v, map)?;
     let injury = Injury::of_words(w[0], w[1]).ok_or_else(|| bad("injury"))?;
-    if (injury.kind != kind::FOUL && injury.kind != kind::FOUL_CHAINSAW) || injury.mode != ffb_fast::enums::ApothecaryMode::Defender {
+    if !matches!(injury.kind, kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP) || injury.mode != ffb_fast::enums::ApothecaryMode::Defender {
         return Err(bad("injuryType"));
     }
     let pair = |key: &str| -> Result<Option<bool>, String> {
@@ -1011,8 +1021,9 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                     l => label_of_java(l)? as i16,
                 },
                 // "" for a player field whose being set is held in `Entry::phase` (`written`):
-                // set, to nobody (EndPassing's ball snatcher after StepDropDivingTackler).
-                FieldKind::Player if f.phase != 0 && v.as_str() == Some("") => -f.bias,
+                // set, to nobody (EndPassing's ball snatcher after StepDropDivingTackler). Only a
+                // word stored as slot + 1 can hold nobody (0); another refuses "".
+                FieldKind::Player if f.phase != 0 && f.bias != 0 && v.as_str() == Some("") => -f.bias,
                 FieldKind::Player => map.slot(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16,
                 FieldKind::HomeTeam => map.home_team(v.as_str().ok_or_else(bad)?).ok_or_else(bad)?,
                 FieldKind::Count => i16::try_from(v.as_array().ok_or_else(bad)?.len()).map_err(|_| bad())?,
@@ -1306,6 +1317,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 choice @ (PlayerActionChoice::WisdomOfTheWhiteDwarf
                 | PlayerActionChoice::RaidingParty
                 | PlayerActionChoice::AutoGazeZoat
+                | PlayerActionChoice::BlackInk
                 | PlayerActionChoice::BalefulHex
                 | PlayerActionChoice::ThenIStartedBlastin
                 | PlayerActionChoice::Treacherous),
@@ -1317,6 +1329,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 PlayerActionChoice::RaidingParty => ffb_fast::enums::PlayerAction::RaidingParty,
                 PlayerActionChoice::BalefulHex => ffb_fast::enums::PlayerAction::BalefulHex,
                 PlayerActionChoice::ThenIStartedBlastin => ffb_fast::enums::PlayerAction::ThenIStartedBlastin,
+                PlayerActionChoice::BlackInk => ffb_fast::enums::PlayerAction::BlackInk,
                 _ => ffb_fast::enums::PlayerAction::AutoGazeZoat,
             };
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
@@ -1353,11 +1366,13 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 | PlayerActionChoice::ProjectileVomit
                 | PlayerActionChoice::BreatheFire
                 | PlayerActionChoice::Chainsaw
-                | PlayerActionChoice::Chomp),
+                | PlayerActionChoice::Chomp
+                | PlayerActionChoice::TheFlashingBlade),
             block_defender_id: Some(target),
         } => {
             let declared = match choice {
                 PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
+                PlayerActionChoice::TheFlashingBlade => ffb_fast::enums::PlayerAction::TheFlashingBlade,
                 PlayerActionChoice::BreatheFire => ffb_fast::enums::PlayerAction::BreatheFire,
                 PlayerActionChoice::Chainsaw => ffb_fast::enums::PlayerAction::Chainsaw,
                 PlayerActionChoice::Chomp => ffb_fast::enums::PlayerAction::Chomp,
@@ -1373,11 +1388,13 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 | PlayerActionChoice::ProjectileVomit
                 | PlayerActionChoice::BreatheFire
                 | PlayerActionChoice::Chainsaw
-                | PlayerActionChoice::Chomp),
+                | PlayerActionChoice::Chomp
+                | PlayerActionChoice::TheFlashingBlade),
             block_defender_id: None,
         } => {
             let declared = match choice {
                 PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
+                PlayerActionChoice::TheFlashingBlade => ffb_fast::enums::PlayerAction::TheFlashingBlade,
                 PlayerActionChoice::BreatheFire => ffb_fast::enums::PlayerAction::BreatheFire,
                 PlayerActionChoice::Chainsaw => ffb_fast::enums::PlayerAction::Chainsaw,
                 PlayerActionChoice::Chomp => ffb_fast::enums::PlayerAction::Chomp,
@@ -1393,6 +1410,8 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 ffb_fast::enums::PlayerAction::Foul as i16 | (map.slot(target)? as i16) << 8,
             ))
         }
+        // The foul of a player that declared FOUL_MOVE (the chainsaw foul is not mapped).
+        EngineAction::Foul { target_id } => Some(Action::new(act::FOUL, map.slot(target_id)? as i16, 0)),
         EngineAction::ThrowTeamMate { player_id, coord } => {
             Some(Action::new(act::THROW_TEAM_MATE, map.slot(player_id)? as i16, crate::convert::coord(*coord).ok()?.pack()))
         }
@@ -1549,6 +1568,53 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             && staff_position_ids.is_empty() =>
         {
             Some(Action::new(act::BUY_NOTHING, 0, 0))
+        }
+        // A purchase that hires nobody: the purchases in order, each as (type, count). A name that
+        // is no type of the BB2025 collection (`ity::NAMES`, the newest revision's; an older
+        // revision's collection is a part of it) is skipped, as `apply_purchase` skips it; a type
+        // the game's collection lacks has an unheld cost, which the fast step does not play. A
+        // count out of range or more purchases than a path holds are not mapped.
+        EngineAction::BuyInducements {
+            home,
+            purchases,
+            star_player_position_ids,
+            mercenary_position_ids,
+            mercenary_skills,
+            staff_position_ids,
+        } if star_player_position_ids.is_empty()
+            && mercenary_position_ids.is_empty()
+            && mercenary_skills.is_empty()
+            && staff_position_ids.is_empty() =>
+        {
+            use ffb_fast::state::ity;
+            let mut squares = Vec::new();
+            for p in purchases {
+                let Some(k) = ity::of_name(&p.id) else { continue };
+                let n = i8::try_from(p.count).ok()?;
+                squares.push(ffb_fast::geom::Coord::new(k as i8, n));
+            }
+            let path = ffb_fast::geom::Path::from_slice(&squares)?;
+            Some(Action { kind: act::BUY_INDUCEMENTS, a: 0, b: *home as i16, path })
+        }
+        // `StepInitInducement::handle_command` reads only the type (none: the decline); the
+        // bribes are mapped above.
+        EngineAction::UseInducement { inducement_type, card_id: None, player_ids } if player_ids.is_empty() => {
+            use ffb_fast::steps::init_inducement::ty;
+            let t = inducement_type.as_deref().map_or(ty::NONE, ty::of_name);
+            Some(Action::new(act::USE_INDUCEMENT, t, 0))
+        }
+        EngineAction::Acknowledge => Some(Action::new(act::ACKNOWLEDGE, 0, 0)),
+        EngineAction::SelectWeather { weather } => Some(Action::new(act::SELECT_WEATHER, *weather as u8 as i16, 0)),
+        // The square as the command carries it; `StepWizard` mirrors it for the away team.
+        EngineAction::WizardSpell { spell, coord } => {
+            use ffb_engine::action::WizardSpellChoice as W;
+            use ffb_fast::seqs::special_effect_key as k;
+            let s = match spell {
+                W::Lightning => k::LIGHTNING,
+                W::Fireball => k::FIREBALL,
+                W::Zap => k::ZAP,
+            };
+            Some(Action::new(act::WIZARD_SPELL, s as i16, crate::convert::coord(*coord).ok()?.pack()))
         }
         EngineAction::KickBall { coord } => Some(Action::new(act::KICK_BALL, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::Touchback { player_id } => Some(Action::new(act::TOUCHBACK, map.slot(player_id)? as i16, 0)),
@@ -1782,6 +1848,17 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
             return Err("BuyInducements with an inducement in a team's set".into());
         }
     }
+    // `StepTrapDoor::entering_square_ids` has no JSON key: a TrapDoor whose player is not
+    // resolved yet reads it when a player stands on a trap door (12-25 trap door round). With
+    // nobody on a trap door the players who enter one from here on are published again.
+    let reads_entering = |pos: &ffb_fast::state::Position| {
+        std::iter::once(&current)
+            .chain(stack.entries().iter())
+            .any(|e| e.step == StepId::TrapDoor && ffb_fast::steps::trap_door::reads_entering(pos, e))
+    };
+    if view.pos.as_ref().is_ok_and(reads_entering) {
+        return Err("TrapDoor: the entering players are not in the stack JSON".into());
+    }
     // `StepInitFeeding::end_player_action` has no JSON key. The EndPlayerAction generator gives
     // it to the step, whose pusher has left the stack; `StepEndPassing` passes its own flag
     // (false for a hungry thrower), every other pusher `true`, so the stack does not say
@@ -1997,6 +2074,20 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         // `StepAllYouCanEat` writes no JSON (its re-roll state included).
         if e.step == StepId::AllYouCanEat {
             p[ffb_fast::steps::bomb_steps::all_you_can_eat::RR] = 0;
+        }
+        // `StepBuyInducements`: the used gold, the prayers bought and the Josef Bugman bought
+        // have no JSON key (12-25 purchase round).
+        if e.step == StepId::BuyInducements {
+            use ffb_fast::steps::buy_inducements::{HIDDEN, PARALLEL, USED_AWAY, USED_HOME};
+            p[PARALLEL] &= !HIDDEN;
+            p[USED_HOME] = 0;
+            p[USED_AWAY] = 0;
+        }
+        // `StepTrapDoor::entering_square_ids` has no JSON key (12-25 trap door round).
+        if e.step == StepId::TrapDoor {
+            for (w, m) in ffb_fast::steps::trap_door::HIDDEN.iter().enumerate() {
+                p[w] &= !m;
+            }
         }
         p
     };
@@ -2491,7 +2582,7 @@ mod tests {
     /// many bribes as it can afford (up to three), and every bribe question is answered with
     /// as many players as it allows: the bribe rolls of `StepEndTurn` (the secret weapons) and
     /// of `StepBribes` (a sent-off fouler) run next to the engine. The purchase itself is
-    /// handed back; the fast core goes in again after it.
+    /// played natively since the 12-25 purchase round (`act::BUY_INDUCEMENTS`).
     #[test]
     fn bought_bribes_used_natively_run_without_a_difference() {
         use ffb_engine::action::InducementPurchase;
@@ -2578,6 +2669,34 @@ mod tests {
 
     fn a_map() -> SlotMap {
         SlotMap::of(new_oracle_game(1, "lineman", "lineman").game()).unwrap()
+    }
+
+    /// `InjuryTypeTrapDoorFall` / `InjuryTypeTrapDoorFallForSpp` ("trapdoorFall" without an
+    /// attacker, "trapdoorFallForSpp" with the pusher) in the mode TRAP_DOOR are the kind
+    /// `TRAP_DOOR_FALL`; another mode, or the attacker the other way round, refuses.
+    #[test]
+    fn the_trap_door_fall_is_read() {
+        use ffb_fast::injury::{kind, Injury};
+        use serde_json::json;
+        let g = new_oracle_game(1, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let h = g.game().team_home.players[0].id.clone();
+        let a = g.game().team_away.players[0].id.clone();
+        let fall = |t: &str, attacker: Option<&str>, mode: &str| {
+            json!({
+                "injuryType": t, "defenderId": a, "attackerId": attacker, "armorBroken": true,
+                "injury": ffb_fast::pstate::KNOCKED_OUT as i64, "apothecaryStatus": "doRequest",
+                "apothecaryMode": mode, "injuryDecay": null, "seriousInjuryDecay": null
+            })
+        };
+        for (t, attacker) in [("trapdoorFall", None), ("trapdoorFallForSpp", Some(h.as_str()))] {
+            let w = injury_words(&fall(t, attacker, "trapDoor"), &map).unwrap();
+            let i = Injury::of_words(w[0], w[1]).unwrap();
+            assert_eq!((i.kind, i.mode, i.attacker), (kind::TRAP_DOOR_FALL, ffb_fast::enums::ApothecaryMode::TrapDoor, attacker.map_or(ffb_fast::board::NO_SLOT, |id| map.slot(id).unwrap())));
+            assert!(injury_words(&fall(t, attacker, "crowdPush"), &map).is_err(), "{t}");
+        }
+        assert!(injury_words(&fall("trapdoorFall", Some(h.as_str()), "trapDoor"), &map).is_err());
+        assert!(injury_words(&fall("trapdoorFallForSpp", None, "trapDoor"), &map).is_err());
     }
 
     /// The engine's `modifiedInjuryContext` (`InjuryContext::write_json`, nested in the result's
@@ -2845,7 +2964,12 @@ mod tests {
         let e = ld(StepId::RightStuff, json!({"thrownPlayerHasBall": true, "passResult": null}));
         assert_eq!(e.p[rs::FLAGS], 2);
         let e = ld(StepId::TrapDoor, json!({"thrownPlayerHasBall": false}));
-        assert_eq!(e.p[td::THROWN_PLAYER_HAS_BALL], 1);
+        assert_eq!(e.p[td::FLAGS], 1 << td::HAS_BALL_SHIFT);
+        let e = ld(
+            StepId::TrapDoor,
+            json!({"reRolledAction": "Trapdoor", "reRollSource": "Team ReRoll", "playerId": id, "playerWasPushed": true}),
+        );
+        assert_eq!((e.p[td::FLAGS], e.p[td::PLAYER]), (1 | 1 << td::RR_SHIFT | 1 << (td::RR_SHIFT + 5), 3));
         // StepTreacherous `json_round_trip_matches_java_keys`: endTurn, endPlayerAction,
         // gotoLabelOnFailure.
         let e = ld(StepId::Treacherous, json!({"endTurn": true, "endPlayerAction": true, "gotoLabelOnFailure": "endSelecting"}));

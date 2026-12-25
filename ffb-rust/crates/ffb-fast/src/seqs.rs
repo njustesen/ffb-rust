@@ -607,6 +607,9 @@ fn bomb_build(seq: &mut Builder, params: &BombParams) {
 /// `SpecialEffect` (the model enum) as SPECIAL_EFFECT_KEY values and the step's JSON names.
 pub mod special_effect_key {
     pub const NAMES: &[&str] = &["lightning", "fireball", "zap", "bomb"];
+    pub const LIGHTNING: i32 = 0;
+    pub const FIREBALL: i32 = 1;
+    pub const ZAP: i32 = 2;
     pub const BOMB: i32 = 3;
 }
 
@@ -620,15 +623,21 @@ pub struct SpecialEffectParams {
 /// `SpecialEffect::build_sequence` (REVERT_END_TURN false: BOMB_TURNOVER_WHEN_DOWN on;
 /// HANDLE_DROP_PLAYER_CONTEXT: DWARFEN_GRIT on).
 pub fn special_effect(fx: &mut Fx, params: &SpecialEffectParams) {
-    emit(fx, &templates!(1)[0], |seq| special_effect_build(seq, params));
+    special_effect_of(fx, special_effect_key::BOMB, params);
 }
 
-fn special_effect_build(seq: &mut Builder, params: &SpecialEffectParams) {
+/// [`special_effect`] for the effect `key` (a [`special_effect_key`] value): the wizard's
+/// spells (`StepWizard::build_spell_seq`).
+pub fn special_effect_of(fx: &mut Fx, key: i32, params: &SpecialEffectParams) {
+    emit(fx, &templates!(1)[0], |seq| special_effect_build(seq, key, params));
+}
+
+fn special_effect_build(seq: &mut Builder, key: i32, params: &SpecialEffectParams) {
     let end = Label::END_SPECIAL_EFFECT as i32;
     seq.var(
         StepId::SpecialEffect,
         &[
-            (K::SpecialEffectKey, special_effect_key::BOMB),
+            (K::SpecialEffectKey, key),
             (K::PlayerId, params.player as i32),
             (K::RollForEffect, params.roll_for_effect as i32),
             (K::GotoLabelOnFailure, end),
@@ -796,6 +805,23 @@ fn auto_gaze_zoat_build(seq: &mut Builder, old_player_state: Option<i32>) {
     match old_player_state {
         Some(s) => seq.var_labelled(StepId::AutoGazeZoat, end, &[failure, (K::OldPlayerState, s)]),
         None => seq.add_labelled(StepId::AutoGazeZoat, end, &[failure]),
+    }
+}
+
+/// `generator/bb2025/black_ink.rs` `BlackInk::build_sequence` as StepEndSelecting pushes it: the
+/// activation (failure END), BLACK_INK (END) with the failure label END_SELECTING and
+/// OLD_PLAYER_STATE (the `PlayerState` id) when there is one.
+pub fn black_ink(fx: &mut Fx, old_player_state: Option<i32>) {
+    emit(fx, &templates!(2)[old_player_state.is_some() as usize], |seq| black_ink_build(seq, old_player_state));
+}
+
+fn black_ink_build(seq: &mut Builder, old_player_state: Option<i32>) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    let failure = (K::GotoLabelOnFailure, Label::END_SELECTING as i32);
+    match old_player_state {
+        Some(s) => seq.var_labelled(StepId::BlackInk, end, &[failure, (K::OldPlayerState, s)]),
+        None => seq.add_labelled(StepId::BlackInk, end, &[failure]),
     }
 }
 
@@ -1324,7 +1350,9 @@ mod tests {
                 sets.push(SpecialEffectParams { player, roll_for_effect });
             }
         }
-        check("special_effect", &sets, |_| 0, special_effect_build);
+        for key in [special_effect_key::BOMB, special_effect_key::FIREBALL, special_effect_key::ZAP] {
+            check("special_effect", &sets, |_| 0, |seq, p| special_effect_build(seq, key, p));
+        }
 
         let mut sets = Vec::new();
         for thrown_player in slots {
@@ -1635,6 +1663,29 @@ mod tests {
             assert_eq!(s.len(), 14);
             assert_eq!(s[..13], activation[..]);
             assert_eq!((s[13].step, s[13].label), (StepId::AutoGazeZoat, Label::END));
+            assert_eq!(s[13].p[FAILURE], Label::END_SELECTING as i16);
+            assert_eq!(s[13].phase & PH_OLD != 0, old.is_some());
+            assert_eq!(s[13].p[OLD], old.map_or(0, |v| crate::pstate::PState::to_word(v).unwrap()));
+        }
+    }
+
+    /// engine: black_ink.rs::black_ink_last_step_labelled_end
+    /// engine: black_ink.rs::activation_sub_sequence_precedes_black_ink
+    /// engine: black_ink.rs::failure_label_in_params
+    /// engine: black_ink.rs::old_player_state_added_when_some
+    /// The Zoat's shape with BLACK_INK last (12-25).
+    #[test]
+    fn the_black_ink_sequence_has_the_engines_shape() {
+        use crate::steps::auto_gaze_zoat::{FAILURE, OLD, PH_OLD};
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        let prone = crate::pstate::PRONE as i32;
+        for old in [None, Some(prone)] {
+            let mut fx = Box::new(Fx::new());
+            black_ink(&mut fx, old);
+            let s = fx.pushed().to_vec();
+            assert_eq!(s.len(), 14);
+            assert_eq!(s[..13], activation[..]);
+            assert_eq!((s[13].step, s[13].label), (StepId::BlackInk, Label::END));
             assert_eq!(s[13].p[FAILURE], Label::END_SELECTING as i16);
             assert_eq!(s[13].phase & PH_OLD != 0, old.is_some());
             assert_eq!(s[13].p[OLD], old.map_or(0, |v| crate::pstate::PState::to_word(v).unwrap()));

@@ -18,9 +18,12 @@
 //! action is given up at once (END_PLAYER_ACTION, the stalling mark reset). Every other command
 //! and dispatch reports itself unported.
 //!
-//! Unported on the blitz: a blitzer with an unused skill that adds a block die (the engine asks
-//! which block to throw and keeps the answer pending in a field that is in no JSON); a blitz
-//! declared while a target selection exists; BLITZ_MOVE at `start` without a target selection;
+//! A blitzer with an unused skill that adds a block die (Gored by the Bull): the engine asks
+//! which block to throw (its pending flag, in no JSON, is `blitz_block_skill` again); the plain
+//! block and the declined skill are the block of the target, the used skill is
+//! [`use_add_block_die`] (12-25).
+//!
+//! Unported on the blitz: a blitz declared while a target selection exists; BLITZ_MOVE at `start` without a target selection;
 //! the deselect of a gaze with a target selection.
 //!
 //! Payload: the label to go to at the end, the action to dispatch ([`NO_ACTION`] = none), end
@@ -128,6 +131,118 @@ pub(crate) fn blitz_block_skill(pos: &Position) -> bool {
     false
 }
 
+/// `ServerUtilBlock::dice_decoration_nr_of_dice` of the acting player against `target` on the
+/// second pass of a blitz (BLITZ_MOVE): the number of block dice the decoration shows, `None`
+/// without one. (The decorations are not held; this is what they would show.)
+fn dice_decoration_nr_of_dice(pos: &Position, target: Slot) -> Option<i32> {
+    let attacker = pos.acting.slot;
+    if attacker == NO_SLOT || target == NO_SLOT {
+        return None;
+    }
+    let a = &pos.players[attacker as usize];
+    let is_blitz = pos.acting.action == Some(PlayerAction::BlitzMove);
+    if !(a.has_prop(prop::BLOCKS_DURING_MOVE) || (!pos.acting.flag(ap::HAS_BLOCKED) && is_blitz)) {
+        return None;
+    }
+    let at = pos.board.coord(attacker);
+    let tc = pos.board.coord(target);
+    // `find_adjacent_blockable_players` of the other team.
+    if !at.is_some()
+        || !tc.is_some()
+        || pos.board.player_at(tc) != target
+        || crate::board::is_home_slot(target) == crate::board::is_home_slot(attacker)
+        || !at.is_adjacent(tc)
+        || !pos.board.state(target).is_some_and(|s| s.can_be_blocked())
+    {
+        return None;
+    }
+    match pos.target {
+        Some(t) if t.is_selected() && t.selected != target => return None,
+        _ => {}
+    }
+    if pos.g.last_defender == target {
+        return None;
+    }
+    if a.has_prop(prop::NEEDS_NO_DICE_DECORATIONS) {
+        return Some(0);
+    }
+    let mut n = crate::steps::block_roll::total_block_dice_against(pos, target, false, false);
+    let added = pos.target.is_some_and(|t| {
+        let mut i = 0;
+        while i < SkillId::COUNT {
+            let s = SkillId::ALL[i];
+            i += 1;
+            if t.used_skills.has(s) && crate::props::skill_props(s).has(prop::CAN_ADD_BLOCK_DIE) {
+                return true;
+            }
+        }
+        false
+    });
+    if added && (n == 1 || n == 2) {
+        n += 1;
+    }
+    Some(n)
+}
+
+/// The CLIENT_USE_SKILL arm of a `canAddBlockDie` skill (Gored by the Bull) on the second pass
+/// of a blitz, after the block choice (bb2025 :378-398, `add_block_die_check`): with the skill
+/// unused, a target next to the blitzer whose decoration shows 1 or 2 dice (3 when the target
+/// can move before being blocked) gets the skill into the selection's used skills (the block
+/// roll adds the die and marks it); either way BLITZ is dispatched with the selected target,
+/// then BLOCK_DEFENDER_ID, USING_STAB, USING_CHAINSAW, USING_VOMIT and USE_ALTERNATE_LABEL
+/// (false) are published. Not carried: the skill-use report, the dice decorations.
+///
+/// Unported: a skill without the property, or one the player does not hold unused (the engine
+/// then runs `execute_step` with nothing to dispatch); a player whose properties send the
+/// command to the Hail Mary or Dodge-avoiding arm first (`canGainHailMary`,
+/// `canAvoidDodging`, read from the player, not from the skill).
+fn use_add_block_die(pos: &mut Position, e: &mut Entry, fx: &mut Fx, skill: i16) -> Flow {
+    if skill < 0 || skill as usize >= SkillId::COUNT {
+        return Flow::Unported;
+    }
+    let skill = SkillId::ALL[skill as usize];
+    let slot = pos.acting.slot;
+    let p = &pos.players[slot as usize];
+    if !crate::props::skill_props(skill).has(prop::CAN_ADD_BLOCK_DIE)
+        || p.has_prop(prop::CAN_GAIN_HAIL_MARY)
+        || p.has_prop(prop::CAN_AVOID_DODGING)
+        || crate::props::skill_props(skill).has(prop::CAN_IGNORE_JUMP_MODIFIERS)
+    {
+        return Flow::Unported;
+    }
+    if !(p.has_skill(skill) && !pos.used[slot as usize].has(skill) && !pos.acting.used_skills.has(skill)) {
+        return Flow::Unported;
+    }
+    let Some(t) = pos.target else { return Flow::Unported };
+    let target = t.selected;
+    if target == NO_SLOT {
+        return Flow::Unported;
+    }
+    let can_move_first = crate::reroll::has_unused_skill_with(pos, target, prop::CAN_MOVE_BEFORE_BEING_BLOCKED);
+    let dice_ok = match dice_decoration_nr_of_dice(pos, target) {
+        Some(n) => n == 1 || n == 2 || (n == 3 && can_move_first),
+        None => false,
+    };
+    let at = pos.board.coord(slot);
+    let tc = pos.board.coord(target);
+    if dice_ok && at.is_some() && tc.is_some() && tc.is_adjacent(at) {
+        if let Some(t) = pos.target.as_mut() {
+            t.used_skills.insert(skill);
+        }
+    }
+    e.p[DISPATCH] = dispatch_word(PlayerAction::Blitz);
+    let flow = execute_step(pos, e, fx, NO_PLAYER, true);
+    if flow == Flow::Unported {
+        return flow;
+    }
+    fx.publish(ParamKey::BlockDefenderId, target as i32);
+    fx.publish(ParamKey::UsingStab, 0);
+    fx.publish(ParamKey::UsingChainsaw, 0);
+    fx.publish(ParamKey::UsingVomit, 0);
+    fx.publish(ParamKey::UseAlternateLabel, 0);
+    flow
+}
+
 /// The second pass of a blitz: BLITZ_MOVE with a target selection.
 fn blitz_wait(pos: &Position) -> bool {
     pos.acting.action == Some(PlayerAction::BlitzMove) && pos.target.is_some()
@@ -205,7 +320,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     let mut plain_block_of = NO_SLOT;
     if blitz_wait(&ctx.pos) && blitz_block_skill(&ctx.pos) && a.kind == act::USE_SKILL {
         if a.a != 0 {
-            return Flow::Unported;
+            if rage_player(&ctx.pos) {
+                return Flow::Unported;
+            }
+            ctx.pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, false);
+            return use_add_block_die(&mut ctx.pos, e, fx, a.b);
         }
         plain_block_of = ctx.pos.target.map_or(NO_SLOT, |t| t.selected);
     }
@@ -480,11 +599,17 @@ fn activate_special_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: 
 }
 
 /// The declared block alternatives `act::ACTIVATE` and `act::ACTIVATE_WITH_TARGET` carry (of the
-/// engine's `special_block` list): STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW and CHOMP.
+/// engine's `special_block` list): STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP and
+/// THE_FLASHING_BLADE (12-25; its block is a stab, `block_kind_of`).
 fn is_special_block(a: PlayerAction) -> bool {
     matches!(
         a,
-        PlayerAction::Stab | PlayerAction::ProjectileVomit | PlayerAction::BreatheFire | PlayerAction::Chainsaw | PlayerAction::Chomp
+        PlayerAction::Stab
+            | PlayerAction::ProjectileVomit
+            | PlayerAction::BreatheFire
+            | PlayerAction::Chainsaw
+            | PlayerAction::Chomp
+            | PlayerAction::TheFlashingBlade
     )
 }
 
@@ -518,6 +643,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
         PlayerAction::WisdomOfTheWhiteDwarf
             | PlayerAction::RaidingParty
             | PlayerAction::AutoGazeZoat
+            | PlayerAction::BlackInk
             | PlayerAction::BalefulHex
             | PlayerAction::ThenIStartedBlastin
     ) {
@@ -1040,6 +1166,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             PlayerAction::WisdomOfTheWhiteDwarf,
             PlayerAction::RaidingParty,
             PlayerAction::AutoGazeZoat,
+            PlayerAction::BlackInk,
             PlayerAction::BalefulHex,
             PlayerAction::ThenIStartedBlastin,
             PlayerAction::Treacherous,
@@ -1281,23 +1408,25 @@ mod tests {
         out
     }
 
-    /// `team_mates_wisdom_dispatches_from_a_parked_declaration` (and the RAIDING_PARTY and
-    /// AUTO_GAZE_ZOAT, BALEFUL_HEX and THEN_I_STARTED_BLASTIN arms, :926-951, :962-971,
-    /// :982-992): the action is MOVE, the skill's action is dispatched with
-    /// `forceGotoOnDispatch`, the step jumps to its label; a prone player stands up first (the
-    /// Select sequence runs on).
+    /// `team_mates_wisdom_dispatches_from_a_parked_declaration`, `a_bridged_skill_declaration_keeps_the_defender`
+    /// (BLACK_INK, :878-885; 12-25) (and the RAIDING_PARTY and AUTO_GAZE_ZOAT, BALEFUL_HEX and
+    /// THEN_I_STARTED_BLASTIN arms, :926-951, :962-971, :982-992): the action is MOVE, the
+    /// skill's action is dispatched with `forceGotoOnDispatch`, the step jumps to its label, the
+    /// game's defender stays; a prone player stands up first (the Select sequence runs on).
     #[test]
     fn wisdom_and_raiding_party_dispatch_at_once() {
         for declared in [
             PlayerAction::WisdomOfTheWhiteDwarf,
             PlayerAction::RaidingParty,
             PlayerAction::AutoGazeZoat,
+            PlayerAction::BlackInk,
             PlayerAction::BalefulHex,
             PlayerAction::ThenIStartedBlastin,
         ] {
             for prone in [false, true] {
                 let mut c = game();
                 c.pos.g.original_bombardier = ATT;
+                c.pos.g.defender = 45;
                 if prone {
                     c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
                 }
@@ -1310,6 +1439,7 @@ mod tests {
                 assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, declared as i32)]);
                 assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(declared)));
                 assert_eq!(c.pos.g.original_bombardier, NO_SLOT);
+                assert_eq!(c.pos.g.defender, 45);
                 assert_eq!(c.dice.calls, 0);
             }
         }
@@ -1526,9 +1656,35 @@ mod tests {
             assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Goto(Label::END_SELECTING));
             assert_eq!(published(&fx), block);
         }
-        let mut c = gored();
+        // Using it (`gored_use_skill_adds_the_die_and_dispatches_blitz`,
+        // `gored_on_a_three_dice_block_records_nothing`): ST 3 against ST 3 is one die, the
+        // skill goes into the selection's used skills (not the acting player's); ST 3 against
+        // ST 1 is three dice, nothing is recorded; both dispatch BLITZ with the alternate label
+        // false.
+        let used = vec![
+            (ParamKey::DispatchPlayerAction, PlayerAction::Blitz as i32),
+            (ParamKey::BlockDefenderId, DEF as i32),
+            (ParamKey::BlockDefenderId, DEF as i32),
+            (ParamKey::UsingStab, 0),
+            (ParamKey::UsingChainsaw, 0),
+            (ParamKey::UsingVomit, 0),
+            (ParamKey::UseAlternateLabel, 0),
+        ];
         let a = Action::new(act::USE_SKILL, 1, SkillId::GoredByTheBull as i16);
-        assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Unported);
+        for (st, recorded) in [(3, true), (1, false)] {
+            let mut c = gored();
+            c.pos.players[DEF as usize].stats[stat::ST] = st;
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+            assert_eq!(published(&fx), used, "ST {st}");
+            assert_eq!(c.pos.target.unwrap().used_skills.has(SkillId::GoredByTheBull), recorded, "ST {st}");
+            assert!(!c.pos.acting.used_skills.has(SkillId::GoredByTheBull));
+            assert_eq!(c.dice.calls, 0);
+        }
+        // A skill without the property is not ported.
+        let mut c = gored();
+        let other = Action::new(act::USE_SKILL, 1, SkillId::Block as i16);
+        assert_eq!(command(&mut c, &mut step(), &other, &mut Fx::new()), Flow::Unported);
         let mut c = gored();
         let mut fx = Box::new(Fx::new());
         assert_eq!(command(&mut c, &mut step(), &Action::new(act::SELECT_PLAYER, DEF as i16, 0), &mut fx), Flow::Continue);

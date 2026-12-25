@@ -17,7 +17,8 @@
 //! `StepDropFallingPlayers` leaves in `Scalars::modified`): a context whose alternate is held
 //! there (the index of its mode, the same defender and kind) takes it, and the step asks the
 //! modification's attacker (INJURY_DIALOG_TO_ATTACKER: `injuryContext.attackerId`) whether to
-//! use the skill (`unused_modification` of that player for the block, the skill the engine's
+//! use the skill (`unused_modification` of that player for the block, or for the stab of a
+//! Toxin Connoisseur alternate that `StepStab` leaves there, the skill the engine's
 //! modification names) and waits (`Flow::Continue`; the engine reports the original result and
 //! shows the SkillUse dialog). The answer (`handle_command`): a `UseSkill` that uses it marks
 //! the skill used for that player and plays the alternate result (`successful_skill_use`:
@@ -97,7 +98,15 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 if asked == NO_SLOT {
                     return Flow::Unported;
                 }
-                let Some(Some(skill)) = unused_modification(&ctx.pos, asked, itype::BLOCK) else { return Flow::Unported };
+                // The injury type of the context's kind: a stab's (Toxin Connoisseur), else the
+                // block's.
+                let t = match alt.kind {
+                    crate::injury::kind::STAB => itype::STAB,
+                    crate::injury::kind::STAB_FOR_SPP => itype::STAB_FOR_SPP,
+                    crate::injury::kind::BLOCK => itype::BLOCK,
+                    _ => return Flow::Unported,
+                };
+                let Some(Some(skill)) = unused_modification(&ctx.pos, asked, t) else { return Flow::Unported };
                 let w = alt.pack();
                 e.p[ALT_LOW] = w as u16 as i16;
                 e.p[ALT_HIGH] = (w >> 16) as i16;

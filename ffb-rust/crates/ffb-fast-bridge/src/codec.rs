@@ -253,6 +253,9 @@ fields!(TurnData {
     add_coaches,
     cheering_fans_block_assist,
     ko_recovery_bonus,
+    wizards,
+    rocks,
+    biased_refs,
 });
 impl Fill for TurnData {
     const FILL: Self = TurnData::BLANK;
@@ -272,7 +275,7 @@ impl Fill for TargetSel {
 
 fields!(Raise { held, n, missing, slot, cands });
 
-fields!(Pregame { team_value, treasury, petty_cash_from_tv_diff, min_inducement_cost, free_cash, prayers_cost, flags });
+fields!(Pregame { team_value, treasury, petty_cash_from_tv_diff, min_inducement_cost, free_cash, prayers_cost, flags, costs });
 
 fields!(Scalars {
     status,
@@ -325,6 +328,8 @@ fields!(Scalars {
     mvp_ineligible,
     drive_end_unheld,
     foul_unheld,
+    fouling_frenzy,
+    under_scrutiny,
     chainsaw_turnover,
     friends_with_ref,
     fan_interaction,
@@ -426,6 +431,7 @@ impl Code for PlayerData {
             animosity_all,
             can_pass,
             thrall,
+            star,
             weapon_penalty,
             ..
         } = self;
@@ -447,6 +453,7 @@ impl Code for PlayerData {
         animosity_all.put(o);
         can_pass.put(o);
         thrall.put(o);
+        star.put(o);
         weapon_penalty.put(o);
     }
     fn get(i: &mut In<'_>) -> Result<Self, String> {
@@ -469,6 +476,7 @@ impl Code for PlayerData {
         p.animosity_all = Code::get(i)?;
         p.can_pass = Code::get(i)?;
         p.thrall = Code::get(i)?;
+        p.star = Code::get(i)?;
         p.weapon_penalty = Code::get(i)?;
         Ok(p)
     }
@@ -661,6 +669,7 @@ mod tests {
         p.animosity_all = r.bit();
         p.can_pass = r.bit();
         p.thrall = r.bit();
+        p.star = r.bit();
         p.weapon_penalty = r.byte() as i8;
         p
     }
@@ -795,6 +804,9 @@ mod tests {
                 t.blitzing = r.byte();
                 t.ko_recovery_bonus = r.byte() as i8;
                 t.bribes_used = r.byte() as i8;
+                t.wizards = r.byte() as i8;
+                t.rocks = r.byte() as i8;
+                t.biased_refs = r.byte() as i8;
             }
             q.g.status = GameStatus::ALL[r.below(GameStatus::COUNT as u64) as usize];
             q.g.turn_mode = TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize];
@@ -821,9 +833,16 @@ mod tests {
             q.g.chainsaw_turnover = r.below(4) as u8;
             q.g.swoop_distance = r.byte() as i8;
             q.g.trap_doors = r.bit();
+            q.g.fouling_frenzy = [r.bit(), r.bit()];
+            q.g.under_scrutiny = [r.bit(), r.bit()];
             q.g.pregame.team_value = [r.next() as i32, r.next() as i32];
             q.g.pregame.free_cash = r.next() as i32;
             q.g.pregame.flags = r.byte();
+            for t in q.g.pregame.costs.iter_mut() {
+                for c in t.iter_mut() {
+                    *c = r.next() as u16;
+                }
+            }
             q.g.overlay = Overlay::EMPTY;
             for _ in 0..r.below(Overlay::CAP as u64 + 1) {
                 // The kinds HATRED, SNACK and HEX.

@@ -338,6 +338,22 @@ fn canonical_dodge(move_cur: Entry, move_rest: &Stack, at_select: bool) -> Dodge
             }
             k += 1;
         }
+        // A TrapDoor keeps the entering players it is given (a set and the last one): the
+        // canonical mover's are taken out again, the delivery of the real mover puts his in
+        // (the step was fresh: nobody entered a square in this sequence before the move).
+        for d in p.d.iter().filter(|d| d.key == ParamKey::PlayerEnteringSquare) {
+            for &at in &d.at[..d.n as usize] {
+                let e = &mut p.rest.entries_mut()[at as usize];
+                if e.step == StepId::TrapDoor {
+                    let mut only_mover = Entry::new(StepId::TrapDoor);
+                    crate::steps::set_param(&mut only_mover, &Param { key: d.key, v: MOVER as i32 });
+                    for (w, m) in crate::steps::trap_door::HIDDEN.iter().enumerate() {
+                        p.ok &= e.p[w] & m == only_mover.p[w] & m;
+                        e.p[w] &= !m;
+                    }
+                }
+            }
+        }
         break;
     }
     p

@@ -14,10 +14,18 @@
 //! the game, the view (position as converted by `position_of`, dice count, collections stream,
 //! kick-off check, locked pushback square, the coaches' dodge-block setting, the step stack as
 //! the engine's JSON), the agent's action (the engine's `Action` as JSON), the result of
-//! applying it. The step JSON is turned into fast-core entries (`load_payload`, the masks of
-//! `compare`, `rules::ported`) when a view is made, by the build that replays, so a porting
-//! round or a tuning round keeps the recordings valid; a change of what the recording itself
-//! holds changes the key (`build.rs`).
+//! applying it, and what the engine did in the apply (step runs, skill touches, prompt,
+//! reports: the coverage ledger's interval) and before the first decision. The step JSON is
+//! turned into fast-core entries (`load_payload`, the masks of `compare`, `rules::ported`) when
+//! a view is made, by the build that replays, so a porting round or a tuning round keeps the
+//! recordings valid.
+//!
+//! Two keys (`build.rs`): [`cache_key`] covers the engine's side (the engine, agents, games,
+//! this file; nothing of the fast core or the conversion) and names the recording's place and
+//! identity; [`conv_key`] covers the conversion (`convert.rs`, `codec.rs`, the position's types)
+//! and is stored in the recording. A recording with another conversion key is converted again
+//! ([`Recorder::rerun`]): the engine plays the recorded actions (no agent), checked against the
+//! recording at every state, and the build converts its game.
 //!
 //! A question the recording cannot answer (a build that asks the engine at another state, or
 //! for another fact, or with another slot map) is a [`Miss`]: the game is played live and
@@ -25,11 +33,15 @@
 //! `only`) and the live verdict is kept; a disagreement is counted (`mismatches`).
 
 use crate::codec::{position_bytes, position_of_bytes, table_bytes};
-use crate::convert::{diff, SlotMap};
+use crate::convert::{diff, position_of, SlotMap};
+use crate::harness::AgentKind;
+use crate::jobs::{new_oracle_game_with, GameSpec};
+use crate::ledger::{report_rows, Interval};
 use crate::runner::stack_view;
-use crate::stack_convert::oracle_stack_of;
-use crate::view::{facts, EngineSide, Live, Miss, StackView, View};
+use crate::stack_convert::{oracle_stack_of, RawStack};
+use crate::view::{facts, kickoff_coordinates, prompt_name, EngineSide, Facts, Live, Miss, StackView, Tweak, View};
 use ffb_engine::action::Action as EngineAction;
+use ffb_engine::game_engine::GameEngine;
 use ffb_engine::legal_actions::TeamSide;
 use ffb_engine::step::GameState;
 use ffb_fast::board::SLOTS;
@@ -37,16 +49,18 @@ use ffb_fast::players::{Players, TableX};
 use ffb_fast::state::Position;
 use serde_json::Value;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Mutex;
 
 /// How a run uses the recordings (`cache_run.rs`, not in the key).
 pub use crate::cache_run::{Cache, CacheStats};
 
-/// The key of every recording this build makes and reads: the sources (`build.rs`), the
-/// engine's environment variables, and the constants the conversion takes from the fast core.
-/// (The layout of a position is not in it: `codec.rs` writes the fields, not the memory.)
+/// The key of the engine's side of every recording this build makes and reads (the place and
+/// the identity of a recording): the sources of the engine, the agents, the games and the
+/// recording (`build.rs`, `FFB_CACHE_BUILD_KEY`: nothing of `crates/ffb-fast` and nothing of
+/// the conversion), and the engine's environment variables (a path inside this checkout is
+/// written relative to it: the data under it is in the build key).
 pub fn cache_key() -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
@@ -55,16 +69,30 @@ pub fn cache_key() -> String {
     // fast core's own (`FFB_FAST_*`) do not change what the engine does.
     let mut vars: Vec<(String, String)> = std::env::vars()
         .filter(|(k, _)| (k.starts_with("FFB_") || k.starts_with("PARITY_")) && !k.starts_with("FFB_FAST_"))
+        .map(|(k, v)| {
+            let v = v.replace('\\', "/").replace(&env!("CARGO_MANIFEST_DIR").replace('\\', "/"), "<bridge>");
+            (k, v)
+        })
         .collect();
     vars.sort();
     for (k, v) in vars {
         h.update(format!("\nenv {k}={v}").as_bytes());
     }
-    {
-        use ffb_fast::reroll::named;
-        h.update(format!("\ntrap doors {:?}", ffb_fast::steps::trap_door::TRAP_DOOR_SQUARES).as_bytes());
-        h.update(format!("\nnamed {} {}", named::NONE, named::NO_SOURCE).as_bytes());
-    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The key of the conversion a recording holds (the slot maps, the converted positions and
+/// their tables as `codec.rs` writes them, the kick-off check): the sources of `convert.rs`,
+/// `codec.rs` and the fast-core types they name (`build.rs`, `FFB_CACHE_CONV_KEY`), and the
+/// constants the conversion takes from the fast core. A recording with another conversion key
+/// is converted again from its engine's side (`Recorder::rerun`), not played live.
+pub fn conv_key() -> String {
+    use ffb_fast::reroll::named;
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(env!("FFB_CACHE_CONV_KEY").as_bytes());
+    h.update(format!("\ntrap doors {:?}", ffb_fast::steps::trap_door::TRAP_DOOR_SQUARES).as_bytes());
+    h.update(format!("\nnamed {} {}", named::NONE, named::NO_SOURCE).as_bytes());
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -104,6 +132,19 @@ struct StateRec {
     act: Option<(bool, u32)>,
     /// `Err`: the engine's message, the prompt's name after it.
     apply: Option<Result<(), (u32, u32)>>,
+    /// What the engine did in the apply (the coverage ledger's interval).
+    interval: Option<IntervalRec>,
+}
+
+/// What the engine did in one interval (`ledger::Interval`; strings are indices into
+/// `GameRec::strings`): the prompt answered, the step runs by name, the skill touches by name,
+/// the reports added (id and the report's JSON).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+struct IntervalRec {
+    prompt: u32,
+    steps: Vec<(u32, u64)>,
+    skills: Vec<(u32, u64)>,
+    reports: Vec<(u32, Option<u32>)>,
 }
 
 /// The engine's step JSON at a state: each step's JSON text (index into `GameRec::strings`).
@@ -118,6 +159,10 @@ struct StackRec {
 pub(crate) struct GameRec {
     /// The key and the game (`Cache::identity`).
     pub(crate) identity: String,
+    /// The conversion key ([`conv_key`]) of the slot maps, positions, tables and kick-off checks.
+    pub(crate) conv: String,
+    /// What the engine did before the first decision (game construction and pregame).
+    pregame: Option<IntervalRec>,
     strings: Vec<String>,
     /// The players' tables of the positions, as bytes (`codec::table_bytes`).
     tables: Vec<Vec<u8>>,
@@ -126,7 +171,7 @@ pub(crate) struct GameRec {
     states: Vec<StateRec>,
 }
 
-const MAGIC: &[u8; 8] = b"FFBDIFFR";
+const MAGIC: &[u8; 8] = b"FFBDIFF2";
 
 #[derive(Default)]
 struct W(Vec<u8>);
@@ -145,6 +190,27 @@ impl W {
     fn bytes(&mut self, b: &[u8]) {
         self.var(b.len() as u64);
         self.0.extend_from_slice(b);
+    }
+    fn interval(&mut self, iv: &Option<IntervalRec>) {
+        let Some(iv) = iv else {
+            self.u8(0);
+            return;
+        };
+        self.u8(1);
+        self.var(iv.prompt as u64);
+        for list in [&iv.steps, &iv.skills] {
+            self.var(list.len() as u64);
+            for (k, n) in list {
+                self.var(*k as u64);
+                self.var(*n);
+            }
+        }
+        self.var(iv.reports.len() as u64);
+        for (id, json) in &iv.reports {
+            self.var(*id as u64);
+            // The JSON's index + 1, 0 for none.
+            self.var(json.map_or(0, |j| j as u64 + 1));
+        }
     }
     fn res<T>(&mut self, r: &Result<T, u32>, ok: impl FnOnce(&mut W, &T)) {
         match r {
@@ -195,6 +261,32 @@ impl<'a> R<'a> {
     fn str(&mut self) -> Result<String, String> {
         String::from_utf8(self.bytes()?.to_vec()).map_err(|_| "bad text".to_string())
     }
+    fn interval(&mut self) -> Result<Option<IntervalRec>, String> {
+        if self.u8()? == 0 {
+            return Ok(None);
+        }
+        let mut iv = IntervalRec { prompt: self.ix()?, ..IntervalRec::default() };
+        for i in 0..2 {
+            let mut list = Vec::new();
+            for _ in 0..self.var()? {
+                list.push((self.ix()?, self.var()?));
+            }
+            if i == 0 {
+                iv.steps = list;
+            } else {
+                iv.skills = list;
+            }
+        }
+        for _ in 0..self.var()? {
+            let id = self.ix()?;
+            let json = match self.ix()? {
+                0 => None,
+                j => Some(j - 1),
+            };
+            iv.reports.push((id, json));
+        }
+        Ok(Some(iv))
+    }
     fn res<T>(&mut self, ok: impl FnOnce(&mut R<'a>) -> Result<T, String>) -> Result<Result<T, u32>, String> {
         Ok(match self.u8()? {
             1 => Ok(ok(self)?),
@@ -210,6 +302,8 @@ pub(crate) fn encode(g: &GameRec) -> Vec<u8> {
     let mut w = W::default();
     w.0.extend_from_slice(MAGIC);
     w.bytes(g.identity.as_bytes());
+    w.bytes(g.conv.as_bytes());
+    w.interval(&g.pregame);
     w.var(g.strings.len() as u64);
     for s in &g.strings {
         w.bytes(s.as_bytes());
@@ -265,6 +359,7 @@ pub(crate) fn encode(g: &GameRec) -> Vec<u8> {
             s.view.is_some(),
             s.act.is_some(),
             s.apply.is_some(),
+            s.interval.is_some(),
         ]
         .iter()
         .enumerate()
@@ -327,6 +422,9 @@ pub(crate) fn encode(g: &GameRec) -> Vec<u8> {
                 }
             }
         }
+        if s.interval.is_some() {
+            w.interval(&s.interval);
+        }
     }
     w.0
 }
@@ -336,7 +434,7 @@ pub(crate) fn decode(b: &[u8]) -> Result<GameRec, String> {
         return Err("not a recording".into());
     }
     let mut r = R { b, at: MAGIC.len() };
-    let mut g = GameRec { identity: r.str()?, ..GameRec::default() };
+    let mut g = GameRec { identity: r.str()?, conv: r.str()?, pregame: r.interval()?, ..GameRec::default() };
     for _ in 0..r.var()? {
         g.strings.push(r.str()?);
     }
@@ -428,6 +526,9 @@ pub(crate) fn decode(b: &[u8]) -> Result<GameRec, String> {
                 _ => Err((r.ix()?, r.ix()?)),
             });
         }
+        if has(9) {
+            s.interval = r.interval()?;
+        }
         g.states.push(s);
     }
     if r.at != b.len() {
@@ -477,28 +578,166 @@ fn comes_back(p: &Position, back: &Position, bytes: &[u8], map: &SlotMap) -> boo
 // Recording.
 
 /// The live engine with everything the runner asks it written down.
+///
+/// With a script ([`Recorder::rerun`]) the agent does not play: the actions are the script's
+/// (an older recording of the same engine's side, `cache_key`), the engine plays them again
+/// and the build converts its game with its own code (the slot maps, positions, kick-off
+/// checks); the step JSON, the collections stream and the coaches' settings are taken from the
+/// script. Every dice count, game-over answer, side and apply result is checked against the
+/// script: a difference is a [`Miss`] ("the engine re-run left the recording").
 pub(crate) struct Recorder<'t> {
     live: Live<'t>,
     pub(crate) rec: GameRec,
     strings: HashMap<String, u32>,
     tables: HashMap<Vec<u8>, u32>,
     stacks: HashMap<StackRec, u32>,
-    state: usize,
+    /// The number of applies so far (the state the answers are about).
+    pub(crate) state: usize,
     /// Why the recording cannot be kept (a value that does not come back from its bytes).
     pub(crate) broken: Option<String>,
+    reports_seen: usize,
+    script: Option<Script>,
+}
+
+/// The older recording a re-run plays (`Recorder::rerun`).
+struct Script {
+    rec: GameRec,
+    json: HashMap<u32, Value>,
+    actions: HashMap<u32, EngineAction>,
 }
 
 impl<'t> Recorder<'t> {
     pub(crate) fn new(live: Live<'t>, identity: String) -> Recorder<'t> {
+        ffb_model::skill_touch::set_enabled(true);
+        let reports_seen = live.g.game().report_list.get_reports().len();
         Recorder {
             live,
-            rec: GameRec { identity, ..GameRec::default() },
+            rec: GameRec { identity, conv: conv_key(), ..GameRec::default() },
             strings: HashMap::new(),
             tables: HashMap::new(),
             stacks: HashMap::new(),
             state: 0,
             broken: None,
+            reports_seen,
+            script: None,
         }
+    }
+
+    /// The live engine of a job with its agent, recorded from its construction on: the pregame's
+    /// step runs, skill touches and reports are kept (as `ledger::diff_game_ledger` counts them).
+    pub(crate) fn start(seed: u64, spec: &GameSpec, agent: AgentKind, tweak: Tweak<'t>, identity: String) -> Recorder<'t> {
+        ffb_model::skill_touch::set_enabled(true);
+        let _ = ffb_engine::step::take_step_counts();
+        let _ = ffb_model::skill_touch::take();
+        let g = new_oracle_game_with(seed, spec, &[]);
+        let steps = ffb_engine::step::take_step_counts();
+        let skills = ffb_model::skill_touch::take();
+        // (`view::Live` builds its own game from two names: the lineman game, given the job's.)
+        let mut live = Live::new(seed, "lineman", "lineman", agent, tweak);
+        live.g = g;
+        let _ = ffb_engine::step::take_step_counts();
+        let _ = ffb_model::skill_touch::take();
+        let mut r = Recorder::new(live, identity);
+        r.reports_seen = 0;
+        let reports = r.new_reports();
+        let pre = r.interval_rec("", steps, skills, reports);
+        r.rec.pregame = Some(pre);
+        r
+    }
+
+    /// [`Recorder::start`] playing the actions of `old` instead of the agent's.
+    pub(crate) fn rerun(seed: u64, spec: &GameSpec, agent: AgentKind, tweak: Tweak<'t>, old: GameRec) -> Recorder<'t> {
+        let mut r = Recorder::start(seed, spec, agent, tweak, old.identity.clone());
+        r.script = Some(Script { rec: old, json: HashMap::new(), actions: HashMap::new() });
+        r
+    }
+
+    /// The reports added since the last call: (id, the report's JSON), as string indices.
+    fn new_reports(&mut self) -> Vec<(u32, Option<u32>)> {
+        let mut found: Vec<(String, Option<String>)> = Vec::new();
+        {
+            let reports = self.live.g.game().report_list.get_reports();
+            for r in &reports[self.reports_seen.min(reports.len())..] {
+                found.push((r.get_id().get_name().to_string(), r.to_json().map(|v| v.to_string())));
+            }
+            self.reports_seen = reports.len();
+        }
+        found.into_iter().map(|(id, json)| (self.string(&id), json.map(|j| self.string(&j)))).collect()
+    }
+
+    fn interval_rec(
+        &mut self,
+        prompt: &str,
+        steps: HashMap<String, u32>,
+        skills: Vec<(ffb_model::enums::SkillId, u64)>,
+        reports: Vec<(u32, Option<u32>)>,
+    ) -> IntervalRec {
+        let mut steps: Vec<(String, u32)> = steps.into_iter().collect();
+        steps.sort();
+        let steps = steps.into_iter().map(|(k, n)| (self.string(&k), n as u64)).collect();
+        let skills = skills.into_iter().map(|(id, n)| (self.string(&format!("{id:?}")), n)).collect();
+        IntervalRec { prompt: self.string(prompt), steps, skills, reports }
+    }
+
+    /// The script's state at the current state, when re-running.
+    fn script_state(&self) -> Option<&StateRec> {
+        self.script.as_ref().and_then(|s| s.rec.states.get(self.state))
+    }
+
+    fn left(&self, what: &str) -> Miss {
+        Miss(format!("state {}: the engine re-run left the recording ({what})", self.state))
+    }
+
+    /// The script's JSON value of a string.
+    fn script_value(&mut self, i: u32) -> Result<Value, Miss> {
+        let s = self.script.as_mut().expect("a script");
+        if let Some(v) = s.json.get(&i) {
+            return Ok(v.clone());
+        }
+        let text = s.rec.strings.get(i as usize).ok_or_else(|| Miss("bad string index".into()))?;
+        let v: Value = serde_json::from_str(text).map_err(|e| Miss(format!("step JSON: {e}")))?;
+        s.json.insert(i, v.clone());
+        Ok(v)
+    }
+
+    /// The facts of a view in a re-run: the conversion of the engine's game by this build, the
+    /// step JSON and the engine facts of the script (the dice count checked). `None` when the
+    /// script has no view here (the facts are then made live).
+    fn script_facts(&mut self, map: &SlotMap) -> Result<Option<(Facts, RawStack, Vec<String>)>, Miss> {
+        let Some(v) = self.script_state().and_then(|s| s.view.clone()) else { return Ok(None) };
+        if v.calls != self.live.g.rng_call_count() {
+            return Err(self.left("dice count"));
+        }
+        let script = self.script.as_ref().expect("a script");
+        let s = script.rec.stacks.get(v.stack as usize).cloned().ok_or_else(|| Miss("bad stack index".into()))?;
+        let mut texts = Vec::new();
+        for i in s.current.iter().chain(s.steps.iter()) {
+            texts.push(script.rec.strings.get(*i as usize).cloned().ok_or_else(|| Miss("bad string index".into()))?);
+        }
+        let collections = match v.collections {
+            Ok(c) => Ok(c),
+            Err(e) => Err(script.rec.strings.get(e as usize).cloned().ok_or_else(|| Miss("bad string index".into()))?),
+        };
+        let current = s.current.map(|i| self.script_value(i)).transpose()?;
+        let steps = s.steps.iter().map(|i| self.script_value(*i)).collect::<Result<Vec<_>, _>>()?;
+        let raw: RawStack = (current, steps, s.self_on_stack);
+        let os = oracle_stack_of(raw.clone());
+        let g = self.live.g.game();
+        let kickoff = match &os {
+            Ok(os) => os.steps.iter().chain(os.current.iter()).try_for_each(|s| kickoff_coordinates(s, g)),
+            Err(_) => Ok(()),
+        };
+        let f = Facts {
+            pos: position_of(g, map),
+            calls: v.calls,
+            collections,
+            os,
+            kickoff,
+            pushback_locked: v.locked,
+            dodge_block: v.dodge,
+            inducements: v.inducements,
+        };
+        Ok(Some((f, raw, texts)))
     }
 
     fn st(&mut self) -> &mut StateRec {
@@ -555,11 +794,17 @@ impl EngineSide for Recorder<'_> {
     }
     fn over(&mut self) -> Result<(bool, bool), Miss> {
         let v = self.live.over()?;
+        if self.script_state().and_then(|s| s.over).is_some_and(|o| o != v) {
+            return Err(self.left("game over"));
+        }
         self.st().over = Some(v);
         Ok(v)
     }
     fn calls(&mut self) -> Result<u64, Miss> {
         let v = self.live.calls()?;
+        if self.script_state().and_then(|s| s.calls).is_some_and(|c| c != v) {
+            return Err(self.left("dice count"));
+        }
         self.st().calls = Some(v);
         Ok(v)
     }
@@ -588,13 +833,28 @@ impl EngineSide for Recorder<'_> {
         Ok(v)
     }
     fn view(&mut self, map: &SlotMap) -> Result<View, Miss> {
-        let mut raw = None;
-        let f = facts(&self.live.g, map, Some(&mut raw));
-        let (current, steps, self_on_stack) = raw.expect("the raw stack");
-        let stack = StackRec {
-            current: current.as_ref().map(|v| self.json(v)),
-            steps: steps.iter().map(|v| self.json(v)).collect(),
-            self_on_stack,
+        let scripted = match self.script.is_some() {
+            true => self.script_facts(map)?,
+            false => None,
+        };
+        let (f, stack) = match scripted {
+            Some((f, (current, _, self_on_stack), texts)) => {
+                // The script's texts as they are (they read back: they were read).
+                let mut ix: Vec<u32> = texts.iter().map(|t| self.string(t)).collect();
+                let current = current.map(|_| ix.remove(0));
+                (f, StackRec { current, steps: ix, self_on_stack })
+            }
+            None => {
+                let mut raw = None;
+                let f = facts(&self.live.g, map, Some(&mut raw));
+                let (current, steps, self_on_stack) = raw.expect("the raw stack");
+                let stack = StackRec {
+                    current: current.as_ref().map(|v| self.json(v)),
+                    steps: steps.iter().map(|v| self.json(v)).collect(),
+                    self_on_stack,
+                };
+                (f, stack)
+            }
         };
         let stack = match self.stacks.get(&stack) {
             Some(i) => *i,
@@ -636,7 +896,35 @@ impl EngineSide for Recorder<'_> {
         Ok(View::of_facts(f, map))
     }
     fn act(&mut self, d: usize) -> Result<(TeamSide, EngineAction), Miss> {
-        let (side, action) = self.live.act(d)?;
+        if self.script.is_some() {
+            // The script's action; the engine must ask the same side.
+            let (home, a) = self.script_state().and_then(|s| s.act).ok_or_else(|| self.left("no action"))?;
+            let side = if home { TeamSide::Home } else { TeamSide::Away };
+            if self.live.g.active_side() != side {
+                return Err(self.left("side"));
+            }
+            let s = self.script.as_mut().expect("a script");
+            let action = match s.actions.get(&a) {
+                Some(x) => x.clone(),
+                None => {
+                    let text = s.rec.strings.get(a as usize).ok_or_else(|| Miss("bad string index".into()))?;
+                    let x: EngineAction = serde_json::from_str(text).map_err(|e| Miss(format!("action JSON: {e}")))?;
+                    s.actions.insert(a, x.clone());
+                    x
+                }
+            };
+            let text = s.rec.strings[a as usize].clone();
+            let a = self.string(&text);
+            self.st().act = Some((home, a));
+            return Ok((side, action));
+        }
+        // The agent's look-ahead is not the game's: its step runs and skill touches are dropped.
+        let _ = ffb_engine::step::take_step_counts();
+        let (side, action) = {
+            let _quiet = ffb_model::skill_touch::suppress();
+            self.live.act(d)?
+        };
+        let _ = ffb_engine::step::take_step_counts();
         let text = serde_json::to_string(&action).unwrap_or_default();
         if !self.strings.contains_key(&text) && serde_json::from_str::<EngineAction>(&text).ok().as_ref() != Some(&action) {
             self.broken.get_or_insert_with(|| format!("an action does not read back: {action:?}"));
@@ -646,15 +934,185 @@ impl EngineSide for Recorder<'_> {
         Ok((side, action))
     }
     fn apply(&mut self, side: TeamSide, action: EngineAction) -> Result<Result<(), (String, String)>, Miss> {
+        let prompt = prompt_name(&self.live.g);
+        let _ = ffb_engine::step::take_step_counts();
+        let _ = ffb_model::skill_touch::take();
+        let before = crate::ledger::set_counts(self.live.g.game());
         let r = self.live.apply(side, action)?;
+        let mut reports = self.new_reports();
+        // The inducement rows of `ledger::inducement_rows` (bought and used inducements, from the
+        // sets, not from the reports), kept as reports named INDUCEMENT_ROW.
+        for (_, id) in crate::ledger::inducement_rows(&before, &crate::ledger::set_counts(self.live.g.game())) {
+            reports.push((self.string(INDUCEMENT_ROW), Some(self.string(&id))));
+        }
+        let steps = ffb_engine::step::take_step_counts();
+        let skills = ffb_model::skill_touch::take();
         let rec = match &r {
             Ok(()) => Ok(()),
             Err((e, p)) => Err((self.string(e), self.string(p))),
         };
-        self.st().apply = Some(rec);
+        if let Some(want) = self.script_state().and_then(|s| s.apply.clone()) {
+            let script = &self.script.as_ref().expect("a script").rec;
+            let text = |i: u32| script.strings.get(i as usize).cloned().unwrap_or_default();
+            let same = match (&want, &r) {
+                (Ok(()), Ok(())) => true,
+                (Err((e, p)), Err((le, lp))) => text(*e) == *le && text(*p) == *lp,
+                _ => false,
+            };
+            if !same {
+                return Err(self.left("apply"));
+            }
+        }
+        let iv = self.interval_rec(&prompt, steps, skills, reports);
+        let st = self.st();
+        st.apply = Some(rec);
+        st.interval = Some(iv);
         self.state += 1;
         Ok(r)
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The engine's work (the coverage ledger) and the engine's answers of a recording.
+
+/// The report name under which a recording keeps an inducement row of the coverage ledger
+/// (`ledger::inducement_rows`), the row's id as its "JSON". No report has this name.
+const INDUCEMENT_ROW: &str = "\u{1}inducementRow";
+
+/// What the engine did before the first decision and in the first `applied` intervals, as the
+/// coverage ledger counts it (`ledger::account`); `Err` when the recording does not hold it.
+pub(crate) fn engine_work(rec: &GameRec, applied: usize) -> Result<(Interval, Vec<Interval>), String> {
+    let s = |i: u32| rec.strings.get(i as usize).ok_or_else(|| "bad string index".to_string());
+    let interval = |iv: &IntervalRec, d: usize| -> Result<Interval, String> {
+        let mut reports = Vec::new();
+        for (id, json) in &iv.reports {
+            if s(*id)? == INDUCEMENT_ROW {
+                let id = (*json).ok_or("an inducement row without its id")?;
+                reports.push(("inducement", s(id)?.clone()));
+                continue;
+            }
+            let v = match json {
+                Some(j) => Some(serde_json::from_str::<Value>(s(*j)?).map_err(|e| format!("report JSON: {e}"))?),
+                None => None,
+            };
+            report_rows(s(*id)?, v.as_ref(), &mut reports);
+        }
+        Ok(Interval {
+            d,
+            steps: iv.steps.iter().map(|(k, n)| Ok((s(*k)?.clone(), *n as u32))).collect::<Result<_, String>>()?,
+            skills: iv.skills.iter().map(|(k, n)| Ok((s(*k)?.clone(), *n))).collect::<Result<_, String>>()?,
+            prompt: s(iv.prompt)?.clone(),
+            reports,
+        })
+    };
+    let pre = interval(rec.pregame.as_ref().ok_or("no pregame work")?, 0)?;
+    let mut out = Vec::with_capacity(applied);
+    for d in 0..applied {
+        let iv = rec.states.get(d).and_then(|st| st.interval.as_ref()).ok_or_else(|| format!("state {d}: no engine work"))?;
+        out.push(interval(iv, d)?);
+    }
+    Ok((pre, out))
+}
+
+/// A JSON text with every list sorted (the engine builds some lists from hash maps).
+fn unordered_json(text: &str) -> String {
+    fn sort(v: &mut Value) {
+        match v {
+            Value::Array(a) => {
+                a.iter_mut().for_each(sort);
+                a.sort_by_key(|x| x.to_string());
+            }
+            Value::Object(m) => m.values_mut().for_each(sort),
+            _ => {}
+        }
+    }
+    match serde_json::from_str::<Value>(text) {
+        Ok(mut v) => {
+            sort(&mut v);
+            v.to_string()
+        }
+        Err(_) => text.to_string(),
+    }
+}
+
+/// The engine's answers of the first `n` states of a recording, in its own terms and up to the
+/// order of the engine's hash-map lists: game over, dice counts, side and action, apply result,
+/// the step JSON, the collections stream, the pushback lock, the coaches' settings, the
+/// interval's work, by state and field. (`Cache::confirm` compares a recording with a live
+/// one, the fields both hold.)
+pub(crate) fn engine_answers(rec: &GameRec) -> Vec<BTreeMap<&'static str, String>> {
+    let s = |i: u32| rec.strings.get(i as usize).map(String::as_str).unwrap_or("?");
+    rec.states
+        .iter()
+        .map(|st| {
+            let mut out = BTreeMap::new();
+            if let Some(o) = st.over {
+                out.insert("over", format!("{o:?}"));
+            }
+            if let Some(c) = st.calls {
+                out.insert("calls", c.to_string());
+            }
+            if let Some((home, a)) = st.act {
+                out.insert("act", format!("{home} {}", unordered_json(s(a))));
+            }
+            if let Some(r) = &st.apply {
+                out.insert("apply", format!("{:?}", r.as_ref().map_err(|(e, p)| (s(*e), s(*p)))));
+            }
+            if let Some(v) = &st.view {
+                let stack = rec.stacks.get(v.stack as usize);
+                let steps: Vec<String> = stack
+                    .map(|k| k.current.iter().chain(k.steps.iter()).map(|i| unordered_json(s(*i))).collect())
+                    .unwrap_or_default();
+                out.insert(
+                    "view",
+                    format!(
+                        "calls {} collections {:?} locked {} dodge {} inducements {} stack {:?} {:?}",
+                        v.calls,
+                        v.collections.as_ref().map_err(|e| s(*e)),
+                        v.locked,
+                        v.dodge,
+                        v.inducements,
+                        stack.map(|k| (k.current.is_some(), k.self_on_stack)),
+                        steps
+                    ),
+                );
+            }
+            if let Some(iv) = &st.interval {
+                let mut skills: Vec<(&str, u64)> = iv.skills.iter().map(|(k, n)| (s(*k), *n)).collect();
+                skills.sort();
+                out.insert(
+                    "work",
+                    format!(
+                        "{} {:?} {:?} {:?}",
+                        s(iv.prompt),
+                        iv.steps.iter().map(|(k, n)| (s(*k), *n)).collect::<Vec<_>>(),
+                        skills,
+                        iv.reports.iter().map(|(id, j)| (s(*id), j.map(|j| unordered_json(s(j))))).collect::<Vec<_>>()
+                    ),
+                );
+            }
+            out
+        })
+        .collect()
+}
+
+/// The first engine answer two recordings both hold and give differently (state, field), and
+/// whether `rec` holds every state `live` reached.
+pub(crate) fn first_engine_difference(rec: &GameRec, live: &GameRec) -> Option<String> {
+    let (a, b) = (engine_answers(rec), engine_answers(live));
+    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+        for (k, v) in x {
+            if let Some(w) = y.get(k) {
+                if v != w {
+                    return Some(format!("state {i} {k}: recorded {v} live {w}"));
+                }
+            }
+        }
+    }
+    if a.len() < b.len() {
+        return Some(format!("the recording ends at state {} of {}", a.len(), b.len()));
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -721,6 +1179,15 @@ impl Replay {
             *slot = Some(serde_json::from_str(text).map_err(|e| Miss(format!("step JSON: {e}")))?);
         }
         Ok(slot.clone().expect("parsed"))
+    }
+
+    pub(crate) fn rec(&self) -> &GameRec {
+        &self.rec
+    }
+
+    /// The number of applies replayed.
+    pub(crate) fn applied(&self) -> usize {
+        self.state
     }
 
     fn run<T>(&mut self, f: impl FnOnce(&mut Replay) -> Result<T, Miss>) -> Result<T, Miss> {
@@ -833,14 +1300,26 @@ impl EngineSide for Replay {
     }
 }
 
+/// A recording whose engine's side is not the engine's: the dice count of the view at `at`.
+#[cfg(test)]
+pub(crate) fn tamper_calls(rec: &mut GameRec, at: usize) {
+    rec.states[at].view.as_mut().expect("a view").calls += 1;
+}
+
+/// A recording whose engine's side is not the engine's: a step count of an interval (which the
+/// replay of a game does not read).
+#[cfg(test)]
+pub(crate) fn tamper_work(rec: &mut GameRec) {
+    let iv = rec.states.iter_mut().find_map(|s| s.interval.as_mut().filter(|iv| !iv.steps.is_empty())).expect("work");
+    iv.steps[0].1 += 1;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::convert::position_of;
-    use crate::harness::{new_oracle_game, AgentKind, Player};
+    use crate::harness::{new_oracle_game, Player};
     use crate::runner::{action_of, compare, diff_game_on, enter, Fast, Ledger, Rules};
     use crate::stack_convert::oracle_stack;
-    use ffb_engine::game_engine::GameEngine;
     use ffb_fast::machine::{Fx, Halt};
     use std::time::Instant;
 
@@ -1118,35 +1597,46 @@ mod tests {
         assert!(ledger.differences[0].contains("dice calls"), "{:?}", ledger.differences);
     }
 
-    /// The key: fixed for a build and an environment, another with another engine variable,
-    /// and not with a variable of the fast core.
+    /// The keys: the engine's side (the place and identity of a recording) covers the engine,
+    /// the agents, the games and the recording, nothing of the fast core and nothing of the
+    /// conversion; the conversion key covers `convert.rs`, `codec.rs` and the converted
+    /// position's types, not the fast core's rules.
     #[test]
-    fn the_key_covers_the_build_and_the_engine_environment() {
+    fn the_keys_cover_the_engine_side_and_the_conversion_apart() {
         let a = cache_key();
         assert_eq!(a.len(), 64);
         assert_eq!(a, cache_key());
+        assert_eq!(conv_key().len(), 64);
         assert!(env!("FFB_CACHE_BUILD_KEY").len() == 64);
-        // The converted position's types are in the key, the rules are not.
-        let fast = env!("FFB_CACHE_KEY_FAST");
-        for f in ["state.rs", "board.rs", "players.rs", "props.rs", "enums.rs", "geom.rs", "pstate.rs", "stack.rs", "lib.rs"] {
-            assert!(fast.contains(&format!("crates/ffb-fast/src/{f}")), "{f} not in the key: {fast}");
+        assert!(env!("FFB_CACHE_CONV_KEY").len() == 64);
+        assert_eq!(env!("FFB_CACHE_KEY_SLOW_FAST"), "", "the slow key holds fast-core files");
+        let slow = env!("FFB_CACHE_KEY_BRIDGE");
+        let names = |list: &'static str| list.split(' ').map(|p| p.rsplit("/src/").next().unwrap_or(p)).collect::<Vec<_>>();
+        // `ledger.rs` is in it: a recording keeps `ledger::inducement_rows` (INDUCEMENT_ROW).
+        for f in ["cache.rs", "view.rs", "stack_convert.rs", "harness.rs", "jobs.rs", "ledger.rs"] {
+            assert!(names(slow).contains(&f), "{f} not in the slow key: {slow}");
         }
-        for f in ["rules.rs", "machine.rs", "fastpath.rs", "steps/"] {
-            assert!(!fast.contains(&format!("crates/ffb-fast/src/{f}")), "{f} in the key: {fast}");
+        for f in ["convert.rs", "codec.rs", "enum_maps.rs", "cache_run.rs", "runner.rs", "speed.rs", "bin/fast_bench.rs"] {
+            assert!(!names(slow).contains(&f), "{f} in the slow key: {slow}");
+        }
+        // The converted position's types are in the conversion key, the rules are not.
+        let conv = env!("FFB_CACHE_KEY_CONV");
+        println!("KEY conversion: {conv}");
+        for f in ["convert.rs", "codec.rs", "enum_maps.rs"] {
+            assert!(conv.contains(&format!("ffb-fast-bridge/src/{f}")), "{f} not in the conversion key: {conv}");
+        }
+        for f in ["state.rs", "board.rs", "players.rs", "props.rs", "enums.rs", "geom.rs", "pstate.rs", "lib.rs"] {
+            assert!(conv.contains(&format!("crates/ffb-fast/src/{f}")), "{f} not in the conversion key: {conv}");
+        }
+        // The stack conversion (`stack.rs` entries, `runner::stack_view`) runs at replay.
+        for f in ["crates/ffb-fast/src/stack.rs", "crates/ffb-fast/src/rules.rs", "crates/ffb-fast/src/machine.rs", "crates/ffb-fast/src/fastpath.rs", "crates/ffb-fast/src/steps/", "ffb-fast-bridge/src/runner.rs"] {
+            assert!(!conv.contains(f), "{f} in the conversion key: {conv}");
         }
         // The compiler is named by the hash of a file of its own (the channel manifest or
         // the binary), not only by name.
         let compiler = env!("FFB_CACHE_KEY_COMPILER");
         assert!(compiler.split(" | ").filter(|l| !l.contains('=')).any(|l| l.len() > 64), "{compiler}");
         println!("KEY compiler: {compiler}");
-        // How a run uses the recordings is not in the key; how they are made and read is.
-        let bridge = env!("FFB_CACHE_KEY_BRIDGE");
-        for f in ["cache.rs", "codec.rs", "convert.rs", "view.rs", "stack_convert.rs", "harness.rs"] {
-            assert!(bridge.split(' ').any(|p| p.ends_with(&format!("/src/{f}"))), "{f} not in the key: {bridge}");
-        }
-        for f in ["cache_run.rs", "runner.rs", "speed.rs", "bin/fast_bench.rs"] {
-            assert!(!bridge.split(' ').any(|p| p.ends_with(&format!("/src/{f}"))), "{f} in the key: {bridge}");
-        }
     }
 
     /// Where the time of a live diff decision goes (run by hand, in release).

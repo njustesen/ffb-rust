@@ -1,15 +1,14 @@
 //! `StepEjectPlayer`: `ffb-engine/src/step/mixed/foul/step_eject_player.rs` with the bb2025
 //! hook `skill_behaviour/bb2025/sneaky_git_behaviour.rs` `SneakyGitEjectPlayerModifier`.
 //!
-//! Ported: the acting player is BANNED unless the argue succeeded or he is a casualty, goes to
+//! Ported: the acting player is BANNED unless the argue succeeded or he is a casualty (a Sneaky
+//! Git under the option SNEAKY_GIT_BAN_TO_KO is KNOCKED_OUT instead, in every case), goes to
 //! his box, the boxes are re-packed and the state-dependent properties updated; END_TURN; a
 //! fouler that had the ball: the next step with the ball to scatter, else the end label.
 //!
 //! Not carried: the send-to-box reason, turn and half (statistics), the ejection event.
 //!
-//! Unported: a Sneaky Git while `Scalars::foul_unheld` (it covers the option
-//! SNEAKY_GIT_BAN_TO_KO, the knock-out instead of the ban); what
-//! `kickoff::update_player_state_dependent_properties` does not hold.
+//! Unported: what `kickoff::update_player_state_dependent_properties` does not hold.
 //!
 //! Payload: the end label; FOULER_HAS_BALL and ARGUE_THE_CALL_SUCCESSFUL (value + 1 in two
 //! bits each, 0 = not set) and OFFICIOUS_REF (it changes the reason only).
@@ -50,10 +49,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if slot != NO_SLOT {
         // The hook: without a player state it does nothing.
         if let Some(state) = pos.board.state(slot) {
-            if pos.players[slot as usize].has_skill(SkillId::SneakyGit) && pos.g.foul_unheld {
-                return Flow::Unported;
-            }
-            if !argue_successful && !state.is_casualty() {
+            if pos.players[slot as usize].has_skill(SkillId::SneakyGit) && pos.g.options & crate::state::opt::SNEAKY_GIT_BAN_TO_KO != 0 {
+                // SNEAKY_GIT_BAN_TO_KO: knocked out, whatever the argue or a casualty.
+                pos.board.set_state(slot, state.change_base(crate::pstate::KNOCKED_OUT));
+            } else if !argue_successful && !state.is_casualty() {
                 pos.board.set_state(slot, state.change_base(BANNED));
             }
         }
@@ -180,18 +179,32 @@ mod tests {
         assert_eq!(c.pos.board.state(FOULER).map(|s| s.base()), Some(STANDING));
     }
 
-    /// The knock-out of a Sneaky Git (an option `foul_unheld` covers) is not played.
+    /// sneaky_git_behaviour.rs `SneakyGitEjectPlayerModifier` (`sneaky_git_ban_to_ko_knocks_out`
+    /// style): with SNEAKY_GIT_BAN_TO_KO a Sneaky Git is knocked out and goes to the KO box,
+    /// even after a won argue; without the option he is banned; a fouler without the skill is
+    /// banned with the option.
     #[test]
-    fn a_sneaky_git_with_unheld_foul_state_is_unported() {
-        let mut c = ctx(STANDING);
+    fn ban_to_ko_knocks_a_sneaky_git_out() {
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::SneakyGit);
-        c.pos.players[FOULER as usize].set_skills(skills);
         let mut fx = Box::new(Fx::new());
+        let mut c = ctx(STANDING);
+        c.pos.players[FOULER as usize].set_skills(skills);
         assert_eq!(start(&mut c, &mut entry(&[]), &mut fx), Flow::Goto(Label::END_FOULING));
-        let mut c2 = ctx(STANDING);
-        c2.pos.players[FOULER as usize].set_skills(skills);
-        c2.pos.g.foul_unheld = true;
-        assert_eq!(start(&mut c2, &mut entry(&[]), &mut fx), Flow::Unported);
+        assert_eq!(c.pos.board.state(FOULER).map(|s| s.base()), Some(BANNED));
+        for argue in [0, 1] {
+            let mut c = ctx(STANDING | BIT_ACTIVE);
+            c.pos.players[FOULER as usize].set_skills(skills);
+            c.pos.g.options |= crate::state::opt::SNEAKY_GIT_BAN_TO_KO;
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut entry(&[(ParamKey::ArgueTheCallSuccessful, argue)]), &mut fx), Flow::Goto(Label::END_FOULING));
+            assert_eq!(c.pos.board.state(FOULER).map(|s| s.base()), Some(crate::pstate::KNOCKED_OUT));
+            assert_eq!(c.pos.board.coord(FOULER), Coord::new(crate::geom::KO_HOME_X, 0));
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+        }
+        let mut c = ctx(STANDING);
+        c.pos.g.options |= crate::state::opt::SNEAKY_GIT_BAN_TO_KO;
+        start(&mut c, &mut entry(&[]), &mut fx);
+        assert_eq!(c.pos.board.state(FOULER).map(|s| s.base()), Some(BANNED));
     }
 }

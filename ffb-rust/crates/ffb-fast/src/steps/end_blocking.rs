@@ -22,8 +22,9 @@
 //!
 //! Unported:
 //! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP,
-//!   MOVE, MAXIMUM_CARNAGE and the Putrid Regurgitation ones (Kick 'em, Vicious Vines, The
-//!   Flashing Blade, Multiple Block);
+//!   MOVE, MAXIMUM_CARNAGE, THE_FLASHING_BLADE (12-25: its skill marked used, then it moves on
+//!   as MOVE like a blitzer) and the Putrid Regurgitation ones (Kick 'em, Vicious Vines,
+//!   Multiple Block);
 //! - ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit or a fire: no blitz moves on after
 //!   it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
 //!   block; Hit and Run is not asked after a vomit, a fire or a chomp; a chomp is no regular
@@ -205,6 +206,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 | Some(PlayerAction::PutridRegurgitationBlock)
                 | Some(PlayerAction::PutridRegurgitationMove)
                 | Some(PlayerAction::PutridRegurgitationBlitz)
+                | Some(PlayerAction::TheFlashingBlade)
         ))
         || attacker == NO_SLOT
     {
@@ -310,6 +312,18 @@ fn rest<D: Dice>(
     if p.has_prop(prop::CAN_FOUL_AFTER_BLOCK) {
         return Flow::Unported;
     }
+    // The Flashing Blade: the skill with `canStabAndMoveAfterwards` is marked used before the
+    // blade moves on (`skill_id_with_property`: the one skill that has it).
+    let flashes_blade = pos.acting.action == Some(PlayerAction::TheFlashingBlade);
+    let blade_skill = if flashes_blade {
+        match crate::reroll::only_skill_with(pos, attacker, prop::CAN_STAB_AND_MOVE_AFTERWARDS) {
+            Some(s) => s,
+            None => return Flow::Unported,
+        }
+    } else {
+        None
+    };
+    let p = &pos.players[attacker as usize];
     // Putrid Regurgitation (`canUseVomitAfterBlock`, the skill the engine names by the property:
     // only Putrid Regurgitation itself is taken), unused in the activation and by the player.
     let vomit_after = p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK);
@@ -421,18 +435,31 @@ fn rest<D: Dice>(
         return Flow::Next;
     }
     e.p[FLAGS] |= 1 << 10;
-    // A blitzer who can still move moves on (not after a stab or a vomit, `can_move_on`): the
-    // selection goes, the action is BLITZ_MOVE and the Move sequence follows. The last defender
-    // stays.
+    if let Some(s) = blade_skill {
+        mark_skill_used(pos, attacker, s);
+    }
+    // A blitzer who can still move moves on (not after a stab or a vomit, `can_move_on`), and so
+    // does the Flashing Blade (after its stab): the selection goes, the action is BLITZ_MOVE (the
+    // blade: MOVE) and the Move sequence follows. The last defender stays.
     let next_move_possible = is_next_move_possible(pos, false);
-    if is_blitz && !using_stab && !using_chainsaw && !using_vomit && !flag(e, F_USING_BREATHE_FIRE) && attacker_tacklezones && next_move_possible {
+    let can_move_on = !using_stab && !using_chainsaw && !using_vomit && !flag(e, F_USING_BREATHE_FIRE);
+    if (is_blitz && can_move_on || flashes_blade) && attacker_tacklezones && next_move_possible {
         pos.g.defender = NO_SLOT;
         pos.target = None;
         let jumping = pos.acting.flag(ap::JUMPING);
         // An unused Putrid Regurgitation makes it PUTRID_REGURGITATION_MOVE.
-        let next = if putrid_unused { PlayerAction::PutridRegurgitationMove } else { PlayerAction::BlitzMove };
+        let next = if flashes_blade {
+            PlayerAction::Move
+        } else if putrid_unused {
+            PlayerAction::PutridRegurgitationMove
+        } else {
+            PlayerAction::BlitzMove
+        };
         if change_player_action(pos, attacker, next, jumping).is_err() {
             return Flow::Unported;
+        }
+        if flashes_blade {
+            let _ = crate::moves::update_move_squares(pos, jumping);
         }
         seqs::move_(
             fx,
@@ -774,6 +801,43 @@ mod tests {
         assert_eq!(c.pos.acting.action, Some(PlayerAction::Blitz));
         assert!(c.pos.target.is_some());
         assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
+    }
+
+    /// The engine step has no test of The Flashing Blade; this follows
+    /// `blitz_with_move_left_pushes_move` and the engine's `flashes_blade` branch: after the
+    /// stab the skill with `canStabAndMoveAfterwards` is marked used and the blade moves on as
+    /// MOVE (the selection goes, the last defender stays); a stab of a STAB action ends the
+    /// action; a blade without a move left ends it with the skill marked.
+    #[test]
+    fn the_flashing_blade_moves_on_after_its_stab() {
+        use crate::state::{ts, TargetSel};
+        let blade = |action: PlayerAction, current_move: i16| {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::TheFlashingBlade);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.acting.action = Some(action);
+            c.pos.acting.current_move = current_move;
+            c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
+            let mut e = step();
+            give(&mut e, ParamKey::UsingStab, 1);
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            (c, pushed)
+        };
+        let (c, pushed) = blade(PlayerAction::TheFlashingBlade, 2);
+        assert_eq!(pushed[0].step, StepId::InitMoving);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        assert!(c.pos.acting.used_skills.has(SkillId::TheFlashingBlade));
+        assert!(c.pos.target.is_none());
+        assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, DEF));
+        let (c, pushed) = blade(PlayerAction::Stab, 2);
+        assert_eq!(pushed, end_seq(false, false));
+        assert!(!c.pos.acting.used_skills.has(SkillId::TheFlashingBlade));
+        let (c, pushed) = blade(PlayerAction::TheFlashingBlade, 8);
+        assert_eq!(pushed, end_seq(false, false));
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::TheFlashingBlade));
+        assert!(c.pos.acting.used_skills.has(SkillId::TheFlashingBlade));
     }
 
     /// `frenzy_forces_second_block`, `frenzy_blitz_pushes_blitz_block`,

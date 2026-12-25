@@ -6,6 +6,89 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 merged: fast-core-ind merged, cache v2, Black Ink, The Flashing Blade, the foul at InitMoving
+
+`origin/fast-core-ind` (the inducement rounds) merged into fast-core; cache v2 (branch
+`fast-core-cache`) adopted; then one porting round. Every run in ledger mode with the cache
+(`--ledger --cache D:/ffb_fast/cache2`, 7 threads, `--agent both`). "merged" = runs `m14_<set>`
+(the merge plus the InitFeeding star port, each set's first, cold run); "final" = runs
+`m14_<set>_final` (the code of this section, warm) and `m14_<set>_final2` (recorded afresh
+after the key change below; the same OUTs, 0 differences). The merges: `m14_merge_merged.txt`,
+`m14_merge_final.txt` (over the `_final2` runs).
+
+The merge: the inducement branch's TREACHEROUS/FOUL_FOR_SPP injury pack collided (both used
+the high-bits code 1); TREACHEROUS is now code 3. `PlayerData::star` (codec, convert, the
+randomized codec test) carries the star flag the InitFeeding victim-adjacent rule reads.
+`cache.rs` records the engine's inducement rows (`INDUCEMENT_ROW`), so a cached game gives the
+ledger its inducement rows; `ledger::inducement_rows` sorts them (the engine's inducement set
+iterates in a different order in every process, which `--cache-confirm` caught: 20 of 20
+mismatches, all that order) and `ledger.rs` joined the slow key's files (`build.rs`
+`SLOW_FILES`), so the recordings were made afresh.
+
+Ported:
+
+- StepBlackInk (new `steps/black_ink.rs`, the twin of the Zoat's gaze: the adjacent standing
+  or prone opponent, not distracted, is confused; Trickster moves first; the skill marked used),
+  its sequence (`seqs::black_ink`), the BLACK_INK declaration and dispatch (StepInitSelecting,
+  StepEndSelecting), runner.rs maps the ActivatePlayer declaration.
+- The Flashing Blade: the declaration (a special block in StepInitSelecting, runner.rs maps it
+  with and without a defender) and StepEndBlocking's move-on after the stab (the action becomes
+  Move, the move squares are updated, the blade skill marked used).
+- The foul of a Foul Move player at StepInitMoving (new action code 56 `act::FOUL`: the
+  dispatch with the defender, goto the end label; a player who has fouled runs the step again).
+- Gored by the Bull: the add-block-die skill at the blitz wait of StepInitSelecting.
+- Toxin Connoisseur: the stab's alternate injury (`injury::handle_stab_modified`, in
+  `Scalars::modified[0]`; StepHandleDropPlayerContext publishes it by its kind).
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % merged → final | OUTs merged → final | top hand-backs final |
+|---|---|---|---|---|
+| bias | 492 | 100.00 → 100.00 | 8 → 2 | BlockChainsaw 1; PickUp 1 |
+| skill | 862 | 100.00 → 100.00 | 7 → 2 | AnimalSavagery 1; Jump (declared Bounding Leap) 1 |
+| options | 1,000 | 99.96 → 99.96 | 293 → 293 | EndTurn 59; KickoffScatterRollAskAfter 44; RightStuff 29; DedicatedFans 28 |
+| star | 6,560 | 99.99 → 99.99 | 645 → 548 | Foul 71; MoveDodge 31; GoForIt 28; Stab 28; ViciousVines 28; FuriousOutburst 25 ×4 |
+| inducement | 200 | 99.64 → 99.65 | 510 → 503 | BuyInducements 160 ×2; Apothecary 37; Prayer 26 + PlayerChoice 36 |
+| inducement_same | 20 | 99.62 → 99.62 | 54 → 54 | BuyInducements 20 ×2; Prayer PlayerChoice 8 |
+| forced | 720 | 99.95 → 99.95 | 226 → 226 | Prayer 142 + PlayerChoice 40 + playerId 16; GoForIt 8 |
+| full | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Against the tenth re-run (cov13, before the merge): options 725 → 293, inducement 3,775 → 503,
+inducement_same 611 → 54, forced 1,902 → 226 are the inducement branch's; star 698 → 645 the
+InitFeeding star port, 645 → 548 this round (BlackInk 48, InitSelecting 34, Stab 15); bias
+8 → 2 and skill 7 → 2 this round.
+
+Ledger zeros (merged → final): steps native 149 → 150 of 178 (never reached 6 → 6, handed back
+23 → 22); skills 133 → 135 of 176 (never reached 29 → 29, handed back 14 → 12); options 48 of
+103; stars 63 of 63; inducements 11 of 17 (cov13: 0); prayers 9 of 16 (cov13: 0); kick-off
+results 11 of 11; prompts never native 10 of 84; reports never native 13 of 124.
+
+Cache v2 times (7 threads, wall seconds). The full matrix (13,612 games): cold (recording)
+1,470.9 s with the machine to itself, warm 72.5 s (20×); after the `ledger.rs` key change a
+second cold run took 2,121.7 s and its warm run 103.3 s, both while another agent's fast-bench
+and builds ran. The sets, first cold → warm: bias 50.3 → 4.5, skill 104.8 → 7.1, options
+102.5 → 7.6, star 739.1 → 45.7, inducement 23.1 → 1.5, inducement_same 2.0 → 0.2, forced
+63.5 → 4.8 (the second cold runs, shared: star 1,088.2, options 154.2, skill 116.4, forced
+99.9, bias 75.9, inducement 29.5, inducement_same 3.2). `--cache-confirm` on inducement_same:
+20 of 20 confirmed, 0 mismatches (before the sort: 20 mismatches, all the inducement rows'
+order).
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, reps 100): at the start
+(after the merge) apply_mean 136.1 / 129.8 ns (copy+apply 185.7 / 181.4, ratio engine/fast
+501.8 / 518.9); at the end 198.3 / 200.3 ns (copy+apply 260.6 / 261.4, ratio 469.9 / 477.1).
+The end readings were taken while other agents' builds, a fast-bench and python jobs ran: the
+engine side slowed by the same factor (alone_mean ~68 µs at the start, 93.2 / 95.6 µs at the
+end), the ratio moved 6-8 %. No A/B was run; a quiet re-measure is owed. FASTPATH 87.5 %,
+0 mismatches in every run.
+
+New entry refusals: none. New run-time refusals: StepEndBlocking's blade move-on when the
+attacker has more than one CAN_STAB_AND_MOVE_AFTERWARDS skill (`only_skill_with`); the
+Toxin Connoisseur alternate when `Scalars::modified[0]` already holds one; the chainsaw foul
+stays unmapped. No new hidden-field exclusion. New action code 56 (`act::FOUL`); no new
+injury kind, overlay kind, option bit or Scalars field; new state field `PlayerData::star`
+(codec and its randomized test). Payload changes: the new Black Ink payload (the Zoat gaze's
+fields); StepEndBlocking accepts The Flashing Blade.
+
 ## 12-25 tenth re-run: block re-roll skills, Blastin, Treacherous, Blood Lust, the forced set
 
 Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,
@@ -102,6 +185,223 @@ module doc). No new hidden-field exclusion. New action codes 53, 54, 55; new inj
 (BLASTIN), 32 (TREACHEROUS); no new overlay kind, option bit or Scalars field. Payload changes:
 PlaceBall's carrier (slot + 1), EndPassing's `PH_SNATCHER_SET`, Trickster's target in TRIGGER,
 the new Treacherous and Blastin payloads.
+
+## 12-25 inducement round 2: fast-core's ninth run merged; the purchase, TrapDoor, the prayers
+
+Branch `fast-core-ind` with `fast-core` (ninth run: Baleful Hex, the bombardier's SPP, the
+dodge option) merged in. The merge conflicts (injury.rs kinds, special_effect.rs, the two docs)
+were resolved keeping both sides; no other collision (option bits: fast-core bit 2, ours 29-31;
+injury kinds: BOMB_FOR_SPP 28 fast-core's, FOUL_FOR_SPP 29 and FIREBALL 30 ours; overlay: HEX
+3 only; no Scalars field on fast-core's side). The merged code was run first (runs
+`D:/ffb_fast/runs_ind/m2_*`, all 0 differences, full matrix 0 OUTs), then the round's ports
+(runs `r2_*`, the final code, in ledger mode with `--cache D:/ffb_fast/cache_ind`). All runs
+`--threads 6`. What changed after the merge:
+
+- StepBuyInducements plays a purchase that hires nobody (`act::BUY_INDUCEMENTS` 68, the
+  purchases as (type, count) squares of the path, `b` = home): the command's set joins the
+  team's set as the rules read it, its cost is the team's used gold (new state
+  `Pregame::costs`, per `state::ity` type the `inducementCosts` price in thousands, unheld for
+  a type the game lacks), the prayers bought are kept apart; the second team's gold adds the
+  first team's spend; the leave replaces a bought Josef Bugman and publishes the team values
+  with the used gold. New payload words: the used gold of both teams and, in the parallel word,
+  the prayers and Josef Bugman bought (hidden from the comparison: the engine keeps them
+  outside its JSON). Hires (stars, mercenaries, staff) are still handed back.
+- StepTrapDoor in full (rewritten `trap_door.rs`): the entering players (PLAYER_ENTERING_SQUARE,
+  a 64-bit set and the last one, hidden from the comparison), the player on a door, the d6 and
+  the team re-roll ("Trapdoor"; single-die skills, the mascot and an undecided Pro hand back),
+  the fall (`injury::handle_trap_door`: the crowd's injury in the mode TRAP_DOOR, new kind
+  `injury::kind::TRAP_DOOR_FALL` 40, the GFI code; "for SPP" with the pusher as the attacker
+  under Fan Interaction), the ball scattered, the turnover of the active team, the thrown
+  player's square. StepApothecary heals a knock-out of a trap door fall into the reserve. The
+  bridge maps "trapdoorFall" / "trapdoorFallForSpp" results.
+- StepPrayers pushes the PRAYER steps (home then away, each roll from the team's list of the
+  rolls left by `Collections.shuffle` on the collections stream; the hard-coded roll 8 of the
+  §U1.5 window as `pg::PRAYER_ROLL_8`). New `prayer.rs` (StepPrayer; payload: roll, team,
+  first run): Treacherous Trapdoor, Friends with the Ref, Moles under the Pitch, Fan
+  Interaction, Fouling Frenzy, Under Scrutiny (the opponent), Throw a Rock (one rock more),
+  Perfect Passing and Dazzling Catching (their SPP teams are not held by `Position` nor read by
+  any ported rule), a roll without a prayer. The seven player prayers (Stiletto, Iron Man,
+  Knuckle Dusters, Bad Habits, Greasy Cleats, Blessed Statue / Blessing of Nuffle, Intensive
+  Training) and the second run hand back.
+- The inducement ledger maps the set's ids to the denominator's (`ledger::ledger_id`:
+  biasedRef → biasedReferee, bloodweiserBabes → bloodweiserKegs, starPlayers → starPlayer), so
+  each type counts once; the roster stars' separate "starPlayer" rows are gone.
+
+All runs have 0 differences and 0 panics.
+
+| Set | before (t2_*) | merged (m2_*) | final (r2_*) |
+|---|---|---|---|
+| full matrix | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs |
+| bias | 99.99 %, 20 | 99.99 %, 20 | 99.99 %, 20 |
+| skill | 99.99 %, 33 | 100.00 %, 17 | 100.00 %, 17 |
+| options | 99.93 %, 550 | 99.96 %, 295 | 99.96 %, 293 |
+| star | 99.98 %, 1,176 | 99.98 %, 1,001 | 99.98 %, 1,001 |
+| inducement | 99.51 %, 718 | 99.51 %, 714 | 99.61 %, 562 |
+| inducement_same | 99.21 %, 112 | 99.21 %, 112 | 99.62 %, 54 |
+
+Gone from the inducement sets: TrapDoor 113 + 58 → 5 + 2 (TrapDoor.reRollSource 4 + 1 and
+the "trapdoorFall" result 1 → 0), BuyInducements 200 + 200 → 160 + 160 and 20 + 20 → 20 + 20
+(the games left hire a star, a mercenary or staff, and the second dialog's entry still lacks
+the first team's spend). The prayer hand-backs moved: inducement 54 → 26 + 36 + 18, same 10 →
+8 + 2 (Prayer at its start, PlayerChoice at Prayer, "Prayer.playerId is set" at the SelectSkill
+prompt): the fast core now plays the purchase and StepPrayers, so it reaches more prayers
+itself, and what is left are the player prayers (their dialogs and the random ones).
+
+Ledger (`r2_led_merge.txt` over the seven ledger runs; before = `led_merge.txt` of the first
+inducement round, the inducement sets of the merge round in `t3_led_merge.txt`): steps 138 →
+146 native of 178 (never reached 9 → 9, handed back 31 → 23: the merged steps and PRAYER;
+COIN_CHOICE, PRAYERS and RIOTOUS_ROOKIES became native in the inducement sets); skills 131 →
+132 of 176; options 48 → 48 of 103; stars 63 of 63; inducements 0 (4 in t3) → 11 of 17 (zero:
+mortuaryAssistant, plagueDoctor, infamousStaff, starPlayer handed back; bugmansXXXXXX and
+prayers never reached, the prayers bought leave the set); prayers 0 → 5 of 16 (10, 11, 12, 13,
+15: a prayer counts native only when the fast core plays its whole interval, and nearly every
+batch holds a player prayer); kick-off results 11 of 11; prompts never native 14 → 12 of 84;
+reports never native 20 → 13 of 123. The inducement rows have no EXTRA row for a type of the
+denominator any more; the EXTRA rows left (extraTeamTraining, mercenaries,
+wanderingApothecaries, wizard) are types bb2025_inducements.json does not list.
+
+Speed (lineman v lineman, seeds 1-20, reps 100, `--verify-fastpath` 0 mismatches, FASTPATH
+87.5 %): merged code at the start, with the m2 runs on the machine, 185.5 / 186.5 ns apply
+mean, ratio 464.5 / 462.6; final code on an idle machine 131.5 / 144.7 ns, ratio 526.5 /
+537.8.
+
+New state: `Pregame::costs` (codec.rs and its randomized test), `pg::PRAYER_ROLL_8` (a
+`Pregame::flags` bit; the randomized test fills the whole byte). New action code
+`act::BUY_INDUCEMENTS` 68; new injury kind `kind::TRAP_DOOR_FALL` 40; no new option bit or
+overlay kind. New entry refusal: a TrapDoor step on the stack whose entering players matter
+("TrapDoor: the entering players are not in the stack JSON"). New hidden-field exclusions:
+StepBuyInducements' used gold words and the parallel word above bit 0; StepTrapDoor's last
+entering slot and entering set. Payload changes: StepBuyInducements (used gold, prayers and
+Josef Bugman bought), StepTrapDoor (rewritten), StepPrayer (new). Not ported: the hires, the
+player prayers, Igor (the Mortuary Assistant / Plague Doctor offer, WAIT_FOR_IGOR_USE 25),
+the zap's effect, lightning, Riotous Rookies' linemen, Pastries.
+
+## 12-25 merge round: fast-core merged into fast-core-ind; Throw a Rock, the prayer fouls
+
+Branch `fast-core-ind` with `fast-core` (eighth re-run) merged in. The merged code was run
+first (runs `D:/ffb_fast/runs_ind/merge_*`, the full matrix and the six sets, all 0
+differences, full matrix 0 OUTs), then the round's ports (runs `t2_*`, the final code). All
+runs `--threads 6 --cache D:/ffb_fast/cache_ind`, recorded live (the state changed the keys).
+The merge needed no fix: the two sides touch different option bits, injury kinds, codec
+fields, interest rows and payload words. What changed after it:
+
+- StepThrowARock (new `throw_a_rock.rs`, payload: the home team) with the ThrowARock generator
+  (STEADY_FOOTING_OWN_ACTIVATION and THROW_A_ROCK_SINGLE_INJURY on: THROW_A_ROCK,
+  HANDLE_DROP_PLAYER_CONTEXT, PLACE_BALL); StepInitInducement routes the Throw a Rock answer.
+  The other team's standing players on the pitch, one rock use, the Collections shuffle, a d6
+  (hit 4+) and the d26 of the animation; a hit publishes DROP_PLAYER_CONTEXT of the
+  `InjuryTypeThrowARockStalling` result in the mode DEFENDER (`injury::handle_rock`), eligible
+  for Safe Pair of Hands. THROW_A_ROCK in the mode DEFENDER packs as code 2 of the both-bits
+  injury codes and is never in a steady-footing context.
+- The foul of a Fouling Frenzy team (`Scalars::fouling_frenzy`): `InjuryTypeFoulForSpp` (and
+  FOUL_FOR_SPP_WITH_CHAINSAW), new injury kind `kind::FOUL_FOR_SPP` 29 (both-bits code 1);
+  the bridge maps `foulForSpp`.
+- Under Scrutiny (`Scalars::under_scrutiny`): StepReferee spots a broken armour of a fouler of
+  that team.
+- `sneakyGitBanToKo` (`opt::SNEAKY_GIT_BAN_TO_KO` bit 29): the referee looks at a Sneaky Git's
+  armour dice; StepEjectPlayer knocks him out instead of the ban.
+- CHAINSAW_TURNOVER allAvBreaks: a foul that breaks armour publishes END_TURN.
+- `Scalars::foul_unheld` is now only the FOUL_BREAKS_ARMOUR_WITHOUT_ROLL card: the four entry
+  refusals above are gone.
+- The coverage ledger counts each inducement bought or used as an `inducement` row (the change
+  of the teams' inducement sets in each interval, a star hired as `starPlayer`).
+- New state: `Scalars::fouling_frenzy`, `under_scrutiny` ([bool; 2]), in codec.rs and its
+  randomized test.
+- `kind::FIREBALL` renumbered 28 → 30 (fast-core took 28 for BOMB_FOR_SPP); its packed code,
+  the GFI code in the mode SPECIAL_EFFECT, is unchanged.
+
+All runs have 0 differences and 0 panics.
+
+| Set | before (fin_*) | merged (merge_*) | final (t2_*) |
+|---|---|---|---|
+| full matrix | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs |
+| bias | 99.80 %, 684 | 99.99 %, 20 | 99.99 %, 20 |
+| skill | 99.99 %, 33 | 99.99 %, 33 | 99.99 %, 33 |
+| options | 99.90 %, 732 | 99.90 %, 732 | 99.93 %, 550 |
+| star | 99.95 %, 2,312 | 99.98 %, 1,176 | 99.98 %, 1,176 |
+| inducement | 98.97 %, 1,520 | 99.27 %, 1,062 | 99.51 %, 718 |
+| inducement_same | 97.48 %, 357 | 97.69 %, 327 | 99.21 %, 112 |
+
+The inducement ledger (`t3_led_inducement`, `t3_led_inducement_same`, merged in
+`t3_led_merge.txt`, the two inducement sets only): 4 of the 17 types native (bribes,
+teamMascot, throwARock, weatherMage; before 0), 8 reached and handed back, 5 never reached.
+Every purchase is still handed back (BuyInducements). The set's type ids differ from the
+denominator's ids of bb2025_inducements.json for some types (biasedRef / biasedReferee,
+starPlayers / starPlayer, bloodweiserBabes / bloodweiserKegs): those count as EXTRA rows.
+Speed (lineman v lineman, seeds 1-20, reps 100, `--verify-fastpath` 0 mismatches): merged
+code 163.9 / 178.4 ns apply mean, ratio 493.2 / 491.8 (machine under load); final code
+115.9 / 119.1 ns, ratio 495.6 / 492.8.
+
+Left in the inducement sets: the purchase (BuyInducements 400 + 40: the gold spent and the
+purchase are not held), TrapDoor (113 + 58 + 5: the entering players, the roll and the fall),
+the prayers (64), Igor (25), StepSpecialEffect's zap; options: MoveDodge, the bombardier's
+SPP and other steps of the fast-core agent's set.
+
+## 12-25 inducement round: the inducement window, Wizard, Weather Mage, Biased Referee, foul bonus
+
+Branch `fast-core-ind`. Every set re-run on the final code with `--threads 6 --cache
+D:/ffb_fast/cache_ind` (runs `D:/ffb_fast/runs_ind/fin_*`; the state and bridge changes moved
+the keys, so each set recorded live once), the full matrix and the ledger runs live
+(`fin_full_ledger`, `led_*`), the merge `led_merge.txt`. What changed:
+
+- StepInitInducement waits when the window offers something and takes the answer
+  (`act::USE_INDUCEMENT` 64, `a` = `init_inducement::ty`): no answer or another type leaves the
+  phase; Wizard pushes [Wizard, CatchScatterThrowIn], Weather Mage pushes WeatherMage; Throw a
+  Rock is still unported. runner.rs maps UseInducement (no card, no players).
+- StepWizard (new `wizard.rs`; payload: spell + 1, target square, end-inducement flag, saved
+  turn mode + 1, home team): the fireball's 3x3 and the zap's player, one wizard use, the saved
+  turn mode restored, the SpecialEffect sequences pushed (`seqs::special_effect_of`); lightning
+  (WIZARD_NO_LIGHTNING) and a team without a wizard change nothing. Commands
+  `act::WIZARD_SPELL` 67 (`a` = spell key, `b` = packed square), `act::ACKNOWLEDGE` 65.
+- StepSpecialEffect plays the fireball (roll 4+, no END_TURN, eligible for Safe Pair of Hands)
+  with `injury::handle_fireball` (`InjuryTypeFireball`: the +1 on an armour the dice did not
+  break, else on the injury roll); new injury kind `kind::FIREBALL` (packs as the GFI code in
+  the mode SPECIAL_EFFECT). The zap's effect is still unported.
+- StepWeatherMage (new `weather_mage.rs`, no payload): the mage spent, 2d6, the distinct
+  weathers of sum ±0/1/2; one option sets it at once. Command `act::SELECT_WEATHER` 66
+  (`a` = weather).
+- The Biased Referee in StepReferee (`sneaky_git_behaviour::referee`): an unspotted foul rolls
+  a d6 per referee of the team that does not play, spotted on 5+.
+- The options `foulBonus` / `foulBonusOutsideTacklezone` (`opt::FOUL_BONUS` bit 30,
+  `opt::FOUL_BONUS_OUTSIDE_TACKLEZONE` bit 31): the Foul +1 of `foul_armour_roll` in
+  `injury::handle_foul`. Both and SPOT_FOUL left `Scalars::foul_unheld`.
+- New state: `TurnData::wizards` (-1 none, else uses left), `rocks`, `biased_refs`, in
+  codec.rs and its randomized test.
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.80 | 684 → 684 | Solid Defence playersAtCoordinates 348; PlayerChoice 158; BlitzTurn 88 |
+| skill | 862 | 99.99 → 99.99 | 33 → 33 | SpecialEffect 12; PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.90 | 980 → 732 | Foul 162 (was 279); MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.95 → 99.95 | 2,312 → 2,312 | EndBlocking 236; InitScatterPlayer coordinateFrom 213; AutoGazeZoat 106 |
+| inducement | 200 | 97.14 → 98.97 | 4,248 → 1,520 | Solid Defence playersAtCoordinates 217; BuyInducements 200 + 200; Foul 156; Bribes argue state 116 |
+| inducement_same | 20 | 95.49 → 97.48 | 640 → 357 | foulForSpp 181; TrapDoor 58; Foul 23 |
+| full matrix (ledger run, live) | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Gone from inducement: UseInducement 805, WeatherMage 397, Wizard 378, Apothecary "fireball"
+144, the InitInducement prompts (start Unported) but 30 left on UseInducement (Throw a Rock),
+Foul 553 → 156 (Biased Referee). The remaining Foul hand-backs are Fouling Frenzy / Under
+Scrutiny (prayers) and, in options, SNEAKY_GIT_BAN_TO_KO / CHAINSAW_TURNOVER "allAvBreaks".
+The ledger zeros after the merge (`led_merge.txt`): step 178 / 138 native / 9 never / 31
+handed back (was 136 / 33); skill 176 / 131 / 30 / 15; option 103 / 48 / 55 / 0; star 63 /
+63; inducement 17 / 0 / 16 / 1; prayer 16 / 0 / 0 / 16; kick-off result 11 / 11; prompts never
+native 14 of 84 (was 18); reports never native 20 of 123 (was 24). The full-matrix ledger run:
+13,612 games, 100.00 % native, 0 hand-backs, 0 differences. Speed (lineman v lineman, seeds
+1-20, 100 reps, two runs each): before the round fast apply 166.8 / 159.6 ns per decision
+(copy + apply 227.5 / 214.8), ratio 463.1 / 485.2; after it 129.7 / 129.9 (copy + apply 181.3
+/ 181.4), ratio 526.3 / 512.2 (engine mean 68,265 / 66,558 ns). The common path did not change
+in this round (the before runs were on a busier machine); fast-path verify 0 mismatches (87.5 %
+on a fast path).
+
+New entry refusals (convert.rs `spell_uses`): "an inducement {type} of the usage {usage}"
+(SPELL, THROW_ROCK or CHANGE_WEATHER under another name), "{n} weather mage uses left" (more
+than one). At run time unported: Throw a Rock chosen in the window; a Wizard step without a
+saved turn mode; a weather or spell key out of range. No hidden-field exclusion added. Not
+ported: Throw a Rock's step, the zap's effect, Fouling Frenzy (foulForSpp) and Under Scrutiny,
+the prayers, Riotous Rookies, mascot, Plague Doctor, Mortuary Assistant, Pastries,
+BuyInducements.
 
 ## 12-25 ninth re-run: Baleful Hex, the bombardier's SPP, the dodge option
 
@@ -738,6 +1038,87 @@ and `mortuaryAssistant` 25 in these runs; the other inducements report through t
 reports (`wizardUse`, `weatherMageRoll`, `biasedRef`, `throwAtPlayer`, `prayerRoll`, ...) and
 steps, listed above, and purchases are not itemised by any report. So the inducement zeros say
 "no report of this type", not "never bought". Itemising purchases is open.
+
+## Cache v2 (branch `fast-core-cache`)
+
+A recording now survives changes to the fast core. Two keys (`build.rs`, `cache.rs`):
+
+- **The slow key** (in the recording's path `KEY16/...` and identity) covers only the engine's
+  side: the engine group (ffb-model, ffb-mechanics, ffb-engine, ffb-protocol, ffb-parity,
+  ffb-client: sources, manifests, build scripts), `data/`, `Cargo.lock`, the root manifest,
+  the bridge's manifest and `build.rs`, the bridge files that build the games and read the
+  engine (`harness.rs`, `jobs.rs`, `view.rs`, `stack_convert.rs`, `cache.rs`, as text without
+  their test module), the compiler, target, profile and features, and the engine's `FFB_*` /
+  `PARITY_*` environment (`FFB_FAST_*` left out; paths inside the checkout written relative to
+  it). Nothing of `crates/ffb-fast`, nothing of `convert.rs` / `codec.rs` / `runner.rs`. Text is
+  hashed with CRLF read as LF, so checkouts with other line endings agree.
+- **The conversion key** (stored inside the recording) covers what `convert.rs` makes of the
+  engine's game and the recording stores: `convert.rs`, `codec.rs`, `enum_maps.rs` and the
+  fast-core types they name, to the closure (`state.rs`, `board.rs`, `players.rs`, `props.rs`,
+  `enums.rs`, `geom.rs`, `pstate.rs`, `lib.rs`, the crate manifest), and the trap-door / named
+  re-roll constants.
+
+What a recording holds, in engine terms: game over, dice counts, the agent's action, the apply
+result, the step stack as the engine's JSON, the collections stream, the pushback lock, the
+coaches' settings, and per interval the engine's step runs, skill touches, prompt and reports
+(raw report JSON) plus the pregame's. In fast-core terms (the conversion key's): slot maps,
+converted positions and their tables (`codec.rs`), the kick-off check. The step JSON is still
+turned into fast-core entries at replay by the build's own code.
+
+How a run uses it (`cache_run.rs`):
+
+- same slow key, same conversion key: **hit**, only the fast core plays;
+- same slow key, other conversion key (a change of `convert.rs`, `codec.rs` or a position
+  type): **reconverted**: the engine plays the recorded actions again (no agent; the step JSON,
+  collections and settings come from the recording), the build converts its game, and every
+  dice count, game-over answer, side and apply result is checked against the recording (any
+  difference is a miss, played live and recorded again). The new conversion is stored when the
+  game ran without a difference, so the next run is a hit;
+- otherwise a miss: played live and recorded.
+
+`--ledger` now goes through the cache: the coverage ledger counts the recorded engine work of
+each interval with the replay's native decisions (`ledger::account`, shared with the live
+ledger game).
+
+Confirming: `--cache-confirm` plays every game answered from a recording live as well and
+compares the ledger and the engine's answers state by state (dice counts, actions, apply
+results, step JSON, collections, settings, the interval's work; hash-ordered JSON lists sorted).
+Any disagreement is counted in `CACHE ... mismatches=` (the live verdict is kept) and printed on
+stderr. Without it a replay that ends with a difference is still confirmed live. The `CACHE`
+line now also shows `conv=`, `reconverted=` and `engine_side_pct=` (hits + reconverted).
+
+Checked on this branch (`--threads 2`, cache `D:/ffb_fast/cache_v2`, runs under
+`D:/ffb_fast/runs_cache/`):
+
+| run | what | games | hits / reconverted / recorded | OUTs | differences | wall s |
+|---|---|---|---|---|---|---|
+| skill_record | live, recorded | 862 | 0 / 0 / 862 | 17 | 0 | 259.9 |
+| ind_record | inducement_same, recorded | 20 | 0 / 0 / 20 | 611 | 0 | 7.5 |
+| skill_rules_change | harmless change to `ffb-fast/src/rules.rs` | 862 | 862 / 0 / 0 | 17 | 0 | 7.1 |
+| ind_rules_change | same | 20 | 20 / 0 / 0 | 611 | 0 | 0.2 |
+| skill_confirm | `--cache-confirm` | 862 | 862 hits, confirmed 862, mismatches 0 | 17 | 0 | 250.4 |
+| ind_ledger_cache | `--ledger --cache` (ledger.tsv identical to the live `--ledger` run) | 20 | 20 / 0 / 0 | 611 | 0 | 0.3 (live 3.9) |
+| skill_ledger_cache | `--ledger --cache` (ledger.tsv identical to `cov12_skill_final`) | 862 | 862 / 0 / 0 | 17 | 0 | 9.7 |
+| skill_state_change | harmless change to `ffb-fast/src/state.rs` (conversion key moves) | 862 | 0 / 862 / 0 | 17 | 0 | 125.1 |
+| skill_state_change2 | the run after it | 862 | 862 / 0 / 0 | 17 | 0 | 7.4 |
+| ind_state_change | same change | 20 | 0 / 20 / 0 | 611 | 0 | 3.5 |
+
+The full matrix cold (record) and warm (hit) wall times are still to be measured. A hit costs
+about 1/35 of a live game on the skill set (7.1 s vs 259.9 s), a reconvert about 1/2 (125 s).
+
+Unit tests: `a_recording_of_another_conversion_is_converted_again` (a re-run that leaves the
+recording is a miss), `a_ledger_game_from_a_recording_counts_as_the_live_one`,
+`confirm_finds_a_recording_that_is_not_the_engine` (a changed interval step count passes a plain
+replay and is a mismatch under confirm), `the_keys_cover_the_engine_side_and_the_conversion_apart`.
+
+Adopted on `fast-core` 12-25 (with the merged inducement branch): build.rs, cache.rs,
+cache_run.rs and fast_bench.rs copied whole, ledger.rs hand-merged (the interval/accounting
+refactor plus the inducement branch's itemised rows `set_counts` / `inducement_rows` /
+`ledger_id`). One addition to `cache.rs`: the itemised inducement rows (bought and used, read
+from the inducement sets, not from reports) are kept in a recording as reports named
+`INDUCEMENT_ROW` with the ledger id as their JSON, and `engine_work` turns them back into
+`inducement` rows, so a `--ledger --cache` run counts them as the live ledger game does. New
+cache dir `D:/ffb_fast/cache2`; the old-format key dirs under `D:/ffb_fast/cache` deleted.
 
 ## Cache
 

@@ -487,6 +487,14 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::auto_gaze_zoat(fx, old);
             Flow::Next
         }
+        // The same for BLACK_INK (12-25).
+        PlayerAction::BlackInk => {
+            let acting = pos.acting.slot;
+            let old = if acting == NO_SLOT { None } else { pos.board.state(acting).map(|s| s.0 as i32) };
+            seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+            seqs::black_ink(fx, old);
+            Flow::Next
+        }
         // The Select sequence, then the BalefulHex sequence over it.
         PlayerAction::BalefulHex => {
             seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
@@ -942,6 +950,23 @@ mod tests {
         assert_eq!(last.p[crate::steps::auto_gaze_zoat::FAILURE], crate::enums::Label::END_SELECTING as i16);
     }
 
+    /// The engine's BLACK_INK arm (`StepEndSelecting` :699-712), the twin of the Zoat's; the
+    /// BlackInk sequence (generator black_ink.rs `black_ink_last_step_labelled_end`).
+    #[test]
+    fn the_black_ink_pushes_its_sequence_over_the_select_sequence() {
+        let select = pushed_by(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
+        let mut c = acting(PlayerAction::Move);
+        let state = c.pos.board.state(P1).unwrap();
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::BlackInk));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..select.len()], select[..]);
+        assert_eq!(pushed[select.len()..], pushed_by(|fx| seqs::black_ink(fx, Some(state.0 as i32)))[..]);
+        let last = pushed.last().unwrap();
+        assert_eq!((last.step, last.label), (StepId::BlackInk, crate::enums::Label::END));
+        assert_eq!(last.phase, crate::steps::auto_gaze_zoat::PH_OLD);
+        assert_eq!(last.p[crate::steps::auto_gaze_zoat::FAILURE], crate::enums::Label::END_SELECTING as i16);
+    }
+
     /// The engine's BALEFUL_HEX arm (`StepEndSelecting` :686-697): the Select sequence, then the
     /// BalefulHex sequence with the failure label END_SELECTING.
     #[test]
@@ -1018,6 +1043,7 @@ mod tests {
             PlayerAction::WisdomOfTheWhiteDwarf,
             PlayerAction::RaidingParty,
             PlayerAction::AutoGazeZoat,
+            PlayerAction::BlackInk,
             PlayerAction::ThrowKeg,
             PlayerAction::BalefulHex,
             PlayerAction::ThenIStartedBlastin,

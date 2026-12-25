@@ -7,13 +7,14 @@
 //!
 //! The victim offer (`FeedingVictimService::find_victims`, for a hungry player with
 //! tacklezones when feeding is allowed): the defender is cleared; the victims are the thralls
-//! of the playing team on the squares next to the player. With one the step waits for the
-//! FEED choice; with none the turn ends as above. The answer "nobody" (`SELECT_NONE`) ends the
-//! turn as above; any other command asks again, as the engine does.
+//! of the playing team on the squares next to the player and, for a player with an unused
+//! `canBiteOpponents` skill, the opponents next to him who are no star with a strength of 3 or
+//! less (`PlayerData::star`). With one the step waits for the FEED choice; with none the turn
+//! ends as above. The answer "nobody" (`SELECT_NONE`) ends the turn as above; any other command
+//! asks again, as the engine does.
 //!
-//! Unported: a named victim (the bite: an injury of its own type); a hungry player with an
-//! unused skill that can bite opponents (the opponents' player type is not held); a hungry
-//! player with tacklezones and no square.
+//! Unported: a named victim (the bite: an injury of its own type); a hungry player with
+//! tacklezones and no square.
 //!
 //! Not carried: the dialog, the sound, the "failed to bite" report.
 //!
@@ -46,9 +47,11 @@ fn end_player_action(e: &Entry) -> i32 {
     (e.phase & PH_END_PLAYER_ACTION != 0) as i32
 }
 
-/// `find_victims` without the opponents: is a thrall of the playing team next to the acting
-/// player. `None`: the acting player has no square.
-fn thrall_adjacent(pos: &Position) -> Option<bool> {
+/// `FeedingVictimService::find_victims`: is there a victim next to the acting player, a thrall
+/// of the playing team or, when `bite_opponents` (an unused `canBiteOpponents` skill), an
+/// opponent who is no star with a strength (with modifiers) of 3 or less
+/// (`find_opponents_to_feed_on`). `None`: the acting player has no square.
+fn victim_adjacent(pos: &Position, bite_opponents: bool) -> Option<bool> {
     let at = pos.board.coord(pos.acting.slot);
     if !at.is_some() {
         return None;
@@ -58,12 +61,23 @@ fn thrall_adjacent(pos: &Position) -> Option<bool> {
             continue;
         }
         let s = pos.board.player_at(c);
-        if s != NO_SLOT && is_home_slot(s) == pos.g.home_playing && pos.players[s as usize].thrall {
+        if s == NO_SLOT {
+            continue;
+        }
+        let p = &pos.players[s as usize];
+        if is_home_slot(s) == pos.g.home_playing {
+            if p.thrall {
+                return Some(true);
+            }
+        } else if bite_opponents && !p.star && p.stats[crate::state::stat::ST] <= MAX_OPPONENT_STRENGTH {
             return Some(true);
         }
     }
     Some(false)
 }
+
+/// `FeedingVictimService::MAX_OPPONENT_STRENGTH`.
+const MAX_OPPONENT_STRENGTH: i8 = 3;
 
 /// `CatchScatterThrowInMode::ScatterBall` (the engine enum's discriminant).
 pub const SCATTER_BALL: i32 = 17;
@@ -102,10 +116,8 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool) -> F
     if state.is_some_and(|s| s.has_tacklezones()) && !declined {
         // `game.defender_id = None`, then the victims.
         pos.g.defender = NO_SLOT;
-        if has_unused_skill_with(pos, slot, prop::CAN_BITE_OPPONENTS) {
-            return Flow::Unported;
-        }
-        match thrall_adjacent(pos) {
+        let bite_opponents = has_unused_skill_with(pos, slot, prop::CAN_BITE_OPPONENTS);
+        match victim_adjacent(pos, bite_opponents) {
             None => return Flow::Unported,
             // The FEED choice.
             Some(true) => return Flow::Continue,
@@ -161,7 +173,7 @@ mod tests {
     use crate::geom::{Coord, Path};
     use crate::machine::{Halt, Machine, Steps};
     use crate::pstate::{PState, BIT_ACTIVE, BIT_CONFUSED, MOVING, PRONE};
-    use crate::state::Position;
+    use crate::state::{PlayerData, Position};
 
     const VAMP: Slot = 2;
 
@@ -430,22 +442,46 @@ mod tests {
         assert_eq!(c.dice.calls, 0);
     }
 
-    /// A player who may bite opponents: the opponents among the victims are not held.
+    /// feeding_victim_service.rs `find_victims` / `find_opponents_to_feed_on` (no engine test of
+    /// their own; step_init_feeding.rs `biting_an_opponent_marks_tasty_morsel_on_the_acting_player`
+    /// offers such an opponent): a player with an unused `canBiteOpponents` skill is offered the
+    /// opponents next to him who are no star and have a strength of 3 or less; a star, a
+    /// stronger opponent, one two squares away or a used skill leave no victim.
     #[test]
-    fn a_player_who_bites_opponents_is_unported() {
-        let mut c = with_thrall();
+    fn a_player_who_bites_opponents_is_offered_the_weak_ones() {
         let skill = crate::enums::SkillId::ALL
             .iter()
             .copied()
             .find(|s| crate::props::skill_props(*s).has(prop::CAN_BITE_OPPONENTS))
             .unwrap();
-        let mut skills = crate::state::SkillSet::EMPTY;
-        skills.insert(skill);
-        c.pos.players[VAMP as usize].set_skills(skills);
+        let biter = |opp: PlayerData, at: Coord, used: bool| {
+            let mut c = hungry(MOVING);
+            c.pos.g.home_playing = true;
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(skill);
+            c.pos.players[VAMP as usize].set_skills(skills);
+            if used {
+                c.pos.used[VAMP as usize].insert(skill);
+            }
+            c.pos.players[40] = opp;
+            c.pos.board.set_coord(40, at);
+            c.pos.board.set_state(40, PState(crate::pstate::STANDING | BIT_ACTIVE));
+            c
+        };
+        let weak = PlayerData::new([6, 3, 3, 4, 8], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY);
+        let strong = PlayerData::new([6, 4, 3, 4, 8], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY);
+        let mut star = weak;
+        star.star = true;
+        let next = Coord::new(6, 6);
         let mut fx = Box::new(Fx::new());
-        assert_eq!(start(&mut c, &mut step(true, false, false), &mut fx), Flow::Unported);
-        c.pos.used[VAMP as usize].insert(skill);
+        let mut c = biter(weak, next, false);
         assert_eq!(start(&mut c, &mut step(true, false, false), &mut fx), Flow::Continue);
+        assert_eq!(c.pos.g.defender, NO_SLOT);
+        for (opp, at, used) in [(strong, next, false), (star, next, false), (weak, Coord::new(7, 7), false), (weak, next, true)] {
+            let mut c = biter(opp, at, used);
+            assert_eq!(start(&mut c, &mut step(true, false, false), &mut fx), Flow::Next);
+            assert!(c.pos.acting.flag(ap::HAS_FED));
+        }
     }
 
     /// `set_parameter_feeding_allowed`, `set_parameter_end_turn`.

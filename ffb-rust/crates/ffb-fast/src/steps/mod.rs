@@ -60,6 +60,7 @@ pub mod end_selecting;
 pub mod wisdom_of_the_white_dwarf;
 pub mod raiding_party;
 pub mod auto_gaze_zoat;
+pub mod black_ink;
 pub mod jump_up;
 pub mod reset_fumblerooskie;
 pub mod stand_up;
@@ -135,6 +136,9 @@ pub mod end_inducement;
 pub mod end_turn;
 pub mod forgone_stalling;
 pub mod init_inducement;
+pub mod weather_mage;
+pub mod wizard;
+pub mod throw_a_rock;
 pub mod kickoff;
 use kickoff::{
     animation, apply_kickoff_result, blitz_turn, dwarfen_wisdom, end_kickoff, init_kickoff, kick, kickoff_return, master_chef,
@@ -191,6 +195,7 @@ pub mod special_effect;
 pub mod setup;
 // The start of the game.
 pub mod buy_inducements;
+pub mod prayer;
 pub mod prayers;
 pub mod riotous_rookies;
 
@@ -616,9 +621,14 @@ wired! {
     BuyInducements => buy_inducements,
     RiotousRookies => riotous_rookies,
     Prayers => prayers,
+    Prayer => prayer,
     WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf,
     RaidingParty => raiding_party,
+    WeatherMage => weather_mage,
+    Wizard => wizard,
+    ThrowARock => throw_a_rock,
     AutoGazeZoat => auto_gaze_zoat,
+    BlackInk => black_ink,
     ThrowKeg => throw_keg,
     EndThrowKeg => end_throw_keg,
     ThenIStartedBlastin => blastin,
@@ -647,6 +657,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::CatchScatterThrowIn
                 | StepId::RaidingParty
                 | StepId::AutoGazeZoat
+                | StepId::BlackInk
                 | StepId::BalefulHex
         )
     {
@@ -729,7 +740,17 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     // The empty purchase: only StepBuyInducements reads it.
-    if a.kind == crate::rules::act::BUY_NOTHING && e.step != StepId::BuyInducements {
+    if matches!(a.kind, crate::rules::act::BUY_NOTHING | crate::rules::act::BUY_INDUCEMENTS) && e.step != StepId::BuyInducements {
+        return Flow::Unported;
+    }
+    // The inducement answers (12-25 inducement round): each only where its step was written
+    // for it.
+    if a.kind == crate::rules::act::USE_INDUCEMENT && e.step != StepId::InitInducement
+        || a.kind == crate::rules::act::ACKNOWLEDGE
+            && !matches!(e.step, StepId::InitInducement | StepId::WeatherMage | StepId::Wizard)
+        || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
+        || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard
+    {
         return Flow::Unported;
     }
     // The keyword to get even with: only StepApothecary reads it (StepGettingEven runs again on
@@ -746,7 +767,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // The throw and the hand-over of a player that declared the MOVE form: only StepInitMoving
     // reads them here.
     // The throw also answers the wait of StepInitPassing.
-    if a.kind == crate::rules::act::HAND_OFF && e.step != StepId::InitMoving
+    if matches!(a.kind, crate::rules::act::HAND_OFF | crate::rules::act::FOUL) && e.step != StepId::InitMoving
         || a.kind == crate::rules::act::PASS && !matches!(e.step, StepId::InitMoving | StepId::InitPassing)
     {
         return Flow::Unported;
@@ -878,7 +899,11 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::EndPunt => end_punt::command(ctx, e, a, fx),
         StepId::WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf::command(ctx, e, a, fx),
         StepId::RaidingParty => raiding_party::command(ctx, e, a, fx),
+        StepId::InitInducement => init_inducement::command(ctx, e, a, fx),
+        StepId::WeatherMage => weather_mage::command(ctx, e, a, fx),
+        StepId::Wizard => wizard::command(ctx, e, a, fx),
         StepId::AutoGazeZoat => auto_gaze_zoat::command(ctx, e, a, fx),
+        StepId::BlackInk => black_ink::command(ctx, e, a, fx),
         StepId::ThrowKeg => throw_keg::command(ctx, e, a, fx),
         StepId::EndThrowKeg => end_throw_keg::command(ctx, e, a, fx),
         StepId::ThenIStartedBlastin => blastin::command(ctx, e, a, fx),

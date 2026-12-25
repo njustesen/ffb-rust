@@ -215,6 +215,29 @@ pub mod act {
     pub const SKILL_MOVE_INCORPOREAL: i16 = 0;
     pub const SKILL_MOVE_SHOT_TO_NOTHING: i16 = 1;
     pub const SKILL_MOVE_SHOT_TO_NOTHING_FIRED: i16 = 2;
+    /// `Action::Foul { target_id }`: `a` = the fouled player's slot. Only `StepInitMoving`
+    /// takes it (the foul of a FOUL_MOVE player). The chainsaw foul is not mapped.
+    pub const FOUL: u8 = 56;
+    // (57-63: the star-player rounds; 64-79: the inducement branch.)
+    /// `Action::UseInducement` without a card and with no players, naming no type or a type
+    /// that is not "bribes": `a` = the type, one of `steps::init_inducement::ty` (0 for none).
+    /// Only `StepInitInducement` takes it.
+    pub const USE_INDUCEMENT: u8 = 64;
+    /// `Action::Acknowledge`. Only `StepInitInducement`, `StepWeatherMage` and `StepWizard`
+    /// take it.
+    pub const ACKNOWLEDGE: u8 = 65;
+    /// `Action::SelectWeather { weather }`: `a` = the `Weather` discriminant. Only
+    /// `StepWeatherMage` takes it.
+    pub const SELECT_WEATHER: u8 = 66;
+    /// `Action::WizardSpell { spell, coord }`: `a` = the spell (`steps::wizard::spell`), `b` =
+    /// the square as the command carries it (home side; the step mirrors it for the away
+    /// team), packed. Only `StepWizard` takes it.
+    pub const WIZARD_SPELL: u8 = 67;
+    /// `Action::BuyInducements` that hires nobody (the star, mercenary, skill and staff lists
+    /// empty) and buys something: `b` = 1 for the home team, 0 for the away team (`home`); the
+    /// purchases in the command's order in `Action::path`, each as the square (x = the type,
+    /// `state::ity`, y = the count). Only `StepBuyInducements` takes it.
+    pub const BUY_INDUCEMENTS: u8 = 68;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

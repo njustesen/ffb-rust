@@ -275,8 +275,12 @@ pub fn block_strength(pos: &Position, attacker: Slot, strength: i32, defender: S
 
 /// `ServerUtilBlock::total_block_dice` of the acting player against the game's defender.
 pub fn total_block_dice(pos: &Position, successful_dauntless: bool, double_target_strength: bool) -> i32 {
+    total_block_dice_against(pos, pos.g.defender, successful_dauntless, double_target_strength)
+}
+
+/// `ServerUtilBlock::total_block_dice(game, Some(defender), ..)` of the acting player.
+pub fn total_block_dice_against(pos: &Position, defender: Slot, successful_dauntless: bool, double_target_strength: bool) -> i32 {
     let attacker = pos.acting.slot;
-    let defender = pos.g.defender;
     let mut attacker_str = if attacker == NO_SLOT { 3 } else { pos.players[attacker as usize].stats[stat::ST] as i32 };
     let defender_str = if defender == NO_SLOT { 3 } else { pos.players[defender as usize].stats[stat::ST] as i32 };
     if successful_dauntless {
