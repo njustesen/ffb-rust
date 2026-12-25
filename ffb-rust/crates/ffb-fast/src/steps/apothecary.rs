@@ -433,8 +433,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
         }
         // Healed: a knock-out is a stun, anything else a reserve; a player in the crowd
-        // (`can_apo_ko_into_stun` is false for the crowd types) is a reserve either way.
-        injury.base = if first == KNOCKED_OUT && injury.kind != kind::CROWD_PUSH { STUNNED } else { RESERVE };
+        // or down a trap door (`can_apo_ko_into_stun` is false for the crowd and trap door types)
+        // is a reserve either way.
+        let ko_into_stun = !matches!(injury.kind, kind::CROWD_PUSH | kind::TRAP_DOOR_FALL);
+        injury.base = if first == KNOCKED_OUT && ko_into_stun { STUNNED } else { RESERVE };
         set_result(e, injury);
         set_status(e, status::RESULT_CHOICE);
     }
@@ -830,6 +832,24 @@ mod tests {
             assert_eq!(c.pos.board.state(P), Some(want));
             assert_eq!(c.pos.board.coord(P), at);
             assert_eq!(c.dice.main_calls(), 0);
+        }
+    }
+
+    /// `roll_apothecary` with `can_apo_ko_into_stun` false (injury.rs
+    /// `can_apo_ko_into_stun_false_for_crowd_and_trapdoor`): a knock-out of a player in the
+    /// crowd or down a trap door heals to a reserve in his box.
+    #[test]
+    fn a_healed_knock_out_off_the_pitch_is_a_reserve() {
+        for (mode, k) in [(ApothecaryMode::CrowdPush, kind::CROWD_PUSH), (ApothecaryMode::TrapDoor, kind::TRAP_DOOR_FALL)] {
+            let mut c = fallen(&[]);
+            c.pos.board.remove_coord(P);
+            c.pos.turn[0].apothecaries = 1;
+            let injury = Injury { request: true, mode, kind: k, armor_broken: true, ..result_of(KNOCKED_OUT) };
+            let (mut e, flow) = started(&mut c, injury);
+            assert_eq!(flow, Flow::Continue);
+            assert_eq!(answer(&mut c, &mut e, true), Flow::Next);
+            assert_eq!(c.pos.turn[0].apothecaries, 0);
+            assert_eq!((c.pos.board.state(P), c.pos.board.coord(P)), (Some(PState(RESERVE)), Coord::new(RSV_HOME_X, 0)));
         }
     }
 

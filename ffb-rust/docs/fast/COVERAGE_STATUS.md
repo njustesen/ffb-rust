@@ -6,6 +6,96 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 inducement round 2: fast-core's ninth run merged; the purchase, TrapDoor, the prayers
+
+Branch `fast-core-ind` with `fast-core` (ninth run: Baleful Hex, the bombardier's SPP, the
+dodge option) merged in. The merge conflicts (injury.rs kinds, special_effect.rs, the two docs)
+were resolved keeping both sides; no other collision (option bits: fast-core bit 2, ours 29-31;
+injury kinds: BOMB_FOR_SPP 28 fast-core's, FOUL_FOR_SPP 29 and FIREBALL 30 ours; overlay: HEX
+3 only; no Scalars field on fast-core's side). The merged code was run first (runs
+`D:/ffb_fast/runs_ind/m2_*`, all 0 differences, full matrix 0 OUTs), then the round's ports
+(runs `r2_*`, the final code, in ledger mode with `--cache D:/ffb_fast/cache_ind`). All runs
+`--threads 6`. What changed after the merge:
+
+- StepBuyInducements plays a purchase that hires nobody (`act::BUY_INDUCEMENTS` 68, the
+  purchases as (type, count) squares of the path, `b` = home): the command's set joins the
+  team's set as the rules read it, its cost is the team's used gold (new state
+  `Pregame::costs`, per `state::ity` type the `inducementCosts` price in thousands, unheld for
+  a type the game lacks), the prayers bought are kept apart; the second team's gold adds the
+  first team's spend; the leave replaces a bought Josef Bugman and publishes the team values
+  with the used gold. New payload words: the used gold of both teams and, in the parallel word,
+  the prayers and Josef Bugman bought (hidden from the comparison: the engine keeps them
+  outside its JSON). Hires (stars, mercenaries, staff) are still handed back.
+- StepTrapDoor in full (rewritten `trap_door.rs`): the entering players (PLAYER_ENTERING_SQUARE,
+  a 64-bit set and the last one, hidden from the comparison), the player on a door, the d6 and
+  the team re-roll ("Trapdoor"; single-die skills, the mascot and an undecided Pro hand back),
+  the fall (`injury::handle_trap_door`: the crowd's injury in the mode TRAP_DOOR, new kind
+  `injury::kind::TRAP_DOOR_FALL` 40, the GFI code; "for SPP" with the pusher as the attacker
+  under Fan Interaction), the ball scattered, the turnover of the active team, the thrown
+  player's square. StepApothecary heals a knock-out of a trap door fall into the reserve. The
+  bridge maps "trapdoorFall" / "trapdoorFallForSpp" results.
+- StepPrayers pushes the PRAYER steps (home then away, each roll from the team's list of the
+  rolls left by `Collections.shuffle` on the collections stream; the hard-coded roll 8 of the
+  §U1.5 window as `pg::PRAYER_ROLL_8`). New `prayer.rs` (StepPrayer; payload: roll, team,
+  first run): Treacherous Trapdoor, Friends with the Ref, Moles under the Pitch, Fan
+  Interaction, Fouling Frenzy, Under Scrutiny (the opponent), Throw a Rock (one rock more),
+  Perfect Passing and Dazzling Catching (their SPP teams are not held by `Position` nor read by
+  any ported rule), a roll without a prayer. The seven player prayers (Stiletto, Iron Man,
+  Knuckle Dusters, Bad Habits, Greasy Cleats, Blessed Statue / Blessing of Nuffle, Intensive
+  Training) and the second run hand back.
+- The inducement ledger maps the set's ids to the denominator's (`ledger::ledger_id`:
+  biasedRef → biasedReferee, bloodweiserBabes → bloodweiserKegs, starPlayers → starPlayer), so
+  each type counts once; the roster stars' separate "starPlayer" rows are gone.
+
+All runs have 0 differences and 0 panics.
+
+| Set | before (t2_*) | merged (m2_*) | final (r2_*) |
+|---|---|---|---|
+| full matrix | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs |
+| bias | 99.99 %, 20 | 99.99 %, 20 | 99.99 %, 20 |
+| skill | 99.99 %, 33 | 100.00 %, 17 | 100.00 %, 17 |
+| options | 99.93 %, 550 | 99.96 %, 295 | 99.96 %, 293 |
+| star | 99.98 %, 1,176 | 99.98 %, 1,001 | 99.98 %, 1,001 |
+| inducement | 99.51 %, 718 | 99.51 %, 714 | 99.61 %, 562 |
+| inducement_same | 99.21 %, 112 | 99.21 %, 112 | 99.62 %, 54 |
+
+Gone from the inducement sets: TrapDoor 113 + 58 → 5 + 2 (TrapDoor.reRollSource 4 + 1 and
+the "trapdoorFall" result 1 → 0), BuyInducements 200 + 200 → 160 + 160 and 20 + 20 → 20 + 20
+(the games left hire a star, a mercenary or staff, and the second dialog's entry still lacks
+the first team's spend). The prayer hand-backs moved: inducement 54 → 26 + 36 + 18, same 10 →
+8 + 2 (Prayer at its start, PlayerChoice at Prayer, "Prayer.playerId is set" at the SelectSkill
+prompt): the fast core now plays the purchase and StepPrayers, so it reaches more prayers
+itself, and what is left are the player prayers (their dialogs and the random ones).
+
+Ledger (`r2_led_merge.txt` over the seven ledger runs; before = `led_merge.txt` of the first
+inducement round, the inducement sets of the merge round in `t3_led_merge.txt`): steps 138 →
+146 native of 178 (never reached 9 → 9, handed back 31 → 23: the merged steps and PRAYER;
+COIN_CHOICE, PRAYERS and RIOTOUS_ROOKIES became native in the inducement sets); skills 131 →
+132 of 176; options 48 → 48 of 103; stars 63 of 63; inducements 0 (4 in t3) → 11 of 17 (zero:
+mortuaryAssistant, plagueDoctor, infamousStaff, starPlayer handed back; bugmansXXXXXX and
+prayers never reached, the prayers bought leave the set); prayers 0 → 5 of 16 (10, 11, 12, 13,
+15: a prayer counts native only when the fast core plays its whole interval, and nearly every
+batch holds a player prayer); kick-off results 11 of 11; prompts never native 14 → 12 of 84;
+reports never native 20 → 13 of 123. The inducement rows have no EXTRA row for a type of the
+denominator any more; the EXTRA rows left (extraTeamTraining, mercenaries,
+wanderingApothecaries, wizard) are types bb2025_inducements.json does not list.
+
+Speed (lineman v lineman, seeds 1-20, reps 100, `--verify-fastpath` 0 mismatches, FASTPATH
+87.5 %): merged code at the start, with the m2 runs on the machine, 185.5 / 186.5 ns apply
+mean, ratio 464.5 / 462.6; final code on an idle machine 131.5 / 144.7 ns, ratio 526.5 /
+537.8.
+
+New state: `Pregame::costs` (codec.rs and its randomized test), `pg::PRAYER_ROLL_8` (a
+`Pregame::flags` bit; the randomized test fills the whole byte). New action code
+`act::BUY_INDUCEMENTS` 68; new injury kind `kind::TRAP_DOOR_FALL` 40; no new option bit or
+overlay kind. New entry refusal: a TrapDoor step on the stack whose entering players matter
+("TrapDoor: the entering players are not in the stack JSON"). New hidden-field exclusions:
+StepBuyInducements' used gold words and the parallel word above bit 0; StepTrapDoor's last
+entering slot and entering set. Payload changes: StepBuyInducements (used gold, prayers and
+Josef Bugman bought), StepTrapDoor (rewritten), StepPrayer (new). Not ported: the hires, the
+player prayers, Igor (the Mortuary Assistant / Plague Doctor offer, WAIT_FOR_IGOR_USE 25),
+the zap's effect, lightning, Riotous Rookies' linemen, Pastries.
+
 ## 12-25 merge round: fast-core merged into fast-core-ind; Throw a Rock, the prayer fouls
 
 Branch `fast-core-ind` with `fast-core` (eighth re-run) merged in. The merged code was run
@@ -132,6 +222,77 @@ saved turn mode; a weather or spell key out of range. No hidden-field exclusion 
 ported: Throw a Rock's step, the zap's effect, Fouling Frenzy (foulForSpp) and Under Scrutiny,
 the prayers, Riotous Rookies, mascot, Plague Doctor, Mortuary Assistant, Pastries,
 BuyInducements.
+
+## 12-25 ninth re-run: Baleful Hex, the bombardier's SPP, the dodge option
+
+Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,
+8 threads, runs `cov12_*_final`, the full matrix `cov12_full_ledger`), the merge
+`cov12_merge.txt`. What changed:
+
+- StepBalefulHex (new `baleful_hex.rs`; payload: end-turn / end-action flags, failure label,
+  chosen player + 1, roll, the re-roll state with the step's own action list ["Baleful Hex"]),
+  its generator (seqs.rs `baleful_hex`), the BALEFUL_HEX declaration in StepInitSelecting (the
+  Wisdom / Raiding Party / Zoat arm) and its dispatch in StepEndSelecting; runner.rs maps the
+  ActivatePlayer BalefulHex declaration. The hex's enhancement (`hasToMissTurn`) is the new
+  overlay kind `ov::HEX` (`Position::has_to_miss_turn` reads it beside the table property);
+  StepEndTurn's refresh removes it when the player is set active (the table property itself
+  still hands back), fastpath.rs `turn_end_players` holds a turn end with a hexed player for
+  the machine. The bridge loads a "Baleful Hex" enhancement into the overlay.
+- StepSpecialEffect: the bomb that gives its bombardier SPP (`InjuryTypeBombWithModifierForSpp`,
+  was a hand-back): the new injury kind `injury::kind::BOMB_FOR_SPP` (28; it packs as the plain
+  bomb's code with the bombardier as the attacker), `injury::handle_bomb` takes the bombardier
+  and adds his Mighty Blow to the injury roll when he is not distracted; the bridge loads
+  "bombForSpp" results with an attacker.
+- StepMoveDodge: `standFirmNoDropOnFailedDodge` (a failure in `handle_status` publishes
+  END_PLAYER_ACTION and goes on; a declined re-roll still falls; was a hand-back), and a move
+  command at the re-roll dialog changes nothing (`handle_command_1121`'s last arm; was a
+  hand-back).
+
+All runs have 0 differences and 0 panics. Full matrix (`cov12_full_matrix`, cached, and
+`cov12_full_ledger`): 13,612 games, 0 OUTs, 0 differences.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.99 → 99.99 | 20 → 20 | BloodLust 12; Foul at InitMoving 4; InitFeeding.endPlayerAction 2 |
+| skill | 862 | 99.99 → 100.00 | 33 → 17 | PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.90 | 980 → 725 | Foul 279; EndTurn 59; InitInducement 51 |
+| star | 6,560 | 99.98 → 99.98 | 1,176 → 1,001 | Foul 71; ThenIStartedBlastin 65; UseSingleBlockDieReRoll 55 |
+| inducement | 200 | 97.43 → 97.43 | 3,820 → 3,816 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.69 → 95.69 | 611 → 611 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Gone: BalefulHex 62 and its declaration 61 (star; EndTurn 56 → 4), SpecialEffect
+(skill 12, options 97) and "bombForSpp" results (skill 3, options 28), MoveDodge 122 (options;
+the star set's 31 are other branches and stay).
+
+Ledger (`cov12_merge.txt`, before = cov11): steps 141 → 142 native of 178 (never reached 9 → 9,
+handed back 28 → 27: BalefulHex is native); skills 132 → 132 of 176 (never reached 30, handed back
+14); options 48 → 48 of 103; stars 63 of 63; inducements 0 of 17; prayers 0 of 16; kick-off
+results 11 of 11; prompts never native 16 → 16 of 84; reports never native 22 → 21 of 123.
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, reps 100): an A/B against
+the build of 48deada5b at the start of this run, interleaved old / new three times: apply_mean
+old 115.6 / 114.3 / 112.3 ns, new 116.3 / 116.9 / 114.7 ns (+1.7 %, inside the noise; the
+earlier 153-158 ns readings were machine load). On the final code, with another agent's run on
+the machine: new 151.4 / 151.0 ns against the old build's 158.0 ns in the same minutes. FASTPATH
+87.5 %, 0 mismatches in every run.
+
+The no-progress guard (123 random full-matrix games; here also Kaboom and Saboteur): the random
+agent answers every SkillUse prompt with the placeholder `UseSkill { skill_id: Block, use: true
+}` (random_agent.rs, AGENT_CONTRACT §7); the engine dispatches a skill command by its skill id
+(`skill_behaviour::dispatch::handle_skill_command`), and Block has no modifier for the steps
+that ask for Juggernaut, Safe Pass, Kaboom or Saboteur, so the command is unhandled and the same
+prompt comes back. The engine's own state stops moving (the guard compares the engine
+side), the fast core is not involved; SafePairOfHands was the same case once and got its own
+answer in the random agent. A fix belongs in the agent (answer with the prompt's skill), not in
+either engine.
+
+New entry refusal: a "Baleful Hex" enhancement that is not `hasToMissTurn` alone (convert.rs
+`split_overlay`). New run-time refusals: StepEndTurn's refresh of a player who has the table
+property `hasToMissTurn` (not the overlay); StepBalefulHex's offer or source `reroll` does not
+decide, move squares not held, a full overlay, no failure label. No new hidden-field exclusion,
+no new action code, no new Scalars field; the overlay has one more kind (in the codec's
+randomized test).
 
 ## 12-25 eighth re-run: Solid Defence, Charge, the blitz turn, the keg, All You Can Eat
 

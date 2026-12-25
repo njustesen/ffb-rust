@@ -213,6 +213,11 @@ pub mod act {
     /// the square as the command carries it (home side; the step mirrors it for the away
     /// team), packed. Only `StepWizard` takes it.
     pub const WIZARD_SPELL: u8 = 67;
+    /// `Action::BuyInducements` that hires nobody (the star, mercenary, skill and staff lists
+    /// empty) and buys something: `b` = 1 for the home team, 0 for the away team (`home`); the
+    /// purchases in the command's order in `Action::path`, each as the square (x = the type,
+    /// `state::ity`, y = the count). Only `StepBuyInducements` takes it.
+    pub const BUY_INDUCEMENTS: u8 = 68;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /
@@ -362,7 +367,8 @@ mod tests {
         assert!(<R as Steps>::ported(StepId::Pass));
         assert!(<R as Steps>::ported(StepId::InitPunt));
         assert!(<R as Steps>::ported(StepId::HailMaryPass));
-        assert!(!<R as Steps>::ported(StepId::BalefulHex));
+        assert!(<R as Steps>::ported(StepId::BalefulHex));
+        assert!(!<R as Steps>::ported(StepId::Treacherous));
     }
 
     /// step_init_selecting.rs `set_parameter`: the label, END_TURN and END_PLAYER_ACTION are

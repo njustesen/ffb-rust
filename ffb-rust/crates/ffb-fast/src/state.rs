@@ -563,10 +563,13 @@ pub mod pg {
     /// The option `inducementPrayersAvailableForUnderdog` (on by default).
     pub const PRAYERS_FOR_UNDERDOG: u8 = 1 << 4;
     /// The home / the away team's inducement set holds an inducement with usage ADD_LINEMEN
-    /// (`StepRiotousRookies`). Not fixed: it is what the sets hold (nothing in the fast core
-    /// adds one: only a purchase would, which it does not play).
+    /// (`StepRiotousRookies`). Not fixed: it is what the sets hold (a purchase of
+    /// `riotousRookies` adds one, `steps::buy_inducements`).
     pub const ADD_LINEMEN_HOME: u8 = 1 << 5;
     pub const ADD_LINEMEN_AWAY: u8 = 1 << 6;
+    /// `StepPrayers` draws roll 8 for every prayer (the server revision has
+    /// PRAYER_BLESSING_OF_NUFFLE and not PRAYER_ROLL_NOT_HARD_CODED).
+    pub const PRAYER_ROLL_8: u8 = 1 << 7;
 }
 
 /// What the pre-game steps read that no other step does (`StepBuyInducements`,
@@ -589,6 +592,11 @@ pub struct Pregame {
     pub prayers_cost: i32,
     /// The `pg::*` bits.
     pub flags: u8,
+    /// Per team (home, away) and inducement type (`ity::NAMES`) what `StepBuyInducements`
+    /// charges for one (`inducementCosts`: the option of `getActualCostId(team)`, 0 for a type
+    /// without one) in thousands; [`ity::UNHELD`] for a cost that is no whole thousand, does not
+    /// fit, or a type the game's collection does not have.
+    pub costs: [[u16; ity::N]; 2],
 }
 
 impl Pregame {
@@ -600,7 +608,72 @@ impl Pregame {
         free_cash: 0,
         prayers_cost: 50_000,
         flags: pg::ALLOW_UNDERDOG_SPENDING | pg::PRAYERS_FOR_UNDERDOG,
+        costs: [[ity::UNHELD; ity::N]; 2],
     };
+}
+
+/// The inducement types of the BB2025 collection at the newest server revision
+/// (`InducementTypeFactory::all_types_in(Bb2025)`, sorted by name), by index: what a purchase
+/// (`act::BUY_INDUCEMENTS`) names and [`Pregame::costs`] prices.
+pub mod ity {
+    pub const NAMES: &[&str] = &[
+        "biasedRef",
+        "bloodweiserBabes",
+        "bretonnianPastries",
+        "briberyAndCorruption",
+        "bribes",
+        "bugmansXXXXXX",
+        "dwarfenWisdom",
+        "extraTeamTraining",
+        "halflingMasterChef",
+        "infamousStaff",
+        "josefBugman",
+        "mercenaries",
+        "mortuaryAssistant",
+        "partTimeCoach",
+        "plagueDoctor",
+        "prayers",
+        "riotousRookies",
+        "starPlayers",
+        "teamMascot",
+        "tempCheerleader",
+        "throwARock",
+        "wanderingApothecaries",
+        "weatherMage",
+        "wizard",
+    ];
+    pub const N: usize = 24;
+    pub const BIASED_REF: usize = 0;
+    pub const BLOODWEISER_BABES: usize = 1;
+    pub const BRETONNIAN_PASTRIES: usize = 2;
+    pub const BRIBERY_AND_CORRUPTION: usize = 3;
+    pub const BRIBES: usize = 4;
+    pub const BUGMANS_XXXXXX: usize = 5;
+    pub const DWARFEN_WISDOM: usize = 6;
+    pub const EXTRA_TEAM_TRAINING: usize = 7;
+    pub const HALFLING_MASTER_CHEF: usize = 8;
+    pub const INFAMOUS_STAFF: usize = 9;
+    pub const JOSEF_BUGMAN: usize = 10;
+    pub const MERCENARIES: usize = 11;
+    pub const MORTUARY_ASSISTANT: usize = 12;
+    pub const PART_TIME_COACH: usize = 13;
+    pub const PLAGUE_DOCTOR: usize = 14;
+    pub const PRAYERS: usize = 15;
+    pub const RIOTOUS_ROOKIES: usize = 16;
+    pub const STAR_PLAYERS: usize = 17;
+    pub const TEAM_MASCOT: usize = 18;
+    pub const TEMP_CHEERLEADER: usize = 19;
+    pub const THROW_A_ROCK: usize = 20;
+    pub const WANDERING_APOTHECARIES: usize = 21;
+    pub const WEATHER_MAGE: usize = 22;
+    pub const WIZARD: usize = 23;
+    /// A cost [`super::Pregame::costs`] does not hold.
+    pub const UNHELD: u16 = u16::MAX;
+
+    /// The index of a type name.
+    pub fn of_name(name: &str) -> Option<usize> {
+        NAMES.iter().position(|n| *n == name)
+    }
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and
@@ -906,6 +979,10 @@ pub mod ov {
     /// The player ate a Dodgy Snack (the engine's enhancement "Dodgy Snack": MA - 1 and
     /// AV - 1 within the limits of the stats, to the end of the drive). `value` = 0.
     pub const SNACK: u8 = 2;
+    /// The player is under the Baleful Hex (the engine's enhancement "Baleful Hex", which grants
+    /// the property `hasToMissTurn` and nothing else; `StepBalefulHex` gives it, the turn start
+    /// that does not set him active takes it away). `value` = 0.
+    pub const HEX: u8 = 3;
 }
 
 /// One thing a player gained or lost in this game on top of the player table.
@@ -981,6 +1058,27 @@ impl Overlay {
         let mut i = 0;
         while i < n {
             if self.e[i].kind != kind {
+                self.e[kept] = self.e[i];
+                kept += 1;
+            }
+            i += 1;
+        }
+        let mut i = kept;
+        while i < n {
+            self.e[i] = Overlay::UNUSED;
+            i += 1;
+        }
+        self.n = kept as u8;
+        kept != n
+    }
+
+    /// Removes the entries of `slot` and `kind`; whether there was one.
+    pub fn remove(&mut self, slot: Slot, kind: u8) -> bool {
+        let n = self.n as usize;
+        let mut kept = 0;
+        let mut i = 0;
+        while i < n {
+            if self.e[i].slot != slot || self.e[i].kind != kind {
                 self.e[kept] = self.e[i];
                 kept += 1;
             }
@@ -1262,6 +1360,14 @@ impl Position {
         } else {
             v
         }
+    }
+
+    /// `Player::has_skill_property(HAS_TO_MISS_TURN)`: the Baleful Hex (`ov::HEX`), or the
+    /// property in the table.
+    #[inline]
+    pub fn has_to_miss_turn(&self, slot: Slot) -> bool {
+        (self.g.overlay.any() && self.g.overlay.has(slot, ov::HEX))
+            || self.players[slot as usize].has_prop(crate::props::prop::HAS_TO_MISS_TURN)
     }
 
     /// `Player::armour_with_modifiers`: the table's AV, less the Dodgy Snack.

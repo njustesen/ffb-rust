@@ -160,19 +160,31 @@ fn set_counts(g: &GameState) -> SetCounts {
 }
 
 /// The itemised inducement rows of one interval: each type whose count went up (bought) or
-/// whose uses went up (used), once per unit, and the stars hired as `starPlayer`.
+/// whose uses went up (used), once per unit, under the id of the denominator
+/// (`data/inducements/bb2025_inducements.json`, [`ledger_id`]). A hired star is the set's
+/// `starPlayers` count (one row a star, as `starPlayer`); the stars on the rosters are not
+/// counted again.
 fn inducement_rows(before: &SetCounts, after: &SetCounts) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     for (t, id, value, uses) in &after.0 {
         let (v0, u0) = before.0.iter().find(|(t0, id0, _, _)| t0 == t && id0 == id).map(|b| (b.2, b.3)).unwrap_or((0, 0));
         for _ in 0..(value - v0).max(0) + (uses - u0).max(0) {
-            out.push(("inducement", id.clone()));
+            out.push(("inducement", ledger_id(id).to_string()));
         }
     }
-    for _ in before.1..after.1 {
-        out.push(("inducement", "starPlayer".to_string()));
-    }
     out
+}
+
+/// The denominator's id of an inducement type: the set's type ids `biasedRef`,
+/// `bloodweiserBabes` and `starPlayers` are `biasedReferee`, `bloodweiserKegs` and `starPlayer`
+/// there; every other id is the same.
+pub fn ledger_id(type_id: &str) -> &str {
+    match type_id {
+        "biasedRef" => "biasedReferee",
+        "bloodweiserBabes" => "bloodweiserKegs",
+        "starPlayers" => "starPlayer",
+        other => other,
+    }
 }
 
 /// The live engine with the engine's work of each interval written down.
@@ -307,19 +319,39 @@ mod tests {
     use crate::runner::diff_game;
 
     /// The itemised inducement rows: a type bought twice is two rows, a use one, an unchanged
-    /// type none, the other team's set apart; a star hired is `starPlayer`.
+    /// type none, the other team's set apart; a star hired is `starPlayer` once (the set's
+    /// `starPlayers`, not again from the roster), and the set ids the denominator names otherwise
+    /// take its ids (12-25: `biasedRef`, `bloodweiserBabes`, `starPlayers` had counted as EXTRA
+    /// rows beside the denominator's never-reached ids).
     #[test]
     fn inducements_bought_and_used_are_itemised() {
         let before: SetCounts = (vec![(0, "bribes".into(), 1, 0), (1, "bribes".into(), 1, 0)], 0);
-        let after: SetCounts =
-            (vec![(0, "bribes".into(), 1, 1), (1, "bribes".into(), 1, 0), (1, "teamMascot".into(), 2, 0)], 1);
+        let after: SetCounts = (
+            vec![
+                (0, "bribes".into(), 1, 1),
+                (1, "bribes".into(), 1, 0),
+                (1, "teamMascot".into(), 2, 0),
+                (0, "starPlayers".into(), 1, 0),
+                (1, "biasedRef".into(), 1, 0),
+                (1, "bloodweiserBabes".into(), 1, 0),
+            ],
+            1,
+        );
         let rows = inducement_rows(&before, &after);
         let ids: Vec<&str> = rows.iter().map(|(k, id)| {
             assert_eq!(*k, "inducement");
             id.as_str()
         }).collect();
-        assert_eq!(ids, ["bribes", "teamMascot", "teamMascot", "starPlayer"]);
+        assert_eq!(ids, ["bribes", "teamMascot", "teamMascot", "starPlayer", "biasedReferee", "bloodweiserKegs"]);
         assert!(inducement_rows(&after, &after).is_empty());
+        // Every id of the denominator is a type id of the collection under `ledger_id`, or a
+        // type the newest collection has.
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/inducements/bb2025_inducements.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for d in json["inducements"].as_array().unwrap() {
+            let id = d["id"].as_str().unwrap();
+            assert!(ffb_fast::state::ity::NAMES.iter().any(|n| ledger_id(n) == id), "{id}");
+        }
     }
 
     /// The ledger game gives the runner's own ledger, and its intervals add up: every decision

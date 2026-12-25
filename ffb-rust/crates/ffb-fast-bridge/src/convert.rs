@@ -431,6 +431,12 @@ fn pregame(game: &Game) -> ffb_fast::state::Pregame {
     if game.turn_data_away.inducement_set.for_usage(Usage::ADD_LINEMEN).is_some() {
         flags |= pg::ADD_LINEMEN_AWAY;
     }
+    {
+        use ffb_model::model::server_revision::sw;
+        if game.server_revision.is_on(sw::PRAYER_BLESSING_OF_NUFFLE) && !game.server_revision.is_on(sw::PRAYER_ROLL_NOT_HARD_CODED) {
+            flags |= pg::PRAYER_ROLL_8;
+        }
+    }
     // `StepPrayers`: the option, the default for a value not above 0, and none at all for a
     // value set to 0 or less from PRAYER_COST_ZERO_SKIPS on.
     let set_cost = game.options.get_int(id::INDUCEMENT_PRAYERS_COST);
@@ -452,7 +458,29 @@ fn pregame(game: &Game) -> ffb_fast::state::Pregame {
         free_cash: get_int_option(game, id::FREE_INDUCEMENT_CASH),
         prayers_cost,
         flags,
+        costs: [inducement_costs(game, &game.team_home), inducement_costs(game, &game.team_away)],
     }
+}
+
+/// `Pregame::costs` of a team: per `ity::NAMES` type what `StepBuyInducements::apply_purchase`
+/// charges for one (`inducementCosts`: `get_int_option(getActualCostId(team))`, 0 for a type
+/// without a cost id) in thousands, `ity::UNHELD` for a type the game's collection lacks or a
+/// cost that is no whole thousand or does not fit.
+fn inducement_costs(game: &Game, team: &ffb_model::model::team::Team) -> [u16; ffb_fast::state::ity::N] {
+    use ffb_fast::state::ity;
+    let types = {
+        let _loading = ffb_model::model::server_revision::LoadingRevision::set(game.server_revision);
+        ffb_model::factory::inducement_type_factory::all_types_in(ffb_model::enums::Rules::Bb2025)
+    };
+    let mut costs = [ity::UNHELD; ity::N];
+    for (k, name) in ity::NAMES.iter().enumerate() {
+        let Some(t) = types.iter().find(|t| t.id == *name) else { continue };
+        let cost = t.actual_cost_id(team).map_or(0, |id| ffb_model::option::util_game_option::get_int_option(game, id));
+        if cost >= 0 && cost % 1000 == 0 && cost / 1000 < ity::UNHELD as i32 {
+            costs[k] = (cost / 1000) as u16;
+        }
+    }
+    costs
 }
 
 /// The engine's game as a fast-core position.
@@ -1132,6 +1160,10 @@ pub fn player_used(p: &ffb_model::model::player::Player) -> SkillSet {
 const GETTING_EVEN: &str = "Getting Even ";
 /// The enhancement of the kick-off result (`handle_dodgy_snack`).
 const DODGY_SNACK: &str = "Dodgy Snack";
+/// The enhancement `StepBalefulHex` gives its target (the property `hasToMissTurn`).
+const BALEFUL_HEX: &str = "Baleful Hex";
+/// The index of `hasToMissTurn` in a `PropSet`.
+const HAS_TO_MISS_TURN_INDEX: usize = ffb_fast::props::prop::HAS_TO_MISS_TURN.0 as usize;
 
 /// `Keyword::for_name` of the newest server revision.
 fn newest_keyword(name: &str) -> ffb_model::enums::Keyword {
@@ -1174,11 +1206,27 @@ fn split_overlay(
         }
     }
     let snack = p.has_active_enhancement(DODGY_SNACK);
-    if even.is_empty() && !snack {
+    let hex = p.has_active_enhancement(BALEFUL_HEX);
+    if even.is_empty() && !snack && !hex {
         return Ok((data(p)?, Vec::new(), p.clone()));
     }
     let mut over = Vec::new();
     let mut base = p.clone();
+    if hex {
+        // The enhancement grants the property hasToMissTurn and nothing else; no other source
+        // grants it.
+        base.remove_enhancements(BALEFUL_HEX);
+        let (with, without) = (data(p)?, data(&base)?);
+        let mut expect = with;
+        let mut temp = *with.temp_props();
+        let i = HAS_TO_MISS_TURN_INDEX;
+        temp.0[i >> 6] &= !(1u64 << (i & 63));
+        expect.set_temp_props(temp);
+        if expect != without || without.has_prop(ffb_fast::props::prop::HAS_TO_MISS_TURN) {
+            return Err("a Baleful Hex enhancement that is not hasToMissTurn alone".into());
+        }
+        over.push((ov::HEX, 0));
+    }
     if !even.is_empty() {
         // Each of these enhancements is the skill Hatred with the keyword as its value, and
         // nothing else; `remove_enhancements` takes one temporary Hatred away for each, which
@@ -1813,6 +1861,30 @@ mod tests {
         assert!(position_of(&game, &map).is_err());
     }
 
+    /// The Baleful Hex as `StepBalefulHex` gives it (`begin_enhancement` and the property
+    /// hasToMissTurn under its name) is the overlay entry `ov::HEX`, not the table's property.
+    #[test]
+    fn the_overlay_holds_the_baleful_hex_apart_from_the_table() {
+        use ffb_fast::state::{ov, OvEntry};
+        let g = new_oracle_game(3, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let base = position_of(g.game(), &map).unwrap();
+        let mut game = g.game().clone();
+        let p = &mut game.team_away.players[2];
+        p.begin_enhancement(BALEFUL_HEX);
+        p.add_temporary_properties(BALEFUL_HEX, &[ffb_model::model::property::NamedProperties::HAS_TO_MISS_TURN]);
+        let hexed = map.slot(&game.team_away.players[2].id).unwrap();
+        let pos = position_of(&game, &map).unwrap();
+        assert_eq!(pos.g.overlay.entries(), &[OvEntry { slot: hexed, kind: ov::HEX, value: 0 }]);
+        assert!(pos.has_to_miss_turn(hexed) && !base.has_to_miss_turn(hexed));
+        for s in 0..SLOTS {
+            assert_eq!(pos.players[s], base.players[s], "slot {s}");
+        }
+        // Another property under the name is not the fast core's hex.
+        game.team_away.players[2].add_temporary_properties(BALEFUL_HEX, &["canBlastRemotePlayer"]);
+        assert!(position_of(&game, &map).is_err());
+    }
+
     #[test]
     fn a_changed_field_shows_in_the_diff() {
         let mut g = new_oracle_game(3, "lineman", "lineman");
@@ -1915,5 +1987,124 @@ mod tests {
             let pos = position_of(&game, &map).unwrap();
             assert!(!diff(&base, &pos, &map).is_empty(), "{name} changed, the diff is empty");
         }
+    }
+
+    /// The PRAYER steps the fast `StepPrayers` pushes are the engine's, roll for roll and team
+    /// for team, on the same collections stream (`step_prayers.rs`
+    /// `prayer_rolls_are_unique_within_sequence`, `tv_gap_awards_prayers_to_underdog`); and the
+    /// bb2025 prayer table is the one `steps::prayer::roll` names.
+    #[test]
+    fn the_prayer_rolls_are_the_engines() {
+        use ffb_engine::step::{Step, StepParameter};
+        use ffb_fast::dice::SeededDice;
+        use ffb_fast::steps::prayer;
+        use ffb_model::factory::prayer_factory::PrayerFactory as _;
+        for (n, (tv_home, tv_away, bought_home, bought_away)) in
+            [(800_000, 1_000_000, 0, 0), (1_000_000, 1_000_000, 2, 3), (1_400_000, 1_000_000, 1, 0), (0, 2_000_000, 0, 16)].into_iter().enumerate()
+        {
+            for seed in 0..8i64 {
+                let collections_seed = seed * 7919 + n as i64;
+                let mut state = new_oracle_game(3, "goblin", "human");
+                let game = &mut state.game;
+                game.collections_rng = ffb_model::model::game::CollectionsRng::new(ffb_model::util::java_random::JavaRandom::new(collections_seed));
+                let mut step = ffb_engine::step::bb2025::start::step_prayers::StepPrayers::new();
+                for p in [
+                    StepParameter::TvHome(tv_home),
+                    StepParameter::TvAway(tv_away),
+                    StepParameter::PrayersBoughtHome(bought_home),
+                    StepParameter::PrayersBoughtAway(bought_away),
+                ] {
+                    assert!(step.set_parameter(&p));
+                }
+                let out = step.start(game, &mut ffb_model::util::rng::GameRng::new(0));
+                let want: Vec<(i16, i16)> = out
+                    .pushes
+                    .iter()
+                    .flatten()
+                    .map(|e| {
+                        let roll = e.params.iter().find_map(|p| if let StepParameter::PrayerRoll(r) = p { Some(*r as i16) } else { None }).unwrap();
+                        let home = e.params.iter().any(|p| matches!(p, StepParameter::TeamId(t) if *t == game.team_home.id));
+                        (roll, 1 + home as i16)
+                    })
+                    .collect();
+                let mut pos = ffb_fast::state::Position::blank();
+                pos.g.pregame = pregame(game);
+                let mut ctx = ffb_fast::rules::Ctx { pos, dice: SeededDice::with_collections_seed(0, collections_seed), path: ffb_fast::geom::Path::EMPTY };
+                let mut e = ffb_fast::stack::Entry::new(ffb_fast::enums::StepId::Prayers);
+                for (key, v) in [
+                    (ffb_fast::enums::ParamKey::TvHome, tv_home),
+                    (ffb_fast::enums::ParamKey::TvAway, tv_away),
+                    (ffb_fast::enums::ParamKey::PrayersBoughtHome, bought_home),
+                    (ffb_fast::enums::ParamKey::PrayersBoughtAway, bought_away),
+                ] {
+                    ffb_fast::steps::prayers::set_param(&mut e, &ffb_fast::machine::Param { key, v });
+                }
+                let mut fx = ffb_fast::machine::Fx::new();
+                assert_eq!(ffb_fast::steps::prayers::start(&mut ctx, &mut e, &mut fx), ffb_fast::machine::Flow::Next);
+                let got: Vec<(i16, i16)> = fx.pushed().iter().map(|e| (e.p[prayer::ROLL], e.p[prayer::TEAM])).collect();
+                assert_eq!(got, want, "case {n} seed {seed}");
+                if bought_home + bought_away > 0 {
+                    assert!(!want.is_empty(), "case {n}");
+                }
+            }
+        }
+        let mut factory = ffb_model::factory::bb2025::prayer_factory::PrayerFactory::new();
+        factory.initialize();
+        use prayer::roll as r;
+        for (roll, name) in [
+            (r::TREACHEROUS_TRAPDOOR, "TREACHEROUS_TRAPDOOR"),
+            (r::FRIENDS_WITH_THE_REF, "FRIENDS_WITH_THE_REF"),
+            (r::STILETTO, "STILETTO"),
+            (r::IRON_MAN, "IRON_MAN"),
+            (r::KNUCKLE_DUSTERS, "KNUCKLE_DUSTERS"),
+            (r::BAD_HABITS, "BAD_HABITS"),
+            (r::GREASY_CLEATS, "GREASY_CLEATS"),
+            (r::BLESSED_STATUE_OF_NUFFLE, "BLESSED_STATUE_OF_NUFFLE"),
+            (r::MOLES_UNDER_THE_PITCH, "MOLES_UNDER_THE_PITCH"),
+            (r::PERFECT_PASSING, "PERFECT_PASSING"),
+            (r::DAZZLING_CATCHING, "DAZZLING_CATCHING"),
+            (r::FAN_INTERACTION, "FAN_INTERACTION"),
+            (r::FOULING_FRENZY, "FOULING_FRENZY"),
+            (r::THROW_A_ROCK, "THROW_A_ROCK"),
+            (r::UNDER_SCRUTINY, "UNDER_SCRUTINY"),
+            (r::INTENSIVE_TRAINING, "INTENSIVE_TRAINING"),
+        ] {
+            assert_eq!(factory.for_roll(roll as i32).map(|p| p.name()), Some(name), "roll {roll}");
+        }
+    }
+
+    /// `ity::NAMES` is the BB2025 collection of the newest revision in `all_types_in` order;
+    /// `Pregame::costs` is each type's `inducementCosts` price (the reduced bribe for a team with
+    /// Bribery and Corruption, 0 for a type without a cost id, unheld for a type an older
+    /// revision lacks).
+    #[test]
+    fn the_inducement_types_and_their_costs_are_the_engines() {
+        use ffb_fast::state::ity;
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let names: Vec<String> = {
+            let _loading = LoadingRevision::set(ServerRevision::newest());
+            ffb_model::factory::inducement_type_factory::all_types_in(ffb_model::enums::Rules::Bb2025)
+                .into_iter()
+                .map(|t| t.id)
+                .collect()
+        };
+        assert_eq!(names, ity::NAMES);
+        assert_eq!(ity::NAMES.len(), ity::N);
+        let g = new_oracle_game(3, "goblin", "human");
+        let mut game = g.game().clone();
+        game.server_revision = ServerRevision::newest();
+        let bnc = ffb_model::model::special_rule::SpecialRule::BRIBERY_AND_CORRUPTION.get_rule_name().to_string();
+        game.team_home.special_rules.retain(|r| *r != bnc);
+        game.team_away.special_rules.retain(|r| *r != bnc);
+        game.team_home.special_rules.push(bnc);
+        let p = pregame(&game);
+        let opt = |id| ffb_model::option::util_game_option::get_int_option(&game, id) / 1000;
+        use ffb_model::option::game_option_id as id;
+        assert_eq!(p.costs[1][ity::BRIBES] as i32, opt(id::INDUCEMENT_BRIBES_COST));
+        assert_eq!(p.costs[0][ity::BRIBES] as i32, opt(id::INDUCEMENT_BRIBES_REDUCED_COST));
+        assert_eq!(p.costs[1][ity::WIZARD] as i32, opt(id::INDUCEMENT_WIZARDS_COST));
+        assert_eq!((p.costs[0][ity::STAR_PLAYERS], p.costs[1][ity::MERCENARIES], p.costs[0][ity::INFAMOUS_STAFF]), (0, 0, 0));
+        game.server_revision = ServerRevision::base();
+        assert_eq!(pregame(&game).costs[0][ity::JOSEF_BUGMAN], ity::UNHELD);
     }
 }

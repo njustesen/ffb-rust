@@ -184,12 +184,14 @@ pub mod punt_steps;
 use punt_steps::{end_punt, init_punt, punt_direction, punt_distance};
 pub mod throw_keg_steps;
 use throw_keg_steps::{end_throw_keg, throw_keg};
+pub mod baleful_hex;
 pub mod next_step;
 pub mod special_effect;
 // The kick-off.
 pub mod setup;
 // The start of the game.
 pub mod buy_inducements;
+pub mod prayer;
 pub mod prayers;
 pub mod riotous_rookies;
 
@@ -615,6 +617,7 @@ wired! {
     BuyInducements => buy_inducements,
     RiotousRookies => riotous_rookies,
     Prayers => prayers,
+    Prayer => prayer,
     WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf,
     RaidingParty => raiding_party,
     WeatherMage => weather_mage,
@@ -624,6 +627,7 @@ wired! {
     ThrowKeg => throw_keg,
     EndThrowKeg => end_throw_keg,
     AllYouCanEat => all_you_can_eat,
+    BalefulHex => baleful_hex,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -645,6 +649,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::CatchScatterThrowIn
                 | StepId::RaidingParty
                 | StepId::AutoGazeZoat
+                | StepId::BalefulHex
         )
     {
         return Flow::Unported;
@@ -715,7 +720,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     // The empty purchase: only StepBuyInducements reads it.
-    if a.kind == crate::rules::act::BUY_NOTHING && e.step != StepId::BuyInducements {
+    if matches!(a.kind, crate::rules::act::BUY_NOTHING | crate::rules::act::BUY_INDUCEMENTS) && e.step != StepId::BuyInducements {
         return Flow::Unported;
     }
     // The inducement answers (12-25 inducement round): each only where its step was written
@@ -881,6 +886,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::ThrowKeg => throw_keg::command(ctx, e, a, fx),
         StepId::EndThrowKeg => end_throw_keg::command(ctx, e, a, fx),
         StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
+        StepId::BalefulHex => baleful_hex::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,

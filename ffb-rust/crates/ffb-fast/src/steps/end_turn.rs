@@ -448,7 +448,7 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
         let Some(ps) = pos.board.state(slot) else { continue };
         let is_home = is_home_slot(slot);
         let on_team_from_last_turn = !is_home && home_playing;
-        let set_active = on_team_from_last_turn || !pos.players[slot as usize].has_prop(prop::HAS_TO_MISS_TURN);
+        let set_active = on_team_from_last_turn || !pos.has_to_miss_turn(slot);
         let base = ps.base();
         let new = if base == BLOCKED || base == MOVING || base == FALLING || base == HIT_ON_GROUND {
             Some(ps.change_base(STANDING).change_active(set_active))
@@ -472,9 +472,14 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
                 pos.board.set_state(slot, n);
             }
         }
-        // The Baleful Hex enhancement (its source is not held) is removed here.
+        // The Baleful Hex enhancement is removed here: the overlay entry. (A table that holds
+        // the property is not held: only the enhancement grants it, and the bridge loads that
+        // as the entry.)
         if !set_active {
-            return Err(Unported("baleful hex removal"));
+            if pos.players[slot as usize].has_prop(prop::HAS_TO_MISS_TURN) {
+                return Err(Unported("baleful hex removal"));
+            }
+            pos.g.overlay.remove(slot, crate::state::ov::HEX);
         }
     }
     Ok(())
@@ -1889,6 +1894,18 @@ mod tests {
         c.pos.players[6] = PlayerData::new([0; 5], SkillSet::EMPTY, hexed);
         place(&mut c.pos, 6, 5, 5, STANDING | BIT_ACTIVE);
         assert_eq!(run(&mut c).0, Flow::Unported);
+        // The hex as StepBalefulHex gives it (`ov::HEX`): the player stays inactive and loses it
+        // (engine: step_baleful_hex.rs::successful_hex_grants_has_to_miss_turn_property,
+        // home_victim_hexed_on_away_final_turn_starts_next_half_active: a home player while the
+        // away team starts is not shielded).
+        let mut c = ctx();
+        c.pos.players[6] = PlayerData::new([0; 5], SkillSet::EMPTY, PropSet::EMPTY);
+        place(&mut c.pos, 6, 5, 5, STANDING);
+        assert!(c.pos.g.overlay.add(6, crate::state::ov::HEX, 0));
+        assert!(c.pos.has_to_miss_turn(6));
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!(c.pos.board.state(6).unwrap().0, STANDING);
+        assert!(!c.pos.g.overlay.any() && !c.pos.has_to_miss_turn(6));
         // The same player on the away team while home starts is set active.
         let mut c = ctx();
         c.pos.g.home_playing = false;

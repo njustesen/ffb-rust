@@ -129,6 +129,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::ThrowKeg, &[K::TargetPlayerId]),
     (StepId::EndThrowKeg, &[K::EndTurn]),
     (StepId::AllYouCanEat, &[]),
+    (StepId::BalefulHex, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure]),
     (StepId::HandleDropPlayerContext, &[K::DropPlayerContext, K::SuccessfulPro]),
     (StepId::FoulChainsaw, &[K::GotoLabelOnFailure, K::UsingChainsaw]),
     (StepId::FoulAppearance, &[K::GotoLabelOnFailure]),
@@ -176,6 +177,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::BuyInducements, &[]),
     (StepId::RiotousRookies, &[]),
     (StepId::Prayers, &[K::TvHome, K::TvAway, K::PrayersBoughtHome, K::PrayersBoughtAway]),
+    (StepId::Prayer, &[K::PrayerRoll, K::TeamId]),
 ];
 
 const fn build() -> [StepSet; K::COUNT] {

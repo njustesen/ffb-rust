@@ -248,7 +248,7 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 g.score[0] == g.score[1],
                 (pos.turn[0].inducements | pos.turn[1].inducements) & ffb_fast::state::ind::CONDITIONAL_REROLL != 0,
                 pos.players.iter().any(|p| p.wisdom_granted),
-                pos.players.iter().any(|p| p.has_prop(prop::HAS_TO_MISS_TURN)),
+                (0..ffb_fast::board::SLOTS as u8).any(|s| pos.has_to_miss_turn(s)),
                 pos.players.iter().any(|p| p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT)),
             )
         }
@@ -437,6 +437,10 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // "for SPP" type has one (the fast core tells the two apart by that alone).
         Some("crowdpush") if o.get("attackerId").is_none_or(Value::is_null) => kind::CROWD_PUSH,
         Some("crowdpushForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::CROWD_PUSH,
+        // The fall through a trap door, mode TRAP_DOOR (the round trip refuses another), told
+        // apart as the crowd push is: the plain type has no attacker, the "for SPP" one has one.
+        Some("trapdoorFall") if o.get("attackerId").is_none_or(Value::is_null) => kind::TRAP_DOOR_FALL,
+        Some("trapdoorFallForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::TRAP_DOOR_FALL,
         // The stab, mode DEFENDER (the round trip below refuses another).
         Some("stab") => kind::STAB,
         Some("stabForSpp") => kind::STAB_FOR_SPP,
@@ -447,6 +451,9 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // The bomb without SPP (no attacker), mode SPECIAL_EFFECT (the round trip refuses
         // another).
         Some("bomb") if o.get("attackerId").is_none_or(Value::is_null) => kind::BOMB,
+        // The bomb that gives its bombardier SPP, with the bombardier as the attacker, mode
+        // SPECIAL_EFFECT (the round trip refuses another).
+        Some("bombForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::BOMB_FOR_SPP,
         // The jumper's fall, mode ATTACKER, without an attacker (the round trip refuses
         // another).
         Some("dropLeap") if o.get("attackerId").is_none_or(Value::is_null) => kind::DROP_JUMP,
@@ -1277,12 +1284,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             player_action:
                 choice @ (PlayerActionChoice::WisdomOfTheWhiteDwarf
                 | PlayerActionChoice::RaidingParty
-                | PlayerActionChoice::AutoGazeZoat),
+                | PlayerActionChoice::AutoGazeZoat
+                | PlayerActionChoice::BalefulHex),
             block_defender_id: _,
         } => {
             let declared = match choice {
                 PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
                 PlayerActionChoice::RaidingParty => ffb_fast::enums::PlayerAction::RaidingParty,
+                PlayerActionChoice::BalefulHex => ffb_fast::enums::PlayerAction::BalefulHex,
                 _ => ffb_fast::enums::PlayerAction::AutoGazeZoat,
             };
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
@@ -1501,6 +1510,33 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             && staff_position_ids.is_empty() =>
         {
             Some(Action::new(act::BUY_NOTHING, 0, 0))
+        }
+        // A purchase that hires nobody: the purchases in order, each as (type, count). A name that
+        // is no type of the BB2025 collection (`ity::NAMES`, the newest revision's; an older
+        // revision's collection is a part of it) is skipped, as `apply_purchase` skips it; a type
+        // the game's collection lacks has an unheld cost, which the fast step does not play. A
+        // count out of range or more purchases than a path holds are not mapped.
+        EngineAction::BuyInducements {
+            home,
+            purchases,
+            star_player_position_ids,
+            mercenary_position_ids,
+            mercenary_skills,
+            staff_position_ids,
+        } if star_player_position_ids.is_empty()
+            && mercenary_position_ids.is_empty()
+            && mercenary_skills.is_empty()
+            && staff_position_ids.is_empty() =>
+        {
+            use ffb_fast::state::ity;
+            let mut squares = Vec::new();
+            for p in purchases {
+                let Some(k) = ity::of_name(&p.id) else { continue };
+                let n = i8::try_from(p.count).ok()?;
+                squares.push(ffb_fast::geom::Coord::new(k as i8, n));
+            }
+            let path = ffb_fast::geom::Path::from_slice(&squares)?;
+            Some(Action { kind: act::BUY_INDUCEMENTS, a: 0, b: *home as i16, path })
         }
         // `StepInitInducement::handle_command` reads only the type (none: the decline); the
         // bribes are mapped above.
@@ -1754,6 +1790,17 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
             return Err("BuyInducements with an inducement in a team's set".into());
         }
     }
+    // `StepTrapDoor::entering_square_ids` has no JSON key: a TrapDoor whose player is not
+    // resolved yet reads it when a player stands on a trap door (12-25 trap door round). With
+    // nobody on a trap door the players who enter one from here on are published again.
+    let reads_entering = |pos: &ffb_fast::state::Position| {
+        std::iter::once(&current)
+            .chain(stack.entries().iter())
+            .any(|e| e.step == StepId::TrapDoor && ffb_fast::steps::trap_door::reads_entering(pos, e))
+    };
+    if view.pos.as_ref().is_ok_and(reads_entering) {
+        return Err("TrapDoor: the entering players are not in the stack JSON".into());
+    }
     // `StepInitFeeding::end_player_action` has no JSON key. The EndPlayerAction generator gives
     // it to the step, whose pusher has left the stack; `StepEndPassing` passes its own flag
     // (false for a hungry thrower), every other pusher `true`, so the stack does not say
@@ -1969,6 +2016,20 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         // `StepAllYouCanEat` writes no JSON (its re-roll state included).
         if e.step == StepId::AllYouCanEat {
             p[ffb_fast::steps::bomb_steps::all_you_can_eat::RR] = 0;
+        }
+        // `StepBuyInducements`: the used gold, the prayers bought and the Josef Bugman bought
+        // have no JSON key (12-25 purchase round).
+        if e.step == StepId::BuyInducements {
+            use ffb_fast::steps::buy_inducements::{HIDDEN, PARALLEL, USED_AWAY, USED_HOME};
+            p[PARALLEL] &= !HIDDEN;
+            p[USED_HOME] = 0;
+            p[USED_AWAY] = 0;
+        }
+        // `StepTrapDoor::entering_square_ids` has no JSON key (12-25 trap door round).
+        if e.step == StepId::TrapDoor {
+            for (w, m) in ffb_fast::steps::trap_door::HIDDEN.iter().enumerate() {
+                p[w] &= !m;
+            }
         }
         p
     };
@@ -2463,7 +2524,7 @@ mod tests {
     /// many bribes as it can afford (up to three), and every bribe question is answered with
     /// as many players as it allows: the bribe rolls of `StepEndTurn` (the secret weapons) and
     /// of `StepBribes` (a sent-off fouler) run next to the engine. The purchase itself is
-    /// handed back; the fast core goes in again after it.
+    /// played natively since the 12-25 purchase round (`act::BUY_INDUCEMENTS`).
     #[test]
     fn bought_bribes_used_natively_run_without_a_difference() {
         use ffb_engine::action::InducementPurchase;
@@ -2550,6 +2611,34 @@ mod tests {
 
     fn a_map() -> SlotMap {
         SlotMap::of(new_oracle_game(1, "lineman", "lineman").game()).unwrap()
+    }
+
+    /// `InjuryTypeTrapDoorFall` / `InjuryTypeTrapDoorFallForSpp` ("trapdoorFall" without an
+    /// attacker, "trapdoorFallForSpp" with the pusher) in the mode TRAP_DOOR are the kind
+    /// `TRAP_DOOR_FALL`; another mode, or the attacker the other way round, refuses.
+    #[test]
+    fn the_trap_door_fall_is_read() {
+        use ffb_fast::injury::{kind, Injury};
+        use serde_json::json;
+        let g = new_oracle_game(1, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let h = g.game().team_home.players[0].id.clone();
+        let a = g.game().team_away.players[0].id.clone();
+        let fall = |t: &str, attacker: Option<&str>, mode: &str| {
+            json!({
+                "injuryType": t, "defenderId": a, "attackerId": attacker, "armorBroken": true,
+                "injury": ffb_fast::pstate::KNOCKED_OUT as i64, "apothecaryStatus": "doRequest",
+                "apothecaryMode": mode, "injuryDecay": null, "seriousInjuryDecay": null
+            })
+        };
+        for (t, attacker) in [("trapdoorFall", None), ("trapdoorFallForSpp", Some(h.as_str()))] {
+            let w = injury_words(&fall(t, attacker, "trapDoor"), &map).unwrap();
+            let i = Injury::of_words(w[0], w[1]).unwrap();
+            assert_eq!((i.kind, i.mode, i.attacker), (kind::TRAP_DOOR_FALL, ffb_fast::enums::ApothecaryMode::TrapDoor, attacker.map_or(ffb_fast::board::NO_SLOT, |id| map.slot(id).unwrap())));
+            assert!(injury_words(&fall(t, attacker, "crowdPush"), &map).is_err(), "{t}");
+        }
+        assert!(injury_words(&fall("trapdoorFall", Some(h.as_str()), "trapDoor"), &map).is_err());
+        assert!(injury_words(&fall("trapdoorFallForSpp", None, "trapDoor"), &map).is_err());
     }
 
     /// The engine's `modifiedInjuryContext` (`InjuryContext::write_json`, nested in the result's
@@ -2817,7 +2906,12 @@ mod tests {
         let e = ld(StepId::RightStuff, json!({"thrownPlayerHasBall": true, "passResult": null}));
         assert_eq!(e.p[rs::FLAGS], 2);
         let e = ld(StepId::TrapDoor, json!({"thrownPlayerHasBall": false}));
-        assert_eq!(e.p[td::THROWN_PLAYER_HAS_BALL], 1);
+        assert_eq!(e.p[td::FLAGS], 1 << td::HAS_BALL_SHIFT);
+        let e = ld(
+            StepId::TrapDoor,
+            json!({"reRolledAction": "Trapdoor", "reRollSource": "Team ReRoll", "playerId": id, "playerWasPushed": true}),
+        );
+        assert_eq!((e.p[td::FLAGS], e.p[td::PLAYER]), (1 | 1 << td::RR_SHIFT | 1 << (td::RR_SHIFT + 5), 3));
     }
 
     /// A field the step's table does not name stops the entry when it is set, and only then.
@@ -2828,7 +2922,7 @@ mod tests {
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
         // An unported kind is taken as it is.
-        let unported = OracleStep { entry: Entry::new(StepId::BalefulHex), json: serde_json::json!({"other": 3}) };
+        let unported = OracleStep { entry: Entry::new(StepId::Treacherous), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
     }
 
@@ -2896,6 +2990,17 @@ mod tests {
             Injury::of_words(e.p[s::RESULT], e.p[s::RESULT + 1]),
             Some(Injury { attacker: ffb_fast::board::NO_SLOT, kind: kind::KEG_HIT, ..want(KNOCKED_OUT, true) })
         );
+        // The bomb that gives its bombardier SPP: the bombardier the attacker, mode
+        // SPECIAL_EFFECT; without an attacker it is refused (the plain bomb has none).
+        let mut bomb = result("doRequest", KNOCKED_OUT, "bombForSpp");
+        bomb["apothecaryMode"] = "specialEffect".into();
+        let e = apothecary(bomb.clone(), Value::Null).unwrap();
+        assert_eq!(
+            Injury::of_words(e.p[s::RESULT], e.p[s::RESULT + 1]),
+            Some(Injury { mode: ApothecaryMode::SpecialEffect, kind: kind::BOMB_FOR_SPP, ..want(KNOCKED_OUT, true) })
+        );
+        bomb["attackerId"] = Value::Null;
+        assert!(apothecary(bomb, Value::Null).is_err());
 
         let steady = |context: Value| {
             let json = serde_json::json!({"apothecaryMode": "defender", "skip": true, "steadyFootingContext": context});
