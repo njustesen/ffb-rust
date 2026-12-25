@@ -674,11 +674,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // Steps whose engine step records the command's source as its own
         // (`setReRollSource(command source)`): when they wait again, the step holds the named
         // source, which no payload does. StepBlockRoll reads the name itself. (StepApothecary
-        // spends any source the command names, REGENERATION_RE_ROLL_SOURCES: its bare accept.)
+        // spends any source the command names, REGENERATION_RE_ROLL_SOURCES: its bare accept.
+        // StepMoveDodge records the names its payload holds, `move_dodge::recorded_source`, and
+        // hands the others back itself.)
         let records = matches!(
             e.step,
-            StepId::MoveDodge
-                | StepId::PickUp
+            StepId::PickUp
                 | StepId::CatchScatterThrowIn
                 | StepId::RightStuff
                 | StepId::Jump

@@ -187,16 +187,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 }
 
 /// The swoop branch of `execute_step` (a DIRECTION from `StepSwoop` and USING_SWOOP): the
-/// distance (**D6**, the `swoopDistance` option at its default) along the direction from
-/// `start`; the thrown player's coordinate becomes the last square of that line on the pitch,
-/// which is the move square when the line ends on the pitch; the scatter result is kept. The
-/// rolled distance is offered the re-roll once (`reroll::offer` for SWOOP_DISTANCE: the
+/// distance (the `swoopDistance` option, `Scalars::swoop_distance`; **D6** when it is 0, the
+/// default) along the direction from `start`; the thrown player's coordinate becomes the last
+/// square of that line on the pitch, which is the move square when the line ends on the pitch;
+/// the scatter result is kept. A rolled distance (only) is offered the re-roll once (`reroll::offer` for SWOOP_DISTANCE: the
 /// swooping player is the acting player); the answer rolls again with a team re-roll
 /// `reroll::use_team` grants, else keeps the result. Then the player is in the air.
 ///
 /// `Some(Some((end, in_bounds)))`: the scatter; `Some(None)`: the step waits for the re-roll
 /// answer; `None`: unported (a thrown player who is not the acting player, a re-roll use or an
-/// offer not decided here).
+/// offer not decided here, a negative `swoopDistance`).
 fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -> Option<Option<(Coord, bool)>> {
     if ctx.pos.acting.slot != thrown {
         return None;
@@ -205,7 +205,11 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
         || (e.p[FLAGS] & F_SOURCE_TEAM != 0 && reroll::use_team(&mut ctx.pos, &mut ctx.dice, thrown)?);
     if do_roll || e.p[SCATTER_COUNT] & SR_HELD == 0 {
         let dir = direction_of(e)?;
-        let distance = ctx.dice.d6(RollKind::Scatter) as i8;
+        let fixed = ctx.pos.g.swoop_distance;
+        if fixed < 0 {
+            return None;
+        }
+        let distance = if fixed != 0 { fixed } else { ctx.dice.d6(RollKind::Scatter) as i8 };
         let end = start.step(dir, distance);
         let (mut last, mut valid) = (end, distance);
         while !last.is_on_pitch() && valid > 0 {
@@ -220,7 +224,7 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
             pos.move_squares.add(MoveSq { c: last, dodge: 0, gfi: 0 });
         }
         e.p[SCATTER_COUNT] = e.p[SCATTER_COUNT] & COUNT_MASK | SR_HELD | if in_bounds { 0 } else { SR_OUT };
-        if e.p[FLAGS] & F_RE_ROLLED == 0 {
+        if fixed == 0 && e.p[FLAGS] & F_RE_ROLLED == 0 {
             // SWOOP_DISTANCE is a passive re-roll action: no Pro.
             match reroll::offer_passive(pos) {
                 Offer::Unknown => return None,
@@ -692,6 +696,19 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
         assert_eq!(c.pos.board.coord(MATE), Coord::new(14, 6));
         assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
+    }
+
+    /// `swoop_scatter` with `swoopDistance` set: the distance is the option's value, no die, and
+    /// the fixed distance is not offered the re-roll (`get_int_option(SWOOP_DISTANCE) == 0` only).
+    #[test]
+    fn a_set_swoop_distance_flies_that_far_without_a_die() {
+        let (mut c, mut e) = swooping(&[], Coord::new(10, 6), 1);
+        c.pos.g.swoop_distance = 2;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(12, 6));
+        assert_eq!(e.p[FLAGS] & F_RE_ROLLED, 0);
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (0, 1));
     }
 
     /// Bullseye is not held.

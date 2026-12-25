@@ -9,14 +9,15 @@
 //!   enhancement "Getting Even <keyword>", nothing when he has it), held in the player overlay
 //!   (`ov::HATRED`); the gained hatred of the player's result is not state a rule reads;
 //! - a failed first roll: the offer of `ask_for_reroll_if_available_for` for the step's
-//!   player. A team re-roll (only listed for a player of the playing team): the step records
-//!   the action and the source "TRR" and waits. No offer: the next step.
+//!   player. A team re-roll (only listed for a player of the playing team), or Pro of the
+//!   acting player hurt in his own activation (`reroll::pro_available`): the step records the
+//!   action and the source "TRR" and waits. No offer: the next step.
 //!
 //! Unported (`Flow::Unported` at that branch, after the die):
 //!
-//! - a failed first roll of a player with an unused skill that re-rolls a single die, with
-//!   Pro when it would be listed (the acting player of the playing team), of a team with the
-//!   Team Mascot, or in a turn mode `reroll` does not decide;
+//! - a failed first roll of a player with an unused skill that re-rolls a single die, with a
+//!   Pro `reroll::pro_available` does not decide, of a team with an open Team Mascot, or in a
+//!   turn mode `reroll` does not decide;
 //! - a recorded source that is not the team re-roll, a use `reroll::use_team` does not decide;
 //! - a success with the overlay full (`Overlay::CAP`);
 //! - a step without a player or a keyword (the engine rolls, and its `add_hatred` fails);
@@ -97,20 +98,22 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     // The re-roll offer for the step's player: his unused single-die skill, then (for a player
     // of the playing team) the team re-roll, the Team Mascot and Pro.
-    // `re_roll_offer`: a single-die skill always raises the bb2025 dialog; Pro (`pro_offer`) is
-    // reached only for a player of the playing team and listed only for the acting player
-    // (`is_pro_re_roll_available`), which a seriously injured player is not.
-    if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-        || (pos.is_active_team(slot) && pos.acting.slot == slot && reroll::pro_available(pos, slot) != Some(false))
-    {
+    // `re_roll_offer`: a single-die skill always raises the bb2025 dialog; Pro (`pro_offer`, after
+    // the team re-roll and the mascot) is reached only for a player of the playing team and
+    // listed only for the acting player (`is_pro_re_roll_available`): the acting player who is
+    // hurt in his own activation (a Blitz, a both-down) is offered it, recorded as "TRR".
+    if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
         return Flow::Unported;
     }
+    let pro = if pos.is_active_team(slot) && pos.acting.slot == slot { reroll::pro_available(pos, slot) } else { Some(false) };
+    let Some(pro) = pro else { return Flow::Unported };
     match team_offer_any(pos, slot) {
-        Offer::None => Flow::Next,
+        Offer::None if !pro => Flow::Next,
         Offer::Unknown => Flow::Unported,
-        Offer::Asked => {
-            // The Team Mascot makes the offer one of several sources.
-            if pos.turn[!pos.g.home_playing as usize].inducements & ind::MASCOT != 0 {
+        offer => {
+            // The Team Mascot makes the offer one of several sources (not when it is closed:
+            // then Pro alone raised it).
+            if offer == Offer::Asked && pos.turn[!pos.g.home_playing as usize].inducements & ind::MASCOT != 0 {
                 return Flow::Unported;
             }
             reroll::set_action(&mut e.p[RR], 0, action::GETTING_EVEN);
@@ -275,6 +278,42 @@ mod tests {
                 }, crate::props::PropSet::EMPTY);
                 assert_eq!(run(&mut c, &mut entry(p, HUMAN)), want, "{skill:?} {p}");
             }
+        }
+    }
+
+    /// util_server_re_roll.rs `pro_offer` (`is_pro_re_roll_available`, skill_mechanic.rs
+    /// `eligible_for_pro`) as `StepGettingEven` reaches it: the acting player, seriously
+    /// injured in his own Blitz, with an unused Pro and no team re-roll, is offered the re-roll
+    /// ("Getting Even" / TRR); the bare accept finds no team re-roll and the step goes on
+    /// without a die. Pro used this activation, or the player not acting: no offer.
+    #[test]
+    fn pro_alone_offers_the_re_roll_to_the_acting_player() {
+        use crate::pstate::{PState, BIT_ACTIVE, SERIOUS_INJURY};
+        let pro = |used: bool, acting: bool| {
+            let mut c = ctx(&[2]);
+            let mut props = crate::props::PropSet::EMPTY;
+            props.0[prop::CAN_REROLL_ONCE_PER_TURN.0 as usize >> 6] |= 1 << (prop::CAN_REROLL_ONCE_PER_TURN.0 as usize & 63);
+            c.pos.players[3].set_temp_props(props);
+            let used_bit = if used { crate::pstate::BIT_USED_PRO } else { 0 };
+            c.pos.board.set_state(3, PState(SERIOUS_INJURY | BIT_ACTIVE | used_bit));
+            c.pos.g.turn_mode = crate::enums::TurnMode::Blitz;
+            c.pos.acting.set_flag(crate::state::ap::HAS_BLOCKED, true);
+            if acting {
+                c.pos.acting.slot = 3;
+            }
+            c
+        };
+        let mut c = pro(false, true);
+        let mut e = entry(3, HUMAN);
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(e.p[RR], action::GETTING_EVEN | source::TEAM << 5);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(crate::rules::act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 1);
+        assert!(!c.pos.g.overlay.any());
+        for (used, acting) in [(true, true), (false, false)] {
+            let mut c = pro(used, acting);
+            assert_eq!(run(&mut c, &mut entry(3, HUMAN)), Flow::Next, "{used} {acting}");
         }
     }
 

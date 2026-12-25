@@ -258,6 +258,10 @@ pub mod kind {
     /// `InjuryTypeBlockStunned` ("blockStunned", the same on a defender who was stunned: armour
     /// that held leaves him STUNNED); otherwise as [`BLOCK_PRONE`].
     pub const BLOCK_STUNNED: u8 = 23;
+    /// `InjuryTypeBallAndChain` with an attacker (`wrestle_behaviour::drop_both`: the second
+    /// injury of a Ball and Chain defender brought down by Wrestle, the acting player its
+    /// attacker): only with the apothecary mode DEFENDER; it sets the fourth kind bit ([`EXT`]).
+    pub const BALL_AND_CHAIN_HIT: u8 = 24;
 
     /// The kinds from this one on set the fourth kind bit (bit 26 of a packed result); the two
     /// low kind bits are the kind less this.
@@ -421,7 +425,7 @@ impl Injury {
         let kind = if v >> 26 & 1 == 1 {
             // The fourth kind bit: the kinds from EXT on, only with their mode DEFENDER (bit 25
             // is not used with it).
-            if v >> 25 & 1 == 1 || (v >> 23 & 3) as u8 > kind::BLOCK_STUNNED - kind::EXT || !matches!(mode, ApothecaryMode::Defender) {
+            if v >> 25 & 1 == 1 || (v >> 23 & 3) as u8 > kind::BALL_AND_CHAIN_HIT - kind::EXT || !matches!(mode, ApothecaryMode::Defender) {
                 return None;
             }
             (v >> 23 & 3) as u8 + kind::EXT
@@ -1679,6 +1683,22 @@ pub fn handle_ball_and_chain<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: Ap
     )
 }
 
+/// `wrestle_behaviour::drop_both`'s second injury of a Ball and Chain defender:
+/// `InjuryTypeBallAndChain` with the acting player `attacker` as its attacker, mode DEFENDER,
+/// kind [`kind::BALL_AND_CHAIN_HIT`]. The fixed injury roll 5 + 5 is a casualty with any injury
+/// modifier the attacker adds (no BB2025 injury modifier lowers it), so the dice are those of
+/// [`handle_ball_and_chain`].
+pub fn handle_ball_and_chain_hit<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS || attacker as usize >= SLOTS {
+        return None;
+    }
+    let base = casualty_roll(ctx, defender)?;
+    evaluated(
+        &ctx.pos,
+        Injury { defender, mode: ApothecaryMode::Defender, base, armor_broken: true, attacker, request: false, kind: kind::BALL_AND_CHAIN_HIT },
+    )
+}
+
 /// `drop_player_rng`: the player goes PRONE and the ball he stands on comes loose. The
 /// parameters go out through `fx` in the engine's order. A Ball and Chain player
 /// (`placedProneCausesInjuryRoll`) is not placed prone: his injury ([`handle_ball_and_chain`])
@@ -1991,6 +2011,15 @@ mod tests {
             assert_eq!(Sfc::unpack(Sfc::DropSavageryControl(d).pack()), Some(Sfc::DropSavageryControl(d)));
             assert_eq!(Sfc::unpack(Sfc::Drop(d).pack()), Some(Sfc::Drop(d)));
             assert_eq!(Sfc::DropSavageryControl(d).drop_context(), Some(d));
+        }
+        // The Ball and Chain injury with an attacker (Wrestle): its own kind in the mode
+        // DEFENDER, the attacker kept; in another mode the fourth kind bit is refused.
+        for base in [BADLY_HURT, SERIOUS_INJURY, RIP, RESERVE] {
+            let i = Injury { defender: 40, mode: ApothecaryMode::Defender, base, armor_broken: true, attacker: 3, request: base != RESERVE, kind: kind::BALL_AND_CHAIN_HIT };
+            assert_eq!(Injury::unpack(i.pack()), Some(i));
+            let w = i.words();
+            assert_eq!(Injury::of_words(w[0], w[1]), Some(i));
+            assert_eq!(Injury::unpack(Injury { mode: ApothecaryMode::Attacker, ..i }.pack()), None);
         }
         assert_eq!(Injury::unpack(0), None);
         assert_eq!(Injury::of_words(0, 0), None);

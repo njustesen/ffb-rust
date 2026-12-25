@@ -172,6 +172,15 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 ffb_fast::reroll::offer(pos, ffb_fast::reroll::action::NONE, false),
             )
         }
+        StepId::Wrestle => {
+            let (d, a) = (pos.g.defender, pos.acting.slot);
+            format!(
+                ", payload {:?}, attacker {} defender {}",
+                f.m.current().map(|e| e.p),
+                skills(a, &[SkillId::Wrestle, SkillId::BallAndChain, SkillId::Juggernaut]),
+                skills(d, &[SkillId::Wrestle, SkillId::BallAndChain]),
+            )
+        }
         StepId::GettingEven => {
             use ffb_fast::props::prop;
             let Some(e) = f.m.current() else { return String::new() };
@@ -428,9 +437,10 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // another).
         Some("dropLeap") if o.get("attackerId").is_none_or(Value::is_null) => kind::DROP_JUMP,
         // The Ball and Chain player's own injury (`drop_player_rng`), without an attacker (the
-        // round trip refuses the mode THROWN_PLAYER). The one with an attacker (`drop_both`) is
-        // not held.
+        // round trip refuses the mode THROWN_PLAYER). The one with an attacker (Wrestle's
+        // `drop_both`), mode DEFENDER (the round trip refuses another).
         Some("ballAndChain") if o.get("attackerId").is_none_or(Value::is_null) => kind::BALL_AND_CHAIN,
+        Some("ballAndChain") => kind::BALL_AND_CHAIN_HIT,
         // The rock at a staller (`InjuryTypeThrowARockStalling`; the kick-off's
         // `InjuryTypeThrowARock` has the same name), without an attacker, mode HIT_PLAYER (the
         // round trip refuses another).

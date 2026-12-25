@@ -5,8 +5,9 @@
 //! - [`resolve_bomb`]: `step/bb2025/special/step_resolve_bomb.rs`;
 //! - [`end_bomb`]: `step/mixed/special/step_end_bomb.rs` (the bb2025 path).
 //!
-//! The bomb options are at their factory defaults (the bridge does not enter a game that sets
-//! one otherwise): bombs bounce on empty squares.
+//! `bombBouncesOnEmptySquares` (`opt::BOMB_BOUNCES_ON_EMPTY_SQUARES`, on by default): a bomb
+//! on an empty square bounces (`StepInitBomb`), and `StepRecheckExplodeSkill` asks about the
+//! explode skill only with it.
 //!
 //! Reports, animations, blood spots and the range ruler are not held.
 
@@ -55,7 +56,7 @@ pub mod init_bomb {
     use crate::reroll::{has_unused_skill_with, mark_skill_used};
     use crate::rules::{act, Action, Ctx};
     use crate::stack::Entry;
-    use crate::state::td;
+    use crate::state::{opt, td};
     use crate::steps::catch_scatter_throw_in::{mode, DIRECTIONS};
     use crate::steps::{sq_word, Field, FieldKind};
 
@@ -138,7 +139,8 @@ pub mod init_bomb {
         e.p[BOMB] = sq_word(bomb);
         let mut bomb_out = bomb.is_none() && e.p[FLAGS] & F_DONT_DROP_FUMBLE == 0;
         let mut catch_bomb = false;
-        if bomb.is_some() && e.p[FLAGS] & F_PASS_FUMBLE == 0 && pos.board.player_at(bomb) == NO_SLOT {
+        let bounces = pos.g.options & opt::BOMB_BOUNCES_ON_EMPTY_SQUARES != 0;
+        if bomb.is_some() && e.p[FLAGS] & F_PASS_FUMBLE == 0 && bounces && pos.board.player_at(bomb) == NO_SLOT {
             let roll = ctx.dice.scatter_direction();
             let to = bomb.step(DIRECTIONS[(roll - 1) as usize], 1);
             if !to.is_on_pitch() {
@@ -198,7 +200,7 @@ pub mod recheck_explode_skill {
     use crate::reroll::{has_unused_skill_with, mark_skill_used};
     use crate::rules::{act, Action, Ctx};
     use crate::stack::Entry;
-    use crate::state::td;
+    use crate::state::{opt, td};
     use crate::steps::{Field, FieldKind};
 
     /// `catcher_id`: slot + 1, 0 = none.
@@ -245,7 +247,8 @@ pub mod recheck_explode_skill {
     fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
         pos.active_turn().set_flag(td::BOMB_USED, true);
-        if e.phase & PH_NO_SKIP != 0 && e.p[CATCHER] != 0 {
+        let bounces = pos.g.options & opt::BOMB_BOUNCES_ON_EMPTY_SQUARES != 0;
+        if e.phase & PH_NO_SKIP != 0 && bounces && e.p[CATCHER] != 0 {
             let acting = pos.acting.slot;
             if acting != NO_SLOT && has_unused_skill_with(pos, acting, prop::CAN_FORCE_BOMB_EXPLOSION) {
                 if e.phase & PH_ASKED == 0 {
@@ -513,7 +516,7 @@ mod tests {
     use crate::pstate::{PState, BIT_ACTIVE, MOVING, PRONE, STANDING};
     use crate::rules::{act, Action, Ctx};
     use crate::seqs;
-    use crate::state::{ap, td, Position, SkillSet};
+    use crate::state::{ap, opt, td, Position, SkillSet};
     use crate::steps::catch_scatter_throw_in::{mode, DIRECTIONS};
 
     const BOMBER: Slot = 1;
@@ -692,6 +695,31 @@ mod tests {
             }
         }
         assert!(gone > 0);
+    }
+
+    /// step_init_bomb.rs `no_catcher_reads_bomb_coordinate_from_field_model` (the bounce pinned
+    /// off) and step_recheck_explode_skill.rs's option gate: with `bombBouncesOnEmptySquares`
+    /// off the bomb on an empty square rests there, no die; the recheck keeps the catcher
+    /// without asking about Kaboom!.
+    #[test]
+    fn without_the_bounce_option_the_bomb_rests_and_the_recheck_does_not_ask() {
+        let mut c = game();
+        c.pos.g.options &= !opt::BOMB_BOUNCES_ON_EMPTY_SQUARES;
+        c.pos.g.bomb = Coord::new(10, 9);
+        let mut e = init(&[]);
+        assert_eq!(run_init(&mut c, &mut e), (Flow::Next, vec![NONE]));
+        assert_eq!(c.dice.calls, 0);
+        assert_eq!(c.pos.g.bomb, Coord::new(10, 9));
+        assert_eq!(e.p[init_bomb::BOMB], crate::steps::sq_word(Coord::new(10, 9)));
+        let mut c = game();
+        c.pos.g.options &= !opt::BOMB_BOUNCES_ON_EMPTY_SQUARES;
+        give_skill(&mut c, BOMBER, SkillId::Kaboom);
+        let mut e = Entry::new(StepId::RecheckExplodeSkill);
+        assert_eq!(recheck_explode_skill::set_param(&mut e, &Param { key: ParamKey::CatcherId, v: MATE as i32 }), Recv::Pass);
+        assert_eq!(recheck_explode_skill::set_param(&mut e, &Param { key: ParamKey::Skip, v: 0 }), Recv::Pass);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(recheck_explode_skill::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::CatcherId, MATE as i32)]);
     }
 
     /// step_recheck_explode_skill.rs: `skip_by_default_passes_the_catcher_through`,

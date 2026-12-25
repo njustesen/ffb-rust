@@ -24,7 +24,8 @@
 //! 1. the re-rolled action becomes DODGE;
 //! 2. an unused Dodge skill in a REGULAR, BLITZ or pass-block turn mode, with no opposing
 //!    player with tackle zones next to the square left who cancels it (Tackle), is used without
-//!    asking when ending the turn now would not make a team-mate roll for stalling: re-roll
+//!    asking when ending the turn now would not make a team-mate roll for stalling (when it
+//!    would, the dialog of 3 lists the skill): re-roll
 //!    used, the source becomes Dodge, the skill is marked, one more d6 (DODGE_ROLL and
 //!    MODIFIER_CHOICE_OFFERED false are published again);
 //! 3. else the re-roll dialog (`reroll::choice`; a cancelled Dodge is not its skill): the step
@@ -48,7 +49,8 @@
 //! Unported: the answer that chooses modifier skills (`ReRollModifierChoice`, no action for
 //! it) and with it the selected skills, a bare accept of a dialog that lists no re-roll, a
 //! fall with the option
-//! `standFirmNoDropOnFailedDodge` on, a possible stalling roll at step 2 (the route search), a dialog or a bare accept that
+//! `standFirmNoDropOnFailedDodge` on, a stalling roll at step 2 the route search does not
+//! decide, a dialog or a bare accept that
 //! `reroll::choice` does not decide (Pro, a single-die skill), a command other than the two
 //! answers, and no acting player.
 //!
@@ -110,9 +112,33 @@ pub const FIELDS: &[Field] = &[
     Field::flag("usingDivingTackle", USING_DIVING_TACKLE).written(DT_SET),
     Field::bit("reRollUsed", RE_ROLL_USED, 0),
     reroll::action_field(RE_ROLL_USED, RR_SHIFT),
-    reroll::source_field(RE_ROLL_USED, RR_SHIFT),
+    reroll::source_field_named(RE_ROLL_USED, RR_SHIFT, SOURCE_NAMES),
     Field::bit("modifierChoiceOffered", RE_ROLL_USED, OFFERED_BIT),
 ];
+
+/// The step's `reRollSource` names (index + 1): those of `reroll::SOURCE_NAMES` with the
+/// drive bonus re-roll a command names ("Drive Bonus ReRoll", recorded as the command gave it)
+/// in the last code, which is Mesmerising Dance there (it never re-rolls a dodge).
+pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Dodge", "Sure Feet", "Sure Hands", "Pass", "The Ballista", "Drive Bonus ReRoll"];
+/// The [`SOURCE_NAMES`] value of "Drive Bonus ReRoll".
+pub const SRC_DRIVE_BONUS: i16 = 7;
+
+/// The source the engine step records for an accept (`handle_command_1121`: the command's
+/// source, else the bare accept's `bare`), as a [`SOURCE_NAMES`] value; `None` for a named
+/// source the names do not hold (the mascot and Pro compositions).
+pub fn recorded_source(named: u16, bare: i16) -> Option<i16> {
+    use reroll::named;
+    match named {
+        named::NONE => Some(bare),
+        named::TEAM_RE_ROLL => Some(source::TEAM),
+        named::DRIVE_BONUS => Some(SRC_DRIVE_BONUS),
+        n if n & !0xff == named::SKILL && ((n & 0xff) as usize) < SkillId::COUNT => {
+            let s = reroll::source_of_skill(SkillId::ALL[(n & 0xff) as usize]);
+            (s != source::NONE && s != source::MESMERISING_DANCE).then_some(s)
+        }
+        _ => None,
+    }
+}
 pub const UNSET: &[&str] = &[
     "playerIdSingleUseReRoll",
     "usingBreakTackle",
@@ -275,31 +301,53 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     };
     // `set_re_rolled_dodge`, and the source the answer names (none for a decline).
     reroll::set_action(&mut e.p[RE_ROLL_USED], RR_SHIFT, action::DODGE);
+    // `src`: the source the step records; `use_src`: the one it hands to `use_reroll` (which
+    // spends the command's named source first, `reroll::named`).
     let mut src = source::NONE;
+    let mut use_src = source::NONE;
     if accept {
         // Whether the dialog allowed a re-roll (`re_roll_possible` when it was raised: nothing
         // decided, no re-roll used, and DODGE not re-rolled before; the dialog of a failed roll
         // sets the action itself, with no source). One that did not lists the modifier options
-        // alone, and the engine reads a bare accept of it as the team re-roll: not held.
+        // alone (no team property, no skill), and the engine reads a bare accept of it as the
+        // team re-roll ("TRR").
         let allowed = !decided && w & 1 == 0 && (was_action == action::NONE || was_source == source::NONE);
-        if !allowed {
-            return Flow::Unported;
-        }
-        // The bare accept: the offered team re-roll, else the offered re-roll skill. The dialog
-        // is the one `offer_rescue` raised from this position.
-        let (from, _) = from_to(e);
-        src = match reroll::choice(&ctx.pos, action::DODGE, dodge_skill_canceled(&ctx.pos, from)) {
-            Choice::Asked(Bare::Team) => source::TEAM,
-            Choice::Asked(Bare::Skill(skill)) => reroll::source_of_skill(skill),
-            _ => return Flow::Unported,
+        use_src = if !allowed {
+            source::TEAM
+        } else {
+            // The bare accept: the offered team re-roll, else the offered re-roll skill, else
+            // (a dialog the modifier options alone raised) "TRR". The dialog is the one
+            // `offer_rescue` raised from this position.
+            let (from, _) = from_to(e);
+            match reroll::choice(&ctx.pos, action::DODGE, dodge_skill_canceled(&ctx.pos, from)) {
+                Choice::Asked(Bare::Team) | Choice::None => source::TEAM,
+                Choice::Asked(Bare::Skill(skill)) => reroll::source_of_skill(skill),
+                _ => return Flow::Unported,
+            }
+        };
+        src = match recorded_source(ctx.pos.g.named_re_roll, use_src) {
+            Some(s) => s,
+            None => {
+                // A name the payload does not hold (Pro alone, the mascot, a composition): the
+                // step records it only if it waits again, and then the answer is unported.
+                let flow = re_roll_answer(ctx, e, fx, offered, decided, use_src, use_src);
+                return if flow == Flow::Continue { Flow::Unported } else { flow };
+            }
         };
     }
+    re_roll_answer(ctx, e, fx, offered, decided, src, use_src)
+}
+
+/// The re-roll answer of [`command`] past the choice of the source: `src` recorded, `use_src`
+/// handed to `use_reroll`.
+fn re_roll_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, offered: bool, decided: bool, src: i16, use_src: i16) -> Flow {
+    let mut src = src;
     reroll::set_source(&mut e.p[RE_ROLL_USED], RR_SHIFT, src);
     if !(offered && src == source::NONE) {
         if src == source::NONE {
             return fail_dodge(ctx, e, fx);
         }
-        match reroll::use_source(&mut ctx.pos, &mut ctx.dice, src) {
+        match reroll::use_source(&mut ctx.pos, &mut ctx.dice, use_src) {
             None => return Flow::Unported,
             // The Loner roll failed: with the modifier choice offered the die that was rolled
             // is evaluated again, else the dodger falls.
@@ -447,18 +495,21 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
         if !due_to_diving_tackle {
             reroll::set_action(&mut e.p[RE_ROLL_USED], RR_SHIFT, action::DODGE);
             if let (Some(skill), false) = (dodge_skill(pos), canceled) {
-                // The coach decides himself when the fall would cost a team-mate a stalling roll.
+                // The coach decides himself when the fall would cost a team-mate a stalling roll:
+                // then the dialog below lists the skill.
                 match stalling_roll_at_end_of_turn(pos, slot) {
-                    Some(false) => {}
-                    _ => return Flow::Unported,
+                    Some(false) => {
+                        e.p[RE_ROLL_USED] |= 1;
+                        reroll::set_source(&mut e.p[RE_ROLL_USED], RR_SHIFT, reroll::source_of_skill(skill));
+                        // The result of `use_reroll` is not read.
+                        if reroll::use_skill(pos, &mut ctx.dice, slot, skill).is_none() {
+                            return Flow::Unported;
+                        }
+                        return dodge(ctx, e, fx, true);
+                    }
+                    Some(true) => {}
+                    None => return Flow::Unported,
                 }
-                e.p[RE_ROLL_USED] |= 1;
-                reroll::set_source(&mut e.p[RE_ROLL_USED], RR_SHIFT, reroll::source_of_skill(skill));
-                // The result of `use_reroll` is not read.
-                if reroll::use_skill(pos, &mut ctx.dice, slot, skill).is_none() {
-                    return Flow::Unported;
-                }
-                return dodge(ctx, e, fx, true);
             }
         }
         match reroll::choice(pos, action::DODGE, canceled) {
@@ -899,10 +950,18 @@ mod tests {
             c.pos.turn[0].turn_nr = 3;
             c.pos.g.options |= opt::ENABLE_STALLING_CHECK;
         };
-        let mut c = dodger_with(&[2], Some(SkillId::Dodge), 0);
+        // `offer_rescue`: the stalling roll at stake, the re-roll dialog lists the Dodge skill
+        // (`ask_for_rescue` with the uncanceled skill); the bare accept uses it.
+        let mut c = dodger_with(&[2, 6], Some(SkillId::Dodge), 0);
         carrier(&mut c);
         assert_eq!(stalling_roll_at_end_of_turn(&c.pos, 3), Some(true));
-        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        let w = e.p[RE_ROLL_USED];
+        assert_eq!((w & 1, reroll::action_of(w, RR_SHIFT), reroll::source_of(w, RR_SHIFT), c.dice.main_calls()), (0, action::DODGE, source::NONE, 1));
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Next);
+        let w = e.p[RE_ROLL_USED];
+        assert_eq!((w & 1, reroll::source_of(w, RR_SHIFT), c.dice.main_calls()), (1, source::DODGE, 2));
         // Out of reach of the end zone the carrier is not stalling.
         let mut c = dodger_with(&[2, 3], Some(SkillId::Dodge), 0);
         carrier(&mut c);
@@ -1068,6 +1127,32 @@ mod tests {
         assert_eq!(c.dice.main_calls(), 0);
     }
 
+    /// step_move_dodge.rs `handle_command_1121` (`re_roll_source = command_re_roll_source or
+    /// the bare accept's`): what the step records for each named source.
+    #[test]
+    fn the_recorded_source_is_the_commands() {
+        use reroll::named;
+        assert_eq!(recorded_source(named::NONE, source::DODGE), Some(source::DODGE));
+        assert_eq!(recorded_source(named::TEAM_RE_ROLL, source::DODGE), Some(source::TEAM));
+        assert_eq!(recorded_source(named::DRIVE_BONUS, source::TEAM), Some(SRC_DRIVE_BONUS));
+        assert_eq!(recorded_source(named::skill(SkillId::Dodge), source::TEAM), Some(source::DODGE));
+        assert_eq!(recorded_source(named::skill(SkillId::SureFeet), source::TEAM), Some(source::SURE_FEET));
+        for n in [named::TEAM_MASCOT, named::PRO_ALONE, named::NO_SOURCE, named::skill(SkillId::MesmerisingDance), named::skill(SkillId::Block)] {
+            assert_eq!(recorded_source(n, source::TEAM), None, "{n:#x}");
+        }
+        // Such a name is recorded only when the step waits again: an accept naming a source
+        // that spends nothing (`use_named`: false) fails the dodge, natively.
+        for n in [named::TEAM_MASCOT, named::NO_SOURCE] {
+            let mut c = dodger_with(&[1], None, 1);
+            let mut e = entry();
+            assert_eq!(run(&mut c, &mut e), Flow::Continue);
+            let mut fx = Box::new(Fx::new());
+            let flow = crate::steps::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, n as i16, 0), &mut fx);
+            assert!(flow != Flow::Unported && flow != Flow::Continue, "{n:#x} {flow:?}");
+            assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 1));
+        }
+    }
+
     fn break_tackler(rolls: &'static [i32], st: i8, rerolls: i8) -> Box<Ctx<Fixed>> {
         let mut c = dodger_with(rolls, Some(SkillId::BreakTackle), rerolls);
         c.pos.players[3].stats[stat::ST] = st;
@@ -1095,9 +1180,12 @@ mod tests {
             assert_eq!(flow, Flow::Continue, "ST {st} roll {roll}");
             assert_eq!((state(&e), e.p[RE_ROLL_USED] & OFFERED), ((0, action::DODGE, source::NONE), OFFERED));
             assert_eq!(fx.published(2), Some(Param { key: ParamKey::ModifierChoiceOffered, v: 1 }));
-            // The bare accept of a dialog that lists no re-roll is not held; the decline falls
-            // with the skill unused.
-            assert_eq!(answer(&mut c, &mut e.clone(), act::USE_RE_ROLL).0, Flow::Unported);
+            // The bare accept of a dialog that lists no re-roll is "TRR" (`handle_command_1121`),
+            // which finds none: the die is evaluated as it lies and fails, no die drawn. The
+            // decline falls with the skill unused.
+            let mut bare = e.clone();
+            assert_eq!(answer(&mut c, &mut bare, act::USE_RE_ROLL).0, Flow::Goto(Label::STEADY_FOOTING));
+            assert_eq!((state(&bare), c.dice.main_calls()), ((0, action::DODGE, source::NONE), 1));
             assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL).0, Flow::Goto(Label::STEADY_FOOTING));
             assert!(!c.pos.used[3].has(SkillId::BreakTackle));
             assert_eq!(c.dice.main_calls(), 1);
@@ -1114,7 +1202,21 @@ mod tests {
         assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Continue);
         assert_eq!((state(&e), e.p[RE_ROLL_USED] & OFFERED), ((1, action::DODGE, source::TEAM), OFFERED));
         assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 0));
-        assert_eq!(answer(&mut c, &mut e.clone(), act::USE_RE_ROLL).0, Flow::Unported);
+        // The second dialog allows no re-roll: a bare accept is "TRR", which finds none (the
+        // die lies and fails); a named "Drive Bonus ReRoll" is recorded under its own name and
+        // spends the drive bonus re-roll: a fresh die (a 6, the success).
+        assert_eq!(answer(&mut c, &mut e.clone(), act::USE_RE_ROLL).0, Flow::Goto(Label::STEADY_FOOTING));
+        let mut drive = break_tackler(&[4, 4, 6], 3, 1);
+        let mut de = entry();
+        assert_eq!(run(&mut drive, &mut de), Flow::Continue);
+        assert_eq!(answer(&mut drive, &mut de, act::USE_RE_ROLL).0, Flow::Continue);
+        drive.pos.turn[0].rerolls = 1;
+        drive.pos.turn[0].rerolls_pump_up_the_crowd_one_drive = 1;
+        let mut fx = Box::new(Fx::new());
+        let named = Action::new(act::USE_RE_ROLL, reroll::named::DRIVE_BONUS as i16, 0);
+        assert_eq!(crate::steps::command(&mut drive, &mut de, &named, &mut fx), Flow::Next);
+        assert_eq!((reroll::source_of(de.p[RE_ROLL_USED], RR_SHIFT), drive.dice.main_calls()), (SRC_DRIVE_BONUS, 3));
+        assert_eq!((drive.pos.turn[0].rerolls, drive.pos.turn[0].rerolls_pump_up_the_crowd_one_drive), (0, 0));
         assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL).0, Flow::Goto(Label::STEADY_FOOTING));
         assert_eq!(c.dice.main_calls(), 2);
         // A Loner who fails the re-roll roll keeps the die: it fails as it lies, the choice

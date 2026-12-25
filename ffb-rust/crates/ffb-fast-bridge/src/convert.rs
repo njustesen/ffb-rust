@@ -444,33 +444,9 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     if game.using_blast_it == Some(true) {
         return Err("blast it pass state".into());
     }
-    // The bomb steps play the factory defaults of the bomb options (`StepInitBomb`,
-    // `StepRecheckExplodeSkill`, `StepCatchScatterThrowIn`, `StepSpecialEffect`, the bomb
-    // injury type); a game that sets one otherwise is not entered.
-    {
-        use ffb_model::option::game_option_id::GameOptionId as O;
-        for (key, default) in [
-            (O::BOMB_BOUNCES_ON_EMPTY_SQUARES, "true"),
-            (O::CATCH_WORKS_FOR_BOMBS, "false"),
-            (O::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER, "true"),
-            (O::BOMBER_PLACED_PRONE_IGNORES_TURNOVER, "false"),
-            (O::BOMB_USES_MB, "false"),
-        ] {
-            if game.options.get_option_with_default(key).get_value_as_string() != default {
-                return Err("a bomb game option off its default".into());
-            }
-        }
-    }
-    // `StepBlockRoll`'s Brawler arm marks the skill used unless `allowBrawlerOnBothBlocks`; the
-    // fast core plays the default (off).
-    if ffb_model::option::util_game_option::is_option_enabled(game, ffb_model::option::game_option_id::ALLOW_BRAWLER_ON_BOTH_BLOCKS) {
-        return Err("allowBrawlerOnBothBlocks is on".into());
-    }
-    // `StepInitScatterPlayer::swoop_scatter` rolls the distance when `swoopDistance` is 0 (the
-    // default); the fast core plays the default.
-    if ffb_model::option::util_game_option::get_int_option(game, ffb_model::option::game_option_id::SWOOP_DISTANCE) != 0 {
-        return Err("swoopDistance is set".into());
-    }
+    // The bomb options are option bits (`opt::BOMB_*`, `opt::CATCH_WORKS_FOR_BOMBS`), but
+    // `bombUsesMb`: the bb2025 modifier sets ignore `set_use_all`, so it changes nothing.
+    // `swoopDistance` is `Scalars::swoop_distance`.
     let mut board = Board::new(map.id_rank());
     for id in fm.player_coordinates.keys().chain(fm.player_states.keys()) {
         if map.slot(id).is_none() {
@@ -547,6 +523,9 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 (opt::GRAB_CANCELS_SIDESTEP_DURING_BLITZ, id::GRAB_CANCELS_SIDESTEP_DURING_BLITZ),
                 (opt::CLAW_DOES_NOT_STACK, id::CLAW_DOES_NOT_STACK),
                 (opt::MB_STACKS_AGAINST_CHAINSAW, id::MB_STACKS_AGAINST_CHAINSAW),
+                (opt::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER, id::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER),
+                (opt::BOMBER_PLACED_PRONE_IGNORES_TURNOVER, id::BOMBER_PLACED_PRONE_IGNORES_TURNOVER),
+                (opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS, id::ALLOW_BRAWLER_ON_BOTH_BLOCKS),
             ] {
                 if ffb_model::option::util_game_option::is_option_enabled(game, key) {
                     bits |= bit;
@@ -572,6 +551,19 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             if game.options.get("rightStuffCancelsTackle") == Some("true") {
                 bits |= opt::RIGHT_STUFF_CANCELS_TACKLE;
             }
+            // `StepInitBomb`, `StepRecheckExplodeSkill`, `StepCatchScatterThrowIn`:
+            // `get_option_with_default(..).get_value_as_string() == "true"`.
+            {
+                use ffb_model::option::game_option_id::GameOptionId as O;
+                for (bit, key) in [
+                    (opt::BOMB_BOUNCES_ON_EMPTY_SQUARES, O::BOMB_BOUNCES_ON_EMPTY_SQUARES),
+                    (opt::CATCH_WORKS_FOR_BOMBS, O::CATCH_WORKS_FOR_BOMBS),
+                ] {
+                    if game.options.get_option_with_default(key).get_value_as_string() == "true" {
+                        bits |= bit;
+                    }
+                }
+            }
             // `StepCatchScatterThrowIn::handle_failed_catch`.
             if game.options.is_enabled(id::SPIKED_BALL)
                 || game.is_active(ffb_model::model::property::named_properties::NamedProperties::DROPPED_BALL_CAUSES_ARMOUR_ROLL)
@@ -587,6 +579,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         max_players_on_field: {
             use ffb_model::option::{game_option_id as id, util_game_option::get_int_option};
             small(get_int_option(game, id::MAX_PLAYERS_ON_FIELD), "maxPlayersOnField")?
+        },
+        swoop_distance: {
+            use ffb_model::option::{game_option_id as id, util_game_option::get_int_option};
+            small(get_int_option(game, id::SWOOP_DISTANCE), "swoopDistance")?
         },
         max_players_in_wide_zone: {
             use ffb_model::option::{game_option_id as id, util_game_option::get_int_option};
@@ -1227,6 +1223,51 @@ mod tests {
         assert!(refused < ok / 10, "converted {ok}, refused {refused}");
     }
 
+    /// injury_type_bomb_with_modifier.rs `bombUsesMb`: the bb2025 modifier sets ignore
+    /// `set_use_all` (armour_modifiers.rs / injury_modifiers.rs of bb2025), so the option is not
+    /// held; the bomb options and `allowBrawlerOnBothBlocks` are option bits, `swoopDistance`
+    /// a scalar.
+    #[test]
+    fn the_bomb_and_swoop_options_are_held() {
+        use ffb_mechanics::modifiers::armor_modifiers::ArmorModifiers as _;
+        use ffb_mechanics::modifiers::injury_modifiers::InjuryModifiers as _;
+        let names = |use_all: bool| {
+            let mut a = ffb_mechanics::modifiers::bb2025::armor_modifiers::Bb2025ArmorModifiers;
+            a.set_use_all(use_all);
+            let mut i = ffb_mechanics::modifiers::bb2025::injury_modifiers::Bb2025InjuryModifiers;
+            i.set_use_all(use_all);
+            let mut n: Vec<String> = a.values().iter().map(|m| m.get_name().to_owned()).collect();
+            n.extend(i.values().iter().map(|m| m.get_name().to_owned()));
+            n
+        };
+        assert_eq!(names(false), names(true));
+        let g = new_oracle_game(3, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let mut game = g.game().clone();
+        use ffb_model::option::game_option_id as O;
+        let pos = position_of(&game, &map).unwrap();
+        assert_eq!(pos.g.options & (opt::BOMB_BOUNCES_ON_EMPTY_SQUARES | opt::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER),
+            opt::BOMB_BOUNCES_ON_EMPTY_SQUARES | opt::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER);
+        assert_eq!(pos.g.options & (opt::CATCH_WORKS_FOR_BOMBS | opt::BOMBER_PLACED_PRONE_IGNORES_TURNOVER | opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS), 0);
+        assert_eq!(pos.g.swoop_distance, 0);
+        for (key, v) in [
+            (O::BOMB_BOUNCES_ON_EMPTY_SQUARES, "false"),
+            (O::CATCH_WORKS_FOR_BOMBS, "true"),
+            (O::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER, "false"),
+            (O::BOMBER_PLACED_PRONE_IGNORES_TURNOVER, "true"),
+            (O::ALLOW_BRAWLER_ON_BOTH_BLOCKS, "true"),
+            (O::BOMB_USES_MB, "true"),
+            (O::SWOOP_DISTANCE, "3"),
+        ] {
+            game.options.set(key, v);
+        }
+        let pos = position_of(&game, &map).unwrap();
+        assert_eq!(pos.g.options & (opt::BOMB_BOUNCES_ON_EMPTY_SQUARES | opt::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER), 0);
+        assert_eq!(pos.g.options & (opt::CATCH_WORKS_FOR_BOMBS | opt::BOMBER_PLACED_PRONE_IGNORES_TURNOVER | opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS),
+            opt::CATCH_WORKS_FOR_BOMBS | opt::BOMBER_PLACED_PRONE_IGNORES_TURNOVER | opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS);
+        assert_eq!(pos.g.swoop_distance, 3);
+    }
+
     /// A change of each kind in the engine's game shows in the diff.
     /// What `ffb_fast::reroll` takes from the engine's skill tables: the re-roll skills are
     /// usable every turn (the dialog then drops the team properties), and the sources are
@@ -1251,6 +1292,16 @@ mod tests {
         let mut obj = serde_json::Map::new();
         ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some("TRR"), None);
         assert_eq!(obj["reRollSource"], reroll::SOURCE_NAMES[source::TEAM as usize - 1]);
+        // StepMoveDodge records the source a command names (`handle_command_1121`): its own
+        // list holds "Drive Bonus ReRoll" in the last code, the others as `SOURCE_NAMES`.
+        use ffb_fast::steps::move_dodge;
+        let mut obj = serde_json::Map::new();
+        ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some("Drive Bonus ReRoll"), None);
+        assert_eq!(obj["reRollSource"], move_dodge::SOURCE_NAMES[move_dodge::SRC_DRIVE_BONUS as usize - 1]);
+        assert_eq!(move_dodge::SOURCE_NAMES[..6], reroll::SOURCE_NAMES[..6]);
+        let mut obj = serde_json::Map::new();
+        ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some("Team ReRoll"), None);
+        assert_eq!(obj["reRollSource"], move_dodge::SOURCE_NAMES[source::TEAM as usize - 1]);
     }
 
     /// What the fast pass step takes from the engine's skill tables: which skill of regular

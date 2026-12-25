@@ -496,6 +496,20 @@ pub mod opt {
     pub const ALLOW_SPECIAL_ACTIONS_FROM_PRONE: u32 = 1 << 17;
     /// `rightStuffCancelsTackle` is "true" (`StepBlockChoice`: `options.get(..) == Some("true")`).
     pub const RIGHT_STUFF_CANCELS_TACKLE: u32 = 1 << 18;
+    /// `bombBouncesOnEmptySquares` is "true" (`get_option_with_default`, factory default "true":
+    /// `StepInitBomb`, `StepRecheckExplodeSkill`).
+    pub const BOMB_BOUNCES_ON_EMPTY_SQUARES: u32 = 1 << 19;
+    /// `catchWorksForBombs` is "true" (`get_option_with_default`, default "false":
+    /// `StepCatchScatterThrowIn`, the Catch re-roll of a bomb).
+    pub const CATCH_WORKS_FOR_BOMBS: u32 = 1 << 20;
+    /// `bombTeamMateKnockDownCausesTurnover` (`is_option_enabled`, default on:
+    /// `StepSpecialEffect`).
+    pub const BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER: u32 = 1 << 21;
+    /// `bomberPlacedProneIgnoresTurnover` (`is_option_enabled`, default off:
+    /// `StepSpecialEffect`).
+    pub const BOMBER_PLACED_PRONE_IGNORES_TURNOVER: u32 = 1 << 22;
+    /// `allowBrawlerOnBothBlocks` (`is_option_enabled`, default off: `StepBlockRoll`).
+    pub const ALLOW_BRAWLER_ON_BOTH_BLOCKS: u32 = 1 << 23;
 }
 
 /// `Scalars::chainsaw_turnover`: the value of the option CHAINSAW_TURNOVER as
@@ -691,6 +705,9 @@ pub struct Scalars {
     pub max_players_on_field: i8,
     pub max_players_in_wide_zone: i8,
     pub min_players_on_los: i8,
+    /// The game option `swoopDistance` (`get_int_option`; 0, the default, rolls the distance:
+    /// `StepInitScatterPlayer::swoop_scatter`). Fixed for a game.
+    pub swoop_distance: i8,
     /// `team_home.players.len()`, `team_away.players.len()`. A raised player is appended to
     /// his team's list (`steps::apothecary`, `UtilServerInjury::raise_player`): one more, in
     /// the slot after the others (`Raise::slot`).
@@ -1125,11 +1142,13 @@ impl Position {
                 ball_moving: false,
                 ball_in_play: false,
                 out_of_bounds: false,
-                options: 0,
+                // The factory defaults of the options a bit stands for "on" by default.
+                options: opt::BOMB_BOUNCES_ON_EMPTY_SQUARES | opt::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER,
                 moles: [false; 2],
                 max_players_on_field: 11,
                 max_players_in_wide_zone: 2,
                 min_players_on_los: 3,
+                swoop_distance: 0,
                 team_players: [0; 2],
                 raised: [false; 2],
                 kicking_swarmers: 0,

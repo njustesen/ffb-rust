@@ -1,7 +1,8 @@
 //! bb2025 `StepSpecialEffect`: `ffb-engine/src/step/bb2025/special/step_special_effect.rs`, the
 //! first step of the SpecialEffect sequence, for the bomb (DWARFEN_GRIT and
-//! BOMB_TURNOVER_WHEN_DOWN on, the bomb game options at their defaults: the convert refuses
-//! others).
+//! BOMB_TURNOVER_WHEN_DOWN on; the options `bombTeamMateKnockDownCausesTurnover` and
+//! `bomberPlacedProneIgnoresTurnover` decide the suppression of the turnover,
+//! [`suppress_end_turn`]).
 //!
 //! No player: the next step. Else whether the player stands (not prone or stunned) and is
 //! active is read first; with `rollForEffect` one d6, the effect works on 4 or more, else the
@@ -28,7 +29,8 @@ use crate::props::prop;
 use crate::rules::Ctx;
 use crate::seqs::special_effect_key;
 use crate::stack::Entry;
-use crate::state::Position;
+use crate::geom::Coord;
+use crate::state::{opt, Position};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_FAILURE: usize = 0;
@@ -85,11 +87,33 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     Flow::Next
 }
 
-/// `causes_turnover` (BOMB_TURNOVER_WHEN_DOWN; the suppression is off with the default
-/// options): a standing player of the bomb's team in BOMB_HOME and BOMB_AWAY, else of the
-/// playing team.
+/// `suppress_end_turn` of the bomb branch: with `bombTeamMateKnockDownCausesTurnover` off,
+/// suppressed unless the player hit is of the bomb's team (BOMB_HOME / BOMB_HOME_BLITZ, the
+/// away twins) and on the ball's square (the player's square, (0,0) off the pitch); then the
+/// original bombardier hit is never suppressed unless `bomberPlacedProneIgnoresTurnover`.
+pub fn suppress_end_turn(pos: &Position, slot: Slot) -> bool {
+    let mut suppress = false;
+    if pos.g.options & opt::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER == 0 {
+        let from_bomb_team = match pos.g.turn_mode {
+            TurnMode::BombHome | TurnMode::BombHomeBlitz => is_home_slot(slot),
+            TurnMode::BombAway | TurnMode::BombAwayBlitz => !is_home_slot(slot),
+            _ => false,
+        };
+        let at = pos.board.coord(slot);
+        let at = if at.is_none() { Coord::new(0, 0) } else { at };
+        let has_ball = pos.g.ball.is_some() && pos.g.ball == at;
+        suppress = !(from_bomb_team && has_ball);
+    }
+    if slot == pos.g.original_bombardier && pos.g.options & opt::BOMBER_PLACED_PRONE_IGNORES_TURNOVER == 0 {
+        suppress = false;
+    }
+    suppress
+}
+
+/// `causes_turnover` (BOMB_TURNOVER_WHEN_DOWN): not standing or [`suppress_end_turn`], none;
+/// else a player of the bomb's team in BOMB_HOME and BOMB_AWAY, else of the playing team.
 pub fn causes_turnover(pos: &Position, slot: Slot, is_standing: bool) -> bool {
-    if !is_standing {
+    if !is_standing || suppress_end_turn(pos, slot) {
         return false;
     }
     match pos.g.turn_mode {
@@ -215,6 +239,28 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut step(BOMBER, false), &mut fx), Flow::Next);
         assert!(matches!(context(&fx), Some(Sfc::DropFromBomb { .. })));
+    }
+
+    /// `bomb_original_bombardier_is_same_as_player_and_option_disabled_suppresses_end_turn` and
+    /// the option arms of the bomb branch: with `bombTeamMateKnockDownCausesTurnover` off a hit
+    /// is suppressed unless the player of the bomb's team holds the ball; the bombardier is
+    /// never suppressed unless `bomberPlacedProneIgnoresTurnover`.
+    #[test]
+    fn the_bomb_options_suppress_the_turnover() {
+        let mut c = game(1);
+        assert!(!suppress_end_turn(&c.pos, MATE));
+        c.pos.g.options &= !opt::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER;
+        assert!(suppress_end_turn(&c.pos, MATE) && !causes_turnover(&c.pos, MATE, true));
+        assert!(suppress_end_turn(&c.pos, OPP));
+        c.pos.g.ball = c.pos.board.coord(MATE);
+        assert!(!suppress_end_turn(&c.pos, MATE) && causes_turnover(&c.pos, MATE, true));
+        // The bombardier, not on the ball.
+        assert!(!suppress_end_turn(&c.pos, BOMBER));
+        c.pos.g.options |= opt::BOMBER_PLACED_PRONE_IGNORES_TURNOVER;
+        assert!(suppress_end_turn(&c.pos, BOMBER) && !causes_turnover(&c.pos, BOMBER, true));
+        // With the team-mate option on, the bomber option changes nothing.
+        c.pos.g.options |= opt::BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER;
+        assert!(!suppress_end_turn(&c.pos, BOMBER) && causes_turnover(&c.pos, BOMBER, true));
     }
 
     /// `causes_turnover` (BOMB_TURNOVER_WHEN_DOWN): a standing player of the bomb's team, in

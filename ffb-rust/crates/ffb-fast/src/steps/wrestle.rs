@@ -7,11 +7,12 @@
 //! it, REVERT_END_TURN goes out for an attacker with the ball and both players are placed
 //! prone (`injury::drop_player`), the defender first.
 //!
-//! A Ball and Chain attacker takes his own injury instead of going prone (`drop_player`).
+//! A Ball and Chain player takes his own injury instead of going prone (`drop_player`); a Ball
+//! and Chain defender then takes a second one with the attacker as its attacker
+//! (`injury::handle_ball_and_chain_hit`, kind BALL_AND_CHAIN_HIT), after the attacker's drop.
 //!
-//! Unported: a Ball and Chain defender (`drop_both` adds a second Ball and Chain injury with
-//! the attacker as its attacker, which no injury kind holds), a Ball and Chain attacker whose
-//! injury `injury::handle_ball_and_chain` does not hold, any command but the skill-use answer.
+//! Unported: a Ball and Chain player whose injury `injury::handle_ball_and_chain` does not
+//! hold, any command but the skill-use answer.
 //!
 //! Payload: the old defender state (`PlayerState` id) and the two answers (value + 1, 0 = not
 //! asked). Nothing is consumed.
@@ -19,7 +20,7 @@
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
 use crate::enums::{ApothecaryMode, ParamKey, PlayerAction, SkillId};
-use crate::injury::drop_player;
+use crate::injury::{drop_player, handle_ball_and_chain_hit};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::PState;
@@ -77,12 +78,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     // `performWrestle`: REVERT_END_TURN for an attacker with the ball, then both players are
-    // placed prone, the defender first (`drop_both`; a Ball and Chain player is not held).
-    // A Ball and Chain defender gets a second injury of his type with the attacker as its
-    // attacker (`drop_both`), which no kind holds.
-    if defender != NO_SLOT && pos.players[defender as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) {
-        return Flow::Unported;
-    }
+    // placed prone, the defender first (`drop_both`; a Ball and Chain player takes his own
+    // injury instead). A Ball and Chain defender (still on his square) then gets a second
+    // injury of his type with the attacker as its attacker (`handle_ball_and_chain_hit`).
     if has_ball(pos, attacker) {
         fx.publish(ParamKey::RevertEndTurn, 1);
     }
@@ -91,6 +89,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if drop_player(ctx, fx, attacker, true, ApothecaryMode::Attacker).is_err() {
         return Flow::Unported;
+    }
+    if defender != NO_SLOT
+        && ctx.pos.players[defender as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
+        && ctx.pos.board.coord(defender) != crate::geom::Coord::NONE
+    {
+        let Some(injury) = handle_ball_and_chain_hit(ctx, attacker, defender) else { return Flow::Unported };
+        fx.publish(ParamKey::InjuryResult, injury.pack());
     }
     Flow::Next
 }
@@ -215,6 +220,33 @@ mod tests {
         // Another command is not held.
         let (mut c, mut e) = game(&[3]);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// wrestle_behaviour.rs `drop_both`: a Ball and Chain defender takes his own injury
+    /// (`drop_player_rng`, no attacker), the attacker goes prone, then the defender's second
+    /// Ball and Chain injury with the attacker as its attacker goes out (injury_type_ball_and_chain.rs
+    /// `attacker_id_stored_in_context`): two INJURY_RESULTs, each a D16 and a D6.
+    #[test]
+    fn a_ball_and_chain_defender_takes_two_injuries() {
+        use crate::injury::{kind, Injury};
+        use crate::pstate::PRONE;
+        let (mut c, mut e) = game(&[3]);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::BallAndChain);
+        c.pos.players[40].set_skills(skills);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Next);
+        assert_eq!(c.dice.calls, 4);
+        let first = fx.published(0).expect("the defender's own injury");
+        let second = fx.published(1).expect("the injury with the attacker");
+        assert!(fx.published(2).is_none());
+        assert_eq!((first.key, second.key), (ParamKey::InjuryResult, ParamKey::InjuryResult));
+        let (a, b) = (Injury::unpack(first.v).expect("a result"), Injury::unpack(second.v).expect("a result"));
+        assert_eq!((a.kind, a.attacker, a.defender, a.armor_broken), (kind::BALL_AND_CHAIN, NO_SLOT, 40, true));
+        assert_eq!((b.kind, b.attacker, b.defender, b.mode), (kind::BALL_AND_CHAIN_HIT, 3, 40, ApothecaryMode::Defender));
+        assert!(b.is_casualty());
+        assert_eq!(c.pos.board.state(3).map(|s| s.base()), Some(PRONE));
+        assert_ne!(c.pos.board.state(40).map(|s| s.base()), Some(PRONE));
     }
 
     /// The defender is not asked without tackle zones before the block, nor against a

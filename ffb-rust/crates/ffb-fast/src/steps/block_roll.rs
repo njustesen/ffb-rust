@@ -16,8 +16,8 @@
 //!
 //! The Brawler re-roll (`UseBrawler`): the source "Brawler"; the step runs again: `use_reroll`
 //! (the skill branch, `reroll::use_skill`); when it worked, Brawler (`canRerollSingleBothDown`)
-//! is marked used (the option `allowBrawlerOnBothBlocks` is off: a game with it on is not
-//! entered), one block die is drawn and put in place of the first Both Down
+//! is marked used unless the option `allowBrawlerOnBothBlocks` (`opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS`)
+//! is on, one block die is drawn and put in place of the first Both Down
 //! (`handle_implicit_reroll_index`; the index becomes the die index); when it did not, the dice
 //! stay. The Pro re-roll (`UseProReRollForBlock`): the source "Pro" and the die index; the step
 //! runs again: `use_reroll` (`reroll::use_pro`: the used-Pro bit and the Pro roll); when it
@@ -49,7 +49,7 @@ use crate::props::prop;
 use crate::reroll::{self, action};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{ap, stat, Position};
+use crate::state::{ap, opt, stat, Position};
 use crate::steps::{pack_dice, packed_die, Field, FieldKind};
 
 pub const NR_OF_DICE: usize = 0;
@@ -294,7 +294,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     Some(true) => {}
                 }
                 if let Some(s) = marked {
-                    reroll::mark_skill_used(pos, slot, s);
+                    if pos.g.options & opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS == 0 {
+                        reroll::mark_skill_used(pos, slot, s);
+                    }
                 }
                 implicit_re_roll(ctx, e, 2);
                 return Flow::Continue;
@@ -703,6 +705,22 @@ mod tests {
         let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, pack_dice(&[2]));
         assert_eq!(command(&mut c, &mut e, &brawl, &mut Box::new(Fx::new())), Flow::Continue);
         assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (0, pack_dice(&[2])));
+    }
+
+    /// step_block_roll.rs, the Brawler arm of the re-roll: with `allowBrawlerOnBothBlocks` on
+    /// `mark_skill_used(BRAWLER)` is skipped; the re-roll itself (`use_reroll`, which marks a
+    /// tracked skill only) still draws the die.
+    #[test]
+    fn allow_brawler_on_both_blocks_leaves_brawler_unmarked() {
+        let mut c = game();
+        c.pos.g.options |= opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS;
+        skill(&mut c, ATT, SkillId::Brawler);
+        let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 2).with(BLOCK_ROLL, pack_dice(&[2, 6]));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_BRAWLER, 0, 0), &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(c.dice.calls, 1);
+        let tracked = reroll::tracked(SkillId::Brawler);
+        assert_eq!(c.pos.acting.used_skills.has(SkillId::Brawler), tracked);
+        assert_eq!(c.pos.used[ATT as usize].has(SkillId::Brawler), tracked);
     }
 
     /// engine: step_block_roll.rs::pro_rerolls_single_die_at_die_index,

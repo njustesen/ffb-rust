@@ -31,11 +31,11 @@ Plain lines are the old jobs: same game, same cache path and identity.
 |---|---|---|---|---|---|---|---|---|
 | bias (`--coverage-bias 1`, 123 mirrors) | 123 | 492 | 339,903 | 97.95 | 0 | 0 | 8 | SecureTheBall activation 4,580; Mvp PlayerChoice 968; ApplyKickoffResult 708 (+348 players at coordinates, 158 PlayerChoice) |
 | skill (`_sk`/`_st` mirrors + star hire) | 44 | 862 | 641,730 | 99.94 | 0 | 0 | 5 | chomped players on the field 275; DropFallingPlayers 17; InitSelecting 17 |
-| options (one option off its default per cell) | 50 | 1,000 | 762,126 | 85.56 | 0 | 0 | 8 | bomb game option off its default 72,182; allowBrawlerOnBothBlocks 15,068; swoopDistance 14,088; DropFallingPlayers 7,585 |
+| options (one option off its default per cell; 12-25 re-run `cov_options_r2`, confirmed on the final code by `cov_options_r3`, the bomb options, `allowBrawlerOnBothBlocks` and `swoopDistance` held) | 50 | 1,000 | 762,126 | 98.88 (was 85.56) | 0 | 0 | 8 | DropFallingPlayers 7,447 (Saboteur, 7,434 of them in the 8 stopped games); Foul 279 (foul_unheld options); InitInducement 51; KickoffScatterRollAskAfter 44; Referee 43; bombardier SPP (SpecialEffect / bombForSpp) ~130 |
 | star (all bb2025 cells of starjobs w1-3) | 1,640 | 6,560 | 4,994,937 | 99.82 | 0 | 0 | 68 | chomped players 2,333; DropFallingPlayers 727; kegHit injury 707; Apothecary 626; tracked skill enhancement 554 |
-| inducement (bias 1, 2,000,000 cash) | 10 | 200 | 115,757 | 87.04 | **78** | 0 | 10 | DropFallingPlayers 8,611; SecureTheBall 1,347; UseInducement 805; Foul 457; WeatherMage 397; Wizard 378 |
+| inducement (bias 1, 2,000,000 cash; 12-25 re-run `cov_inducement_r4` on the final code, was 115,757 decisions, 87.04 %, **78** differences) | 10 | 200 | 149,218 | 82.74 | 0 | 0 | 20 | DropFallingPlayers 19,267 (Saboteur, almost all in the 18 Saboteur-stopped games); SecureTheBall 1,618; UseInducement 805; Foul 553; WeatherMage 397; Wizard 378; Bribes argue state 372; Mvp PlayerChoice 360 |
 | inducement_same (+ `--hire-same-star`) | 1 | 20 | 14,177 | 93.22 | 0 | 0 | 0 | SecureTheBall 207; foulForSpp injury 181; UseInducement 80 |
-| full matrix (`full.txt`, ledger) | 3,403 | 13,612 | 10,310,090 | 100.00 (213 hand-backs) | 0 | 0 | 123 | Pushback 48; HailMaryPass activation 26; Intercept 19; HailMaryPass 16 |
+| full matrix (`full.txt`; 12-25 re-run `od12_final` on the final code, was 213 hand-backs) | 3,403 | 13,612 | 10,310,090 | 100.00 (0 hand-backs) | 0 | 0 | 123 | none |
 
 The full matrix gives the verdicts of f91789c5c unchanged: 13,612 games, 10,310,090 decisions,
 213 hand-backs, 0 differences.
@@ -44,7 +44,10 @@ The full matrix gives the verdicts of f91789c5c unchanged: 13,612 games, 10,310,
 the Juggernaut / Saboteur / Kaboom / Safe Pass `UseSkill` loop); 4 star games ended with "the
 engine has no prompt and the game is not finished". Neither is a difference.
 
-## The one difference: the Team Mascot use after half time (78 games)
+## The one difference: the Team Mascot use after half time (78 games) — fixed 12-25
+
+Fixed on the port branch (the half-time refresh of the mascot bit); the 12-25 re-run of the
+inducement set (`cov_inducement_r2`) has 0 differences. The record below is kept as it was.
 
 All 78 games of the inducement set (no other set) differ in one way: at the first decision of
 the second half the fast core's `TurnData.inducements` lacks bit `ind::MASCOT` (value 8,
@@ -122,7 +125,10 @@ Options: never off their default (55): the 47 `inducement*Cost`/`*Max` numbers, 
 values only). Off their default but always handed back (7): `allowBrawlerOnBothBlocks`,
 `swoopDistance` and the five bomb options (`bomberPlacedProneIgnoresTurnover`,
 `bombTeamMateKnockDownCausesTurnover`, `bombUsesMb`, `catchWorksForBombs`,
-`bombBouncesOnEmptySquares`): the fast core refuses them.
+`bombBouncesOnEmptySquares`): the fast core refused them. (12-25: no longer refused: the four
+bomb options that change bb2025 play and `allowBrawlerOnBothBlocks` are option bits, `opt::*`,
+`swoopDistance` is `Scalars::swoop_distance`, and `bombUsesMb` changes nothing in bb2025, the
+modifier sets ignoring `set_use_all`. The merged ledger above predates this.)
 
 Prayers: all 16 results rolled (20-42 each), all handed back (the `Prayer` step is not ported).
 

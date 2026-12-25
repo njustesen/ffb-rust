@@ -306,6 +306,7 @@ fields!(Scalars {
     max_players_on_field,
     max_players_in_wide_zone,
     min_players_on_los,
+    swoop_distance,
     team_players,
     raised,
     kicking_swarmers,
@@ -758,6 +759,7 @@ mod tests {
             q.g.options = r.next() as u32;
             q.g.raised = [r.bit(), r.bit()];
             q.g.chainsaw_turnover = r.below(4) as u8;
+            q.g.swoop_distance = r.byte() as i8;
             q.g.trap_doors = r.bit();
             q.g.pregame.team_value = [r.next() as i32, r.next() as i32];
             q.g.pregame.free_cash = r.next() as i32;

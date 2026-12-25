@@ -60,7 +60,8 @@
 //! a player with the spiked ball; and the Quick Bite at the end of the step (below).
 //!
 //! The Catch skill (`CatchBehaviour`'s hook on the first failed attempt: the action CATCH, the
-//! source Catch): on a bomb no re-roll; where `may_use_skill_re_roll_automatically` holds (not a
+//! source Catch): on a bomb no re-roll unless `catchWorksForBombs` (`opt::CATCH_WORKS_FOR_BOMBS`);
+//! where `may_use_skill_re_roll_automatically` holds (not a
 //! loose ball or a missed pass, no stalling roll at the end of the turn) the catch is rolled
 //! again with the skill at once; otherwise the step waits on the dialog with Catch as its skill
 //! (Catch is usable every turn, so it lists no team re-roll; a catcher with Pro is not decided)
@@ -496,14 +497,14 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
         }
         if p.has_skill(SkillId::Catch) {
             // `CatchBehaviour`'s hook on the first attempt: the re-rolled action CATCH with the
-            // source Catch; the re-roll is available unless it is a bomb (CATCH_WORKS_FOR_BOMBS
-            // is off).
+            // source Catch; the re-roll is available unless it is a bomb and CATCH_WORKS_FOR_BOMBS
+            // is off (the hook stops the processing: no other offer either).
             if rerolled {
                 return final_failure(ctx, e, catcher, m);
             }
             reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::CATCH);
             reroll::set_source(&mut e.p[STATE], RR_SHIFT, src::CATCH);
-            if is_bomb_mode(m) {
+            if is_bomb_mode(m) && pos.g.options & opt::CATCH_WORKS_FOR_BOMBS == 0 {
                 return final_failure(ctx, e, catcher, m);
             }
             match may_use_skill_re_roll_automatically(pos, m) {
@@ -1417,6 +1418,41 @@ pub(crate) mod tests {
         r.c.pos.board.set_state(HOME, crate::pstate::PState(crate::pstate::STANDING | crate::pstate::BIT_ACTIVE));
         if reroll::pro_available(&r.c.pos, HOME) != Some(false) {
             assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER), &mut fx), Flow::Unported);
+        }
+    }
+
+    /// step_catch_scatter_throw_in.rs `catch_ball_1121` with the option CATCH_WORKS_FOR_BOMBS
+    /// (`catch_re_roll_available = reroll_catch && (!mode.is_bomb() || catch_works_for_bombs)`):
+    /// a Catch player who fails to catch the bomb gets no re-roll with the option off (one die,
+    /// the bomb moving on his square), and with it on the step waits with the action CATCH and
+    /// the source Catch (a CATCH_BOMB never uses the skill by itself).
+    #[test]
+    fn a_failed_bomb_catch_re_rolls_only_with_catch_works_for_bombs() {
+        let seed = (0..64).find(|s| first_d6(*s) == 1).unwrap();
+        let at = Coord::new(10, 7);
+        for works in [false, true] {
+            let mut r = rig(seed);
+            place(&mut r.c.pos, HOME, at, STANDING);
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(SkillId::Catch);
+            r.c.pos.players[HOME as usize].set_skills(skills);
+            r.c.pos.g.bomb = at;
+            r.c.pos.g.bomb_moving = true;
+            if works {
+                r.c.pos.g.options |= opt::CATCH_WORKS_FOR_BOMBS;
+            }
+            let mut e = step(mode::CATCH_BOMB);
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut r.c, &mut e, &mut fx);
+            assert_eq!(r.c.dice.calls, 1);
+            if works {
+                assert_eq!(flow, Flow::Continue);
+                assert_eq!(e.p[STATE] & AWAITING, AWAITING);
+                assert_eq!((reroll::action_of(e.p[STATE], RR_SHIFT), reroll::source_of(e.p[STATE], RR_SHIFT)), (action::CATCH, src::CATCH));
+            } else {
+                assert_eq!(flow, Flow::Next);
+                assert_eq!((r.c.pos.g.bomb, r.c.pos.g.bomb_moving), (at, true));
+            }
         }
     }
 
