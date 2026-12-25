@@ -90,7 +90,7 @@ fn crate_dir(name: &str) -> PathBuf {
 #[test]
 fn no_fast_crate_can_start_a_process() {
     let own = Path::new(file!()).file_name().unwrap().to_owned();
-    for name in ["ffb-fast", "ffb-fast-bridge", "ffb-fast-host", "ffb-search"] {
+    for name in ["ffb-fast", "ffb-fast-bridge", "ffb-fast-host", "ffb-search", "ffb-fast-start", "ffb-fast-io"] {
         let mut files = Vec::new();
         rust_files(&crate_dir(name), &mut files);
         for file in files {

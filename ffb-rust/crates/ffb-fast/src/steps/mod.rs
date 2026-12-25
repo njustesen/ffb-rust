@@ -193,6 +193,12 @@ pub mod setup;
 pub mod buy_inducements;
 pub mod prayers;
 pub mod riotous_rookies;
+// The standalone start of a game (F12.27).
+pub mod buy_inducements_start;
+pub mod init_start_game;
+pub mod petty_cash;
+pub mod spectators;
+pub mod weather;
 
 /// How a JSON field of an engine step maps to a payload word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -613,7 +619,11 @@ wired! {
     NextStep => next_step,
     ConsumeParameter => consume_parameter,
     SpecialEffect => special_effect,
-    BuyInducements => buy_inducements,
+    BuyInducements => buy_inducements_start,
+    InitStartGame => init_start_game,
+    Spectators => spectators,
+    Weather => weather,
+    PettyCash => petty_cash,
     RiotousRookies => riotous_rookies,
     Prayers => prayers,
     WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf,

@@ -9,6 +9,8 @@ members = [
     "crates/ffb-server",
     "crates/ffb-fast",
     "crates/ffb-fast-bridge",
+    "crates/ffb-fast-start",
+    "crates/ffb-fast-io",
 ]
 resolver = "2"
 

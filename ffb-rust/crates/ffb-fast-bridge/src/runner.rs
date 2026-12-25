@@ -2100,8 +2100,26 @@ pub fn diff_game_with(
 /// `cache.rs`). `Err`: the side could not answer a question (a recording that lacks it); the
 /// ledger then holds a part of the game.
 pub(crate) fn diff_game_on(seed: u64, s: &mut impl EngineSide, ledger: &mut Ledger) -> Result<(), Miss> {
+    diff_game_from(seed, s, ledger, None, None)
+}
+
+/// [`diff_game_on`] with the fast game given from its start (F12.27, the standalone start):
+/// `first` is compared with the engine from decision 0 on and is never entered from the engine
+/// again (a decision the fast game cannot answer ends the game, as an out reason). `sink`
+/// collects the fast actions applied.
+pub(crate) fn diff_game_from(
+    seed: u64,
+    s: &mut impl EngineSide,
+    ledger: &mut Ledger,
+    first: Option<Fast>,
+    mut sink: Option<&mut Vec<Action>>,
+) -> Result<(), Miss> {
     let mut fx = Box::new(Fx::new());
-    let mut fast: Option<Fast> = None;
+    let standalone = first.is_some();
+    if standalone {
+        ledger.entered += 1;
+    }
+    let mut fast: Option<Fast> = first;
     let mut map: Option<SlotMap> = None;
     ledger.games += 1;
     let mut out = |ledger: &mut Ledger, why: String| *ledger.out.entry(why).or_default() += 1;
@@ -2177,6 +2195,9 @@ pub(crate) fn diff_game_on(seed: u64, s: &mut impl EngineSide, ledger: &mut Ledg
                     return Ok(());
                 }
             }
+        } else if standalone {
+            out(ledger, "standalone: the fast game cannot go on".into());
+            break;
         } else {
             match enter_view(&view, seed, mp) {
                 Ok(f) => {
@@ -2243,6 +2264,9 @@ pub(crate) fn diff_game_on(seed: u64, s: &mut impl EngineSide, ledger: &mut Ledg
             let mapped = action_of(&action, mp);
             let played = mapped.is_some();
             let kind = mapped.map_or(0, |a| a.kind);
+            if let (Some(p), Some(a)) = (sink.as_deref_mut(), mapped) {
+                p.push(a);
+            }
             let halt = match mapped {
                 Some(a) => f.m.apply::<Rules>(&mut f.ctx, a, &mut fx),
                 None => {

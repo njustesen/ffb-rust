@@ -177,6 +177,11 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::BuyInducements, &[]),
     (StepId::RiotousRookies, &[]),
     (StepId::Prayers, &[K::TvHome, K::TvAway, K::PrayersBoughtHome, K::PrayersBoughtAway]),
+    // The standalone start (F12.27).
+    (StepId::InitStartGame, &[]),
+    (StepId::Spectators, &[]),
+    (StepId::Weather, &[]),
+    (StepId::PettyCash, &[]),
 ];
 
 const fn build() -> [StepSet; K::COUNT] {

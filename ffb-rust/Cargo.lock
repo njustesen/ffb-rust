@@ -659,12 +659,29 @@ version = "0.1.0"
 dependencies = [
  "ffb-engine",
  "ffb-fast",
+ "ffb-fast-io",
+ "ffb-fast-start",
  "ffb-mechanics",
  "ffb-model",
  "ffb-parity",
  "serde_json",
  "sha2",
  "zstd",
+]
+
+[[package]]
+name = "ffb-fast-io"
+version = "0.1.0"
+dependencies = [
+ "ffb-fast-start",
+ "serde_json",
+]
+
+[[package]]
+name = "ffb-fast-start"
+version = "0.1.0"
+dependencies = [
+ "ffb-fast",
 ]
 
 [[package]]

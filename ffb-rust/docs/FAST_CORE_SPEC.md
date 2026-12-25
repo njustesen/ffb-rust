@@ -1542,6 +1542,10 @@ the batch's stars), native in the ledger.
   specifications, options and a seed, with no existing-engine object in the process. **Dep:**
   F12.1–F12.26, F7.1. **Done:** the game equals the bridged game at every decision on
   D(mirror25). (M)
+  Status 12-25: `ffb_fast_start::start` (P1-P10 of `docs/fast/PREGAME_DESIGN.md`, no purchases)
+  in `crates/ffb-fast-start` and `crates/ffb-fast-io`; 189 whole games from the start, 0
+  differences (`docs/fast/STANDALONE_START.md`). Open: purchases (P11-P13), advancement
+  skills, stars, the full D(mirror25) run.
 
 ### F13 — Legal actions and routes
 
