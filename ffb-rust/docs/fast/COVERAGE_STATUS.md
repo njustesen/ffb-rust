@@ -6,6 +6,64 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 fifth re-run: tracked skill enhancements, the star players' secret weapons, the blitz block question
+
+Every set re-run with `--threads 12 --cache D:/ffb_fast/cache` (runs `cov8_*`; the bridge
+changes moved the keys, so each set recorded live once; star `cov8_star2`), the ledger runs
+`cov8_*_ledger` live, the merge `cov8_merge.txt`. What changed:
+
+- Tracked skill enhancements (the convert.rs refusal "a tracked skill enhancement"): the player
+  table names the enhancement (`players::Grant`: slot and skill) and leads to the table without
+  it (`TableX::build_granted`, `Players::ungrant`); the bridge builds both from the engine's
+  player (`player_split`: one enhancement of Frenzied Rush, Slashing Nails, Shot to Nothing or
+  Incorporeal, the base by `remove_enhancements(skill name)`), codec.rs writes it with the table
+  (randomized test), the diff compares it. `end_feeding::remove_tracked_effects` is
+  `mark_skills_tracked_outside_of_activation_and_remove_effects`: StepEndFeeding (always) and
+  StepRemoveTargetSelectionState (not retaining) switch to the base table and mark the skill
+  used when the player has acted. The fast paths `plain_end` / `action_tail` leave a granted
+  table to the machine. The grants themselves (SelectBlitzTarget's skill use, InitSelecting's
+  Shot to Nothing and Incorporeal) are still handed back.
+- StepEndTurn: `playerIdsArgued` / `playerIdsFailedBribe` were a bit a team slot in one word,
+  which did not reach the star players (team slot 16 and up). Payload word change: up to three
+  players a word, team slot + 1 in five bits each (`end_turn::set_word` / `set_bits`); the
+  bridge's `FieldKind::TeamSet` loader packs the same way and refuses a fourth player.
+- StepInitSelecting `blitz_block_skill_pending` (in no JSON): inferred exactly
+  (`blitz_block_skill`: a selected target and a CAN_ADD_BLOCK_DIE skill unused by the player and
+  the acting player); a declined skill runs the plain block, a selection runs the step again; the
+  use of the skill (the extra die) stays handed back.
+
+All runs have 0 differences and 0 panics. (A first star run, `cov8_star`, had 67 differences in
+games whose action ended through the fast paths with a granted table: the fast paths did not
+remove the enhancement. Fixed by leaving those to the machine; `cov8_star2` and the ledger run
+are on the fixed code.)
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.80 | 684 → 684 | Solid Defence playersAtCoordinates 348; Charge / Solid Defence PlayerChoice 158; BlitzTurn 88 |
+| skill | 862 | 99.99 → 99.99 | 46 → 33 | SpecialEffect 12; PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.87 | 980 → 980 | Foul 279; MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.91 → 99.93 | 4,407 → 3,417 | skills granted by others 250; EndBlocking 236; WisdomOfTheWhiteDwarf 216; InitScatterPlayer coordinateFrom 213; RaidingParty 172; EndTurn 160 (was 389); InitSelecting 37 (was 329); SelectBlitzTarget.skill 66 (the grant) |
+| inducement | 200 | 97.13 → 97.14 | 4,269 → 4,252 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.49 → 95.49 | 640 → 640 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full matrix | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+The ledger zeros after the merge: step 178 / 133 native / 9 never / 36 handed back; skill 176 /
+131 / 30 / 15; option 103 / 48 / 55 / 0; star 63 / 63; inducement 17 / 0 / 16 / 1; prayer 16 /
+0 / 0 / 16; kick-off result 11 / 11; prompts never native 20 of 84 (was 21); reports never
+native 25 of 123. The full-matrix ledger run: 13,612 games, 100.00 % native, 0 hand-backs, 0
+differences. Speed (lineman v lineman, seeds 1-20, 100 reps): fast apply 127.9 ns per decision
+(min 123.4; copy + apply 184.8), ratio 510.2 to the engine alone (engine mean 65,251 ns);
+fast-path verify 0 mismatches (87.5 % of the decisions on a fast path).
+
+What is left in star of this work: the grants (SelectBlitzTarget's skill, `SelectBlitzTarget.skill
+is set` 66; InitSelecting's Shot to Nothing / Incorporeal declarations); the use of a
+CAN_ADD_BLOCK_DIE skill at the blitz block (InitSelecting on UseSkill true); EndTurn 160 (the
+argue phases and the end of a drive with a secret weapon still met); "acting player has skills
+granted by others" 250 (Wisdom / Raiding Party grants, not a tracked enhancement). New entry
+refusals: "a tracked skill enhancement ([...])" for more than one or a skill outside the four,
+"tracked skill enhancements of two players", "a tracked skill enhancement out of range"; at run
+time, the removal in a table a raise led to is unported. No hidden-field exclusion added.
+
 ## 12-25 fourth re-run: the block's injury modification and its question
 
 Every set re-run with `--threads 12 --cache D:/ffb_fast/cache` (runs `cov7_*`; the state and

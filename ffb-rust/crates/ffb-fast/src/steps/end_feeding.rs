@@ -8,11 +8,13 @@
 //! the END_PLAYER_ACTION publish of a kick-off return or pass block, and the end of the action
 //! (the acting player is retired and cleared, the Select sequence is pushed).
 //!
+//! The removal of the acting player's tracked skill enhancement (the table's `Grant`, see
+//! `remove_tracked_effects`).
+//!
 //! Unported, each at its branch: a Pass sequence for a thrower that moved first (no generator);
-//! an acting player with a skill whose usage is tracked outside the activation and removes its
-//! effects at the end of the turn (whether its enhancement is active is not carried); in the
-//! retirement, what `acting.rs` names for the same code: a Squig Rage player that was standing
-//! up, and the Wisdom enhancement of a player that did not act.
+//! a tracked skill enhancement in a table a raise led to; in the retirement, what `acting.rs`
+//! names for the same code: a Squig Rage player that was standing up, and the Wisdom
+//! enhancement of a player that did not act.
 //!
 //! Not carried: the dialog.
 //!
@@ -24,7 +26,9 @@ use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::geom::{Coord, FIELD_WIDTH};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::props::{prop, skill_props, SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN, SKILLS_USAGE_REGULAR};
+use crate::props::{prop, skill_props};
+#[cfg(test)]
+use crate::props::{SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN, SKILLS_USAGE_REGULAR};
 use crate::pstate::{MOVING, PRONE, STANDING};
 use crate::rules::{Action, Ctx};
 use crate::seq::{emit, Template};
@@ -81,24 +85,29 @@ fn is_passing(a: PlayerAction) -> bool {
     )
 }
 
-/// `mark_skills_tracked_outside_of_activation_and_remove_effects` changes a player only for a
-/// skill that is tracked outside the activation, removes its effects at the end of the turn,
-/// and has an active enhancement under its own name. Enhancement sources are not carried: with
-/// such a skill the answer is not known.
-fn tracked_effects_unknown(pos: &Position) -> bool {
+/// `util_server_steps::mark_skills_tracked_outside_of_activation_and_remove_effects`: each skill
+/// of the acting player that is tracked outside the activation, removes its effects at the end
+/// of the turn and has an active enhancement under its own name is marked used when the player
+/// acted, and the enhancement is removed. The one such enhancement a position holds is its
+/// table's `Grant` (`ffb-fast-bridge` `convert.rs` refuses any other). `Err`: the table does
+/// not know the player without it (a raise came after the grant).
+pub(crate) fn remove_tracked_effects(pos: &mut Position) -> Result<(), Unported> {
     let slot = pos.acting.slot;
     if slot == NO_SLOT {
-        return false;
+        return Ok(());
     }
-    let skills = pos.players[slot as usize].skills();
-    let mut w = 0;
-    while w < 4 {
-        if skills.0[w] & !SKILLS_USAGE_REGULAR[w] & SKILLS_REMOVE_EFFECTS_AT_END_OF_TURN[w] != 0 {
-            return true;
-        }
-        w += 1;
+    let Some(g) = pos.players.grant() else { return Ok(()) };
+    if g.slot != slot {
+        return Ok(());
     }
-    false
+    let has_acted = acted(pos);
+    if !pos.players.ungrant() {
+        return Err(Unported("a tracked skill enhancement in a table a raise led to"));
+    }
+    if has_acted {
+        pos.used[slot as usize].insert(g.skill);
+    }
+    Ok(())
 }
 
 /// `util_server_steps::change_player_action_to_none`: the acting player leaves its MOVING
@@ -162,9 +171,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         e.p[END_TURN] = 1;
     }
     pos.g.defender = NO_SLOT;
-    // A position that holds such an enhancement is not entered (`convert.rs` `player_data`),
-    // and no ported step adds one, so the removal has nothing to do.
-    if false && tracked_effects_unknown(pos) {
+    if remove_tracked_effects(pos).is_err() {
         return Flow::Unported;
     }
     let mode = pos.g.turn_mode;
@@ -614,8 +621,47 @@ mod tests {
         assert_eq!(run(&mut thrower(H1), &mut step(false, true, false)).0, Flow::Next);
     }
 
+    /// engine: util_server_steps.rs `mark_skills_tracked_outside_of_activation_and_remove_effects`
+    /// (step_select_blitz_target.rs::blitz_end_spends_frenzied_rush_and_removes_frenzy,
+    /// ::blitz_end_without_acting_keeps_frenzied_rush):
+    /// the acting player's Frenzied Rush enhancement goes (the table without it) and the skill
+    /// is marked used when he acted; one that did not act keeps the skill unused; another
+    /// player's enhancement stays.
+    #[test]
+    fn the_acting_players_tracked_enhancement_is_removed() {
+        use crate::players::Grant;
+        let enhanced = || {
+            let mut c = game();
+            acting(&mut c);
+            let base = c.pos.players[H1 as usize];
+            let mut skills = *base.skills();
+            skills.insert(SkillId::FrenziedRush);
+            let base = PlayerData::new([6, 3, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
+            skills.insert(SkillId::Frenzy);
+            c.pos.players[H1 as usize] = PlayerData::new([6, 3, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
+            c.pos.players.set_grant(Grant { slot: H1, skill: SkillId::FrenziedRush }, base);
+            (c, base)
+        };
+        for moved in [false, true] {
+            let (mut c, base) = enhanced();
+            c.pos.acting.set_flag(ap::HAS_MOVED, moved);
+            assert_eq!(run(&mut c, &mut step(true, false, false)).0, Flow::Next);
+            assert_eq!((c.pos.players.grant(), c.pos.players[H1 as usize]), (None, base));
+            assert_eq!(c.pos.used[H1 as usize].has(SkillId::FrenziedRush), moved);
+        }
+        // At the end of the turn too.
+        let (mut c, base) = enhanced();
+        assert_ne!(run(&mut c, &mut step(false, true, false)).0, Flow::Unported);
+        assert_eq!(c.pos.players[H1 as usize], base);
+        // Another player's enhancement is not looked at.
+        let (mut c, _) = enhanced();
+        c.pos.players.set_grant(Grant { slot: H2, skill: SkillId::FrenziedRush }, PlayerData::EMPTY);
+        assert_eq!(run(&mut c, &mut step(true, false, false)).0, Flow::Next);
+        assert!(c.pos.players.grant().is_some());
+    }
+
     /// A skill tracked outside the activation that removes its effects at the end of the turn
-    /// may hold an enhancement, which is not carried; a regular skill never does.
+    /// changes nothing without an enhancement; a regular skill never has one.
     #[test]
     fn a_skill_whose_effects_may_need_removal_is_unported() {
         let tracked = SkillId::ALL

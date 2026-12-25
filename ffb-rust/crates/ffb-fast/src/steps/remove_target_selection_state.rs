@@ -2,10 +2,10 @@
 //! `ffb-engine/src/step/mixed/blitz/step_remove_target_selection_state.rs`.
 //!
 //! Ported whole: the selected player loses its target marks; unless the model data is retained
-//! a committed selection marks the acting player as having triggered an effect and the state
-//! goes. `mark_skills_tracked_outside_of_activation_and_remove_effects` has nothing to do: a
-//! position that holds an enhancement of such a skill is not entered (`ffb-fast-bridge`
-//! `convert.rs`), and no ported step adds one.
+//! the acting player's tracked skill enhancement goes
+//! (`mark_skills_tracked_outside_of_activation_and_remove_effects`, `end_feeding::
+//! remove_tracked_effects`; unported in a table a raise led to), a committed selection marks
+//! the acting player as having triggered an effect and the state goes.
 //!
 //! Payload: retain the model data.
 
@@ -33,6 +33,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             }
         }
         if e.p[RETAIN] == 0 {
+            if super::end_feeding::remove_tracked_effects(pos).is_err() {
+                return Flow::Unported;
+            }
             if t.committed {
                 pos.acting.set_flag(ap::HAS_TRIGGERED_EFFECT, true);
             }
@@ -99,6 +102,29 @@ mod tests {
             assert!(c.pos.target.is_none());
             assert!(!c.pos.board.state(40).unwrap().is_selected_blitz_target());
             assert_eq!(c.pos.acting.flag(ap::HAS_TRIGGERED_EFFECT), committed);
+        }
+    }
+
+    /// Java `markSkillsTrackedOutsideOfActivationAndRemoveEffects` before the committed mark
+    /// (engine: step_select_blitz_target.rs::blitz_end_without_acting_keeps_frenzied_rush): the
+    /// acting player's enhancement goes; the triggered effect set after it does not make the
+    /// skill used; with the model data retained it stays.
+    #[test]
+    fn without_retain_the_tracked_enhancement_goes() {
+        use crate::enums::SkillId;
+        use crate::players::Grant;
+        use crate::state::PlayerData;
+        let mut frenzy = crate::state::SkillSet::EMPTY;
+        frenzy.insert(SkillId::Frenzy);
+        for retain in [0, 1] {
+            let mut c = selected(true);
+            c.pos.players[1] = PlayerData::new([6, 3, 3, 4, 9], frenzy, crate::props::PropSet::EMPTY);
+            c.pos.players.set_grant(Grant { slot: 1, skill: SkillId::FrenziedRush }, PlayerData::EMPTY);
+            let mut e = Entry::new(StepId::RemoveTargetSelectionState).with(RETAIN, retain);
+            assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+            assert_eq!(c.pos.players.grant().is_none(), retain == 0);
+            assert_eq!(c.pos.players[1] == PlayerData::EMPTY, retain == 0);
+            assert!(!c.pos.used[1].has(SkillId::FrenziedRush));
         }
     }
 

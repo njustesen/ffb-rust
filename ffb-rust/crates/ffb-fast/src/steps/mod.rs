@@ -246,8 +246,9 @@ pub enum FieldKind {
     /// in this word and the high 16 in the next; `null` or `[]` → 0.
     PlayerSet,
     /// A list of player ids of both teams → the players of the home (`true`) or of the away
-    /// team among them, a bit a player (slot % TEAM_SLOTS) in this one word; `null` or `[]` →
-    /// 0. A player of that team beyond team slot 15 refuses the step.
+    /// team among them, in this one word as `end_turn::set_word` packs them (up to three, each
+    /// as its team slot + 1 in five bits); `null` or `[]` → 0. More players of that team, or
+    /// one in team slot 31, refuse the step.
     TeamSet(bool),
     /// A `FieldCoordinateBounds` object → `kickoff::BOUNDS_HALF_HOME` / `BOUNDS_HALF_AWAY`;
     /// `null` or absent → 0. Other bounds refuse the step.

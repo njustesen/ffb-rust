@@ -833,10 +833,17 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     }
     let mut players = [PlayerData::EMPTY; SLOTS];
     let mut used = [SkillSet::EMPTY; SLOTS];
+    let mut grant: Option<(ffb_fast::players::Grant, PlayerData)> = None;
     for s in 0..SLOTS {
         let Some(id) = map.id(s as Slot) else { continue };
         let p = game.player(id).ok_or_else(|| format!("player {id} not found"))?;
-        let (data, over) = player_split(p, map)?;
+        let (data, over, granted) = player_split(p, map)?;
+        if let Some((skill, base)) = granted {
+            if grant.is_some() {
+                return Err("tracked skill enhancements of two players".into());
+            }
+            grant = Some((ffb_fast::players::Grant { slot: s as Slot, skill }, base));
+        }
         players[s] = data;
         for (kind, value) in over {
             if !g.overlay.add(s as Slot, kind, value) {
@@ -853,7 +860,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         acting: acting(&game.acting_player, map)?,
         turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
         board,
-        players: Players::shared(shared_table(players, raise)?),
+        players: Players::shared(shared_table(players, raise, grant)?),
         used,
         move_squares,
         // `StepPassBlock`'s saved states are on the step, not in the game: the runner fills them
@@ -922,23 +929,57 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
 /// of the process: one per distinct content (a match has one, and a new one whenever a skill,
 /// a stat or a property of a player changes in the engine), with the tables a raise leads to
 /// (`TableX::build`). The newest are looked at first.
-fn shared_table(players: Table, raise: ffb_fast::players::Raise) -> Result<&'static TableX, String> {
+/// With a tracked skill enhancement (`grant`: the grant and the player of its slot without it)
+/// the table names it and leads to the table without it (`TableX::build_granted`).
+fn shared_table(
+    players: Table,
+    raise: ffb_fast::players::Raise,
+    grant: Option<(ffb_fast::players::Grant, PlayerData)>,
+) -> Result<&'static TableX, String> {
     static TABLES: std::sync::Mutex<Vec<&'static TableX>> = std::sync::Mutex::new(Vec::new());
+    let base = |g: &ffb_fast::players::Grant, d: &PlayerData| {
+        let mut t = players;
+        t[g.slot as usize] = *d;
+        t
+    };
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = tables.iter().rev().find(|t| t.t == players && t.raise == raise) {
+    let same = |t: &&'static TableX| {
+        t.t == players
+            && t.raise == raise
+            && t.grant == grant.map(|(g, _)| g)
+            && match (grant, t.base()) {
+                (None, None) => true,
+                (Some((g, d)), Some(b)) => b.t == base(&g, &d),
+                _ => false,
+            }
+    };
+    if let Some(t) = tables.iter().rev().find(|t| same(t)) {
         return Ok(t);
     }
-    let t = keep_table(&players, &raise)?;
+    let t = keep_table(&players, &raise, grant)?;
     tables.push(t);
     Ok(t)
 }
 
-/// `TableX::build` with every table leaked (kept for the life of the process).
-pub(crate) fn keep_table(players: &Table, raise: &ffb_fast::players::Raise) -> Result<&'static TableX, String> {
-    if raise.held == [false; 2] {
-        return Ok(Box::leak(Box::new(TableX::plain(*players))));
+/// `TableX::build` (or `build_granted` over the table without the enhancement) with every table
+/// leaked (kept for the life of the process).
+pub(crate) fn keep_table(
+    players: &Table,
+    raise: &ffb_fast::players::Raise,
+    grant: Option<(ffb_fast::players::Grant, PlayerData)>,
+) -> Result<&'static TableX, String> {
+    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+    match grant {
+        None if raise.held == [false; 2] => Ok(Box::leak(Box::new(TableX::plain(*players)))),
+        None => TableX::build(players, raise, keep).ok_or_else(|| "raise candidates out of range".to_string()),
+        Some((g, d)) => {
+            let mut t = *players;
+            t[g.slot as usize] = d;
+            let base = keep_table(&t, raise, None)?;
+            // A match that raises nobody keeps no candidates (`TableX::plain`).
+            TableX::build_granted(players, &base.raise, g, base, keep).ok_or_else(|| "a tracked skill enhancement out of range".to_string())
+        }
     }
-    TableX::build(players, raise, &mut |x| &*Box::leak(Box::new(x))).ok_or_else(|| "raise candidates out of range".to_string())
 }
 
 /// `Player.used_skills`.
@@ -962,9 +1003,33 @@ fn newest_keyword(name: &str) -> ffb_model::enums::Keyword {
 
 /// A model `Player` split into what the player table holds (the player without what he gained
 /// or lost in this game by Getting Even and the Dodgy Snack) and his overlay entries (kind,
-/// value).
-pub fn player_split(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<(PlayerData, Vec<(u8, u8)>), String> {
+/// value), with his tracked skill enhancement (`Grant`) when he holds one: the skill and the
+/// player without it (`remove_enhancements(skill name)`, the engine's own removal).
+pub type Split = (PlayerData, Vec<(u8, u8)>, Option<(fe::SkillId, PlayerData)>);
+
+pub fn player_split(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<Split, String> {
+    let tracked = tracked_enhancements(p);
+    let grant = match tracked.as_slice() {
+        [] => None,
+        [s] if GRANTS.contains(s) => Some(*s),
+        _ => return Err(format!("a tracked skill enhancement ({tracked:?})")),
+    };
+    let (d, over, base) = split_overlay(p, map, grant.is_some())?;
+    let Some(s) = grant else { return Ok((d, over, None)) };
+    let mut without = base;
+    without.remove_enhancements(s.category_and_name_for(ffb_model::enums::Rules::Bb2025).1);
+    Ok((d, over, Some((fe::SkillId::from_u8(s as u8), player_data(&without, map)?))))
+}
+
+/// [`player_split`] without the grant: the player without his overlay entries, the entries,
+/// and that player as a model `Player` (a clone of `p` without them).
+fn split_overlay(
+    p: &ffb_model::model::player::Player,
+    map: &SlotMap,
+    granted: bool,
+) -> Result<(PlayerData, Vec<(u8, u8)>, ffb_model::model::player::Player), String> {
     use ffb_fast::state::{ov, snacked, stat};
+    let data = |q: &ffb_model::model::player::Player| if granted { player_data_with_enhancements(q, map) } else { player_data(q, map) };
     let mut even: Vec<&str> = Vec::new();
     for (source, _) in &p.temporary_skill_sources {
         if source.starts_with(GETTING_EVEN) && !even.contains(&source.as_str()) {
@@ -973,7 +1038,7 @@ pub fn player_split(p: &ffb_model::model::player::Player, map: &SlotMap) -> Resu
     }
     let snack = p.has_active_enhancement(DODGY_SNACK);
     if even.is_empty() && !snack {
-        return Ok((player_data(p, map)?, Vec::new()));
+        return Ok((data(p)?, Vec::new(), p.clone()));
     }
     let mut over = Vec::new();
     let mut base = p.clone();
@@ -998,7 +1063,7 @@ pub fn player_split(p: &ffb_model::model::player::Player, map: &SlotMap) -> Resu
         base.remove_enhancements(DODGY_SNACK);
         over.push((ov::SNACK, 0));
     }
-    let d = player_data(&base, map)?;
+    let d = data(&base)?;
     // The fast core's Dodgy Snack: one decrement within the stat's limits. Any other set of
     // modifiers under that name, or another modifier whose limit it would take over, is not it.
     if snack
@@ -1009,11 +1074,46 @@ pub fn player_split(p: &ffb_model::model::player::Player, map: &SlotMap) -> Resu
     {
         return Err("a Dodgy Snack that is not MA - 1 and AV - 1 on the player's own stats".into());
     }
-    Ok((d, over))
+    Ok((d, over, base))
 }
 
 /// What the rules read of a model `Player` (F3.2), with everything he has now.
 pub fn player_data(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<PlayerData, String> {
+    // The end of an action removes the enhancement of a skill tracked outside the activation
+    // (`mark_skills_tracked_outside_of_activation_and_remove_effects`): such an enhancement is
+    // held only as the table's `Grant` (`player_split`).
+    if let Some(s) = tracked_enhancements(p).first() {
+        return Err(format!("a tracked skill enhancement ({s:?})"));
+    }
+    player_data_with_enhancements(p, map)
+}
+
+/// The skills of a model player whose usage is tracked outside the activation, whose effects
+/// are removed at the end of the turn, and whose enhancement (under the skill's name) is
+/// active: what `mark_skills_tracked_outside_of_activation_and_remove_effects` removes.
+pub fn tracked_enhancements(p: &ffb_model::model::player::Player) -> Vec<ffb_model::enums::SkillId> {
+    let rules = ffb_model::enums::Rules::Bb2025;
+    p.all_skill_ids()
+        .filter(|s| {
+            let usage = s.usage_type_for(rules);
+            usage.track_outside_activation()
+                && usage.remove_effects_at_end_of_turn()
+                && p.has_active_enhancement(s.category_and_name_for(rules).1)
+        })
+        .collect()
+}
+
+/// The tracked skill enhancements the fast core holds as a `Grant`: the ones whose grant and
+/// removal are known (each grants under the skill's name what `remove_enhancements` takes away).
+const GRANTS: [ffb_model::enums::SkillId; 4] = [
+    ffb_model::enums::SkillId::FrenziedRush,
+    ffb_model::enums::SkillId::SlashingNails,
+    ffb_model::enums::SkillId::ShotToNothing,
+    ffb_model::enums::SkillId::Incorporeal,
+];
+
+/// [`player_data`] without the refusal of a tracked skill enhancement.
+fn player_data_with_enhancements(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<PlayerData, String> {
     let stats = [
         small(p.movement_with_modifiers(), "MA")?,
         small(p.strength_with_modifiers(), "ST")?,
@@ -1024,18 +1124,6 @@ pub fn player_data(p: &ffb_model::model::player::Player, map: &SlotMap) -> Resul
     let mut skills = SkillSet::EMPTY;
     for s in p.all_skill_ids() {
         skills.insert(fe::SkillId::from_u8(s as u8));
-    }
-    // Enhancement sources are not carried. The end of an action removes the enhancement of a
-    // skill tracked outside the activation (`mark_skills_tracked_outside_of_activation_and_
-    // remove_effects`); a player that has one is not entered, so natively there is none.
-    for s in p.all_skill_ids() {
-        let usage = s.usage_type_for(ffb_model::enums::Rules::Bb2025);
-        if usage.track_outside_activation()
-            && usage.remove_effects_at_end_of_turn()
-            && p.has_active_enhancement(s.category_and_name_for(ffb_model::enums::Rules::Bb2025).1)
-        {
-            return Err("a tracked skill enhancement".into());
-        }
     }
     let mut temp = PropSet::EMPTY;
     for (_, key) in &p.temporary_properties {
@@ -1173,6 +1261,19 @@ pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
                 fast.used[s]
             ));
         }
+    }
+    // (A table a raise led to does not know the player without the enhancement: its removal is
+    // unported, and nothing else reads him.)
+    if engine.players.grant() != fast.players.grant()
+        || fast.players.base_player().is_some_and(|b| engine.players.base_player() != Some(b))
+    {
+        out.push(format!(
+            "tracked skill enhancement: engine {:?} {:?} | fast {:?} {:?}",
+            engine.players.grant(),
+            engine.players.base_player(),
+            fast.players.grant(),
+            fast.players.base_player()
+        ));
     }
     if engine.move_squares.sorted() != fast.move_squares.sorted() {
         out.push(format!(

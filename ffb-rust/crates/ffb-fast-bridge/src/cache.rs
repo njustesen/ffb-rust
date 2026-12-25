@@ -449,8 +449,8 @@ fn shared_table_of_bytes(b: &[u8]) -> Result<&'static TableX, String> {
     if let Some(t) = tables.get(b) {
         return Ok(t);
     }
-    let (t, r) = crate::codec::table_of_bytes(b)?;
-    let t = crate::convert::keep_table(&t, &r)?;
+    let (t, r, g) = crate::codec::table_of_bytes(b)?;
+    let t = crate::convert::keep_table(&t, &r, g)?;
     tables.insert(b.to_vec(), t);
     Ok(t)
 }

@@ -91,8 +91,8 @@
 //!
 //! Unported, where it is met (see `start`, `command` and `drive_end_is_held`): the Star of the
 //! Show prompt and its answer; a zapped player at a drive end; the end of overtime, the
-//! overtime kick-off and a touchdown in overtime; a secret weapon or a player named in an answer beyond the first [`SET_SLOTS`]
-//! players of his team, or of the other team; the argue roll while `Scalars::argue_unheld`;
+//! overtime kick-off and a touchdown in overtime; a player set of the payload with more than
+//! [`SET_LEN`] players of a team, or a player of the other team named in an answer; the argue roll while `Scalars::argue_unheld`;
 //! the bribe question while `TurnData::bribes_used` is -1; a command that is not the answer to
 //! the open gate; a captured turn number above 63.
 //!
@@ -102,8 +102,10 @@
 //! - [`W1`]: `nextSequencePushed`, `removeUsedSecretWeapons`, `newHalf`, `endGame`,
 //!   `withinSecretWeaponHandling`, and the values of the six optional booleans; whether each of
 //!   those six holds a value is its bit of `Entry::phase` (`PH_*`).
-//! - [`ARGUED`], [`ARGUED`] + 1: `playerIdsArgued` of the home and of the away team, a bit a
-//!   team slot; [`FAILED`], [`FAILED`] + 1: `playerIdsFailedBribe` likewise.
+//! - [`ARGUED`], [`ARGUED`] + 1: `playerIdsArgued` of the home and of the away team, up to
+//!   [`SET_LEN`] players a word ([`set_word`]: team slot + 1 in five bits each, ascending);
+//!   [`FAILED`], [`FAILED`] + 1: `playerIdsFailedBribe` likewise. (Payload word change of
+//!   12-25: the words were a bit a team slot, which did not reach the star players.)
 //! Not held: `playerIdsNaturalOnes` (always empty on the newest revision: a natural 1 bans the
 //! coach, so it is re-rolled at once or not at all).
 
@@ -159,8 +161,44 @@ pub const PH_STAR: u8 = 1 << 5;
 /// The `Entry::phase` bits the engine step's JSON carries (the bridge compares them).
 pub const PH_LOADED: u8 = PH_TOUCHDOWN | PH_ARGUE_HOME | PH_ARGUE_AWAY | PH_BRIBES_HOME | PH_BRIBES_AWAY | PH_STAR;
 
-/// The team slots a player set of the payload holds (a word a team).
-pub const SET_SLOTS: usize = 16;
+/// The players a player set of the payload holds (a word a team): each as its team slot + 1
+/// in five bits, in ascending order, 0 for an empty place. (A team's set names only players
+/// with a secret weapon, which are few; a bit a team slot would not reach the star players,
+/// who are added after the roster.)
+pub const SET_LEN: usize = 3;
+
+/// The team slots (a bit each) of a payload player set.
+pub const fn set_bits(w: i16) -> u32 {
+    let w = w as u16;
+    let mut bits = 0u32;
+    let mut i = 0;
+    while i < SET_LEN {
+        let v = (w >> (5 * i)) & 31;
+        if v != 0 {
+            bits |= 1 << (v - 1);
+        }
+        i += 1;
+    }
+    bits
+}
+
+/// The payload word of a set of team slots (a bit each); `None` when it has more than
+/// [`SET_LEN`] players or one in team slot 31.
+pub const fn set_word(bits: u32) -> Option<i16> {
+    if bits.count_ones() as usize > SET_LEN || bits >> 31 != 0 {
+        return None;
+    }
+    let mut w = 0u16;
+    let mut left = bits;
+    let mut i = 0;
+    while left != 0 {
+        let s = left.trailing_zeros() as u16;
+        left &= left - 1;
+        w |= (s + 1) << (5 * i);
+        i += 1;
+    }
+    Some(w as i16)
+}
 
 pub const FIELDS: &[Field] = &[
     Field::new("half", W0, FieldKind::Int, 0).packed(0, HALF_BITS),
@@ -202,8 +240,8 @@ pub struct State {
     pub bribes: [Option<bool>; 2],
     pub star: Option<bool>,
     /// A bit a team slot; home, away.
-    pub argued: [u16; 2],
-    pub failed: [u16; 2],
+    pub argued: [u32; 2],
+    pub failed: [u32; 2],
 }
 
 pub fn state_of(e: &Entry) -> State {
@@ -224,8 +262,8 @@ pub fn state_of(e: &Entry) -> State {
         argue: [opt(B_ARGUE_HOME, PH_ARGUE_HOME), opt(B_ARGUE_AWAY, PH_ARGUE_AWAY)],
         bribes: [opt(B_BRIBES_HOME, PH_BRIBES_HOME), opt(B_BRIBES_AWAY, PH_BRIBES_AWAY)],
         star: opt(B_STAR, PH_STAR),
-        argued: [e.p[ARGUED] as u16, e.p[ARGUED + 1] as u16],
-        failed: [e.p[FAILED] as u16, e.p[FAILED + 1] as u16],
+        argued: [set_bits(e.p[ARGUED]), set_bits(e.p[ARGUED + 1])],
+        failed: [set_bits(e.p[FAILED]), set_bits(e.p[FAILED + 1])],
     }
 }
 
@@ -234,6 +272,8 @@ pub fn store(e: &mut Entry, s: &State) -> bool {
     if !(0..1 << HALF_BITS).contains(&s.half) || !(0..1 << TURN_BITS).contains(&s.turn_nr) {
         return false;
     }
+    let sets = [set_word(s.argued[0]), set_word(s.argued[1]), set_word(s.failed[0]), set_word(s.failed[1])];
+    let [Some(a0), Some(a1), Some(f0), Some(f1)] = sets else { return false };
     let scorer = if s.scorer == NO_SLOT { 0 } else { s.scorer as u16 + 1 };
     e.p[W0] = (s.half as u16 | (s.turn_nr as u16) << TURN_SHIFT | scorer << SCORER_SHIFT) as i16;
     let mut w1 = 0u16;
@@ -262,10 +302,10 @@ pub fn store(e: &mut Entry, s: &State) -> bool {
     }
     e.p[W1] = w1 as i16;
     e.phase = phase;
-    e.p[ARGUED] = s.argued[0] as i16;
-    e.p[ARGUED + 1] = s.argued[1] as i16;
-    e.p[FAILED] = s.failed[0] as i16;
-    e.p[FAILED + 1] = s.failed[1] as i16;
+    e.p[ARGUED] = a0;
+    e.p[ARGUED + 1] = a1;
+    e.p[FAILED] = f0;
+    e.p[FAILED + 1] = f1;
     true
 }
 
@@ -627,10 +667,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
     if is_bribe != bribe {
         return Flow::Unported;
     }
-    // A player of the other team is skipped by the engine but kept in its sets, and a slot
-    // beyond the sets' words cannot be kept: neither is held.
+    // A player of the other team is skipped by the engine but kept in its sets: not held.
+    // (More players than a set holds: `store` refuses.)
     for slot in &named[..n] {
-        if *slot as usize >= SLOTS || is_home_slot(*slot) != home || *slot as usize % TEAM_SLOTS >= SET_SLOTS {
+        if *slot as usize >= SLOTS || is_home_slot(*slot) != home {
             return Flow::Unported;
         }
     }
@@ -704,9 +744,8 @@ fn report_secret_weapons_used<D: Dice>(ctx: &mut Ctx<D>) {
 /// `StepEndTurn::secret_weapon_player_ids` (bb2025): the team's players marked as having used a
 /// secret weapon that are no casualty and not banned, as a bit a team slot. A player with an
 /// unused skill that ignores the first send-off (I'll be back!) spends it here instead: the
-/// mark is taken away and the skill is used. `Err`: one of the players is beyond the team
-/// slots the step's sets hold.
-fn secret_weapon_players(pos: &mut Position, home: bool) -> Result<u16, Unported> {
+/// mark is taken away and the skill is used.
+fn secret_weapon_players(pos: &mut Position, home: bool) -> Result<u32, Unported> {
     let base = if home { 0 } else { TEAM_SLOTS };
     let mut out = 0u32;
     let mut i = 0;
@@ -746,19 +785,16 @@ fn secret_weapon_players(pos: &mut Position, home: bool) -> Result<u16, Unported
             None => out |= 1 << (slot as usize % TEAM_SLOTS),
         }
     }
-    if out >> SET_SLOTS != 0 {
-        return Err(Unported("a secret weapon beyond the team slots the step's sets hold"));
-    }
-    Ok(out as u16)
+    Ok(out)
 }
 
 /// `players_for_argue`.
-fn players_for_argue(pos: &mut Position, s: &State, home: bool) -> Result<u16, Unported> {
+fn players_for_argue(pos: &mut Position, s: &State, home: bool) -> Result<u32, Unported> {
     Ok(secret_weapon_players(pos, home)? & !s.argued[!home as usize])
 }
 
 /// `players_for_bribe`.
-fn players_for_bribe(pos: &mut Position, s: &State, home: bool) -> Result<u16, Unported> {
+fn players_for_bribe(pos: &mut Position, s: &State, home: bool) -> Result<u32, Unported> {
     Ok(secret_weapon_players(pos, home)? & !s.failed[!home as usize])
 }
 
@@ -1901,6 +1937,15 @@ mod tests {
         // A value the words cannot hold is not written.
         assert!(!store(&mut e, &State { turn_nr: 64, ..s }));
         assert_eq!(state_of(&e), s);
+        // Players of the sets: star players (team slot 16 and up) and three a set fit; a
+        // fourth, or team slot 31, does not.
+        let star = State { argued: [1 << 17 | 1 << 20 | 1 << 30, 1 << 16], ..s };
+        assert!(store(&mut e, &star));
+        assert_eq!(state_of(&e), star);
+        assert!(!store(&mut e, &State { failed: [0b1111, 0], ..s }));
+        assert!(!store(&mut e, &State { failed: [0, 1 << 31], ..s }));
+        assert_eq!(state_of(&e), star);
+        assert_eq!((set_word(0), set_bits(0)), (Some(0), 0));
     }
 
     /// step_end_turn.rs `the_kickoff_is_pushed_once_before_the_argue_the_call_dialogs`,
@@ -1995,12 +2040,12 @@ mod tests {
             for s in [44, 45, 46] {
                 place(&mut c.pos, s, s as i8 - 40, 5, STANDING);
             }
-            // A weapon beyond the team slots the step's sets hold is handed back.
+            // A weapon of a star player (team slot 16, after the roster) waits at the gate too.
             if seed == 0 {
                 let mut far = Ctx { pos: c.pos, dice: SeededDice::new(seed), path: Path::EMPTY };
                 far.pos.players[48] = weapon(0, &[]);
                 place(&mut far.pos, 48, 9, 5, STANDING);
-                assert_eq!(run(&mut far).0, Flow::Unported);
+                assert_eq!(run(&mut far).0, Flow::Continue);
             }
             let mut d = SeededDice::new(seed);
             let total = d.d6(RollKind::Other) + d.d6(RollKind::Other);

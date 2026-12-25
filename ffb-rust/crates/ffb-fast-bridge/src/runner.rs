@@ -833,11 +833,8 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                         bits |= 1 << (s as usize % ffb_fast::board::TEAM_SLOTS);
                     }
                 }
-                // A player the one word of the team does not hold.
-                if bits >> 16 != 0 {
-                    return Err(bad());
-                }
-                e.p[f.at] = bits as u16 as i16;
+                // More players than the one word of the team holds.
+                e.p[f.at] = ffb_fast::steps::end_turn::set_word(bits).ok_or_else(bad)?;
             }
             continue;
         }

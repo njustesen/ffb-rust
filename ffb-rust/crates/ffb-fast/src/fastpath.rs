@@ -988,6 +988,11 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
 #[inline]
 fn plain_end<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits) -> Result<Halt, Miss> {
     let pos = &mut ctx.pos;
+    // A tracked skill enhancement goes at the end of the action (`remove_tracked_effects`):
+    // left to the machine.
+    if pos.players.grant().is_some() {
+        return Err(Miss::SpecialMover);
+    }
     // (The end of an action runs no activation block: a roll still open stays open. Left to
     // the machine all the same; it does not occur in play at InitMoving.)
     if plain_mover(pos, MOVING_FLAGS, END_COMMAND)?.1.is_some() {
@@ -1053,6 +1058,10 @@ fn action_tail<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, e: &Entry, w:
     }
     let (end_turn, check_forgo) = (shape & 2 != 0, shape & 4 != 0);
     let pos = &mut ctx.pos;
+    // A tracked skill enhancement goes at the end of the action: left to the machine.
+    if pos.players.grant().is_some() {
+        return Err(Miss::SpecialMover);
+    }
     if plain_mover(pos, MOVING_FLAGS, END_TAIL)?.1.is_some() {
         return Err(Miss::Negatrait);
     }

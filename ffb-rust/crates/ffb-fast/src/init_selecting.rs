@@ -97,12 +97,34 @@ fn rage_player(pos: &Position) -> bool {
     s != NO_SLOT && pos.players[s as usize].has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION)
 }
 
-/// Stands for `blitz_block_skill_prompt(game).is_some()`: the acting player has a skill that
-/// adds a block die. (The engine also asks that the skill is unused and a target selected;
-/// the wider test only hands more positions back.)
-fn blitz_block_skill(pos: &Position) -> bool {
+/// `blitz_block_skill_prompt(game).is_some()`: the selection names a target and the acting
+/// player has a skill that adds a block die, used neither by the player nor by the acting
+/// player. The engine raises the choice at `start` when it holds and keeps
+/// `blitz_block_skill_pending` until the answer; nothing changes the position between the two,
+/// so the flag (in no JSON) is this test again.
+pub(crate) fn blitz_block_skill(pos: &Position) -> bool {
     let slot = pos.acting.slot;
-    slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::CAN_ADD_BLOCK_DIE)
+    if slot == NO_SLOT || !pos.players[slot as usize].has_prop(prop::CAN_ADD_BLOCK_DIE) {
+        return false;
+    }
+    match pos.target {
+        Some(t) if t.is_selected() && t.selected != NO_SLOT => {}
+        _ => return false,
+    }
+    let p = &pos.players[slot as usize];
+    let mut i = 0;
+    while i < crate::enums::SkillId::COUNT {
+        let s = crate::enums::SkillId::ALL[i];
+        i += 1;
+        if p.has_skill(s)
+            && crate::props::skill_props(s).has(prop::CAN_ADD_BLOCK_DIE)
+            && !pos.used[slot as usize].has(s)
+            && !pos.acting.used_skills.has(s)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The second pass of a blitz: BLITZ_MOVE with a target selection.
@@ -127,10 +149,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     // The second pass of a blitz waits for the block or the move, whatever the player has done.
     if blitz_wait(pos) {
-        // The choice of the block (plain, or with the skill's die) stays pending in the step.
-        if blitz_block_skill(pos) {
-            return Flow::Unported;
-        }
+        // With a skill that adds a block die the engine asks which block to throw
+        // (`blitz_block_skill_pending`, see `blitz_block_skill`); either way the step waits.
         return Flow::Continue;
     }
     // BLITZ_MOVE without a target selection: the continuation after the blitz is not ported.
@@ -178,13 +198,25 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == act::BLOCK && ctx.pos.acting.slot != NO_SLOT && a.a == ctx.pos.acting.slot as i16 {
         return Flow::Continue;
     }
-    if blitz_wait(&ctx.pos) {
-        // The answer to the block choice of `start` is pending in the engine step.
-        if blitz_block_skill(&ctx.pos) {
+    // The answer to the block choice of `start` (`blitz_block_skill_pending`): declining the
+    // skill is the plain block of the selected target; using it adds the die in the block roll,
+    // which is not ported. Any other command leaves the question open and is handled as usual.
+    let mut plain_block_of = NO_SLOT;
+    if blitz_wait(&ctx.pos) && blitz_block_skill(&ctx.pos) && a.kind == act::USE_SKILL {
+        if a.a != 0 {
             return Flow::Unported;
         }
-        // Only the commands the second pass is known to take are ported.
-        if !matches!(a.kind, act::BLOCK | act::MOVE | act::BLITZ_MOVE | act::END_PLAYER_ACTION | act::END_TURN) {
+        plain_block_of = ctx.pos.target.map_or(NO_SLOT, |t| t.selected);
+    }
+    if blitz_wait(&ctx.pos) {
+        // Only the commands the second pass is known to take are ported. A selection the
+        // engine step has no arm for runs `execute_step` with nothing to dispatch.
+        if plain_block_of == NO_SLOT
+            && !matches!(
+                a.kind,
+                act::BLOCK | act::MOVE | act::BLITZ_MOVE | act::END_PLAYER_ACTION | act::END_TURN | act::SELECT_PLAYER | act::SELECT_NONE
+            )
+        {
             return Flow::Unported;
         }
         if rage_player(&ctx.pos) {
@@ -197,7 +229,17 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // looks at it (and refuses).
         return Flow::Unported;
     }
+    // The declined skill: `client_block` of the selected target, as `Action::Block` sends it.
+    let plain;
+    let a = if plain_block_of != NO_SLOT {
+        plain = Action::new(act::BLOCK, plain_block_of as i16, 0);
+        &plain
+    } else {
+        a
+    };
     match a.kind {
+        // A selection in the second pass of a blitz: no arm, `execute_step` with no dispatch.
+        act::SELECT_PLAYER | act::SELECT_NONE if blitz_wait(&ctx.pos) => execute_step(&mut ctx.pos, e, fx, NO_PLAYER, false),
         act::ACTIVATE => activate(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
         act::ACTIVATE_BLOCK => activate_block(&mut ctx.pos, e, fx, a.a as Slot, a.b),
         act::ACTIVATE_WITH_TARGET => {
@@ -1138,16 +1180,58 @@ mod tests {
         assert_eq!(c.dice.calls, 0);
     }
 
-    /// A blitzer with a skill that adds a block die is asked which block to throw: unported.
+    /// engine: step_init_selecting.rs::gored_blitzer_second_pass_asks_for_the_blitz_block_choice:
+    /// a blitzer with an unused skill that adds a block die is asked which block to throw (the
+    /// step waits); the plain block is the CLIENT_BLOCK of the selected target, declining the
+    /// skill is the same block, using it (the die of the block roll) is unported, a selection
+    /// leaves the question open. A used skill asks nothing (`blitz_block_skill`).
     #[test]
-    fn a_block_die_skill_on_the_second_pass_is_unported() {
-        let mut c = second_pass();
-        let mut skills = crate::state::SkillSet::EMPTY;
-        skills.insert(crate::enums::SkillId::GoredByTheBull);
-        c.pos.players[ATT as usize].set_skills(skills);
-        assert!(c.pos.players[ATT as usize].has_prop(prop::CAN_ADD_BLOCK_DIE));
+    fn a_block_die_skill_on_the_second_pass_asks_for_the_block() {
+        use crate::enums::SkillId;
+        let gored = || {
+            let mut c = second_pass();
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(SkillId::GoredByTheBull);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c
+        };
+        let mut c = gored();
+        assert!(blitz_block_skill(&c.pos));
         let mut fx = Box::new(Fx::new());
-        assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Unported);
+        assert_eq!(start(&mut c, &mut step(), &mut fx), Flow::Continue);
+        assert!(published(&fx).is_empty());
+        let block = vec![
+            (ParamKey::DispatchPlayerAction, PlayerAction::Blitz as i32),
+            (ParamKey::BlockDefenderId, DEF as i32),
+            (ParamKey::BlockDefenderId, DEF as i32),
+            (ParamKey::UsingStab, 0),
+            (ParamKey::UsingChainsaw, 0),
+            (ParamKey::UsingVomit, 0),
+            (ParamKey::UsingBreatheFire, 0),
+            (ParamKey::UsingChomp, 0),
+            (ParamKey::UseAlternateLabel, 1),
+        ];
+        for a in [Action::new(act::BLOCK, DEF as i16, 0), Action::new(act::USE_SKILL, 0, SkillId::GoredByTheBull as i16)] {
+            let mut c = gored();
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+            assert_eq!(published(&fx), block);
+        }
+        let mut c = gored();
+        let a = Action::new(act::USE_SKILL, 1, SkillId::GoredByTheBull as i16);
+        assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Unported);
+        let mut c = gored();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut step(), &Action::new(act::SELECT_PLAYER, DEF as i16, 0), &mut fx), Flow::Continue);
+        assert!(published(&fx).is_empty());
+        assert!(blitz_block_skill(&c.pos));
+        // Used by the acting player, or by the player: no question.
+        let mut c = gored();
+        c.pos.acting.used_skills.insert(SkillId::GoredByTheBull);
+        assert!(!blitz_block_skill(&c.pos));
+        let mut c = gored();
+        c.pos.used[ATT as usize].insert(SkillId::GoredByTheBull);
+        assert!(!blitz_block_skill(&c.pos));
     }
 
     /// `deselect_hands_an_unused_blitz_back`: the blitz is unused again, the player has the

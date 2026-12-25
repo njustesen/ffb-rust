@@ -88,6 +88,18 @@ impl Raise {
     }
 }
 
+/// A tracked skill enhancement a player of the table holds: the effects a skill whose usage is
+/// tracked outside the activation and removed at the end of the turn granted under its own
+/// name (`Player::has_active_enhancement(skill name)`: Frenzied Rush's Frenzy, Slashing Nails'
+/// Claws, Shot to Nothing's Hail Mary Pass, Incorporeal's property). The table holds the player
+/// with them; `mark_skills_tracked_outside_of_activation_and_remove_effects` takes them away
+/// ([`Players::ungrant`]: the table without them).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Grant {
+    pub slot: Slot,
+    pub skill: crate::enums::SkillId,
+}
+
 /// A players' table with the raise candidates of its match and the tables a raise leads to.
 /// The table is the first field (`repr(C)`): a reference to a `TableX` reads its players with
 /// no offset.
@@ -101,18 +113,63 @@ pub struct TableX {
     /// Per team and candidate: the table with the candidate added (`None`: the team raised
     /// already in this table, or holds no such candidate).
     next: [[Option<&'static TableX>; RAISE_CANDIDATES]; 2],
+    /// The tracked skill enhancement a player of this table holds (at most one).
+    pub grant: Option<Grant>,
+    /// With `grant`: the table without the enhancement (`None` in a table a raise led to: the
+    /// removal is then unported).
+    base: Option<&'static TableX>,
 }
 
 impl TableX {
     /// A table whose match raises nobody.
     pub const fn plain(t: Table) -> TableX {
-        TableX { t, raise: Raise::NONE, cell: [0; 2], next: [[None; RAISE_CANDIDATES]; 2] }
+        TableX { t, raise: Raise::NONE, cell: [0; 2], next: [[None; RAISE_CANDIDATES]; 2], grant: None, base: None }
+    }
+
+    /// The table without the tracked skill enhancement, when it is known.
+    #[inline]
+    pub fn base(&self) -> Option<&'static TableX> {
+        self.base
     }
 
     /// The table `t` of a match that raises `raise`, and every table a raise leads to, each
     /// stored by `keep` (which keeps it for the life of the process: the bridge leaks it; a
     /// fast-alone game would keep it in its own arena). `None`: `raise` is not valid.
     pub fn build(t: &Table, raise: &Raise, keep: &mut dyn FnMut(TableX) -> &'static TableX) -> Option<&'static TableX> {
+        TableX::build_with(t, raise, None, keep)
+    }
+
+    /// As [`TableX::build`] for a table in which a player holds the tracked skill enhancement
+    /// `grant`: every table of the family names it, and the table of the match (no raise yet)
+    /// leads to `base`, the table without it. `None`: `raise` is not valid, or `base` is not
+    /// `t` with another player in the grant's slot and the same raise candidates.
+    pub fn build_granted(
+        t: &Table,
+        raise: &Raise,
+        grant: Grant,
+        base: &'static TableX,
+        keep: &mut dyn FnMut(TableX) -> &'static TableX,
+    ) -> Option<&'static TableX> {
+        let s = grant.slot as usize;
+        if s >= SLOTS || base.raise != *raise || base.cell != [0; 2] || base.grant.is_some() {
+            return None;
+        }
+        let mut i = 0;
+        while i < SLOTS {
+            if i != s && base.t[i] != t[i] {
+                return None;
+            }
+            i += 1;
+        }
+        TableX::build_with(t, raise, Some((grant, base)), keep)
+    }
+
+    fn build_with(
+        t: &Table,
+        raise: &Raise,
+        grant: Option<(Grant, &'static TableX)>,
+        keep: &mut dyn FnMut(TableX) -> &'static TableX,
+    ) -> Option<&'static TableX> {
         if !raise.valid() {
             return None;
         }
@@ -133,6 +190,12 @@ impl TableX {
                 let mut x = TableX::plain(*t);
                 x.raise = *raise;
                 x.cell = [h as u8, a as u8];
+                if let Some((g, base)) = grant {
+                    x.grant = Some(g);
+                    if h == 0 && a == 0 {
+                        x.base = Some(base);
+                    }
+                }
                 if h > 0 {
                     x.t[raise.slot[0] as usize] = raise.cands[0][h - 1];
                 }
@@ -204,6 +267,34 @@ impl Players {
             None => false,
         }
     }
+
+    /// The tracked skill enhancement a player holds ([`Grant`]).
+    #[inline]
+    pub fn grant(&self) -> Option<Grant> {
+        self.0.grant
+    }
+
+    /// The player of the grant's slot without the enhancement, when the table knows him.
+    #[inline]
+    pub fn base_player(&self) -> Option<&PlayerData> {
+        match (self.0.grant, self.0.base) {
+            (Some(g), Some(b)) => Some(&b.t[g.slot as usize]),
+            _ => None,
+        }
+    }
+
+    /// The enhancement is taken away (`remove_enhancements(skill name)`): the table without
+    /// it. `false`: there is none, or the table does not know the player without it (nothing
+    /// changed).
+    pub fn ungrant(&mut self) -> bool {
+        match (self.0.grant, self.0.base) {
+            (Some(_), Some(b)) => {
+                self.0 = b;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 #[cfg(not(test))]
@@ -230,13 +321,54 @@ pub struct Players {
     t: Table,
     raise: Raise,
     cell: [u8; 2],
+    grant: Option<Grant>,
+    /// With `grant`: the player of its slot without the enhancement.
+    base: Option<PlayerData>,
 }
 
 #[cfg(test)]
 impl Players {
     #[inline]
     pub const fn shared(table: &'static TableX) -> Players {
-        Players { t: table.t, raise: table.raise, cell: table.cell }
+        let base = match (table.grant, table.base) {
+            (Some(g), Some(b)) => Some(b.t[g.slot as usize]),
+            _ => None,
+        };
+        Players { t: table.t, raise: table.raise, cell: table.cell, grant: table.grant, base }
+    }
+
+    /// A test's tracked skill enhancement: the slot's player as he is now holds it, `base` is
+    /// the player without it.
+    pub fn set_grant(&mut self, grant: Grant, base: PlayerData) {
+        self.grant = Some(grant);
+        self.base = Some(base);
+    }
+
+    #[inline]
+    pub fn grant(&self) -> Option<Grant> {
+        self.grant
+    }
+
+    #[inline]
+    pub fn base_player(&self) -> Option<&PlayerData> {
+        if self.grant.is_some() {
+            self.base.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// As the shared table's: the player without the enhancement is written into the slot.
+    pub fn ungrant(&mut self) -> bool {
+        match (self.grant, self.base) {
+            (Some(g), Some(b)) => {
+                self.t[g.slot as usize] = b;
+                self.grant = None;
+                self.base = None;
+                true
+            }
+            _ => false,
+        }
     }
 
     #[inline]
@@ -353,6 +485,38 @@ mod tests {
         let mut r = raise();
         r.slot[1] = 12;
         assert!(TableX::build(&base, &r, &mut keep).is_none());
+    }
+
+    /// A table with a tracked skill enhancement leads to the table without it (the one player
+    /// differs), every table of its family names the grant, and only the table of the match
+    /// (no raise yet) knows the base. A base that differs elsewhere is refused.
+    #[test]
+    fn a_granted_table_leads_to_the_table_without_the_enhancement() {
+        use crate::enums::SkillId;
+        let mut base_t = [PlayerData::EMPTY; SLOTS];
+        base_t[3] = cand(6);
+        let mut t = base_t;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Frenzy);
+        t[3].set_skills(skills);
+        let g = Grant { slot: 3, skill: SkillId::FrenziedRush };
+        let base = TableX::build(&base_t, &raise(), &mut keep).unwrap();
+        let root = TableX::build_granted(&t, &raise(), g, base, &mut keep).unwrap();
+        assert_eq!((root.grant, root.t), (Some(g), t));
+        assert!(core::ptr::eq(root.base().unwrap(), base));
+        let raised = root.after_raise(0, 0).unwrap();
+        assert_eq!((raised.grant, raised.base().is_none()), (Some(g), true));
+        assert!(base.grant.is_none() && base.base().is_none());
+        let mut other = base_t;
+        other[4] = cand(5);
+        let wrong = TableX::build(&other, &raise(), &mut keep).unwrap();
+        assert!(TableX::build_granted(&t, &raise(), g, wrong, &mut keep).is_none());
+        // The test build: the player without the enhancement is written back.
+        let mut p = Players::shared(root);
+        assert_eq!((p.grant(), p.base_player()), (Some(g), Some(&base_t[3])));
+        assert!(p.ungrant());
+        assert_eq!((p.grant(), p[3]), (None, base_t[3]));
+        assert!(!p.ungrant());
     }
 
     /// The test build's players do what the shared table does.

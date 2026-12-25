@@ -558,19 +558,47 @@ pub(crate) fn table_bytes(p: &Players) -> Vec<u8> {
     let t: &Table = p;
     t.put(&mut o);
     p.raise().put(&mut o);
+    // The tracked skill enhancement: 0 none; 1, the slot, the skill and the player without it;
+    // 2 one whose base is not known (a table a raise led to: not read back).
+    match (p.grant(), p.base_player()) {
+        (None, _) => o.push(0),
+        (Some(g), Some(b)) => {
+            o.push(1);
+            o.push(g.slot);
+            o.push(g.skill as u8);
+            b.put(&mut o);
+        }
+        (Some(_), None) => o.push(2),
+    }
     o
 }
 
-/// A players' table and its raise candidates from [`table_bytes`].
-pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise), String> {
+/// A tracked skill enhancement of a table: the grant and the player of its slot without it.
+pub(crate) type TableGrant = Option<(ffb_fast::players::Grant, PlayerData)>;
+
+/// A players' table, its raise candidates and its tracked skill enhancement from
+/// [`table_bytes`].
+pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise, TableGrant), String> {
     let mut i = In::new(b);
     let t = Table::get(&mut i)?;
     let r = Raise::get(&mut i)?;
+    let g = match i.take::<1>()?[0] {
+        0 => None,
+        1 => {
+            let [slot, skill] = i.take::<2>()?;
+            if slot as usize >= SLOTS || skill as usize >= ffb_fast::enums::SkillId::COUNT {
+                return Err("a tracked skill enhancement out of range".into());
+            }
+            let skill = ffb_fast::enums::SkillId::from_u8(skill);
+            Some((ffb_fast::players::Grant { slot, skill }, PlayerData::get(&mut i)?))
+        }
+        n => return Err(format!("bad tracked skill enhancement tag {n}")),
+    };
     i.end()?;
     if !r.valid() {
         return Err("raise candidates out of range".into());
     }
-    Ok((t, r))
+    Ok((t, r, g))
 }
 
 #[cfg(test)]
@@ -661,8 +689,13 @@ mod tests {
         out
     }
 
-    fn leak(t: Table, r: Raise) -> &'static TableX {
-        crate::convert::keep_table(&t, &r).unwrap()
+    fn leak(t: Table, r: Raise, g: TableGrant) -> &'static TableX {
+        crate::convert::keep_table(&t, &r, g).unwrap()
+    }
+
+    /// A position's tracked skill enhancement as [`table_of_bytes`] gives it back.
+    fn grant_of(p: &Players) -> TableGrant {
+        p.grant().zip(p.base_player().copied())
     }
 
     /// Everything of two positions, part by part (a position has no `==`): `==` where the part
@@ -714,15 +747,15 @@ mod tests {
         let mut r = Lcg(42);
         for (k, (p, map)) in positions.iter().enumerate() {
             let rank = map.id_rank();
-            let table = leak(*p.players, *p.players.raise());
+            let table = leak(*p.players, *p.players.raise(), grant_of(&p.players));
             let b = position_bytes(p);
             assert_eq!(b.len(), len);
             let back = position_of_bytes(&b, &rank, table).unwrap();
             assert_same(p, &back, map);
             assert_eq!(position_bytes(&back), b);
-            // The table and its raise candidates.
+            // The table, its raise candidates and its tracked skill enhancement.
             let tb = table_bytes(&p.players);
-            assert_eq!(table_of_bytes(&tb).unwrap(), (*p.players, *p.players.raise()));
+            assert_eq!(table_of_bytes(&tb).unwrap(), (*p.players, *p.players.raise(), grant_of(&p.players)));
             if k % 7 != 0 {
                 continue;
             }
@@ -839,15 +872,24 @@ mod tests {
                     *c = random_player(&mut r);
                 }
             }
-            let table = leak(t, raise);
+            // A random tracked skill enhancement: a slot, a skill and the player without it.
+            let grant = r.bit().then(|| {
+                let g = ffb_fast::players::Grant {
+                    slot: r.below(SLOTS as u64) as Slot,
+                    skill: ffb_fast::enums::SkillId::ALL[r.below(ffb_fast::enums::SkillId::COUNT as u64) as usize],
+                };
+                (g, random_player(&mut r))
+            });
+            let table = leak(t, raise, grant);
             q.players = Players::shared(table);
+            assert_eq!(grant_of(&q.players), grant);
             let b = position_bytes(&q);
             assert_eq!(b.len(), len);
             let back = position_of_bytes(&b, &rank, table).unwrap();
             assert_same(&q, &back, map);
             assert_eq!(position_bytes(&back), b);
             let tb = table_bytes(&q.players);
-            assert_eq!(table_of_bytes(&tb).unwrap(), (t, table.raise));
+            assert_eq!(table_of_bytes(&tb).unwrap(), (t, table.raise, grant));
         }
         println!("CODEC positions={} bytes per position={len}", positions.len());
     }
