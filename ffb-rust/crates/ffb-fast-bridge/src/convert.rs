@@ -405,9 +405,6 @@ fn pregame(game: &Game) -> ffb_fast::state::Pregame {
 /// The engine's game as a fast-core position.
 pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     let fm = &game.field_model;
-    if !fm.chomped.is_empty() {
-        return Err("chomped players on the field".into());
-    }
     if fm.carried_player.is_some() {
         return Err("a carried player".into());
     }
@@ -464,6 +461,16 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         );
     }
     board.load_done(u32::try_from(fm.arrival_counter).map_err(|_| "arrival counter out of range".to_string())?);
+    // `FieldModel.chomped`, as a set of pairs (an emptied chomper's list holds none).
+    for (chomper, chompees) in &fm.chomped {
+        let c = map.slot(chomper).ok_or_else(|| format!("chomper {chomper} is not in a team list"))?;
+        for chompee in chompees {
+            let e = map.slot(chompee).ok_or_else(|| format!("chompee {chompee} is not in a team list"))?;
+            if !board.load_chomp(c, e) {
+                return Err(format!("more than {} chomps", ffb_fast::board::CHOMPS));
+            }
+        }
+    }
 
     // `Game.active_shadowers`: one entry a Shadowing roll; held as a count per player, the
     // players in the order of their first roll.
@@ -1135,6 +1142,9 @@ pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
             engine.board.arrival_counter(),
             fast.board.arrival_counter()
         ));
+    }
+    if engine.board.chomps() != fast.board.chomps() {
+        out.push(format!("chomps: engine {:?} | fast {:?}", engine.board.chomps(), fast.board.chomps()));
     }
     for s in 0..SLOTS as Slot {
         let e = (engine.board.coord(s), engine.board.state(s), engine.board.arrival(s));

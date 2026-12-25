@@ -395,6 +395,15 @@ fn activate_special_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: 
     flow
 }
 
+/// The declared block alternatives `act::ACTIVATE` and `act::ACTIVATE_WITH_TARGET` carry (of the
+/// engine's `special_block` list): STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW and CHOMP.
+fn is_special_block(a: PlayerAction) -> bool {
+    matches!(
+        a,
+        PlayerAction::Stab | PlayerAction::ProjectileVomit | PlayerAction::BreatheFire | PlayerAction::Chainsaw | PlayerAction::Chomp
+    )
+}
+
 /// The block kind (`ParamKey::UsingStab` and the others) a declared block alternative carries
 /// into the Block or BlitzBlock sequence (`target_params` of `execute_step`).
 fn block_kind_of(action: Option<PlayerAction>) -> Option<ParamKey> {
@@ -458,7 +467,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
         return execute_step(pos, e, fx, NO_PLAYER, false);
     }
     // A block alternative declared without a defender: the special block's arm with none.
-    if matches!(declared, PlayerAction::Stab | PlayerAction::ProjectileVomit | PlayerAction::BreatheFire | PlayerAction::Chainsaw) {
+    if is_special_block(declared) {
         return activate_special_block(pos, e, fx, slot, declared, NO_PLAYER);
     }
     if declared != PlayerAction::Move {
@@ -506,7 +515,7 @@ fn activate_with_target(
             Err(Unported(_)) => Flow::Unported,
         };
     }
-    if matches!(declared, PlayerAction::Stab | PlayerAction::ProjectileVomit | PlayerAction::BreatheFire | PlayerAction::Chainsaw) {
+    if is_special_block(declared) {
         if fired {
             return Flow::Unported;
         }

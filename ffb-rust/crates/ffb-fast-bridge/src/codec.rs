@@ -478,7 +478,8 @@ impl Fill for PlayerData {
 }
 
 /// Per slot what `Board::load` takes (coordinate, state, arrival stamp), then the arrival
-/// counter: the board is built again as `convert::position_of` builds it.
+/// counter, then the chomps (`CHOMPS` words, the unused ones `NO_CHOMP`: every position has the
+/// same length): the board is built again as `convert::position_of` builds it.
 fn put_board(b: &Board, o: &mut Vec<u8>) {
     for s in 0..SLOTS as Slot {
         b.coord(s).put(o);
@@ -486,6 +487,9 @@ fn put_board(b: &Board, o: &mut Vec<u8>) {
         b.arrival(s).put(o);
     }
     b.arrival_counter().put(o);
+    for k in 0..ffb_fast::board::CHOMPS {
+        b.chomps().get(k).copied().unwrap_or(ffb_fast::board::NO_CHOMP).put(o);
+    }
 }
 
 fn get_board(i: &mut In<'_>, rank: &[u8; SLOTS]) -> Result<Board, String> {
@@ -497,6 +501,16 @@ fn get_board(i: &mut In<'_>, rank: &[u8; SLOTS]) -> Result<Board, String> {
         b.load(s, c, state, arrival);
     }
     b.load_done(u32::get(i)?);
+    for _ in 0..ffb_fast::board::CHOMPS {
+        let p = u16::get(i)?;
+        if p == ffb_fast::board::NO_CHOMP {
+            continue;
+        }
+        let (chomper, chompee) = ((p >> 8) as u8, p as u8);
+        if chomper as usize >= SLOTS || chompee as usize >= SLOTS || !b.load_chomp(chomper, chompee) {
+            return Err("chomps out of range".into());
+        }
+    }
     Ok(b)
 }
 
@@ -673,6 +687,7 @@ mod tests {
             assert_eq!(a.board.arrival(s), b.board.arrival(s));
         }
         assert_eq!(a.board.arrival_counter(), b.board.arrival_counter());
+        assert_eq!(a.board.chomps(), b.board.chomps());
         assert_eq!(a.board.blocked_or_moving(), b.board.blocked_or_moving());
         assert_eq!(a.board.occupied_squares(), b.board.occupied_squares());
         assert_eq!(a.board.tacklezone_squares(true), b.board.tacklezone_squares(true));
@@ -779,6 +794,10 @@ mod tests {
                 }
             }
             q.move_squares.replace(&squares);
+            // Random chomps (the board's set, loaded as the bridge loads them).
+            for _ in 0..r.below(ffb_fast::board::CHOMPS as u64 + 1) {
+                q.board.load_chomp(r.below(SLOTS as u64) as Slot, r.below(SLOTS as u64) as Slot);
+            }
             for w in q.pass_block.states.iter_mut() {
                 *w = r.next() as i16;
             }
@@ -868,7 +887,7 @@ mod tests {
         let sizes = [size_of::<PlayerData>(), size_of::<Board>(), size_of::<MoveSquares>(), size_of::<Overlay>()];
         println!("CODEC sizes PlayerData Board MoveSquares Overlay: {sizes:?}");
         assert_eq!(size_of::<PlayerData>(), 152, "PlayerData changed: see Code for PlayerData");
-        assert_eq!(size_of::<Board>(), 1664,"Board changed: see put_board / get_board");
+        assert_eq!(size_of::<Board>(), 1680, "Board changed: see put_board / get_board");
         assert_eq!(size_of::<MoveSquares>(), 97, "MoveSquares changed: see Code for MoveSquares");
         assert_eq!(size_of::<Overlay>(), 25, "Overlay changed: see Code for Overlay");
     }

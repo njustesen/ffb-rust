@@ -379,7 +379,7 @@ pub fn answer_map(entries: &[(Slot, bool)]) -> Option<i16> {
 }
 
 /// `PlayerAction::is_blitzing`.
-fn is_blitzing(a: Option<PlayerAction>) -> bool {
+pub(crate) fn is_blitzing(a: Option<PlayerAction>) -> bool {
     matches!(
         a,
         Some(

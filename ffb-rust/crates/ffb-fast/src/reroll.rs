@@ -148,6 +148,9 @@ pub mod action {
     /// The engine's "INTERCEPTION": the interception roll (`StepIntercept`), whose player is
     /// never the acting player. No skill registers a source for it.
     pub const INTERCEPTION: i16 = 30;
+    /// The engine's "CHOMP": the chomp roll of the acting player (`StepChomp`). No skill
+    /// registers a source for it. (The last code of the five bits.)
+    pub const CHOMP: i16 = 31;
 }
 
 /// The JSON names (`re_rolled_actions::java_name`) of the [`action`] values, in their order.
@@ -182,6 +185,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "Punt Direction",
     "Punt Distance",
     "Interception",
+    "Chomp",
 ];
 
 /// `reRollSource` values: the index in [`SOURCE_NAMES`] + 1.
@@ -1377,11 +1381,13 @@ mod tests {
         set_source(&mut w, 1, source::NONE);
         set_action(&mut w, 1, action::NONE);
         assert_eq!(w, 0x201);
-        assert_eq!(ACTION_NAMES.len() as i16, action::INTERCEPTION);
+        assert_eq!(ACTION_NAMES.len() as i16, action::CHOMP);
         assert_eq!(ACTION_NAMES[action::INTERCEPTION as usize - 1], "Interception");
-        // The last action code still fits the five action bits.
-        set_action(&mut w, 1, action::INTERCEPTION);
-        assert_eq!((action_of(w, 1), source_of(w, 1), w & 0x201), (action::INTERCEPTION, source::NONE, 0x201));
+        assert_eq!(ACTION_NAMES[action::CHOMP as usize - 1], "Chomp");
+        // The last action code still fits the five action bits (it is their last value).
+        assert_eq!(action::CHOMP, MASK);
+        set_action(&mut w, 1, action::CHOMP);
+        assert_eq!((action_of(w, 1), source_of(w, 1), w & 0x201), (action::CHOMP, source::NONE, 0x201));
         set_action(&mut w, 1, action::NONE);
         assert_eq!(ACTION_NAMES[action::CHAINSAW as usize - 1], "Chainsaw");
         assert_eq!(ACTION_NAMES[action::PUNT_DIRECTION as usize - 1], "Punt Direction");

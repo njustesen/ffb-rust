@@ -4,8 +4,14 @@
 //! `player_states`, `coordinate_arrival`, `arrival_counter`, `player_at`). All writes go through
 //! the setters here, which keep the square table in step (F3.4).
 //!
-//! Not yet carried, so the bridge must not enter a position that has them: the carried-player
-//! observer and the chomp observer of `set_player_coordinate` / `set_player_state`.
+//! The chomps (`FieldModel.chomped`, chomper → chompees) are a set of pairs here, at most
+//! [`CHOMPS`] (the bridge refuses a position with more, and StepChomp hands back before an add
+//! that would not fit); the order of a chomper's list decides only the order of the engine's
+//! ChompRemoved reports, which the fast core does not carry. `set_state` and `set_coord` run
+//! the engine's `ChompRemovalObserver` (bb2025: the chomps only exist there).
+//!
+//! Not yet carried, so the bridge must not enter a position that has it: the carried-player
+//! observer of `set_player_coordinate`.
 
 use crate::geom::{Coord, SQUARES};
 use crate::pstate::PState;
@@ -53,7 +59,16 @@ pub struct Board {
     /// (`slots_with_base(BLOCKED, MOVING)`). Derived from `state` and `has_state`; kept by
     /// every write of a state, held to the slots by `check`.
     busy: u64,
+    /// The chomps: `chomper << 8 | chompee`, ascending, the first `n_chomps` in use (the rest
+    /// [`NO_CHOMP`]).
+    chomps: [u16; CHOMPS],
+    n_chomps: u8,
 }
+
+/// How many chomps the board holds.
+pub const CHOMPS: usize = 8;
+/// An unused chomp entry.
+pub const NO_CHOMP: u16 = 0xffff;
 
 /// A set of pitch squares: per column `x` a word with bit `y` (15 rows; bit 15 stays clear).
 pub type Columns = [u16; COLS];
@@ -95,7 +110,173 @@ impl Board {
             tz: [[0; COLS]; 2],
             occ: [0; COLS],
             busy: 0,
+            chomps: [NO_CHOMP; CHOMPS],
+            n_chomps: 0,
         }
+    }
+
+    // ── chomps ───────────────────────────────────────────────────────────────
+
+    /// The chomps, `chomper << 8 | chompee`, ascending.
+    #[inline]
+    pub fn chomps(&self) -> &[u16] {
+        &self.chomps[..self.n_chomps as usize]
+    }
+
+    /// Some chomper holds `chompee`.
+    pub fn is_held(&self, chompee: Slot) -> bool {
+        self.chomps().iter().any(|&p| p as u8 == chompee)
+    }
+
+    /// The chomp is held.
+    pub fn holds(&self, chomper: Slot, chompee: Slot) -> bool {
+        let pair = (chomper as u16) << 8 | chompee as u16;
+        self.chomps().contains(&pair)
+    }
+
+    /// Puts a pair in the set, no state touched; `false` when the set is full (an existing pair
+    /// is `true`).
+    fn insert_pair(&mut self, pair: u16) -> bool {
+        let n = self.n_chomps as usize;
+        let mut at = 0;
+        while at < n && self.chomps[at] < pair {
+            at += 1;
+        }
+        if at < n && self.chomps[at] == pair {
+            return true;
+        }
+        if n == CHOMPS {
+            return false;
+        }
+        let mut i = n;
+        while i > at {
+            self.chomps[i] = self.chomps[i - 1];
+            i -= 1;
+        }
+        self.chomps[at] = pair;
+        self.n_chomps += 1;
+        true
+    }
+
+    /// Takes the pair at `at` out of the set.
+    fn remove_at(&mut self, at: usize) {
+        let n = self.n_chomps as usize;
+        let mut i = at;
+        while i + 1 < n {
+            self.chomps[i] = self.chomps[i + 1];
+            i += 1;
+        }
+        self.chomps[n - 1] = NO_CHOMP;
+        self.n_chomps -= 1;
+    }
+
+    /// The chompee's chomped bit goes when no chomper holds him any more (the engine writes the
+    /// state map directly: no observer runs).
+    fn free_if_unheld(&mut self, chompee: Slot) {
+        if !self.is_held(chompee) && self.has_state >> chompee & 1 == 1 {
+            let s = chompee as usize;
+            // The chomped bit is neither in the base nor in `has_tacklezones`: the derived sets
+            // stay.
+            self.state[s] = self.state[s].change_chomped(false);
+        }
+    }
+
+    /// Bridge entry: a chomp as the engine holds it, no state touched. `false`: the set is full.
+    pub fn load_chomp(&mut self, chomper: Slot, chompee: Slot) -> bool {
+        self.insert_pair((chomper as u16) << 8 | chompee as u16)
+    }
+
+    /// `FieldModel::add_chomp`: the pair, and the chompee's chomped bit when he has a state.
+    /// `false` (nothing changed): the set is full and the pair not in it.
+    pub fn add_chomp(&mut self, chomper: Slot, chompee: Slot) -> bool {
+        let pair = (chomper as u16) << 8 | chompee as u16;
+        if self.chomps().contains(&pair) {
+            return true;
+        }
+        if !self.insert_pair(pair) {
+            return false;
+        }
+        if self.has_state >> chompee & 1 == 1 {
+            let s = chompee as usize;
+            self.state[s] = self.state[s].change_chomped(true);
+        }
+        true
+    }
+
+    /// Whether `add_chomp(chomper, chompee)` fits.
+    pub fn chomp_fits(&self, chomper: Slot, chompee: Slot) -> bool {
+        (self.n_chomps as usize) < CHOMPS || self.holds(chomper, chompee)
+    }
+
+    /// `FieldModel::remove_chomps`: every chomp the chomper holds; each chompee no other
+    /// chomper holds loses the chomped bit.
+    pub fn remove_chomps(&mut self, chomper: Slot) {
+        let mut freed = [NO_SLOT; CHOMPS];
+        let mut n = 0;
+        let mut at = 0;
+        while at < self.n_chomps as usize {
+            let p = self.chomps[at];
+            if (p >> 8) as u8 == chomper {
+                freed[n] = p as u8;
+                n += 1;
+                self.remove_at(at);
+            } else {
+                at += 1;
+            }
+        }
+        for &c in &freed[..n] {
+            self.free_if_unheld(c);
+        }
+    }
+
+    /// `FieldModel::remove_single_chomp` / `remove_chomp`: one pair; the chompee loses the
+    /// chomped bit when no other chomper holds him. `false`: the pair was not held.
+    pub fn remove_chomp(&mut self, chomper: Slot, chompee: Slot) -> bool {
+        let pair = (chomper as u16) << 8 | chompee as u16;
+        let Some(at) = self.chomps().iter().position(|&p| p == pair) else { return false };
+        self.remove_at(at);
+        self.free_if_unheld(chompee);
+        true
+    }
+
+    /// `FieldModel::update_chomps`: a chomper without a square loses every chomp; else each
+    /// chompee not next to him (or without a square) is let go.
+    fn update_chomps(&mut self, chomper: Slot) {
+        let at = self.coord[chomper as usize];
+        if at.is_none() {
+            self.remove_chomps(chomper);
+            return;
+        }
+        let mut gone = [NO_SLOT; CHOMPS];
+        let mut n = 0;
+        for &p in self.chomps() {
+            if (p >> 8) as u8 == chomper {
+                let c = self.coord[(p & 0xff) as usize];
+                if c.is_none() || !at.is_adjacent(c) {
+                    gone[n] = p as u8;
+                    n += 1;
+                }
+            }
+        }
+        for &c in &gone[..n] {
+            self.remove_chomp(chomper, c);
+        }
+    }
+
+    /// `FieldModel::release_all_chomps`: the chomps the player holds, then every chomp that
+    /// holds him.
+    pub fn release_all_chomps(&mut self, player: Slot) {
+        self.remove_chomps(player);
+        let mut at = 0;
+        while at < self.n_chomps as usize {
+            let p = self.chomps[at];
+            if p as u8 == player {
+                self.remove_at(at);
+            } else {
+                at += 1;
+            }
+        }
+        self.free_if_unheld(player);
     }
 
     /// Bit per slot: `state` answers a state whose base is BLOCKED or MOVING. The same as
@@ -244,6 +425,11 @@ impl Board {
     /// `FieldModel::set_player_state`.
     #[inline]
     pub fn set_state(&mut self, s: Slot, state: PState) {
+        // `ChompRemovalObserver`: a changed state without tackle zones ends the player's chomps
+        // (after the write, as the engine's observer runs).
+        let release = self.n_chomps != 0
+            && !state.has_tacklezones()
+            && !(self.has_state >> s & 1 == 1 && self.state[s as usize] == state);
         self.state[s as usize] = state;
         self.has_state |= 1 << s;
         let base = state.base();
@@ -252,6 +438,9 @@ impl Board {
         let c = self.coord[s as usize];
         if c.is_on_pitch() && self.top[c.index()] == s {
             self.refresh_square(c.index());
+        }
+        if release {
+            self.remove_chomps(s);
         }
     }
 
@@ -271,6 +460,15 @@ impl Board {
             // The newest stamp is the largest, so the arriving player is the square's answer.
             self.top[i] = s;
             self.refresh_square(i);
+        }
+        // `ChompRemovalObserver`: a box ends the player's chomps, any other square lets go the
+        // chompees no longer next to him.
+        if self.n_chomps != 0 {
+            if c.is_box() {
+                self.remove_chomps(s);
+            } else {
+                self.update_chomps(s);
+            }
         }
     }
 
@@ -428,6 +626,14 @@ impl Board {
 
     /// F3.4: the square table agrees with the slots. For debug builds and tests.
     pub fn check(&self) -> Result<(), &'static str> {
+        let n = self.n_chomps as usize;
+        if n > CHOMPS
+            || self.chomps[..n].windows(2).any(|w| w[0] >= w[1])
+            || self.chomps[n..].iter().any(|&p| p != NO_CHOMP)
+            || self.chomps[..n].iter().any(|&p| (p >> 8) as usize >= SLOTS || (p & 0xff) as usize >= SLOTS)
+        {
+            return Err("chomps not an ascending set of slot pairs");
+        }
         if self.busy != self.slots_with_base(crate::pstate::BLOCKED, crate::pstate::MOVING) {
             return Err("blocked-or-moving set differs from the states");
         }
@@ -487,6 +693,96 @@ mod tests {
             *r = i as u8;
         }
         Board::new(rank)
+    }
+
+    const UP: PState = PState(pstate::STANDING);
+
+    /// chomp_removal_observer.rs `coordinate_change_to_box_removes_all_chomps`,
+    /// `coordinate_change_to_pitch_calls_update_chomps`, `state_change_prone_removes_chomps`,
+    /// `state_change_standing_keeps_chomps`; field_model.rs `add_chomp` (the bit only on a
+    /// player with a state, a pair once).
+    #[test]
+    fn the_chomp_observer_follows_the_chompers_writes() {
+        let mut b = board();
+        for s in [1, 2, 3] {
+            b.set_state(s, UP);
+        }
+        b.set_coord(1, Coord::new(5, 5));
+        b.set_coord(2, Coord::new(6, 5));
+        b.set_coord(3, Coord::new(15, 5));
+        assert!(b.add_chomp(1, 2) && b.add_chomp(1, 3) && b.add_chomp(1, 2));
+        assert!(b.add_chomp(1, 9));
+        assert_eq!(b.state(9), None);
+        assert_eq!(b.chomps(), &[1 << 8 | 2, 1 << 8 | 3, 1 << 8 | 9]);
+        assert!(b.state(2).unwrap().is_chomped() && b.state(3).unwrap().is_chomped());
+        // The chomper moves (to the same square: no change, no update): the far and the
+        // squareless chompees are let go, the one next to him stays.
+        b.set_coord(1, Coord::new(5, 5));
+        assert_eq!(b.n_chomps, 3);
+        b.set_coord(1, Coord::new(5, 6));
+        assert_eq!(b.chomps(), &[1 << 8 | 2]);
+        assert!(b.state(2).unwrap().is_chomped() && !b.state(3).unwrap().is_chomped());
+        // A standing state keeps the chomps; prone ends them.
+        b.set_state(1, UP);
+        assert_eq!(b.n_chomps, 1);
+        b.set_state(1, PState(pstate::PRONE));
+        assert!(b.chomps().is_empty() && !b.state(2).unwrap().is_chomped());
+        // A box ends them.
+        b.set_state(1, UP);
+        b.add_chomp(1, 2);
+        b.set_coord(1, Coord::new(RSV_HOME_X, 0));
+        assert!(b.chomps().is_empty() && !b.state(2).unwrap().is_chomped());
+        // The chompee's own moves do not touch the chomps he is held by.
+        b.set_coord(1, Coord::new(5, 5));
+        b.add_chomp(1, 2);
+        b.set_coord(2, Coord::new(20, 5));
+        assert!(b.holds(1, 2));
+        b.check().unwrap();
+    }
+
+    /// field_model.rs `release_all_chomps_frees_both_directions` (upstream
+    /// `FieldModelReleaseAllChompsTest`): both directions released, a chompee held by another
+    /// chomper stays chomped, unrelated chomps stay; a player held by two chompers is freed by
+    /// `remove_chomp` only when the second lets go.
+    #[test]
+    fn release_all_chomps_frees_both_directions() {
+        let (player, chomper, chompee, other, held, u1, u2) = (1, 2, 3, 4, 5, 6, 7);
+        let mut b = board();
+        for s in 1..=7 {
+            b.set_state(s, UP);
+        }
+        for (a, c) in [(chomper, player), (other, player), (player, chompee), (player, held), (other, held), (u1, u2)] {
+            assert!(b.add_chomp(a, c));
+        }
+        b.release_all_chomps(player);
+        assert!(!b.state(player).unwrap().is_chomped());
+        assert!(!b.state(chompee).unwrap().is_chomped());
+        assert!(b.state(held).unwrap().is_chomped());
+        assert!(b.state(u2).unwrap().is_chomped());
+        assert_eq!(b.chomps(), &[(other as u16) << 8 | held as u16, (u1 as u16) << 8 | u2 as u16]);
+        b.release_all_chomps(8);
+        assert_eq!(b.n_chomps, 2);
+        b.add_chomp(u1, held);
+        assert!(b.remove_chomp(other, held) && b.state(held).unwrap().is_chomped());
+        assert!(!b.remove_chomp(other, held));
+        assert!(b.remove_chomp(u1, held) && !b.state(held).unwrap().is_chomped());
+        b.check().unwrap();
+    }
+
+    /// The set holds [`CHOMPS`] pairs: one more does not fit (nothing changes), a held pair
+    /// always does.
+    #[test]
+    fn the_chomp_set_is_bounded() {
+        let mut b = board();
+        for s in 0..CHOMPS as Slot {
+            assert!(b.chomp_fits(40, s) && b.add_chomp(40, s));
+        }
+        b.set_state(20, UP);
+        assert!(!b.chomp_fits(40, 20) && !b.add_chomp(40, 20));
+        assert!(!b.state(20).unwrap().is_chomped());
+        assert!(b.chomp_fits(40, 3) && b.add_chomp(40, 3));
+        assert!(!b.load_chomp(41, 0));
+        b.check().unwrap();
     }
 
     #[test]

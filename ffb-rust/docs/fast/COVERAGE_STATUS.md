@@ -6,6 +6,35 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 re-run: Saboteur and Chomp ported
+
+Every set re-run on the code with the Saboteur hook of `DropFallingPlayers` and the whole
+Chomp mechanic (`StepChomp`, the `ChompRemovalObserver` in the board setters, the chomp release
+of Trickster, the CHOMP action through InitSelecting and EndBlocking) ported, with
+`--threads 12`. The cached runs are `cov4_*` (they recorded under the new key), the ledger runs
+`cov4_*_ledger` (live), and the merge is `cov4_merge.txt`. All have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 97.96 → 97.96 | 6,940 → 6,940 | SecureTheBall 4,580; Mvp PlayerChoice 968; ApplyKickoffResult 708 |
+| skill | 862 | 99.94 → 99.99 | 350 → 46 | InitSelecting 17; SpecialEffect 12; PlaceBall 9 (chomped 275 → 0) |
+| options | 1,000 | 98.88 → 99.87 | 8,565 → 986 | Foul 279; MoveDodge 122; SpecialEffect 97 (DropFallingPlayers 7,585 → 6) |
+| star | 6,560 | 99.82 → 99.87 | 9,004 → 6,556 | kegHit 707; DropFallingPlayers 656; Apothecary 626 (chomped 2,333 → 0) |
+| inducement | 200 | 82.74 → 95.58 | 25,749 → 6,571 | SecureTheBall 1,618; UseInducement 805; Foul 553 (DropFallingPlayers 19,267 → 89) |
+| inducement_same | 20 | 93.64 → 93.64 | 902 → 902 | SecureTheBall 207; foulForSpp 181; UseInducement 80 |
+| full matrix | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+The ledger zeros after the merge: step 178 / 133 native / 9 never / 36 handed back; skill
+176 / 131 / 30 / 15; option 103 / 48 / 55 / 0; star 63 / 63; inducement 17 / 0 / 16 / 1;
+prayer 16 / 0 / 0 / 16; kick-off result 11 / 11. Prompts never native: 27 of 84 (`SkillUse
+Saboteur` is now native, 26,617 times); reports never native: 27 of 123. The remaining
+`DropFallingPlayers` hand-backs are the Saboteur residue (a modifying skill on the attacker or
+defender, an injury for SPP, a fall from a rush, no defender). The 7 and 18 "stopped" games of
+the options and inducement sets are still the random agent's Saboteur `UseSkill` loop, now
+played natively.
+
+The sections below are the first run and are kept as they were.
+
 ## How to reproduce
 
 ```

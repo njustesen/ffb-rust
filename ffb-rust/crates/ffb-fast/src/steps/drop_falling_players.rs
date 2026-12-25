@@ -16,28 +16,44 @@
 //! was prone or stunned before the block has the BlockProne / BlockStunned injury
 //! (`injury::handle_block_prone`) and no turnover for a team-mate.
 //!
+//! Saboteur (the hook, `SaboteurStepModifier::handle_execute_step`, runs first, before
+//! anything else of the step): in a BLOCK, BLITZ or MULTIPLE_BLOCK, a FALLING attacker with
+//! `canSabotageBlockerOnKnockdown` not yet triggered is asked (the step waits); used, a **D6**,
+//! 4 or more triggers it and makes a defender who is not FALLING fall. Then a FALLING defender
+//! (as the hook read him first) with the property, standing and not distracted before the
+//! block, not yet triggered, is asked the same and on success makes the attacker (as read
+//! first) fall. The answer (`handle_command`): a `UseSkill` naming a skill with the property
+//! fills the side that was asked; any other command runs the step again (which asks again).
+//! Each run repeats the roll of a side that said yes and has not triggered. Triggered: the
+//! Saboteur player's injury is `InjuryTypeSaboteur` (`injury::saboteur`), the other one's
+//! `InjuryTypeSabotaged` (`injury::handle_sabotaged`); a triggered defender's context goes
+//! out as DROP_PLAYER_CONTEXT and INJURY_RESULT (no Steady Footing), so does a triggering
+//! attacker's; no END_TURN for the attacker's fall or for a team-mate knocked down.
+//!
+//! The side the engine's outstanding dialog asked (`saboteur_dialog_defender`, not in its
+//! JSON) is the one the hook asks first in the state the step waits in: the attacker when he
+//! is eligible and unanswered, else the defender ([`asked_side`]).
+//!
 //! Unported:
 //! - the BlockProne / BlockStunned "for SPP" types (a Ball and Chain with
 //!   `grantsSppFromSpecialActionsCas` against an opponent);
-//! - an attacker or a defender with Saboteur (its hook asks before anything is rolled);
 //! - a fall from a rush (Ball and Chain: a DropGFI with an attacker);
-//! - an injury `handle_block` does not hold (drawn first): a casualty, or a knock-out or
-//!   casualty of a team with an apothecary, while a zapped player may be in the game; the
-//!   skills listed there.
+//! - an injury `handle_block` / `handle_sabotaged` does not hold (drawn first): the skills
+//!   listed there.
 //!
-//! Payload: the old defender state (`PlayerState` id) and `ball_knocked_loose`. The defender's
-//! injury result is not kept (the entry leaves the stack in the same run; only the Saboteur
-//! answer would read it), and the four Saboteur fields are only set on the unported path.
+//! Payload: the old defender state (`PlayerState` id), `ball_knocked_loose`, and the Saboteur
+//! word ([`SABOTEUR`]: the two triggered bits, the two answers as value + 1). The defender's
+//! injury result is not kept (the entry leaves the stack in the run that rolls it).
 
 use crate::board::{is_home_slot, Slot, NO_SLOT};
-use crate::dice::Dice;
-use crate::enums::{ApothecaryMode, ParamKey};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{ApothecaryMode, ParamKey, PlayerAction, SkillId};
 use crate::geom::Coord;
-use crate::injury::{handle_block, handle_block_prone, DropCtx, Sfc};
+use crate::injury::{handle_block, handle_block_prone, handle_sabotaged, saboteur, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::{FALLING, HIT_ON_GROUND};
-use crate::rules::Ctx;
+use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{ap, Position};
 use crate::steps::block_ball_and_chain::state_word;
@@ -45,11 +61,24 @@ use crate::steps::{Field, FieldKind};
 
 pub const OLD_DEFENDER_STATE: usize = 0;
 pub const BALL_KNOCKED_LOOSE: usize = 1;
+/// The Saboteur hook state: [`S_TRIGGERED_ATTACKER`], [`S_TRIGGERED_DEFENDER`], and the
+/// answers `usingSaboteurAttacker` / `usingSaboteurDefender` (value + 1, 0 = not asked) in two
+/// bits each at [`S_USING_ATTACKER`] / [`S_USING_DEFENDER`].
+pub const SABOTEUR: usize = 2;
+pub const S_TRIGGERED_ATTACKER: i16 = 1;
+pub const S_TRIGGERED_DEFENDER: i16 = 2;
+pub const S_USING_ATTACKER: u8 = 2;
+pub const S_USING_DEFENDER: u8 = 4;
 
-pub const FIELDS: &[Field] =
-    &[Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0), Field::flag("ballKnockedLoose", BALL_KNOCKED_LOOSE)];
-pub const UNSET: &[&str] =
-    &["injuryResultDefender", "saboteurTriggeredDefender", "usingSaboteurDefender", "saboteurTriggeredAttacker", "usingSaboteurAttacker"];
+pub const FIELDS: &[Field] = &[
+    Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
+    Field::flag("ballKnockedLoose", BALL_KNOCKED_LOOSE),
+    Field::bit("saboteurTriggeredAttacker", SABOTEUR, 0),
+    Field::bit("saboteurTriggeredDefender", SABOTEUR, 1),
+    Field::flag("usingSaboteurAttacker", SABOTEUR).plus_one().packed(S_USING_ATTACKER, 2),
+    Field::flag("usingSaboteurDefender", SABOTEUR).plus_one().packed(S_USING_DEFENDER, 2),
+];
+pub const UNSET: &[&str] = &["injuryResultDefender"];
 
 fn base(pos: &Position, slot: Slot) -> Option<u32> {
     if slot == NO_SLOT {
@@ -58,8 +87,132 @@ fn base(pos: &Position, slot: Slot) -> Option<u32> {
     pos.board.state(slot).map(|s| s.base())
 }
 
+/// An answer of the Saboteur word: `None` not asked, else used or not.
+fn using(w: i16, shift: u8) -> Option<bool> {
+    match w >> shift & 3 {
+        0 => None,
+        v => Some(v == 2),
+    }
+}
+
+fn set_using(e: &mut Entry, shift: u8, used: bool) {
+    let w = e.p[SABOTEUR] & !(3 << shift);
+    e.p[SABOTEUR] = w | ((used as i16 + 1) << shift);
+}
+
+/// The hook's `blockAction`.
+fn block_action(pos: &Position) -> bool {
+    matches!(pos.acting.action, Some(PlayerAction::Block | PlayerAction::Blitz | PlayerAction::MultipleBlock))
+}
+
+/// The hook's `attackerEligible` in the current state.
+fn attacker_eligible(pos: &Position, e: &Entry) -> bool {
+    let attacker = pos.acting.slot;
+    block_action(pos)
+        && e.p[SABOTEUR] & S_TRIGGERED_ATTACKER == 0
+        && pos.players[attacker as usize].has_prop(prop::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN)
+        && base(pos, attacker) == Some(FALLING)
+}
+
+/// The hook's `defenderEligible`, the defender's base as `defender_base` (the hook reads it
+/// once, before the attacker's roll).
+fn defender_eligible(pos: &Position, e: &Entry, defender_base: Option<u32>) -> bool {
+    let old = crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]);
+    block_action(pos)
+        && e.p[SABOTEUR] & S_TRIGGERED_DEFENDER == 0
+        && pos.players[pos.g.defender as usize].has_prop(prop::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN)
+        && e.p[OLD_DEFENDER_STATE] != 0
+        && old.is_standing()
+        && !old.is_distracted()
+        && defender_base == Some(FALLING)
+}
+
+/// The side the outstanding Saboteur dialog asked (`true` the defender), as the hook asks it in
+/// the state the step waits in; `None` when the hook would ask nobody.
+pub fn asked_side(pos: &Position, e: &Entry) -> Option<bool> {
+    if pos.acting.slot == NO_SLOT || pos.g.defender == NO_SLOT {
+        return None;
+    }
+    if attacker_eligible(pos, e) && using(e.p[SABOTEUR], S_USING_ATTACKER).is_none() {
+        return Some(false);
+    }
+    if defender_eligible(pos, e, base(pos, pos.g.defender)) && using(e.p[SABOTEUR], S_USING_DEFENDER).is_none() {
+        return Some(true);
+    }
+    None
+}
+
+/// `executeStepHooks`: the Saboteur hook. `true`: the step waits for an answer.
+fn saboteur_hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> bool {
+    let pos = &ctx.pos;
+    let (attacker, defender) = (pos.acting.slot, pos.g.defender);
+    if attacker == NO_SLOT || defender == NO_SLOT {
+        return false;
+    }
+    let attacker_state = pos.board.state(attacker);
+    let defender_state = pos.board.state(defender);
+    let defender_base = defender_state.map(|s| s.base());
+    if attacker_eligible(pos, e) {
+        match using(e.p[SABOTEUR], S_USING_ATTACKER) {
+            None => return true,
+            Some(true) => {
+                if ctx.dice.d6(RollKind::Other) >= 4 {
+                    e.p[SABOTEUR] |= S_TRIGGERED_ATTACKER;
+                    if let Some(s) = defender_state {
+                        if s.base() != FALLING {
+                            ctx.pos.board.set_state(defender, s.change_base(FALLING));
+                        }
+                    }
+                }
+            }
+            Some(false) => {}
+        }
+    }
+    if defender_eligible(&ctx.pos, e, defender_base) {
+        match using(e.p[SABOTEUR], S_USING_DEFENDER) {
+            None => return true,
+            Some(true) => {
+                if ctx.dice.d6(RollKind::Other) >= 4 {
+                    e.p[SABOTEUR] |= S_TRIGGERED_DEFENDER;
+                    if let Some(s) = attacker_state {
+                        if s.base() != FALLING {
+                            ctx.pos.board.set_state(attacker, s.change_base(FALLING));
+                        }
+                    }
+                }
+            }
+            Some(false) => {}
+        }
+    }
+    false
+}
+
+/// `handle_command`: a `UseSkill` naming a skill with `canSabotageBlockerOnKnockdown` fills the
+/// side that was asked; then `execute_step`, also after any other command.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let sabotage = a.kind == act::USE_SKILL
+        && a.b >= 0
+        && (a.b as usize) < SkillId::COUNT
+        && crate::props::skill_props(SkillId::from_u8(a.b as u8)).has(prop::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN);
+    if sabotage {
+        match asked_side(&ctx.pos, e) {
+            Some(true) => set_using(e, S_USING_DEFENDER, a.a != 0),
+            Some(false) => set_using(e, S_USING_ATTACKER, a.a != 0),
+            // The engine waits on without a dialog: not a state the fast core plays.
+            None => return Flow::Unported,
+        }
+    }
+    start(ctx, e, fx)
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if saboteur_hook(ctx, e) {
+        return Flow::Continue;
+    }
+    let triggered_attacker = e.p[SABOTEUR] & S_TRIGGERED_ATTACKER != 0;
+    let triggered_defender = e.p[SABOTEUR] & S_TRIGGERED_DEFENDER != 0;
+    let triggered = triggered_attacker || triggered_defender;
     let pos = &ctx.pos;
     let (attacker, defender) = (pos.acting.slot, pos.g.defender);
     let attacker_falls = base(pos, attacker) == Some(FALLING);
@@ -72,11 +225,6 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let old = crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]);
     let old_down = e.p[OLD_DEFENDER_STATE] != 0 && old.is_prone_or_stunned();
-    // The Saboteur hook asks its player before anything is rolled.
-    let saboteur = prop::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN;
-    if pos.players[attacker as usize].has_prop(saboteur) || pos.players[defender as usize].has_prop(saboteur) {
-        return Flow::Unported;
-    }
     // The defender's fall: the block injury, then the steady-footing context with the
     // drop-player context. A defender pushed into the crowd has no square and no injury here.
     // A defender hit on the ground (a Ball and Chain's block of a prone player) falls as well
@@ -85,7 +233,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let dropped_own_team =
         defender_falls && is_home_slot(attacker) == is_home_slot(defender) && e.p[OLD_DEFENDER_STATE] != 0 && !old_down;
     if defender_falls && pos.board.coord(defender) != Coord::NONE {
-        let injury = if old_down {
+        let injury = if triggered_defender {
+            Some(saboteur(attacker, defender, ApothecaryMode::Defender))
+        } else if triggered_attacker {
+            handle_sabotaged(ctx, attacker, defender, ApothecaryMode::Defender)
+        } else if old_down {
             // A Ball and Chain with `grantsSppFromSpecialActionsCas` against an opponent has the
             // "for SPP" types, which are not made.
             let a = &pos.players[attacker as usize];
@@ -108,19 +260,48 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             already_dropped: false,
             end_turn_without_knockdown: false,
         };
-        fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(context).pack());
-    } else if dropped_own_team {
+        if triggered_defender {
+            // No Steady Footing: the context and the result go out as they are.
+            fx.publish(ParamKey::DropPlayerContext, context.pack());
+            fx.publish(ParamKey::InjuryResult, injury.pack());
+        } else {
+            fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(context).pack());
+        }
+    } else if dropped_own_team && !triggered {
         fx.publish(ParamKey::EndTurn, 1);
     }
     // The attacker's fall: END_TURN, the injury with the defender as its attacker, and a
     // context whose drop is deferred to the Steady Footing step.
     if attacker_falls && ctx.pos.board.coord(attacker) != Coord::NONE {
-        fx.publish(ParamKey::EndTurn, 1);
+        if !triggered {
+            fx.publish(ParamKey::EndTurn, 1);
+        }
         // A fall from a rush (Ball and Chain) is a DropGFI with an attacker.
         if ctx.pos.acting.flag(ap::FELL_FROM_RUSH) {
             return Flow::Unported;
         }
-        let Some(injury) = handle_block(ctx, defender, attacker, ApothecaryMode::Attacker) else { return Flow::Unported };
+        let injury = if triggered_attacker {
+            Some(saboteur(defender, attacker, ApothecaryMode::Attacker))
+        } else if triggered_defender {
+            handle_sabotaged(ctx, defender, attacker, ApothecaryMode::Attacker)
+        } else {
+            handle_block(ctx, defender, attacker, ApothecaryMode::Attacker)
+        };
+        let Some(injury) = injury else { return Flow::Unported };
+        if triggered_attacker {
+            // The Saboteur's own drop: no Steady Footing, the context and the result as they are.
+            let context = DropCtx {
+                injury,
+                end_turn: false,
+                eligible_for_safe_pair_of_hands: false,
+                requires_armour_break: false,
+                already_dropped: false,
+                end_turn_without_knockdown: false,
+            };
+            fx.publish(ParamKey::DropPlayerContext, context.pack());
+            fx.publish(ParamKey::InjuryResult, injury.pack());
+            return Flow::Next;
+        }
         let context = DropCtx {
             injury,
             end_turn: false,
@@ -273,21 +454,228 @@ mod tests {
         assert_eq!(fx.published(2), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
     }
 
-    /// A casualty rolls the casualty dice after the injury; Saboteur asks before the rolls.
+    /// A casualty rolls the casualty dice after the injury. A defender with Saboteur outside a
+    /// block action is not asked (the hook's `blockAction`): the plain block injury.
+    /// saboteur_behaviour.rs `returns_false_when_no_acting_player` (no acting action), and
+    /// `attacker_without_saboteur_skill_returns_false` (the attacker has no Saboteur).
     #[test]
-    fn a_casualty_is_rolled_and_saboteur_is_unported() {
+    fn a_casualty_is_rolled() {
         let mut e = Entry::new(StepId::DropFallingPlayers);
         set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
         let (flow, fx, calls) = fall(MOVING, FALLING, &[6, 6, 6, 6, 9, 3], &mut e);
         assert_eq!((flow, calls), (Flow::Next, 6));
         let want = Sfc::Drop(drop_ctx(DEF, ApothecaryMode::Defender, crate::pstate::SERIOUS_INJURY, true));
         assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
-        let mut c = game(MOVING, FALLING);
+        let mut c = Ctx { pos: game(MOVING, FALLING).pos, dice: Fixed(&[1, 1], 0), path: Path::EMPTY };
+        c.pos.players[DEF as usize].stats[crate::state::stat::AV] = 9;
+        saboteur_on(&mut c.pos, DEF);
+        assert!(c.pos.players[DEF as usize].has_prop(prop::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN));
+        let mut e = Entry::new(StepId::DropFallingPlayers);
+        set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 2);
+    }
+
+    fn saboteur_on(pos: &mut Position, slot: Slot) {
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(crate::enums::SkillId::Saboteur);
+        pos.players[slot as usize].set_skills(skills);
+    }
+
+    /// A block (`action`) of ATT on DEF, both of AV 9, `saboteurs` with Saboteur, the defender
+    /// standing before the block.
+    fn sabotage(attacker: u32, defender: u32, saboteurs: &[Slot], action: PlayerAction, rolls: &'static [i32]) -> Ctx<Fixed> {
+        let mut c = Ctx { pos: game(attacker, defender).pos, dice: Fixed(rolls, 0), path: Path::EMPTY };
+        c.pos.acting.action = Some(action);
+        for s in [ATT, DEF] {
+            c.pos.players[s as usize].stats[crate::state::stat::AV] = 9;
+        }
+        for s in saboteurs {
+            saboteur_on(&mut c.pos, *s);
+        }
+        c
+    }
+
+    fn standing_before() -> Entry {
+        let mut e = Entry::new(StepId::DropFallingPlayers);
+        set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
+        e
+    }
+
+    fn use_saboteur(yes: bool) -> Action {
+        Action::new(act::USE_SKILL, yes as i16, crate::enums::SkillId::Saboteur as i16)
+    }
+
+    /// saboteur_behaviour.rs `attacker_saboteur_unanswered_raises_the_dialog`,
+    /// `attacker_saboteur_not_block_action_returns_false`, `blitz_action_is_block_eligible`,
+    /// `multiple_block_action_is_block_eligible`: a falling attacker with Saboteur in a block
+    /// action is asked before anything is rolled (the step waits); in a foul he is not.
+    #[test]
+    fn a_falling_saboteur_is_asked_in_a_block_action() {
+        for action in [PlayerAction::Block, PlayerAction::Blitz, PlayerAction::MultipleBlock] {
+            let mut c = sabotage(FALLING, STANDING, &[ATT], action, &[]);
+            let mut e = standing_before();
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+            assert_eq!((c.dice.main_calls(), fx.published(0)), (0, None));
+            assert_eq!(asked_side(&c.pos, &e), Some(false));
+        }
+        let mut c = sabotage(FALLING, STANDING, &[ATT], PlayerAction::Foul, &[1, 1]);
+        assert_eq!(start(&mut c, &mut standing_before(), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 2);
+    }
+
+    /// saboteur_behaviour.rs `attacker_saboteur_declined_no_roll`: declined, the block falls as
+    /// without the skill (END_TURN, the attacker's block injury).
+    #[test]
+    fn a_declined_saboteur_falls_as_usual() {
+        let mut c = sabotage(FALLING, STANDING, &[ATT], PlayerAction::Block, &[1, 2]);
+        let mut e = standing_before();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &use_saboteur(false), &mut fx), Flow::Next);
+        assert_eq!(using(e.p[SABOTEUR], S_USING_ATTACKER), Some(false));
+        assert_eq!(c.dice.main_calls(), 2);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+        let want = Sfc::DropDeferred(drop_ctx(ATT, ApothecaryMode::Attacker, PRONE, false));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
+    }
+
+    /// saboteur_behaviour.rs `attacker_saboteur_success_triggers_defender_falling`,
+    /// `attacker_saboteur_accepted_roll_report_added` (the roll; the report is not carried),
+    /// `a_defender_the_attacker_sabotaged_is_not_asked_in_the_same_pass`; step
+    /// `saboteur_hook_actually_runs_and_flips_defender_falling`: the attacker's 4 makes the
+    /// standing defender fall; the defender (with Saboteur too) is not asked in that pass; the
+    /// defender's injury is Sabotaged (armour 5 + 4 broken, injury 4 + 3 STUNNED: no Stunty), his
+    /// context to Steady Footing; the attacker's is the Saboteur's knock-out without dice, out as
+    /// DROP_PLAYER_CONTEXT and INJURY_RESULT; no END_TURN.
+    #[test]
+    fn a_successful_attacker_sabotages_the_defender() {
+        let mut c = sabotage(FALLING, STANDING, &[ATT, DEF], PlayerAction::Block, &[4, 5, 4, 4, 3]);
+        let mut skills = *c.pos.players[DEF as usize].skills();
+        skills.insert(crate::enums::SkillId::Stunty);
         c.pos.players[DEF as usize].set_skills(skills);
-        assert!(c.pos.players[DEF as usize].has_prop(prop::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN));
-        assert_eq!(run(&mut c), Flow::Unported);
+        let mut e = standing_before();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &use_saboteur(true), &mut fx), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 5);
+        assert_eq!(e.p[SABOTEUR] & (S_TRIGGERED_ATTACKER | S_TRIGGERED_DEFENDER), S_TRIGGERED_ATTACKER);
+        assert_eq!(c.pos.board.state(DEF).map(|s| s.base()), Some(FALLING));
+        let sabotaged = crate::injury::Injury {
+            defender: DEF,
+            mode: ApothecaryMode::Defender,
+            base: crate::pstate::STUNNED,
+            armor_broken: true,
+            attacker: ATT,
+            request: false,
+            kind: crate::injury::kind::SABOTAGED,
+        };
+        let d = DropCtx { injury: sabotaged, ..drop_ctx(DEF, ApothecaryMode::Defender, PRONE, false) };
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Drop(d).pack() }));
+        assert_eq!(Sfc::unpack(Sfc::Drop(d).pack()), Some(Sfc::Drop(d)));
+        let ko = saboteur(DEF, ATT, ApothecaryMode::Attacker);
+        let context = DropCtx {
+            injury: ko,
+            end_turn: false,
+            eligible_for_safe_pair_of_hands: false,
+            requires_armour_break: false,
+            already_dropped: false,
+            end_turn_without_knockdown: false,
+        };
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::DropPlayerContext, v: context.pack() }));
+        assert_eq!(DropCtx::unpack(context.pack()), Some(context));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::InjuryResult, v: ko.pack() }));
+        assert!(fx.published(3).is_none());
+    }
+
+    /// saboteur_behaviour.rs `knocked_down_standing_defender_is_asked_and_a_prone_one_is_not`,
+    /// `defender_saboteur_success_triggers_attacker_falling`, `defender_saboteur_accepted_roll_report_added`
+    /// (the roll); step
+    /// `saboteur_defender_bypasses_steady_footing`: a defender with Saboteur knocked down from
+    /// standing is asked, a prone one is not; used and 4: the attacker falls, the defender's
+    /// knock-out goes out as DROP_PLAYER_CONTEXT and INJURY_RESULT, the attacker's Sabotaged
+    /// injury (armour 2 + 3 held: PRONE) in the deferred context; no END_TURN.
+    #[test]
+    fn a_successful_defender_sabotages_the_attacker() {
+        let mut c = sabotage(MOVING, FALLING, &[DEF], PlayerAction::Blitz, &[]);
+        let mut e = Entry::new(StepId::DropFallingPlayers);
+        set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: (PRONE | BIT_ACTIVE) as i32 });
+        assert_eq!(asked_side(&c.pos, &e), None);
+        let mut e = standing_before();
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(asked_side(&c.pos, &e), Some(true));
+        let mut c = sabotage(MOVING, FALLING, &[DEF], PlayerAction::Blitz, &[6, 2, 3]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &use_saboteur(true), &mut fx), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 3);
+        assert_eq!(c.pos.board.state(ATT).map(|s| s.base()), Some(FALLING));
+        let ko = saboteur(ATT, DEF, ApothecaryMode::Defender);
+        let context = DropCtx { injury: ko, ..drop_ctx(DEF, ApothecaryMode::Defender, PRONE, false) };
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::DropPlayerContext, v: context.pack() }));
+        assert_eq!(DropCtx::unpack(context.pack()), Some(context));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::InjuryResult, v: ko.pack() }));
+        let sabotaged = crate::injury::Injury { kind: crate::injury::kind::SABOTAGED, ..drop_ctx(ATT, ApothecaryMode::Attacker, PRONE, false).injury };
+        let d = DropCtx { injury: sabotaged, ..drop_ctx(ATT, ApothecaryMode::Attacker, PRONE, false) };
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::DropDeferred(d).pack() }));
+        assert_eq!(Sfc::unpack(Sfc::DropDeferred(d).pack()), Some(Sfc::DropDeferred(d)));
+        assert!(fx.published(3).is_none());
+    }
+
+    /// saboteur_behaviour.rs `attacker_already_triggered_skips_second_attempt`; the step's
+    /// `handle_command`: a yes that fails is rolled again in the next run (the defender's answer
+    /// runs the step again); an answer naming another skill stores nothing and asks again.
+    #[test]
+    fn a_failed_yes_is_rolled_again_and_another_skill_asks_again() {
+        // Both fall, both have Saboteur. The attacker says yes and rolls 3: the defender is
+        // asked. The defender says no: the attacker's yes is rolled again (2), then the
+        // injuries (defender block 1 + 1, attacker block 1 + 1).
+        let mut c = sabotage(FALLING, FALLING, &[ATT, DEF], PlayerAction::Block, &[3, 2, 1, 1, 1, 1]);
+        let mut e = standing_before();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &use_saboteur(true), &mut fx), Flow::Continue);
+        assert_eq!((c.dice.main_calls(), asked_side(&c.pos, &e)), (1, Some(true)));
+        let block = Action::new(act::USE_SKILL, 1, crate::enums::SkillId::Block as i16);
+        assert_eq!(command(&mut c, &mut e, &block, &mut fx), Flow::Continue);
+        assert_eq!((c.dice.main_calls(), asked_side(&c.pos, &e)), (2, Some(true)));
+        let mut c = sabotage(FALLING, FALLING, &[ATT, DEF], PlayerAction::Block, &[2, 1, 1, 1, 1]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &use_saboteur(false), &mut fx), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 5);
+        assert_eq!(e.p[SABOTEUR] & (S_TRIGGERED_ATTACKER | S_TRIGGERED_DEFENDER), 0);
+        // A triggered side is not asked again.
+        let mut c = sabotage(FALLING, STANDING, &[ATT], PlayerAction::Block, &[1, 1]);
+        let mut e = standing_before();
+        e.p[SABOTEUR] = S_TRIGGERED_ATTACKER | 2 << S_USING_ATTACKER;
+        assert_eq!(asked_side(&c.pos, &e), None);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.published(0).map(|p| p.key), Some(ParamKey::DropPlayerContext));
+        // Not asked: a Saboteur answer is not a state the fast core plays.
+        assert_eq!(command(&mut c, &mut e, &use_saboteur(true), &mut fx), Flow::Unported);
+    }
+
+    /// The Saboteur word holds the engine's four fields: the triggered bits and the answers
+    /// (absent = not asked).
+    #[test]
+    fn the_saboteur_word_holds_the_hook_state() {
+        let mut e = Entry::new(StepId::DropFallingPlayers);
+        assert_eq!((using(e.p[SABOTEUR], S_USING_ATTACKER), using(e.p[SABOTEUR], S_USING_DEFENDER)), (None, None));
+        for (a, d) in [(false, true), (true, false), (true, true)] {
+            set_using(&mut e, S_USING_ATTACKER, a);
+            set_using(&mut e, S_USING_DEFENDER, d);
+            assert_eq!((using(e.p[SABOTEUR], S_USING_ATTACKER), using(e.p[SABOTEUR], S_USING_DEFENDER)), (Some(a), Some(d)));
+        }
+        e.p[SABOTEUR] |= S_TRIGGERED_ATTACKER | S_TRIGGERED_DEFENDER;
+        assert_eq!((using(e.p[SABOTEUR], S_USING_ATTACKER), using(e.p[SABOTEUR], S_USING_DEFENDER)), (Some(true), Some(true)));
+        let fields: Vec<_> = FIELDS.iter().filter(|f| f.at == SABOTEUR).map(|f| (f.json, f.shift, f.bits, f.bias)).collect();
+        assert_eq!(
+            fields,
+            vec![
+                ("saboteurTriggeredAttacker", 0, 1, 0),
+                ("saboteurTriggeredDefender", 1, 1, 0),
+                ("usingSaboteurAttacker", S_USING_ATTACKER, 2, 1),
+                ("usingSaboteurDefender", S_USING_DEFENDER, 2, 1),
+            ]
+        );
     }
 
     /// engine: step_drop_falling_players.rs::defender_hit_on_ground_upgraded_to_falling (the

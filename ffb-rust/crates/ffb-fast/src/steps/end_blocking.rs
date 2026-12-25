@@ -19,11 +19,12 @@
 //! blitz a BlitzBlock) publishing the defender.
 //!
 //! Unported:
-//! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW and
-//!   MOVE (Kick 'em, Vicious Vines, The Flashing Blade, Multiple Block);
-//! - the chomp on the normal end, and ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit
-//!   or a fire: no blitz moves on after it; a Frenzy block after a stab is a stab again, after
-//!   a vomit or a fire a plain block; Hit and Run is not asked after a vomit or a fire.)
+//! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP
+//!   and MOVE (Kick 'em, Vicious Vines, The Flashing Blade, Multiple Block);
+//! - ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit or a fire: no blitz moves on after
+//!   it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
+//!   block; Hit and Run is not asked after a vomit, a fire or a chomp; a chomp is no regular
+//!   block, so no Watch Out! is marked, and a blitz moves on after it.)
 //! - a second chainsaw attack granted as a temporary property (the engine reads the player's
 //!   own skills), and a Watch Out! skill that is not the one skill with its property;
 //! - a Blood Lust follow-up move;
@@ -189,6 +190,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 | Some(PlayerAction::ProjectileVomit)
                 | Some(PlayerAction::BreatheFire)
                 | Some(PlayerAction::Chainsaw)
+                | Some(PlayerAction::Chomp)
                 | Some(PlayerAction::Move)
         ))
         || attacker == NO_SLOT
@@ -252,10 +254,8 @@ fn rest<D: Dice>(
     if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
         return Flow::Unported;
     }
-    // Of the block kinds the stab, the chainsaw, the vomit and the fire are held.
-    if e.p[FLAGS] & KINDS & !(F_USING_STAB | F_USING_CHAINSAW | F_USING_VOMIT | F_USING_BREATHE_FIRE) != 0
-        || flag(e, F_ALLOW_SECOND_BLOCK_ACTION)
-    {
+    // Every block kind is held (a chomp is only "not a regular block" here).
+    if flag(e, F_ALLOW_SECOND_BLOCK_ACTION) {
         return Flow::Unported;
     }
     // The second chainsaw attack (`canPerformSecondChainsawAttack`) is read from the player's
@@ -1028,9 +1028,6 @@ mod tests {
         let mut e = step();
         assert_eq!(give(&mut e, ParamKey::BloodLustAction, PlayerAction::Move as i32), Recv::Consumed);
         cases.push((c, e));
-        let mut e = step();
-        assert_eq!(give(&mut e, ParamKey::UsingChomp, 1), Recv::Consumed);
-        cases.push((game(), e));
         // A temporary grant of the second chainsaw attack.
         let mut c = game();
         c.pos.acting.action = Some(PlayerAction::Chainsaw);
@@ -1052,6 +1049,38 @@ mod tests {
             assert!(pushed.is_empty());
             assert_eq!((c.pos.g.defender, c.pos.board.state(DEF), e), before);
         }
+    }
+
+    /// The chomp gates of `execute_step` (`regular_block` holds `!using_chomp`, `can_move_on`
+    /// does not): a CHOMP action ends like a block, a chomping blitzer moves on, and a chomp
+    /// marks no Watch Out!.
+    #[test]
+    fn a_chomp_ends_the_action_and_a_chomping_blitzer_moves_on() {
+        use crate::state::{ts, TargetSel};
+        let chomp_step = || {
+            let mut e = step();
+            assert_eq!(give(&mut e, ParamKey::UsingChomp, 1), Recv::Consumed);
+            e
+        };
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::Chomp);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::WatchOut);
+        c.pos.players[DEF as usize].set_skills(skills);
+        let (flow, pushed) = run(&mut c, &mut chomp_step());
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, end_seq(false, false));
+        assert_eq!(c.pos.g.defender, NO_SLOT);
+        assert!(!c.pos.used[DEF as usize].has(SkillId::WatchOut));
+
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        c.pos.acting.current_move = 2;
+        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
+        let (flow, pushed) = run(&mut c, &mut chomp_step());
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[0].step, StepId::InitMoving);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::BlitzMove));
     }
 
     /// `set_parameter` / `consumes_parameter`.

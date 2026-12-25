@@ -21,9 +21,9 @@
 //! TRICKSTER, the other team is playing, the move squares are the eligible squares (no dodge,
 //! no rush); the step waits for the square (every run of this branch does all of it again, as
 //! the engine's does). A chosen square: on the first run the defender's ball is noted and the
-//! status becomes SKILL_CHOICE_YES; the chomps of the defender end (the fast core never holds a
-//! chomp: `convert::position_of` refuses chomped players and StepChomp's use is unported; a
-//! chomped defender is unported here) and a chomped OLD_DEFENDER_STATE is published unchomped;
+//! status becomes SKILL_CHOICE_YES; the chomps of the defender end in both directions
+//! (`Board::release_all_chomps`) and a chomped OLD_DEFENDER_STATE is published unchomped (the
+//! defender no longer chomped);
 //! the defender stands on the square, DEFENDER_POSITION is published for a BLOCK trigger, the
 //! ball he holds goes with him. A defender put on the moving ball without the ball: the step
 //! waits for the pick-up answer of his coach (no leave yet); with the answer the pick-up
@@ -241,19 +241,18 @@ fn used<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Continue;
     }
     let def = ctx.pos.g.defender;
-    // The chomps of the defender end: the fast core holds none (module comment).
-    if ctx.pos.board.state(def).unwrap_or(PState(0)).is_chomped() {
-        return Flow::Unported;
-    }
     let (mut pos, mut entry) = (ctx.pos, *e);
     let to = word_sq(e.p[TO]);
     if entry.p[STATUS] != SKILL_CHOICE_YES {
         set_flag(&mut entry, F_WITH_BALL, crate::select::has_ball(&pos, def));
         entry.p[STATUS] = SKILL_CHOICE_YES;
     }
+    // TRICKSTER_RELEASES_CHOMPS: every chomp the defender is in ends.
+    pos.board.release_all_chomps(def);
+    let now_chomped = pos.board.state(def).is_some_and(|s| s.is_chomped());
     let mut released = None;
     let old = word_state(entry.p[OLD_DEFENDER_STATE]);
-    if entry.p[OLD_DEFENDER_STATE] != 0 && old.is_chomped() {
+    if entry.p[OLD_DEFENDER_STATE] != 0 && old.is_chomped() && !now_chomped {
         let changed = old.change_chomped(false);
         match state_word(changed.0 as i32) {
             Some(w) => entry.p[OLD_DEFENDER_STATE] = w,
@@ -668,7 +667,8 @@ mod tests {
     }
 
     /// `trickster_releases_all_chomps_from_the_switch_on`: a stored chomped OLD_DEFENDER_STATE
-    /// is published unchomped; a chomped defender is unported.
+    /// is published unchomped; the chomps of the defender end in both directions (the chomped
+    /// bit goes), other chomps stay.
     #[test]
     fn a_chomped_old_defender_state_is_released() {
         let mut ctx = trickster();
@@ -685,10 +685,18 @@ mod tests {
         let mut e = entry(trickster_trigger::BLOCK);
         run(&mut ctx, &mut e);
         use_skill(&mut ctx, &mut e);
-        ctx.pos.board.set_state(DEF, PState(STANDING | BIT_CHOMPED));
-        let before = (e, ctx.pos.board.coord(DEF));
-        assert_eq!(cmd(&mut ctx, &mut e, Action::new(act::TRICKSTER_MOVE, to.pack(), 0)).0, Flow::Unported);
-        assert_eq!((e, ctx.pos.board.coord(DEF)), before);
+        ctx.pos.board.set_state(DEF, PState(STANDING));
+        ctx.pos.board.set_state(50, PState(STANDING));
+        ctx.pos.board.set_state(51, PState(STANDING));
+        assert!(ctx.pos.board.add_chomp(ATT, DEF) && ctx.pos.board.add_chomp(DEF, 50) && ctx.pos.board.add_chomp(2, 51));
+        assert!(ctx.pos.board.state(DEF).unwrap().is_chomped());
+        let (flow, fx) = cmd(&mut ctx, &mut e, Action::new(act::TRICKSTER_MOVE, to.pack(), 0));
+        assert_ne!(flow, Flow::Unported);
+        assert_eq!(ctx.pos.board.coord(DEF), to);
+        assert_eq!(ctx.pos.board.chomps(), &[2 << 8 | 51]);
+        assert!(!ctx.pos.board.state(DEF).unwrap().is_chomped() && !ctx.pos.board.state(50).unwrap().is_chomped());
+        // No chomped OLD_DEFENDER_STATE: nothing republished.
+        assert!(!published(&fx).iter().any(|p| p.0 == ParamKey::OldDefenderState));
     }
 
     /// `set_parameter_using_flags_not_consumed`, `trigger_and_target_are_init_parameters`.

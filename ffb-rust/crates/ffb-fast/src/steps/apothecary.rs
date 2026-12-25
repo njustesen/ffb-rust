@@ -358,10 +358,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let defender = injury.defender;
     let home = is_home_slot(defender);
     // The pre-regeneration block, for the kinds that can use the apothecary (all but the eaten
-    // player, `can_use_apo` false: no Regeneration roll).
+    // player and the Saboteur, `can_use_apo` false: no Regeneration roll).
     if e.p[STATE] & ST_PASSED == 0 {
         if injury.is_casualty()
             && injury.kind != kind::EAT_PLAYER
+            && injury.kind != kind::SABOTEUR
             && ctx.pos.players[defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
         {
             // `handle_regeneration_with_state`: one D6, 4 or more saves the player.

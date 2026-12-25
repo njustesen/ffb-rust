@@ -449,6 +449,10 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // refuses another); the "for SPP" types are not made.
         Some("blockProne") => kind::BLOCK_PRONE,
         Some("blockStunned") => kind::BLOCK_STUNNED,
+        // The Saboteur's own knock-out and the sabotaged player's fall, mode DEFENDER or ATTACKER,
+        // with the other player of the block as the attacker (the round trip refuses another).
+        Some("saboteur") => kind::SABOTEUR,
+        Some("sabotaged") => kind::SABOTAGED,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -1110,21 +1114,23 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // The throw and the hand-over of a player that declared the MOVE form.
         EngineAction::Pass { coord } => Some(Action::new(act::PASS, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::HandOff { receiver_id } => Some(Action::new(act::HAND_OFF, map.slot(receiver_id)? as i16, 0)),
-        // A stab, a vomit or a fire declared with its defender (the declaration and CLIENT_BLOCK
-        // with the block kind).
+        // A stab, a vomit, a fire, a chainsaw or a chomp declared with its defender (the
+        // declaration and CLIENT_BLOCK with the block kind).
         EngineAction::ActivatePlayer {
             player_id,
             player_action:
                 choice @ (PlayerActionChoice::Stab
                 | PlayerActionChoice::ProjectileVomit
                 | PlayerActionChoice::BreatheFire
-                | PlayerActionChoice::Chainsaw),
+                | PlayerActionChoice::Chainsaw
+                | PlayerActionChoice::Chomp),
             block_defender_id: Some(target),
         } => {
             let declared = match choice {
                 PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
                 PlayerActionChoice::BreatheFire => ffb_fast::enums::PlayerAction::BreatheFire,
                 PlayerActionChoice::Chainsaw => ffb_fast::enums::PlayerAction::Chainsaw,
+                PlayerActionChoice::Chomp => ffb_fast::enums::PlayerAction::Chomp,
                 _ => ffb_fast::enums::PlayerAction::ProjectileVomit,
             };
             Some(Action::new(act::ACTIVATE_WITH_TARGET, map.slot(player_id)? as i16, declared as i16 | (map.slot(target)? as i16) << 8))
@@ -1136,13 +1142,15 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 choice @ (PlayerActionChoice::Stab
                 | PlayerActionChoice::ProjectileVomit
                 | PlayerActionChoice::BreatheFire
-                | PlayerActionChoice::Chainsaw),
+                | PlayerActionChoice::Chainsaw
+                | PlayerActionChoice::Chomp),
             block_defender_id: None,
         } => {
             let declared = match choice {
                 PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
                 PlayerActionChoice::BreatheFire => ffb_fast::enums::PlayerAction::BreatheFire,
                 PlayerActionChoice::Chainsaw => ffb_fast::enums::PlayerAction::Chainsaw,
+                PlayerActionChoice::Chomp => ffb_fast::enums::PlayerAction::Chomp,
                 _ => ffb_fast::enums::PlayerAction::ProjectileVomit,
             };
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))

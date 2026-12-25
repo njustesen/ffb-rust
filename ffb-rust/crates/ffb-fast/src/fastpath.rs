@@ -1888,6 +1888,7 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
         || board.occupied_squares() != b.board.occupied_squares()
         || board.tacklezone_squares(true) != b.board.tacklezone_squares(true)
         || board.tacklezone_squares(false) != b.board.tacklezone_squares(false)
+        || board.chomps() != b.board.chomps()
     {
         return false;
     }
