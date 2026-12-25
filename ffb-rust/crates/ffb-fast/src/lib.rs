@@ -20,6 +20,7 @@ pub mod geom;
 pub mod init_selecting;
 pub mod injury;
 pub mod interest;
+pub mod legal;
 pub mod limits;
 pub mod machine;
 pub mod moves;

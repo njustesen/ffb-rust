@@ -15,6 +15,8 @@ pub mod enum_maps;
 pub mod harness;
 pub mod jobs;
 pub mod ledger;
+pub mod legal_probe;
+mod legal_routes_ref;
 pub mod props_gen;
 pub mod runner;
 pub mod speed;

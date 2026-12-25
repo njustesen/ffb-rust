@@ -2241,6 +2241,10 @@ pub(crate) fn diff_game_on(seed: u64, s: &mut impl EngineSide, ledger: &mut Ledg
         let mut ended: Option<Fast> = None;
         if let Some(f) = fast.as_mut() {
             let mapped = action_of(&action, mp);
+            // F13: the legal-action differential (`legal_probe.rs`), when a run turned it on.
+            if crate::legal_probe::on() {
+                crate::legal_probe::observe(&f.m, &f.ctx, mapped.as_ref(), s.game());
+            }
             let played = mapped.is_some();
             let kind = mapped.map_or(0, |a| a.kind);
             let halt = match mapped {

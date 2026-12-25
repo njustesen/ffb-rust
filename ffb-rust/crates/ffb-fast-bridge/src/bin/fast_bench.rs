@@ -434,6 +434,10 @@ fn diff_run(
         writeln!(text, "DIFF {d}").unwrap();
     }
     std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+    if ffb_fast_bridge::legal_probe::on() {
+        std::fs::write(format!("{out_dir}/legal.txt"), ffb_fast_bridge::legal_probe::report()).expect("write legal.txt");
+        println!("fast-bench --diff: wrote {out_dir}/legal.txt");
+    }
     if ledger_mode {
         std::fs::write(format!("{out_dir}/ledger.tsv"), total.cov.tsv()).expect("write ledger.tsv");
         println!("fast-bench --diff: wrote {out_dir}/ledger.tsv ({} rows)", total.cov.rows.len());
@@ -654,6 +658,13 @@ fn main() {
                 continue;
             }
             "--cache" => cache_dir = Some(value),
+            // F13: the legal-action differential at every decision (`legal_probe.rs`); its
+            // report is written to `legal.txt` under `--out`.
+            "--legal" => {
+                ffb_fast_bridge::legal_probe::enable();
+                i += 1;
+                continue;
+            }
             "--cache-only" => {
                 cache_only = true;
                 i += 1;
