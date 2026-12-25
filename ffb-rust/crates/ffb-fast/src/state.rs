@@ -68,8 +68,9 @@ pub mod td {
 
 /// What the rules read of `TurnData.inducement_set`, one bit each (`TurnData::inducements`).
 /// The bits change only where an inducement is bought, granted (the Throw a Rock prayer) or
-/// used (the Wizard, Weather Mage and Throw a Rock steps, a mascot re-roll); of that only the
-/// mascot re-roll is ported (`reroll::named`).
+/// used (the Wizard, Weather Mage and Throw a Rock steps, a mascot re-roll); of that the mascot
+/// re-roll (`reroll::named`), the Wizard (`steps::wizard`, with `TurnData::wizards` and
+/// `rocks`) and the Weather Mage (`steps::weather_mage`) are ported.
 pub mod ind {
     /// An inducement with usage SPELL or THROW_ROCK has a use left (`wizard`, `throwARock`).
     pub const SPELL_OR_ROCK: u8 = 1 << 0;
@@ -146,6 +147,17 @@ pub struct TurnData {
     /// What a knock-out recovery roll adds: `inducement_set.value(Usage::KNOCKOUT_RECOVERY)` +
     /// `value(Usage::ADD_TO_KO_RECOVERY)`.
     pub ko_recovery_bonus: i8,
+    /// The uses left of the team's inducement "wizard" (the one type with usage SPELL), -1 when
+    /// the set does not hold it (`StepWizard` casts only with the type in the set, whatever its
+    /// uses).
+    pub wizards: i8,
+    /// The uses left of the team's inducement "throwARock" (the one type with usage
+    /// THROW_ROCK), 0 without one. With `wizards` it says whether `ind::SPELL_OR_ROCK` stays
+    /// set when a wizard is used.
+    pub rocks: i8,
+    /// `inducement_set.value(Usage::SPOT_FOUL)`: the team's Biased Referees, whose dice the
+    /// referee of an opponent's foul rolls (`sneaky_git_behaviour::referee`).
+    pub biased_refs: i8,
 }
 
 impl TurnData {
@@ -515,6 +527,11 @@ pub mod opt {
     pub const BOMBER_PLACED_PRONE_IGNORES_TURNOVER: u32 = 1 << 22;
     /// `allowBrawlerOnBothBlocks` (`is_option_enabled`, default off: `StepBlockRoll`).
     pub const ALLOW_BRAWLER_ON_BOTH_BLOCKS: u32 = 1 << 23;
+    /// `foulBonus` (`game.options.is_enabled`: `foul_armour_roll`'s Foul +1).
+    pub const FOUL_BONUS: u32 = 1 << 30;
+    /// `foulBonusOutsideTacklezone` (`game.options.is_enabled`: the Foul +1 of a fouler in no
+    /// tackle zone).
+    pub const FOUL_BONUS_OUTSIDE_TACKLEZONE: u32 = 1 << 31;
 }
 
 /// `Scalars::chainsaw_turnover`: the value of the option CHAINSAW_TURNOVER as
@@ -754,10 +771,11 @@ pub struct Scalars {
     /// State the end of a drive changes that `Position` does not hold: a zapped player.
     /// `StepEndTurn` is unported at a drive end while it is set.
     pub drive_end_unheld: bool,
-    /// State a foul reads that `Position` does not hold: the options FOUL_BONUS,
-    /// FOUL_BONUS_OUTSIDE_TACKLEZONE, SNEAKY_GIT_BAN_TO_KO, CHAINSAW_TURNOVER "allAvBreaks", an
-    /// active card that breaks armour without a roll, the prayers Fouling Frenzy and Under
-    /// Scrutiny, a Biased Referee. `StepFoul` and `StepReferee` are unported while it is set.
+    /// State a foul reads that `Position` does not hold: the options SNEAKY_GIT_BAN_TO_KO,
+    /// CHAINSAW_TURNOVER "allAvBreaks", an active card that breaks armour without a roll, the
+    /// prayers Fouling Frenzy and Under Scrutiny. `StepFoul` and `StepReferee` are unported
+    /// while it is set. (A Biased Referee is held: `TurnData::biased_refs`; the options
+    /// FOUL_BONUS / FOUL_BONUS_OUTSIDE_TACKLEZONE: `opt::FOUL_BONUS*`.)
     pub foul_unheld: bool,
     /// The option CHAINSAW_TURNOVER (default "kickback") as the chainsaw steps compare it, one
     /// of [`chainsaw_turnover`]. Fixed for a game.
@@ -1117,6 +1135,9 @@ impl TurnData {
         add_coaches: 0,
         cheering_fans_block_assist: 0,
         ko_recovery_bonus: 0,
+        wizards: -1,
+        rocks: 0,
+        biased_refs: 0,
     };
 }
 

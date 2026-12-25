@@ -194,6 +194,21 @@ pub mod act {
     /// `Action::RaidingPartyTarget { coord }`: `a` its `Coord::pack`. Only `StepRaidingParty`
     /// takes it.
     pub const RAIDING_PARTY_TARGET: u8 = 51;
+    // (52-63: the star-player round.)
+    /// `Action::UseInducement` without a card and with no players, naming no type or a type
+    /// that is not "bribes": `a` = the type, one of `steps::init_inducement::ty` (0 for none).
+    /// Only `StepInitInducement` takes it.
+    pub const USE_INDUCEMENT: u8 = 64;
+    /// `Action::Acknowledge`. Only `StepInitInducement`, `StepWeatherMage` and `StepWizard`
+    /// take it.
+    pub const ACKNOWLEDGE: u8 = 65;
+    /// `Action::SelectWeather { weather }`: `a` = the `Weather` discriminant. Only
+    /// `StepWeatherMage` takes it.
+    pub const SELECT_WEATHER: u8 = 66;
+    /// `Action::WizardSpell { spell, coord }`: `a` = the spell (`steps::wizard::spell`), `b` =
+    /// the square as the command carries it (home side; the step mirrors it for the away
+    /// team), packed. Only `StepWizard` takes it.
+    pub const WIZARD_SPELL: u8 = 67;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

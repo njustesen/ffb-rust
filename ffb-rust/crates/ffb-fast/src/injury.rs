@@ -98,14 +98,14 @@ use crate::geom::{
     SI_AWAY_X, SI_HOME_X,
 };
 use crate::machine::Fx;
-use crate::moves::update_move_squares;
+use crate::moves::{find_tacklezones, update_move_squares};
 use crate::props::prop;
 use crate::pstate::{BADLY_HURT, HIT_ON_GROUND, KNOCKED_OUT, MISSING, PRONE, RESERVE, RIP, SERIOUS_INJURY, STUNNED, UNKNOWN};
 use crate::rules::Ctx;
 use crate::select::has_ball;
 #[cfg(test)]
 use crate::state::stat;
-use crate::state::{ind, PlayerData, Position};
+use crate::state::{ind, opt, PlayerData, Position};
 use crate::steps::catch_scatter_throw_in::mode as catch_mode;
 
 /// The injury types of a fall, as the value of INJURY_TYPE and inside a steady-footing
@@ -281,6 +281,11 @@ pub mod kind {
     /// PRONE. It packs as the fourth code of the fourth kind bit without an attacker (that code
     /// with an attacker is [`SABOTAGED`]).
     pub const KEG_HIT: u8 = 27;
+    /// `InjuryTypeFireball` ("fireball", the wizard's fireball, `StepSpecialEffect`): never an
+    /// attacker, only with the apothecary mode SPECIAL_EFFECT, in which it packs as the code of
+    /// [`GFI`] (no GFI fall has that mode). Armour that held places the player PRONE. It sets no
+    /// fourth kind bit, although its number is above [`EXT`].
+    pub const FIREBALL: u8 = 28;
 
     /// The kinds from this one on set the fourth kind bit (bit 26 of a packed result); the two
     /// low kind bits are the kind less this.
@@ -383,6 +388,8 @@ impl Injury {
         } else if self.kind == kind::KEG_HIT {
             // SABOTAGED's code, without an attacker.
             (kind::SABOTAGED - kind::EXT) as i32 | 8
+        } else if self.kind == kind::FIREBALL {
+            kind::GFI as i32
         } else if self.kind >= kind::EXT {
             (self.kind - kind::EXT) as i32 | 8
         } else if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
@@ -497,6 +504,8 @@ impl Injury {
             kind::CROWD_PUSH
         } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::HitPlayer) {
             kind::THROW_A_ROCK
+        } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::SpecialEffect) {
+            kind::FIREBALL
         } else {
             (v >> 23 & 3) as u8
         };
@@ -655,6 +664,7 @@ impl Sfc {
             Sfc::Drop(d)
                 if d.injury.kind >= kind::EXT
                     && d.injury.kind != kind::SABOTEUR
+                    && d.injury.kind != kind::FIREBALL
                     && !(d.injury.kind == kind::SABOTAGED && matches!(d.injury.mode, ApothecaryMode::Attacker)) =>
             {
                 let other = d.end_turn || d.requires_armour_break || d.already_dropped || d.end_turn_without_knockdown;
@@ -2150,6 +2160,54 @@ pub fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> 
     evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 
+/// `handle_injury` for `InjuryTypeFireball` (`StepSpecialEffect`, the mode SPECIAL_EFFECT, no
+/// attacker; `armour_roll` / `injury_roll` of `injury_type_fireball.rs`, DWARFEN_GRIT on): the
+/// armour roll (**D6, D6**, `do_armor_roll`); armour the dice did not break takes the
+/// FIREBALL modifier (+1; for a defender who ignores the armour modifiers of skills, Iron Hard
+/// Skin's marker, worth 0, in its place) and is looked at again; armour that still holds places
+/// the player PRONE. Broken: the injury roll with the defender's injury modifiers (Stunty and
+/// Thick Skull as [`injury_roll`] applies them) and the FIREBALL +1 unless the armour took the
+/// modifier. `convertStunToKO` makes a STUNNED a KNOCKED_OUT.
+///
+/// `None`, no die drawn: a Ball & Chain defender (`placedProneCausesInjuryRoll`), a defender
+/// with the properties [`handle_bomb`] turns away, and one whose Iron Hard Skin is marked used;
+/// after a broken armour an unused Dwarfen Grit ([`grit_blocks`]); and as [`handle_fall`] for
+/// the outcome.
+pub fn handle_fireball<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS {
+        return None;
+    }
+    let d = &ctx.pos.players[defender as usize];
+    let convert_stun = d.has_prop(prop::CONVERT_STUN_TO_K_O);
+    if d.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
+        || d.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
+        || d.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
+        || d.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS)
+    {
+        return None;
+    }
+    let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
+    let hit = Injury { defender, mode: ApothecaryMode::SpecialEffect, kind: kind::FIREBALL, ..Injury::FALL };
+    let av = ctx.pos.av(defender) as i32;
+    let d1 = ctx.dice.d6(RollKind::Armour);
+    let d2 = ctx.dice.d6(RollKind::Armour);
+    let mut broken = d1 + d2 >= av;
+    // The armour took the FIREBALL modifier (`SpecialEffectArmourModifier`).
+    let mut armour_bonus = false;
+    if !broken && !ignores {
+        armour_bonus = true;
+        broken = d1 + d2 + 1 >= av;
+    }
+    if !broken {
+        return evaluated(&ctx.pos, hit);
+    }
+    if grit_blocks(&ctx.pos, defender) {
+        return None;
+    }
+    let base = injury_roll(ctx, defender, if armour_bonus { 0 } else { 1 })?;
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, false)
+}
+
 /// `handle_injury` for `InjuryTypeBlock` in the mode USE_ARMOUR_MODIFIERS_ONLY_AGAINST_TEAM_MATES
 /// with the attacker's chainsaw allowed, apothecary mode ANIMAL_SAVAGERY (the lash-out of
 /// `AnimalSavageryBehaviour::lash_out`): the attacker's Claws and Mighty Blow count on the
@@ -2277,7 +2335,9 @@ pub const FOUL_INJURY_DOUBLE: i32 = 2;
 /// Chainsaw modifier never applies). A defender with Iron Hard Skin
 /// (`ignoresArmourModifiersFromSkills`, unused) takes no foul assists (`getFoulAssist`) and no
 /// Dirty Player on the armour roll (`find_armor_modifiers` gives only the skill's value-0
-/// marker), so Dirty Player goes on the injury roll of a broken armour.
+/// marker), so Dirty Player goes on the injury roll of a broken armour. The options
+/// `opt::FOUL_BONUS` and `opt::FOUL_BONUS_OUTSIDE_TACKLEZONE` (with a fouler in no tackle
+/// zone) add the Foul +1, not against Iron Hard Skin.
 ///
 /// `None`: `Scalars::foul_unheld`; a fouler and a defender of one team; a defender that is
 /// not plain (but for the chainsaw); Iron Hard Skin marked used; a fouler with an injury
@@ -2307,6 +2367,14 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, us
     let dirty_player = a.has_skill(SkillId::DirtyPlayer);
     let net = if iron_hard_skin { 0 } else { net_foul_assists(&ctx.pos, attacker, defender) };
     let mut assists = if (-5..=7).contains(&net) { net } else { 0 };
+    // The Foul +1 of the options (`ARMOR_FOUL`), not for an Iron Hard Skin defender.
+    let options = ctx.pos.g.options;
+    if !iron_hard_skin
+        && (options & opt::FOUL_BONUS != 0
+            || (options & opt::FOUL_BONUS_OUTSIDE_TACKLEZONE != 0 && find_tacklezones(&ctx.pos, attacker) < 1))
+    {
+        assists += 1;
+    }
     if using_chainsaw && !iron_hard_skin && a.has_prop(prop::BLOCKS_LIKE_CHAINSAW) {
         assists += CHAINSAW;
     }
@@ -3431,6 +3499,43 @@ mod tests {
         let i = handle_fall(&mut c, P, ApothecaryMode::HitPlayer, kind::TTM_HIT_PLAYER).unwrap();
         assert_eq!((i.base, i.armor_broken, i.request), (KNOCKED_OUT, true, false));
         assert_eq!(c.dice.main_calls(), 2);
+    }
+
+    /// `foul_armour_roll` (injury_type_foul.rs; no engine test of its own): the options
+    /// `foulBonus` and, for a fouler in no tackle zone, `foulBonusOutsideTacklezone` add the
+    /// Foul +1 (`ARMOR_FOUL`) to the armour roll; not for an Iron Hard Skin defender.
+    #[test]
+    fn the_foul_bonus_options_add_one_to_the_armour() {
+        const A: Slot = 40;
+        let game = |rolls, options| {
+            let mut c = ctx(rolls, 9);
+            c.pos.board.set_state(P, PState(PRONE));
+            c.pos.board.set_coord(A, Coord::new(6, 5));
+            c.pos.board.set_state(A, PState(MOVING | BIT_ACTIVE));
+            c.pos.acting.slot = A;
+            c.pos.g.options |= options;
+            c
+        };
+        let broken = |c: &mut Ctx<Fixed>| handle_foul(c, A, P, false).unwrap().0.armor_broken;
+        // 4 + 4 against 9: held without the bonus, broken with either option.
+        assert!(!broken(&mut game(&[4, 4, 1, 2], 0)));
+        assert!(broken(&mut game(&[4, 4, 1, 2], opt::FOUL_BONUS)));
+        assert!(broken(&mut game(&[4, 4, 1, 2], opt::FOUL_BONUS_OUTSIDE_TACKLEZONE)));
+        // A standing player of the fouled team next to the fouler (a defensive assist, -1): no
+        // bonus outside a tackle zone (4 + 5 - 1), the plain bonus still (4 + 5 - 1 + 1).
+        for (options, want) in [(opt::FOUL_BONUS_OUTSIDE_TACKLEZONE, false), (opt::FOUL_BONUS, true)] {
+            let mut c = game(&[4, 5, 1, 2], options);
+            c.pos.board.set_coord(5, Coord::new(7, 5));
+            c.pos.board.set_state(5, PState(MOVING | BIT_ACTIVE));
+            assert_eq!(find_tacklezones(&c.pos, A), 1);
+            assert_eq!(broken(&mut c), want);
+        }
+        // Iron Hard Skin takes no bonus.
+        let mut c = game(&[4, 4], opt::FOUL_BONUS);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::IronHardSkin);
+        c.pos.players[P as usize].set_skills(skills);
+        assert!(!broken(&mut c));
     }
 
     /// `InjuryTypeFoul`: `foul_armour_roll` (the net assists on the roll, Dirty Player only on

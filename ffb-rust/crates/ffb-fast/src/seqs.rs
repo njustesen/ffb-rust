@@ -607,6 +607,9 @@ fn bomb_build(seq: &mut Builder, params: &BombParams) {
 /// `SpecialEffect` (the model enum) as SPECIAL_EFFECT_KEY values and the step's JSON names.
 pub mod special_effect_key {
     pub const NAMES: &[&str] = &["lightning", "fireball", "zap", "bomb"];
+    pub const LIGHTNING: i32 = 0;
+    pub const FIREBALL: i32 = 1;
+    pub const ZAP: i32 = 2;
     pub const BOMB: i32 = 3;
 }
 
@@ -620,15 +623,21 @@ pub struct SpecialEffectParams {
 /// `SpecialEffect::build_sequence` (REVERT_END_TURN false: BOMB_TURNOVER_WHEN_DOWN on;
 /// HANDLE_DROP_PLAYER_CONTEXT: DWARFEN_GRIT on).
 pub fn special_effect(fx: &mut Fx, params: &SpecialEffectParams) {
-    emit(fx, &templates!(1)[0], |seq| special_effect_build(seq, params));
+    special_effect_of(fx, special_effect_key::BOMB, params);
 }
 
-fn special_effect_build(seq: &mut Builder, params: &SpecialEffectParams) {
+/// [`special_effect`] for the effect `key` (a [`special_effect_key`] value): the wizard's
+/// spells (`StepWizard::build_spell_seq`).
+pub fn special_effect_of(fx: &mut Fx, key: i32, params: &SpecialEffectParams) {
+    emit(fx, &templates!(1)[0], |seq| special_effect_build(seq, key, params));
+}
+
+fn special_effect_build(seq: &mut Builder, key: i32, params: &SpecialEffectParams) {
     let end = Label::END_SPECIAL_EFFECT as i32;
     seq.var(
         StepId::SpecialEffect,
         &[
-            (K::SpecialEffectKey, special_effect_key::BOMB),
+            (K::SpecialEffectKey, key),
             (K::PlayerId, params.player as i32),
             (K::RollForEffect, params.roll_for_effect as i32),
             (K::GotoLabelOnFailure, end),
@@ -1237,7 +1246,9 @@ mod tests {
                 sets.push(SpecialEffectParams { player, roll_for_effect });
             }
         }
-        check("special_effect", &sets, |_| 0, special_effect_build);
+        for key in [special_effect_key::BOMB, special_effect_key::FIREBALL, special_effect_key::ZAP] {
+            check("special_effect", &sets, |_| 0, |seq, p| special_effect_build(seq, key, p));
+        }
 
         let mut sets = Vec::new();
         for thrown_player in slots {

@@ -467,6 +467,9 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // The keg (`StepThrowKeg::hit_player`), without an attacker, mode DEFENDER (the round
         // trip refuses another).
         Some("kegHit") if o.get("attackerId").is_none_or(Value::is_null) => kind::KEG_HIT,
+        // The wizard's fireball, without an attacker, mode SPECIAL_EFFECT (the round trip
+        // refuses another).
+        Some("fireball") if o.get("attackerId").is_none_or(Value::is_null) => kind::FIREBALL,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;
@@ -1430,6 +1433,26 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             && staff_position_ids.is_empty() =>
         {
             Some(Action::new(act::BUY_NOTHING, 0, 0))
+        }
+        // `StepInitInducement::handle_command` reads only the type (none: the decline); the
+        // bribes are mapped above.
+        EngineAction::UseInducement { inducement_type, card_id: None, player_ids } if player_ids.is_empty() => {
+            use ffb_fast::steps::init_inducement::ty;
+            let t = inducement_type.as_deref().map_or(ty::NONE, ty::of_name);
+            Some(Action::new(act::USE_INDUCEMENT, t, 0))
+        }
+        EngineAction::Acknowledge => Some(Action::new(act::ACKNOWLEDGE, 0, 0)),
+        EngineAction::SelectWeather { weather } => Some(Action::new(act::SELECT_WEATHER, *weather as u8 as i16, 0)),
+        // The square as the command carries it; `StepWizard` mirrors it for the away team.
+        EngineAction::WizardSpell { spell, coord } => {
+            use ffb_engine::action::WizardSpellChoice as W;
+            use ffb_fast::seqs::special_effect_key as k;
+            let s = match spell {
+                W::Lightning => k::LIGHTNING,
+                W::Fireball => k::FIREBALL,
+                W::Zap => k::ZAP,
+            };
+            Some(Action::new(act::WIZARD_SPELL, s as i16, crate::convert::coord(*coord).ok()?.pack()))
         }
         EngineAction::KickBall { coord } => Some(Action::new(act::KICK_BALL, crate::convert::coord(*coord).ok()?.pack(), 0)),
         EngineAction::Touchback { player_id } => Some(Action::new(act::TOUCHBACK, map.slot(player_id)? as i16, 0)),

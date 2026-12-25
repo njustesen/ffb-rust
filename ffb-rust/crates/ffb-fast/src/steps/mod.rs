@@ -134,6 +134,8 @@ pub mod end_inducement;
 pub mod end_turn;
 pub mod forgone_stalling;
 pub mod init_inducement;
+pub mod weather_mage;
+pub mod wizard;
 pub mod kickoff;
 use kickoff::{
     animation, apply_kickoff_result, blitz_turn, dwarfen_wisdom, end_kickoff, init_kickoff, kick, kickoff_return, master_chef,
@@ -583,6 +585,8 @@ wired! {
     Prayers => prayers,
     WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf,
     RaidingParty => raiding_party,
+    WeatherMage => weather_mage,
+    Wizard => wizard,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -670,6 +674,16 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The empty purchase: only StepBuyInducements reads it.
     if a.kind == crate::rules::act::BUY_NOTHING && e.step != StepId::BuyInducements {
+        return Flow::Unported;
+    }
+    // The inducement answers (12-25 inducement round): each only where its step was written
+    // for it.
+    if a.kind == crate::rules::act::USE_INDUCEMENT && e.step != StepId::InitInducement
+        || a.kind == crate::rules::act::ACKNOWLEDGE
+            && !matches!(e.step, StepId::InitInducement | StepId::WeatherMage | StepId::Wizard)
+        || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
+        || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard
+    {
         return Flow::Unported;
     }
     // The keyword to get even with: only StepApothecary reads it (StepGettingEven runs again on
@@ -818,6 +832,9 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::EndPunt => end_punt::command(ctx, e, a, fx),
         StepId::WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf::command(ctx, e, a, fx),
         StepId::RaidingParty => raiding_party::command(ctx, e, a, fx),
+        StepId::InitInducement => init_inducement::command(ctx, e, a, fx),
+        StepId::WeatherMage => weather_mage::command(ctx, e, a, fx),
+        StepId::Wizard => wizard::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,

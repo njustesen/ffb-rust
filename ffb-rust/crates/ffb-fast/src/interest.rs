@@ -145,6 +145,8 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::DumpOff, &[K::DefenderPosition]),
     (StepId::InitInducement, &[K::InducementPhase, K::HomeTeam]),
     (StepId::EndInducement, &[K::EndTurn, K::CheckForgo, K::InducementPhase, K::EndInducementPhase, K::HomeTeam]),
+    (StepId::WeatherMage, &[]),
+    (StepId::Wizard, &[K::HomeTeam]),
     (StepId::AssignTouchdowns, &[K::Touchdowns, K::TeamId]),
     (StepId::InitEndGame, &[K::GotoLabelOnEnd, K::AdminMode]),
     (StepId::Winnings, &[]),

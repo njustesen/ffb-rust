@@ -12,7 +12,12 @@
 //! (`injury::Sfc::DropFromBomb`: the active flag from before and whether the drop causes the
 //! turnover, `causes_turnover`); the bomb's END_TURN waits for that drop.
 //!
-//! Unported, each at its branch: the effects other than the bomb (lightning, fireball, zap);
+//! The fireball (12-25 inducement round): the same roll; the injury (`injury::handle_fireball`,
+//! the mode SPECIAL_EFFECT, no attacker) goes out in a plain steady-footing context
+//! (`Sfc::Drop`, eligible for Safe Pair of Hands); no END_TURN.
+//!
+//! Unported, each at its branch: the effects other than the bomb and the fireball (lightning,
+//! zap); an injury `injury::handle_fireball` does not hold;
 //! a bomb that gives its bombardier SPP (`InjuryTypeBombWithModifierForSpp`: a bombardier with
 //! `grantsSppFromSpecialActionsCas` hits a player of the other team); an injury
 //! `injury::handle_bomb` does not hold.
@@ -23,7 +28,7 @@
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{Label, ParamKey, TurnMode};
-use crate::injury::{handle_bomb, Sfc};
+use crate::injury::{handle_bomb, handle_fireball, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::rules::Ctx;
@@ -58,10 +63,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let state = ctx.pos.board.state(slot);
     let is_standing = state.map_or(true, |s| !s.is_prone_or_stunned());
     let was_active = state.is_some_and(|s| s.is_active());
+    let fireball = e.p[EFFECT] == special_effect_key::FIREBALL as i16 + 1;
     if e.p[FLAGS] & F_ROLL_FOR_EFFECT != 0 {
         let roll = ctx.dice.d6(RollKind::Other);
-        // `is_special_effect_successful`: the bomb (and the fireball) on 4 or more.
-        if e.p[EFFECT] != special_effect_key::BOMB as i16 + 1 {
+        // `is_special_effect_successful`: the bomb and the fireball on 4 or more.
+        if e.p[EFFECT] != special_effect_key::BOMB as i16 + 1 && !fireball {
             return Flow::Unported;
         }
         if roll < 4 {
@@ -71,6 +77,21 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     match e.p[EFFECT] {
         0 => return Flow::Next,
         v if v == special_effect_key::BOMB as i16 + 1 => {}
+        _ if fireball => {
+            // `InjuryTypeFireball`; the context `DropPlayerContext::with_injury(result, player,
+            // SPECIAL_EFFECT, true)`. No END_TURN for the fireball.
+            let Some(injury) = handle_fireball(ctx, slot) else { return Flow::Unported };
+            let d = DropCtx {
+                injury,
+                end_turn: false,
+                eligible_for_safe_pair_of_hands: true,
+                requires_armour_break: false,
+                already_dropped: false,
+                end_turn_without_knockdown: false,
+            };
+            fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(d).pack());
+            return Flow::Next;
+        }
         _ => return Flow::Unported,
     }
     let pos = &ctx.pos;
@@ -325,8 +346,11 @@ mod tests {
     fn the_other_effects_are_unported() {
         let mut c = game(1);
         let mut e = step(MATE, false);
-        e.p[EFFECT] = 2;
+        e.p[EFFECT] = special_effect_key::ZAP as i16 + 1;
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        let mut e = step(MATE, true);
+        e.p[EFFECT] = special_effect_key::LIGHTNING as i16 + 1;
+        assert_eq!(start(&mut game(1), &mut e, &mut Fx::new()), Flow::Unported);
         let mut c = game(1);
         let mut set = SkillSet::EMPTY;
         set.insert(SkillId::ViolentInnovator);
@@ -340,5 +364,90 @@ mod tests {
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::SpecialEffectKey, v: 4 }), Recv::Unknown);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::PlayerId, v: NO_PLAYER as i32 }), Recv::Pass);
         assert_eq!(e.p[PLAYER], 0);
+    }
+
+    fn fireball(player: Slot, roll: bool) -> Entry {
+        let mut e = step(player, roll);
+        assert_eq!(
+            set_param(&mut e, &Param { key: ParamKey::SpecialEffectKey, v: special_effect_key::FIREBALL }),
+            Recv::Pass
+        );
+        e
+    }
+
+    /// The fireball on 4 or more of one d6 (`is_special_effect_successful`); a hit publishes a
+    /// plain context of the fireball's result, eligible for Safe Pair of Hands, and no END_TURN
+    /// (`fireball_and_bomb_are_drop_player_contexts_from_the_switch_on`,
+    /// `no_roll_fireball_publishes_steady_footing_context`, `fireball_does_not_publish_end_turn`).
+    #[test]
+    fn the_fireball_hits_on_four_or_more_without_a_turnover() {
+        let mut seen = [false; 2];
+        for seed in 0..40 {
+            let mut c = game(seed);
+            c.pos.g.turn_mode = TurnMode::BetweenTurns;
+            let roll = SeededDice::new(seed).d6(RollKind::Other);
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut fireball(MATE, true), &mut fx);
+            if roll < 4 {
+                assert_eq!((flow, c.dice.calls), (Flow::Goto(Label::END_SPECIAL_EFFECT), 1));
+                seen[0] = true;
+            } else {
+                assert_eq!(flow, Flow::Next);
+                let Some(Sfc::Drop(d)) = context(&fx) else { panic!() };
+                assert_eq!((d.injury.defender, d.injury.mode, d.injury.kind, d.injury.attacker), (MATE, ApothecaryMode::SpecialEffect, kind::FIREBALL, NO_SLOT));
+                assert!(d.eligible_for_safe_pair_of_hands && !d.end_turn && !d.already_dropped);
+                assert_eq!(fx.published(1), None, "no END_TURN");
+                seen[1] = true;
+            }
+        }
+        assert_eq!(seen, [true, true]);
+    }
+
+    /// injury_type_fireball.rs `fireball_bonus_applies_to_armor_only_when_raw_roll_saves`,
+    /// `armor_save_results_in_prone`, `iron_hard_skin_replaces_the_fireball_armour_bonus`: the
+    /// +1 goes on the armour the dice did not break (not for an Iron Hard Skin defender), else
+    /// on the injury roll.
+    #[test]
+    fn the_fireball_bonus_goes_on_the_armour_or_the_injury() {
+        for iron_hard_skin in [false, true] {
+            let mut kinds = [false; 3];
+            for seed in 0..200 {
+                let mut c = game(seed);
+                if iron_hard_skin {
+                    let mut set = SkillSet::EMPTY;
+                    set.insert(SkillId::IronHardSkin);
+                    c.pos.players[MATE as usize].set_skills(set);
+                }
+                let mut d = SeededDice::new(seed);
+                let armour = d.d6(RollKind::Armour) + d.d6(RollKind::Armour);
+                let injury = d.d6(RollKind::Injury) + d.d6(RollKind::Injury);
+                let Some(i) = crate::injury::handle_fireball(&mut c, MATE) else { panic!() };
+                let av = 9;
+                if armour >= av {
+                    assert!(i.armor_broken);
+                    // The +1 on the injury roll: 7 + 1 is a knock-out.
+                    if injury == 7 {
+                        assert_eq!(i.base, crate::pstate::KNOCKED_OUT, "{seed}");
+                    }
+                    kinds[0] = true;
+                } else if armour + 1 == av && !iron_hard_skin {
+                    assert!(i.armor_broken);
+                    // The armour took the +1: none on the injury roll.
+                    if injury == 7 {
+                        assert_eq!(i.base, crate::pstate::STUNNED, "{seed}");
+                    }
+                    kinds[1] = true;
+                } else {
+                    assert_eq!((i.armor_broken, i.base, c.dice.calls), (false, PRONE, 2));
+                    kinds[2] = true;
+                }
+            }
+            assert_eq!(kinds, [true, !iron_hard_skin, true]);
+        }
+        // The result packs and comes back.
+        let i = crate::injury::Injury { defender: MATE, mode: ApothecaryMode::SpecialEffect, kind: kind::FIREBALL, ..crate::injury::Injury::FALL };
+        assert_eq!(crate::injury::Injury::unpack(i.pack()), Some(i));
+        let d = DropCtx { injury: i, end_turn: false, eligible_for_safe_pair_of_hands: true, requires_armour_break: false, already_dropped: false, end_turn_without_knockdown: false };
+        assert_eq!(Sfc::unpack(Sfc::Drop(d).pack()), Some(Sfc::Drop(d)));
     }
 }

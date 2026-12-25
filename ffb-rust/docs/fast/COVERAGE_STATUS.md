@@ -6,6 +6,72 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 inducement round: the inducement window, Wizard, Weather Mage, Biased Referee, foul bonus
+
+Branch `fast-core-ind`. Every set re-run on the final code with `--threads 6 --cache
+D:/ffb_fast/cache_ind` (runs `D:/ffb_fast/runs_ind/fin_*`; the state and bridge changes moved
+the keys, so each set recorded live once), the full matrix and the ledger runs live
+(`fin_full_ledger`, `led_*`), the merge `led_merge.txt`. What changed:
+
+- StepInitInducement waits when the window offers something and takes the answer
+  (`act::USE_INDUCEMENT` 64, `a` = `init_inducement::ty`): no answer or another type leaves the
+  phase; Wizard pushes [Wizard, CatchScatterThrowIn], Weather Mage pushes WeatherMage; Throw a
+  Rock is still unported. runner.rs maps UseInducement (no card, no players).
+- StepWizard (new `wizard.rs`; payload: spell + 1, target square, end-inducement flag, saved
+  turn mode + 1, home team): the fireball's 3x3 and the zap's player, one wizard use, the saved
+  turn mode restored, the SpecialEffect sequences pushed (`seqs::special_effect_of`); lightning
+  (WIZARD_NO_LIGHTNING) and a team without a wizard change nothing. Commands
+  `act::WIZARD_SPELL` 67 (`a` = spell key, `b` = packed square), `act::ACKNOWLEDGE` 65.
+- StepSpecialEffect plays the fireball (roll 4+, no END_TURN, eligible for Safe Pair of Hands)
+  with `injury::handle_fireball` (`InjuryTypeFireball`: the +1 on an armour the dice did not
+  break, else on the injury roll); new injury kind `kind::FIREBALL` (packs as the GFI code in
+  the mode SPECIAL_EFFECT). The zap's effect is still unported.
+- StepWeatherMage (new `weather_mage.rs`, no payload): the mage spent, 2d6, the distinct
+  weathers of sum ±0/1/2; one option sets it at once. Command `act::SELECT_WEATHER` 66
+  (`a` = weather).
+- The Biased Referee in StepReferee (`sneaky_git_behaviour::referee`): an unspotted foul rolls
+  a d6 per referee of the team that does not play, spotted on 5+.
+- The options `foulBonus` / `foulBonusOutsideTacklezone` (`opt::FOUL_BONUS` bit 30,
+  `opt::FOUL_BONUS_OUTSIDE_TACKLEZONE` bit 31): the Foul +1 of `foul_armour_roll` in
+  `injury::handle_foul`. Both and SPOT_FOUL left `Scalars::foul_unheld`.
+- New state: `TurnData::wizards` (-1 none, else uses left), `rocks`, `biased_refs`, in
+  codec.rs and its randomized test.
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.80 | 684 → 684 | Solid Defence playersAtCoordinates 348; PlayerChoice 158; BlitzTurn 88 |
+| skill | 862 | 99.99 → 99.99 | 33 → 33 | SpecialEffect 12; PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.90 | 980 → 732 | Foul 162 (was 279); MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.95 → 99.95 | 2,312 → 2,312 | EndBlocking 236; InitScatterPlayer coordinateFrom 213; AutoGazeZoat 106 |
+| inducement | 200 | 97.14 → 98.97 | 4,248 → 1,520 | Solid Defence playersAtCoordinates 217; BuyInducements 200 + 200; Foul 156; Bribes argue state 116 |
+| inducement_same | 20 | 95.49 → 97.48 | 640 → 357 | foulForSpp 181; TrapDoor 58; Foul 23 |
+| full matrix (ledger run, live) | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Gone from inducement: UseInducement 805, WeatherMage 397, Wizard 378, Apothecary "fireball"
+144, the InitInducement prompts (start Unported) but 30 left on UseInducement (Throw a Rock),
+Foul 553 → 156 (Biased Referee). The remaining Foul hand-backs are Fouling Frenzy / Under
+Scrutiny (prayers) and, in options, SNEAKY_GIT_BAN_TO_KO / CHAINSAW_TURNOVER "allAvBreaks".
+The ledger zeros after the merge (`led_merge.txt`): step 178 / 138 native / 9 never / 31
+handed back (was 136 / 33); skill 176 / 131 / 30 / 15; option 103 / 48 / 55 / 0; star 63 /
+63; inducement 17 / 0 / 16 / 1; prayer 16 / 0 / 0 / 16; kick-off result 11 / 11; prompts never
+native 14 of 84 (was 18); reports never native 20 of 123 (was 24). The full-matrix ledger run:
+13,612 games, 100.00 % native, 0 hand-backs, 0 differences. Speed (lineman v lineman, seeds
+1-20, 100 reps, two runs each): before the round fast apply 166.8 / 159.6 ns per decision
+(copy + apply 227.5 / 214.8), ratio 463.1 / 485.2; after it 129.7 / 129.9 (copy + apply 181.3
+/ 181.4), ratio 526.3 / 512.2 (engine mean 68,265 / 66,558 ns). The common path did not change
+in this round (the before runs were on a busier machine); fast-path verify 0 mismatches (87.5 %
+on a fast path).
+
+New entry refusals (convert.rs `spell_uses`): "an inducement {type} of the usage {usage}"
+(SPELL, THROW_ROCK or CHANGE_WEATHER under another name), "{n} weather mage uses left" (more
+than one). At run time unported: Throw a Rock chosen in the window; a Wizard step without a
+saved turn mode; a weather or spell key out of range. No hidden-field exclusion added. Not
+ported: Throw a Rock's step, the zap's effect, Fouling Frenzy (foulForSpp) and Under Scrutiny,
+the prayers, Riotous Rookies, mascot, Plague Doctor, Mortuary Assistant, Pastries,
+BuyInducements.
+
 ## 12-25 sixth re-run: Wisdom of the White Dwarf, Raiding Party, the blitz target's skill grant
 
 Every set re-run with `--threads 12 --cache D:/ffb_fast/cache` (runs `cov9_*`; the state and

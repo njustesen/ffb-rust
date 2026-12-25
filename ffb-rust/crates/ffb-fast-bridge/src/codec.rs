@@ -253,6 +253,9 @@ fields!(TurnData {
     add_coaches,
     cheering_fans_block_assist,
     ko_recovery_bonus,
+    wizards,
+    rocks,
+    biased_refs,
 });
 impl Fill for TurnData {
     const FILL: Self = TurnData::BLANK;
@@ -795,6 +798,9 @@ mod tests {
                 t.blitzing = r.byte();
                 t.ko_recovery_bonus = r.byte() as i8;
                 t.bribes_used = r.byte() as i8;
+                t.wizards = r.byte() as i8;
+                t.rocks = r.byte() as i8;
+                t.biased_refs = r.byte() as i8;
             }
             q.g.status = GameStatus::ALL[r.below(GameStatus::COUNT as u64) as usize];
             q.g.turn_mode = TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize];

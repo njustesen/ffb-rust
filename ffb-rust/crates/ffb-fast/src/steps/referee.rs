@@ -3,12 +3,14 @@
 //!
 //! Ported: no result or no acting player, the next step; else the referee spots a double of
 //! the armour dice (not looked at for a Sneaky Git whose foul did not break the armour) or,
-//! with the armour broken, of the injury dice. Spotted: the next step; else the end label.
+//! with the armour broken, of the injury dice; not spotted, one d6 for each Biased Referee of
+//! the team that does not play until one shows 5 or more (12-25 inducement round). Spotted: the
+//! next step; else the end label.
 //!
-//! Not carried: the referee report, the whistle.
+//! Not carried: the referee and Biased Referee reports and events, the whistle.
 //!
-//! Unported while `Scalars::foul_unheld`: the Biased Referee's dice, Under Scrutiny, the option
-//! SNEAKY_GIT_BAN_TO_KO, an armour broken without a roll.
+//! Unported while `Scalars::foul_unheld`: Under Scrutiny, the option SNEAKY_GIT_BAN_TO_KO, an
+//! armour broken without a roll.
 //!
 //! Payload: the end label and what the referee reads of the defender's injury result
 //! (`F_*`). The engine step holds the whole result; of a result of a foul the fast core made,
@@ -16,7 +18,7 @@
 //! (consumed here), the rest with INJURY_RESULT.
 
 use crate::board::NO_SLOT;
-use crate::dice::Dice;
+use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, Label, ParamKey, SkillId};
 use crate::injury::{kind, Injury, FOUL_ARMOUR_DOUBLE, FOUL_INJURY_DOUBLE};
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -58,6 +60,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     let mut spotted = (!sneaky_git || broken) && facts & F_ARMOUR_DOUBLE != 0;
     if !spotted && broken {
         spotted = facts & F_INJURY_DOUBLE != 0;
+    }
+    // The Biased Referees (SPOT_FOUL) of the team that does not play: one d6 each until a 5+.
+    if !spotted {
+        let count = ctx.pos.turn[ctx.pos.g.home_playing as usize].biased_refs;
+        for _ in 0..count {
+            spotted = ctx.dice.d6(RollKind::Other) > 4;
+            if spotted {
+                break;
+            }
+        }
     }
     if spotted {
         Flow::Next
@@ -189,5 +201,33 @@ mod tests {
         let mut c = ctx(false);
         c.pos.g.foul_unheld = true;
         assert_eq!(run(&mut c, &mut entry(true, 0)), Flow::Unported);
+    }
+
+    /// step_referee.rs `opponent_biased_referee_rolls_for_an_unspotted_foul`: a foul the referee
+    /// did not spot rolls one d6 for each Biased Referee of the team that does not play, until
+    /// one shows 5 or more; a spotted foul rolls nothing, and the playing team's referees none.
+    #[test]
+    fn the_biased_referees_of_the_opponent_roll() {
+        let mut seen = [false; 2];
+        for seed in 0..40 {
+            let mut c = ctx(false);
+            c.dice = SeededDice::new(seed);
+            c.pos.g.home_playing = true;
+            c.pos.turn[0].biased_refs = 3;
+            c.pos.turn[1].biased_refs = 2;
+            let mut d = SeededDice::new(seed);
+            let (r1, r2) = (d.d6(RollKind::Other), d.d6(RollKind::Other));
+            let spotted = r1 > 4 || r2 > 4;
+            let flow = start(&mut c, &mut entry(true, 0), &mut Fx::new());
+            assert_eq!(flow, if spotted { Flow::Next } else { END }, "{seed}");
+            assert_eq!(c.dice.calls, if r1 > 4 { 1 } else { 2 });
+            seen[spotted as usize] = true;
+        }
+        assert_eq!(seen, [true, true]);
+        let mut c = ctx(false);
+        c.pos.turn[1].biased_refs = 2;
+        c.pos.g.home_playing = true;
+        assert_eq!(start(&mut c, &mut entry(true, FOUL_INJURY_DOUBLE), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.calls, 0);
     }
 }

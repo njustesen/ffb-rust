@@ -178,7 +178,11 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
         acted |= 1 << (s as usize % TEAM_SLOTS);
     }
     mascot_uses_ok(&t.inducement_set)?;
+    let (wizards, rocks) = spell_uses(&t.inducement_set)?;
     Ok(TurnData {
+        wizards,
+        rocks,
+        biased_refs: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::SPOT_FOUL), "biased referees")?,
         turn_nr: small(t.turn_nr, "turn_nr")?,
         rerolls: small(t.rerolls, "rerolls")?,
         single_use_rerolls: small(t.single_use_rerolls, "single_use_rerolls")?,
@@ -246,6 +250,36 @@ fn mascot_uses_ok(set: &ffb_model::model::inducement_set::InducementSet) -> Resu
         }
     }
     Ok(())
+}
+
+/// `TurnData::wizards` and `TurnData::rocks`: the uses left of the inducement "wizard" (-1 for
+/// none in the set) and of "throwARock". The entry refusals: an inducement of the usage SPELL,
+/// THROW_ROCK or CHANGE_WEATHER by another name (the steps name these types), and more than one
+/// Weather Mage use left (`StepWeatherMage` spends a use by clearing `ind::WEATHER`).
+fn spell_uses(set: &ffb_model::model::inducement_set::InducementSet) -> Result<(i8, i8), String> {
+    use ffb_model::inducement::usage::Usage;
+    let (mut wizards, mut rocks) = (-1, 0);
+    for i in set.get_inducements() {
+        let named = |want: &str, usage: Usage| -> Result<bool, String> {
+            if !i.has_usage(usage) {
+                return Ok(false);
+            }
+            if i.type_id != want {
+                return Err(format!("an inducement {} of the usage {usage:?}", i.type_id));
+            }
+            Ok(true)
+        };
+        if named("wizard", Usage::SPELL)? {
+            wizards = small(i.get_uses_left().max(0), "wizard uses")?;
+        }
+        if named("throwARock", Usage::THROW_ROCK)? {
+            rocks = small(i.get_uses_left().max(0), "throw a rock uses")?;
+        }
+        if named("weatherMage", Usage::CHANGE_WEATHER)? && i.get_uses_left() > 1 {
+            return Err(format!("{} weather mage uses left", i.get_uses_left()));
+        }
+    }
+    Ok((wizards, rocks))
 }
 
 /// The `ind::*` bits: what bb2025 `StepInitInducement::find_useable_inducements` reads of the
@@ -565,6 +599,13 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             if game.options.is_enabled("extraMvp") {
                 bits |= opt::EXTRA_MVP;
             }
+            // `foul_armour_roll`: `game.options.is_enabled(..)`.
+            if game.options.is_enabled(id::FOUL_BONUS) {
+                bits |= opt::FOUL_BONUS;
+            }
+            if game.options.is_enabled(id::FOUL_BONUS_OUTSIDE_TACKLEZONE) {
+                bits |= opt::FOUL_BONUS_OUTSIDE_TACKLEZONE;
+            }
             // `StepEndMoving::ask_for_block_kind`, the throw team-mate test of a prone thrower:
             // `game.options.is_enabled(..)`.
             if game.options.is_enabled(id::ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN) {
@@ -709,12 +750,9 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         // What `InjuryTypeFoul`, `StepFoul` and the referee (`sneaky_git_behaviour::referee`)
         // read outside the players and the board, each asked as they ask it.
         foul_unheld: {
-            use ffb_model::inducement::usage::Usage;
             use ffb_model::model::property::named_properties::NamedProperties;
             use ffb_model::option::{game_option_id as id, game_option_string as text};
-            game.options.is_enabled(id::FOUL_BONUS)
-                || game.options.is_enabled(id::FOUL_BONUS_OUTSIDE_TACKLEZONE)
-                || game.options.is_enabled("sneakyGitBanToKo")
+            game.options.is_enabled("sneakyGitBanToKo")
                 || game
                     .options
                     .get(id::CHAINSAW_TURNOVER)
@@ -724,8 +762,6 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 || [&game.team_home.id, &game.team_away.id]
                     .into_iter()
                     .any(|t| game.prayer_state.has_fouling_frenzy(t) || game.prayer_state.is_under_scrutiny(t))
-                || game.turn_data_home.inducement_set.value(Usage::SPOT_FOUL) > 0
-                || game.turn_data_away.inducement_set.value(Usage::SPOT_FOUL) > 0
         },
         // CHAINSAW_TURNOVER as `StepBlockChainsaw` and `StepFoulChainsaw` compare it.
         chainsaw_turnover: {
