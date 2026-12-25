@@ -460,6 +460,15 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::raiding_party(fx);
             Flow::Next
         }
+        // The Select sequence, then the AutoGazeZoat sequence over it, with the acting player's
+        // state as its old state.
+        PlayerAction::AutoGazeZoat => {
+            let acting = pos.acting.slot;
+            let old = if acting == NO_SLOT { None } else { pos.board.state(acting).map(|s| s.0 as i32) };
+            seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+            seqs::auto_gaze_zoat(fx, old);
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -856,6 +865,23 @@ mod tests {
         assert_eq!(pushed.last().map(|e| e.step), Some(StepId::RaidingParty));
     }
 
+    /// The engine's AUTO_GAZE_ZOAT arm (`StepEndSelecting` :746-759): the Select sequence, then
+    /// the AutoGazeZoat sequence with the acting player's state as OLD_PLAYER_STATE.
+    #[test]
+    fn the_zoat_gaze_pushes_its_sequence_over_the_select_sequence() {
+        let select = pushed_by(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
+        let mut c = acting(PlayerAction::Move);
+        let state = c.pos.board.state(P1).unwrap();
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::AutoGazeZoat));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..select.len()], select[..]);
+        assert_eq!(pushed[select.len()..], pushed_by(|fx| seqs::auto_gaze_zoat(fx, Some(state.0 as i32)))[..]);
+        let last = pushed.last().unwrap();
+        assert_eq!((last.step, last.label), (StepId::AutoGazeZoat, crate::enums::Label::END));
+        assert_eq!(last.phase, crate::steps::auto_gaze_zoat::PH_OLD);
+        assert_eq!(last.p[crate::steps::auto_gaze_zoat::FAILURE], crate::enums::Label::END_SELECTING as i16);
+    }
+
     /// `dispatch_player_action_block_pushes_block_sequence` and its siblings (treacherous,
     /// throw keg, furious outburst): the generators are not there. Every action outside the ported arms is unported and changes
     /// nothing.
@@ -891,6 +917,7 @@ mod tests {
             PlayerAction::Punt,
             PlayerAction::WisdomOfTheWhiteDwarf,
             PlayerAction::RaidingParty,
+            PlayerAction::AutoGazeZoat,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {

@@ -349,7 +349,7 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
         StepId::InitScatterPlayer => {
             use ffb_fast::props::prop;
             let Some(e) = f.m.current() else { return String::new() };
-            let t = e.p[ffb_fast::steps::init_scatter_player::THROWN];
+            let t = e.p[ffb_fast::steps::init_scatter_player::THROWN] & ffb_fast::steps::init_scatter_player::THROWN_MASK;
             let thrown = if t == 0 { NO_SLOT } else { (t - 1) as u8 };
             let thrower = pos.acting.slot;
             let has = |s: u8, pr| s != NO_SLOT && pos.players[s as usize].has_prop(pr);
@@ -1009,6 +1009,14 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                     let (x, y) = (xy[0].as_i64().ok_or_else(bad)?, xy[1].as_i64().ok_or_else(bad)?);
                     ffb_fast::geom::Coord::new(x as i8, y as i8).pack()
                 }
+                FieldKind::Square9 => {
+                    let xy = v.as_array().filter(|a| a.len() == 2).ok_or_else(bad)?;
+                    let (x, y) = (xy[0].as_i64().ok_or_else(bad)?, xy[1].as_i64().ok_or_else(bad)?);
+                    if !(-1..=26).contains(&x) || !(-1..=15).contains(&y) {
+                        return Err(bad());
+                    }
+                    ffb_fast::steps::sq9_word(ffb_fast::geom::Coord::new(x as i8, y as i8)).ok_or_else(bad)?
+                }
                 FieldKind::PlayerAction => {
                     ffb_model::enums::PlayerAction::for_name_loaded(v.as_str().ok_or_else(bad)?).ok_or_else(bad)? as i16
                 }
@@ -1210,16 +1218,20 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::SecureTheBall, block_defender_id: _ } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::SecureTheBall as i16))
         }
-        // Wisdom of the White Dwarf and Raiding Party: the MOVE declaration and the skill's
-        // dispatch. The engine's arms return before a folded target is read.
+        // Wisdom of the White Dwarf, Raiding Party and the Zoat's gaze: the MOVE declaration and
+        // the skill's dispatch. The engine's arms return before a folded target is read.
         EngineAction::ActivatePlayer {
             player_id,
-            player_action: choice @ (PlayerActionChoice::WisdomOfTheWhiteDwarf | PlayerActionChoice::RaidingParty),
+            player_action:
+                choice @ (PlayerActionChoice::WisdomOfTheWhiteDwarf
+                | PlayerActionChoice::RaidingParty
+                | PlayerActionChoice::AutoGazeZoat),
             block_defender_id: _,
         } => {
             let declared = match choice {
                 PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
-                _ => ffb_fast::enums::PlayerAction::RaidingParty,
+                PlayerActionChoice::RaidingParty => ffb_fast::enums::PlayerAction::RaidingParty,
+                _ => ffb_fast::enums::PlayerAction::AutoGazeZoat,
             };
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
         }
@@ -2663,12 +2675,21 @@ mod tests {
         assert_eq!(e.phase, is::PH_COORDINATE | is::PH_STATE | is::PH_OLD);
         let e = ld(StepId::InitScatterPlayer, json!({"usingBullseye": false, "passResult": "FUMBLE"}));
         assert_eq!(e.p[is::FLAGS], 1 << 5 | 3 << 7);
-        // The swoop's direction is held (bits 9-12, the direction + 1); a set field of the
-        // unset list is refused.
+        // The swoop's direction is held (bits 9-12, the direction + 1). The scatter squares of
+        // an open Bullseye choice are held in nine bits each (one step off the pitch at most);
+        // a square further off is refused.
         let e = ld(StepId::InitScatterPlayer, json!({"scatterDirection": "North"}));
         assert_ne!(e.p[is::FLAGS] >> 9 & 15, 0);
-        let swoop = OracleStep { entry: Entry::new(StepId::InitScatterPlayer), json: json!({"coordinateFrom": [1, 1]}) };
-        assert!(load_payload(&swoop, &map).is_err());
+        let e = ld(
+            StepId::InitScatterPlayer,
+            json!({"thrownPlayerId": id, "coordinateFrom": [1, 1], "coordinateTo": [26, -1], "reRolling": true, "scatterCount": 2}),
+        );
+        assert_eq!(e.p[is::THROWN] & 0x7f, 3);
+        assert_eq!(ffb_fast::steps::word_sq9(e.p[is::THROWN] >> 7 & 0x1ff), Coord::new(1, 1));
+        assert_eq!(e.p[is::SCATTER_COUNT] & 7, 2 | 4);
+        assert_eq!(ffb_fast::steps::word_sq9(e.p[is::SCATTER_COUNT] >> 3 & 0x1ff), Coord::new(26, -1));
+        let far = OracleStep { entry: Entry::new(StepId::InitScatterPlayer), json: json!({"coordinateFrom": [28, 1]}) };
+        assert!(load_payload(&far, &map).is_err());
         let e = ld(
             StepId::EndScatterPlayer,
             json!({"thrownPlayerId": id, "thrownPlayerState": 21, "thrownPlayerHasBall": true, "thrownPlayerCoordinate": [9, 2],

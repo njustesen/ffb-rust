@@ -9,23 +9,27 @@
 //! `injury::handle_ttm_hit`, the steady-footing context with the drop-player context of the
 //! player landed upon, the thrown player on top of him), with the parameters of
 //! `handle_landing` in the engine's order; a scatter that leaves the pitch (the crowd:
-//! `TtmToCrowdHandler`, see [`to_crowd`]).
+//! `TtmToCrowdHandler`, see [`to_crowd`]). The throw scatter with the thrower's Bullseye
+//! (`scatter_thrown_player`, `handle_bullseye`): the reduction choice on an accurate throw, the
+//! re-roll choice of each roll while Bullseye is unused, see [`scatter_thrown_player`].
 //!
-//! Unported, each at its branch: a thrower with Bullseye on a throw scatter (the reduction and
-//! re-roll choices) and a Bullseye choice the step already holds; the Swoop flight
-//! (`Recv::Unknown` for DIRECTION); a crowd injury `injury::handle_ttm_crowd` does not hold
+//! Unported, each at its branch: more than one skill with Bullseye's property, a throw
+//! scatter that starts off the pitch, a Bullseye answer the engine waits again on (another
+//! skill, a used Bullseye, nothing to answer); a crowd injury `injury::handle_ttm_crowd` does not hold
 //! (after the scatter dice); a hit that counts for star player points (Lethal Flight, a kick by a Violent
 //! Innovator); a hit player or outcome `injury::handle_ttm_hit` does not hold.
 //!
 //! Payload: the thrown player's state and his state before the throw (`PlayerState` ids; held
 //! when `PH_STATE` / `PH_OLD` of `Entry::phase` are set), his coordinate (held with
-//! `PH_COORDINATE`), the flags with the Bullseye choice and the pass result, the thrown player
-//! (slot + 1) and the scatter count. Not held: the Swoop direction and result, the re-roll
-//! state (Swoop's distance) and the scatter squares of an open Bullseye choice.
+//! `PH_COORDINATE`), the flags with the Bullseye choice, the pass result and the Swoop
+//! direction and re-roll state, the thrown player (slot + 1) with the scatter start, and the
+//! scatter count with `reRolling`, the scatter end and the Swoop result.
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
-use crate::enums::{ApothecaryMode, ParamKey};
+use crate::enums::{ApothecaryMode, ParamKey, SkillId};
+use crate::state::Position;
+use crate::steps::{sq9_word, word_sq9};
 use crate::geom::Coord;
 use crate::dice::RollKind;
 use crate::geom::Dir;
@@ -52,14 +56,23 @@ pub const COORDINATE: usize = 2;
 /// Bits 0 to 4: the flags. Bits 5 and 6: the Bullseye choice (0 none, 1 declined, 2 used).
 /// Bits 7 and 8: the pass result ([`PASS_RESULT_NAMES`], 0 = none).
 pub const FLAGS: usize = 3;
-/// `thrown_player_id`: slot + 1, 0 = none.
+/// Bits 0 to 6: `thrown_player_id` (slot + 1, 0 = none). Bits 7 to 15: `scatter_start`
+/// (`coordinateFrom`, [`sq9_word`]).
 pub const THROWN: usize = 4;
-/// Bits 0 to 7: the scatter count. Bits 8 and 9: the swoop's scatter result (bit 8 held, bit
-/// 9 `outOfBounds`; its square is the thrown player's coordinate).
+pub const THROWN_MASK: i16 = 0x7f;
+const FROM_SHIFT: u8 = 7;
+/// Bits 0 and 1: the scatter count (at most three). Bit 2: `reRolling`. Bits 3 to 11:
+/// `scatter_end` (`coordinateTo`, [`sq9_word`]). Bits 12 and 13: the swoop's scatter result
+/// (bit 12 held, bit 13 `outOfBounds`; its square is the thrown player's coordinate).
 pub const SCATTER_COUNT: usize = 5;
-const COUNT_MASK: i16 = 0xff;
-const SR_HELD: i16 = 1 << 8;
-const SR_OUT: i16 = 1 << 9;
+const COUNT_MASK: i16 = 3;
+const RE_ROLLING: i16 = 1 << 2;
+const TO_SHIFT: u8 = 3;
+const SQ9_MASK: i16 = 0x1ff;
+const SR_HELD: i16 = 1 << 12;
+const SR_OUT: i16 = 1 << 13;
+/// `THROW_SCATTERS` / `REDUCED_THROW_SCATTERS`.
+const REDUCED_THROW_SCATTERS: i16 = 2;
 /// Bits 9 to 12 of [`FLAGS`]: the swoop direction (DIRECTION, `Direction` in the engine's
 /// order + 1, 0 = none). Bit 13: `reRolledAction` is SWOOP_DISTANCE. Bit 14: `reRollSource` is
 /// the team re-roll.
@@ -99,17 +112,43 @@ pub const FIELDS: &[Field] = &[
     Field::bit("isCarriedPlayer", FLAGS, 4),
     Field::new("usingBullseye", FLAGS, FieldKind::Bool, 0).plus_one().packed(BULLSEYE_SHIFT, 2),
     Field::new("passResult", FLAGS, FieldKind::Names(PASS_RESULT_NAMES), 0).packed(RESULT_SHIFT, 2),
-    Field::new("thrownPlayerId", THROWN, FieldKind::Player, 0).plus_one(),
-    Field::new("scatterCount", SCATTER_COUNT, FieldKind::Int, 0).packed(0, 8),
-    Field::new("scatterResult", SCATTER_COUNT, FieldKind::ScatterResult, 0).packed(8, 2),
+    Field::new("thrownPlayerId", THROWN, FieldKind::Player, 0).plus_one().packed(0, 7),
+    Field::new("coordinateFrom", THROWN, FieldKind::Square9, 0).packed(FROM_SHIFT, 9),
+    Field::new("scatterCount", SCATTER_COUNT, FieldKind::Int, 0).packed(0, 2),
+    Field::bit("reRolling", SCATTER_COUNT, 2),
+    Field::new("coordinateTo", SCATTER_COUNT, FieldKind::Square9, 0).packed(TO_SHIFT, 9),
+    Field::new("scatterResult", SCATTER_COUNT, FieldKind::ScatterResult, 0).packed(12, 2),
     Field::new("scatterDirection", FLAGS, FieldKind::Names(&DIR_NAMES), 0).plus_one().packed(DIR_SHIFT, 4),
     Field::new("reRolledAction", FLAGS, FieldKind::Names(&["Swoop Distance"]), 0).plus_one().packed(13, 1),
     Field::new("reRollSource", FLAGS, FieldKind::Names(&["Team ReRoll"]), 0).plus_one().packed(14, 1),
 ];
-pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "coordinateFrom", "coordinateTo", "reRolling"];
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
 fn flag(e: &mut Entry, bit: i16, on: bool) {
     e.p[FLAGS] = e.p[FLAGS] & !bit | if on { bit } else { 0 };
+}
+
+/// `scatter_start` (`coordinateFrom`).
+fn scatter_from(e: &Entry) -> Coord {
+    word_sq9((e.p[THROWN] as u16 >> FROM_SHIFT) as i16 & SQ9_MASK)
+}
+
+/// Sets `scatter_start`: a square on the pitch or one step off it (the caller makes sure).
+fn set_scatter_from(e: &mut Entry, c: Coord) {
+    let w = sq9_word(c).unwrap_or(0);
+    debug_assert!(sq9_word(c).is_some());
+    e.p[THROWN] = e.p[THROWN] & THROWN_MASK | ((w as u16) << FROM_SHIFT) as i16;
+}
+
+/// `scatter_end` (`coordinateTo`).
+fn scatter_to(e: &Entry) -> Coord {
+    word_sq9(e.p[SCATTER_COUNT] >> TO_SHIFT & SQ9_MASK)
+}
+
+fn set_scatter_to(e: &mut Entry, c: Coord) {
+    let w = sq9_word(c).unwrap_or(0);
+    debug_assert!(sq9_word(c).is_some());
+    e.p[SCATTER_COUNT] = e.p[SCATTER_COUNT] & !(SQ9_MASK << TO_SHIFT) | w << TO_SHIFT;
 }
 
 fn direction_of(e: &Entry) -> Option<Dir> {
@@ -121,7 +160,8 @@ fn direction_of(e: &Entry) -> Option<Dir> {
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    let thrown = if e.p[THROWN] == 0 { NO_SLOT } else { (e.p[THROWN] - 1) as Slot };
+    let t = e.p[THROWN] & THROWN_MASK;
+    let thrown = if t == 0 { NO_SLOT } else { (t - 1) as Slot };
     let swooping = direction_of(e).is_some() && e.p[FLAGS] & F_USING_SWOOP != 0;
     if !swooping && thrown != NO_SLOT && e.phase & PH_STATE != 0 {
         let state = word_state(e.p[THROWN_STATE]);
@@ -151,25 +191,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             None => return Flow::Unported,
         }
     } else if throw_scatter {
-        // `scatter_thrown_player`: the reduction and the re-rolls are the thrower's Bullseye.
-        let thrower = ctx.pos.acting.slot;
-        if e.p[FLAGS] & BULLSEYE_MASK != 0
-            || (thrower != NO_SLOT && ctx.pos.players[thrower as usize].has_prop(prop::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
-        {
-            return Flow::Unported;
+        match scatter_thrown_player(ctx, e, start) {
+            Some(Some(scatter)) => scatter,
+            Some(None) => return Flow::Continue,
+            None => return Flow::Unported,
         }
-        let mut at = start;
-        let mut in_bounds = true;
-        while in_bounds && e.p[SCATTER_COUNT] & COUNT_MASK < THROW_SCATTERS {
-            let roll = ctx.dice.scatter_direction();
-            let to = at.step(DIRECTIONS[(roll - 1) as usize], 1);
-            in_bounds = to.is_on_pitch();
-            if in_bounds {
-                at = to;
-            }
-            e.p[SCATTER_COUNT] += 1;
-        }
-        (at, in_bounds)
     } else {
         // `scatter_player` without the throw scatter: one square.
         let roll = ctx.dice.scatter_direction();
@@ -184,6 +210,119 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return to_crowd(ctx, e, fx, thrown, end);
     }
     handle_landing(ctx, e, fx, thrown, end)
+}
+
+/// The thrower's Bullseye (`thrower_bullseye`: the acting player's skill with
+/// `canSkipTtmScatterOnSuperbThrow`): `Ok(None)` without one, `Err` for more than one skill with
+/// the property (not held).
+fn thrower_bullseye(pos: &Position) -> Result<Option<SkillId>, ()> {
+    let thrower = pos.acting.slot;
+    if thrower == NO_SLOT || !pos.players[thrower as usize].has_prop(prop::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW) {
+        return Ok(None);
+    }
+    match reroll::only_skill_with(pos, thrower, prop::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW) {
+        Some(Some(s)) => Ok(Some(s)),
+        _ => Err(()),
+    }
+}
+
+/// `OfferedSkillService::has_unused` for the acting player: neither the activation's set nor
+/// his own has the skill.
+fn unused_by_acting(pos: &Position, s: SkillId) -> bool {
+    let a = pos.acting.slot;
+    a != NO_SLOT && !pos.acting.used_skills.has(s) && !pos.used[a as usize].has(s)
+}
+
+/// The Bullseye choice of [`FLAGS`]: 0 none, 1 declined, 2 used.
+fn bullseye_choice(e: &Entry) -> i16 {
+    (e.p[FLAGS] & BULLSEYE_MASK) >> BULLSEYE_SHIFT
+}
+
+/// `is_scatter_reduction_undecided`: no choice yet, an accurate throw, a thrower with Bullseye.
+fn reduction_undecided(e: &Entry, bullseye: Option<SkillId>) -> bool {
+    bullseye_choice(e) == 0 && (e.p[FLAGS] & RESULT_MASK) >> RESULT_SHIFT == 1 && bullseye.is_some()
+}
+
+/// `scatter_thrown_player` (BULLSEYE_SCATTER_CHOICE): the scatter starts at `coordinateFrom`,
+/// set once to `start` (the pass square, else the thrown player's); undecided, the reduction
+/// is offered (the start a move square) before any die. Then up to three scatters (two when the
+/// reduction was taken), each final one moving the start; a roll that is not final yet (no
+/// `coordinateTo`) with the acting player's Bullseye unused is offered the re-roll (its square a
+/// move square when it is on the pitch), and the answer takes it as it is or rolls it again.
+///
+/// `Some(Some((end, in_bounds)))`: the scatter; `Some(None)`: the step waits; `None`: unported
+/// (a start off the pitch, more than one skill with Bullseye's property), before any die.
+fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord) -> Option<Option<(Coord, bool)>> {
+    let bullseye = thrower_bullseye(&ctx.pos).ok()?;
+    let mut from = scatter_from(e);
+    if from.is_none() {
+        from = start;
+    }
+    if !from.is_on_pitch() {
+        return None;
+    }
+    set_scatter_from(e, from);
+    if reduction_undecided(e, bullseye) {
+        ctx.pos.move_squares.add(MoveSq { c: from, dodge: 0, gfi: 0 });
+        return Some(None);
+    }
+    let scatters = if bullseye_choice(e) == 2 { REDUCED_THROW_SCATTERS } else { THROW_SCATTERS };
+    let mut in_bounds = true;
+    while in_bounds && e.p[SCATTER_COUNT] & COUNT_MASK < scatters {
+        let decided = scatter_to(e).is_some();
+        if !decided || e.p[SCATTER_COUNT] & RE_ROLLING != 0 {
+            e.p[SCATTER_COUNT] &= !RE_ROLLING;
+            let roll = ctx.dice.scatter_direction();
+            set_scatter_to(e, from.step(DIRECTIONS[(roll - 1) as usize], 1));
+        }
+        let end = scatter_to(e);
+        if !decided && bullseye.is_some_and(|s| unused_by_acting(&ctx.pos, s)) {
+            if end.is_on_pitch() {
+                ctx.pos.move_squares.add(MoveSq { c: end, dodge: 0, gfi: 0 });
+            }
+            return Some(None);
+        }
+        in_bounds = end.is_on_pitch();
+        if in_bounds {
+            from = end;
+            set_scatter_from(e, from);
+        }
+        set_scatter_to(e, Coord::NONE);
+        e.p[SCATTER_COUNT] += 1;
+    }
+    Some(Some((from, in_bounds)))
+}
+
+/// `handle_bullseye` (CLIENT_USE_SKILL): the reduction answer while it is undecided and no roll
+/// waits, else the re-roll answer for a waiting roll (used, Bullseye is marked used); then
+/// `execute_step`. Unported: a skill that is not the thrower's offered and unused Bullseye (the
+/// engine waits again unchanged), an answer with nothing to answer.
+fn bullseye_command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let Ok(Some(s)) = thrower_bullseye(&ctx.pos) else { return Flow::Unported };
+    if a.b != s as i16 || !matches!(a.a, 0 | 1) || !unused_by_acting(&ctx.pos, s) || e.p[FLAGS] & F_THROW_SCATTER == 0 {
+        return Flow::Unported;
+    }
+    let used = a.a == 1;
+    let (before, pos_before) = (*e, ctx.pos);
+    if scatter_to(e).is_none() {
+        if !reduction_undecided(e, Some(s)) {
+            return Flow::Unported;
+        }
+        e.p[FLAGS] = e.p[FLAGS] & !BULLSEYE_MASK | (1 + used as i16) << BULLSEYE_SHIFT;
+    } else {
+        if used {
+            e.p[SCATTER_COUNT] |= RE_ROLLING;
+            let thrower = ctx.pos.acting.slot;
+            reroll::mark_skill_used(&mut ctx.pos, thrower, s);
+        } else {
+            e.p[SCATTER_COUNT] &= !RE_ROLLING;
+        }
+    }
+    let flow = start(ctx, e, fx);
+    if flow == Flow::Unported {
+        (*e, ctx.pos) = (before, pos_before);
+    }
+    flow
 }
 
 /// The swoop branch of `execute_step` (a DIRECTION from `StepSwoop` and USING_SWOOP): the
@@ -223,7 +362,7 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
         if in_bounds {
             pos.move_squares.add(MoveSq { c: last, dodge: 0, gfi: 0 });
         }
-        e.p[SCATTER_COUNT] = e.p[SCATTER_COUNT] & COUNT_MASK | SR_HELD | if in_bounds { 0 } else { SR_OUT };
+        e.p[SCATTER_COUNT] = e.p[SCATTER_COUNT] & !(SR_HELD | SR_OUT) | SR_HELD | if in_bounds { 0 } else { SR_OUT };
         if fixed == 0 && e.p[FLAGS] & F_RE_ROLLED == 0 {
             // SWOOP_DISTANCE is a passive re-roll action: no Pro.
             match reroll::offer_passive(pos) {
@@ -244,9 +383,13 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
     Some(Some((Coord::unpack(e.p[COORDINATE]), e.p[SCATTER_COUNT] & SR_OUT == 0)))
 }
 
-/// `handle_command` (`execute_step` again) for the answer to the swoop distance re-roll: a
-/// decline drops the source. Any other command is unported.
+/// `handle_command` (`execute_step` again): CLIENT_USE_SKILL is the Bullseye answer
+/// ([`bullseye_command`]); the answer to the swoop distance re-roll: a decline drops the source.
+/// Any other command is unported.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if a.kind == act::USE_SKILL {
+        return bullseye_command(ctx, e, a, fx);
+    }
     let waiting = e.p[FLAGS] & (F_RE_ROLLED | F_USING_SWOOP) == F_RE_ROLLED | F_USING_SWOOP
         && e.p[SCATTER_COUNT] & SR_HELD != 0
         && direction_of(e).is_some();
@@ -711,23 +854,143 @@ mod tests {
         assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (0, 1));
     }
 
-    /// Bullseye is not held.
-    #[test]
-    fn the_branches_that_are_not_ported() {
-        let mut fx = Box::new(Fx::new());
-        let mut c = game(&[]);
+    /// The thrower with Bullseye.
+    fn bullseye(dice: &'static [i32]) -> Ctx<Fixed> {
+        let mut c = game(dice);
         let mut skills = crate::state::SkillSet::EMPTY;
-        skills.insert(crate::enums::SkillId::Bullseye);
+        skills.insert(SkillId::Bullseye);
         c.pos.players[THROWER as usize].set_skills(skills);
         assert!(c.pos.players[THROWER as usize].has_prop(prop::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW));
-        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Unported);
-        assert_eq!(c.dice.1, 0);
+        c
+    }
 
+    fn answer(c: &mut Ctx<Fixed>, e: &mut Entry, used: bool) -> Flow {
+        command(c, e, &Action::new(act::USE_SKILL, used as i16, SkillId::Bullseye as i16), &mut Box::new(Fx::new()))
+    }
+
+    /// `a_superb_throw_scatters_twice_with_bullseye_from_the_switch_on`: the reduction is asked
+    /// before any roll (the start a move square); taken, each roll offers the re-roll (its square
+    /// a move square); declined twice, the player lands two squares east.
+    #[test]
+    fn a_superb_throw_scatters_twice_with_bullseye() {
+        let mut c = bullseye(&[E, E, E]);
+        let mut e = step(true);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(c.dice.1, 0);
+        assert_eq!(scatter_from(&e), Coord::new(10, 6));
+        assert_eq!(c.pos.move_squares.as_slice().iter().map(|m| m.c).collect::<Vec<_>>(), vec![Coord::new(10, 6)]);
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Continue);
+        assert_eq!(bullseye_choice(&e), 2);
+        assert_eq!((c.dice.1, scatter_to(&e)), (1, Coord::new(11, 6)));
+        assert_eq!(c.pos.move_squares.as_slice().iter().map(|m| m.c).collect::<Vec<_>>(), vec![Coord::new(11, 6)]);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Continue);
+        assert_eq!((scatter_from(&e), e.p[SCATTER_COUNT] & COUNT_MASK), (Coord::new(11, 6), 1));
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(12, 6));
+        assert_eq!(c.dice.1, 2);
+        assert!(!c.pos.acting.used_skills.has(SkillId::Bullseye));
+    }
+
+    /// `a_declined_reduction_scatters_three_times_from_the_switch_on`.
+    #[test]
+    fn a_declined_reduction_scatters_three_times() {
+        let mut c = bullseye(&[E, E, E]);
+        let mut e = step(true);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        for _ in 0..3 {
+            assert_eq!(answer(&mut c, &mut e, false), Flow::Continue);
+        }
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(13, 6));
+    }
+
+    /// `a_re_rolled_scatter_is_replaced_and_not_offered_again_from_the_switch_on`: the re-roll
+    /// marks Bullseye used, the second roll replaces the first, no offer follows.
+    #[test]
+    fn a_re_rolled_scatter_is_replaced_and_not_offered_again() {
+        let mut c = bullseye(&[E, W, W]);
+        let mut e = step(true);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(8, 6));
+        assert!(c.pos.acting.used_skills.has(SkillId::Bullseye));
+        assert_eq!(c.dice.1, 3);
+        // Bullseye used: an answer is not held.
+        let before = e;
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Unported);
+        assert_eq!(e, before);
+    }
+
+    /// `a_subpar_throw_with_bullseye_scatters_three_times_from_the_switch_on`, and
+    /// `a_bullseye_choice_from_swoop_is_not_asked_again_from_the_switch_on`: no reduction offer,
+    /// re-roll offers only.
+    #[test]
+    fn a_subpar_throw_or_a_decided_reduction_offers_the_re_rolls_only() {
+        let mut c = bullseye(&[E, E, E]);
+        let mut e = step(true);
+        assert_eq!(give(&mut e, ParamKey::PassResultParam, 1), Recv::Pass);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(c.dice.1, 1);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(13, 6));
+
+        let mut c = bullseye(&[E, E]);
+        let mut e = step(true);
+        assert_eq!(give(&mut e, ParamKey::UsingBullseye, 1), Recv::Pass);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(12, 6));
+    }
+
+    /// `the_bullseye_re_roll_dialog_names_the_scatter_and_the_thrown_players_square`: a roll off
+    /// the pitch is offered too (no move square); declined, the player goes to the crowd from
+    /// the last square on the pitch. A reduction taken without Bullseye (from Swoop) scatters
+    /// twice without offers.
+    #[test]
+    fn a_roll_off_the_pitch_is_offered_and_a_choice_without_bullseye_scatters_twice() {
+        let mut c = bullseye(&[E, 3, 3]);
+        c.pos.g.pass_coordinate = Coord::new(25, 6);
+        let mut e = step(true);
+        assert_eq!(give(&mut e, ParamKey::PassResultParam, 1), Recv::Pass);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(scatter_to(&e), Coord::new(26, 6));
+        assert!(c.pos.move_squares.as_slice().is_empty());
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Next);
+        assert_eq!(c.pos.board.state(MATE), Some(PState(FALLING)));
+
+        let mut c = game(&[E, E]);
+        let mut e = step(true);
+        assert_eq!(give(&mut e, ParamKey::UsingBullseye, 1), Recv::Pass);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(12, 6));
+    }
+
+    /// The nine-bit squares of the payload: the pitch and one step off it.
+    #[test]
+    fn the_scatter_squares_fit_nine_bits() {
+        for x in -1..=26i8 {
+            for y in -1..=15i8 {
+                let c = Coord::new(x, y);
+                let w = sq9_word(c).expect("held");
+                assert!((1..512).contains(&w));
+                assert_eq!(word_sq9(w), c);
+                let mut e = step(true);
+                set_scatter_from(&mut e, c);
+                set_scatter_to(&mut e, c);
+                assert_eq!((scatter_from(&e), scatter_to(&e)), (c, c));
+                assert_eq!(e.p[THROWN] & THROWN_MASK, MATE as i16 + 1);
+                assert_eq!(e.p[SCATTER_COUNT] & COUNT_MASK, 0);
+            }
+        }
+        assert_eq!(sq9_word(Coord::NONE), Some(0));
+        assert_eq!(sq9_word(Coord::new(27, 0)), None);
+        assert_eq!(word_sq9(0), Coord::NONE);
         let mut e = step(true);
         assert_eq!(give(&mut e, ParamKey::Direction, 8), Recv::Unknown);
-        assert_eq!(give(&mut e, ParamKey::UsingBullseye, 0), Recv::Pass);
-        let mut c = game(&[]);
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
     }
 
     /// `kicked_player_aliases_work`, `set_using_swoop_accepted`,

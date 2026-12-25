@@ -6,6 +6,66 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 seventh re-run: the Zoat's gaze, Bullseye, Putrid Regurgitation, the added block die
+
+Every set re-run on the final code live in ledger mode (`--ledger --cache D:/ffb_fast/cache`,
+runs `cov10_*_final`; bias, skill and star at 12 threads, the rest at 8), the merge
+`cov10_merge.txt`. The loader change (new `FieldKind::Square9`) moved the cache keys. What
+changed:
+
+- StepAutoGazeZoat (new `auto_gaze_zoat.rs`; payload: end-turn / end-action / trickster-handled
+  flags, failure label, chosen player + 1, the old player state with `PH_OLD`), its generator
+  (seqs.rs `auto_gaze_zoat`), the AUTO_GAZE_ZOAT declaration in StepInitSelecting (the Wisdom /
+  Raiding Party arm) and its dispatch in StepEndSelecting (Select sequence, then the gaze
+  sequence with the acting player's state); runner.rs maps the ActivatePlayer AutoGazeZoat
+  declaration. A Trickster target pushes TRICKSTER (STAR_PLAYER_RULE, a target) over the step,
+  which `trickster.rs` still hands back (a step built with TARGET_PLAYER_ID).
+- StepInitScatterPlayer: Bullseye on a throw scatter (the reduction question on an accurate
+  throw, a re-roll question per roll while Bullseye is unused, the answers by USE_SKILL).
+  Payload word change: THROWN holds the thrown slot + 1 in bits 0-6 and `coordinateFrom` in bits
+  7-15; SCATTER_COUNT holds the count in bits 0-1, `reRolling` bit 2, `coordinateTo` bits 3-11,
+  the Swoop result bits 12-13. Squares are nine-bit words (`steps::sq9_word` / `word_sq9`, the
+  pitch and one step off it), loaded by the new `FieldKind::Square9`; `coordinateFrom`,
+  `coordinateTo` and `reRolling` are no longer unset fields.
+- StepEndBlocking: Putrid Regurgitation (the question after a regular block of a BLOCK-kind
+  action with a blockable opponent next to the attacker; used: PUTRID_REGURGITATION_BLOCK, the
+  selection cleared, a Block sequence publishing its defender; a blitzer with it unused moves on
+  as PUTRID_REGURGITATION_MOVE); MAXIMUM_CARNAGE and the three Putrid actions pass the gate.
+- StepBlockRoll: the target selection's `canAddBlockDie` skill adds a die to a block of one or
+  two dice and is marked used then (was a hand-back).
+
+All runs have 0 differences and 0 panics.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.80 | 684 → 684 | Solid Defence playersAtCoordinates 348; Charge / Solid Defence PlayerChoice 158; BlitzTurn 88 |
+| skill | 862 | 99.99 → 99.99 | 33 → 33 | SpecialEffect 12; PlaceBall 9; InitSelecting 4 |
+| options | 1,000 | 99.87 → 99.87 | 980 → 980 | Foul 279; MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.95 → 99.97 | 2,312 → 1,475 | ThrowKeg declaration 90 (+64 with a defender); AllYouCanEat 80; Foul 71; ThenIStartedBlastin 65; BalefulHex 62 |
+| inducement | 200 | 97.14 → 97.17 | 4,248 → 4,206 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.49 → 95.49 | 640 → 640 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full matrix | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Gone from star: AutoGazeZoat 106 (+106 action kind), InitScatterPlayer coordinateFrom 213,
+InitScatterPlayer 105 → 10, EndBlocking 236 → 19, BlockRoll 100 → 0. The ledger zeros after the
+merge: step 178 / 137 native / 9 never / 32 handed back (was 136 / 33); skill 176 / 132 / 30 /
+14 (was 131 / 15); option 103 / 48 / 55 / 0; star 63 / 63; inducement 17 / 0 / 16 / 1; prayer
+16 / 0 / 0 / 16; kick-off result 11 / 11; prompts never native 16 of 84 (was 18); reports never
+native 24 of 123. Speed (lineman v lineman, seeds 1-20, 100 reps, two runs at the end): fast
+apply 114.1 / 120.8 ns per decision (copy + apply 165.4 / 173.0), ratio 535.1 / 532.1 to the
+engine alone (engine mean 61,041 / 64,277 ns); at the start 127.9 / 163.6 ns (engine 64,713 /
+79,160: a loaded machine); fast-path verify 0 mismatches (87.5 % on a fast path).
+
+New run-time refusals: AutoGazeZoat with the property on several skills or a temporary grant, a
+failure label of none; Bullseye with the property on several skills, a throw scatter starting
+off the pitch, a Bullseye answer for another skill / a used Bullseye / nothing open; Putrid
+Regurgitation's property on another skill or as a temporary grant; two used `canAddBlockDie`
+skills in the target selection. New entry refusal: a `coordinateFrom` / `coordinateTo` further
+than one step off the pitch. No hidden-field exclusion added. Not ported: Shot to Nothing /
+Incorporeal declarations (IncorporealMove 28), Baleful Hex at EndTurn, the bias set's Solid
+Defence / Charge and BlitzTurn, the block re-roll skills (Lord of Chaos, Savage Blow,
+Unstoppable Momentum, Woodland Fury, single / multi die re-roll commands).
+
 ## 12-25 sixth re-run: Wisdom of the White Dwarf, Raiding Party, the blitz target's skill grant
 
 Every set re-run with `--threads 12 --cache D:/ffb_fast/cache` (runs `cov9_*`; the state and

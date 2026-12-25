@@ -468,10 +468,10 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     if !selectable || !limits::allows(pos, slot, Some(declared)) {
         return Flow::Continue;
     }
-    // WISDOM_OF_THE_WHITE_DWARF and RAIDING_PARTY (the client's MOVE declaration and its skill
-    // command): the bombardier reset, the action MOVE, the skill's action dispatched at once
-    // (`forceGotoOnDispatch`), the stalling check.
-    if matches!(declared, PlayerAction::WisdomOfTheWhiteDwarf | PlayerAction::RaidingParty) {
+    // WISDOM_OF_THE_WHITE_DWARF, RAIDING_PARTY and AUTO_GAZE_ZOAT (the client's MOVE declaration
+    // and its skill command): the bombardier reset, the action MOVE, the skill's action
+    // dispatched at once (`forceGotoOnDispatch`), the stalling check.
+    if matches!(declared, PlayerAction::WisdomOfTheWhiteDwarf | PlayerAction::RaidingParty | PlayerAction::AutoGazeZoat) {
         pos.g.original_bombardier = NO_SLOT;
         if change_player_action(pos, slot, PlayerAction::Move, false).is_err() {
             return Flow::Unported;
@@ -847,8 +847,8 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         // the Move sequence, where the player moves or throws).
         // And the punt: the dispatch alone (EndSelecting pushes the Punt sequence). And Secure
         // the Ball: the dispatch alone (EndSelecting pushes the Move sequence).
-        // And Wisdom of the White Dwarf and Raiding Party: the dispatch alone (EndSelecting
-        // pushes their sequences over the Select sequence).
+        // And Wisdom of the White Dwarf, Raiding Party and the Zoat's gaze: the dispatch alone
+        // (EndSelecting pushes their sequences over the Select sequence).
         for a in [
             PlayerAction::PassMove,
             PlayerAction::HandOverMove,
@@ -856,6 +856,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             PlayerAction::SecureTheBall,
             PlayerAction::WisdomOfTheWhiteDwarf,
             PlayerAction::RaidingParty,
+            PlayerAction::AutoGazeZoat,
         ] {
             if e.p[DISPATCH] == dispatch_word(a) {
                 fx.publish(ParamKey::DispatchPlayerAction, a as i32);
@@ -1084,13 +1085,13 @@ mod tests {
         out
     }
 
-    /// `team_mates_wisdom_dispatches_from_a_parked_declaration` (and the RAIDING_PARTY arm,
-    /// :982-992): the action is MOVE, the skill's action is dispatched with
-    /// `forceGotoOnDispatch`, the step jumps to its label; a prone player stands up first (the
-    /// Select sequence runs on).
+    /// `team_mates_wisdom_dispatches_from_a_parked_declaration` (and the RAIDING_PARTY and
+    /// AUTO_GAZE_ZOAT arms, :926-933, :982-992): the action is MOVE, the skill's action is
+    /// dispatched with `forceGotoOnDispatch`, the step jumps to its label; a prone player stands
+    /// up first (the Select sequence runs on).
     #[test]
     fn wisdom_and_raiding_party_dispatch_at_once() {
-        for declared in [PlayerAction::WisdomOfTheWhiteDwarf, PlayerAction::RaidingParty] {
+        for declared in [PlayerAction::WisdomOfTheWhiteDwarf, PlayerAction::RaidingParty, PlayerAction::AutoGazeZoat] {
             for prone in [false, true] {
                 let mut c = game();
                 c.pos.g.original_bombardier = ATT;

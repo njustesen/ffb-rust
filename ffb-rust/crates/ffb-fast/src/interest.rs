@@ -124,6 +124,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::HitAndRun, &[K::EndTurn, K::EndPlayerAction]),
     (StepId::WisdomOfTheWhiteDwarf, &[]),
     (StepId::RaidingParty, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure, K::GotoLabelOnSuccess]),
+    (StepId::AutoGazeZoat, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure, K::OldPlayerState]),
     (StepId::NextStepAndRepeat, &[]),
     (StepId::HandleDropPlayerContext, &[K::DropPlayerContext, K::SuccessfulPro]),
     (StepId::FoulChainsaw, &[K::GotoLabelOnFailure, K::UsingChainsaw]),

@@ -19,8 +19,9 @@
 //! blitz a BlitzBlock) publishing the defender.
 //!
 //! Unported:
-//! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP
-//!   and MOVE (Kick 'em, Vicious Vines, The Flashing Blade, Multiple Block);
+//! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP,
+//!   MOVE, MAXIMUM_CARNAGE and the Putrid Regurgitation ones (Kick 'em, Vicious Vines, The
+//!   Flashing Blade, Multiple Block);
 //! - ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit or a fire: no blitz moves on after
 //!   it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
 //!   block; Hit and Run is not asked after a vomit, a fire or a chomp; a chomp is no regular
@@ -29,8 +30,15 @@
 //!   own skills), and a Watch Out! skill that is not the one skill with its property;
 //! - a Blood Lust follow-up move;
 //! - an attacker whose Horns / Dauntless strength would be taken back, or with a skill that
-//!   fouls after the block (Pile Driver) or vomits after it (Putrid Regurgitation): each is a
-//!   dialog, a new sequence or a mark on a skill;
+//!   fouls after the block (Pile Driver): a dialog, a new sequence and a mark on a skill;
+//! - `canUseVomitAfterBlock` on a skill other than Putrid Regurgitation or as a temporary
+//!   property;
+//!
+//! Putrid Regurgitation (unused): asked after a regular block of a BLOCK-kind action
+//! (`is_block_action`) with a blockable opponent next to the attacker (the step waits); used,
+//! the action is PUTRID_REGURGITATION_BLOCK, the target selection goes and a Block sequence that
+//! publishes its defender follows; a blitzer who moves on moves as PUTRID_REGURGITATION_MOVE.
+//! The three Putrid Regurgitation actions and MAXIMUM_CARNAGE end as a plain block does.
 //!
 //! Hit and Run: asked on a regular block or a stab (the step waits); used, the answer becomes
 //! "no" and the step waits under the HitAndRun step it pushes (`push_self`), then runs again.
@@ -192,6 +200,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 | Some(PlayerAction::Chainsaw)
                 | Some(PlayerAction::Chomp)
                 | Some(PlayerAction::Move)
+                | Some(PlayerAction::MaximumCarnage)
+                | Some(PlayerAction::PutridRegurgitationBlock)
+                | Some(PlayerAction::PutridRegurgitationMove)
+                | Some(PlayerAction::PutridRegurgitationBlitz)
         ))
         || attacker == NO_SLOT
     {
@@ -274,9 +286,18 @@ fn rest<D: Dice>(
     if lifts_strength && pos.acting.strength != p.stats[stat::ST] as i16 {
         return Flow::Unported;
     }
-    if p.has_prop(prop::CAN_FOUL_AFTER_BLOCK) || p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK) {
+    if p.has_prop(prop::CAN_FOUL_AFTER_BLOCK) {
         return Flow::Unported;
     }
+    // Putrid Regurgitation (`canUseVomitAfterBlock`, the skill the engine names by the property:
+    // only Putrid Regurgitation itself is taken), unused in the activation and by the player.
+    let vomit_after = p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK);
+    if vomit_after && (!p.has_skill(SkillId::PutridRegurgitation) || p.temp_props().has(prop::CAN_USE_VOMIT_AFTER_BLOCK)) {
+        return Flow::Unported;
+    }
+    let putrid_unused = vomit_after
+        && !pos.used[attacker as usize].has(SkillId::PutridRegurgitation)
+        && !pos.acting.used_skills.has(SkillId::PutridRegurgitation);
     // Hit and Run, worked out before anything changes (nothing below changes what it reads):
     // asked, or used.
     let mut hit_and_run_asks = false;
@@ -331,8 +352,42 @@ fn rest<D: Dice>(
     let rush = is_next_move_going_for_it(pos);
     pos.acting.set_flag(ap::GOES_FOR_IT, rush);
     filter_knocked(pos, e, attacker);
-    // Pile Driver and Putrid Regurgitation: no skill, the answers are "no".
-    e.p[FLAGS] = (e.p[FLAGS] & 0xff) | (1 << 8) | (1 << 12);
+    // Pile Driver: no skill, the answer is "no". Putrid Regurgitation: "no" unless a BLOCK-kind
+    // action (`is_block_action`) made a regular block and a blockable opponent stands next to
+    // the attacker (the block states are taken back by now); else asked, or answered.
+    let block_action = matches!(
+        pos.acting.action,
+        Some(PlayerAction::Block)
+            | Some(PlayerAction::ViciousVines)
+            | Some(PlayerAction::BreatheFire)
+            | Some(PlayerAction::Chainsaw)
+            | Some(PlayerAction::Stab)
+            | Some(PlayerAction::ProjectileVomit)
+            | Some(PlayerAction::Chomp)
+    );
+    let can_use_putrid = block_action
+        && regular_block
+        && putrid_unused
+        && pos.board.coord(attacker).is_some()
+        && other_blockable_opponent(pos, attacker, NO_SLOT);
+    let putrid = if can_use_putrid { e.p[FLAGS] >> 12 & 3 } else { 1 };
+    e.p[FLAGS] = (e.p[FLAGS] & !(3 << 8) & !(3 << 12)) | (1 << 8) | (putrid << 12);
+    if putrid == 0 {
+        // The Putrid Regurgitation question.
+        return Flow::Continue;
+    }
+    if putrid == 2 {
+        // Used: the action PUTRID_REGURGITATION_BLOCK, no target selection, and a Block sequence
+        // that publishes its defender (the game's defender stays).
+        let jumping = pos.acting.flag(ap::JUMPING);
+        if change_player_action(pos, attacker, PlayerAction::PutridRegurgitationBlock, jumping).is_err() {
+            return Flow::Unported;
+        }
+        pos.target = None;
+        seqs::block_publishing_defender(fx, 0);
+        return Flow::Next;
+    }
+    e.p[FLAGS] &= !(3 << 10);
     if hit_and_run_asks {
         // The Hit and Run question.
         return Flow::Continue;
@@ -353,7 +408,9 @@ fn rest<D: Dice>(
         pos.g.defender = NO_SLOT;
         pos.target = None;
         let jumping = pos.acting.flag(ap::JUMPING);
-        if change_player_action(pos, attacker, PlayerAction::BlitzMove, jumping).is_err() {
+        // An unused Putrid Regurgitation makes it PUTRID_REGURGITATION_MOVE.
+        let next = if putrid_unused { PlayerAction::PutridRegurgitationMove } else { PlayerAction::BlitzMove };
+        if change_player_action(pos, attacker, next, jumping).is_err() {
             return Flow::Unported;
         }
         seqs::move_(
@@ -490,17 +547,24 @@ fn filter_knocked(pos: &Position, e: &mut Entry, attacker: Slot) {
 /// step then runs again from its start, as in the engine.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     let attacker = ctx.pos.acting.slot;
+    // The answer's place: Hit and Run (`canMoveAfterBlock`) or Putrid Regurgitation
+    // (`canUseVomitAfterBlock`).
+    let (skill, property, shift) = if a.b == SkillId::PutridRegurgitation as i16 {
+        (SkillId::PutridRegurgitation, prop::CAN_USE_VOMIT_AFTER_BLOCK, 12)
+    } else {
+        (SkillId::HitAndRun, prop::CAN_MOVE_AFTER_BLOCK, 10)
+    };
     if a.kind != act::USE_SKILL
-        || a.b != SkillId::HitAndRun as i16
+        || a.b != skill as i16
         || !matches!(a.a, 0 | 1)
         || attacker == NO_SLOT
-        || !ctx.pos.players[attacker as usize].has_skill(SkillId::HitAndRun)
-        || !ctx.pos.players[attacker as usize].has_prop(prop::CAN_MOVE_AFTER_BLOCK)
+        || !ctx.pos.players[attacker as usize].has_skill(skill)
+        || !ctx.pos.players[attacker as usize].has_prop(property)
     {
         return Flow::Unported;
     }
     let before = *e;
-    e.p[FLAGS] = (e.p[FLAGS] & !(3 << 10)) | ((1 + a.a) << 10);
+    e.p[FLAGS] = (e.p[FLAGS] & !(3 << shift)) | ((1 + a.a) << shift);
     let flow = start(ctx, e, fx);
     if flow == Flow::Unported {
         *e = before;
@@ -1008,6 +1072,102 @@ mod tests {
         assert_eq!(give(&mut e, ParamKey::UsingStab, 1), Recv::Consumed);
         assert_eq!(run(&mut c, &mut e).0, Flow::Next);
         assert!(!c.pos.used[DEF as usize].has(SkillId::WatchOut));
+    }
+
+    /// `no_putrid_regurgitation_skill_auto_declines_and_proceeds`,
+    /// `putrid_regurgitation_used_pushes_the_block_and_starts_it` and the engine's question
+    /// (`execute_step` "Putrid Regurgitation", `handle_command` UseSkill): a block by an attacker
+    /// with an unused Putrid Regurgitation and a blockable opponent next to him asks (the
+    /// block states taken back by then); declined, the action ends; used, the action is
+    /// PUTRID_REGURGITATION_BLOCK, the selection goes and the Block sequence publishing its
+    /// defender follows (the defender stays). Not asked: the skill spent, no opponent next to
+    /// him, a blitz (no BLOCK-kind action).
+    #[test]
+    fn putrid_regurgitation_is_asked_used_and_declined() {
+        use crate::state::{ts, TargetSel};
+        let putrid = || {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::PutridRegurgitation);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.board.set_coord(41, Coord::new(4, 5));
+            c.pos.board.set_state(41, PState(STANDING));
+            c
+        };
+        // No skill: "no", the action ends.
+        let mut c = game();
+        let mut e = step();
+        assert_eq!(run(&mut c, &mut e), (Flow::Next, end_seq(false, false)));
+        assert_eq!(e.p[FLAGS] >> 12 & 3, 1);
+        // Asked.
+        let mut c = putrid();
+        let mut e = step();
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!((flow, pushed.len()), (Flow::Continue, 0));
+        assert_eq!(e.p[FLAGS] >> 8, 0b00_0001);
+        assert_eq!(c.pos.board.state(DEF), Some(PState(STANDING | BIT_ACTIVE)));
+        // Declined: the action ends.
+        let decline = Action::new(act::USE_SKILL, 0, SkillId::PutridRegurgitation as i16);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &decline, &mut fx), Flow::Next);
+        assert_eq!(fx.pushed().to_vec(), end_seq(false, false));
+        assert_eq!(e.p[FLAGS] >> 8, 0b01_0101);
+        // Used: PUTRID_REGURGITATION_BLOCK and the Block sequence.
+        let mut c = putrid();
+        c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
+        let mut e = step();
+        assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        let used = Action::new(act::USE_SKILL, 1, SkillId::PutridRegurgitation as i16);
+        assert_eq!(command(&mut c, &mut e, &used, &mut fx), Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::block_publishing_defender(&mut want, 0);
+        assert_eq!(fx.pushed(), want.pushed());
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::PutridRegurgitationBlock));
+        assert!(c.pos.target.is_none());
+        assert_eq!(c.pos.g.defender, DEF);
+        assert_eq!(e.p[FLAGS] >> 12 & 3, 2);
+        // Not asked.
+        for case in 0..3 {
+            let mut c = putrid();
+            match case {
+                0 => c.pos.acting.used_skills.insert(SkillId::PutridRegurgitation),
+                1 => c.pos.board.remove_coord(41),
+                _ => c.pos.acting.action = Some(PlayerAction::Blitz),
+            }
+            let (flow, pushed) = run(&mut c, &mut step());
+            assert_eq!(flow, Flow::Next, "case {case}");
+            if case < 2 {
+                assert_eq!(pushed, end_seq(false, false), "case {case}");
+            } else {
+                // The blitzer moves on, with the skill unused as PUTRID_REGURGITATION_MOVE.
+                assert_eq!(pushed[0].step, StepId::InitMoving);
+                assert_eq!(c.pos.acting.action, Some(PlayerAction::PutridRegurgitationMove));
+            }
+        }
+    }
+
+    /// `a_blitzer_with_a_spent_putrid_regurgitation_moves_on_as_blitz_move`: an unused Putrid
+    /// Regurgitation makes the blitzer move on as PUTRID_REGURGITATION_MOVE, a spent one as
+    /// BLITZ_MOVE.
+    #[test]
+    fn a_blitzer_with_putrid_regurgitation_moves_on() {
+        use crate::state::{ts, TargetSel};
+        for (used, want) in [(false, PlayerAction::PutridRegurgitationMove), (true, PlayerAction::BlitzMove)] {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::PutridRegurgitation);
+            c.pos.players[ATT as usize].set_skills(skills);
+            if used {
+                c.pos.used[ATT as usize].insert(SkillId::PutridRegurgitation);
+            }
+            c.pos.acting.action = Some(PlayerAction::Blitz);
+            c.pos.acting.current_move = 2;
+            c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
+            let (flow, pushed) = run(&mut c, &mut step());
+            assert_eq!((flow, pushed[0].step), (Flow::Next, StepId::InitMoving));
+            assert_eq!(c.pos.acting.action, Some(want));
+        }
     }
 
     #[test]

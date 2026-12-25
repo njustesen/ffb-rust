@@ -763,6 +763,23 @@ fn raiding_party_build(seq: &mut Builder) {
     );
 }
 
+/// `generator/bb2025/auto_gaze_zoat.rs` `AutoGazeZoat::build_sequence` as StepEndSelecting
+/// pushes it: the activation (failure END), AUTO_GAZE_ZOAT (END) with the failure label
+/// END_SELECTING and OLD_PLAYER_STATE (the `PlayerState` id) when there is one.
+pub fn auto_gaze_zoat(fx: &mut Fx, old_player_state: Option<i32>) {
+    emit(fx, &templates!(2)[old_player_state.is_some() as usize], |seq| auto_gaze_zoat_build(seq, old_player_state));
+}
+
+fn auto_gaze_zoat_build(seq: &mut Builder, old_player_state: Option<i32>) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    let failure = (K::GotoLabelOnFailure, Label::END_SELECTING as i32);
+    match old_player_state {
+        Some(s) => seq.var_labelled(StepId::AutoGazeZoat, end, &[failure, (K::OldPlayerState, s)]),
+        None => seq.add_labelled(StepId::AutoGazeZoat, end, &[failure]),
+    }
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
 /// id.
 pub struct ScatterPlayerParams {
@@ -1439,6 +1456,32 @@ mod tests {
         assert_eq!(s[..13], activation[..]);
         assert_eq!((s[13].step, s[13].label), (StepId::RaidingParty, Label::END));
         assert_eq!((s[13].p[FAILURE], s[13].p[SUCCESS]), (Label::END_SELECTING as i16, Label::None as i16));
+    }
+
+    /// engine: auto_gaze_zoat.rs::auto_gaze_zoat_last_step_labelled_end
+    /// engine: auto_gaze_zoat.rs::activation_sub_sequence_precedes_auto_gaze_zoat
+    /// engine: auto_gaze_zoat.rs::failure_label_passed_as_goto_label_on_failure
+    /// engine: auto_gaze_zoat.rs::old_player_state_added_when_some
+    /// engine: auto_gaze_zoat.rs::old_player_state_absent_when_none
+    /// engine: auto_gaze_zoat.rs::build_sequence_is_nonempty
+    /// 14 steps, the activation block first, AUTO_GAZE_ZOAT last labelled END with the failure
+    /// label END_SELECTING and the old player state only when there is one.
+    #[test]
+    fn the_auto_gaze_zoat_sequence_has_the_engines_shape() {
+        use crate::steps::auto_gaze_zoat::{FAILURE, OLD, PH_OLD};
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        let prone = crate::pstate::PRONE as i32;
+        for old in [None, Some(prone)] {
+            let mut fx = Box::new(Fx::new());
+            auto_gaze_zoat(&mut fx, old);
+            let s = fx.pushed().to_vec();
+            assert_eq!(s.len(), 14);
+            assert_eq!(s[..13], activation[..]);
+            assert_eq!((s[13].step, s[13].label), (StepId::AutoGazeZoat, Label::END));
+            assert_eq!(s[13].p[FAILURE], Label::END_SELECTING as i16);
+            assert_eq!(s[13].phase & PH_OLD != 0, old.is_some());
+            assert_eq!(s[13].p[OLD], old.map_or(0, |v| crate::pstate::PState::to_word(v).unwrap()));
+        }
     }
 
     /// generator/bb2025/blitz_move.rs tests: INIT_MOVING first, END_MOVING last with its label,
