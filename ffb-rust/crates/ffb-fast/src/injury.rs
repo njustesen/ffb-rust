@@ -52,7 +52,7 @@
 //! An injury result is seven values: the defender, the apothecary mode, the injury (PRONE,
 //! STUNNED, KNOCKED OUT, a casualty, or RESERVE after an apothecary), whether the armour
 //! broke, the attacker, whether the apothecary is asked for (DO_REQUEST), and the injury type.
-//! They pack into 26 bits ([`Injury`]), so a result travels as a parameter value and rests in
+//! They pack into 27 bits ([`Injury`]), so a result travels as a parameter value and rests in
 //! two payload words. No side store (in the machine or in `Position`) is used: everything a
 //! rule the fast core plays reads of a result fits these bits, a store would have to be
 //! filled, emptied and compared at every decision, and `Ctx` is built by a struct literal in
@@ -244,6 +244,22 @@ pub mod kind {
     /// attacker (every block injury has its other player as the attacker; in THROWN_PLAYER that
     /// code is [`KTM_FUMBLE`], whose kicker may be none, so the mode is not made).
     pub const BALL_AND_CHAIN: u8 = 20;
+    /// `InjuryTypeThrowARockStalling` ("throwARock", the rock thrown at a staller,
+    /// `StallingExtension::handle_staller`): no attacker; only with the apothecary mode
+    /// HIT_PLAYER, in which it packs as the code of [`GFI`] (no GFI fall has that mode).
+    pub const THROW_A_ROCK: u8 = 21;
+    /// `InjuryTypeBlockProne` ("blockProne", `StepDropFallingPlayers` on a defender who was
+    /// prone before the block: a Ball and Chain that hit him on the ground): the acting player
+    /// is the attacker; only with the apothecary mode DEFENDER. It sets the fourth kind bit
+    /// ([`EXT`]).
+    pub const BLOCK_PRONE: u8 = 22;
+    /// `InjuryTypeBlockStunned` ("blockStunned", the same on a defender who was stunned: armour
+    /// that held leaves him STUNNED); otherwise as [`BLOCK_PRONE`].
+    pub const BLOCK_STUNNED: u8 = 23;
+
+    /// The kinds from this one on set the fourth kind bit (bit 26 of a packed result); the two
+    /// low kind bits are the kind less this.
+    pub const EXT: u8 = 22;
 
     /// The fourth code of the two kind bits stands for the one kind above that goes with the
     /// result's apothecary mode.
@@ -323,17 +339,20 @@ impl Injury {
         kind: kind::GFI,
     };
 
-    /// 26 bits: bit 0 set, the injury (3 bits; 7 is no injury, `pstate::UNKNOWN`), armour
+    /// Bit 0 set, the injury (3 bits; 7 is no injury, `pstate::UNKNOWN`), armour
     /// broken, the mode (4 bits), the defender (6 bits), the attacker + 1 (7 bits), the
     /// request, the kind (2 bits: GFI, DODGE, BLOCK, or "the kind of the mode",
-    /// `kind::special_of`, BOMB among them; with bit 25 set the kind less `kind::HIGH`). Never 0. A FOUL, BOMB,
+    /// `kind::special_of`, BOMB among them; with bit 25 set the kind less `kind::HIGH`; with bit 26
+    /// set, and bit 25 clear, the kind less `kind::EXT`): 27 bits. Never 0. A FOUL, BOMB,
     /// TTM_LANDING or TTM_HIT_PLAYER with another mode than its own does not come back from
     /// `unpack` as it went in; in THROWN_PLAYER the codes of GFI, DODGE and BLOCK are CROWD_PUSH,
     /// EAT_PLAYER and KTM_FUMBLE; in DEFENDER the codes of GFI and DODGE are CHAINSAW and
-    /// FOUL_CHAINSAW; in ATTACKER the third-bit codes of STAB and STAB_FOR_SPP are
+    /// FOUL_CHAINSAW; in HIT_PLAYER the code of GFI is THROW_A_ROCK; in ATTACKER the third-bit codes of STAB and STAB_FOR_SPP are
     /// CHAINSAW_KICKBACK and CHAINSAW_FOUL_KICKBACK.
     pub const fn pack(self) -> i32 {
-        let kind_code = if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
+        let kind_code = if self.kind >= kind::EXT {
+            (self.kind - kind::EXT) as i32 | 8
+        } else if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
             kind::SPECIAL_CODE
         } else if self.kind == kind::KTM_FUMBLE || self.kind == kind::BALL_AND_CHAIN {
             kind::BLOCK as i32
@@ -341,7 +360,7 @@ impl Injury {
             kind::DODGE as i32
         } else if self.kind == kind::CROWD_PUSH && matches!(self.mode, ApothecaryMode::ThrownPlayer) {
             kind::GFI as i32
-        } else if self.kind == kind::CHAINSAW {
+        } else if self.kind == kind::CHAINSAW || self.kind == kind::THROW_A_ROCK {
             kind::GFI as i32
         } else if self.kind == kind::FOUL_CHAINSAW {
             kind::DODGE as i32
@@ -379,7 +398,7 @@ impl Injury {
     /// The result of a packed value; `None` for 0 ("no result") and for a value [`Injury::pack`]
     /// does not make.
     pub const fn unpack(v: i32) -> Option<Injury> {
-        if v & 1 == 0 || v >> 26 != 0 {
+        if v & 1 == 0 || v >> 27 != 0 {
             return None;
         }
         let base = match v >> 1 & 7 {
@@ -397,7 +416,14 @@ impl Injury {
             return None;
         }
         let mode = ApothecaryMode::from_u8((v >> 5 & 15) as u8);
-        let kind = if v >> 25 & 1 == 1 {
+        let kind = if v >> 26 & 1 == 1 {
+            // The fourth kind bit: the kinds from EXT on, only with their mode DEFENDER (bit 25
+            // is not used with it).
+            if v >> 25 & 1 == 1 || (v >> 23 & 3) as u8 > kind::BLOCK_STUNNED - kind::EXT || !matches!(mode, ApothecaryMode::Defender) {
+                return None;
+            }
+            (v >> 23 & 3) as u8 + kind::EXT
+        } else if v >> 25 & 1 == 1 {
             if (v >> 23 & 3) as u8 >= kind::HIGH_KINDS {
                 return None;
             }
@@ -424,6 +450,8 @@ impl Injury {
             kind::EAT_PLAYER
         } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::ThrownPlayer) {
             kind::CROWD_PUSH
+        } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::HitPlayer) {
+            kind::THROW_A_ROCK
         } else {
             (v >> 23 & 3) as u8
         };
@@ -483,10 +511,15 @@ impl DropCtx {
     const LOW: i32 = 0x1ff_ffff;
 
     /// The injury's low 25 bits, a flag per bit above, and the injury's bit 25 in bit 30: 31
-    /// bits. Never 0 and never negative.
+    /// bits. The injury's bit 0 is always set: a context of a result with the fourth kind bit
+    /// (bit 26, `kind::EXT`; those are of the mode DEFENDER) clears it instead. Never 0 and never
+    /// negative.
     pub const fn pack(self) -> i32 {
         let i = self.injury.pack();
         let mut v = i & DropCtx::LOW | (i >> 25 & 1) * DropCtx::HIGH_KIND;
+        if i >> 26 & 1 == 1 {
+            v &= !1;
+        }
         if self.end_turn {
             v |= DropCtx::END_TURN;
         }
@@ -509,7 +542,8 @@ impl DropCtx {
         if v < 0 {
             return None;
         }
-        let Some(injury) = Injury::unpack(v & DropCtx::LOW | (v >> 30 & 1) << 25) else { return None };
+        let ext = (v & 1 == 0) as i32;
+        let Some(injury) = Injury::unpack(v & DropCtx::LOW | 1 | (v >> 30 & 1) << 25 | ext << 26) else { return None };
         Some(DropCtx {
             injury,
             end_turn: v & DropCtx::END_TURN != 0,
@@ -562,8 +596,21 @@ impl Sfc {
     /// it packs with the kind 0 and without that bit, which the modes ATTACKER and DEFENDER
     /// (the modes of those kinds, and never of the turn-over or the bomb) stand for. Only a
     /// plain `Drop` of such a result is held.
+    ///
+    /// A plain `Drop` of a result with the fourth kind bit (`kind::EXT`, the mode DEFENDER, the
+    /// defender's context of `StepDropFallingPlayers`) packs as the kind 1 with bit 30 set (no
+    /// injury type comes near it): the result's bits 1 to 24 above the kind, Safe Pair of Hands
+    /// in bit 29. Such a context holds no other flag; one that does packs with bit 28 set, which
+    /// `unpack` refuses.
     pub const fn pack(self) -> i32 {
         match self {
+            Sfc::Drop(d) if d.injury.kind >= kind::EXT => {
+                let other = d.end_turn || d.requires_armour_break || d.already_dropped || d.end_turn_without_knockdown;
+                1 | 1 << 30
+                    | (d.eligible_for_safe_pair_of_hands as i32) << 29
+                    | (other as i32) << 28
+                    | (d.injury.pack() >> 1 & 0xff_ffff) << 2
+            }
             Sfc::Type(t) => 1 | t << 2,
             Sfc::Drop(d) if d.pack() & DropCtx::HIGH_KIND != 0 => ((d.pack() & !DropCtx::HIGH_KIND) >> 1) << 2,
             Sfc::Drop(d) => 2 | (d.pack() >> 1) << 2,
@@ -605,6 +652,23 @@ impl Sfc {
             return None;
         }
         match v & 3 {
+            // A drop-player context of a result with the fourth kind bit (see `pack`).
+            1 if v >> 30 & 1 == 1 => {
+                if v >> 28 & 1 == 1 {
+                    return None;
+                }
+                match Injury::unpack((v >> 2 & 0xff_ffff) << 1 | 1 | 1 << 26) {
+                    Some(injury) => Some(Sfc::Drop(DropCtx {
+                        injury,
+                        end_turn: false,
+                        eligible_for_safe_pair_of_hands: v >> 29 & 1 == 1,
+                        requires_armour_break: false,
+                        already_dropped: false,
+                        end_turn_without_knockdown: false,
+                    })),
+                    None => None,
+                }
+            }
             1 if fall::is_known(v >> 2) => Some(Sfc::Type(v >> 2)),
             1 => None,
             // A plain drop-player context of a result with the third kind bit (see `pack`).
@@ -982,6 +1046,62 @@ pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Sl
 pub fn handle_ttm_crowd<D: Dice>(ctx: &mut Ctx<D>, thrown: Slot) -> Option<Injury> {
     let pushed = handle_crowd_push(ctx, NO_SLOT, thrown)?;
     Some(Injury { mode: ApothecaryMode::ThrownPlayer, ..pushed })
+}
+
+/// `handle_injury` for `InjuryTypeThrowARockStalling` (`StallingExtension::handle_staller`, no
+/// attacker, mode HIT_PLAYER; modification-aware under DWARFEN_GRIT: with no attacker only the
+/// defender's own Dwarfen Grit could apply): the armour roll (**D6, D6**) without modifiers;
+/// held: PRONE; broken: the injury roll (**D6, D6**, a casualty the **D16, D6**) with the
+/// defender's injury modifiers (`find_injury_modifiers`, no attacker).
+///
+/// `None`: a defender that is not plain (Dwarfen Grit among them) or has a niggling injury (its
+/// injury modifier is looked up in a table the fast core does not hold), no die drawn; and as
+/// [`handle_fall`] for the outcome.
+pub fn handle_rock<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS {
+        return None;
+    }
+    let d = &ctx.pos.players[defender as usize];
+    if !plain_defender(d) || d.niggling > 0 {
+        return None;
+    }
+    let hit = Injury { defender, mode: ApothecaryMode::HitPlayer, kind: kind::THROW_A_ROCK, ..Injury::FALL };
+    if !armour_roll(ctx, defender, 0) {
+        return Some(hit);
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+}
+
+/// `handle_injury` for `InjuryTypeBlockProne` / `InjuryTypeBlockStunned` (`stunned`), mode
+/// DEFENDER (`StepDropFallingPlayers` on a defender who was prone or stunned before the block;
+/// modification-aware): the armour roll (**D6, D6**, `do_armor_roll` with no modifier); held:
+/// PRONE (BlockProne) or STUNNED (BlockStunned); broken: the injury roll
+/// (`do_injury_roll_for_player`: **D6, D6**, Stunty and Thick Skull, no niggling modifier; a
+/// casualty the **D16, D6**). `attacker` is the result's attacker.
+///
+/// `None`, no die drawn: an attacker with an injury modification skill, a defender that is not
+/// plain (Dwarfen Grit, the first armour break, stun-to-KO, Ball and Chain, ...).
+pub fn handle_block_prone<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, stunned: bool) -> Option<Injury> {
+    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
+        return None;
+    }
+    if has_modification_skill(&ctx.pos.players[attacker as usize]) || !plain_defender(&ctx.pos.players[defender as usize]) {
+        return None;
+    }
+    let held = Injury {
+        defender,
+        mode: ApothecaryMode::Defender,
+        base: if stunned { STUNNED } else { PRONE },
+        attacker,
+        kind: if stunned { kind::BLOCK_STUNNED } else { kind::BLOCK_PRONE },
+        ..Injury::FALL
+    };
+    if !armour_roll(ctx, defender, 0) {
+        return Some(held);
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..held })
 }
 
 /// `handle_injury` for `InjuryTypeBlock` (REGULAR, the attacker's chainsaw not allowed): a

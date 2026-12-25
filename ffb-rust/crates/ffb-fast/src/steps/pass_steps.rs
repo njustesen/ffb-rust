@@ -1197,9 +1197,11 @@ pub mod intercept {
                 fx.publish(ParamKey::InterceptionSuccessful, 1);
                 return Flow::Next;
             }
-            // `offerRescue`: the optional modifier, and what the re-roll dialog would list.
+            // `offerRescue`: the optional modifier, and what the re-roll dialog would list (no
+            // skill re-rolls INTERCEPTION; Pro only when `is_pro_re_roll_available`, never for
+            // a player who is not the acting one).
             if p.has_skill(SkillId::ConsummateProfessional)
-                || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+                || reroll::pro_available(pos, interceptor) != Some(false)
                 || reroll::has_unused_skill_with(pos, interceptor, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
                 || reroll::team_offer_any(pos, interceptor) != Offer::None
             {
@@ -2406,6 +2408,16 @@ mod tests {
         assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
         assert_eq!((c.pos.g.interceptor_chosen, c.dice.1), (false, 0));
         assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new()), Flow::Unported);
+        assert_eq!(c.dice.1, 1);
+        // `offerRescue` with Pro (util_server_re_roll.rs `re_roll_properties`: listed only when
+        // `is_pro_re_roll_available`, never for a player who is not the acting one): the
+        // opponent's failed roll stands.
+        let (mut c, mut e) = intercept_rig(&[1], pass_result::INACCURATE);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::Pro]));
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut fx), Flow::Goto(Label::RESOLVE_PASS));
+        assert_eq!(published(&fx), none);
         assert_eq!(c.dice.1, 1);
         let (mut c, mut e) = intercept_rig(&[], pass_result::NONE);
         assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);

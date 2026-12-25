@@ -578,11 +578,12 @@ fn may_use_skill_re_roll_automatically(pos: &Position, m: i16) -> Option<bool> {
 
 /// Whether the re-roll dialog of a failed catch with Catch as its skill is decided here: Catch
 /// is usable every turn (`ask_for_re_roll_modifier_choice_for` then keeps only Pro of the
-/// re-roll properties), and the catcher has no Pro (whether it is listed is not decided). The
-/// dialog then lists no re-roll property: a bare accept is the skill.
+/// re-roll properties), and Pro is not listed (`re_roll_properties`: `is_pro_re_roll_available`
+/// for the catcher, `reroll::pro_available`: never for a catcher who is not the acting player).
+/// The dialog then lists no re-roll property: a bare accept is the skill.
 fn catch_offer_decided(pos: &Position, catcher: Slot) -> bool {
     let every_turn = crate::props::SKILLS_USABLE_EVERY_TURN[SkillId::Catch as usize >> 6] >> (SkillId::Catch as usize & 63) & 1 != 0;
-    every_turn && !pos.players[catcher as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+    every_turn && reroll::pro_available(pos, catcher) == Some(false)
 }
 
 /// The diving catchers next to `center` (`divingCatchers`: the adjacent squares inside the
@@ -1393,13 +1394,30 @@ pub(crate) mod tests {
         let mut e = waiting(&mut r);
         assert_eq!(command(&mut r.c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Repeat);
         assert_eq!((e.p[MODE], r.c.dice.calls), (mode::FAILED_CATCH, 1));
-        // Pro beside Catch: the dialog's Pro property is not decided.
-        let mut r = catch_rig(seed, HOME);
+        // Pro beside Catch (util_server_re_roll.rs `re_roll_properties`: Pro is listed when
+        // `is_pro_re_roll_available`): a catcher who is not the acting player has no Pro on the
+        // dialog, which waits as with Catch alone; the acting player's Pro is not decided here.
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(SkillId::Catch);
         skills.insert(SkillId::Pro);
+        let mut r = catch_rig(seed, HOME);
         r.c.pos.players[HOME as usize].set_skills(skills);
-        assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER), &mut fx), Flow::Unported);
+        r.c.pos.acting.slot = NO_SLOT;
+        let mut plain = catch_rig(seed, HOME);
+        plain.c.pos.acting.slot = NO_SLOT;
+        let mut catch_only = crate::state::SkillSet::EMPTY;
+        catch_only.insert(SkillId::Catch);
+        plain.c.pos.players[HOME as usize].set_skills(catch_only);
+        let with_pro = start(&mut r.c, &mut step(mode::CATCH_SCATTER), &mut fx);
+        assert_eq!(with_pro, start(&mut plain.c, &mut step(mode::CATCH_SCATTER), &mut fx));
+        assert_ne!(with_pro, Flow::Unported);
+        let mut r = catch_rig(seed, HOME);
+        r.c.pos.players[HOME as usize].set_skills(skills);
+        r.c.pos.acting.slot = HOME;
+        r.c.pos.board.set_state(HOME, crate::pstate::PState(crate::pstate::STANDING | crate::pstate::BIT_ACTIVE));
+        if reroll::pro_available(&r.c.pos, HOME) != Some(false) {
+            assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER), &mut fx), Flow::Unported);
+        }
     }
 
     fn divers_of(e: &Entry) -> i16 {

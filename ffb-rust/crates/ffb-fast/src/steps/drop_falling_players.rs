@@ -12,9 +12,13 @@
 //! the Steady Footing step makes (`Sfc::DropDeferred`). The players' states do not change
 //! here.
 //!
+//! A defender HIT_ON_GROUND falls as a FALLING one does (the field keeps the state); one who
+//! was prone or stunned before the block has the BlockProne / BlockStunned injury
+//! (`injury::handle_block_prone`) and no turnover for a team-mate.
+//!
 //! Unported:
-//! - a defender HIT_ON_GROUND, or one who was prone or stunned before the block (the
-//!   BlockProne / BlockStunned injury types);
+//! - the BlockProne / BlockStunned "for SPP" types (a Ball and Chain with
+//!   `grantsSppFromSpecialActionsCas` against an opponent);
 //! - an attacker or a defender with Saboteur (its hook asks before anything is rolled);
 //! - a fall from a rush (Ball and Chain: a DropGFI with an attacker);
 //! - an injury `handle_block` does not hold (drawn first): a casualty, or a knock-out or
@@ -29,7 +33,7 @@ use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::{ApothecaryMode, ParamKey};
 use crate::geom::Coord;
-use crate::injury::{handle_block, DropCtx, Sfc};
+use crate::injury::{handle_block, handle_block_prone, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::{FALLING, HIT_ON_GROUND};
@@ -63,15 +67,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !attacker_falls && !matches!(defender_base, Some(FALLING) | Some(HIT_ON_GROUND)) {
         return Flow::Next;
     }
-    // A defender hit on the ground (a Ball and Chain's block of a prone player) has the
-    // BlockProne / BlockStunned injury types.
-    if defender_base == Some(HIT_ON_GROUND) || attacker == NO_SLOT || defender == NO_SLOT {
+    if attacker == NO_SLOT || defender == NO_SLOT {
         return Flow::Unported;
     }
     let old = crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]);
-    if e.p[OLD_DEFENDER_STATE] != 0 && old.is_prone_or_stunned() {
-        return Flow::Unported;
-    }
+    let old_down = e.p[OLD_DEFENDER_STATE] != 0 && old.is_prone_or_stunned();
     // The Saboteur hook asks its player before anything is rolled.
     let saboteur = prop::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN;
     if pos.players[attacker as usize].has_prop(saboteur) || pos.players[defender as usize].has_prop(saboteur) {
@@ -79,10 +79,27 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // The defender's fall: the block injury, then the steady-footing context with the
     // drop-player context. A defender pushed into the crowd has no square and no injury here.
-    let defender_falls = defender_base == Some(FALLING);
-    let dropped_own_team = defender_falls && is_home_slot(attacker) == is_home_slot(defender) && e.p[OLD_DEFENDER_STATE] != 0;
+    // A defender hit on the ground (a Ball and Chain's block of a prone player) falls as well
+    // (the engine's local state; the field keeps HIT_ON_GROUND).
+    let defender_falls = matches!(defender_base, Some(FALLING) | Some(HIT_ON_GROUND));
+    let dropped_own_team =
+        defender_falls && is_home_slot(attacker) == is_home_slot(defender) && e.p[OLD_DEFENDER_STATE] != 0 && !old_down;
     if defender_falls && pos.board.coord(defender) != Coord::NONE {
-        let Some(injury) = handle_block(ctx, attacker, defender, ApothecaryMode::Defender) else { return Flow::Unported };
+        let injury = if old_down {
+            // A Ball and Chain with `grantsSppFromSpecialActionsCas` against an opponent has the
+            // "for SPP" types, which are not made.
+            let a = &pos.players[attacker as usize];
+            if a.has_prop(prop::MOVES_RANDOMLY)
+                && a.has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
+                && is_home_slot(attacker) != is_home_slot(defender)
+            {
+                return Flow::Unported;
+            }
+            handle_block_prone(ctx, attacker, defender, old.is_stunned())
+        } else {
+            handle_block(ctx, attacker, defender, ApothecaryMode::Defender)
+        };
+        let Some(injury) = injury else { return Flow::Unported };
         let context = DropCtx {
             injury,
             end_turn: dropped_own_team,
@@ -160,12 +177,11 @@ mod tests {
         flow
     }
 
-    /// `no_falling_players_goes_next`; the HIT_ON_GROUND defender is unported.
+    /// `no_falling_players_goes_next`.
     #[test]
     fn a_block_without_a_fall_goes_on() {
         assert_eq!(run(&mut game(MOVING, STANDING)), Flow::Next);
         assert_eq!(run(&mut game(MOVING, PRONE)), Flow::Next);
-        assert_eq!(run(&mut game(MOVING, HIT_ON_GROUND)), Flow::Unported);
         let mut c = game(MOVING, STANDING);
         c.pos.acting.slot = NO_SLOT;
         c.pos.g.defender = NO_SLOT;
@@ -272,6 +288,108 @@ mod tests {
         c.pos.players[DEF as usize].set_skills(skills);
         assert!(c.pos.players[DEF as usize].has_prop(prop::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN));
         assert_eq!(run(&mut c), Flow::Unported);
+    }
+
+    /// engine: step_drop_falling_players.rs::defender_hit_on_ground_upgraded_to_falling (the
+    /// field keeps HIT_ON_GROUND, the injury is rolled), injury_type_block_prone.rs
+    /// `armor_save_results_in_prone` / `armor_break_results_in_injury_roll`,
+    /// injury_type_block_stunned.rs `armor_save_results_in_stunned`: a defender prone or stunned
+    /// before the block has the BlockProne / BlockStunned injury, a team-mate no turnover.
+    #[test]
+    fn a_defender_hit_on_the_ground_gets_the_block_prone_injury() {
+        use crate::injury::{kind, Injury};
+        let prone_before = |base: u32| {
+            let mut e = Entry::new(StepId::DropFallingPlayers);
+            set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: base as i32 });
+            e
+        };
+        let ctx = |base: u32, armor_broken: bool, k: u8| {
+            Sfc::Drop(DropCtx {
+                injury: Injury { defender: DEF, mode: ApothecaryMode::Defender, base, armor_broken, attacker: ATT, kind: k, ..Injury::FALL },
+                end_turn: false,
+                eligible_for_safe_pair_of_hands: true,
+                requires_armour_break: false,
+                already_dropped: false,
+                end_turn_without_knockdown: false,
+            })
+        };
+        // Prone before, the armour holds: PRONE.
+        let (flow, fx, calls) = fall(MOVING, HIT_ON_GROUND, &[2, 3], &mut prone_before(PRONE));
+        assert_eq!((flow, calls), (Flow::Next, 2));
+        let want = ctx(PRONE, false, kind::BLOCK_PRONE);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
+        assert_eq!(Sfc::unpack(want.pack()), Some(want));
+        assert!(fx.published(1).is_none());
+        // Stunned before, the armour holds: STUNNED.
+        let stunned = crate::pstate::STUNNED;
+        let (_, fx, _) = fall(MOVING, HIT_ON_GROUND, &[2, 3], &mut prone_before(stunned));
+        let want = ctx(stunned, false, kind::BLOCK_STUNNED);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
+        assert_eq!(Sfc::unpack(want.pack()), Some(want));
+        // Broken (5 + 4 >= 9), injury 4 + 4: KNOCKED_OUT.
+        let (_, fx, calls) = fall(MOVING, HIT_ON_GROUND, &[5, 4, 4, 4], &mut prone_before(PRONE));
+        assert_eq!(calls, 4);
+        let want = ctx(crate::pstate::KNOCKED_OUT, true, kind::BLOCK_PRONE);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
+        // A team-mate prone before the block: no turnover.
+        let mut c = Ctx { pos: game(MOVING, HIT_ON_GROUND).pos, dice: Fixed(&[1, 1], 0), path: Path::EMPTY };
+        c.pos.g.defender = 3;
+        c.pos.board.set_coord(3, Coord::new(7, 5));
+        c.pos.board.set_state(3, PState(HIT_ON_GROUND));
+        c.pos.players[3].stats[crate::state::stat::AV] = 9;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut prone_before(PRONE), &mut fx), Flow::Next);
+        assert_eq!(fx.published(0).map(|p| p.key), Some(ParamKey::SteadyFootingContext));
+        assert!(fx.published(1).is_none());
+        // The "for SPP" types (`ball_and_chain_violent_innovator_hits_for_spp`) are not made.
+        let mut c = game(MOVING, HIT_ON_GROUND);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(crate::enums::SkillId::BallAndChain);
+        skills.insert(crate::enums::SkillId::ViolentInnovator);
+        c.pos.players[ATT as usize].set_skills(skills);
+        if c.pos.players[ATT as usize].has_prop(prop::MOVES_RANDOMLY)
+            && c.pos.players[ATT as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
+        {
+            assert_eq!(start(&mut c, &mut prone_before(PRONE), &mut Box::new(Fx::new())), Flow::Unported);
+            assert_eq!(c.dice.calls, 0);
+        }
+    }
+
+    /// The packing of the BlockProne / BlockStunned results and of their contexts.
+    #[test]
+    fn the_block_prone_kinds_pack() {
+        use crate::injury::{kind, Injury};
+        for k in [kind::BLOCK_PRONE, kind::BLOCK_STUNNED] {
+            for base in [PRONE, crate::pstate::STUNNED, crate::pstate::KNOCKED_OUT, crate::pstate::RIP, crate::pstate::RESERVE] {
+                for (attacker, defender, request) in [(0, 63, true), (63, 0, false), (ATT, DEF, true)] {
+                    let i = Injury { defender, mode: ApothecaryMode::Defender, base, armor_broken: base != PRONE, attacker, request, kind: k };
+                    assert_eq!(Injury::unpack(i.pack()), Some(i));
+                    let [lo, hi] = i.words();
+                    assert_eq!(Injury::of_words(lo, hi), Some(i));
+                    for flags in 0..32u8 {
+                        let d = DropCtx {
+                            injury: i,
+                            end_turn: flags & 1 != 0,
+                            eligible_for_safe_pair_of_hands: flags & 2 != 0,
+                            requires_armour_break: flags & 4 != 0,
+                            already_dropped: flags & 8 != 0,
+                            end_turn_without_knockdown: flags & 16 != 0,
+                        };
+                        assert!(d.pack() > 0);
+                        assert_eq!(DropCtx::unpack(d.pack()), Some(d));
+                        let s = Sfc::Drop(d);
+                        if flags & !2 == 0 {
+                            assert_eq!(Sfc::unpack(s.pack()), Some(s));
+                        } else {
+                            assert_eq!(Sfc::unpack(s.pack()), None);
+                        }
+                    }
+                }
+                // Only the mode DEFENDER.
+                let other = Injury { defender: DEF, mode: ApothecaryMode::Attacker, base, armor_broken: true, attacker: ATT, request: false, kind: k };
+                assert_eq!(Injury::unpack(other.pack()), None);
+            }
+        }
     }
 
     /// engine: step_drop_falling_players.rs::a_falling_players_rooted_bit_stays_on_the_field

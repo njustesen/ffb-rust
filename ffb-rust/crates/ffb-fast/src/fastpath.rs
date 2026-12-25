@@ -1936,6 +1936,13 @@ mod tests {
                 return crate::machine::Flow::Unported;
             }
             STEPS_LEFT.set(left - 1);
+            // A random board counts no team players (`team_players` 0) for teams that have
+            // them: the Setup of a new drive (a turn whose stalling rock bounced the ball into
+            // an end zone) would take its team for an empty one, end the setup, find it
+            // illegal and try again forever. No game has such a board.
+            if e.step == StepId::Setup && ctx.pos.g.team_players.iter().any(|&n| n == 0) {
+                return crate::machine::Flow::Unported;
+            }
             R::start(ctx, e, fx)
         }
         fn command(ctx: &mut Self::Ctx, e: &mut Entry, a: &Action, fx: &mut Fx) -> crate::machine::Flow {

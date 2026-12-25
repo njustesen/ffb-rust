@@ -4,17 +4,19 @@
 //! stalling flag. The step reads the flag `check_for_staller` set at the activation
 //! (`select.rs`); it runs no route search of its own.
 //!
-//! Unported: `StallingExtension::handle_staller` (a D6 up to turn 6, the team's `stalled`
-//! mark in the game result, the injury of a rock that hits), met exactly when the flag is set,
-//! the acting player still holds the ball, there is no touchdown, and the player is not prone
-//! or stunned.
+//! The staller (the flag set, the acting player still holds the ball, no touchdown, not prone or
+//! stunned): [`handle_staller`]. Unported: a rock that hits a player whose injury
+//! `injury::handle_rock` does not hold (after the d6 and the x coordinate).
 //!
-//! Not carried: the "did not stall after all" report.
+//! Not carried: the "did not stall after all" report; the team's `stalled` mark (the game
+//! result, which only the winnings read, is not held).
 //!
 //! Payload: nothing.
 
-use crate::board::NO_SLOT;
-use crate::dice::Dice;
+use crate::board::{Slot, NO_SLOT};
+use crate::dice::{Dice, RollKind};
+use crate::enums::ParamKey;
+use crate::injury::{handle_rock, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::{Action, Ctx};
 use crate::select::has_ball;
@@ -23,11 +25,50 @@ use crate::state::opt;
 use crate::steps::end_feeding::check_touchdown;
 use crate::steps::Field;
 
+/// `StallingExtension.LAST_STALLING_TURN`.
+const LAST_STALLING_TURN: i32 = 6;
+
+/// `StallingExtension::handle_staller` for `slot` with the playing team's turn number, and the
+/// steady-footing context the calling step publishes (StepStallingPlayer, StepForgoneStalling):
+///
+/// 1. after turn 6 nothing is rolled (the rock misses); else a **D6**, which hits on the turn
+///    number or more;
+/// 2. the team's `stalled` mark (not held, see the module comment);
+/// 3. a miss, or a player without a square: nothing more;
+/// 4. a hit: the rock's start square, an x coordinate (**D26**) on the nearer touchline (the
+///    animation only); the injury (`injury::handle_rock`); STEADY_FOOTING_CONTEXT, the
+///    drop-player context of the result (DWARFEN_GRIT on: `DropPlayerContext(result, false,
+///    true, null, player, HIT_PLAYER, false)`, eligible for Safe Pair of Hands).
+///
+/// `Flow::Next`, or `Flow::Unported` for an injury that is not held (the dice drawn).
+pub fn handle_staller<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, fx: &mut Fx) -> Flow {
+    let turn_nr = ctx.pos.turn[!ctx.pos.g.home_playing as usize].turn_nr as i32;
+    if turn_nr > LAST_STALLING_TURN {
+        return Flow::Next;
+    }
+    let roll = ctx.dice.d6(RollKind::Other);
+    if roll < turn_nr || ctx.pos.board.coord(slot) == crate::geom::Coord::NONE {
+        return Flow::Next;
+    }
+    let _x = ctx.dice.die(26, RollKind::Other);
+    let Some(injury) = handle_rock(ctx, slot) else { return Flow::Unported };
+    let context = DropCtx {
+        injury,
+        end_turn: false,
+        eligible_for_safe_pair_of_hands: true,
+        requires_armour_break: false,
+        already_dropped: false,
+        end_turn_without_knockdown: false,
+    };
+    fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(context).pack());
+    Flow::Next
+}
+
 pub const FIELDS: &[Field] = &[];
 pub const UNSET: &[&str] = &[];
 
 /// `start` → `execute_step`.
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let slot = pos.acting.slot;
     if slot == NO_SLOT || pos.g.options & opt::ENABLE_STALLING_CHECK == 0 {
@@ -42,8 +83,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
     if no_stalling || down {
         return Flow::Next;
     }
-    // `handle_staller`.
-    Flow::Unported
+    handle_staller(ctx, slot, fx)
 }
 
 /// `handle_command` = `execute_step`.
@@ -158,15 +198,95 @@ mod tests {
         assert!(!c.pos.g.stalling);
     }
 
-    /// `stalling_detected_with_ball_applies_penalty`: the staller is handled, which is not
-    /// ported; the flag is reset before.
+    /// Dice that give the listed numbers and record the sides asked for.
+    struct Fixed(Vec<i32>, Vec<u32>);
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            self.1.push(sides);
+            self.0.remove(0)
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.1.len() as u64
+        }
+    }
+
+    fn staller(turn_nr: i16, dice: &[i32]) -> Ctx<Fixed> {
+        let c = game(MOVING);
+        let mut pos = c.pos;
+        pos.g.stalling = true;
+        pos.g.home_playing = true;
+        pos.turn[0].turn_nr = turn_nr;
+        pos.players[H1 as usize].stats[crate::state::stat::AV] = 9;
+        pos.g.ball_in_play = true;
+        pos.g.ball = Coord::new(5, 5);
+        Ctx { pos, dice: Fixed(dice.to_vec(), Vec::new()), path: Path::EMPTY }
+    }
+
+    fn run_fixed(c: &mut Ctx<Fixed>) -> (Flow, Vec<(ParamKey, i32)>) {
+        let mut fx = Box::new(Fx::new());
+        let flow = start(c, &mut Entry::new(StepId::StallingPlayer), &mut fx);
+        (flow, (0..).map_while(|n| fx.published(n)).map(|p| (p.key, p.v)).collect())
+    }
+
+    /// `stalling_detected_with_ball_applies_penalty`, stalling_extension.rs
+    /// `handle_staller_after_turn_6_no_roll_needed`: after turn 6 the staller is handled with
+    /// no die and nothing published; the flag is reset.
     #[test]
-    fn a_staller_with_the_ball_is_unported() {
-        let mut c = game(MOVING);
-        c.pos.g.stalling = true;
-        give_ball(&mut c, Coord::new(5, 5));
-        assert_eq!(run(&mut c), Flow::Unported);
+    fn a_staller_after_turn_six_rolls_nothing() {
+        let mut c = staller(7, &[]);
+        assert_eq!(run_fixed(&mut c), (Flow::Next, vec![]));
+        assert!(c.dice.1.is_empty());
         assert!(!c.pos.g.stalling);
+    }
+
+    /// stalling_extension.rs `handle_staller` (`roll >= turn_nr`): a d6 below the turn number
+    /// misses, nothing more is drawn.
+    #[test]
+    fn a_rock_below_the_turn_number_misses() {
+        let mut c = staller(4, &[3]);
+        assert_eq!(run_fixed(&mut c), (Flow::Next, vec![]));
+        assert_eq!(c.dice.1, vec![6]);
+    }
+
+    /// stalling_extension.rs `a_connecting_rock_is_a_drop_player_context_from_the_switch_on`:
+    /// a hit draws the x coordinate (d26), the armour (and on a break the injury) of
+    /// `InjuryTypeThrowARockStalling`, and publishes the context: no turnover, eligible for Safe
+    /// Pair of Hands, not dropped yet, mode HIT_PLAYER, no attacker.
+    #[test]
+    fn a_connecting_rock_publishes_the_drop_player_context() {
+        use crate::injury::kind;
+        // Turn 1: any roll hits. Armour 4 + 4 < 9 holds: PRONE.
+        let mut c = staller(1, &[1, 13, 4, 4]);
+        let (flow, published) = run_fixed(&mut c);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.dice.1, vec![6, 26, 6, 6]);
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].0, ParamKey::SteadyFootingContext);
+        let Some(Sfc::Drop(d)) = Sfc::unpack(published[0].1) else { panic!("a drop-player context") };
+        assert!(!d.end_turn && d.eligible_for_safe_pair_of_hands && !d.already_dropped && !d.requires_armour_break);
+        assert_eq!((d.injury.defender, d.injury.attacker, d.injury.kind), (H1, NO_SLOT, kind::THROW_A_ROCK));
+        assert_eq!(d.injury.mode, crate::enums::ApothecaryMode::HitPlayer);
+        assert_eq!((d.injury.base, d.injury.armor_broken), (PRONE, false));
+        // Broken (5 + 5 >= 9), injury 4 + 4 = 8: KNOCKED_OUT.
+        let mut c = staller(2, &[2, 1, 5, 5, 4, 4]);
+        let (_, published) = run_fixed(&mut c);
+        let Some(Sfc::Drop(d)) = Sfc::unpack(published[0].1) else { panic!("a drop-player context") };
+        assert_eq!((d.injury.base, d.injury.armor_broken), (crate::pstate::KNOCKED_OUT, true));
+        assert_eq!(c.dice.1, vec![6, 26, 6, 6, 6, 6]);
+    }
+
+    /// A defender whose injury is not held (Dwarfen Grit) hands back after the d6 and the x.
+    #[test]
+    fn a_rock_on_a_player_with_dwarfen_grit_is_unported() {
+        let mut c = staller(1, &[1, 13]);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(crate::enums::SkillId::DwarfenGrit);
+        c.pos.players[H1 as usize].set_skills(skills);
+        assert_eq!(run_fixed(&mut c).0, Flow::Unported);
+        assert_eq!(c.dice.1, vec![6, 26]);
     }
 
     /// `set_parameter_returns_false`.

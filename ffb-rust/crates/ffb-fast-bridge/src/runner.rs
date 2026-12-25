@@ -405,6 +405,14 @@ fn injury_words(v: &Value, map: &SlotMap) -> Result<[i16; 3], String> {
         // round trip refuses the mode THROWN_PLAYER). The one with an attacker (`drop_both`) is
         // not held.
         Some("ballAndChain") if o.get("attackerId").is_none_or(Value::is_null) => kind::BALL_AND_CHAIN,
+        // The rock at a staller (`InjuryTypeThrowARockStalling`; the kick-off's
+        // `InjuryTypeThrowARock` has the same name), without an attacker, mode HIT_PLAYER (the
+        // round trip refuses another).
+        Some("throwARock") if o.get("attackerId").is_none_or(Value::is_null) => kind::THROW_A_ROCK,
+        // The block of a defender who was prone or stunned, mode DEFENDER (the round trip
+        // refuses another); the "for SPP" types are not made.
+        Some("blockProne") => kind::BLOCK_PRONE,
+        Some("blockStunned") => kind::BLOCK_STUNNED,
         _ => return Err(bad("injuryType")),
     };
     let defender = text("defenderId").and_then(|id| map.slot(id)).ok_or_else(|| bad("defenderId"))?;

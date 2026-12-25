@@ -2,9 +2,9 @@
 //!
 //! Ported: the three gates (turn mode REGULAR, CHECK_FORGO, the stalling option), the search for
 //! the playing team's active ball carrier, and `is_considered_stalling`
-//! (`select::is_considered_stalling`). Unported: what that function does not decide (a Squig
-//! Rage carrier, a route over a trap door square), and the staller itself (`handle_staller`: the d6, the team's stalled mark, the
-//! steady footing context).
+//! (`select::is_considered_stalling`), and the staller (`stalling_player::handle_staller`).
+//! Unported: what that function does not decide (a Squig Rage carrier, a route over a trap
+//! door square), and a rock injury `handle_staller` does not hold.
 //!
 //! Payload: CHECK_FORGO.
 
@@ -16,6 +16,7 @@ use crate::rules::Ctx;
 use crate::select::{has_ball, is_considered_stalling};
 use crate::stack::Entry;
 use crate::state::opt;
+use crate::steps::stalling_player::handle_staller;
 use crate::steps::Field;
 
 pub const CHECK_FORGO: usize = 0;
@@ -24,7 +25,7 @@ pub const FIELDS: &[Field] = &[Field::flag("checkForgo", CHECK_FORGO)];
 pub const UNSET: &[&str] = &[];
 
 /// `start`.
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &ctx.pos;
     if pos.g.turn_mode != TurnMode::Regular || e.p[CHECK_FORGO] == 0 || pos.g.options & opt::ENABLE_STALLING_CHECK == 0 {
         return Flow::Next;
@@ -38,9 +39,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         if has_ball(pos, slot) && pos.board.state(slot).is_some_and(|ps| ps.is_active()) {
             return match is_considered_stalling(pos, slot) {
                 Ok(false) => Flow::Next,
-                // `handle_staller`: the roll against the turn number, the stalled mark, the
-                // rock's steady footing context.
-                Ok(true) => Flow::Unported,
+                // `handle_staller`: the roll against the turn number, the rock's steady
+                // footing context.
+                Ok(true) => handle_staller(ctx, slot, fx),
                 Err(_) => Flow::Unported,
             };
         }
@@ -118,14 +119,40 @@ mod tests {
         c.pos.board.set_state(40, PState(STANDING));
         assert_eq!(run(&mut c, true), Flow::Next);
         // Unmarked: the route search decides (guard 4). Out of reach of the end zone he is not
-        // stalling; within reach he is, and the staller is not ported.
+        // stalling; within reach he is, and the staller is handled (`handle_staller`): after
+        // turn 6 without a die.
         let mut c = ctx();
         carrier(&mut c, 3, STANDING | BIT_ACTIVE);
         c.pos.players[3].stats[crate::state::stat::MA] = 6;
         assert_eq!(run(&mut c, true), Flow::Next);
         c.pos.board.set_coord(3, Coord::new(20, 7));
         c.pos.g.ball = Coord::new(20, 7);
-        assert_eq!(run(&mut c, true), Flow::Unported);
+        c.pos.turn[0].turn_nr = 7;
+        c.pos.g.home_playing = true;
+        assert_eq!(run(&mut c, true), Flow::Next);
+    }
+
+    /// step_forgone_stalling.rs, the staller (`handle_staller`): up to turn 6 the d6; a hit
+    /// publishes the rock's steady-footing context.
+    #[test]
+    fn a_staller_is_handled() {
+        let mut c = ctx();
+        carrier(&mut c, 3, STANDING | BIT_ACTIVE);
+        c.pos.players[3].stats[crate::state::stat::MA] = 6;
+        c.pos.players[3].stats[crate::state::stat::AV] = 9;
+        c.pos.board.set_coord(3, Coord::new(20, 7));
+        c.pos.g.ball = Coord::new(20, 7);
+        c.pos.g.home_playing = true;
+        c.pos.turn[0].turn_nr = 1;
+        let mut e = Entry::new(StepId::ForgoneStalling).with(CHECK_FORGO, 1);
+        let mut fx = Fx::new();
+        let calls = c.dice.calls;
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        // The d6, the d26, the armour (and maybe the injury and casualty dice).
+        assert!(c.dice.calls >= calls + 4);
+        let p = fx.published(0).expect("the context");
+        assert_eq!(p.key, ParamKey::SteadyFootingContext);
+        assert!(matches!(crate::injury::Sfc::unpack(p.v), Some(crate::injury::Sfc::Drop(_))));
     }
 
     /// step_forgone_stalling.rs `set_parameter_check_forgo_accepted`, `set_parameter_other_rejected`.

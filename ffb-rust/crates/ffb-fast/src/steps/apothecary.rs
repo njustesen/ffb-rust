@@ -189,9 +189,9 @@ fn first_type(pos: &Position, home: bool) -> i16 {
     }
 }
 
-/// The value of `ParamKey::InjuryResultShared`: the result (`Injury::pack`, 26 bits) and above
-/// it the status and regeneration bits of the state word.
-const SHARED_STATE_SHIFT: u8 = 26;
+/// The value of `ParamKey::InjuryResultShared`: the result (`Injury::pack`, 27 bits) and above
+/// it the status and regeneration bits of the state word (4 bits, up to bit 30).
+const SHARED_STATE_SHIFT: u8 = 27;
 
 /// The engine's holders of one published result hold one object: after each execution of the
 /// running step the driver writes its result into every stack step that holds the same one
@@ -1077,6 +1077,24 @@ mod tests {
         assert_eq!(set_param(&mut empty, &p), Recv::Pass);
         assert_eq!(empty, before);
         assert_eq!(crate::steps::end_blocking::set_param(&mut Entry::new(StepId::EndBlocking), &p), Recv::Consumed);
+        // A result of the 27-bit kinds (BlockStunned, injury bit 26) keeps its kind beside the
+        // state bits.
+        let block = Injury {
+            mode: ApothecaryMode::Defender,
+            kind: crate::injury::kind::BLOCK_STUNNED,
+            attacker: 1,
+            ..result_of(crate::pstate::STUNNED)
+        };
+        assert!(block.pack() >> 26 & 1 == 1);
+        let mut e = with_mode(ApothecaryMode::Defender);
+        give(&mut e, ParamKey::InjuryResult, block.pack());
+        e.p[STATE] = status::DO_NOT_USE_APOTHECARY | ST_PASSED;
+        let mut fx = Box::new(Fx::new());
+        share(&e, &mut fx);
+        let mut h = with_mode(ApothecaryMode::Defender);
+        give(&mut h, ParamKey::InjuryResult, Injury { base: crate::pstate::PRONE, ..block }.pack());
+        assert_eq!(set_param(&mut h, &fx.published(0).unwrap()), Recv::Pass);
+        assert_eq!((result(&h), h.p[STATE]), (Some(block), status::DO_NOT_USE_APOTHECARY | ST_PASSED));
         // The step waits: the holders wait with it; healed: they hold the healed result.
         let mut c = fallen(&[]);
         c.pos.turn[0].apothecaries = 1;

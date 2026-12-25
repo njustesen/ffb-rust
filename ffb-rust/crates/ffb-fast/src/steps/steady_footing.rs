@@ -156,9 +156,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if !p.has_skill(SkillId::SteadyFooting) {
             return Flow::Unported;
         }
-        // `is_during_activation`; in a bomb turn only the original bombardier's.
+        // `is_during_activation`; in a bomb turn only the original bombardier's. The stalling
+        // rock (the injury result with commands) is no part of the activation.
         let mode = pos.g.turn_mode;
-        let own_activation = pos.acting.slot == slot
+        let rock = matches!(c, Sfc::Drop(d) if d.injury.kind == crate::injury::kind::THROW_A_ROCK);
+        let own_activation = !rock
+            && pos.acting.slot == slot
             && !matches!(mode, TurnMode::PassBlock | TurnMode::DumpOffPassBlock | TurnMode::KickoffReturn)
             && (!crate::injury::is_bomb_turn(mode) || pos.g.original_bombardier == slot);
         // No state on the pitch counts as HIT_ON_GROUND.
@@ -713,6 +716,30 @@ mod tests {
         let (mut c, mut e) = steady(&[6]);
         give(&mut e, ParamKey::GotoLabelOnSuccess, Label::END_SPECIAL_EFFECT as i32);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// `the_stalling_rock_bypasses_steady_footing_from_the_switch_on`: the stalling rock on the
+    /// acting player is no part of his activation; he is dropped at once, no question. Another
+    /// drop of the acting player is asked.
+    #[test]
+    fn the_stalling_rock_bypasses_steady_footing() {
+        use crate::injury::kind;
+        for rock in [true, false] {
+            let (mut c, _) = steady(&[]);
+            let mode = if rock { ApothecaryMode::HitPlayer } else { ApothecaryMode::Defender };
+            let base = drop_ctx(mode);
+            let injury = Injury { defender: 3, kind: if rock { kind::THROW_A_ROCK } else { base.injury.kind }, ..base.injury };
+            let d = DropCtx { injury, end_turn: false, requires_armour_break: false, already_dropped: false, end_turn_without_knockdown: false, ..base };
+            let mut e = Entry::new(StepId::SteadyFooting);
+            give(&mut e, ParamKey::SteadyFootingContext, Sfc::Drop(d).pack());
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut e, &mut fx);
+            assert_eq!(flow == Flow::Continue, !rock);
+            if rock {
+                assert_eq!(published(&fx), vec![(ParamKey::DropPlayerContext, d.pack())]);
+            }
+            assert_eq!(c.dice.1, 0);
+        }
     }
 
     /// `skip` falls without the roll; a step with no player is not held.
