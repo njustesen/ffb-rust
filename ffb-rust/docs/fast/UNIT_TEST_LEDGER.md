@@ -738,9 +738,9 @@ Counts are `rg -c "#\[test\]"` per directory. Groups B to E are classified at gr
 | M. ffb-protocol | 902 | out | |
 | N. ffb-parity | 151 | out | the differential harness itself |
 | O. ffb-fast-bridge | 70 | out | the fast bridge itself (lib tests, recounted 12-25; 2 source checks besides) |
-| P. ffb-fast | 1,093 | (the fast engine's own tests, Part 3; recounted 12-25) | |
-| **Subtotal, out of scope** | **8,922** | | |
-| **Total** | **17,929** | | |
+| P. ffb-fast | 1,095 | (the fast engine's own tests, Part 3; recounted 12-25, second pass) | |
+| **Subtotal, out of scope** | **8,924** | | |
+| **Total** | **17,931** | | |
 
 Note B (629): engine inducements/bb2025 92, mechanic/bb2025 63, injury modification bb2025 34, factory bb2025 3; ffb-mechanics bb2025 112 (agility, pass, jump, TTM, throw-in, injury, game, skill, SPP, apothecary mechanics and the bb2025 modifier collections); ffb-model bb2025 280 (skill definitions 251, model 5, kickoff 8, inducement 9, factory 7) and report bb2025 45. ffb-fast covers the rules these tests pin down through its own `rules.rs`, `moves.rs`, `passing.rs`, `injury.rs` and `reroll.rs`, and through the step tests. Skill definitions, SPP and inducement purchase mechanics are mostly c (not held) or a (the inducement purchase is unported).
 
@@ -755,20 +755,22 @@ Note C (2,873): step/mixed, step/action, step/phase and step/game 1,016; step ro
 
 Note D, injuries (12-25): bb2025 injury_modifiers.rs `no_niggling_modifiers` is cited by injury.rs `the_breathe_fire_injury`, the foul and Ball and Chain tests (a niggling injury counts on the casualty roll only); modification_aware_injury_type_server.rs `a_broken_armour_offers_the_defenders_dwarfen_grit_from_the_switch_on` / `the_drop_and_effect_injuries_offer_dwarfen_grit_from_the_switch_on` and dwarfen_grit_modification.rs `only_a_rolled_broken_armour_is_re_rolled` by `a_dodge_fall_next_to_an_arm_bar_player` (Grit offered on a broken armour only, not once used, an attacker's filtered out), which also covers injury_type_drop_jump.rs `armour_roll` / `injury_roll` (the Arm Bar) and the dodger's own chainsaw in `standard_armour_roll`. util_server_injury.rs `handle_injury` (Ball & Chain: the armour broken before a type that places a failed armour prone, stun to KO, no apothecary) for the falls and the TTM hit (injury.rs `a_knock_out_with_an_apothecary_asks_and_a_changed_defender_is_not_held`) and the vomit (projectile_vomit.rs `a_ball_and_chain_defender_is_vomited_on`; the vomit rolls the armour).
 
+Note D, injury modifications (12-25, second pass): injury.rs `unused_modification` re-expresses `Player.getUnusedInjuryModification` with each modification's `valid_types` (`modification_for_skill`, bb2025) and the attacker-side `.filter(!applies_to_defender)` of `modification_aware_handle_injury`; `armour_may_fire` / `injury_may_fire` re-express the gates of `modify_armour` / `modify_injury`. A modification that gives no alternate context is played natively; one that may give one is refused (the coach's choice in `StepHandleDropPlayerContext` is not held). Cited: modification/mod.rs `unused_injury_modification_finds_old_pro_for_chainsaw`; crushing_blow_modification.rs `valid_type_is_block`, `try_armour_false_when_broken_without_mb`, `try_armour_false_when_not_broken_but_no_active_player`; savage_mauling_modification.rs `valid_types`; bb2025 slayer_modification.rs `valid_type_is_block` (and the Big Guy keyword gate); bb2025 toxin_connoisseur_modification.rs `valid_types`; bb2025 master_assassin_modification.rs `valid_types_slice_contains_only_stab`; old_pro_modification.rs `valid_types_include_block_foul_chainsaw`; bb2025 krump_and_smash and reroll_armour `try_armour` (a broken armour is not re-rolled). bb2025 state_mechanic.rs `update_leader_available_to_none_no_leader_on_field` and `update_leader_registered_leader_on_pitch_grants_re_roll` are cited by `a_knocked_out_leader_takes_the_leader_re_roll_with_him` (`InjuryResult::apply_to` then `update_player_state_dependent_properties`).
+
 Note D, `StateMechanic::start_half` (12-25): reset_inducements_resets_conditional_reroll_uses and reset_inducements_resets_away_team_too are cited by end_turn.rs `the_start_of_the_game_starts_the_first_half` and `the_unported_branches_report_themselves` (the mascot's use comes back at each half up to the second).
 
 Note D (840): modifier factories and collections, the injury, block, agility, pass, path-probability and SPP mechanics. The roll modifiers the fast steps use are compared with the engine factories in the step tests (e.g. `the_catch_modifiers_follow_the_factory`), so most of these are d. SPP and statistics are c.
 
 Note E (2,034): the edition-shared ffb-model (enums, field model, team and roster, skill registry, inducement types, JSON). ffb-fast keeps its own packed position (`state.rs`, `pstate.rs`, `board.rs`) and loads the engine's game through the bridge, so these are c (JSON, data plumbing) or d (the loaded position is compared every step by the differential runner).
 
-## Part 3: fast-only tests (1,093 in ffb-fast, recounted 12-25 by `#[test]` per file)
+## Part 3: fast-only tests (1,095 in ffb-fast, recounted 12-25 by `#[test]` per file)
 
 | Group | Tests | What they check |
 |---|---|---|
 | Randomized fast-vs-machine | 9 | `fastpath.rs`: random positions through the fast path against the full machine, incl. `explore_block_chain` |
 | Block classes | 5 | `block_class.rs`: the search's block-outcome tables |
 | Machine and infrastructure | 70 | machine 20, board 12, stack 10, pstate 5, dice 5, geom 4, state 4, interest 4, players 3, seq 2, acting 1 |
-| Shared rule helpers | 75 | injury 28 (12-25: `the_keg_hit_kind_packs`, the KEG_HIT kind of injury_type_keg_hit.rs), init_selecting (src root) 20, reroll 15, select 5, rules 3, moves 3, passing 1. Many cite engine util tests (Part 2, note C) |
+| Shared rule helpers | 77 | injury 30 (12-25: `the_keg_hit_kind_packs`, the KEG_HIT kind of injury_type_keg_hit.rs; second pass: `the_unused_modification_is_looked_up_by_type` and `a_modification_that_gives_no_alternate_is_played`, see Note D, injury modifications; `a_knock_out_next_to_a_leader_is_not_held` became `a_knocked_out_leader_takes_the_leader_re_roll_with_him`), init_selecting (src root) 20, reroll 15, select 5, rules 3, moves 3, passing 1. Many cite engine util tests (Part 2, note C) |
 | Sequence builders | 17 | `seqs.rs`: engine-shape tests (the P rows of the generators) and 3 fast-path patch tests (`every_generator_patches_to_what_it_builds_whole`, `the_public_generators_push_the_whole_build`, `a_generator_that_does_not_fit_its_template_is_built_whole`) |
 | Step tests | 917 | in `steps/`. Of them, ~106 are layout and guard tests: `the_parameters_are_stored`, `the_state_packs`, `the_state_round_trips_*`, `*_unported_*`. The first kind doubles as the counterpart of the engine `set_parameter_*` tests. The rest are behaviour tests: the counterparts of the P rows in Parts 1 and 2 |
 

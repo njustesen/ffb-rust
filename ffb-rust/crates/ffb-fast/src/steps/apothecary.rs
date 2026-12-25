@@ -37,8 +37,8 @@
 //! - a knock-out the Bretonnian Pastries could be offered for on their own (no apothecary left,
 //!   or none at all);
 //! - a Plague Doctor as the apothecary used (the inducement's uses are not held);
-//! - a result `injury::apply` does not hold (a Leader or partner property in play when a
-//!   player goes to a box, a stun of the other team in a bomb turn);
+//! - a result `injury::apply` does not hold (a partner property in play when a player goes
+//!   to a box, a stun of the other team in a bomb turn);
 //! - the tail: Getting Even with an attacker whose position has a keyword that is not held
 //!   (`keyword::UNHELD`), and a keyword answer with several keywords; a raise whose candidates
 //!   the table does not hold (`Raise::held`: more than three raise positions, a full team, a

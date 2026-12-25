@@ -6,6 +6,48 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-25 third re-run: injury modifications gated, Leader re-roll at a knock-out
+
+Every set re-run with `--threads 12 --cache D:/ffb_fast/cache` (runs `cov6_*`), the ledger runs
+`cov6_*_ledger` live, the merge `cov6_merge.txt`. All have 0 differences and 0 panics. What changed:
+
+- injury.rs `unused_modification` (`Player.getUnusedInjuryModification` with each bb2025
+  modification's `valid_types`, the attacker-side `.filter(!applies_to_defender)`) replaces the
+  blanket `has_modification_skill` refusal in every modification-aware injury type. Block
+  (`handle_block`), BlockProne / BlockStunned: the modification's gates
+  (`armour_may_fire` / `injury_may_fire`: teams, tacklezones, Pro available, the +1 that
+  helps or not, casualty, Big Guy) are evaluated; a modification that gives no alternate context
+  is played natively, one that may give one is still refused (after the dice). Stab, foul,
+  vomit, chainsaw, savagery: refused only when the attacker brings a modification valid for the
+  type. TTMLanding, Sabotaged, BreatheFire: no modification but Dwarfen Grit lists them, so the
+  refusal is gone.
+- `injury::apply` / `regenerate`: the Leader re-roll is redone through
+  `kickoff::update_player_state_dependent_properties` (the active leaders are held in
+  `Scalars::leaders`); only a partner property is still refused.
+
+| set | games | native % before → after | OUTs before → after | top hand-backs after |
+|---|---|---|---|---|
+| bias | 492 | 99.80 → 99.80 | 684 → 684 | Solid Defence playersAtCoordinates 348; Charge / Solid Defence PlayerChoice 158; BlitzTurn 88 |
+| skill | 862 | 99.99 → 99.99 | 46 → 46 | InitSelecting 17; SpecialEffect 12; PlaceBall 9 |
+| options | 1,000 | 99.87 → 99.87 | 986 → 980 | Foul 279; MoveDodge 122; SpecialEffect 97 |
+| star | 6,560 | 99.88 → 99.90 | 5,856 → 4,718 | tracked skill enhancement 554; EndTurn 389; InitSelecting 329 (DropFallingPlayers 656 → 170, Apothecary 627 → 20) |
+| inducement | 200 | 97.05 → 97.10 | 4,378 → 4,312 | UseInducement 805; Foul 553; WeatherMage 397 |
+| inducement_same | 20 | 95.49 → 95.49 | 640 → 640 | foulForSpp 181; UseInducement 80; Foul 67 |
+| full matrix | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+The ledger zeros after the merge are unchanged: step 178 / 133 native / 9 never / 36 handed
+back; skill 176 / 131 / 30 / 15; option 103 / 48 / 55 / 0; star 63 / 63; inducement 17 / 0 / 16
+/ 1; prayer 16 / 0 / 0 / 16; kick-off result 11 / 11; prompts never native 27 of 84; reports
+never native 25 of 123. Speed (lineman v lineman, seeds 1-20, 100 reps): fast apply 121.8 ns per
+decision, ratio 549 to the engine; fast-path verify 0 mismatches.
+
+What is left of the injury modifications: a modification that fires (star `DropFallingPlayers`
+170, and `HandleDropPlayerContext.dropPlayerContext is set` 163 where the engine waits on the
+SkillUse prompt of the modified context; `Apothecary.injuryResult.modifiedInjuryContext` ~16
+after a declined one). The next step is the alternate context itself: computing it, carrying it
+to `HandleDropPlayerContext`, its SkillUse prompt and the bridge loaders for
+`modifiedInjuryContext`.
+
 ## 12-25 second re-run: Secure the Ball, MVP, kick-off placements, keg ported
 
 Every set re-run with `--threads 12` on the code with: the SECURE_THE_BALL declaration
