@@ -17,6 +17,7 @@ pub mod jobs;
 pub mod ledger;
 pub mod props_gen;
 pub mod runner;
+pub mod search_api;
 pub mod speed;
 pub mod stack_convert;
 pub mod view;
