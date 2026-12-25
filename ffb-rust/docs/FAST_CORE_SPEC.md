@@ -2072,3 +2072,22 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     (compared once restored). Each is on the F14 list.
   - **Unit tests:** 989 in `ffb-fast`, 61 + 51 in the bridge; ledger 1,142 of 1,828 applicable
     engine tests ported.
+- **2026-12-25: the full matrix at 0 hand-backs; coverage sets beyond it.**
+  - **Native share** (full matrix, differences=0 at every push): 99.95 -> 99.97 (End Moving)
+    -> 99.98 (Raise Dead, Block sequence) -> 99.99 (one named re-roll mechanism; negative
+    traits) -> Ball and Chain prone, throw-in, dump-off, Pro-only offer -> Punt -> Hit and
+    Run list, regeneration re-roll, Safe Pair of Hands -> stalling and the rock, BlockProne
+    -> Hail Mary, interception rescue -> the pushback chain held in the fast core, defender
+    injury properties -> **0 hand-backs** (13,612 games, 10,310,090 decisions; run
+    `od12_final`, cache key 800d42a81cab7c7e). Hand-backs 4,989 -> 1,300 -> 805 -> 459 ->
+    213 -> 140 -> 77 -> 9 -> 0.
+  - **Speed** (lineman, fork + apply, `--verify-fastpath` 0 mismatches every round): 168-253
+    ns per decision, 340-401x; readings above ~210 ns were taken with a second agent loading
+    the machine (the engine slowed by the same share).
+  - **Coverage (F5.7):** `docs/fast/COVERAGE_PLAN.md` (road to 100 % of BB2025) and the
+    harness merged from `fast-core-runs`: matchup specs with skill squads, stars and options,
+    `--coverage-bias`, `--inducement-cash`, `--hire-same-star`, `--ledger`. First runs in
+    `docs/fast/COVERAGE_STATUS.md`. The inducement set found one real difference (the mascot
+    re-roll not refreshed at half time, 78 games), now fixed; the bomb options,
+    `allowBrawlerOnBothBlocks` and `swoopDistance` are held (options set 85.56 -> 98.88 %).
+  - **Unit tests:** 1,072 in `ffb-fast`, 67 in the bridge; ledger 1,247 of 1,825 applicable.
