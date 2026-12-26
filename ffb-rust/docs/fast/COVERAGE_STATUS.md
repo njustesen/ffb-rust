@@ -6,6 +6,195 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 The options cluster: overtime, penalty shoot-out, Dedicated Fans, Right Stuff, spiked ball
+
+The end of the game with overtime (`StepEndTurn::push_next_sequence`, bb2025): a draw at the end
+of half 2 with OVERTIME starts half 3 (`start_half`, the coin choice in front of the kick-off;
+re-rolls, leaders, mascot kept as `StateMechanic` does), the end of half 3 and a half-2 end
+without a draw push the end of the game; a half-3 touchdown with OVERTIME_GOLDEN_GOAL (new
+option bit `opt::OVERTIME_GOLDEN_GOAL`, bit 24) ends the game at once. StepPenaltyShootout is
+ported whole (`end_game::penalty_shootout`: d6 pairs until five penalties scored, the higher
+die scores; both coaches confirm; new copied state `Scalars::penalty_score`, -1 = none, in
+codec, `state_hash` and the start crate). StepDedicatedFans counts the penalties and runs in
+half 3.
+
+StepRightStuff: Pro is listed only for the acting player (`reroll::pro_available`) and
+re-rolls no RIGHT_STUFF, so a thrown player's Pro no longer hands back; any command other than
+the two re-roll answers runs the step with the team re-roll the offer named, as the engine's
+`handle_command` (1121) does.
+
+StepCatchScatterThrowIn with the spiked ball (`handle_failed_catch`): the failed catch or
+pick-up stabs the player under the ball (`injury::handle_spiked_ball`, `InjuryTypeStab(true)`
+without an attacker, mode CATCHER), drops him when the armour broke (`drop_player_rng`, mode
+CATCHER), publishes INJURY_RESULT, and the step ends pushing itself in SCATTER_BALL with
+SpikedBallApo (APOTHECARY, mode CATCHER) above it (`seqs::spiked_ball`). The bridge reads a
+"stab" result in the mode CATCHER without an attacker.
+
+Runs `m20_<set>` (`--ledger --cache D:/ffb_fast/cache2`, 5 threads, `--agent both`, each set
+with its flags as in m18); every recording reconverted (the codec changed): 0 differences, 0
+panics everywhere; `--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches. Options
+detail run `m23_options_d`: the two OUTs left are BlockChainsaw and the Kick Team-Mate scatter
+(other lanes).
+
+| set | games | OUTs m19 | OUTs m20 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 2 | 2 |
+| skill | 862 | 16 | 16 |
+| options | 1,000 | 191 | 2 |
+| star | 6,560 | 457 | 457 |
+| inducement | 200 | 15 | 13 |
+| inducement_same | 20 | 4 | 2 |
+| forced | 720 | 31 | 31 |
+
+Ledger (`m20_ledger.tsv`): steps 159 / 178, skills 141 / 176, options 48 / 103, stars 63 / 63,
+inducements 15 / 17, prayers 16 / 16, kick-off results 11 / 11 (unchanged from m19).
+Stand-alone full matrix: 13,612 games, 0 differences, 0 OUTs, 0 panics, 123 stops (the agents'
+no-progress loops). Speed (lineman v lineman, seeds 1-20, ×100): fast apply 138.5 / 138.8 ns
+per decision, engine / fast apply 533 / 520, fast path 87.5 %, 0 mismatches.
+
+## 12-26 star hand-backs, round 2 (fast-core-ind): the derived FO squares, Swift as the Breeze, Master Assassin, Pump Up the Crowd
+
+Ported: StepSecondMoveFuriousOutburst's squares in derived form (no `MoveSquares::CAP` change,
+no new state): one marker entry (dodge `FO_MARK` 0xFF, rush 1 = end zone only) stands for the
+radius-3 squares of its square, read again from the board (`fo_squares.rs`, re-exported by
+`steps/furious_outburst.rs`); the bridge's converter builds the marker from the engine's list
+and the comparison expands it in the engine's order (`convert::furious_outburst_form`,
+`expanded_move_squares`). The list is a function of the marker's square, the end-zone flag,
+the acting player and the board, all in the position. Also ported: GoForIt's other commands
+and the Swift as the Breeze dialogs (`usingModifierIgnoringSkill`, payload word 5); the named
+skill re-roll answers (Thinking Man's Troll, Halfling Luck) in MoveDodge and PickUp; Master
+Assassin's re-rolled armour on a stab (the alternate context; the bridge reads stab
+alternates); A Sneaky Pair in foul and stab without the defender refusal (the modifiers are
+the attacker's); Pump Up the Crowd in the apothecary. No new shared numbers.
+
+Still refused: A Sneaky Pair together with an injury modification or Toxin; Old Pro in
+HandleDropPlayerContext; Jump's pre-roll skill dialog; BlockChainsaw, InitScatterPlayer,
+AnimalSavagery with non-plain defenders, Pass, Foul with chainsaw and modification.
+
+Runs `s1_<set>_N` on the final code (`--ledger --cache D:/ffb_fast/cache2`, 5 threads): 0
+differences, 0 panics everywhere. Star 300 → 122; skill 16, options 191, forced 31 → 23,
+bias 2, inducement 15, inducement_same 4, full 0 (13,612 games). Speed: apply_mean 132.2 ns
+(min 127.8), FASTPATH 87.5 %, 0 mismatches; sizes unchanged (Position 4,512, Machine 3,368,
+Ctx 4,640).
+
+## 12-26 star hand-backs, round 1 (fast-core-ind): Furious Outburst, Vicious Vines, Kick 'Em Block, Fury of the Blood God
+
+Ported: the Furious Outburst sequence (`seqs::furious_outburst`, 28 steps as the bb2025
+generator; StepInitFuriousOutburst, StepFirstMoveFuriousOutburst, StepSecondMoveFuriousOutburst,
+StepEndFuriousOutburst, one file each, helpers in `steps/furious_outburst.rs`; its stab in
+StepStab with the NEXT label, injury kind `FO_STAB` = 33, published as STAB); Vicious Vines and
+Kick 'Em Block as special blocks (InitSelecting, the bridge's declarations; StepPushback's
+grab under Vicious Vines, StepFollowup's pinned no-follow-up, StepEndBlocking's skill mark and
+the Kick 'Em early end); the Fury of the Blood God dialog of StepUnchannelledFury (used: the
+skill marked, ALLOW_SECOND_BLOCK_ACTION; declined: the failure). New shared numbers: action
+`FURIOUS_OUTBURST_SQUARE` = 90, injury kind `FO_STAB` = 33. No new state.
+
+Still refused: StepSecondMoveFuriousOutburst's squares (radius 3, up to 48) above
+`MoveSquares::CAP` (24), every Furious Outburst of the star set reaches it (25); the
+Furious Outburst stab of an attacker with special-action SPP or Toxin Connoisseur; an
+alternate stab result; StepEndFuriousOutburst without a target (JD-006).
+
+Runs `s1_<set>_2` (`--ledger --cache D:/ffb_fast/cache2`, 5 threads): 0 differences, 0 panics
+everywhere. Star 457 → 300 (FO 100 + declarations 59 + Pushback/Followup/EndBlocking ~50 +
+UnchannelledFury 16 gone; the plain Stab action 28, MoveDodge 31, GoForIt 28,
+SecondMoveFuriousOutburst 25 left); skill 16, options 191, forced 31, bias 2, inducement 15,
+inducement_same 4, full 0 (13,612 games), as in m19. Speed: apply_mean 202.5 ns (min 192.4),
+FASTPATH 87.5 %, 0 mismatches; sizes unchanged (Position 4,512, Machine 3,368, Ctx 4,640).
+
+## 12-26 The foul's injury modification, the declined Pile Driver (Task 2, second piece)
+
+The alternate injury context of a foul (`InjuryContextModification` behind
+`modification_aware_handle_injury`): Lone Fouler (`LoneFoulerModification`, re-rolls the
+armour when no foul assist helps on either side and the armour held, was a double or the
+fouler stalls at the end of the turn; not against Iron Hard Skin) and Savage Mauling
+(`SavageMaulingModification`, new injury dice after a broken armour when the injury is no
+casualty or its dice are a double). `injury::handle_foul_modified` rolls both results in the
+engine's order (original armour, the alternate's armour and injury, the original's injury, the
+injury modification); StepFoul leaves the alternate in `Scalars::modified[0]` (with both
+results' referee doubles in bits 27-30, inside one run), and StepHandleDropPlayerContext asks
+the fouler's coach (used: the alternate, the skill marked used; declined: the original) and
+publishes the chosen result's doubles (`FoulDoubles`) for the referee. The bridge loads a
+foul's alternate and the doubles into the step (`runner::modified_context`, `foul_doubles`).
+Old Pro on a foul still hands back when it may fire (its use is StepPro's sequence).
+
+The declined Pile Driver choice (`SelectPlayer` with the empty id, `act::SELECT_NONE`) was
+refused by the dispatcher (`steps::command` lets the empty choice reach only the steps written
+for it; StepEndBlocking was missing): every EndBlocking hand-back of the forced set (28).
+
+Runs `m19_<set>` (`--ledger --cache D:/ffb_fast/cache2`, 10 threads, `--agent both`, each set
+with its flags as in m18), all warm (100 % hits): 0 differences, 0 panics everywhere;
+`--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches.
+
+| set | games | OUTs m18 | OUTs m19 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 2 | 2 |
+| skill | 862 | 42 | 16 |
+| options | 1,000 | 198 | 191 |
+| star | 6,560 | 514 | 457 |
+| inducement | 200 | 15 | 15 |
+| inducement_same | 20 | 4 | 4 |
+| forced | 720 | 91 | 31 |
+
+Ledger (`m19_ledger.tsv`): steps 159 / 178 native (never reached 6, handed back 13), skills
+141 / 176 (never reached 23, handed back 12), options 48 / 103 (55 never reached), stars
+63 / 63, inducements 15 / 17, prayers 16 / 16, kick-off results 11 / 11.
+
+The legal agent's two "stopped Empty" cases (self-play): END_TURN in the kick-off Blitz turn
+was checked against the engine (StepInitSelecting's END_TURN, StepEndFeeding in BLITZ mode,
+StepBlitzTurn's second entry) and is the same; the machine test
+`kickoff::tests::end_turn_in_the_kickoff_blitz_turn_goes_on_with_the_kickoff` plays the
+kick-off from BLITZ_TURN on with END_TURN at the selection (nobody declared, and a player
+declared) to the receiving team's turn without the stack running empty. Not reproduced yet:
+the self-play position itself, and the block in a Trickster turn (StepTrickster's commands
+are the engine's: any other command runs the step again).
+
+## 12-26 Multiple Block ported (Task 2, first piece)
+
+The bb2025 multiple block (`generator/bb2025/multi_block.rs`, `StepMultipleBlockFork`'s
+sequence), in `steps/multi_block.rs`: StepFoulAppearanceMultiple and StepDauntlessMultiple
+with the `AbstractStepModifierMultipleBlock` hook (their re-roll dialog ported for its
+decline), StepDispatchDumpOff, StepDoubleStrength, StepMultipleBlockFork,
+StepBlockRollMultiple (both coaches' die picks, the re-roll sources kept and pruned as the
+engine does, the evaluation sequences with their parameters), StepApothecaryMultiple (the
+injuries of one team applied together). The declaration (`act::MULTI_BLOCK`, 80, from
+`Action::MultiBlock`) at StepInitSelecting, the MultipleBlock dispatch of StepEndSelecting
+(`seqs::multi_block`), StepConsumeParameter's block keys, StepEndBlocking's multiple-block
+end. New action kinds: `MULTI_BLOCK` (80, a = the pair), `BLOCK_CHOICE_FOR_TARGET` (81,
+a = die, b = the target's slot), `RE_ROLL_FOR_TARGET` (82, a = the re-rolled action:
+DAUNTLESS 0, FOUL_APPEARANCE 1, any other 2; `Action::UseReRollForTarget` with no source
+and no target). The two targets travel as one word, the *pair* (module text of
+`multi_block.rs`); no new `Position` state (the payloads hold the step state; the loader
+reads the engine's step JSON into them).
+
+Runs `m18_<set>` (`--ledger --cache D:/ffb_fast/cache2`, 10 threads, `--agent both`, each set
+with its flags as in m17), all warm (100 % hits): 0 differences, 0 panics everywhere.
+
+| set | games | OUTs m17 | OUTs m18 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 2 | 2 |
+| skill | 862 | 96 | 42 |
+| options | 1,000 | 198 | 198 |
+| star | 6,560 | 526 | 514 |
+| inducement | 200 | 21 | 15 |
+| inducement_same | 20 | 4 | 4 |
+| forced | 720 | 173 | 91 |
+
+Ledger (`m18_ledger.tsv`): steps 159 / 178 native (never reached 6, handed back 13; was 153,
+6, 19), skills 141 / 176, options 48 / 103, inducements 15 / 17. Every multiple-block step is
+native now; MultipleBlockFork 28 of 29.
+
+Left of the family: StepApothecaryMultiple's apothecary dialog (`UseApothecaries`), its
+keyword question (`availableKeywordsMap` set on load), a loaded pair whose acting team is not
+known, Regeneration re-rolls and Pastries there; a Hatred carrier in StepBlockRollMultiple
+(the engine lists Hatred when the skill's value, lower case, contains one of the current
+defender's keywords as a substring: neither `PlayerData::hates` nor the keyword bits carry
+that; needs a player-table field, which the single block's Hatred wants too); the re-roll
+commands of StepBlockRollMultiple; a re-roll used in the hook's dialog; the Indomitable
+dialog of StepDoubleStrength.
+
 ## 12-26 merge: origin/fast-core-start (stand-alone start phase 2) merged
 
 The start's phase 2 (advancement skills and stat increases, drafted rosters, stars on a team,
@@ -1118,6 +1307,100 @@ the options and inducement sets are still the random agent's Saboteur `UseSkill`
 played natively.
 
 The sections below are the first run and are kept as they were.
+
+## 12-26 Quick Bite ported, the harness-forced actions, zap fixed (start lane, step 4, second hand-back)
+
+**The needs-a-forced-action list.** No agent plays these rules, whatever `--coverage-bias` or
+option is set: Zap (the Random agent's coverage spell, `random_agent.rs:1815-1833`, is always a
+Fireball; the heuristic agent casts no spell), the Josef Bugman purchase, the Bretonnian
+Pastries purchase (its maximum is also 0 unless `inducementBretonnianPastriesMax` is set: the
+engine sets 5 for local games only, `util_server_start_game.rs:52-55`), Riotous Rookies with a
+count of 2 or more (`COVERAGE_INDUCEMENTS` buys one), and Dwarfen Wisdom's player choice (the
+agents answer it with an empty SelectPlayer, which `StepDwarfenWisdom::handle_command` does not
+take: the game stalls with no prompt).
+
+**The harness-side forced action** (`crates/ffb-fast-bridge/src/forced.rs`, no engine edit): a
+matchup line's option `harnessForce=zap+bugman+pastries+rookies2@3` (the names, then
+`forced::VERSION`, which moves whenever a rewrite changes: `forced.rs` is not in the cache keys,
+the option value is in a recording's identity) makes the bridge rewrite the
+agent's action at the right prompt; everything else is the agent's own. The rewritten action is
+the one the live engine plays and the one the fast core is handed, so parity holds. `zap`: the
+Fireball becomes a Zap on the same square. `bugman` / `pastries` / `rookies2`: the purchase
+adds one Josef Bugman / one Bretonnian Pastries / Riotous Rookies up to 2 when offered and the
+gold left pays for it; with `bugman` the Dwarfen Wisdom choice picks the first eligible player
+and the re-setup puts him back on his square (the step's `playersAtCoordinates`; an away square
+mirrored as `setup_player` reads it) before the agent's EndTurn (the agents only end it, and a
+setup short of him is refused, forever); with `pastries` the pastries offered for a knock-out
+(the dialog's `knockoutReserveInducement`) are used (the agents answer UseApothecary, which takes
+nothing when the pastries are offered alone).
+The option is filtered out of the ledger's option count. forced2 has three such cells
+(`gen_forced_matchups.py` `FORCED2`): human v orc 46601-46640 (zap), dwarf v human 46641-46660
+(Bugman, pastries, `inducementBretonnianPastriesMax=1`), snotling v ogre 46661-46680 (two
+Rookies, Bugman). They reach Zap (SpecialEffect ZAP natively in most games), Josef Bugman and
+Dwarfen Wisdom (the step is the OUT `DwarfenWisdom`), the pastries purchase, and the Riotous
+Rookies count of 2 (the OUT `RiotousRookies`).
+
+**Zap, two fixes it exposed** (0 differences after): a zapped player's casualty is BADLY HURT
+after the casualty dice (bb2025 `RollMechanic` :145-147; `injury::casualty_roll`); and an EndTurn
+entered at its argue / bribe gate (converted from the engine) with a zapped player in the game
+now drops out (`drive_end_unheld`: the unzap is not held), as the step does when it runs itself.
+
+**Quick Bite**: `StepQuickBite` (`steps/quick_bite.rs`: the candidates, the SkillUse / QUICK_BITE
+player-choice answers, `InjuryTypeQuickBite` as `injury::handle_quick_bite` with the injury kind
+`QUICK_BITE` = 41, the ball to the biter or the touchback); `seqs::quick_bite`; the end of
+`catch_scatter_throw_in` pushes the sequence (a used Quick Bite no longer counts, as the engine
+asks for an unused one) — the hunk is that branch (`has_unused_prop`, publish CATCHER_ID, push,
+`Flow::Next`), its module doc lines and its test.
+
+Runs (`D:/ffb_fast/runs_start/r1_*`, 0 differences in every set): full 13,612 games, 0 OUTs;
+bias 2, skill_dir 16, options 191, star 457, inducement 9, inducement_same 3, forced 30 OUTs;
+forced2 (`r1_forced2_d`, now with the forced cells) 1,188 OUTs, most of them the newly reached
+DwarfenWisdom (720), the pastries in the Apothecary step (~200), Riotous Rookies 2 (40) and the
+zap drive end (EndTurn 97); no Quick Bite OUT is left (the 20 CatchScatterThrowIn OUTs are
+Monstrous Mouth catchers); options2 483. Ledger merge (`r1_ledger2`): steps 160 / 178, skills
+145 / 176, options 102 / 103, inducements 16 / 17. Speed: ratio 459, fastpath 87.5 %, 0
+mismatches.
+
+**The search_api test** (`cached_games_step_as_the_runner_and_their_forks_hash_by_their_state`)
+reads its recordings as the runner does (`Cache::replay_of`: a recording of another conversion
+key is played again and stored, as `--diff` does), records 40 fixed games when its key has
+fewer, and fails when it reads none.
+
+## 12-26 The never-reached rules, classified (start lane, step 4)
+
+The ledger's zeros after the merged runs (m19 + the start lane's forced2 / options2: options
+102 / 103, steps 159 / 178, skills 144 / 176, inducements 15 / 17), each with the proof of its
+class. `forced2.txt` / `options2.txt` are written by `docs/fast/tools/gen_forced_matchups.py
+--second`; forced2 has the Quick Bite cell (nurgle + Guffle Pusmaw mirror, seeds 46401-46500,
+the step was reached at seed 46492).
+
+| Class | Rule | Proof |
+|---|---|---|
+| dead | the Kick Team-Mate chain (4 steps) | only bb2016 pushes `KickTeamMate::build_sequence` (bb2016 `step_end_selecting.rs:300-304`, `step_end_moving.rs:289`, `step_init_moving.rs:331`); bb2025 `step_end_selecting.rs:423-431` routes the kick into Throw Team-Mate with `is_kicked` |
+| dead | Lightning | `mixed/step_wizard.rs:96-109` and `:116-121`: the bb2025 wizard offers Fireball and Zap only |
+| dead | the `BugmansXXXXXX` skill row | bb2025 `step_buy_inducements.rs:105-114` is skipped by the return at `:98-104` under DWARFEN_WISDOM |
+| dead | the "prayers" inducement row | `step_buy_inducements.rs:416-417` removes it before the purchase |
+| dead | Insignificant | a `SkillDef` only (`ffb-mechanics skills/mod.rs:163`), no rule reads it |
+| dead | `MULTI_BLOCK_FORK` | a name mismatch: the step runs as `MultipleBlockFork` (28 games native) |
+| dead | the pregame-only steps, reports and stat increases | before the first decision the fast core can enter |
+| needs another agent | the Josef Bugman buyer | the agents never buy him; the `bugmansXXXXXX` row only exists through `replace_bugman_inducement` (`:117-128`) |
+| needs another agent | the Bretonnian Pastries buyer | no agent buys them |
+| needs another agent | Riotous Rookies with a count of 2 or more | the agents buy one at most |
+| reachable by forced matchups | Quick Bite, Look Into My Eyes, Bounding Leap, the fireball on a Ball & Chain player, zap, the Trap Door re-roll offers, I'll Be Back, the overtime kick-off results, 54 / 55 options (rulesVersion: n/a) | forced2 / options2 reach them; ported one by one in this step |
+| telemetry-blind but exercised (19) | Accurate, Cannoneer, Strong Arm, Extra Arms, Two Heads, Claw, Dirty Player, Break Tackle, Drunkard | read through `all_skill_ids` in the modifier factories, which do not touch the skill |
+| | Frenzied Rush, Slashing Nails | `step_select_blitz_target.rs:358-400` |
+| | Incorporeal, Shot to Nothing, Whirling Dervish, Swift as the Breeze, I'll Be Back (`step_end_turn.rs:477`), Leader, Taunt, Steady Footing, Fumblerooski | read by property or by a direct `has_skill` |
+
+Ported in this step (first hand-back, runs `D:/ffb_fast/runs_start/r1_*`): the overtime
+kick-off choice (`KickoffResultRoll` with the four `overtimeKickOff` values and the
+`KickOffResultChoice` action, `act` 100); the fireball on a Ball & Chain player (the
+"SpecialEffect on Stunty" hand-backs were fireballs, not zaps: `handle_injury` breaks his armour
+before the type, the injury roll takes the +1); zap (`SpecialEffect` ZAP: `zap_player` makes the
+frog through `Players::remade`, `Raise::zap_plain` marks the slots whose engine player has no
+temporaries, the only ones held; not reached by the sets yet); the answer to the Trap Door
+re-roll offer (`trap_door::command` was never dispatched by `command_bare`). forced2 OUTs 84 →
+69 (SpecialEffect 6, TrapDoor 7 gone), options2 574 → 483 (KickoffResultRoll 69, the
+KickOffResultChoice action 16, TrapDoor 4, SpecialEffect 2 gone), 0 differences everywhere.
 
 ## How to reproduce
 

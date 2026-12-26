@@ -1,0 +1,1589 @@
+//! The BB2025 multiple block: the steps of `generator/bb2025/multi_block.rs` and of
+//! `StepMultipleBlockFork`'s sequence that the single block does not have.
+//!
+//! - `StepFoulAppearanceMultiple` and `StepDauntlessMultiple` (`mixed/multiblock`) with the
+//!   `AbstractStepModifierMultipleBlock` hook (`skill_behaviour/mixed/
+//!   abstract_step_modifier_multiple_block.rs`) and the two skills' rules
+//!   (`bb2025/foul_appearance_behaviour.rs`, `mixed/dauntless_behaviour.rs`);
+//! - `StepDispatchDumpOff`, `StepDoubleStrength` (`mixed/multiblock`);
+//! - `StepMultipleBlockFork`, `StepBlockRollMultiple`, `StepApothecaryMultiple`
+//!   (`bb2025/mutliblock`).
+//!
+//! The block targets (`List<BlockTarget>`, at most two in a multiple block) travel as one
+//! parameter value and one payload word, the *pair*: the first target's slot + 1 in bits 0 to 6,
+//! the second's in bits 7 to 13 (0: none), and bit 14 ([`STAB`]) when the first target's block
+//! kind is STAB. A STAB kind of the second target, a VOMIT or a CHAINSAW kind, or more than two
+//! targets are not carried (the bridge does not map such a command). The targets' original
+//! states go apart: `seqs::multi_block` gives them to the fork as OLD_DEFENDER_STATE
+//! init parameters ([`state_param`]), and the fork to StepBlockRollMultiple the same way.
+//!
+//! The re-roll dialog of the hook (a target left with a team, Pro, Blind Rage or single-use
+//! re-roll to offer) is ported for its decline (`act::RE_ROLL_FOR_TARGET`, no source).
+//!
+//! Unported (the step hands back): a re-roll used in the hook's dialog, the Indomitable dialog of
+//! StepDoubleStrength, the re-roll commands of StepBlockRollMultiple and a Hatred carrier there
+//! (the engine lists Hatred when the skill's value, lower case, contains one of the current
+//! defender's keywords as a substring: neither `PlayerData::hates` nor the keyword bits say that),
+//! and of StepApothecaryMultiple a Regeneration roll, a Bretonnian Pastries offer, an apothecary
+//! to offer, a keyword question, two Getting Even pushes, a raise with a choice.
+
+use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
+use crate::dice::{Dice, RollKind};
+use crate::enums::{Label, ParamKey, SkillId, StepId};
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::props::prop;
+use crate::pstate::PState;
+use crate::reroll;
+use crate::rules::{act, Action, Ctx};
+use crate::stack::Entry;
+use crate::state::{ap, stat, Position};
+use crate::steps::{Field, FieldKind, NO_PLAYER};
+
+/// The pair bit: the first target's block kind is STAB.
+pub const STAB: i16 = 1 << 14;
+/// The PARAMETERS_TO_CONSUME value of the eight block keys (`consume_parameter::BLOCK_KEYS`), the
+/// one set the fork passes on.
+pub const BLOCK_KEY_SET: i32 = 1;
+
+/// The slot of target `i` (0 or 1) of a pair; `NO_SLOT` for none.
+pub const fn pair_slot(w: i16, i: usize) -> Slot {
+    let v = (w >> (7 * i)) & 0x7f;
+    if i > 1 || v == 0 {
+        NO_SLOT
+    } else {
+        (v - 1) as Slot
+    }
+}
+
+/// The number of targets of a pair.
+pub const fn pair_len(w: i16) -> usize {
+    (pair_slot(w, 0) != NO_SLOT) as usize + (pair_slot(w, 1) != NO_SLOT) as usize
+}
+
+/// A pair value as a parameter carries it is one: at most 15 bits, slots of the board, the
+/// second target only after a first, two different players.
+pub const fn pair_valid(v: i32) -> bool {
+    if v < 0 || v > 0x7fff {
+        return false;
+    }
+    let w = v as i16;
+    let (a, b) = ((w & 0x7f) as usize, ((w >> 7) & 0x7f) as usize);
+    if a > SLOTS || b > SLOTS {
+        return false;
+    }
+    if a == 0 {
+        return b == 0 && w & STAB == 0;
+    }
+    a != b
+}
+
+/// The pair of the slots `a` and `b` (`NO_SLOT` for none; `b` only with `a`).
+pub const fn pair_of(a: Slot, b: Slot) -> i16 {
+    let x = if a == NO_SLOT { 0 } else { a as i16 + 1 };
+    let y = if b == NO_SLOT { 0 } else { b as i16 + 1 };
+    x | y << 7
+}
+
+/// Whether the pair holds the player.
+pub const fn pair_has(w: i16, s: Slot) -> bool {
+    s != NO_SLOT && (pair_slot(w, 0) == s || pair_slot(w, 1) == s)
+}
+
+/// `targets.extend(added)`: the targets of `added` after those of `w`. With `keep_stab` the
+/// STAB bit of `added` is kept when its first target is the pair's first. `None`: more than two
+/// targets, a target twice, a STAB kind that would not be the first target's.
+pub const fn pair_extend(w: i16, added: i16, keep_stab: bool) -> Option<i16> {
+    let n = pair_len(w);
+    let m = pair_len(added);
+    if n + m > 2 {
+        return None;
+    }
+    if m == 0 {
+        return Some(w);
+    }
+    if n == 0 {
+        return Some(if keep_stab { added } else { added & !STAB });
+    }
+    // One target each.
+    let b = pair_slot(added, 0);
+    if b == pair_slot(w, 0) || (keep_stab && added & STAB != 0) {
+        return None;
+    }
+    Some(w | (b as i16 + 1) << 7)
+}
+
+/// The pair without the player (`retain` / `remove` of the first match): the second target
+/// moves down; the STAB bit goes with the first target.
+pub const fn pair_remove(w: i16, s: Slot) -> i16 {
+    if s == NO_SLOT {
+        return w;
+    }
+    if pair_slot(w, 0) == s {
+        let b = pair_slot(w, 1);
+        return pair_of(b, NO_SLOT);
+    }
+    if pair_slot(w, 1) == s {
+        return w & !(0x7f << 7);
+    }
+    w
+}
+
+/// The OLD_DEFENDER_STATE init parameter of target `i` that `seqs::multi_block` gives the fork
+/// and the fork gives StepBlockRollMultiple: the state word (`PState::to_word`, 0 for none) in
+/// the low 16 bits, the target's index above.
+pub const fn state_param(word: i16, i: usize) -> i32 {
+    word as u16 as i32 | (i as i32) << 16
+}
+
+/// The state word and the index of a [`state_param`] value.
+const fn state_param_parts(v: i32) -> (i16, usize) {
+    (v as u16 as i16, (v >> 16) as usize)
+}
+
+/// Deselects the players of the pair as stab and block targets.
+fn deselect(pos: &mut Position, w: i16) {
+    let mut i = 0;
+    while i < 2 {
+        let s = pair_slot(w, i);
+        i += 1;
+        if s == NO_SLOT {
+            continue;
+        }
+        if let Some(st) = pos.board.state(s) {
+            pos.board.set_state(s, st.change_selected_stab_target(false).change_selected_block_target(false));
+        }
+    }
+}
+
+/// The skill whose rules the hook runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Modifier {
+    FoulAppearance,
+    Dauntless,
+}
+
+/// `max(1, ST - 2)`: the attacker's strength in a multiple block, with modifiers.
+fn multi_block_strength(pos: &Position, s: Slot) -> i32 {
+    (pos.players[s as usize].stats[stat::ST] as i32 - 2).max(1)
+}
+
+/// `requires_roll(acting, opponent)`.
+fn requires_roll(pos: &Position, m: Modifier, actor: Slot, target: Slot) -> bool {
+    match m {
+        Modifier::FoulAppearance => {
+            crate::steps::foul_appearance::has_skill_with_prop(&pos.players[target as usize], prop::FORCE_ROLL_BEFORE_BEING_BLOCKED)
+        }
+        Modifier::Dauntless => {
+            let eff = multi_block_strength(pos, actor);
+            let opp = pos.players[target as usize].stats[stat::ST] as i32;
+            eff < opp && eff + 6 > opp
+        }
+    }
+}
+
+/// `can_be_skipped(acting)`.
+fn can_be_skipped(pos: &Position, m: Modifier, actor: Slot) -> bool {
+    let p = &pos.players[actor as usize];
+    match m {
+        Modifier::FoulAppearance => {
+            crate::steps::foul_appearance::has_skill_with_prop(p, prop::CANCELS_FORCE_ROLL_BEFORE_BEING_BLOCKED)
+        }
+        Modifier::Dauntless => !p.has_prop(prop::CAN_ROLL_TO_MATCH_OPPONENTS_STRENGTH),
+    }
+}
+
+/// `minimum_roll(acting, opponent)`: Foul Appearance 2; Dauntless
+/// `minimum_roll_dauntless(max(1, ST - 2), opponent's base strength)`.
+fn minimum_roll(pos: &Position, m: Modifier, actor: Slot, target: Slot) -> i32 {
+    match m {
+        Modifier::FoulAppearance => 2,
+        Modifier::Dauntless => {
+            let eff = multi_block_strength(pos, actor);
+            (pos.players[target as usize].base_strength as i32 - eff + 1).min(6)
+        }
+    }
+}
+
+/// Blind Rage for DAUNTLESS (`unused_re_roll_source`): found, never marked used.
+fn blind_rage(pos: &Position, m: Modifier, actor: Slot) -> bool {
+    m == Modifier::Dauntless && pos.players[actor as usize].has_skill(SkillId::BlindRage) && !pos.used[actor as usize].has(SkillId::BlindRage)
+}
+
+/// The hook's state (`MultipleRollsHookState`) in the payload of StepFoulAppearanceMultiple
+/// and StepDauntlessMultiple: the failure label (Foul Appearance only), the targets (on the
+/// first run all of them, then those whose roll failed), the targets a re-roll is still
+/// offered against (`reRollAvailableFor`), `STATE` and the players of `minimumRolls` (a pair,
+/// the lower slot first).
+pub mod hook {
+    pub const LABEL: usize = 0;
+    pub const TARGETS: usize = 1;
+    pub const AGAINST: usize = 2;
+    /// Bits 0-1: the number of targets before the first run (`number`); bit 2: the first run is
+    /// done; bits 3-5 and 6-8: the minimum roll of the first and the second player of
+    /// [`MIN_KEYS`] (the lower slot first).
+    pub const STATE: usize = 3;
+    pub const MIN_KEYS: usize = 4;
+    pub const INITIAL: i16 = 0b11;
+    pub const FIRST_DONE: i16 = 1 << 2;
+    pub const MIN_SHIFT: u8 = 3;
+}
+
+/// `minimum_rolls.insert(target, min)`; `false`: not held (a third player, a minimum outside
+/// 1 to 7).
+pub fn set_minimum(e: &mut Entry, t: Slot, min: i32) -> bool {
+    if !(1..=7).contains(&min) {
+        return false;
+    }
+    let keys = e.p[hook::MIN_KEYS];
+    let i = if pair_slot(keys, 0) == t {
+        0
+    } else if pair_slot(keys, 1) == t {
+        1
+    } else {
+        match pair_extend(keys, pair_of(t, NO_SLOT), false) {
+            Some(w) => {
+                e.p[hook::MIN_KEYS] = w;
+                pair_len(w) - 1
+            }
+            None => return false,
+        }
+    };
+    let sh = hook::MIN_SHIFT + 3 * i as u8;
+    e.p[hook::STATE] = (e.p[hook::STATE] & !(7 << sh)) | (min as i16) << sh;
+    // The engine's map has no order: the lower slot first.
+    let keys = e.p[hook::MIN_KEYS];
+    if pair_len(keys) == 2 && pair_slot(keys, 0) > pair_slot(keys, 1) {
+        let (a, b) = (minimum_of(e, 0), minimum_of(e, 1));
+        e.p[hook::MIN_KEYS] = pair_of(pair_slot(keys, 1), pair_slot(keys, 0));
+        let mask = 0x3f << hook::MIN_SHIFT;
+        e.p[hook::STATE] = (e.p[hook::STATE] & !mask) | ((b | a << 3) as i16) << hook::MIN_SHIFT;
+    }
+    true
+}
+
+/// The minimum roll of player `i` of `minimumRolls`.
+pub const fn minimum_of(e: &Entry, i: usize) -> i32 {
+    ((e.p[hook::STATE] >> (hook::MIN_SHIFT + 3 * i as u8)) & 7) as i32
+}
+
+/// The codes of `act::RE_ROLL_FOR_TARGET` (the `reRolledAction` of the dialog).
+pub mod re_rolled {
+    pub const DAUNTLESS: i16 = 0;
+    pub const FOUL_APPEARANCE: i16 = 1;
+}
+
+/// `execute_multiple` (`handleExecuteStepHook`). After the first run only the declined dialog
+/// comes here (the re-roll answers are not ported): `next_step`.
+fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) -> Flow {
+    let actor = ctx.pos.acting.slot;
+    if actor == NO_SLOT || can_be_skipped(&ctx.pos, m, actor) {
+        return Flow::Next;
+    }
+    if e.p[hook::STATE] & hook::FIRST_DONE != 0 {
+        return hook_next_step(ctx, m, e, fx);
+    }
+    let targets = e.p[hook::TARGETS];
+    e.p[hook::STATE] = (e.p[hook::STATE] & !hook::INITIAL) | hook::FIRST_DONE | pair_len(targets) as i16;
+    // The targets that need a roll, in order.
+    let mut left = 0i16;
+    let mut i = 0;
+    while i < 2 {
+        let t = pair_slot(targets, i);
+        i += 1;
+        if t != NO_SLOT && requires_roll(&ctx.pos, m, actor, t) {
+            left = match pair_extend(left, pair_of(t, NO_SLOT), false) {
+                Some(w) => w,
+                None => return Flow::Unported,
+            };
+        }
+    }
+    if left != 0 {
+        ctx.pos.acting.set_flag(ap::HAS_BLOCKED, true);
+    }
+    let rolled = left;
+    let mut i = 0;
+    while i < 2 {
+        let t = pair_slot(rolled, i);
+        i += 1;
+        if t == NO_SLOT {
+            continue;
+        }
+        let min = minimum_roll(&ctx.pos, m, actor, t);
+        let mut ok = reroll::skill_roll_successful(ctx.dice.d6(RollKind::Other), min);
+        if !set_minimum(e, t, min) {
+            return Flow::Unported;
+        }
+        if !ok && blind_rage(&ctx.pos, m, actor) {
+            ok = ctx.dice.d6(RollKind::Other) >= min;
+            left = pair_remove(left, t);
+        }
+        if ok {
+            left = pair_remove(left, t);
+            if m == Modifier::Dauntless {
+                fx.publish(ParamKey::PlayerIdDauntlessSuccess, t as i32);
+            }
+        }
+    }
+    e.p[hook::TARGETS] = left;
+    match pair_extend(e.p[hook::AGAINST], left, false) {
+        Some(w) => e.p[hook::AGAINST] = w,
+        None => return Flow::Unported,
+    }
+    // `decide_next_step`
+    if left == 0 {
+        return Flow::Next;
+    }
+    if e.p[hook::AGAINST] == 0 {
+        return hook_next_step(ctx, m, e, fx);
+    }
+    let pos = &ctx.pos;
+    let (Some(team), Some(pro), Some(single)) =
+        (reroll::team_available(pos, actor), reroll::pro_available(pos, actor), reroll::single_use_available(pos, actor))
+    else {
+        return Flow::Unported;
+    };
+    if team || pro || single || blind_rage(pos, m, actor) {
+        // The re-roll dialog for the targets left (`build_reroll_prompt`).
+        return Flow::Continue;
+    }
+    hook_next_step(ctx, m, e, fx)
+}
+
+/// `next_step`: every target failed and a failure label → the label, the targets deselected;
+/// else the unhandled targets (Foul Appearance: deselected and published as
+/// PLAYER_ID_TO_REMOVE) and the next step.
+fn hook_next_step<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &Entry, fx: &mut Fx) -> Flow {
+    let left = e.p[hook::TARGETS];
+    let label = if m == Modifier::FoulAppearance { Label::from_u8(e.p[hook::LABEL] as u8) } else { Label::None };
+    if label != Label::None && pair_len(left) as i16 == e.p[hook::STATE] & hook::INITIAL {
+        deselect(&mut ctx.pos, left);
+        return Flow::Goto(label);
+    }
+    if m == Modifier::FoulAppearance {
+        deselect(&mut ctx.pos, left);
+        let mut i = 0;
+        while i < 2 {
+            let t = pair_slot(left, i);
+            i += 1;
+            if t != NO_SLOT {
+                fx.publish(ParamKey::PlayerIdToRemove, t as i32);
+            }
+        }
+    }
+    Flow::Next
+}
+
+/// `handle_command` of the two steps: the dialog declined (`act::RE_ROLL_FOR_TARGET` with this
+/// step's re-rolled action, no source, no target) runs the step again; ACKNOWLEDGE and that
+/// command with another action go on (`_ => next`). A re-roll used is not ported.
+fn hook_command<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let own = match m {
+        Modifier::Dauntless => re_rolled::DAUNTLESS,
+        Modifier::FoulAppearance => re_rolled::FOUL_APPEARANCE,
+    };
+    match a.kind {
+        act::RE_ROLL_FOR_TARGET if a.a == own => {
+            if e.p[hook::STATE] & hook::FIRST_DONE == 0 {
+                return Flow::Unported;
+            }
+            run_hook(ctx, m, e, fx)
+        }
+        act::RE_ROLL_FOR_TARGET | act::ACKNOWLEDGE => Flow::Next,
+        _ => Flow::Unported,
+    }
+}
+
+/// BLOCK_TARGETS and PLAYER_ID_TO_REMOVE of a step that holds the targets in word `at` without
+/// the STAB bit; nothing is consumed.
+fn targets_param(e: &mut Entry, at: usize, p: &Param) -> Recv {
+    match p.key {
+        ParamKey::BlockTargets => {
+            if !pair_valid(p.v) {
+                return Recv::Unknown;
+            }
+            match pair_extend(e.p[at], p.v as i16, false) {
+                Some(w) => e.p[at] = w,
+                None => return Recv::Unknown,
+            }
+        }
+        ParamKey::PlayerIdToRemove => {
+            if p.v != NO_PLAYER as i32 && !(0..SLOTS as i32).contains(&p.v) {
+                return Recv::Unknown;
+            }
+            e.p[at] = pair_remove(e.p[at], p.v as Slot);
+        }
+        _ => {}
+    }
+    Recv::Pass
+}
+
+/// `StepFoulAppearanceMultiple`.
+///
+/// Payload: the hook's state ([`hook`]); the targets are a pair without [`STAB`]. The step
+/// waits in the re-roll dialog.
+pub mod foul_appearance_multiple {
+    use super::*;
+
+    pub const LABEL: usize = hook::LABEL;
+    pub const TARGETS: usize = hook::TARGETS;
+
+    /// The step state is loaded by the bridge.
+    pub const FIELDS: &[Field] = &[];
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        run_hook(ctx, Modifier::FoulAppearance, e, fx)
+    }
+
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        hook_command(ctx, Modifier::FoulAppearance, e, a, fx)
+    }
+
+    /// `set_parameter`: the failure label, BLOCK_TARGETS, PLAYER_ID_TO_REMOVE; nothing consumed.
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        if p.key == ParamKey::GotoLabelOnFailure {
+            e.p[LABEL] = p.v as i16;
+            return Recv::Pass;
+        }
+        targets_param(e, TARGETS, p)
+    }
+}
+
+/// `StepDauntlessMultiple`. Its `set_parameter` ignores GOTO_LABEL_ON_FAILURE: no label.
+///
+/// Payload: the hook's state ([`hook`], word 0 unused); the targets are a pair without
+/// [`STAB`]. The step waits in the re-roll dialog.
+pub mod dauntless_multiple {
+    use super::*;
+
+    pub const TARGETS: usize = hook::TARGETS;
+
+    /// The step state is loaded by the bridge.
+    pub const FIELDS: &[Field] = &[];
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        run_hook(ctx, Modifier::Dauntless, e, fx)
+    }
+
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        hook_command(ctx, Modifier::Dauntless, e, a, fx)
+    }
+
+    /// `set_parameter`: BLOCK_TARGETS, PLAYER_ID_TO_REMOVE; nothing consumed.
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        targets_param(e, TARGETS, p)
+    }
+}
+
+/// `StepDispatchDumpOff`: the first target that holds the ball becomes the defender, a DumpOff
+/// step is pushed and the defender's square published to it.
+///
+/// Payload: the targets (a pair without [`STAB`]).
+pub mod dispatch_dump_off {
+    use super::*;
+
+    pub const TARGETS: usize = 0;
+
+    pub const FIELDS: &[Field] = &[Field::new("playerIds", TARGETS, FieldKind::PlayerPair, 0)];
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        let pos = &mut ctx.pos;
+        if !pos.g.ball_in_play || pos.g.ball_moving || pos.g.ball.is_none() {
+            return Flow::Next;
+        }
+        let carrier = pos.board.player_at(pos.g.ball);
+        if carrier == NO_SLOT || !pair_has(e.p[TARGETS], carrier) {
+            return Flow::Next;
+        }
+        let c = pos.board.coord(carrier);
+        pos.g.defender = carrier;
+        fx.push(&[Entry::new(StepId::DumpOff)]);
+        if c.is_some() {
+            fx.publish(ParamKey::DefenderPosition, c.pack() as i32);
+        }
+        Flow::Next
+    }
+
+    /// `set_parameter`: BLOCK_TARGETS, PLAYER_ID_TO_REMOVE; nothing consumed.
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        targets_param(e, TARGETS, p)
+    }
+}
+
+/// `StepDoubleStrength`: with a Dauntless success and an unused skill with
+/// `canDoubleStrengthAfterDauntless` the coach is asked (unported); else the next step.
+///
+/// Payload: the players whose Dauntless roll succeeded (a pair).
+pub mod double_strength {
+    use super::*;
+
+    pub const PLAYERS: usize = 0;
+
+    pub const FIELDS: &[Field] = &[Field::new("playerIds", PLAYERS, FieldKind::PlayerPair, 0)];
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+        let actor = ctx.pos.acting.slot;
+        if e.p[PLAYERS] == 0 || actor == NO_SLOT || !reroll::has_unused_skill_with(&ctx.pos, actor, prop::CAN_DOUBLE_STRENGTH_AFTER_DAUNTLESS) {
+            return Flow::Next;
+        }
+        Flow::Unported
+    }
+
+    /// `set_parameter`: PLAYER_ID_DAUNTLESS_SUCCESS is added (not consumed).
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        if p.key == ParamKey::PlayerIdDauntlessSuccess {
+            if !(0..SLOTS as i32).contains(&p.v) {
+                return Recv::Unknown;
+            }
+            match pair_extend(e.p[PLAYERS], pair_of(p.v as Slot, NO_SLOT), false) {
+                Some(w) => e.p[PLAYERS] = w,
+                None => return Recv::Unknown,
+            }
+        }
+        Recv::Pass
+    }
+}
+
+/// `StepMultipleBlockFork` (bb2025): pushes DAUNTLESS_MULTIPLE, DOUBLE_STRENGTH, the four steps
+/// of each target (SET_DEFENDER, TRICKSTER, PICK_UP, CATCH_SCATTER_THROW_IN) and
+/// BLOCK_ROLL_MULTIPLE with the targets and the block keys to consume.
+///
+/// Payload: the targets (a pair, with [`STAB`]); the original state words of the two targets
+/// (`PState::to_word`, 0 for none), given at the build ([`init_param`]).
+pub mod multiple_block_fork {
+    use super::*;
+
+    pub const TARGETS: usize = 0;
+    pub const STATE: usize = 1;
+
+    pub const FIELDS: &[Field] = &[];
+    /// `selectedBlockTargets` is loaded by the bridge.
+    pub const UNSET: &[&str] = &[];
+
+    pub fn start<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        crate::seqs::multiple_block_fork(fx, e.p[TARGETS], [e.p[STATE], e.p[STATE + 1]]);
+        Flow::Next
+    }
+
+    /// `handle_command` = `execute_step`.
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _a: &Action, fx: &mut Fx) -> Flow {
+        start(ctx, e, fx)
+    }
+
+    /// The init parameters: `set_parameter`, and the targets' original states
+    /// ([`state_param`]).
+    pub fn init_param(e: &mut Entry, p: &Param) {
+        if p.key == ParamKey::OldDefenderState {
+            let (w, i) = state_param_parts(p.v);
+            if i < 2 {
+                e.p[STATE + i] = w;
+            }
+            return;
+        }
+        let _ = set_param(e, p);
+    }
+
+    /// `set_parameter`: BLOCK_TARGETS; PLAYER_ID_TO_REMOVE removes the target (and its state)
+    /// and is consumed.
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        match p.key {
+            ParamKey::BlockTargets => {
+                if !pair_valid(p.v) {
+                    return Recv::Unknown;
+                }
+                match pair_extend(e.p[TARGETS], p.v as i16, true) {
+                    Some(w) => e.p[TARGETS] = w,
+                    None => return Recv::Unknown,
+                }
+                Recv::Pass
+            }
+            ParamKey::PlayerIdToRemove => {
+                if p.v != NO_PLAYER as i32 && !(0..SLOTS as i32).contains(&p.v) {
+                    return Recv::Unknown;
+                }
+                let s = p.v as Slot;
+                if pair_slot(e.p[TARGETS], 0) == s {
+                    e.p[STATE] = e.p[STATE + 1];
+                    e.p[STATE + 1] = 0;
+                } else if pair_slot(e.p[TARGETS], 1) == s {
+                    e.p[STATE + 1] = 0;
+                }
+                e.p[TARGETS] = pair_remove(e.p[TARGETS], s);
+                Recv::Consumed
+            }
+            _ => Recv::Pass,
+        }
+    }
+}
+
+/// `StepBlockRollMultiple` (bb2025): the block dice of each target, the dice choices (the
+/// attacker's, then the defending coach's), and for each roll, last target first, its evaluation
+/// sequence with the roll's parameters published to it.
+///
+/// Payload, per roll `r` (0 or 1, in the step's order): word `OLD + r` the target's original
+/// state (`PState::to_word`, 0 for none); word `TARGET + r` the target's slot + 1 (bits 0 to 6,
+/// 0: no roll) and the dice (three bits each from bit 7); word `ROLL + r`: the number of dice,
+/// own choice, the selected index + 1, the Pro index -1 ([`PRO_NEG`]; else 0), the Dauntless
+/// success, the doubled target strength, the re-roll sources ([`src`]), the roll's id. Bit 15 of
+/// `ROLL`: the first run is done; of `ROLL + 1`: the attacker's team no longer selects.
+/// `Entry::phase` [`PH_CONSUME`]: the block keys are consumed after each evaluation.
+pub mod block_roll_multiple {
+    use super::*;
+    use crate::steps::block_roll::{block_dice_count, block_strength, result_for_roll};
+    use crate::steps::{pack_dice, packed_die};
+
+    pub const OLD: usize = 0;
+    pub const TARGET: usize = 2;
+    pub const ROLL: usize = 4;
+
+    pub const NR_MASK: i16 = 0b11;
+    pub const OWN: i16 = 1 << 2;
+    pub const SEL_SHIFT: u8 = 3;
+    pub const SEL_MASK: i16 = 0b11 << SEL_SHIFT;
+    pub const PRO_NEG: i16 = 1 << 5;
+    pub const DAUNTLESS: i16 = 1 << 6;
+    pub const DOUBLE: i16 = 1 << 7;
+    pub const SRC_SHIFT: u8 = 8;
+    pub const ID: i16 = 1 << 14;
+    /// Bit 15 of word `ROLL`.
+    pub const FIRST_DONE: i16 = i16::MIN;
+    /// Bit 15 of word `ROLL + 1`.
+    pub const DEFENDER_SELECTS: i16 = i16::MIN;
+    /// `Entry::phase`: PARAMETERS_TO_CONSUME holds the block keys.
+    pub const PH_CONSUME: u8 = 1;
+    /// The bits of a roll word that belong to the roll.
+    pub const ROLL_BITS: i16 = 0x7fff;
+
+    /// The re-roll sources of a roll, bits from [`SRC_SHIFT`] (the engine's names: Team ReRoll,
+    /// Lord of Chaos, Pro, Brawler, Hatred, Consummate Professional).
+    pub mod src {
+        pub const TRR: i16 = 1 << 8;
+        pub const LORD_OF_CHAOS: i16 = 1 << 9;
+        pub const PRO: i16 = 1 << 10;
+        pub const BRAWLER: i16 = 1 << 11;
+        pub const HATRED: i16 = 1 << 12;
+        pub const CONSUMMATE: i16 = 1 << 13;
+        pub const ALL: i16 = 0x3f << 8;
+    }
+
+    pub const FIELDS: &[Field] = &[];
+    /// The step state and `stepParameterKeys` are loaded by the bridge.
+    pub const UNSET: &[&str] = &[];
+
+    /// The number of rolls.
+    pub fn rolls(e: &Entry) -> usize {
+        (e.p[TARGET] & 0x7f != 0) as usize + (e.p[TARGET + 1] & 0x7f != 0) as usize
+    }
+
+    fn target(e: &Entry, r: usize) -> Slot {
+        match e.p[TARGET + r] & 0x7f {
+            0 => NO_SLOT,
+            v => (v - 1) as Slot,
+        }
+    }
+
+    fn nr(e: &Entry, r: usize) -> usize {
+        (e.p[ROLL + r] & NR_MASK) as usize
+    }
+
+    fn dice_word(e: &Entry, r: usize) -> i16 {
+        ((e.p[TARGET + r] as u16) >> 7) as i16
+    }
+
+    /// The selected index; -1 for none.
+    fn selected(e: &Entry, r: usize) -> i32 {
+        ((e.p[ROLL + r] & SEL_MASK) >> SEL_SHIFT) as i32 - 1
+    }
+
+    fn needs_selection(e: &Entry, r: usize) -> bool {
+        selected(e, r) < 0
+    }
+
+    fn own(e: &Entry, r: usize) -> bool {
+        e.p[ROLL + r] & OWN != 0
+    }
+
+    /// A new roll for the target (`BlockRoll::new_with`): no state, the id.
+    fn add_roll(e: &mut Entry, t: Slot, id: usize) -> bool {
+        let r = rolls(e);
+        if r >= 2 || id > 1 {
+            return false;
+        }
+        e.p[TARGET + r] = t as i16 + 1;
+        e.p[OLD + r] = 0;
+        let keep = e.p[ROLL + r] & i16::MIN;
+        e.p[ROLL + r] = keep | if id == 1 { ID } else { 0 };
+        true
+    }
+
+    /// Removes roll `r`; the other moves down (bit 15 of each roll word stays where it is).
+    fn remove_roll(e: &mut Entry, r: usize) {
+        if r == 0 {
+            e.p[OLD] = e.p[OLD + 1];
+            e.p[TARGET] = e.p[TARGET + 1];
+            e.p[ROLL] = (e.p[ROLL] & i16::MIN) | (e.p[ROLL + 1] & ROLL_BITS);
+        }
+        e.p[OLD + 1] = 0;
+        e.p[TARGET + 1] = 0;
+        e.p[ROLL + 1] &= i16::MIN;
+    }
+
+    fn roll_of(e: &Entry, s: Slot) -> Option<usize> {
+        (0..rolls(e)).find(|&r| target(e, r) == s)
+    }
+
+    /// The init parameters: `set_parameter`, and the targets' original states
+    /// ([`state_param`]).
+    pub fn init_param(e: &mut Entry, p: &Param) {
+        if p.key == ParamKey::OldDefenderState {
+            let (w, i) = state_param_parts(p.v);
+            if i < rolls(e) {
+                e.p[OLD + i] = w;
+            }
+            return;
+        }
+        let _ = set_param(e, p);
+    }
+
+    /// `set_parameter` with `consumes_parameter`.
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        match p.key {
+            ParamKey::BlockTargets => {
+                if !pair_valid(p.v) {
+                    return Recv::Unknown;
+                }
+                let w = p.v as i16;
+                let mut i = 0;
+                while i < pair_len(w) {
+                    let t = pair_slot(w, i);
+                    if roll_of(e, t).is_some() || !add_roll(e, t, i) {
+                        return Recv::Unknown;
+                    }
+                    i += 1;
+                }
+                Recv::Pass
+            }
+            ParamKey::PlayerIdToRemove => {
+                if p.v != NO_PLAYER as i32 && !(0..SLOTS as i32).contains(&p.v) {
+                    return Recv::Unknown;
+                }
+                if let Some(r) = roll_of(e, p.v as Slot) {
+                    remove_roll(e, r);
+                }
+                Recv::Pass
+            }
+            ParamKey::PlayerIdDauntlessSuccess => {
+                if !(0..SLOTS as i32).contains(&p.v) {
+                    return Recv::Unknown;
+                }
+                if let Some(r) = roll_of(e, p.v as Slot) {
+                    e.p[ROLL + r] |= DAUNTLESS;
+                }
+                Recv::Consumed
+            }
+            ParamKey::DoubleTargetStrengthForPlayer => {
+                if !(0..SLOTS as i32).contains(&p.v) {
+                    return Recv::Unknown;
+                }
+                if let Some(r) = roll_of(e, p.v as Slot) {
+                    e.p[ROLL + r] |= DOUBLE;
+                }
+                Recv::Pass
+            }
+            ParamKey::ParametersToConsume => {
+                match p.v {
+                    0 => {}
+                    BLOCK_KEY_SET => e.phase |= PH_CONSUME,
+                    _ => return Recv::Unknown,
+                }
+                Recv::Pass
+            }
+            _ => Recv::Pass,
+        }
+    }
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        if e.p[ROLL] & FIRST_DONE == 0 {
+            e.p[ROLL] |= FIRST_DONE;
+            return first_run(ctx, e, fx);
+        }
+        decide(ctx, e, fx)
+    }
+
+    /// The availability of the team re-roll, the single-use re-roll and Pro for the acting
+    /// player; `None`: not decided here.
+    fn availability(pos: &Position, actor: Slot) -> Option<(bool, bool, bool)> {
+        Some((reroll::team_available(pos, actor)?, reroll::single_use_available(pos, actor)?, reroll::pro_available(pos, actor)?))
+    }
+
+    fn first_run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        let n = rolls(e);
+        // A target without an original state takes his state now.
+        for r in 0..n {
+            if e.p[OLD + r] == 0 {
+                if let Some(st) = ctx.pos.board.state(target(e, r)) {
+                    let Some(w) = PState::to_word(st.0 as i32) else { return Flow::Unported };
+                    e.p[OLD + r] = w;
+                }
+            }
+        }
+        let actor = ctx.pos.acting.slot;
+        if actor == NO_SLOT {
+            return Flow::Unported;
+        }
+        let Some((team, single, pro)) = availability(&ctx.pos, actor) else { return Flow::Unported };
+        let p = &ctx.pos.players[actor as usize];
+        let brawler = p.has_prop(prop::CAN_REROLL_SINGLE_BOTH_DOWN);
+        // Hatred is listed by the defender's keywords: not ported.
+        if p.has_prop(prop::CAN_REROLL_SINGLE_SKULL) {
+            return Flow::Unported;
+        }
+        let consummate = p.has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
+        let mut sources = 0;
+        if team {
+            sources |= src::TRR;
+        }
+        if single {
+            sources |= src::LORD_OF_CHAOS;
+        }
+        if pro {
+            sources |= src::PRO;
+        }
+        if brawler {
+            sources |= src::BRAWLER;
+        }
+        if consummate {
+            sources |= src::CONSUMMATE;
+        }
+        for r in 0..n {
+            let pos = &mut ctx.pos;
+            let t = target(e, r);
+            let def = pos.players[t as usize].stats[stat::ST] as i32;
+            let mut att = multi_block_strength(pos, actor);
+            if e.p[ROLL + r] & DAUNTLESS != 0 {
+                let goal = if e.p[ROLL + r] & DOUBLE != 0 { 2 * def } else { def };
+                att = att.max(goal);
+            }
+            let both_placed = pos.board.coord(actor).is_some() && pos.board.coord(t).is_some();
+            let (a, d) = if both_placed { (block_strength(pos, actor, att, t), block_strength(pos, t, def, actor)) } else { (att, def) };
+            let count = block_dice_count(a, d);
+            let k = count.unsigned_abs() as usize;
+            let mut dice = [0i32; 3];
+            for die in dice.iter_mut().take(k) {
+                *die = ctx.dice.block_die();
+            }
+            e.p[TARGET + r] = (e.p[TARGET + r] & 0x7f) | pack_dice(&dice[..k]) << 7;
+            let w = &mut e.p[ROLL + r];
+            *w = (*w & !(NR_MASK | OWN | src::ALL)) | k as i16 | if count > 0 { OWN } else { 0 } | sources;
+            let pos = &mut ctx.pos;
+            if pos.g.home_playing {
+                pos.g.home_additional_assists = 0;
+            } else {
+                pos.g.away_additional_assists = 0;
+            }
+            pos.turn[!pos.g.home_playing as usize].cheering_fans_block_assist = 0;
+        }
+        decide(ctx, e, fx)
+    }
+
+    /// `decide_next_step`.
+    fn decide<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        let n = rolls(e);
+        if !(0..n).any(|r| needs_selection(e, r)) {
+            return next_step(ctx, e, fx);
+        }
+        let actor = ctx.pos.acting.slot;
+        if actor == NO_SLOT {
+            return Flow::Unported;
+        }
+        let Some((team, single, pro)) = availability(&ctx.pos, actor) else { return Flow::Unported };
+        for r in 0..n {
+            let mut drop = 0;
+            if !team {
+                drop |= src::TRR;
+            }
+            if !single {
+                drop |= src::LORD_OF_CHAOS;
+            }
+            if !pro {
+                drop |= src::PRO;
+            }
+            let faces = |want: i32| (0..nr(e, r)).any(|i| result_for_roll(packed_die(dice_word(e, r), i)) == want);
+            if !faces(crate::steps::block_roll::result::BOTH_DOWN) {
+                drop |= src::BRAWLER;
+            }
+            if !faces(crate::steps::block_roll::result::SKULL) {
+                drop |= src::HATRED;
+            }
+            e.p[ROLL + r] &= !drop;
+        }
+        let re_roll_left = (0..n).any(|r| e.p[ROLL + r] & src::ALL != 0);
+        if e.p[ROLL + 1] & DEFENDER_SELECTS == 0 {
+            if (0..n).any(|r| needs_selection(e, r) && own(e, r)) || re_roll_left {
+                return Flow::Continue;
+            }
+            e.p[ROLL + 1] |= DEFENDER_SELECTS;
+        }
+        if (0..n).any(|r| needs_selection(e, r) && !own(e, r)) {
+            return Flow::Continue;
+        }
+        next_step(ctx, e, fx)
+    }
+
+    /// `next_step`: for each roll, the last first, its evaluation sequence and then its
+    /// parameters.
+    fn next_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        let consume = e.phase & PH_CONSUME != 0;
+        let mut r = rolls(e);
+        while r > 0 {
+            r -= 1;
+            let t = target(e, r);
+            let id = (e.p[ROLL + r] & ID != 0) as i32;
+            crate::seqs::block_evaluation(fx, t, id, consume);
+            let k = nr(e, r);
+            let sel = selected(e, r).max(0) as usize;
+            fx.then_publish(ParamKey::TargetPlayerId, t as i32);
+            fx.then_publish(ParamKey::NrOfDice, k as i32);
+            fx.then_publish(ParamKey::BlockRoll, dice_word(e, r) as i32);
+            fx.then_publish(ParamKey::DiceIndex, sel as i32);
+            if e.p[OLD + r] != 0 {
+                let mut old = PState::from_word(e.p[OLD + r]);
+                // TRICKSTER_RELEASES_CHOMPS: a chomp released since is not restored.
+                if old.is_chomped() && !ctx.pos.board.state(t).is_some_and(|s| s.is_chomped()) {
+                    old = old.change_chomped(false);
+                }
+                fx.then_publish(ParamKey::OldDefenderState, old.0 as i32);
+            }
+            if sel < k {
+                fx.then_publish(ParamKey::BlockResult, result_for_roll(packed_die(dice_word(e, r), sel)));
+            }
+        }
+        Flow::Next
+    }
+
+    /// `handle_command`: a die for a target (`act::BLOCK_CHOICE_FOR_TARGET`: the die, the
+    /// target's slot) or for the first roll that needs one (`act::BLOCK_CHOICE`); a command the
+    /// step does not read (`act::RE_ROLL_FOR_TARGET`, ACKNOWLEDGE) runs it again with no target
+    /// selected. The re-roll commands are not ported.
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        let n = rolls(e);
+        let r = match a.kind {
+            act::BLOCK_CHOICE_FOR_TARGET => {
+                if !(0..SLOTS as i16).contains(&a.b) {
+                    return Flow::Unported;
+                }
+                roll_of(e, a.b as Slot).or_else(|| (0..n).find(|&r| needs_selection(e, r)))
+            }
+            act::BLOCK_CHOICE => (0..n).find(|&r| needs_selection(e, r)),
+            // Another command (`_ => {}`): `execute_step` with no target selected.
+            act::RE_ROLL_FOR_TARGET | act::ACKNOWLEDGE => None,
+            _ => return Flow::Unported,
+        };
+        if e.p[ROLL] & FIRST_DONE == 0 {
+            return Flow::Unported;
+        }
+        if let Some(r) = r {
+            if !(0..=2).contains(&a.a) {
+                return Flow::Unported;
+            }
+            let w = &mut e.p[ROLL + r];
+            // The die, Pro index -1, and no re-roll source chosen: the roll's sources go.
+            *w = (*w & !(SEL_MASK | src::ALL)) | (a.a + 1) << SEL_SHIFT | PRO_NEG;
+        }
+        decide(ctx, e, fx)
+    }
+}
+
+/// `StepApothecaryMultiple` (bb2025): the injuries of one team (the acting team's or the other's)
+/// that the multiple block's blocks published, applied together.
+///
+/// Payload: up to three results (`Injury::words` in words 0 and 1, 2 and 3, 4 and 5; 0 for
+/// none); bit 15 of word 1: ACTING_TEAM. The engine step's JSON has no ACTING_TEAM: the bridge
+/// gives it to a loaded entry by its place (the lower of two is the acting team's).
+pub mod apothecary_multiple {
+    use super::*;
+    use crate::injury::{apply, kind, knockout_reserve_on_offer, Injury};
+    use crate::pstate::{RIP, SERIOUS_INJURY};
+    use crate::state::{keyword, opt};
+    use crate::steps::apothecary::{can_raise_dead, can_raise_infected, raise_player};
+
+    pub const RESULTS: usize = 0;
+    pub const MAX: usize = 3;
+    /// Bit 15 of word 1.
+    pub const ACTING: i16 = i16::MIN;
+    const HIGH_MASK: i16 = 0x7ff;
+
+    pub const FIELDS: &[Field] = &[];
+    /// The results are loaded by the bridge; the other lists are empty until the step runs.
+    pub const UNSET: &[&str] = &[
+        "injuryResultsRegenerationFailed",
+        "injuryResultsDead",
+        "injuryResultsGettingEven",
+        "availableKeywordsMap",
+    ];
+
+    /// Result `i`; `None` for none.
+    pub fn result(e: &Entry, i: usize) -> Option<Injury> {
+        let (low, high) = (e.p[RESULTS + 2 * i], e.p[RESULTS + 2 * i + 1] & HIGH_MASK);
+        if low == 0 {
+            return None;
+        }
+        Injury::of_words(low, high)
+    }
+
+    /// Stores a result after the others; `false`: there are three already.
+    pub fn add(e: &mut Entry, injury: Injury) -> bool {
+        let Some(i) = (0..MAX).find(|&i| e.p[RESULTS + 2 * i] == 0) else { return false };
+        let [low, high] = injury.words();
+        e.p[RESULTS + 2 * i] = low;
+        e.p[RESULTS + 2 * i + 1] = (e.p[RESULTS + 2 * i + 1] & ACTING) | high;
+        true
+    }
+
+    /// `set_parameter`: ACTING_TEAM, INJURY_RESULT (added; nothing consumed).
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        match p.key {
+            ParamKey::ActingTeam => {
+                e.p[RESULTS + 1] = (e.p[RESULTS + 1] & !ACTING) | if p.v != 0 { ACTING } else { 0 };
+                Recv::Pass
+            }
+            ParamKey::InjuryResult => {
+                let Some(injury) = Injury::unpack(p.v) else { return Recv::Unknown };
+                if !add(e, injury) {
+                    return Recv::Unknown;
+                }
+                Recv::Pass
+            }
+            // The engine syncs a result object it shares with the running step into this one:
+            // not followed for a player whose result the step holds.
+            ParamKey::InjuryResultShared => {
+                let Some(shared) = Injury::unpack(p.v & ((1 << 27) - 1)) else { return Recv::Unknown };
+                if (0..MAX).any(|i| result(e, i).is_some_and(|r| r.defender == shared.defender)) {
+                    return Recv::Unknown;
+                }
+                Recv::Pass
+            }
+            _ => Recv::Pass,
+        }
+    }
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        let pos = &mut ctx.pos;
+        let acting = e.p[RESULTS + 1] & ACTING != 0;
+        let team_home = acting == pos.g.home_playing;
+        // The team's results: those that pass regeneration untouched first, then those of
+        // players who can roll to save from an injury.
+        let mut list = [Injury::FALL; MAX];
+        let mut n = 0;
+        for regen_group in [false, true] {
+            for i in 0..MAX {
+                let Some(r) = result(e, i) else { continue };
+                if is_home_slot(r.defender) != team_home {
+                    continue;
+                }
+                let can_regen = pos.players[r.defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
+                    && r.kind != kind::EAT_PLAYER
+                    && r.kind != kind::SABOTEUR;
+                if can_regen != regen_group {
+                    continue;
+                }
+                // The Regeneration roll.
+                if can_regen && r.is_casualty() {
+                    return Flow::Unported;
+                }
+                list[n] = r;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return Flow::Next;
+        }
+        let list = &list[..n];
+        let t = &pos.turn[!team_home as usize];
+        let remaining = t.apothecaries as i32 + t.plague_doctors as i32;
+        for r in list {
+            // Bretonnian Pastries, or an apothecary to offer.
+            if knockout_reserve_on_offer(pos, *r) || (r.request && remaining > 0) {
+                return Flow::Unported;
+            }
+        }
+        for r in list {
+            if apply(pos, *r).is_err() {
+                return Flow::Unported;
+            }
+        }
+        // Getting Even: a serious injury by an attacker whose position carries keywords the
+        // defender can get even with.
+        let mut even = [(NO_SLOT, 0u64); MAX];
+        let mut ne = 0;
+        if pos.g.options & opt::ENABLE_GETTING_EVEN != 0 {
+            for r in list {
+                if r.base != SERIOUS_INJURY || r.attacker == NO_SLOT {
+                    continue;
+                }
+                let offered = pos.players[r.attacker as usize].get_even;
+                if offered & keyword::UNHELD != 0 {
+                    return Flow::Unported;
+                }
+                let left = offered & !pos.players[r.defender as usize].hates & !pos.g.overlay.hated(r.defender);
+                if left != 0 {
+                    even[ne] = (r.defender, left);
+                    ne += 1;
+                }
+            }
+        }
+        // A dead player gets no Getting Even; the first one per raising team that team can raise
+        // is raised.
+        let mut dead = [(NO_SLOT, 0usize); 2];
+        let mut nd = 0;
+        for r in list {
+            if r.base != RIP {
+                continue;
+            }
+            for g in even[..ne].iter_mut() {
+                if g.0 == r.defender {
+                    g.1 = 0;
+                }
+            }
+            let raising = is_home_slot(r.defender) as usize;
+            if (can_raise_dead(pos, raising, r.defender) || can_raise_infected(pos, raising, r.attacker, r.defender))
+                && !dead[..nd].iter().any(|d| d.1 == raising)
+            {
+                dead[nd] = (r.defender, raising);
+                nd += 1;
+            }
+        }
+        let mut pushes = 0;
+        for &(defender, keywords) in &even[..ne] {
+            match keywords.count_ones() {
+                0 => {}
+                1 => {
+                    pushes += 1;
+                    if pushes > 1 {
+                        return Flow::Unported;
+                    }
+                    fx.push(&[crate::steps::getting_even::entry(defender, keywords.trailing_zeros() as u8)]);
+                }
+                // The keyword question.
+                _ => return Flow::Unported,
+            }
+        }
+        for &(_, raising) in &dead[..nd] {
+            let r = pos.players.raise();
+            if !r.held[raising] {
+                return Flow::Unported;
+            }
+            match r.n[raising] {
+                0 => {}
+                1 => {
+                    if !raise_player(pos, raising, 0) {
+                        return Flow::Unported;
+                    }
+                }
+                // The position question.
+                _ => return Flow::Unported,
+            }
+        }
+        Flow::Next
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::ApothecaryMode;
+    use crate::geom::{Coord, Path};
+    use crate::props::PropSet;
+    use crate::pstate::{BIT_ACTIVE, BIT_SELECTED_BLOCK_TARGET, STANDING};
+    use crate::state::{PlayerData, SkillSet};
+
+    const ATT: Slot = 1;
+    const MATE: Slot = 2;
+    const D1: Slot = 40;
+    const D2: Slot = 41;
+
+    fn player(st: i8, skills: &[SkillId]) -> PlayerData {
+        let mut set = SkillSet::EMPTY;
+        for s in skills {
+            set.insert(*s);
+        }
+        PlayerData::new([6, st, 3, 4, 8], set, PropSet::EMPTY)
+    }
+
+    /// The dice of a test: the listed rolls, in order.
+    struct Fixed {
+        rolls: &'static [i32],
+        n: usize,
+    }
+
+    impl Dice for Fixed {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            let r = self.rolls[self.n];
+            self.n += 1;
+            r
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.n as u64
+        }
+    }
+
+    /// An attacker at (5, 5) next to two opponents at (6, 5) and (6, 6), all standing, the
+    /// attacker acting with MULTIPLE_BLOCK.
+    fn game(rolls: &'static [i32]) -> Ctx<Fixed> {
+        let mut pos = Position::blank();
+        for (s, c) in [(ATT, Coord::new(5, 5)), (D1, Coord::new(6, 5)), (D2, Coord::new(6, 6))] {
+            pos.players[s as usize] = player(3, &[]);
+            pos.board.set_coord(s, c);
+            pos.board.set_state(s, PState(STANDING | BIT_ACTIVE));
+        }
+        pos.acting.slot = ATT;
+        pos.acting.action = Some(crate::enums::PlayerAction::MultipleBlock);
+        Ctx { pos, dice: Fixed { rolls, n: 0 }, path: Path::EMPTY }
+    }
+
+    fn published(fx: &Fx) -> [Option<Param>; 16] {
+        let mut out = [None; 16];
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = fx.published(i);
+        }
+        out
+    }
+
+    #[test]
+    fn a_pair_holds_two_targets_and_the_stab_of_the_first() {
+        let w = pair_of(D1, D2);
+        assert_eq!((pair_len(w), pair_slot(w, 0), pair_slot(w, 1)), (2, D1, D2));
+        assert!(pair_valid(w as i32) && pair_valid((w | STAB) as i32));
+        assert!(!pair_valid(pair_of(D1, D1) as i32));
+        assert!(!pair_valid(STAB as i32) && !pair_valid(1 << 7) && !pair_valid(0x8000));
+        assert_eq!(pair_remove(w | STAB, D1), pair_of(D2, NO_SLOT));
+        assert_eq!(pair_remove(w | STAB, D2), pair_of(D1, NO_SLOT) | STAB);
+        assert_eq!(pair_extend(pair_of(D1, NO_SLOT), pair_of(D2, NO_SLOT), false), Some(w));
+        assert_eq!(pair_extend(0, w | STAB, false), Some(w));
+        assert_eq!(pair_extend(0, w | STAB, true), Some(w | STAB));
+        assert_eq!(pair_extend(w, pair_of(MATE, NO_SLOT), false), None);
+        assert_eq!(pair_extend(pair_of(D1, NO_SLOT), pair_of(D1, NO_SLOT), false), None);
+        assert_eq!(state_param_parts(state_param(-5, 1)), (-5, 1));
+    }
+
+    /// step_multiple_block_fork.rs `start_with_targets_pushes_sequence`,
+    /// `start_no_targets_returns_next_step`: DAUNTLESS_MULTIPLE, DOUBLE_STRENGTH, four steps per
+    /// target and BLOCK_ROLL_MULTIPLE (11 steps for two); PLAYER_ID_TO_REMOVE is consumed.
+    #[test]
+    fn the_fork_pushes_four_steps_per_target() {
+        let mut c = game(&[]);
+        let mut e = Entry::new(StepId::MultipleBlockFork);
+        multiple_block_fork::init_param(&mut e, &Param { key: ParamKey::BlockTargets, v: (pair_of(D1, D2) | STAB) as i32 });
+        multiple_block_fork::init_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: state_param(7, 0) });
+        multiple_block_fork::init_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: state_param(9, 1) });
+        let mut fx = Fx::new();
+        assert_eq!(multiple_block_fork::start(&mut c, &mut e, &mut fx), Flow::Next);
+        let pushed = fx.pushed();
+        assert_eq!(pushed.len(), 11);
+        assert_eq!(pushed[0].step, StepId::DauntlessMultiple);
+        let brm = pushed[10];
+        assert_eq!(brm.step, StepId::BlockRollMultiple);
+        assert_eq!(brm.p[block_roll_multiple::OLD..block_roll_multiple::OLD + 2], [7, 9]);
+        assert_eq!(brm.phase, block_roll_multiple::PH_CONSUME);
+        let remove = Param { key: ParamKey::PlayerIdToRemove, v: D1 as i32 };
+        assert_eq!(multiple_block_fork::set_param(&mut e, &remove), Recv::Consumed);
+        assert_eq!((e.p[multiple_block_fork::TARGETS], e.p[multiple_block_fork::STATE]), (pair_of(D2, NO_SLOT), 9));
+        let mut fx = Fx::new();
+        let mut empty = Entry::new(StepId::MultipleBlockFork);
+        assert_eq!(multiple_block_fork::start(&mut c, &mut empty, &mut fx), Flow::Next);
+        assert_eq!(fx.pushed().len(), 3);
+    }
+
+    /// step_block_roll_multiple.rs `set_block_targets_creates_block_rolls`,
+    /// `player_id_to_remove_removes_roll`, `player_id_dauntless_success_sets_flag`,
+    /// `double_target_strength_returns_false`.
+    #[test]
+    fn the_block_roll_takes_its_parameters() {
+        use block_roll_multiple::*;
+        let mut e = Entry::new(StepId::BlockRollMultiple);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::BlockTargets, v: pair_of(D1, D2) as i32 }), Recv::Pass);
+        assert_eq!(rolls(&e), 2);
+        assert_eq!(e.p[ROLL + 1] & ID, ID);
+        let dauntless = Param { key: ParamKey::PlayerIdDauntlessSuccess, v: D2 as i32 };
+        assert_eq!(set_param(&mut e, &dauntless), Recv::Consumed);
+        let double = Param { key: ParamKey::DoubleTargetStrengthForPlayer, v: D2 as i32 };
+        assert_eq!(set_param(&mut e, &double), Recv::Pass);
+        assert_eq!(e.p[ROLL + 1] & (DAUNTLESS | DOUBLE), DAUNTLESS | DOUBLE);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::PlayerIdToRemove, v: D1 as i32 }), Recv::Pass);
+        assert_eq!(rolls(&e), 1);
+        assert_eq!(e.p[TARGET] & 0x7f, D2 as i16 + 1);
+        assert_eq!(e.p[ROLL] & (ID | DAUNTLESS | DOUBLE), ID | DAUNTLESS | DOUBLE);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::ParametersToConsume, v: BLOCK_KEY_SET }), Recv::Pass);
+        assert_eq!(e.phase, PH_CONSUME);
+    }
+
+    /// step_block_roll_multiple.rs `multi_block_dice_count_folds_assists`: the attacker blocks at
+    /// ST - 2, the assists count on both sides.
+    #[test]
+    fn the_dice_count_folds_the_assists() {
+        use block_roll_multiple::*;
+        // ST 4 attacker (2 in the multiple block) with a team-mate next to D1 (D2 away): 3 v 3,
+        // one die, the attacker's choice (2 v 3 without the assist: two dice, the defender's).
+        let mut c = game(&[3]);
+        c.pos.players[ATT as usize] = player(4, &[]);
+        c.pos.players[MATE as usize] = player(3, &[]);
+        c.pos.board.set_coord(MATE, Coord::new(7, 4));
+        c.pos.board.set_state(MATE, PState(STANDING | BIT_ACTIVE));
+        c.pos.board.set_coord(D2, Coord::new(20, 10));
+        c.pos.turn[0].rerolls = 0;
+        let mut e = Entry::new(StepId::BlockRollMultiple);
+        set_param(&mut e, &Param { key: ParamKey::BlockTargets, v: pair_of(D1, NO_SLOT) as i32 });
+        let mut fx = Fx::new();
+        let flow = start(&mut c, &mut e, &mut fx);
+        if reroll::team_available(&c.pos, ATT).is_none() {
+            assert_eq!(flow, Flow::Unported);
+            return;
+        }
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.p[ROLL] & (NR_MASK | OWN), 1 | OWN);
+        assert_eq!(c.dice.n, 1);
+        // The attacker picks his die (`a_die_pick_sets_the_selected_index_and_no_pro_die`).
+        let mut fx = Fx::new();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE_FOR_TARGET, 0, D1 as i16), &mut fx), Flow::Next);
+        assert_eq!(e.p[ROLL] & (SEL_MASK | PRO_NEG), 1 << SEL_SHIFT | PRO_NEG);
+        let p = published(&fx);
+        assert_eq!(p[0], Some(Param { key: ParamKey::TargetPlayerId, v: D1 as i32 }));
+        assert_eq!(p[1], Some(Param { key: ParamKey::NrOfDice, v: 1 }));
+        assert_eq!(p[2], Some(Param { key: ParamKey::BlockRoll, v: pack_dice_of(&[3]) }));
+        assert_eq!(p[3], Some(Param { key: ParamKey::DiceIndex, v: 0 }));
+        assert_eq!(p[4].map(|x| x.key), Some(ParamKey::OldDefenderState));
+        assert_eq!(p[5], Some(Param { key: ParamKey::BlockResult, v: crate::steps::block_roll::result::PUSHBACK }));
+        assert_eq!(fx.pushed().first().map(|x| x.step), Some(StepId::SetDefender));
+    }
+
+    /// Two targets who assist each other against a weaker attacker: the defending coach picks
+    /// both dice; the evaluations go last target first.
+    #[test]
+    fn the_defending_coach_picks_the_dice_he_owns() {
+        use block_roll_multiple::*;
+        // ST 4 (2) against ST 3 + 1: two dice each, the defender's choice.
+        let mut c = game(&[3, 4, 6, 2]);
+        c.pos.players[ATT as usize] = player(4, &[]);
+        c.pos.turn[0].rerolls = 0;
+        let mut e = Entry::new(StepId::BlockRollMultiple);
+        set_param(&mut e, &Param { key: ParamKey::BlockTargets, v: pair_of(D1, D2) as i32 });
+        let mut fx = Fx::new();
+        let flow = start(&mut c, &mut e, &mut fx);
+        if reroll::team_available(&c.pos, ATT).is_none() {
+            assert_eq!(flow, Flow::Unported);
+            return;
+        }
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!((e.p[ROLL] & (NR_MASK | OWN), e.p[ROLL + 1] & (NR_MASK | OWN)), (2, 2));
+        assert_ne!(e.p[ROLL + 1] & DEFENDER_SELECTS, 0);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE_FOR_TARGET, 1, D2 as i16), &mut fx), Flow::Continue);
+        let mut fx = Fx::new();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Flow::Next);
+        let p = published(&fx);
+        assert_eq!(p[0], Some(Param { key: ParamKey::TargetPlayerId, v: D2 as i32 }));
+        assert_eq!(p[2], Some(Param { key: ParamKey::BlockRoll, v: pack_dice_of(&[6, 2]) }));
+        assert_eq!(p[3], Some(Param { key: ParamKey::DiceIndex, v: 1 }));
+        assert_eq!(p[5], Some(Param { key: ParamKey::BlockResult, v: crate::steps::block_roll::result::BOTH_DOWN }));
+        assert_eq!(p[6], Some(Param { key: ParamKey::TargetPlayerId, v: D1 as i32 }));
+        assert_eq!(fx.pushed().len(), 24);
+    }
+
+    fn pack_dice_of(d: &[i32]) -> i32 {
+        crate::steps::pack_dice(d) as i32
+    }
+
+    /// The re-roll sources of the attacker's team keep the attacker's dialog open; a die pick
+    /// clears the picked roll's sources.
+    #[test]
+    fn a_team_re_roll_keeps_the_attackers_dialog_open() {
+        use block_roll_multiple::*;
+        // ST 5 (3) against two ST 2 who assist each other: 3 v 3 twice, one die each.
+        let mut c = game(&[3, 3]);
+        c.pos.players[ATT as usize] = player(5, &[]);
+        c.pos.players[D1 as usize] = player(2, &[]);
+        c.pos.players[D2 as usize] = player(2, &[]);
+        c.pos.turn[0].rerolls = 1;
+        c.pos.g.home_playing = true;
+        let mut e = Entry::new(StepId::BlockRollMultiple);
+        set_param(&mut e, &Param { key: ParamKey::BlockTargets, v: pair_of(D1, D2) as i32 });
+        let mut fx = Fx::new();
+        let flow = start(&mut c, &mut e, &mut fx);
+        if reroll::team_available(&c.pos, ATT).is_none() {
+            assert_eq!(flow, Flow::Unported);
+            return;
+        }
+        assert_eq!(flow, Flow::Continue);
+        if e.p[ROLL] & src::TRR == 0 {
+            return;
+        }
+        // A command the step does not read (`_ => {}`, the re-roll dialog's decline): the step
+        // runs again with nothing selected and changes nothing.
+        let before = e;
+        let other = Action::new(act::RE_ROLL_FOR_TARGET, re_rolled::DAUNTLESS, 0);
+        assert_eq!(command(&mut c, &mut e, &other, &mut Fx::new()), Flow::Continue);
+        assert_eq!(e, before);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!(e.p[ROLL] & src::ALL, 0);
+        assert_ne!(e.p[ROLL + 1] & src::TRR, 0);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut Fx::new()), Flow::Next);
+    }
+
+    /// `execute_multiple` with Foul Appearance: every target failed and the label set → the
+    /// label, the targets deselected; one passed → the failed target published as
+    /// PLAYER_ID_TO_REMOVE.
+    #[test]
+    fn failed_foul_appearance_rolls_drop_the_targets() {
+        let fa = |c: &mut Ctx<Fixed>| {
+            for s in [D1, D2] {
+                c.pos.players[s as usize] = player(3, &[SkillId::FoulAppearance]);
+                c.pos.board.set_state(s, PState(STANDING | BIT_ACTIVE | BIT_SELECTED_BLOCK_TARGET));
+            }
+        };
+        let mut fresh = Entry::new(StepId::FoulAppearanceMultiple);
+        fresh.p[foul_appearance_multiple::LABEL] = Label::END_BLOCKING as i16;
+        fresh.p[foul_appearance_multiple::TARGETS] = pair_of(D1, D2);
+        let mut e = fresh;
+        let mut c = game(&[1, 1]);
+        fa(&mut c);
+        let mut fx = Fx::new();
+        assert_eq!(foul_appearance_multiple::start(&mut c, &mut e, &mut fx), Flow::Goto(Label::END_BLOCKING));
+        assert!(c.pos.acting.flag(ap::HAS_BLOCKED));
+        assert!(!c.pos.board.state(D1).is_some_and(|s| s.is_selected_block_target()));
+        assert_eq!(fx.published(0), None);
+        let mut e = fresh;
+        let mut c = game(&[4, 1]);
+        fa(&mut c);
+        let mut fx = Fx::new();
+        assert_eq!(foul_appearance_multiple::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::PlayerIdToRemove, v: D2 as i32 }));
+        assert!(c.pos.board.state(D1).is_some_and(|s| s.is_selected_block_target()));
+        assert!(!c.pos.board.state(D2).is_some_and(|s| s.is_selected_block_target()));
+        // No skill against him: no roll.
+        let mut e = fresh;
+        let mut c = game(&[]);
+        assert_eq!(foul_appearance_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert!(!c.pos.acting.flag(ap::HAS_BLOCKED));
+    }
+
+    /// step_foul_appearance_multiple.rs `failed_roll_with_team_reroll_available_offers_dialog`,
+    /// `declined_reroll_dialog_...`, `handle_command_acknowledge_returns_next`: with a team
+    /// re-roll the step waits in the dialog; declined, every target failed → the label;
+    /// ACKNOWLEDGE goes on.
+    #[test]
+    fn a_declined_re_roll_dialog_ends_as_the_failed_rolls_do() {
+        let setup = |rolls: &'static [i32]| {
+            let mut c = game(rolls);
+            for s in [D1, D2] {
+                c.pos.players[s as usize] = player(3, &[SkillId::FoulAppearance]);
+            }
+            c.pos.g.home_playing = true;
+            c.pos.turn[0].rerolls = 2;
+            c
+        };
+        let mut c = setup(&[1, 1]);
+        if reroll::team_available(&c.pos, ATT) != Some(true) {
+            return;
+        }
+        let mut e = Entry::new(StepId::FoulAppearanceMultiple);
+        e.p[hook::LABEL] = Label::END_BLOCKING as i16;
+        e.p[hook::TARGETS] = pair_of(D2, D1);
+        assert_eq!(foul_appearance_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((e.p[hook::TARGETS], e.p[hook::AGAINST]), (pair_of(D2, D1), pair_of(D2, D1)));
+        assert_eq!(e.p[hook::STATE] & (hook::INITIAL | hook::FIRST_DONE), 2 | hook::FIRST_DONE);
+        // The minimum rolls, the lower slot first.
+        assert_eq!((e.p[hook::MIN_KEYS], minimum_of(&e, 0), minimum_of(&e, 1)), (pair_of(D1, D2), 2, 2));
+        let waiting = e;
+        let decline = Action::new(act::RE_ROLL_FOR_TARGET, re_rolled::FOUL_APPEARANCE, 0);
+        assert_eq!(foul_appearance_multiple::command(&mut c, &mut e, &decline, &mut Fx::new()), Flow::Goto(Label::END_BLOCKING));
+        let mut e = waiting;
+        assert_eq!(foul_appearance_multiple::command(&mut c, &mut e, &Action::new(act::ACKNOWLEDGE, 0, 0), &mut Fx::new()), Flow::Next);
+        let other = Action::new(act::RE_ROLL_FOR_TARGET, re_rolled::DAUNTLESS, 0);
+        assert_eq!(foul_appearance_multiple::command(&mut c, &mut e, &other, &mut Fx::new()), Flow::Next);
+        // One passed: declined, the other is removed.
+        let mut c = setup(&[5, 1]);
+        let mut e = Entry::new(StepId::FoulAppearanceMultiple);
+        e.p[hook::LABEL] = Label::END_BLOCKING as i16;
+        e.p[hook::TARGETS] = pair_of(D1, D2);
+        assert_eq!(foul_appearance_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let mut fx = Fx::new();
+        assert_eq!(foul_appearance_multiple::command(&mut c, &mut e, &decline, &mut fx), Flow::Next);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::PlayerIdToRemove, v: D2 as i32 }));
+    }
+
+    /// Dauntless: a roll against each stronger target in reach; a success is published as
+    /// PLAYER_ID_DAUNTLESS_SUCCESS; a failure without a re-roll goes on.
+    #[test]
+    fn a_dauntless_success_is_published() {
+        let mut c = game(&[5, 2]);
+        c.pos.players[ATT as usize] = player(4, &[SkillId::Dauntless]);
+        c.pos.players[D1 as usize] = player(5, &[]);
+        c.pos.players[D2 as usize] = player(5, &[]);
+        let mut e = Entry::new(StepId::DauntlessMultiple);
+        e.p[dauntless_multiple::TARGETS] = pair_of(D1, D2);
+        let mut fx = Fx::new();
+        let flow = dauntless_multiple::start(&mut c, &mut e, &mut fx);
+        // ST 4 → 2; minimum 5 - 2 + 1 = 4: 5 passes, 2 fails.
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::PlayerIdDauntlessSuccess, v: D1 as i32 }));
+        match reroll::team_available(&c.pos, ATT) {
+            Some(false) if reroll::pro_available(&c.pos, ATT) == Some(false) => assert_eq!(flow, Flow::Next),
+            _ => {}
+        }
+        // Without the skill: nothing.
+        let mut c = game(&[]);
+        assert_eq!(dauntless_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+    }
+
+    /// step_dispatch_dump_off.rs: the target that holds the ball is the defender, a DumpOff
+    /// step is pushed, his square published.
+    #[test]
+    fn the_ball_carrier_among_the_targets_may_dump_off() {
+        let mut c = game(&[]);
+        let mut e = Entry::new(StepId::DispatchDumpOff);
+        e.p[dispatch_dump_off::TARGETS] = pair_of(D1, D2);
+        let mut fx = Fx::new();
+        assert_eq!(dispatch_dump_off::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(fx.pushed().is_empty());
+        c.pos.g.ball_in_play = true;
+        c.pos.g.ball = Coord::new(6, 6);
+        let mut fx = Fx::new();
+        assert_eq!(dispatch_dump_off::start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(fx.pushed(), &[Entry::new(StepId::DumpOff)]);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::DefenderPosition, v: Coord::new(6, 6).pack() as i32 }));
+        assert_eq!(c.pos.g.defender, D2);
+    }
+
+    /// step_apothecary_multiple.rs `team_id_resolved_from_acting_team_*`: the step applies the
+    /// results of its team only.
+    #[test]
+    fn the_apothecary_step_applies_its_teams_results() {
+        use crate::injury::{kind, Injury};
+        use crate::pstate::PRONE;
+        let mut c = Ctx { pos: game(&[]).pos, dice: SeededDice::new(1), path: Path::EMPTY };
+        c.pos.g.home_playing = true;
+        let down = |s: Slot| Injury { defender: s, mode: ApothecaryMode::Defender, base: PRONE, attacker: ATT, kind: kind::BLOCK, ..Injury::FALL };
+        let mut e = Entry::new(StepId::ApothecaryMultiple);
+        apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: down(D1).pack() });
+        apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: down(ATT).pack() });
+        let mut acting = e;
+        apothecary_multiple::set_param(&mut acting, &Param { key: ParamKey::ActingTeam, v: 1 });
+        assert_eq!(apothecary_multiple::result(&acting, 1), Some(down(ATT)));
+        // The other team's step: D1 goes down, the attacker stays up.
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(PRONE));
+        assert_eq!(c.pos.board.state(ATT).map(|s| s.base()), Some(STANDING));
+        assert_eq!(apothecary_multiple::start(&mut c, &mut acting, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.board.state(ATT).map(|s| s.base()), Some(PRONE));
+        // A fourth result is not held.
+        let mut full = acting;
+        apothecary_multiple::set_param(&mut full, &Param { key: ParamKey::InjuryResult, v: down(D2).pack() });
+        assert_eq!(apothecary_multiple::set_param(&mut full, &Param { key: ParamKey::InjuryResult, v: down(MATE).pack() }), Recv::Unknown);
+    }
+}

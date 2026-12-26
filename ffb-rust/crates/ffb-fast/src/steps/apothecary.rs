@@ -22,8 +22,8 @@
 //!     team can raise, `can_raise_dead` / `can_raise_infected_players_in`): one raise position
 //!     raises at once, several are put to the raising team's coach (SELECT_POSITION, RAISE_DEAD:
 //!     [`PH_RAISE_ASKED`]) and `Action::PositionSelection` raises the chosen one
-//!     (`raise_player`: the candidates are `Players::raise`); no Pump Up the Crowd re-roll for
-//!     the players that cannot have it.
+//!     (`raise_player`: the candidates are `Players::raise`); Pump Up the Crowd's team re-roll
+//!     (`pump_up`, 12-26).
 //!
 //! Unported (`Flow::Unported` at that branch):
 //!
@@ -43,8 +43,7 @@
 //! - the tail: Getting Even with an attacker whose position has a keyword that is not held
 //!   (`keyword::UNHELD`), and a keyword answer with several keywords; a raise whose candidates
 //!   the table does not hold (`Raise::held`: more than three raise positions, a full team, a
-//!   candidate keyword the match does not have) or whose slot is not free; a casualty of a
-//!   block by an attacker with Pump Up the Crowd;
+//!   candidate keyword the match does not have) or whose slot is not free;
 //! - any other command than `Action::UseApothecary` for the injured player while the step waits
 //!   (the pastries answer, several keywords), any answer but a held position at the RAISE_DEAD
 //!   prompt, and a result of another kind (`Recv::Unknown`).
@@ -482,7 +481,14 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if apply(&mut ctx.pos, injury).is_err() {
         return Flow::Unported;
     }
-    match tail(&ctx.pos, injury) {
+    // `handle_pump_up` (12-26): it reads and writes nothing the tail's choices read, so it runs
+    // here, before them (the engine runs it after the raise, before the step waits for any
+    // choice).
+    let tail_kind = tail(&ctx.pos, injury);
+    if !matches!(tail_kind, Tail::Unheld) {
+        pump_up(&mut ctx.pos, injury);
+    }
+    match tail_kind {
         Tail::Unheld => return Flow::Unported,
         Tail::Nothing => {}
         // One keyword: its GETTING_EVEN step. Several: the coach of the injured player chooses.
@@ -625,8 +631,7 @@ fn failed_regeneration_asks(pos: &Position, defender: Slot) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tail {
     /// Something the fast core does not hold: a raise whose candidates are not held
-    /// (`Raise::held`), a Pump Up the Crowd re-roll, a keyword to get even with beyond the
-    /// custom keywords a match holds.
+    /// (`Raise::held`), a keyword to get even with beyond the custom keywords a match holds.
     Unheld,
     Nothing,
     /// Getting Even: the keywords to get even with (bits of `keyword::NAMES`, not empty).
@@ -639,7 +644,7 @@ enum Tail {
 /// `InjuryMechanic::can_raise_dead` (bb2025) for the raising team `t` (index 0 home, 1 away):
 /// Masters of Undeath, nobody raised yet, the dead player's strength with modifiers at most 4,
 /// no `preventRaiseFromDead`.
-fn can_raise_dead(pos: &Position, t: usize, dead: Slot) -> bool {
+pub(crate) fn can_raise_dead(pos: &Position, t: usize, dead: Slot) -> bool {
     let d = &pos.players[dead as usize];
     pos.g.masters_of_undeath[t] && !pos.g.raised[t] && d.stats[stat::ST] <= 4 && !d.has_prop(prop::PREVENT_RAISE_FROM_DEAD)
 }
@@ -649,7 +654,7 @@ fn can_raise_dead(pos: &Position, t: usize, dead: Slot) -> bool {
 /// player's action is a block (BLOCK, VICIOUS_VINES, BLITZ), nobody raised yet, the attacker has
 /// `allowsRaisingLineman`, the dead player's position is not a Big Guy, he has no
 /// `preventRaiseFromDead` and no skill that cancels `allowsRaisingLineman`.
-fn can_raise_infected(pos: &Position, t: usize, attacker: Slot, dead: Slot) -> bool {
+pub(crate) fn can_raise_infected(pos: &Position, t: usize, attacker: Slot, dead: Slot) -> bool {
     let d = &pos.players[dead as usize];
     matches!(pos.acting.action, Some(PlayerAction::Block | PlayerAction::ViciousVines | PlayerAction::Blitz))
         && !pos.g.raised[t]
@@ -665,7 +670,7 @@ fn can_raise_infected(pos: &Position, t: usize, attacker: Slot, dead: Slot) -> b
 /// candidate's data: `Players::add`), his state (RESERVE, or MISSING for a Thrall) and his box
 /// (`put_player_into_box`, a new arrival stamp). `false`: the candidate or the slot is not the
 /// table's (nothing changed).
-fn raise_player(pos: &mut Position, team: usize, choice: usize) -> bool {
+pub(crate) fn raise_player(pos: &mut Position, team: usize, choice: usize) -> bool {
     let r = pos.players.raise();
     let (slot, missing) = (r.slot[team], r.missing[team]);
     if team * TEAM_SLOTS + pos.g.team_players[team] as usize != slot as usize
@@ -684,8 +689,31 @@ fn raise_player(pos: &mut Position, team: usize, choice: usize) -> bool {
     true
 }
 
+/// bb2025 `StateMechanic::handle_pump_up`: a casualty caused by a player of the playing team
+/// who is not prone or stunned, has an unused skill that grants a team re-roll when causing a
+/// block casualty, and the injury is a block's (`InjuryTypeBlock`): the playing team gains a
+/// re-roll (and one of the drive's Pump Up the Crowd re-rolls) and the skill is marked used
+/// (the player's set: `Game::mark_skill_used`). Whether it applied.
+pub fn pump_up(pos: &mut Position, injury: Injury) -> bool {
+    let attacker = injury.attacker;
+    if attacker == NO_SLOT || is_home_slot(attacker) != pos.g.home_playing || !injury.is_casualty() {
+        return false;
+    }
+    if pos.board.state(attacker).is_some_and(|s| s.is_prone_or_stunned()) {
+        return false;
+    }
+    if !pos.has_unused_prop(attacker, prop::GRANTS_TEAM_RE_ROLL_WHEN_CAUSING_BLOCK_CAS) || injury.kind != kind::BLOCK {
+        return false;
+    }
+    let t = &mut pos.turn[!pos.g.home_playing as usize];
+    t.rerolls += 1;
+    t.rerolls_pump_up_the_crowd_one_drive += 1;
+    pos.used[attacker as usize].insert(crate::enums::SkillId::PumpUpTheCrowd);
+    true
+}
+
 /// `finish_tail`: Getting Even (`getting_even_keywords`), the raised player
-/// (`handle_rip_raise`), Pump Up the Crowd.
+/// (`handle_rip_raise`); Pump Up the Crowd is [`pump_up`].
 fn tail(pos: &Position, injury: Injury) -> Tail {
     let attacker = injury.attacker;
     let state = pos.board.state(injury.defender);
@@ -706,14 +734,6 @@ fn tail(pos: &Position, injury: Injury) -> Tail {
                 raise = Some(t);
             }
         }
-    }
-    // `handle_pump_up`: a casualty of a block by a player with the skill.
-    if attacker != NO_SLOT
-        && injury.is_casualty()
-        && injury.kind == kind::BLOCK
-        && pos.players[attacker as usize].has_prop(prop::GRANTS_TEAM_RE_ROLL_WHEN_CAUSING_BLOCK_CAS)
-    {
-        return Tail::Unheld;
     }
     if let Some(t) = raise {
         return Tail::Raise(t);
@@ -1123,6 +1143,57 @@ mod tests {
         let mut c = fallen(&[]);
         c.pos.g.masters_of_undeath = [false, true];
         assert_eq!(started(&mut c, block(RIP)).1, Flow::Unported);
+    }
+
+    /// bb2025 `handle_pump_up_block_casualty_grants_reroll`, `_non_block_injury_type_returns_false`,
+    /// `_no_attacker_returns_false`: a block casualty by a standing player of the playing team
+    /// with an unused Pump Up the Crowd gives his team a re-roll (and a drive one) and marks the
+    /// skill used in the player's set; a knock-out, another injury type, a used skill, a prone
+    /// attacker or one of the other team give nothing.
+    #[test]
+    fn pump_up_the_crowd_grants_a_team_re_roll() {
+        use crate::enums::SkillId;
+        let pumping = |base, kind: u8| {
+            let mut pos = Position::blank();
+            pos.board.set_coord(A, Coord::new(5, 5));
+            pos.board.set_state(A, PState(crate::pstate::STANDING));
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(SkillId::PumpUpTheCrowd);
+            pos.players[A as usize].set_skills(skills);
+            pos.g.home_playing = is_home_slot(A);
+            (pos, Injury { attacker: A, kind, mode: ApothecaryMode::Defender, ..result_of(base) })
+        };
+        let team = !is_home_slot(A) as usize;
+        let (mut pos, injury) = pumping(SERIOUS_INJURY, kind::BLOCK);
+        let before = pos.turn[team].rerolls;
+        assert!(pump_up(&mut pos, injury));
+        assert_eq!((pos.turn[team].rerolls, pos.turn[team].rerolls_pump_up_the_crowd_one_drive), (before + 1, 1));
+        assert!(pos.used[A as usize].has(SkillId::PumpUpTheCrowd));
+        // Used now: no second re-roll.
+        assert!(!pump_up(&mut pos, injury));
+        let (mut pos, injury) = pumping(KNOCKED_OUT, kind::BLOCK);
+        assert!(!pump_up(&mut pos, injury));
+        let (mut pos, injury) = pumping(RIP, kind::FOUL);
+        assert!(!pump_up(&mut pos, injury));
+        let (mut pos, injury) = pumping(RIP, kind::BLOCK);
+        pos.board.set_state(A, PState(PRONE));
+        assert!(!pump_up(&mut pos, injury));
+        let (mut pos, injury) = pumping(RIP, kind::BLOCK);
+        pos.g.home_playing = !pos.g.home_playing;
+        assert!(!pump_up(&mut pos, injury));
+        let (mut pos, injury) = pumping(RIP, kind::BLOCK);
+        assert!(!pump_up(&mut pos, Injury { attacker: NO_SLOT, ..injury }));
+        // Through the step: the casualty of a block goes on with the re-roll granted.
+        let mut c = fallen(&[]);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::PumpUpTheCrowd);
+        c.pos.players[A as usize].set_skills(skills);
+        c.pos.board.set_state(A, PState(crate::pstate::STANDING));
+        c.pos.g.home_playing = is_home_slot(A);
+        let before = c.pos.turn[team].rerolls;
+        let block = Injury { attacker: A, kind: kind::BLOCK, mode: ApothecaryMode::Defender, ..result_of(SERIOUS_INJURY) };
+        assert_eq!(started(&mut c, block).1, Flow::Next);
+        assert_eq!(c.pos.turn[team].rerolls, before + 1);
     }
 
     /// The engine's `a_failed_regeneration_offers_the_regeneration_inducement`: a failed

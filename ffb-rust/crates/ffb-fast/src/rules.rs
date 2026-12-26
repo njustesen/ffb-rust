@@ -218,7 +218,7 @@ pub mod act {
     /// `Action::Foul { target_id }`: `a` = the fouled player's slot. Only `StepInitMoving`
     /// takes it (the foul of a FOUL_MOVE player). The chainsaw foul is not mapped.
     pub const FOUL: u8 = 56;
-    // (57-63: the star-player rounds; 64-79: the inducement branch.)
+    // (57-63: the star-player rounds; 64-79: the inducement branch; 80-: the multiple block.)
     /// `Action::UseInducement` without a card and with no players, naming no type or a type
     /// that is not "bribes": `a` = the type, one of `steps::init_inducement::ty` (0 for none).
     /// Only `StepInitInducement` takes it.
@@ -242,6 +242,31 @@ pub mod act {
     /// or BLESSED_STATUE_OF_NUFFLE (`b` = 2): `a` = the chosen player's slot,
     /// `steps::NO_PLAYER` for none. Only `StepPrayer` takes it (`steps::prayer::command`).
     pub const PRAYER_CHOICE: u8 = 69;
+    // (80-82: the multiple block.)
+    /// `Action::MultiBlock { targets }` with one or two targets, the second of kind BLOCK:
+    /// `a` = the targets as `steps::multi_block::pair` packs them (slot + 1 in seven bits each,
+    /// the first lowest, and the first target's STAB kind in bit 14). The targets' original
+    /// states are the board's (the agents send `player_state`); the steps that keep them read
+    /// the board. Only `StepInitSelecting` takes it.
+    pub const MULTI_BLOCK: u8 = 80;
+    /// `Action::BlockChoice { die_index, target_id: Some(target) }`: `a` = the die index, `b` =
+    /// the target's slot. Only `StepBlockRollMultiple` takes it (which also takes the plain
+    /// [`BLOCK_CHOICE`]: the first roll that needs a die).
+    pub const BLOCK_CHOICE_FOR_TARGET: u8 = 81;
+    /// `Action::UseReRollForTarget` with no source and no target (the re-roll dialog of a
+    /// multiple block's Dauntless or Foul Appearance rolls declined): `a` = the re-rolled
+    /// action, one of `steps::multi_block::re_rolled` (another action: past them). Only
+    /// StepDauntlessMultiple, StepFoulAppearanceMultiple and StepBlockRollMultiple (a command it
+    /// does not read: the step runs again) take it.
+    pub const RE_ROLL_FOR_TARGET: u8 = 82;
+    // (90-99: the star set's hand-backs, 12-26.)
+    /// `Action::FuriousOutburstSquare { coord }`: `a` its `Coord::pack`. Only
+    /// StepFirstMoveFuriousOutburst and StepSecondMoveFuriousOutburst take it.
+    pub const FURIOUS_OUTBURST_SQUARE: u8 = 90;
+    // (100-109: the never-reached rules, 12-26.)
+    /// `Action::KickOffResultChoice { result }`: `a` = the result as `steps::kickoff::result`
+    /// numbers it (its 2d6 total). Only `StepKickoffResultRoll` takes it.
+    pub const KICKOFF_RESULT_CHOICE: u8 = 100;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

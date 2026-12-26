@@ -18,8 +18,11 @@
 //!   the labels and the old defender state) and never `REPORT`; it answers Next or Goto, so
 //!   this entry is dropped in the same run too.
 //! - No other wired step kind takes DICE_INDEX, BLOCK_ROLL or BLOCK_RESULT (`interest.rs`; held
-//!   by a test here). NR_OF_DICE is also taken by `EndSelecting`, and is the same for every
-//!   roll of one node. A kind that is not ported marks its entry stale or halts the machine,
+//!   by a test here) but `ConsumeParameter`, which consumes them at the end of a multiple
+//!   block's evaluation and keeps nothing. NR_OF_DICE is also taken by `EndSelecting`, and is
+//!   the same for every roll of one node. The multiple block's `BlockRollMultiple` keeps its
+//!   dice in its own words while it waits: its rolls are not a node this module classes (the
+//!   stack top there is not `BlockChoice`). A kind that is not ported marks its entry stale or halts the machine,
 //!   whatever the value.
 //! - `Position` holds no die and no block result.
 //!
@@ -1151,11 +1154,23 @@ mod tests {
     fn only_block_choice_takes_the_faces() {
         for (step, keys) in crate::interest::TAKES {
             for key in [ParamKey::DiceIndex, ParamKey::BlockRoll, ParamKey::BlockResult] {
-                assert_eq!(keys.contains(&key), *step == StepId::BlockChoice, "{step:?} {key:?}");
+                assert_eq!(keys.contains(&key), matches!(step, StepId::BlockChoice | StepId::ConsumeParameter), "{step:?} {key:?}");
             }
-            assert_eq!(keys.contains(&ParamKey::NrOfDice), matches!(step, StepId::BlockChoice | StepId::EndSelecting), "{step:?}");
+            assert_eq!(
+                keys.contains(&ParamKey::NrOfDice),
+                matches!(step, StepId::BlockChoice | StepId::EndSelecting | StepId::ConsumeParameter),
+                "{step:?}"
+            );
         }
         use crate::machine::{Param, Recv};
+        // ConsumeParameter consumes the faces of a multiple block's evaluation and keeps none.
+        let mut c = Entry::new(StepId::ConsumeParameter);
+        crate::steps::init_param(&mut c, &Param { key: ParamKey::ParametersToConsume, v: crate::steps::multi_block::BLOCK_KEY_SET });
+        let held = c;
+        for key in [ParamKey::DiceIndex, ParamKey::BlockRoll, ParamKey::BlockResult, ParamKey::NrOfDice] {
+            assert_eq!(crate::steps::consume_parameter::set_param(&mut c, &Param { key, v: 2 }), Recv::Consumed);
+        }
+        assert_eq!(c, held);
         let fresh = Entry::new(StepId::BlockChoice);
         let mut e = fresh;
         assert_eq!(block_choice::set_param(&mut e, &Param { key: ParamKey::BlockRoll, v: pack_dice(&[5, 6, 1]) as i32 }), Recv::Pass);

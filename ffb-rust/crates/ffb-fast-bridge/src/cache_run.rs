@@ -17,7 +17,9 @@
 
 use crate::cache::{cache_key, conv_key, decode, encode, engine_work, first_engine_difference, GameRec, Recorder, Replay, IN_REPLAY};
 use crate::harness::AgentKind;
-use crate::jobs::{diff_game_spec, GameSpec};
+#[cfg(test)]
+use crate::jobs::diff_game_spec;
+use crate::jobs::GameSpec;
 use crate::ledger::{account, diff_game_ledger, natives_begin, natives_end, CoverageLedger};
 #[cfg(test)]
 use crate::runner::diff_game;
@@ -52,7 +54,9 @@ struct Played {
 /// Plays a job live through a [`Recorder`] (with `script`: the engine plays the script's
 /// actions, `Recorder::rerun`), noting the native decisions for the coverage ledger.
 fn play_live(seed: u64, spec: &GameSpec, agent: AgentKind, identity: String, script: Option<GameRec>, ledger: &mut Ledger) -> Played {
-    let tweak = |_: &GameState, _: usize, a: EngineAction| a;
+    // The job's forced actions (`forced.rs`; none for most jobs).
+    let forces = crate::forced::forces(spec);
+    let tweak = move |g: &GameState, _: usize, a: EngineAction| crate::forced::apply(forces, g, a);
     // Every team is built under the lock of `jobs.rs` (a plain job's game is the old one).
     let mut rec = match script {
         Some(old) => Recorder::rerun(seed, spec, agent, &tweak, old),
@@ -403,6 +407,43 @@ impl Cache {
         None
     }
 
+    /// The replay of a plain job's recording as [`Cache::game`] reads it: the build's conversion
+    /// as it is; another conversion converted again first (`Recorder::rerun`, kept when the
+    /// re-run is clean, as [`Cache::reconvert`] keeps it). With the job's seed. `Err`: why not
+    /// (another key, a job with a spec, a re-run that left the recording or found a difference).
+    #[cfg(test)]
+    pub(crate) fn replay_of(&self, rec: GameRec) -> Result<(u64, Replay), String> {
+        // `key|home|away|agent|seed` (`Cache::identity`); a sixth field is a spec.
+        let parts: Vec<&str> = rec.identity.split('|').collect();
+        let [key, home, away, tag, seed] = parts[..] else { return Err(format!("not a plain job: {}", rec.identity)) };
+        if key != self.key {
+            return Err("a recording of another key".into());
+        }
+        let seed: u64 = seed.parse().map_err(|_| "no seed in the identity".to_string())?;
+        let agent = match tag {
+            "random" => AgentKind::Random,
+            t => match t.strip_prefix("heuristic").and_then(|h| u32::from_str_radix(h, 16).ok()) {
+                Some(bits) => AgentKind::Heuristic { temp_scale: f32::from_bits(bits) },
+                None => return Err(format!("an unknown agent tag {t}")),
+            },
+        };
+        if rec.conv == self.conv {
+            return Ok((seed, Replay::new(rec)?));
+        }
+        let spec = GameSpec::plain(home, away);
+        let mut scratch = Ledger::default();
+        let p = play_live(seed, &spec, agent, String::new(), Some(rec), &mut scratch);
+        match p.ran {
+            Ok(Ok(())) if scratch.differences.is_empty() && p.broken.is_none() => {
+                let mut stats = CacheStats::default();
+                self.store(&self.spec_path(seed, &spec, agent), &p.rec, &mut stats);
+                Ok((seed, Replay::new(p.rec)?))
+            }
+            Ok(Err(m)) => Err(m.0),
+            _ => Err("the re-run did not finish clean".into()),
+        }
+    }
+
     /// F12.27: the standalone differential of a job through the cache: the engine's side from
     /// the job's recording (the same recordings as [`Cache::diff_game_spec`]: the runner asks the
     /// engine the same questions whether the fast game was entered or started), the fast side
@@ -506,7 +547,7 @@ impl Cache {
             stats.bypass += 1;
             return match cov {
                 Some(c) => diff_game_ledger(seed, spec, agent, ledger, c),
-                None => diff_game_spec(seed, spec, agent, ledger),
+                None => crate::forced::diff_game_spec(seed, spec, agent, ledger),
             };
         }
         let path = self.spec_path(seed, spec, agent);

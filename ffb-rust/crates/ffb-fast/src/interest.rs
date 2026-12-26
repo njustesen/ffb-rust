@@ -84,7 +84,21 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::PuntDistance, &[K::Direction, K::CoordinateFrom]),
     (StepId::EndPunt, &[K::CatcherId, K::PlayerId, K::EndTurn, K::BallOutOfBounds]),
     (StepId::NextStep, &[]),
-    (StepId::ConsumeParameter, &[K::InjuryResult]),
+    (
+        StepId::ConsumeParameter,
+        &[
+            K::InjuryResult,
+            K::ParametersToConsume,
+            K::BlockResult,
+            K::BlockRoll,
+            K::DefenderPushed,
+            K::DiceIndex,
+            K::FollowupChoice,
+            K::NrOfDice,
+            K::OldDefenderState,
+            K::StartingPushbackSquare,
+        ],
+    ),
     (StepId::SpecialEffect, &[K::PlayerId, K::RollForEffect, K::GotoLabelOnFailure, K::SpecialEffectKey]),
     (StepId::PickUp, &[K::GotoLabelOnFailure, K::ThrownPlayerId, K::FollowupChoice, K::PlayerOnBallId, K::AttemptPickUp, K::PickUpOptional, K::Skip]),
     (StepId::CatchScatterThrowIn, &[K::CatchScatterThrowInMode, K::CatchScatterThrowInModeCleared, K::UsingModifyingSkill, K::ThrowInCoordinate, K::KickoffBounds]),
@@ -137,6 +151,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::AllYouCanEat, &[]),
     (StepId::BalefulHex, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure]),
     (StepId::Treacherous, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure]),
+    (StepId::QuickBite, &[K::CatcherId]),
     (StepId::HandleDropPlayerContext, &[K::DropPlayerContext, K::SuccessfulPro]),
     (StepId::FoulChainsaw, &[K::GotoLabelOnFailure, K::UsingChainsaw]),
     (StepId::FoulAppearance, &[K::GotoLabelOnFailure]),
@@ -190,6 +205,21 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::Spectators, &[]),
     (StepId::Weather, &[]),
     (StepId::PettyCash, &[]),
+    // The multiple block (12-26).
+    (StepId::FoulAppearanceMultiple, &[K::GotoLabelOnFailure, K::BlockTargets, K::PlayerIdToRemove]),
+    (StepId::DauntlessMultiple, &[K::BlockTargets, K::PlayerIdToRemove]),
+    (StepId::DispatchDumpOff, &[K::BlockTargets, K::PlayerIdToRemove]),
+    (StepId::DoubleStrength, &[K::PlayerIdDauntlessSuccess]),
+    (StepId::MultipleBlockFork, &[K::BlockTargets, K::PlayerIdToRemove]),
+    (
+        StepId::BlockRollMultiple,
+        &[K::BlockTargets, K::PlayerIdToRemove, K::PlayerIdDauntlessSuccess, K::DoubleTargetStrengthForPlayer, K::ParametersToConsume],
+    ),
+    (StepId::ApothecaryMultiple, &[K::ActingTeam, K::InjuryResult, K::InjuryResultShared]),
+    (StepId::InitFuriousOutburst, &[K::EndPlayerAction, K::GotoLabelOnEnd]),
+    (StepId::FirstMoveFuriousOutburst, &[K::EndPlayerAction, K::GotoLabelOnEnd]),
+    (StepId::SecondMoveFuriousOutburst, &[K::EndPlayerAction, K::EndTurn, K::GotoLabelOnEnd]),
+    (StepId::EndFuriousOutburst, &[K::EndTurn, K::CheckForgo]),
 ];
 
 const fn build() -> [StepSet; K::COUNT] {
@@ -428,7 +458,7 @@ mod tests {
         pairs.push(("InitSelecting".into(), "init_selecting".into()));
         pairs.push(("GotoLabel".into(), "goto_label".into()));
         assert!(pairs.len() > 100);
-        let files = ["steps/kickoff.rs", "steps/end_game.rs", "steps/pass_steps.rs", "steps/bomb_steps.rs", "steps/punt_steps.rs", "steps/throw_keg_steps.rs", "steps/then_i_started_blastin.rs", "rules.rs"];
+        let files = ["steps/kickoff.rs", "steps/end_game.rs", "steps/pass_steps.rs", "steps/bomb_steps.rs", "steps/punt_steps.rs", "steps/throw_keg_steps.rs", "steps/then_i_started_blastin.rs", "steps/multi_block.rs", "rules.rs"];
         let mut checked = 0;
         let mut missing: Vec<String> = Vec::new();
         for (kind, module) in pairs {

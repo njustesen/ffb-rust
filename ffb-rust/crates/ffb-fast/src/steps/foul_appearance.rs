@@ -43,7 +43,7 @@ pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
 /// A skill of the player has the property (`has_skill_to_cancel_property_in`,
 /// `skill_id_with_property(..).is_some()`): temporary property grants do not count.
-fn has_skill_with_prop(p: &PlayerData, want: Prop) -> bool {
+pub(crate) fn has_skill_with_prop(p: &PlayerData, want: Prop) -> bool {
     p.has_prop(want) && SkillId::ALL.iter().any(|s| p.has_skill(*s) && skill_props(*s).has(want))
 }
 

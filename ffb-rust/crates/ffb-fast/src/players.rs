@@ -60,6 +60,11 @@ pub struct Raise {
     /// player's Intensive Training count ([`Hires`]). Not compared with the engine (derived, as
     /// the raise candidates are).
     pub hires: Hires,
+    /// A bit per slot: the player has no temporary skill, temporary property, temporary stat
+    /// modifier or enhancement, so his zap (`StepSpecialEffect`'s ZAP, `steps::special_effect::
+    /// zapped`) is the frog of the position alone. Derived as `hires` is; [`Players::remade`]
+    /// clears the bit of every slot whose player it changes.
+    pub zap_plain: u64,
 }
 
 /// The most hire candidates (star, staff and mercenary positions) a team's roster may have for
@@ -197,7 +202,22 @@ impl Raise {
         slot: [NO_SLOT; 2],
         cands: [[PlayerData::EMPTY; RAISE_CANDIDATES]; 2],
         hires: Hires::NONE,
+        zap_plain: 0,
     };
+
+    /// `self` with the [`Raise::zap_plain`] bit of every slot whose player differs between
+    /// `old` and `new` cleared.
+    pub fn changed(&self, old: &Table, new: &Table) -> Raise {
+        let mut r = *self;
+        let mut s = 0;
+        while s < SLOTS {
+            if old[s] != new[s] {
+                r.zap_plain &= !(1u64 << s);
+            }
+            s += 1;
+        }
+        r
+    }
 
     /// Whether the candidates are consistent: `n` within its bound, the slot of a held team its
     /// team's and within it.
@@ -663,7 +683,7 @@ impl Players {
             return None;
         }
         let f = REMAKE.get()?;
-        f(t, raise)
+        f(t, &raise.changed(&self.0.t, t))
     }
 
     /// The candidate each team's raise slot holds (`TableX::cell`).
@@ -879,8 +899,8 @@ impl Players {
             return None;
         }
         let mut p = *self;
+        p.raise = raise.changed(&self.t, t);
         p.t = *t;
-        p.raise = *raise;
         p.grants = None;
         Some(p)
     }

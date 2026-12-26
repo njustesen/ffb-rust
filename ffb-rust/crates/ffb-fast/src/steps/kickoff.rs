@@ -892,28 +892,50 @@ pub mod result {
 /// bb2025 `StepKickoffResultRoll`:
 /// `ffb-engine/src/step/bb2025/kickoff/step_kickoff_result_roll.rs`.
 ///
-/// Ported: two d6, KICKOFF_RESULT (a [`result`] value) published. Unported: overtime (half 3 on)
-/// with an `overtimeKickOffResults` option other than "all".
+/// Ported whole: before overtime, or with `overtimeKickOffResults` "all", two d6 and KICKOFF_RESULT
+/// (a [`result`] value) published; in overtime "randomBlitzOrSolidDefence" one d6 (1-3 Solid
+/// Defence, 4-6 Charge: the valid-roll pairs sum to 4 or 10), "blitz" Charge, "solidDefence" Solid
+/// Defence, any other value the kicking coach's dialog (the step waits; the answer
+/// `KICKOFF_RESULT_CHOICE` publishes the chosen result, any other command waits again).
 pub mod result_roll {
     use crate::dice::{Dice, RollKind};
     use crate::enums::ParamKey;
     use crate::machine::{Flow, Fx, Param, Recv};
-    use crate::rules::Ctx;
+    use crate::rules::{act, Action, Ctx};
     use crate::stack::Entry;
     use crate::state::opt;
     use crate::steps::Field;
 
     pub const FIELDS: &[Field] = &[];
-    /// Set only once the step rolled (it leaves in the same run) or in the overtime dialog.
+    /// Set only once the step rolled (it leaves in the same run); null while the dialog waits.
     pub const UNSET: &[&str] = &["kickoffResult"];
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
-        if !(ctx.pos.g.half < 3 || ctx.pos.g.options & opt::OVERTIME_KICKOFF_ALL != 0) {
-            return Flow::Unported;
+        let o = ctx.pos.g.options;
+        let result = if ctx.pos.g.half < 3 || o & opt::OVERTIME_KICKOFF_ALL != 0 {
+            let d1 = ctx.dice.d6(RollKind::Kickoff);
+            let d2 = ctx.dice.d6(RollKind::Kickoff);
+            d1 + d2
+        } else if o & opt::OVERTIME_KICKOFF_RANDOM != 0 {
+            if ctx.dice.d6(RollKind::Kickoff) <= 3 { super::result::SOLID_DEFENCE } else { super::result::CHARGE }
+        } else if o & opt::OVERTIME_KICKOFF_BLITZ != 0 {
+            super::result::CHARGE
+        } else if o & opt::OVERTIME_KICKOFF_SOLID_DEFENCE != 0 {
+            super::result::SOLID_DEFENCE
+        } else {
+            return Flow::Continue;
+        };
+        fx.publish(ParamKey::KickoffResult, result);
+        Flow::Next
+    }
+
+    /// `handle_command`: CLIENT_KICK_OFF_RESULT_CHOICE publishes the chosen result (`a`); any
+    /// other command leaves the dialog open.
+    pub fn command<D: Dice>(_ctx: &mut Ctx<D>, _e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        if a.kind != act::KICKOFF_RESULT_CHOICE {
+            return Flow::Continue;
         }
-        let d1 = ctx.dice.d6(RollKind::Kickoff);
-        let d2 = ctx.dice.d6(RollKind::Kickoff);
-        fx.publish(ParamKey::KickoffResult, d1 + d2);
+        fx.publish(ParamKey::KickoffResult, a.a as i32);
         Flow::Next
     }
 
@@ -2277,9 +2299,49 @@ mod tests {
         assert_eq!(result_roll::start(&mut c, &mut Entry::new(StepId::KickoffResultRoll), &mut fx), Flow::Next);
         assert_eq!(published(&fx), [(ParamKey::KickoffResult, total)]);
         c.pos.g.half = 3;
-        assert_eq!(result_roll::start(&mut c, &mut Entry::new(StepId::KickoffResultRoll), &mut Fx::new()), Flow::Unported);
+        // The dialog (blitzOrSolidDefence): the step waits, no dice.
+        let mut e = Entry::new(StepId::KickoffResultRoll);
+        assert_eq!(result_roll::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
         c.pos.g.options |= crate::state::opt::OVERTIME_KICKOFF_ALL;
         assert_eq!(result_roll::start(&mut c, &mut Entry::new(StepId::KickoffResultRoll), &mut Fx::new()), Flow::Next);
+    }
+
+    /// step_kickoff_result_roll.rs `overtime_blitz_option_maps_to_charge_result`,
+    /// `overtime_choice_asks_the_coach`; the random pair (`randomBlitzOrSolidDefence`): one d6,
+    /// the pairs of 1-3 sum to 4 (Solid Defence), of 4-6 to 10 (Charge).
+    #[test]
+    fn the_overtime_options_fix_or_ask_the_result() {
+        use crate::state::opt;
+        let mut c = ctx();
+        c.pos.g.half = 3;
+        let mut fx = Box::new(Fx::new());
+        c.pos.g.options |= opt::OVERTIME_KICKOFF_BLITZ;
+        assert_eq!(result_roll::start(&mut c, &mut Entry::new(StepId::KickoffResultRoll), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), [(ParamKey::KickoffResult, result::CHARGE)]);
+        c.pos.g.options ^= opt::OVERTIME_KICKOFF_BLITZ | opt::OVERTIME_KICKOFF_SOLID_DEFENCE;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(result_roll::start(&mut c, &mut Entry::new(StepId::KickoffResultRoll), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), [(ParamKey::KickoffResult, result::SOLID_DEFENCE)]);
+        c.pos.g.options ^= opt::OVERTIME_KICKOFF_SOLID_DEFENCE | opt::OVERTIME_KICKOFF_RANDOM;
+        for seed in 0..20 {
+            c.dice = SeededDice::new(seed);
+            let mut probe = SeededDice::new(seed);
+            let d = probe.d6(crate::dice::RollKind::Kickoff);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(result_roll::start(&mut c, &mut Entry::new(StepId::KickoffResultRoll), &mut fx), Flow::Next);
+            let want = if d <= 3 { result::SOLID_DEFENCE } else { result::CHARGE };
+            assert_eq!(published(&fx), [(ParamKey::KickoffResult, want)]);
+        }
+        c.pos.g.options &= !opt::OVERTIME_KICKOFF_RANDOM;
+        let mut e = Entry::new(StepId::KickoffResultRoll);
+        assert_eq!(result_roll::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        // Any other command: the dialog stays open.
+        let other = crate::rules::Action::new(crate::rules::act::END_TURN, 0, 0);
+        assert_eq!(result_roll::command(&mut c, &mut e, &other, &mut Fx::new()), Flow::Continue);
+        let choice = crate::rules::Action::new(crate::rules::act::KICKOFF_RESULT_CHOICE, result::CHARGE as i16, 0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(result_roll::command(&mut c, &mut e, &choice, &mut fx), Flow::Next);
+        assert_eq!(published(&fx), [(ParamKey::KickoffResult, result::CHARGE)]);
     }
 
     fn apply(c: &mut Ctx<SeededDice>, r: i32, fx: &mut Fx) -> (Flow, Entry) {
@@ -2858,5 +2920,49 @@ mod tests {
         let a = Action::new(act::KICK_BALL, Coord::new(18, 7).pack(), 0);
         assert_eq!(kick::command(&mut c, &mut e, &a, &mut fx), Flow::Next);
         assert_eq!(Coord::unpack(fx.published(0).unwrap().v as i16), Coord::new(18, 7).transform());
+    }
+
+    /// The legal-action self-play's "stopped Empty" after END_TURN in a kick-off Blitz turn
+    /// (12-26): on the whole machine, the kick-off from BLITZ_TURN on, END_TURN at the
+    /// selection (nobody declared, or a player declared) ends the Blitz turn, StepBlitzTurn
+    /// puts the KICKOFF mode back and the kick-off goes on to the receiving team's first turn,
+    /// as in the engine (`StepInitSelecting` END_TURN: goto the end label, END_TURN published;
+    /// `StepEndFeeding` in BLITZ mode pushes nothing; `StepBlitzTurn` second entry).
+    #[test]
+    fn end_turn_in_the_kickoff_blitz_turn_goes_on_with_the_kickoff() {
+        use crate::machine::{Halt, Machine};
+        use crate::rules::Bb25;
+        type R = Bb25<SeededDice>;
+        for declared in [false, true] {
+            let mut c = ctx();
+            c.pos.g.turn_mode = TurnMode::Kickoff;
+            c.pos.g.home_playing = true;
+            c.pos.turn[0].turn_nr = 0;
+            c.pos.turn[1].turn_nr = 0;
+            for (s, x, y) in [(0, 10, 3), (1, 10, 7), (2, 10, 11), (40, 16, 3), (41, 16, 7), (42, 16, 11)] {
+                c.pos.players[s] = PlayerData::new([6, 3, 3, 4, 9], SkillSet::EMPTY, PropSet::EMPTY);
+                stand(&mut c, s as Slot, Coord::new(x, y));
+            }
+            c.pos.g.ball = Coord::new(20, 7);
+            let mut fx = Box::new(Fx::new());
+            crate::seqs::kickoff(&mut fx, false, false);
+            let all = fx.pushed().to_vec();
+            let at = all.iter().position(|e| e.step == StepId::BlitzTurn).expect("the Blitz turn");
+            let mut m: Machine<Action> = Machine::new();
+            assert!(m.stack.push_sequence(&all[at..]));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(m.run::<R>(&mut c, &mut fx), Halt::Decision);
+            assert_eq!((m.current().map(|e| e.step), c.pos.g.turn_mode), (Some(StepId::InitSelecting), TurnMode::Blitz));
+            if declared {
+                let a = Action::new(act::ACTIVATE, 1, crate::enums::PlayerAction::Move as i16);
+                assert_eq!(m.apply::<R>(&mut c, a, &mut fx), Halt::Decision);
+                assert_eq!(c.pos.acting.slot, 1);
+            }
+            let h = m.apply::<R>(&mut c, Action::new(act::END_TURN, 0, 0), &mut fx);
+            assert_eq!(h, Halt::Decision, "declared {declared}");
+            assert!(m.is_waiting(), "declared {declared}");
+            assert_ne!(c.pos.g.turn_mode, TurnMode::Blitz, "declared {declared}");
+            assert_eq!(c.pos.acting.slot, crate::board::NO_SLOT);
+        }
     }
 }

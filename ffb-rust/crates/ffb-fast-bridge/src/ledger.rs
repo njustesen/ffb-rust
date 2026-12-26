@@ -203,7 +203,8 @@ pub(crate) fn account(pre: &Interval, intervals: &[Interval], natives: &BTreeSet
         }
     }
     // Per game: the options off the base list and the stars, with the game's intervals.
-    for (k, v) in spec.options() {
+    // (The harness's forced actions, `forced::KEY`, are no option of the rules.)
+    for (k, v) in spec.options().into_iter().filter(|(k, _)| k != crate::forced::KEY) {
         cov.add_split("option", &format!("{k}={v}"), native_n, handed_n);
     }
     for s in [&spec.home.star, &spec.away.star].into_iter().flatten() {
@@ -282,7 +283,9 @@ pub fn diff_game_ledger(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &m
     let g = new_oracle_game_with(seed, spec, &[]);
     let pre_steps = ffb_engine::step::take_step_counts();
     let pre_skills = ffb_model::skill_touch::take();
-    let tweak = |_: &GameState, _: usize, a: EngineAction| a;
+    // The job's forced actions (`forced.rs`; none for most jobs).
+    let forces = crate::forced::forces(spec);
+    let tweak = move |g: &GameState, _: usize, a: EngineAction| crate::forced::apply(forces, g, a);
     let mut live = Live::new(seed, "lineman", "lineman", agent, &tweak);
     live.g = g;
     let _ = ffb_engine::step::take_step_counts();

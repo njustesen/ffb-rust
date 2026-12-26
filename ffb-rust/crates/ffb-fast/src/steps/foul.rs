@@ -9,6 +9,11 @@
 //! Besides the engine's parameters the step publishes `ParamKey::FoulDoubles` first: what the
 //! referee reads of the dice the fast `Injury` does not keep.
 //!
+//! The fouler's Lone Fouler or Savage Mauling (`injury::handle_foul_modified`, 12-26): the
+//! alternate result goes to `Scalars::modified` with both results' doubles
+//! ([`pack_foul_alternate`]) and no doubles are published; StepHandleDropPlayerContext asks
+//! and publishes the doubles of the result it plays.
+//!
 //! Not carried: the foul report, the sound.
 //!
 //! A fouler or a victim with a chainsaw fouls as without it unless `usingChainsaw`
@@ -23,7 +28,7 @@
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
 use crate::enums::ParamKey;
-use crate::injury::{handle_foul, DropCtx};
+use crate::injury::{handle_foul_modified, DropCtx};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::Ctx;
 use crate::stack::Entry;
@@ -44,8 +49,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if fouler == NO_SLOT {
         return Flow::Unported;
     }
-    let Some((injury, doubles)) = handle_foul(ctx, fouler, defender, e.p[USING_CHAINSAW] != 0) else { return Flow::Unported };
-    fx.publish(ParamKey::FoulDoubles, doubles);
+    let Some((injury, doubles, alternate)) = handle_foul_modified(ctx, fouler, defender, e.p[USING_CHAINSAW] != 0) else {
+        return Flow::Unported;
+    };
+    match alternate {
+        // The referee's doubles go with the result StepHandleDropPlayerContext plays.
+        Some((alt, alt_doubles)) => {
+            if ctx.pos.g.modified[0] != 0 {
+                return Flow::Unported;
+            }
+            ctx.pos.g.modified[0] = pack_foul_alternate(alt, alt_doubles, doubles);
+        }
+        None => fx.publish(ParamKey::FoulDoubles, doubles),
+    }
     // CHAINSAW_TURNOVER "allAvBreaks" (ignoring case): a broken armour ends the turn.
     if injury.armor_broken && ctx.pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::ALL_AV_BREAKS {
         fx.publish(ParamKey::EndTurn, 1);
@@ -60,6 +76,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     };
     fx.publish(ParamKey::DropPlayerContext, context.pack());
     Flow::Next
+}
+
+/// `Scalars::modified` for the alternate result of a foul (`injury::handle_foul_modified`):
+/// `Injury::pack` (27 bits), the alternate's doubles in bits 27-28 and the original's in
+/// bits 29-30. StepHandleDropPlayerContext takes it in the same run.
+pub const fn pack_foul_alternate(alt: crate::injury::Injury, alt_doubles: i32, doubles: i32) -> i32 {
+    alt.pack() | (alt_doubles & 3) << 27 | (doubles & 3) << 29
 }
 
 /// `set_parameter` with `consumes_parameter`: USING_CHAINSAW is consumed.
@@ -263,6 +286,60 @@ mod tests {
             } else {
                 assert_eq!(p.key, ParamKey::DropPlayerContext);
             }
+        }
+    }
+
+    /// A fouler's Lone Fouler (`modification_aware_handle_injury`): StepFoul leaves the
+    /// alternate with both results' doubles in `Scalars::modified`, publishes no doubles, and
+    /// StepHandleDropPlayerContext asks the fouler (step_handle_drop_player_context.rs
+    /// `modified_injury_context_offers_skill_use...`): used, the referee gets the alternate's
+    /// doubles and its result; declined, the original's.
+    #[test]
+    fn lone_fouler_leaves_the_alternate_for_the_question() {
+        use crate::rules::{act, Action};
+        use crate::steps::handle_drop_player_context as hdpc;
+        for used in [true, false] {
+            // 4 + 4 holds against 9; the re-roll 5 + 5 breaks, its injury 1 + 2 a stun.
+            let mut c = ctx(&[4, 4, 5, 5, 1, 2]);
+            give(&mut c, FOULER, &[SkillId::LoneFouler]);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut Entry::new(StepId::Foul), &mut fx), Flow::Next);
+            let p = fx.published(0).unwrap();
+            assert_eq!(p.key, ParamKey::DropPlayerContext);
+            assert!(fx.published(1).is_none());
+            let context = DropCtx::unpack(p.v).unwrap();
+            assert_eq!((context.injury.base, context.injury.armor_broken), (PRONE, false));
+            let alt = Injury { base: STUNNED, armor_broken: true, ..context.injury };
+            assert_eq!(c.pos.g.modified[0], pack_foul_alternate(alt, FOUL_ARMOUR_DOUBLE, FOUL_ARMOUR_DOUBLE));
+            let mut e = Entry::new(StepId::HandleDropPlayerContext);
+            assert_eq!(hdpc::set_param(&mut e, &p), Recv::Consumed);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(hdpc::start(&mut c, &mut e, &mut fx), Flow::Continue);
+            assert_eq!(c.pos.g.modified, [0, 0]);
+            assert_eq!(e.p[hdpc::SKILL], SkillId::LoneFouler as i16 + 1);
+            let mut fx = Box::new(Fx::new());
+            let flow = hdpc::command(&mut c, &mut e, &Action::new(act::USE_SKILL, used as i16, 0), &mut fx);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::FoulDoubles, v: FOUL_ARMOUR_DOUBLE }));
+            let played = if used { alt } else { context.injury };
+            assert_eq!(fx.published(1), Some(Param { key: ParamKey::InjuryResult, v: played.pack() }));
+            assert_eq!(c.pos.used[FOULER as usize].has(SkillId::LoneFouler), used);
+            assert_eq!(e, Entry::new(StepId::HandleDropPlayerContext));
+        }
+        // Different doubles: 4 + 4 (double) held, the re-roll 2 + 3 holds too.
+        let mut c = ctx(&[4, 4, 2, 3]);
+        give(&mut c, FOULER, &[SkillId::LoneFouler]);
+        let mut fx = Box::new(Fx::new());
+        start(&mut c, &mut Entry::new(StepId::Foul), &mut fx);
+        let p = fx.published(0).unwrap();
+        let mut e = Entry::new(StepId::HandleDropPlayerContext);
+        hdpc::set_param(&mut e, &p);
+        hdpc::start(&mut c, &mut e, &mut fx);
+        for (used, want) in [(true, 0), (false, FOUL_ARMOUR_DOUBLE)] {
+            let mut e = e;
+            let mut fx = Box::new(Fx::new());
+            hdpc::command(&mut c, &mut e, &Action::new(act::USE_SKILL, used as i16, 0), &mut fx);
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::FoulDoubles, v: want }), "{used}");
         }
     }
 

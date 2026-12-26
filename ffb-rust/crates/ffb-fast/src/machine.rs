@@ -197,6 +197,12 @@ impl Fx {
         self.seq(seq, true, None)
     }
 
+    /// [`Fx::then_push`] for a sequence that comes with the takers of every key among its
+    /// entries, as [`Fx::push_masked`].
+    pub fn then_push_masked(&mut self, seq: &[Entry], masks: &'static KeyMasks) -> &mut [Entry] {
+        self.seq(seq, true, Some(masks))
+    }
+
     /// Every entry pushed so far, in push order.
     pub fn pushed(&self) -> &[Entry] {
         &self.entries[..self.n_entries as usize]

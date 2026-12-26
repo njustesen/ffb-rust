@@ -12,10 +12,13 @@
 //! team re-roll, with the Loner roll) and, when that works, rolls again; the second roll is
 //! final.
 //!
+//! The Fury of the Blood God skill-use dialog (12-26): a failed roll with no offer on a block
+//! action, or a declined / failed re-roll on BLOCK itself, of a player with an unused Fury of the
+//! Blood God: the step waits; the answer (`command`) is played at once, so `status` never rests
+//! in a waiting step (`UNSET`).
+//!
 //! Unported: a failed first roll whose offer `reroll::offer` does not decide, a command other
-//! than the two answers, and the Fury of the Blood God skill-use dialog: a failed roll with no
-//! offer on a block action, or a declined / failed re-roll on BLOCK itself, of a player with an
-//! unused Fury of the Blood God. The answer to that dialog (`status`) is not held (`UNSET`).
+//! than the three answers.
 //!
 //! Payload: the failure label; the re-roll state ([`RR`]).
 
@@ -160,7 +163,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // The declined or failed re-roll asks for Fury of the Blood God on BLOCK alone.
         Answered::Failed => {
             if unused_fury(pos) && pos.acting.action == Some(PlayerAction::Block) {
-                return Flow::Unported;
+                // The Fury of the Blood God dialog (12-26).
+                return Flow::Continue;
             }
             return fail(pos, e, fx);
         }
@@ -190,14 +194,31 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // `has_unused_fury_of_blood_god` on a block action: the skill-use dialog.
     if unused_fury(pos) && action.is_some_and(is_block_action) {
-        return Flow::Unported;
+        // The Fury of the Blood God dialog (12-26).
+        return Flow::Continue;
     }
     fail(pos, e, fx)
 }
 
-/// `handle_command`: a declined offer clears the source; the step runs again. (The answer to
-/// the Fury of the Blood God dialog is another command.)
+/// `handle_command`: a declined offer clears the source; the step runs again. The answer to
+/// the Fury of the Blood God dialog (12-26) sets `status`, which `execute_step` reads first
+/// (after the turn-mode and acting-player checks): used, the skill is marked used and
+/// ALLOW_SECOND_BLOCK_ACTION goes out, the next step; declined, the failed roll's end. The status
+/// never rests in a waiting step.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    if a.kind == crate::rules::act::USE_SKILL && a.b == SkillId::FuryOfTheBloodGod as i16 {
+        let pos = &mut ctx.pos;
+        let slot = pos.acting.slot;
+        if !check_negatraits(pos.g.turn_mode) || slot == NO_SLOT {
+            return Flow::Next;
+        }
+        if a.a != 0 {
+            reroll::mark_skill_used(pos, slot, SkillId::FuryOfTheBloodGod);
+            fx.publish(ParamKey::AllowSecondBlockAction, 1);
+            return Flow::Next;
+        }
+        return fail(pos, e, fx);
+    }
     if !reroll::answer(&mut e.p[RR], 0, a.kind) {
         return Flow::Unported;
     }
@@ -482,16 +503,40 @@ mod tests {
         }
     }
 
-    /// An unused Fury of the Blood God on a block action opens a dialog: unported. Used, or on
-    /// another action, the action is cancelled.
+    /// The answer to the Fury of the Blood God dialog, after a failed roll on `action`.
+    fn fury_answer(action: PlayerAction, used: bool) -> (Halt, Label, C) {
+        let mut c = ctx(&[1], action);
+        with_fury(&mut c);
+        let mut m: Machine<Action> = Machine::new();
+        let seq = [entry(), Entry::new(StepId::NoOp), Entry::labelled(StepId::NoOp, Label::END_SELECTING)];
+        assert!(m.stack.push_sequence(&seq));
+        let mut c = C { c, got: Vec::new() };
+        let mut fx = Fx::new();
+        assert_eq!(m.run::<T>(&mut c, &mut fx), Halt::Decision);
+        assert_eq!(m.current().unwrap().step, STEP);
+        let halt = m.apply::<T>(&mut c, Action::new(act::USE_SKILL, used as i16, SkillId::FuryOfTheBloodGod as i16), &mut fx);
+        let label = m.current().map_or(Label::None, |e| e.label);
+        (halt, label, c)
+    }
+
+    /// `fury_of_the_blood_god_yes_*` / `_no_*`: an unused Fury of the Blood God on a block
+    /// action opens the dialog (the step waits); used, the skill is marked used (once per game:
+    /// the player's set too) and ALLOW_SECOND_BLOCK_ACTION goes out; declined, the action is
+    /// cancelled. Used, or on another action, no dialog.
     #[test]
-    fn fury_of_the_blood_god_on_a_block_is_unported() {
-        let mut c = ctx(&[1], PlayerAction::Block);
-        with_fury(&mut c);
-        assert_eq!(drive(c).0, Halt::Unported(STEP));
-        let mut c = ctx(&[1], PlayerAction::Stab);
-        with_fury(&mut c);
-        assert_eq!(drive(c).0, Halt::Unported(STEP));
+    fn fury_of_the_blood_god_on_a_block_asks() {
+        for action in [PlayerAction::Block, PlayerAction::Stab] {
+            let (halt, label, c) = fury_answer(action, true);
+            assert_eq!((halt, label), PASSED, "{action:?}");
+            let p = Param { key: ParamKey::AllowSecondBlockAction, v: 1 };
+            assert_eq!(c.got, [(Label::None, p), (Label::END_SELECTING, p)]);
+            assert!(c.c.pos.acting.used_skills.has(SkillId::FuryOfTheBloodGod));
+            assert!(c.c.pos.used[P as usize].has(SkillId::FuryOfTheBloodGod));
+            assert_eq!(c.c.pos.board.state(P), Some(PState(STANDING | BIT_ACTIVE)));
+            let (halt, label, c) = fury_answer(action, false);
+            assert_eq!((halt, label), FAILED, "{action:?}");
+            assert_eq!(c.c.pos.board.state(P), Some(PState(STANDING)));
+        }
         // A passed roll never asks.
         let mut c = ctx(&[2], PlayerAction::Block);
         with_fury(&mut c);

@@ -19,14 +19,23 @@
 //! A failed second roll falls. The fall: END_TURN and the steady-footing context "fall of type
 //! DropGFI" are published and the step goes to its failure label.
 //!
-//! Unported: a jumping BLITZ (the second roll would repeat the step), a failed roll of a player
-//! with a skill that ignores the rush modifiers after the roll (a skill-use dialog), an offer
-//! `reroll::offer` does not decide,
-//! a command other than the two answers, and a step whose `ball_and_chain_gfi` is not known
-//! while it matters (see below).
+//! The skill that ignores the rush modifiers after the roll (Swift as the Breeze), unused, on
+//! a roll that succeeds without modifiers: where Sure Feet would re-roll, its dialog comes
+//! first (the re-rolled action cleared, the step waits); the team re-roll dialog lists it; after
+//! a failed re-roll its dialog is raised. Used (USE_SKILL true), the rush passes and the skill
+//! is marked used; refused, the source becomes Sure Feet or none. Any other command runs the
+//! step again (the engine's last arm).
+//!
+//! The fall of a jumper (`fail_gfi`): he goes back to the square he left
+//! (`update_player_and_ball_position`) with the ball he holds; COORDINATE_FROM none after
+//! END_TURN.
+//!
+//! Unported: a jumping BLITZ (the second roll would repeat the step), an offer `reroll::offer`
+//! does not decide, a failed rush of no acting player, and a step whose `ball_and_chain_gfi` is
+//! not known while it matters (see below).
 //!
 //! Payload: the failure label, second go for it, the move start (0 = none), the roll, the
-//! re-roll state ([`RR`]).
+//! re-roll state ([`RR`]), the skill's answer ([`USING`]).
 //! `ball_and_chain_gfi` is not in the engine step's JSON, so it lives in `Entry::phase`:
 //! [`BUILT`] is set when a sequence gives the step its failure label, [`BALL_AND_CHAIN`] by
 //! BALL_AND_CHAIN_GFI. An entry without [`BUILT`] was loaded from JSON and may be either of the
@@ -55,6 +64,8 @@ pub const MOVE_START: usize = 2;
 pub const ROLL: usize = 3;
 /// The re-roll state (`reroll` payload convention, shift 0).
 pub const RR: usize = 4;
+/// `using_modifier_ignoring_skill`: 0 = `None`, 1 = `Some(false)`, 2 = `Some(true)`.
+pub const USING: usize = 5;
 
 /// `Entry::phase`: a sequence built the entry, so [`BALL_AND_CHAIN`] is known.
 pub const BUILT: u8 = 1;
@@ -68,10 +79,11 @@ pub const FIELDS: &[Field] = &[
     Field::new("roll", ROLL, FieldKind::Int, 0),
     reroll::action_field(RR, 0),
     reroll::source_field(RR, 0),
+    // The engine writes the key only while it holds a value.
+    Field::flag("usingModifierIgnoringSkill", USING).plus_one(),
 ];
-/// `AbstractStepWithReRoll`'s key that no bb2025 step sets, and the answer to the dialog of the
-/// skill that ignores the rush modifiers.
-pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "usingModifierIgnoringSkill"];
+/// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
 /// `start` / `execute_step`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
@@ -102,8 +114,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !known {
         return Flow::Unported;
     }
-    // The answer to the offer: no source (declined) or a source that does not work falls.
-    if re_rolled == action::RUSH {
+    // The answer to the offer: no source (declined) or a source that does not work falls; not
+    // when the skill that ignores the rush modifiers is used.
+    if re_rolled == action::RUSH && e.p[USING] != 2 {
         let src = reroll::source_of(e.p[RR], 0);
         let used = if src == source::NONE {
             false
@@ -127,39 +140,54 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[ROLL] == 0 {
         e.p[ROLL] = ctx.dice.d6(RollKind::Rush) as i16;
     }
-    let minimum = if slot == NO_SLOT { 2 } else { minimum_roll_gfi(pos) as i32 };
-    if reroll::skill_roll_successful(e.p[ROLL] as i32, minimum) {
-        let ma = if slot == NO_SLOT { 4 } else { pos.ma(slot) as i16 };
+    if slot == NO_SLOT {
+        // The modifiers of no player; the failure is not held.
+        if reroll::skill_roll_successful(e.p[ROLL] as i32, 2) && !pos.acting.flag(ap::JUMPING) {
+            return Flow::Next;
+        }
+        return Flow::Unported;
+    }
+    let minimum = minimum_roll_gfi(pos) as i32;
+    // The skill that ignores the rush modifiers: it counts when the roll succeeds without
+    // modifiers; once chosen it passes the rush (marked used).
+    let ignoring = ignoring_skill(pos, e.p[ROLL] as i32);
+    let using = e.p[USING];
+    if let (Some(skill), 2) = (ignoring, using) {
+        reroll::mark_skill_used(pos, slot, skill);
+    }
+    let ignored = ignoring.is_some() && using == 2;
+    if ignored || reroll::skill_roll_successful(e.p[ROLL] as i32, minimum) {
+        let ma = pos.ma(slot) as i16;
         if pos.acting.flag(ap::JUMPING) && e.p[SECOND_GO_FOR_IT] == 0 && pos.acting.current_move > ma + 1 {
             e.p[SECOND_GO_FOR_IT] = 1;
-            // The re-rolled action is cleared; the source stays.
+            // The re-rolled action and the skill's answer are cleared; the source stays.
+            e.p[USING] = 0;
             reroll::set_action(&mut e.p[RR], 0, action::NONE);
             e.p[ROLL] = 0;
             return Flow::Repeat;
         }
         return Flow::Next;
     }
-    // The dialog of the skill that ignores the rush modifiers is not held.
-    if slot == NO_SLOT || pos.players[slot as usize].has_prop(prop::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL) {
-        return Flow::Unported;
-    }
     if reroll::action_of(e.p[RR], 0) != action::RUSH {
         reroll::set_action(&mut e.p[RR], 0, action::RUSH);
         // `find_skill_reroll_source_regular_or_blitz`: Sure Feet, used without asking.
-        let sure_feet = if matches!(pos.g.turn_mode, TurnMode::Regular | TurnMode::Blitz) {
-            reroll::unused_action_skill(pos, action::RUSH)
-        } else {
-            None
-        };
-        if let Some(skill) = sure_feet {
+        if let Some(skill) = sure_feet(pos) {
+            // The skill that ignores the modifiers, not answered yet: its dialog first, the
+            // re-rolled action cleared.
+            if using == 0 && ignoring.is_some() {
+                reroll::set_action(&mut e.p[RR], 0, action::NONE);
+                return Flow::Continue;
+            }
             // The result of `use_reroll` is not read.
             if reroll::use_skill(pos, &mut ctx.dice, slot, skill).is_none() {
                 return Flow::Unported;
             }
             reroll::set_source(&mut e.p[RR], 0, reroll::source_of_skill(skill));
+            e.p[USING] = 0;
             e.p[ROLL] = 0;
             return rush(ctx, e, fx);
         }
+        // (The re-roll dialog lists the skill too; a bare skill answer keeps the roll.)
         match reroll::offer(pos, action::RUSH, false) {
             Offer::Unknown => return Flow::Unported,
             Offer::Asked => {
@@ -168,8 +196,44 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
             Offer::None => {}
         }
+    } else if using == 0 && ignoring.is_some() {
+        // The re-rolled rush failed on its modifiers only: the skill's dialog.
+        return Flow::Continue;
     }
     fail_gfi(ctx, e, fx)
+}
+
+/// `find_skill_reroll_source_regular_or_blitz(RUSH)`: an unused Sure Feet in a REGULAR or
+/// BLITZ turn mode.
+fn sure_feet(pos: &crate::state::Position) -> Option<crate::enums::SkillId> {
+    if matches!(pos.g.turn_mode, TurnMode::Regular | TurnMode::Blitz) {
+        reroll::unused_action_skill(pos, action::RUSH)
+    } else {
+        None
+    }
+}
+
+/// The acting player's skill that ignores the rush modifiers after the roll (the first in skill
+/// order, unused by him and in the activation), when `roll` succeeds without modifiers.
+fn ignoring_skill(pos: &crate::state::Position, roll: i32) -> Option<crate::enums::SkillId> {
+    let slot = pos.acting.slot as usize;
+    let p = &pos.players[slot];
+    if !reroll::skill_roll_successful(roll, 2) || !p.has_prop(prop::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL) {
+        return None;
+    }
+    let mut i = 0;
+    while i < crate::enums::SkillId::COUNT {
+        let s = crate::enums::SkillId::ALL[i];
+        i += 1;
+        if p.has_skill(s)
+            && crate::props::skill_props(s).has(prop::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL)
+            && !pos.used[slot].has(s)
+            && !pos.acting.used_skills.has(s)
+        {
+            return Some(s);
+        }
+    }
+    None
 }
 
 /// `fail_gfi`.
@@ -197,13 +261,31 @@ fn fail_gfi<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
 }
 
-/// `handle_command`: an accepted offer clears the roll, a declined one the source; the step
-/// runs again.
+/// `handle_command`: an accepted offer clears the roll, a declined one the source; the answer
+/// to the dialog of the skill that ignores the rush modifiers is not held; any other command
+/// (a move) changes nothing. Then the step runs again: with the offer open, a command that is
+/// no answer uses the recorded source on the kept roll.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     match a.kind {
         act::USE_RE_ROLL => e.p[ROLL] = 0,
         act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::NONE),
-        _ => return Flow::Unported,
+        act::USE_SKILL => {
+            if a.b < 0 || a.b as usize >= crate::enums::SkillId::COUNT {
+                return Flow::Unported;
+            }
+            let ignores = crate::props::skill_props(crate::enums::SkillId::ALL[a.b as usize])
+                .has(prop::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL);
+            // The answer to the skill's dialog (or to the re-roll dialog that lists it): a
+            // refusal sets the source to Sure Feet when there is one.
+            if ignores {
+                e.p[USING] = if a.a != 0 { 2 } else { 1 };
+                if a.a == 0 {
+                    let src = sure_feet(&ctx.pos).map_or(source::NONE, reroll::source_of_skill);
+                    reroll::set_source(&mut e.p[RR], 0, src);
+                }
+            }
+        }
+        _ => {}
     }
     start(ctx, e, fx)
 }
@@ -357,7 +439,7 @@ mod tests {
         let (flow, ..) = fallen(&mut c, &mut second());
         assert_eq!(flow, Flow::Goto(Label::STEADY_FOOTING));
         assert!(c.pos.acting.flag(ap::FELL_FROM_RUSH));
-        // A jumper goes back; the skill that ignores the rush modifiers opens a dialog.
+        // A jumper goes back; the skill that ignores the rush modifiers does not count on a 1.
         let mut c = ctx(&[1]);
         c.pos.players[3].set_temp_props({
             let mut s = crate::props::PropSet::EMPTY;
@@ -365,7 +447,7 @@ mod tests {
             s.0[p.0 as usize >> 6] |= 1 << (p.0 as usize & 63);
             s
         });
-        assert_eq!(fallen(&mut c, &mut first()).0, Flow::Unported);
+        assert_eq!(fallen(&mut c, &mut first()).0, Flow::Goto(Label::STEADY_FOOTING));
     }
 
     /// `jumping_fail_moves_player_to_move_start`, `jumping_fail_at_ma_plus_one_still_moves_player_back`
@@ -530,11 +612,101 @@ mod tests {
         assert_eq!(run(&mut c, &mut e), Flow::Continue);
         assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL), Flow::Goto(Label::STEADY_FOOTING));
         assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 2));
-        // Another command is not handled.
+        // Another command (a move, END_TURN: `_ => execute_step`) spends the recorded team
+        // re-roll on the kept roll, which fails again: the fall, no die.
+        for kind in [act::END_TURN, act::MOVE] {
+            let mut c = rushing(&[1], 2);
+            let mut e = first();
+            assert_eq!(run(&mut c, &mut e), Flow::Continue);
+            assert_eq!(answer(&mut c, &mut e, kind), Flow::Goto(Label::STEADY_FOOTING));
+            assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 1));
+        }
+        // The skill that ignores the rush modifiers, used on a 1: it does not count, the fall
+        // (the recorded team re-roll is not spent).
         let mut c = rushing(&[1], 2);
         let mut e = first();
         assert_eq!(run(&mut c, &mut e), Flow::Continue);
-        assert_eq!(answer(&mut c, &mut e, act::END_TURN), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        let skill = SkillId::SwiftAsTheBreeze as i16;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, skill), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls, e.p[USING]), (1, 2, 2));
+    }
+
+    /// Swift as the Breeze: a 2 in a blizzard (minimum 3) succeeds without the modifiers.
+    fn breeze(rolls: &'static [i32], sure_feet: bool) -> Box<Ctx<Fixed>> {
+        let mut c = rushing(rolls, 2);
+        c.pos.g.weather = Weather::Blizzard;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::SwiftAsTheBreeze);
+        if sure_feet {
+            skills.insert(SkillId::SureFeet);
+        }
+        c.pos.players[3].set_skills(skills);
+        c
+    }
+
+    fn use_breeze(c: &mut Ctx<Fixed>, e: &mut Entry, used: bool) -> Flow {
+        let mut fx = Box::new(Fx::new());
+        command(c, e, &Action::new(act::USE_SKILL, used as i16, SkillId::SwiftAsTheBreeze as i16), &mut fx)
+    }
+
+    /// The team re-roll dialog lists the skill: used, the rush passes on the same roll and the
+    /// skill is marked; nothing is spent.
+    #[test]
+    fn swift_as_the_breeze_passes_the_rush_from_the_re_roll_dialog() {
+        let mut c = breeze(&[2], false);
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(reroll::source_of(e.p[RR], 0), source::TEAM);
+        assert_eq!(use_breeze(&mut c, &mut e, true), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 2));
+        assert!(c.pos.acting.used_skills.has(SkillId::SwiftAsTheBreeze));
+        // Refused: no Sure Feet, no source: the fall.
+        let mut c = breeze(&[2], false);
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(use_breeze(&mut c, &mut e, false), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 2));
+        // Used before: no dialog of its own; the team re-roll dialog as for anyone.
+        let mut c = breeze(&[2], false);
+        c.pos.acting.used_skills.insert(SkillId::SwiftAsTheBreeze);
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(use_breeze(&mut c, &mut e, true), Flow::Goto(Label::STEADY_FOOTING));
+    }
+
+    /// With Sure Feet the skill's dialog comes first (the re-rolled action cleared); a refusal
+    /// lets Sure Feet re-roll; a failed re-roll that would pass without modifiers asks again;
+    /// another command asks again.
+    #[test]
+    fn swift_as_the_breeze_is_asked_before_sure_feet() {
+        let mut c = breeze(&[2, 4], true);
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(reroll::action_of(e.p[RR], 0), action::NONE);
+        assert_eq!(use_breeze(&mut c, &mut e, false), Flow::Next);
+        assert_eq!((c.dice.main_calls(), e.p[USING]), (2, 0));
+        assert!(c.pos.acting.used_skills.has(SkillId::SureFeet));
+        // The Sure Feet roll fails on the modifiers only: asked again, then used.
+        let mut c = breeze(&[2, 2], true);
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(use_breeze(&mut c, &mut e, false), Flow::Continue);
+        assert_eq!(reroll::action_of(e.p[RR], 0), action::RUSH);
+        assert_eq!(use_breeze(&mut c, &mut e, true), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 2);
+        // Refused twice: Sure Feet is used, no source: the fall.
+        let mut c = breeze(&[2, 2], true);
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(use_breeze(&mut c, &mut e, false), Flow::Continue);
+        assert_eq!(use_breeze(&mut c, &mut e, false), Flow::Goto(Label::STEADY_FOOTING));
+        // A move at the skill's dialog: the step runs again and asks again, no die.
+        let mut c = breeze(&[2], true);
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::MOVE), Flow::Continue);
+        assert_eq!(c.dice.main_calls(), 1);
     }
 
     /// The rush of a blitz's block counts its square once: not again when the offer is answered.

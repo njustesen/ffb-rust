@@ -513,6 +513,34 @@ pub fn team_offer(pos: &Position, slot: Slot) -> Offer {
     }
 }
 
+/// `UtilServerReRoll::is_team_re_roll_available` for `slot` (the team re-rolls, no mascot).
+/// `None`, not decided: a turn mode in which the re-roll team decides.
+pub fn team_available(pos: &Position, slot: Slot) -> Option<bool> {
+    if slot == NO_SLOT || mode_undecided(pos, slot) {
+        return None;
+    }
+    // `re_roll_team(game).has_player` (during PASS_BLOCK the thrower's team; a pass blocker is
+    // turned away by `team_re_roll_open`).
+    if !pos.is_active_team(slot) && !on_re_roll_team(pos, slot) {
+        return Some(false);
+    }
+    let turn = &pos.turn[re_roll_turn_at(pos)];
+    Some(team_re_roll_open(pos, slot, turn, turn.rerolls as i32))
+}
+
+/// `UtilServerReRoll::is_single_use_re_roll_available` for `slot` (the single-use re-rolls of
+/// the turn data, by the same rules as the team re-roll). `None` as in [`team_available`].
+pub fn single_use_available(pos: &Position, slot: Slot) -> Option<bool> {
+    if slot == NO_SLOT || mode_undecided(pos, slot) {
+        return None;
+    }
+    if !pos.is_active_team(slot) && !on_re_roll_team(pos, slot) {
+        return Some(false);
+    }
+    let turn = &pos.turn[re_roll_turn_at(pos)];
+    Some(team_re_roll_open(pos, slot, turn, turn.single_use_rerolls as i32))
+}
+
 /// [`team_offer`] for a player of either team: a player who is not on the playing team is not
 /// on the re-roll team (outside PASS_BLOCK), so neither a team re-roll nor the Team Mascot is
 /// listed for him (`is_team_re_roll_available_amount`: `re_roll_team(game).has_player`).

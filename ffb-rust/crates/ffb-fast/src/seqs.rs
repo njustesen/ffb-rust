@@ -900,6 +900,49 @@ fn treacherous_build(seq: &mut Builder) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
 }
 
+/// `generator/bb2025/furious_outburst.rs` `FuriousOutburst::build_sequence` (12-26):
+/// INIT_FURIOUS_OUTBURST (end END), the activation (failure END), FOUL_APPEARANCE (failure END),
+/// FIRST_MOVE_FURIOUS_OUTBURST (end END), CATCH_SCATTER_THROW_IN, DUMP_OFF, BLOCK_STATISTICS
+/// (NEXT), STAB (success NEXT), DROP_FALLING_PLAYERS, HANDLE_DROP_PLAYER_CONTEXT, PLACE_BALL
+/// (NEXT), APOTHECARY (DEFENDER), CATCH_SCATTER_THROW_IN, SECOND_MOVE_FURIOUS_OUTBURST (end END),
+/// CATCH_SCATTER_THROW_IN, END_FURIOUS_OUTBURST (END).
+pub fn furious_outburst(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], furious_outburst_build);
+}
+
+fn furious_outburst_build(seq: &mut Builder) {
+    let end = Label::END as i32;
+    let next = Label::NEXT as i32;
+    seq.add(StepId::InitFuriousOutburst, &[(K::GotoLabelOnEnd, end)]);
+    Activation::new(Label::END).add_to(seq);
+    seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, end)]);
+    seq.add(StepId::FirstMoveFuriousOutburst, &[(K::GotoLabelOnEnd, end)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::DumpOff, &[]);
+    seq.add_labelled(StepId::BlockStatistics, Label::NEXT, &[]);
+    seq.add(StepId::Stab, &[(K::GotoLabelOnSuccess, next)]);
+    seq.add(StepId::DropFallingPlayers, &[]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add_labelled(StepId::PlaceBall, Label::NEXT, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::SecondMoveFuriousOutburst, &[(K::GotoLabelOnEnd, end)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::EndFuriousOutburst, Label::END, &[]);
+}
+
+/// `generator/mixed/quick_bite.rs` `QuickBite::build_sequence` as StepCatchScatterThrowIn
+/// pushes it: QUICK_BITE, HANDLE_DROP_PLAYER_CONTEXT, APOTHECARY (QUICK_BITE).
+pub fn quick_bite(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], quick_bite_build);
+}
+
+fn quick_bite_build(seq: &mut Builder) {
+    seq.add(StepId::QuickBite, &[]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::QuickBite as i32)]);
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
 /// id.
 pub struct ScatterPlayerParams {
@@ -1050,6 +1093,23 @@ fn end_game_build(seq: &mut Builder) {
     seq.add_labelled(StepId::EndGame, Label::END_GAME, &[]);
 }
 
+/// The spiked-ball tail of `StepCatchScatterThrowIn` (bb2025): the step again with
+/// CATCH_SCATTER_THROW_IN_MODE `next_mode` (the mode's discriminant, the parameter value), then
+/// `generator/bb2025/spiked_ball_apo.rs` `SpikedBallApo::build_sequence` (APOTHECARY in the mode
+/// CATCHER) pushed above it, so the apothecary runs first.
+pub fn spiked_ball(fx: &mut Fx, next_mode: i32) {
+    emit(fx, &templates!(1)[0], |seq| spiked_ball_scatter_build(seq, next_mode));
+    emit(fx, &templates!(1)[0], spiked_ball_apo_build);
+}
+
+fn spiked_ball_scatter_build(seq: &mut Builder, next_mode: i32) {
+    seq.var(StepId::CatchScatterThrowIn, &[(K::CatchScatterThrowInMode, next_mode)]);
+}
+
+fn spiked_ball_apo_build(seq: &mut Builder) {
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Catcher as i32)]);
+}
+
 /// The bb2025 kick-off as the engine pushes it from `StepEndTurn::push_next_sequence`
 /// (`step/sequences.rs`: `h2_kickoff_sequence_for`, `apply_ask_for_kick_after_roll`,
 /// `apply_dwarfen_wisdom`, and COIN_CHOICE / RECEIVE_CHOICE in front `with_coin_choice`).
@@ -1087,6 +1147,99 @@ fn kickoff_build(seq: &mut Builder, with_coin_choice: bool, ask_for_kick_after_r
     seq.add(StepId::Touchback, &[]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add_labelled(StepId::EndKickoff, Label::END_KICKOFF, &[]);
+}
+
+/// `MultiBlock::build_sequence` (bb2025): the activation, then FOUL_APPEARANCE_MULTIPLE,
+/// DISPATCH_DUMP_OFF, BLOCK_STATISTICS, MULTI_BLOCK_FORK, PLACE_BALL, the two
+/// APOTHECARY_MULTIPLE, CATCH_SCATTER_THROW_IN and END_BLOCKING. `targets`: the block targets
+/// (`steps::multi_block` pair); `states`: their original states (`PState::to_word`, 0 for none),
+/// which the fork takes as OLD_DEFENDER_STATE init parameters (`multi_block::state_param`).
+pub fn multi_block(fx: &mut Fx, targets: i16, states: [i16; 2]) {
+    emit(fx, &templates!(1)[0], |seq| multi_block_build(seq, targets, states));
+}
+
+fn multi_block_build(seq: &mut Builder, targets: i16, states: [i16; 2]) {
+    use crate::steps::multi_block::{pair_len, state_param};
+    let fl = Label::END_BLOCKING;
+    let t = targets as i32;
+    Activation::new(fl).add_to(seq);
+    seq.var(StepId::FoulAppearanceMultiple, &[(K::GotoLabelOnFailure, fl as i32), (K::BlockTargets, t)]);
+    seq.var(StepId::DispatchDumpOff, &[(K::BlockTargets, t)]);
+    seq.var(StepId::BlockStatistics, &[(K::Increment, pair_len(targets) as i32)]);
+    seq.var(
+        StepId::MultipleBlockFork,
+        &[(K::BlockTargets, t), (K::OldDefenderState, state_param(states[0], 0)), (K::OldDefenderState, state_param(states[1], 1))],
+    );
+    seq.add(StepId::PlaceBall, &[]);
+    seq.add(StepId::ApothecaryMultiple, &[(K::ActingTeam, 0)]);
+    seq.add(StepId::ApothecaryMultiple, &[(K::ActingTeam, 1)]);
+    seq.add_labelled(StepId::CatchScatterThrowIn, Label::SCATTER_BALL, &[]);
+    seq.add_labelled(StepId::EndBlocking, fl, &[]);
+}
+
+/// `StepMultipleBlockFork::execute_step`'s sequence: DAUNTLESS_MULTIPLE, DOUBLE_STRENGTH, for
+/// each target SET_DEFENDER, TRICKSTER, PICK_UP and CATCH_SCATTER_THROW_IN, then
+/// BLOCK_ROLL_MULTIPLE with the targets, their original states and the block keys to consume.
+pub fn multiple_block_fork(fx: &mut Fx, targets: i16, states: [i16; 2]) {
+    emit(fx, &templates!(3)[crate::steps::multi_block::pair_len(targets)], |seq| multiple_block_fork_build(seq, targets, states));
+}
+
+fn multiple_block_fork_build(seq: &mut Builder, targets: i16, states: [i16; 2]) {
+    use crate::steps::multi_block::{pair_len, pair_slot, state_param, BLOCK_KEY_SET};
+    let t = targets as i32;
+    seq.var(StepId::DauntlessMultiple, &[(K::BlockTargets, t)]);
+    seq.add(StepId::DoubleStrength, &[]);
+    for i in 0..pair_len(targets) {
+        seq.var(StepId::SetDefender, &[(K::BlockDefenderId, pair_slot(targets, i) as i32)]);
+        seq.add(StepId::Trickster, &[]);
+        seq.add(StepId::PickUp, &[(K::GotoLabelOnFailure, Label::DROP_FALLING_PLAYERS as i32)]);
+        seq.add(StepId::CatchScatterThrowIn, &[]);
+    }
+    seq.var(
+        StepId::BlockRollMultiple,
+        &[
+            (K::BlockTargets, t),
+            (K::OldDefenderState, state_param(states[0], 0)),
+            (K::OldDefenderState, state_param(states[1], 1)),
+            (K::ParametersToConsume, BLOCK_KEY_SET),
+        ],
+    );
+}
+
+/// `generate_block_evaluation_sequence` of `StepBlockRollMultiple` (bb2025) for the roll against
+/// `target` with the id `roll_id`; with `consume` the CONSUME_PARAMETER of the block keys at its
+/// end. Pushed in order with the roll's parameters (`Fx::then_push`).
+pub fn block_evaluation(fx: &mut Fx, target: Slot, roll_id: i32, consume: bool) {
+    crate::seq::emit_ordered(fx, &templates!(2)[consume as usize], |seq| block_evaluation_build(seq, target, roll_id, consume));
+}
+
+fn block_evaluation_build(seq: &mut Builder, target: Slot, roll_id: i32, consume: bool) {
+    let dfp = Label::DROP_FALLING_PLAYERS;
+    seq.var(StepId::SetDefender, &[(K::BlockDefenderId, target as i32)]);
+    seq.var(
+        StepId::BlockChoice,
+        &[
+            (K::GotoLabelOnDodge, Label::DODGE_BLOCK as i32),
+            (K::GotoLabelOnJuggernaut, Label::BOTH_DOWN as i32),
+            (K::GotoLabelOnPushback, Label::PUSHBACK as i32),
+            (K::SuppressExtraEffectHandling, 1),
+            (K::BlockRollId, roll_id),
+            (K::ShowNameInReport, 1),
+        ],
+    );
+    seq.jump(dfp);
+    seq.add_labelled(StepId::BothDown, Label::BOTH_DOWN, &[]);
+    seq.add(StepId::Wrestle, &[]);
+    seq.jump(dfp);
+    seq.add_labelled(StepId::BlockDodge, Label::DODGE_BLOCK, &[]);
+    seq.add_labelled(StepId::Pushback, Label::PUSHBACK, &[]);
+    seq.add_labelled(StepId::DropFallingPlayers, dfp, &[]);
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    if consume {
+        seq.add(StepId::ConsumeParameter, &[(K::ParametersToConsume, crate::steps::multi_block::BLOCK_KEY_SET)]);
+    }
 }
 
 #[cfg(test)]
@@ -1327,6 +1480,8 @@ mod tests {
         check("block", &sets, |p| block_shape(&p.0), |seq, p| block_build(seq, &p.0, p.1, false, false));
         check("block_asking_kind", &[(BlockParams { block_defender: 3 }, 0), (BlockParams { block_defender: 40 }, 0)], |p| block_shape(&p.0), |seq, p| block_build(seq, &p.0, p.1, false, true));
 
+        check("spiked_ball_scatter", &[0, 1, 2, 6, 9], |_| 0, |seq, m| spiked_ball_scatter_build(seq, *m));
+        check("spiked_ball_apo", &[(), ()], |_| 0, |seq, _| spiked_ball_apo_build(seq));
         check("select_blitz_target", &[(), ()], |_| 0, |seq, _| select_blitz_target_build(seq));
         check("end_moving_ending_the_action", &[(), ()], |_| 0, |seq, _| end_moving_ending_the_action_build(seq));
         check("end_game", &[(), ()], |_| 0, |seq, _| end_game_build(seq));
@@ -1453,6 +1608,26 @@ mod tests {
         check("end_turn", &[false, true, false, true], |c| *c as usize, |seq, c| end_turn_build(seq, *c));
         let kicks = [(false, false), (false, true), (true, false), (true, true)];
         check("kickoff", &kicks, |k| k.0 as usize | (k.1 as usize) << 1, |seq, k| kickoff_build(seq, k.0, k.1));
+
+        use crate::steps::multi_block::{pair_len, pair_of, STAB};
+        let pairs = [0, pair_of(3, none), pair_of(40, none) | STAB, pair_of(40, 41), pair_of(63, 0) | STAB];
+        let mut sets = Vec::new();
+        for p in pairs {
+            for states in [[0, 0], [1, 0], [0x1234, -1]] {
+                sets.push((p, states));
+            }
+        }
+        check("multi_block", &sets, |_| 0, |seq, p| multi_block_build(seq, p.0, p.1));
+        check("multiple_block_fork", &sets, |p| pair_len(p.0), |seq, p| multiple_block_fork_build(seq, p.0, p.1));
+        let mut sets = Vec::new();
+        for target in [0, 5, 40, 63] {
+            for roll_id in [0, 1] {
+                for consume in bools {
+                    sets.push((target, roll_id, consume));
+                }
+            }
+        }
+        check("block_evaluation", &sets, |p| p.2 as usize, |seq, p| block_evaluation_build(seq, p.0, p.1, p.2));
     }
 
     /// The public generators push what their `_build` builds whole (the statics behind them
@@ -1653,6 +1828,42 @@ mod tests {
         then_i_started_blastin(&mut blastin);
         assert_eq!(blastin.pushed()[16].step, StepId::Apothecary);
         assert_eq!(s[17], blastin.pushed()[16]);
+    }
+
+    /// engine: bb2025/furious_outburst.rs::furious_outburst_starts_with_init_furious_outburst
+    /// engine: bb2025/furious_outburst.rs::furious_outburst_has_stab
+    /// engine: bb2025/furious_outburst.rs::furious_outburst_place_ball_is_labelled_next
+    /// engine: bb2025/furious_outburst.rs::furious_outburst_ends_with_end_furious_outburst_labelled_end
+    #[test]
+    fn the_furious_outburst_sequence_has_the_engines_shape() {
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        let mut fx = Box::new(Fx::new());
+        furious_outburst(&mut fx);
+        let s = fx.pushed().to_vec();
+        assert_eq!(s.len(), 28);
+        assert_eq!(s[0].step, StepId::InitFuriousOutburst);
+        assert_eq!(s[1..14], activation[..]);
+        let steps: Vec<StepId> = s[14..].iter().map(|e| e.step).collect();
+        assert_eq!(
+            steps,
+            [
+                StepId::FoulAppearance,
+                StepId::FirstMoveFuriousOutburst,
+                StepId::CatchScatterThrowIn,
+                StepId::DumpOff,
+                StepId::BlockStatistics,
+                StepId::Stab,
+                StepId::DropFallingPlayers,
+                StepId::HandleDropPlayerContext,
+                StepId::PlaceBall,
+                StepId::Apothecary,
+                StepId::CatchScatterThrowIn,
+                StepId::SecondMoveFuriousOutburst,
+                StepId::CatchScatterThrowIn,
+                StepId::EndFuriousOutburst,
+            ]
+        );
+        assert_eq!((s[18].label, s[22].label, s[27].label), (Label::NEXT, Label::NEXT, Label::END));
     }
 
     /// engine: baleful_hex.rs::baleful_hex_last_step_labelled_end

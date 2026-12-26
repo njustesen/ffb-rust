@@ -275,7 +275,7 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
-fields!(Raise { held, n, missing, slot, cands, hires });
+fields!(Raise { held, n, missing, slot, cands, hires, zap_plain });
 
 fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable });
 
@@ -303,6 +303,7 @@ fields!(Scalars {
     home_additional_assists,
     away_additional_assists,
     score,
+    penalty_score,
     weather,
     ball,
     ball_moving,
@@ -828,6 +829,7 @@ mod tests {
             q.g.weather = Weather::ALL[r.below(Weather::COUNT as u64) as usize];
             q.g.pass_coordinate = Coord::new(r.byte() as i8, r.byte() as i8);
             q.g.score = [r.next() as i16, r.next() as i16];
+            q.g.penalty_score = [r.byte() as i8, r.byte() as i8];
             q.g.leaders = [r.next() as u32, r.next() as u32];
             q.g.zapped = [r.next() as u32, r.next() as u32];
             q.g.modified = [r.next() as i32, r.next() as i32];
@@ -930,6 +932,7 @@ mod tests {
                 }
             }
             raise.hires.merc_skill_cost = r.next() as u16;
+            raise.zap_plain = r.next();
             for s in 0..SLOTS {
                 raise.hires.trainable_slots[s] = r.byte();
                 raise.hires.kind_slots[s] = r.byte();

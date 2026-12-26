@@ -23,7 +23,7 @@
 //! agent ms per game, setup ms per game, dice per game.
 
 use ffb_fast_bridge::harness::{bench_game, new_oracle_game, AgentKind, BenchTotals, Player};
-use ffb_fast_bridge::jobs::{diff_game_spec, GameSpec, Side};
+use ffb_fast_bridge::jobs::{GameSpec, Side};
 use ffb_fast_bridge::ledger::{diff_game_ledger, CoverageLedger};
 use ffb_fast_bridge::runner::Ledger;
 use std::collections::BTreeMap;
@@ -241,7 +241,7 @@ fn diff_run(
                 Some(c) if ledger_mode => c.diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov, &mut part.cache),
                 None if ledger_mode => diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov),
                 Some(c) => c.diff_game_spec(job.seed, &job.spec, job.kind, &mut l, &mut part.cache),
-                None => diff_game_spec(job.seed, &job.spec, job.kind, &mut l),
+                None => ffb_fast_bridge::forced::diff_game_spec(job.seed, &job.spec, job.kind, &mut l),
             }));
             let ms = t0.elapsed().as_millis();
             // The cache's part in the game: a hit, converted again, played live (and recorded),
