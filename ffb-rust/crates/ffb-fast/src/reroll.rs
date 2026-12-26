@@ -577,6 +577,33 @@ pub fn team_offer_any(pos: &Position, slot: Slot) -> Offer {
     team_offer(pos, slot)
 }
 
+/// `ask_for_re_roll_modifier_choice_for(game, slot, .., re_roll_skill = None, options = [],
+/// re_roll_allowed = true)` for a failed roll of `slot`, who is not the acting player and has no
+/// skill that re-rolls the action (`find_player_reroll_source` none; the caller rules that out,
+/// and Pro is the acting player's only): the dialog's skill is his unused single-die skill
+/// (`find_re_roll_options`); one usable every turn leaves none of the team properties; else the
+/// team re-roll and the mascot of [`team_offer_any`]. A bare accept uses the team re-roll when
+/// one is listed, else the skill.
+pub fn other_choice(pos: &Position, slot: Slot) -> Choice {
+    let single = match unused_single_die_skill(pos, slot) {
+        Ok(s) => s,
+        Err(()) => return Choice::Unknown,
+    };
+    if let Some(s) = single {
+        if crate::state::SkillSet(crate::props::SKILLS_USABLE_EVERY_TURN).has(s) {
+            return Choice::Asked(Bare::Skill(s));
+        }
+    }
+    match team_offer_any(pos, slot) {
+        Offer::Asked => Choice::Asked(Bare::Team),
+        Offer::None => match single {
+            Some(s) => Choice::Asked(Bare::Skill(s)),
+            None => Choice::None,
+        },
+        Offer::Unknown => Choice::Unknown,
+    }
+}
+
 /// What a bare accept (`UseReRoll { true }` with no named source) of a [`choice`] prompt uses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bare {

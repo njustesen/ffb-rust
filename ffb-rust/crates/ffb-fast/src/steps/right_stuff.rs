@@ -11,16 +11,19 @@
 //! ends the turn, a ball on the square bounces); a failure is offered the team re-roll once
 //! (the answer: used with its Loner roll, or declined; an accept naming the drive bonus
 //! re-roll); a swooping player's failed roll is re-rolled with his Swoop at once (no prompt,
-//! once); the failed landing
+//! once); the thrown player's unused single-die skill (Halfling Luck) is the dialog's skill
+//! (`reroll::other_choice`: it raises the dialog without a team re-roll, a bare accept uses it
+//! when no team re-roll is listed); a skill use while the offer waits (Swoop's makes Swoop the
+//! source, any other runs the step as another command does); the failed landing
 //! (`injury::handle_ttm_landing`, for a fumbled kick `injury::handle_ktm_fumble`) publishes the
 //! steady-footing context with the drop-player context of the thrown player (the turn ends when
 //! he had the ball).
 //!
 //! Unported, each at its branch: a failed roll of a player with Consummate Professional (the
 //! modifier options), and, while the re-roll is still open, of the acting player, of a player
-//! with an unused single-die re-roll skill (it shapes the dialog), or an offer `reroll::team_offer`
-//! does not decide; an injury the two injury functions do not hold; a skill use while the
-//! offer waits. (Any other command than the two re-roll answers runs the step again with the
+//! with two unused single-die re-roll skills (their order is not held), or an offer
+//! `reroll::team_offer` does not decide; an injury the two injury functions do not hold. (Any
+//! other command than the two re-roll answers runs the step again with the
 //! team re-roll the offer named, as the engine does; Pro is the acting player's only.)
 //!
 //! Not held: the landing and completion statistics (no rule reads them), the selected
@@ -39,7 +42,7 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::find_tacklezones;
 use crate::props::prop;
 use crate::pstate::{PState, FALLING};
-use crate::reroll::{self, action, skill_roll_successful, source, Offer};
+use crate::reroll::{self, action, skill_roll_successful, source, Bare, Choice, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::stat;
@@ -211,21 +214,28 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // Pro is listed only for the acting player (`is_pro_re_roll_available`,
         // `reroll::pro_available`), and Pro re-rolls no RIGHT_STUFF (its one source is
         // SINGLE_DIE_PER_ACTIVATION): for the thrown player it shapes nothing.
+        // His unused single-die skill is the dialog's skill (`reroll::other_choice`).
         if e.p[STATE] & USED == 0 {
-            if thrown == pos.acting.slot
-                || reroll::pro_available(pos, thrown) != Some(false)
-                || reroll::has_unused_skill_with(pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-            {
+            if thrown == pos.acting.slot || reroll::pro_available(pos, thrown) != Some(false) {
                 return Flow::Unported;
             }
-            match reroll::team_offer(pos, thrown) {
-                Offer::Unknown => return Flow::Unported,
-                Offer::Asked => {
-                    e.p[STATE] |= AWAITING;
-                    reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
-                    return Flow::Continue;
+            let asked = if reroll::has_unused_skill_with(pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
+                match reroll::other_choice(pos, thrown) {
+                    Choice::Unknown => return Flow::Unported,
+                    Choice::Asked(_) => true,
+                    Choice::None => false,
                 }
-                Offer::None => {}
+            } else {
+                match reroll::team_offer(pos, thrown) {
+                    Offer::Unknown => return Flow::Unported,
+                    Offer::Asked => true,
+                    Offer::None => false,
+                }
+            };
+            if asked {
+                e.p[STATE] |= AWAITING;
+                reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+                return Flow::Continue;
             }
         }
     }
@@ -253,9 +263,34 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     match a.kind {
         act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::NONE),
-        act::USE_RE_ROLL => reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM),
-        // A skill use (Swoop names itself the source) is not held.
-        act::USE_SKILL => return Flow::Unported,
+        act::USE_RE_ROLL => {
+            // A bare accept of a dialog that lists no team re-roll uses the offered skill (the
+            // thrown player's single-die skill), named here for `use_team`.
+            let pos = &ctx.pos;
+            let thrown = (e.p[THROWN] - 1) as Slot;
+            if e.p[THROWN] != 0
+                && pos.g.named_re_roll == reroll::named::NONE
+                && reroll::has_unused_skill_with(pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+            {
+                match reroll::other_choice(pos, thrown) {
+                    Choice::Asked(Bare::Team) => {}
+                    Choice::Asked(Bare::Skill(s)) => ctx.pos.g.named_re_roll = reroll::named::skill(s),
+                    _ => return Flow::Unported,
+                }
+            }
+            reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM)
+        }
+        // A skill use (`handle_command`'s CLIENT_USE_SKILL arm): a used skill that scatters a
+        // thrown player in a single direction makes Swoop the source; any other runs the step as
+        // any other command does.
+        act::USE_SKILL => {
+            if a.b < 0 || a.b as usize >= SkillId::COUNT {
+                return Flow::Unported;
+            }
+            if a.a != 0 && crate::props::skill_props(SkillId::from_u8(a.b as u8)).has(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) {
+                reroll::set_source(&mut e.p[STATE], RR_SHIFT, SWOOP);
+            }
+        }
         // Any other command runs `execute_step` with the source the offer set (the team
         // re-roll): the re-roll is used.
         _ => {}
@@ -588,12 +623,71 @@ mod tests {
         let other = Action::new(act::END_TURN, 0, 0);
         assert_eq!(command(&mut c, &mut e, &other, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
         assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (0, 2));
-        // A skill use is not held.
-        let mut c = game(&[2]);
+        // A skill use of a skill that does not scatter the thrown player: the same.
+        let mut c = game(&[2, 5]);
         c.pos.turn[0].rerolls = 1;
         let mut e = step(0);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Unported);
+        let block = Action::new(act::USE_SKILL, 1, SkillId::Block as i16);
+        assert_eq!(command(&mut c, &mut e, &block, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (0, 2));
+        // CLIENT_USE_SKILL with Swoop (`ttmScattersInSingleDirection`): Swoop is the source, the
+        // team re-roll stays.
+        let mut c = game(&[2, 5]);
+        c.pos.turn[0].rerolls = 1;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Swoop);
+        c.pos.players[MATE as usize].set_skills(skills);
+        let mut e = step(0);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let swoop = Action::new(act::USE_SKILL, 1, SkillId::Swoop as i16);
+        assert_eq!(command(&mut c, &mut e, &swoop, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, 2));
+        assert!(c.pos.used[MATE as usize].has(SkillId::Swoop));
+        assert_eq!(reroll::source_of(e.p[STATE], RR_SHIFT), SWOOP);
+    }
+
+    /// util_server_re_roll.rs `ask_for_re_roll_modifier_choice_for` for the thrown player (not
+    /// acting): his unused single-die skill (Halfling Luck) raises the dialog without a team
+    /// re-roll, and a bare accept uses it (`offered_re_roll_skill`); with a team re-roll listed a
+    /// bare accept is the team re-roll.
+    #[test]
+    fn the_thrown_players_single_die_skill_raises_the_dialog() {
+        let lucky = |dice: &'static [i32], rerolls: i8| {
+            let mut c = game(dice);
+            c.pos.turn[0].rerolls = rerolls;
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::HalflingLuck);
+            c.pos.players[MATE as usize].set_skills(skills);
+            c
+        };
+        let accept = Action::new(act::USE_RE_ROLL, 0, 0);
+        let mut c = lucky(&[2, 5], 0);
+        let mut e = step(0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
+        assert!(c.pos.used[MATE as usize].has(SkillId::HalflingLuck));
+        assert_eq!(c.dice.1, 2);
+
+        let mut c = lucky(&[2, 5], 1);
+        let mut e = step(0);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &accept, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
+        assert!(!c.pos.used[MATE as usize].has(SkillId::HalflingLuck));
+        assert_eq!(c.pos.turn[0].rerolls, 0);
+
+        // Declined: the failed landing.
+        let mut c = lucky(&[2, 3, 4], 0);
+        let mut e = step(0);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx)[1].0, ParamKey::SteadyFootingContext);
+        // Used already: no dialog without a team re-roll.
+        let mut c = lucky(&[2, 3, 4], 0);
+        c.pos.used[MATE as usize].insert(SkillId::HalflingLuck);
+        assert_eq!(start(&mut c, &mut step(0), &mut fx), Flow::Next);
     }
 
     /// engine: step_right_stuff.rs::set_using_swoop and `offer_rescue` (a lone Swoop re-roll is
