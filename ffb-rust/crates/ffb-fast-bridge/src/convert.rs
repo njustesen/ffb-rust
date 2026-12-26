@@ -251,6 +251,11 @@ fn mascot_uses_ok(set: &ffb_model::model::inducement_set::InducementSet) -> Resu
         if i.has_usage(Usage::CONDITIONAL_REROLL) && i.get_value() > 1 {
             return Err(format!("{} mascots bought", i.get_value()));
         }
+        // The Bretonnian Pastries (12-26): `StepApothecary` spends a use by clearing
+        // `ind::KNOCKOUT_RESERVE`, which holds only "a use left".
+        if i.has_usage(Usage::KNOCKOUT_RESERVE) && i.get_uses_left() > 1 {
+            return Err(format!("{} pastries uses left", i.get_uses_left()));
+        }
     }
     Ok(())
 }

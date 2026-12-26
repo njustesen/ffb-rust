@@ -543,6 +543,10 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         Some("resultChoice") => (true, status::RESULT_CHOICE),
         Some("waitForGettingEven") => (true, status::WAIT_FOR_GETTING_EVEN),
         Some("waitForIgorUse") => (true, status::WAIT_FOR_IGOR_USE),
+        // The Bretonnian Pastries (12-26; `apothecary::status::USE_PASTRIES`).
+        Some("waitForPastriesUse") => (true, status::WAIT_FOR_PASTRIES_USE),
+        Some("usePastries") => (false, status::USE_PASTRIES),
+        Some("doNotUsePastries") => (false, status::DO_NOT_USE_PASTRIES),
         _ => return Err(bad("apothecaryStatus")),
     };
     let injury = Injury {
@@ -846,7 +850,7 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             continue;
         }
         // Checked against the eligible players and the position (`kickoff_coordinates`).
-        if e.step == StepId::ApplyKickoffResult && key == "playersAtCoordinates" {
+        if matches!(e.step, StepId::ApplyKickoffResult | StepId::DwarfenWisdom) && key == "playersAtCoordinates" {
             continue;
         }
         // Loaded after the fields (`kickoff_selected`).
@@ -1891,6 +1895,12 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             let path = ffb_fast::steps::pick_me_up::selection(&slots)?;
             Some(Action { path, ..Action::new(act::KICKOFF_CHOICE, 0, (mode == "CHARGE") as i16) })
         }
+        // `StepDwarfenWisdom::handle_command` reads only the list.
+        EngineAction::PlayerChoice { player_ids, mode, .. } if mode == "DWARFEN_WISDOM" => {
+            let slots: Vec<u8> = player_ids.iter().map(|id| map.slot(id)).collect::<Option<_>>()?;
+            let path = ffb_fast::steps::pick_me_up::selection(&slots)?;
+            Some(Action { path, ..Action::new(act::DWARFEN_WISDOM_CHOICE, 0, 0) })
+        }
         // `StepShadowing::handle_command` and `StepTentacles::handle_command` read only
         // `player_id`.
         EngineAction::PlayerChoice { player_id, mode, .. } if mode == "SHADOWING" || mode == "TENTACLES" => {
@@ -1992,6 +2002,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             use ffb_fast::steps::init_inducement::ty;
             let t = inducement_type.as_deref().map_or(ty::NONE, ty::of_name);
             Some(Action::new(act::USE_INDUCEMENT, t, 0))
+        }
+        // With one player (the pastries for a knock-out, `knockout_reserve_service::is_answer`
+        // reads the first id): `b` = his slot + 1. The other steps that take the command do not
+        // read the players.
+        EngineAction::UseInducement { inducement_type, card_id: None, player_ids } if player_ids.len() == 1 => {
+            use ffb_fast::steps::init_inducement::ty;
+            let t = inducement_type.as_deref().map_or(ty::NONE, ty::of_name);
+            Some(Action::new(act::USE_INDUCEMENT, t, map.slot(&player_ids[0])? as i16 + 1))
         }
         EngineAction::Acknowledge => Some(Action::new(act::ACKNOWLEDGE, 0, 0)),
         EngineAction::SelectWeather { weather } => Some(Action::new(act::SELECT_WEATHER, *weather as u8 as i16, 0)),

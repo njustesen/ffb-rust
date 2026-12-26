@@ -692,6 +692,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::QuickBite
                 // The Pile Driver choice declined (`select_player_empty_id_disables_pile_driver`).
                 | StepId::EndBlocking
+                // The agents' empty answer to the Dwarfen Wisdom choice: the step waits.
+                | StepId::DwarfenWisdom
         )
     {
         return Flow::Unported;
@@ -790,11 +792,13 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The inducement answers (12-25 inducement round): each only where its step was written
     // for it.
-    if a.kind == crate::rules::act::USE_INDUCEMENT && !matches!(e.step, StepId::InitInducement | StepId::Apothecary)
+    if a.kind == crate::rules::act::USE_INDUCEMENT
+        && !matches!(e.step, StepId::InitInducement | StepId::Apothecary | StepId::DwarfenWisdom)
         || a.kind == crate::rules::act::ACKNOWLEDGE
             && !matches!(
                 e.step,
                 StepId::InitInducement
+                    | StepId::DwarfenWisdom
                     | StepId::WeatherMage
                     | StepId::Wizard
                     | StepId::Apothecary
@@ -816,6 +820,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The overtime kick-off result: only StepKickoffResultRoll reads it.
     if a.kind == crate::rules::act::KICKOFF_RESULT_CHOICE && e.step != StepId::KickoffResultRoll {
+        return Flow::Unported;
+    }
+    // The Dwarfen Wisdom player choice: only StepDwarfenWisdom reads it.
+    if a.kind == crate::rules::act::DWARFEN_WISDOM_CHOICE && e.step != StepId::DwarfenWisdom {
         return Flow::Unported;
     }
     // The answer to the action-change dialog: only StepBloodLust reads it.
@@ -899,6 +907,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::Kickoff => kick::command(ctx, e, a, fx),
         StepId::ApplyKickoffResult => apply_kickoff_result::command(ctx, e, a, fx),
         StepId::Swarming => swarming::command(ctx, e, a, fx),
+        StepId::DwarfenWisdom => dwarfen_wisdom::command(ctx, e, a, fx),
         StepId::Touchback => touchback::command(ctx, e, a, fx),
         StepId::InitThrowTeamMate => init_throw_team_mate::command(ctx, e, a, fx),
         StepId::InitFouling => init_fouling::command(ctx, e, a, fx),

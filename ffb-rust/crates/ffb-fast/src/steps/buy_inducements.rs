@@ -594,7 +594,12 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
     // Refused sets: more than one mascot or Weather Mage (the uses the held bits cannot count),
     // Bribery and Corruption (the leave's grant replaces it), a Josef Bugman with the types its
     // replacement adds.
-    if n(ity::TEAM_MASCOT) > 1 || n(ity::WEATHER_MAGE) > 1 || counts[ity::BRIBERY_AND_CORRUPTION] >= 0 {
+    // (And more than one Bretonnian Pastries: `ind::KNOCKOUT_RESERVE` holds one use, 12-26.)
+    if n(ity::TEAM_MASCOT) > 1
+        || n(ity::WEATHER_MAGE) > 1
+        || n(ity::BRETONNIAN_PASTRIES) > 1
+        || counts[ity::BRIBERY_AND_CORRUPTION] >= 0
+    {
         return false;
     }
     if has(ity::JOSEF_BUGMAN) && (counts[ity::BUGMANS_XXXXXX] >= 0 || counts[ity::DWARFEN_WISDOM] >= 0) {

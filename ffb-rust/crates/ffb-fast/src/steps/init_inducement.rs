@@ -157,6 +157,12 @@ pub mod ty {
     /// `StepApothecary`'s WAIT_FOR_IGOR_USE offer); to `StepInitInducement` they are [`OTHER`].
     pub const MORTUARY_ASSISTANT: i16 = 5;
     pub const PLAGUE_DOCTOR: i16 = 6;
+    /// "dwarfenWisdom", the one type with usage RESETUP_D3_PLAYERS (the answer to
+    /// `StepDwarfenWisdom`'s dialog); to `StepInitInducement` it is [`OTHER`].
+    pub const DWARFEN_WISDOM: i16 = 7;
+    /// "bretonnianPastries", the one type with usage KNOCKOUT_RESERVE (the answer to
+    /// `StepApothecary`'s pastries offer); to `StepInitInducement` it is [`OTHER`].
+    pub const BRETONNIAN_PASTRIES: i16 = 8;
 
     /// The type of an inducement name.
     pub fn of_name(name: &str) -> i16 {
@@ -166,6 +172,8 @@ pub mod ty {
             "throwARock" => THROW_A_ROCK,
             "mortuaryAssistant" => MORTUARY_ASSISTANT,
             "plagueDoctor" => PLAGUE_DOCTOR,
+            "dwarfenWisdom" => DWARFEN_WISDOM,
+            "bretonnianPastries" => BRETONNIAN_PASTRIES,
             _ => OTHER,
         }
     }
@@ -179,7 +187,9 @@ pub fn command<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         return Flow::Next;
     }
     match t {
-        ty::NONE | ty::OTHER | ty::MORTUARY_ASSISTANT | ty::PLAGUE_DOCTOR => leave_step(e, fx, true),
+        ty::NONE | ty::OTHER | ty::MORTUARY_ASSISTANT | ty::PLAGUE_DOCTOR | ty::DWARFEN_WISDOM | ty::BRETONNIAN_PASTRIES => {
+            leave_step(e, fx, true)
+        }
         ty::WIZARD => {
             // `Wizard.pushSequence(...); leaveStep(false)`
             crate::steps::wizard::wizard(fx);

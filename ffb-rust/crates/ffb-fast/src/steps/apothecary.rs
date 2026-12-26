@@ -23,7 +23,10 @@
 //!     raises at once, several are put to the raising team's coach (SELECT_POSITION, RAISE_DEAD:
 //!     [`PH_RAISE_ASKED`]) and `Action::PositionSelection` raises the chosen one
 //!     (`raise_player`: the candidates are `Players::raise`); no Pump Up the Crowd re-roll for
-//!     the players that cannot have it.
+//!     the players that cannot have it;
+//!   - the Bretonnian Pastries for a knock-out (12-26): offered in the apothecary dialog
+//!     (WAIT_FOR_APOTHECARY_USE) or on their own (WAIT_FOR_PASTRIES_USE: no apothecary left, or
+//!     none asked), the pastries answer ([`pastries_answer`]), the decline of the offer alone.
 //!
 //! Unported (`Flow::Unported` at that branch):
 //!
@@ -36,8 +39,6 @@
 //!   team's REGENERATION inducement, which comes first, is ported: WAIT_FOR_IGOR_USE, answered
 //!   by `igor_answer`, the Mortuary Assistant's and the Plague Doctor's uses held as
 //!   `TurnData::mortuary_left` / `plague_regen_left`.)
-//! - a knock-out the Bretonnian Pastries could be offered for on their own (no apothecary left,
-//!   or none at all);
 //! - a result `injury::apply` does not hold (a partner property in play when a player goes
 //!   to a box, a stun of the other team in a bomb turn);
 //! - the tail: Getting Even with an attacker whose position has a keyword that is not held
@@ -46,7 +47,7 @@
 //!   candidate keyword the match does not have) or whose slot is not free; a casualty of a
 //!   block by an attacker with Pump Up the Crowd;
 //! - any other command than `Action::UseApothecary` for the injured player while the step waits
-//!   (the pastries answer, several keywords), any answer but a held position at the RAISE_DEAD
+//!   (several keywords, an acknowledge of the pastries), any answer but a held position at the RAISE_DEAD
 //!   prompt, and a result of another kind (`Recv::Unknown`).
 //!
 //! The result is stored when its mode is the step's (not consumed).
@@ -111,6 +112,14 @@ pub mod status {
     /// After a failed Regeneration roll the team's REGENERATION inducement is offered
     /// (`regeneration_inducement_type`: the Mortuary Assistant, else the Plague Doctor).
     pub const WAIT_FOR_IGOR_USE: i16 = 6;
+    /// The Bretonnian Pastries offered on their own for a knock-out (12-26).
+    pub const WAIT_FOR_PASTRIES_USE: i16 = 7;
+    /// USE_PASTRIES and DO_NOT_USE_PASTRIES are held as [`RESULT_CHOICE`] and
+    /// [`DO_NOT_USE_APOTHECARY`] with `Injury::request` clear (a result whose status the step
+    /// changed is otherwise held with the request bit set): the engine step treats each like its
+    /// twin (the result applied), but for its report.
+    pub const USE_PASTRIES: i16 = RESULT_CHOICE;
+    pub const DO_NOT_USE_PASTRIES: i16 = DO_NOT_USE_APOTHECARY;
 }
 
 /// `ApothecaryType` + 1.
@@ -269,6 +278,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Next;
     }
     if matches!(a.kind, act::USE_INDUCEMENT | act::ACKNOWLEDGE) {
+        if e.p[STATE] & ST_STATUS != status::WAIT_FOR_IGOR_USE && a.kind == act::USE_INDUCEMENT && waits_for_knockout_reserve(e, injury) {
+            return pastries_answer(ctx, e, a, injury, fx);
+        }
         return igor_answer(ctx, e, a, injury, fx);
     }
     if a.kind == act::USE_RE_ROLL {
@@ -327,7 +339,18 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind != act::USE_APOTHECARY || a.a != injury.defender as i16 {
         return Flow::Unported;
     }
-    if e.p[STATE] & ST_STATUS != status::WAIT_FOR_APOTHECARY_USE || knockout_reserve_on_offer(&ctx.pos, injury) {
+    if e.p[STATE] & ST_STATUS == status::WAIT_FOR_PASTRIES_USE {
+        // Only the pastries were offered: the answer can only decline them (DO_NOT_USE_PASTRIES,
+        // the knock-out applied); an accepting one leaves the dialog up.
+        if a.b & 1 != 0 {
+            return Flow::Continue;
+        }
+        injury.request = false;
+        set_result(e, injury);
+        set_status(e, status::DO_NOT_USE_PASTRIES);
+        return execute(ctx, e, fx);
+    }
+    if e.p[STATE] & ST_STATUS != status::WAIT_FOR_APOTHECARY_USE {
         return Flow::Unported;
     }
     let use_it = a.b & 1 != 0;
@@ -359,15 +382,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.phase & (PH_DEFENDER_POISONED | PH_ATTACKER_POISONED) != 0 {
         return Flow::Unported;
     }
-    // A knock-out with the Bretonnian Pastries left: they are offered in the apothecary dialog
-    // or on their own.
-    if knockout_reserve_on_offer(&ctx.pos, injury) {
-        return Flow::Unported;
-    }
     let defender = injury.defender;
     let home = is_home_slot(defender);
-    // Reached only from an entry loaded at the inducement offer and started.
-    if e.p[STATE] & ST_STATUS == status::WAIT_FOR_IGOR_USE {
+    // Reached only from an entry loaded at the inducement offer (or the pastries' offer) and
+    // started.
+    if matches!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_IGOR_USE | status::WAIT_FOR_PASTRIES_USE) {
         return Flow::Unported;
     }
     // The pre-regeneration block, for the kinds that can use the apothecary (all but the eaten
@@ -416,13 +435,27 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if held == status::FRESH && injury.request {
         let t = &ctx.pos.turn[!home as usize];
         if t.apothecaries + t.plague_doctors <= 0 {
-            // Counts as declined.
+            // Counts as declined; a knock-out is offered the Bretonnian Pastries on their own
+            // (`offer_knockout_reserve`).
             set_status(e, status::DO_NOT_USE_APOTHECARY);
+            if knockout_reserve_on_offer(&ctx.pos, injury) {
+                set_status(e, status::WAIT_FOR_PASTRIES_USE);
+                share(e, fx);
+                return Flow::Continue;
+            }
         } else {
+            // The dialog (with the pastries for a knock-out, `knockoutReserveInducement`).
             set_status(e, status::WAIT_FOR_APOTHECARY_USE);
             share(e, fx);
             return Flow::Continue;
         }
+    } else if held == status::FRESH && knockout_reserve_on_offer(&ctx.pos, injury) {
+        // NO_APOTHECARY: the pastries on their own for a knock-out.
+        injury.request = true;
+        set_result(e, injury);
+        set_status(e, status::WAIT_FOR_PASTRIES_USE);
+        share(e, fx);
+        return Flow::Continue;
     } else if held == status::WAIT_FOR_APOTHECARY_USE {
         // Reached only from an entry loaded in this state and started: the prompt stays.
         return Flow::Unported;
@@ -532,6 +565,50 @@ fn regeneration_inducement(pos: &Position, home: bool) -> i16 {
     } else {
         0
     }
+}
+
+/// `is_waiting_for_knockout_reserve` (BRETONNIAN_PASTRIES on): the pastries offered on their
+/// own, or the apothecary dialog for a knock-out.
+fn waits_for_knockout_reserve(e: &Entry, injury: Injury) -> bool {
+    match e.p[STATE] & ST_STATUS {
+        status::WAIT_FOR_PASTRIES_USE => true,
+        status::WAIT_FOR_APOTHECARY_USE => injury.base == KNOCKED_OUT && e.p[STATE] & ST_NEW == 0,
+        _ => false,
+    }
+}
+
+/// `handle_command` with CLIENT_USE_INDUCEMENT while the pastries are offered
+/// (`knockout_reserve_service`): an answer for the injured player (`a.b` = his slot + 1) with
+/// the pastries (the one type of usage KNOCKOUT_RESERVE) is used: the offer is reset
+/// (WAIT_FOR_APOTHECARY_USE to DO_REQUEST, WAIT_FOR_PASTRIES_USE to NO_APOTHECARY), the use
+/// spent, a **D6**: 2 or more makes the injury a RESERVE (USE_PASTRIES); then `execute_step`
+/// (a failure asks again while a use is left). Any other answer leaves the dialog up.
+fn pastries_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury: Injury, fx: &mut Fx) -> Flow {
+    use crate::steps::init_inducement::ty;
+    let defender = injury.defender;
+    if a.a != ty::BRETONNIAN_PASTRIES || a.b != defender as i16 + 1 {
+        return Flow::Continue;
+    }
+    // `reset_offer`: the status `handle_injury` left (DO_REQUEST / NO_APOTHECARY).
+    injury.request = e.p[STATE] & ST_STATUS == status::WAIT_FOR_APOTHECARY_USE;
+    set_status(e, status::FRESH);
+    let td = &mut ctx.pos.turn[!is_home_slot(defender) as usize];
+    if td.inducements & ind::KNOCKOUT_RESERVE != 0 {
+        // One use left at most (the conversion and the purchase refuse more).
+        td.inducements &= !ind::KNOCKOUT_RESERVE;
+        if ctx.dice.d6(RollKind::Other) >= 2 {
+            injury.base = RESERVE;
+            injury.request = false;
+            set_status(e, status::USE_PASTRIES);
+        }
+    }
+    set_result(e, injury);
+    let before_unported = *e;
+    let flow = execute(ctx, e, fx);
+    if flow == Flow::Unported {
+        *e = before_unported;
+    }
+    flow
 }
 
 /// `handle_command` with CLIENT_USE_INDUCEMENT (or the decline, `Action::Acknowledge`) while
@@ -882,7 +959,8 @@ mod tests {
     }
 
     /// `no_apothecary_status_returns_next`: a knocked-out player or a casualty nobody is asked
-    /// about goes to the box of his state; the pastries on their own are not held.
+    /// about goes to the box of his state; a knock-out with the pastries left is offered them
+    /// on their own (`a_knock_out_without_apothecary_is_offered_the_pastries_from_the_switch_on`).
     #[test]
     fn without_an_apothecary_the_player_goes_to_his_box() {
         for (base, x) in [(KNOCKED_OUT, KO_HOME_X), (BADLY_HURT, BH_HOME_X), (SERIOUS_INJURY, SI_HOME_X), (RIP, RIP_HOME_X)] {
@@ -894,8 +972,82 @@ mod tests {
         }
         let mut c = fallen(&[]);
         c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
-        assert_eq!(started(&mut c, result_of(KNOCKED_OUT)).1, Flow::Unported);
+        let (e, flow) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_PASTRIES_USE);
         assert_eq!(c.pos.board.state(P), Some(PState(PRONE)));
+        // a casualty is not offered them
+        let mut c = fallen(&[]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        assert_eq!(started(&mut c, result_of(BADLY_HURT)).1, Flow::Next);
+    }
+
+    fn pastries(c: &mut Ctx<Fixed>, e: &mut Entry, player: Slot) -> Flow {
+        use crate::steps::init_inducement::ty;
+        let mut fx = Box::new(Fx::new());
+        command(c, e, &Action::new(act::USE_INDUCEMENT, ty::BRETONNIAN_PASTRIES, player as i16 + 1), &mut fx)
+    }
+
+    /// `used_pastries_on_a_two_put_the_player_in_reserves`: a 2+ puts the player in the reserves
+    /// (USE_PASTRIES, applied) and spends the pastries; an answer for another player, or of
+    /// another type, leaves the dialog up (`an_answer_names_the_injured_player_and_the_pastries`).
+    #[test]
+    fn used_pastries_on_a_two_put_the_player_in_reserves() {
+        let mut c = fallen(&[2]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (mut e, _) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(pastries(&mut c, &mut e, 4), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_INDUCEMENT, crate::steps::init_inducement::ty::WIZARD, P as i16 + 1), &mut fx), Flow::Continue);
+        assert_eq!(c.dice.main_calls(), 0);
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Next);
+        assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(RESERVE));
+        assert_eq!(c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE, 0);
+        assert_eq!(c.dice.main_calls(), 1);
+    }
+
+    /// `a_failed_pastries_roll_offers_them_again_while_any_are_left` (one use: the knock-out
+    /// stands) and `declining_the_pastries_alone_applies_the_knock_out`.
+    #[test]
+    fn a_failed_or_declined_pastries_offer_applies_the_knock_out() {
+        let mut c = fallen(&[1]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (mut e, _) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Next);
+        assert_eq!(c.pos.board.state(P), Some(PState(KNOCKED_OUT)));
+        assert_eq!(c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE, 0);
+        // declined: an accepting UseApothecary keeps the dialog, the decline applies
+        let mut c = fallen(&[]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (mut e, _) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_PASTRIES_USE);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Next);
+        assert_eq!(c.pos.board.state(P), Some(PState(KNOCKED_OUT)));
+        assert_ne!(c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE, 0);
+    }
+
+    /// `the_apothecary_dialog_carries_the_pastries_for_a_knock_out_from_the_switch_on`: a request
+    /// with an apothecary waits (the dialog names the pastries); the pastries answer is taken
+    /// there; a failed roll asks again (DO_REQUEST: the dialog). `a_request_without_apothecaries_
+    /// offers_the_pastries_alone`.
+    #[test]
+    fn the_apothecary_dialog_takes_the_pastries_answer() {
+        let mut c = fallen(&[1]);
+        c.pos.turn[0].apothecaries = 1;
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (mut e, flow) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_APOTHECARY_USE);
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_APOTHECARY_USE);
+        assert_eq!(c.dice.main_calls(), 1);
+        // no apothecary: the pastries alone
+        let mut c = fallen(&[]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (e, flow) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_PASTRIES_USE);
     }
 
     /// `do_request_status_shows_prompt_and_continues`, `use_apothecary_command_false_sets_do_not_use`.

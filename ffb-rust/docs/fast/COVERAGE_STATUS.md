@@ -1306,6 +1306,36 @@ re-roll offer (`trap_door::command` was never dispatched by `command_bare`). for
 69 (SpecialEffect 6, TrapDoor 7 gone), options2 574 → 483 (KickoffResultRoll 69, the
 KickOffResultChoice action 16, TrapDoor 4, SpecialEffect 2 gone), 0 differences everywhere.
 
+## 12-26 Dwarfen Wisdom and the Bretonnian Pastries (start lane, second hand-back)
+
+**Dwarfen Wisdom** (`steps/kickoff.rs` `dwarfen_wisdom`, a full port of `StepDwarfenWisdom`):
+the receiving-team switch, the use dialog (`UseInducement` dwarfenWisdom / none, the
+acknowledge), the eligible players (on the pitch; the off-pitch reserves PRONE while the step
+runs), the d3 of players allowed, the `PlayerChoice` DWARFEN_WISDOM answer (new action kind
+`act::DWARFEN_WISDOM_CHOICE` = 101, the slots in the path), the re-setup in turn mode
+DWARFEN_WISDOM (placements, `EndTurn`, `check_setup`), and the leave (PRONE back to RESERVE,
+the locked players active again). `playersAtCoordinates` is not held: the step refuses a
+placement of an eligible player who was not chosen and a choice of more players than allowed,
+so `validDwarfenWisdom` always holds; the bridge (`view.rs` `wisdom_coordinates`) checks the
+engine map instead (the eligible players, on their squares). `init_inducement::ty`
+DWARFEN_WISDOM = 7.
+
+**Bretonnian Pastries** (`steps/apothecary.rs`): offered for a knock-out in the apothecary
+dialog (WAIT_FOR_APOTHECARY_USE) or on their own (new status WAIT_FOR_PASTRIES_USE = 7);
+USE_PASTRIES / DO_NOT_USE_PASTRIES are the codes RESULT_CHOICE / DO_NOT_USE_APOTHECARY held
+with `request` false; the answer `UseInducement` bretonnianPastries naming the injured player
+(the bridge maps a one-player `UseInducement` to `b` = slot + 1), the d6 (2+ RESERVE), the
+offer reset. `ind::KNOCKOUT_RESERVE` holds one use: new refusals, more than one use left at
+the conversion (`convert.rs`) and more than one bought (`buy_inducements.rs`).
+`init_inducement::ty` BRETONNIAN_PASTRIES = 8.
+
+Runs (`D:/ffb_fast/runs_start/r2_*`, 0 differences, 0 panics everywhere): forced2 1,188 → 233
+OUTs (DwarfenWisdom 720, the Apothecary pastries 195, Apothecary 30, Bribes argue 6, TrapDoor
+entering 4 gone), options2 483 → 483; full 13,612 games 0 OUTs; bias 2, skill_dir 16, options
+191, star 457, inducement 9, inducement_same 3, forced 30. Ledger merge (`r2_ledger.txt`):
+steps 160 / 178, skills 145 / 176, options 102 / 103, inducements 16 / 17. Speed: ratio 457,
+fastpath 87.5 %, 0 mismatches.
+
 ## How to reproduce
 
 ```

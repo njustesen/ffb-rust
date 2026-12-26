@@ -263,6 +263,10 @@ pub mod act {
     /// `Action::KickOffResultChoice { result }`: `a` = the result as `steps::kickoff::result`
     /// numbers it (its 2d6 total). Only `StepKickoffResultRoll` takes it.
     pub const KICKOFF_RESULT_CHOICE: u8 = 100;
+    /// `Action::PlayerChoice` of mode DWARFEN_WISDOM: the chosen players' slots in
+    /// `Action::path` (x), in the command's order (`steps::pick_me_up::selection`). Only
+    /// `StepDwarfenWisdom` takes it.
+    pub const DWARFEN_WISDOM_CHOICE: u8 = 101;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

@@ -125,7 +125,14 @@ pub(crate) fn collections_seed(g: &GameState) -> Result<u64, String> {
 /// (The engine fills the map together with the eligible list, from the players' squares, and
 /// the fast step leaves or hands back before a player of that list moves.) A step whose map is
 /// anything else is refused.
+///
+/// `StepDwarfenWisdom::players_at_coordinates` likewise (12-26): the eligible players on their
+/// squares, in DWARFEN_WISDOM mode a chosen player anywhere, with no more players chosen than
+/// allowed (then `validDwarfenWisdom` holds whatever the chosen ones did).
 pub(crate) fn kickoff_coordinates(s: &OracleStep, game: &ffb_model::model::game::Game) -> Result<(), String> {
+    if s.entry.step == StepId::DwarfenWisdom {
+        return wisdom_coordinates(s, game);
+    }
     if s.entry.step != StepId::ApplyKickoffResult {
         return Ok(());
     }
@@ -161,6 +168,48 @@ pub(crate) fn kickoff_coordinates(s: &OracleStep, game: &ffb_model::model::game:
             return Err(bad());
         }
         if solid_defence && selected.iter().any(|v| v.as_str() == Some(id)) {
+            continue;
+        }
+        let c = game.field_model.player_coordinate(id).ok_or_else(bad)?;
+        if xy[0].as_i64() != Some(c.x as i64) || xy[1].as_i64() != Some(c.y as i64) {
+            return Err(bad());
+        }
+    }
+    Ok(())
+}
+
+/// The Dwarfen Wisdom half of [`kickoff_coordinates`].
+fn wisdom_coordinates(s: &OracleStep, game: &ffb_model::model::game::Game) -> Result<(), String> {
+    let bad = || "DwarfenWisdom.playersAtCoordinates is not the eligible players on their squares".to_string();
+    let empty = serde_json::Map::new();
+    let at = match s.json.get("playersAtCoordinates") {
+        None | Some(Value::Null) => &empty,
+        Some(v) => v.as_object().ok_or_else(bad)?,
+    };
+    let none = Vec::new();
+    let eligible = s.json.get("eligiblePlayerIds").and_then(Value::as_array).unwrap_or(&none);
+    if at.len() != eligible.len() {
+        return Err(bad());
+    }
+    if at.is_empty() {
+        return Ok(());
+    }
+    let selected = s.json.get("playerIdsSelected").and_then(Value::as_array).unwrap_or(&none);
+    let mut distinct: Vec<&str> = selected.iter().filter_map(Value::as_str).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let allowed = s.json.get("nrOfPlayersAllowed").and_then(Value::as_i64).unwrap_or(0);
+    if distinct.len() as i64 > allowed {
+        return Err("DwarfenWisdom: more players chosen than allowed".to_string());
+    }
+    let wisdom_mode = game.turn_mode == ffb_model::enums::TurnMode::DwarfenWisdom;
+    for id in eligible {
+        let id = id.as_str().ok_or_else(bad)?;
+        let xy = at.get(id).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or_else(bad)?;
+        if !game.active_team().has_player(id) {
+            return Err(bad());
+        }
+        if wisdom_mode && distinct.contains(&id) {
             continue;
         }
         let c = game.field_model.player_coordinate(id).ok_or_else(bad)?;
