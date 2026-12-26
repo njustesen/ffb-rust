@@ -427,7 +427,10 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         Some("block") => kind::BLOCK,
         // Held only with their own apothecary mode (the round trip below refuses another).
         Some("ttmLanding") => kind::TTM_LANDING,
-        Some("ttmHitPlayer") => kind::TTM_HIT_PLAYER,
+        // The plain type has no attacker, the "for SPP" type has one (the fast core tells the
+        // two apart by that alone).
+        Some("ttmHitPlayer") if o.get("attackerId").is_none_or(Value::is_null) => kind::TTM_HIT_PLAYER,
+        Some("ttmHitPlayerForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::TTM_HIT_PLAYER,
         // The failed landing of a fumbled kick, mode THROWN_PLAYER (the round trip refuses
         // another).
         Some("ktmFumbleApoKoInjury") => kind::KTM_FUMBLE,
@@ -690,7 +693,7 @@ fn drop_player_context(
     use ffb_fast::injury::{DropCtx, Injury};
     let flag = |key: &str| d.get(key).and_then(Value::as_bool).ok_or_else(|| bad(key));
     let set = |key: &str| d.get(key).is_some_and(|x| !x.is_null() && x.as_str() != Some("") && x.as_array().map_or(true, |a| !a.is_empty()));
-    if set("stepParameterKey") || set("stepParameterKeys") || flag("modifiedInjuryEndsTurn")? {
+    if set("stepParameterKey") || set("stepParameterKeys") {
         return Err(bad("dropPlayerContext"));
     }
     let result = d.get("injuryResult").ok_or_else(|| bad("injuryResult"))?;
@@ -724,6 +727,12 @@ fn drop_player_context(
         already_dropped: flag("alreadyDropped")?,
         end_turn_without_knockdown: flag("endTurnWithoutKnockdown")?,
     };
+    // `modifiedInjuryEndsTurn` is not held: the fast core reads it back from the context
+    // (`handle_drop_player_context::modified_injury_ends_turn`); anything else is refused.
+    let derived = alternate.is_some_and(|alt| ffb_fast::steps::handle_drop_player_context::modified_injury_ends_turn(&context, &alt));
+    if flag("modifiedInjuryEndsTurn")? != derived {
+        return Err(bad("modifiedInjuryEndsTurn"));
+    }
     Ok((context, alternate))
 }
 
@@ -742,7 +751,10 @@ fn modified_context(result: &Value, map: &SlotMap) -> Result<Option<ffb_fast::in
     let a = injury_words(m, map).map_err(|e| format!("injuryResult.modifiedInjuryContext: {e}"))?;
     let alternate = Injury::of_words(a[0], a[1]).ok_or_else(bad)?;
     if a[2] != 0
-        || !matches!(original.kind, kind::BLOCK | kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP | kind::STAB | kind::STAB_FOR_SPP)
+        || !matches!(
+            original.kind,
+            kind::BLOCK | kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP | kind::STAB | kind::STAB_FOR_SPP | kind::CHAINSAW | kind::CHAINSAW_KICKBACK
+        )
         || alternate.kind != original.kind
         || alternate.defender != original.defender
         || alternate.mode != original.mode

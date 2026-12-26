@@ -6,6 +6,33 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 star hand-backs, round 3 (fast-core-ind): Old Pro and StepPro, Lethal Flight, the lash-out at a chainsaw, the second block action
+
+Ported: Old Pro on the chainsaw and its kickback (`injury::handle_chainsaw_modified`, the
+alternate in `Scalars::modified`) and on a foul (`handle_foul_modified`: the lower armour die
+again on a held armour or a spotted foul); StepPro (new module `steps/pro.rs`, wired, interest
+row `PlayerId`): the Pro roll with its team re-roll; StepHandleDropPlayerContext plays the use
+of Old Pro through a PRO sequence (push self + StepPro, SUCCESSFUL_PRO in the new phase bit
+`PH_PRO_OK` = 2, `modifiedInjuryEndsTurn` derived, a foul's doubles kept in `ALT_HIGH` across
+it); the bridge reads chainsaw alternates and checks `modifiedInjuryEndsTurn` against the
+derived value. `InjuryTypeTTMHitPlayerForSpp` (`injury::handle_ttm_hit_for_spp`: Lethal Flight
+on the armour or the injury, no Stunty table; kind `TTM_HIT_PLAYER` with an attacker, told
+apart by the attacker as the crowd push is; the bridge maps "ttmHitPlayerForSpp"). The
+Animal Savagery lash-out at a Ball & Chain or chainsaw defender and by a chainsaw attacker.
+StepEndBlocking's ALLOW_SECOND_BLOCK_ACTION (the second block, Frenzy unused again). No new
+action or injury kinds; no new copied state.
+
+Still refused (star): CatchOfTheDay, RightStuff, CatchScatterThrowIn (other lanes); Pass and
+MissedPass's Blast It (pass_steps.rs, left alone); InterceptWithSkill; EndTurn's Star of the
+Show at a tied touchdown; Jump on Move (4); a Bullseye dialog answered with another skill;
+Apothecary with regeneration on a knock-out; Pushback of a chainsaw defender; BlockRollMultiple.
+
+Runs `s1_<set>_N` on the final code (`--ledger --cache D:/ffb_fast/cache2`, 5 threads): 0
+differences, 0 panics everywhere. Star 122 → 73; skill 16 → 15, options 191 → 190, forced 23,
+bias 2, inducement 15, inducement_same 4, full 0 (13,612 games). Speed (machine shared with
+the other lanes; the plain copy of unchanged sizes alone swung 74-121 ns between two runs): apply_mean
+236.8-273.5 ns, FASTPATH 87.5 % (the same per-kind profile), 0 mismatches; sizes unchanged.
+
 ## 12-26 star hand-backs, round 2 (fast-core-ind): the derived FO squares, Swift as the Breeze, Master Assassin, Pump Up the Crowd
 
 Ported: StepSecondMoveFuriousOutburst's squares in derived form (no `MoveSquares::CAP` change,

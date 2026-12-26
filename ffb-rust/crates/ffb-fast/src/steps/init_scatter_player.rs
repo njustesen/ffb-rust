@@ -16,8 +16,9 @@
 //! Unported, each at its branch: more than one skill with Bullseye's property, a throw
 //! scatter that starts off the pitch, a Bullseye answer the engine waits again on (another
 //! skill, a used Bullseye, nothing to answer); a crowd injury `injury::handle_ttm_crowd` does not hold
-//! (after the scatter dice); a hit that counts for star player points (Lethal Flight, a kick by a Violent
-//! Innovator); a hit player or outcome `injury::handle_ttm_hit` does not hold.
+//! (after the scatter dice); a hit player or outcome `injury::handle_ttm_hit` (or, for a hit
+//! that counts for star player points, Lethal Flight or a kick by a Violent Innovator,
+//! `injury::handle_ttm_hit_for_spp`, 12-26) does not hold.
 //!
 //! Payload: the thrown player's state and his state before the throw (`PlayerState` ids; held
 //! when `PH_STATE` / `PH_OLD` of `Entry::phase` are set), his coordinate (held with
@@ -33,7 +34,7 @@ use crate::steps::{sq9_word, word_sq9};
 use crate::geom::Coord;
 use crate::dice::RollKind;
 use crate::geom::Dir;
-use crate::injury::{handle_ttm_crowd, handle_ttm_hit, DropCtx, Sfc};
+use crate::injury::{handle_ttm_crowd, handle_ttm_hit, handle_ttm_hit_for_spp, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::{PState, FALLING, IN_THE_AIR, PICKED_UP};
@@ -446,10 +447,14 @@ fn handle_landing<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, thrown:
             && kicked
             && thrower != NO_SLOT
             && pos.players[thrower as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS);
-        if lethal || violent {
-            return Flow::Unported;
-        }
-        let Some(injury) = handle_ttm_hit(ctx, hit) else { return Flow::Unported };
+        // `InjuryTypeTTMHitPlayerForSpp` with the thrown player (Lethal Flight) or the thrower as
+        // the attacker; the casualty's star player points of both are not held (no SPP).
+        let injury = if lethal || violent {
+            handle_ttm_hit_for_spp(ctx, if lethal { thrown } else { thrower }, hit)
+        } else {
+            handle_ttm_hit(ctx, hit)
+        };
+        let Some(injury) = injury else { return Flow::Unported };
         let pos = &ctx.pos;
         let turn_over = pos.g.options & opt::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM != 0 || !vs_opponent;
         let context = DropCtx {

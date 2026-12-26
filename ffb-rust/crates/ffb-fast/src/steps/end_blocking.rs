@@ -26,8 +26,9 @@
 //!   as MOVE like a blitzer), MULTIPLE_BLOCK, the Putrid Regurgitation ones, VICIOUS_VINES (12-26:
 //!   its `canBlockOverDistance` skill marked used first) and KICK_EM_BLOCK (12-26: the early end
 //!   takes the BLOCKED states back);
-//! - ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit or a fire: no blitz moves on after
-//!   it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
+//! - (12-26: ALLOW_SECOND_BLOCK_ACTION is held: after the Ball & Chain move, an attacker with
+//!   tackle zones next to a blockable opponent blocks again, see `rest`.) (A stab, a chainsaw,
+//!   a vomit or a fire: no blitz moves on after it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
 //!   block; Hit and Run is not asked after a vomit, a fire or a chomp; a chomp is no regular
 //!   block, so no Watch Out! is marked, and a blitz moves on after it.)
 //! - a second chainsaw attack granted as a temporary property (the engine reads the player's
@@ -54,8 +55,8 @@
 //!
 //! Frenzy (unused in this activation): the rush flag is set; a defender who was pushed, can
 //! be blocked and stands next to the attacker, who has tackle zones and a move left, is
-//! blocked again: Frenzy is marked used and the Block sequence (with ALLOW_SECOND_BLOCK_ACTION
-//! published) or, in a blitz, the BlitzBlock sequence with `publish_defender` is pushed.
+//! blocked again: Frenzy is marked used and the Block sequence (with the step's
+//! ALLOW_SECOND_BLOCK_ACTION published) or, in a blitz, the BlitzBlock sequence with `publish_defender` is pushed.
 //!
 //! Not carried, so written nowhere: the multi-block targets and the dice decorations of the
 //! field model (both cleared here).
@@ -344,9 +345,7 @@ fn rest<D: Dice>(
         return Flow::Next;
     }
     // Every block kind is held (a chomp is only "not a regular block" here).
-    if flag(e, F_ALLOW_SECOND_BLOCK_ACTION) {
-        return Flow::Unported;
-    }
+    let allow_second_block = flag(e, F_ALLOW_SECOND_BLOCK_ACTION);
     // The second chainsaw attack (`canPerformSecondChainsawAttack`) is read from the player's
     // own set, without temporary grants (`UtilCards::has_unused_skill_with_property`).
     let second_chainsaw = if using_chainsaw {
@@ -430,7 +429,7 @@ fn rest<D: Dice>(
                 seqs::blitz_block_with_kinds(fx, &seqs::BlitzBlockParams { block_defender: defender, publish_defender: true }, k);
             } else {
                 seqs::block_with_kinds(fx, &seqs::BlockParams { block_defender: defender }, k);
-                fx.publish(ParamKey::AllowSecondBlockAction, 0);
+                fx.publish(ParamKey::AllowSecondBlockAction, allow_second_block as i32);
             }
             return Flow::Next;
         }
@@ -557,6 +556,22 @@ fn rest<D: Dice>(
             fx,
             &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
         );
+        return Flow::Next;
+    }
+    // ALLOW_SECOND_BLOCK_ACTION (12-26): an attacker with tackle zones next to a blockable
+    // opponent blocks again: not blocked yet, the skill that forces a second block (only Frenzy
+    // is held) unused again, no defender, a Block sequence that publishes its defender (with
+    // the chainsaw of the first). The dice decorations are not held.
+    if allow_second_block && attacker_tacklezones && other_blockable_opponent(pos, attacker, NO_SLOT) {
+        pos.g.defender = NO_SLOT;
+        pos.acting.set_flag(ap::HAS_BLOCKED, false);
+        if frenzy {
+            pos.acting.used_skills.remove(SkillId::Frenzy);
+            if crate::reroll::tracked(SkillId::Frenzy) {
+                pos.used[attacker as usize].remove(SkillId::Frenzy);
+            }
+        }
+        seqs::block_publishing_defender(fx, if using_chainsaw { seqs::kinds::CHAINSAW } else { 0 });
         return Flow::Next;
     }
     // The second chainsaw attack: another blockable opponent next to the attacker, who has
@@ -1472,9 +1487,6 @@ mod tests {
         let mut e = step();
         assert_eq!(give(&mut e, ParamKey::UsingChainsaw, 1), Recv::Consumed);
         cases.push((c, e));
-        let mut e = step();
-        assert_eq!(give(&mut e, ParamKey::AllowSecondBlockAction, 1), Recv::Pass);
-        cases.push((game(), e));
         for (mut c, mut e) in cases {
             let before = (c.pos.g.defender, c.pos.board.state(DEF), e);
             let (flow, pushed) = run(&mut c, &mut e);
@@ -1482,6 +1494,29 @@ mod tests {
             assert!(pushed.is_empty());
             assert_eq!((c.pos.g.defender, c.pos.board.state(DEF), e), before);
         }
+    }
+
+    /// step_end_blocking.rs final routing (`allow_second_block_action && has_valid_opponent`):
+    /// with a blockable opponent next to him the attacker blocks again (not blocked yet, no
+    /// defender, a Block sequence that publishes its defender); without one the block ends.
+    #[test]
+    fn an_allowed_second_block_blocks_again() {
+        let mut c = game();
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::AllowSecondBlockAction, 1), Recv::Pass);
+        assert_eq!(run(&mut c, &mut e), (Flow::Next, end_seq(false, false)));
+        let mut c = game();
+        c.pos.acting.set_flag(ap::HAS_BLOCKED, true);
+        c.pos.board.set_coord(41, Coord::new(5, 6));
+        c.pos.board.set_state(41, PState(STANDING));
+        let mut e = step();
+        give(&mut e, ParamKey::AllowSecondBlockAction, 1);
+        let (flow, pushed) = run(&mut c, &mut e);
+        let mut want = Box::new(Fx::new());
+        seqs::block_publishing_defender(&mut want, 0);
+        assert_eq!((flow, pushed), (Flow::Next, want.pushed().to_vec()));
+        assert_eq!(c.pos.g.defender, NO_SLOT);
+        assert!(!c.pos.acting.flag(ap::HAS_BLOCKED));
     }
 
     /// The chomp gates of `execute_step` (`regular_block` holds `!using_chomp`, `can_move_on`

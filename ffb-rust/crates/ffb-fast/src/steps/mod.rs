@@ -173,6 +173,7 @@ pub mod reset_to_move;
 // The Pile Driver foul (12-26).
 pub mod drop_acting_player;
 pub mod pile_driver;
+pub mod pro;
 pub mod dispatch_scatter_player;
 pub mod init_scatter_player;
 pub mod end_scatter_player;
@@ -504,6 +505,7 @@ macro_rules! wired {
 }
 
 wired! {
+    Pro => pro,
     PileDriver => pile_driver,
     DropActingPlayer => drop_acting_player,
     ResetFumblerooskie => reset_fumblerooskie,
@@ -984,6 +986,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::KickoffScatterRoll => scatter_roll::command(ctx, e, a, fx),
         StepId::KickoffScatterRollAskAfter => scatter_roll_ask_after::command(ctx, e, a, fx),
         StepId::PileDriver => pile_driver::command(ctx, e, a, fx),
+        StepId::Pro => pro::command(ctx, e, a, fx),
         StepId::DropActingPlayer => drop_acting_player::command(ctx, e, a, fx),
         StepId::BlockRollMultiple => block_roll_multiple::command(ctx, e, a, fx),
         StepId::DauntlessMultiple => dauntless_multiple::command(ctx, e, a, fx),
