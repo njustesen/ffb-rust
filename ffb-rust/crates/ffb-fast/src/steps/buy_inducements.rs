@@ -679,10 +679,8 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
         pos.g.extra_plague_doctors[t] = sums[11] as i8;
     }
     if has(ity::RIOTOUS_ROOKIES) {
-        pos.g.pregame.flags |= if home { pg::ADD_LINEMEN_HOME } else { pg::ADD_LINEMEN_AWAY };
-        if n(ity::RIOTOUS_ROOKIES) != 1 {
-            pos.g.pregame.flags |= if home { pg::ADD_LINEMEN_MORE_HOME } else { pg::ADD_LINEMEN_MORE_AWAY };
-        }
+        // (The value: a batch of rookies each, 12-26.)
+        pos.g.pregame.flags |= pg::add_linemen_bits(home, n(ity::RIOTOUS_ROOKIES) as i32);
     }
     true
 }

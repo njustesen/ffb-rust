@@ -767,6 +767,55 @@ mod tests {
         assert_eq!(g.status().decision().map(|d| d.step), Some(ffb_fast::enums::StepId::CoinChoice));
     }
 
+    /// A zap's original player lives in the table the zapped game's position refers to
+    /// (`players::Raise::zap_slot`): a fork copies that reference, a sibling fork keeps its own.
+    /// Zapping in one fork changes nothing of the other; while zapped the forks hash apart; the
+    /// drive end (`end_turn::unzap_players`, as `StepEndTurn` runs it) puts the original back in
+    /// the zapped fork and leaves the other untouched, and the two are then the same game again
+    /// (the table without the zap is the table of before, kept once per content).
+    #[test]
+    fn a_zap_in_one_fork_never_reaches_its_sibling() {
+        use ffb_fast::steps::{end_turn::unzap_players, special_effect::zapped};
+        let home = TeamSpec::lineman("home", "lineman");
+        let away = TeamSpec::lineman("away", "lineman");
+        let (g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 3).unwrap();
+        let (mut a, mut b) = (g.clone(), g.clone());
+        let frog: Slot = 3;
+        let orig = g.pos().players[frog as usize];
+        {
+            // The ZAP branch's table change (`special_effect::zap_player`).
+            let pos = &mut a.parts_mut().1.pos;
+            assert_eq!(pos.players.raise().zap_plain >> frog & 1, 1);
+            let raise = pos.players.raise().with_zapped(frog, orig).unwrap();
+            let mut t = *pos.players;
+            t[frog as usize] = zapped(&orig);
+            pos.players = pos.players.remade(&t, &raise).unwrap();
+            pos.g.zapped[0] |= 1 << frog;
+        }
+        assert_ne!(a.pos().players[frog as usize], orig);
+        assert_eq!(b.pos().players[frog as usize], orig);
+        assert_eq!(b.pos().players.identity(), g.pos().players.identity());
+        assert_eq!(b.pos().players.raise().zap_slot, [NO_SLOT; ffb_fast::players::ZAP_HELD]);
+        assert_ne!(a.pos().players.identity(), b.pos().players.identity());
+        assert_ne!(a.hash(), b.hash());
+        // A fork of the zapped game holds the zap; a fork of the other does not.
+        let mut c = b.clone();
+        c.copy_from(&a);
+        assert_eq!(c.hash(), a.hash());
+        assert_eq!(c.pos().players.raise().zap_slot[0], frog);
+        // The drive end in both.
+        unzap_players(&mut a.parts_mut().1.pos);
+        unzap_players(&mut b.parts_mut().1.pos);
+        assert_eq!(a.pos().players[frog as usize], orig);
+        assert_eq!(a.pos().g.zapped, [0; 2]);
+        assert_eq!(b.pos().players.identity(), g.pos().players.identity());
+        assert_eq!(b.hash(), g.hash());
+        assert_eq!(a.pos().players.identity(), g.pos().players.identity());
+        assert_eq!(a.hash(), b.hash());
+        // The fork taken while zapped still holds its zap.
+        assert_eq!(c.pos().players[frog as usize], zapped(&orig));
+    }
+
     /// Advancements as `make_team_from_file` adds them: a skill held once, the stat increases
     /// to their caps (AG two better than the position at most), the values read from the
     /// whole list; an unknown name and a Hatred are refused.

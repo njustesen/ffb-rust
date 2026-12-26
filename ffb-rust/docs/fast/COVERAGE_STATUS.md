@@ -1432,6 +1432,40 @@ entering 4 gone), options2 483 → 483; full 13,612 games 0 OUTs; bias 2, skill_
 steps 160 / 178, skills 145 / 176, options 102 / 103, inducements 16 / 17. Speed: ratio 457,
 fastpath 87.5 %, 0 mismatches.
 
+## 12-26 The unzap at the drive end, Riotous Rookies 2 and 3 (start lane, third hand-back)
+
+**The unzap** (`StepEndTurn`'s `getFaintingCount` unzap): the zap keeps the player before the
+zap in the table it makes (`players::Raise::zap_slot` / `zap_orig`, `ZAP_HELD` = 2 entries;
+`Raise::with_zapped`); at the drive end `end_turn::unzap_players` puts every original back
+(`Players::unzapped`: the table of before, the slot marked `zap_plain` again, so a game that
+was zapped and unzapped reads the same table as one that never was). Where it lives: in the
+static table the position refers to (`Position::players`, one pointer). A zap makes a new
+table and moves only that position's pointer, so a fork (`Game::copy_from`, a `Position` copy)
+carries the zap and a sibling fork keeps its own table; the state hash reads the table's
+address (`Players::identity`), the codec writes the entries with the table, the start crate's
+tables start with none (`Raise::NONE`). Test:
+`ffb-fast-start` `a_zap_in_one_fork_never_reaches_its_sibling`. The cap: only the wizard zaps
+(`StepWizard`, one spell a wizard, one wizard a team by default, more with
+`inducementWizardsMax`) and every drive end unzaps, so a third zapped player at once is
+unported (`zap_player`), not assumed. The bridge converts the engine's zapped players into the
+entries (`convert::zap_entries`; a zapped player with something temporary, or more than two,
+leaves `drive_end_unheld`). `Raise::changed` now marks an added player (a hire, a rookie) plain.
+
+**Riotous Rookies** with a value of 2 and 3 (a batch each: the count, the position drawn again,
+the genders); new `pg` bits `ADD_LINEMEN_THIRD_*` (11, 12) and `ADD_LINEMEN_BEYOND_*` (13, 14:
+above 3, unported), `pg::add_linemen_bits` / `add_linemen_value`.
+
+forced2 231 → 93 OUTs (EndTurn 97 → 6, RiotousRookies 40 → 0, SpecialEffect 13 → 6), 0
+differences. The 6 SpecialEffect OUTs are zaps of players with a prayer's temporary skill or
+stat (the frog keeps them); the 6 EndTurn OUTs are, by their state (`drive_end_unheld`), those
+games re-entered with the zapped player the bridge cannot hold.
+
+Runs (`D:/ffb_fast/runs_start/r3_*`, after the merge of fast-core; 0 differences, 0 panics
+everywhere): full 13,612 games 0 OUTs; bias 2, skill_dir 16, options 2, star 122, inducement 7,
+inducement_same 1, forced 22, forced2 93, options2 170. Ledger merge (`r3_ledger.txt`): steps
+164 / 178, skills 149 / 176, options 102 / 103, inducements 16 / 17. Speed: ratio 478,
+fastpath 87.5 %, 0 mismatches.
+
 ## How to reproduce
 
 ```

@@ -602,10 +602,53 @@ pub mod pg {
     /// Blessed Statue of Nuffle (a player dialog): the server revision has
     /// PRAYER_BLESSING_OF_NUFFLE (`Prayers::new_at`).
     pub const BLESSING_OF_NUFFLE: u16 = 1 << 8;
-    /// With `ADD_LINEMEN_*`: the inducement's value is not 1 (`StepRiotousRookies` hires a
-    /// batch per value; unported).
+    /// With `ADD_LINEMEN_*`: the inducement's value is above 1 (`StepRiotousRookies` hires a
+    /// batch per value; [`add_linemen_value`]).
     pub const ADD_LINEMEN_MORE_HOME: u16 = 1 << 9;
     pub const ADD_LINEMEN_MORE_AWAY: u16 = 1 << 10;
+    /// With `ADD_LINEMEN_MORE_*` (12-26): the value is 3, not 2.
+    pub const ADD_LINEMEN_THIRD_HOME: u16 = 1 << 11;
+    pub const ADD_LINEMEN_THIRD_AWAY: u16 = 1 << 12;
+    /// With `ADD_LINEMEN_MORE_*`: a value above 3 (unported).
+    pub const ADD_LINEMEN_BEYOND_HOME: u16 = 1 << 13;
+    pub const ADD_LINEMEN_BEYOND_AWAY: u16 = 1 << 14;
+
+    /// The `ADD_LINEMEN_*` bits of a team (`home`) whose set holds an ADD_LINEMEN inducement
+    /// of `value` (`hire_riotous_rookies` hires `value` batches; 0 hires none).
+    pub const fn add_linemen_bits(home: bool, value: i32) -> u16 {
+        let (bit, more, third, beyond) = if home {
+            (ADD_LINEMEN_HOME, ADD_LINEMEN_MORE_HOME, ADD_LINEMEN_THIRD_HOME, ADD_LINEMEN_BEYOND_HOME)
+        } else {
+            (ADD_LINEMEN_AWAY, ADD_LINEMEN_MORE_AWAY, ADD_LINEMEN_THIRD_AWAY, ADD_LINEMEN_BEYOND_AWAY)
+        };
+        match value {
+            i32::MIN..=0 => 0,
+            1 => bit,
+            2 => bit | more,
+            3 => bit | more | third,
+            _ => bit | more | beyond,
+        }
+    }
+
+    /// The value of team `t`'s ADD_LINEMEN inducement (0: none); `None`: above 3.
+    pub const fn add_linemen_value(flags: u16, t: usize) -> Option<u32> {
+        let (bit, more, third, beyond) = if t == 0 {
+            (ADD_LINEMEN_HOME, ADD_LINEMEN_MORE_HOME, ADD_LINEMEN_THIRD_HOME, ADD_LINEMEN_BEYOND_HOME)
+        } else {
+            (ADD_LINEMEN_AWAY, ADD_LINEMEN_MORE_AWAY, ADD_LINEMEN_THIRD_AWAY, ADD_LINEMEN_BEYOND_AWAY)
+        };
+        if flags & bit == 0 {
+            Some(0)
+        } else if flags & more == 0 {
+            Some(1)
+        } else if flags & beyond != 0 {
+            None
+        } else if flags & third != 0 {
+            Some(3)
+        } else {
+            Some(2)
+        }
+    }
 }
 
 /// What the pre-game steps read that no other step does (`StepBuyInducements`,

@@ -275,7 +275,7 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
-fields!(Raise { held, n, missing, slot, cands, hires, zap_plain });
+fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig });
 
 fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable });
 
@@ -933,6 +933,11 @@ mod tests {
             }
             raise.hires.merc_skill_cost = r.next() as u16;
             raise.zap_plain = r.next();
+            // Random zapped players: a slot or none, and the player before the zap.
+            for z in 0..ffb_fast::players::ZAP_HELD {
+                raise.zap_slot[z] = if r.bit() { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
+                raise.zap_orig[z] = random_player(&mut r);
+            }
             for s in 0..SLOTS {
                 raise.hires.trainable_slots[s] = r.byte();
                 raise.hires.kind_slots[s] = r.byte();
