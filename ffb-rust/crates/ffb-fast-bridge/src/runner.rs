@@ -742,7 +742,7 @@ fn modified_context(result: &Value, map: &SlotMap) -> Result<Option<ffb_fast::in
     let a = injury_words(m, map).map_err(|e| format!("injuryResult.modifiedInjuryContext: {e}"))?;
     let alternate = Injury::of_words(a[0], a[1]).ok_or_else(bad)?;
     if a[2] != 0
-        || !matches!(original.kind, kind::BLOCK | kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP)
+        || !matches!(original.kind, kind::BLOCK | kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP | kind::STAB | kind::STAB_FOR_SPP)
         || alternate.kind != original.kind
         || alternate.defender != original.defender
         || alternate.mode != original.mode
@@ -2035,6 +2035,7 @@ pub fn action_name(a: &EngineAction) -> String {
         EngineAction::UseReRoll { use_reroll } => format!("{name} {use_reroll}"),
         EngineAction::BlockChoice { target_id: Some(_), .. } => format!("{name} for a target"),
         EngineAction::UseSkill { skill_id, use_skill } => format!("{name} {skill_id:?} {use_skill}"),
+        EngineAction::UseSkillReRoll { skill_id } => format!("{name} {skill_id:?}"),
         _ => name,
     }
 }
@@ -3156,9 +3157,13 @@ mod tests {
         assert!(injury_words(&r, &map).is_err());
         assert!(injury_words_with(&r, &map, true).is_ok());
         assert!(modified_context(&with("block", &b), &map).is_err());
-        // A foul's alternate (Lone Fouler, Savage Mauling) is read since 12-26; a stab's is not.
+        // A foul's alternate (Lone Fouler, Savage Mauling) is read since 12-26, a stab's (Toxin
+        // Connoisseur, Master Assassin) too.
         assert_eq!(modified_context(&with("foul", &a), &map).map(|i| i.map(|i| i.kind)), Ok(Some(kind::FOUL)));
-        assert!(modified_context(&with("stab", &a), &map).is_err());
+        // (A stab's armour that held leaves no injury.)
+        let mut stab = with("stab", &a);
+        stab["injury"] = serde_json::Value::Null;
+        assert_eq!(modified_context(&stab, &map).map(|i| i.map(|i| i.kind)), Ok(Some(kind::STAB)));
         assert_eq!(modified_context(&ctx("block", ffb_fast::pstate::PRONE, false, &a), &map), Ok(None));
     }
 

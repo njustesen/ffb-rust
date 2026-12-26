@@ -4,15 +4,16 @@
 //! `execute_step`: with END_TURN or END_PLAYER_ACTION the end label. No square chosen yet: the
 //! selected player is no longer the stab target; the eligible squares are the empty squares on
 //! the pitch within three squares of the acting player (only the other team's end zone when
-//! the ball carrier scores), added to the move squares; the ball on the acting player's square
+//! the ball carrier scores), added to the move squares in derived form (a marker entry,
+//! `furious_outburst::insert_derived`, module comment there); the ball on the acting player's square
 //! is noted; the step waits for the square. A square chosen: the acting player (and the ball he
 //! holds) stands on it, the scatter of a moving ball he landed on is published, the next step.
 //!
 //! Commands: the square (`act::FURIOUS_OUTBURST_SQUARE`) taken when it is eligible;
 //! CLIENT_END_TURN; then `execute_step`.
 //!
-//! Unported (nothing changed): a selected player without a state, more move squares than
-//! `MoveSquares::CAP`.
+//! Unported (nothing changed): a selected player without a state, a marker held already or
+//! the held move squares and the marker above `MoveSquares::CAP`.
 //!
 //! Payload: END_TURN, END_PLAYER_ACTION, the end label, whether the eligible squares are not
 //! empty (the set is worked out again from the board), the chosen square (`sq_word`),
@@ -21,13 +22,13 @@
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
 use crate::enums::{Label, ParamKey};
-use crate::geom::{Coord, FIELD_WIDTH};
+use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::Position;
 use crate::steps::end_feeding::check_touchdown;
-use crate::steps::furious_outburst::{bounce, insert_squares, selected, teleport, with_ball};
+use crate::steps::furious_outburst::{bounce, insert_derived, radius_squares, selected, teleport, with_ball};
 use crate::steps::{sq_word, word_sq, Field, FieldKind};
 
 pub const END_TURN: usize = 0;
@@ -49,9 +50,9 @@ pub const FIELDS: &[Field] = &[
 ];
 pub const UNSET: &[&str] = &[];
 
-/// The eligible squares (module comment), in the engine's order (dx, then dy, from -3), and
-/// their number; `None` when the acting player has no square.
-fn eligible(pos: &Position, out: &mut [Coord; 48]) -> Option<usize> {
+/// The acting player's square and whether only the end zone counts (`check_touchdown`);
+/// `None` when the acting player has no square.
+fn origin(pos: &Position) -> Option<(Coord, bool)> {
     let slot = pos.acting.slot;
     if slot == NO_SLOT {
         return None;
@@ -60,23 +61,14 @@ fn eligible(pos: &Position, out: &mut [Coord; 48]) -> Option<usize> {
     if !at.is_some() {
         return None;
     }
-    let stay_in_endzone = check_touchdown(pos);
-    // ENDZONE_AWAY (x 25) for the home team, ENDZONE_HOME (x 0) for the away team.
-    let endzone_x = if pos.g.home_playing { FIELD_WIDTH - 1 } else { 0 };
-    let mut n = 0;
-    for dx in -3i8..=3 {
-        for dy in -3i8..=3 {
-            if dx == 0 && dy == 0 {
-                continue;
-            }
-            let c = Coord::new(at.x + dx, at.y + dy);
-            if c.is_on_pitch() && pos.board.player_at(c) == NO_SLOT && (!stay_in_endzone || c.x == endzone_x) {
-                out[n] = c;
-                n += 1;
-            }
-        }
-    }
-    Some(n)
+    Some((at, check_touchdown(pos)))
+}
+
+/// The eligible squares (module comment), in the engine's order (dx, then dy, from -3), and
+/// their number; `None` when the acting player has no square.
+fn eligible(pos: &Position, out: &mut [Coord; 48]) -> Option<usize> {
+    let (at, endzone_only) = origin(pos)?;
+    Some(radius_squares(pos, at, endzone_only, out))
 }
 
 /// `start` (`execute_step`); nothing changed when unported.
@@ -102,7 +94,8 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
         let mut squares = [Coord::NONE; 48];
         if let Some(n) = eligible(pos, &mut squares) {
             e.p[SQUARES] = (n > 0) as i16;
-            if !insert_squares(pos, &squares[..n]) {
+            let (at, endzone_only) = origin(pos).unwrap_or((Coord::NONE, false));
+            if !insert_derived(pos, at, endzone_only) {
                 return Flow::Unported;
             }
         }

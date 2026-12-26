@@ -16,6 +16,7 @@ pub mod counters;
 pub mod dice;
 pub mod enums;
 pub mod fastpath;
+pub mod fo_squares;
 pub mod game;
 pub mod geom;
 pub mod init_selecting;

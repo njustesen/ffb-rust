@@ -6,6 +6,31 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 star hand-backs, round 2 (fast-core-ind): the derived FO squares, Swift as the Breeze, Master Assassin, Pump Up the Crowd
+
+Ported: StepSecondMoveFuriousOutburst's squares in derived form (no `MoveSquares::CAP` change,
+no new state): one marker entry (dodge `FO_MARK` 0xFF, rush 1 = end zone only) stands for the
+radius-3 squares of its square, read again from the board (`fo_squares.rs`, re-exported by
+`steps/furious_outburst.rs`); the bridge's converter builds the marker from the engine's list
+and the comparison expands it in the engine's order (`convert::furious_outburst_form`,
+`expanded_move_squares`). The list is a function of the marker's square, the end-zone flag,
+the acting player and the board, all in the position. Also ported: GoForIt's other commands
+and the Swift as the Breeze dialogs (`usingModifierIgnoringSkill`, payload word 5); the named
+skill re-roll answers (Thinking Man's Troll, Halfling Luck) in MoveDodge and PickUp; Master
+Assassin's re-rolled armour on a stab (the alternate context; the bridge reads stab
+alternates); A Sneaky Pair in foul and stab without the defender refusal (the modifiers are
+the attacker's); Pump Up the Crowd in the apothecary. No new shared numbers.
+
+Still refused: A Sneaky Pair together with an injury modification or Toxin; Old Pro in
+HandleDropPlayerContext; Jump's pre-roll skill dialog; BlockChainsaw, InitScatterPlayer,
+AnimalSavagery with non-plain defenders, Pass, Foul with chainsaw and modification.
+
+Runs `s1_<set>_N` on the final code (`--ledger --cache D:/ffb_fast/cache2`, 5 threads): 0
+differences, 0 panics everywhere. Star 300 → 122; skill 16, options 191, forced 31 → 23,
+bias 2, inducement 15, inducement_same 4, full 0 (13,612 games). Speed: apply_mean 132.2 ns
+(min 127.8), FASTPATH 87.5 %, 0 mismatches; sizes unchanged (Position 4,512, Machine 3,368,
+Ctx 4,640).
+
 ## 12-26 star hand-backs, round 1 (fast-core-ind): Furious Outburst, Vicious Vines, Kick 'Em Block, Fury of the Blood God
 
 Ported: the Furious Outburst sequence (`seqs::furious_outburst`, 28 steps as the bb2025

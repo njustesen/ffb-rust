@@ -318,6 +318,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         let allowed = !decided && w & 1 == 0 && (was_action == action::NONE || was_source == source::NONE);
         use_src = if !allowed {
             source::TEAM
+        } else if ctx.pos.g.named_re_roll != reroll::named::NONE {
+            // A named source: `use_reroll` spends it first, whatever the step hands it, and
+            // the bare accept's source is not read.
+            source::TEAM
         } else {
             // The bare accept: the offered team re-roll, else the offered re-roll skill, else
             // (a dialog the modifier options alone raised) "TRR". The dialog is the one

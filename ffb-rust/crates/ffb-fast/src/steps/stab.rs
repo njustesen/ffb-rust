@@ -16,10 +16,13 @@
 //! The FuriousOutburst sequence's stab (12-26) has the label NEXT on success: its result is of
 //! the kind `injury::kind::FO_STAB`, whose context goes to NEXT.
 //!
+//! Master Assassin (12-26): the armour that held is rolled again into the alternate result,
+//! held the same way (`injury::handle_stab_modified`).
+//!
 //! Unported: the label on success is neither DEFENDER_DROPPED nor NEXT (the context's label is
 //! the one its kind names, `injury::kind::context_label`); a stab `injury::handle_stab_modified`
-//! does not hold (Master Assassin among them); an alternate of an earlier context still held;
-//! with NEXT, an attacker with `grantsSppFromSpecialActionsCas` or Toxin Connoisseur.
+//! does not hold; an alternate of an earlier context still held; with NEXT, an attacker with
+//! `grantsSppFromSpecialActionsCas`, Toxin Connoisseur or Master Assassin.
 //!
 //! Payload: the label on success, `using_stab` (unset and false are the same word).
 
@@ -60,7 +63,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // type, no alternate result (checked before any die).
     if furious
         && (pos.players[slot as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
-            || pos.players[slot as usize].has_skill(crate::enums::SkillId::ToxinConnoisseur))
+            || pos.players[slot as usize].has_skill(crate::enums::SkillId::ToxinConnoisseur)
+            || pos.players[slot as usize].has_skill(crate::enums::SkillId::MasterAssassin))
     {
         return Flow::Unported;
     }
@@ -234,28 +238,69 @@ mod tests {
         assert_eq!(published_context(&fx).injury.kind, kind::STAB_FOR_SPP);
     }
 
-    /// The stabs that are not held, no die drawn: A Sneaky Pair, an injury modification of the
-    /// attacker, a defender who is not plain, another label.
+    /// The stabs that are not held, no die drawn: an injury modification of the attacker (Master
+    /// Assassin), a defender who is not plain, another label. (A Sneaky Pair is held,
+    /// `injury::handle_stab_modified`.)
     #[test]
     fn the_stabs_not_held_are_unported() {
         let (flow, _, rolls) = stab(&[], 8, &[SkillId::IronHardSkin, SkillId::BallAndChain]);
         assert_eq!((flow, rolls), (Flow::Unported, 0));
-        for k in [SkillId::ASneakyPair, SkillId::MasterAssassin] {
-            let c = ctx(true);
-            let mut c = Ctx { pos: c.pos, dice: Fixed(&[], 0), path: Path::EMPTY };
-            let mut skills = SkillSet::EMPTY;
-            skills.insert(SkillId::Stab);
+        // Two modifications: which is the first is not held.
+        let c = ctx(true);
+        let mut c = Ctx { pos: c.pos, dice: Fixed(&[], 0), path: Path::EMPTY };
+        let mut skills = SkillSet::EMPTY;
+        for k in [SkillId::Stab, SkillId::MasterAssassin, SkillId::ToxinConnoisseur] {
             skills.insert(k);
-            c.pos.players[3].set_skills(skills);
-            let mut e = using();
-            set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::DEFENDER_DROPPED as i32 });
-            assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
-            assert_eq!(c.dice.1, 0);
         }
+        c.pos.players[3].set_skills(skills);
+        let mut e = using();
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::DEFENDER_DROPPED as i32 });
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+        assert_eq!(c.dice.1, 0);
         let mut c = ctx(true);
         let mut e = using();
         set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::END_BLOCKING as i32 });
         assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+    }
+
+    /// Master Assassin (`RerollArmourModification`, `master_assassin_modification.rs`): the
+    /// armour that held is rolled again into the alternate result, held in `Scalars::modified`
+    /// for StepHandleDropPlayerContext; the original stays saved. Broken armour, a team-mate:
+    /// no alternate.
+    #[test]
+    fn master_assassin_re_rolls_the_armour_that_held() {
+        let assassin = |rolls: &'static [i32], defender: u8| {
+            let c = ctx(true);
+            let mut c = Ctx { pos: c.pos, dice: Fixed(rolls, 0), path: Path::EMPTY };
+            c.pos.g.defender = defender;
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::Stab);
+            skills.insert(SkillId::MasterAssassin);
+            c.pos.players[3].set_skills(skills);
+            c.pos.players[defender as usize].stats[crate::state::stat::AV] = 8;
+            let mut e = using();
+            set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::DEFENDER_DROPPED as i32 });
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut e, &mut fx);
+            (flow, published_context(&fx), c.pos.g.modified[0], c.dice.1)
+        };
+        // 3 + 3 holds; 5 + 4 breaks AV 8, the injury 4 + 4 is a knock-out.
+        let (flow, d, alt, rolls) = assassin(&[3, 3, 5, 4, 4, 4], 40);
+        assert_eq!((flow, rolls), (Flow::Next, 6));
+        assert_eq!((d.injury.base, d.injury.armor_broken), (crate::pstate::UNKNOWN, false));
+        let alt = crate::injury::Injury::unpack(alt).unwrap();
+        assert_eq!((alt.base, alt.armor_broken, alt.kind, alt.attacker), (crate::pstate::KNOCKED_OUT, true, kind::STAB, 3));
+        // The second roll holds too: the alternate is saved as well.
+        let (_, _, alt, rolls) = assassin(&[3, 3, 2, 2], 40);
+        assert_eq!(rolls, 4);
+        let alt = crate::injury::Injury::unpack(alt).unwrap();
+        assert_eq!((alt.base, alt.armor_broken), (crate::pstate::UNKNOWN, false));
+        // Broken at once: the plain stab.
+        let (_, d, alt, rolls) = assassin(&[5, 4, 4, 4], 40);
+        assert_eq!((d.injury.base, alt, rolls), (crate::pstate::KNOCKED_OUT, 0, 4));
+        // A team-mate: no modification.
+        let (_, _, alt, rolls) = assassin(&[3, 3], 5);
+        assert_eq!((alt, rolls), (0, 2));
     }
 
     /// The FuriousOutburst sequence's stab (GOTO_LABEL_ON_SUCCESS NEXT, the engine's

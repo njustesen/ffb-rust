@@ -8,15 +8,29 @@
 //! is worked out again where a command reads it. The payload holds only whether the engine's
 //! set has elements (the JSON's list non-empty).
 //!
-//! The move squares the two moves add go into `Position::move_squares` as the engine's map
+//! The move squares the first move adds go into `Position::move_squares` as the engine's map
 //! insert does (a square already there gets no dodge and no rush); more squares than
 //! `MoveSquares::CAP` are unported.
+//!
+//! The second move's squares (up to 48, above `MoveSquares::CAP`) are held in derived form: one
+//! marker entry ([`marker`]: the acting player's square when they were added, dodge
+//! [`FO_MARK`], rush 1 when only the end zone counted) stands for the squares
+//! [`radius_squares`] gives from it, each with no dodge and no rush; the entries they replace
+//! (the map insert) are taken out. [`expand`] gives the engine's list back (the comparison, and
+//! the bridge's converter builds the marker from the engine's list). The derived squares are
+//! read again from the board: within three squares of the marker's square, on the pitch, empty
+//! or the acting player's own square (where he stands after the teleport). From the second
+//! move until the activation ends (`clear_move_squares`) no player but the acting one moves and
+//! no move square is read or added. `MoveSquares::get` does not see the derived squares.
 
 use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::enums::ParamKey;
 use crate::geom::Coord;
 use crate::machine::Fx;
 use crate::state::{MoveSq, MoveSquares, Position};
+
+// The derived form lives in `crate::fo_squares` (the bridge's conversion reads it).
+pub use crate::fo_squares::{expand, insert_derived, marker, radius_squares, FO_MARK, MAX_EXPANDED};
 
 /// `game.field_model.move_squares.insert(c, MoveSquare::new(c, 0, 0))` for every square of
 /// `squares`; `false` (nothing changed) when the squares do not fit.
@@ -333,25 +347,70 @@ mod tests {
 
     // StepSecondMoveFuriousOutburst.
 
-    /// `no_coordinate_continues` and `no_coordinate_clears_selected_stab_target`; more squares
-    /// than the move squares hold: unported, nothing changed.
+    fn expanded(pos: &Position) -> Vec<MoveSq> {
+        let mut out = [MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 }; MAX_EXPANDED];
+        let n = expand(pos, &mut out);
+        out[..n].to_vec()
+    }
+
+    /// `no_coordinate_continues` and `no_coordinate_clears_selected_stab_target`: the 47 free
+    /// squares within three of (5, 5) are held as one marker and expand in the engine's order.
     #[test]
     fn second_move_clears_the_stab_target_and_waits() {
         let mut ctx = targeted();
         ctx.pos.board.set_state(DEF, PState(STANDING).change_selected_stab_target(true));
         let mut e = entry(StepId::SecondMoveFuriousOutburst, second::GOTO_ON_END);
         let mut fx = Box::new(Fx::new());
-        // 47 free squares within three of (5, 5).
-        assert_eq!(second::start(&mut ctx, &mut e, &mut fx), Flow::Unported);
-        assert!(ctx.pos.board.state(DEF).unwrap().is_selected_stab_target());
-        assert!(ctx.pos.move_squares.as_slice().is_empty());
-        assert_eq!(e.p, entry(StepId::SecondMoveFuriousOutburst, second::GOTO_ON_END).p);
+        assert_eq!(second::start(&mut ctx, &mut e, &mut fx), Flow::Continue);
+        assert!(!ctx.pos.board.state(DEF).unwrap().is_selected_stab_target());
+        assert_eq!(ctx.pos.move_squares.as_slice(), [marker(Coord::new(5, 5), false)]);
+        let all = expanded(&ctx.pos);
+        assert_eq!(all.len(), 47);
+        assert!(!all.iter().any(|m| m.c == Coord::new(7, 5) || m.c == Coord::new(5, 5)));
+        assert_eq!((all[0].c, all[46].c), (Coord::new(2, 2), Coord::new(8, 8)));
+        assert!(all.iter().all(|m| m.dodge == 0 && m.gfi == 0));
         // Near the corner: 15 squares on the pitch, one taken.
+        let mut ctx = targeted();
+        let mut e = entry(StepId::SecondMoveFuriousOutburst, second::GOTO_ON_END);
         ctx.pos.board.set_coord(ATT, Coord::new(0, 0));
         ctx.pos.board.set_coord(DEF, Coord::new(1, 1));
         assert_eq!(second::start(&mut ctx, &mut e, &mut fx), Flow::Continue);
-        assert!(!ctx.pos.board.state(DEF).unwrap().is_selected_stab_target());
-        assert_eq!((e.p[second::SQUARES], ctx.pos.move_squares.as_slice().len()), (1, 14));
+        assert_eq!((e.p[second::SQUARES], expanded(&ctx.pos).len()), (1, 14));
+    }
+
+    /// The map insert: a held square among the derived ones is replaced (no dodge, no rush), the
+    /// others stay; after the teleport the same list expands (the acting player's new square
+    /// counts); a second marker, or entries that do not fit, are unported.
+    #[test]
+    fn the_derived_squares_replace_held_ones_and_survive_the_teleport() {
+        let mut ctx = targeted();
+        ctx.pos.move_squares.add(MoveSq { c: Coord::new(6, 6), dodge: 2, gfi: 1 });
+        ctx.pos.move_squares.add(MoveSq { c: Coord::new(9, 9), dodge: 3, gfi: 0 });
+        let mut e = entry(StepId::SecondMoveFuriousOutburst, second::GOTO_ON_END);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(second::start(&mut ctx, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(
+            ctx.pos.move_squares.as_slice(),
+            [MoveSq { c: Coord::new(9, 9), dodge: 3, gfi: 0 }, marker(Coord::new(5, 5), false)]
+        );
+        let before = expanded(&ctx.pos);
+        assert_eq!(before.len(), 48);
+        assert!(before.contains(&MoveSq { c: Coord::new(6, 6), dodge: 0, gfi: 0 }));
+        let to = Coord::new(3, 3);
+        assert_eq!(second::command(&mut ctx, &mut e, &Action::new(act::FURIOUS_OUTBURST_SQUARE, to.pack(), 0), &mut fx), Flow::Next);
+        let mut a = before.clone();
+        let mut b = expanded(&ctx.pos);
+        a.sort_by_key(|m| (m.c.x, m.c.y));
+        b.sort_by_key(|m| (m.c.x, m.c.y));
+        assert_eq!(a, b);
+        assert!(!insert_derived(&mut ctx.pos, to, false));
+        let mut pos = targeted().pos;
+        for i in 0..MoveSquares::CAP as i8 {
+            pos.move_squares.add(MoveSq { c: Coord::new(20 + i % 6, i / 6), dodge: 1, gfi: 0 });
+        }
+        let held = pos.move_squares;
+        assert!(!insert_derived(&mut pos, Coord::new(5, 5), false));
+        assert_eq!(pos.move_squares.as_slice(), held.as_slice());
     }
 
     /// `end_turn_goes_to_label`.
@@ -387,7 +446,8 @@ mod tests {
         let mut e = entry(StepId::SecondMoveFuriousOutburst, second::GOTO_ON_END);
         let mut fx = Box::new(Fx::new());
         assert_eq!(second::start(&mut ctx, &mut e, &mut fx), Flow::Continue);
-        let squares = ctx.pos.move_squares.as_slice();
+        assert_eq!(ctx.pos.move_squares.as_slice(), [marker(Coord::new(25, 1), true)]);
+        let squares = expanded(&ctx.pos);
         assert!(!squares.is_empty() && squares.iter().all(|m| m.c.x == 25));
     }
 
