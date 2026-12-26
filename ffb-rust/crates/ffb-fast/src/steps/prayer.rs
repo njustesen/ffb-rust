@@ -30,8 +30,10 @@
 //!   `SelectPlayerPrayerHandler` (`act::PRAYER_CHOICE`), wasted without an eligible player;
 //! - 16 Intensive Training: one own player drawn as above, wasted without one or when he has
 //!   nothing to learn (`Hires::trainable_slots` 0); else the skill dialog (`act::SELECT_SKILL`)
-//!   with the player stored. Unported: a player with fewer than `TRAINABLE_SURE` skills to
-//!   learn (whether a skill a prayer gave him empties the list is not worked out) or with a
+//!   with the player stored (a count below `TRAINABLE_SURE` is exact for a player with nothing
+//!   temporary, `Raise::zap_plain`). Unported: a player with something temporary and fewer
+//!   than `TRAINABLE_SURE` skills to learn (whether a skill a prayer gave him empties the
+//!   list is not worked out) or with a
 //!   count not known (a mercenary hired with an extra skill), and a chosen
 //!   skill whose value a rule reads that the fast core does not hold for a temporary skill.
 //! - the second run (`handle_command`, or `start` on a step loaded after its first run): the
@@ -167,7 +169,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                 if n == TRAINABLE_UNKNOWN {
                     return Flow::Unported;
                 }
-                if n >= TRAINABLE_SURE {
+                // The count is exact for a player with nothing temporary (`Raise::zap_plain`:
+                // no prayer or other enhancement changed him since the count was made).
+                let plain = ctx.pos.players.raise().zap_plain >> picked[0] & 1 != 0;
+                if n >= TRAINABLE_SURE || (plain && n != 0) {
                     // The skill dialog for the drawn player; the step keeps him.
                     e.p[FIRST_RUN] = 0;
                     e.p[PLAYER] = picked[0] as i16 + 1;
@@ -720,6 +725,15 @@ mod tests {
         let mut c = pregame(1);
         set_trainable(&mut c, 0, 3);
         assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
+        // The same short list of a player with nothing temporary is exact: the dialog.
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 3);
+        let mut r = *c.pos.players.raise();
+        r.zap_plain = 1;
+        c.pos.players.set_raise(r);
+        let mut e = entry(roll::INTENSIVE_TRAINING, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[PLAYER], 1);
         // A count not known (a mercenary hired with a skill) is unported too.
         let mut c = pregame(1);
         set_trainable(&mut c, 0, TRAINABLE_UNKNOWN);

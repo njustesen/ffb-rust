@@ -164,6 +164,10 @@ pub struct TurnData {
     /// them `ind::REGENERATION` is "either above 0".
     pub mortuary_left: i8,
     pub plague_regen_left: i8,
+    /// The uses left of the team's "bretonnianPastries" (the one type with usage
+    /// KNOCKOUT_RESERVE), 0 without one: what `StepApothecary` offers after a knock-out and
+    /// spends (12-26). With it `ind::KNOCKOUT_RESERVE` is "above 0".
+    pub pastries_left: i8,
 }
 
 impl TurnData {
@@ -1330,6 +1334,7 @@ impl TurnData {
         biased_refs: 0,
         mortuary_left: 0,
         plague_regen_left: 0,
+        pastries_left: 0,
     };
 }
 

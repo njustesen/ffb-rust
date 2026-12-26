@@ -65,11 +65,12 @@ fn shadowing_is_on(pos: &Position, e: &Entry) -> bool {
 /// `ask_for_reroll_if_available_for(shadower, "SHADOWING")` raises no prompt. No skill re-rolls
 /// that action, so its terms are: an unused skill of the shadower that re-rolls a single die
 /// once per period; then, for a player of the re-roll team only (a shadower is on the other
-/// team), the team re-roll, the Team Mascot and Pro. `false`: one of them could be offered, or
-/// it is not decided here (`reroll::team_offer_any`; Pro is not looked into).
+/// team), the team re-roll, the Team Mascot and Pro (`pro_offer`: the acting player's only,
+/// `reroll::pro_available`). `false`: one of them could be offered, or it is not decided here
+/// (`reroll::team_offer_any`, `reroll::pro_available`).
 pub(crate) fn failed_roll_stands(pos: &Position, shadower: Slot) -> bool {
     !has_unused_skill_with(pos, shadower, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-        && !pos.players[shadower as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+        && crate::reroll::pro_available(pos, shadower) == Some(false)
         && team_offer_any(pos, shadower) == Offer::None
 }
 
@@ -349,9 +350,15 @@ mod tests {
     fn what_is_unported() {
         let mut c = rolling(1);
         let mut skills = *c.pos.players[40].skills();
-        skills.insert(SkillId::Pro);
+        skills.insert(SkillId::HalflingLuck);
         c.pos.players[40].set_skills(skills);
         assert_eq!((answer(&mut c, &mut entry(), 40).0, c.dice.1), (Flow::Unported, 1));
+        // Pro is the acting player's only: the failed roll of a shadower with Pro stands.
+        let mut c = rolling(1);
+        let mut skills = *c.pos.players[40].skills();
+        skills.insert(SkillId::Pro);
+        c.pos.players[40].set_skills(skills);
+        assert_ne!(answer(&mut c, &mut entry(), 40).0, Flow::Unported);
         let mut c = rolling(6);
         for s in 41..45 {
             assert!(c.pos.add_shadower(s));

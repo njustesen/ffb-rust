@@ -16,8 +16,8 @@
 //! Unported (`Flow::Unported` at that branch, after the die):
 //!
 //! - a failed first roll of a player with an unused skill that re-rolls a single die, with a
-//!   Pro `reroll::pro_available` does not decide, of a team with an open Team Mascot, or in a
-//!   turn mode `reroll` does not decide;
+//!   Pro `reroll::pro_available` does not decide, or in a turn mode `reroll` does not decide
+//!   (an open Team Mascot raises the offer as the team re-roll does, recorded "TRR");
 //! - a recorded source that is not the team re-roll, a use `reroll::use_team` does not decide;
 //! - a success with the overlay full (`Overlay::CAP`);
 //! - a step without a player or a keyword (the engine rolls, and its `add_hatred` fails);
@@ -34,7 +34,7 @@ use crate::props::prop;
 use crate::reroll::{self, action, has_unused_skill_with, source, team_offer_any, Offer};
 use crate::rules::{Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{ind, keyword, ov};
+use crate::state::{keyword, ov};
 use crate::steps::{Field, FieldKind};
 
 /// The player: slot + 1; 0 = none.
@@ -110,12 +110,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     match team_offer_any(pos, slot) {
         Offer::None if !pro => Flow::Next,
         Offer::Unknown => Flow::Unported,
-        offer => {
-            // The Team Mascot makes the offer one of several sources (not when it is closed:
-            // then Pro alone raised it).
-            if offer == Offer::Asked && pos.turn[!pos.g.home_playing as usize].inducements & ind::MASCOT != 0 {
-                return Flow::Unported;
-            }
+        _ => {
+            // With the Team Mascot too the step records "TRR": an accept that names the mascot
+            // spends it in `reroll::use_team` (the command's source first).
             reroll::set_action(&mut e.p[RR], 0, action::GETTING_EVEN);
             reroll::set_source(&mut e.p[RR], 0, source::TEAM);
             Flow::Continue
@@ -152,7 +149,7 @@ mod tests {
     use super::*;
     use crate::enums::SkillId;
     use crate::geom::Path;
-    use crate::state::Position;
+    use crate::state::{ind, Position};
 
     /// Dice in the order they are asked for.
     struct Fixed(&'static [i32], usize);
@@ -256,11 +253,25 @@ mod tests {
         assert_eq!(answer(&mut c, &mut e, crate::rules::act::USE_APOTHECARY), Flow::Next);
         assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 0));
         assert_eq!(answer(&mut c, &mut entry(3, HUMAN), crate::rules::act::USE_RE_ROLL), Flow::Unported);
-        // With the Team Mascot the offer is not held.
-        let mut c = ctx(&[1]);
-        c.pos.turn[0].rerolls = 1;
-        c.pos.turn[0].inducements = ind::MASCOT;
-        assert_eq!(run(&mut c, &mut entry(3, HUMAN)), Flow::Unported);
+        // With the Team Mascot (and no team re-roll left) the offer is raised with "TRR"; the
+        // accept that names the mascot rolls it (4 or more) and makes the roll again, a bare
+        // accept finds no team re-roll and goes on without a die.
+        for (named, rolls, calls, hated) in [
+            (reroll::named::TEAM_MASCOT, &[1, 4, 5][..], 3, true),
+            (reroll::named::TEAM_MASCOT, &[1, 3][..], 2, false),
+            (reroll::named::NONE, &[1][..], 1, false),
+        ] {
+            let mut c = Box::new(Ctx { pos: Position::blank(), dice: Fixed(rolls, 0), path: Path::EMPTY });
+            c.pos.g.home_playing = true;
+            c.pos.turn[0].inducements = ind::MASCOT;
+            let mut e = entry(3, HUMAN);
+            assert_eq!(run(&mut c, &mut e), Flow::Continue);
+            assert_eq!(e.p[RR], action::GETTING_EVEN | source::TEAM << 5);
+            c.pos.g.named_re_roll = named;
+            assert_eq!(answer(&mut c, &mut e, crate::rules::act::USE_RE_ROLL), Flow::Next);
+            assert_eq!((c.dice.main_calls(), c.pos.g.overlay.any()), (calls, hated), "{named:#x}");
+            assert_eq!(c.pos.turn[0].inducements & ind::MASCOT == 0, named != reroll::named::NONE);
+        }
         // Without a team re-roll he is not offered one.
         let mut c = ctx(&[1]);
         let mut e = entry(3, HUMAN);

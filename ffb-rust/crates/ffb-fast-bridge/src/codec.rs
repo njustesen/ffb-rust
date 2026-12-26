@@ -258,6 +258,7 @@ fields!(TurnData {
     biased_refs,
     mortuary_left,
     plague_regen_left,
+    pastries_left,
 });
 impl Fill for TurnData {
     const FILL: Self = TurnData::BLANK;
@@ -814,6 +815,7 @@ mod tests {
                 t.biased_refs = r.byte() as i8;
                 t.mortuary_left = r.byte() as i8;
                 t.plague_regen_left = r.byte() as i8;
+                t.pastries_left = r.byte() as i8;
             }
             q.g.status = GameStatus::ALL[r.below(GameStatus::COUNT as u64) as usize];
             q.g.turn_mode = TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize];

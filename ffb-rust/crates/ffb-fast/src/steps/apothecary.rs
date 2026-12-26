@@ -600,8 +600,11 @@ fn pastries_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut inj
     set_status(e, status::FRESH);
     let td = &mut ctx.pos.turn[!is_home_slot(defender) as usize];
     if td.inducements & ind::KNOCKOUT_RESERVE != 0 {
-        // One use left at most (the conversion and the purchase refuse more).
-        td.inducements &= !ind::KNOCKOUT_RESERVE;
+        // A use spent (`TurnData::pastries_left`); the bit goes with the last.
+        td.pastries_left = (td.pastries_left - 1).max(0);
+        if td.pastries_left == 0 {
+            td.inducements &= !ind::KNOCKOUT_RESERVE;
+        }
         if ctx.dice.d6(RollKind::Other) >= 2 {
             injury.base = RESERVE;
             injury.request = false;
@@ -1036,6 +1039,18 @@ mod tests {
         assert_eq!(pastries(&mut c, &mut e, P), Flow::Next);
         assert_eq!(c.pos.board.state(P), Some(PState(KNOCKED_OUT)));
         assert_eq!(c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE, 0);
+        // two uses: a failed roll offers them again with the one left, which a 2+ then uses
+        let mut c = fallen(&[1, 2]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        c.pos.turn[0].pastries_left = 2;
+        let (mut e, _) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_PASTRIES_USE);
+        assert_eq!(c.pos.turn[0].pastries_left, 1);
+        assert_ne!(c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE, 0);
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Next);
+        assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(RESERVE));
+        assert_eq!((c.pos.turn[0].pastries_left, c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE), (0, 0));
         // declined: an accepting UseApothecary keeps the dialog, the decline applies
         let mut c = fallen(&[]);
         c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;

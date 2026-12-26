@@ -1466,6 +1466,60 @@ inducement_same 1, forced 22, forced2 93, options2 170. Ledger merge (`r3_ledger
 164 / 178, skills 149 / 176, options 102 / 103, inducements 16 / 17. Speed: ratio 478,
 fastpath 87.5 %, 0 mismatches.
 
+## 12-26 Strong Passing Game, the named mascot, Pro for non-acting players, the pastries counter (start lane, fourth hand-back)
+
+- **Monstrous Mouth** (CatchScatterThrowIn): bb2025 Monstrous Mouth gives no CATCH re-roll
+  source (it is a pushback/chomp rule only), so its catcher catches like anyone else. The refusal
+  is gone; Consummate Professional stays unported.
+- **MoveDodge**: a command that names the Team Mascot is recorded as "Team Mascot". It uses the
+  code of The Ballista, which never re-rolls a dodge (`SRC_TEAM_MASCOT`). The bridge test checks
+  the engine's JSON name.
+- **Shadowing / Tentacles**: Pro belongs to the acting player only (`reroll::pro_available` is
+  `Some(false)` for anyone else), so a Pro shadower's or tentacler's failed roll stands.
+- **GettingEven**: an accept that names the mascot spends it (`use_team` spends the named source
+  first), so the mascot refusal is gone.
+- **Strong Passing Game** (Pass): the thrower's unused ST is added to a failed pass roll's result
+  when that changes the outcome. This covers both the dialog with the skill alone and the dialog
+  after a re-roll was declined or used. The `usingModifyingSkill` state is held in the
+  `SAFE_THROW_USED` word (`MOD_SHIFT`). A dump-off with the skill in play is unported.
+- **Intensive Training**: a drawn player with fewer than `TRAINABLE_SURE` skills to learn now
+  gets the dialog when he has nothing temporary (`Raise::zap_plain`), because his count is then
+  exact. A player with something temporary stays unported.
+- **Bretonnian Pastries**: new `TurnData::pastries_left` holds the uses left. It is in the codec,
+  in the state hash (one more word per team) and in its test. The start crate starts it at 0
+  (`BLANK`). A purchase sets it. `StepApothecary` spends a use and clears
+  `ind::KNOCKOUT_RESERVE` with the last one, so a failed roll offers the pastries again while a
+  use is left. The purchase and the conversion no longer refuse a second use. The conversion
+  refuses a KNOCKOUT_RESERVE inducement of another name, or a second one.
+
+forced2: 93 → 52 OUTs (CatchScatterThrowIn 20 → 0, GettingEven 5 → 0, Pass 7 → 0, MoveDodge 18
+→ 15, Tentacles 7 → 4). Of the 52:
+- 17 are the PassBlock-mode MoveDodge/Tentacles OUTs of the fast-core lane.
+- 12 are zaps of players with temporaries (EndTurn 6, SpecialEffect 6).
+- 8 are MissedPass Blast It and 4 are Prayer Intensive Training.
+options2 stays at 170: 160 of them are a first-team purchase the step refuses, likely more than
+one Team Mascot.
+
+Runs (`D:/ffb_fast/runs_start/r4_*`; 0 differences and 0 panics everywhere):
+
+| Set | Games | OUTs |
+|---|---|---|
+| full | 13,612 | 0 |
+| bias | | 2 |
+| skill_dir | | 10 |
+| options | | 2 |
+| star | | 113 |
+| inducement | | 5 |
+| inducement_same | | 1 |
+| forced | | 21 |
+| forced2 | | 52 |
+| options2 | | 170 |
+
+Ledger merge (`r4_ledger.txt`): steps 164 / 178, skills 150 / 176, options 102 / 103,
+inducements 16 / 17.
+
+Speed: ratio 471, fastpath 87.5 %, 0 mismatches.
+
 ## How to reproduce
 
 ```

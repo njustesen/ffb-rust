@@ -117,10 +117,13 @@ pub const FIELDS: &[Field] = &[
 
 /// The step's `reRollSource` names (index + 1): those of `reroll::SOURCE_NAMES` with the
 /// drive bonus re-roll a command names ("Drive Bonus ReRoll", recorded as the command gave it)
-/// in the last code, which is Mesmerising Dance there (it never re-rolls a dodge).
-pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Dodge", "Sure Feet", "Sure Hands", "Pass", "The Ballista", "Drive Bonus ReRoll"];
+/// in the last code, which is Mesmerising Dance there (it never re-rolls a dodge), and the Team
+/// Mascot a command names ("Team Mascot") in the code of The Ballista (no dodge re-roll either).
+pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Dodge", "Sure Feet", "Sure Hands", "Pass", "Team Mascot", "Drive Bonus ReRoll"];
 /// The [`SOURCE_NAMES`] value of "Drive Bonus ReRoll".
 pub const SRC_DRIVE_BONUS: i16 = 7;
+/// The [`SOURCE_NAMES`] value of "Team Mascot".
+pub const SRC_TEAM_MASCOT: i16 = 6;
 
 /// The source the engine step records for an accept (`handle_command_1121`: the command's
 /// source, else the bare accept's `bare`), as a [`SOURCE_NAMES`] value; `None` for a named
@@ -131,9 +134,10 @@ pub fn recorded_source(named: u16, bare: i16) -> Option<i16> {
         named::NONE => Some(bare),
         named::TEAM_RE_ROLL => Some(source::TEAM),
         named::DRIVE_BONUS => Some(SRC_DRIVE_BONUS),
+        named::TEAM_MASCOT => Some(SRC_TEAM_MASCOT),
         n if n & !0xff == named::SKILL && ((n & 0xff) as usize) < SkillId::COUNT => {
             let s = reroll::source_of_skill(SkillId::ALL[(n & 0xff) as usize]);
-            (s != source::NONE && s != source::MESMERISING_DANCE).then_some(s)
+            (s != source::NONE && s != source::MESMERISING_DANCE && s != source::THE_BALLISTA).then_some(s)
         }
         _ => None,
     }
@@ -1188,7 +1192,9 @@ mod tests {
         assert_eq!(recorded_source(named::DRIVE_BONUS, source::TEAM), Some(SRC_DRIVE_BONUS));
         assert_eq!(recorded_source(named::skill(SkillId::Dodge), source::TEAM), Some(source::DODGE));
         assert_eq!(recorded_source(named::skill(SkillId::SureFeet), source::TEAM), Some(source::SURE_FEET));
-        for n in [named::TEAM_MASCOT, named::PRO_ALONE, named::NO_SOURCE, named::skill(SkillId::MesmerisingDance), named::skill(SkillId::Block)] {
+        assert_eq!(recorded_source(named::TEAM_MASCOT, source::TEAM), Some(SRC_TEAM_MASCOT));
+        assert_eq!(SOURCE_NAMES[SRC_TEAM_MASCOT as usize - 1], "Team Mascot");
+        for n in [named::PRO_ALONE, named::NO_SOURCE, named::skill(SkillId::MesmerisingDance), named::skill(SkillId::TheBallista), named::skill(SkillId::Block)] {
             assert_eq!(recorded_source(n, source::TEAM), None, "{n:#x}");
         }
         // Such a name is recorded only when the step waits again: an accept naming a source

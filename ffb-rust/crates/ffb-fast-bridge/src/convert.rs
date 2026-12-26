@@ -180,9 +180,11 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
     mascot_uses_ok(&t.inducement_set)?;
     let (wizards, rocks) = spell_uses(&t.inducement_set)?;
     let (mortuary_left, plague_regen_left) = regeneration_uses(&t.inducement_set)?;
+    let pastries_left = pastries_uses(&t.inducement_set)?;
     Ok(TurnData {
         mortuary_left,
         plague_regen_left,
+        pastries_left,
         wizards,
         rocks,
         biased_refs: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::SPOT_FOUL), "biased referees")?,
@@ -251,13 +253,26 @@ fn mascot_uses_ok(set: &ffb_model::model::inducement_set::InducementSet) -> Resu
         if i.has_usage(Usage::CONDITIONAL_REROLL) && i.get_value() > 1 {
             return Err(format!("{} mascots bought", i.get_value()));
         }
-        // The Bretonnian Pastries (12-26): `StepApothecary` spends a use by clearing
-        // `ind::KNOCKOUT_RESERVE`, which holds only "a use left".
-        if i.has_usage(Usage::KNOCKOUT_RESERVE) && i.get_uses_left() > 1 {
-            return Err(format!("{} pastries uses left", i.get_uses_left()));
-        }
     }
     Ok(())
+}
+
+/// `TurnData::pastries_left`: the uses left of "bretonnianPastries" (0 without one). The entry
+/// refusal: an inducement of the usage KNOCKOUT_RESERVE by another name, or a second one
+/// (`knockout_reserve_service` would offer it).
+fn pastries_uses(set: &ffb_model::model::inducement_set::InducementSet) -> Result<i8, String> {
+    use ffb_model::inducement::usage::Usage;
+    let mut left = None;
+    for i in set.get_inducements() {
+        if !i.has_usage(Usage::KNOCKOUT_RESERVE) {
+            continue;
+        }
+        if i.type_id != "bretonnianPastries" || left.is_some() {
+            return Err(format!("an inducement {} of the usage KNOCKOUT_RESERVE", i.type_id));
+        }
+        left = Some(small(i.get_uses_left().max(0), "pastries uses")?);
+    }
+    Ok(left.unwrap_or(0))
 }
 
 /// `TurnData::wizards` and `TurnData::rocks`: the uses left of the inducement "wizard" (-1 for
@@ -1985,7 +2000,13 @@ mod tests {
         let mut obj = serde_json::Map::new();
         ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some("Drive Bonus ReRoll"), None);
         assert_eq!(obj["reRollSource"], move_dodge::SOURCE_NAMES[move_dodge::SRC_DRIVE_BONUS as usize - 1]);
-        assert_eq!(move_dodge::SOURCE_NAMES[..6], reroll::SOURCE_NAMES[..6]);
+        // ... and the Team Mascot a command names in the code of The Ballista (12-26: no dodge
+        // re-roll), the others as `SOURCE_NAMES`.
+        let mut obj = serde_json::Map::new();
+        ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some("Team Mascot"), None);
+        assert_eq!(obj["reRollSource"], move_dodge::SOURCE_NAMES[move_dodge::SRC_TEAM_MASCOT as usize - 1]);
+        assert_eq!(reroll::SOURCE_NAMES[move_dodge::SRC_TEAM_MASCOT as usize - 1], "The Ballista");
+        assert_eq!(move_dodge::SOURCE_NAMES[..5], reroll::SOURCE_NAMES[..5]);
         let mut obj = serde_json::Map::new();
         ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some("Team ReRoll"), None);
         assert_eq!(obj["reRollSource"], move_dodge::SOURCE_NAMES[source::TEAM as usize - 1]);

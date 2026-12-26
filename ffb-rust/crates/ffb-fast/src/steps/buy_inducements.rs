@@ -594,10 +594,8 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
     // Refused sets: more than one mascot or Weather Mage (the uses the held bits cannot count),
     // Bribery and Corruption (the leave's grant replaces it), a Josef Bugman with the types its
     // replacement adds.
-    // (And more than one Bretonnian Pastries: `ind::KNOCKOUT_RESERVE` holds one use, 12-26.)
     if n(ity::TEAM_MASCOT) > 1
         || n(ity::WEATHER_MAGE) > 1
-        || n(ity::BRETONNIAN_PASTRIES) > 1
         || counts[ity::BRIBERY_AND_CORRUPTION] >= 0
     {
         return false;
@@ -621,6 +619,7 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
         n(ity::WANDERING_APOTHECARIES),
         n(ity::PLAGUE_DOCTOR),
         n(ity::MORTUARY_ASSISTANT),
+        n(ity::BRETONNIAN_PASTRIES),
     ];
     if !sums.iter().all(|&v| fits(v)) {
         return false;
@@ -650,6 +649,8 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
     }
     if has(ity::BRETONNIAN_PASTRIES) {
         bits |= ind::KNOCKOUT_RESERVE;
+        // Its uses left (`TurnData::pastries_left`, 12-26).
+        td.pastries_left = sums[13] as i8;
     }
     if has(ity::TEAM_MASCOT) {
         bits |= ind::MASCOT | ind::CONDITIONAL_REROLL | ind::REROLL_CHEERING_FANS;

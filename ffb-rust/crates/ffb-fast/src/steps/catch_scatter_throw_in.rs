@@ -56,8 +56,8 @@
 //! on the edge (the engine step rolls and waits without a question); a ball in play
 //! without a coordinate; a catcher who is not under the ball after the catch choice (a
 //! catcher held from elsewhere); a diving catcher named who is not on the pitch;
-//! a failed catch roll of a catcher with Monstrous Mouth or Consummate Professional (another
-//! catch re-roll source, the modifier options), and, on the first attempt, of a catcher with
+//! a failed catch roll of a catcher with Consummate Professional (the modifier options; the
+//! bb2025 Monstrous Mouth is no catch re-roll source and catches as anyone), and, on the first attempt, of a catcher with
 //! Catch and Pro, of one with an unused single-die re-roll skill, of one whose Pro re-roll
 //! `reroll::pro_available` does not decide, or in a turn mode `crate::reroll` does not
 //! decide; a re-roll command other than the bare accept and the decline; the spiked ball's
@@ -494,8 +494,10 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             return Caught::Mode(mode::NONE);
         }
         let p = &pos.players[catcher as usize];
-        // Another skill with a catch re-roll source, the optional modifiers.
-        if p.has_skill(SkillId::MonstrousMouth) || p.has_skill(SkillId::ConsummateProfessional) {
+        // The optional modifiers. (The bb2025 Monstrous Mouth registers no CATCH re-roll source,
+        // `abstract_step_with_re_roll::skill_reroll_source` by edition: its catcher is any
+        // catcher without Catch, 12-26.)
+        if p.has_skill(SkillId::ConsummateProfessional) {
             return Caught::Unported;
         }
         if p.has_skill(SkillId::Catch) {
@@ -906,7 +908,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             let catcher = (e.p[CATCHER] - 1) as Slot;
             let pos = &ctx.pos;
             let p = &pos.players[catcher as usize];
-            if p.has_skill(SkillId::MonstrousMouth) || p.has_skill(SkillId::ConsummateProfessional) {
+            if p.has_skill(SkillId::ConsummateProfessional) {
                 return Flow::Unported;
             }
             if p.has_skill(SkillId::Catch) {
