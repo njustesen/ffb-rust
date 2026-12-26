@@ -1285,15 +1285,16 @@ fn shared_table(
 pub(crate) type TableGrant = Option<(ffb_fast::players::Grant, PlayerData)>;
 
 /// `TableX::build` (or `build_granted` over the table without the enhancement) with every table
-/// leaked (kept for the life of the process).
+/// kept for the life of the process, once per content (`ffb_fast_start::game_start::keep_table`,
+/// the store the fast core's own tables go to: `players::derive`).
 pub(crate) fn keep_table(
     players: &Table,
     raise: &ffb_fast::players::Raise,
     grant: TableGrant,
 ) -> Result<&'static TableX, String> {
-    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
     match grant {
-        None if *raise == ffb_fast::players::Raise::NONE => Ok(Box::leak(Box::new(TableX::plain(*players)))),
+        None if *raise == ffb_fast::players::Raise::NONE => Ok(keep(TableX::plain(*players))),
         None => TableX::build(players, raise, keep).ok_or_else(|| "raise candidates out of range".to_string()),
         Some((g, d)) => {
             let mut t = *players;
@@ -1305,13 +1306,14 @@ pub(crate) fn keep_table(
     }
 }
 
-/// `TableX::build_wisdom` over the table without the Wisdom grant, every table leaked.
+/// `TableX::build_wisdom` over the table without the Wisdom grant, every table kept as
+/// [`keep_table`] keeps them.
 pub(crate) fn keep_wisdom_table(
     players: &Table,
     raise: &ffb_fast::players::Raise,
     (w, d): (ffb_fast::players::Grant, PlayerData),
 ) -> Result<&'static TableX, String> {
-    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
     let mut t = *players;
     t[w.slot as usize] = d;
     let base = keep_table(&t, raise, None)?;
@@ -1327,13 +1329,14 @@ pub(crate) fn players_of(t: &'static TableX) -> Players {
     if !ffb_fast::players::remake_set() {
         ffb_fast::players::set_remake(remake);
     }
+    ffb_fast::players::set_keep(ffb_fast_start::game_start::keep_table);
     static GRANTS: std::sync::Mutex<Option<HashMap<usize, Option<&'static ffb_fast::players::Grants>>>> = std::sync::Mutex::new(None);
     let root = if t.grant.is_some() || t.wisdom.is_some() { t.base() } else { Some(t) };
     let Some(root) = root else { return Players::shared(t) };
     let mut all = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
     let all = all.get_or_insert_with(HashMap::new);
     let g = *all.entry(root as *const TableX as usize).or_insert_with(|| {
-        let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+        let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
         ffb_fast::players::build_grants(root, keep).map(|g| &*Box::leak(Box::new(g)))
     });
     Players::with_grants(t, g)

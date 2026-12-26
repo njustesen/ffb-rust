@@ -407,6 +407,25 @@ fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
     }
 }
 
+/// The store of every players' table (`ffb_fast::players::set_keep`): one table per content
+/// (`TableX::same`) for the life of the process, so positions that hold the same players refer
+/// to the same table, whichever way they came to it (the table of a match, a raise, a grant, the
+/// fast core's own `players::derive`, the bridge's conversion), and hash the same. The bridge
+/// stores its tables here too.
+pub fn keep_table(x: TableX) -> &'static TableX {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static KEPT: Mutex<Option<HashMap<u64, Vec<&'static TableX>>>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let bucket = kept.get_or_insert_with(HashMap::new).entry(x.content_hash()).or_default();
+    if let Some(t) = bucket.iter().find(|t| t.same(&x)) {
+        return *t;
+    }
+    let t: &'static TableX = Box::leak(Box::new(x));
+    bucket.push(t);
+    t
+}
+
 /// The table of a match with its raise candidates, made once per content for the life of the
 /// process (`convert::shared_table` without a grant), with the grants of its root
 /// (`convert::players_of`).
@@ -421,19 +440,19 @@ pub fn shared_players(players: &Table, raise: &Raise) -> Result<Players, String>
     if !ffb_fast::players::remake_set() {
         ffb_fast::players::set_remake(|t, r| shared_players(t, r).ok());
     }
+    ffb_fast::players::set_keep(keep_table);
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((t, g)) = tables.iter().rev().find(|(t, _)| t.t == *players && t.raise == *raise && t.grant.is_none() && t.wisdom.is_none()) {
         return Ok(Players::with_grants(t, *g));
     }
-    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut keep_table;
     // (`convert::shared_table`: a match that raises nobody and holds no hire view keeps the plain
     // table.)
     let t: &'static TableX = if *raise == Raise::NONE {
-        Box::leak(Box::new(TableX::plain(*players)))
+        keep_table(TableX::plain(*players))
     } else {
         TableX::build(players, raise, keep).ok_or("raise candidates out of range")?
     };
-    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
     let g = build_grants(t, keep).map(|g| &*Box::leak(Box::new(g)));
     tables.push((t, g));
     Ok(Players::with_grants(t, g))
@@ -852,6 +871,63 @@ mod tests {
         assert_eq!(a.hash(), b.hash());
         // The fork taken while zapped still holds its zap.
         assert_eq!(c.pos().players[frog as usize], zapped(&orig));
+    }
+
+    /// A grant made in one fork never reaches its sibling, and grants work in any table: one fork
+    /// raises and then grants (Incorporeal's avoid-dodging enhancement in the table the raise led
+    /// to), its sibling grants and then raises; neither changes the source or a third fork, both
+    /// end at the same table (kept once per content) and hash the same, and taking the grant
+    /// away leads back to the table the raise alone made in a fourth fork.
+    #[test]
+    fn a_grant_in_one_fork_never_reaches_its_sibling_and_works_in_a_raised_table() {
+        use ffb_fast::enums::SkillId;
+        let home = TeamSpec::lineman("home", "lineman");
+        let away = TeamSpec::lineman("away", "lineman");
+        let (mut g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 3).unwrap();
+        let ghost: Slot = 3;
+        let free = (0..TEAM_SLOTS).find(|s| g.pos().players[*s] == PlayerData::EMPTY).unwrap() as Slot;
+        {
+            let pos = &mut g.parts_mut().1.pos;
+            let mut t = *pos.players;
+            let mut s = *t[ghost as usize].skills();
+            s.insert(SkillId::Incorporeal);
+            t[ghost as usize].set_skills(s);
+            let mut r = *pos.players.raise();
+            r.held[0] = true;
+            r.n[0] = 1;
+            r.slot[0] = free;
+            r.cands[0][0] = t[0];
+            pos.players = shared_players(&t, &r).unwrap();
+        }
+        let (mut a, mut b, c, mut d) = (g.clone(), g.clone(), g.clone(), g.clone());
+        let src = g.pos().players.identity();
+        // Raise, then grant.
+        {
+            let p = &mut a.parts_mut().1.pos.players;
+            assert!(p.add(0, 0));
+            assert!(p.grant_tracked(ghost));
+        }
+        assert_eq!(a.pos().players.grant(), Some(ffb_fast::players::Grant { slot: ghost, skill: SkillId::Incorporeal }));
+        assert_eq!(a.pos().players[free as usize], g.pos().players[0]);
+        assert_eq!((b.pos().players.identity(), c.pos().players.identity()), (src, src));
+        assert_ne!(a.hash(), b.hash());
+        // Grant, then raise: the same table, the same game.
+        {
+            let p = &mut b.parts_mut().1.pos.players;
+            assert!(p.grant_tracked(ghost));
+            assert!(p.add(0, 0));
+        }
+        assert_eq!(a.pos().players.identity(), b.pos().players.identity());
+        assert_eq!(a.hash(), b.hash());
+        assert_eq!((g.pos().players.identity(), c.pos().players.identity()), (src, src));
+        assert_eq!(c.hash(), g.hash());
+        // The grant taken away: the table of the raise alone.
+        assert!(d.parts_mut().1.pos.players.add(0, 0));
+        assert!(a.parts_mut().1.pos.players.ungrant());
+        assert_eq!(a.pos().players.identity(), d.pos().players.identity());
+        assert_eq!(a.hash(), d.hash());
+        // The sibling keeps its grant.
+        assert!(b.pos().players.grant().is_some());
     }
 
     /// Advancements as `make_team_from_file` adds them: a skill held once, the stat increases

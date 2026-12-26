@@ -383,6 +383,20 @@ struct SelfplayStats {
     findings: Vec<String>,
 }
 
+/// The report's class of a listed code the engine played while the fast core halted (not at a
+/// decision, the game not over). The fast core's stack ran empty and the engine has no prompt
+/// after the code either: both engines stalled at the same place (class B, as
+/// `docs/fast/LEGAL_ACTIONS.md` classes them), no fault of the fast core. Any other halt, or an
+/// engine that goes on with a prompt: the fast core's fault (class A). Only the label: what is
+/// compared and played is the same either way.
+fn end_label(h: Halt, engine_prompt_after: bool) -> String {
+    if h == Halt::Empty && !engine_prompt_after {
+        "fast core Empty, engine without a prompt after it (class B: both stalled)".into()
+    } else {
+        format!("fast core {h:?}, engine plays it (fast-core fault)")
+    }
+}
+
 static SP: Mutex<Option<SelfplayStats>> = Mutex::new(None);
 const FINDINGS: usize = 400;
 
@@ -508,8 +522,8 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
                                 st.listed_played += 1;
                             }
                             (Ok(()), h) => {
-                                *st.ends.entry(format!("fast core {h:?}, engine plays it (fast-core fault)")).or_default() += 1;
                                 let prompt = g.current_prompt().map(|p| format!("{p:?}").chars().take(160).collect::<String>());
+                                *st.ends.entry(end_label(h, prompt.is_some())).or_default() += 1;
                                 st.findings.push(format!("FAST {head}: fast {h:?}, engine plays it (prompt after: {prompt:?})"));
                                 fast = None;
                                 played = Some(ea);
@@ -631,4 +645,22 @@ pub fn report() -> String {
         writeln!(out, "SAMPLE {s}").unwrap();
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The self-play report's ends: the fast core's empty stack where the engine has no prompt
+    /// after the code either is class B (both stalled); an empty stack where the engine goes on,
+    /// or an unported step, is the fast core's fault.
+    #[test]
+    fn an_empty_stack_with_no_engine_prompt_is_class_b() {
+        let b = end_label(Halt::Empty, false);
+        assert!(b.contains("class B") && !b.contains("fault"), "{b}");
+        assert_eq!(end_label(Halt::Empty, true), "fast core Empty, engine plays it (fast-core fault)");
+        let u = end_label(Halt::Unported(ffb_fast::enums::StepId::Pass), false);
+        assert!(u.contains("fast-core fault") && u.contains("Unported(Pass)"), "{u}");
+        assert!(end_label(Halt::Overflow, false).contains("fast-core fault"));
+    }
 }

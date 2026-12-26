@@ -859,9 +859,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The throw and the hand-over of a player that declared the MOVE form: only StepInitMoving
     // reads them here.
-    // The throw also answers the wait of StepInitPassing.
+    // The throw also answers the wait of StepInitPassing, and StepInitSelecting's CLIENT_PASS
+    // (the parked thrower's throw, `init_selecting::command`).
     if matches!(a.kind, crate::rules::act::HAND_OFF | crate::rules::act::FOUL) && e.step != StepId::InitMoving
-        || a.kind == crate::rules::act::PASS && !matches!(e.step, StepId::InitMoving | StepId::InitPassing | StepId::Pass)
+        || a.kind == crate::rules::act::PASS
+            && !matches!(e.step, StepId::InitMoving | StepId::InitPassing | StepId::Pass | StepId::InitSelecting)
     {
         return Flow::Unported;
     }

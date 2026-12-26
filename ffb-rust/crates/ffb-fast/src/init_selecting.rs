@@ -465,6 +465,41 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             fx.publish(ParamKey::BlockTargets, a.a as i32);
             flow
         }
+        // CLIENT_PASS (`Action::Pass { coord }`, bb2025 shared StepInitSelecting :256-277 with
+        // TURN_ACTION_LIMIT and PASS_RANGE_GUARD): the throw of the acting player (a PASS_MOVE
+        // player who parked, the pass after Treacherous). The pass action (a Hail Mary pass or
+        // bomb, or a bomb, keeps its own) must be allowed, else the step keeps waiting; the
+        // action becomes PASS, it is dispatched straight to the end of the step, and the square
+        // is published when it is in range. Without an acting player, `execute_step`.
+        act::PASS => {
+            let pos = &mut ctx.pos;
+            let slot = pos.acting.slot;
+            if slot == NO_SLOT {
+                return execute_step(pos, e, fx, NO_PLAYER, false);
+            }
+            let target = Coord::unpack(a.a);
+            let pass_action = match pos.acting.action {
+                Some(pa @ (PlayerAction::HailMaryPass | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb)) => pa,
+                _ => PlayerAction::Pass,
+            };
+            if !limits::allows(pos, slot, Some(pass_action)) {
+                return Flow::Continue;
+            }
+            if pass_action == PlayerAction::Pass && change_player_action(pos, slot, PlayerAction::Pass, false).is_err() {
+                return Flow::Unported;
+            }
+            fx.publish(ParamKey::DispatchPlayerAction, pass_action as i32);
+            // `PassRangeService::ignores_client_pass` (after the change: the action read is the
+            // dispatched one): a Hail Mary is in range with any square, any other throw needs the
+            // thrower's square and a passing distance.
+            let from = pos.board.coord(slot);
+            let in_range = matches!(pass_action, PlayerAction::HailMaryPass | PlayerAction::HailMaryBomb)
+                || crate::passing::pass_distance(pos, from, target).is_some();
+            if in_range {
+                fx.publish(ParamKey::TargetCoordinate, target.pack() as i32);
+            }
+            Flow::Goto(Label::from_u8(e.p[GOTO_ON_END] as u8))
+        }
         act::END_TURN => {
             if rage_player(&ctx.pos) {
                 return Flow::Unported;
@@ -2119,6 +2154,49 @@ mod tests {
         // An unknown kind, or another step: refused.
         let bad = Action::new(act::ACTIVATE_SKILL_MOVE, ATT as i16, 3);
         assert_eq!(command(&mut game(), &mut step(), &bad, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// The CLIENT_PASS arm (step_init_selecting.rs :1264-1308; its test
+    /// `bomb_rethrow_waits_for_client_pass`, :3242-3276): the parked PASS_MOVE player's throw
+    /// becomes PASS and is dispatched straight to EndSelecting with the square; out of range the
+    /// dispatch goes alone; a Hail Mary keeps its own action and any square; without an acting
+    /// player `execute_step` runs (nothing to dispatch: the step waits).
+    #[test]
+    fn a_client_pass_of_the_parked_thrower_is_dispatched() {
+        let target = Coord::new(8, 5);
+        let mut c = game();
+        crate::acting::set_player(&mut c.pos, ATT, PlayerAction::PassMove);
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::PASS, target.pack(), 0);
+        assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(
+            published(&fx),
+            vec![(ParamKey::DispatchPlayerAction, PlayerAction::Pass as i32), (ParamKey::TargetCoordinate, target.pack() as i32)]
+        );
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Pass));
+        assert_eq!(c.dice.calls, 0);
+        // Out of range: the dispatch alone.
+        let mut c = game();
+        crate::acting::set_player(&mut c.pos, ATT, PlayerAction::PassMove);
+        let mut fx = Box::new(Fx::new());
+        let far = Action::new(act::PASS, Coord::new(25, 5).pack(), 0);
+        assert_eq!(command(&mut c, &mut step(), &far, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::Pass as i32)]);
+        // A Hail Mary pass keeps its action, any square is in range.
+        let mut c = game();
+        crate::acting::set_player(&mut c.pos, ATT, PlayerAction::HailMaryPass);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut step(), &far, &mut fx), Flow::Goto(Label::END_SELECTING));
+        assert_eq!(
+            published(&fx),
+            vec![(ParamKey::DispatchPlayerAction, PlayerAction::HailMaryPass as i32), (ParamKey::TargetCoordinate, Coord::new(25, 5).pack() as i32)]
+        );
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::HailMaryPass));
+        // Nobody acting: `execute_step` with nothing to dispatch.
+        let mut c = game();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Continue);
+        assert!(published(&fx).is_empty());
     }
 
     /// `skip_inactive_selection`: a player who is not active, or of the other team, changes

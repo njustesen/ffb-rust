@@ -6,6 +6,55 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 Grants on any table, the parked thrower's CLIENT_PASS, the chainsaw on Ball & Chain (m28)
+
+Grants on a raised table: `players::derive(from, Change, keep)` builds the table one change
+away (a tracked enhancement, a Wisdom grant, a raise) from ANY table, and every derived table
+goes through one content-interning store (`ffb_fast_start::game_start::keep_table`, keyed by
+`TableX::content_hash`, equality `TableX::same`; set as `players::set_keep` by
+`shared_players` and `convert::players_of`). Tables stay immutable statics; equal content is
+one table, so a raise then a grant and a grant then a raise reach the same pointer (same
+state hash); a fork copies only the `Players` pointer, so a sibling never sees it. The
+prepared `Grants` of a root are now `derive` results. A granted table's `base` is the base
+root's descendant at the same raise cell (ungrant works on raised tables). No new Position
+byte, codec unchanged. New refusal: a raise into the granted player's own slot. Tests:
+`a_grant_and_a_raise_reach_the_same_table_in_either_order` (players.rs),
+`a_grant_in_one_fork_never_reaches_its_sibling_and_works_in_a_raised_table` (game_start.rs).
+
+StepInitSelecting's CLIENT_PASS (the parked thrower's throw, engine
+`step_init_selecting.rs:1264-1308`) is ported (`init_selecting::command`, the act-kind gate in
+`steps/mod.rs` lets PASS reach InitSelecting); the three forced "PassBlock: the thrower's old
+player state is not in the stack JSON" OUTs were re-entries after that refusal and are gone
+with it. The PassBlock old state itself is still not loadable: the engine keeps
+`old_acting_player_state` and the dump-off snapshot as StepPassBlock instance fields with no
+JSON key, so loading it needs a view/cache change (slow key, full re-record).
+`injury::handle_chainsaw(_modified)` takes a Ball & Chain defender (`ball_and_chain_props`):
+the chainsaw type does not place a failed armour prone, so he rolls armour; his stun is a
+knock-out without an apothecary (`evaluated_converting`). The engine self-play report's
+"fast core Empty, engine without a prompt after it" is class B (`legal_bridge::end_label`).
+
+Conversion key `97fcf4599a269993` (was `7d47a9686da4818e`): every set reconverted. 0
+differences, 0 panics everywhere.
+
+| set | OUTs m27 | OUTs m28 |
+|---|---|---|
+| full | 0 | 0 |
+| bias | 1 | 0 |
+| skill_dir | 1 | 1 (Jump) |
+| options | 1 | 0 |
+| star | 39 | 37 (RightStuff 8, CatchOfTheDay 8, MissedPass 8, Pass 5, EndTurn 4, Jump 4) |
+| inducement | 5 | 5 (MissedPass 4, TrapDoor) |
+| inducement_same | 1 | 1 (TrapDoor) |
+| forced | 7 | 2 (LookIntoMyEyes 2) |
+| forced2 | 33 | 33 |
+| options2 | 9 | 9 |
+
+Stand-alone full matrix (`m28_standalone_full`): 13,612 games, 0 differences, 0 OUTs, 0
+panics, 123 stops. `--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches. Engine
+self-play (`m28_selfplay`, 720 games): 0 out of sync, 698 over, 22 class B. Speed (×2):
+apply_mean 157.8 / 118.4 ns, engine alone 77.2 / 63.3 µs (ratio 489 / 535), FASTPATH 87.5 %,
+0 mismatches; sizes unchanged.
+
 ## 12-26 The legal, start and inducement lanes merged into fast-core (m27)
 
 Merged: `fast-core-legal` (the PASS_BLOCK re-roll team: `reroll::choice` with
