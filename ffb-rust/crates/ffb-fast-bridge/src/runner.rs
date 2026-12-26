@@ -916,6 +916,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         if e.step == StepId::ApplyKickoffResult && key == "playerIdsSelected" {
             continue;
         }
+        // Loaded after the fields into `Entry::phase` (`end_selecting_defender`).
+        if e.step == StepId::EndSelecting && key == "blockDefenderId" {
+            continue;
+        }
         // A field the payload does not hold (listed in the step's `UNSET` or not known at all).
         if !unset(v) {
             return Err(format!("{:?}.{key} is set", e.step));
@@ -1214,7 +1218,25 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     if e.step == StepId::ApplyKickoffResult {
         e.p[ffb_fast::steps::kickoff::apply_kickoff_result::SELECTED] = kickoff_selected(obj, &e, map)?;
     }
+    if e.step == StepId::EndSelecting {
+        e.phase = end_selecting_defender(obj, map)?;
+    }
     Ok(e)
+}
+
+/// `StepEndSelecting.blockDefenderId` as the fast step holds it: `Entry::phase`, slot + 1 (0 =
+/// none; `end_selecting::set_param` with BLOCK_DEFENDER_ID). It is set while a step between
+/// InitSelecting and EndSelecting waits after a block declared with its defender (the Animal
+/// Savagery roll of a composite BLOCK declaration).
+fn end_selecting_defender(obj: &serde_json::Map<String, Value>, map: &SlotMap) -> Result<u8, String> {
+    match obj.get("blockDefenderId") {
+        None | Some(Value::Null) => Ok(0),
+        Some(Value::String(id)) if id.is_empty() => Ok(0),
+        Some(v) => {
+            let slot = v.as_str().and_then(|id| map.slot(id)).ok_or_else(|| format!("EndSelecting.blockDefenderId: {v}"))?;
+            Ok(slot + 1)
+        }
+    }
 }
 
 /// The `stepParameterKeys` of a ConsumeParameter or a BlockRollMultiple: the eight block keys
@@ -2710,6 +2732,8 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         StepId::EndTurn => e.phase & ffb_fast::steps::end_turn::PH_LOADED,
         // Whether the block keys are consumed after each evaluation.
         StepId::BlockRollMultiple => e.phase & ffb_fast::steps::multi_block::block_roll_multiple::PH_CONSUME,
+        // The block defender (`blockDefenderId`, slot + 1).
+        StepId::EndSelecting => e.phase,
         _ => 0,
     };
     let same = |a: &Entry, b: &Entry| {
@@ -3525,6 +3549,18 @@ mod tests {
         let ld = |step, json| load_payload(&OracleStep { entry: Entry::new(step), json }, &map).unwrap();
         let e = ld(StepId::EndSelecting, json!({"checkForgo": true, "thrownPlayerId": id}));
         assert_eq!(e.p[es::CHECK_FORGO], 1 | 3 << 1);
+        // The block defender of a composite BLOCK declaration, held while the Animal Savagery
+        // roll waits (engine self-play lizardman v skaven seed 61157 decision 51): `Entry::phase`,
+        // slot + 1, as `end_selecting::set_param` keeps it; none is 0; an unknown id refuses.
+        let e = ld(StepId::EndSelecting, json!({"blockDefenderId": id, "dispatchPlayerAction": "block"}));
+        assert_eq!((e.phase, e.p[es::DISPATCH]), (3, es::dispatch_word(Some(ffb_fast::enums::PlayerAction::Block))));
+        let mut set = Entry::new(StepId::EndSelecting);
+        let p = ffb_fast::machine::Param { key: ffb_fast::enums::ParamKey::BlockDefenderId, v: 2 };
+        assert_eq!(es::set_param(&mut set, &p), ffb_fast::machine::Recv::Consumed);
+        assert_eq!(set.phase, e.phase);
+        assert_eq!(ld(StepId::EndSelecting, json!({"blockDefenderId": null})).phase, 0);
+        let unknown = OracleStep { entry: Entry::new(StepId::EndSelecting), json: json!({"blockDefenderId": "nobody"}) };
+        assert!(load_payload(&unknown, &map).is_err());
         let e = ld(
             StepId::InitThrowTeamMate,
             json!({"thrownPlayerId": id, "targetCoordinate": [3, 4], "endTurn": false, "endPlayerAction": true, "isKickedPlayer": false}),

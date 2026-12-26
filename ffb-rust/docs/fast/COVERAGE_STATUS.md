@@ -6,6 +6,49 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 The legal, start and inducement lanes merged into fast-core (m27)
+
+Merged: `fast-core-legal` (the PASS_BLOCK re-roll team: `reroll::choice` with
+`mode_undecided`, `on_re_roll_team`, `re_roll_turn_at`; the stored pass result), then
+`fast-core-start` (pastries counter, Strong Passing Game over a stored result, Monstrous Mouth
+catch, named mascot, Pro for a non-acting player), then `fast-core-ind` (the failed
+Regeneration's re-roll offer: one unused single-die skill raises it, Pro is never listed).
+Collisions checked: action kinds, injury kinds, apothecary statuses (7 in 3 bits), pregame bits,
+`PlayerData` 160 bytes with Hatred and the Raise fields (codec and its randomized test);
+data25 regenerated, unchanged. One fix: an engine `StepEndSelecting` holding
+`blockDefenderId` (a composite BLOCK declaration whose Animal Savagery roll waits) is loaded
+into `Entry::phase` as `set_param` keeps it and compared (`runner::end_selecting_defender`;
+engine self-play lizardman v skaven seed 61157 decision 51 was the one position difference).
+
+Every set was recorded live first (the merges changed the slow key: `CACHEMISS no recording`
+everywhere), then replayed from the cache on the final code (`m27b_<set>`, 100 % hits, the same
+figures). `--ledger --cache D:/ffb_fast/cache2`, `--agent both`, conversion key
+`7d47a9686da4818e`: 0 differences, 0 panics everywhere.
+
+| set | games | slow key | OUTs m26 | OUTs m27 |
+|---|---|---|---|---|
+| full | 13,612 | afd7d2349f4804c7 | 0 | 0 |
+| bias | 492 | 272028726c010ea3 | 1 | 1 (BlockChainsaw) |
+| skill_dir | 862 | 4853473c7b1ad82f | 8 | 1 (Jump) |
+| options | 1,000 | afd7d2349f4804c7 | 2 | 1 (BlockChainsaw) |
+| star | 6,560 | 4853473c7b1ad82f | 120 | 39 (RightStuff 8, CatchOfTheDay 8, MissedPass 8, Pass 5, EndTurn 4, Jump 4) |
+| inducement | 200 | 62a655452a506c17 | 7 | 5 (MissedPass 4, TrapDoor) |
+| inducement_same | 20 | bc19aeec3e03148e | 1 | 1 (TrapDoor) |
+| forced | 720 | b3585cd9e60bf3b6 | 13 | 7 (PassBlock old state 3, InitSelecting 2, LookIntoMyEyes 2; MoveDodge 5 gone) |
+| forced2 | 760 | 62a655452a506c17 | 1,185 | 33 (MissedPass 8, EndTurn 6, SpecialEffect 6, Prayer 4, Tentacles 4) |
+| options2 | 280 | 62a655452a506c17 | 9 | 9 (MissedPass 4, ThrowARock 2, ApothecaryMultiple 2, DropFallingPlayers) |
+
+Ledger (`m27_ledger.tsv`): steps 165 / 178, skills 150 / 176, options 102 / 103, stars 63 / 63,
+inducements 16 / 17, prayers 16 / 16, kick-off results 11 / 11, prompts never native 2 of 88.
+Stand-alone full matrix (`m27_standalone_full`, 6 threads): 13,612 games, 0 differences, 0
+OUTs, 0 panics, 123 stops. `--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches.
+`--legal-oracle` on skill_dir: 655,160 checks, 655,152 equal, extra refused 0, extra unported 8.
+Engine self-play (`m27_selfplay2`, 720 games of `f1_matchups18.txt`): 0 position differences,
+0 out of sync, 698 over, 22 ends with the fast core Empty and the engine without a prompt (the
+legal lane's 22). Speed (lineman v lineman, seeds 1-20, ×100): apply_mean 273.7 / 216.0 ns,
+engine alone 115.8 / 99.5 µs (ratio 423 / 461; the first run on a busier machine), FASTPATH
+87.5 %, 0 mismatches; sizes unchanged (Position 4,520, Machine 3,368, Ctx 4,648).
+
 ## 12-26 StepApothecaryMultiple's apothecary, a bought Bribery and Corruption (fast-core lane m26)
 
 Ported in `StepApothecaryMultiple` (`steps/multi_block.rs`): the Regeneration roll of each

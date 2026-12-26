@@ -28,8 +28,9 @@
 //!
 //! Also ported: the dispatch of BLOCK (the Block sequence, with the defender InitSelecting
 //! published). The defender has no payload word: it is kept in `Entry::phase` as slot + 1
-//! (0 = none), and `blockDefenderId` stays in `UNSET`, so a stack whose EndSelecting holds a
-//! defender is not entered (natively the step runs in the pass that gives it the defender).
+//! (0 = none), and `blockDefenderId` stays in `UNSET`: the bridge loads it into the phase itself
+//! (`runner::end_selecting_defender`) and compares it, for a step between InitSelecting and
+//! EndSelecting that waits after a block declared with its defender (an Animal Savagery roll).
 //!
 //! Payload: end turn, end player action with the gaze victim (the Move and BlitzMove sequences
 //! get it with the parameters; Blood Lust forgets it for a GAZE), the action to dispatch, the
