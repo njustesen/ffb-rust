@@ -51,6 +51,13 @@ pub fn proto(p: &Player) -> String {
     for s in p.all_skill_ids() {
         skills.insert(ffb_fast::enums::SkillId::from_u8(s as u8));
     }
+    // (`game_start::trainable` reads `skills` for the starting and extra skills
+    // `convert::trainable` reads.)
+    let mut own = ffb_fast::state::SkillSet::EMPTY;
+    for s in p.starting_skills.iter().chain(p.extra_skills.iter()) {
+        own.insert(ffb_fast::enums::SkillId::from_u8(s.skill_id as u8));
+    }
+    assert!(own == skills, "{}: all_skill_ids is not the starting and extra skills", p.id);
     let keywords: Vec<String> = p.keywords.clone();
     let get_even: Vec<String> = p.keywords.iter().filter(|k| newest_keyword(k).is_can_get_even_with()).cloned().collect();
     let mut hates: Vec<String> = Vec::new();
@@ -76,10 +83,17 @@ pub fn proto(p: &Player) -> String {
         }
     }
     let i8v = |v: i32, what: &str| -> i8 { i8::try_from(v).unwrap_or_else(|_| panic!("{}: {what} = {v}", p.id)) };
+    let start: Vec<String> = p
+        .starting_skills
+        .iter()
+        .map(|e| format!("({}, {:?})", e.skill_id as u8, e.value.as_deref()))
+        .collect();
+    let start = format!("&[{}]", start.join(", "));
+    let categories = p.skill_categories_normal.iter().fold(0u16, |m, c| m | 1 << (*c as u8));
     format!(
         "Proto {{ stats: [{}, {}, {}, {}, {}], base_agility: {}, base_strength: {}, skills: [{:#x}, {:#x}, {:#x}, {:#x}], \
          lineman: {}, thrall: {}, can_pass: {}, niggling: {}, mighty_blow: {}, blood_lust: {}, weapon_penalty: {}, loner: {}, \
-         star: {}, keywords: {}, get_even: {}, hates: {}, animosity: {animosity}, animosity_all: {animosity_all}, animosity_parts: {} }}",
+         star: {}, keywords: {}, get_even: {}, hates: {}, animosity: {animosity}, animosity_all: {animosity_all}, animosity_parts: {}, start: {start}, categories: {categories:#x} }}",
         i8v(p.movement_with_modifiers(), "MA"),
         i8v(p.strength_with_modifiers(), "ST"),
         i8v(p.agility_with_modifiers(), "AG"),
@@ -139,19 +153,258 @@ fn str_list(v: &[&str]) -> String {
     format!("&[{}]", parts.join(", "))
 }
 
+/// The skills (`SKILLS`, by discriminant), the names `SkillId::from_class_name` resolves
+/// (`SKILL_KEYS` and the two lists before it), each skill's player modifier checked against
+/// `game_start::raise_stat` on every position.
+fn skill_section(s: &mut String, rosters: &[ffb_model::data::roster_json::RosterJson]) {
+    use crate::enum_maps::SKILL_IDS;
+    use ffb_fast_start::tables::skill_flag as f;
+    use ffb_model::model::property::named_properties::NamedProperties as NP;
+    use ffb_model::model::skill_def::SkillWithValue;
+    let rules = Rules::Bb2025;
+    let mut probes: Vec<Player> = Vec::new();
+    for rj in rosters {
+        for pos in rj.positions.iter().chain(rj.infamous_staff.iter()) {
+            let rp = ffb_model::data::loader::position_json_to_roster_position(pos, &rj.id, rj.undead, rules);
+            probes.push(Player::from_position("p", "p", 1, &rp));
+        }
+    }
+    let stats = |p: &Player| [p.movement, p.strength, p.agility, p.passing, p.armour];
+    // The skills of the ruleset (`SkillFactory::get_skills` with `name_in`), as `convert::trainable`.
+    let ruleset: Vec<SkillId> = {
+        use ffb_model::factory::skill_factory::SkillFactory;
+        SkillFactory::new().get_skills().filter(|s| SkillFactory::name_in(rules, *s).is_some()).collect()
+    };
+    let mut rows = Vec::new();
+    for (i, (e, _)) in SKILL_IDS.iter().enumerate() {
+        assert_eq!(*e as usize, i, "SKILL_IDS is in discriminant order");
+        let mut flags = 0u8;
+        let props = e.properties();
+        if props.contains(&NP::GETS_SENT_OFF_AT_END_OF_DRIVE) {
+            flags |= f::SENT_OFF;
+        }
+        if props.contains(&NP::HAS_TO_ROLL_TO_USE_TEAM_REROLL) {
+            flags |= f::LONER;
+        }
+        if props.contains(&NP::HAS_TO_ROLL_TO_PASS_BALL_ON) {
+            flags |= f::PASS_BALL_ON;
+        }
+        if e.properties_for(rules).contains(&NP::CAN_REROLL_SINGLE_SKULL) {
+            flags |= f::SINGLE_SKULL;
+        }
+        // `Player::get_skill_int_value`'s ROLL evaluators.
+        if matches!(e, SkillId::Loner | SkillId::SecretWeapon | SkillId::HypnoticGaze | SkillId::BloodLust) {
+            flags |= f::ROLL;
+        }
+        // The stat the skill's player modifier changes, found on the probes, then held to
+        // `raise_stat` on every probe.
+        let mut stat = 0u8;
+        let mut results = Vec::new();
+        for p in &probes {
+            if p.all_skill_ids().any(|x| x == *e) {
+                continue;
+            }
+            let mut q = p.clone();
+            q.extra_skills.push(SkillWithValue { skill_id: *e, value: None });
+            ffb_engine::skill_behaviour::registry::apply_player_modifiers_from_behaviours(&mut q, rules);
+            let (a, b) = (stats(p), stats(&q));
+            for k in 0..5 {
+                if a[k] != b[k] {
+                    let st = k as u8 + 1;
+                    assert!(stat == 0 || stat == st, "{e:?} changes two stats");
+                    stat = st;
+                }
+            }
+            results.push((a, b));
+        }
+        for (a, b) in results {
+            let base: [i8; 5] = a.map(|v| v as i8);
+            let got = ffb_fast_start::game_start::raise_stat(stat, base, base);
+            assert_eq!(got, b.map(|v| v as i8), "{e:?}: the player modifier is not `raise_stat`");
+        }
+        flags |= stat << f::STAT_SHIFT;
+        let default = i8::try_from(e.default_skill_value()).expect("a small default");
+        // Intensive Training (`convert::trainable`).
+        let category = if ruleset.contains(e) { e.category_and_name_for(rules).0 as u8 } else { ffb_fast_start::tables::NO_CATEGORY };
+        let set_of = |f: &dyn Fn(SkillId) -> bool| {
+            let mut m = ffb_fast::state::SkillSet::EMPTY;
+            for (o, _) in SKILL_IDS.iter() {
+                if f(*o) {
+                    m.insert(ffb_fast::enums::SkillId::from_u8(*o as u8));
+                }
+            }
+            m.0
+        };
+        let need_prop = match e {
+            SkillId::StrongArm | SkillId::Bullseye => Some(NP::CAN_THROW_TEAM_MATES),
+            SkillId::LethalFlight => Some(NP::CAN_BE_THROWN),
+            SkillId::Saboteur => Some(NP::GETS_SENT_OFF_AT_END_OF_DRIVE),
+            _ => None,
+        };
+        let need = need_prop.map_or([0; 4], |prop| set_of(&|o: SkillId| o.properties().contains(&prop)));
+        let conflicts = if need_prop.is_some() {
+            [0; 4]
+        } else {
+            set_of(&|o: SkillId| e.conflicting_properties_for(rules).iter().any(|c| o.properties_for(rules).contains(c)))
+        };
+        let w = |m: [u64; 4]| format!("[{:#x}, {:#x}, {:#x}, {:#x}]", m[0], m[1], m[2], m[3]);
+        rows.push(format!(
+            "    SkillRow {{ flags: {flags:#x}, default: {default}, category: {category}, needs: {}, need: {}, conflicts: {} }}, // {e:?}\n",
+            need_prop.is_some(),
+            w(need),
+            w(conflicts)
+        ));
+    }
+    writeln!(s, "/// What the start reads of each skill, by `SkillId` discriminant.\npub const SKILLS: [SkillRow; {}] = [", rows.len()).unwrap();
+    s.extend(rows);
+    s.push_str("];\n\n");
+    // Names: the two names told apart by case, the stat increases' "+XX", then the normalised
+    // names (alphanumerics, lower case) of each skill's variant and bb2025 name.
+    let exact: Vec<String> = ["SideStep", "Sidestep"]
+        .iter()
+        .map(|n| format!("({n:?}, {})", SkillId::from_class_name(n).expect("resolves") as u8))
+        .collect();
+    let plus: Vec<String> = ["+MA", "+ST", "+AG", "+PA", "+AV"]
+        .iter()
+        .map(|n| format!("({n:?}, {})", SkillId::from_class_name(n).expect("resolves") as u8))
+        .collect();
+    let norm = |x: &str| x.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    // The candidate names: each skill's variant and its name in every edition, with and without
+    // a plural 's', and every skill name of the rosters of every edition and of the data files
+    // (team files, squads, star catalogue). Each that `from_class_name` resolves is a key.
+    let mut cands: Vec<String> = Vec::new();
+    for (e, _) in SKILL_IDS.iter() {
+        let mut names = vec![format!("{e:?}")];
+        for r in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+            names.push(e.category_and_name_for(r).1.to_string());
+        }
+        for n in names {
+            cands.push(format!("{n}s"));
+            cands.extend(n.strip_suffix('s').map(str::to_string));
+            cands.push(n);
+        }
+    }
+    for rs in [ffb_model::data::loader::bb2016_rosters(), ffb_model::data::loader::bb2020_rosters(), ffb_model::data::loader::bb2025_rosters()] {
+        for rj in &rs {
+            for pos in rj.positions.iter().chain(rj.infamous_staff.iter()) {
+                cands.extend(pos.skills.iter().map(|e| e.name().to_string()));
+            }
+        }
+    }
+    for d in ["data/teams", "data/teams_skills", "data/teams_stats", "data/star_players"] {
+        skill_names_under(&crate::jobs::root().join(d), &mut cands);
+    }
+    let mut keys: std::collections::BTreeMap<String, u8> = std::collections::BTreeMap::new();
+    for cand in &cands {
+        let k = norm(cand);
+        if let Some(e) = SkillId::from_class_name(&k) {
+            let old = keys.insert(k.clone(), e as u8);
+            assert!(old.is_none() || old == Some(e as u8), "{k}: two skills");
+        }
+    }
+    let keys: Vec<String> = keys.iter().map(|(k, v)| format!("({k:?}, {v})")).collect();
+    writeln!(s, "/// `SkillId::from_class_name`: the names told apart by case.\npub const SKILL_EXACT: &[(&str, u8)] = &[{}];", exact.join(", ")).unwrap();
+    writeln!(s, "/// The stat increases' names, any case.\npub const SKILL_PLUS: &[(&str, u8)] = &[{}];", plus.join(", ")).unwrap();
+    writeln!(s, "/// Normalised names (alphanumerics, lower case), sorted.\npub const SKILL_KEYS: &[(&str, u8)] = &[{}];\n", keys.join(", ")).unwrap();
+}
+
+/// Every skill name (`"skills"` entries: a name or `{name, value}`) of the JSON files under
+/// `dir`, sorted directory walk.
+pub fn skill_names_under(dir: &std::path::Path, out: &mut Vec<String>) {
+    fn collect(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(o) => {
+                for (k, x) in o {
+                    if k == "skills" {
+                        for s in x.as_array().into_iter().flatten() {
+                            match s {
+                                serde_json::Value::String(n) => out.push(n.clone()),
+                                serde_json::Value::Object(o) => out.extend(o.get("name").and_then(|n| n.as_str()).map(str::to_string)),
+                                _ => {}
+                            }
+                        }
+                    } else {
+                        collect(x, out);
+                    }
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| collect(x, out)),
+            _ => {}
+        }
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut paths: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for p in paths {
+        if p.is_dir() {
+            skill_names_under(&p, out);
+        } else if p.extension().is_some_and(|x| x == "json") {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&p).unwrap_or_default()) {
+                collect(&v, out);
+            }
+        }
+    }
+}
+
+/// The hireable stars of `data/star_players/bb2025.json`, as `stars::apply_star` adds them.
+fn star_section(s: &mut String) {
+    let path = crate::jobs::root().join("data/star_players/bb2025.json");
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("the star catalogue")).expect("json");
+    let rules = Rules::Bb2025;
+    let (mut stars, mut players) = (Vec::new(), Vec::new());
+    for star in v["stars"].as_array().expect("stars") {
+        let first = players.len();
+        for sp in star["players"].as_array().expect("players") {
+            let pos: ffb_model::data::roster_json::PositionJson = serde_json::from_value(sp["position"].clone()).expect("a position");
+            // (The roster id goes to `race` only, which the player table does not read.)
+            let rp = ffb_model::data::loader::position_json_to_roster_position(&pos, "star", false, rules);
+            let p = Player::from_position("p", "p", 1, &rp);
+            let mvp_never = matches!(rp.player_type, PlayerType::Star | PlayerType::Mercenary | PlayerType::InfamousStaff);
+            let kind = match rp.player_type {
+                PlayerType::Star => ffb_fast::players::hire::STAR,
+                PlayerType::InfamousStaff => ffb_fast::players::hire::STAFF,
+                _ => 0,
+            };
+            players.push(format!(
+                "    StarPlayerRow {{ id: {:?}, cost: {}, mvp_never: {mvp_never}, proto: {}, name: {:?}, kind: {kind}, trainable: {} }},\n",
+                rp.id,
+                pos.cost,
+                proto(&p),
+                rp.name,
+                crate::convert::trainable(&p)
+            ));
+        }
+        let eligible: Vec<&str> = star["eligible"].as_array().expect("eligible").iter().map(|e| e.as_str().expect("a squad")).collect();
+        stars.push(format!(
+            "    StarRow {{ id: {:?}, eligible: {}, first: {first}, count: {} }},\n",
+            star["id"].as_str().expect("an id"),
+            str_list(&eligible),
+            players.len() - first
+        ));
+    }
+    writeln!(s, "/// The bb2025 star catalogue (`data/star_players/bb2025.json`).\npub const STARS: [StarRow; {}] = [", stars.len()).unwrap();
+    s.extend(stars);
+    s.push_str("];\n\n");
+    writeln!(s, "/// The players of the stars.\npub const STAR_PLAYERS: [StarPlayerRow; {}] = [", players.len()).unwrap();
+    s.extend(players);
+    s.push_str("];\n\n");
+}
+
 pub fn generate() -> String {
     use ffb_mechanics::injury_mechanic::InjuryMechanic as _;
     let rules = Rules::Bb2025;
     let mut s = String::new();
     s.push_str("//! Generated by `fast-bench --gen-data25` (`ffb-fast-bridge/src/start_gen.rs`). Do not edit.\n");
     s.push_str("//! The bb2025 rosters, positions, options and defaults of the existing engine (F12.27, P1).\n\n");
-    s.push_str("#![allow(clippy::all)]\n\nuse crate::tables::{CostRow, Kw, OptKind, OptionRow, PositionRow, Proto, Reduce, RosterRow};\n\n");
+    s.push_str(
+        "#![allow(clippy::all)]\n\nuse crate::tables::{CostRow, Kw, OptKind, OptionRow, PositionRow, Proto, Reduce, RosterRow, SkillRow, StarPlayerRow, StarRow};\n\n",
+    );
 
     // Rosters and positions.
     let rosters = ffb_model::data::loader::bb2025_rosters();
     let mut roster_rows = Vec::new();
     let mut position_rows = Vec::new();
-    let mut template = ffb_parity::harness_api::make_team("lineman", "home", "bb2025");
+    let mut template = crate::jobs::make_team("lineman", "home");
     template.players.clear();
     for (ri, rj) in rosters.iter().enumerate() {
         let first = position_rows.len();
@@ -162,6 +415,11 @@ pub fn generate() -> String {
             ffb_engine::skill_behaviour::registry::apply_player_modifiers_from_behaviours(&mut team, rules);
             let raise = Player::from_position("raise candidate", "raise candidate", 0, &rp);
             let mvp_never = matches!(rp.player_type, PlayerType::Star | PlayerType::Mercenary | PlayerType::InfamousStaff);
+            // No position starts with a skill whose player modifier changes the player: the
+            // advancements' modifiers (`game_start::with_advancements`) then run on the
+            // position's own stats, as the engine's do, and a drafted team's player
+            // (`make_team_from_roster`: no modifiers) is the team file's.
+            assert_eq!(proto(&team), proto(&raise), "{}: a starting skill with a player modifier", rp.id);
             // `convert::hires_of`: the hire candidate (a mercenary with his type and Loner) and
             // the riotous rookie of the position.
             use ffb_fast::players::hire;
@@ -186,12 +444,13 @@ pub fn generate() -> String {
                 _ => 0,
             };
             position_rows.push(format!(
-                "    PositionRow {{ id: {:?}, name: {:?}, roster: {ri}, mvp_never: {mvp_never}, quantity: {}, cost: {}, team: {}, raise: {}, \
+                "    PositionRow {{ id: {:?}, name: {:?}, roster: {ri}, mvp_never: {mvp_never}, quantity: {}, cost: {}, json_type: {:?}, team: {}, raise: {}, \
                  team_kind: {team_kind}, team_trainable: {}, hire_kind: {hire_kind}, hire: {}, hire_trainable: {}, rookie: {}, rookie_trainable: {} }},\n",
                 rp.id,
                 rp.name,
                 rp.quantity,
                 rp.cost,
+                pos.player_type,
                 proto(&team),
                 proto(&raise),
                 crate::convert::trainable(&team),
@@ -233,9 +492,11 @@ pub fn generate() -> String {
     s.push_str("];\n\n");
 
     // The synthetic lineman.
-    let lineman = ffb_parity::harness_api::make_team("lineman", "home", "bb2025");
+    let lineman = crate::jobs::make_team("lineman", "home");
     writeln!(s, "/// The player of the synthetic lineman team (`make_lineman_team`).\npub const LINEMAN: Proto = {};", proto(&lineman.players[0])).unwrap();
     writeln!(s, "/// His Intensive Training count (`convert::trainable`).\npub const LINEMAN_TRAINABLE: u8 = {};\n", crate::convert::trainable(&lineman.players[0])).unwrap();
+    skill_section(&mut s, &rosters);
+    star_section(&mut s);
 
     // Options.
     let factory = ffb_model::factory::game_option_factory::GameOptionFactory::new();

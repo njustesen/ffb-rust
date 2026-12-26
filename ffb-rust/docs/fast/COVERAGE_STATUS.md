@@ -6,6 +6,30 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 merge: origin/fast-core-start (stand-alone start phase 2) merged
+
+The start's phase 2 (advancement skills and stat increases, drafted rosters, stars on a team,
+`--standalone` reading the diff cache, `start_in`) merged with this branch's public `Game`,
+`Proto.star`, the generated inducement costs and the hires view. `data25.rs` regenerated
+(`fast-bench --gen-data25`). Two joins the merge needed: the pre-game view's Intensive Training
+count is computed from the player's proto (`game_start::trainable`, from the generated
+`SkillRow::{category, needs, need, conflicts}` and `Proto::categories`), because a player's
+count changes with his advancements; and `TeamSpec::roster_kept` (the engine's `Team.roster`
+is set for a team file, not for a drafted team), which the roster reductions of the inducement
+costs read (a drafted Halfling pays the full Master Chef cost, as the engine). A star on a team
+gets the hire view's kind and name (`StarPlayerRow::{name, kind, trainable}`).
+`every_star_builds_the_bridges_position` runs in the full suite (every team of the bridge's
+tests is built under `jobs::TEAMS`).
+
+Runs `m17_<set>` (`--ledger --cache D:/ffb_fast/cache2`, 10 threads, `--agent both`): every
+recording hit (the slow key did not move: the 12-26 `jobs.rs` edit was in its test module,
+which the key leaves out). Every number equals the 12-26 final runs (`m16f_*`): bias 492 games
+2 OUTs, skill 862 / 96, options 1,000 / 198, star 6,560 / 526, inducement 200 / 21,
+inducement_same 20 / 4, forced 720 / 173, full 13,612 / 0 (`m17_full2`); 0 differences, 0
+panics. `--cache-confirm` on inducement_same: 20 of 20 confirmed. Stand-alone from the start
+(`--standalone --cache`): full matrix 13,612 games 0 differences 0 outs 123 stops; skill_dir
+862 games 0 differences, 32 games out; star 6,560 games 0 differences, 266 games out.
+
 ## 12-26 merged: fast-core-legal + fast-core-start merged; the skill set fields its squads; Kick, Pile Driver, Lone Fouler / Old Pro fouls, the ask-after kick
 
 `origin/fast-core-ind` (fast-core-legal and fast-core-start in it) merged; then one porting

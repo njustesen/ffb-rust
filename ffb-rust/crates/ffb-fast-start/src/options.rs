@@ -5,18 +5,19 @@
 
 use crate::data25::{self, id, OPTIONS};
 use crate::tables::{OptKind, OptionRow};
+use std::borrow::Cow;
 
 /// The stored options of a game: `Game::new` stores `rulesVersion` = BB2025, then each given
-/// `(key, value)` is stored as it is (`GameOptions::set`).
+/// `(key, value)` is stored as it is (`GameOptions::set`). The strings are the caller's.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Options {
-    stored: Vec<(String, String)>,
+pub struct Options<'a> {
+    stored: Vec<(&'a str, &'a str)>,
 }
 
-impl Options {
+impl<'a> Options<'a> {
     /// `Game::new(.., Bb2025)` followed by `game.options.set(key, value)` for each pair.
-    pub fn new(pairs: &[(&str, &str)]) -> Options {
-        let mut o = Options { stored: Vec::new() };
+    pub fn new(pairs: &[(&'a str, &'a str)]) -> Options<'a> {
+        let mut o = Options { stored: Vec::with_capacity(pairs.len() + 1) };
         o.set(id::RULESVERSION, "BB2025");
         for (k, v) in pairs {
             o.set(k, v);
@@ -24,16 +25,16 @@ impl Options {
         o
     }
 
-    pub fn set(&mut self, key: &str, value: &str) {
-        match self.stored.iter_mut().find(|(k, _)| k == key) {
-            Some(e) => e.1 = value.to_string(),
-            None => self.stored.push((key.to_string(), value.to_string())),
+    pub fn set(&mut self, key: &'a str, value: &'a str) {
+        match self.stored.iter_mut().find(|(k, _)| *k == key) {
+            Some(e) => e.1 = value,
+            None => self.stored.push((key, value)),
         }
     }
 
     /// `GameOptions::get`: the stored string.
-    pub fn get(&self, key: &str) -> Option<&str> {
-        self.stored.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    pub fn get(&self, key: &str) -> Option<&'a str> {
+        self.stored.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
     }
 
     /// `GameOptions::is_enabled`: the stored string is "true", "1" or "yes".
@@ -48,24 +49,25 @@ impl Options {
 
     /// `GameOptionId::for_name`: the option of that name, ignoring case.
     pub fn row(name: &str) -> Option<&'static OptionRow> {
-        OPTIONS.iter().find(|r| r.name.eq_ignore_ascii_case(name))
+        OPTIONS.iter().find(|r| r.name.len() == name.len() && r.name.eq_ignore_ascii_case(name))
     }
 
     /// `get_option_with_default(id).get_value_as_string()`: the factory option with the stored
     /// string (under the option's own name) set on it.
-    pub fn with_default(&self, row: &OptionRow) -> String {
+    pub fn with_default(&self, row: &OptionRow) -> Cow<'a, str> {
         match self.get(row.name) {
-            None => row.default.to_string(),
+            None => Cow::Borrowed(row.default),
             Some(v) => match row.kind {
                 // `GameOptionBoolean::set_value`.
-                OptKind::Bool => match v {
-                    "" | "0" => "false".to_string(),
-                    "1" => "true".to_string(),
-                    _ => v.eq_ignore_ascii_case("true").to_string(),
-                },
+                OptKind::Bool => Cow::Borrowed(match v {
+                    "" | "0" => "false",
+                    "1" => "true",
+                    _ if v.eq_ignore_ascii_case("true") => "true",
+                    _ => "false",
+                }),
                 // `GameOptionInt::set_value`.
-                OptKind::Int => (if v.is_empty() { 0 } else { v.parse::<i32>().unwrap_or(0) }).to_string(),
-                OptKind::Text => v.to_string(),
+                OptKind::Int => Cow::Owned((if v.is_empty() { 0 } else { v.parse::<i32>().unwrap_or(0) }).to_string()),
+                OptKind::Text => Cow::Borrowed(v),
             },
         }
     }
@@ -77,7 +79,7 @@ impl Options {
                 if row.name == id::GRAB_CANCELS_SIDESTEP_DURING_BLITZ && self.get(name).is_none() && data25::GRAB_BLITZ_DEFAULT_ON {
                     return true;
                 }
-                matches!(self.with_default(row).as_str(), "true" | "1" | "yes")
+                matches!(&*self.with_default(row), "true" | "1" | "yes")
             }
             None => self.is_enabled(name),
         }
@@ -92,7 +94,7 @@ impl Options {
     }
 
     /// `get_option_with_default(id).get_value_as_string()` of an option by its id name.
-    pub fn value_with_default(&self, name: &str) -> Option<String> {
+    pub fn value_with_default(&self, name: &str) -> Option<Cow<'a, str>> {
         Options::row(name).map(|r| self.with_default(r))
     }
 }
