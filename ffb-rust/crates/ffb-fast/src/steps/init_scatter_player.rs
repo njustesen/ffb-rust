@@ -11,11 +11,13 @@
 //! `handle_landing` in the engine's order; a scatter that leaves the pitch (the crowd:
 //! `TtmToCrowdHandler`, see [`to_crowd`]). The throw scatter with the thrower's Bullseye
 //! (`scatter_thrown_player`, `handle_bullseye`): the reduction choice on an accurate throw, the
-//! re-roll choice of each roll while Bullseye is unused, see [`scatter_thrown_player`].
+//! re-roll choice of each roll while Bullseye is unused, see [`scatter_thrown_player`]. A skill
+//! answer the dialog does not take (another skill, a used Bullseye, a thrower without one) leaves
+//! the step waiting unchanged.
 //!
 //! Unported, each at its branch: more than one skill with Bullseye's property, a throw
-//! scatter that starts off the pitch, a Bullseye answer the engine waits again on (another
-//! skill, a used Bullseye, nothing to answer); a crowd injury `injury::handle_ttm_crowd` does not hold
+//! scatter that starts off the pitch, a Bullseye answer with nothing to answer (or outside a
+//! throw scatter); a crowd injury `injury::handle_ttm_crowd` does not hold
 //! (after the scatter dice); a hit player or outcome `injury::handle_ttm_hit` (or, for a hit
 //! that counts for star player points, Lethal Flight or a kick by a Violent Innovator,
 //! `injury::handle_ttm_hit_for_spp`, 12-26) does not hold.
@@ -299,7 +301,18 @@ fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord)
 /// `execute_step`. Unported: a skill that is not the thrower's offered and unused Bullseye (the
 /// engine waits again unchanged), an answer with nothing to answer.
 fn bullseye_command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
-    let Ok(Some(s)) = thrower_bullseye(&ctx.pos) else { return Flow::Unported };
+    let s = match thrower_bullseye(&ctx.pos) {
+        Ok(Some(s)) => s,
+        // No Bullseye: no dialog of this step offers the skill, or the thrower lacks it
+        // (`is_offered` / `has_unused`): the engine waits on unchanged.
+        Ok(None) => return Flow::Continue,
+        Err(()) => return Flow::Unported,
+    };
+    // Another skill than the offered Bullseye (the only skill with its property), or a used
+    // Bullseye: `is_offered` / `has_unused` fail, the engine waits on unchanged.
+    if matches!(a.a, 0 | 1) && (a.b != s as i16 || !unused_by_acting(&ctx.pos, s)) {
+        return Flow::Continue;
+    }
     if a.b != s as i16 || !matches!(a.a, 0 | 1) || !unused_by_acting(&ctx.pos, s) || e.p[FLAGS] & F_THROW_SCATTER == 0 {
         return Flow::Unported;
     }
@@ -921,10 +934,35 @@ mod tests {
         assert_eq!(c.pos.board.coord(MATE), Coord::new(8, 6));
         assert!(c.pos.acting.used_skills.has(SkillId::Bullseye));
         assert_eq!(c.dice.1, 3);
-        // Bullseye used: an answer is not held.
+        // Bullseye used: `has_unused` fails, the engine waits on unchanged.
+        let (before, dice) = (e, c.dice.1);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Continue);
+        assert_eq!((e, c.dice.1), (before, dice));
+    }
+
+    /// `handle_bullseye`: a skill the dialog does not offer (an agent's Block answer to the
+    /// reduction question, or to a re-roll offer) is not taken: the step waits on unchanged, no
+    /// die. A thrower without Bullseye: the same.
+    #[test]
+    fn another_skill_answers_nothing() {
+        let mut c = bullseye(&[E, E, E]);
+        let mut e = step(true);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let other = |c: &mut Ctx<Fixed>, e: &mut Entry| {
+            command(c, e, &Action::new(act::USE_SKILL, 1, SkillId::Block as i16), &mut Box::new(Fx::new()))
+        };
         let before = e;
-        assert_eq!(answer(&mut c, &mut e, false), Flow::Unported);
-        assert_eq!(e, before);
+        assert_eq!(other(&mut c, &mut e), Flow::Continue);
+        assert_eq!((e, c.dice.1), (before, 0));
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Continue);
+        let before = e;
+        assert_eq!(other(&mut c, &mut e), Flow::Continue);
+        assert_eq!((e, c.dice.1), (before, 1));
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Continue);
+        let mut c = game(&[]);
+        let mut e = step(true);
+        assert_eq!(other(&mut c, &mut e), Flow::Continue);
+        assert_eq!(c.dice.1, 0);
     }
 
     /// `a_subpar_throw_with_bullseye_scatters_three_times_from_the_switch_on`, and

@@ -19,13 +19,15 @@
 //!    and the jumper, with the ball he holds, goes back to the move start and the move squares
 //!    are those of a walk), JUMPED, and the failure label.
 //!
-//! Unported: an end of turn that would skip a stalling roll (`free_modifiers_optional`: the free
-//! skills are asked one by one), a declared Bounding Leap (jumps without modifiers), a player
+//! Unported: an end of turn that would skip a stalling roll for a jumper with a free skill
+//! (`free_modifiers_optional`: the free skills are asked one by one; without one the jump is
+//! the same), a declared Bounding Leap (jumps without modifiers), a player
 //! with Consummate Professional or a skill that ignores the jump modifiers after the roll (the
 //! rescue options), a successful roll an eligible Diving Tackle player could answer (the
 //! opposing coach's choice), an offer `reroll::offer_with` does not decide or that only a
-//! single-die skill raises (the offered skill is not held), and every command but the two
-//! answers.
+//! single-die skill raises (the offered skill is not held), a skill answer and a player choice,
+//! and a re-roll answer while no jump re-roll is under way. Any other command waits on with
+//! nothing changed, whatever the step waits for (the engine's `_ => cont()`).
 //!
 //! Payload: the failure label, the move start (`steps::sq_word`, 0 = none), the roll, and the
 //! re-roll state with the status ([`RR`]). The flags of a jump under way (Diving Tackle, the
@@ -116,12 +118,26 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return handle_failure(&mut ctx.pos, e, fx);
         }
     }
-    // `free_modifiers_optional`: failing would skip a stalling roll.
+    // `free_modifiers_optional`: failing would skip a stalling roll. The free skills (Pogo's
+    // property, the cancel of Prehensile Tail, Very Long Legs, Leap) then apply only when chosen
+    // one by one, which is not held; a jumper with none of them jumps as before.
     match stalling_roll_at_end_of_turn(&ctx.pos, slot) {
         Some(false) => {}
+        Some(true) if !has_free_jump_skill(&ctx.pos, slot) => {}
         _ => return Flow::Unported,
     }
     leap(ctx, e, fx)
+}
+
+/// The skills `find_declared` and `find_free_skills` treat as free (optional while failing would
+/// skip a stalling roll): the jumper's skill that ignores tackle zones when jumping, the one that
+/// cancels Prehensile Tail, Very Long Legs and Leap.
+fn has_free_jump_skill(pos: &Position, slot: crate::board::Slot) -> bool {
+    let p = &pos.players[slot as usize];
+    p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_JUMPING)
+        || p.has_prop(prop::CANCELS_MAKES_JUMPING_HARDER)
+        || p.has_skill(SkillId::VeryLongLegs)
+        || p.has_skill(SkillId::Leap)
 }
 
 /// The jump minimum of the acting player from the move start to his square, without a declared
@@ -221,6 +237,12 @@ fn handle_failure(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// decline clears it); the step runs again. Another command (a move, a follow-up, ...) changes
 /// nothing and the step waits on (`_ => StepOutcome::cont()`).
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    // The engine's last arm answers any other command, whatever the step waits for (also the
+    // pre-roll skill question, which is not held): nothing changes. (The modifier choice has no
+    // fast action kind.)
+    if !matches!(a.kind, act::USE_RE_ROLL | act::DECLINE_RE_ROLL | act::USE_SKILL | act::SELECT_PLAYER | act::SELECT_NONE) {
+        return Flow::Continue;
+    }
     if reroll::action_of(e.p[RR], 0) != action::JUMP {
         return Flow::Unported;
     }
@@ -231,7 +253,6 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // The skill answer (a pending free modifier skill) and the player choice (Diving
         // Tackle) are not held.
         act::USE_SKILL | act::SELECT_PLAYER | act::SELECT_NONE => return Flow::Unported,
-        // Any other command: the engine's last arm waits on, nothing changes.
         _ => return Flow::Continue,
     }
     start(ctx, e, fx)
@@ -414,6 +435,11 @@ mod tests {
         let mut m = e;
         assert_eq!(command(&mut c, &mut m, &Action::new(act::MOVE, 0, 0), &mut fx), Flow::Continue);
         assert!(m == e && published(&fx).is_empty());
+        // So it does at a step that waits for something else (the pre-roll skill question).
+        let mut m = entry();
+        let before = m;
+        assert_eq!(command(&mut c, &mut m, &Action::new(act::MOVE, 0, 0), &mut fx), Flow::Continue);
+        assert!(m == before && published(&fx).is_empty());
         // Declined: the fall, no die, the re-roll kept.
         let mut d = e;
         assert_eq!(command(&mut c, &mut d, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Goto(Label::STEADY_FOOTING));

@@ -913,9 +913,9 @@ pub mod pass {
     /// (`SkillId::properties` and the StepPass command hooks of the skill registry): a skill
     /// that does not drop fumbles (Safe Pass, Safe Throw) answers the Safe Pass question; Pass
     /// and The Ballista set the re-rolled action and, when used, themselves as the source; any
-    /// other skill (the agents' placeholder) changes nothing, and the step runs again.
-    /// Unported: an answer that names the skill that adds strength to the pass, any other
-    /// command.
+    /// other skill (the agents' placeholder) changes nothing, and the step runs again; so does
+    /// any other command (the engine's `_ => {}`). Unported: an answer that names the skill that
+    /// adds strength to the pass.
     pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
         match a.kind {
             act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::NONE),
@@ -941,7 +941,9 @@ pub mod pass {
                     _ => {}
                 }
             }
-            _ => return Flow::Unported,
+            // Any other command (a throw, a declaration sent again): the engine's last arm
+            // changes nothing, and the step runs again as on a bare accept.
+            _ => {}
         }
         run(ctx, e, fx)
     }
@@ -1273,12 +1275,16 @@ pub mod missed_pass {
 ///
 /// The dump-off (the thrower is the blocked defender, the interceptors the blocker's team), a
 /// thrower whose passes are not intercepted (only players with a skill that cancels it may
-/// try), and a candidate who intercepts easily (his skill rides on the question; only the
-/// answer that names it, which the bridge does not make, rolls the flat 2+) are ported.
+/// try), and a candidate who intercepts easily (his skill rides on the question; the answer
+/// that names it, `act::INTERCEPT_WITH_SKILL`, rolls the flat 2+ when he has the skill unused,
+/// and the skill goes into his used set at the end of the step) are ported. A failed roll of an
+/// interceptor with an unused skill that re-rolls a single die (Thinking Man's Troll, Halfling
+/// Luck) raises the re-roll dialog with that skill; the bare accept uses it when no team
+/// re-roll is listed.
 ///
 /// Unported, each at its branch: a failed roll of an interceptor with Consummate Professional
-/// (the optional modifier), Pro or an unused skill that re-rolls a single die, or to whom a team
-/// re-roll is offered (after the die); a thrower who neither PASSes or bombs as the acting
+/// (the optional modifier, not on an easy interception), Pro, or two single-die skills (after
+/// the die); a thrower who neither PASSes or bombs as the acting
 /// player nor dumps off; a pass state without a result; a step that holds anything
 /// but its label (a skill, the kept die, a re-roll state: not loaded or turned away); a named
 /// player who cannot intercept; any other command.
@@ -1306,11 +1312,12 @@ pub mod intercept {
     const AWAITING: i16 = 1 << 1;
     pub const RR_SHIFT: u8 = 2;
 
-    /// The interception skill (the named Yoink!-style answer) is not held: a step that holds
-    /// one is not loaded (no name is known).
+    /// The interception skill of the answer that names it (`interceptionSkill`, `SkillId` + 1,
+    /// 0 = none).
+    pub const SKILL: usize = 1;
     pub const FIELDS: &[Field] = &[
         Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
-        Field::new("skill", 1, FieldKind::Names(&[]), 0),
+        Field::new("skill", SKILL, FieldKind::Skill, 0).plus_one(),
         Field::new("interceptionRoll", ROLL, FieldKind::Int, 0),
         Field::bit("reRollUsed", STATE, 0),
         Field::bit("awaitingRescue", STATE, 1),
@@ -1396,9 +1403,6 @@ pub mod intercept {
         if matches!(pos.g.thrower_action, Some(PlayerAction::HailMaryBomb) | Some(PlayerAction::HailMaryPass)) {
             return label;
         }
-        if e.p[1] != 0 {
-            return Flow::Unported;
-        }
         let first = first_interceptor(pos, thrower);
         if first == NO_SLOT {
             restore_turn_mode(pos);
@@ -1440,8 +1444,7 @@ pub mod intercept {
         let pos = &mut ctx.pos;
         if !rerolled_away && !pos.g.interceptor_chosen {
             // A candidate who intercepts easily only puts his skill on the dialog: the roll is a
-            // flat 2+ only for the answer that names it, which is not held (the bridge has no
-            // action for it), so every answer here leaves `interception_skill` empty.
+            // flat 2+ only for the answer that names it (`act::INTERCEPT_WITH_SKILL`).
             // The interception question (`enter_interception_mode`).
             pos.g.pass_old_turn_mode = Some(pos.g.turn_mode);
             set_turn_mode(pos, TurnMode::Interception);
@@ -1459,6 +1462,7 @@ pub mod intercept {
                     } else {
                         pos.g.ball_moving = false;
                     }
+                    mark_interception_skill(pos, e);
                     restore_turn_mode(pos);
                     fx.publish(ParamKey::InterceptorId, interceptor as i32);
                     fx.publish(ParamKey::InterceptionSuccessful, 1);
@@ -1472,6 +1476,7 @@ pub mod intercept {
             }
         }
         let pos = &mut ctx.pos;
+        mark_interception_skill(pos, e);
         restore_turn_mode(pos);
         fx.publish(ParamKey::InterceptorId, NO_PLAYER as i32);
         label
@@ -1488,7 +1493,10 @@ pub mod intercept {
     fn intercept_1121<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, interceptor: Slot) -> Option<bool> {
         let pos = &ctx.pos;
         let p = &pos.players[interceptor as usize];
-        let minimum = (p.stats[stat::AG] as i32 + modifiers(pos, interceptor)).max(2);
+        // `easy_intercept`: the answer named a skill he has and has not used: a flat 2+, no
+        // modifiers and no modifier options.
+        let easy = easy_skill(pos, e, interceptor).is_some();
+        let minimum = if easy { 2 } else { (p.stats[stat::AG] as i32 + modifiers(pos, interceptor)).max(2) };
         if e.p[ROLL] == 0 {
             e.p[ROLL] = ctx.dice.d6(RollKind::Interception) as i16;
         }
@@ -1497,25 +1505,47 @@ pub mod intercept {
         }
         let pos = &ctx.pos;
         reroll::set_action(&mut e.p[STATE], RR_SHIFT, reroll::action::INTERCEPTION);
-        if pos.players[interceptor as usize].has_skill(SkillId::ConsummateProfessional) {
+        if !easy && pos.players[interceptor as usize].has_skill(SkillId::ConsummateProfessional) {
             return None;
         }
         if e.p[STATE] & USED != 0 {
             return Some(false);
         }
-        if reroll::pro_available(pos, interceptor) != Some(false)
-            || reroll::has_unused_skill_with(pos, interceptor, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-        {
+        if reroll::pro_available(pos, interceptor) != Some(false) {
             return None;
         }
+        // No skill re-rolls INTERCEPTION; the dialog names his unused single-die skill.
+        let skill = reroll::unused_single_die_skill(pos, interceptor).ok()?;
         match reroll::team_offer_any(pos, interceptor) {
             Offer::Unknown => None,
-            Offer::None => Some(false),
-            Offer::Asked => {
+            Offer::None if skill.is_none() => Some(false),
+            _ => {
                 e.p[STATE] |= AWAITING;
                 reroll::set_source(&mut e.p[STATE], RR_SHIFT, reroll::source::TEAM);
                 Some(false)
             }
+        }
+    }
+
+    /// The skill of the answer that named one (`interception_skill`) when the interceptor has it
+    /// and has not used it (`easy_intercept`).
+    fn easy_skill(pos: &Position, e: &Entry, interceptor: Slot) -> Option<SkillId> {
+        let w = e.p[SKILL];
+        if w <= 0 || w as usize > SkillId::COUNT {
+            return None;
+        }
+        let s = SkillId::from_u8((w - 1) as u8);
+        let p = &pos.players[interceptor as usize];
+        (p.has_skill(s) && !pos.used[interceptor as usize].has(s)).then_some(s)
+    }
+
+    /// The tail of `execute_step`: the named interception skill goes into the interceptor's
+    /// own used set (`game.mark_skill_used`), whatever the roll.
+    fn mark_interception_skill(pos: &mut Position, e: &Entry) {
+        let w = e.p[SKILL];
+        let interceptor = pos.g.interceptor;
+        if w > 0 && w as usize <= SkillId::COUNT && interceptor != NO_SLOT {
+            pos.used[interceptor as usize].insert(SkillId::from_u8((w - 1) as u8));
         }
     }
 
@@ -1531,17 +1561,29 @@ pub mod intercept {
         if e.p[STATE] & AWAITING != 0 && reroll::action_of(e.p[STATE], RR_SHIFT) == reroll::action::INTERCEPTION {
             let src = match a.kind {
                 act::DECLINE_RE_ROLL => reroll::source::NONE,
-                // The dialog lists the team re-roll only when no skill is on it.
-                act::USE_RE_ROLL
-                    if pos.g.interceptor != NO_SLOT
-                        && !reroll::has_unused_skill_with(pos, pos.g.interceptor, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) =>
-                {
-                    reroll::source::TEAM
-                }
+                // A named source: `use_reroll` spends it first (`reroll::named`).
+                act::USE_RE_ROLL if pos.g.interceptor != NO_SLOT && pos.g.named_re_roll != reroll::named::NONE => reroll::source::TEAM,
+                // The bare accept: the offered team re-roll (the dialog lists a team re-roll
+                // or the mascot), else the offered re-roll skill (`offered_re_roll_skill`),
+                // spent as the command naming it would be.
+                act::USE_RE_ROLL if pos.g.interceptor != NO_SLOT => match reroll::team_offer_any(pos, pos.g.interceptor) {
+                    Offer::Asked => reroll::source::TEAM,
+                    Offer::None => match reroll::unused_single_die_skill(pos, pos.g.interceptor) {
+                        Ok(Some(s)) => {
+                            pos.g.named_re_roll = reroll::named::skill(s);
+                            reroll::source::TEAM
+                        }
+                        _ => return Flow::Unported,
+                    },
+                    Offer::Unknown => return Flow::Unported,
+                },
                 _ => return Flow::Unported,
             };
             reroll::set_source(&mut e.p[STATE], RR_SHIFT, src);
-            return start(ctx, e, fx);
+            let flow = start(ctx, e, fx);
+            // A source set for the bare accept that no use took goes with the command.
+            ctx.pos.g.named_re_roll = reroll::named::NONE;
+            return flow;
         }
         if thrower == NO_SLOT || pos.g.interceptor_chosen || pos.g.turn_mode != TurnMode::Interception || e.p[1..] != [0; 5] {
             return Flow::Unported;
@@ -1551,6 +1593,17 @@ pub mod intercept {
             act::INTERCEPT if a.a == 0 => NO_SLOT,
             act::INTERCEPT => first_interceptor(pos, thrower),
             act::SELECT_PLAYER if a.a >= 0 && (a.a as usize) < SLOTS && can_try(pos, thrower, a.a as Slot) => a.a as Slot,
+            // The answer naming the interceptor and his skill (`interceptionSkill`).
+            act::INTERCEPT_WITH_SKILL
+                if a.a >= 0
+                    && (a.a as usize) < SLOTS
+                    && can_try(pos, thrower, a.a as Slot)
+                    && a.b >= 0
+                    && (a.b as usize) < SkillId::COUNT =>
+            {
+                e.p[SKILL] = a.b + 1;
+                a.a as Slot
+            }
             _ => return Flow::Unported,
         };
         pos.g.interceptor = chosen;
@@ -2361,8 +2414,14 @@ mod tests {
         assert_eq!(pass::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
         assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
         assert_eq!(published(&fx)[0], (ParamKey::PassFumble, 1));
-        // Another command is not an answer.
-        assert_eq!(pass::command(&mut c, &mut pass_step(), &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
+        // Another command (the engine's `_ => {}`) runs the step again as it stands: the offer
+        // stays recorded, the bare accept is spent on it.
+        let mut c = fixed(PlayerAction::Pass, &[2, 6]);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let flow = pass::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Box::new(Fx::new()));
+        assert_eq!((flow, c.dice.1, c.pos.turn[0].rerolls), (Flow::Goto(Label::INTERCEPT), 2, 0));
     }
 
     /// The pass out of range is never thrown; a thrower without a passing ability fumbles
@@ -2555,7 +2614,6 @@ mod tests {
         assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::TheBallista, true), &mut Fx::new()), Flow::Goto(Label::MISSED_PASS));
         assert_eq!((c.dice.1, reroll::source_of(e.p[pass::RR], 0)), (1, source::THE_BALLISTA));
         assert_eq!(pass::command(&mut c, &mut pass_step(), &use_skill(SkillId::StrongPassingGame, true), &mut Fx::new()), Flow::Unported);
-        assert_eq!(pass::command(&mut c, &mut pass_step(), &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
     }
 
     /// step_pass.rs `a_used_pass_reroll_is_spent_and_a_later_reentry_does_not_roll_again`: the
@@ -2931,9 +2989,67 @@ mod tests {
         assert_eq!(c.dice.1, 1);
         let (mut c, mut e) = intercept_rig(&[], pass_result::NONE);
         assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
-        let (mut c, mut e) = intercept_rig(&[], pass_result::INACCURATE);
-        e.p[1] = 1;
-        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_intercept.rs `yoink_is_offered_used_once_and_marked_used` (the half with the skill
+    /// named): CLIENT_INTERCEPTOR_CHOICE with Yoink! rolls the flat 2+ (a 2 intercepts the
+    /// accurate pass whose +3 would fail it) and marks Yoink! used in his own set; a second
+    /// answer with the used skill rolls as usual (a 2 fails) and marks it again. An answer naming
+    /// a player who cannot intercept is not held.
+    #[test]
+    fn an_answer_naming_yoink_intercepts_on_a_two() {
+        use crate::state::pass_result;
+        let yoink = Action::new(act::INTERCEPT_WITH_SKILL, OPP as i16, SkillId::Yoink as i16);
+        let (mut c, mut e) = intercept_rig(&[2], pass_result::ACCURATE);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::Yoink]));
+        c.pos.g.ball_moving = true;
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(intercept::command(&mut c, &mut e, &yoink, &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::InterceptorId, OPP as i32), (ParamKey::InterceptionSuccessful, 1)]);
+        assert_eq!(e.p[intercept::SKILL], SkillId::Yoink as i16 + 1);
+        assert!(c.pos.used[OPP as usize].has(SkillId::Yoink));
+        assert_eq!((c.pos.g.ball_moving, c.dice.1), (false, 1));
+        // Used: AG 3 + 3 for the accurate pass, the 2 fails; the skill stays marked.
+        let (mut c, mut e) = intercept_rig(&[2], pass_result::ACCURATE);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::Yoink]));
+        c.pos.used[OPP as usize].insert(SkillId::Yoink);
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(intercept::command(&mut c, &mut e, &yoink, &mut fx), Flow::Goto(Label::RESOLVE_PASS));
+        assert_eq!(published(&fx), vec![(ParamKey::InterceptorId, NO_PLAYER as i32)]);
+        assert!(c.pos.used[OPP as usize].has(SkillId::Yoink));
+        let (mut c, mut e) = intercept_rig(&[], pass_result::ACCURATE);
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let named = Action::new(act::INTERCEPT_WITH_SKILL, MATE as i16, SkillId::Yoink as i16);
+        assert_eq!(intercept::command(&mut c, &mut e, &named, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_intercept.rs `failed_interception_offers_the_interceptors_single_die_reroll`: an
+    /// opponent's failed roll with Thinking Man's Troll unused raises the dialog with the skill
+    /// (no team re-roll for him); the bare accept uses the skill (`offered_re_roll_skill`):
+    /// marked used, the die is rolled again (a 5 intercepts). Without the skill nothing is
+    /// offered.
+    #[test]
+    fn a_thinking_mans_troll_interceptor_is_offered_his_skill() {
+        use crate::state::pass_result;
+        let (mut c, mut e) = intercept_rig(&[1, 5], pass_result::INACCURATE);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::ThinkingMansTroll]));
+        c.pos.g.ball_moving = true;
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[intercept::STATE] & 3, 2);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::InterceptorId, OPP as i32), (ParamKey::InterceptionSuccessful, 1)]);
+        assert!(c.pos.used[OPP as usize].has(SkillId::ThinkingMansTroll));
+        assert_eq!((c.dice.1, c.pos.g.named_re_roll), (2, reroll::named::NONE));
+        // Used already: no offer, the failure stands.
+        let (mut c, mut e) = intercept_rig(&[1], pass_result::INACCURATE);
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::ThinkingMansTroll]));
+        c.pos.used[OPP as usize].insert(SkillId::ThinkingMansTroll);
+        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new()), Flow::Goto(Label::RESOLVE_PASS));
     }
 
     /// step_intercept.rs `intercept_1121` / `offerRescue`, `handle_command` (1121

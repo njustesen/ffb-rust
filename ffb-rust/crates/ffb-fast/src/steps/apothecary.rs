@@ -30,9 +30,11 @@
 //! - a poisoned player (the flags belong to steps that are not ported);
 //! - a failed Regeneration roll (the roll itself is ported: one **D6**, 4 or more makes the
 //!   casualty a RESERVE in his box and no apothecary is asked) when a re-roll could be offered
-//!   by a skill or Pro, or the offer is not decided here. (The offer of the team re-roll alone
-//!   is ported: the step waits before the regeneration mark, `failed_regeneration_asks`;
-//!   declined, it goes on; used, the source is spent and a fresh die rolled. The offer of the
+//!   by Pro or by two single-die skills, or the offer is not decided here. (The offer of the
+//!   team re-roll and of one unused single-die skill is ported: the step waits before the
+//!   regeneration mark, `failed_regeneration_asks`; declined, it goes on; used, the source is
+//!   spent and a fresh die rolled; the skill answer, CLIENT_USE_SKILL, is the accept naming the
+//!   skill or the decline. The offer of the
 //!   team's REGENERATION inducement, which comes first, is ported: WAIT_FOR_IGOR_USE, answered
 //!   by `igor_answer`, the Mortuary Assistant's and the Plague Doctor's uses held as
 //!   `TurnData::mortuary_left` / `plague_regen_left`.)
@@ -45,7 +47,7 @@
 //!   the table does not hold (`Raise::held`: more than three raise positions, a full team, a
 //!   candidate keyword the match does not have) or whose slot is not free;
 //! - any other command than `Action::UseApothecary` for the injured player while the step waits
-//!   (the pastries answer, several keywords), any answer but a held position at the RAISE_DEAD
+//!   (the pastries answer, several keywords, a skill answer naming no single-die re-roll skill), any answer but a held position at the RAISE_DEAD
 //!   prompt, and a result of another kind (`Recv::Unknown`).
 //!
 //! The result is stored when its mode is the step's (not consumed).
@@ -269,6 +271,24 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     if matches!(a.kind, act::USE_INDUCEMENT | act::ACKNOWLEDGE) {
         return igor_answer(ctx, e, a, injury, fx);
+    }
+    // CLIENT_USE_SKILL with a single-die re-roll skill at the regeneration re-roll prompt
+    // (REGENERATION_RE_ROLL_SOURCES): used, the re-roll accepted with that skill as the
+    // command's source; declined, the regeneration passes as on a declined re-roll.
+    if a.kind == act::USE_SKILL {
+        let single = a.b >= 0
+            && (a.b as usize) < crate::enums::SkillId::COUNT
+            && crate::props::skill_props(crate::enums::SkillId::from_u8(a.b as u8)).has(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
+        if !single {
+            return Flow::Unported;
+        }
+        if a.a == 0 {
+            return command(ctx, e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), fx);
+        }
+        ctx.pos.g.named_re_roll = crate::reroll::named::skill(crate::enums::SkillId::from_u8(a.b as u8));
+        let flow = command(ctx, e, &Action::new(act::USE_RE_ROLL, 0, 0), fx);
+        ctx.pos.g.named_re_roll = crate::reroll::named::NONE;
+        return flow;
     }
     if a.kind == act::USE_RE_ROLL {
         // The re-roll of a failed Regeneration, accepted (CLIENT_USE_RE_ROLL with
@@ -616,15 +636,20 @@ fn failed_regeneration_passes(pos: &Position, defender: Slot) -> bool {
         && team_offer_any(pos, defender) == Offer::None
 }
 
-/// After a failed Regeneration roll the re-roll prompt is raised, and by nothing but the team
-/// re-roll or the Team Mascot (`reroll::team_offer_any` is `Asked`): no Regeneration
-/// inducement (it is offered first), no single-die re-roll skill and no Pro.
+/// After a failed Regeneration roll the re-roll prompt is raised, by the team re-roll or the
+/// Team Mascot (`reroll::team_offer_any` is `Asked`) or by the player's one unused single-die
+/// re-roll skill (Thinking Man's Troll; REGENERATION_RE_ROLL_SOURCES keeps it on the dialog):
+/// no Regeneration inducement (it is offered first), not two such skills and no Pro.
 fn failed_regeneration_asks(pos: &Position, defender: Slot) -> bool {
     let p = &pos.players[defender as usize];
+    let Ok(skill) = crate::reroll::unused_single_die_skill(pos, defender) else { return false };
     pos.turn[!is_home_slot(defender) as usize].inducements & ind::REGENERATION == 0
-        && !has_unused_skill_with(pos, defender, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
         && !p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
-        && team_offer_any(pos, defender) == Offer::Asked
+        && match team_offer_any(pos, defender) {
+            Offer::Asked => true,
+            Offer::None => skill.is_some(),
+            Offer::Unknown => false,
+        }
 }
 
 /// What `finish_tail` does.
@@ -1120,6 +1145,38 @@ mod tests {
             assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
             assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(base));
         }
+        use crate::enums::SkillId;
+        // An unused Thinking Man's Troll (REGENERATION_RE_ROLL_SOURCES, the engine's
+        // `thinking_mans_troll_re_rolls_regeneration_from_the_switch_on`): the prompt is raised for the
+        // player of the other team too. The skill used: spent, a fresh die; declined: the
+        // casualty stands; another skill is not held. The bare accept is the team re-roll,
+        // which he has none of.
+        for (answer, rolls, base, used) in [
+            (Action::new(act::USE_SKILL, 1, SkillId::ThinkingMansTroll as i16), &[3, 5][..], RESERVE, true),
+            (Action::new(act::USE_SKILL, 0, SkillId::ThinkingMansTroll as i16), &[3][..], BADLY_HURT, false),
+            (Action::new(act::USE_RE_ROLL, 0, 0), &[3][..], BADLY_HURT, false),
+        ] {
+            let mut c = regenerating(rolls);
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(SkillId::Regeneration);
+            skills.insert(SkillId::ThinkingMansTroll);
+            c.pos.players[P as usize].set_skills(skills);
+            let (mut e, flow) = started(&mut c, result_of(BADLY_HURT));
+            assert_eq!((flow, e.p[STATE]), (Flow::Continue, status::FRESH));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &answer, &mut fx), Flow::Next, "{answer:?}");
+            assert_eq!(c.dice.main_calls() as usize, rolls.len());
+            assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(base));
+            assert_eq!(c.pos.used[P as usize].has(SkillId::ThinkingMansTroll), used);
+        }
+        let mut c = regenerating(&[3]);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::Regeneration);
+        skills.insert(SkillId::ThinkingMansTroll);
+        c.pos.players[P as usize].set_skills(skills);
+        let (mut e, _) = started(&mut c, result_of(BADLY_HURT));
+        let block_skill = Action::new(act::USE_SKILL, 1, SkillId::Block as i16);
+        assert_eq!(command(&mut c, &mut e, &block_skill, &mut Box::new(Fx::new())), Flow::Unported);
         // The REGENERATION bit without a held use left: not entered by the bridge, unported.
         let mut c = regenerating(&[3]);
         c.pos.turn[0].inducements = crate::state::ind::REGENERATION;

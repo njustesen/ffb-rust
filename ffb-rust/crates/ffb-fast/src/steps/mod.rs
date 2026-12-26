@@ -736,6 +736,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::INTERCEPT && e.step != StepId::Intercept {
         return Flow::Unported;
     }
+    // The interception answer with a skill: only StepIntercept reads it.
+    if a.kind == crate::rules::act::INTERCEPT_WITH_SKILL && e.step != StepId::Intercept {
+        return Flow::Unported;
+    }
     // The answers to the argue and bribe questions: only StepBribes and StepEndTurn read them.
     if matches!(a.kind, crate::rules::act::ARGUE_THE_CALL | crate::rules::act::USE_BRIBE)
         && !matches!(e.step, StepId::Bribes | StepId::EndTurn)
@@ -847,7 +851,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // reads them here.
     // The throw also answers the wait of StepInitPassing.
     if matches!(a.kind, crate::rules::act::HAND_OFF | crate::rules::act::FOUL) && e.step != StepId::InitMoving
-        || a.kind == crate::rules::act::PASS && !matches!(e.step, StepId::InitMoving | StepId::InitPassing)
+        || a.kind == crate::rules::act::PASS && !matches!(e.step, StepId::InitMoving | StepId::InitPassing | StepId::Pass)
     {
         return Flow::Unported;
     }

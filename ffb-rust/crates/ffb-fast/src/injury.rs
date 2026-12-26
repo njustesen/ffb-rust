@@ -1538,13 +1538,15 @@ pub const fn eaten(defender: Slot) -> Injury {
 /// up in the edition's table, and the bb2025 one has none (`Bb2025InjuryModifiers`: Fireball and
 /// Lightning only); it counts on the casualty roll ([`casualty_modifier`]).
 ///
-/// `None`: a defender that is not plain, no die drawn; and as [`handle_fall`] for the outcome.
+/// `None`: a defender that is not plain (a chainsaw counts as plain: it modifies armour rolls
+/// only), no die drawn; and as [`handle_fall`] for the outcome.
 pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
     if defender as usize >= SLOTS {
         return None;
     }
     let d = &ctx.pos.players[defender as usize];
-    if !plain_defender(d) {
+    // (The chainsaw's armour modifier has no armour roll to add to here: plain.)
+    if !plain_but_chainsaw(d) {
         return None;
     }
     let rolled = injury_roll(ctx, defender, 0)?;
@@ -4507,6 +4509,17 @@ mod tests {
                 assert_eq!((i.defender, i.mode, i.kind, i.base, i.armor_broken, i.attacker), (P, ApothecaryMode::TrapDoor, kind::TRAP_DOOR_FALL, base, true, attacker));
             }
         }
+    }
+
+    /// injury_type_crowd.rs `crowd_handle_injury`: no armour roll, so a pushed player's own
+    /// chainsaw (an armour modifier, `blocksLikeChainsaw`) plays no part: the crowd's injury
+    /// roll as for anyone.
+    #[test]
+    fn a_chainsaw_player_pushed_into_the_crowd_is_injured_as_anyone() {
+        let mut c = ctx(&[4, 4], 9);
+        with_skill(&mut c, SkillId::Chainsaw);
+        let i = handle_crowd_push(&mut c, 40, P).unwrap();
+        assert_eq!((c.dice.1, i.mode, i.kind, i.base, i.armor_broken), (2, ApothecaryMode::CrowdPush, kind::CROWD_PUSH, KNOCKED_OUT, true));
     }
 
     /// injury_type_sabotaged.rs: the armour roll without modifiers (the attacker's Mighty Blow

@@ -329,6 +329,29 @@ pub fn has_unused_skill_with(pos: &Position, slot: Slot, property: Prop) -> bool
     false
 }
 
+/// The dialog skill `find_re_roll_options` adds for `slot` (`ask_for_re_roll_modifier_choice_for`
+/// with no other skill): his first skill with `canRerollSingleDieOncePerPeriod` not in his own
+/// used set. `Err`: more than one (their order in his list is not held).
+pub fn unused_single_die_skill(pos: &Position, slot: Slot) -> Result<Option<SkillId>, ()> {
+    let (p, used) = (&pos.players[slot as usize], &pos.used[slot as usize]);
+    if !p.has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
+        return Ok(None);
+    }
+    let mut found = None;
+    let mut i = 0;
+    while i < SkillId::COUNT {
+        let s = SkillId::ALL[i];
+        i += 1;
+        if p.has_skill(s) && !used.has(s) && skill_props(s).has(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
+            if found.is_some() {
+                return Err(());
+            }
+            found = Some(s);
+        }
+    }
+    Ok(found)
+}
+
 /// What `re_roll_offer` answers for a failed roll of the acting player.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Offer {

@@ -1847,6 +1847,11 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // The bare answer to the interception question (`StepIntercept::handle_command`: an
         // accepted attempt is the first of `find_interceptors`).
         EngineAction::Intercept { attempt } => Some(Action::new(act::INTERCEPT, *attempt as i16, 0)),
+        // The answer that names the interceptor and his skill (the SkillIds of the two crates
+        // agree).
+        EngineAction::InterceptWithSkill { player_id, skill_id } => {
+            Some(Action::new(act::INTERCEPT_WITH_SKILL, map.slot(player_id)? as i16, *skill_id as i16))
+        }
         EngineAction::UseReRoll { use_reroll: false } => Some(Action::new(act::DECLINE_RE_ROLL, 0, 0)),
         // The bare accept: the source the step recorded.
         EngineAction::UseReRoll { use_reroll: true } => Some(Action::new(act::USE_RE_ROLL, 0, 0)),
@@ -2822,7 +2827,8 @@ pub(crate) fn diff_game_from(
                         EngineAction::UseNamedReRoll { source } => format!(" {source:?}"),
                         _ => String::new(),
                     };
-                    out(ledger, format!("action kind: {}{named} at {at:?}", action_name(&action)));
+                    let whence = if detail { format!(" (seed {seed} decision {d})") } else { String::new() };
+                    out(ledger, format!("action kind: {}{named} at {at:?}{whence}", action_name(&action)));
                     Halt::Empty
                 }
             };
@@ -2837,7 +2843,7 @@ pub(crate) fn diff_game_from(
                         out(
                             ledger,
                             format!(
-                                "{step:?} on {last_action}, waiting {phase:?}, acting {:?} jumping {}{}",
+                                "{step:?} on {last_action}, waiting {phase:?}, acting {:?} jumping {}{} (seed {seed} decision {d})",
                                 a.action,
                                 a.flag(ffb_fast::state::ap::JUMPING),
                                 unported_facts(f, step)

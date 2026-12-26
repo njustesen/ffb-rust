@@ -30,7 +30,8 @@
 //! the property through a temporary property or from several skills (the same for the second
 //! attack's property); an attacker with `grantsSppFromSpecialActionsCas` against a defender
 //! (the "for SPP" type); an offer `reroll::offer` does not decide; an injury
-//! `injury::handle_chainsaw` does not hold; a command other than the two re-roll answers.
+//! `injury::handle_chainsaw` does not hold. (Any command runs the step again, as the engine's
+//! `handle_command` does; only the decline changes the payload.)
 //!
 //! Payload: the two labels, `using_chainsaw`, the re-roll state ([`RR`], `reroll` convention,
 //! shift 0).
@@ -195,11 +196,10 @@ fn hold_alternate(pos: &mut Position, alternate: Option<crate::injury::Injury>) 
     true
 }
 
-/// `handle_command`: a declined offer clears the source; the step runs again.
+/// `handle_command`: a declined offer clears the source; the step runs again, on any other
+/// command too (the engine's `_ => {}`).
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
-    if !reroll::answer(&mut e.p[RR], 0, a.kind) {
-        return Flow::Unported;
-    }
+    let _ = reroll::answer(&mut e.p[RR], 0, a.kind);
     start(ctx, e, fx)
 }
 
@@ -374,6 +374,14 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
         assert_eq!(c.pos.turn[0].rerolls, 0);
         assert_eq!(DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap().injury.defender, DEF);
+        // Another command runs the step again as it stands (the engine's `_ => {}`): the
+        // recorded team re-roll is used, as on the accept.
+        let mut c = fixed(&[1, 3, 2, 2], 1);
+        let mut e = step(true);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.pos.turn[0].rerolls, 0);
 
         let mut c = fixed(&[1, 2, 2], 1);
         let mut e = step(true);

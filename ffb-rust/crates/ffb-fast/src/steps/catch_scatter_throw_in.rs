@@ -58,7 +58,7 @@
 //! catcher held from elsewhere); a diving catcher named who is not on the pitch;
 //! a failed catch roll of a catcher with Monstrous Mouth or Consummate Professional (another
 //! catch re-roll source, the modifier options), and, on the first attempt, of a catcher with
-//! Catch and Pro, of one with an unused single-die re-roll skill, of one whose Pro re-roll
+//! Catch and Pro, of one with two unused single-die re-roll skills, of one whose Pro re-roll
 //! `reroll::pro_available` does not decide, or in a turn mode `crate::reroll` does not
 //! decide; a re-roll command other than the bare accept and the decline; the spiked ball's
 //! stab on a player who is not plain but for a chainsaw (`injury::handle_spiked_ball`).
@@ -528,9 +528,9 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             return Caught::Wait;
         }
         if !rerolled && e.p[STATE] & USED == 0 {
-            if reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
-                return Caught::Unported;
-            }
+            // The dialog's skill: his unused single-die skill (Halfling Luck, Thinking Man's
+            // Troll); with it the dialog is raised whatever else it lists.
+            let Ok(skill) = reroll::unused_single_die_skill(pos, catcher) else { return Caught::Unported };
             // `re_roll_offer`: the team re-roll and the mascot (a catcher of the other team has
             // neither, and no Pro either), then Pro alone (`pro_offer`).
             let asked = match reroll::team_offer_any(pos, catcher) {
@@ -541,7 +541,7 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
                     Some(pro) => pro,
                 },
             };
-            if asked {
+            if asked || skill.is_some() {
                 e.p[STATE] |= AWAITING;
                 reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::CATCH);
                 return Caught::Wait;
@@ -923,8 +923,17 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                     Offer::None => reroll::pro_available(pos, catcher) == Some(true),
                     Offer::Unknown => false,
                 };
-                if reroll::has_unused_skill_with(pos, catcher, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) || !asked {
-                    return Flow::Unported;
+                // With his unused single-die skill on the dialog a bare accept is that skill
+                // when no team re-roll, mascot or Pro is listed (`offered_re_roll_skill`),
+                // spent as the command naming it would be.
+                let Ok(skill) = reroll::unused_single_die_skill(pos, catcher) else { return Flow::Unported };
+                match skill {
+                    Some(s) if !asked && ctx.pos.g.named_re_roll == reroll::named::NONE => {
+                        ctx.pos.g.named_re_roll = reroll::named::skill(s);
+                    }
+                    Some(_) => {}
+                    None if asked => {}
+                    None => return Flow::Unported,
                 }
                 src::TEAM
             }
@@ -932,7 +941,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         _ => return Flow::Unported,
     };
     reroll::set_source(&mut e.p[STATE], RR_SHIFT, src);
-    start(ctx, e, fx)
+    let flow = start(ctx, e, fx);
+    // A source set for the bare accept that no use took goes with the command.
+    ctx.pos.g.named_re_roll = reroll::named::NONE;
+    flow
 }
 
 /// `handle_player_choice` (the catch choice, `SelectPlayer`: one player or the empty id), then
@@ -1404,6 +1416,49 @@ pub(crate) mod tests {
         assert_eq!(command(&mut r.c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Repeat);
         assert_eq!((e.p[MODE], r.c.dice.calls), (mode::FAILED_CATCH, 1));
         let mut r = pro_rig(false);
+        let mut e = step(mode::CATCH_SCATTER);
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], e.p[STATE]), (mode::FAILED_CATCH, 0));
+    }
+
+    /// util_server_re_roll.rs `ask_for_re_roll_modifier_choice_for` (`find_re_roll_options`: the
+    /// unused single-die skill) and the 1121 CLIENT_USE_RE_ROLL (`offered_re_roll_skill`): a
+    /// catcher of the other team with Halfling Luck is offered his skill (no team re-roll for
+    /// him); the bare accept spends it (marked used) and the catch is rolled again; used, no
+    /// offer and the catch fails at once.
+    #[test]
+    fn a_failed_catch_offers_the_unused_single_die_skill() {
+        let seed = (0..64).find(|s| first_d6(*s) == 1).unwrap();
+        let lucky = |used: bool| {
+            let mut r = catch_rig(seed, AWAY);
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(SkillId::HalflingLuck);
+            r.c.pos.players[AWAY as usize].set_skills(skills);
+            if used {
+                r.c.pos.used[AWAY as usize].insert(SkillId::HalflingLuck);
+            }
+            r
+        };
+        let mut r = lucky(false);
+        let mut e = step(mode::CATCH_SCATTER);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(e.p[STATE] & (USED | AWAITING), AWAITING);
+        assert_eq!(reroll::action_of(e.p[STATE], RR_SHIFT), action::CATCH);
+        let second = {
+            let mut d = SeededDice::new(seed);
+            d.d6(RollKind::Catch);
+            d.d6(RollKind::Catch)
+        };
+        let flow = command(&mut r.c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx);
+        assert!(r.c.pos.used[AWAY as usize].has(SkillId::HalflingLuck));
+        assert_eq!((r.c.dice.calls, e.p[ROLL], r.c.pos.g.named_re_roll), (2, second as i16, reroll::named::NONE));
+        if skill_roll_successful(second, 4) {
+            assert_eq!((flow, e.p[MODE]), (Flow::Next, mode::NONE));
+        } else {
+            assert_eq!((flow, e.p[MODE]), (Flow::Repeat, mode::FAILED_CATCH));
+        }
+        let mut r = lucky(true);
         let mut e = step(mode::CATCH_SCATTER);
         assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
         assert_eq!((e.p[MODE], e.p[STATE]), (mode::FAILED_CATCH, 0));
