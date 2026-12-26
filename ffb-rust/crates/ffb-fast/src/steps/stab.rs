@@ -13,9 +13,13 @@
 //! result is held in `Scalars::modified` (index 0) for `StepHandleDropPlayerContext`, which
 //! asks whether to use it.
 //!
-//! Unported: the label on success is not DEFENDER_DROPPED (the context's label is the one its
-//! kind names, `injury::kind::context_label`); a stab `injury::handle_stab_modified` does not
-//! hold (Master Assassin among them); an alternate of an earlier context still held.
+//! The FuriousOutburst sequence's stab (12-26) has the label NEXT on success: its result is of
+//! the kind `injury::kind::FO_STAB`, whose context goes to NEXT.
+//!
+//! Unported: the label on success is neither DEFENDER_DROPPED nor NEXT (the context's label is
+//! the one its kind names, `injury::kind::context_label`); a stab `injury::handle_stab_modified`
+//! does not hold (Master Assassin among them); an alternate of an earlier context still held;
+//! with NEXT, an attacker with `grantsSppFromSpecialActionsCas` or Toxin Connoisseur.
 //!
 //! Payload: the label on success, `using_stab` (unset and false are the same word).
 
@@ -46,10 +50,27 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !pos.has_unused_prop(slot, prop::CAN_PERFORM_ARMOUR_ROLL_INSTEAD_OF_BLOCK) {
         return Flow::Next;
     }
-    if Some(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8)) != kind::context_label(kind::STAB, ApothecaryMode::Defender) {
+    let label = Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8);
+    // The FuriousOutburst sequence's stab goes to NEXT (`kind::FO_STAB`, 12-26).
+    let furious = label == Label::NEXT;
+    if !furious && Some(label) != kind::context_label(kind::STAB, ApothecaryMode::Defender) {
         return Flow::Unported;
     }
-    let Some((injury, alternate)) = handle_stab_modified(ctx, slot, defender) else { return Flow::Unported };
+    // FO_STAB stands for the plain stab only, its context taken in the same run: no "for SPP"
+    // type, no alternate result (checked before any die).
+    if furious
+        && (pos.players[slot as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
+            || pos.players[slot as usize].has_skill(crate::enums::SkillId::ToxinConnoisseur))
+    {
+        return Flow::Unported;
+    }
+    let Some((mut injury, alternate)) = handle_stab_modified(ctx, slot, defender) else { return Flow::Unported };
+    if furious {
+        if alternate.is_some() {
+            return Flow::Unported;
+        }
+        injury.kind = kind::FO_STAB;
+    }
     // Toxin Connoisseur's alternate result rides along with the context
     // (`InjuryContext::modified_injury_context`) to `StepHandleDropPlayerContext`, held in
     // `Scalars::modified` (index 0, mode DEFENDER) as the block's is.
@@ -235,6 +256,35 @@ mod tests {
         let mut e = using();
         set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::END_BLOCKING as i32 });
         assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+    }
+
+    /// The FuriousOutburst sequence's stab (GOTO_LABEL_ON_SUCCESS NEXT, the engine's
+    /// `dpc.label = goto_label_on_success`): the plain stab as FO_STAB, whose context goes to
+    /// NEXT; an SPP-granting or Toxin Connoisseur attacker unported, no die drawn.
+    #[test]
+    fn the_furious_outburst_stab_goes_to_next() {
+        let c = ctx(true);
+        let mut c = Ctx { pos: c.pos, dice: Fixed(&[6, 6, 4, 4], 0), path: Path::EMPTY };
+        c.pos.players[40].stats[crate::state::stat::AV] = 2;
+        let mut e = using();
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::NEXT as i32 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        let d = published_context(&fx);
+        assert_eq!((d.injury.kind, d.injury.base, d.injury.attacker), (kind::FO_STAB, crate::pstate::KNOCKED_OUT, 3));
+        assert_eq!(kind::context_label(d.injury.kind, d.injury.mode), Some(Label::NEXT));
+        for k in [SkillId::ViolentInnovator, SkillId::ToxinConnoisseur] {
+            let c = ctx(true);
+            let mut c = Ctx { pos: c.pos, dice: Fixed(&[], 0), path: Path::EMPTY };
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::Stab);
+            skills.insert(k);
+            c.pos.players[3].set_skills(skills);
+            let mut e = using();
+            set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::NEXT as i32 });
+            assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+            assert_eq!(c.dice.1, 0);
+        }
     }
 
     #[test]

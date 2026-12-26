@@ -30,7 +30,7 @@
 //! - a chain of more than [`CHAIN_MAX`] pushes; a push onto an occupied square that was not
 //!   offered; an answer map with a third player;
 //! - a player who is both rooted and chomped; an attacker who has Grab or Eye Gouge without
-//!   the skill's properties (or the properties without the skill); Grab under Vicious Vines.
+//!   the skill's properties (or the properties without the skill).
 //!
 //! Eye Gouge (priority 3) sets the eye-gouged bit of the game's defender whenever the hooks
 //! reach it for him. Grab (priority 5; [`grab_applies`]) cancels the defender's Side Step and
@@ -449,7 +449,6 @@ fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
     if grab != a.has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE)
         || grab != a.has_prop(prop::CANCELS_CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE)
         || a.has_skill(SkillId::EyeGouge) != a.has_prop(prop::CAN_REMOVE_OPPONENT_ASSISTS)
-        || (grab && pos.acting.action == Some(PlayerAction::ViciousVines))
     {
         return Outcome::Unported;
     }
@@ -538,8 +537,9 @@ fn grab_applies(pos: &Position, e: &Entry, square: Coord) -> bool {
         && e.p[GRAB] != 1
         && square.neighbours().iter().any(|c| c.is_on_pitch() && pos.board.player_at(*c) == NO_SLOT)
         && (!is_blitzing(action) || pos.g.options & opt::GRAB_CANCELS_SIDESTEP_DURING_BLITZ != 0)
-        && pos.board.coord(attacker).is_some()
-        && pos.board.coord(attacker).is_adjacent(square)
+        // `is_adjacent || is_vicious_vines` (12-26): the vines reach a pushed player two squares away.
+        && (action == Some(PlayerAction::ViciousVines)
+            || (pos.board.coord(attacker).is_some() && pos.board.coord(attacker).is_adjacent(square)))
         && !(a.has_prop(prop::FORCE_SECOND_BLOCK) || a.has_prop(prop::MOVES_RANDOMLY))
         && matches!(
             action,

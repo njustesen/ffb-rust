@@ -6,6 +6,30 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 star hand-backs, round 1 (fast-core-ind): Furious Outburst, Vicious Vines, Kick 'Em Block, Fury of the Blood God
+
+Ported: the Furious Outburst sequence (`seqs::furious_outburst`, 28 steps as the bb2025
+generator; StepInitFuriousOutburst, StepFirstMoveFuriousOutburst, StepSecondMoveFuriousOutburst,
+StepEndFuriousOutburst, one file each, helpers in `steps/furious_outburst.rs`; its stab in
+StepStab with the NEXT label, injury kind `FO_STAB` = 33, published as STAB); Vicious Vines and
+Kick 'Em Block as special blocks (InitSelecting, the bridge's declarations; StepPushback's
+grab under Vicious Vines, StepFollowup's pinned no-follow-up, StepEndBlocking's skill mark and
+the Kick 'Em early end); the Fury of the Blood God dialog of StepUnchannelledFury (used: the
+skill marked, ALLOW_SECOND_BLOCK_ACTION; declined: the failure). New shared numbers: action
+`FURIOUS_OUTBURST_SQUARE` = 90, injury kind `FO_STAB` = 33. No new state.
+
+Still refused: StepSecondMoveFuriousOutburst's squares (radius 3, up to 48) above
+`MoveSquares::CAP` (24), every Furious Outburst of the star set reaches it (25); the
+Furious Outburst stab of an attacker with special-action SPP or Toxin Connoisseur; an
+alternate stab result; StepEndFuriousOutburst without a target (JD-006).
+
+Runs `s1_<set>_2` (`--ledger --cache D:/ffb_fast/cache2`, 5 threads): 0 differences, 0 panics
+everywhere. Star 457 → 300 (FO 100 + declarations 59 + Pushback/Followup/EndBlocking ~50 +
+UnchannelledFury 16 gone; the plain Stab action 28, MoveDodge 31, GoForIt 28,
+SecondMoveFuriousOutburst 25 left); skill 16, options 191, forced 31, bias 2, inducement 15,
+inducement_same 4, full 0 (13,612 games), as in m19. Speed: apply_mean 202.5 ns (min 192.4),
+FASTPATH 87.5 %, 0 mismatches; sizes unchanged (Position 4,512, Machine 3,368, Ctx 4,640).
+
 ## 12-26 The foul's injury modification, the declined Pile Driver (Task 2, second piece)
 
 The alternate injury context of a foul (`InjuryContextModification` behind

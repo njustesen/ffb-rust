@@ -633,6 +633,10 @@ fn is_special_block(a: PlayerAction) -> bool {
             | PlayerAction::Chainsaw
             | PlayerAction::Chomp
             | PlayerAction::TheFlashingBlade
+            // KICK_EM_BLOCK (its block carries USING_CHAINSAW, `block_kind_of`) and VICIOUS_VINES
+            // (a plain block on a target two squares away), 12-26.
+            | PlayerAction::KickEmBlock
+            | PlayerAction::ViciousVines
     )
 }
 
@@ -721,6 +725,9 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     // SECURE_THE_BALL too (the general arm: it is its own dispatch, no target is published).
     if targetless_throw(declared)
         || matches!(declared, PlayerAction::PassMove | PlayerAction::HandOverMove | PlayerAction::Punt | PlayerAction::SecureTheBall)
+        // FURIOUS_OUTBURST (12-26): the general tail; it dispatches itself, a folded target is
+        // read by nothing.
+        || declared == PlayerAction::FuriousOutburst
     {
         // A target selection left by another activation: not looked into here.
         if pos.target.is_some() {
@@ -1203,6 +1210,8 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             PlayerAction::ThenIStartedBlastin,
             PlayerAction::Treacherous,
             PlayerAction::MultipleBlock,
+            // FURIOUS_OUTBURST (12-26): EndSelecting pushes its sequence alone.
+            PlayerAction::FuriousOutburst,
         ] {
             if e.p[DISPATCH] == dispatch_word(a) {
                 fx.publish(ParamKey::DispatchPlayerAction, a as i32);

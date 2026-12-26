@@ -900,6 +900,37 @@ fn treacherous_build(seq: &mut Builder) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
 }
 
+/// `generator/bb2025/furious_outburst.rs` `FuriousOutburst::build_sequence` (12-26):
+/// INIT_FURIOUS_OUTBURST (end END), the activation (failure END), FOUL_APPEARANCE (failure END),
+/// FIRST_MOVE_FURIOUS_OUTBURST (end END), CATCH_SCATTER_THROW_IN, DUMP_OFF, BLOCK_STATISTICS
+/// (NEXT), STAB (success NEXT), DROP_FALLING_PLAYERS, HANDLE_DROP_PLAYER_CONTEXT, PLACE_BALL
+/// (NEXT), APOTHECARY (DEFENDER), CATCH_SCATTER_THROW_IN, SECOND_MOVE_FURIOUS_OUTBURST (end END),
+/// CATCH_SCATTER_THROW_IN, END_FURIOUS_OUTBURST (END).
+pub fn furious_outburst(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], furious_outburst_build);
+}
+
+fn furious_outburst_build(seq: &mut Builder) {
+    let end = Label::END as i32;
+    let next = Label::NEXT as i32;
+    seq.add(StepId::InitFuriousOutburst, &[(K::GotoLabelOnEnd, end)]);
+    Activation::new(Label::END).add_to(seq);
+    seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, end)]);
+    seq.add(StepId::FirstMoveFuriousOutburst, &[(K::GotoLabelOnEnd, end)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::DumpOff, &[]);
+    seq.add_labelled(StepId::BlockStatistics, Label::NEXT, &[]);
+    seq.add(StepId::Stab, &[(K::GotoLabelOnSuccess, next)]);
+    seq.add(StepId::DropFallingPlayers, &[]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add_labelled(StepId::PlaceBall, Label::NEXT, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add(StepId::SecondMoveFuriousOutburst, &[(K::GotoLabelOnEnd, end)]);
+    seq.add(StepId::CatchScatterThrowIn, &[]);
+    seq.add_labelled(StepId::EndFuriousOutburst, Label::END, &[]);
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
 /// id.
 pub struct ScatterPlayerParams {
@@ -1766,6 +1797,42 @@ mod tests {
         then_i_started_blastin(&mut blastin);
         assert_eq!(blastin.pushed()[16].step, StepId::Apothecary);
         assert_eq!(s[17], blastin.pushed()[16]);
+    }
+
+    /// engine: bb2025/furious_outburst.rs::furious_outburst_starts_with_init_furious_outburst
+    /// engine: bb2025/furious_outburst.rs::furious_outburst_has_stab
+    /// engine: bb2025/furious_outburst.rs::furious_outburst_place_ball_is_labelled_next
+    /// engine: bb2025/furious_outburst.rs::furious_outburst_ends_with_end_furious_outburst_labelled_end
+    #[test]
+    fn the_furious_outburst_sequence_has_the_engines_shape() {
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        let mut fx = Box::new(Fx::new());
+        furious_outburst(&mut fx);
+        let s = fx.pushed().to_vec();
+        assert_eq!(s.len(), 28);
+        assert_eq!(s[0].step, StepId::InitFuriousOutburst);
+        assert_eq!(s[1..14], activation[..]);
+        let steps: Vec<StepId> = s[14..].iter().map(|e| e.step).collect();
+        assert_eq!(
+            steps,
+            [
+                StepId::FoulAppearance,
+                StepId::FirstMoveFuriousOutburst,
+                StepId::CatchScatterThrowIn,
+                StepId::DumpOff,
+                StepId::BlockStatistics,
+                StepId::Stab,
+                StepId::DropFallingPlayers,
+                StepId::HandleDropPlayerContext,
+                StepId::PlaceBall,
+                StepId::Apothecary,
+                StepId::CatchScatterThrowIn,
+                StepId::SecondMoveFuriousOutburst,
+                StepId::CatchScatterThrowIn,
+                StepId::EndFuriousOutburst,
+            ]
+        );
+        assert_eq!((s[18].label, s[22].label, s[27].label), (Label::NEXT, Label::NEXT, Label::END));
     }
 
     /// engine: baleful_hex.rs::baleful_hex_last_step_labelled_end

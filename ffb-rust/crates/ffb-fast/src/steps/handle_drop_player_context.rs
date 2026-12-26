@@ -201,7 +201,8 @@ fn play<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: DropCtx) -> Fl
     }
     // The Treacherous stab's result is the engine's plain stab from here on (its kind only says
     // that its context has no label).
-    let result = if c.injury.kind == crate::injury::kind::TREACHEROUS {
+    // So is the Furious Outburst stab's (its kind only says that its context goes to NEXT).
+    let result = if c.injury.kind == crate::injury::kind::TREACHEROUS || c.injury.kind == crate::injury::kind::FO_STAB {
         Injury { kind: crate::injury::kind::STAB, ..c.injury }
     } else {
         c.injury
@@ -342,6 +343,24 @@ mod tests {
         let (_, fx) = handle(&mut c, d);
         assert_eq!(fx.published(0).map(|p| p.key), Some(ParamKey::InjuryResult));
         assert_eq!(c.pos.board.state(3), Some(PState(MOVING | BIT_ACTIVE)));
+    }
+
+    /// The Furious Outburst stab's context (12-26): the result goes out as the plain stab, the
+    /// step goes to NEXT (the label the engine's context carries).
+    #[test]
+    fn the_furious_outburst_stab_goes_to_next_as_a_stab() {
+        use crate::enums::{ApothecaryMode, Label};
+        use crate::injury::kind;
+        let mut c = on_the_pitch();
+        let mut d = fallen(STUNNED, true);
+        d.injury = Injury { mode: ApothecaryMode::Defender, attacker: 40, kind: kind::FO_STAB, ..d.injury };
+        d.end_turn = false;
+        d.requires_armour_break = true;
+        let (flow, fx) = handle(&mut c, d);
+        assert_eq!(flow, Flow::Goto(Label::NEXT));
+        assert_eq!(c.pos.board.state(3), Some(PState(PRONE)));
+        let stab = Injury { kind: kind::STAB, ..d.injury };
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::InjuryResult, v: stab.pack() }));
     }
 
     /// A context whose alternate result is held, the attacker (slot 40) with Ram.

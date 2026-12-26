@@ -310,6 +310,14 @@ pub mod kind {
     /// and the fourth kind bit and the code 3 (code 0 is [`SABOTEUR`], code 1 [`FOUL_FOR_SPP`],
     /// code 2 the inducement's [`THROW_A_ROCK`]); never in a steady-footing context.
     pub const TREACHEROUS: u8 = 32;
+    /// `InjuryTypeStab` of the StepStab of the FuriousOutburst sequence (12-26), whose
+    /// GOTO_LABEL_ON_SUCCESS is NEXT: the engine's injury type is the plain stab ("stab", the
+    /// acting player the attacker, the mode DEFENDER); its drop-player context goes to NEXT. As
+    /// [`TREACHEROUS`], the kind lives only in that context, which StepHandleDropPlayerContext
+    /// takes in the same run and publishes as a [`STAB`]. It packs with both the third and the
+    /// fourth kind bit and the code 2 with an attacker (that code without one is the
+    /// inducement's [`THROW_A_ROCK`]); never in a steady-footing context.
+    pub const FO_STAB: u8 = 33;
     /// `InjuryTypeTrapDoorFall` ("trapdoorFall", no attacker) and `InjuryTypeTrapDoorFallForSpp`
     /// ("trapdoorFallForSpp", with the acting player as the attacker: a pushed player and a team
     /// with the Fan Interaction prayer), the fall through a trap door (`StepTrapDoor`): only with
@@ -337,6 +345,7 @@ pub mod kind {
     pub const fn context_label(k: u8, mode: crate::enums::ApothecaryMode) -> Option<crate::enums::Label> {
         match k {
             STAB | STAB_FOR_SPP => Some(crate::enums::Label::DEFENDER_DROPPED),
+            FO_STAB => Some(crate::enums::Label::NEXT),
             PROJECTILE_VOMIT | BREATHE_FIRE if matches!(mode, crate::enums::ApothecaryMode::Attacker) => {
                 Some(crate::enums::Label::ATTACKER_DROPPED)
             }
@@ -350,7 +359,7 @@ pub mod kind {
 
     /// A result of this kind can have no injury (`saved_by_armour` leaves none).
     pub const fn may_have_no_injury(k: u8) -> bool {
-        matches!(k, STAB | STAB_FOR_SPP | PROJECTILE_VOMIT | CHAINSAW | CHAINSAW_KICKBACK | CHAINSAW_FOUL_KICKBACK | BLASTIN | TREACHEROUS)
+        matches!(k, STAB | STAB_FOR_SPP | PROJECTILE_VOMIT | CHAINSAW | CHAINSAW_KICKBACK | CHAINSAW_FOUL_KICKBACK | BLASTIN | TREACHEROUS | FO_STAB)
     }
 
     /// The kind the fourth code stands for with this mode.
@@ -423,6 +432,9 @@ impl Injury {
         } else if self.kind == kind::TREACHEROUS {
             // Bits 25 and 26 together, code 3.
             15
+        } else if self.kind == kind::FO_STAB {
+            // Bits 25 and 26 together, code 2 (with an attacker).
+            14
         } else if self.kind == kind::SABOTAGED && matches!(self.mode, ApothecaryMode::Attacker) {
             kind::DODGE as i32
         } else if self.kind == kind::KEG_HIT {
@@ -511,6 +523,9 @@ impl Injury {
                 kind::FOUL_FOR_SPP
             } else if v >> 23 & 3 == 2 && attacker == 0 && matches!(mode, ApothecaryMode::Defender) {
                 kind::THROW_A_ROCK
+            } else if v >> 23 & 3 == 2 && attacker != 0 && matches!(mode, ApothecaryMode::Defender) {
+                // FO_STAB (code 2 with an attacker).
+                kind::FO_STAB
             } else if v >> 23 & 3 == 3 && attacker != 0 && matches!(mode, ApothecaryMode::Defender) {
                 kind::TREACHEROUS
             } else if v >> 23 & 3 != 0 || attacker == 0 || !matches!(mode, ApothecaryMode::Attacker | ApothecaryMode::Defender) {
@@ -725,6 +740,7 @@ impl Sfc {
             // (it bypasses Steady Footing).
             _ if matches!(self.drop_context(), Some(d) if d.injury.kind == kind::SABOTEUR
                 || d.injury.kind == kind::TREACHEROUS
+                || d.injury.kind == kind::FO_STAB
                 || d.injury.kind == kind::FOUL_FOR_SPP
                 || (d.injury.kind == kind::THROW_A_ROCK && matches!(d.injury.mode, ApothecaryMode::Defender))) => -1,
             // The kinds above EXT that set no fourth kind bit (BLASTIN, FIREBALL, TRAP_DOOR_FALL)
@@ -3953,11 +3969,12 @@ mod tests {
             (kind::FIREBALL, M::SpecialEffect, NO_SLOT),
             (kind::BLASTIN, M::Defender, NO_SLOT),
             (kind::TREACHEROUS, M::Defender, A),
+            (kind::FO_STAB, M::Defender, A),
             (kind::TRAP_DOOR_FALL, M::TrapDoor, NO_SLOT),
             (kind::TRAP_DOOR_FALL, M::TrapDoor, A),
         ];
         // Every kind number in use is in the table.
-        for k in (0..=kind::TREACHEROUS).chain([kind::TRAP_DOOR_FALL]) {
+        for k in (0..=kind::FO_STAB).chain([kind::TRAP_DOOR_FALL]) {
             assert!(cases.iter().any(|c| c.0 == k), "kind {k} not covered");
         }
         let mut seen: [(i32, u8); 64] = [(0, 0); 64];
