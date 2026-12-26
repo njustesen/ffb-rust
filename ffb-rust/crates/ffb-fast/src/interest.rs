@@ -216,6 +216,10 @@ pub const TAKES: &[(StepId, &[K])] = &[
         &[K::BlockTargets, K::PlayerIdToRemove, K::PlayerIdDauntlessSuccess, K::DoubleTargetStrengthForPlayer, K::ParametersToConsume],
     ),
     (StepId::ApothecaryMultiple, &[K::ActingTeam, K::InjuryResult, K::InjuryResultShared]),
+    (StepId::InitFuriousOutburst, &[K::EndPlayerAction, K::GotoLabelOnEnd]),
+    (StepId::FirstMoveFuriousOutburst, &[K::EndPlayerAction, K::GotoLabelOnEnd]),
+    (StepId::SecondMoveFuriousOutburst, &[K::EndPlayerAction, K::EndTurn, K::GotoLabelOnEnd]),
+    (StepId::EndFuriousOutburst, &[K::EndTurn, K::CheckForgo]),
 ];
 
 const fn build() -> [StepSet; K::COUNT] {

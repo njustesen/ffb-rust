@@ -449,6 +449,9 @@ pub fn option_bits(o: &Options) -> u32 {
         "solidDefence" => bits |= opt::OVERTIME_KICKOFF_SOLID_DEFENCE,
         _ => {}
     }
+    if o.is_enabled(id::OVERTIME_GOLDEN_GOAL) {
+        bits |= opt::OVERTIME_GOLDEN_GOAL;
+    }
     if o.is_enabled("extraMvp") {
         bits |= opt::EXTRA_MVP;
     }

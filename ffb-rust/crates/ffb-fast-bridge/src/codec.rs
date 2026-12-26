@@ -303,6 +303,7 @@ fields!(Scalars {
     home_additional_assists,
     away_additional_assists,
     score,
+    penalty_score,
     weather,
     ball,
     ball_moving,
@@ -828,6 +829,7 @@ mod tests {
             q.g.weather = Weather::ALL[r.below(Weather::COUNT as u64) as usize];
             q.g.pass_coordinate = Coord::new(r.byte() as i8, r.byte() as i8);
             q.g.score = [r.next() as i16, r.next() as i16];
+            q.g.penalty_score = [r.byte() as i8, r.byte() as i8];
             q.g.leaders = [r.next() as u32, r.next() as u32];
             q.g.zapped = [r.next() as u32, r.next() as u32];
             q.g.modified = [r.next() as i32, r.next() as i32];

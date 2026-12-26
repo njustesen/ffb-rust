@@ -6,6 +6,102 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 The options cluster: overtime, penalty shoot-out, Dedicated Fans, Right Stuff, spiked ball
+
+The end of the game with overtime (`StepEndTurn::push_next_sequence`, bb2025): a draw at the end
+of half 2 with OVERTIME starts half 3 (`start_half`, the coin choice in front of the kick-off;
+re-rolls, leaders, mascot kept as `StateMechanic` does), the end of half 3 and a half-2 end
+without a draw push the end of the game; a half-3 touchdown with OVERTIME_GOLDEN_GOAL (new
+option bit `opt::OVERTIME_GOLDEN_GOAL`, bit 24) ends the game at once. StepPenaltyShootout is
+ported whole (`end_game::penalty_shootout`: d6 pairs until five penalties scored, the higher
+die scores; both coaches confirm; new copied state `Scalars::penalty_score`, -1 = none, in
+codec, `state_hash` and the start crate). StepDedicatedFans counts the penalties and runs in
+half 3.
+
+StepRightStuff: Pro is listed only for the acting player (`reroll::pro_available`) and
+re-rolls no RIGHT_STUFF, so a thrown player's Pro no longer hands back; any command other than
+the two re-roll answers runs the step with the team re-roll the offer named, as the engine's
+`handle_command` (1121) does.
+
+StepCatchScatterThrowIn with the spiked ball (`handle_failed_catch`): the failed catch or
+pick-up stabs the player under the ball (`injury::handle_spiked_ball`, `InjuryTypeStab(true)`
+without an attacker, mode CATCHER), drops him when the armour broke (`drop_player_rng`, mode
+CATCHER), publishes INJURY_RESULT, and the step ends pushing itself in SCATTER_BALL with
+SpikedBallApo (APOTHECARY, mode CATCHER) above it (`seqs::spiked_ball`). The bridge reads a
+"stab" result in the mode CATCHER without an attacker.
+
+Runs `m20_<set>` (`--ledger --cache D:/ffb_fast/cache2`, 5 threads, `--agent both`, each set
+with its flags as in m18); every recording reconverted (the codec changed): 0 differences, 0
+panics everywhere; `--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches. Options
+detail run `m23_options_d`: the two OUTs left are BlockChainsaw and the Kick Team-Mate scatter
+(other lanes).
+
+| set | games | OUTs m19 | OUTs m20 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 2 | 2 |
+| skill | 862 | 16 | 16 |
+| options | 1,000 | 191 | 2 |
+| star | 6,560 | 457 | 457 |
+| inducement | 200 | 15 | 13 |
+| inducement_same | 20 | 4 | 2 |
+| forced | 720 | 31 | 31 |
+
+Ledger (`m20_ledger.tsv`): steps 159 / 178, skills 141 / 176, options 48 / 103, stars 63 / 63,
+inducements 15 / 17, prayers 16 / 16, kick-off results 11 / 11 (unchanged from m19).
+Stand-alone full matrix: 13,612 games, 0 differences, 0 OUTs, 0 panics, 123 stops (the agents'
+no-progress loops). Speed (lineman v lineman, seeds 1-20, ×100): fast apply 138.5 / 138.8 ns
+per decision, engine / fast apply 533 / 520, fast path 87.5 %, 0 mismatches.
+
+## 12-26 star hand-backs, round 2 (fast-core-ind): the derived FO squares, Swift as the Breeze, Master Assassin, Pump Up the Crowd
+
+Ported: StepSecondMoveFuriousOutburst's squares in derived form (no `MoveSquares::CAP` change,
+no new state): one marker entry (dodge `FO_MARK` 0xFF, rush 1 = end zone only) stands for the
+radius-3 squares of its square, read again from the board (`fo_squares.rs`, re-exported by
+`steps/furious_outburst.rs`); the bridge's converter builds the marker from the engine's list
+and the comparison expands it in the engine's order (`convert::furious_outburst_form`,
+`expanded_move_squares`). The list is a function of the marker's square, the end-zone flag,
+the acting player and the board, all in the position. Also ported: GoForIt's other commands
+and the Swift as the Breeze dialogs (`usingModifierIgnoringSkill`, payload word 5); the named
+skill re-roll answers (Thinking Man's Troll, Halfling Luck) in MoveDodge and PickUp; Master
+Assassin's re-rolled armour on a stab (the alternate context; the bridge reads stab
+alternates); A Sneaky Pair in foul and stab without the defender refusal (the modifiers are
+the attacker's); Pump Up the Crowd in the apothecary. No new shared numbers.
+
+Still refused: A Sneaky Pair together with an injury modification or Toxin; Old Pro in
+HandleDropPlayerContext; Jump's pre-roll skill dialog; BlockChainsaw, InitScatterPlayer,
+AnimalSavagery with non-plain defenders, Pass, Foul with chainsaw and modification.
+
+Runs `s1_<set>_N` on the final code (`--ledger --cache D:/ffb_fast/cache2`, 5 threads): 0
+differences, 0 panics everywhere. Star 300 → 122; skill 16, options 191, forced 31 → 23,
+bias 2, inducement 15, inducement_same 4, full 0 (13,612 games). Speed: apply_mean 132.2 ns
+(min 127.8), FASTPATH 87.5 %, 0 mismatches; sizes unchanged (Position 4,512, Machine 3,368,
+Ctx 4,640).
+
+## 12-26 star hand-backs, round 1 (fast-core-ind): Furious Outburst, Vicious Vines, Kick 'Em Block, Fury of the Blood God
+
+Ported: the Furious Outburst sequence (`seqs::furious_outburst`, 28 steps as the bb2025
+generator; StepInitFuriousOutburst, StepFirstMoveFuriousOutburst, StepSecondMoveFuriousOutburst,
+StepEndFuriousOutburst, one file each, helpers in `steps/furious_outburst.rs`; its stab in
+StepStab with the NEXT label, injury kind `FO_STAB` = 33, published as STAB); Vicious Vines and
+Kick 'Em Block as special blocks (InitSelecting, the bridge's declarations; StepPushback's
+grab under Vicious Vines, StepFollowup's pinned no-follow-up, StepEndBlocking's skill mark and
+the Kick 'Em early end); the Fury of the Blood God dialog of StepUnchannelledFury (used: the
+skill marked, ALLOW_SECOND_BLOCK_ACTION; declined: the failure). New shared numbers: action
+`FURIOUS_OUTBURST_SQUARE` = 90, injury kind `FO_STAB` = 33. No new state.
+
+Still refused: StepSecondMoveFuriousOutburst's squares (radius 3, up to 48) above
+`MoveSquares::CAP` (24), every Furious Outburst of the star set reaches it (25); the
+Furious Outburst stab of an attacker with special-action SPP or Toxin Connoisseur; an
+alternate stab result; StepEndFuriousOutburst without a target (JD-006).
+
+Runs `s1_<set>_2` (`--ledger --cache D:/ffb_fast/cache2`, 5 threads): 0 differences, 0 panics
+everywhere. Star 457 → 300 (FO 100 + declarations 59 + Pushback/Followup/EndBlocking ~50 +
+UnchannelledFury 16 gone; the plain Stab action 28, MoveDodge 31, GoForIt 28,
+SecondMoveFuriousOutburst 25 left); skill 16, options 191, forced 31, bias 2, inducement 15,
+inducement_same 4, full 0 (13,612 games), as in m19. Speed: apply_mean 202.5 ns (min 192.4),
+FASTPATH 87.5 %, 0 mismatches; sizes unchanged (Position 4,512, Machine 3,368, Ctx 4,640).
+
 ## 12-26 The foul's injury modification, the declined Pile Driver (Task 2, second piece)
 
 The alternate injury context of a foul (`InjuryContextModification` behind

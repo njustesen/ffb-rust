@@ -633,6 +633,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             small(game.game_result.home.score, "home score")?,
             small(game.game_result.away.score, "away score")?,
         ],
+        penalty_score: [
+            small(game.game_result.home.penalty_score, "home penalty score")?,
+            small(game.game_result.away.penalty_score, "away penalty score")?,
+        ],
         weather: fe::Weather::from_u8(fm.weather as u8),
         ball: opt_coord(fm.ball_coordinate)?,
         ball_moving: fm.ball_moving,
@@ -670,6 +674,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 "blitz" => bits |= opt::OVERTIME_KICKOFF_BLITZ,
                 "solidDefence" => bits |= opt::OVERTIME_KICKOFF_SOLID_DEFENCE,
                 _ => {}
+            }
+            // `touchdown_ends_game`: `game.options.is_enabled("overtimeGoldenGoal")`.
+            if game.options.is_enabled(id::OVERTIME_GOLDEN_GOAL) {
+                bits |= opt::OVERTIME_GOLDEN_GOAL;
             }
             // `StepMvp`: `game.options.is_enabled("extraMvp")`.
             if game.options.is_enabled("extraMvp") {
@@ -956,15 +964,20 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         pregame: pregame(game),
     };
     let mut move_squares = MoveSquares::EMPTY;
-    if fm.move_squares.len() > MoveSquares::CAP {
-        return Err(format!("{} move squares", fm.move_squares.len()));
-    }
+    // Above the capacity: the Furious Outburst second move's squares, held in derived form
+    // (`furious_outburst_form`, once the board is built).
+    let mut all_squares: Vec<MoveSq> = Vec::new();
     for m in fm.move_squares.values() {
-        move_squares.add(MoveSq {
+        let sq = MoveSq {
             c: opt_coord(Some(m.coordinate))?,
             dodge: small(m.minimum_roll_dodge, "minimum dodge roll")?,
             gfi: small(m.minimum_roll_gfi, "minimum rush roll")?,
-        });
+        };
+        if sq.dodge == ffb_fast::fo_squares::FO_MARK {
+            return Err("a minimum dodge roll of the marker value".into());
+        }
+        all_squares.push(sq);
+        move_squares.add(sq);
     }
     let mut players = [PlayerData::EMPTY; SLOTS];
     let mut used = [SkillSet::EMPTY; SLOTS];
@@ -995,7 +1008,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         used[s] = player_used(p);
     }
     let raise = raise_of(game, map, &players, &g)?;
-    Ok(Position {
+    let mut pos = Position {
         target,
         folded_blitz_target,
         g,
@@ -1008,7 +1021,71 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         // `StepPassBlock`'s saved states are on the step, not in the game: the runner fills them
         // from the step's JSON (`runner::pass_block_states`).
         pass_block: ffb_fast::state::PassBlockSave::EMPTY,
-    })
+    };
+    if all_squares.len() > MoveSquares::CAP {
+        pos.move_squares = furious_outburst_form(&pos, &all_squares)
+            .ok_or_else(|| format!("{} move squares", all_squares.len()))?;
+    }
+    Ok(pos)
+}
+
+/// The engine's move squares `all` (more than `MoveSquares::CAP`) in the derived form of
+/// `ffb_fast::fo_squares` (module comment there): the held squares and one marker
+/// whose derived squares (no dodge, no rush) are among `all`, such that the form expands to
+/// exactly `all`. The marker's square is tried first on the acting player's square, then on
+/// every square of the pitch, with and without the end-zone filter. `None`: no such form.
+pub fn furious_outburst_form(pos: &Position, all: &[MoveSq]) -> Option<MoveSquares> {
+    use ffb_fast::fo_squares::{expand, marker, radius_squares, MAX_EXPANDED};
+    let mut candidates: Vec<Coord> = Vec::new();
+    if pos.acting.slot != ffb_fast::board::NO_SLOT && pos.board.coord(pos.acting.slot).is_some() {
+        candidates.push(pos.board.coord(pos.acting.slot));
+    }
+    for x in 0..26i8 {
+        for y in 0..15i8 {
+            candidates.push(Coord::new(x, y));
+        }
+    }
+    let mut want: Vec<MoveSq> = all.to_vec();
+    want.sort_by_key(|m| (m.c.x, m.c.y));
+    for o in candidates {
+        for endzone_only in [false, true] {
+            let mut sq = [Coord::NONE; 48];
+            let k = radius_squares(pos, o, endzone_only, &mut sq);
+            if k == 0 || !sq[..k].iter().all(|c| all.contains(&MoveSq { c: *c, dodge: 0, gfi: 0 })) {
+                continue;
+            }
+            let held: Vec<MoveSq> = all.iter().copied().filter(|m| !sq[..k].contains(&m.c)).collect();
+            if held.len() >= MoveSquares::CAP {
+                continue;
+            }
+            let mut form = MoveSquares::EMPTY;
+            for m in &held {
+                form.push(*m);
+            }
+            form.push(marker(o, endzone_only));
+            let mut probe = *pos;
+            probe.move_squares = form;
+            let mut out = [MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 }; MAX_EXPANDED];
+            let n = expand(&probe, &mut out);
+            let mut got = out[..n].to_vec();
+            got.sort_by_key(|m| (m.c.x, m.c.y));
+            if got == want {
+                return Some(form);
+            }
+        }
+    }
+    None
+}
+
+/// The move squares as the engine holds them, in coordinate order (a Furious Outburst marker
+/// expanded, `ffb_fast::fo_squares::expand`).
+pub fn expanded_move_squares(pos: &Position) -> Vec<MoveSq> {
+    use ffb_fast::fo_squares::{expand, MAX_EXPANDED};
+    let mut out = [MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 }; MAX_EXPANDED];
+    let n = expand(pos, &mut out);
+    let mut v = out[..n].to_vec();
+    v.sort_by_key(|m| (m.c.x, m.c.y));
+    v
 }
 
 /// The raise candidates of the match (`Raise`), per raising team, as `handle_rip_raise` would
@@ -1700,7 +1777,8 @@ pub fn diff(engine: &Position, fast: &Position, map: &SlotMap) -> Vec<String> {
             fast.players.wisdom_base_player()
         ));
     }
-    if engine.move_squares.sorted() != fast.move_squares.sorted() {
+    // In expanded form: a Furious Outburst marker stands for its derived squares on both sides.
+    if expanded_move_squares(engine) != expanded_move_squares(fast) {
         out.push(format!(
             "move squares: engine {:?} | fast {:?}",
             engine.move_squares.as_slice(),
@@ -1725,6 +1803,40 @@ mod tests {
     use super::*;
     use crate::harness::{new_oracle_game, AgentKind, Player};
     use ffb_engine::game_engine::GameEngine;
+
+    /// The Furious Outburst form: the engine's list of the second move (47 derived squares and a
+    /// held one with a dodge) becomes the held square and one marker, which expands to the same
+    /// list; a list that is no radius set has no form; one derived square with a dodge neither.
+    #[test]
+    fn the_furious_outburst_squares_take_the_derived_form() {
+        use ffb_fast::pstate::{BIT_ACTIVE, STANDING};
+        use ffb_fast::fo_squares::{marker, radius_squares};
+        let mut pos = Position::blank();
+        pos.board.set_coord(1, Coord::new(5, 5));
+        pos.board.set_state(1, PState(STANDING | BIT_ACTIVE));
+        pos.board.set_coord(40, Coord::new(7, 5));
+        pos.board.set_state(40, PState(STANDING));
+        pos.acting.slot = 1;
+        let mut sq = [Coord::NONE; 48];
+        let k = radius_squares(&pos, Coord::new(5, 5), false, &mut sq);
+        assert_eq!(k, 47);
+        let mut all: Vec<MoveSq> = sq[..k].iter().map(|c| MoveSq { c: *c, dodge: 0, gfi: 0 }).collect();
+        let held = MoveSq { c: Coord::new(9, 9), dodge: 2, gfi: 1 };
+        all.insert(3, held);
+        let form = furious_outburst_form(&pos, &all).unwrap();
+        assert_eq!(form.as_slice(), [held, marker(Coord::new(5, 5), false)]);
+        let mut back = pos;
+        back.move_squares = form;
+        let mut want = all.clone();
+        want.sort_by_key(|m| (m.c.x, m.c.y));
+        assert_eq!(expanded_move_squares(&back), want);
+        // Not a radius set.
+        let scattered: Vec<MoveSq> = (0..30i32).map(|i| MoveSq { c: Coord::new((i % 26) as i8, ((i * 7) % 15) as i8), dodge: 1, gfi: 0 }).collect();
+        assert!(furious_outburst_form(&pos, &scattered).is_none());
+        let mut odd = all.clone();
+        odd[0].dodge = 1;
+        assert!(furious_outburst_form(&pos, &odd).is_none());
+    }
 
     /// At every decision of a game the conversion succeeds or names what it cannot hold, a
     /// converted position equals itself converted again, and the board agrees with the model's
@@ -2132,6 +2244,7 @@ mod tests {
             ("home_playing", Box::new(|x| x.home_playing = !x.home_playing)),
             ("stalling", Box::new(|x| x.stalling = !x.stalling)),
             ("score", Box::new(|x| x.game_result.away.score += 1)),
+            ("penalty score", Box::new(|x| x.game_result.home.penalty_score += 1)),
             ("ball", Box::new(|x| x.field_model.ball_coordinate = Some(FieldCoordinate::new(0, 0)))),
             ("ball_moving", Box::new(|x| x.field_model.ball_moving = !x.field_model.ball_moving)),
             ("rerolls", Box::new(|x| x.turn_data_home.rerolls += 1)),

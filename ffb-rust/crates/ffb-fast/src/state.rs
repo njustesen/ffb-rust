@@ -547,6 +547,9 @@ pub mod opt {
     pub const BOMBER_PLACED_PRONE_IGNORES_TURNOVER: u32 = 1 << 22;
     /// `allowBrawlerOnBothBlocks` (`is_option_enabled`, default off: `StepBlockRoll`).
     pub const ALLOW_BRAWLER_ON_BOTH_BLOCKS: u32 = 1 << 23;
+    /// `overtimeGoldenGoal` (`game.options.is_enabled`, default off: `touchdown_ends_game`,
+    /// a touchdown in overtime ends the game).
+    pub const OVERTIME_GOLDEN_GOAL: u32 = 1 << 24;
     /// `overtimeKickOffResults` is "randomBlitzOrSolidDefence" / "blitz" / "solidDefence"
     /// (`StepKickoffResultRoll`; none of the four bits: the kicking coach's dialog).
     pub const OVERTIME_KICKOFF_RANDOM: u32 = 1 << 26;
@@ -820,6 +823,9 @@ pub struct Scalars {
     pub away_additional_assists: i8,
     /// `game_result.home.score` / `.away.score`.
     pub score: [i16; 2],
+    /// `game_result.home.penalty_score` / `.away.penalty_score`: the penalty shoot-out's goals
+    /// (0 to 5, `StepPenaltyShootout`; -1 before), read by `StepDedicatedFans`.
+    pub penalty_score: [i8; 2],
     // FieldModel
     pub weather: Weather,
     pub ball: Coord,
@@ -1317,6 +1323,8 @@ impl Position {
                 home_additional_assists: 0,
                 away_additional_assists: 0,
                 score: [0; 2],
+                // (`Game::new`: -1, Java's initial penaltyScore.)
+                penalty_score: [-1; 2],
                 weather: Weather::Nice,
                 ball: Coord::NONE,
                 ball_moving: false,

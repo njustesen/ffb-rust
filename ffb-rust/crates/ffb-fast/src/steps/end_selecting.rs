@@ -538,6 +538,11 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::treacherous(fx);
             Flow::Next
         }
+        // The FuriousOutburst sequence alone (12-26).
+        PlayerAction::FuriousOutburst => {
+            seqs::furious_outburst(fx);
+            Flow::Next
+        }
         _ => Flow::Unported,
     }
 }
@@ -1089,6 +1094,7 @@ mod tests {
             PlayerAction::ThenIStartedBlastin,
             PlayerAction::Treacherous,
             PlayerAction::MultipleBlock,
+            PlayerAction::FuriousOutburst,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {

@@ -78,20 +78,69 @@ pub mod assign_touchdowns {
 
 /// `StepPenaltyShootout`: `ffb-engine/src/step/mixed/end/step_penalty_shootout.rs`.
 ///
-/// Ported: up to the second half, or with a winner, nothing happens. Unported: the shootout
-/// (a drawn game after overtime: the d6 pairs, the penalty scores, the two confirmations).
+/// Ported whole: up to the second half, or with a winner, nothing happens. A game drawn after
+/// overtime has the shoot-out: pairs of d6 (home, then away; the higher scores, a tie scores
+/// nothing) until five penalties are scored, the penalty scores go to `Scalars::penalty_score`,
+/// and the step waits for an `act::ACKNOWLEDGE` from each coach. Any other command keeps it
+/// waiting. The headless engine names no commanding coach (`command_from_home` is `None`), so
+/// the first confirmation is the home coach's and the second the away coach's.
+///
+/// Not carried: the reports, the dialog and its sounds.
+///
+/// Payload: the home and the away confirmation.
 pub mod penalty_shootout {
     use super::*;
 
-    pub const FIELDS: &[Field] = &[];
-    pub const UNSET: &[&str] = &["confirmed", "confirmedSeconded"];
+    pub const HOME_CONFIRMED: usize = 0;
+    pub const AWAY_CONFIRMED: usize = 1;
+
+    pub const FIELDS: &[Field] = &[
+        Field::new("confirmed", HOME_CONFIRMED, FieldKind::Bool, 0),
+        Field::new("confirmedSeconded", AWAY_CONFIRMED, FieldKind::Bool, 0),
+    ];
+    pub const UNSET: &[&str] = &[];
+
+    /// The penalties scored in all.
+    const SHOOTOUT_LIMIT: i8 = 5;
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         let g = &ctx.pos.g;
-        if g.end_unheld || (g.half > 2 && g.score[0] == g.score[1]) {
+        if g.end_unheld {
             return Flow::Unported;
         }
-        Flow::Next
+        if !(g.half > 2 && g.score[0] == g.score[1]) {
+            return Flow::Next;
+        }
+        let (mut home, mut away) = (0i8, 0i8);
+        while home + away < SHOOTOUT_LIMIT {
+            let roll_home = ctx.dice.d6(RollKind::Other);
+            let roll_away = ctx.dice.d6(RollKind::Other);
+            if roll_away > roll_home {
+                away += 1;
+            } else if roll_away < roll_home {
+                home += 1;
+            }
+        }
+        ctx.pos.g.penalty_score = [home, away];
+        Flow::Continue
+    }
+
+    /// `handle_command`: an acknowledgement confirms for the coach whose confirmation is open
+    /// (home first); with both the step ends.
+    pub fn command<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
+        if a.kind != act::ACKNOWLEDGE {
+            return Flow::Continue;
+        }
+        // `command_from_home.unwrap_or(!home_confirmed)`.
+        if e.p[HOME_CONFIRMED] == 0 {
+            e.p[HOME_CONFIRMED] = 1;
+        } else {
+            e.p[AWAY_CONFIRMED] = 1;
+        }
+        if e.p[HOME_CONFIRMED] != 0 && e.p[AWAY_CONFIRMED] != 0 {
+            return Flow::Next;
+        }
+        Flow::Continue
     }
 
     pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {
@@ -243,9 +292,9 @@ pub mod winnings {
 
 /// `StepDedicatedFans`: `ffb-engine/src/step/mixed/end/step_dedicated_fans.rs`.
 ///
-/// Ported: with a winner by the score a d6 for the home and a d6 for the away team; a draw
-/// rolls nothing. (The modifiers are part of the game result, not held.) Unported: a
-/// concession (a d3), a game that went to overtime (the penalty scores are not held).
+/// Ported: with a winner by the score plus the penalty score a d6 for the home and a d6 for
+/// the away team; a draw rolls nothing. (The modifiers are part of the game result, not held.)
+/// Unported: a concession (a d3).
 pub mod dedicated_fans {
     use super::*;
 
@@ -254,10 +303,12 @@ pub mod dedicated_fans {
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         let g = &ctx.pos.g;
-        if g.end_unheld || g.half > 2 {
+        if g.end_unheld {
             return Flow::Unported;
         }
-        if g.score[0] != g.score[1] {
+        let home_total = g.score[0] + g.penalty_score[0] as i16;
+        let away_total = g.score[1] + g.penalty_score[1] as i16;
+        if home_total != away_total {
             ctx.dice.die(6, RollKind::Other);
             ctx.dice.die(6, RollKind::Other);
         }
@@ -328,6 +379,22 @@ mod tests {
             self.1 += 1;
             self.2 = sides;
             self.0
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            0
+        }
+        fn main_calls(&self) -> u64 {
+            self.1
+        }
+    }
+
+    /// The d6 in their order.
+    struct Rolls(&'static [i32], u64);
+    impl Dice for Rolls {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            self.1 += 1;
+            self.0[self.1 as usize - 1]
         }
         fn collections_next_int(&mut self, _bound: i32) -> i32 {
             0
@@ -453,10 +520,58 @@ mod tests {
         c.pos.g.score = [2, 1];
         assert_eq!(dedicated_fans::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         assert_eq!(c.dice.calls, 2);
+        // step_dedicated_fans.rs `home_total = score + penalty_score`: a draw won on penalties
+        // has a winner.
         c.pos.g.half = 3;
-        assert_eq!(dedicated_fans::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
-        assert_eq!(penalty_shootout::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         c.pos.g.score = [1, 1];
-        assert_eq!(penalty_shootout::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        c.pos.g.penalty_score = [2, 3];
+        assert_eq!(dedicated_fans::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.calls, 4);
+        // A concession rolls a d3: not held.
+        c.pos.g.end_unheld = true;
+        assert_eq!(dedicated_fans::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_penalty_shootout.rs `no_overtime_no_change`, `no_tie_no_shootout`,
+    /// `overtime_tie_resolves_shootout_total_5`, `one_team_wins_penalty_shootout`,
+    /// `the_shootout_waits_for_a_confirm_from_each_coach`,
+    /// `the_agents_two_confirms_end_the_shootout`.
+    #[test]
+    fn the_penalty_shootout_scores_five_and_waits_for_both_coaches() {
+        // Up to the second half, or with a winner: nothing, the penalty scores stay -1.
+        for (half, score) in [(2, [1, 1]), (3, [2, 1])] {
+            let mut c = ctx(1);
+            c.pos.g.half = half;
+            c.pos.g.score = score;
+            let mut e = Entry::new(StepId::PenaltyShootout);
+            assert_eq!(penalty_shootout::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+            assert_eq!((c.dice.1, c.pos.g.penalty_score), (0, [-1, -1]));
+        }
+        // Drawn after overtime: home rolls 5, 2, 6, 3, 4, 4, 1, away rolls 3, 2, 1, 5, 6, 4, 2.
+        const ROLLS: [i32; 14] = [5, 3, 2, 2, 6, 1, 3, 5, 4, 6, 4, 4, 1, 2];
+        let mut c = Ctx { pos: Position::blank(), dice: Rolls(&ROLLS, 0), path: Path::EMPTY };
+        c.pos.g.half = 3;
+        c.pos.g.score = [1, 1];
+        let mut e = Entry::new(StepId::PenaltyShootout);
+        let mut fx = Fx::new();
+        assert_eq!(penalty_shootout::start(&mut c, &mut e, &mut fx), Flow::Continue);
+        // Home wins the 1st and the 3rd, away the 4th and the 5th, the 2nd and the 6th are
+        // ties, away wins the 7th: 2 to 3.
+        assert_eq!(c.pos.g.penalty_score, [2, 3]);
+        // Another command keeps the step waiting; two acknowledgements end it.
+        assert_eq!(penalty_shootout::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Continue);
+        let ok = Action::new(act::ACKNOWLEDGE, 0, 0);
+        assert_eq!(penalty_shootout::command(&mut c, &mut e, &ok, &mut fx), Flow::Continue);
+        assert_eq!((e.p[penalty_shootout::HOME_CONFIRMED], e.p[penalty_shootout::AWAY_CONFIRMED]), (1, 0));
+        assert_eq!(penalty_shootout::command(&mut c, &mut e, &ok, &mut fx), Flow::Next);
+        // Any dice: five penalties, a winner.
+        for seed in 0..20 {
+            let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(seed), path: Path::EMPTY };
+            c.pos.g.half = 3;
+            let mut e = Entry::new(StepId::PenaltyShootout);
+            assert_eq!(penalty_shootout::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            let [h, a] = c.pos.g.penalty_score;
+            assert!(h + a == 5 && h != a);
+        }
     }
 }

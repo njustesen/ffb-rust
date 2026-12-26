@@ -40,7 +40,7 @@
 //! | `Position::used` of a slot with neither square nor state | skip (c) | no rule reaches such a slot: rules find players by square, by state, or by a slot another field names, and those slots hold players |
 //! | `Position::move_squares` (the squares in order, with dodge and rush minima) | hash | read by `StepInitMoving`, `StepMove` and `StepTrickster` (the first square) |
 //! | `Position::pass_block` (states, team, old acting state, old acting player, old defender, old target) | hash | restored when the pass-block window ends |
-//! | `Scalars`, every field (status, turn modes, half, sides, defender, thrower, pass square, last defender, timeout / concession flags, stalling, assists, score, weather, ball, options, moles, player limits, swoop distance, team sizes, raised, kicking swarmers, swarming teams, leaders, fan factor, cheerleaders, coaches, team re-rolls and apothecaries, extra re-rolls / apothecaries / plague doctors, the unheld marks, MVP fields, chainsaw turnover, friends with the ref, fan interaction, Fouling Frenzy, Under Scrutiny, zapped, secret weapons, Masters of Undeath, trap doors, the pass state, the bomb state, shadowers and their counts, the named re-roll, the modified injury contexts, the overlay, the pregame fields with their flags (`pg::PRAYER_ROLL_8`, the Riotous Rookies marks) and the inducement costs `Pregame::costs`) | hash | fixed-for-the-game fields are hashed too (cheap, and some are rewritten by the pregame steps) |
+//! | `Scalars`, every field (status, turn modes, half, sides, defender, thrower, pass square, last defender, timeout / concession flags, stalling, assists, score, penalty scores, weather, ball, options, moles, player limits, swoop distance, team sizes, raised, kicking swarmers, swarming teams, leaders, fan factor, cheerleaders, coaches, team re-rolls and apothecaries, extra re-rolls / apothecaries / plague doctors, the unheld marks, MVP fields, chainsaw turnover, friends with the ref, fan interaction, Fouling Frenzy, Under Scrutiny, zapped, secret weapons, Masters of Undeath, trap doors, the pass state, the bomb state, shadowers and their counts, the named re-roll, the modified injury contexts, the overlay, the pregame fields with their flags (`pg::PRAYER_ROLL_8`, the Riotous Rookies marks) and the inducement costs `Pregame::costs`) | hash | fixed-for-the-game fields are hashed too (cheap, and some are rewritten by the pregame steps) |
 //!
 //! Counts: 1 class-(a) field (the dice), 4 class-(b) groups, 4 class-(c) fields, 2 class-(d)
 //! groups skipped; every other field hashed (see `SEARCH_API.md` for the counts by struct).
@@ -295,7 +295,13 @@ fn scalars(h: &mut H, pos: &Position) {
         | b(g.max_players_in_wide_zone) << 40
         | b(g.min_players_on_los) << 48
         | b(g.swoop_distance) << 56);
-    h.w(g.options as u64 | (g.team_players[0] as u64) << 32 | (g.team_players[1] as u64) << 40 | b(g.mvp_nominations) << 48);
+    // (The penalty scores are -1 to 5: four bits each.)
+    h.w(g.options as u64
+        | (g.team_players[0] as u64) << 32
+        | (g.team_players[1] as u64) << 40
+        | b(g.mvp_nominations) << 48
+        | (b(g.penalty_score[0]) & 0xf) << 56
+        | (b(g.penalty_score[1]) & 0xf) << 60);
     let pair = |x: [u32; 2]| x[0] as u64 | (x[1] as u64) << 32;
     h.w(pair(g.leaders));
     h.w(pair(g.mvp_ineligible));
@@ -783,6 +789,8 @@ mod tests {
             ("away assists", |g| g.pos.g.away_additional_assists = 1),
             ("home score", |g| g.pos.g.score[0] = 1),
             ("away score", |g| g.pos.g.score[1] = 1),
+            ("home penalty score", |g| g.pos.g.penalty_score[0] = 3),
+            ("away penalty score", |g| g.pos.g.penalty_score[1] = 2),
             ("weather", |g| g.pos.g.weather = if g.pos.g.weather == Weather::ALL[0] { Weather::ALL[1] } else { Weather::ALL[0] }),
             ("ball", |g| g.pos.g.ball = Coord::new(10, 7)),
             ("ball moving", |g| g.pos.g.ball_moving = true),
