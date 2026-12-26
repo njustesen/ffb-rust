@@ -658,7 +658,11 @@ fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
             _ => Err(bad(key)),
         }
     };
-    let armour = pair("armorRoll")?.ok_or_else(|| bad("armorRoll"))?;
+    // No armour roll only for an armour broken without one (a Ball & Chain defender).
+    let armour = pair("armorRoll")?;
+    if armour.is_none() && !injury.armor_broken {
+        return Err(bad("armorRoll"));
+    }
     let injury_double = pair("injuryRoll")?;
     // An injury roll exactly when the armour broke.
     if injury_double.is_some() != injury.armor_broken {
@@ -668,8 +672,10 @@ fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
     if injury.armor_broken {
         facts |= F_ARMOUR_BROKEN;
     }
-    if armour {
-        facts |= F_ARMOUR_DOUBLE;
+    match armour {
+        Some(true) => facts |= F_ARMOUR_DOUBLE,
+        None => facts |= ffb_fast::steps::referee::F_NO_ARMOUR_ROLL,
+        Some(false) => {}
     }
     if injury_double == Some(true) {
         facts |= F_INJURY_DOUBLE;
@@ -1107,6 +1113,8 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                         name if name.starts_with("InjuryTypeDropJump#dt:") => {
                             fall::drop_jump(map.slot(&name["InjuryTypeDropJump#dt:".len()..]).ok_or_else(bad)?)
                         }
+                        // `StepMoveBallAndChain`'s crowd push.
+                        "crowdpush" => fall::CROWD_PUSH,
                         _ => return Err(bad()),
                     };
                     t as i16
@@ -2221,7 +2229,7 @@ pub(crate) fn stack_view(
 /// The saved states of the StepPassBlock on the stack whose window runs (`oldPlayerStates`:
 /// one `PlayerState` id per player of the blocking team, in roster order, 0 where none was
 /// saved), by team slot as `PassBlockSave::states` holds them; `None` without one.
-fn pass_block_states(os: &OracleStack) -> Result<Option<[i16; ffb_fast::board::TEAM_SLOTS]>, String> {
+fn pass_block_states(os: &OracleStack) -> Result<Option<([i16; ffb_fast::board::TEAM_SLOTS], usize)>, String> {
     let mut found = None;
     for s in os.current.iter().chain(os.steps.iter()) {
         if s.entry.step != StepId::PassBlock {
@@ -2239,7 +2247,7 @@ fn pass_block_states(os: &OracleStack) -> Result<Option<[i16; ffb_fast::board::T
             let id = v.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("pass block: a saved state")?;
             states[i] = ffb_fast::pstate::PState::to_word(id).ok_or("pass block: a saved state")?;
         }
-        found = Some(states);
+        found = Some((states, list.len()));
     }
     Ok(found)
 }
@@ -2337,6 +2345,23 @@ pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, Str
     enter_view(&View::live(g, map), seed, map)
 }
 
+/// [`enter_view`]'s ResolvePass refusal: a ResolvePass waits or is on the stack while the
+/// thrower (no bomb) is not on the team the turn mode expects (the playing team, the other one
+/// in DUMP_OFF; an interception keeps the old mode in `pass_old_turn_mode`).
+fn resolve_pass_unloadable(pos: &ffb_fast::state::Position, current: &Entry, stack: &Stack) -> bool {
+    use ffb_fast::enums::{PlayerAction, TurnMode};
+    let held = current.step == StepId::ResolvePass || stack.entries().iter().any(|e| e.step == StepId::ResolvePass);
+    let mode = match (pos.g.turn_mode, pos.g.pass_old_turn_mode) {
+        (TurnMode::Interception, Some(old)) => old,
+        (m, _) => m,
+    };
+    let bomb = matches!(pos.g.thrower_action, Some(PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb));
+    let thrower = pos.g.thrower;
+    held && !bomb
+        && thrower != ffb_fast::board::NO_SLOT
+        && ffb_fast::board::is_home_slot(thrower) != (pos.g.home_playing != (mode == TurnMode::DumpOff))
+}
+
 /// [`enter`] at a view of the engine.
 pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, String> {
     let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
@@ -2416,6 +2441,15 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         {
             return Err("PassBlock: the thrower's old player state is not in the stack JSON".into());
         }
+    }
+    // `StepResolvePass::interception_successful` / `interceptor_id` have no JSON key: its own
+    // StepIntercept publishes them in the same run of steps. But the Intercept of a pass a pass
+    // blocker throws inside the window reaches the ResolvePass of the interrupted pass below it
+    // too (no step consumes them); once the window has closed, that pass goes on with the
+    // blocker as its thrower, who is then not on the team the mode expects (the playing team,
+    // the other one in DUMP_OFF; amazon v undead 62010 d61). A ResolvePass then cannot be loaded.
+    if view.pos.as_ref().is_ok_and(|pos| resolve_pass_unloadable(pos, &current, &stack)) {
+        return Err("ResolvePass: an interception a pass blocker's pass published is not in the stack JSON".into());
     }
     // `StepEndSelecting::move_start` has no JSON key: once InitSelecting has published it, an
     // EndSelecting on the stack cannot be loaded.
@@ -2521,12 +2555,30 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
 /// [`compare`] at a view of the engine.
 pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), String> {
     let mut want = view.pos.clone()?;
-    // StepPassBlock's saved states, from its JSON; the team is the one that does not throw.
+    // StepPassBlock's saved states, from its JSON; the team is the one that did not throw when
+    // the window opened (the engine keys the saved states by player id). Inside the window that
+    // is the playing team (PASS_BLOCK swaps the turn to it; in DUMP_OFF_PASS_BLOCK it already
+    // plays), also after a pass blocker declares a pass of his own and becomes the thrower.
     {
         let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
-        if let Some(states) = sv.pass_block.clone()? {
+        if let Some((states, saved)) = sv.pass_block.clone()? {
             want.pass_block.states = states;
-            want.pass_block.home = want.g.thrower != ffb_fast::board::NO_SLOT && !ffb_fast::board::is_home_slot(want.g.thrower);
+            // The engine saves one state per player of the opposing team's roster (in roster
+            // order): where the rosters differ in size, that count names the team. Otherwise the
+            // turn mode does; an interception inside the window keeps the window's mode in the
+            // pass state (`pass_old_turn_mode`).
+            let mode = match (want.g.turn_mode, want.g.pass_old_turn_mode) {
+                (ffb_fast::enums::TurnMode::Interception, Some(old)) => old,
+                (m, _) => m,
+            };
+            let [home_n, away_n] = want.g.team_players;
+            want.pass_block.home = if home_n != away_n && (saved == usize::from(home_n) || saved == usize::from(away_n)) {
+                saved == usize::from(home_n)
+            } else if ffb_fast::moves::is_pass_block(mode) {
+                want.g.home_playing
+            } else {
+                want.g.thrower != ffb_fast::board::NO_SLOT && !ffb_fast::board::is_home_slot(want.g.thrower)
+            };
         }
         want.g.modified = sv.modified.clone()?;
     }
@@ -2881,6 +2933,10 @@ pub(crate) fn diff_game_from(
         let mut ended: Option<Fast> = None;
         if let Some(f) = fast.as_mut() {
             let mapped = action_of(&action, mp);
+            // F13: the legal-action differential (`legal_probe.rs`), when a run turned it on.
+            if crate::legal_probe::on() {
+                crate::legal_probe::observe(&f.m, &f.ctx, mapped.as_ref(), s.game());
+            }
             let played = mapped.is_some();
             let kind = mapped.map_or(0, |a| a.kind);
             if let (Some(p), Some(a)) = (sink.as_deref_mut(), mapped) {
@@ -3567,6 +3623,45 @@ mod tests {
         // An unported kind is taken as it is.
         let unported = OracleStep { entry: Entry::new(StepId::LookIntoMyEyes), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
+    }
+
+    /// A ResolvePass held under a thrower of the team the turn mode does not expect (a pass
+    /// blocker's pass, whose interception the engine keeps outside the JSON) is not entered;
+    /// the playing team's thrower, a DUMP_OFF's, a bomb, or no ResolvePass is.
+    #[test]
+    fn a_resolve_pass_under_a_thrower_of_the_other_team_is_not_entered() {
+        use ffb_fast::enums::{PlayerAction, TurnMode};
+        let (home, away) = (0u8, ffb_fast::board::TEAM_SLOTS as u8);
+        assert!(ffb_fast::board::is_home_slot(home) && !ffb_fast::board::is_home_slot(away));
+        let mut pos = ffb_fast::state::Position::blank();
+        pos.g.home_playing = true;
+        pos.g.turn_mode = TurnMode::Regular;
+        pos.g.thrower_action = Some(PlayerAction::Pass);
+        let resolve = Entry::new(StepId::ResolvePass);
+        let other = Entry::new(StepId::EndPassing);
+        let mut below = Stack::new();
+        assert!(below.push(resolve));
+        let empty = Stack::new();
+        pos.g.thrower = away;
+        assert!(resolve_pass_unloadable(&pos, &resolve, &empty));
+        assert!(resolve_pass_unloadable(&pos, &other, &below));
+        assert!(!resolve_pass_unloadable(&pos, &other, &empty));
+        // An interception inside the window: the old mode counts.
+        pos.g.turn_mode = TurnMode::Interception;
+        pos.g.pass_old_turn_mode = Some(TurnMode::DumpOff);
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.pass_old_turn_mode = Some(TurnMode::Regular);
+        assert!(resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.turn_mode = TurnMode::DumpOff;
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.turn_mode = TurnMode::Regular;
+        pos.g.thrower_action = Some(PlayerAction::ThrowBomb);
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.thrower_action = Some(PlayerAction::Pass);
+        pos.g.thrower = home;
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.thrower = ffb_fast::board::NO_SLOT;
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
     }
 
     /// The Apothecary step's `injuryResult` and the Steady Footing step's context load into

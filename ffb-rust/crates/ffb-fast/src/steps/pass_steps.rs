@@ -735,6 +735,7 @@ pub mod pass {
             Answered::ReRoll => {
                 e.p[ROLL] = 0;
                 reroll::set_source(&mut e.p[RR], 0, source::NONE);
+                pos.g.pass_result = pass_result::NONE;
                 false
             }
             Answered::Failed => true,
@@ -784,7 +785,17 @@ pub mod pass {
             fx.publish(ParamKey::PassResultParam, RESULT_FUMBLE);
             return Flow::Next;
         };
-        let mut result = evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers);
+        // The engine's `execute_step` loads the result from the game's pass state and evaluates
+        // the roll only when none is held: a result an earlier pass left there stands, though
+        // the die is rolled (a second StepPass after a pass blocker's own pass).
+        let mut result = match pos.g.pass_result {
+            pass_result::NONE => evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers),
+            pass_result::ACCURATE => PassOutcome::Accurate,
+            pass_result::INACCURATE => PassOutcome::Inaccurate,
+            pass_result::FUMBLE => PassOutcome::Fumble,
+            pass_result::SAVED_FUMBLE => PassOutcome::SavedFumble,
+            _ => return Flow::Unported,
+        };
         // `handleSafePass`: a declined Safe Pass makes the saved fumble a fumble.
         if result == PassOutcome::SavedFumble && safe_pass(e) == SAFE_DECLINED {
             result = PassOutcome::Fumble;
@@ -971,7 +982,10 @@ pub mod pass {
 /// `passResult` is whatever PASS_RESULT set (the hook writes its own result only when the step
 /// is done): FUMBLE reads as SAVED_FUMBLE while the step waits on a saved fumble.
 ///
-/// Unported: a thrower who is not the acting player or does not throw a HAIL_MARY_PASS, a
+/// The re-roll is used for the thrower, the skill re-roll and the offer go by the acting player
+/// (as the engine's `use_reroll(.., thrower)` and `find_skill_reroll_source` do).
+///
+/// Unported: no thrower or a thrower who does not throw a HAIL_MARY_PASS, a
 /// thrower with a skill that adds strength to the pass (its dialogs and reports), the
 /// USING_MODIFYING_SKILL parameter, an answer that names such a skill, any command but a
 /// re-roll or skill answer, a Safe Pass skill the player's skills do not name alone.
@@ -1043,7 +1057,9 @@ pub mod hail_mary_pass {
     fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
         let thrower = pos.g.thrower;
-        if thrower == NO_SLOT || thrower != pos.acting.slot || pos.g.thrower_action != Some(PlayerAction::HailMaryPass) {
+        // The thrower need not be the acting player: a Hail Mary thrower the pass block left
+        // in the pass state throws again when the pass blocker's own throw is out of range.
+        if thrower == NO_SLOT || pos.g.thrower_action != Some(PlayerAction::HailMaryPass) {
             return Flow::Unported;
         }
         // The modifying skill (Strong Passing Game): its report, its dialogs, its roll.
@@ -1053,7 +1069,7 @@ pub mod hail_mary_pass {
         pos.g.ball_moving = true;
         // The re-roll block: a spent re-roll rolls afresh and forgets its source; a declined or
         // failed one stands on the roll.
-        let do_roll = match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::PASS) {
+        let do_roll = match reroll::answered_of(pos, &mut ctx.dice, thrower, e.p[RR], 0, action::PASS) {
             Answered::Unknown => return Flow::Unported,
             Answered::First => true,
             Answered::ReRoll => {
@@ -2440,6 +2456,25 @@ mod tests {
         assert_eq!((c.pos.g.bomb, c.pos.g.bomb_moving), (Coord::new(10, 7), false));
     }
 
+    /// The engine's `execute_step` loads the result from the game's pass state and evaluates
+    /// the roll only when none is held (amazon v undead seed 60004 decision 148: a pass
+    /// blocker's own pass, then the interrupted StepPass under it): the die is rolled, the
+    /// stored result stands.
+    #[test]
+    fn a_result_left_in_the_pass_state_stands() {
+        use crate::state::pass_result;
+        // A 2 from PA 3 at a quick pass is inaccurate; the stored ACCURATE stands.
+        let mut c = fixed(PlayerAction::Pass, &[2]);
+        c.pos.g.pass_result = pass_result::ACCURATE;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut fx), Flow::Goto(Label::INTERCEPT));
+        assert_eq!((c.pos.g.ball, c.dice.1, c.pos.g.pass_result), (Coord::new(11, 7), 1, pass_result::ACCURATE));
+        // No result held: the roll decides.
+        let mut c = fixed(PlayerAction::Pass, &[2]);
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut Box::new(Fx::new())), Flow::Goto(Label::MISSED_PASS));
+        assert_eq!(c.pos.g.pass_result, pass_result::INACCURATE);
+    }
+
     fn use_skill(skill: SkillId, used: bool) -> Action {
         Action::new(act::USE_SKILL, used as i16, skill as i16)
     }
@@ -2613,6 +2648,32 @@ mod tests {
         let mut e = hmp_step();
         assert_eq!(hail_mary_pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         assert_eq!(e.p[hail_mary_pass::MINIMUM_ROLL], 5);
+    }
+
+    /// The engine's StepInitPassing lets a HAIL_MARY_PASS thrower through without asking
+    /// whether he is the acting player (lizardman v skaven seed 11 of the self-play: the pass
+    /// block left the Hail Mary thrower in the pass state, the blocker's own throw was out of
+    /// range). The thrower throws; a team re-roll is the thrower's (`use_reroll(.., thrower)`).
+    #[test]
+    fn a_hail_mary_thrower_who_is_not_the_acting_player_throws() {
+        let mut c = hmp(&[], &[5]);
+        c.pos.acting.slot = MATE;
+        let mut e = hmp_step();
+        assert_eq!(hail_mary_pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!((c.pos.g.ball, c.pos.g.pass_result), (Coord::new(20, 3), crate::state::pass_result::INACCURATE));
+        // An accepted team re-roll: the thrower's (a Loner thrower rolls a 4 for it, then the
+        // fresh 5; for the acting player the 4 would be the Hail Mary die).
+        let mut c = hmp(&[SkillId::Loner], &[4, 5]);
+        c.pos.players[THROWER as usize].loner = 4;
+        c.pos.active_turn().rerolls = 1;
+        c.pos.acting.slot = MATE;
+        let mut e = hmp_step();
+        reroll::set_action(&mut e.p[hail_mary_pass::RR], 0, action::PASS);
+        reroll::set_source(&mut e.p[hail_mary_pass::RR], 0, source::TEAM);
+        e.p[hail_mary_pass::ROLL] = 1;
+        assert!(c.pos.players[THROWER as usize].has_prop(prop::HAS_TO_ROLL_TO_USE_TEAM_REROLL));
+        assert_eq!(hail_mary_pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.1, e.p[hail_mary_pass::ROLL]), (2, 5));
     }
 
     /// `modified_result_of_one_or_less_is_a_fumble`,

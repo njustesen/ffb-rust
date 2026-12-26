@@ -237,6 +237,7 @@ fn diff_run(
             let t0 = Instant::now();
             let before = (part.cache.hits, part.cache.recorded, part.cache.failed, part.cache.reconverted);
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match cache {
+                _ if ffb_fast_bridge::legal_bridge::on() => ffb_fast_bridge::legal_bridge::bridge_game(job.seed, &job.spec, job.kind, &mut l),
                 Some(c) if ledger_mode => c.diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov, &mut part.cache),
                 None if ledger_mode => diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov),
                 Some(c) => c.diff_game_spec(job.seed, &job.spec, job.kind, &mut l, &mut part.cache),
@@ -434,6 +435,14 @@ fn diff_run(
         writeln!(text, "DIFF {d}").unwrap();
     }
     std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+    if ffb_fast_bridge::legal_bridge::on() {
+        std::fs::write(format!("{out_dir}/bridge.txt"), ffb_fast_bridge::legal_bridge::report()).expect("write bridge.txt");
+        std::fs::write(format!("{out_dir}/engine_selfplay.txt"), ffb_fast_bridge::legal_bridge::selfplay_report()).expect("write engine_selfplay.txt");
+    }
+    if ffb_fast_bridge::legal_probe::on() {
+        std::fs::write(format!("{out_dir}/legal.txt"), ffb_fast_bridge::legal_probe::report()).expect("write legal.txt");
+        println!("fast-bench --diff: wrote {out_dir}/legal.txt");
+    }
     if ledger_mode {
         std::fs::write(format!("{out_dir}/ledger.tsv"), total.cov.tsv()).expect("write ledger.tsv");
         println!("fast-bench --diff: wrote {out_dir}/ledger.tsv ({} rows)", total.cov.rows.len());
@@ -596,6 +605,12 @@ fn main() {
         ffb_fast_bridge::start_run::standalone_bench(&args[2..]);
         return;
     }
+    if args.get(1).map(String::as_str) == Some("--selfplay") {
+        // F13: whole games on the legal lists alone (start, legal, a random code, apply), the
+        // search agent's reference loop: how games end, games/s and ns per decision.
+        ffb_fast_bridge::legal_selfplay::selfplay_bench(&args[2..]);
+        return;
+    }
     let mut home = "lineman".to_string();
     let mut away = "lineman".to_string();
     let (mut first, mut last) = (1u64, 10u64);
@@ -667,6 +682,29 @@ fn main() {
                 continue;
             }
             "--cache" => cache_dir = Some(value),
+            // F13: the legal lists through the existing engine every N decisions
+            // (`legal_bridge.rs`, live games); the report is `bridge.txt` under `--out`.
+            "--legal-bridge" => ffb_fast_bridge::legal_bridge::enable(value.parse().expect("--legal-bridge N")),
+            // F13: the self-play loop through the existing engine (`legal_bridge.rs`, live
+            // games); the report is `engine_selfplay.txt` under `--out`.
+            "--legal-engine-selfplay" => {
+                ffb_fast_bridge::legal_bridge::enable_selfplay();
+                i += 1;
+                continue;
+            }
+            // F13: the legal-action differential at every decision (`legal_probe.rs`); its
+            // report is written to `legal.txt` under `--out`.
+            "--legal" | "--legal-oracle" | "--legal-timing" => {
+                ffb_fast_bridge::legal_probe::enable();
+                if args[i] == "--legal-oracle" {
+                    ffb_fast_bridge::legal_probe::enable_oracle();
+                }
+                if args[i] == "--legal-timing" {
+                    ffb_fast_bridge::legal_probe::enable_timing();
+                }
+                i += 1;
+                continue;
+            }
             "--cache-only" => {
                 cache_only = true;
                 i += 1;
