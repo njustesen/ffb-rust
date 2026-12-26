@@ -1529,6 +1529,21 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         }
         StepId::Pushback => {
             l.squares_near(act::PUSH_TO, acting_at, 3);
+            // A long chain: the player the coming push moves can stand three squares away,
+            // so the squares next to him reach past the ring above (full matrix, 1 miss).
+            if let Some((_, at)) = crate::steps::pushback::waiting_player(&ctx.pos, e) {
+                for dx in -1..=1i8 {
+                    for dy in -1..=1i8 {
+                        let t = at.add(dx, dy);
+                        let far = !acting_at.is_on_pitch()
+                            || (t.x as i16 - acting_at.x as i16).abs() > 3
+                            || (t.y as i16 - acting_at.y as i16).abs() > 3;
+                        if t.is_on_pitch() && t != at && far {
+                            l.try_kind(act::PUSH_TO, t.pack(), 0);
+                        }
+                    }
+                }
+            }
             l.skill_uses();
         }
         StepId::Followup => {
@@ -2533,6 +2548,55 @@ mod tests {
         assert!(listed(&m, &ctx).contains(&code));
         let mut s = Box::new(Scratch::new());
         assert_eq!(trial(&m, &ctx, code, &mut s), Trial::Accepted);
+    }
+
+    /// A chain of three pushes: the player the fourth push moves stands four squares from the
+    /// attacker, so his free squares lie past the ring of three around the attacker; they are
+    /// listed and taken (full matrix, the one Pushback miss).
+    #[test]
+    fn a_long_chain_push_lists_the_squares_next_to_the_last_pushed_player() {
+        use crate::enums::ParamKey;
+        use crate::geom::Dir;
+        use crate::machine::{Flow, Param};
+        use crate::pstate::{PState, BIT_ACTIVE, MOVING, STANDING};
+        use crate::steps::pushback;
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.acting.slot = 1;
+        pos.acting.action = Some(PlayerAction::Block);
+        pos.g.defender = 40;
+        pos.board.set_coord(1, Coord::new(5, 5));
+        pos.board.set_state(1, PState(MOVING | BIT_ACTIVE));
+        let mut s = 40u8;
+        for x in 6..=9i8 {
+            for y in [4i8, 5, 6] {
+                if x == 6 && y != 5 {
+                    continue;
+                }
+                pos.board.set_coord(s, Coord::new(x, y));
+                pos.board.set_state(s, PState(STANDING | BIT_ACTIVE));
+                s += 1;
+            }
+        }
+        let mut c = Ctx { pos, dice: SeededDice::new(1), path: crate::geom::Path::EMPTY };
+        let mut e = Entry::new(StepId::Pushback);
+        let square = pushback::square_word(Coord::new(6, 5), Dir::East, true, false, false);
+        pushback::set_param(&mut e, &Param { key: ParamKey::StartingPushbackSquare, v: square as i32 });
+        pushback::set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pushback::start(&mut c, &mut e, &mut fx), Flow::Continue);
+        for x in [7i8, 8, 9] {
+            let a = Action::new(act::PUSH_TO, Coord::new(x, 5).pack(), 0);
+            assert_eq!(pushback::command(&mut c, &mut e, &a, &mut fx), Flow::Continue, "push to ({x}, 5)");
+        }
+        let m = Machine::at_decision(Stack::new(), e);
+        let list = listed(&m, &c);
+        let mut sc = Box::new(Scratch::new());
+        for y in [4i8, 5, 6] {
+            let a = Action::new(act::PUSH_TO, Coord::new(10, y).pack(), 0);
+            assert!(list.contains(&a), "(10, {y}) not listed");
+            assert_eq!(trial(&m, &c, a, &mut sc), Trial::Accepted);
+        }
     }
 
     fn at(step: StepId, pos: Position) -> (Machine<Action>, Ctx<SeededDice>) {

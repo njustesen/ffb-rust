@@ -649,11 +649,21 @@ differ, 0 class A. On the final code: star slice oracle (`h1_oracle_star5`) 0 mi
 games) 32,253 codes, 0 refused by the engine, 0 differ, 163 without an inverse; the full
 matrix (`h1_legal_full`, `--legal` from the cache, 13,612 games, 10,310,090 decisions) 0
 differences, 0 OUTs, 0 refused of 3,633,909,479 codes tried, 33 misses (32 the
-Fumblerooskie no-op, 1 a Pushback PUSH to packed square 2569 by a Juggernaut blitzer, not
-yet explained). No fast-core change was needed: every class-A candidate
+Fumblerooskie no-op, 1 a Pushback PUSH). The Pushback miss (chaos_troll v vampire seed
+2000077, heuristic agent; PUSH_TO (10,9), the blitzer on (14,7)) is a long chain push:
+the player the coming push moves stands three squares from the attacker, so his free
+squares lie past the ring of three the list read around the acting player. The list now
+adds the squares next to `pushback::waiting_player` that the ring does not reach (test
+`a_long_chain_push_lists_the_squares_next_to_the_last_pushed_player`); the game lists it
+(`h1_push_one_new`). The engine takes nothing it should not there. The full run's 178
+unported codes are known hand-backs: 152 at InitSelecting (select 88, declared 64) are
+composite HAIL_MARY_PASS declarations with a target (ACTIVATE_WITH_TARGET; every sample by
+slot 35; Known gaps), 26 at InitMoving PASS squares the fast core hands back. Its 19,616 unsupported are BuyInducements
+(no list by design) and its 19 overflows ApplyKickoffResult Charge / Solid Defence choices
+past 1,024 sets (Known gaps). No fast-core change was needed: every class-A candidate
 of the three sets is a class-B end (the engine accepts the command and is left without a
 prompt). Not changed: `view.rs` and the other slow-key files (no re-record), no new
-`Position` state, no step file.
+`Position` state; one step-file hunk (`pushback::waiting_player` made `pub`).
 
 ## Capacities
 
