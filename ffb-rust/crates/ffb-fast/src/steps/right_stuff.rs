@@ -18,9 +18,10 @@
 //!
 //! Unported, each at its branch: a failed roll of a player with Consummate Professional (the
 //! modifier options), and, while the re-roll is still open, of the acting player, of a player
-//! with an unused single-die re-roll skill or Pro (they shape the dialog), or an offer `reroll::team_offer`
-//! does not decide; an injury the two injury functions do not hold; every command but the two re-roll answers (the
-//! modifier choice, a skill use).
+//! with an unused single-die re-roll skill (it shapes the dialog), or an offer `reroll::team_offer`
+//! does not decide; an injury the two injury functions do not hold; a skill use while the
+//! offer waits. (Any other command than the two re-roll answers runs the step again with the
+//! team re-roll the offer named, as the engine does; Pro is the acting player's only.)
 //!
 //! Not held: the landing and completion statistics (no rule reads them), the selected
 //! modifier skills.
@@ -207,9 +208,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         // The dialog's skill: for a thrown player who is not acting, `find_player_reroll_source`
         // takes only skills of REGULAR usage, so Swoop (once per turn by a team-mate) is none.
+        // Pro is listed only for the acting player (`is_pro_re_roll_available`,
+        // `reroll::pro_available`), and Pro re-rolls no RIGHT_STUFF (its one source is
+        // SINGLE_DIE_PER_ACTIVATION): for the thrown player it shapes nothing.
         if e.p[STATE] & USED == 0 {
             if thrown == pos.acting.slot
-                || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+                || reroll::pro_available(pos, thrown) != Some(false)
                 || reroll::has_unused_skill_with(pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
             {
                 return Flow::Unported;
@@ -247,12 +251,15 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if e.p[STATE] & AWAITING == 0 || reroll::action_of(e.p[STATE], RR_SHIFT) != action::RIGHT_STUFF {
         return Flow::Unported;
     }
-    let src = match a.kind {
-        act::DECLINE_RE_ROLL => source::NONE,
-        act::USE_RE_ROLL => source::TEAM,
-        _ => return Flow::Unported,
-    };
-    reroll::set_source(&mut e.p[STATE], RR_SHIFT, src);
+    match a.kind {
+        act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::NONE),
+        act::USE_RE_ROLL => reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM),
+        // A skill use (Swoop names itself the source) is not held.
+        act::USE_SKILL => return Flow::Unported,
+        // Any other command runs `execute_step` with the source the offer set (the team
+        // re-roll): the re-roll is used.
+        _ => {}
+    }
     start(ctx, e, fx)
 }
 
@@ -561,8 +568,32 @@ mod tests {
         assert_eq!(with(MATE, SkillId::ConsummateProfessional, 0, 0), Flow::Unported);
         // A thrown player who did not swoop: his Swoop is not REGULAR, so it shapes nothing.
         assert_eq!(with(MATE, SkillId::Swoop, 0, 0), Flow::Next);
-        assert_eq!(with(MATE, SkillId::Pro, 0, 0), Flow::Unported);
+        // util_server_re_roll.rs `re_roll_properties`: Pro is listed for the acting player only
+        // (`is_pro_re_roll_available`), and Pro's one re-roll source is no RIGHT_STUFF: a thrown
+        // player's Pro adds nothing, the team re-roll is offered as without it.
+        assert_eq!(with(MATE, SkillId::Pro, 0, 0), Flow::Next);
+        assert_eq!(with(MATE, SkillId::Pro, 0, 1), Flow::Continue);
         assert_eq!(with(MATE, SkillId::Loner, 0, 0), Flow::Next);
+    }
+
+    /// step_right_stuff.rs `handle_command` (1121): a command that is no re-roll answer falls
+    /// through to `execute_step` with the source the offer set, the team re-roll, which is used.
+    #[test]
+    fn another_command_at_the_offer_uses_the_team_re_roll() {
+        let mut c = game(&[2, 5]);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = step(0);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let other = Action::new(act::END_TURN, 0, 0);
+        assert_eq!(command(&mut c, &mut e, &other, &mut fx), Flow::Goto(Label::END_THROW_TEAM_MATE));
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (0, 2));
+        // A skill use is not held.
+        let mut c = game(&[2]);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = step(0);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Unported);
     }
 
     /// engine: step_right_stuff.rs::set_using_swoop and `offer_rescue` (a lone Swoop re-roll is

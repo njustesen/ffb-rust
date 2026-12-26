@@ -15,7 +15,11 @@
 //!   "Catch" and awaiting set, and the answer re-rolls (the team re-roll with its Loner roll)
 //!   or fails; a failure leaves the ball moving on the catcher's square in FAILED_CATCH;
 //! - CATCH_THROW_IN: CATCH_SCATTER with a player under the ball, else the bounce;
-//! - FAILED_CATCH, FAILED_PICK_UP: the bounce;
+//! - FAILED_CATCH, FAILED_PICK_UP: the bounce; with the spiked ball (the option) and a player
+//!   under a ball in play, the stab of the ball on him (`injury::handle_spiked_ball`, mode
+//!   CATCHER), his drop (`drop_player_rng`, mode CATCHER) when his armour broke, INJURY_RESULT,
+//!   and the step ends pushing itself again in SCATTER_BALL with the apothecary (mode CATCHER)
+//!   above it (`seqs::spiked_ball`);
 //! - SCATTER_BALL: the bounce (one D8), or nothing when the ball is not in play;
 //! - THREE_SQUARE_SCATTER: up to three D8 (the roll that leaves the bounds is drawn and ends
 //!   the scatter), or nothing when the ball is not in play;
@@ -56,8 +60,9 @@
 //! catch re-roll source, the modifier options), and, on the first attempt, of a catcher with
 //! Catch and Pro, of one with an unused single-die re-roll skill, of one whose Pro re-roll
 //! `reroll::pro_available` does not decide, or in a turn mode `crate::reroll` does not
-//! decide; a re-roll command other than the bare accept and the decline; a ball dropped onto
-//! a player with the spiked ball; and the Quick Bite at the end of the step (below).
+//! decide; a re-roll command other than the bare accept and the decline; the spiked ball's
+//! stab on a player who is not plain but for a chainsaw (`injury::handle_spiked_ball`); and the
+//! Quick Bite at the end of the step (below).
 //!
 //! The Catch skill (`CatchBehaviour`'s hook on the first failed attempt: the action CATCH, the
 //! source Catch): on a bomb no re-roll unless `catchWorksForBombs` (`opt::CATCH_WORKS_FOR_BOMBS`);
@@ -93,7 +98,7 @@
 
 use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
-use crate::enums::{ParamKey, SkillId, TurnMode, Weather};
+use crate::enums::{ApothecaryMode, ParamKey, SkillId, TurnMode, Weather};
 use crate::geom::{Coord, Dir, FIELD_HEIGHT, FIELD_WIDTH};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::find_tacklezones;
@@ -731,6 +736,22 @@ fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caught 
     Caught::Mode(next)
 }
 
+/// `handle_failed_catch` with the spiked ball and the step's `pending_spiked_ball` end: the stab
+/// on the player `under` the ball (`InjuryTypeStab(true)`, no attacker, mode CATCHER), his drop
+/// (`drop_player_rng`, not eligible for Safe Pair of Hands, mode CATCHER) when his armour broke,
+/// INJURY_RESULT; the step ends pushing itself in SCATTER_BALL (a CATCH_SCATTER_THROW_IN_MODE the
+/// drop publishes replaces it in the engine: the same mode, which the pushed step takes from the
+/// published parameter here) with SpikedBallApo above it.
+fn spiked_ball<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, under: Slot) -> Flow {
+    let Some(injury) = crate::injury::handle_spiked_ball(ctx, under) else { return Flow::Unported };
+    if injury.armor_broken && crate::injury::drop_player(ctx, fx, under, false, ApothecaryMode::Catcher).is_err() {
+        return Flow::Unported;
+    }
+    fx.publish(ParamKey::InjuryResult, injury.pack());
+    crate::seqs::spiked_ball(fx, mode::SCATTER_BALL as i32 - 1);
+    Flow::Next
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[MODE] == mode::NONE {
@@ -792,8 +813,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         mode::FAILED_CATCH | mode::FAILED_PICK_UP => {
             if under != NO_SLOT && ctx.pos.g.ball_in_play && ctx.pos.g.options & opt::SPIKED_BALL != 0 {
-                // The stab of the spiked ball.
-                return Flow::Unported;
+                return spiked_ball(ctx, fx, under);
             }
             mode::SCATTER_BALL
         }
@@ -1236,15 +1256,76 @@ pub(crate) mod tests {
         assert_eq!(e.p[MODE], mode::SCATTER_BALL);
         // engine: step_catch_scatter_throw_in.rs::spiked_ball_option_disabled_no_push
         assert!(fx.pushed().is_empty());
-        // The spiked ball stabs the player the ball is dropped on.
-        r.c.pos.g.options |= opt::SPIKED_BALL;
-        let mut spiked = step(mode::FAILED_CATCH);
-        assert_eq!(start(&mut r.c, &mut spiked, &mut fx), Flow::Unported);
-        assert_eq!(start(&mut r.c, &mut step(mode::FAILED_PICK_UP), &mut fx), Flow::Unported);
-        r.c.pos.g.options = 0;
         assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Next);
         assert_eq!((e.p[MODE], e.p[CATCHER], r.c.dice.calls), (mode::NONE, 0, 2));
         assert!(r.c.pos.g.ball.is_adjacent(Coord::new(5, 5)) && r.c.pos.g.ball_moving);
+    }
+
+    /// engine `spiked_ball_option_enabled_with_player_pushes_sequences` and
+    /// `spiked_ball_option_disabled_no_push`: with the spiked ball a failed catch or pick-up
+    /// stabs the player under the ball (no attacker, mode CATCHER); the step ends pushing
+    /// itself in SCATTER_BALL with the apothecary (mode CATCHER) above it and publishes
+    /// INJURY_RESULT; broken armour drops the player (the ball's mode published as well).
+    /// Without the option, without a player under the ball or with the ball out of play: the
+    /// bounce, nothing pushed.
+    #[test]
+    fn the_spiked_ball_stabs_the_player_it_drops_on() {
+        use crate::injury::{kind, Injury};
+        use crate::pstate::UNKNOWN;
+        let at = Coord::new(12, 7);
+        let mut seen = [false; 2];
+        for seed in 0..100 {
+            for m in [mode::FAILED_CATCH, mode::FAILED_PICK_UP] {
+                let mut r = rig(seed);
+                r.c.pos.g.options |= opt::SPIKED_BALL;
+                r.c.pos.g.ball = at;
+                r.c.pos.g.ball_moving = true;
+                place(&mut r.c.pos, HOME, at, STANDING);
+                r.c.pos.players[HOME as usize].stats[stat::AV] = 8;
+                let mut e = step(m);
+                let mut fx = Box::new(Fx::new());
+                assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Next);
+                let pushed = fx.pushed();
+                assert_eq!(pushed.len(), 2);
+                assert_eq!((pushed[0].step, pushed[0].p[MODE]), (StepId::CatchScatterThrowIn, mode::SCATTER_BALL));
+                assert_eq!(pushed[1].step, StepId::Apothecary);
+                let published: Vec<Param> = (0..4).filter_map(|i| fx.published(i)).collect();
+                let injury = published.iter().find(|p| p.key == ParamKey::InjuryResult).and_then(|p| Injury::unpack(p.v)).unwrap();
+                assert_eq!((injury.defender, injury.mode, injury.kind, injury.attacker), (HOME, ApothecaryMode::Catcher, kind::STAB, NO_SLOT));
+                assert_eq!(Injury::unpack(injury.pack()), Some(injury));
+                let base = r.c.pos.board.state(HOME).unwrap().base();
+                let mode_published = published.iter().any(|p| p.key == ParamKey::CatchScatterThrowInMode);
+                if injury.armor_broken {
+                    assert_eq!((base, mode_published), (PRONE, true));
+                    assert_ne!(injury.base, UNKNOWN);
+                } else {
+                    assert_eq!((base, mode_published, injury.base, published.len()), (STANDING, false, UNKNOWN, 1));
+                    assert_eq!(r.c.dice.calls, 2);
+                }
+                seen[injury.armor_broken as usize] = true;
+            }
+        }
+        assert_eq!(seen, [true; 2]);
+        for (spiked, under, in_play) in [(false, true, true), (true, false, true)] {
+            let mut r = rig(1);
+            r.c.pos.g.options = if spiked { opt::SPIKED_BALL } else { 0 };
+            r.c.pos.g.ball = at;
+            r.c.pos.g.ball_in_play = in_play;
+            if under {
+                place(&mut r.c.pos, HOME, at, STANDING);
+            }
+            let mut e = step(mode::FAILED_CATCH);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
+            assert_eq!((e.p[MODE], fx.pushed().len(), r.c.dice.calls), (mode::SCATTER_BALL, 0, 0));
+        }
+        // A player the fast core does not hold the stab of (Ball & Chain).
+        let mut r = rig(1);
+        r.c.pos.g.options = opt::SPIKED_BALL;
+        r.c.pos.g.ball = at;
+        place(&mut r.c.pos, HOME, at, STANDING);
+        grant(&mut r.c.pos, HOME, prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
+        assert_eq!(start(&mut r.c, &mut step(mode::FAILED_CATCH), &mut Box::new(Fx::new())), Flow::Unported);
     }
 
     /// `a_loose_ball_catch_re_roll_is_asked_from_the_switch_on`: with a team re-roll the step

@@ -73,11 +73,12 @@
 //! KICKOFF: 2, 3.1, 3.2, 3.4 (the secret weapon mark), 3.5, 3.6.1 to 3.6.5, 3.6.7 (the
 //! Inducement sequence), 6.6 and 6.7, in that order.
 //!
-//! The end of a drive, by a touchdown before overtime or by the end of the first half: also
-//! 3.6.3 (the score, the scorer's team plays, SETUP mode), 3.6.6, 3.6.7 (the Kickoff sequence,
-//! `seqs::kickoff`), 6.3 (knock-out recovery, sweltering heat, everybody into the box), 6.4
-//! (the one-drive re-rolls, `prepare_for_setup`, the leader state at half time) and 6.7
-//! (`start_half`).
+//! The end of a drive, by a touchdown or by the end of a half: also 3.6.3 (the score, the
+//! scorer's team plays, SETUP mode), 3.6.6, 3.6.7 (the Kickoff sequence, `seqs::kickoff`, with
+//! the coin toss at a half-2 draw with overtime; the EndGame sequence at the end of the game
+//! and at a golden goal), 6.3 (knock-out recovery, sweltering heat, everybody into the box),
+//! 6.4 (the one-drive re-rolls, `prepare_for_setup`, the leader state at half time) and 6.7
+//! (`start_half`, half 3 too). The gates are asked by the engine's `is_end_of_game`.
 //!
 //! The secret weapons at a drive end (4, 5, 6.1): the 2d6 against the penalty value of each
 //! used weapon that has one, at every drive end; at a drive end that is not the end of the
@@ -90,8 +91,8 @@
 //! in place of the first send-off; then the weapons still marked are BANNED and boxed.
 //!
 //! Unported, where it is met (see `start`, `command` and `drive_end_is_held`): the Star of the
-//! Show prompt and its answer; a zapped player at a drive end; the end of overtime, the
-//! overtime kick-off and a touchdown in overtime; a player set of the payload with more than
+//! Show prompt and its answer; a zapped player at a drive end; an end of the game in a
+//! conceded game or in admin mode; a player set of the payload with more than
 //! [`SET_LEN`] players of a team, or a player of the other team named in an answer; the argue roll while `Scalars::argue_unheld`;
 //! the bribe question while `TurnData::bribes_used` is -1; a command that is not the answer to
 //! the open gate; a captured turn number above 63.
@@ -592,19 +593,26 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // `push_next_sequence`.
     // The end of the second half: `end_game`, the EndGame sequence is pushed at the end and no
-    // half starts. Drawn with overtime (asked here, with the score of this touchdown, as
-    // `draw_with_overtime` is): the overtime kick-off with its coin toss, which is not held.
-    if new_half && pos.g.half == 2 && pos.g.options & opt::OVERTIME != 0 && pos.g.score[0] == pos.g.score[1] {
-        return Flow::Unported;
-    }
-    let end_game = new_half && pos.g.half == 2;
+    // half starts. Drawn with overtime (`draw_with_overtime`, with the score of this
+    // touchdown): the overtime kick-off with its coin toss. The end of overtime: `end_game`.
+    let overtime_tie = draw_with_overtime(pos);
+    let end_game = new_half && (pos.g.half > 2 || (pos.g.half > 1 && !overtime_tie));
+    // A touchdown in overtime with OVERTIME_GOLDEN_GOAL (`touchdown_ends_game`): the EndGame
+    // sequence here, and no secret weapons removal flag.
+    let golden_goal = !new_half && touchdown && pos.g.half == 3 && pos.g.options & opt::OVERTIME_GOLDEN_GOAL != 0;
+    let ask_after_roll = pos.g.options & opt::ASK_FOR_KICK_AFTER_ROLL != 0;
     if end_game {
         // (The engine pushes it in its last pass; a game that ends asks nothing, so the first
         // pass is the last.)
         crate::seqs::end_game(fx);
+    } else if golden_goal {
+        crate::seqs::end_game(fx);
+    } else if new_half {
+        // Half 1 ends (the kick-off), or half 2 drawn with overtime (with the coin toss).
+        crate::seqs::kickoff(fx, pos.g.half == 2, ask_after_roll);
     } else if drive_end {
-        // Half 1 ends, or a touchdown before overtime: the kick-off (`drive_end_is_held`).
-        crate::seqs::kickoff(fx, false, pos.g.options & opt::ASK_FOR_KICK_AFTER_ROLL != 0);
+        // A touchdown: the kick-off.
+        crate::seqs::kickoff(fx, false, ask_after_roll);
     } else {
         super::init_inducement::inducement(fx, super::init_inducement::phase::START_OF_OWN_TURN, pos.g.home_playing, false);
     }
@@ -615,7 +623,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     s.new_half = new_half;
     s.end_game = end_game;
     // `push_next_sequence`: with every kick-off it pushes.
-    s.remove_used_secret_weapons = drive_end && !end_game;
+    s.remove_used_secret_weapons = drive_end && !end_game && !golden_goal;
     // `report_secret_weapons_used`, at every drive end (the end of the game too).
     if drive_end {
         report_secret_weapons_used(ctx);
@@ -958,10 +966,13 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State) -> Flow {
     let touchdown = s.touchdown == Some(true);
     let (new_half, end_game) = (s.new_half, s.end_game);
     let drive_end = touchdown || new_half;
-    // `is_end_of_game` is `end_game` on every path that gets here (`drive_end_is_held`: the
-    // half is 1 or 2, a half-2 tie with overtime is unported): in half 1 both are false; in
-    // half 2 a new half is both, and a touchdown that leaves a turn to play is neither.
-    let ask = drive_end && !end_game;
+    // `is_end_of_game`, with the half that ended (the half starts below) and the turn numbers
+    // and the score after the touchdown; the engine asks it on every pass.
+    let pos = &ctx.pos;
+    let is_end_of_game = pos.g.half > 1
+        && (new_half || (touchdown && pos.turn[0].turn_nr >= 8 && pos.turn[1].turn_nr >= 8))
+        && !(pos.g.half == 2 && draw_with_overtime(pos));
+    let ask = drive_end && !is_end_of_game;
     match secret_weapon_gates(&mut ctx.pos, s, ask) {
         Err(_) => return Flow::Unported,
         Ok(true) => return if store(e, s) { Flow::Continue } else { Flow::Unported },
@@ -1028,9 +1039,14 @@ fn reset_used(pos: &mut Position, skills: &[SkillId]) {
     }
 }
 
+/// `draw_with_overtime`: the OVERTIME option and the scores level.
+fn draw_with_overtime(pos: &Position) -> bool {
+    pos.g.options & opt::OVERTIME != 0 && pos.g.score[0] == pos.g.score[1]
+}
+
 /// Whether the end of this drive is made of state `Position` holds. Not held, and so unported:
-/// a zapped player; the end of the second half drawn with overtime (the overtime kick-off with
-/// its coin toss) and the end of overtime; a touchdown in overtime (golden goal);
+/// a zapped player; an end of the game (the second half not drawn with overtime, the end of
+/// overtime, a golden goal) in a conceded game or in admin mode;
 /// at a new half a used skill whose usage type
 /// the generated table may not list, and the partner enhancement
 /// (`reducesLonerRollIfPartnerIsHurt`); a half that ends outside REGULAR mode without a
@@ -1040,12 +1056,9 @@ fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
         return false;
     }
     if new_half {
-        // The second half ends the game, unless it is drawn with overtime (the overtime
-        // kick-off with its coin toss).
-        let ends_game = pos.g.half == 2
-            && !pos.g.end_unheld
-            && !(pos.g.options & opt::OVERTIME != 0 && pos.g.score[0] == pos.g.score[1]);
-        if pos.g.half != 1 && !ends_game {
+        // The second half ends the game unless it is drawn with overtime; overtime ends it.
+        let ends_game = pos.g.half > 2 || (pos.g.half == 2 && !draw_with_overtime(pos));
+        if ends_game && pos.g.end_unheld {
             return false;
         }
         if !touchdown && pos.g.turn_mode != TurnMode::Regular {
@@ -1066,7 +1079,8 @@ fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
         }
         true
     } else {
-        pos.g.half < 3
+        // A golden goal pushes the EndGame sequence.
+        !(pos.g.half == 3 && pos.g.options & opt::OVERTIME_GOLDEN_GOAL != 0 && pos.g.end_unheld)
     }
 }
 
@@ -1801,29 +1815,87 @@ mod tests {
         assert_eq!(c.dice.calls, 0);
     }
 
+    /// step_end_turn.rs `push_next_sequence` (Java bb2025/StepEndTurn:370-400, :511-522) and
+    /// state_mechanic.rs `start_half_does_not_reset_leader_at_half_3`,
+    /// `reset_inducements_skips_at_half_3`: half 2 drawn with overtime pushes the kick-off with
+    /// its coin toss and starts half 3 without new re-rolls; the end of overtime ends the game;
+    /// a touchdown in overtime is a kick-off, or with OVERTIME_GOLDEN_GOAL the EndGame sequence.
     #[test]
-    fn the_unported_branches_report_themselves() {
-        // A touchdown by a player with an unused Star of the Show; in overtime; with state
-        // of the drive end that is not held.
-        let mut c = ctx();
-        touchdown(&mut c);
-        c.pos.g.half = 3;
-        assert_eq!(run(&mut c).0, Flow::Unported);
-        let mut c = ctx();
-        touchdown(&mut c);
-        c.pos.g.drive_end_unheld = true;
-        assert_eq!(run(&mut c).0, Flow::Unported);
-        // The end of the second half: drawn with overtime (the overtime kick-off), or with a
-        // concession.
+    fn overtime_starts_at_a_draw_and_ends_the_game() {
         let mut c = ctx();
         c.pos.g.half = 2;
         c.pos.turn[0].turn_nr = 8;
         c.pos.turn[1].turn_nr = 8;
         c.pos.g.options |= opt::OVERTIME;
-        assert_eq!(run(&mut c).0, Flow::Unported);
-        c.pos.g.options &= !opt::OVERTIME;
+        c.pos.g.home_first_offense = true;
+        c.pos.g.team_rerolls = [3, 2];
+        c.pos.turn[0].rerolls = 1;
+        c.pos.turn[0].leader_state = crate::enums::LeaderState::Used;
+        c.pos.turn[1].inducements = ind::CONDITIONAL_REROLL;
+        let (flow, _, fx) = run(&mut c);
+        assert_eq!(flow, Flow::Next);
+        let pos = &c.pos;
+        assert_eq!((pos.g.half, pos.turn[0].turn_nr, pos.turn[1].turn_nr), (3, 0, 0));
+        assert!(!pos.g.home_playing, "half 3 is odd: the first offence's opponent kicks");
+        assert_eq!(pos.g.turn_mode, TurnMode::Setup);
+        assert_eq!(pos.turn[0].rerolls, 1);
+        assert_eq!(pos.turn[0].leader_state, crate::enums::LeaderState::Used);
+        assert_eq!(pos.turn[1].inducements, ind::CONDITIONAL_REROLL);
+        let steps: Vec<StepId> = fx.pushed().iter().map(|p| p.step).collect();
+        assert_eq!(&steps[..3], &[StepId::CoinChoice, StepId::ReceiveChoice, StepId::InitKickoff]);
+        // The end of overtime, drawn or not: the game ends, no half starts.
+        for score in [[0, 0], [1, 0]] {
+            let mut c = ctx();
+            c.pos.g.half = 3;
+            c.pos.turn[0].turn_nr = 8;
+            c.pos.turn[1].turn_nr = 8;
+            c.pos.g.options |= opt::OVERTIME;
+            c.pos.g.score = score;
+            let (flow, _, fx) = run(&mut c);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!((c.pos.g.half, c.pos.turn[0].turn_nr), (3, 8));
+            assert_eq!(fx.pushed()[0].step, StepId::InitEndGame);
+        }
+        // A touchdown in overtime.
+        for golden in [false, true] {
+            let mut c = ctx();
+            touchdown(&mut c);
+            c.pos.g.half = 3;
+            c.pos.g.options |= opt::OVERTIME;
+            if golden {
+                c.pos.g.options |= opt::OVERTIME_GOLDEN_GOAL;
+            }
+            let (flow, _, fx) = run(&mut c);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(c.pos.g.score, [1, 0]);
+            assert!(c.pos.g.ball.is_none() && !c.pos.g.ball_in_play);
+            let first = if golden { StepId::InitEndGame } else { StepId::InitKickoff };
+            assert_eq!(fx.pushed()[0].step, first);
+        }
+    }
+
+    #[test]
+    fn the_unported_branches_report_themselves() {
+        // A golden goal in a conceded game; state of the drive end that is not held.
+        let mut c = ctx();
+        touchdown(&mut c);
+        c.pos.g.half = 3;
+        c.pos.g.options |= opt::OVERTIME_GOLDEN_GOAL;
         c.pos.g.end_unheld = true;
         assert_eq!(run(&mut c).0, Flow::Unported);
+        let mut c = ctx();
+        touchdown(&mut c);
+        c.pos.g.drive_end_unheld = true;
+        assert_eq!(run(&mut c).0, Flow::Unported);
+        // The end of the second half with a concession; drawn with overtime the game goes on.
+        let mut c = ctx();
+        c.pos.g.half = 2;
+        c.pos.turn[0].turn_nr = 8;
+        c.pos.turn[1].turn_nr = 8;
+        c.pos.g.end_unheld = true;
+        assert_eq!(run(&mut c).0, Flow::Unported);
+        c.pos.g.options |= opt::OVERTIME;
+        assert_eq!(run(&mut c).0, Flow::Next);
         // `the_end_of_the_game_pushes_end_game_in_the_tail`: else the game ends, no half
         // starts.
         let mut c = ctx();

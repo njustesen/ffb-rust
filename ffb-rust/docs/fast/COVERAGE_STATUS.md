@@ -6,6 +6,53 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 The options cluster: overtime, penalty shoot-out, Dedicated Fans, Right Stuff, spiked ball
+
+The end of the game with overtime (`StepEndTurn::push_next_sequence`, bb2025): a draw at the end
+of half 2 with OVERTIME starts half 3 (`start_half`, the coin choice in front of the kick-off;
+re-rolls, leaders, mascot kept as `StateMechanic` does), the end of half 3 and a half-2 end
+without a draw push the end of the game; a half-3 touchdown with OVERTIME_GOLDEN_GOAL (new
+option bit `opt::OVERTIME_GOLDEN_GOAL`, bit 24) ends the game at once. StepPenaltyShootout is
+ported whole (`end_game::penalty_shootout`: d6 pairs until five penalties scored, the higher
+die scores; both coaches confirm; new copied state `Scalars::penalty_score`, -1 = none, in
+codec, `state_hash` and the start crate). StepDedicatedFans counts the penalties and runs in
+half 3.
+
+StepRightStuff: Pro is listed only for the acting player (`reroll::pro_available`) and
+re-rolls no RIGHT_STUFF, so a thrown player's Pro no longer hands back; any command other than
+the two re-roll answers runs the step with the team re-roll the offer named, as the engine's
+`handle_command` (1121) does.
+
+StepCatchScatterThrowIn with the spiked ball (`handle_failed_catch`): the failed catch or
+pick-up stabs the player under the ball (`injury::handle_spiked_ball`, `InjuryTypeStab(true)`
+without an attacker, mode CATCHER), drops him when the armour broke (`drop_player_rng`, mode
+CATCHER), publishes INJURY_RESULT, and the step ends pushing itself in SCATTER_BALL with
+SpikedBallApo (APOTHECARY, mode CATCHER) above it (`seqs::spiked_ball`). The bridge reads a
+"stab" result in the mode CATCHER without an attacker.
+
+Runs `m20_<set>` (`--ledger --cache D:/ffb_fast/cache2`, 5 threads, `--agent both`, each set
+with its flags as in m18); every recording reconverted (the codec changed): 0 differences, 0
+panics everywhere; `--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches. Options
+detail run `m23_options_d`: the two OUTs left are BlockChainsaw and the Kick Team-Mate scatter
+(other lanes).
+
+| set | games | OUTs m19 | OUTs m20 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 2 | 2 |
+| skill | 862 | 16 | 16 |
+| options | 1,000 | 191 | 2 |
+| star | 6,560 | 457 | 457 |
+| inducement | 200 | 15 | 13 |
+| inducement_same | 20 | 4 | 2 |
+| forced | 720 | 31 | 31 |
+
+Ledger (`m20_ledger.tsv`): steps 159 / 178, skills 141 / 176, options 48 / 103, stars 63 / 63,
+inducements 15 / 17, prayers 16 / 16, kick-off results 11 / 11 (unchanged from m19).
+Stand-alone full matrix: 13,612 games, 0 differences, 0 OUTs, 0 panics, 123 stops (the agents'
+no-progress loops). Speed (lineman v lineman, seeds 1-20, ×100): fast apply 138.5 / 138.8 ns
+per decision, engine / fast apply 533 / 520, fast path 87.5 %, 0 mismatches.
+
 ## 12-26 The foul's injury modification, the declined Pile Driver (Task 2, second piece)
 
 The alternate injury context of a foul (`InjuryContextModification` behind

@@ -798,6 +798,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                     | StepId::DauntlessMultiple
                     | StepId::FoulAppearanceMultiple
                     | StepId::BlockRollMultiple
+                    | StepId::PenaltyShootout
             )
         || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
         || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard
@@ -898,6 +899,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::CoinChoice => coin_choice::command(ctx, e, a, fx),
         StepId::ReceiveChoice => receive_choice::command(ctx, e, a, fx),
         StepId::Mvp => mvp::command(ctx, e, a, fx),
+        StepId::PenaltyShootout => penalty_shootout::command(ctx, e, a, fx),
         StepId::BuyInducements => buy_inducements::command(ctx, e, a, fx),
         StepId::Prayer => prayer::command(ctx, e, a, fx),
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).

@@ -628,6 +628,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             small(game.game_result.home.score, "home score")?,
             small(game.game_result.away.score, "away score")?,
         ],
+        penalty_score: [
+            small(game.game_result.home.penalty_score, "home penalty score")?,
+            small(game.game_result.away.penalty_score, "away penalty score")?,
+        ],
         weather: fe::Weather::from_u8(fm.weather as u8),
         ball: opt_coord(fm.ball_coordinate)?,
         ball_moving: fm.ball_moving,
@@ -661,6 +665,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             // `StepKickoffResultRoll`: `options.get(OVERTIME_KICK_OFF_RESULTS).unwrap_or("all")`.
             if game.options.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") == "all" {
                 bits |= opt::OVERTIME_KICKOFF_ALL;
+            }
+            // `touchdown_ends_game`: `game.options.is_enabled("overtimeGoldenGoal")`.
+            if game.options.is_enabled(id::OVERTIME_GOLDEN_GOAL) {
+                bits |= opt::OVERTIME_GOLDEN_GOAL;
             }
             // `StepMvp`: `game.options.is_enabled("extraMvp")`.
             if game.options.is_enabled("extraMvp") {
@@ -2112,6 +2120,7 @@ mod tests {
             ("home_playing", Box::new(|x| x.home_playing = !x.home_playing)),
             ("stalling", Box::new(|x| x.stalling = !x.stalling)),
             ("score", Box::new(|x| x.game_result.away.score += 1)),
+            ("penalty score", Box::new(|x| x.game_result.home.penalty_score += 1)),
             ("ball", Box::new(|x| x.field_model.ball_coordinate = Some(FieldCoordinate::new(0, 0)))),
             ("ball_moving", Box::new(|x| x.field_model.ball_moving = !x.field_model.ball_moving)),
             ("rerolls", Box::new(|x| x.turn_data_home.rerolls += 1)),

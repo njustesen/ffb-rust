@@ -1050,6 +1050,23 @@ fn end_game_build(seq: &mut Builder) {
     seq.add_labelled(StepId::EndGame, Label::END_GAME, &[]);
 }
 
+/// The spiked-ball tail of `StepCatchScatterThrowIn` (bb2025): the step again with
+/// CATCH_SCATTER_THROW_IN_MODE `next_mode` (the mode's discriminant, the parameter value), then
+/// `generator/bb2025/spiked_ball_apo.rs` `SpikedBallApo::build_sequence` (APOTHECARY in the mode
+/// CATCHER) pushed above it, so the apothecary runs first.
+pub fn spiked_ball(fx: &mut Fx, next_mode: i32) {
+    emit(fx, &templates!(1)[0], |seq| spiked_ball_scatter_build(seq, next_mode));
+    emit(fx, &templates!(1)[0], spiked_ball_apo_build);
+}
+
+fn spiked_ball_scatter_build(seq: &mut Builder, next_mode: i32) {
+    seq.var(StepId::CatchScatterThrowIn, &[(K::CatchScatterThrowInMode, next_mode)]);
+}
+
+fn spiked_ball_apo_build(seq: &mut Builder) {
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Catcher as i32)]);
+}
+
 /// The bb2025 kick-off as the engine pushes it from `StepEndTurn::push_next_sequence`
 /// (`step/sequences.rs`: `h2_kickoff_sequence_for`, `apply_ask_for_kick_after_roll`,
 /// `apply_dwarfen_wisdom`, and COIN_CHOICE / RECEIVE_CHOICE in front `with_coin_choice`).
@@ -1420,6 +1437,8 @@ mod tests {
         check("block", &sets, |p| block_shape(&p.0), |seq, p| block_build(seq, &p.0, p.1, false, false));
         check("block_asking_kind", &[(BlockParams { block_defender: 3 }, 0), (BlockParams { block_defender: 40 }, 0)], |p| block_shape(&p.0), |seq, p| block_build(seq, &p.0, p.1, false, true));
 
+        check("spiked_ball_scatter", &[0, 1, 2, 6, 9], |_| 0, |seq, m| spiked_ball_scatter_build(seq, *m));
+        check("spiked_ball_apo", &[(), ()], |_| 0, |seq, _| spiked_ball_apo_build(seq));
         check("select_blitz_target", &[(), ()], |_| 0, |seq, _| select_blitz_target_build(seq));
         check("end_moving_ending_the_action", &[(), ()], |_| 0, |seq, _| end_moving_ending_the_action_build(seq));
         check("end_game", &[(), ()], |_| 0, |seq, _| end_game_build(seq));

@@ -443,6 +443,9 @@ pub fn option_bits(o: &Options) -> u32 {
     if o.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") == "all" {
         bits |= opt::OVERTIME_KICKOFF_ALL;
     }
+    if o.is_enabled(id::OVERTIME_GOLDEN_GOAL) {
+        bits |= opt::OVERTIME_GOLDEN_GOAL;
+    }
     if o.is_enabled("extraMvp") {
         bits |= opt::EXTRA_MVP;
     }

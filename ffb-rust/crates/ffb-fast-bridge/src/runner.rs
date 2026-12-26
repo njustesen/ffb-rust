@@ -448,7 +448,8 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // apart as the crowd push is: the plain type has no attacker, the "for SPP" one has one.
         Some("trapdoorFall") if o.get("attackerId").is_none_or(Value::is_null) => kind::TRAP_DOOR_FALL,
         Some("trapdoorFallForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::TRAP_DOOR_FALL,
-        // The stab, mode DEFENDER (the round trip below refuses another).
+        // The stab, mode DEFENDER, or CATCHER without an attacker (the spiked ball; the round
+        // trip below refuses another).
         Some("stab") => kind::STAB,
         Some("stabForSpp") => kind::STAB_FOR_SPP,
         // The vomit, mode DEFENDER or ATTACKER (checked below).
@@ -543,6 +544,8 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
     if kind::may_have_no_injury(k) {
         let mode_held = match injury.mode {
             ffb_fast::enums::ApothecaryMode::Defender => true,
+            // The spiked ball's stab (`injury::handle_spiked_ball`): no attacker.
+            ffb_fast::enums::ApothecaryMode::Catcher => k == kind::STAB && injury.attacker == ffb_fast::board::NO_SLOT,
             ffb_fast::enums::ApothecaryMode::Attacker => match k {
                 kind::PROJECTILE_VOMIT | kind::CHAINSAW_KICKBACK => injury.attacker == injury.defender,
                 kind::CHAINSAW_FOUL_KICKBACK => injury.attacker == ffb_fast::board::NO_SLOT,
@@ -3080,6 +3083,11 @@ mod tests {
         }
         assert!(injury_words(&fall("trapdoorFall", Some(h.as_str()), "trapDoor"), &map).is_err());
         assert!(injury_words(&fall("trapdoorFallForSpp", None, "trapDoor"), &map).is_err());
+        // The spiked ball's stab (`InjuryTypeStab(true)` without an attacker, mode CATCHER).
+        let w = injury_words(&fall("stab", None, "catcher"), &map).unwrap();
+        let i = Injury::of_words(w[0], w[1]).unwrap();
+        assert_eq!((i.kind, i.mode, i.attacker), (kind::STAB, ffb_fast::enums::ApothecaryMode::Catcher, ffb_fast::board::NO_SLOT));
+        assert!(injury_words(&fall("stab", Some(h.as_str()), "catcher"), &map).is_err());
     }
 
     /// The engine's `modifiedInjuryContext` (`InjuryContext::write_json`, nested in the result's

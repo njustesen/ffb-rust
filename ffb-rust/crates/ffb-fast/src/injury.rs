@@ -2182,6 +2182,32 @@ pub fn handle_blastin<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injur
     evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
 }
 
+/// `handle_injury` for the spiked ball (`StepCatchScatterThrowIn::handle_failed_catch`:
+/// `InjuryTypeStab(true)` without an attacker, apothecary mode CATCHER) on the player under the
+/// ball who failed to catch or pick it up. The armour roll (**D6, D6**, `stab_armour_roll` with no
+/// attacker: no modifier, Iron Hard Skin's is worth 0) takes no modifier; armour the dice did not
+/// break is a result without an injury (`saved_by_armour`: `pstate::UNKNOWN`), no prone placement.
+/// Broken: the injury roll with the defender's injury modifiers alone (Stunty and Thick Skull as
+/// [`injury_roll`] applies them). No attacker: no injury modification but the defender's Dwarfen
+/// Grit. The kind is [`kind::STAB`] in the mode CATCHER, without an attacker.
+///
+/// `None`, no die drawn: a defender who is not plain but for a chainsaw (a stab adds no
+/// chainsaw); and as [`handle_fall`] for the outcome.
+pub fn handle_spiked_ball<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS || !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
+        return None;
+    }
+    let hit = Injury { defender, mode: ApothecaryMode::Catcher, kind: kind::STAB, ..Injury::FALL };
+    if !armour_roll(ctx, defender, 0) {
+        return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit });
+    }
+    if grit_blocks(&ctx.pos, defender) {
+        return None;
+    }
+    let base = injury_roll(ctx, defender, 0)?;
+    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+}
+
 /// `handle_injury` for `InjuryTypeProjectileVomit` (`StepProjectileVomit`): the vomit of
 /// `attacker` on `defender` in the mode DEFENDER, or on himself in the mode ATTACKER
 /// (`defender == attacker`; SELF_INJURY_HAS_ATTACKER: the vomiter is his own attacker). The
