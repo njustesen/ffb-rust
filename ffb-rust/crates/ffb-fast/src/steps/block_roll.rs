@@ -22,10 +22,15 @@
 //! stay. The Pro re-roll (`UseProReRollForBlock`): the source "Pro" and the die index; the step
 //! runs again: `use_reroll` (`reroll::use_pro`: the used-Pro bit and the Pro roll); when it
 //! worked, Pro (`canRerollOncePerTurn`) is marked used and one block die replaces the die at
-//! the index. Either way the step waits for the die choice with the source kept.
+//! the index. Either way the step waits for the die choice with the source kept. The Hatred
+//! re-roll (`UseHatred`, `act::USE_HATRED`): the source "Hatred"; `use_reroll` (the skill
+//! branch); when it worked one block die is drawn and put in place of the first Skull
+//! (`handle_implicit_reroll_index(Skull)`), nothing marked. (Whether it is offered,
+//! `evaluateHatredAvailability`, is `PlayerData::hatred_of` against the game's defender.)
 //!
-//! A block on a player of the attacker's own team is held when either has `ignoreBlockAssists`
-//! (Ball & Chain): no assists on either side.
+//! A block on a player of the attacker's own team (Ball & Chain, Animal Savagery, a Blood Lust
+//! bite): no assists on either side when either has `ignoreBlockAssists`, else the assists of
+//! `find_block_strength_core` with the defender's team (the attacker's) marking both sides.
 //!
 //! The single-die skill re-rolls (`UseSingleBlockDieReRoll`, `act::USE_SINGLE_BLOCK_DIE`: Lord
 //! of Chaos, Unstoppable Momentum, Woodland Fury, Working in Tandem by their source names): the
@@ -38,11 +43,9 @@
 //! The indexes are not in the engine's JSON: a later pass with the Savage Blow source is decided
 //! only when the re-roll cannot work.
 //!
-//! Unported: any other block on a player of the attacker's own team (before any die is drawn:
-//! the number of dice depends on assist rules that are not ported); Hatred, Consummate
-//! Professional (their commands have no action kind, and a step loaded with such a source is
-//! not entered); a named Pro composition (`UseNamedProReRollForBlock`, no action kind); a
-//! decline while a source is held; a multi-dice re-roll by a player without exactly one
+//! Unported: Consummate Professional
+//! (its command has no action kind, and a step loaded with its source is not entered); a named Pro composition (`UseNamedProReRollForBlock`, no action kind); a
+//! multi-dice re-roll by a player without exactly one
 //! `canReRollAnyNumberOfBlockDice` skill (Savage Blow).
 //!
 //! The target selection's `canAddBlockDie` skill (Gored by the Bull and the like, recorded in
@@ -115,6 +118,7 @@ pub const SOURCE_NAMES: &[&str] = &[
     "Woodland Fury",
     "Working in Tandem",
     "Savage Blow",
+    "Hatred",
 ];
 /// The shift of the four source bits in STATE (above the five action bits).
 pub const SOURCE_SHIFT: u8 = RR_SHIFT + 5;
@@ -135,6 +139,8 @@ pub mod src {
     pub const WORKING_IN_TANDEM: i16 = 7;
     /// `CLIENT_USE_MULTI_BLOCK_DICE_RE_ROLL`'s skill.
     pub const SAVAGE_BLOW: i16 = 8;
+    /// CLIENT_USE_HATRED's source.
+    pub const HATRED: i16 = 9;
 }
 
 /// The re-roll source of the STATE word ([`src`]).
@@ -233,7 +239,7 @@ pub fn block_strength(pos: &Position, attacker: Slot, strength: i32, defender: S
     let attacker_home = is_home_slot(attacker);
     let defender_home = is_home_slot(defender);
     // A block on a team-mate (a Ball & Chain player's): no assists when either has
-    // `ignoreBlockAssists`; `start` does not come here with any other such pair.
+    // `ignoreBlockAssists`; else the loop below, the defender's team marking both sides.
     if attacker_home == defender_home && ignores_block_assists(pos, attacker, defender) {
         return strength;
     }
@@ -491,6 +497,20 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16
                 implicit_re_roll(ctx, e, 2);
                 return Flow::Continue;
             }
+            // `use_reroll` (the skill branch: Hatred is of REGULAR usage, nothing is marked),
+            // then `handle_implicit_reroll_index(Skull)`.
+            src::HATRED => {
+                if slot == NO_SLOT {
+                    return Flow::Unported;
+                }
+                match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::Hatred) {
+                    None => return Flow::Unported,
+                    Some(false) => return Flow::Continue,
+                    Some(true) => {}
+                }
+                implicit_re_roll(ctx, e, 1);
+                return Flow::Continue;
+            }
             src::PRO => {
                 if slot == NO_SLOT {
                     return Flow::Unported;
@@ -520,12 +540,8 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16
         }
     }
     if e.p[NR_OF_DICE] == 0 {
-        // A block on a team-mate: held when either ignores block assists (Ball & Chain); the
-        // other assist rules of that case are not ported.
-        let (a, d) = (pos.acting.slot, pos.g.defender);
-        if a != NO_SLOT && d != NO_SLOT && is_home_slot(a) == is_home_slot(d) && !ignores_block_assists(pos, a, d) {
-            return Flow::Unported;
-        }
+        // (A block on a team-mate counts the assists as `find_block_strength_core` does: both
+        // sides' "opponents" are the defender's team, which is the attacker's; `block_strength`.)
         // The target selection's `canAddBlockDie` skill (`selection_state_add_block_die_skill`).
         let add_die = match pos.target {
             None => None,
@@ -575,12 +591,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             start(ctx, e, fx)
         }
         // The decline returns to the dialog. It clears the source unless the dialog's skill half
-        // was asked, which is not held: with a source the decline is not decided here (the
-        // engine raises no offer then).
+        // was asked; that half is asked only while no source is held (`skill_reroll_options`,
+        // `explicit_die_options`), so a held source is always cleared.
         act::DECLINE_RE_ROLL => {
-            if source(e.p[STATE]) != src::NONE {
-                return Flow::Unported;
-            }
+            set_source(&mut e.p[STATE], src::NONE);
             Flow::Continue
         }
         // A bare accept: the re-rolled action BLOCK with the team re-roll as its source.
@@ -593,6 +607,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         act::USE_BRAWLER => {
             reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
             set_source(&mut e.p[STATE], src::BRAWLER);
+            start(ctx, e, fx)
+        }
+        // CLIENT_USE_HATRED: the source "Hatred", the re-rolled action BLOCK.
+        act::USE_HATRED => {
+            reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
+            set_source(&mut e.p[STATE], src::HATRED);
             start(ctx, e, fx)
         }
         // CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK with no named source: "Pro", the die index.
@@ -851,8 +871,12 @@ mod tests {
         assert_eq!((e.p[NR_OF_DICE], e.p[BLOCK_ROLL]), (2, pack_dice(&second)));
         assert_eq!(state(&e), (action::BLOCK, src::TEAM));
         assert!(published(&fx).is_empty());
-        // A decline with the source held is not decided here.
-        assert_eq!(command(&mut c, &mut e.clone(), &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
+        // step_block_roll.rs `handle_command` (UseReRoll false): a decline with the source held
+        // (no skill half is asked then) clears the source, draws nothing and waits.
+        let mut declined = e;
+        let calls = c.dice.calls;
+        assert_eq!(command(&mut c, &mut declined, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!((state(&declined), declined.p[BLOCK_ROLL], c.dice.calls), ((action::BLOCK, src::NONE), e.p[BLOCK_ROLL], calls));
         assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Flow::Next);
         assert_eq!(published(&fx)[1], (ParamKey::BlockRoll, pack_dice(&second) as i32));
         assert_eq!(published(&fx)[3], (ParamKey::BlockResult, result_for_roll(second[0])));
@@ -887,9 +911,67 @@ mod tests {
         let mut c = game();
         let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, 3);
         reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
-        set_source(&mut e.p[STATE], src::SAVAGE_BLOW + 1);
+        set_source(&mut e.p[STATE], src::HATRED + 1);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
         assert_eq!(c.dice.calls, 0);
+    }
+
+    /// engine: step_block_roll.rs::hatred_finds_skull_die_and_rerolls_it,
+    /// `hatred_no_skull_leaves_roll_unchanged`: CLIENT_USE_HATRED draws one die and puts it in
+    /// place of the first Skull; nothing is marked (Hatred is of REGULAR usage); without the skill
+    /// nothing is drawn.
+    #[test]
+    fn hatred_re_rolls_the_first_skull() {
+        let hate = Action::new(act::USE_HATRED, 0, 0);
+        for (dice, at) in [(&[3, 1, 1][..], Some(1usize)), (&[1, 6][..], Some(0)), (&[5, 2][..], None)] {
+            let mut c = game();
+            skill(&mut c, ATT, SkillId::Hatred);
+            let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, dice.len() as i16).with(BLOCK_ROLL, pack_dice(dice));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &hate, &mut fx), Flow::Continue);
+            let new = SeededDice::new(7).block_die();
+            assert_eq!(c.dice.calls, 1);
+            let mut want = dice.to_vec();
+            if let Some(i) = at {
+                want[i] = new;
+            }
+            assert_eq!(e.p[BLOCK_ROLL], pack_dice(&want), "{dice:?}");
+            assert_eq!(e.p[DIE_INDEX], at.map_or(0, |i| i as i16 + 1));
+            assert_eq!(state(&e), (action::BLOCK, src::HATRED));
+            assert_eq!(c.pos.acting.used_skills.has(SkillId::Hatred), reroll::tracked(SkillId::Hatred));
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Flow::Next);
+            assert_eq!(published(&fx)[1], (ParamKey::BlockRoll, pack_dice(&want) as i32));
+        }
+        let mut c = game();
+        let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, pack_dice(&[1]));
+        assert_eq!(command(&mut c, &mut e, &hate, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (0, pack_dice(&[1])));
+        // Another step does not read the command.
+        let mut e = Entry::new(StepId::BlockChoice);
+        assert_eq!(crate::steps::command(&mut c, &mut e, &hate, &mut Box::new(Fx::new())), Flow::Unported);
+    }
+
+    /// `PlayerData::hatred_of` (`evaluateHatredAvailability`'s `hatredPresent`): a keyword of
+    /// the defender among the attacker's bits; a keyword that is not held leaves it open when
+    /// the attacker hates anything.
+    #[test]
+    fn hatred_is_present_by_the_defenders_keywords() {
+        use crate::state::keyword;
+        let mut a = crate::state::PlayerData::EMPTY;
+        let mut d = crate::state::PlayerData::EMPTY;
+        // "High Elf;Dark Elf" with the custom "dark elf": Elf (11) and the custom (45).
+        a.hatred = keyword::UNHELD | 1 << 11 | 1 << keyword::OFFICIAL;
+        d.keywords = 1 << 11;
+        assert_eq!(a.hatred_of(&d), Some(true));
+        d.keywords = 1 << 36;
+        assert_eq!(a.hatred_of(&d), Some(false));
+        d.keywords = 1 << 36 | keyword::UNHELD;
+        assert_eq!(a.hatred_of(&d), None);
+        d.keywords = 1 << 11 | keyword::UNHELD;
+        assert_eq!(a.hatred_of(&d), Some(true));
+        a.hatred = 0;
+        d.keywords = 1 << 36 | keyword::UNHELD;
+        assert_eq!(a.hatred_of(&d), Some(false));
     }
 
     /// engine: step_block_roll.rs::brawler_finds_both_down_die_and_rerolls_it,
@@ -1092,14 +1174,14 @@ mod tests {
     /// the word alone; the loader's field is the same four bits.
     #[test]
     fn the_source_takes_four_bits() {
-        for s in 0..=src::SAVAGE_BLOW {
+        for s in 0..=src::HATRED {
             let mut w = SUCCESSFUL_DAUNTLESS | (action::BLOCK << RR_SHIFT) | (1 << 10);
             set_source(&mut w, s);
             assert_eq!((source(w), reroll::action_of(w, RR_SHIFT), w & 1, w >> 10), (s, action::BLOCK, 1, 1));
         }
         let f = FIELDS.iter().find(|f| f.json == "reRollSource").unwrap();
         assert_eq!((f.shift, f.bits, f.bias), (SOURCE_SHIFT, 4, 1));
-        assert_eq!(SOURCE_NAMES.len(), src::SAVAGE_BLOW as usize);
+        assert_eq!(SOURCE_NAMES.len(), src::HATRED as usize);
     }
 
     /// `handle_initial_roll_and_reroll_with_explicit_selection` with the selection state's
@@ -1147,17 +1229,29 @@ mod tests {
         assert!(packed_die(e.p[BLOCK_ROLL], 2) != 0 && packed_die(e.p[BLOCK_ROLL], 3) == 0);
     }
 
-    /// A block on a team-mate is unported and draws nothing, unless one of the two ignores
-    /// block assists (server_util_player.rs `find_block_strength_core`'s same-team clause, the
-    /// goblin bb2025 Fanatic case): then neither side counts assists.
+    /// A block on a team-mate (an Animal Savagery lash-out, a Blood Lust bite; vampire v
+    /// wood_elf seed 60227 of the engine self-play) counts the assists as server_util_player.rs
+    /// `find_block_strength_core` does: the defender's team, the attacker's own, marks both
+    /// sides' helpers (an unmarked team-mate next to the defender assists, one next to another
+    /// team-mate does not); when one of the two ignores block assists (the goblin bb2025
+    /// Fanatic case) neither side counts any.
     #[test]
-    fn a_block_on_a_team_mate_is_unported() {
+    fn a_block_on_a_team_mate_counts_the_team_as_the_defenders() {
+        let mut c = game();
+        place(&mut c, MATE, 6, 6);
+        c.pos.g.defender = MATE;
+        assert_eq!(dice(&c), 1);
+        place(&mut c, 3, 7, 6);
+        assert_eq!(dice(&c), 2);
+        place(&mut c, 4, 8, 6);
+        assert_eq!(dice(&c), 1);
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((e.p[NR_OF_DICE], c.dice.calls), (1, 1));
         let mut c = game();
         place(&mut c, MATE, 6, 6);
         c.pos.g.defender = MATE;
         let mut e = Entry::new(StepId::BlockRoll);
-        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
-        assert_eq!((c.dice.calls, e), (0, Entry::new(StepId::BlockRoll)));
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::BallAndChain);
         c.pos.players[ATT as usize].set_skills(skills);

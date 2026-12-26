@@ -31,6 +31,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::KickoffScatterRoll, &[K::KickoffStartCoordinate]),
     (StepId::KickoffScatterRollAskAfter, &[K::KickoffStartCoordinate]),
     (StepId::PileDriver, &[K::PlayerId, K::TargetPlayerId, K::GotoLabelOnEnd]),
+    (StepId::Pro, &[K::PlayerId]),
     (StepId::DropActingPlayer, &[]),
     (StepId::KickoffResultRoll, &[]),
     (StepId::ApplyKickoffResult, &[K::GotoLabelOnEnd, K::KickoffResult, K::Touchback, K::KickoffBounds, K::GotoLabelOnBlitz]),

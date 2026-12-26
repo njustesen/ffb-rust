@@ -465,15 +465,19 @@ mod tests {
         assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 2));
     }
 
-    /// An offer that is not decided here is unported, after the die; any other command too.
+    /// An acting player who is not on the playing team: no team re-roll is his
+    /// (`re_roll_offer`), so no offer with both banks full and he is rooted; any other command
+    /// at an offer is unported.
     #[test]
     fn an_undecided_offer_is_unported() {
         let mut c = ctx(&[1], PlayerAction::Move);
         c.pos.g.home_playing = false;
+        c.pos.turn[0].rerolls = 2;
+        c.pos.turn[1].rerolls = 2;
         let (halt, c) = drive(c);
-        assert_eq!(halt, Halt::Unported(STEP));
+        assert_eq!(halt, Halt::Decision);
         assert_eq!(c.c.dice.n, 1);
-        assert!(!rooted(&c));
+        assert!(rooted(&c));
         assert_eq!(drive_answer(with_bank(&[1], 2), Entry::new(STEP), Some(act::END_TURN)).0, Halt::Unported(STEP));
     }
 

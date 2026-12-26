@@ -259,10 +259,16 @@ pub mod act {
     /// StepDauntlessMultiple, StepFoulAppearanceMultiple and StepBlockRollMultiple (a command it
     /// does not read: the step runs again) take it.
     pub const RE_ROLL_FOR_TARGET: u8 = 82;
+    /// `Action::UseHatred` (CLIENT_USE_HATRED): no operands. Only `StepBlockRoll` takes it.
+    pub const USE_HATRED: u8 = 83;
     // (90-99: the star set's hand-backs, 12-26.)
     /// `Action::FuriousOutburstSquare { coord }`: `a` its `Coord::pack`. Only
     /// StepFirstMoveFuriousOutburst and StepSecondMoveFuriousOutburst take it.
     pub const FURIOUS_OUTBURST_SQUARE: u8 = 90;
+    /// `Action::InterceptWithSkill { player_id, skill_id }` (CLIENT_INTERCEPTOR_CHOICE with the
+    /// skill): `a` = the interceptor's slot, `b` = the skill's `SkillId`. Only `StepIntercept`
+    /// takes it.
+    pub const INTERCEPT_WITH_SKILL: u8 = 91;
     // (100-109: the never-reached rules, 12-26.)
     /// `Action::KickOffResultChoice { result }`: `a` = the result as `steps::kickoff::result`
     /// numbers it (its 2d6 total). Only `StepKickoffResultRoll` takes it.

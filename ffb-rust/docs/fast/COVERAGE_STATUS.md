@@ -6,6 +6,163 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 The legal, start and inducement lanes merged into fast-core (m27)
+
+Merged: `fast-core-legal` (the PASS_BLOCK re-roll team: `reroll::choice` with
+`mode_undecided`, `on_re_roll_team`, `re_roll_turn_at`; the stored pass result), then
+`fast-core-start` (pastries counter, Strong Passing Game over a stored result, Monstrous Mouth
+catch, named mascot, Pro for a non-acting player), then `fast-core-ind` (the failed
+Regeneration's re-roll offer: one unused single-die skill raises it, Pro is never listed).
+Collisions checked: action kinds, injury kinds, apothecary statuses (7 in 3 bits), pregame bits,
+`PlayerData` 160 bytes with Hatred and the Raise fields (codec and its randomized test);
+data25 regenerated, unchanged. One fix: an engine `StepEndSelecting` holding
+`blockDefenderId` (a composite BLOCK declaration whose Animal Savagery roll waits) is loaded
+into `Entry::phase` as `set_param` keeps it and compared (`runner::end_selecting_defender`;
+engine self-play lizardman v skaven seed 61157 decision 51 was the one position difference).
+
+Every set was recorded live first (the merges changed the slow key: `CACHEMISS no recording`
+everywhere), then replayed from the cache on the final code (`m27b_<set>`, 100 % hits, the same
+figures). `--ledger --cache D:/ffb_fast/cache2`, `--agent both`, conversion key
+`7d47a9686da4818e`: 0 differences, 0 panics everywhere.
+
+| set | games | slow key | OUTs m26 | OUTs m27 |
+|---|---|---|---|---|
+| full | 13,612 | afd7d2349f4804c7 | 0 | 0 |
+| bias | 492 | 272028726c010ea3 | 1 | 1 (BlockChainsaw) |
+| skill_dir | 862 | 4853473c7b1ad82f | 8 | 1 (Jump) |
+| options | 1,000 | afd7d2349f4804c7 | 2 | 1 (BlockChainsaw) |
+| star | 6,560 | 4853473c7b1ad82f | 120 | 39 (RightStuff 8, CatchOfTheDay 8, MissedPass 8, Pass 5, EndTurn 4, Jump 4) |
+| inducement | 200 | 62a655452a506c17 | 7 | 5 (MissedPass 4, TrapDoor) |
+| inducement_same | 20 | bc19aeec3e03148e | 1 | 1 (TrapDoor) |
+| forced | 720 | b3585cd9e60bf3b6 | 13 | 7 (PassBlock old state 3, InitSelecting 2, LookIntoMyEyes 2; MoveDodge 5 gone) |
+| forced2 | 760 | 62a655452a506c17 | 1,185 | 33 (MissedPass 8, EndTurn 6, SpecialEffect 6, Prayer 4, Tentacles 4) |
+| options2 | 280 | 62a655452a506c17 | 9 | 9 (MissedPass 4, ThrowARock 2, ApothecaryMultiple 2, DropFallingPlayers) |
+
+Ledger (`m27_ledger.tsv`): steps 165 / 178, skills 150 / 176, options 102 / 103, stars 63 / 63,
+inducements 16 / 17, prayers 16 / 16, kick-off results 11 / 11, prompts never native 2 of 88.
+Stand-alone full matrix (`m27_standalone_full`, 6 threads): 13,612 games, 0 differences, 0
+OUTs, 0 panics, 123 stops. `--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches.
+`--legal-oracle` on skill_dir: 655,160 checks, 655,152 equal, extra refused 0, extra unported 8.
+Engine self-play (`m27_selfplay2`, 720 games of `f1_matchups18.txt`): 0 position differences,
+0 out of sync, 698 over, 22 ends with the fast core Empty and the engine without a prompt (the
+legal lane's 22). Speed (lineman v lineman, seeds 1-20, ×100): apply_mean 273.7 / 216.0 ns,
+engine alone 115.8 / 99.5 µs (ratio 423 / 461; the first run on a busier machine), FASTPATH
+87.5 %, 0 mismatches; sizes unchanged (Position 4,520, Machine 3,368, Ctx 4,648).
+
+## 12-26 StepApothecaryMultiple's apothecary, a bought Bribery and Corruption (fast-core lane m26)
+
+Ported in `StepApothecaryMultiple` (`steps/multi_block.rs`): the Regeneration roll of each
+casualty (one D6, 4 or more: a reserve in his box, written after the others and applied first;
+a failure with nothing to offer passes), the one apothecaries dialog for every result that may
+ask (USE_APOTHECARY for one result, ACKNOWLEDGE for all), the apothecary's cure of a Badly Hurt
+or a knock-out and the casualty roll with its choice (USE_APOTHECARY false keeps the old
+injury). Per result a status in bits 11-13 of its high word, `PH_REGEN_DONE` in the phase (the
+JSON key `injuryResultsRegenerationFailed`). A step that has not started shares its result
+objects with the running step of the other team (`DriverStepStack::sync_injury_result`): the
+bridge compares its `read_view`, the step's own team's results only, which `retain` keeps at
+the start (the others are dropped unread). Still handed back: a failed Regeneration with a
+re-roll or inducement to offer, the Pastries, the keyword question and Getting Even, a raise
+with a choice. `StepBuyInducements`: a bought Bribery and Corruption is its REROLL_ARGUE uses
+(`bribery_left`), which the leave's grant replaces with one use. `StepMoveDodge`: a move
+command waits on whatever the acting player's state. The five forced MoveDodge OUTs (a Foul
+Appearance pass blocker's failed dodge in PASS_BLOCK mode) are `reroll::choice`'s
+`mode_undecided`: the PASS_BLOCK re-roll team of the legal lane, left to its merge.
+
+Runs `m26_<set>` on the final code (`--ledger --cache D:/ffb_fast/cache2`, 6 threads, `--agent
+both`): 0 differences, 0 panics everywhere.
+
+| set | games | OUTs m25 | OUTs m26 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 1 | 1 (BlockChainsaw) |
+| skill_dir | 862 | 11 | 8 (ApothecaryMultiple 3 gone) |
+| options | 1,000 | 2 | 2 |
+| star | 6,560 | 120 | 120 |
+| inducement | 200 | 7 | 7 |
+| inducement_same | 20 | 1 | 1 (TrapDoor) |
+| forced | 720 | 16 | 13 (ApothecaryMultiple 3 gone; MoveDodge 5 = PASS_BLOCK re-roll team) |
+| forced2 | 760 | 1,185 | 1,185 |
+| options2 | 280 | 170 | 9 (BuyInducements 160 gone; ApothecaryMultiple Getting Even 2) |
+
+Ledger (`m26_ledger.tsv`): steps 164 / 178, skills 149 / 176, options 102 / 103, stars 63 / 63,
+inducements 16 / 17, prayers 16 / 16, kick-off results 11 / 11, prompts never native 4 → 3 of
+88. Stand-alone full matrix (`m26_standalone_full`, 4 threads): 13,612 games, 0 differences,
+0 OUTs, 0 panics, 123 stops. `--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches.
+Speed (lineman v lineman, seeds 1-20, ×100, two other lanes' runs on the machine): apply_mean
+220.6 / 197.8 ns, engine alone 104.5 / 95.8 µs (ratio 474 / 484), FASTPATH 87.5 %, 0
+mismatches; sizes unchanged (Position 4,520, Machine 3,368, Ctx 4,648).
+
+## 12-26 Hatred, the Pro skeleton's Regeneration, the Trickster pick-up (fast-core lane m25)
+
+Ported: Hatred. Whether it is offered (`evaluateHatredAvailability`: the value of the Hatred
+skill without the temporary ones, in lower case, contains a keyword of the defender in lower
+case) is a new static player-table field `PlayerData::hatred` (the keyword bits found inside the
+value, `UNHELD` when the value is not empty; `game_start::hatred_bits`, written by the bridge's
+converter, the start crate and `start_gen` into data25) read by `PlayerData::hatred_of`. The
+multiple block's `StepBlockRollMultiple` lists the Hatred source against the game's defender;
+the single block's `StepBlockRoll` takes CLIENT_USE_HATRED (new action kind `act::USE_HATRED` =
+83; source "Hatred" = `src::HATRED` 9; `use_reroll`, then one die in place of the first Skull,
+nothing marked). The apothecary's failed Regeneration no longer holds Pro (the passive
+Regeneration re-roll of the newest revision is never offered to Pro), so the Pro skeletons'
+casualties play on. A Trickster's pick-up by the player on the ball who is not the acting
+player (`StepPickUp` on PickUpChoice): the failed pick-up with no re-roll of any kind ends as
+the acting player's does; with a skill or team re-roll it is still handed back. New refusal: a
+match with a Hatred whose players carry a keyword that is not its name or key in some case
+(`convert::position_of`; never seen in the sets).
+
+Runs `m25_<set>` on the final code (`--ledger --cache D:/ffb_fast/cache2`, 6 threads, `--agent
+both`, each set with its flags; every recording reconverted, the player table changed): 0
+differences, 0 panics everywhere.
+
+| set | games | OUTs m24 | OUTs m25 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 2 | 1 (BlockChainsaw) |
+| skill_dir | 862 | 16 | 11 (Monstrous Mouth 6, AnimalSavagery, Jump, ApothecaryMultiple 3) |
+| options | 1,000 | 2 | 2 (BlockChainsaw, InitScatterPlayer) |
+| star | 6,560 | 122 | 120 |
+| inducement | 200 | 7 | 7 |
+| inducement_same | 20 | 1 | 1 (TrapDoor) |
+| forced | 720 | 22 | 16 (Apothecary 5 and BlockRollMultiple 1 gone) |
+| forced2 | 760 | 1,186 | 1,185 |
+| options2 | 280 | 170 | 170 (BuyInducements 160) |
+
+Ledger (`m25_ledger.tsv`): steps 164 / 178, skills 149 / 176, options 102 / 103, stars 63 / 63,
+inducements 16 / 17, prayers 16 / 16, kick-off results 11 / 11, prompts never native 5 → 4
+of 88; Hatred handed back 4 → 1, Regeneration 38 → 16. Stand-alone full matrix
+(`m25_standalone_full`): 13,612 games, 0 differences, 0 OUTs, 0 panics, 123 stops.
+`--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches. Speed (lineman v lineman,
+seeds 1-20, ×100): apply_mean 141.8 / 184.3 ns (the engine slowed by the same 17 % in the
+second run: machine load), FASTPATH 87.5 %, 0 mismatches; sizes unchanged (Position 4,520,
+Machine 3,368, Ctx 4,648).
+
+## 12-26 star hand-backs, round 3 (fast-core-ind): Old Pro and StepPro, Lethal Flight, the lash-out at a chainsaw, the second block action
+
+Ported: Old Pro on the chainsaw and its kickback (`injury::handle_chainsaw_modified`, the
+alternate in `Scalars::modified`) and on a foul (`handle_foul_modified`: the lower armour die
+again on a held armour or a spotted foul); StepPro (new module `steps/pro.rs`, wired, interest
+row `PlayerId`): the Pro roll with its team re-roll; StepHandleDropPlayerContext plays the use
+of Old Pro through a PRO sequence (push self + StepPro, SUCCESSFUL_PRO in the new phase bit
+`PH_PRO_OK` = 2, `modifiedInjuryEndsTurn` derived, a foul's doubles kept in `ALT_HIGH` across
+it); the bridge reads chainsaw alternates and checks `modifiedInjuryEndsTurn` against the
+derived value. `InjuryTypeTTMHitPlayerForSpp` (`injury::handle_ttm_hit_for_spp`: Lethal Flight
+on the armour or the injury, no Stunty table; kind `TTM_HIT_PLAYER` with an attacker, told
+apart by the attacker as the crowd push is; the bridge maps "ttmHitPlayerForSpp"). The
+Animal Savagery lash-out at a Ball & Chain or chainsaw defender and by a chainsaw attacker.
+StepEndBlocking's ALLOW_SECOND_BLOCK_ACTION (the second block, Frenzy unused again). No new
+action or injury kinds; no new copied state.
+
+Still refused (star): CatchOfTheDay, RightStuff, CatchScatterThrowIn (other lanes); Pass and
+MissedPass's Blast It (pass_steps.rs, left alone); InterceptWithSkill; EndTurn's Star of the
+Show at a tied touchdown; Jump on Move (4); a Bullseye dialog answered with another skill;
+Apothecary with regeneration on a knock-out; Pushback of a chainsaw defender; BlockRollMultiple.
+
+Runs `s1_<set>_N` on the final code (`--ledger --cache D:/ffb_fast/cache2`, 5 threads): 0
+differences, 0 panics everywhere. Star 122 → 73; skill 16 → 15, options 191 → 190, forced 23,
+bias 2, inducement 15, inducement_same 4, full 0 (13,612 games). Speed (machine shared with
+the other lanes; the plain copy of unchanged sizes alone swung 74-121 ns between two runs): apply_mean
+236.8-273.5 ns, FASTPATH 87.5 % (the same per-kind profile), 0 mismatches; sizes unchanged.
+
 ## 12-26 The options cluster: overtime, penalty shoot-out, Dedicated Fans, Right Stuff, spiked ball
 
 The end of the game with overtime (`StepEndTurn::push_next_sequence`, bb2025): a draw at the end

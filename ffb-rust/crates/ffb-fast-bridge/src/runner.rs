@@ -405,6 +405,34 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 odd,
             )
         }
+        StepId::ApothecaryMultiple => {
+            use ffb_fast::props::prop;
+            use ffb_fast::steps::multi_block::apothecary_multiple as am;
+            let Some(e) = f.m.current() else { return String::new() };
+            let results: Vec<String> = (0..am::MAX)
+                .filter_map(|i| am::result(e, i))
+                .map(|r| {
+                    format!(
+                        "d{} a{} kind {} base {} request {} regen {} cas {}",
+                        r.defender,
+                        r.attacker,
+                        r.kind,
+                        r.base,
+                        r.request,
+                        pos.players[r.defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY),
+                        r.is_casualty()
+                    )
+                })
+                .collect();
+            format!(
+                ", acting {}, results {:?}, apos {:?} plague {:?}, getting even {}",
+                e.p[am::RESULTS + 1] & am::ACTING != 0,
+                results,
+                [pos.turn[0].apothecaries, pos.turn[1].apothecaries],
+                [pos.turn[0].plague_doctors, pos.turn[1].plague_doctors],
+                pos.g.options & ffb_fast::state::opt::ENABLE_GETTING_EVEN != 0,
+            )
+        }
         _ => String::new(),
     }
 }
@@ -445,7 +473,10 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         Some("block") => kind::BLOCK,
         // Held only with their own apothecary mode (the round trip below refuses another).
         Some("ttmLanding") => kind::TTM_LANDING,
-        Some("ttmHitPlayer") => kind::TTM_HIT_PLAYER,
+        // The plain type has no attacker, the "for SPP" type has one (the fast core tells the
+        // two apart by that alone).
+        Some("ttmHitPlayer") if o.get("attackerId").is_none_or(Value::is_null) => kind::TTM_HIT_PLAYER,
+        Some("ttmHitPlayerForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::TTM_HIT_PLAYER,
         // The failed landing of a fumbled kick, mode THROWN_PLAYER (the round trip refuses
         // another).
         Some("ktmFumbleApoKoInjury") => kind::KTM_FUMBLE,
@@ -634,7 +665,11 @@ fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
             _ => Err(bad(key)),
         }
     };
-    let armour = pair("armorRoll")?.ok_or_else(|| bad("armorRoll"))?;
+    // No armour roll only for an armour broken without one (a Ball & Chain defender).
+    let armour = pair("armorRoll")?;
+    if armour.is_none() && !injury.armor_broken {
+        return Err(bad("armorRoll"));
+    }
     let injury_double = pair("injuryRoll")?;
     // An injury roll exactly when the armour broke.
     if injury_double.is_some() != injury.armor_broken {
@@ -644,8 +679,10 @@ fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
     if injury.armor_broken {
         facts |= F_ARMOUR_BROKEN;
     }
-    if armour {
-        facts |= F_ARMOUR_DOUBLE;
+    match armour {
+        Some(true) => facts |= F_ARMOUR_DOUBLE,
+        None => facts |= ffb_fast::steps::referee::F_NO_ARMOUR_ROLL,
+        Some(false) => {}
     }
     if injury_double == Some(true) {
         facts |= F_INJURY_DOUBLE;
@@ -717,7 +754,7 @@ fn drop_player_context(
     use ffb_fast::injury::{DropCtx, Injury};
     let flag = |key: &str| d.get(key).and_then(Value::as_bool).ok_or_else(|| bad(key));
     let set = |key: &str| d.get(key).is_some_and(|x| !x.is_null() && x.as_str() != Some("") && x.as_array().map_or(true, |a| !a.is_empty()));
-    if set("stepParameterKey") || set("stepParameterKeys") || flag("modifiedInjuryEndsTurn")? {
+    if set("stepParameterKey") || set("stepParameterKeys") {
         return Err(bad("dropPlayerContext"));
     }
     let result = d.get("injuryResult").ok_or_else(|| bad("injuryResult"))?;
@@ -751,6 +788,12 @@ fn drop_player_context(
         already_dropped: flag("alreadyDropped")?,
         end_turn_without_knockdown: flag("endTurnWithoutKnockdown")?,
     };
+    // `modifiedInjuryEndsTurn` is not held: the fast core reads it back from the context
+    // (`handle_drop_player_context::modified_injury_ends_turn`); anything else is refused.
+    let derived = alternate.is_some_and(|alt| ffb_fast::steps::handle_drop_player_context::modified_injury_ends_turn(&context, &alt));
+    if flag("modifiedInjuryEndsTurn")? != derived {
+        return Err(bad("modifiedInjuryEndsTurn"));
+    }
     Ok((context, alternate))
 }
 
@@ -769,7 +812,10 @@ fn modified_context(result: &Value, map: &SlotMap) -> Result<Option<ffb_fast::in
     let a = injury_words(m, map).map_err(|e| format!("injuryResult.modifiedInjuryContext: {e}"))?;
     let alternate = Injury::of_words(a[0], a[1]).ok_or_else(bad)?;
     if a[2] != 0
-        || !matches!(original.kind, kind::BLOCK | kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP | kind::STAB | kind::STAB_FOR_SPP)
+        || !matches!(
+            original.kind,
+            kind::BLOCK | kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP | kind::STAB | kind::STAB_FOR_SPP | kind::CHAINSAW | kind::CHAINSAW_KICKBACK
+        )
         || alternate.kind != original.kind
         || alternate.defender != original.defender
         || alternate.mode != original.mode
@@ -868,6 +914,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         }
         // Loaded after the fields (`kickoff_selected`).
         if e.step == StepId::ApplyKickoffResult && key == "playerIdsSelected" {
+            continue;
+        }
+        // Loaded after the fields into `Entry::phase` (`end_selecting_defender`).
+        if e.step == StepId::EndSelecting && key == "blockDefenderId" {
             continue;
         }
         // A field the payload does not hold (listed in the step's `UNSET` or not known at all).
@@ -1083,6 +1133,8 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                         name if name.starts_with("InjuryTypeDropJump#dt:") => {
                             fall::drop_jump(map.slot(&name["InjuryTypeDropJump#dt:".len()..]).ok_or_else(bad)?)
                         }
+                        // `StepMoveBallAndChain`'s crowd push.
+                        "crowdpush" => fall::CROWD_PUSH,
                         _ => return Err(bad()),
                     };
                     t as i16
@@ -1166,7 +1218,25 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     if e.step == StepId::ApplyKickoffResult {
         e.p[ffb_fast::steps::kickoff::apply_kickoff_result::SELECTED] = kickoff_selected(obj, &e, map)?;
     }
+    if e.step == StepId::EndSelecting {
+        e.phase = end_selecting_defender(obj, map)?;
+    }
     Ok(e)
+}
+
+/// `StepEndSelecting.blockDefenderId` as the fast step holds it: `Entry::phase`, slot + 1 (0 =
+/// none; `end_selecting::set_param` with BLOCK_DEFENDER_ID). It is set while a step between
+/// InitSelecting and EndSelecting waits after a block declared with its defender (the Animal
+/// Savagery roll of a composite BLOCK declaration).
+fn end_selecting_defender(obj: &serde_json::Map<String, Value>, map: &SlotMap) -> Result<u8, String> {
+    match obj.get("blockDefenderId") {
+        None | Some(Value::Null) => Ok(0),
+        Some(Value::String(id)) if id.is_empty() => Ok(0),
+        Some(v) => {
+            let slot = v.as_str().and_then(|id| map.slot(id)).ok_or_else(|| format!("EndSelecting.blockDefenderId: {v}"))?;
+            Ok(slot + 1)
+        }
+    }
 }
 
 /// The `stepParameterKeys` of a ConsumeParameter or a BlockRollMultiple: the eight block keys
@@ -1379,16 +1449,60 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
             use apothecary_multiple::*;
             only(&["injuryResults"])?;
             let bad = || format!("ApothecaryMultiple.injuryResults: {:?}", obj.get("injuryResults"));
+            // `regenerationFailedResults` is not null once the regeneration pass ran (it is then
+            // empty: its results moved to `injuryResults`).
+            let regen_done = obj.get("injuryResultsRegenerationFailed").is_some_and(|v| !v.is_null());
+            if regen_done {
+                e.phase |= PH_REGEN_DONE;
+            }
             if let Some(list) = obj.get("injuryResults").filter(|v| !v.is_null()) {
-                for v in list.as_array().ok_or_else(bad)? {
-                    let w = injury_words_with(v, map, true)?;
-                    if w[2] != ffb_fast::steps::apothecary::status::FRESH {
+                let mut regenerated_seen = false;
+                for (i, v) in list.as_array().ok_or_else(bad)?.iter().enumerate() {
+                    // WAIT_FOR_APOTHECARY_CHOICE (no status of the single step) is read as
+                    // DO_REQUEST and put back below.
+                    let choice = v.get("apothecaryStatus").and_then(Value::as_str) == Some("waitForApothecaryChoice");
+                    let w = if choice {
+                        let mut v = v.clone();
+                        v["apothecaryStatus"] = Value::from("doRequest");
+                        injury_words_with(&v, map, true)?
+                    } else {
+                        injury_words_with(v, map, true)?
+                    };
+                    use ffb_fast::steps::apothecary::{status as single, ST_PASSED, ST_STATUS};
+                    let injury = ffb_fast::injury::Injury::of_words(w[0], w[1]).ok_or_else(bad)?;
+                    // After the pass every result has passed regeneration (a failed roll that
+                    // could be re-rolled is not made here).
+                    if regen_done && w[2] & ST_PASSED == 0 {
                         return Err(bad());
                     }
-                    let injury = ffb_fast::injury::Injury::of_words(w[0], w[1]).ok_or_else(bad)?;
+                    // A regenerated result (`regenerated_results`, written after the others):
+                    // NO_APOTHECARY with the player a RESERVE; no other result is a RESERVE
+                    // without an apothecary.
+                    let regenerated = regen_done && !injury.request && injury.base == ffb_fast::pstate::RESERVE;
+                    let st = match (w[2] & ST_STATUS, choice) {
+                        // A step that has not started shares its result objects with the
+                        // running step of the other team (`injuryResults` is one list of
+                        // shared results until `retain` at the start): the running step's
+                        // statuses show here on results of the running step's team, which
+                        // this step drops when it starts. The fast copy keeps them fresh.
+                        (_, _) if !regen_done => status::FRESH,
+                        (single::FRESH, true) if regen_done => status::WAIT_FOR_APOTHECARY_CHOICE,
+                        (single::FRESH, false) if regenerated => status::REGENERATED,
+                        (single::FRESH, false) => status::FRESH,
+                        (single::WAIT_FOR_APOTHECARY_USE, false) if regen_done => status::WAIT_FOR_APOTHECARY_USE,
+                        (single::USE_APOTHECARY, false) if regen_done => status::USE_APOTHECARY,
+                        (single::DO_NOT_USE_APOTHECARY, false) if regen_done => status::DO_NOT_USE_APOTHECARY,
+                        (single::RESULT_CHOICE, false) if regen_done => status::RESULT_CHOICE,
+                        _ => return Err(bad()),
+                    };
+                    if regenerated_seen && st != status::REGENERATED {
+                        return Err(bad());
+                    }
+                    regenerated_seen |= st == status::REGENERATED;
                     if !add(e, injury) {
                         return Err(bad());
                     }
+                    e.p[RESULTS + 2 * i + 1] |= st << ST_SHIFT;
                 }
             }
             Ok(())
@@ -1841,6 +1955,11 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // The bare answer to the interception question (`StepIntercept::handle_command`: an
         // accepted attempt is the first of `find_interceptors`).
         EngineAction::Intercept { attempt } => Some(Action::new(act::INTERCEPT, *attempt as i16, 0)),
+        // The answer that names the interceptor and his skill (the SkillIds of the two crates
+        // agree).
+        EngineAction::InterceptWithSkill { player_id, skill_id } => {
+            Some(Action::new(act::INTERCEPT_WITH_SKILL, map.slot(player_id)? as i16, *skill_id as i16))
+        }
         EngineAction::UseReRoll { use_reroll: false } => Some(Action::new(act::DECLINE_RE_ROLL, 0, 0)),
         // The bare accept: the source the step recorded.
         EngineAction::UseReRoll { use_reroll: true } => Some(Action::new(act::USE_RE_ROLL, 0, 0)),
@@ -1856,6 +1975,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // The block-die skill re-rolls (`StepBlockRoll::handle_command`; the bb2025 step does
         // not read Brawler's target).
         EngineAction::UseBrawler { .. } => Some(Action::new(act::USE_BRAWLER, 0, 0)),
+        EngineAction::UseHatred => Some(Action::new(act::USE_HATRED, 0, 0)),
         EngineAction::UseProReRollForBlock { die_index } => {
             Some(Action::new(act::USE_PRO_BLOCK, i16::try_from(*die_index).ok()?, 0))
         }
@@ -2168,7 +2288,7 @@ pub(crate) fn stack_view(
 /// The saved states of the StepPassBlock on the stack whose window runs (`oldPlayerStates`:
 /// one `PlayerState` id per player of the blocking team, in roster order, 0 where none was
 /// saved), by team slot as `PassBlockSave::states` holds them; `None` without one.
-fn pass_block_states(os: &OracleStack) -> Result<Option<[i16; ffb_fast::board::TEAM_SLOTS]>, String> {
+fn pass_block_states(os: &OracleStack) -> Result<Option<([i16; ffb_fast::board::TEAM_SLOTS], usize)>, String> {
     let mut found = None;
     for s in os.current.iter().chain(os.steps.iter()) {
         if s.entry.step != StepId::PassBlock {
@@ -2186,7 +2306,7 @@ fn pass_block_states(os: &OracleStack) -> Result<Option<[i16; ffb_fast::board::T
             let id = v.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("pass block: a saved state")?;
             states[i] = ffb_fast::pstate::PState::to_word(id).ok_or("pass block: a saved state")?;
         }
-        found = Some(states);
+        found = Some((states, list.len()));
     }
     Ok(found)
 }
@@ -2204,12 +2324,19 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
     // lone one (the other ran) the acting team's.
     let n = stack.len();
     let apo: Vec<usize> = (0..n).filter(|&i| stack.entries()[i].step == StepId::ApothecaryMultiple).collect();
-    if apo.len() > 2 || current.as_ref().is_some_and(|c| c.step == StepId::ApothecaryMultiple) {
+    // A waiting one (12-26 apothecary dialog round) is the upper of two when the other is on
+    // the stack, else the lone one.
+    let current_apo = current.as_ref().is_some_and(|c| c.step == StepId::ApothecaryMultiple);
+    if apo.len() + current_apo as usize > 2 {
         return Err("ApothecaryMultiple: acting team not known".into());
     }
-    if let Some(&lower) = apo.first() {
+    {
         use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};
-        stack.entries_mut()[lower].p[RESULTS + 1] |= ACTING;
+        if let Some(&lower) = apo.first() {
+            stack.entries_mut()[lower].p[RESULTS + 1] |= ACTING;
+        } else if let Some(c) = current.as_mut().filter(|c| c.step == StepId::ApothecaryMultiple) {
+            c.p[RESULTS + 1] |= ACTING;
+        }
     }
     // `StepGoForIt::ball_and_chain_gfi` has no JSON key: the steps that follow say which of the
     // generators' GoForIt steps an entry is.
@@ -2275,6 +2402,23 @@ fn go_for_it_kind(next: Option<&Entry>, after: Option<&Entry>) -> u8 {
 
 pub(crate) fn enter(g: &GameState, seed: u64, map: &SlotMap) -> Result<Fast, String> {
     enter_view(&View::live(g, map), seed, map)
+}
+
+/// [`enter_view`]'s ResolvePass refusal: a ResolvePass waits or is on the stack while the
+/// thrower (no bomb) is not on the team the turn mode expects (the playing team, the other one
+/// in DUMP_OFF; an interception keeps the old mode in `pass_old_turn_mode`).
+fn resolve_pass_unloadable(pos: &ffb_fast::state::Position, current: &Entry, stack: &Stack) -> bool {
+    use ffb_fast::enums::{PlayerAction, TurnMode};
+    let held = current.step == StepId::ResolvePass || stack.entries().iter().any(|e| e.step == StepId::ResolvePass);
+    let mode = match (pos.g.turn_mode, pos.g.pass_old_turn_mode) {
+        (TurnMode::Interception, Some(old)) => old,
+        (m, _) => m,
+    };
+    let bomb = matches!(pos.g.thrower_action, Some(PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb));
+    let thrower = pos.g.thrower;
+    held && !bomb
+        && thrower != ffb_fast::board::NO_SLOT
+        && ffb_fast::board::is_home_slot(thrower) != (pos.g.home_playing != (mode == TurnMode::DumpOff))
 }
 
 /// [`enter`] at a view of the engine.
@@ -2356,6 +2500,15 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         {
             return Err("PassBlock: the thrower's old player state is not in the stack JSON".into());
         }
+    }
+    // `StepResolvePass::interception_successful` / `interceptor_id` have no JSON key: its own
+    // StepIntercept publishes them in the same run of steps. But the Intercept of a pass a pass
+    // blocker throws inside the window reaches the ResolvePass of the interrupted pass below it
+    // too (no step consumes them); once the window has closed, that pass goes on with the
+    // blocker as its thrower, who is then not on the team the mode expects (the playing team,
+    // the other one in DUMP_OFF; amazon v undead 62010 d61). A ResolvePass then cannot be loaded.
+    if view.pos.as_ref().is_ok_and(|pos| resolve_pass_unloadable(pos, &current, &stack)) {
+        return Err("ResolvePass: an interception a pass blocker's pass published is not in the stack JSON".into());
     }
     // `StepEndSelecting::move_start` has no JSON key: once InitSelecting has published it, an
     // EndSelecting on the stack cannot be loaded.
@@ -2461,12 +2614,30 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
 /// [`compare`] at a view of the engine.
 pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), String> {
     let mut want = view.pos.clone()?;
-    // StepPassBlock's saved states, from its JSON; the team is the one that does not throw.
+    // StepPassBlock's saved states, from its JSON; the team is the one that did not throw when
+    // the window opened (the engine keys the saved states by player id). Inside the window that
+    // is the playing team (PASS_BLOCK swaps the turn to it; in DUMP_OFF_PASS_BLOCK it already
+    // plays), also after a pass blocker declares a pass of his own and becomes the thrower.
     {
         let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
-        if let Some(states) = sv.pass_block.clone()? {
+        if let Some((states, saved)) = sv.pass_block.clone()? {
             want.pass_block.states = states;
-            want.pass_block.home = want.g.thrower != ffb_fast::board::NO_SLOT && !ffb_fast::board::is_home_slot(want.g.thrower);
+            // The engine saves one state per player of the opposing team's roster (in roster
+            // order): where the rosters differ in size, that count names the team. Otherwise the
+            // turn mode does; an interception inside the window keeps the window's mode in the
+            // pass state (`pass_old_turn_mode`).
+            let mode = match (want.g.turn_mode, want.g.pass_old_turn_mode) {
+                (ffb_fast::enums::TurnMode::Interception, Some(old)) => old,
+                (m, _) => m,
+            };
+            let [home_n, away_n] = want.g.team_players;
+            want.pass_block.home = if home_n != away_n && (saved == usize::from(home_n) || saved == usize::from(away_n)) {
+                saved == usize::from(home_n)
+            } else if ffb_fast::moves::is_pass_block(mode) {
+                want.g.home_playing
+            } else {
+                want.g.thrower != ffb_fast::board::NO_SLOT && !ffb_fast::board::is_home_slot(want.g.thrower)
+            };
         }
         want.g.modified = sv.modified.clone()?;
     }
@@ -2514,6 +2685,10 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     // negative trait).
     let seen = |e: &Entry| {
         let mut p = e.p;
+        // `StepApothecaryMultiple` before its start: the results it reads (`read_view`).
+        if e.step == StepId::ApothecaryMultiple {
+            p = ffb_fast::steps::multi_block::apothecary_multiple::read_view(&f.ctx.pos, e).p;
+        }
         if e.step == StepId::EndSelecting {
             p[ffb_fast::steps::end_selecting::MOVE] &= 1;
         }
@@ -2559,6 +2734,8 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         StepId::EndTurn => e.phase & ffb_fast::steps::end_turn::PH_LOADED,
         // Whether the block keys are consumed after each evaluation.
         StepId::BlockRollMultiple => e.phase & ffb_fast::steps::multi_block::block_roll_multiple::PH_CONSUME,
+        // The block defender (`blockDefenderId`, slot + 1).
+        StepId::EndSelecting => e.phase,
         _ => 0,
     };
     let same = |a: &Entry, b: &Entry| {
@@ -2817,6 +2994,10 @@ pub(crate) fn diff_game_from(
         let mut ended: Option<Fast> = None;
         if let Some(f) = fast.as_mut() {
             let mapped = action_of(&action, mp);
+            // F13: the legal-action differential (`legal_probe.rs`), when a run turned it on.
+            if crate::legal_probe::on() {
+                crate::legal_probe::observe(&f.m, &f.ctx, mapped.as_ref(), s.game());
+            }
             let played = mapped.is_some();
             let kind = mapped.map_or(0, |a| a.kind);
             if let (Some(p), Some(a)) = (sink.as_deref_mut(), mapped) {
@@ -2830,7 +3011,8 @@ pub(crate) fn diff_game_from(
                         EngineAction::UseNamedReRoll { source } => format!(" {source:?}"),
                         _ => String::new(),
                     };
-                    out(ledger, format!("action kind: {}{named} at {at:?}", action_name(&action)));
+                    let whence = if detail { format!(" (seed {seed} decision {d})") } else { String::new() };
+                    out(ledger, format!("action kind: {}{named} at {at:?}{whence}", action_name(&action)));
                     Halt::Empty
                 }
             };
@@ -2845,11 +3027,16 @@ pub(crate) fn diff_game_from(
                         out(
                             ledger,
                             format!(
-                                "{step:?} on {last_action}, waiting {phase:?}, acting {:?} jumping {}{}",
+                                "{step:?} on {last_action}, waiting {phase:?}, acting {:?} jumping {}{} (seed {seed} decision {d})",
                                 a.action,
                                 a.flag(ffb_fast::state::ap::JUMPING),
                                 unported_facts(f, step)
-                            ),
+                            ) + &if step == StepId::BuyInducements {
+                                // The purchase the step did not play, and the costs it read.
+                                format!(", action {action:?}, costs {:?}", f.ctx.pos.g.pregame.costs)
+                            } else {
+                                String::new()
+                            },
                         );
                     } else {
                         out(ledger, format!("{step:?}"));
@@ -3364,6 +3551,18 @@ mod tests {
         let ld = |step, json| load_payload(&OracleStep { entry: Entry::new(step), json }, &map).unwrap();
         let e = ld(StepId::EndSelecting, json!({"checkForgo": true, "thrownPlayerId": id}));
         assert_eq!(e.p[es::CHECK_FORGO], 1 | 3 << 1);
+        // The block defender of a composite BLOCK declaration, held while the Animal Savagery
+        // roll waits (engine self-play lizardman v skaven seed 61157 decision 51): `Entry::phase`,
+        // slot + 1, as `end_selecting::set_param` keeps it; none is 0; an unknown id refuses.
+        let e = ld(StepId::EndSelecting, json!({"blockDefenderId": id, "dispatchPlayerAction": "block"}));
+        assert_eq!((e.phase, e.p[es::DISPATCH]), (3, es::dispatch_word(Some(ffb_fast::enums::PlayerAction::Block))));
+        let mut set = Entry::new(StepId::EndSelecting);
+        let p = ffb_fast::machine::Param { key: ffb_fast::enums::ParamKey::BlockDefenderId, v: 2 };
+        assert_eq!(es::set_param(&mut set, &p), ffb_fast::machine::Recv::Consumed);
+        assert_eq!(set.phase, e.phase);
+        assert_eq!(ld(StepId::EndSelecting, json!({"blockDefenderId": null})).phase, 0);
+        let unknown = OracleStep { entry: Entry::new(StepId::EndSelecting), json: json!({"blockDefenderId": "nobody"}) };
+        assert!(load_payload(&unknown, &map).is_err());
         let e = ld(
             StepId::InitThrowTeamMate,
             json!({"thrownPlayerId": id, "targetCoordinate": [3, 4], "endTurn": false, "endPlayerAction": true, "isKickedPlayer": false}),
@@ -3498,6 +3697,45 @@ mod tests {
         // An unported kind is taken as it is.
         let unported = OracleStep { entry: Entry::new(StepId::LookIntoMyEyes), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
+    }
+
+    /// A ResolvePass held under a thrower of the team the turn mode does not expect (a pass
+    /// blocker's pass, whose interception the engine keeps outside the JSON) is not entered;
+    /// the playing team's thrower, a DUMP_OFF's, a bomb, or no ResolvePass is.
+    #[test]
+    fn a_resolve_pass_under_a_thrower_of_the_other_team_is_not_entered() {
+        use ffb_fast::enums::{PlayerAction, TurnMode};
+        let (home, away) = (0u8, ffb_fast::board::TEAM_SLOTS as u8);
+        assert!(ffb_fast::board::is_home_slot(home) && !ffb_fast::board::is_home_slot(away));
+        let mut pos = ffb_fast::state::Position::blank();
+        pos.g.home_playing = true;
+        pos.g.turn_mode = TurnMode::Regular;
+        pos.g.thrower_action = Some(PlayerAction::Pass);
+        let resolve = Entry::new(StepId::ResolvePass);
+        let other = Entry::new(StepId::EndPassing);
+        let mut below = Stack::new();
+        assert!(below.push(resolve));
+        let empty = Stack::new();
+        pos.g.thrower = away;
+        assert!(resolve_pass_unloadable(&pos, &resolve, &empty));
+        assert!(resolve_pass_unloadable(&pos, &other, &below));
+        assert!(!resolve_pass_unloadable(&pos, &other, &empty));
+        // An interception inside the window: the old mode counts.
+        pos.g.turn_mode = TurnMode::Interception;
+        pos.g.pass_old_turn_mode = Some(TurnMode::DumpOff);
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.pass_old_turn_mode = Some(TurnMode::Regular);
+        assert!(resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.turn_mode = TurnMode::DumpOff;
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.turn_mode = TurnMode::Regular;
+        pos.g.thrower_action = Some(PlayerAction::ThrowBomb);
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.thrower_action = Some(PlayerAction::Pass);
+        pos.g.thrower = home;
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
+        pos.g.thrower = ffb_fast::board::NO_SLOT;
+        assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
     }
 
     /// The Apothecary step's `injuryResult` and the Steady Footing step's context load into

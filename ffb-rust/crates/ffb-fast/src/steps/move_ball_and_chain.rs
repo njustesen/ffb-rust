@@ -7,8 +7,8 @@
 //! published and, on a player, the acting player's move counts one more (rushing as
 //! `is_next_move_going_for_it`), BLOCK_DEFENDER_ID is published and the step goes to its end
 //! label. No re-roll is asked (no re-roll setting is held, and DODGE_BLOCK_SETTING asks none
-//! without one), so the step never waits. Unported: a scatter off the pitch (the crowd push
-//! fall), a re-roll setting.
+//! without one), so the step never waits. Off the pitch: INJURY_TYPE crowd push (and END_TURN
+//! for a player of the playing team) and the fall-down label. Unported: a re-roll setting.
 //!
 //! Payload: the two labels, COORDINATE_FROM, COORDINATE_TO, the original COORDINATE_TO. `phase`
 //! bit 0 / bit 1: COORDINATE_FROM / COORDINATE_TO was written by a parameter. A new entry's
@@ -79,8 +79,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // No re-roll is asked: the re-roll setting is "none" (any other answers `Recv::Unknown`) and
     // DODGE_BLOCK_SETTING asks none without a setting.
     if !new.is_on_pitch() {
-        // Into the crowd (InjuryTypeCrowdPush to StepFallDown): unported.
-        return Flow::Unported;
+        // Into the crowd: InjuryTypeCrowdPush to StepFallDown; a player of the playing team ends
+        // the turn (CROWD_TURNOVER_BB2025).
+        fx.publish(ParamKey::InjuryTypeName, crate::injury::fall::CROWD_PUSH);
+        if pos.is_active_team(slot) {
+            fx.publish(ParamKey::EndTurn, 1);
+        }
+        return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FALL_DOWN] as u8));
     }
     fx.publish(ParamKey::CoordinateTo, new.pack() as i32);
     let defender = pos.board.player_at(new);
@@ -273,12 +278,24 @@ mod tests {
         assert_eq!(ctx.pos.acting.current_move, 1);
     }
 
-    /// `off_pitch_scatter_keeps_its_scatter_event`: into the crowd is unported.
+    /// `off_pitch_scatter_keeps_its_scatter_event`,
+    /// `a_ball_and_chain_player_into_the_crowd_ends_the_turn_from_the_switch_on`: into the crowd
+    /// INJURY_TYPE crowd push, END_TURN for a player of the playing team only, no COORDINATE_TO,
+    /// the fall-down label.
     #[test]
-    fn a_scatter_off_the_pitch_is_unported() {
-        let mut ctx = game(&[SkillId::BallAndChain]);
-        let mut e = with_step(Coord::new(0, 5), Coord::new(-1, 5));
-        assert_eq!(scatter(&mut ctx, &mut e, 3).0, Flow::Unported);
+    fn a_scatter_off_the_pitch_falls_into_the_crowd() {
+        for home_playing in [true, false] {
+            let mut ctx = game(&[SkillId::BallAndChain]);
+            ctx.pos.g.home_playing = home_playing;
+            let mut e = with_step(Coord::new(0, 5), Coord::new(-1, 5));
+            set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFallDown, v: Label::FALL_DOWN as i32 });
+            let (flow, fx) = scatter(&mut ctx, &mut e, 3);
+            assert_eq!(flow, Flow::Goto(Label::FALL_DOWN));
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::InjuryTypeName, v: crate::injury::fall::CROWD_PUSH }));
+            let end = home_playing == crate::board::is_home_slot(P);
+            assert_eq!(fx.published(1), end.then_some(Param { key: ParamKey::EndTurn, v: 1 }));
+            assert_eq!(fx.published(2), None);
+        }
     }
 
     /// `set_parameter_coordinate_to_sets_both`: COORDINATE_TO is also the original target; a

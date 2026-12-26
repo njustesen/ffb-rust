@@ -19,6 +19,10 @@
 //!    `causes_turn_over_chainsaw`, END_TURN without a knock-down for the option "kickback")
 //!    as the STEADY_FOOTING_CONTEXT. Then the next step.
 //!
+//! The attacker's Old Pro (12-26, `injury::handle_chainsaw_modified`, on the chainsaw and on
+//! the kickback): the alternate result goes to `Scalars::modified` (the index of its mode) for
+//! `StepHandleDropPlayerContext`.
+//!
 //! Not carried: the chainsaw roll report, the skill-use report of the second attack, the sound.
 //!
 //! Unported: labels other than DEFENDER_DROPPED on success and ATTACKER_DROPPED on failure; an
@@ -26,7 +30,8 @@
 //! the property through a temporary property or from several skills (the same for the second
 //! attack's property); an attacker with `grantsSppFromSpecialActionsCas` against a defender
 //! (the "for SPP" type); an offer `reroll::offer` does not decide; an injury
-//! `injury::handle_chainsaw` does not hold; a command other than the two re-roll answers.
+//! `injury::handle_chainsaw` does not hold. (Any command runs the step again, as the engine's
+//! `handle_command` does; only the decline changes the payload.)
 //!
 //! Payload: the two labels, `using_chainsaw`, the re-roll state ([`RR`], `reroll` convention,
 //! shift 0).
@@ -34,7 +39,7 @@
 use crate::board::{Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, Label, ParamKey, PlayerAction};
-use crate::injury::{handle_chainsaw, kind, DropCtx, Sfc};
+use crate::injury::{handle_chainsaw_modified, kind, DropCtx, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::{prop, Prop};
 use crate::reroll::{self, action, Answered, Offer};
@@ -116,7 +121,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 return Flow::Next;
             }
             let state = ctx.pos.board.state(defender);
-            let Some(injury) = handle_chainsaw(ctx, slot, defender, kind::CHAINSAW) else { return Flow::Unported };
+            let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, defender, kind::CHAINSAW) else { return Flow::Unported };
+            if !hold_alternate(&mut ctx.pos, alternate) {
+                return Flow::Unported;
+            }
             let context = DropCtx {
                 injury,
                 end_turn: turnover == chainsaw_turnover::ALL_AV_BREAKS,
@@ -158,7 +166,10 @@ pub const fn kickback_ends_turn(has_ball: bool, turnover: u8, armor_broken: bool
 /// `backfire`: the chainsaw kicks back on the attacker.
 fn kickback<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, turnover: u8) -> Flow {
     let ball = has_ball(&ctx.pos, slot);
-    let Some(injury) = handle_chainsaw(ctx, slot, slot, kind::CHAINSAW_KICKBACK) else { return Flow::Unported };
+    let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, slot, kind::CHAINSAW_KICKBACK) else { return Flow::Unported };
+    if !hold_alternate(&mut ctx.pos, alternate) {
+        return Flow::Unported;
+    }
     let context = DropCtx {
         injury,
         end_turn: kickback_ends_turn(ball, turnover, injury.armor_broken),
@@ -171,11 +182,24 @@ fn kickback<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, turnover: u8) ->
     Flow::Next
 }
 
-/// `handle_command`: a declined offer clears the source; the step runs again.
-pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
-    if !reroll::answer(&mut e.p[RR], 0, a.kind) {
-        return Flow::Unported;
+/// Old Pro's alternate result (`injury::handle_chainsaw_modified`) rides along with the context
+/// to `StepHandleDropPlayerContext` in `Scalars::modified` (the index of its mode), as the
+/// block's does. False: one is held there already (a refusal; the dice are drawn, the flow is
+/// dropped).
+fn hold_alternate(pos: &mut Position, alternate: Option<crate::injury::Injury>) -> bool {
+    let Some(alt) = alternate else { return true };
+    let Some(i) = crate::injury::modified_index(alt.mode) else { return false };
+    if pos.g.modified[i] != 0 {
+        return false;
     }
+    pos.g.modified[i] = alt.pack();
+    true
+}
+
+/// `handle_command`: a declined offer clears the source; the step runs again, on any other
+/// command too (the engine's `_ => {}`).
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let _ = reroll::answer(&mut e.p[RR], 0, a.kind);
     start(ctx, e, fx)
 }
 
@@ -350,6 +374,14 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
         assert_eq!(c.pos.turn[0].rerolls, 0);
         assert_eq!(DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap().injury.defender, DEF);
+        // Another command runs the step again as it stands (the engine's `_ => {}`): the
+        // recorded team re-roll is used, as on the accept.
+        let mut c = fixed(&[1, 3, 2, 2], 1);
+        let mut e = step(true);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.pos.turn[0].rerolls, 0);
 
         let mut c = fixed(&[1, 2, 2], 1);
         let mut e = step(true);
@@ -359,6 +391,49 @@ mod tests {
         assert_eq!((c.pos.turn[0].rerolls, c.dice.1), (1, 3));
         let Some(Sfc::Drop(d)) = Sfc::unpack(published(&fx, ParamKey::SteadyFootingContext)) else { panic!("no context") };
         assert_eq!(d.injury.defender, ATT);
+    }
+
+    /// Old Pro (`injury::handle_chainsaw_modified`, 12-26): on the defender's armour that held
+    /// (2 + 2 + 3 against 9), the lower die made a 6 would break it, so it is rolled again (a 5:
+    /// broken, the alternate's injury 4 + 5, knocked out); the alternate waits in
+    /// `Scalars::modified` (index 0) with the original in the context. On the kickback's armour
+    /// that broke (4 + 3 + 3), the higher die made a 1 would hold it: rolled again (a 2, held);
+    /// the original's injury 3 + 3; the alternate in index 1.
+    #[test]
+    fn old_pro_rolls_an_armour_die_again() {
+        use crate::enums::TurnMode;
+        let with_old_pro = |rolls| {
+            let mut c = fixed(rolls, 0);
+            let mut skills = SkillSet::EMPTY;
+            for s in [SkillId::Chainsaw, SkillId::OldPro, SkillId::Pro] {
+                skills.insert(s);
+            }
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.g.turn_mode = TurnMode::Regular;
+            c
+        };
+        let mut c = with_old_pro(&[2, 2, 2, 5, 4, 5]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        assert_eq!(c.dice.1, 6);
+        let d = DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap();
+        assert_eq!((d.injury.base, d.injury.armor_broken), (UNKNOWN, false));
+        let alt = Injury::unpack(c.pos.g.modified[0]).unwrap();
+        assert_eq!((alt.base, alt.armor_broken, alt.defender, alt.kind), (KNOCKED_OUT, true, DEF, kind::CHAINSAW));
+        assert_eq!(c.pos.g.modified[1], 0);
+
+        // (Pro offers the re-roll of the failed chainsaw roll: declined.)
+        let mut c = with_old_pro(&[1, 4, 3, 2, 3, 3]);
+        let mut e = step(true);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.dice.1, 6);
+        let Some(Sfc::Drop(d)) = Sfc::unpack(published(&fx, ParamKey::SteadyFootingContext)) else { panic!("no context") };
+        assert_eq!((d.injury.base, d.injury.armor_broken, d.injury.kind), (STUNNED, true, kind::CHAINSAW_KICKBACK));
+        let alt = Injury::unpack(c.pos.g.modified[1]).unwrap();
+        assert_eq!((alt.base, alt.armor_broken, alt.defender, alt.mode), (UNKNOWN, false, ATT, ApothecaryMode::Attacker));
+        assert_eq!(c.pos.g.modified[0], 0);
     }
 
     /// The refusals: other labels, an unnamed option, a "for SPP" attacker (no die).
