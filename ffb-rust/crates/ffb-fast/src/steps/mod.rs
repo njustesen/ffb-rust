@@ -173,6 +173,7 @@ pub mod reset_to_move;
 // The Pile Driver foul (12-26).
 pub mod drop_acting_player;
 pub mod pile_driver;
+pub mod pro;
 pub mod dispatch_scatter_player;
 pub mod init_scatter_player;
 pub mod end_scatter_player;
@@ -505,6 +506,7 @@ macro_rules! wired {
 }
 
 wired! {
+    Pro => pro,
     PileDriver => pile_driver,
     DropActingPlayer => drop_acting_player,
     ResetFumblerooskie => reset_fumblerooskie,
@@ -736,6 +738,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::INTERCEPT && e.step != StepId::Intercept {
         return Flow::Unported;
     }
+    // The interception answer with a skill: only StepIntercept reads it.
+    if a.kind == crate::rules::act::INTERCEPT_WITH_SKILL && e.step != StepId::Intercept {
+        return Flow::Unported;
+    }
     // The answers to the argue and bribe questions: only StepBribes and StepEndTurn read them.
     if matches!(a.kind, crate::rules::act::ARGUE_THE_CALL | crate::rules::act::USE_BRIBE)
         && !matches!(e.step, StepId::Bribes | StepId::EndTurn)
@@ -855,7 +861,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // reads them here.
     // The throw also answers the wait of StepInitPassing.
     if matches!(a.kind, crate::rules::act::HAND_OFF | crate::rules::act::FOUL) && e.step != StepId::InitMoving
-        || a.kind == crate::rules::act::PASS && !matches!(e.step, StepId::InitMoving | StepId::InitPassing)
+        || a.kind == crate::rules::act::PASS && !matches!(e.step, StepId::InitMoving | StepId::InitPassing | StepId::Pass)
     {
         return Flow::Unported;
     }
@@ -1005,6 +1011,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::KickoffScatterRoll => scatter_roll::command(ctx, e, a, fx),
         StepId::KickoffScatterRollAskAfter => scatter_roll_ask_after::command(ctx, e, a, fx),
         StepId::PileDriver => pile_driver::command(ctx, e, a, fx),
+        StepId::Pro => pro::command(ctx, e, a, fx),
         StepId::DropActingPlayer => drop_acting_player::command(ctx, e, a, fx),
         StepId::BlockRollMultiple => block_roll_multiple::command(ctx, e, a, fx),
         StepId::DauntlessMultiple => dauntless_multiple::command(ctx, e, a, fx),

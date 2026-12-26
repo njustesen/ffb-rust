@@ -30,10 +30,16 @@
 //! results' doubles, which the step keeps above the alternate in `ALT_HIGH` while it asks
 //! ([`DOUBLES_SHIFT`]) and publishes for StepReferee (`ParamKey::FoulDoubles`) with its answer.
 //!
+//! Old Pro's alternate of a chainsaw and its kickback (`injury::handle_chainsaw_modified`,
+//! 12-26), and the use of Old Pro (`requiresConditionalReRollSkill`): the step goes back on the
+//! stack under a PRO sequence (`steps::pro`, PLAYER_ID the asked player) and runs again after
+//! it: SUCCESSFUL_PRO true (held in [`PH_PRO_OK`]) marks Old Pro used and plays the alternate,
+//! with `modifiedInjuryEndsTurn` ([`modified_injury_ends_turn`]); else the original. A foul's
+//! doubles wait in `ALT_HIGH` and go out with the result played.
+//!
 //! Unported: a context of another kind (`Recv::Unknown`: a label of its own, a victim state
-//! key), a Ball and Chain player whose injury `handle_ball_and_chain` does not hold, the use of
-//! Old Pro (`requiresConditionalReRollSkill`: a PRO sequence, StepPro is not ported) and the
-//! Pro answer, a command other than `UseSkill` at the question.
+//! key), a Ball and Chain player whose injury `handle_ball_and_chain` does not hold, a command
+//! other than `UseSkill` at the question.
 //!
 //! The context is taken (consumed) and rests in two words the engine's JSON has no field for
 //! from DROP_PLAYER_CONTEXT to `start` in the same run; while the step asks, it stays there
@@ -56,6 +62,17 @@ use crate::steps::{Field, FieldKind};
 /// The step asks whether to use the modification (the engine's `dropPlayerContext` with a
 /// modified injury context, reported).
 pub const PH_ASKED: u8 = 1;
+/// SUCCESSFUL_PRO true came while the step was under the PRO sequence of a used Old Pro.
+pub const PH_PRO_OK: u8 = 2;
+
+/// `DropPlayerContext::modified_injury_ends_turn`, which the context's step sets with the
+/// alternate `alt`: for the block's kickback `causes_turn_over_chainsaw` of the alternate
+/// (`block_chainsaw::kickback_ends_turn`, read back from the context: the option "kickback"
+/// ends it always, else a broken alternate armour ends it when the original's broken armour
+/// did); false for every other context.
+pub fn modified_injury_ends_turn(c: &DropCtx, alt: &Injury) -> bool {
+    c.injury.kind == kind::CHAINSAW_KICKBACK && (c.end_turn_without_knockdown || (alt.armor_broken && c.injury.armor_broken && c.end_turn))
+}
 
 pub const FIELDS: &[Field] = &[
     Field::new("dropPlayerContext", CONTEXT_LOW, FieldKind::DropPlayerContext, 0).written(PH_ASKED),
@@ -105,9 +122,38 @@ pub const fn foul_doubles_word(alt_high: i16, alt_doubles: i32, doubles: i32) ->
 /// held (`Scalars::modified`): the question. Else (it never has a label or a victim state
 /// key): the player is dropped, END_TURN and INJURY_RESULT go out.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    let Some(c) = context(e) else { return Flow::Next };
+    let Some(mut c) = context(e) else { return Flow::Next };
     if e.phase & PH_ASKED != 0 {
-        return Flow::Unported;
+        // Run again after the PRO sequence of a used Old Pro (the question was asked and
+        // reported): SUCCESSFUL_PRO true marks the skill used and plays the alternate result;
+        // false, or none published (a failed first Pro roll with no re-roll offered), the
+        // original. (`start` finds the question asked only then: the answer comes to
+        // `command`.)
+        let Some(alt) = alternate(e) else { return Flow::Unported };
+        if is_foul(c.injury.kind) {
+            // The doubles of the result played, for StepReferee (kept in `ALT_HIGH` across the
+            // PRO sequence).
+            let doubles = (e.p[ALT_HIGH] >> DOUBLES_SHIFT) as i32 & 15;
+            fx.publish(ParamKey::FoulDoubles, if e.phase & PH_PRO_OK != 0 { doubles & 3 } else { doubles >> 2 });
+        }
+        if e.phase & PH_PRO_OK != 0 {
+            if e.p[PLAYER] <= 0 || e.p[SKILL] <= 0 {
+                return Flow::Unported;
+            }
+            let asked = (e.p[PLAYER] - 1) as Slot;
+            if asked as usize >= ctx.pos.used.len() {
+                return Flow::Unported;
+            }
+            ctx.pos.used[asked as usize].insert(SkillId::from_u8((e.p[SKILL] - 1) as u8));
+            c.end_turn = modified_injury_ends_turn(&c, &alt);
+            c.injury = alt;
+        }
+        e.p[ALT_LOW] = 0;
+        e.p[ALT_HIGH] = 0;
+        e.p[PLAYER] = 0;
+        e.p[SKILL] = 0;
+        e.phase &= !(PH_ASKED | PH_PRO_OK);
+        return play(ctx, e, fx, c);
     }
     if let Some(i) = modified_index(c.injury.mode) {
         let word = ctx.pos.g.modified[i];
@@ -129,6 +175,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     kind::FOUL => itype::FOUL,
                     kind::FOUL_CHAINSAW => itype::FOUL_WITH_CHAINSAW,
                     kind::FOUL_FOR_SPP => itype::FOUL_FOR_SPP | itype::FOUL_FOR_SPP_WITH_CHAINSAW,
+                    // Old Pro's on a chainsaw and its kickback (`handle_chainsaw_modified`).
+                    kind::CHAINSAW | kind::CHAINSAW_KICKBACK => itype::CHAINSAW,
                     _ => return Flow::Unported,
                 };
                 let Some(Some(skill)) = unused_modification(&ctx.pos, asked, t) else { return Flow::Unported };
@@ -160,22 +208,28 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     let asked = (e.p[PLAYER] - 1) as Slot;
     let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
     let doubles = (e.p[ALT_HIGH] >> DOUBLES_SHIFT) as i32 & 15;
+    if a.a != 0 && skill == SkillId::OldPro {
+        // `requiresConditionalReRollSkill`: this step goes back on the stack under a PRO
+        // sequence (StepPro with PLAYER_ID) and runs again after it (`start`; a foul's doubles
+        // wait in `ALT_HIGH`).
+        fx.push_self();
+        let pushed = fx.push(&[Entry::new(crate::enums::StepId::Pro)]);
+        if let Some(p) = pushed.first_mut() {
+            crate::steps::pro::set_player(p, asked);
+        }
+        return Flow::Next;
+    }
     if is_foul(c.injury.kind) {
         // The doubles of the result played, for StepReferee.
         fx.publish(ParamKey::FoulDoubles, if a.a != 0 { doubles & 3 } else { doubles >> 2 });
     }
     if a.a != 0 {
-        // `requiresConditionalReRollSkill`: the PRO sequence.
-        if skill == SkillId::OldPro {
-            return Flow::Unported;
-        }
         if asked as usize >= ctx.pos.used.len() {
             return Flow::Unported;
         }
         ctx.pos.used[asked as usize].insert(skill);
+        c.end_turn = modified_injury_ends_turn(&c, &alt);
         c.injury = alt;
-        // `modifiedInjuryEndsTurn` of the block's contexts.
-        c.end_turn = false;
     }
     e.p[ALT_LOW] = 0;
     e.p[ALT_HIGH] = 0;
@@ -232,7 +286,16 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             e.p[CONTEXT_HIGH] = (p.v >> 16) as i16;
             Recv::Consumed
         }
-        ParamKey::SuccessfulPro => Recv::Consumed,
+        // The verdict of the PRO sequence of a used Old Pro (the engine's `pendingPro`), read
+        // when the step runs again; published by StepPro just above it, in the same run.
+        ParamKey::SuccessfulPro => {
+            if p.v != 0 {
+                e.phase |= PH_PRO_OK;
+            } else {
+                e.phase &= !PH_PRO_OK;
+            }
+            Recv::Consumed
+        }
         _ => Recv::Pass,
     }
 }
@@ -431,9 +494,6 @@ mod tests {
         assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndTurn, v: 1 }));
         assert_eq!(fx.published(1), Some(Param { key: ParamKey::InjuryResult, v: d.injury.pack() }));
         let mut e = asked;
-        e.p[SKILL] = SkillId::OldPro as i16 + 1;
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Unported);
-        let mut e = asked;
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
         // An alternate of another defender is not this context's.
         let mut c = on_the_pitch();
@@ -447,10 +507,86 @@ mod tests {
     fn an_unknown_context_stops_native_play_and_a_pro_answer_is_consumed() {
         let mut e = Entry::new(StepId::HandleDropPlayerContext);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::DropPlayerContext, v: 0 }), Recv::Unknown);
-        for v in [0, 1] {
+        for v in [1, 0] {
             assert_eq!(set_param(&mut e, &Param { key: ParamKey::SuccessfulPro, v }), Recv::Consumed);
         }
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Pass);
         assert_eq!(e, Entry::new(StepId::HandleDropPlayerContext));
+    }
+
+    /// `modified_injury_context_offers_skill_use_then_pushes_pro_and_swaps` with Old Pro on a
+    /// chainsaw kickback (12-26): the used skill puts the step back under a PRO sequence
+    /// (StepPro with the asked player); run again with SUCCESSFUL_PRO true, Old Pro is marked
+    /// used and the alternate played, its `modifiedInjuryEndsTurn` read back from the context
+    /// (the option "kickback": the turn ends); without it, the original.
+    #[test]
+    fn old_pro_runs_the_pro_sequence_first() {
+        use crate::enums::{ApothecaryMode, SkillId};
+        use crate::injury::kind;
+        use crate::rules::{act, Action};
+        use crate::state::SkillSet;
+        for ok in [true, false] {
+            let mut c = on_the_pitch();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::OldPro);
+            skills.insert(SkillId::Pro);
+            c.pos.players[3].set_skills(skills);
+            let mut d = fallen(STUNNED, true);
+            d.injury = Injury { mode: ApothecaryMode::Attacker, attacker: 3, kind: kind::CHAINSAW_KICKBACK, ..d.injury };
+            d.end_turn_without_knockdown = true;
+            let alt = Injury { base: crate::pstate::UNKNOWN, armor_broken: false, ..d.injury };
+            c.pos.g.modified[1] = alt.pack();
+            let mut e = Entry::new(StepId::HandleDropPlayerContext);
+            set_param(&mut e, &Param { key: ParamKey::DropPlayerContext, v: d.pack() });
+            assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+            assert_eq!((e.p[PLAYER], e.p[SKILL]), (4, SkillId::OldPro as i16 + 1));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Next);
+            assert!(fx.pushes_self());
+            assert_eq!(fx.pushed().len(), 1);
+            assert_eq!((fx.pushed()[0].step, fx.pushed()[0].p[crate::steps::pro::PLAYER]), (StepId::Pro, 4));
+            assert!(!c.pos.used[3].has(SkillId::OldPro));
+            if ok {
+                set_param(&mut e, &Param { key: ParamKey::SuccessfulPro, v: 1 });
+            }
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut e, &mut fx);
+            assert_eq!(flow, Flow::Goto(crate::enums::Label::ATTACKER_DROPPED));
+            assert_eq!(e, Entry::new(StepId::HandleDropPlayerContext));
+            assert_eq!(c.pos.used[3].has(SkillId::OldPro), ok);
+            assert_eq!(c.pos.board.state(3), Some(PState(PRONE)));
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+            let played = if ok { alt } else { d.injury };
+            assert_eq!(fx.published(1), Some(Param { key: ParamKey::InjuryResult, v: played.pack() }));
+        }
+    }
+
+    /// A foul's Old Pro: the doubles wait across the PRO sequence and go out with the result
+    /// played (the alternate's after SUCCESSFUL_PRO true, else the original's).
+    #[test]
+    fn a_fouls_doubles_wait_for_the_pro_sequence() {
+        use crate::enums::{ApothecaryMode, SkillId};
+        use crate::injury::{kind, FOUL_ARMOUR_DOUBLE, FOUL_INJURY_DOUBLE};
+        for ok in [true, false] {
+            let mut c = on_the_pitch();
+            let mut d = fallen(STUNNED, true);
+            d.injury = Injury { mode: ApothecaryMode::Defender, attacker: 3, kind: kind::FOUL, ..d.injury };
+            let alt = Injury { base: crate::pstate::KNOCKED_OUT, ..d.injury };
+            let mut e = Entry::new(StepId::HandleDropPlayerContext);
+            set_param(&mut e, &Param { key: ParamKey::DropPlayerContext, v: d.pack() });
+            let w = alt.pack();
+            e.p[ALT_LOW] = w as u16 as i16;
+            e.p[ALT_HIGH] = foul_doubles_word((w >> 16) as i16, FOUL_INJURY_DOUBLE, FOUL_ARMOUR_DOUBLE);
+            e.p[PLAYER] = 4;
+            e.p[SKILL] = SkillId::OldPro as i16 + 1;
+            e.phase |= PH_ASKED;
+            if ok {
+                set_param(&mut e, &Param { key: ParamKey::SuccessfulPro, v: 1 });
+            }
+            let mut fx = Box::new(Fx::new());
+            start(&mut c, &mut e, &mut fx);
+            let want = if ok { FOUL_INJURY_DOUBLE } else { FOUL_ARMOUR_DOUBLE };
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::FoulDoubles, v: want }), "{ok}");
+        }
     }
 }
